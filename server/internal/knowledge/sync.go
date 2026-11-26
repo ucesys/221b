@@ -478,11 +478,13 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 	// a source of high trust and the corrections; the rest is excerpted
 	// and indexed alone.
 	var toDraft []readItem
+	// Counted by document, not by section (knowledge-cut-14).
+	indexed := map[string]bool{}
 	for _, ri := range changed {
 		if !ri.indexOnly && writesPages(ri, m.Items[docKeyOf(ri.key)], m.Items[ri.key]) {
 			toDraft = append(toDraft, ri)
 		} else {
-			res.indexed++
+			indexed[docKeyOf(ri.key)] = true
 			// Read without Mycroft: the hosts an older draft learned of
 			// it are not what it lists now (knowledge#15).
 			if st := m.Items[ri.key]; st != nil {
@@ -490,6 +492,7 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 			}
 		}
 	}
+	res.indexed = len(indexed)
 	var run *Run
 	if len(toDraft) > 0 {
 		var unsent map[string]bool
@@ -514,7 +517,11 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 			}
 			delete(uploads, key)
 		}
-		res.Unsent = len(unsent)
+		docs := map[string]bool{}
+		for key := range unsent {
+			docs[docKeyOf(key)] = true
+		}
+		res.Unsent = len(docs)
 		if run != nil {
 			res.Run, res.Pages = run.ID, len(run.Pages)
 			run.Reported = res.Reported

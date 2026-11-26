@@ -164,3 +164,18 @@ func TestASectionKeepsItsDocumentsTags(t *testing.T) {
 		t.Fatalf("%d sections", n)
 	}
 }
+
+// knowledge-cut-14: a sync's report counts documents, not their
+// sections: a long document read for the search alone is one item.
+func TestTheReportCountsDocuments(t *testing.T) {
+	f := newFixture(t)
+	long := "# Guide\n\n## One\n\n" + prose("one", 20<<10) + "## Two\n\n" + prose("two", 20<<10) + "## Three\n\n" + prose("three", 20<<10)
+	if _, err := f.s.Add(ctx, admin, AddInput{Kind: AddDocument, Name: "guide.md", Data: []byte(long), Trust: ptr(TrustNormal)}); err != nil {
+		t.Fatal(err)
+	}
+	f.s.Wait()
+	st, _ := f.s.Status(ctx)
+	if st.Last == nil || st.Last.Read != 1 || !strings.Contains(st.Last.Text, " 1 of the changed items were indexed") {
+		t.Fatalf("the report: %+v", st.Last)
+	}
+}
