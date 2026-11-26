@@ -589,9 +589,10 @@ jobs:
     # hack/push-prebuilt.sh for this tree is published as it is. Every job must
     # pass, except that a pull request's image is published when only the
     # browser tests failed (Firefox times out on page.goto in CI); main and
-    # release tags still need them all.
+    # release tags still need them all. !cancelled(), not always(): a run
+    # cancelled while publish waits or runs publishes nothing.
     if: >-
-      always() &&
+      !cancelled() &&
       needs.go.result == 'success' && needs.web.result == 'success' && needs.chart.result == 'success' &&
       needs.image.result == 'success' && needs.e2e.result == 'success' && needs.upgrade.result == 'success' &&
       needs.ha.result == 'success' && needs.scale.result == 'success' &&
