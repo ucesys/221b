@@ -79,8 +79,11 @@ type Config struct {
 	MaxConns int
 	// ListenerHost is a direct address for the connections that must stay
 	// one session, the listener's and the locks', when Host is a pooler in
-	// transaction mode (DB-06). Empty uses Host.
+	// transaction mode (DB-06). Empty uses Host. ListenerPort is its port
+	// (db#12): a pooler and the server it pools often listen on two (6432
+	// and 5432); 0 uses Port.
 	ListenerHost string
+	ListenerPort int
 	// Poll is DefaultPoll unless set.
 	Poll time.Duration
 	// AppName is what pg_stat_activity shows for this replica.
@@ -105,6 +108,9 @@ func (c Config) Validate() error {
 	}
 	if c.Port <= 0 || c.Port > 65535 {
 		return fmt.Errorf("database port %d: give 1 to 65535", c.Port)
+	}
+	if c.ListenerPort < 0 || c.ListenerPort > 65535 {
+		return fmt.Errorf("database listenerPort %d: give 1 to 65535, or 0 for the port", c.ListenerPort)
 	}
 	if (c.ClientCertFile == "") != (c.ClientKeyFile == "") {
 		return errors.New("a database client certificate needs both its certificate and its key")
@@ -133,10 +139,22 @@ func (c Config) Validate() error {
 // IAM reports whether the console signs in with an IAM token.
 func (c Config) IAM() bool { return c.IAMAuth == IAMAWS || c.IAMAuth == IAMGCP }
 
-// dsn is the connection string for one host, in libpq's keyword form. The
-// password is not in it; BeforeConnect reads it.
-func (c Config) dsn(host string) string {
-	kv := []string{"host", host, "port", strconv.Itoa(c.Port), "dbname", c.Name, "user", c.User, "sslmode", c.SSLMode, "connect_timeout", "5"}
+// direct is the address of the connections that must stay one session.
+func (c Config) direct() (string, int) {
+	host, port := c.ListenerHost, c.ListenerPort
+	if host == "" {
+		host = c.Host
+	}
+	if port == 0 {
+		port = c.Port
+	}
+	return host, port
+}
+
+// dsn is the connection string for one address, in libpq's keyword form.
+// The password is not in it; BeforeConnect reads it.
+func (c Config) dsn(host string, port int) string {
+	kv := []string{"host", host, "port", strconv.Itoa(port), "dbname", c.Name, "user", c.User, "sslmode", c.SSLMode, "connect_timeout", "5"}
 	if c.CAFile != "" {
 		kv = append(kv, "sslrootcert", c.CAFile)
 	}
@@ -219,15 +237,12 @@ func Open(ctx context.Context, cfg Config, log *slog.Logger) (*DB, error) {
 	}
 	d := newDB(cfg, log)
 	var err error
-	if d.pool, err = d.open(ctx, cfg.Host, int32(cfg.MaxConns)); err != nil {
+	if d.pool, err = d.open(ctx, cfg.Host, cfg.Port, int32(cfg.MaxConns)); err != nil {
 		return nil, err
 	}
-	direct := cfg.ListenerHost
-	if direct == "" {
-		direct = cfg.Host
-	}
 	// One session for the listener and a few for the locks held at once.
-	if d.direct, err = d.open(ctx, direct, 4); err != nil {
+	host, port := cfg.direct()
+	if d.direct, err = d.open(ctx, host, port, 4); err != nil {
 		d.pool.Close()
 		return nil, err
 	}
@@ -252,8 +267,9 @@ func newDB(cfg Config, log *slog.Logger) *DB {
 	return &DB{cfg: cfg, log: log, subs: map[string][]func(){}, done: make(chan struct{}), conns: map[*trackedConn]struct{}{}, dialing: map[uint64]context.CancelFunc{}}
 }
 
-func (d *DB) open(ctx context.Context, host string, max int32) (*pgxpool.Pool, error) {
-	pc, err := pgxpool.ParseConfig(d.cfg.dsn(host))
+// open makes a pool of connections to host:port.
+func (d *DB) open(ctx context.Context, host string, port int, max int32) (*pgxpool.Pool, error) {
+	pc, err := pgxpool.ParseConfig(d.cfg.dsn(host, port))
 	if err != nil {
 		return nil, fmt.Errorf("the database settings: %w", err)
 	}

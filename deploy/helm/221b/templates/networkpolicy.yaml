@@ -90,6 +90,12 @@ spec:
     - ports:
         - port: {{ .Values.database.external.port }}
           protocol: TCP
+        {{- $lp := int (.Values.database.external.listenerPort | default 0) }}
+        {{- if and .Values.database.external.listenerHost $lp (ne $lp (int .Values.database.external.port)) }}
+        # The direct address's own port (listenerPort).
+        - port: {{ $lp }}
+          protocol: TCP
+        {{- end }}
       {{- with .Values.database.external.egressCIDRs }}
       to:
         {{- range . }}

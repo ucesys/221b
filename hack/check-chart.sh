@@ -121,7 +121,7 @@ render_db k8s-console --set clusterName=ci --set database.mode=bundled --set dat
 echo "--- an external database"
 render_db k8s-console --set clusterName=ci --set replicaCount=2 --set database.mode=external --set database.external.host=pg.example.com \
   --set database.external.passwordSecret.name=pg --set database.external.caSecret=pg-ca --set database.external.port=6432 \
-  --set database.external.listenerHost=pg-direct.example.com | tee "$WORK/chart-db-external.yaml" | validate
+  --set database.external.listenerHost=pg-direct.example.com --set database.external.listenerPort=5432 | tee "$WORK/chart-db-external.yaml" | validate
 refused() { ! helm template k8s-console "$CHART" --namespace consoles --set clusterName=ci "$@" > /dev/null 2>&1; }
 fail=0
 check() {
@@ -185,6 +185,8 @@ database_modes() {
     grep -A1 'name: DB_VOLUME_SIZE' "$d" | has '"10Gi"' && ! has 'DB_VOLUME_SIZE' < "$ext" &&
     render_db k8s-console --set clusterName=ci --set database.mode=external --set database.external.host=h --set database.external.volumeSize=100Gi | grep -A1 'name: DB_VOLUME_SIZE' | has '"100Gi"' &&
     grep -A1 'name: DB_LISTENER_HOST' "$ext" | has '"pg-direct.example.com"' &&
+    # Its own port (db#12), in the network policy too; none without it.
+    grep -A1 'name: DB_LISTENER_PORT' "$ext" | has '"5432"' && netpol "$ext" | has 'port: 5432$' && ! has 'DB_LISTENER_PORT' < "$d" &&
     grep -A3 'secretName: pg$' "$ext" | has 'path: password' && grep -A3 'secretName: pg-ca$' "$ext" | has 'path: ca.crt' &&
     netpol "$ext" | has 'port: 6432$' &&
     # No value starts a console without its database (DB-02; DB-67 is

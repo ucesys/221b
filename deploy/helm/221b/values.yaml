@@ -745,8 +745,13 @@ database:
     # Most connections all the console's replicas open between them.
     maxConnections: 20
     # A direct address for the listener and the locks when host is a pooler
-    # in transaction mode (PgBouncer), which keeps neither.
+    # in transaction mode (PgBouncer), which keeps neither; and its port,
+    # where the server listens on another than the pooler (PgBouncer on
+    # 6432 before PostgreSQL on 5432; 0 is port). With listenerHost set,
+    # the console prepares no named statement through the pooler, so any
+    # PgBouncer version in transaction mode works.
     listenerHost: ""
+    listenerPort: 0
     # The database's addresses, for the network policy. Empty allows any
     # address on the port.
     egressCIDRs: []

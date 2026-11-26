@@ -203,6 +203,10 @@ spec:
             - name: DB_LISTENER_HOST
               value: {{ . | quote }}
             {{- end }}
+            {{- if and $e.listenerHost $e.listenerPort }}
+            - name: DB_LISTENER_PORT
+              value: {{ $e.listenerPort | quote }}
+            {{- end }}
             - name: DB_POLL_INTERVAL
               value: {{ .Values.database.pollInterval | quote }}
             {{- with $e.volumeSize }}

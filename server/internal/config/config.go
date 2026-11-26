@@ -248,6 +248,7 @@ func Parse(args []string) (Config, error) {
 	fs.StringVar(&c.Database.ClientKeyFile, "db-client-key-file", env("DB_CLIENT_KEY_FILE", ""), "the client certificate's key")
 	fs.IntVar(&c.Database.MaxConns, "db-max-connections", envInt("DB_MAX_CONNECTIONS", 10), "most connections this replica opens to the database")
 	fs.StringVar(&c.Database.ListenerHost, "db-listener-host", env("DB_LISTENER_HOST", ""), "direct address of the database for the listener and the locks, when -db-host is a pooler in transaction mode (empty: -db-host)")
+	fs.IntVar(&c.Database.ListenerPort, "db-listener-port", envInt("DB_LISTENER_PORT", 0), "the port of -db-listener-host, where the server listens on another port than the pooler (0: -db-port)")
 	fs.StringVar(&c.DatabaseVolume, "db-volume-size", env("DB_VOLUME_SIZE", ""), "the size of the database's volume, a Kubernetes quantity such as 10Gi: the knowledge index warns at 80 % of it (empty: not known)")
 	fs.DurationVar(&c.Database.Poll, "db-poll-interval", envDuration("DB_POLL_INTERVAL", db.DefaultPoll), "how often a replica looks for changes other replicas made, besides being told")
 	// The release that runs the console, which names every ConfigMap of

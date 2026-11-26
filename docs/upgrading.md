@@ -102,6 +102,7 @@ The objects that are not the chart's (connections, accounts, Sherlock's key, ses
   - **An alert attached by 0.13.2 whose key was scrubbed** (a pod named `sk-…`, `ghp_…`) or cut past 300 characters may be attached once more after the upgrade: such keys are now kept as the alert names them (casework#12, issues#5).
   - **A later finding on a merged case's object opens a case of its own** when the merge went to a case about another object (casework#13), where 0.13.2 counted it on the target.
 - **An agent on Auto on a provider with prices may reach its caps sooner** (ai#3): a model Auto picks other than the provider's default model is now counted at its own listed price when that is higher than the provider's (Opus on a provider priced at Haiku's), or at the highest listed price when it is not a listed Claude model (another tier of an in-house provider with prices). The provider's own price still counts for its default model, and a provider with no prices counts as before. Look at Administration › AI › Spend after the upgrade; give such a provider no prices, or raise the caps, if the counts are too high for a free in-house model.
+- **New chart value `database.external.listenerPort`** (db#12, `-db-listener-port`): the port of `listenerHost` where the server listens on another port than the pooler (PgBouncer on 6432 before PostgreSQL on 5432). 0, the default, is `port`, as before; the network policy allows it too when set.
 
 ## 0.13.2 (2026-11-25)
 
