@@ -934,7 +934,10 @@ func CloseCase(r *Case, by Person, outcome Outcome, explanation string, now time
 	if outcome != OutcomeDuplicate {
 		r.DuplicateOf = 0
 	}
-	// Merged is closed as a duplicate by MergeCase only (CF-119).
+	// MergedInto is set by Tx.Merge alone (CF-119), after it closes the
+	// case through closeDuplicate and so through here: it must stay after
+	// the call, or every merged case is saved with MergedInto 0
+	// (TestMergeIntoACaseCF119 reads it).
 	r.MergedInto = 0
 	if outcome != OutcomeKnownIssue {
 		r.KnownIssue, r.MatchConfidence = "", 0
