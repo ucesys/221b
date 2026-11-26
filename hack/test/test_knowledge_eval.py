@@ -110,6 +110,8 @@ class Console:
             form = urllib.parse.parse_qs(body)
             if self.signin_status == 429:
                 return self.page(429, "Too many attempts. Wait a minute and try again.")
+            if self.signin_status == 404:
+                return 404, [("Content-Type", "text/plain; charset=utf-8")], "local sign-in is off\n"
             if c.get("221b_form") != FORM or form.get("form") != [FORM]:
                 return self.page(403, "That sign-in did not come from this console. Try again from this page.")
             if form.get("password") != [self.password]:
@@ -224,6 +226,20 @@ class KnowledgeEval(unittest.TestCase):
         p = self.run_script(c.url, env={"CONSOLE_USER": "ann@example.com"}, stdin=PASSWORD + "\n")
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("| Hybrid | 1 of 1 | 100 % |", p.stdout)
+
+    # hack#11: a refused sign-in says what the console said.
+    def test_a_refused_sign_in_says_why(self):
+        for kw, stdin, want in (
+                ({"signin_status": 429}, PASSWORD, ["429", "Too many attempts. Wait a minute and try again."]),
+                ({}, "a wrong password", ["401", "You cannot sign in."]),
+                ({"signin_status": 404}, PASSWORD, ["404", "local sign-in is off"])):
+            c = self.console(**kw)
+            p = self.run_script(c.url, env={"CONSOLE_USER": "ann@example.com"}, stdin=stdin)
+            self.assertNotEqual(p.returncode, 0, p.stdout)
+            for w in want:
+                self.assertIn(w, p.stderr, kw)
+            self.assertNotIn("Traceback", p.stderr)
+            self.assertNotIn(PASSWORD, p.stdout + p.stderr)
 
     def test_a_cookie_measures(self):
         c = self.console()

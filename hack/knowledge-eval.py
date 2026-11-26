@@ -24,6 +24,7 @@ path is the item's path in its source or its address, or the end of either;
 heading, optional, a long document's section (the end of its heading path).
 Lines that start with # are left out.
 """
+import html
 import http.cookiejar
 import json
 import os
@@ -137,10 +138,16 @@ class Console:
         if not form:
             m = re.search(r'name="form" value="([^"]+)"', page)
             form = m.group(1) if m else ""
-        self.req("POST", "/signin", {"email": user, "password": password, "form": form}, form=True)
+        st, page = self.req("POST", "/signin", {"email": user, "password": password, "form": form}, form=True)
+        if st != 303:
+            # The console's page again, with why (auth.go, renderSignIn),
+            # or a line of text (sign-in off).
+            m = re.search(r'class="si-error"[^>]*>(.*?)</p>', page, re.S)
+            why = html.unescape(m.group(1)) if m else page.strip().splitlines()[0][:200] if page.strip() else ""
+            sys.exit("signing in as %s failed: the console answered %s%s" % (user, st, ": " + why.strip() if why.strip() else ""))
         st, _ = self.req("GET", "/api/v1/me")
         if st != 200:
-            sys.exit("signing in as %s failed (%s)" % (user, st))
+            sys.exit("signing in as %s failed: the console took the password, then answered %s for the session" % (user, st))
 
 
 def redirected(location):

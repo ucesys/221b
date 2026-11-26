@@ -98,6 +98,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **The log no longer carries the v1 Endpoints deprecation warning at every watch** (kube-cut-6); other warnings of the API server are still logged.
 - **CPU and memory in use of other pods or nodes, all at zero, are a change** (kube-cut-7): two readings were compared by value alone, so new pods reading zero in place of others left the browsers unchanged.
 - `hack/knowledge-eval.py` refuses `CONSOLE_COOKIE` and `CONSOLE_USER` together (hack#9). With both, the fixed cookie kept the sign-in's own cookies off, so a stale cookie failed the sign-in as *401*, and another person's valid cookie measured as that person whatever password was given, without a word.
+- `hack/knowledge-eval.py` says why a sign-in was refused (hack#11): every refusal read *failed (401)*, the answer of `/api/v1/me` without a session, so a lockout (429) read as a wrong password and invited more tries, and a form-token refusal (403) or a console without local sign-in (404) looked the same. The status and the console's own message are now printed.
 
 ### Security
 
