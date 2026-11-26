@@ -356,6 +356,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **A nested list stays under its item** (web-lib-cut-13): sub-points indented under a numbered step were run into the step's text (*Check the node: - its conditions - its taints*), and indented bullets became items of the outer list. They now render as a list inside the item.
 - **A diff against an empty text counts no line on that side** (web-lib-cut-16): a script's first version, or an agent's prompt compared with none, showed one removed empty line and `@@ -1,1 …`.
 - **Two console tabs in different areas no longer rewrite the last area to each other for ever** (web-lib#5): one tab in Cases and one on a cluster tab (or, for a SuperAdmin, one in Automation) each wrote its area back when the other's arrived, so both re-rendered every table without end. A tab now writes the area only when it moves.
+- **One failed who-am-I request no longer removes AIOps and reporting until a reload** (CS-01, web-lib#9): when the issue service's answer failed once as a page loaded (the database away, the leader moving), the console took it as off for good: an Admin had no AIOps area, and nobody had *Report a problem*, *My cases* or Sherlock's *Report this*, though `docs/database.md` says nothing has to be reloaded. It is now asked again every 30 seconds until it answers.
 
 ### Security
 

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { call } from '../api/call'
 import type { IssueMe, OpKnown } from '../api/issues'
 import type { Me } from '../api/types'
-import { casesAccess, forgetSharedForTests, inboxOrder, knownDrafts, knownPending, knownReopened, mayReport, useShared } from './cases'
+import { casesAccess, forgetSharedForTests, inboxOrder, ISSUE_ME_RETRY, knownDrafts, knownPending, knownReopened, mayReport, setIssueMeForTests, useIssueMe, useShared } from './cases'
 
 const me = (over: Partial<Me> = {}): Me => ({ mode: 'oidc', user: { subject: 's', username: 'ann' }, admin: false, roles: ['viewer'], method: 'oidc', sessionIdleSeconds: 0, ...over })
 const im = (over: Partial<IssueMe> = {}): IssueMe => ({ person: { id: 'ann' }, report: false, operator: false, admin: false, company: '', reportURL: '/report', ...over })
@@ -138,5 +138,56 @@ describe('the shared lists read in the background (P3-01, web-lib#3)', () => {
     await call('/api/v1/a')
     await call('/api/v1/b', {}, true)
     expect(marked).toEqual([false, true])
+  })
+})
+
+describe('who the issue service sees, asked again after a failure (web-lib#9)', () => {
+  afterEach(() => {
+    setIssueMeForTests(null, false)
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  const serveMe = (statuses: number[]) => {
+    const asked: number[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => {
+        const status = statuses[Math.min(asked.length, statuses.length - 1)]!
+        asked.push(status)
+        return Promise.resolve(new Response(status === 200 ? JSON.stringify(im({ operator: true })) : '{"error":"The database is unavailable."}', { status }))
+      }),
+    )
+    return asked
+  }
+
+  it('asks again while the page shows it, after the database or the leader was away', async () => {
+    vi.useFakeTimers()
+    setIssueMeForTests(null, false)
+    const asked = serveMe([503, 200])
+    const h = renderHook(() => useIssueMe())
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(h.result.current).toBeNull()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ISSUE_ME_RETRY)
+    })
+    expect(asked).toEqual([503, 200])
+    expect(h.result.current?.operator).toBe(true)
+    h.unmount()
+  })
+
+  it('takes a 404 (the service is off) as the answer', async () => {
+    vi.useFakeTimers()
+    setIssueMeForTests(null, false)
+    const asked = serveMe([404])
+    const h = renderHook(() => useIssueMe())
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ISSUE_ME_RETRY * 3)
+    })
+    expect(asked).toEqual([404])
+    expect(h.result.current).toBeNull()
+    h.unmount()
   })
 })

@@ -15,6 +15,11 @@ let issueMeAsked = false
 let issueMeSettled = false
 const meListeners = new Set<() => void>()
 
+let issueMeRetry: ReturnType<typeof setTimeout> | undefined
+
+/** How long after a failed who-am-I the issue service is asked again, while a page shows what it allows. */
+export const ISSUE_ME_RETRY = 30_000
+
 function askIssueMe() {
   if (issueMeAsked) return
   issueMeAsked = true
@@ -26,9 +31,19 @@ function askIssueMe() {
       issueMeSettled = true
       for (const fn of meListeners) fn()
     },
-    () => {
+    (err: unknown) => {
       issueMeSettled = true
       for (const fn of meListeners) fn()
+      // Off (404) or refused, the answer stands. Unreachable, the database
+      // or the leader away (5xx): asked again while a page shows it, so
+      // nothing has to be reloaded once the cause has cleared (web-lib#9).
+      if (err instanceof CallError && err.status >= 400 && err.status < 500) return
+      issueMeAsked = false
+      clearTimeout(issueMeRetry)
+      issueMeRetry = setTimeout(() => {
+        issueMeRetry = undefined
+        if (meListeners.size > 0) askIssueMe()
+      }, ISSUE_ME_RETRY)
     },
   )
 }
@@ -57,6 +72,8 @@ const readSettled = () => issueMeSettled
 
 /** For tests: says who the issue service sees, or forgets it. */
 export function setIssueMeForTests(m: IssueMe | null, asked = m !== null): void {
+  clearTimeout(issueMeRetry)
+  issueMeRetry = undefined
   issueMe = m
   issueMeAsked = asked
   issueMeSettled = asked
