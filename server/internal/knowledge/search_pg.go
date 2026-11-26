@@ -271,6 +271,19 @@ func (s *Service) searchModes(ctx context.Context, query, kind string, limit int
 	return out, nil
 }
 
+// onlyWikiKind is the one kind of the wiki's, page or excerpt, kinds
+// ask for without the other; "" for both, or neither.
+func onlyWikiKind(kinds []string) string {
+	page, excerpt := slices.Contains(kinds, "page"), slices.Contains(kinds, "excerpt")
+	switch {
+	case page && !excerpt:
+		return "page"
+	case excerpt && !page:
+		return "excerpt"
+	}
+	return ""
+}
+
 // findPG is the search for people over the index in the database (KN-35,
 // KN-53): the pages and excerpts it ranks, and the records ranked among
 // themselves, merged by their ranks; each source item's best excerpt only.
@@ -286,6 +299,16 @@ func (s *Service) findPG(ctx context.Context, query string, kinds []string, limi
 	wiki, err := s.searchPG(ctx, query, "", MaxFindHits)
 	if err != nil {
 		return out, err
+	}
+	// One kind of the wiki asked for alone is searched by itself, so the
+	// other kind's best hits hide none of it; the other is counted from
+	// the search of both (knowledge-cut-1).
+	var others []Hit
+	if only := onlyWikiKind(kinds); only != "" {
+		if own, err := s.searchPG(ctx, query, only, MaxFindHits); err == nil {
+			others = slices.DeleteFunc(wiki, func(h Hit) bool { return h.Kind == only })
+			wiki = own
+		}
 	}
 	// The records, ranked among themselves as the wiki's search ranks.
 	recs := NewIndex(nil, nil, 0, time.Time{}).Find(query, nil, MaxFindHits, records).Hits
@@ -316,6 +339,9 @@ func (s *Service) findPG(ctx context.Context, query string, kinds []string, limi
 		}
 		return a.h.Title < b.h.Title
 	})
+	for _, h := range others {
+		out.Counts[h.Kind]++
+	}
 	for _, r := range all {
 		out.Counts[r.h.Kind]++
 		if len(out.Hits) >= limit || (len(kinds) > 0 && !slices.Contains(kinds, r.h.Kind)) {

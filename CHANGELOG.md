@@ -296,6 +296,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **The Wiki's search and Mycroft's search end with their request** (KN-53, knowledge-cut-15): both searched the index in the database on a context of their own, so a search a person gave up on, or a browser closed, kept a database connection for up to its 10 seconds and its embedding call.
 - **The search's measure reads a question's source as typed** (KN-60, knowledge-cut-16): a source named by its id with a space or a capital (` docs`, `Docs`) never matched, so its question counted as not found by every way of searching.
 - **Excluding an item Mycroft never had removes it from the search** (KN-45, knowledge-cut-18): an item whose drafting failed (it is read again next time, its hash let go) kept its excerpt when it was excluded, so the agents still quoted it.
+- **Mycroft's search kept to one kind finds past the other's best hits** (KN-35, knowledge-cut-1): a search for excerpts alone (or pages alone) filtered the best hundred hits of both, so a wiki of many matching pages hid every excerpt, and the counts saw only those hundred. One kind asked for alone is now searched by itself.
 
 ### Security
 

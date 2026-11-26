@@ -593,3 +593,29 @@ func TestASearchEndsWithItsRequest(t *testing.T) {
 		t.Fatalf("a search for people past its request: %+v", found)
 	}
 }
+
+// knowledge-cut-1: the search for people kept to the excerpts finds an
+// excerpt the hundred best pages would hide.
+func TestASearchForOneKindSeesPastTheOthers(t *testing.T) {
+	d := dbtest.Open(t)
+	store := NewMemoryStore()
+	leader := pgReplica(t, d, store, true)
+	changes := []Change{excerptFile("documents:notes.md", "Notes", "A note on the backup of the shop, once.")}
+	for i := range 120 {
+		p := Page{Path: fmt.Sprintf("pages/runbook/backup-%03d.md", i), Title: fmt.Sprintf("Backup %d", i), Kind: "runbook",
+			Body: fmt.Sprintf("The backup of the shop's backup %d: backup, backup, backup of the shop.", i)}
+		changes = append(changes, Change{Path: p.Path, Body: p.Format()})
+	}
+	changes = append(changes, Change{Path: ManifestPath, Body: newManifest().encode()})
+	if err := store.Write(ctx, changes, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := leader.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	leader.Wait()
+	found := leader.FindContext(ctx, "backup of the shop", []string{"excerpt"}, 10, nil)
+	if len(found.Hits) != 1 || found.Hits[0].Title != "Notes" || found.Counts["excerpt"] != 1 {
+		t.Fatalf("the excerpts alone: %d hits, counts %v", len(found.Hits), found.Counts)
+	}
+}
