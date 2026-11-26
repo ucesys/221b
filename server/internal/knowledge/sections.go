@@ -101,14 +101,29 @@ func cutSections(text string) []section {
 	blocks := blocksOf(text)
 	var out []section
 	group(blocks, nil, &out)
-	// Anchors unique in the document.
-	seen := map[string]int{}
+	// Anchors unique in the document: a repeated one numbered, past any
+	// a heading of its own took ("Notes", "Notes", "Notes 2":
+	// knowledge-cut-3).
+	taken := map[string]bool{}
 	for i := range out {
-		a := anchorOf(out[i].Path)
-		seen[a]++
-		if n := seen[a]; n > 1 {
-			a += "-" + strconv.Itoa(n)
+		taken[anchorOf(out[i].Path)] = true
+	}
+	used, seen := map[string]bool{}, map[string]int{}
+	for i := range out {
+		base := anchorOf(out[i].Path)
+		a := base
+		if used[a] {
+			for n := seen[base] + 1; ; n++ {
+				a = base + "-" + strconv.Itoa(n)
+				if !used[a] && !taken[a] {
+					seen[base] = n
+					break
+				}
+			}
+		} else {
+			seen[base] = 1
 		}
+		used[a] = true
 		out[i].Anchor = a
 	}
 	return out

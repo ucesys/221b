@@ -54,3 +54,19 @@ func TestFuzzyWordsCountLetters(t *testing.T) {
 		t.Fatalf("three with a digit: %v", w)
 	}
 }
+
+// knowledge-cut-3: repeated headings ("Notes", "Notes", "Notes 2") give
+// every section an anchor of its own.
+func TestRepeatedHeadingsHaveAnchorsOfTheirOwn(t *testing.T) {
+	doc := "## Notes\n\n" + prose("a", 20<<10) + "## Notes\n\n" + prose("b", 20<<10) + "## Notes 2\n\n" + prose("c", 20<<10)
+	seen := map[string]bool{}
+	for _, s := range cutSections(doc) {
+		if seen[s.Anchor] {
+			t.Fatalf("two sections are %q", s.Anchor)
+		}
+		seen[s.Anchor] = true
+	}
+	if len(seen) != 3 {
+		t.Fatalf("anchors: %v", seen)
+	}
+}
