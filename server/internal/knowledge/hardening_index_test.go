@@ -1,8 +1,11 @@
 package knowledge
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ucesys/221b/server/internal/db/dbtest"
@@ -53,5 +56,69 @@ func TestOneBadDocumentDoesNotStopTheIndex(t *testing.T) {
 	}
 	if hits := leader.Search("restore the backup", "page", 6); len(hits) != 1 || hits[0].Path != page.Path {
 		t.Fatalf("the page after a bad document: %+v", hits)
+	}
+}
+
+// unreadable is a store whose Pull fails while down is set: a Git store
+// whose token expired.
+type unreadable struct {
+	Store
+	down atomic.Bool
+}
+
+func (u *unreadable) Pull(ctx context.Context) (map[string]File, error) {
+	if u.down.Load() {
+		return nil, errors.New("authentication failed")
+	}
+	return u.Store.Pull(ctx)
+}
+
+// knowledge#3: a leader that has not read the wiki yet (its pod
+// rescheduled with an empty disk, the store unreadable) never brings the
+// shared index to its empty copy: the index the last leader built stays,
+// and is brought up to the wiki once this one has read it.
+func TestALeaderThatHasNotReadTheWikiKeepsTheIndex(t *testing.T) {
+	d := dbtest.Open(t)
+	mem := NewMemoryStore()
+	page := Page{Path: "pages/runbook/backups.md", Title: "Backups", Kind: "runbook", Body: "The nightly backup of the shop's database."}
+	if err := mem.Write(ctx, []Change{
+		excerptFile("documents:network.md", "Network", "The database db-3 sits behind the firewall fw-1."),
+		{Path: page.Path, Body: page.Format()},
+		{Path: ManifestPath, Body: newManifest().encode()},
+	}, "test"); err != nil {
+		t.Fatal(err)
+	}
+	old := pgReplica(t, d, mem, true)
+	if err := old.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	old.Wait()
+	if docs, _, err := old.pg.Count(ctx); err != nil || docs != 2 {
+		t.Fatalf("the first leader indexed %d documents: %v", docs, err)
+	}
+	// The new leader starts with an empty disk and cannot read the store.
+	store := &unreadable{Store: mem}
+	store.down.Store(true)
+	leader := pgReplica(t, d, store, true)
+	leader.Start(ctx)
+	leader.kickIndex()
+	leader.Wait()
+	if _, err := leader.SyncIndex(ctx); err == nil {
+		t.Fatal("a leader that has not read the wiki brought the index to its empty copy")
+	}
+	if docs, _, err := leader.pg.Count(ctx); err != nil || docs != 2 {
+		t.Fatalf("a leader that has not read the wiki left %d documents of 2: %v", docs, err)
+	}
+	if hits := leader.Search("firewall", "", 6); len(hits) != 1 {
+		t.Fatalf("the search after it: %+v", hits)
+	}
+	// Once it reads the wiki, it keeps the index.
+	store.down.Store(false)
+	if err := leader.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	leader.Wait()
+	if res, err := leader.SyncIndex(ctx); err != nil || res.Kept != 2 {
+		t.Fatalf("after its read: %+v %v", res, err)
 	}
 }

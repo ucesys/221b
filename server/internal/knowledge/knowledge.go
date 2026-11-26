@@ -275,6 +275,10 @@ type Service struct {
 	store    Store
 	storeFor string
 	pulled   time.Time
+	// fromStore says the copy was read from the store at least once: the
+	// copy on disk alone may be partial or empty, and never stands for
+	// the wiki in the shared index (knowledge#3).
+	fromStore bool
 	// dbStore is the wiki's store in the database (DB-96).
 	dbStore *DBStore
 

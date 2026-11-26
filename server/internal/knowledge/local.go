@@ -159,6 +159,8 @@ func (s *Service) setFiles(ctx context.Context, files map[string]File, mirror bo
 	}
 	s.mu.Lock()
 	s.files, s.manifest, s.pulled = files, m, s.o.Now()
+	// A copy read from the store, not the one on disk (knowledge#3).
+	s.fromStore = s.fromStore || mirror
 	s.mu.Unlock()
 	if mirror {
 		s.mirror(files)

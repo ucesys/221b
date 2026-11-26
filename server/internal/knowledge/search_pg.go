@@ -2,6 +2,7 @@ package knowledge
 
 import (
 	"context"
+	"errors"
 	"math"
 	"slices"
 	"sort"
@@ -34,7 +35,9 @@ func (s *Service) kickIndex() {
 		defer s.bg.Done()
 		for {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-			if _, err := s.SyncIndex(ctx); err != nil {
+			if _, err := s.SyncIndex(ctx); errors.Is(err, errNotReadYet) {
+				s.o.Logger.Debug("the knowledge index waits for the first read of the wiki")
+			} else if err != nil {
 				s.o.Logger.Warn("the knowledge index could not be brought up to the wiki; the next read of the wiki tries again", "err", err)
 			} else if err := s.embedAll(ctx); err != nil {
 				s.o.Logger.Warn("the knowledge index's passages could not all be embedded; the next read of the wiki tries again", "err", err)
@@ -78,8 +81,13 @@ func (s *Service) SyncIndex(ctx context.Context) (IndexSync, error) {
 		sources[x.ID], bySource[x.ID] = true, x
 	}
 	s.mu.RLock()
-	files, m := s.files, s.manifest
+	files, m, read := s.files, s.manifest, s.fromStore
 	s.mu.RUnlock()
+	// A copy never read from the store is no wiki to bring the index to:
+	// an empty one would delete every document (knowledge#3).
+	if !read {
+		return IndexSync{}, errNotReadYet
+	}
 	s.pg.ensureExtensions(ctx)
 	res, err := s.pg.Sync(ctx, docsOf(files, m, bySource), sources)
 	if err == nil && (res.Written > 0 || res.Deleted > 0) {
