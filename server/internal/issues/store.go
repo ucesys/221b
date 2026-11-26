@@ -695,6 +695,30 @@ func (s *Service) save(ctx context.Context, st *state, parts int) error {
 			return err
 		}
 	}
+	// So do the known issues and the settings (issues#7): one that does
+	// not fit writes nothing, rather than fail after the index is saved.
+	type part struct {
+		bit int
+		key string
+		b   []byte
+	}
+	var docs []part
+	for _, p := range []struct {
+		bit int
+		key string
+		fit func() ([]byte, error)
+	}{{saveReports, IndexKey, func() ([]byte, error) { return json.Marshal(&st.index) }},
+		{saveKnown, KnownKey, func() ([]byte, error) { return s.fitKnown(st) }},
+		{saveConfig, ConfigKey, func() ([]byte, error) { return s.fitConfig(&st.config) }}} {
+		if parts&p.bit == 0 {
+			continue
+		}
+		b, err := p.fit()
+		if err != nil {
+			return err
+		}
+		docs = append(docs, part{p.bit, p.key, b})
+	}
 	// The objects made here, until the index that numbers them is saved:
 	// a save that fails after them (another writer saved the index first)
 	// deletes them, so that the retry, which numbers its cases from the
@@ -723,26 +747,17 @@ func (s *Service) save(ctx context.Context, st *state, parts int) error {
 		made = append(made, w.n)
 		w.l.version, w.l.was = v, w.b
 	}
-	type part struct {
-		bit int
-		key string
-		fit func() ([]byte, error)
-	}
-	for _, p := range []part{{saveReports, IndexKey, func() ([]byte, error) { return json.Marshal(&st.index) }},
-		{saveKnown, KnownKey, func() ([]byte, error) { return s.fitKnown(st) }},
-		{saveConfig, ConfigKey, func() ([]byte, error) { return s.fitConfig(&st.config) }}} {
-		if parts&p.bit == 0 {
-			continue
-		}
-		b, err := p.fit()
-		if err != nil {
-			return err
-		}
-		next, err := s.kv.SaveKey(ctx, p.key, b, st.version)
+	for _, p := range docs {
+		next, err := s.kv.SaveKey(ctx, p.key, p.b, st.version)
 		if err != nil {
 			return err
 		}
 		st.version = next
+		// Once the index that numbers them is saved, the cases made are
+		// kept, whatever fails after (issues#7).
+		if p.key == IndexKey {
+			saved = true
+		}
 	}
 	saved = true
 	for _, w := range creates {

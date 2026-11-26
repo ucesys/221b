@@ -1,0 +1,86 @@
+package issues
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/ucesys/221b/server/internal/kv"
+)
+
+// openWithKnown is a change that opens a case and saves the known issues
+// with it, as every routing of a run's findings does.
+func openWithKnown(tx *Tx) error {
+	_, err := tx.Open(operator, Opening{Source: CaseManual, Title: "the shop is slow", Cluster: "prod"})
+	tx.KnownIssues()
+	return err
+}
+
+// everyLineHasItsCase fails when a line of the index has no case object.
+func everyLineHasItsCase(t *testing.T, f *fixture) []Line {
+	t.Helper()
+	// Past what the service keeps of its last read.
+	f.clock.add(time.Minute)
+	lines, err := f.s.Index(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range lines {
+		if _, err := f.s.Report(ctx, operator, l.Number); err != nil {
+			t.Errorf("C-%d is listed and cannot be read: %v", l.Number, err)
+		}
+	}
+	return lines
+}
+
+// failOnce fails the next save of one key with err.
+type failOnce struct {
+	*kv.Memory
+	key  string
+	err  error
+	fail bool
+}
+
+func (f *failOnce) SaveKey(ctx context.Context, key string, b []byte, version string) (string, error) {
+	if f.fail && key == f.key {
+		f.fail = false
+		return "", f.err
+	}
+	return f.Memory.SaveKey(ctx, key, b, version)
+}
+
+// A known-issues or settings save that fails after the index's leaves no
+// case the index lists without its object (issues#7): the known issues
+// are fitted to their limit before anything is written, so ErrFull writes
+// nothing; and once the index is saved, the cases it numbers are kept.
+func TestAFailedKnownIssuesSaveLeavesNoListedCaseWithoutItsObject(t *testing.T) {
+	// The known issues over their limit: nothing is written.
+	f := newFixture(t, Options{Backend: &kv.Memory{}, Cases: &kv.MemoryObjects{}, Limits: Limits{KnownBytes: 8}})
+	if err := f.s.Batch(ctx, openWithKnown); !errors.Is(err, ErrFull) {
+		t.Fatalf("over the known issues' limit: %v", err)
+	}
+	if lines := everyLineHasItsCase(t, f); len(lines) != 0 {
+		t.Errorf("a refused change listed %d cases", len(lines))
+	}
+	// The known issues' save fails after the index's: the case stays.
+	store := &failOnce{Memory: &kv.Memory{}, key: KnownKey, err: errors.New("the API server is away")}
+	f = newFixture(t, Options{Backend: store, Cases: &kv.MemoryObjects{}})
+	store.fail = true
+	if err := f.s.Batch(ctx, openWithKnown); err == nil {
+		t.Fatal("the failed save said nothing")
+	}
+	lines := everyLineHasItsCase(t, f)
+	if len(lines) != 1 {
+		t.Fatalf("listed %d", len(lines))
+	}
+	if err := f.s.Batch(ctx, func(tx *Tx) error {
+		r, err := tx.Case(lines[0].Number)
+		if err == nil {
+			r.Title = "the shop is very slow"
+		}
+		return err
+	}); err != nil {
+		t.Errorf("a later change of the case: %v", err)
+	}
+}
