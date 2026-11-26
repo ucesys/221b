@@ -113,6 +113,8 @@ The objects that are not the chart's (connections, accounts, Sherlock's key, ses
 
 - **Give the offered models their context windows** (ai#7, the provider drawer's new field): an agent whose model is left to Auto is sized for the smallest known window of the models Auto may put it on, and a model whose window is not known is skipped. In Administration › AI › Providers, *Edit…* a provider whose offered models are not Claude's, and give each offered model its window (*Use the listed N* takes the one its endpoint lists; vLLM's `--max-model-len` otherwise). Nothing changes until then. An agent with a fixed model and a window of its own keeps it; one saved by an earlier release with the window of the model it had before (web-api#2) still has it: pick its model again in its drawer, or clear the field, and save.
 
+- **A SuperAdmin's or SuperViewer's tab left open idles out** (P3-01, web-lib#3): the Inbox count's readings kept such a session alive until `auth.sessionMax`; it now ends after `auth.sessionIdle` without use, as everyone else's does. A wall display that must stay signed in needs a longer `auth.sessionIdle`, which applies to every session.
+
 ## 0.13.2 (2026-11-25)
 
 - **The bundled database's image** of this release adds PostgreSQL's `contrib` modules and pgvector (KN-51). It is the same PostgreSQL 18 (18.7); the upgrade rolls the database's pods as any change of image does, and at its first start the primary creates the extensions `pg_trgm` and `vector` in the console's database (`extensions.sh`, run by Patroni). Nothing is migrated by it.

@@ -40,6 +40,8 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 
 - Give the offered models of a provider that is not Claude's their context windows, in the new field of each offered model's row of its drawer (ai#7): until then an agent on Auto is sized as before, a window not known being skipped. See [docs/upgrading.md](docs/upgrading.md).
 
+- A SuperAdmin's or SuperViewer's console tab left open, a wall display too, is now signed out after `auth.sessionIdle` (8 h by default) without use, as everyone else's is (web-lib#3); before, it ran to `auth.sessionMax`. Raise `auth.sessionIdle` if a display must stay signed in.
+
 ### Fixed
 
 - **A test case's credential check finds a password in an HTTP Basic header** (AI-49, scrub#1): `Authorization: Basic <base64 of user:password>` passed the check; a Basic value that decodes to `user:password` with a password that is not a placeholder now fails it.
@@ -381,6 +383,8 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **A start whose session copy is made but whose emptying never ran tries the emptying again** (DB-66, cmd-221b#7): when the database reset the connection just after the copy, before it could say the copy was made, nothing was emptied and no retry was armed, so the copied session Secrets stayed whole until the next start, and a console from before the move (after a rollback) could take up sessions ended since.
 
 - **Mycroft's search no longer sends a pasted token to the embedding provider** (KN-55, cmd-221b#8). With an embedding model chosen, every search's query went to the provider's `/embeddings` as typed, so a bearer token or a provider's key pasted into AIOps › Mycroft's search reached a cloud endpoint. Every text embedded, a query or a passage, is now scrubbed as the agents' text is, and every provider's credential taken out.
+
+- **A SuperAdmin's or SuperViewer's tab left open is signed out after `auth.sessionIdle` again** (P3-01, web-lib#3): the Inbox count in the top bar read the knowledge drafts and page requests every 30 seconds as if the person had asked, and every shared list read on its timer that way until it had loaded once, so the server counted each reading as activity and such a session ran to `auth.sessionMax` (168 h by default); whoever sat down at an unattended desk or a wall display acted with that role. Only the first reading, when a page opens, now counts; the timer's are the page's own, whatever the list's loader passes.
 
 ## 0.13.2 (2026-11-25)
 

@@ -3,7 +3,7 @@
 // is signed in, which the console's pages share.
 import { useCallback, useSyncExternalStore } from 'react'
 import type { Me } from '../api/types'
-import { CallError } from '../api/call'
+import { CallError, inBackground } from '../api/call'
 import { fetchIssueMe, type IssueMe, type OpKnown } from '../api/issues'
 import type { AIOpsTab } from './router'
 
@@ -197,7 +197,8 @@ interface Shared<T> {
   away: boolean
   listeners: Set<() => void>
   timer?: ReturnType<typeof setInterval>
-  load: () => void
+  /** Reads the list; background unless a person opened what shows it. */
+  load: (background?: boolean) => void
   /** Starts the reading with the first listener and stops it with the last. */
   subscribe: (fn: () => void, every: number) => () => void
   snapshot: { value: T | null; error: string; away: boolean }
@@ -208,7 +209,12 @@ const shared = new Map<string, Shared<unknown>>()
 /**
  * A list several parts of the page show (the top bar's count and the
  * Inbox), read once for all of them and again every `every` ms while any
- * shows it; reload reads it at once, after a change.
+ * shows it; reload reads it at once, after a change. Only the first
+ * reading, when a page that shows the list opens, is the person's: the
+ * timer's and the reloads are the page's own (the background header,
+ * P3-01), also before the list has loaded once and from a loader that does
+ * not hand the flag on (inBackground), so a tab left open idles out
+ * (web-lib#3).
  */
 export function useShared<T>(key: string | null, load: (background: boolean) => Promise<T>, every = 30_000): { value: T | null; error: string; away: boolean; reload: () => void } {
   const live = key ? entryFor(key, load) : null
@@ -241,8 +247,9 @@ function entryFor<T>(key: string, load: (background: boolean) => Promise<T>): Sh
     listeners: new Set(),
     snapshot: EMPTY as { value: T | null; error: string; away: boolean },
     subscribe: () => () => undefined,
-    load: () => {
-      load(made.value !== null).then(
+    load: (background = true) => {
+      const reading = background ? inBackground(() => load(true)) : load(false)
+      reading.then(
         (v) => {
           made.value = v
           made.error = ''
@@ -262,8 +269,8 @@ function entryFor<T>(key: string, load: (background: boolean) => Promise<T>): Sh
   made.subscribe = (fn, every) => {
     made.listeners.add(fn)
     if (made.listeners.size === 1) {
-      made.load()
-      made.timer = setInterval(made.load, every)
+      made.load(made.value !== null)
+      made.timer = setInterval(() => made.load(), every)
     }
     return () => {
       made.listeners.delete(fn)

@@ -33,7 +33,26 @@ export function onDatabaseAway(fn: () => void): () => void {
   }
 }
 
+let backgroundDepth = 0
+
+/**
+ * Runs fn with every call() it starts marked as the page's own (the
+ * background header), whatever its caller passes: what a timer reads is no
+ * activity of the person's, so it must not keep a session from idling out
+ * (P3-01, web-lib#3). Only what fn starts synchronously is covered, which is
+ * where a call() sets its headers.
+ */
+export function inBackground<T>(fn: () => T): T {
+  backgroundDepth++
+  try {
+    return fn()
+  } finally {
+    backgroundDepth--
+  }
+}
+
 export async function call<T>(url: string, init: RequestInit = {}, background = false): Promise<T> {
+  background ||= backgroundDepth > 0
   let res: Response
   const headers: Record<string, string> = {
     Accept: 'application/json',
