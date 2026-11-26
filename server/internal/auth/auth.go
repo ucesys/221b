@@ -306,6 +306,12 @@ func asciiFold(a, b string) bool {
 	return true
 }
 
+// SameName says whether a name of auth.admins names a person's username or
+// email as the sign-in matches them: the same but for ASCII case
+// (asciiFold). What else asks who the values name (the installers, CU-21)
+// matches by it, so that both agree (cmd-221b#10).
+func SameName(listed, name string) bool { return asciiFold(listed, name) }
+
 // isAdmin says whether a person manages the console.
 func (s *Service) isAdmin(u User) bool {
 	for _, a := range s.cfg.Admins {

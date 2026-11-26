@@ -253,6 +253,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **Two indexes no query used are gone** (db-cut-4): `case_signals_alert_idx` and `cases_correlation_key_idx` cost every case save and helped no read.
 - **A new case and the counter that numbers it are written together** (CF-20, issues#8, issues#10): on PostgreSQL a new case's row was committed, and listed, before the index that numbers it was saved, so a save that failed in between had to delete it, which could wipe another process's change to it around a leader handover, and when the delete failed too the retry opened a second case for the same report. The row and the counter are now one transaction.
 - **One roll forward signs everyone out once** (DB-66, cmd-221b#6): the "same roll forward" window ran from the rolled-back console's last sign-in, not from the ending, so an old pod still serving after the ending signed someone in "too late", and the next start ended every session again, those made on the upgraded pods included. It now runs from the ending.
+- **The Star us on GitHub dialog matches the installers as sign-in matches the administrators** (CU-21, cmd-221b#10): a SuperAdmin made in the console whose name Unicode-folds to one of `auth.admins` (the Kelvin sign for k) was taken for an installer, shown the dialog and allowed *Never show this again*. The match is now ASCII case alone, as sign-in's.
 
 ### Security
 

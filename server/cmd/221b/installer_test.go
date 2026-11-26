@@ -13,7 +13,7 @@ import (
 // first-run page's is not known; the next test has it.
 func TestTheInstallersAreTheValuesSuperAdmins(t *testing.T) {
 	cfg := auth.Config{
-		Admins:      []string{"ann@example.com", "sub-42"},
+		Admins:      []string{"ann@example.com", "sub-42", "sam@example.com", "kim@example.com"},
 		AdminGroups: []string{"platform"},
 		Lists:       auth.RoleLists{roles.SuperAdmin: {"ldap-admins"}, roles.Admin: {"ops"}},
 		Local: []auth.LocalUser{
@@ -36,6 +36,9 @@ func TestTheInstallersAreTheValuesSuperAdmins(t *testing.T) {
 		{"a local group named as an LDAP role's", auth.Session{Admin: true, Method: "local", User: auth.User{Username: "fay", Groups: []string{"ldap-admins"}}}, false},
 		{"not a SuperAdmin now", auth.Session{Admin: false, Method: "oidc", User: auth.User{Email: "ann@example.com"}}, false},
 		{"a group of another role", auth.Session{Admin: true, Method: "oidc", User: auth.User{Username: "gus", Groups: []string{"ops"}}}, false},
+		// As the sign-in matches auth.admins: ASCII case alone (cmd-221b#10).
+		{"an email with the long s", auth.Session{Admin: true, Method: "local", User: auth.User{Username: "sam", Email: "\u017fam@example.com"}}, false},
+		{"a username with the Kelvin sign", auth.Session{Admin: true, Method: "oidc", User: auth.User{Username: "\u212aim@example.com"}}, false},
 	} {
 		if got := is(c.sess); got != c.want {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)

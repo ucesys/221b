@@ -26,7 +26,10 @@ func installerOf(cfg auth.Config, accounts func() *auth.Accounts) api.Installer 
 		}
 		u := sess.User
 		for _, a := range cfg.Admins {
-			if a != "" && (strings.EqualFold(a, u.Username) || a == u.Subject || (u.Email != "" && strings.EqualFold(a, u.Email))) {
+			// As the sign-in matches them: ASCII case alone, so the long s
+			// or the Kelvin sign in an email made in the console names no
+			// listed administrator (cmd-221b#10).
+			if a != "" && (auth.SameName(a, u.Username) || a == u.Subject || (u.Email != "" && auth.SameName(a, u.Email))) {
 				return true
 			}
 		}
