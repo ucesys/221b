@@ -222,9 +222,10 @@ var SystemActor = Actor{Name: "System", Kind: ActorSystem}
 var SystemPerson = Person{Key: "system", Name: "System", Kind: ActorSystem}
 
 // ActorOf is a person who decided a card as an actor: a standing approval
-// or the console is the system.
+// or the console is the system. The console is told by its kind, never
+// its key: a person may sign in as "system" (cards-cut-4).
 func ActorOf(p Person) Actor {
-	if p.Kind == ActorSystem || p.Key == SystemPerson.Key || strings.HasPrefix(p.Key, "standing:") {
+	if p.Kind == ActorSystem || strings.HasPrefix(p.Key, "standing:") {
 		return Actor{Name: firstNonEmpty(p.Name, SystemActor.Name), Kind: ActorSystem}
 	}
 	return Actor{Name: firstNonEmpty(p.Name, p.Key, "someone"), Kind: ActorPerson}
@@ -395,20 +396,22 @@ func (c Card) Kinds() []string {
 	return out
 }
 
-// Took says whether a person decided the card, or asked for it.
+// Took says whether a person decided the card, or asked for it. What the
+// console decided on its own is nobody's, whatever its key (cards-cut-4).
 func (c Card) Took(key string) bool {
 	if key == "" {
 		return false
 	}
-	if c.Requester != nil && c.Requester.Key == key {
+	by := func(p Person) bool { return p.Key == key && p.Kind != ActorSystem }
+	if c.Requester != nil && by(*c.Requester) {
 		return true
 	}
 	for _, d := range c.Approvals {
-		if d.By.Key == key {
+		if by(d.By) {
 			return true
 		}
 	}
-	return c.Rejection != nil && c.Rejection.By.Key == key
+	return c.Rejection != nil && by(c.Rejection.By)
 }
 
 // decodeArgs reads an action's arguments into v, refusing any field it

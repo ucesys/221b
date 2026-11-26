@@ -171,6 +171,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **A decided proposal's conversation no longer comes back for half a minute** (CF-61, cards-cut-6). An answer of Sherlock saved just as the proposal was decided landed after the decision had deleted the conversation, and stayed until the next sweep. Such a save is now deleted at once.
 - **Slow notification channels no longer keep a standing approval from approving** (WC-13, cards-cut-7). The announcement and the standing approvals shared one 2-minute budget: channels that did not answer (15 seconds each, up to ten) used it up, and the card waited for a person. Each now has its own.
 - **A standing approval turned off just as a card arrives approves nothing** (WC-13, cards-cut-9). It was read, found to cover the card, and then took its slot from the record as saved by then, without looking again: one turned off or narrowed between the two still approved the card. Whether it covers the card is now decided again as the slot is taken.
+- **A person who signs in as `system` is a person** (CF-35, cards-cut-4). What they approved or rejected showed as the console's (*System*), and the changes the console rejected on its own (a case closed) listed as theirs under *Mine*. The console is now told by its kind, never by that key.
 
 ### Security
 
