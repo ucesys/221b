@@ -178,6 +178,8 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **A restore counts the proposed changes it keeps** (WC-18, cards-cut-1). It counted every change of the backup it added, while the database keeps only the newest 500 decided ones: a backup with more said it restored them all. It now counts those kept, and a note says how many older ones were left out.
 - **The audit record of a card's Automation parameters names each node's change** (WC-12, cards-cut-3). It listed the fleet's values alone, though the card's plan and its apply changed per-node values too.
 
+- **A list of cases no longer gives its alerts a made-up time** (issues#11): each alert attached to a case in `GET /api/issues/v1/reports` read `"at":"0001-01-01T00:00:00Z"`. A list row names an alert by its cluster and key alone; the case itself gives when, by whom and why it was attached.
+
 ### Security
 
 - **A password under a secret-named parent key no longer reaches the Claude API** (P5-03, scrub#10): in `auth:\n  rootPassword: …` (a chart's values in a ConfigMap) and `{"auth": {"password": "…"}}` (a JSON log line) the scrubber took the child key, or the `{`, for the parent's value and kept the password. A pair's value now stays on its key's line and is no object, so the inner pair is scrubbed on its own.

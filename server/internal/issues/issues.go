@@ -330,12 +330,13 @@ type Case struct {
 // Signal is an alert attached to a case as its evidence (CF-117): the
 // alert by its cluster and key, its name and object as they were, when
 // and by whom it was attached, and why ("same node", "merged from C-14").
+// A list row names it by its cluster and key alone, without a time.
 type Signal struct {
 	Cluster string    `json:"cluster"`
 	Key     string    `json:"key"`
 	Name    string    `json:"name,omitempty"`
 	Object  string    `json:"object,omitempty"`
-	At      time.Time `json:"at"`
+	At      time.Time `json:"at,omitzero"`
 	ByKey   string    `json:"byKey,omitempty"`
 	By      string    `json:"by,omitempty"`
 	Why     string    `json:"why,omitempty"`

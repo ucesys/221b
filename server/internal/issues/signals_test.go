@@ -62,3 +62,36 @@ func TestAReporterSeesNoAlertsNorCorrelationKey(t *testing.T) {
 		t.Errorf("an operator reads %s", body)
 	}
 }
+
+// A list row names a case's alerts by their cluster and key alone, as the
+// index keeps them: with no made-up time (issues#11). The report itself
+// gives each with when it was attached.
+func TestAListRowsAlertsHaveNoMadeUpTime(t *testing.T) {
+	f := newFixture(t, Options{})
+	rec, err := f.s.Submit(ctx, alice, Submission{Text: "the shop is down"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.Batch(ctx, func(tx *Tx) error {
+		r, err := tx.Case(rec.Report.Number)
+		if err != nil {
+			return err
+		}
+		AttachSignal(r, Signal{Cluster: "prod", Key: "pod:shop/web-1", Why: "same node"}, tx.Now())
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h := f.s.Handler(func(*http.Request) (Caller, bool) { return operator, true })
+	get := func(path string) string {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		return w.Body.String()
+	}
+	if body := get("/api/issues/v1/reports?scope=all"); strings.Contains(body, "0001-01-01") || !strings.Contains(body, `"signals":[{"cluster":"prod","key":"pod:shop/web-1"}]`) {
+		t.Errorf("the list row %s", body)
+	}
+	if body := get("/api/issues/v1/reports/1"); !strings.Contains(body, `"at":"2026-11-05T09:00:00Z"`) {
+		t.Errorf("the report %s", body)
+	}
+}
