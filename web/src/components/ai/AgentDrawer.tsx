@@ -578,10 +578,20 @@ export function ContextLine({ agent }: { agent: AgentView }) {
     )
   const total = f.instructions + f.tools
   const whole = f.whole.instructions + f.whole.tools
-  const of = f.window ? ` of ${agent.model}’s ${tokensText(f.window)} (${Math.round((100 * total) / f.window)}%)` : ''
+  // An agent on Auto is sized for the smallest window of the models Auto may put it on, set on its provider; it has no field of its own (web-api-cut-5).
+  const auto = agent.settings.model === AUTO && !agent.autoNoTier
+  const pct = f.window ? ` (${Math.round((100 * total) / f.window)}%)` : ''
+  const of = !f.window ? '' : auto ? ` of ${tokensText(f.window)}, the smallest window of the models Auto may pick${pct}` : ` of ${agent.model}’s ${tokensText(f.window)}${pct}`
   const parts = [`Instructions and tools: ${sizeText(f)}${of}.`]
   const tone = !f.compact && f.window && whole > f.share * f.window ? 'warn' : undefined
-  if (!f.window) parts.push(agent.defaultModel ? 'The model’s context window is not known: set it on its provider, in Administration › AI › Providers.' : 'The model’s context window is not known: set it above.')
+  if (!f.window)
+    parts.push(
+      auto
+        ? 'The context windows of the models Auto may pick are not known: set them on its provider, in Administration › AI › Providers.'
+        : agent.defaultModel || agent.autoNoTier
+          ? 'The model’s context window is not known: set it on its provider, in Administration › AI › Providers.'
+          : 'The model’s context window is not known: set it above.',
+    )
   if (agent.id === 'sherlock') {
     if (f.compact && f.mode === 'always') parts.push(`Sherlock answers in its compact form, as chosen; its whole form is ${sizeText(f.whole)}.`)
     else if (f.compact) parts.push(`Its whole form, ${sizeText(f.whole)}, takes more than ${Math.round(f.share * 100)}% of the context, so Sherlock answers in its compact form.`)

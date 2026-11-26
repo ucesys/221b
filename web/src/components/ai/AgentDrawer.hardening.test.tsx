@@ -372,3 +372,18 @@ describe('the effort’s hint (web-api-cut-6)', () => {
     expect(hint(gateway({ id: 'vllm', resolved: { kind: 'openai', endpoint: 'http://a5000:8000/v1' } }))).toContain('Low turns the model’s thinking off')
   })
 })
+
+describe('the context line of an agent on Auto (web-api-cut-5, web-components-cut-8)', () => {
+  const footprint = { instructions: 3000, tools: 1000, toolCount: 10, whole: { instructions: 3000, tools: 1000, toolCount: 10 }, compact: false, mode: '' as const, share: 0.5 }
+  it('names the smallest window of the models Auto may pick, and where to set them', () => {
+    const ov = overviewOf([anthropic()])
+    let d = open(agentOf({ settings: { model: 'auto' }, model: 'auto', defaultModel: false, footprint: { ...footprint, window: 16384 } }), ov)
+    const line = within(d).getByTestId('agent-context-line').textContent!
+    expect(line).toContain('of 16,384 tokens, the smallest window of the models Auto may pick (24%)')
+    expect(line).not.toContain('auto’s')
+    cleanup()
+    d = open(agentOf({ settings: { model: 'auto' }, model: 'auto', defaultModel: false, footprint: { ...footprint, window: 0 } }), ov)
+    expect(within(d).getByTestId('agent-context-line').textContent).toContain('set them on its provider, in Administration › AI › Providers')
+    expect(within(d).getByTestId('agent-context-line').textContent).not.toContain('set it above')
+  })
+})
