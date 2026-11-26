@@ -100,14 +100,21 @@ func (s *Service) Export(ctx context.Context, seal func(string) string) (map[str
 			return nil, err
 		}
 		if key == ProvidersKey {
-			var ps struct {
-				DefaultName string           `json:"defaultName,omitempty"`
-				List        []map[string]any `json:"list,omitempty"`
-			}
-			if err := json.Unmarshal(b, &ps); err != nil {
+			// Only the list is rewritten, with the credentials: every other
+			// field of the document is kept as it is (the classifier, the
+			// default provider's offered models, its window, the limits;
+			// ai#5).
+			var doc map[string]json.RawMessage
+			if err := json.Unmarshal(b, &doc); err != nil {
 				return nil, err
 			}
-			for _, p := range ps.List {
+			var list []map[string]any
+			if raw, ok := doc["list"]; ok {
+				if err := json.Unmarshal(raw, &list); err != nil {
+					return nil, err
+				}
+			}
+			for _, p := range list {
 				if id, _ := p["id"].(string); id != "" && s.KeysFor(id).Info().Set {
 					if k := s.KeysFor(id); k.Fixed() {
 						p["credential"] = clusters.Placeholder
@@ -116,10 +123,17 @@ func (s *Service) Export(ctx context.Context, seal func(string) string) (map[str
 					}
 				}
 			}
+			if list != nil {
+				var buf bytes.Buffer
+				enc := json.NewEncoder(&buf)
+				enc.SetEscapeHTML(false)
+				_ = enc.Encode(list)
+				doc["list"] = bytes.TrimSpace(buf.Bytes())
+			}
 			var buf bytes.Buffer
 			enc := json.NewEncoder(&buf)
 			enc.SetEscapeHTML(false)
-			_ = enc.Encode(ps)
+			_ = enc.Encode(doc)
 			b = bytes.TrimSpace(buf.Bytes())
 		}
 		out[key] = b

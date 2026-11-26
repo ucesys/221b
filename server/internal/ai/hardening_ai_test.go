@@ -338,3 +338,35 @@ func TestAnInvalidWindowSavesNothingOfTheDefaultProvider(t *testing.T) {
 		t.Fatalf("the refused save changed the provider: %s at $%v", after.Model, after.PriceIn)
 	}
 }
+
+// ai#5: a backup keeps every setting of the providers' document: Auto's
+// classifier, the default provider's offered models and tiers, the
+// default made, its window and the providers' limits, not only the list.
+func TestABackupKeepsTheWholeProvidersDocument(t *testing.T) {
+	w := setup(t, nil)
+	ctx := context.Background()
+	classifierFake(t, w)
+	def, _ := w.ai.ProviderOf(ctx, DefaultProvider)
+	def.Offered, def.OfferedChosen, def.ContextWindow = []auto.Offered{{Model: auto.Haiku, Tier: auto.Light}, {Model: auto.Opus, Tier: auto.Strong}}, true, 150_000
+	if err := w.ai.SaveProvider(ctx, def, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.ai.SetLimits(ctx, Limits{DailyUSD: 20, MonthlyUSD: 200, Providers: map[string]sherlock.Caps{"a5000": {DailyUSD: 3}}}); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := w.ai.Export(ctx, func(string) string { return "sealed" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	w2 := setup(t, nil)
+	if err := w2.ai.Import(ctx, keys); err != nil {
+		t.Fatal(err)
+	}
+	ps := w2.ai.read(ctx).providers
+	if ps.ClassifierID != "a5000" || !ps.DefaultOfferedChosen || len(ps.DefaultOffered) != 2 || ps.DefaultWindow != 150_000 || ps.Limits["a5000"].DailyUSD != 3 || ps.DefaultTested == nil && def.Tested != nil {
+		t.Fatalf("restored: classifier %q, offered %v %+v, window %d, limits %+v", ps.ClassifierID, ps.DefaultOfferedChosen, ps.DefaultOffered, ps.DefaultWindow, ps.Limits)
+	}
+	if len(ps.List) != 1 || ps.List[0].ID != "a5000" || ps.List[0].Tested == nil {
+		t.Fatalf("the list restored: %+v", ps.List)
+	}
+}

@@ -220,6 +220,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **Choosing Auto's classifier is checked in the save** (AI-45, ai-cut-5): the provider was checked against a read up to three seconds old and the id then written unchecked, so a provider removed or changed on another replica a moment before could be made the classifier.
 - **A model no longer offered can no longer be set anew by a save that crossed another** (AI-57, ai-cut-4): an agent's save may keep a model or floor its provider stopped offering, and whether it kept it was judged by a read up to three seconds old, so a save right after another replica's change could set a model the provider does not offer. It is now judged by what the save itself replaces.
 - **A refused context window saves nothing of the default provider** (AS-06, ai#13): saving it with a window under 1,024 tokens answered 400, but its model, prices and endpoint were already saved, with no audit record.
+- **A backup and restore keeps Auto's classifier and the default provider's models** (BK-01, ai#5). The AI part kept only the providers' list and the default provider's name: a restore turned Auto's classifier off and wiped the default provider's offered models and tiers (on the database, its `ai_provider_models` rows), its window and last test, the provider made the default and the providers' limits. Backups made before 0.14.0 lack them; they are kept from now on.
 
 ### Security
 
