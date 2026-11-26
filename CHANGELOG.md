@@ -34,6 +34,8 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 
 - Nothing is migrated for the cases. **A merge whose alerts do not all fit in the target** (200 a case keeps) is now refused with how many do not fit, and the alert safety net opens a node's case a little less often (not for a node that is back, a short NotReady blip, or a node alert a diagnosis concluded on): see [docs/upgrading.md](docs/upgrading.md) (casework and issues reviews).
 
+- An agent on Auto on a provider with prices counts a model other than the provider's default at its own price, or the highest listed one (ai#3), so it may reach its caps sooner: see [docs/upgrading.md](docs/upgrading.md).
+
 ### Fixed
 
 - **A test case's credential check finds a password in an HTTP Basic header** (AI-49, scrub#1): `Authorization: Basic <base64 of user:password>` passed the check; a Basic value that decodes to `user:password` with a password that is not a placeholder now fails it.
@@ -222,6 +224,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **A refused context window saves nothing of the default provider** (AS-06, ai#13): saving it with a window under 1,024 tokens answered 400, but its model, prices and endpoint were already saved, with no audit record.
 - **A backup and restore keeps Auto's classifier and the default provider's models** (BK-01, ai#5). The AI part kept only the providers' list and the default provider's name: a restore turned Auto's classifier off and wiped the default provider's offered models and tiers (on the database, its `ai_provider_models` rows), its window and last test, the provider made the default and the providers' limits. Backups made before 0.14.0 lack them; they are kept from now on.
 - **An agent on Auto whose provider has no tiered model left no longer asks the classifier** (AI-57; ai#10, jobs#15). Its model is the provider's default there, and with its effort fixed nothing is left to Auto, yet every message waited for (and paid) a classifier call whose answer was thrown away, and AIOps › Jobs › Schedule said *Auto* with no range. It now gets no pick, and the Schedule says the model it answers on (the job's agent setup carries `autoNoTier`).
+- **A model Auto picks is counted at its own price** (AI-57, ai#3). On a provider with prices set, every model Auto picked was counted at that one price: a Bedrock provider priced at Haiku's counted its Opus runs 40 times under, so a $5 cap let about $200 through. The provider's price is now its default model's; another model is counted at the higher of that and its listed price, or at the highest listed price when it is not listed.
 
 ### Security
 

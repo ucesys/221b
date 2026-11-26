@@ -427,6 +427,25 @@ func priceOf(model string, p Provider) sherlock.Model {
 	return sherlock.Settings{Model: model, PriceIn: p.PriceIn, PriceOut: p.PriceOut}.Price()
 }
 
+// autoPrice is a model Auto picks on a provider with the price its spend
+// counts at, never below what it costs (ai#3): the provider's price is
+// that of its default model, so another model of a provider with prices
+// is counted at the higher of the provider's and its own listed price,
+// or, for a model not listed, the highest listed price. A provider with
+// no prices counts as priceOf does.
+func autoPrice(model string, p Provider) sherlock.Model {
+	m := priceOf(model, p)
+	if p.PriceIn <= 0 && p.PriceOut <= 0 || model == modelOf(AgentSettings{}, p) {
+		return m
+	}
+	own, _ := sherlock.ListedModel(model)
+	own.In, own.Out = max(own.In, m.In), max(own.Out, m.Out)
+	if own.LongAbove > 0 {
+		own.LongIn, own.LongOut = max(own.LongIn, m.In), max(own.LongOut, m.Out)
+	}
+	return own
+}
+
 // roster are the agents another may hand work to on a cluster: those on
 // and working there, but itself and Sherlock, which routes.
 func (s *Service) roster(snap snapshot, self, cluster string) []sherlock.RosterEntry {
@@ -664,8 +683,12 @@ func (s *Service) resolve(snap snapshot, id, cluster string, names []string, ove
 		core += "\n\n" + AIOpsSkill()
 	}
 	window, _ := windowOf(set, p, model)
+	price := priceOf(model, p)
+	if set.Model == auto.Auto {
+		price = autoPrice(model, p)
+	}
 	a := sherlock.Agent{
-		ID: id, Name: info.Name, Client: s.Client(p.ID), Model: model, Price: priceOf(model, p),
+		ID: id, Name: info.Name, Client: s.Client(p.ID), Model: model, Price: price,
 		Caps:         sherlock.Caps{DailyUSD: set.DailyUSD, MonthlyUSD: set.MonthlyUSD},
 		Provider:     p.ID,
 		ProviderName: p.Name,

@@ -252,3 +252,16 @@ func TestEnableThinkingGoesOnlyWhereItIsTaken(t *testing.T) {
 		t.Fatalf("chat_template_kwargs sent: %v", kwargs)
 	}
 }
+
+// ai#3: a Claude model's listed price is found by the id a cloud or a
+// gateway gives it.
+func TestAListedModelIsFoundByItsCloudID(t *testing.T) {
+	for _, id := range []string{"claude-opus-5-5", "us.anthropic.claude-opus-5-5-v1:0", "claude-opus-5-5@20261001", "anthropic/claude-opus-5-5"} {
+		if m, ok := ListedModel(id); !ok || m.In != 4 || m.Out != 20 {
+			t.Errorf("%s: %+v %v", id, m, ok)
+		}
+	}
+	if m, ok := ListedModel("qwen3.8-27b"); ok || m.Out != dearest().Out {
+		t.Fatalf("an unlisted model: %+v %v", m, ok)
+	}
+}

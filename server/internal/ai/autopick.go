@@ -90,7 +90,7 @@ func (c *chooser) Choose(ctx context.Context, in sherlock.ChooseInput) sherlock.
 		ch.MovedUpFrom = in.Model
 	}
 	if ch.Model != "" {
-		ch.Price = priceOf(ch.Model, c.provider)
+		ch.Price = autoPrice(ch.Model, c.provider)
 	}
 	return ch
 }
@@ -224,6 +224,6 @@ func (s *Service) PickRun(ctx context.Context, a *sherlock.Agent, in auto.RunInp
 			p.Model = runModel
 		}
 	}
-	a.Model, a.Price, a.Effort, a.PickBy, a.PickWhy = p.Model, priceOf(p.Model, prov), p.Effort, p.By, p.Why
+	a.Model, a.Price, a.Effort, a.PickBy, a.PickWhy = p.Model, autoPrice(p.Model, prov), p.Effort, p.By, p.Why
 	return p, movedFrom
 }

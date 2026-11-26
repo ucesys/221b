@@ -400,3 +400,45 @@ func TestAutoWithNoTierLeftPicksNothing(t *testing.T) {
 		t.Fatalf("the setup: %+v", st)
 	}
 }
+
+// ai#3: a model Auto picks is counted at its own price, never below it: a
+// listed Claude model at its listed price (or the provider's, when
+// dearer), another model than the provider's default, whose price is not
+// known, at the higher of the provider's and the highest listed price.
+// The provider's default model keeps the provider's price.
+func TestAutosPicksAreCountedAtTheirOwnPrice(t *testing.T) {
+	w := setup(t, nil)
+	ctx := context.Background()
+	def, _ := w.ai.ProviderOf(ctx, DefaultProvider)
+	def.Model, def.PriceIn, def.PriceOut = auto.Haiku, 0.10, 0.50
+	if err := w.ai.SaveProvider(ctx, def, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.ai.SaveAgent(ctx, Auditor, AgentChange{AgentSettings: AgentSettings{Effort: auto.Auto, Model: auto.Auto}}); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := w.ai.Agent(Auditor, sherlock.Question{})
+	w.ai.PickRun(ctx, &a, auto.RunInput{Trigger: "event", Event: "case", CasePriority: 0}, "", false)
+	if opus, _ := sherlock.ModelOf(auto.Opus); a.Model != auto.Opus || a.Price.In != opus.In || a.Price.Out != opus.Out {
+		t.Fatalf("a P0 run on %s counted at $%v/$%v", a.Model, a.Price.In, a.Price.Out)
+	}
+	a, _ = w.ai.Agent(Auditor, sherlock.Question{})
+	w.ai.PickRun(ctx, &a, auto.RunInput{Trigger: "event", Event: "source", CasePriority: -1}, "", false)
+	if a.Model != auto.Haiku || a.Price.In != 0.10 || a.Price.Out != 0.50 {
+		t.Fatalf("the provider's default model counted at $%v/$%v", a.Price.In, a.Price.Out)
+	}
+	gateway(t, w)
+	gw, _ := w.ai.ProviderOf(ctx, "gw")
+	gw.PriceIn, gw.PriceOut = 0.01, 0.02
+	if err := w.ai.SaveProvider(ctx, gw, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.ai.SaveAgent(ctx, Auditor, AgentChange{AgentSettings: AgentSettings{Provider: "gw", Effort: auto.Auto, Model: auto.Auto}}); err != nil {
+		t.Fatal(err)
+	}
+	a, _ = w.ai.Agent(Auditor, sherlock.Question{})
+	w.ai.PickRun(ctx, &a, auto.RunInput{Trigger: "event", Event: "source", CasePriority: -1}, "", false)
+	if dear, _ := sherlock.ModelOf("not-listed"); a.Model != "qwen-small" || a.Price.In != dear.In || a.Price.Out != dear.Out {
+		t.Fatalf("a model of unknown price, %s, counted at $%v/$%v", a.Model, a.Price.In, a.Price.Out)
+	}
+}

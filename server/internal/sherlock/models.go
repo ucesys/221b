@@ -1,6 +1,9 @@
 package sherlock
 
-import "math"
+import (
+	"math"
+	"strings"
+)
 
 // Model is a Claude model an administrator may pick, with its list prices
 // in US dollars per million tokens.
@@ -45,6 +48,28 @@ func ModelOf(id string) (Model, bool) {
 	dear := dearest()
 	dear.ID, dear.Label, dear.Note = id, id, "Not one of the listed models: its spend is counted at the highest listed price."
 	return dear, false
+}
+
+// ListedModel finds a listed model by an id as a cloud or a gateway
+// writes it ("us.anthropic.claude-opus-5-5-v1:0", "claude-opus-5-5@2026…",
+// "anthropic/claude-opus-5-5"); false, with the dearest's price, for one
+// not listed.
+func ListedModel(id string) (Model, bool) {
+	if m, ok := ModelOf(id); ok {
+		return m, true
+	}
+	c := claudeModel(id)
+	if i := strings.IndexAny(c, "@:"); i >= 0 {
+		c = c[:i]
+	}
+	if i := strings.LastIndex(c, "-v"); i >= 0 && strings.Trim(c[i+2:], "0123456789") == "" && i+2 < len(c) {
+		c = c[:i]
+	}
+	if m, ok := ModelOf(c); ok {
+		m.ID = id
+		return m, true
+	}
+	return ModelOf(id)
 }
 
 // dearest is the listed model with the highest price.
