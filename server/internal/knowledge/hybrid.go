@@ -37,9 +37,30 @@ const (
 	ModeSemantic = "semantic"
 )
 
-// features are the extensions the database has.
+// features are the extensions the database has, each with the schema it
+// is in, quoted: its operators, functions, types and operator classes are
+// named in it, so an extension outside the console's search_path works
+// too (db-out-4).
 type features struct {
-	trgm, vector bool
+	trgm, vector             bool
+	trgmSchema, vectorSchema string
+}
+
+// trgmOp is pg_trgm's name, an operator's (OPERATOR(s.<%)), a function's
+// or an operator class's, in its schema.
+func (f features) trgmOp(name string) string { return qualified(f.trgmSchema, name) }
+
+// vectorOp is pgvector's name, in its schema.
+func (f features) vectorOp(name string) string { return qualified(f.vectorSchema, name) }
+
+func qualified(schema, name string) string {
+	if schema == "" {
+		return name
+	}
+	if strings.Trim(name, "<>=%~!@#&|-+*/^") == "" {
+		return "OPERATOR(" + schema + "." + name + ")"
+	}
+	return schema + "." + name
 }
 
 // featureCache keeps what the database has for a while: a replica looks
@@ -65,14 +86,18 @@ func (x *PGIndex) features(ctx context.Context) features {
 	}
 	var f features
 	err := x.d.Do(ctx, func(q db.Querier) error {
-		rows, err := q.Query(ctx, "SELECT extname FROM pg_extension WHERE extname IN ('pg_trgm', 'vector')")
+		rows, err := q.Query(ctx, "SELECT e.extname, n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname IN ('pg_trgm', 'vector')")
 		if err != nil {
 			return err
 		}
-		var name string
-		_, err = pgx.ForEachRow(rows, []any{&name}, func() error {
-			f.trgm = f.trgm || name == "pg_trgm"
-			f.vector = f.vector || name == "vector"
+		var name, schema string
+		_, err = pgx.ForEachRow(rows, []any{&name, &schema}, func() error {
+			switch name {
+			case "pg_trgm":
+				f.trgm, f.trgmSchema = true, pgx.Identifier{schema}.Sanitize()
+			case "vector":
+				f.vector, f.vectorSchema = true, pgx.Identifier{schema}.Sanitize()
+			}
 			return nil
 		})
 		return err
@@ -113,7 +138,7 @@ func (x *PGIndex) ensureExtensions(ctx context.Context) features {
 	if f.trgm && !made {
 		err := x.d.Do(ctx, func(q db.Querier) error {
 			for _, col := range []string{"body", "squashed"} {
-				if _, err := q.Exec(ctx, fmt.Sprintf("CREATE INDEX CONCURRENTLY IF NOT EXISTS knowledge_passages_%s_trgm_idx ON knowledge_passages USING gin (%s gin_trgm_ops)", col, col)); err != nil {
+				if _, err := q.Exec(ctx, fmt.Sprintf("CREATE INDEX CONCURRENTLY IF NOT EXISTS knowledge_passages_%s_trgm_idx ON knowledge_passages USING gin (%s %s)", col, col, f.trgmOp("gin_trgm_ops"))); err != nil {
 					return err
 				}
 			}
@@ -170,9 +195,9 @@ func (x *PGIndex) fuzzy(ctx context.Context, q IndexQuery, f features) ([]string
 	if f.trgm {
 		sql = `SELECT p.knowledge_passage_id FROM knowledge_passages p JOIN knowledge_documents d USING (knowledge_document_id)
 				CROSS JOIN unnest($1::text[], $2::text[]) AS t(word, sq)
-			WHERE (t.word <% p.body OR p.squashed LIKE '%' || t.sq || '%') AND ` + where + `
+			WHERE (t.word ` + f.trgmOp("<%") + ` p.body OR p.squashed LIKE '%' || t.sq || '%') AND ` + where + `
 			GROUP BY p.knowledge_passage_id
-			ORDER BY sum(greatest(word_similarity(t.word, p.body), CASE WHEN p.squashed LIKE '%' || t.sq || '%' THEN 1 ELSE 0 END)) DESC, p.knowledge_passage_id
+			ORDER BY sum(greatest(` + f.trgmOp("word_similarity") + `(t.word, p.body), CASE WHEN p.squashed LIKE '%' || t.sq || '%' THEN 1 ELSE 0 END)) DESC, p.knowledge_passage_id
 			LIMIT $3`
 	} else {
 		sql = `SELECT p.knowledge_passage_id FROM knowledge_passages p JOIN knowledge_documents d USING (knowledge_document_id)
@@ -217,14 +242,15 @@ func (x *PGIndex) semantic(ctx context.Context, q IndexQuery) ([]string, error) 
 	if len(args) > 0 {
 		nearest = 4 * candidates
 	}
-	vec := fmt.Sprintf("vector(%d)", n)
+	f := x.features(ctx)
+	vec := fmt.Sprintf("%s(%d)", f.vectorOp("vector"), n)
 	sql := fmt.Sprintf(`SELECT c.id FROM (
-			SELECT e.knowledge_passage_id AS id, (e.embedding::%[1]s) <=> $1::real[]::%[1]s AS dist FROM knowledge_embeddings e
+			SELECT e.knowledge_passage_id AS id, (e.embedding::%[1]s) %[5]s $1::real[]::%[1]s AS dist FROM knowledge_embeddings e
 			WHERE e.model = %[2]s AND e.dimensions = %[3]d
-			ORDER BY (e.embedding::%[1]s) <=> $1::real[]::%[1]s LIMIT $2) c
+			ORDER BY (e.embedding::%[1]s) %[5]s $1::real[]::%[1]s LIMIT $2) c
 		JOIN knowledge_passages p ON p.knowledge_passage_id = c.id JOIN knowledge_documents d USING (knowledge_document_id)
 		WHERE %[4]s
-		ORDER BY c.dist, c.id LIMIT $3`, vec, sqlLiteral(q.Model), n, where)
+		ORDER BY c.dist, c.id LIMIT $3`, vec, sqlLiteral(q.Model), n, where, f.vectorOp("<=>"))
 	var out []string
 	err := x.d.Tx(ctx, func(tx pgx.Tx) error {
 		out = out[:0]
@@ -277,8 +303,9 @@ func (x *PGIndex) vectorIndex(ctx context.Context, model string, dims int) {
 		return
 	}
 	name := "knowledge_embeddings_" + hashOf([]byte(key))[:16] + "_hnsw_idx"
-	sql := fmt.Sprintf("CREATE INDEX CONCURRENTLY IF NOT EXISTS %s ON knowledge_embeddings USING hnsw ((embedding::vector(%d)) vector_cosine_ops) WHERE model = %s AND dimensions = %d",
-		name, dims, sqlLiteral(model), dims)
+	f := x.features(ctx)
+	sql := fmt.Sprintf("CREATE INDEX CONCURRENTLY IF NOT EXISTS %s ON knowledge_embeddings USING hnsw ((embedding::%s(%d)) %s) WHERE model = %s AND dimensions = %d",
+		name, f.vectorOp("vector"), dims, f.vectorOp("vector_cosine_ops"), sqlLiteral(model), dims)
 	if err := x.d.Do(ctx, func(q db.Querier) error {
 		_, err := q.Exec(ctx, sql)
 		return err

@@ -298,6 +298,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **Excluding an item Mycroft never had removes it from the search** (KN-45, knowledge-cut-18): an item whose drafting failed (it is read again next time, its hash let go) kept its excerpt when it was excluded, so the agents still quoted it.
 - **Mycroft's search kept to one kind finds past the other's best hits** (KN-35, knowledge-cut-1): a search for excerpts alone (or pages alone) filtered the best hundred hits of both, so a wiki of many matching pages hid every excerpt, and the counts saw only those hundred. One kind asked for alone is now searched by itself.
 - **A Word document's headings are found in every language and under tracked changes** (KN-52, knowledge-cut-10): only the English style ids (`Heading1`, `Title`) were taken for headings, so a document written in a German or French Word was never cut by its headings; and a paragraph whose tracked change had been a heading was still read as one.
+- **pg_trgm and pgvector in a schema of their own serve the knowledge search** (KN-54, db-out-4): with the extensions installed outside the console's `search_path` (an external database's `extensions` schema), fuzzy search failed on `<%`, the trigram indexes and the embeddings' index were never made, and semantic search failed on `vector`. They are now named in their schema. The trigram indexes are also made concurrently, so writes go on while they are built.
 
 ### Security
 

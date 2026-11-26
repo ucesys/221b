@@ -619,3 +619,45 @@ func TestASearchForOneKindSeesPastTheOthers(t *testing.T) {
 		t.Fatalf("the excerpts alone: %d hits, counts %v", len(found.Hits), found.Counts)
 	}
 }
+
+// db-out-4: the extensions in a schema of their own, outside the
+// console's search_path, serve the fuzzy and the semantic search: their
+// operators, functions and types are named in their schema.
+func TestTheExtensionsOutsideTheSearchPathServe(t *testing.T) {
+	d := dbtest.Open(t)
+	store := NewMemoryStore()
+	leader := pgReplica(t, d, store, true)
+	leader.o.Embedder = &topics{}
+	if err := store.Write(ctx, []Change{
+		excerptFile("documents:nodes.md", "Nodes", "When the kubelet stops, the node goes NotReady and its pods are evicted."),
+		excerptFile("documents:backups.md", "Backups", "Copies are kept on the NAS for thirty days, and an archive monthly."),
+		{Path: ManifestPath, Body: newManifest().encode()},
+	}, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := leader.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	leader.Wait()
+	if f := leader.pg.features(ctx); !f.trgm || !f.vector {
+		t.Skip("no pg_trgm or pgvector here")
+	}
+	if err := leader.SetEmbeddings(ctx, admin, EmbeddingSettings{Provider: "a5000", Model: "qwen3-embedding"}); err != nil {
+		t.Fatal(err)
+	}
+	leader.Wait()
+	for _, sql := range []string{"CREATE SCHEMA ext", "ALTER EXTENSION pg_trgm SET SCHEMA ext", "ALTER EXTENSION vector SET SCHEMA ext"} {
+		if _, err := d.Pool().Exec(ctx, sql); err != nil {
+			t.Skipf("%s: %v", sql, err)
+		}
+	}
+	leader.pg.feat.mu.Lock()
+	leader.pg.feat.at = time.Time{}
+	leader.pg.feat.mu.Unlock()
+	if hits, err := leader.searchModes(ctx, "kubelte", "", 6, []string{ModeFuzzy}); err != nil || len(hits) == 0 || hits[0].Title != "Nodes" {
+		t.Fatalf("fuzzy search with pg_trgm in its own schema: %+v %v", hits, err)
+	}
+	if hits, err := leader.searchModes(ctx, "how do I recover lost data", "", 6, []string{ModeSemantic}); err != nil || len(hits) == 0 || hits[0].Title != "Backups" {
+		t.Fatalf("semantic search with pgvector in its own schema: %+v %v", hits, err)
+	}
+}
