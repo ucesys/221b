@@ -1028,6 +1028,15 @@ unclean_names() {
     render k8s-console --set clusterName=ci "${oidc[@]}" --set-json 'auth.oidc.roles={"viewer":[{"group":"dev ops"}]}' > /dev/null &&
     render k8s-console $ldap --set-json 'auth.ldap.roles={"superAdmin":[{"group":"CN=Platform Admins,OU=Groups"}]}' > /dev/null
 }
+# "." and ".." are refused as user names saying why (the deploy review,
+# cut list 2), not with the list of characters they are made of.
+dot_users() {
+  local u msg
+  for u in . ..; do
+    msg=$(render k8s-console --set clusterName=ci --set "auth.local.users[0].username=$u" --set 'auth.local.users[0].passwordHash=pbkdf2-sha256$600000$c2FsdA$aGFzaA' 2>&1 || true)
+    has "\"$u\" is no user name: a browser folds . and .. out of the account's address" <<<"$msg" || return 1
+  done
+}
 # A switch is true or false (the deploy review, finding 5): a quoted "false"
 # is a string a template reads as on, so --set-string
 # rbac.roles.admin.exec=false granted pods/exec and stopped the console at
@@ -1113,6 +1122,7 @@ check "two local users of one login, or a hash that is not pbkdf2-sha256, fail t
 check "local users and OIDC prefixes the console does not read are not checked; where it reads them, they are" unread_values
 check "an OIDC issuer without its scheme and an LDAP sync interval under a minute or not a duration fail the chart" start_checks
 check "a prefix with a control character, and a listed group the console would drop, fail the chart" unclean_names
+check "the user names . and .. are refused saying why" dot_users
 check "the Service listens on 8081" exposed_port
 check "moving tags are pulled on every start and rolled on every upgrade; releases, sha- tags and digests once" pull_policy
 check "a LoadBalancer Service carries its class, address list, node port and annotations" lb_service
