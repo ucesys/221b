@@ -1,0 +1,97 @@
+package sherlock
+
+import (
+	"encoding/json"
+	"net/http/httptest"
+	"sync"
+	"testing"
+
+	"github.com/ucesys/221b/server/internal/fakeclaude"
+)
+
+// The hardening release 0.14.0, the AI theme: what the reviews of
+// phase-13.1-ai found in the engine's side of Auto and the effort.
+
+// effortWorld is an engine on a fake API whose Sherlock answers as agent
+// says, and the last request the fake was sent.
+type effortWorld struct {
+	s     *Service
+	fake  *fakeclaude.Fake
+	mu    sync.Mutex
+	agent Agent
+}
+
+func newEffortWorld(t *testing.T, o Options) *effortWorld {
+	t.Helper()
+	w := &effortWorld{fake: fakeclaude.New()}
+	w.fake.Delay = 0
+	srv := httptest.NewServer(w.fake)
+	t.Cleanup(srv.Close)
+	o.Client = &Client{BaseURL: srv.URL, Key: func() string { return "sk-ant-test-0123456789" }}
+	o.Agent = func(string, Question) (Agent, error) {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.agent, nil
+	}
+	w.s = New(o)
+	t.Cleanup(w.s.Wait)
+	return w
+}
+
+func (w *effortWorld) set(a Agent) {
+	w.mu.Lock()
+	w.agent = a
+	w.mu.Unlock()
+}
+
+// ask asks in one conversation and returns the answer and the last
+// request sent for it.
+func (w *effortWorld) ask(t *testing.T, text string) (*Msg, Request) {
+	t.Helper()
+	c, err := w.s.Ask(Question{Key: Key{Session: "s1", Cluster: "local"}, Text: text, Cluster: "prod", Tools: stubTools{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.s.Wait()
+	v := c.View()
+	a := v.Messages[len(v.Messages)-1]
+	if a.Status != "done" {
+		t.Fatalf("%q: %s %s", text, a.Status, a.Error)
+	}
+	var last Request
+	reqs := w.fake.Requests()
+	_ = json.Unmarshal(reqs[len(reqs)-1], &last)
+	return a, last
+}
+
+// ai#4, sherlock#4: after the agent leaves Auto, its conversation runs at
+// the effort now set, not at the last level Auto picked, which an effort
+// message in the history kept in force; the model's default too.
+func TestLeavingAutoLeavesNoEffortOfItsInForce(t *testing.T) {
+	w := newEffortWorld(t, Options{})
+	w.set(Agent{ID: SherlockID, Name: "Sherlock", Model: "claude-opus-5-5", Auto: &fixedChooser{}})
+	if a, last := w.ask(t, "Is pod web/api-0 ready?"); a.Effort != "low" || EffortInForce(last) != "low" {
+		t.Fatalf("under Auto: %q, in force %q", a.Effort, EffortInForce(last))
+	}
+	w.set(Agent{ID: SherlockID, Name: "Sherlock", Model: "claude-opus-5-5", Effort: "high"})
+	if a, last := w.ask(t, "Is pod web/api-0 ready now?"); a.Effort != "high" || EffortInForce(last) != "high" {
+		t.Fatalf("fixed at high: the answer says %q, the request runs at %q", a.Effort, EffortInForce(last))
+	}
+	w.set(Agent{ID: SherlockID, Name: "Sherlock", Model: "claude-opus-5-5"})
+	if _, last := w.ask(t, "And now?"); EffortInForce(last) != DefaultEffortOf("claude-opus-5-5") || DefaultEffortOf("claude-opus-5-5") != "medium" {
+		t.Fatalf("at the model's default the request runs at %q", EffortInForce(last))
+	}
+}
+
+// sherlock#2, ai#4: a trim that cuts the only effort message of a
+// conversation under Auto leaves the turn at the level Auto picked, not
+// at the model's default.
+func TestATrimKeepsTheEffortInForce(t *testing.T) {
+	w := newEffortWorld(t, Options{MaxHistory: 10})
+	w.set(Agent{ID: SherlockID, Name: "Sherlock", Model: "claude-sonnet-5-5", Auto: &fixedChooser{}})
+	w.ask(t, "Is pod web/api-0 ready?")
+	a, last := w.ask(t, "Is pod web/api-1 ready?")
+	if a.Effort != "low" || EffortInForce(last) != "low" {
+		t.Fatalf("after the trim the answer says %q, the request runs at %q", a.Effort, EffortInForce(last))
+	}
+}

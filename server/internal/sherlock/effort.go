@@ -35,29 +35,48 @@ const BetaMidConversationEffort = "mid-conversation-output-config-2026-07-01"
 // The effort levels, lowest first.
 var effortLevels = []string{"low", "medium", "high", "xhigh", "max"}
 
-// effortModel is what a Claude model takes: its levels, and whether it
-// takes a change of effort mid-conversation (the beta).
+// effortModel is what a Claude model takes: its levels, whether it takes
+// a change of effort mid-conversation (the beta), and the level it runs
+// at when none is sent ("" is high, the API's default).
 type effortModel struct {
 	prefix     string
 	levels     []string
 	perMessage bool
+	def        string
 }
 
 // effortModels are the Claude models known to take effort, by the prefix
 // of their id; the first that matches answers. A model not here is sent
 // no effort, so no request is refused for it.
 var effortModels = []effortModel{
-	{"claude-fable-5", effortLevels, true},
-	{"claude-mythos-5", effortLevels, true},
-	{"claude-opus-5", effortLevels, true},
-	{"claude-sonnet-5-5", effortLevels, true},
-	{"claude-haiku-5-5", effortLevels, true},
-	{"claude-sonnet-5", effortLevels, false},
-	{"claude-opus-4-8", effortLevels, false},
-	{"claude-opus-4-7", effortLevels, false},
-	{"claude-opus-4-6", []string{"low", "medium", "high", "max"}, false},
-	{"claude-sonnet-4-6", []string{"low", "medium", "high", "max"}, false},
-	{"claude-opus-4-5", []string{"low", "medium", "high"}, false},
+	{"claude-fable-5", effortLevels, true, ""},
+	{"claude-mythos-5", effortLevels, true, ""},
+	{"claude-opus-5-5", effortLevels, true, "medium"},
+	{"claude-opus-5", effortLevels, true, ""},
+	{"claude-sonnet-5-5", effortLevels, true, ""},
+	{"claude-haiku-5-5", effortLevels, true, "medium"},
+	{"claude-sonnet-5", effortLevels, false, ""},
+	{"claude-opus-4-8", effortLevels, false, ""},
+	{"claude-opus-4-7", effortLevels, false, ""},
+	{"claude-opus-4-6", []string{"low", "medium", "high", "max"}, false, ""},
+	{"claude-sonnet-4-6", []string{"low", "medium", "high", "max"}, false, ""},
+	{"claude-opus-4-5", []string{"low", "medium", "high"}, false, ""},
+}
+
+// DefaultEffortOf is the level a model runs at when it is sent no effort:
+// a Claude model's own default (medium for Claude Opus 5.5 and Haiku
+// 5.5, high for the others); for a model of another kind, medium, which
+// an OpenAI-compatible server reads as its chat template's thinking on,
+// its default. An effort message of that level is what undoes an earlier
+// one in a conversation.
+func DefaultEffortOf(model string) string {
+	if e, ok := effortOf(model); ok {
+		if e.def != "" {
+			return e.def
+		}
+		return "high"
+	}
+	return "medium"
 }
 
 // claudeModel strips the prefixes a gateway or a cloud puts before a

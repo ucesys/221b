@@ -757,6 +757,9 @@ func (s *Service) answer(ctx context.Context, c *Conversation, ans *Msg, q Quest
 	if auto {
 		top = nil
 	}
+	// want is the effort this answer runs at: what Auto picked, or what
+	// is set ("" its model's default).
+	want := a.Effort
 	model := a.Price
 	client := s.clientOf(&a)
 	q.agent = &a
@@ -904,6 +907,7 @@ func (s *Service) answer(ctx context.Context, c *Conversation, ans *Msg, q Quest
 		}
 		c.mu.Lock()
 		s.trimLocked(c)
+		keepEffortLocked(c, a.Model, want, auto)
 		turn := -1
 		if k := len(c.starts); k > 0 {
 			turn = c.starts[k-1]
@@ -1076,6 +1080,28 @@ func (s *Service) clip(t string) string {
 		cut--
 	}
 	return t[:cut] + fmt.Sprintf("\n…(cut: %d more characters; ask with a narrower filter)", len(t)-cut)
+}
+
+// keepEffortLocked makes the effort in force in the history the one an
+// answer runs at, want ("" its model's default), with an effort message
+// after the history when they differ: a trim may have cut the only one
+// Auto sent (sherlock#2), and an agent taken off Auto, to a fixed effort
+// or its model's default, has the last level Auto picked in force there
+// (ai#4, sherlock#4), which a fixed effort at the top level does not
+// undo. A history with none in force needs none: the top-level effort,
+// or none, is what runs, but under Auto, which sends none at the top.
+func keepEffortLocked(c *Conversation, model, want string, auto bool) {
+	inForce := EffortInForce(Request{Messages: c.history})
+	if inForce == "" && (!auto || want == "") {
+		return
+	}
+	level := want
+	if level == "" {
+		level = DefaultEffortOf(model)
+	}
+	if inForce != level {
+		c.history = append(c.history, EffortMessage(level))
+	}
 }
 
 // trimLocked drops the oldest questions and their answers while the
