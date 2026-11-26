@@ -360,3 +360,22 @@ func TestATrimDropsTheThinkingItKeeps(t *testing.T) {
 		t.Fatalf("the answer's text: %+v", c.history[1])
 	}
 }
+
+// sherlock#12: the diagnosis written before a view call stays the
+// answer's lead when the answer ends another way than a round with no
+// calls: at the round limit.
+func TestTheLeadStaysWhenTheAnswerEndsAtTheRoundLimit(t *testing.T) {
+	w := newEffortWorld(t, Options{MaxRounds: 3})
+	w.set(Agent{ID: SherlockID, Name: "Sherlock", Model: "claude-sonnet-5-5"})
+	diagnosis := "r620 is NotReady: its disk is full. Free the disk, then restart the kubelet."
+	c, err := w.s.Ask(Question{Key: Key{Session: "s1", Cluster: "local"}, Cluster: "local", Tools: stubTools{}, ViewChanges: true,
+		Text: `Why did r620 stop? [[get_pod {"name":"x"}]][[say {"text":"` + diagnosis + `"}]][[view_open {"tab":"nodes"}]][[say {"text":"Opened the nodes."}]][[view_open {"tab":"pods"}]]`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.s.Wait()
+	m := c.View().Messages
+	if got := m[len(m)-1].Text; !strings.HasPrefix(got, diagnosis) {
+		t.Fatalf("the answer at the round limit: %q", got)
+	}
+}

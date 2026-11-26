@@ -811,11 +811,14 @@ func (s *Service) answer(ctx context.Context, c *Conversation, ans *Msg, q Quest
 			ans.FirstAt = &t
 		}
 	}
+	// lead is the text written before view calls alone (withLead): the
+	// answer's, however the answer ends (sherlock#12).
+	lead := ""
 	finish := func(status, errText string) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		now := s.opts.Now()
-		text, cited := Cite(FixBlocks(answerOr(ans.Text, ans.Note), s.opts.CommandOK), c.known)
+		text, cited := Cite(FixBlocks(withLead(lead, answerOr(ans.Text, ans.Note)), s.opts.CommandOK), c.known)
 		ans.Text, ans.Refs, ans.Note = text, cited, ""
 		for i := range ans.Steps {
 			if ans.Steps[i].Status == "running" {
@@ -886,8 +889,6 @@ func (s *Service) answer(ctx context.Context, c *Conversation, ans *Msg, q Quest
 		s.record(q, a.Model, tools, total, cost, outcome, detail)
 	}()
 
-	// lead is the text written before view calls alone (withLead).
-	lead := ""
 	for round := 0; ; round++ {
 		err := ch.stop
 		if err == nil {
@@ -900,7 +901,8 @@ func (s *Service) answer(ctx context.Context, c *Conversation, ans *Msg, q Quest
 		}
 		if round >= s.opts.MaxRounds {
 			c.mu.Lock()
-			ans.Text = strings.TrimSpace(answerOr(ans.Text, ans.Note) + "\n\nI stopped after reading the cluster " + fmt.Sprint(s.opts.MaxRounds) + " times without reaching an answer. Ask a narrower question, naming the object.")
+			ans.Text = strings.TrimSpace(withLead(lead, answerOr(ans.Text, ans.Note)) + "\n\nI stopped after reading the cluster " + fmt.Sprint(s.opts.MaxRounds) + " times without reaching an answer. Ask a narrower question, naming the object.")
+			lead = ""
 			c.mu.Unlock()
 			outcome, detail = audit.OutcomeFailed, "too many tool rounds"
 			end("done", "")
@@ -964,7 +966,7 @@ func (s *Service) answer(ctx context.Context, c *Conversation, ans *Msg, q Quest
 			}
 		}
 		if resp.StopReason != "tool_use" || len(calls) == 0 {
-			ans.Text = withLead(lead, ans.Text)
+			ans.Text, lead = withLead(lead, ans.Text), ""
 			if resp.StopReason == "max_tokens" {
 				ans.Text = strings.TrimSpace(ans.Text) + "\n\n(The answer was cut off at its length limit.)"
 			}

@@ -355,7 +355,9 @@ func where(msgs []message) (question string, round int, results []string) {
 		for _, b := range m.Content {
 			// The time a conversation sends after the question (AI-50) is
 			// not the question.
-			if b.Type == "text" && !reTime.MatchString(b.Text) {
+			// Nor is the engine's note on its last round (sherlock's
+			// LastRoundNote), which a conversation keeps since 0.14.0.
+			if b.Type == "text" && !reTime.MatchString(b.Text) && !strings.HasPrefix(b.Text, "This is your last round:") {
 				text += b.Text
 			}
 		}
