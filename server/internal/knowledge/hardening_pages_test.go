@@ -311,3 +311,23 @@ func TestAWikiSyncRunSaysItsProviderAndEffort(t *testing.T) {
 		t.Fatalf("the run: %+v", runs)
 	}
 }
+
+// knowledge-cut-6: a page asked for from a correction note is the
+// correction's: Mycroft is told to rewrite the page it corrects.
+func TestAPageRequestFromACorrectionKeepsIt(t *testing.T) {
+	f := newFixture(t)
+	f.model.reply = redraft
+	approvedPage(t, f, backupsPath, "Backups", "Backups are kept 30 days on nas-1.")
+	res, err := f.s.Outdated(ctx, bob, backupsPath, "Backups are kept 90 days on nas-2 now.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.s.Wait()
+	if _, err := f.s.WritePage(ctx, admin, AddedSourceID, res.Correction.ID); err != nil {
+		t.Fatal(err)
+	}
+	calls := f.model.calls()
+	if last := calls[len(calls)-1]; !strings.Contains(last, "Pages you must change") || !strings.Contains(last, `kind="correction"`) {
+		t.Fatalf("the page request from a correction: %s", last)
+	}
+}

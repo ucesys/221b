@@ -147,7 +147,13 @@ func (s *Service) WritePage(ctx context.Context, c Caller, source, id string) (P
 			continue
 		}
 		is := m.Items[k]
-		items = append(items, readItem{source: x, item: Item{ID: is.ID, Title: is.Title, Version: is.Version, Modified: is.Modified, URL: is.URL, By: is.By, Type: is.Type}, key: k, text: strings.Join(e.Chunks, "\n\n")})
+		// A correction's, or its document's, page goes with it
+		// (knowledge-cut-6).
+		corrects := is.Corrects
+		if corrects == "" {
+			corrects = st.Corrects
+		}
+		items = append(items, readItem{source: x, item: Item{ID: is.ID, Title: is.Title, Version: is.Version, Modified: is.Modified, URL: is.URL, By: is.By, Type: is.Type, Corrects: corrects}, key: k, text: strings.Join(e.Chunks, "\n\n")})
 	}
 	if len(items) == 0 {
 		return PageRequestResult{}, invalid("the wiki keeps no excerpt of “%s” to write a page from: read its source first", st.Title)
