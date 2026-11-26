@@ -99,6 +99,7 @@ from any one console, install them on their own: helm install 221b-roles <chart>
 {{- else }}
 Roles: the ClusterRoles 221b-viewer, 221b-super-viewer, 221b-admin and 221b-super-admin are installed, Admin as the
 {{ .Values.rbac.roles.admin.template }} definition and SuperAdmin as the {{ .Values.rbac.roles.superAdmin.template }} one.
+{{- include "b221.sharedRolesUpgradeNote" . }}
 {{- end }} Admin and Viewer are bound to groups, one namespace at
 a time, from auth.local.groups{{ if or (eq .Values.auth.mode "ldap") (eq .Values.auth.mode "oidc") }} and auth.{{ .Values.auth.mode }}.roles{{ end }}; nothing in the console writes a binding.
 {{- if and (eq .Values.rbac.roles.admin.template "readOnly") (eq .Values.rbac.roles.superAdmin.template "readOnly") }}

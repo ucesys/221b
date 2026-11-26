@@ -1085,6 +1085,18 @@ bundled_volume() {
     # External: volumeSize as given, never a claim's.
     [ "$(size --set-json "$claim50" --set database.mode=external --set database.external.host=h --set database.external.volumeSize=70Gi)" = 70Gi ]
 }
+# The release that holds the shared roles is upgraded last (the deploy
+# review, finding 3): its install notes say so at an upgrade, not at an
+# install. helm template renders no notes, so the note's text is rendered
+# from a copy of the chart with a template that includes it.
+shared_roles_note() {
+  local c=$WORK/notes-chart
+  rm -rf "$c" && cp -r "$CHART" "$c" &&
+    printf '# {{ include "b221.sharedRolesUpgradeNote" . | replace "\\n" " " }}\n' > "$c/templates/zz-note.yaml" &&
+    grep -q 'include "b221.sharedRolesUpgradeNote"' "$CHART/templates/NOTES.txt" &&
+    helm template k8s-console "$c" --namespace consoles --set clusterName=ci --is-upgrade --show-only templates/zz-note.yaml | has 'upgrade this release after the others that use them' &&
+    ! helm template k8s-console "$c" --namespace consoles --set clusterName=ci --show-only templates/zz-note.yaml | has 'upgrade this release'
+}
 # A switch is true or false (the deploy review, finding 5): a quoted "false"
 # is a string a template reads as on, so --set-string
 # rbac.roles.admin.exec=false granted pods/exec and stopped the console at
@@ -1173,6 +1185,7 @@ check "a prefix with a control character, and a listed group the console would d
 check "the user names . and .. are refused saying why" dot_users
 check "the database's volume size is a quantity with a unit, more than zero; anything else fails the chart" volume_sizes
 check "the bundled database's volume size is storage.volumeSize, else its claim's capacity, else storage.size; a change of storage.size is refused" bundled_volume
+check "the holder of the shared roles is told at an upgrade to go after the consoles that share them" shared_roles_note
 check "the Service listens on 8081" exposed_port
 check "moving tags are pulled on every start and rolled on every upgrade; releases, sha- tags and digests once" pull_policy
 check "a LoadBalancer Service carries its class, address list, node port and annotations" lb_service

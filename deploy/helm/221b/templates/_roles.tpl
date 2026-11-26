@@ -97,6 +97,19 @@ The release that installed the shared roles, when it is another one: renders
 {{- end -}}
 {{- end -}}
 
+{{/* The install notes of an upgrade of the release that holds the shared
+     roles: a console of an earlier release that shares them, with
+     rbac.enforce strict, reads a role this one widened as allowing more
+     than its own and refuses every change until it is upgraded too (the
+     deploy review, finding 3). So the holder goes last. */}}
+{{- define "b221.sharedRolesUpgradeNote" -}}
+{{- if .Release.IsUpgrade }}
+These roles are shared by every console in this cluster: upgrade this release after the others that use them. A
+console of an earlier release with rbac.enforce strict reads a role a later release widened as allowing more than its
+own, and refuses every change until it is upgraded too (docs/upgrading.md, "Consoles that share roles").
+{{- end -}}
+{{- end -}}
+
 {{/* Whether a role entry (a map) names a group: renders "true" or nothing. */}}
 {{- define "b221.hasGroup" -}}
 {{- if and (kindIs "map" .) .group (kindIs "string" .group) -}}true{{- end -}}

@@ -963,6 +963,9 @@ rbac:
   # two consoles they outlive either one:
   #   helm install 221b-roles <chart> --set rbac.shared=only
   #   helm install console-a <chart> --set rbac.shared=none ...
+  # Upgrade the release that installs them last: a console of an earlier
+  # release with rbac.enforce strict refuses every change while the roles
+  # allow more than its own (docs/upgrading.md).
   shared: auto
   # Creates the console's own ClusterRole and Role, and the four roles for
   # people (Viewer, SuperViewer, Admin, SuperAdmin; ClusterRoles named
