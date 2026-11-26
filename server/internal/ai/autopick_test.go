@@ -237,5 +237,8 @@ func TestATestRunAtAnEffortAndModelAI48(t *testing.T) {
 	if v, _ := w.ai.Instructions(ctx, Troubleshooter); v.Draft.Test != nil {
 		t.Fatalf("a measuring run was kept as the draft's test: %+v", v.Draft.Test)
 	}
-	_ = graded
+	// ai-cut-6: the cases with points were graded, on the agent's own model.
+	if graded == 0 {
+		t.Fatal("no case was graded on the agent's own model")
+	}
 }
