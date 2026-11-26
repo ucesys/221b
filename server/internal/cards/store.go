@@ -864,16 +864,24 @@ func (s *Store) propose(ctx context.Context, p Proposal, requester *Person, wats
 	return c, nil
 }
 
+// announceWithin is how long the channels have to be told of a new card,
+// and how long the standing approvals have to be tried on it.
+var announceWithin = 2 * time.Minute
+
 // announce tells the channels of a new card, and tries the standing
-// approvals on it, after the request that proposed it.
+// approvals on it, after the request that proposed it. Each has its own
+// time (cards-cut-7): ten channels that do not answer, 15 seconds each,
+// used to leave the standing approvals none.
 func (s *Store) announce(c Card) {
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		nctx, cancel := context.WithTimeout(context.Background(), announceWithin)
+		s.notify(nctx, c)
+		cancel()
+		sctx, cancel := context.WithTimeout(context.Background(), announceWithin)
 		defer cancel()
-		s.notify(ctx, c)
-		s.tryStanding(ctx, c)
+		s.tryStanding(sctx, c)
 	}()
 }
 

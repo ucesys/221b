@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ucesys/221b/server/internal/backup"
 	"github.com/ucesys/221b/server/internal/kv"
 )
 
@@ -198,5 +201,45 @@ func TestAStandingApprovalThatFailsGivesItsSlotBack(t *testing.T) {
 	list, _ := w.st.Standings(ctx)
 	if len(list) != 1 || len(list[0].Applied) != 1 {
 		t.Fatalf("its slots: %+v", list)
+	}
+}
+
+// Slow notification channels do not use up a standing approval's time:
+// each has its own (cards-cut-7).
+func TestSlowChannelsLeaveTheStandingApprovalItsTime(t *testing.T) {
+	defer func(d time.Duration) { announceWithin = d }(announceWithin)
+	announceWithin = 100 * time.Millisecond
+	ctx := context.Background()
+	w := newWorld(t)
+	w.fire("pod:shop/web-7f9", true)
+	// The condition is checked as a cluster read is: not past its context.
+	w.st.SetCondition(func(ctx context.Context, _ string, c Condition) (bool, string, error) {
+		if err := ctx.Err(); err != nil {
+			return false, "", err
+		}
+		return true, "", nil
+	})
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(2 * time.Second):
+		}
+	}))
+	defer slow.Close()
+	w.st.opts.Secrets = &backup.MemorySecret{}
+	in := NotifyInput{Channels: []ChannelInput{{Channel: Channel{Kind: ChannelWebhook, Name: "slow", On: true}, URL: slow.URL}}}
+	if _, err := w.st.SaveNotifications(ctx, in, Person{Key: "root", Name: "Root"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.st.SaveStanding(ctx, restartClass(), Person{Key: "root", Name: "Root"}, RunAs{User: "root"}); err != nil {
+		t.Fatal(err)
+	}
+	id, err := w.st.Propose(ctx, restart("dev-1", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.st.Wait()
+	if c := waitState(t, w.st, id, Applied); c.Standing == "" {
+		t.Fatalf("not by the standing approval: %+v", c)
 	}
 }
