@@ -898,7 +898,7 @@ digit_override() { render 221b --set clusterName=ci --set fullnameOverride=2b | 
 binding_namespaces() {
   local g=(--set 'auth.local.groups[0].name=g' --set 'auth.local.groups[0].role=admin')
   local ldap="-f $ROOT/hack/chart-values/ldap.yaml"
-  local oidc=(--set auth.mode=oidc --set auth.oidc.issuer=https://idp.example --set auth.oidc.clientID=c --set auth.oidc.clientSecret=s)
+  local oidc=(--set 'auth.mode=oidc' --set 'auth.oidc.issuer=https://idp.example' --set 'auth.oidc.clientID=c' --set 'auth.oidc.clientSecret=s')
   local msg o n
   msg=$(render k8s-console --set clusterName=ci "${g[@]}" --set 'auth.local.groups[0].namespaces[0]=' 2>&1 || true)
   has 'lists "" as a namespace' <<<"$msg" && ! has '^kind: RoleBinding' <<<"$msg" || return 1
@@ -910,9 +910,8 @@ binding_namespaces() {
   done
   ! render k8s-console $ldap --set 'auth.ldap.roles.viewer[0].group=g' --set 'auth.ldap.roles.viewer[0].namespaces[0]=' > /dev/null 2>&1 &&
     ! render k8s-console --set clusterName=ci "${oidc[@]}" --set 'auth.oidc.roles.admin[0].group=g' --set 'auth.oidc.roles.admin[0].namespaces[0]=Web' > /dev/null 2>&1 || return 1
-  for o in "--set auth.local.groups[0].namespaces[0]=1234" '--set-json auth.local.groups=[{"name":"g","role":"admin","namespaces":[1234]}]'; do
-    # shellcheck disable=SC2086
-    n=$(render k8s-console --set clusterName=ci "${g[@]}" $o) || return 1
+  for o in '--set=auth.local.groups[0].namespaces[0]=1234' '--set-json=auth.local.groups=[{"name":"g","role":"admin","namespaces":[1234]}]'; do
+    n=$(render k8s-console --set clusterName=ci "${g[@]}" "$o") || return 1
     grep -A3 '^kind: RoleBinding' <<<"$n" | has '^  namespace: "1234"$' &&
       sed -n '/"localGroups": \[/,/\]/p' <<<"$n" | grep -A2 '"namespaces": \[' | has '^ *"1234"$' || return 1
   done
@@ -974,7 +973,7 @@ local_users_checked() {
 # off. Where they are read, they are checked as before.
 unread_values() {
   local bad=(--set 'auth.local.users[0].username=Ops Team' --set 'auth.local.users[0].passwordHash=h')
-  local oidc=(--set auth.mode=oidc --set auth.oidc.issuer=https://idp.example --set auth.oidc.clientID=c --set auth.oidc.clientSecret=s)
+  local oidc=(--set 'auth.mode=oidc' --set 'auth.oidc.issuer=https://idp.example' --set 'auth.oidc.clientID=c' --set 'auth.oidc.clientSecret=s')
   render k8s-console --set clusterName=ci "${oidc[@]}" "${bad[@]}" > /dev/null &&
     render k8s-console --set clusterName=ci --set auth.local.existingSecret=accounts "${bad[@]}" > /dev/null &&
     render k8s-console --set clusterName=ci --set auth.mode=none --set 'auth.kubernetes.groupPrefix=221b:' > /dev/null &&
@@ -988,7 +987,7 @@ unread_values() {
 # interval that is not a Go duration of a minute or more.
 start_checks() {
   local ldap="-f $ROOT/hack/chart-values/ldap.yaml" msg d
-  local oidc=(--set auth.mode=oidc --set auth.oidc.clientID=c --set auth.oidc.clientSecret=s)
+  local oidc=(--set 'auth.mode=oidc' --set 'auth.oidc.clientID=c' --set 'auth.oidc.clientSecret=s')
   msg=$(render k8s-console --set clusterName=ci "${oidc[@]}" --set 'auth.oidc.issuer=login.microsoftonline.com/t/v2.0' 2>&1 || true)
   has 'auth.oidc.issuer "login.microsoftonline.com/t/v2.0" is not a URL' <<<"$msg" &&
     render k8s-console --set clusterName=ci "${oidc[@]}" --set auth.oidc.issuer=http://dex.example:5556/dex > /dev/null || return 1
@@ -1011,7 +1010,7 @@ start_checks() {
 # white space at an end, a control character, or a source's prefix already
 # on it (cut list 5), which the console dropped from everyone's groups.
 unclean_names() {
-  local oidc=(--set auth.mode=oidc --set auth.oidc.issuer=https://idp.example --set auth.oidc.clientID=c --set auth.oidc.clientSecret=s)
+  local oidc=(--set 'auth.mode=oidc' --set 'auth.oidc.issuer=https://idp.example' --set 'auth.oidc.clientID=c' --set 'auth.oidc.clientSecret=s')
   local ldap="-f $ROOT/hack/chart-values/ldap.yaml" msg j
   msg=$(render k8s-console --set clusterName=ci "${oidc[@]}" --set "auth.kubernetes.groupPrefix=oidc$(printf '\t'):" 2>&1 || true)
   has 'auth.kubernetes.groupPrefix .* control character' <<<"$msg" &&
@@ -1042,7 +1041,7 @@ dot_users() {
 # deploy review, finding 15): a bare 100 was 100 bytes, so the warning
 # never went away, and 100GB was no quantity, so it never came.
 volume_sizes() {
-  local ext=(--set database.mode=external --set database.external.host=h) s
+  local ext=(--set 'database.mode=external' --set 'database.external.host=h') s
   for s in 100 100GB 500m 0Gi 0.0G -10Gi 1e3 100E 10Ei Gi 10gi; do
     if render_db k8s-console --set clusterName=ci "${ext[@]}" --set-string "database.external.volumeSize=$s" > /dev/null 2>&1; then
       echo "rendered with database.external.volumeSize $s"
