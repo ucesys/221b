@@ -20,6 +20,8 @@ export function setupModel(s?: AgentSetup): Said {
     const range = s.autoFrom && s.autoTo && s.autoFrom !== s.autoTo ? `${modelLabel(s.autoFrom)} to ${modelLabel(s.autoTo)}` : modelLabel(s.autoFrom || s.autoTo)
     return { text: range ? `Auto (${range})` : 'Auto', hint: on }
   }
+  // Auto with no tiered model to pick: it answers on the default model, and says why (web-api-sweep-1).
+  if (s.autoNoTier) return { text: `Default (${modelLabel(s.model)})`, hint: ['Auto: no tiered model', on].filter(Boolean).join(' · ') }
   if (s.defaultModel) return { text: `Default (${modelLabel(s.model)})`, hint: on }
   return { text: modelLabel(s.model), hint: on }
 }

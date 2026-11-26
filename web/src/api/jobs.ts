@@ -109,6 +109,8 @@ export interface AgentSetup {
   defaultModel?: boolean
   autoFrom?: string
   autoTo?: string
+  /** The model is left to Auto on a provider with no tiered model: it answers on model, the provider's default (jobs#15). */
+  autoNoTier?: boolean
   provider?: string
   effort?: string
   floorEffort?: string
