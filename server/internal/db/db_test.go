@@ -116,12 +116,10 @@ func TestMigrate(t *testing.T) {
 		WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name NOT IN ('schema_migrations', 'imports')`).Scan(&tables); err != nil {
 		t.Fatal(err)
 	}
-	// The model's 73, 3 that hold what a script version's document kept in
-	// lists (step 0016), and the script versions a variable change touches
-	// (step 0018), who had approved a run's version (step 0019), and what
-	// a run request's values mean for its script (step 0020), and a
-	// provider's headers (step 0022), and the notes, parts, planned cases,
-	// checks and recordings of the agents' instructions and tests (step 0023).
+	// The tables docs/data-model.md lists, which TestTheDataModelIsTheSchema
+	// holds to the schema table by table: here only their number, which
+	// the page says too (db-cut-9: this comment named the 73 of step 0013
+	// and the few added up to 0023, long since outgrown).
 	if tables != 134 {
 		t.Errorf("the schema has %d tables; the data model has 134", tables)
 	}
@@ -280,15 +278,18 @@ func TestClaimOnce(t *testing.T) {
 // when it is rolled back; and a replica looks anyway every Poll.
 func TestNotifyAndPoll(t *testing.T) {
 	cfg := dbtest.Config(t)
-	a, b := dbtest.OpenConfig(t, cfg), dbtest.OpenConfig(t, cfg)
+	// The listener polls once an hour here, so what it hears is the notice
+	// and nothing else (db-cut-11: with the 200 ms of the tests' config, a
+	// poll answered for a notice lost or one delivered that was rolled
+	// back).
+	quiet := cfg
+	quiet.Poll = time.Hour
+	a, b := dbtest.OpenConfig(t, cfg), dbtest.OpenConfig(t, quiet)
 	ctx, cancel := context.WithCancel(ctxT(t))
 	defer cancel()
 	heard := make(chan struct{}, 64)
-	var others atomic.Int64
 	b.Subscribe("settings", func() { heard <- struct{}{} })
-	b.Subscribe("hosts", func() { others.Add(1) })
 	go b.Listen(ctx)
-	// The first call is the listener starting; then polls, every 200 ms.
 	wait := func(what string) {
 		t.Helper()
 		select {
@@ -297,35 +298,35 @@ func TestNotifyAndPoll(t *testing.T) {
 			t.Fatalf("nothing heard: %s", what)
 		}
 	}
+	// The first call is the listener starting.
 	wait("the listener starting")
-	wait("a poll")
-	drain := func() {
-		for {
-			select {
-			case <-heard:
-			default:
-				return
-			}
-		}
-	}
-	// A rolled back notice is not delivered: count what arrives in less
-	// than one poll.
+	// A rolled back notice is not delivered.
 	_ = a.Tx(ctx, func(tx pgx.Tx) error {
 		_ = a.Notify(ctx, tx, "settings")
 		return errors.New("rolled back")
 	})
-	wait("the next poll")
-	drain()
-	start := time.Now()
+	select {
+	case <-heard:
+		t.Fatal("a notice of a transaction rolled back was delivered")
+	case <-time.After(500 * time.Millisecond):
+	}
+	// A committed one is, with no poll to stand in for it.
 	if err := a.Tx(ctx, func(tx pgx.Tx) error { return a.Notify(ctx, tx, "settings") }); err != nil {
 		t.Fatal(err)
 	}
 	wait("a committed notice")
-	if took := time.Since(start); took > 150*time.Millisecond {
-		t.Logf("the notice took %s; it may have been a poll", took)
+	// And a lost notice is made up for by the poll: every topic is looked
+	// at every Poll.
+	var others atomic.Int64
+	c := dbtest.OpenConfig(t, cfg)
+	c.Subscribe("hosts", func() { others.Add(1) })
+	go c.Listen(ctx)
+	deadline := time.Now().Add(5 * time.Second)
+	for others.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
 	}
-	if others.Load() == 0 {
-		t.Error("the other topic was never polled")
+	if others.Load() < 2 {
+		t.Errorf("a topic nobody announced was looked at %d times in 5 s of 200 ms polls", others.Load())
 	}
 }
 
