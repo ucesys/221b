@@ -10,7 +10,7 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: {{ include "b221.fullname" . }}-toolbox
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Release.Namespace | quote }}
   labels:
     {{- include "b221.labels" . | nindent 4 }}
 data:
@@ -21,7 +21,7 @@ data:
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: {{ include "b221.toolboxNamespace" . }}
+  name: {{ include "b221.toolboxNamespace" . | quote }}
   labels:
     {{- include "b221.labels" . | nindent 4 }}
     # Node shells run here with the host's namespaces: an admission policy
@@ -42,7 +42,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: {{ include "b221.fullname" . }}-toolbox
-  namespace: {{ include "b221.toolboxNamespace" . }}
+  namespace: {{ include "b221.toolboxNamespace" . | quote }}
   labels:
     {{- include "b221.labels" . | nindent 4 }}
 spec:
@@ -58,7 +58,7 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: {{ include "b221.fullname" . }}-transcripts
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Release.Namespace | quote }}
   labels:
     {{- include "b221.labels" . | nindent 4 }}
   annotations:

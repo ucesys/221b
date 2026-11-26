@@ -145,6 +145,11 @@ name of what is wrong. Renders nothing.
 {{- if not (has $t.nodeShell.approval (list "always" "cluster")) -}}
 {{- fail (printf "toolbox.nodeShell.approval must be always or cluster, not %q" (toString $t.nodeShell.approval)) -}}
 {{- end -}}
+{{- /* A namespace's name: digits alone are one, quoted where it is
+       rendered (the deploy review, finding 8). */ -}}
+{{- if not (include "b221.isDNSLabel" (include "b221.toolboxNamespace" $)) -}}
+{{- fail (printf "toolbox.nodeShell.namespace %q is no namespace's name: lowercase letters, digits and '-', starting and ending with a letter or a digit, up to 63 characters" (include "b221.toolboxNamespace" $)) -}}
+{{- end -}}
 {{- if eq (include "b221.toolboxNamespace" $) $.Release.Namespace -}}
 {{- fail "toolbox.nodeShell.namespace must not be the console's own namespace: it runs at Pod Security privileged" -}}
 {{- end -}}

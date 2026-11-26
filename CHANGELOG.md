@@ -134,6 +134,8 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **The linux/arm64 half of each image has an SBOM of its own** (workflows-cut-3): the SBOM attested to a multi-arch image was syft's reading of the runner's platform alone, so the arm64 image's packages were listed nowhere. Its SBOM is now made from the arm64 manifest and attested to that manifest, for the console's and the database's images ([docs/releasing.md](docs/releasing.md#verify-a-release)).
 - CI's *Base images pinned* checks that the database image's lock is of `apko.yaml` as committed (workflows#1, already fixed for 0.13.2 by a new lock): a lock left behind by a change to `apko.yaml` was found only by the image's build, which failed every later job.
 
+- **A toolbox namespace, or a release namespace, of digits no longer breaks the install** (TB-49, deploy#8). `toolbox.nodeShell.namespace=1234` was rendered unquoted as the Namespace's name and the NetworkPolicy's namespace, so `helm template` passed and `helm install` failed with *cannot unmarshal number into … metadata.name of type string*; every object's namespace was rendered the same way, so a release installed with `-n 1234` failed too. Each is now quoted, and a toolbox namespace that is no namespace's name (`Tools`, `tools_x`) fails the chart with why.
+
 ### Security
 
 - **A password under a secret-named parent key no longer reaches the Claude API** (P5-03, scrub#10): in `auth:\n  rootPassword: …` (a chart's values in a ConfigMap) and `{"auth": {"password": "…"}}` (a JSON log line) the scrubber took the child key, or the `{`, for the parent's value and kept the password. A pair's value now stays on its key's line and is no object, so the inner pair is scrubbed on its own.

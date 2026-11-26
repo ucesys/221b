@@ -874,7 +874,7 @@ toolbox_unknown_keys() {
 }
 toolbox_namespace() {
   sed -n '/^kind: Namespace$/,/^---/p' "$out" | has 'pod-security.kubernetes.io/enforce: privileged' &&
-    netpol "$out" | has 'namespace: consoles-privileged' &&
+    netpol "$out" | has 'namespace: "consoles-privileged"' &&
     grep -q '"namespace": "consoles-privileged"' "$out" &&
     ! grep -q '^kind: Namespace$' "$WORK/chart-notoolbox.yaml" && ! grep -q '^kind: Namespace$' "$WORK/chart-toolbox-exec.yaml" &&
     ! grep -q '^kind: Namespace$' "$WORK/chart-protected.yaml" && grep -q '"enabled": false' "$WORK/chart-protected.yaml" &&
@@ -917,6 +917,42 @@ binding_namespaces() {
       sed -n '/"localGroups": \[/,/\]/p' <<<"$n" | grep -A2 '"namespaces": \[' | has '^ *"1234"$' || return 1
   done
   render k8s-console $ldap --set 'auth.ldap.roles.viewer[0].group=g' --set 'auth.ldap.roles.viewer[0].namespaces[0]=1234' | grep -A3 '^kind: RoleBinding' | has '^  namespace: "1234"$'
+}
+# A namespace made of digits is a name (the deploy review, finding 8): the
+# toolbox's, given with --set or --set-string, and the release's own, are
+# strings in every object rendered, database's included, which Kubernetes
+# would refuse as numbers; a toolbox namespace that is no name is refused.
+numeric_namespaces() {
+  local tb rel
+  strings() {
+    python3 -c '
+import sys, yaml
+bad = []
+def walk(x, path):
+    if isinstance(x, dict):
+        for k, v in x.items():
+            if k in ("name", "namespace") and not isinstance(v, (str, dict, list)):
+                bad.append(path + "." + k + "=" + repr(v))
+            walk(v, path + "." + str(k))
+    elif isinstance(x, list):
+        for v in x:
+            walk(v, path)
+for d in yaml.safe_load_all(sys.stdin):
+    if d:
+        walk(d, d.get("kind", "?"))
+if bad:
+    sys.exit("not strings: " + ", ".join(bad))'
+  }
+  tb=$(render_db k8s-console --set clusterName=ci --set toolbox.nodeShell.namespace=1234) &&
+    strings <<<"$tb" && validate <<<"$tb" > /dev/null &&
+    sed -n '/^kind: Namespace$/,/^---/p' <<<"$tb" | has '^  name: "1234"$' &&
+    render_db k8s-console --set clusterName=ci --set-string toolbox.nodeShell.namespace=1234 | strings || return 1
+  rel=$(helm template k8s-console "$CHART" --namespace 1234 --set clusterName=ci) &&
+    strings <<<"$rel" && validate <<<"$rel" > /dev/null &&
+    sed -n '/^kind: Deployment$/,/^---/p' <<<"$rel" | has '^  namespace: "1234"$' &&
+    sed -n '/^kind: StatefulSet$/,/^---/p' <<<"$rel" | has '^  namespace: "1234"$' || return 1
+  ! render k8s-console --set clusterName=ci --set toolbox.nodeShell.namespace=Tools > /dev/null 2>&1 &&
+    ! render k8s-console --set clusterName=ci --set toolbox.nodeShell.namespace=tools_x > /dev/null 2>&1
 }
 # A switch is true or false (the deploy review, finding 5): a quoted "false"
 # is a string a template reads as on, so --set-string
@@ -998,6 +1034,7 @@ check "the setup token is a Secret's value, not an environment value" setup_toke
 check "an override that starts with a digit still gets a valid name" digit_override
 check "a switch given as a string, such as a quoted \"false\", is refused with its name" quoted_switches
 check "a group is bound only in namespaces named as Kubernetes names them, a number as its digits; an empty one is refused" binding_namespaces
+check "a toolbox or release namespace of digits is a string in every object; a toolbox namespace that is no name is refused" numeric_namespaces
 check "the Service listens on 8081" exposed_port
 check "moving tags are pulled on every start and rolled on every upgrade; releases, sha- tags and digests once" pull_policy
 check "a LoadBalancer Service carries its class, address list, node port and annotations" lb_service

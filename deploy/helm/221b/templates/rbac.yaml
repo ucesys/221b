@@ -136,7 +136,7 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: {{ include "b221.serviceAccountName" . }}
-    namespace: {{ .Release.Namespace }}
+    namespace: {{ .Release.Namespace | quote }}
 {{- if and (ne .Values.localCluster.mode "read") (ne .Values.localCluster.mode "write") }}
 {{- fail "localCluster.mode must be read or write" }}
 {{- end }}
@@ -172,7 +172,7 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: {{ include "b221.serviceAccountName" . }}
-    namespace: {{ .Release.Namespace }}
+    namespace: {{ .Release.Namespace | quote }}
 {{- if eq .Values.localCluster.writeClusterRole "minimal" }}
 ---
 # What Watson's changes need with sign-in off, and no more.
@@ -220,7 +220,7 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: {{ include "b221.serviceAccountName" . }}
-    namespace: {{ .Release.Namespace }}
+    namespace: {{ .Release.Namespace | quote }}
 {{- end }}
 {{- end }}
 ---
@@ -237,7 +237,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: {{ include "b221.fullname" . }}-settings
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Release.Namespace | quote }}
   labels:
     {{- include "b221.labels" . | nindent 4 }}
 rules:
@@ -279,7 +279,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: {{ include "b221.fullname" . }}-settings
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Release.Namespace | quote }}
   labels:
     {{- include "b221.labels" . | nindent 4 }}
 roleRef:
@@ -289,6 +289,6 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: {{ include "b221.serviceAccountName" . }}
-    namespace: {{ .Release.Namespace }}
+    namespace: {{ .Release.Namespace | quote }}
 {{- end }}
 {{- end }}
