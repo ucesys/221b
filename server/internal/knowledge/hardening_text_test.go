@@ -114,3 +114,17 @@ func TestASourcesLastSyncIsItsReads(t *testing.T) {
 		t.Fatalf("a page request is the source's last sync: %+v", ls)
 	}
 }
+
+// knowledge-cut-16: a question of the measure names its source as a
+// person types it: by its id with spaces or capitals, as by its name.
+func TestAMeasuredQuestionsSourceIsReadAsTyped(t *testing.T) {
+	h := Hit{Kind: "excerpt", Source: "docs:runbooks/restore.md", Title: "Restore"}
+	for _, src := range []string{"docs", " docs ", "DOCS", "Docs site"} {
+		if !evalMatch(EvalQuestion{Source: src, Path: "restore.md"}, h, map[string]string{"docs site": "docs"}) {
+			t.Errorf("the source %q does not match", src)
+		}
+	}
+	if evalMatch(EvalQuestion{Source: "other", Path: "restore.md"}, h, map[string]string{"docs site": "docs"}) {
+		t.Error("another source matches")
+	}
+}

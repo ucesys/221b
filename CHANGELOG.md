@@ -294,6 +294,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **A source's last sync is no longer *failed* for one item, nor a page request** (KN-50, knowledge-cut-8): Mycroft › Sources showed a source as failed when one of its items could not be read, and showed a page asked of Mycroft as the source's last sync.
 - **A sync's report counts documents, not their sections** (KN-27, KN-59, knowledge-cut-14): *N of the changed items were indexed for the search alone* and *N changed items were not given to Mycroft* counted each section of a long document, so they could exceed the items read.
 - **The Wiki's search and Mycroft's search end with their request** (KN-53, knowledge-cut-15): both searched the index in the database on a context of their own, so a search a person gave up on, or a browser closed, kept a database connection for up to its 10 seconds and its embedding call.
+- **The search's measure reads a question's source as typed** (KN-60, knowledge-cut-16): a source named by its id with a space or a capital (` docs`, `Docs`) never matched, so its question counted as not found by every way of searching.
 
 ### Security
 
