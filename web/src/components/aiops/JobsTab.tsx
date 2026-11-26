@@ -290,6 +290,11 @@ export function jobColumns(costs: boolean, names: Map<string, string>, order: Ma
           <span style={{ color: 'var(--fg2)', fontSize: 12 }}>
             {j.external ? `Set in ${j.where ?? 'Administration'}${j.external.detail ? ` · ${j.external.detail}` : ''}` : `${j.agentName ? '' : 'No agent · '}${clustersText(j, names)}`}
           </span>
+          {j.agentNote && !j.agentOff && (
+            <span className="rk-t" style={{ display: 'block', fontSize: 12, color: 'var(--fg2)' }} data-testid="job-agent-note">
+              {sentence(j.agentNote)}
+            </span>
+          )}
           {j.agentOff && (
             <span className="rk-t" data-tone="warn" style={{ display: 'block', fontSize: 12 }} data-testid="job-agent-off">
               {sentence(j.agentOff)}: {/* Only a SuperAdmin turns an agent on: a SuperViewer is told who does (web-components-cut-10). */}
@@ -583,6 +588,11 @@ function JobPanel({ job, view, onSaved, onRemoved, onAdded, onToast }: { job: Jo
   const toggleEvent = (e: JobEvent, on: boolean) => set({ events: on ? [e] : draft.events.filter((x) => x !== e) })
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-testid="job-panel">
+      {job.agentNote && !job.agentOff && (
+        <p className="rk-callout" style={{ margin: 0, fontSize: 12.5 }} data-testid="job-agent-note-callout">
+          {sentence(job.agentNote)}
+        </p>
+      )}
       {job.agentOff && (
         <p className="rk-callout" data-tone="warn" style={{ margin: 0, fontSize: 12.5 }} data-testid="job-agent-off-callout">
           {sentence(job.agentOff)}: Run now is refused, and {job.on ? 'its runs fail' : 'its runs would fail once it is on'}, until {view.admin ? 'it is turned on in ' : 'a SuperAdmin turns it on in '}

@@ -405,6 +405,17 @@ describe('AIOps › Jobs: a job whose agent is off, and a failed last run', () =
     vi.clearAllMocks()
   })
 
+  it('says on the row and in the drawer what a job that runs without its agent still does (jobs#1, jobs#2)', async () => {
+    const wiki: api.Job = { ...digest, id: 'wiki-sync', label: 'Wiki sync', agent: 'mycroft', agentName: 'Mycroft', on: true, agentOff: undefined, agentNote: 'the Mycroft is off. Its runs still read the source.' }
+    vi.mocked(api.fetchJobs).mockResolvedValue({ ...view(), jobs: [failed, digest, wiki] })
+    render(<JobsTab route={route('wiki-sync')} onToast={vi.fn()} />)
+    const note = await screen.findByTestId('job-agent-note')
+    expect(note.textContent).toBe('The Mycroft is off. Its runs still read the source.')
+    const drawer = await screen.findByTestId('job-drawer')
+    expect(within(drawer).getByTestId('job-agent-note-callout').textContent).toContain('Its runs still read the source.')
+    expect(within(drawer).queryByTestId('job-agent-off-callout')).toBeNull()
+  })
+
   it('shows Run now’s refusal in the drawer, and no “started”', async () => {
     const refusal = 'The Daily digest runs on the Summarizer, which is off: turn it on in Administration › AI › Agents.'
     vi.mocked(api.runJobNow).mockRejectedValue(new Error(refusal))

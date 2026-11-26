@@ -340,6 +340,8 @@ export interface Job {
   setup?: AgentSetup
   /** Its agent is turned off ("the Summarizer is off"), the job on or paused: Run now is refused, and its scheduled and event runs fail, until the agent is on (JB-25). */
   agentOff?: string
+  /** A job whose runs work without its agent (Wiki sync, the Drift check), the agent off or unusable: what its runs still do ("the Mycroft is off. Its runs still read the source."). Run now is not refused (jobs#1, jobs#2). */
+  agentNote?: string
   /** Why its agent cannot work now otherwise: its provider, or the job's cluster. */
   unusable?: string
   external?: ExternalState
