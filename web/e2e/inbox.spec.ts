@@ -1,11 +1,12 @@
 // The Inbox as one table and Sherlock in Cases (Phase 12, IB-08 to IB-13,
 // IN-01 to IN-10; wave 6): every kind in one table (findings are cases
 // now), pending first, its filters in the address (Source: People |
-// Agents too) and each row opening its drawer; a proposed change that
-// someone else approved first refused with who and when, objects linked
-// with their age; Sherlock and Watson in the dock over Cases, told which
-// page and which item are open, the conversation scrolling in its pane;
-// and the top bar's bell, which is the Inbox's (CF-80).
+// Agents too; Priority as a threshold, owner-3) and each row opening its
+// drawer; a proposed change that someone else approved first refused with
+// who and when, objects linked with their age; Sherlock and Watson in the
+// dock over Cases, told which page and which item are open, the
+// conversation scrolling in its pane; and the top bar's bell, which is the
+// Inbox's (CF-80).
 import type { Page, Route } from '@playwright/test'
 import { expect, test } from './test'
 import { cluster, inKind, podRows, snapshot } from './cluster'
@@ -139,6 +140,37 @@ test('the Inbox is one table of every kind, pending first, with its filters in t
   await page.goto(`/#/cases/cases/${c.number}`)
   await expect(page.getByTestId('case-drawer')).toBeVisible()
   await expect(page.locator(`[data-inbox-row="case:${c.number}"]`)).toHaveAttribute('aria-selected', 'true')
+})
+
+test('the Priority filter keeps the priority chosen and every higher one: P1 and up shows P0 and P1, not P2 (IN-04, owner-3)', async ({ page }) => {
+  const tag = `prio-${Date.now()}`
+  const made: number[] = []
+  for (const priority of [0, 1, 2]) {
+    const res = await page.request.post('/api/v1/aiops/cases', { headers: SAME, data: { title: `${tag} at P${priority}`, cluster: 'local', priority } })
+    expect(res.status(), await res.text()).toBe(201)
+    made.push(((await res.json()) as { number: number }).number)
+  }
+  try {
+    const row = (p: number) => page.locator(`[data-inbox-row="case:${made[p]}"]`)
+    await page.goto(`/#/aiops/inbox?q=${tag}`)
+    for (const p of [0, 1, 2]) await expect(row(p)).toBeVisible()
+    const priority = page.getByTestId('inbox-priority')
+    await expect(priority.locator('option')).toHaveText(['Any priority', 'P0 only', 'P1 and up', 'P2 and up', 'P3 and up'])
+    await priority.selectOption('1')
+    await expect(page).toHaveURL(/[?&]priority=1(&|$)/)
+    await expect(row(0)).toBeVisible()
+    await expect(row(1)).toBeVisible()
+    await expect(row(2)).toHaveCount(0)
+    await priority.selectOption('0')
+    await expect(row(0)).toBeVisible()
+    await expect(row(1)).toHaveCount(0)
+    await priority.selectOption('2')
+    for (const p of [0, 1, 2]) await expect(row(p)).toBeVisible()
+    await priority.selectOption('')
+    await expect(page).not.toHaveURL(/priority=/)
+  } finally {
+    for (const n of made) await page.request.post(`/api/v1/aiops/cases/C-${n}/close`, { headers: SAME, data: { outcome: 'noAction', explanation: 'e2e: done' } })
+  }
 })
 
 test('a proposed change someone else approved first is refused with who and when, and links its object with its age (IB-06, IB-08)', async ({ page }) => {

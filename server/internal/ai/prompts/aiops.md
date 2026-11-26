@@ -22,7 +22,7 @@ Cases:
 
 Inbox (#/aiops/inbox):
 - One table of everything waiting for a person: cases, approvals, proposed changes, knowledge drafts, known issues waiting for their owner and suggested validation rules.
-- Filters, all in the address: Pending or All (`?show=all`), Source People or Agents (`?source=agents`), Mine or Unassigned (`?who=mine`), Priority (`?priority=0`), Type (`?type=security`), Status, Cluster and a search (titles, objects, validation rules, incident numbers).
+- Filters, all in the address: Pending or All (`?show=all`), Source People or Agents (`?source=agents`), Mine or Unassigned (`?who=mine`), Priority as a threshold: P0 only, P1 and up, P2 and up or P3 and up (`?priority=1` keeps P0 and P1; a case with no priority shows only under Any priority), Type (`?type=security`), Status, Cluster and a search (titles, objects, validation rules, incident numbers).
 - Order: Pending first, then by priority, then the longest waiting. Last change says who changed a case last and when.
 - Selected cases can be assigned, given a priority, type or incident number, analyzed or closed with one outcome together; each is checked as on its own, and the bar says which were done and why the others were refused.
 - A row opens its drawer at #/aiops/inbox/<kind>/<id>, as in #/aiops/inbox/case/12.

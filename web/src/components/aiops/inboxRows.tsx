@@ -24,7 +24,7 @@ import { aiHref } from '../../lib/router'
 import type { ColumnDef, Term } from '../../lib/table'
 import { HeadPickBox, RowPickBox, RowPickSpace } from './InboxPicks'
 import { ObjectLink } from './ObjectLink'
-import { isPriority, KNOWN_STATUS, PRIORITY, priorityTone, who } from './parts'
+import { atOrAbove, isPriority, KNOWN_STATUS, PRIORITY, priorityTone, who } from './parts'
 import { objectsOf, Resolves, resolvesText } from './ProposalLinks'
 
 /** A case as the Inbox reads it: the Cases package's brief (pending, assignee, waitingSince, late). */
@@ -390,7 +390,7 @@ export type Show = 'pending' | 'all'
 export interface InboxFilter {
   show: Show
   who: Who
-  /** 0 to 4, or null for any: P0 is 0. */
+  /** 0 to 3: that priority and every higher one (P0 is 0, the highest); or null for any (owner-3). */
   priority: number | null
   cluster: string
   /** People's or the agents', or null for both. */
@@ -418,7 +418,7 @@ export function filterRows(rows: InboxRow[], f: InboxFilter): InboxRow[] {
     (r) =>
       (f.show === 'all' || r.pending) &&
       whoseMatch(r, f.who) &&
-      (f.priority === null || r.priority === f.priority) &&
+      atOrAbove(r.priority, f.priority) &&
       (!f.cluster || r.cluster === f.cluster) &&
       (!f.source || r.origin === f.source) &&
       (!f.type || (r.kind === 'case' && r.type === f.type)) &&

@@ -28,14 +28,14 @@ import { InboxPicks, type InboxPicking } from './InboxPicks'
 import { approvalId, filterRows, INBOX_COLUMNS, pendingByKind, rowLabel, rowTerms, type InboxFilter, type InboxRow, type Origin, type Show } from './inboxRows'
 import { KnownDrawer } from './KnownTab'
 import { NewReport } from './NewReport'
-import { isPriority, PRIORITIES, PRIORITY } from './parts'
+import { isPriority, PRIORITY_FILTERS } from './parts'
 import { ProposalDrawer } from './ProposalDrawer'
 import { InboxSuggestionDrawer } from './RulesView'
 import { COUNT_UNKNOWN, INBOX_AWAY, kindsFor, useInbox } from './useInbox'
 
 export { kindsFor }
 
-/** The filters an address asks for: ?show=all&source=agents&who=mine&priority=0&type=security&status=waiting&cluster=prod&from=Pat&q=; an old ?kind= is let go. ?involved=me is ?who=involved (EM-08). */
+/** The filters an address asks for: ?show=all&source=agents&who=mine&priority=0&type=security&status=waiting&cluster=prod&from=Pat&q=; an old ?kind= is let go. ?involved=me is ?who=involved (EM-08). ?priority=N is PN and up (owner-3); ?priority=4 is Any, as every row with a priority is P4 or higher. */
 export function filterOf(p: URLSearchParams): InboxFilter {
   const who = p.get('involved') === 'me' ? 'involved' : p.get('who')
   const raw = p.get('priority')
@@ -45,7 +45,7 @@ export function filterOf(p: URLSearchParams): InboxFilter {
   return {
     show: p.get('show') === 'all' ? 'all' : 'pending',
     who: who === 'mine' || who === 'unassigned' || who === 'involved' ? who : 'all',
-    priority: isPriority(priority) ? priority : null,
+    priority: isPriority(priority) && priority < 4 ? priority : null,
     cluster: p.get('cluster') ?? '',
     source: source === 'people' || source === 'agents' ? source : null,
     type: p.get('type') || null,
@@ -251,13 +251,7 @@ export function InboxTab({ route, access, onToast, alerts, clusterName }: { rout
               </button>
             ))}
           </div>
-          <Select
-            label="Priority"
-            value={f.priority === null ? '' : String(f.priority)}
-            options={[['', 'Any priority'], ...PRIORITIES.map((p): [string, string] => [String(p), PRIORITY[p]!])]}
-            onChange={(v) => set({ priority: v || undefined })}
-            testId="inbox-priority"
-          />
+          <Select label="Priority" value={f.priority === null ? '' : String(f.priority)} options={PRIORITY_FILTERS} onChange={(v) => set({ priority: v || undefined })} testId="inbox-priority" />
           {kinds.includes('case') && (
             <Select label="Type" value={f.type ?? ''} options={[['', 'Any type'], ...CASE_TYPE_IDS.map((t): [string, string] => [t, CASE_TYPES[t]])]} onChange={(v) => set({ type: v || undefined })} testId="inbox-type" />
           )}

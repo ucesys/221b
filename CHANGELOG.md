@@ -38,6 +38,11 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - Long documents read before the upgrade are read again whole by their source's next run; uploaded ones cut by an earlier release are named in the log, to upload again (knowledge#13): see [docs/upgrading.md](docs/upgrading.md#0140-unreleased).
 - Give the offered models of a provider that is not Claude's their context windows, in the new field of each offered model's row of its drawer (ai#7): until then an agent on Auto is sized as before, a window not known being skipped. See [docs/upgrading.md](docs/upgrading.md).
 - A SuperAdmin's or SuperViewer's console tab left open, a wall display too, is now signed out after `auth.sessionIdle` (8 h by default) without use, as everyone else's is (web-lib#3); before, it ran to `auth.sessionMax`. Raise `auth.sessionIdle` if a display must stay signed in.
+- **The Inbox's Priority filter is a threshold** (IN-04, owner-3): *P1 and up* keeps P0 and P1, where *P1* kept P1 alone. A link with `?priority=N` now shows PN and every higher priority, so it shows more rows, never fewer; `?priority=4` is every row. See [docs/upgrading.md](docs/upgrading.md#0140-unreleased).
+
+### Changed
+
+- **The Inbox's Priority filter keeps the priority chosen and every higher one** (IN-04, owner-3): *Any priority*, *P0 only*, *P1 and up*, *P2 and up* and *P3 and up*. Choosing P1 used to hide the P0 items. A row with no priority shows only under Any. The order stays as it is.
 
 ### Fixed
 

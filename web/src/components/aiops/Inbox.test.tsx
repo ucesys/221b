@@ -305,8 +305,9 @@ describe('the Inbox as one table (IN-01 to IN-04)', () => {
     fireEvent.click(screen.getByTestId('inbox-unassigned'))
     expect(window.location.hash).toBe('#/aiops/inbox?who=unassigned')
     unmount()
+    // P3 and up (owner-3): the unassigned P1, P2 and P3 rows.
     const next = page('#/aiops/inbox?who=unassigned&priority=3')
-    await waitFor(() => expect(keys()).toEqual(['case:3']))
+    await waitFor(() => expect(keys()).toEqual(['case:6', 'case:1', 'case:3']))
     next.unmount()
     // An address of before, with a kind: every row, and the kind drops out of the address at the next filter.
     page('#/aiops/inbox?kind=approvals')
@@ -348,9 +349,28 @@ describe('the Inbox as one table (IN-01 to IN-04)', () => {
     expect((screen.getByTestId('inbox-priority') as HTMLSelectElement).value).toBe('0')
   })
 
+  it('filters by a priority and every higher one: P1 and up keeps P0 and P1, not P2 nor what has none (owner-3)', async () => {
+    vi.mocked(casework.fetchCases).mockResolvedValue({ cases: [kase(7, { priority: 0 }), kase(2, { priority: 1 }), kase(1), kase(9, { priority: undefined })], clusters: [], mayChange: true, me: '' })
+    const { unmount } = page('#/aiops/inbox?priority=1')
+    await waitFor(() => expect([...keys()].sort()).toEqual(['case:2', 'case:7']))
+    const sel = screen.getByTestId('inbox-priority') as HTMLSelectElement
+    expect([...sel.options].map((o) => o.text)).toEqual(['Any priority', 'P0 only', 'P1 and up', 'P2 and up', 'P3 and up'])
+    expect(sel.value).toBe('1')
+    fireEvent.change(sel, { target: { value: '2' } })
+    expect(window.location.hash).toBe('#/aiops/inbox?priority=2')
+    unmount()
+    const two = page('#/aiops/inbox?priority=2')
+    await waitFor(() => expect([...keys()].sort()).toEqual(['case:1', 'case:2', 'case:7']))
+    two.unmount()
+    // ?priority=4, P4 and up, is every row: Any.
+    page('#/aiops/inbox?priority=4')
+    await waitFor(() => expect(keys()).toContain('case:9'))
+    expect((screen.getByTestId('inbox-priority') as HTMLSelectElement).value).toBe('')
+  })
+
   it('opens a row in its drawer at #/aiops/inbox/<kind>/<id>, keeping the filters', async () => {
     const { unmount } = page('#/aiops/inbox?priority=2')
-    await waitFor(() => expect(keys()).toEqual(['case:1']))
+    await waitFor(() => expect(keys()).toEqual(['case:6', 'case:1']))
     fireEvent.click(document.querySelector('[data-inbox-row="case:1"] [role=rowheader]')!)
     expect(window.location.hash).toBe('#/aiops/inbox/case/1?priority=2')
     unmount()
