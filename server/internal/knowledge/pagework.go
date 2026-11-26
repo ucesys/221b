@@ -147,7 +147,9 @@ func (s *Service) noteCorrections(ctx context.Context, changed []readItem, run *
 	read := map[string]bool{}
 	for _, ri := range changed {
 		if ri.item.Corrects != "" && ri.source.ID == AddedSourceID {
-			read[ri.item.ID] = true
+			// A long correction is read as its sections: the correction
+			// is its document (knowledge#10).
+			read[strings.TrimPrefix(docKeyOf(ri.key), itemKey(ri.source.ID, ""))] = true
 		}
 	}
 	if len(read) == 0 {

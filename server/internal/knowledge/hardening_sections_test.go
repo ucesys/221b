@@ -91,3 +91,43 @@ func TestARemovalDuringASyncTakesTheNewSections(t *testing.T) {
 		}
 	}
 }
+
+// knowledge#10: the pages Mycroft drafted from a long document's sections
+// are the document's: its row, its details and its removal name them (so
+// the review offer of MY-14 appears), and a long correction is drafted.
+func TestALongDocumentsPagesAreItsSections(t *testing.T) {
+	f := newFixture(t)
+	long := "# Handbook\n\n## Restore\n\n" + prose("restore", 30<<10) + "## Backups\n\n" + prose("backups", 30<<10)
+	if _, err := f.s.Add(ctx, admin, AddInput{Kind: AddDocument, Name: "handbook.md", Data: []byte(long)}); err != nil {
+		t.Fatal(err)
+	}
+	f.s.Wait()
+	if it := uploadOf(t, f, "handbook.md"); len(it.Pages) == 0 {
+		t.Fatalf("the document's row names no page: %+v", it)
+	}
+	page, err := f.s.Items(ctx, admin, ItemsQuery{Source: AddedSourceID})
+	if err != nil || len(page.Items) != 1 || page.Items[0].Pages == 0 {
+		t.Fatalf("the items' page: %+v %v", page.Items, err)
+	}
+	d, err := f.s.Item(ctx, admin, AddedSourceID, "handbook.md")
+	if err != nil || len(d.Pages) == 0 {
+		t.Fatalf("the document's details: %+v %v", d.Pages, err)
+	}
+	res, err := f.s.RemoveUpload(ctx, admin, AddedSourceID, "handbook.md")
+	if err != nil || len(res.Pages) == 0 {
+		t.Fatalf("removing it names no page: %+v %v", res, err)
+	}
+	// A correction over 24 KiB is read by section, and drafted.
+	f.model.mu.Lock()
+	f.model.reply = redraft
+	f.model.mu.Unlock()
+	approvedPage(t, f, backupsPath, "Backups", "Backups are kept 30 days on nas-1.")
+	if _, err := f.s.Outdated(ctx, bob, backupsPath, "# Correction\n\n## Retention\n\n"+prose("retention", 20<<10)+"## Where\n\n"+prose("where", 20<<10)); err != nil {
+		t.Fatal(err)
+	}
+	f.s.Wait()
+	c, err := f.s.PendingCorrection(ctx, backupsPath)
+	if err != nil || c == nil || c.State != CorrectionDrafted {
+		t.Fatalf("a long correction: %+v %v", c, err)
+	}
+}

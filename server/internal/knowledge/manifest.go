@@ -2,6 +2,7 @@ package knowledge
 
 import (
 	"encoding/json"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -257,4 +258,36 @@ func (m *Manifest) documents(source string) []*ItemState {
 		}
 	}
 	return out[:n]
+}
+
+// pagesByDocument are the pages that draw on each document of a source,
+// by its id: its own entry's and its sections' (a long document's pages
+// are recorded on the sections Mycroft cited, knowledge#10), each once.
+func pagesByDocument(m *Manifest, source string) map[string][]string {
+	out := map[string][]string{}
+	for _, st := range m.bySource(source) {
+		id := st.docID()
+		for _, p := range st.Pages {
+			if !slices.Contains(out[id], p) {
+				out[id] = append(out[id], p)
+			}
+		}
+	}
+	return out
+}
+
+// docPages are the pages that draw on one document (pagesByDocument).
+func docPages(m *Manifest, source, id string) []string {
+	var out []string
+	if st := m.Items[itemKey(source, id)]; st != nil {
+		out = slices.Clone(st.Pages)
+	}
+	for _, sec := range sectionsOf(m, source, id) {
+		for _, p := range sec.Pages {
+			if !slices.Contains(out, p) {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
 }
