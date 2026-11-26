@@ -95,6 +95,14 @@ install_metrics_server() {
 # large render or a long curl answer does.
 has() { grep "$@" > /dev/null; }
 
+# refresh_is N [FILE...]: the settings JSON read (stdin, or FILE) holds
+# refreshSeconds N, the number whole: N=5 is not found in 50 to 54.
+refresh_is() {
+  local n=$1
+  shift
+  has "\"refreshSeconds\":${n}[,}]" "$@"
+}
+
 # The kind scripts install the chart with its bundled database (DB-69):
 # there is no console without one. Both images must be in the local docker
 # before a cluster takes them with `kind load`: IMAGE (the console's) and

@@ -148,10 +148,10 @@ check_both() {
   pb=$PORT
   api -X PUT -H 'Content-Type: application/json' -d "{\"refreshSeconds\":$n}" "http://127.0.0.1:$pa/api/v1/settings" > /dev/null
   for i in $(seq 20); do
-    api "http://127.0.0.1:$pb/api/v1/settings" | has "\"refreshSeconds\":$n" && break
+    api "http://127.0.0.1:$pb/api/v1/settings" | refresh_is "$n" && break
     sleep 0.5
   done
-  api "http://127.0.0.1:$pb/api/v1/settings" | has "\"refreshSeconds\":$n" ||
+  api "http://127.0.0.1:$pb/api/v1/settings" | refresh_is "$n" ||
     { echo "a setting saved through $a did not reach $b"; return 1; }
   notice "Replicas" "A setting saved through $a was read through $b after $((i / 2)) s."
 }
@@ -309,15 +309,18 @@ if [ "$MEMBERS" = 3 ]; then
   kept=
   for _ in $(seq 60); do
     if api "$BASE_URL/api/v1/settings" > "$WORK/settings.json" 2> "$WORK/settings.err"; then
-      has "\"refreshSeconds\":$n" "$WORK/settings.json" && { kept=1; break; }
+      refresh_is "$n" "$WORK/settings.json" && { kept=1; break; }
     fi
     sleep 1
   done
   [ -n "$kept" ] || { echo "the setting saved before the failover is gone: $(cat "$WORK/settings.err" "$WORK/settings.json")"; exit 1; }
+  # A value outside check_both's 5 to 54, so that its next check of the
+  # replicas never finds its own value there already (hack#8).
+  refresh_after=4
   saved=
   for _ in $(seq 30); do
-    if api -X PUT -H 'Content-Type: application/json' -d '{"refreshSeconds":5}' "$BASE_URL/api/v1/settings" > "$WORK/settings.json" 2> "$WORK/settings.err"; then
-      has '"refreshSeconds":5' "$WORK/settings.json" && { saved=1; break; }
+    if api -X PUT -H 'Content-Type: application/json' -d "{\"refreshSeconds\":$refresh_after}" "$BASE_URL/api/v1/settings" > "$WORK/settings.json" 2> "$WORK/settings.err"; then
+      refresh_is "$refresh_after" "$WORK/settings.json" && { saved=1; break; }
     fi
     sleep 1
   done

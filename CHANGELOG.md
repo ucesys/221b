@@ -115,6 +115,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - CI's *Sign-off* check takes GitHub's private noreply addresses (workflows#5): it read the author's address as a regular expression with only its dots escaped, so `12345678+jane@users.noreply.github.com`, the default with email privacy on, failed every signed-off commit (and `12345678jane@…` would have passed for it). The address is now compared as text, without regard to case.
 - Two CI assertions are real checks (workflows#11). Written `[ A ] && [ B ]` under `set -e`, they stopped the script only when B failed: the kind e2e job passed with an out-of-cluster console that showed no nodes, and the scale job measured although kwok's nodes never turned Ready. `hack/test/assertions_test.sh` refuses such a line in the scripts and workflows.
 - The scale test's cleanup no longer stops half way when `kubectl proxy` has already exited (workflows-cut-2): its `[ -n "$proxy" ] && kill` failed under `set -e` and ended the EXIT trap with status 1, turning a passed run into a failure and leaving the kind cluster and no diagnostics behind.
+- The HA test's check that a setting saved through one replica reaches the other can no longer pass without testing anything (hack#8): after the failover it wrote 5, inside the 5 to 54 the check draws from, and matched `"refreshSeconds":5` without its end, which 50 to 54 also match. The failover now writes 4, and the setting is matched whole.
 
 ### Security
 
