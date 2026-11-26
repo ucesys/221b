@@ -172,6 +172,43 @@ class KnowledgeEval(unittest.TestCase):
         self.assertIn("redirect", p.stderr)
         self.assertNoSecret(p)
 
+    # hack#3: a cookie read with its line end works, and one a header
+    # cannot carry is refused without being printed.
+    def test_a_cookie_with_a_line_end_measures(self):
+        c = self.console()
+        p = self.run_script(c.url, env={"CONSOLE_COOKIE": SESSION + "\r\n"})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertNoSecret(p)
+
+    def test_a_cookie_with_a_control_character_is_refused_unprinted(self):
+        c = self.console()
+        for bad in (SESSION[:8] + "\n" + SESSION[8:], SESSION + "\x7f", SESSION[:8] + " " + SESSION[8:], SESSION + ";x=y"):
+            p = self.run_script(c.url, env={"CONSOLE_COOKIE": bad})
+            self.assertNotEqual(p.returncode, 0, repr(bad))
+            self.assertIn("CONSOLE_COOKIE", p.stderr)
+            self.assertNotIn("Traceback", p.stderr)
+            self.assertNoSecret(p, SESSION[:8], SESSION[8:])
+        self.assertEqual(c.batches, [])
+
+    def test_a_traceback_hides_the_cookie(self):
+        import contextlib
+        import importlib.util
+        import io
+        spec = importlib.util.spec_from_file_location("knowledge_eval", SCRIPT)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        os.environ["CONSOLE_COOKIE"] = SESSION + "\n"
+        self.addCleanup(os.environ.pop, "CONSOLE_COOKIE")
+        mod.session_cookie()
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            try:
+                raise ValueError("Invalid header value %r" % ("221b_session=" + SESSION + "\n").encode())
+            except ValueError:
+                mod.excepthook(*sys.exc_info())
+        self.assertIn("ValueError", err.getvalue())
+        self.assertNotIn(SESSION, err.getvalue())
+
     def test_a_cookie_measures(self):
         c = self.console()
         p = self.run_script(c.url, env={"CONSOLE_COOKIE": SESSION})

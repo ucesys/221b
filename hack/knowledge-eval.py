@@ -10,7 +10,8 @@ an Admin's or a SuperAdmin's) and keeps nothing; this prints the report.
 
 Signing in, one of:
   CONSOLE_COOKIE  the value of the 221b_session cookie of a browser signed in
-                  to the console (read from the environment, never printed);
+                  to the console (read from the environment, never printed,
+                  sent to the console alone);
   CONSOLE_USER    a local account, its password on stdin:
                   printf %s "$PW" | CONSOLE_USER=ann@example.com hack/knowledge-eval.py q.jsonl
 CONSOLE_CA is a CA bundle for a console with a private certificate.
@@ -58,6 +59,35 @@ def questions(path):
     return out
 
 
+# The secrets of this run, hidden from whatever is printed (a traceback too).
+SECRETS = []
+
+
+def session_cookie():
+    """CONSOLE_COOKIE as a cookie's value: its line end and spaces taken
+    off, refused (unprinted) when a header could not carry it."""
+    raw = os.environ.get("CONSOLE_COOKIE", "")
+    v = raw.strip().removeprefix("221b_session=")
+    SECRETS.extend(x for x in (raw, raw.strip(), v) if len(x) >= 6)
+    # A cookie's value (RFC 6265): visible ASCII but space, '"', ',', ';' and '\\'.
+    if any(not ("!" <= ch <= "~") or ch in '",;\\' for ch in v):
+        sys.exit("CONSOLE_COOKIE holds a character a cookie cannot carry (a line end inside it, a space, a control "
+                 "character, or one of \" , ; \\): give the value of the 221b_session cookie alone")
+    return v
+
+
+def hide(text):
+    for x in sorted(SECRETS, key=len, reverse=True):
+        text = text.replace(x, "<hidden>").replace(repr(x)[1:-1], "<hidden>")
+    return text
+
+
+def excepthook(kind, value, tb):
+    """A traceback, as Python prints it, without this run's secrets."""
+    import traceback
+    sys.stderr.write(hide("".join(traceback.format_exception(kind, value, tb))))
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     """Follows no redirect: a 3xx is the answer (the sign-in's 303), and
     nothing, the session least of all, goes on to the host it names."""
@@ -77,9 +107,9 @@ class Console:
         # The session goes on each request to the console as an unredirected
         # header, which urllib never copies to a redirect's request.
         self.cookie = None
-        cookie = os.environ.get("CONSOLE_COOKIE", "")
+        cookie = session_cookie()
         if cookie:
-            self.cookie = "221b_session=" + cookie.removeprefix("221b_session=")
+            self.cookie = "221b_session=" + cookie
 
     def req(self, method, path, body=None, form=False, timeout=600):
         data, h = None, dict(self.headers)
@@ -142,6 +172,7 @@ def report(rep):
 
 
 def main():
+    sys.excepthook = excepthook
     args = sys.argv[1:]
     out = None
     if "--json" in args:
