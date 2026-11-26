@@ -317,8 +317,10 @@ type ChooseInput struct {
 	MovedUp bool
 	// DayShare is the share of the day's budget spent (DayShare).
 	DayShare float64
-	// Inherit, set in a job's run, is the effort of the agent that handed
-	// the task: picked by rules, never by the classifier (the owner).
+	// InRun says the task is handed over in a job's run: picked by rules,
+	// never by the classifier (the owner), from Inherit, the effort of the
+	// agent that handed it ("" is its model's default).
+	InRun   bool
 	Inherit string
 	// Single says one request outside a conversation and a run (Complete):
 	// the defaults, no classifier.

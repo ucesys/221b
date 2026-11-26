@@ -1,0 +1,68 @@
+package ai
+
+import (
+	"context"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/ucesys/221b/server/internal/ai/auto"
+	"github.com/ucesys/221b/server/internal/fakeclaude"
+	"github.com/ucesys/221b/server/internal/sherlock"
+)
+
+// The hardening release 0.14.0, the AI theme: what the reviews of
+// phase-13.1-ai found in Auto, the effort and the classifier.
+
+// classifierFake is a fake API for the classifier's provider, and how
+// many classifier requests it was sent.
+func classifierFake(t *testing.T, w *world) func() int {
+	t.Helper()
+	fake := fakeclaude.New()
+	fake.Delay = 0
+	srv := httptest.NewServer(fake)
+	t.Cleanup(srv.Close)
+	a5000(t, w, srv.URL+"/open/v1")
+	return func() int {
+		n := 0
+		for _, r := range fake.Requests() {
+			if strings.Contains(string(r), `"structured_outputs"`) {
+				n++
+			}
+		}
+		return n
+	}
+}
+
+// ai#1, sherlock#1, jobs#4, cmd-221b#2: a hand-over in a job's run to an
+// agent left to Auto is picked by the rules, never by the classifier,
+// also when the agent that hands it runs at its model's default effort.
+func TestAHandOverInARunIsPickedByTheRulesAtTheDefaultEffort(t *testing.T) {
+	w := setup(t, nil)
+	ctx := context.Background()
+	asked := classifierFake(t, w)
+	if err := w.ai.SaveAgent(ctx, Troubleshooter, AgentChange{AgentSettings: AgentSettings{Effort: auto.Auto, Model: auto.Auto}}); err != nil {
+		t.Fatal(err)
+	}
+	q := sherlock.Question{Key: sherlock.Key{Cluster: "local"}, Cluster: "local", Meter: &testMeter{}}
+	a, err := w.ai.Agent(Sherlock, q)
+	if err != nil || a.Effort != "" || a.Auto != nil {
+		t.Fatalf("Sherlock at its model's default: %+v %v", a, err)
+	}
+	res := w.engine.RunAgent(ctx, a, q, "[[chain troubleshooter]] the outage: find the root cause")
+	if res.Err != nil || len(res.Hands) != 1 {
+		t.Fatalf("%v %+v", res.Err, res.Hands)
+	}
+	if h := res.Hands[0]; h.Effort != auto.DefaultEffort || h.Model != auto.Sonnet {
+		t.Fatalf("the hand-over ran at %q on %s, not the run's defaults", h.Effort, h.Model)
+	}
+	if n := asked(); n != 0 {
+		t.Fatalf("the classifier was asked %d times in a job's run", n)
+	}
+	// Outside a run the classifier picks the receiver, as before.
+	q.Meter = nil
+	res = w.engine.RunAgent(ctx, a, q, "[[chain troubleshooter]] the outage: find the root cause")
+	if res.Err != nil || asked() != 1 {
+		t.Fatalf("outside a run: %v, %d classifier calls", res.Err, asked())
+	}
+}

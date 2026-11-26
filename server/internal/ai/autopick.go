@@ -72,7 +72,7 @@ func (c *chooser) Choose(ctx context.Context, in sherlock.ChooseInput) sherlock.
 	switch {
 	case in.Single:
 		p = auto.Single(c.settings)
-	case in.Inherit != "":
+	case in.InRun:
 		p = auto.Inherited(c.settings, in.Inherit)
 	default:
 		t := auto.Turn{Model: in.Model, MovedUp: in.MovedUp}

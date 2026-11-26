@@ -102,9 +102,11 @@ func applyChoice(a *Agent, ch Choice) {
 }
 
 // choose is a pick for a task an agent works on alone (a hand-over, a
-// test or a replay); its classifier's cost counts on the agent's ledger.
-func (s *Service) choose(ctx context.Context, a *Agent, text, inherit string) Choice {
-	ch := a.Auto.Choose(ctx, ChooseInput{Text: text, DayShare: DayShare(s.opts.Settings().Caps, s.opts.Ledger.Now(ctx), a), Inherit: inherit})
+// test or a replay); in a job's run (inRun) from the effort of the agent
+// that handed it, inherit. Its classifier's cost counts on the agent's
+// ledger.
+func (s *Service) choose(ctx context.Context, a *Agent, text string, inRun bool, inherit string) Choice {
+	ch := a.Auto.Choose(ctx, ChooseInput{Text: text, DayShare: DayShare(s.opts.Settings().Caps, s.opts.Ledger.Now(ctx), a), InRun: inRun, Inherit: inherit})
 	if ch.CostUSD > 0 {
 		s.opts.Ledger.AddFor(context.Background(), a.ID, ch.Provider, ch.CostUSD, false)
 	}
@@ -658,13 +660,15 @@ func (s *Service) handOver(ctx context.Context, from *Agent, q Question, r *run,
 	task := clipBytes(strings.TrimSpace(in.Task), MaxHandOverTask)
 	// A receiver left to Auto is picked for the task: in a job's run from
 	// the effort the run's rules gave the agent that handed it, never by
-	// the classifier (the owner, November 22).
+	// the classifier (the owner, November 22), its model's default effort
+	// ("") too.
 	if to.Auto != nil {
+		inRun := q.Meter != nil
 		inherit := ""
-		if q.Meter != nil {
+		if inRun {
 			inherit = from.Effort
 		}
-		applyChoice(&to, s.choose(ctx, &to, task, inherit))
+		applyChoice(&to, s.choose(ctx, &to, task, inRun, inherit))
 	}
 	h := &Hand{From: from.ID, FromName: from.Name, To: to.ID, ToName: to.Name, Task: task, Status: "running", Model: to.Model, Effort: to.Effort}
 	r.lock()
@@ -754,7 +758,7 @@ func (s *Service) RunAgent(ctx context.Context, a Agent, q Question, task string
 		return RunResult{Err: err, Model: a.Model}
 	}
 	if a.Auto != nil {
-		applyChoice(&a, s.choose(ctx, &a, task, ""))
+		applyChoice(&a, s.choose(ctx, &a, task, false, ""))
 	}
 	ch := &chain{agents: []string{a.ID}}
 	var hands []*Hand
