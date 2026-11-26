@@ -32,10 +32,7 @@ type Doc[T any] struct {
 	// ImportAs is the name the one-time copy is recorded under when it is
 	// not Key. Two record sets whose ConfigMaps name their key alike (the
 	// jobs' and Automation's runs.json) would otherwise share one record
-	// of having been copied, and the second would never be copied. A
-	// document with ImportAs is copied only into a database that does not
-	// hold it yet: the name may be new to a database that holds the
-	// records already, and what it holds is newer than the ConfigMap.
+	// of having been copied, and the second would never be copied.
 	ImportAs string
 	// Read returns the document and whether anything is kept at all.
 	Read func(ctx context.Context, q Querier) (T, bool, error)
@@ -161,14 +158,22 @@ func (d *Doc[T]) DeleteKey(ctx context.Context, _ string) error {
 }
 
 // Import copies the document another backend kept, once (DB-17), and says
-// whether it copied.
+// whether it copied. It is copied only into a database that holds none of
+// it yet, in the turn of the document's writers (db#8, cards#3): a copy
+// tried again after a start whose copy failed finds what was saved since,
+// and leaves it as it is, rather than write the ConfigMap's document over
+// it (reverting later saves, or failing at every start on a row that
+// clashes with one saved since); and a name new to a database that holds
+// the records already (ImportAs) copies nothing over them.
 func (d *Doc[T]) Import(ctx context.Context, from kv.Backend, source string) (bool, error) {
 	copied := false
 	_, err := d.DB.ImportOnce(ctx, d.ImportID(), source, func(ctx context.Context, tx pgx.Tx) (int, error) {
-		if d.ImportAs != "" {
-			if _, held, err := d.Read(ctx, tx); err != nil || held {
-				return 0, err
-			}
+		copied = false
+		if err := LockDoc(ctx, tx, d.Key); err != nil {
+			return 0, err
+		}
+		if _, held, err := d.Read(ctx, tx); err != nil || held {
+			return 0, err
 		}
 		b, _, err := from.LoadKey(ctx, d.Key)
 		if errors.Is(err, kv.ErrNotFound) {

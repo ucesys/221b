@@ -436,12 +436,22 @@ func TestScopeKV(t *testing.T) {
 	if _, err := old.SaveKey(ctx, "setup.json", []byte(`{"dismissed":["old"]}`), ""); err != nil {
 		t.Fatal(err)
 	}
+	// A scope saved already keeps what was saved: the copy is of what the
+	// database does not hold yet (db#8). A value that is not JSON is not
+	// copied, and fails no other (db-cut-10).
+	if _, err := old.SaveKey(ctx, "broken.json", []byte(`{"host":`), ""); err != nil {
+		t.Fatal(err)
+	}
+	s = db.NewScopeKV(d, map[string]string{"setup.json": "setup", "cases-mail.json": "email", "broken.json": "broken"})
 	copied, err := s.Import(ctx, old, "test")
-	if err != nil || len(copied) != 2 {
+	if err != nil || strings.Join(copied, ",") != "cases-mail.json" {
 		t.Fatalf("copied %v: %v", copied, err)
 	}
 	if b, _, _ := s.LoadKey(ctx, "cases-mail.json"); !strings.Contains(string(b), "smtp.corp.example") {
 		t.Fatalf("the copy holds %s", b)
+	}
+	if b, _, _ := s.LoadKey(ctx, "setup.json"); !strings.Contains(string(b), `"c"`) || strings.Contains(string(b), "old") {
+		t.Fatalf("a copy wrote the ConfigMap's document over a later save: %s", b)
 	}
 	if copied, err := s.Import(ctx, old, "test"); err != nil || len(copied) != 0 {
 		t.Fatalf("copied %v the second time: %v", copied, err)

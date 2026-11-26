@@ -112,3 +112,30 @@ func TestRecordSetsWithOneKeyAreEachCopied(t *testing.T) {
 		t.Fatalf("the new name is recorded %d times: %v", n, err)
 	}
 }
+
+// A copy tried again, at a start after one whose copy failed, leaves what
+// was saved in between as it is (db#8): before, a document with no
+// ImportAs was written over whatever the rows held, so the general
+// settings saved since went back to the ConfigMap's.
+func TestARetriedCopyLeavesLaterSaves(t *testing.T) {
+	d := dbtest.Open(t)
+	ctx := context.Background()
+	cm := &kv.Memory{}
+	_, _ = cm.SaveKey(ctx, "settings.json", []byte(`{"a":"the ConfigMap's"}`), "")
+	doc := toyDoc(d, "settings.json", "toy-settings", "")
+	// The first start's copy failed; a save was made since.
+	_, version, err := doc.LoadKey(ctx, "settings.json")
+	if !errors.Is(err, kv.ErrNotFound) {
+		t.Fatalf("before any save: %v", err)
+	}
+	if _, err := doc.SaveKey(ctx, "settings.json", []byte(`{"a":"saved since"}`), version); err != nil {
+		t.Fatal(err)
+	}
+	if copied, err := doc.Import(ctx, cm, "configmap"); err != nil || copied || held(t, doc, "settings.json") != "saved since" {
+		t.Fatalf("the copy tried again: copied %v, holds %q: %v", copied, held(t, doc, "settings.json"), err)
+	}
+	// It is recorded: the ConfigMap can go.
+	if copied, err := d.Imported(ctx, doc.ImportID()); err != nil || !copied {
+		t.Fatalf("the copy is not recorded: %v %v", copied, err)
+	}
+}

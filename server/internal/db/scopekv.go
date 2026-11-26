@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sort"
 	"strconv"
@@ -110,11 +111,19 @@ func (s *ScopeKV) ImportIDs() []string {
 }
 
 // Import copies each key's document from another backend into its scope,
-// once each (DB-17), and returns the keys it copied.
+// once each (DB-17), and returns the keys it copied. A scope saved already
+// is left as it is (db#8): a copy tried again after a start whose copy
+// failed must not write the ConfigMap's document over what was saved
+// since. A document that is not JSON is not copied, as it could not be
+// read before either (db-cut-10): before, one such value failed the copy
+// of every scope at every start.
 func (s *ScopeKV) Import(ctx context.Context, from kv.Backend, source string) ([]string, error) {
 	var copied []string
-	for key, scope := range s.scopes {
-		ran, err := s.d.ImportOnce(ctx, key, source, func(ctx context.Context, tx pgx.Tx) (int, error) {
+	for _, key := range s.ImportIDs() {
+		scope := s.scopes[key]
+		wrote := false
+		_, err := s.d.ImportOnce(ctx, key, source, func(ctx context.Context, tx pgx.Tx) (int, error) {
+			wrote = false
 			b, _, err := from.LoadKey(ctx, key)
 			if errors.Is(err, kv.ErrNotFound) {
 				return 0, nil
@@ -122,13 +131,22 @@ func (s *ScopeKV) Import(ctx context.Context, from kv.Backend, source string) ([
 			if err != nil {
 				return 0, err
 			}
-			_, err = SaveScope(ctx, tx, scope, b, AnyVersion, "")
-			return 1, err
+			if !json.Valid(b) {
+				return 0, nil
+			}
+			// Insert only: version 0 is a scope never saved.
+			if _, err = SaveScope(ctx, tx, scope, b, 0, ""); errors.Is(err, ErrConflict) {
+				return 0, nil
+			} else if err != nil {
+				return 0, err
+			}
+			wrote = true
+			return 1, nil
 		})
 		if err != nil {
 			return copied, err
 		}
-		if ran {
+		if wrote {
 			copied = append(copied, key)
 		}
 	}
