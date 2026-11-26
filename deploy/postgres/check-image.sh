@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Starts the bundled database's image (221b-postgres) and runs its scripts
+# the way Patroni runs them, without Patroni or Kubernetes: PostgreSQL is
+# initialized and started in the container by hand, then post-bootstrap.sh
+# and extensions.sh are called with Patroni's arguments, and entrypoint.sh
+# with a stand-in for patroni that prints the configuration it was given.
+# Each case starts a fresh container; a case that takes an extension away
+# deletes its control file there first. Run it after building the image:
+#
+#   make image-postgres TAG=dev
+#   deploy/postgres/check-image.sh ghcr.io/ucesys/221b-postgres:dev
+#
+# SCRIPTS=deploy/postgres mounts that folder's scripts over the image's, to
+# try a change of them before a rebuild. DOCKER is the docker command
+# (sudo docker where the user is not in the docker group).
+set -euo pipefail
+image=${1:?usage: check-image.sh IMAGE}
+read -r -a docker <<<"${DOCKER:-docker}"
+mounts=()
+if [ -n "${SCRIPTS:-}" ]; then
+  src=$(cd "$SCRIPTS" && pwd)
+  for f in entrypoint.sh post-bootstrap.sh extensions.sh; do mounts+=(-v "$src/$f:/usr/local/bin/$f:ro"); done
+fi
+
+# What every case runs first, as the user postgres: the environment the
+# chart gives the database's container (PGUSER is the superuser's name;
+# Patroni takes the PATRONI_ variables out of its environment before it
+# runs a script), and start_db, which makes and starts a database whose
+# superuser is $1 (postgres by default).
+prelude='
+set -uo pipefail
+export PGDATA=/tmp/pg/data PGHOST=/var/run/postgresql PGUSER=${SU:-postgres}
+export DB_APP_USER=app_221b DB_APP_DATABASE=221b DB_APP_PASSWORD=not-a-real-password
+start_db() {
+  initdb -D "$PGDATA" -U "$PGUSER" --auth-local=trust --encoding UTF8 --locale C.UTF-8 > /tmp/initdb.log 2>&1 &&
+    pg_ctl -D "$PGDATA" -w -l /tmp/pg.log -o "-c listen_addresses= -c unix_socket_directories=/var/run/postgresql" start > /dev/null
+}
+q() { psql -X -qAt -d "${2:-221b}" -c "$1"; }
+exts() { q "SELECT string_agg(extname, '"' '"' ORDER BY extname) FROM pg_extension WHERE extname <> '"'plpgsql'"'"; }
+'
+
+fail=0
+# check NAME REMOVE BODY: runs BODY in a fresh container, as postgres,
+# after deleting the control file of the extension REMOVE (or none).
+check() {
+  local name=$1 remove=$2 body=$3 out
+  if out=$("${docker[@]}" run --rm --user 0 --entrypoint /bin/bash "${mounts[@]}" -e REMOVE="$remove" -e BODY="$prelude$body" -e SU="${SU:-}" "$image" -c '
+      set -e
+      if [ -n "$REMOVE" ]; then rm -f /usr/share/postgresql18/extension/"$REMOVE".control; fi
+      mkdir -p /run/patroni /tmp/pg && chown postgres:postgres /run/patroni /tmp/pg
+      exec su postgres -s /bin/bash -c "bash -c \"\$BODY\""' 2>&1); then
+    echo "ok: $name"
+  else
+    echo "FAIL: $name"
+    sed 's/^/    /' <<<"$out"
+    fail=1
+  fi
+}
+
+# A new database: the console's role and database, and both extensions;
+# extensions.sh on the primary has nothing left to do, on a standby it
+# does nothing.
+check "a new database gets the console's role, its database and both extensions" "" '
+start_db || exit 1
+/usr/local/bin/post-bootstrap.sh || exit 1
+[ "$(q "SELECT count(*) FROM pg_roles WHERE rolname = '"'app_221b'"'" postgres)" = 1 ] || exit 1
+[ "$(exts)" = "pg_trgm vector" ] || { echo "extensions: $(exts)"; exit 1; }
+/usr/local/bin/extensions.sh on_start primary 221b-db || exit 1
+/usr/local/bin/extensions.sh on_start replica 221b-db
+'
+
+# The deploy review, finding 11: each extension is made on its own, so one
+# that fails does not keep the other from being made, and the log names
+# what is missing with PostgreSQL's reason, not both names alike.
+check "extensions.sh makes the extension it can and says why the other failed" pg_trgm '
+start_db || exit 1
+q "CREATE DATABASE \"221b\"" postgres || exit 1
+DB_EXTENSIONS_WAIT=3 /usr/local/bin/extensions.sh on_start primary 221b-db 2> /tmp/err; rc=$?
+cat /tmp/err
+[ "$rc" != 0 ] && [ "$(exts)" = vector ] || { echo "rc $rc, extensions: $(exts)"; exit 1; }
+grep -q "pg_trgm could not be created in 221b: .*pg_trgm" /tmp/err && ! grep -q "vector could not" /tmp/err
+'
+
+exit "$fail"
