@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -1129,16 +1130,36 @@ func (s *Service) trimLocked(c *Conversation) {
 		}
 		return n
 	}
+	cut := false
 	for len(c.starts) > 1 && size() > s.opts.MaxHistory {
-		cut := c.starts[1]
-		c.history = append([]Message(nil), c.history[cut:]...)
+		at := c.starts[1]
+		c.history = append([]Message(nil), c.history[at:]...)
 		next := make([]int, 0, len(c.starts)-1)
 		for _, st := range c.starts[1:] {
-			next = append(next, st-cut)
+			next = append(next, st-at)
 		}
 		c.starts = next
+		cut = true
+	}
+	// The thinking kept was signed over the turns cut: replayed after
+	// them, the API refuses its signature, for good (sherlock#11). Its
+	// text and tool calls stay.
+	if cut {
+		for i, m := range c.history {
+			if !slices.ContainsFunc(m.Content, isThinking) {
+				continue
+			}
+			kept := slices.DeleteFunc(slices.Clone(m.Content), isThinking)
+			if len(kept) == 0 {
+				kept = []Block{{Type: "text", Text: "…"}}
+			}
+			c.history[i].Content = kept
+		}
 	}
 }
+
+// isThinking says a block is a model's thinking, plain or redacted.
+func isThinking(b Block) bool { return b.Type == "thinking" || b.Type == "redacted_thinking" }
 
 // repairLocked leaves the history as the API expects it after an answer
 // that stopped part way: every tool call answered, and the last turn the

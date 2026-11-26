@@ -325,3 +325,38 @@ func TestTheLastRoundNoteIsKeptAsSent(t *testing.T) {
 		t.Fatalf("the last round's message kept: %+v, sent: %+v", kept.Content, sent.Content)
 	}
 }
+
+// sherlock#11: a trim past MaxHistory drops the thinking of the turns it
+// keeps, which was signed over the turns it cuts; their text and tool
+// calls stay.
+func TestATrimDropsTheThinkingItKeeps(t *testing.T) {
+	s := New(Options{MaxHistory: 10})
+	think := func(text string) Message {
+		return Message{Role: "assistant", Content: []Block{{Type: "thinking", Thinking: "hm", Signature: "sig"}, {Type: "redacted_thinking", Data: "x"}, {Type: "text", Text: text}}}
+	}
+	c := &Conversation{
+		history: []Message{
+			{Role: "user", Content: []Block{{Type: "text", Text: "Q1 is long enough"}}}, think("A1"),
+			{Role: "user", Content: []Block{{Type: "text", Text: "Q2"}}}, think("A2"),
+			{Role: "assistant", Content: []Block{{Type: "thinking", Thinking: "only", Signature: "sig"}}},
+		},
+		starts: []int{0, 2},
+	}
+	s.trimLocked(c)
+	if len(c.starts) != 1 || len(c.history) != 3 {
+		t.Fatalf("not trimmed: %+v", c.history)
+	}
+	for _, m := range c.history {
+		if len(m.Content) == 0 {
+			t.Fatalf("an empty message: %+v", c.history)
+		}
+		for _, b := range m.Content {
+			if b.Type == "thinking" || b.Type == "redacted_thinking" {
+				t.Fatalf("thinking kept after the trim: %+v", c.history)
+			}
+		}
+	}
+	if c.history[1].Content[0].Text != "A2" {
+		t.Fatalf("the answer's text: %+v", c.history[1])
+	}
+}
