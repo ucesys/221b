@@ -331,3 +331,20 @@ describe('Auto saved on a provider that lost its tiers (web-api#4, web-component
     expect((await saved()).model).toBeUndefined()
   })
 })
+
+describe('the Auto line’s classifier (web-api-cut-1)', () => {
+  it('says the classifier is not used when the server says so, and what applies', () => {
+    const a5000: ProviderView = { ...gateway({ id: 'a5000', name: 'A5000' }) }
+    const ov = overviewOf([anthropic(), a5000], { classifier: 'a5000', classifierOff: 'the classifier’s provider cannot be used: no key yet.' })
+    const d = open(agentOf({ settings: { effort: 'auto' } }), ov)
+    const line = within(d).getByTestId('agent-auto-line').textContent!
+    expect(line).toContain('by the classifier (not used, the classifier’s provider cannot be used: no key yet: medium)')
+    expect(line).not.toContain('(A5000)')
+  })
+
+  it('names the classifier in use', () => {
+    const ov = overviewOf([anthropic(), gateway({ id: 'a5000', name: 'A5000' })], { classifier: 'a5000' })
+    const d = open(agentOf({ settings: { effort: 'auto' } }), ov)
+    expect(within(d).getByTestId('agent-auto-line').textContent).toContain('by the classifier (A5000)')
+  })
+})

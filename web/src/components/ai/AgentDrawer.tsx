@@ -297,8 +297,11 @@ export function AgentDrawer({ agent, ov, onClose, onSaved, onToast }: Props) {
               Auto picks {autoEffort ? 'the effort for every message' : ''}
               {autoEffort && autoModel ? ' and ' : ''}
               {autoModel ? 'the model when a conversation or a run starts, moving it up once at most' : ''}: a job’s run by what started it (a P0 or P1 case, a production cluster, an alert, a schedule), a conversation by the classifier (
-              {ov.classifier ? (ov.providers.find((p) => p.id === ov.classifier)?.name ?? ov.classifier) : `off: medium${autoModel && standard ? ` on ${modelLabel(standard)}` : ''}`}). Never xhigh or max without an open P0 or P1 case; one
-              level lower past 80% of the day’s budget. Each pick is shown with the run or the answer.
+              {/* A classifier chosen but not used (classifierOff) is off for the agent too (web-api-cut-1). */}
+              {ov.classifier && !ov.classifierOff
+                ? (ov.providers.find((p) => p.id === ov.classifier)?.name ?? ov.classifier)
+                : `${ov.classifier ? `not used, ${ov.classifierOff!.replace(/\.$/, '')}` : 'off'}: medium${autoModel && standard ? ` on ${modelLabel(standard)}` : ''}`}
+              ). Never xhigh or max without an open P0 or P1 case; one level lower past 80% of the day’s budget. Each pick is shown with the run or the answer.
             </span>
             <div className="rk-frow" style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
               {autoEffort && (

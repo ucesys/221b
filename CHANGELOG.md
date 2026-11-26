@@ -312,6 +312,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
   - **A model typed by name on a Claude provider is suggested the Claude models again** (web-components-cut-11), as the field was before the one Model dropdown.
   - **A saved choice that dropped out of a dropdown's options is still shown** (web-api#4, web-components#6): an agent on Auto whose provider lost its tiers read *Default*, Auto's classifier on a provider whose kind changed read *Off*, and the embedding provider of a removed provider read *None*, and the option shown could not then be chosen. Each now shows what is saved (*Auto (no tiered model)*, *A5000 (not used)*, *a5000 (removed, or no longer OpenAI-compatible)*), so that another choice can be made.
   - **Auto's classifier offers only the providers it can use** (web-api-cut-7, web-components-cut-9): an OpenAI-compatible provider with no default model, or on OpenAI's, Azure's, Google's or Mistral's API, was offered and refused with 400. *Not used now: …* no longer ends with two full stops.
+  - **The agent drawer's Auto line says when the classifier is not used** (web-api-cut-1): it named the chosen classifier even when the server said it was not used (no key, no default model, another kind), instead of the defaults that apply.
 
 ### Security
 
