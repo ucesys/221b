@@ -323,3 +323,18 @@ func TestKeepingAModelNoLongerOfferedIsCheckedInTheSave(t *testing.T) {
 		t.Fatalf("a model no longer offered was set anew: %v", err)
 	}
 }
+
+// ai#13: the default provider's context window is checked before
+// anything of it is saved: a refused save changes nothing.
+func TestAnInvalidWindowSavesNothingOfTheDefaultProvider(t *testing.T) {
+	w := setup(t, nil)
+	ctx := context.Background()
+	p, _ := w.ai.ProviderOf(ctx, DefaultProvider)
+	p.Model, p.PriceIn, p.PriceOut, p.ContextWindow = "claude-sonnet-5-5", 3, 15, 500
+	if err := w.ai.SaveProvider(ctx, p, false); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a window of 500: %v", err)
+	}
+	if after, _ := w.ai.ProviderOf(ctx, DefaultProvider); after.Model != "claude-opus-5-5" || after.PriceIn != 0 {
+		t.Fatalf("the refused save changed the provider: %s at $%v", after.Model, after.PriceIn)
+	}
+}

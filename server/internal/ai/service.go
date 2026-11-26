@@ -1072,8 +1072,12 @@ func (s *Service) SaveProvider(ctx context.Context, p Provider, adding bool) err
 		if s.read(ctx).providers.DefaultRemoved {
 			return ErrNotFound
 		}
-		// What it offers is checked before anything of it is saved (A9).
+		// What it offers, and its context window, are checked before
+		// anything of it is saved (A9, ai#13).
 		if err := checkOffered(p); err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalid, err)
+		}
+		if err := checkWindow(p.ContextWindow); err != nil {
 			return fmt.Errorf("%w: %v", ErrInvalid, err)
 		}
 		sh := s.sherlockSettings()
@@ -1098,9 +1102,6 @@ func (s *Service) SaveProvider(ctx context.Context, p Provider, adding bool) err
 		}
 		if _, err := s.opts.Settings.UpdateSherlock(ctx, sh); err != nil {
 			return err
-		}
-		if err := checkWindow(p.ContextWindow); err != nil {
-			return fmt.Errorf("%w: %v", ErrInvalid, err)
 		}
 		name := strings.TrimSpace(p.Name)
 		_, err := change(ctx, s.opts.Backend, ProvidersKey, func(ps *Providers) error {
