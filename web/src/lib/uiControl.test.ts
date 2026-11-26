@@ -206,6 +206,17 @@ describe('the actions', () => {
   })
 })
 
+describe('view_filter clears before it adds (web-lib-cut-5)', () => {
+  it('keeps a cleared list cleared when the same call adds to it', () => {
+    const pods = { cluster: 'local', view: 'tabs' as const, tab: 'pods' as const, path: [], params: new URLSearchParams('ns=a,b&node=w-1') }
+    REGISTRY.view_filter!(pods, { clear: ['ns'], add: { ns: 'c' } })
+    expect(new URLSearchParams(window.location.hash.split('?')[1]).get('ns')).toBe('c')
+    REGISTRY.view_filter!(pods, { clear: ['*'], add: { node: 'w-2' } })
+    expect(window.location.hash).toBe('#/pods?node=w-2')
+    window.location.hash = ''
+  })
+})
+
 describe('an answer’s Undo (P6U-10)', () => {
   const ask = (answer: number, tab: string) => ({ id: `r${answer}`, window: 'w', answer, action: 'view_open', input: { tab } })
   afterEach(() => {

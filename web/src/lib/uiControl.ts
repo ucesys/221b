@@ -633,7 +633,8 @@ function viewFilter(route: Route, input: Record<string, unknown>): Applied {
     if (typeof add !== 'object' || add === null || Array.isArray(add)) throw new ActionError('add is an object of names and lists.')
     for (const [k, v] of Object.entries(add)) {
       if (spec.filters[k]?.type !== 'list') throw new ActionError(`${k} is not a list filter of the ${tab} tab.`)
-      const have = (changes[k] ?? route.params.get(k) ?? '').split(',').filter(Boolean)
+      // A list cleared in the same call starts empty: its old values do not come back (web-lib-cut-5).
+      const have = (k in changes ? (changes[k] ?? '') : (route.params.get(k) ?? '')).split(',').filter(Boolean)
       const more = (filterValue(tab, k, v) ?? '').split(',').filter(Boolean)
       changes[k] = [...new Set([...have, ...more])].join(',') || undefined
     }
