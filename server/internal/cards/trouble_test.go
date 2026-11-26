@@ -3,7 +3,9 @@ package cards
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -313,5 +315,41 @@ func TestALongCommandCutInsideACharacterIsLogged(t *testing.T) {
 	got := c.Commands[0].Line
 	if !utf8.ValidString(got) || !strings.HasSuffix(got, "…") || !strings.HasPrefix(line, strings.TrimSuffix(got, "…")) || len(strings.TrimSuffix(got, "…")) != MaxCommandLine-1 {
 		t.Fatalf("logged as %q", got)
+	}
+}
+
+// decidedMeanwhile decides the proposal as its conversation is being
+// saved: between Save's check that it waits and the save.
+type decidedMeanwhile struct {
+	Conversations
+	once   sync.Once
+	decide func()
+}
+
+func (d *decidedMeanwhile) SaveChat(ctx context.Context, id string, c chatRecord) error {
+	d.once.Do(d.decide)
+	return d.Conversations.SaveChat(ctx, id, c)
+}
+
+// A proposal decided while an answer on its conversation is being saved
+// keeps no conversation: the save that lands after the decision's
+// deletion is deleted too, not left for the next sweep (cards-cut-6).
+func TestAConversationSavedAsItsProposalIsDecidedGoes(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	id, err := w.st.Propose(ctx, restart("dev-1", "late"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.st.convs = &decidedMeanwhile{Conversations: w.st.convs, decide: func() {
+		if _, err := w.st.Reject(ctx, id, Person{Key: "pat", Name: "Pat"}, "not now"); err != nil {
+			t.Error(err)
+		}
+	}}
+	if err := w.st.Chats().Save(ctx, keyOf(id), exchange("Why?")); !errors.Is(err, ErrState) {
+		t.Errorf("saved on a decided proposal: %v", err)
+	}
+	if got, err := w.st.Chats().Load(ctx, keyOf(id)); err != nil || len(got) != 0 {
+		t.Fatalf("its conversation is still there: %+v %v", got, err)
 	}
 }

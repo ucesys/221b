@@ -267,7 +267,20 @@ func (c chats) Save(ctx context.Context, k sherlock.Key, msgs []sherlock.Msg) er
 	if len(b) > MaxChatBytes {
 		return fmt.Errorf("%w: the conversation of %s would pass its %d KiB", ErrFull, id, MaxChatBytes>>10)
 	}
-	return s.convs.SaveChat(ctx, id, one)
+	if err := s.convs.SaveChat(ctx, id, one); err != nil {
+		return err
+	}
+	// Decided meanwhile, its conversation was deleted before this save
+	// landed: it goes now, not at the next sweep (cards-cut-6).
+	if card, err := s.Get(ctx, id); err == nil && !card.Open() {
+		if card.Finished() {
+			if _, err := s.dropChats(ctx, func(x string) bool { return x == id }); err != nil {
+				s.opts.Logger.Warn("a decided proposal's conversation could not be deleted", "proposal", id, "err", err)
+			}
+		}
+		return errDecidedChat
+	}
+	return nil
 }
 
 // TroubleText is a proposal as the data its conversation starts from
