@@ -688,7 +688,10 @@ function AlertState({ alertKey }: { alertKey: string }) {
 /** The links to other cases: regression of, possible duplicate of, same as, duplicate of, related. */
 function Links({ c }: { c: Case }) {
   const related = c.related ?? []
-  if (!c.regressionOf && !c.possibleDuplicateOf && !c.sameAs && !c.duplicateOf && related.length === 0) return null
+  // What the section shows, each as below: a merged case's original is said under How it was closed, not here (web-api-cut-8).
+  const possible = c.status !== 'closed' ? c.possibleDuplicateOf : undefined
+  const duplicate = c.mergedInto ? undefined : c.duplicateOf
+  if (!c.regressionOf && !possible && !c.sameAs && !duplicate && related.length === 0) return null
   return (
     <Sec title="Other cases" testId="case-links">
       {c.regressionOf && (
@@ -696,9 +699,9 @@ function Links({ c }: { c: Case }) {
           A regression of <CaseLink id={c.regressionOf} />: that case was closed as fixed, and the problem is back.
         </span>
       )}
-      {c.possibleDuplicateOf && c.status !== 'closed' && (
+      {possible && (
         <span data-testid="case-possible-duplicate">
-          Possibly the same problem as <CaseLink id={c.possibleDuplicateOf} /> (same object, like title). If it is, close this one as its duplicate.
+          Possibly the same problem as <CaseLink id={possible} /> (same object, like title). If it is, close this one as its duplicate.
         </span>
       )}
       {c.sameAs && (
@@ -706,9 +709,9 @@ function Links({ c }: { c: Case }) {
           The same problem as <CaseLink id={c.sameAs} />, kept apart.
         </span>
       )}
-      {c.duplicateOf && !c.mergedInto && (
+      {duplicate && (
         <span data-testid="case-duplicate-of">
-          A duplicate of <CaseLink id={c.duplicateOf} />: follow that case.
+          A duplicate of <CaseLink id={duplicate} />: follow that case.
         </span>
       )}
       {related.length > 0 && (
@@ -753,15 +756,17 @@ function Signals({ c }: { c: Case }) {
 /** How the case was closed: its outcome, the explanation, and what it points to. */
 function Closed({ c }: { c: Case }) {
   if (c.status !== 'closed') return null
+  // A merge's explanation starts "Merged into C-13", which the line below says: only the reason after it is shown (web-api-cut-8).
+  const explanation = c.mergedInto ? (c.explanation ?? '').replace(new RegExp(`^Merged into ${c.mergedInto}(: )?`, 'i'), '').trim() : c.explanation
   return (
     <Sec title="How it was closed" testId="case-closed">
       <span>
         <strong data-testid="case-outcome">{c.outcome ? OUTCOMES[c.outcome] : 'Closed'}</strong>
         {c.closedAt ? <span className="tb-sub">{fmtTs(c.closedAt)}</span> : null}
       </span>
-      {c.explanation && (
+      {explanation && (
         <span style={{ whiteSpace: 'pre-wrap' }} data-testid="case-reason">
-          {c.explanation}
+          {explanation}
         </span>
       )}
       {c.mergedInto && (

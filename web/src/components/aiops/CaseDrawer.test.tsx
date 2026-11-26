@@ -1204,6 +1204,20 @@ describe('one case for one failure (CF-117 to CF-119)', () => {
     expect(screen.queryByTestId('case-duplicate-of')).toBeNull()
   })
 
+  it('shows a merged case’s target once, with no empty Other cases (web-api-cut-8, web-components-cut-3)', async () => {
+    vi.mocked(api.fetchCase).mockResolvedValue(podCase({ status: 'closed', outcome: 'duplicate', duplicateOf: 'C-13', mergedInto: 'C-13', pending: false, mergeSuggestion: undefined, explanation: 'Merged into C-13' }))
+    const { unmount } = render(<CaseDrawer id="15" onClose={() => undefined} />)
+    expect(await screen.findByTestId('case-merged-into')).toBeTruthy()
+    expect(screen.queryByTestId('case-links')).toBeNull()
+    expect(screen.queryByTestId('case-reason')).toBeNull()
+    expect(txt(screen.getByTestId('case-closed')).match(/Merged into C-13/g)).toHaveLength(1)
+    unmount()
+    // With a reason, the reason alone.
+    vi.mocked(api.fetchCase).mockResolvedValue(podCase({ status: 'closed', outcome: 'duplicate', duplicateOf: 'C-13', mergedInto: 'C-13', pending: false, mergeSuggestion: undefined, explanation: 'Merged into C-13: same node' }))
+    render(<CaseDrawer id="15" onClose={() => undefined} />)
+    expect(txt(await screen.findByTestId('case-reason'))).toBe('same node')
+  })
+
   it('offers no merge to one who may not close the case, and none without a suggestion', async () => {
     vi.mocked(api.fetchCase).mockResolvedValue(podCase({ mayChange: false }))
     const { unmount } = render(<CaseDrawer id="15" onClose={() => undefined} />)

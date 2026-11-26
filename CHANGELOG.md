@@ -332,6 +332,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
   - **A source's trust, product and version show what was kept** (web-api#14, web-components-cut-13): a value the server normalized to the one it held (`1.33.4` kept as `1.33`, `RKE2` as `rke2`) stayed as typed, with *Save* still shown after *Saved.*
   - **A removed source opened in Mycroft › Sources says it is gone** (web-api-cut-9), where it showed as an existing source with no items.
   - **An attached alert with no time is listed without one** (the screen of issues#11): `CaseSignal.at` is optional, as the server now sends list rows' alerts with none, and the case drawer no longer ends such a row with *· —*.
+  - **A merged case says *Merged into C-13* once, with no empty *Other cases*** (web-api-cut-8, web-components-cut-3): the drawer of a case merged into another showed an empty *Other cases* heading, and the merge's explanation repeated the line under it; only the reason given is shown now.
 
 ### Security
 
