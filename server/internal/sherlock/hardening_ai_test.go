@@ -145,3 +145,25 @@ func TestAProvidersBetaHeaderKeepsTheEffortsBeta(t *testing.T) {
 		}
 	}
 }
+
+// sherlock-cut-4: a request's body is read for the log's effort only when
+// the log takes Debug lines.
+func TestTheEffortIsReadForTheLogOnlyAtDebug(t *testing.T) {
+	cp := &capture{}
+	srv := httptest.NewServer(cp)
+	t.Cleanup(srv.Close)
+	read := 0
+	was := readSentEffort
+	readSentEffort = func(b []byte) string { read++; return was(b) }
+	t.Cleanup(func() { readSentEffort = was })
+	for _, level := range []slog.Level{slog.LevelInfo, slog.LevelDebug} {
+		read = 0
+		c := &Client{BaseURL: srv.URL, Key: func() string { return "k" }, Logger: slog.New(slog.NewTextHandler(&bytes.Buffer{}, &slog.HandlerOptions{Level: level}))}
+		if _, err := c.Stream(context.Background(), withEffortMsg("claude-opus-5-5", ""), nil); err != nil {
+			t.Fatal(err)
+		}
+		if want := map[slog.Level]int{slog.LevelInfo: 0, slog.LevelDebug: 1}[level]; read != want {
+			t.Fatalf("at %v the body was read %d times for the log", level, read)
+		}
+	}
+}

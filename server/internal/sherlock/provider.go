@@ -294,6 +294,9 @@ func mergeBetas(lists ...string) string {
 	return strings.Join(out, ",")
 }
 
+// readSentEffort is sentEffort, for the tests to count.
+var readSentEffort = sentEffort
+
 // sentEffort says what effort a request's body carries, as sent: the
 // top-level output_config.effort, the effort messages' (in order), an
 // OpenAI-compatible server's enable_thinking, or "none".
@@ -456,7 +459,11 @@ func (c *Client) once(ctx context.Context, p Provider, req Request, onDelta func
 			hr.Header.Set("anthropic-beta", betas)
 		}
 	}
-	c.logger().Debug("a request to the model's API", "agent", req.Agent, "provider", p.Name(), "kind", string(p.Kind), "model", req.Model, "effort", sentEffort(body), "betas", betas)
+	// The body is read for the effort only when the line is written
+	// (sherlock-cut-4).
+	if l := c.logger(); l.Enabled(ctx, slog.LevelDebug) {
+		l.Debug("a request to the model's API", "agent", req.Agent, "provider", p.Name(), "kind", string(p.Kind), "model", req.Model, "effort", readSentEffort(body), "betas", betas)
+	}
 	if err := c.authorize(ctx, p, hr, body); err != nil {
 		return Response{}, false, err
 	}
