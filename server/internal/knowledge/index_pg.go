@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -102,6 +103,9 @@ type IndexSync struct {
 	Written, Deleted, Kept int
 	// Skipped are the excerpts of a source the settings no longer hold.
 	Skipped int
+	// Failed are the documents the database refused, left as they were
+	// and logged: the next Sync tries them again (knowledge#2).
+	Failed int
 }
 
 // Sync makes the index hold the documents given, and only them. sources
@@ -164,33 +168,69 @@ func (x *PGIndex) Sync(ctx context.Context, docs []indexDoc, sources map[string]
 		n := min(syncBatch, len(write))
 		part := write[:n]
 		write = write[n:]
-		if err := x.d.Tx(ctx, func(tx pgx.Tx) error {
-			b := &pgx.Batch{}
-			for _, d := range part {
-				id := db.NewID()
-				var src *string
-				if d.kind == "excerpt" {
-					s := d.source
-					src = &s
-				}
-				b.Queue("DELETE FROM knowledge_documents WHERE path = $1", d.path)
-				b.Queue(`INSERT INTO knowledge_documents (knowledge_document_id, path, kind, knowledge_source_id, item_key, title, heading, page_kind, item_version, url, dated_at,
-						product, product_version, is_reviewed, content_hash, indexed_at)
-					VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, now())`,
-					id, d.path, d.kind, src, d.itemKey, d.title, d.heading, d.pageKind, d.version, d.url, pgAtOrNone(d.date), d.product, d.productVersion, d.reviewed, d.hash)
-				for i, body := range d.passages {
-					b.Queue(`INSERT INTO knowledge_passages (knowledge_passage_id, knowledge_document_id, position, body, squashed, search)
-						VALUES ($1, $2, $3, $4, $5, setweight(to_tsvector('english', $6), 'A') || setweight(to_tsvector('english', $4), 'D'))`,
-						db.NewID(), id, i, body, squash(body), strings.TrimSpace(d.title+" "+d.heading))
-				}
-			}
-			return tx.SendBatch(ctx, b).Close()
-		}); err != nil {
+		err := x.write(ctx, part)
+		if err == nil {
+			res.Written += n
+			continue
+		}
+		if ctx.Err() != nil {
 			return res, err
 		}
-		res.Written += n
+		// One document the database refuses never stops the index
+		// (knowledge#2, db#2): the batch is written again a document at
+		// a time, and one refused is left as it was, logged, and tried
+		// again at the next Sync.
+		for _, d := range part {
+			if err := x.write(ctx, []indexDoc{d}); err != nil {
+				if ctx.Err() != nil {
+					return res, err
+				}
+				x.log.Warn("a document of the knowledge index could not be written; the others are", "path", d.path, "err", err)
+				res.Failed++
+				continue
+			}
+			res.Written++
+		}
 	}
 	return res, nil
+}
+
+// write writes documents in one transaction, each in place of the one of
+// its path.
+func (x *PGIndex) write(ctx context.Context, docs []indexDoc) error {
+	return x.d.Tx(ctx, func(tx pgx.Tx) error {
+		b := &pgx.Batch{}
+		for _, d := range docs {
+			id := db.NewID()
+			var src *string
+			if d.kind == "excerpt" {
+				s := d.source
+				src = &s
+			}
+			title, heading := pgText(d.title), pgText(d.heading)
+			b.Queue("DELETE FROM knowledge_documents WHERE path = $1", d.path)
+			b.Queue(`INSERT INTO knowledge_documents (knowledge_document_id, path, kind, knowledge_source_id, item_key, title, heading, page_kind, item_version, url, dated_at,
+					product, product_version, is_reviewed, content_hash, indexed_at)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, now())`,
+				id, d.path, d.kind, src, pgText(d.itemKey), title, heading, pgText(d.pageKind), pgText(d.version), pgText(d.url), pgAtOrNone(d.date), pgText(d.product), pgText(d.productVersion), d.reviewed, d.hash)
+			for i, body := range d.passages {
+				body = pgText(body)
+				b.Queue(`INSERT INTO knowledge_passages (knowledge_passage_id, knowledge_document_id, position, body, squashed, search)
+					VALUES ($1, $2, $3, $4, $5, setweight(to_tsvector('english', $6), 'A') || setweight(to_tsvector('english', $4), 'D'))`,
+					db.NewID(), id, i, body, squash(body), strings.TrimSpace(title+" "+heading))
+			}
+		}
+		return tx.SendBatch(ctx, b).Close()
+	})
+}
+
+// pgText is a text as PostgreSQL's text takes it: without NUL, which it
+// refuses (SQLSTATE 22021), and valid UTF-8 (knowledge#2, db#2).
+func pgText(s string) string {
+	if strings.IndexByte(s, 0) < 0 && utf8.ValidString(s) {
+		return s
+	}
+	return strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "\uFFFD")
 }
 
 // squash is a text's letters and digits alone, in lower case.
