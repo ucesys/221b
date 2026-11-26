@@ -358,6 +358,8 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 				secs := cutSections(text)
 				if len(secs) > 0 && st.Sections == 0 {
 					gone = append(gone, key)
+					// Its sections list its hosts now (knowledge#15).
+					st.Hosts, st.Fleets = nil, nil
 				}
 				read, dropped := readSections(m, x, it, st, secs, req.Rebuild, now)
 				if len(secs) == 0 {
@@ -450,6 +452,11 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 			toDraft = append(toDraft, ri)
 		} else {
 			res.indexed++
+			// Read without Mycroft: the hosts an older draft learned of
+			// it are not what it lists now (knowledge#15).
+			if st := m.Items[ri.key]; st != nil {
+				st.Hosts, st.Fleets = nil, nil
+			}
 		}
 	}
 	var run *Run
@@ -503,6 +510,7 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 	if cur, err := s.rawSettings(ctx); err == nil {
 		writes = keepExcluded(cur, m, writes, func(p string) bool { _, ok := files[p]; return ok })
 		changed = slices.DeleteFunc(changed, func(ri readItem) bool { return m.Items[ri.key] != nil && m.Items[ri.key].Gone })
+		toDraft = slices.DeleteFunc(toDraft, func(ri readItem) bool { return m.Items[ri.key] != nil && m.Items[ri.key].Gone })
 	}
 	m.Updated = now
 	writes = append(writes, Change{Path: ManifestPath, Body: m.encode()})
@@ -516,7 +524,9 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 	}
 	s.manifestMu.Unlock()
 	// What the documents list and the console lacks.
-	res.Proposals, res.NotProposed = s.proposeInventory(ctx, changed, m, req)
+	// From the items Mycroft was given alone: the others list no hosts
+	// it read (knowledge#15).
+	res.Proposals, res.NotProposed = s.proposeInventory(ctx, toDraft, m, req)
 	res.Finished = s.o.Now().UTC()
 	res.Text = syncReport(res)
 	s.saveStatus(ctx, res, sources)

@@ -211,3 +211,62 @@ func TestPagesFollowTheirItemWhateverItsTrust(t *testing.T) {
 		t.Fatalf("the change of an item a page draws on did not reach Mycroft: %d calls, %d before", len(calls), before)
 	}
 }
+
+// hostsOnly answers as Mycroft listing a source's hosts and writing no
+// page.
+func hostsOnly(text string) string {
+	type host struct{ Name, Address, Source string }
+	var out struct {
+		Pages []any  `json:"pages"`
+		Hosts []host `json:"hosts"`
+	}
+	out.Pages = []any{}
+	parts := strings.Split(text, "<source ")
+	for i, m := range sourceTag.FindAllStringSubmatch(text, -1) {
+		for _, h := range hostRow.FindAllStringSubmatch(parts[i+1], -1) {
+			out.Hosts = append(out.Hosts, host{Name: h[1], Address: h[2], Source: m[1]})
+		}
+	}
+	b, _ := json.Marshal(out)
+	return string(b)
+}
+
+// knowledge#15: an item read without Mycroft (of normal or low trust, no
+// page drawing on it) no longer keeps the hosts an older draft learned of
+// it: neither the inventory nor the drift check use a host the item no
+// longer lists.
+func TestAnItemReadWithoutMycroftForgetsItsHosts(t *testing.T) {
+	f := newFixture(t)
+	f.model.mu.Lock()
+	f.model.reply = hostsOnly
+	f.model.mu.Unlock()
+	add := func(text string) {
+		t.Helper()
+		if _, err := f.s.Add(ctx, admin, AddInput{Kind: AddDocument, Name: "hosts.md", Data: []byte(text)}); err != nil {
+			t.Fatal(err)
+		}
+		f.s.Wait()
+	}
+	add("# Hosts\n\nweb-1 | 10.0.0.1\ndb-9 | 10.0.0.9\n")
+	hosts := func() []HostFact {
+		f.s.mu.RLock()
+		defer f.s.mu.RUnlock()
+		return f.s.manifest.Items[itemKey(AddedSourceID, "hosts.md")].Hosts
+	}
+	if len(hosts()) != 2 {
+		t.Fatalf("the hosts Mycroft listed: %+v", hosts())
+	}
+	proposed := len(f.props.Proposals())
+	if _, err := f.s.SetDocumentTrust(ctx, admin, AddedSourceID, "hosts.md", TrustNormal); err != nil {
+		t.Fatal(err)
+	}
+	add("# Hosts\n\nweb-1 | 10.0.0.1\n")
+	if h := hosts(); len(h) != 0 {
+		t.Fatalf("an item read without Mycroft keeps the hosts of an older draft: %+v", h)
+	}
+	for _, p := range f.props.Proposals()[proposed:] {
+		if b, _ := json.Marshal(p); strings.Contains(string(b), "db-9") {
+			t.Fatalf("a host the item no longer lists is proposed: %+v", p)
+		}
+	}
+}
