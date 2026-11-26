@@ -543,7 +543,8 @@ function ProviderDrawer({ seed, ov, onClose, onSaved }: { seed: ProviderView | n
             onChange={(id) => {
               const next = PRESETS.find((x) => x.id === id)!
               setPreset(id)
-              setF({ id: f.id, name: f.name, headersText: '', ...next.p, kind: next.p.kind, model: next.models[0] ?? f.model, priceIn: f.priceIn, priceOut: f.priceOut })
+              // The offered models chosen stay chosen, shown as they will be saved (web-components#2): those the new endpoint does not list say so once it lists.
+              setF({ id: f.id, name: f.name, headersText: '', ...next.p, kind: next.p.kind, model: next.models[0] ?? f.model, priceIn: f.priceIn, priceOut: f.priceOut, offered: f.offered, offeredChosen: f.offeredChosen })
             }}
             testId="provider-kind"
             width="100%"

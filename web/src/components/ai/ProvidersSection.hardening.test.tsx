@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AIOverview, ModelList, ProviderView } from '../../api/ai'
-import { ClassifierChoice } from './ProvidersSection'
+import { ClassifierChoice, ProvidersSection } from './ProvidersSection'
 
 const provider = (extra: Partial<ProviderView> & { id: string; name: string }): ProviderView => ({
   kind: 'openai',
@@ -92,5 +92,53 @@ describe('Auto’s classifier’s choices (web-api-cut-7, web-components-cut-9)'
     const box = screen.getByTestId('classifier')
     expect([...sel(box, 'classifier-provider').options].map((o) => o.value)).toEqual(['', 'a5000'])
     expect(within(box).getByTestId('classifier-off').textContent).toBe('Not used now: the classifier’s provider cannot be used: no key yet.')
+  })
+})
+
+const gw = provider({
+  id: 'gw',
+  name: 'Gateway',
+  model: 'qwen-big',
+  endpoint: 'https://gw.corp.example/v1',
+  resolved: { kind: 'openai', endpoint: 'https://gw.corp.example/v1' },
+  offeredChosen: true,
+  offered: [
+    { model: 'qwen-small', tier: 'light' },
+    { model: 'qwen-big', tier: 'strong' },
+  ],
+  offers: [
+    { model: 'qwen-small', tier: 'light' },
+    { model: 'qwen-big', tier: 'strong' },
+  ],
+  offersAll: false,
+})
+
+/** Opens a provider's drawer from its card. */
+const edit = async (id: string) => {
+  render(<ProvidersSection />)
+  const card = (await screen.findAllByTestId('provider')).find((c) => c.dataset.provider === id)!
+  fireEvent.click(within(card).getByTestId('provider-edit'))
+  return screen.getByTestId('provider-drawer')
+}
+const rows = (d: HTMLElement) =>
+  within(d)
+    .queryAllByTestId('provider-offered-row')
+    .map((r) => `${r.dataset.model}${r.dataset.offered === 'true' ? '' : ' (not offered)'}`)
+
+describe('the Kind preset and the offered models (web-components#2, ai-out-1)', () => {
+  it('keeps the offered models chosen when the Kind preset changes, and saves them', async () => {
+    ov = overviewOf([anthropic, gw])
+    const d = await edit('gw')
+    fireEvent.change(sel(d, 'provider-kind'), { target: { value: 'openai' } })
+    expect(rows(d)).toContain('qwen-small')
+    fireEvent.click(within(d).getByTestId('provider-save'))
+    await waitFor(() => expect(calls.find((c) => c.method === 'PUT')).toBeTruthy())
+    expect(calls.find((c) => c.method === 'PUT')!.body).toMatchObject({
+      offeredChosen: true,
+      offered: [
+        { model: 'qwen-small', tier: 'light' },
+        { model: 'qwen-big', tier: 'strong' },
+      ],
+    })
   })
 })
