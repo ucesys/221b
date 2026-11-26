@@ -49,6 +49,18 @@ type RunEnv struct {
 	steps     int
 	pickModel string
 	movedUp   *MovedUp
+	// about are the clusters the run's steps are about when each step
+	// names one but reads them all (the daily digest, SetAbout).
+	about []string
+}
+
+// SetAbout says the run's steps are about these clusters, whichever one
+// each names: Auto's rules read a step as one on a production cluster
+// when any of them is (jobs#6).
+func (e *RunEnv) SetAbout(clusters []string) {
+	e.mu.Lock()
+	e.about = slices.Clone(clusters)
+	e.mu.Unlock()
 }
 
 // clusterEnv is a cluster's environment, as its connection marks it.
@@ -67,6 +79,9 @@ func (s *Service) clusterEnv(id string) string {
 // is held.
 func (e *RunEnv) autoStep(cluster string) *AutoStep {
 	in := auto.RunInput{Trigger: e.Trigger.Kind, CasePriority: -1, Kind: e.Kind.ID, Production: e.s.clusterEnv(cluster) == "production"}
+	for _, c := range e.about {
+		in.Production = in.Production || e.s.clusterEnv(c) == "production"
+	}
 	if e.Event != nil {
 		in.Event = e.Event.Kind
 		if e.Event.CasePriority != nil {

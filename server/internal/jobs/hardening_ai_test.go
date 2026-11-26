@@ -157,3 +157,24 @@ func TestAgentReadySaysWhenAJobsAgentIsOff(t *testing.T) {
 		t.Fatalf("no job: %v", err)
 	}
 }
+
+// jobs#6: the daily digest, one step about every cluster it covers, is
+// picked for a production cluster when any of them is one, whichever
+// comes first.
+func TestTheDigestIsPickedForEveryClusterItCovers(t *testing.T) {
+	w := setup(t)
+	w.s.RegisterBuiltins()
+	var inputs []AutoStep
+	w.agents.picked = func(req AgentRequest) AgentResult {
+		inputs = append(inputs, *req.Auto)
+		return AgentResult{Text: "All well.\n\n```json\n{\"findings\": []}\n```", Model: auto.Sonnet}
+	}
+	on(t, w.s, KindDigest, Change{Clusters: &[]string{"local", "prod"}})
+	if _, err := w.s.RunNow(context.Background(), KindDigest, Person{Email: "bob"}); err != nil {
+		t.Fatal(err)
+	}
+	w.s.Wait()
+	if len(inputs) == 0 || !inputs[0].Input.Production || inputs[0].Input.Kind != KindDigest {
+		t.Fatalf("what the rules read: %+v", inputs)
+	}
+}
