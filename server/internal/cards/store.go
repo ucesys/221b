@@ -991,14 +991,27 @@ func DecidedText(c Card) string {
 		}
 		return "already rejected"
 	case Expired:
-		return "it expired at " + at(c.Updated)
+		return "it expired at " + at(endedAt(c, "expired: "))
 	case Replaced:
 		if c.ReplacedBy != "" {
-			return "a newer proposed change, " + c.ReplacedBy + ", replaced it at " + at(c.Updated)
+			return "a newer proposed change, " + c.ReplacedBy + ", replaced it at " + at(endedAt(c, replacedText))
 		}
-		return "a newer proposed change replaced it at " + at(c.Updated)
+		return "a newer proposed change replaced it at " + at(endedAt(c, replacedText))
 	}
 	return "it is " + c.State
+}
+
+// endedAt is when a card's history says it ended: its last line that
+// starts with what, or when none does, when it was last changed. Its
+// last change alone is not the end: a case linked or unlinked since moves
+// it on (cards-cut-5).
+func endedAt(c Card, what string) time.Time {
+	for i := len(c.History) - 1; i >= 0; i-- {
+		if strings.HasPrefix(c.History[i].What, what) {
+			return c.History[i].At
+		}
+	}
+	return c.Updated
 }
 
 // Approve approves a card for a person (or a standing approval): every

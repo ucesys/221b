@@ -797,3 +797,41 @@ func TestACardForACrashLoopingPodDoesNotExpireBetweenCrashes(t *testing.T) {
 		t.Fatalf("once it stays up: %s %s", c.State, c.Reason)
 	}
 }
+
+// A decided card says when it expired or was replaced as its history
+// says, though a case was linked or unlinked since (cards-cut-5).
+func TestDecidedTextKeepsTheTimeOfTheEnding(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	p := restart("dev-1", "")
+	p.Condition = Condition{}
+	id, _ := w.st.Propose(ctx, p)
+	w.clock.add(Lifetime)
+	w.st.Sweep(ctx)
+	at := w.clock.Now().UTC().Format("2006-01-02 15:04:05 UTC")
+	w.clock.add(time.Hour)
+	pat := Person{Key: "pat", Name: "Pat"}
+	if _, err := w.st.Link(ctx, id, "C-4", pat); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.st.Unlink(ctx, id, "C-4", pat); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := w.st.Get(ctx, id)
+	if got := DecidedText(c); got != "it expired at "+at {
+		t.Fatalf("%q, want it expired at %s", got, at)
+	}
+	// Replaced, the same.
+	a, _ := w.st.Propose(ctx, restart("dev-1", "same"))
+	w.exec.set("v2")
+	b, _ := w.st.Propose(ctx, restart("dev-1", "same"))
+	at = w.clock.Now().UTC().Format("2006-01-02 15:04:05 UTC")
+	w.clock.add(time.Hour)
+	if _, err := w.st.Link(ctx, a, "C-5", pat); err != nil {
+		t.Fatal(err)
+	}
+	c, _ = w.st.Get(ctx, a)
+	if got := DecidedText(c); got != "a newer proposed change, "+b+", replaced it at "+at {
+		t.Fatalf("%q", got)
+	}
+}

@@ -172,6 +172,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **Slow notification channels no longer keep a standing approval from approving** (WC-13, cards-cut-7). The announcement and the standing approvals shared one 2-minute budget: channels that did not answer (15 seconds each, up to ten) used it up, and the card waited for a person. Each now has its own.
 - **A standing approval turned off just as a card arrives approves nothing** (WC-13, cards-cut-9). It was read, found to cover the card, and then took its slot from the record as saved by then, without looking again: one turned off or narrowed between the two still approved the card. Whether it covers the card is now decided again as the slot is taken.
 - **A person who signs in as `system` is a person** (CF-35, cards-cut-4). What they approved or rejected showed as the console's (*System*), and the changes the console rejected on its own (a case closed) listed as theirs under *Mine*. The console is now told by its kind, never by that key.
+- **A decided change says when it expired or was replaced** (IB-08, cards-cut-5). *It expired at …* and *a newer proposed change replaced it at …* gave the time the card last changed, which a case linked or unlinked after it ended moved on. They now give the time its history records.
 
 ### Security
 
