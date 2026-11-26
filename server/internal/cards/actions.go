@@ -784,8 +784,17 @@ func (s *Store) RegisterRecord(r Record) {
 	s.records[r.Type] = r
 }
 
+// recordOf is the type of a record action and its other arguments. The
+// type is named by "type", or by "record" as Mycroft's drift check names
+// it (cards#6).
 func (s *Store) recordOf(a Action) (Record, map[string]any, error) {
-	t, _ := a.Args["type"].(string)
+	key := "type"
+	if _, has := a.Args[key]; !has {
+		if _, has := a.Args["record"]; has {
+			key = "record"
+		}
+	}
+	t, _ := a.Args[key].(string)
 	s.emu.RLock()
 	r, ok := s.records[t]
 	s.emu.RUnlock()
@@ -793,8 +802,75 @@ func (s *Store) recordOf(a Action) (Record, map[string]any, error) {
 		return r, nil, fmt.Errorf("%w: Watson keeps no record of type %q", ErrInvalid, t)
 	}
 	rest := maps.Clone(a.Args)
-	delete(rest, "type")
+	delete(rest, key)
 	return r, rest, nil
+}
+
+// --- a difference Mycroft's drift check found (KN-19, cards#6) ---
+
+// RecordHost is the record type of a difference between a document and
+// what the console knows of a host, which Mycroft's drift check proposes:
+// a host listed but not answering, an address that differs, a host no
+// document names. Approving it records that a person saw it, for them to
+// settle in the document or in the console; it changes nothing.
+const RecordHost = "host"
+
+type hostDiff struct {
+	Name     string `json:"name"`
+	Cluster  string `json:"cluster,omitempty"`
+	Field    string `json:"field"`
+	Document string `json:"document,omitempty"`
+	Console  string `json:"console,omitempty"`
+}
+
+func hostDiffOf(args map[string]any) (hostDiff, error) {
+	var d hostDiff
+	if err := decodeArgs(args, &d); err != nil {
+		return d, fmt.Errorf("%w: a host difference takes name, cluster, field, document and console: %v", ErrInvalid, err)
+	}
+	d.Name, d.Field = strings.TrimSpace(d.Name), strings.TrimSpace(d.Field)
+	switch {
+	case d.Name == "" || len(d.Name) > 253:
+		return d, fmt.Errorf("%w: a host difference names its host", ErrInvalid)
+	case d.Field == "" || len(d.Field) > 40:
+		return d, fmt.Errorf("%w: a host difference names what differs", ErrInvalid)
+	case len(d.Cluster) > 253 || len(d.Document) > 300 || len(d.Console) > 300:
+		return d, fmt.Errorf("%w: a host difference's values are at most 300 characters", ErrInvalid)
+	}
+	return d, nil
+}
+
+// hostDiffRecord is the record of a host difference.
+func hostDiffRecord() Record {
+	return Record{Type: RecordHost, Label: "Difference about a host",
+		Check: func(args map[string]any) error {
+			_, err := hostDiffOf(args)
+			return err
+		},
+		Describe: func(_ context.Context, _ string, args map[string]any) (Plan, error) {
+			d, err := hostDiffOf(args)
+			if err != nil {
+				return Plan{}, err
+			}
+			what := map[string]string{"address": "its address", "answering": "whether it answers", "documented": "whether a document names it"}[d.Field]
+			if what == "" {
+				what = "its " + d.Field
+			}
+			p := Plan{Summary: fmt.Sprintf("Record that the documents and the console differ on host %s: %s", d.Name, what), Targets: []string{"host " + d.Name},
+				Impact: []string{fmt.Sprintf("The documents say %s; the console, %s.", firstNonEmpty(d.Document, "nothing"), firstNonEmpty(d.Console, "nothing")),
+					"Nothing changes: the difference is settled in the document, or in the console."},
+				// Nothing is read: the card holds as proposed.
+				Fingerprint: digest(d)}
+			return p, nil
+		},
+		Apply: func(_ context.Context, _ Card, args map[string]any, _ Approver) (Result, error) {
+			d, err := hostDiffOf(args)
+			if err != nil {
+				return Result{}, err
+			}
+			return Result{OK: true, Summary: "recorded: settle the difference on host " + d.Name + " in the document, or in the console"}, nil
+		},
+	}
 }
 
 func (s *Store) recordAdmin(a Action) bool {

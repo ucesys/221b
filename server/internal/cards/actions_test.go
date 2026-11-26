@@ -303,3 +303,39 @@ func TestAFleetPlanSaysItsMembersKN30(t *testing.T) {
 		t.Fatalf("an empty fleet's plan: %+v", card.Plans[0])
 	}
 }
+
+// Mycroft's drift check proposes a record of each difference, its type
+// named "record", in the shape knowledge/drift.go sends: each becomes a
+// card, which records the difference when approved and changes nothing
+// (KN-19, cards#6).
+func TestADriftDifferenceBecomesACard(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	for _, args := range []map[string]any{
+		{"record": "host", "name": "db-3", "cluster": "local", "field": "address", "document": "10.0.0.7", "console": "10.0.0.8"},
+		{"record": "host", "name": "web-1", "cluster": "local", "field": "answering", "document": "listed", "console": "not answering"},
+		{"record": "host", "name": "old-2", "cluster": "local", "field": "documented", "document": "not named", "console": "known"},
+	} {
+		p := Proposal{Agent: "mycroft", Source: Source{Kind: SourceKnowledge, ID: "drift", Label: "Drift check against the console"}, Cluster: "dev-1", Title: args["name"].(string) + " differs",
+			Reasoning: "a document and the console differ", Actions: []Action{{Kind: KindRecord, Args: args, Impact: "Records the difference for a person to settle: in the document, or in the console.", Risk: "low"}},
+			Condition: Condition{Kind: "none", Args: map[string]any{}}, DedupKey: "drift:" + args["field"].(string) + ":" + args["name"].(string)}
+		id, err := w.st.Propose(ctx, p)
+		if err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		c, _ := w.st.Get(ctx, id)
+		if c.Plans[0].Fingerprint == "" || !strings.Contains(c.Plans[0].Summary, args["name"].(string)) {
+			t.Fatalf("its plan: %+v", c.Plans[0])
+		}
+		if _, err := w.st.Approve(ctx, id, person("pat"), ""); err != nil {
+			t.Fatal(err)
+		}
+		if done := waitState(t, w.st, id, Applied); !strings.HasPrefix(done.Results[0].Summary, "recorded") {
+			t.Fatalf("its result: %+v", done.Results)
+		}
+	}
+	bad := proposal(Action{Kind: KindRecord, Args: map[string]any{"record": "host", "name": "db-3", "field": "address", "secretly": "x"}})
+	if _, err := w.st.Propose(ctx, bad); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("an argument it does not take: %v", err)
+	}
+}

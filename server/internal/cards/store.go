@@ -178,6 +178,7 @@ func New(o Options) *Store {
 	}
 	s := &Store{opts: o, execs: map[string]Executor{}, records: map[string]Record{}, changes: changesIn(o.Backend), convs: conversationsIn(o.Backend)}
 	s.execs[KindRecord] = recordExecutor{s}
+	s.records[RecordHost] = hostDiffRecord()
 	return s
 }
 
