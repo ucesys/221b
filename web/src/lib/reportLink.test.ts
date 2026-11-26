@@ -71,6 +71,15 @@ describe('what is handed over', () => {
     expect(s).toContain('It is not fixed yet')
   })
 
+  // web-lib-cut-28: a cut through an emoji left half of it, and the link threw URIError.
+  it('cuts a summary between characters, never inside one', () => {
+    const answer = 'x'.repeat(1198) + '🔥🔥 and more'
+    const s = sherlockSummary('prod', 'Why?', answer)
+    expect(() => encodeURIComponent(s)).not.toThrow()
+    expect(() => reportHref('https://help.example.com/report', { text: s })).not.toThrow()
+    expect(() => reportHref('https://help.example.com/report', { text: 'y'.repeat(3999) + '🔥' })).not.toThrow()
+  })
+
   it('names the screen, the error, the page and the time for an error screen', () => {
     const s = errorSummary('the console', 'The server answered 500.', '#/pods', new Date('2026-11-05T10:00:00Z'))
     expect(s).toBe('221B showed an error on the console.\nError: The server answered 500.\nPage: #/pods\nWhen: 2026-11-05T10:00:00.000Z\n\nWhat I was doing:')
