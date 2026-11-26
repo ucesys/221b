@@ -84,3 +84,46 @@ func TestAConcludedPodIsNotAttachedToItsNodesCase(t *testing.T) {
 		t.Errorf("attached %v", got)
 	}
 }
+
+// A short NotReady blip opens no node case and takes no pod's alert
+// (casework#6): web-1 has crashlooped on n1 since 10:00; n1 is NotReady at
+// 10:15 only. web-1 opens its own case once n1 is Ready again, and no
+// case says n1's alert was critical for 15 minutes.
+func TestANotReadyBlipOpensNoNodeCase(t *testing.T) {
+	w := setup(t)
+	list := []jobs.Alert{crashing("web-1", "n1")}
+	w.watch(&list, 15)
+	if open := w.openLines(t); len(open) != 0 {
+		t.Fatalf("too soon: %+v", open)
+	}
+	blip := nodeUnknown("n1")
+	blip.Status = "NotReady"
+	list = []jobs.Alert{crashing("web-1", "n1"), blip}
+	w.watch(&list, 1)
+	list = []jobs.Alert{crashing("web-1", "n1")}
+	w.watch(&list, 2)
+	if got := w.openAbout(t, "Node/n1", "node:prod/n1"); len(got) != 0 {
+		t.Fatalf("a node case for a blip: %+v", got)
+	}
+	if own := w.openAbout(t, "shop/Pod/web-1", ""); len(own) != 1 {
+		t.Fatalf("the crashloop's own case: %+v", w.openLines(t))
+	}
+}
+
+// Pods that go Unknown before their node's alert is due wait for it, and
+// join the one node case (CF-117).
+func TestPodsBeforeTheirNodeWaitForItsCase(t *testing.T) {
+	w := setup(t)
+	pods := sixPods("r620-worker")
+	list := append([]jobs.Alert(nil), pods...)
+	w.watch(&list, 2)
+	list = append(list, nodeUnknown("r620-worker"))
+	w.watch(&list, 20)
+	open := w.openLines(t)
+	if len(open) != 1 || open[0].CorrelationKey != "node:prod/r620-worker" {
+		t.Fatalf("open %+v", open)
+	}
+	if got := signalKeys(w.get(t, caseID(open[0].Number))); len(got) != 6 {
+		t.Errorf("attached %v", got)
+	}
+}

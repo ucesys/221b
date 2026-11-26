@@ -83,8 +83,9 @@ func (c AlertCovers) Node(cluster, node string) (CoverCase, bool) {
 }
 
 // correlate is the safety net's look at an alert's node before it opens a
-// case for it (CF-117); true when it attached the alert, or opened the
-// node's case, so the alert opens nothing of its own. Only while the node
+// case for it (CF-117); true when it attached the alert, opened the
+// node's case, or waits for the node's alert to be due, so the alert
+// opens nothing of its own now. Only while the node
 // is down or the pod Unknown (its node stopped reporting): a node's open
 // case takes the alert by its correlation key or its object. A pod
 // failing on a healthy node keeps its own case, though the node's case,
@@ -126,6 +127,16 @@ func (s *Service) correlate(ctx context.Context, a jobs.Alert, cov AlertCovers, 
 	if s.concluded(ctx, na) {
 		return false
 	}
+	// The node's own alert opens the case once it has been critical for
+	// the net's minutes, as the case says (casework#6): a pod due before
+	// it waits for it, and opens its own case if the node is back first,
+	// so a short NotReady blip takes no pod's failure.
+	if _, ok := crit[na.Cluster+"/"+na.Key]; !ok {
+		return false
+	}
+	if since, ok := s.netSince(na); !ok || s.now().Sub(since) < after {
+		return true
+	}
 	// One case about the node, and every pod's alert on it attached.
 	id, err := s.openForAlert(ctx, na, after, issues.NodeKey(a.Cluster, node))
 	if err != nil {
@@ -163,6 +174,14 @@ func (s *Service) netOpened(a jobs.Alert, id string) {
 	if s.net.opened != nil {
 		s.net.opened[a.Cluster+"/"+a.Key] = id
 	}
+}
+
+// netSince is since when the safety net has seen an alert critical.
+func (s *Service) netSince(a jobs.Alert) (time.Time, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.net.since[a.Cluster+"/"+a.Key]
+	return t, ok
 }
 
 // netDone says whether an alert was handled in this occurrence.
