@@ -301,7 +301,10 @@ func (d *DB) open(ctx context.Context, host string, port int, max int32, pooled 
 // token that stands for it (DB-83). Neither is logged or put in an error.
 func (d *DB) password(ctx context.Context, cc *pgx.ConnConfig) error {
 	if d.cfg.IAM() {
-		t, err := d.cfg.Tokens.Token(ctx)
+		// For the address this connection is made to: an RDS token is
+		// signed for one endpoint, and the direct pool's is not Host's
+		// (db#10).
+		t, err := d.cfg.Tokens.Token(WithEndpoint(ctx, cc.Host, int(cc.Port)))
 		if err != nil {
 			return fmt.Errorf("making the database's %s IAM token: %w", d.cfg.IAMAuth, err)
 		}

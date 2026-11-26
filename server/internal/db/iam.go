@@ -2,6 +2,8 @@ package db
 
 import (
 	"context"
+	"net"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -31,6 +33,22 @@ type Token struct {
 // a connection is opened and at no other time.
 type TokenSource interface {
 	Token(ctx context.Context) (Token, error)
+}
+
+type endpointKey struct{}
+
+// WithEndpoint is ctx naming the address a token is made for: the one the
+// connection being made dials (Host's, or ListenerHost's for the
+// listener, the locks and the migrations).
+func WithEndpoint(ctx context.Context, host string, port int) context.Context {
+	return context.WithValue(ctx, endpointKey{}, net.JoinHostPort(host, strconv.Itoa(port)))
+}
+
+// EndpointOf is the address ctx names (WithEndpoint), as host:port; "" for
+// none.
+func EndpointOf(ctx context.Context) string {
+	e, _ := ctx.Value(endpointKey{}).(string)
+	return e
 }
 
 // TokenFunc is a function that is a TokenSource.

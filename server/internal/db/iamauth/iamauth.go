@@ -53,7 +53,12 @@ type AWS struct {
 	Now                    func() time.Time
 }
 
-// Token makes a token for one sign-in.
+// Token makes a token for one sign-in, signed for the address the
+// connection dials (db.EndpointOf): RDS takes a token only at the endpoint
+// it was signed for, so the direct pool's connections to a listenerHost
+// (the migrations, the locks, the listener) are signed for it, and those
+// through an RDS Proxy at host for the proxy (db#10). Endpoint is the
+// address when ctx names none.
 func (a *AWS) Token(ctx context.Context) (db.Token, error) {
 	now := time.Now()
 	if a.Now != nil {
@@ -63,7 +68,11 @@ func (a *AWS) Token(ctx context.Context) (db.Token, error) {
 	if err != nil {
 		return db.Token{}, err
 	}
-	return db.Token{Value: awsv4.RDSAuthToken(a.Endpoint, a.Region, a.User, k, now), Expires: now.Add(awsv4.RDSTokenLife)}, nil
+	endpoint := db.EndpointOf(ctx)
+	if endpoint == "" {
+		endpoint = a.Endpoint
+	}
+	return db.Token{Value: awsv4.RDSAuthToken(endpoint, a.Region, a.User, k, now), Expires: now.Add(awsv4.RDSTokenLife)}, nil
 }
 
 // GCP is a Cloud SQL login token from ts, kept until a minute before it

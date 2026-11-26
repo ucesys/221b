@@ -2,12 +2,47 @@ package db_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
+	"github.com/ucesys/221b/server/internal/awsv4"
 	"github.com/ucesys/221b/server/internal/db"
 	"github.com/ucesys/221b/server/internal/db/dbtest"
+	"github.com/ucesys/221b/server/internal/db/iamauth"
 )
+
+type someIdentity struct{}
+
+func (someIdentity) Credentials(context.Context, string) (awsv4.Credentials, error) {
+	return awsv4.Credentials{AccessKeyID: "AKIAIOSFODNN7EXAMPLE", SecretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"}, nil
+}
+
+// With iamAuth aws, each connection's token is signed for the address it
+// dials (db#10): RDS refuses a token signed for another endpoint, and the
+// direct pool (the migrations, the locks, the listener) dials listenerHost,
+// the Aurora writer, while host is an RDS Proxy. Before, every token was
+// signed for host, and the console never started.
+func TestATokenIsSignedForTheAddressDialled(t *testing.T) {
+	cfg := db.Config{Host: "proxy.example", Port: 5432, Name: "app", User: "app_221b", SSLMode: "verify-full", MaxConns: 4,
+		IAMAuth: db.IAMAWS, AWSRegion: "eu-west-1", ListenerHost: "writer.example"}
+	cfg.Tokens = &iamauth.AWS{Identity: someIdentity{}, Region: "eu-west-1", Endpoint: "proxy.example:5432", User: "app_221b"}
+	connect := db.BeforeConnect(cfg)
+	for _, host := range []string{"proxy.example", "writer.example"} {
+		cc, err := pgx.ParseConfig("host=" + host + " port=5432 user=app_221b dbname=app")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := connect(context.Background(), cc); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(cc.Password, host+":5432?Action=connect&DBUser=app_221b&") {
+			t.Errorf("a connection to %s signs in with a token for %.40s…", host, cc.Password)
+		}
+	}
+}
 
 // Behind a pooler in transaction mode, the console prepares no statement
 // under a name (db#11): pgx caches named statements per client connection,
