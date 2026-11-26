@@ -8,9 +8,24 @@ set -euo pipefail
 base=$1
 head=$2
 missing=0
+# signed EMAIL: the message on stdin has a line "Signed-off-by: ... <EMAIL>",
+# the address compared as text without regard to case (a regular
+# expression made of it read GitHub's 12345678+login@users.noreply.github.com
+# as a quantifier). It reads the whole message, so that git log is never
+# cut off by SIGPIPE under pipefail.
+signed() {
+  local want line found=1
+  want="<${1,,}>"
+  while IFS= read -r line; do
+    line=${line,,}
+    line=${line%"${line##*[![:space:]]}"}
+    if [[ "$line" == signed-off-by:\ * && "$line" == *"$want" ]]; then found=0; fi
+  done
+  return "$found"
+}
 while read -r sha; do
   email=$(git log -1 --format=%ae "$sha")
-  if ! git log -1 --format=%B "$sha" | grep -qiE "^Signed-off-by: .*<${email//./\\.}>\s*$"; then
+  if ! git log -1 --format=%B "$sha" | signed "$email"; then
     echo "::error::$(git log -1 --format='%h %s' "$sha"): no Signed-off-by line for $email. Sign off with: git rebase --signoff $base"
     missing=$((missing + 1))
   fi
