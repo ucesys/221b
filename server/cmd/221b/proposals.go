@@ -61,7 +61,7 @@ func registerKnowledgeJobs(ctx context.Context, svc *knowledge.Service, js *jobs
 	k := knowledge.JobDrift
 	spec := k.Default
 	jobs.Register(jobs.Kind{ID: k.ID, Label: k.Label, Agent: k.Agent, AgentName: "Mycroft", Order: 62, Does: "Compares the documents with what the console sees, and proposes a card for each difference",
-		Default: jobs.When{Schedule: &spec}, Schedulable: true, NoFindings: true,
+		Default: jobs.When{Schedule: &spec}, Schedulable: true, NoFindings: true, WithoutAgent: k.WithoutAgent,
 		Run: func(ctx context.Context, env *jobs.RunEnv) (jobs.Outcome, error) {
 			res, err := svc.Drift(ctx)
 			return jobs.Outcome{Report: res.Text}, err

@@ -683,6 +683,14 @@ type Kind struct {
 	// Rebuild says a person may also start a run that redoes everything,
 	// Rebuild now (a Wiki sync, KN-29), beside Run now.
 	Rebuild bool
+	// WithoutAgent, when set, says in words what its runs do while its
+	// agent cannot answer (jobs#1, jobs#2): a kind whose runs do their
+	// work without it, asking it for a part only (a Wiki sync reads and
+	// indexes its source, and only drafting pages needs Mycroft) or never
+	// (the drift check). Run now and a start by hand are not refused
+	// then, and the job's row says this in place of AgentOff and
+	// Unusable. Rebuild now, which is all Mycroft's, still is.
+	WithoutAgent string
 	// ForReporters says what its agent answers reaches reporters (the
 	// report triage's summary and reply): ask_knowledge gives it no
 	// accepted exception (KN-32).

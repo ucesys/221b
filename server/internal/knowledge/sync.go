@@ -31,13 +31,22 @@ import (
 
 // The drift check is a job of its own (KN-19), after the nightly reads;
 // each source is read by its own Wiki sync job (KN-28, jobs.go).
-var JobDrift = JobKind{ID: "driftCheck", Label: "Drift check", Agent: MycroftID, Default: schedule.Spec{Kind: schedule.Daily, At: "01:30"}}
+// It asks no model: it runs while Mycroft is off (jobs#2).
+var JobDrift = JobKind{ID: "driftCheck", Label: "Drift check", Agent: MycroftID, Default: schedule.Spec{Kind: schedule.Daily, At: "01:30"},
+	WithoutAgent: "The drift check asks no model: it runs as usual."}
 
 // JobKind describes a job for the scheduler to register.
 type JobKind struct {
 	ID, Label, Agent string
 	Default          schedule.Spec
+	// WithoutAgent says what its runs do while the agent cannot answer
+	// (jobs.Kind.WithoutAgent).
+	WithoutAgent string
 }
+
+// syncWithoutMycroft is what a Wiki sync run does while Mycroft cannot
+// answer (jobs#1, jobs#2): only drafting pages needs it.
+const syncWithoutMycroft = "Its runs still read the source and keep its excerpts for the search; Mycroft drafts no page from them until it can answer, and the next run gives it what changed."
 
 // SyncResult is what a sync did, for its run's report.
 type SyncResult struct {

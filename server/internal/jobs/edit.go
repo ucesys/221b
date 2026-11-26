@@ -362,7 +362,9 @@ func (s *Service) RebuildNow(ctx context.Context, id string, by Person) (RunBrie
 	if !k.Rebuild || k.Run == nil {
 		return RunBrief{}, fmt.Errorf("%w: %s has nothing to rebuild; use Run now", ErrInvalid, k.Label)
 	}
-	if err := s.agentReady(ctx, j, k); err != nil {
+	// Rebuilding is giving the agent every item again: it must answer,
+	// whatever the kind's runs do without it.
+	if err := s.agentAnswers(ctx, j, k); err != nil {
 		return RunBrief{}, err
 	}
 	return s.start(ctx, j, k, Trigger{Kind: TriggerManual, What: "Rebuild now by " + by.Label(), SetBy: j.SetBy, By: by.Label(), Rebuild: true})

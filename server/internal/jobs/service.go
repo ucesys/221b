@@ -638,6 +638,10 @@ type View struct {
 	// Unusable says why its agent cannot work now otherwise: its provider
 	// cannot answer, or it does not work on the job's cluster.
 	Unusable string `json:"unusable,omitempty"`
+	// AgentNote, for a kind whose runs work without their agent
+	// (Kind.WithoutAgent), says its agent cannot answer now and what its
+	// runs do meanwhile; AgentOff and Unusable are empty then (jobs#2).
+	AgentNote string `json:"agentNote,omitempty"`
 	// External is a job run elsewhere (the backups to S3), with where it
 	// is set.
 	External *ExternalState `json:"external,omitempty"`
@@ -751,10 +755,18 @@ func (s *Service) view(ctx context.Context, rec jobsRecord, runs []Run, j Job, k
 			if ac, ok := agents.(AgentChecker); ok {
 				if err := ac.Available(ctx, k.Agent); errors.Is(err, ErrAgentOff) {
 					v.AgentOff = err.Error()
+				} else if err != nil && k.WithoutAgent != "" {
+					v.AgentNote = strings.TrimRight(strings.TrimSpace(err.Error()), ".") + ". " + k.WithoutAgent
 				}
 			}
-			if cl := s.covered(j, nil); v.AgentOff == "" && len(cl) > 0 {
+			if cl := s.covered(j, nil); v.AgentOff == "" && v.AgentNote == "" && len(cl) > 0 {
 				v.Unusable = agents.Usable(k.Agent, cl[0])
+			}
+			// A kind whose runs work without their agent is not shown as
+			// failing (jobs#2).
+			if k.WithoutAgent != "" && v.AgentOff != "" {
+				v.AgentNote = strings.TrimRight(v.AgentOff, ".") + ". " + k.WithoutAgent
+				v.AgentOff = ""
 			}
 		}
 	}
@@ -783,6 +795,16 @@ func (s *Service) AgentReady(ctx context.Context, id string) error {
 // runs are not asked: they run and fail with the note, as nobody is at
 // the screen to read a refusal.
 func (s *Service) agentReady(ctx context.Context, j Job, k Kind) error {
+	// A kind whose runs work without their agent runs (jobs#1, jobs#2).
+	if k.WithoutAgent != "" {
+		return nil
+	}
+	return s.agentAnswers(ctx, j, k)
+}
+
+// agentAnswers is agentReady whatever the kind: Rebuild now, which is all
+// its agent's work, asks it.
+func (s *Service) agentAnswers(ctx context.Context, j Job, k Kind) error {
 	ac, ok := s.agents().(AgentChecker)
 	if k.Agent == "" {
 		return nil

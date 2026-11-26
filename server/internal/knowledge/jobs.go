@@ -147,7 +147,7 @@ func (s *Service) syncKind(x Source) jobs.Kind {
 	k := jobs.Kind{ID: SyncJobID(x.ID), Label: "Wiki sync: " + x.Name, Agent: MycroftID, AgentName: "Mycroft", Order: 61, On: syncOnAtFirst(x),
 		Proposes:    "Changes to the wiki's pages, which wait for review in AIOps › Inbox, and the hosts and fleets its documents list that the console lacks, as proposed changes there. A run makes no findings, and nothing it makes changes anything.",
 		Budget:      SyncBudget,
-		Schedulable: true, Single: true, NoFindings: true, Rebuild: true,
+		Schedulable: true, Single: true, NoFindings: true, Rebuild: true, WithoutAgent: syncWithoutMycroft,
 		Run: func(ctx context.Context, env *jobs.RunEnv) (jobs.Outcome, error) { return s.runSync(ctx, env, id) }}
 	nightly := &schedule.Spec{Kind: schedule.Daily, At: "01:00"}
 	changed := " An item unchanged since it was last read is not read again or sent to Mycroft."
@@ -395,7 +395,8 @@ func (s *Service) sourceSaved(ctx context.Context, c Caller, x Source, create, r
 		what = "Source added by " + c.label()
 	}
 	if _, err := js.Start(ctx, SyncJobID(x.ID), what, c.person()); err != nil && !errors.Is(err, jobs.ErrRunning) {
-		s.o.Logger.Warn("a source's first read could not start; its job reads it at its next run", "source", x.ID, "err", err)
+		// Its job may be paused: no run of it comes by itself (jobs#1).
+		s.o.Logger.Warn("a source's first read could not start; Run now on its Wiki sync job in AIOps › Jobs reads it", "source", x.ID, "job", SyncJobID(x.ID), "err", err)
 	}
 }
 

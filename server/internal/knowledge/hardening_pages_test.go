@@ -270,3 +270,17 @@ func TestAnItemReadWithoutMycroftForgetsItsHosts(t *testing.T) {
 		}
 	}
 }
+
+// jobs#1, jobs#2: the Wiki sync jobs and the drift check work without
+// Mycroft, and say so to the jobs.
+func TestMycroftsJobsWorkWithoutIt(t *testing.T) {
+	f := newFixture(t)
+	for _, kind := range []string{SourceGit, SourceConfluence, SourceWeb, SourceS3, SourceUpload} {
+		if k := f.s.syncKind(Source{ID: "x", Name: "X", Kind: kind}); k.WithoutAgent == "" {
+			t.Errorf("a %s source's Wiki sync needs Mycroft to run", kind)
+		}
+	}
+	if JobDrift.WithoutAgent == "" {
+		t.Error("the drift check needs Mycroft to run")
+	}
+}
