@@ -345,7 +345,7 @@ func (d *DB) Tx(ctx context.Context, fn func(tx pgx.Tx) error) error {
 	defer d.waiting()()
 	var err error
 	for try := 0; try < 4; try++ {
-		err = pgx.BeginFunc(ctx, d.pool, fn)
+		err = pgx.BeginFunc(ctx, d.pool, own(fn))
 		var pg *pgconn.PgError
 		if errors.As(err, &pg) && (pg.Code == "40001" || pg.Code == "40P01") {
 			continue
@@ -376,25 +376,62 @@ func (d *DB) Snapshot(ctx context.Context, fn func(q Querier) error) error {
 		return err
 	}
 	defer d.waiting()()
-	return d.note(pgx.BeginTxFunc(ctx, d.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+	return d.note(pgx.BeginTxFunc(ctx, d.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, own(func(tx pgx.Tx) error {
 		return fn(tx)
-	}))
+	})))
+}
+
+// ownError is what a transaction's own function returned. It may be
+// anything: what the driver met in a statement of the transaction, or the
+// function's own failure (a call to the Kubernetes API made inside it, a
+// time of its own run out), which says nothing of the database (db#13).
+type ownError struct{ err error }
+
+func (e *ownError) Error() string { return e.err.Error() }
+func (e *ownError) Unwrap() error { return e.err }
+
+// own marks what fn returns as its own (ownError).
+func own(fn func(tx pgx.Tx) error) func(tx pgx.Tx) error {
+	return func(tx pgx.Tx) error {
+		if err := fn(tx); err != nil {
+			return &ownError{err}
+		}
+		return nil
+	}
 }
 
 // note is given what a call met. A failure to reach the database is
 // returned as ErrUnavailable, without the driver's text, and has a probe
 // find out whether the database is there (doubt): the call's failure alone
 // does not say so, since a slow query on a database that answers runs out
-// of its time the same way.
+// of its time the same way. What a transaction's own function returned is
+// that only when the driver itself says so (driverUnreachable); any other
+// error of it is returned as it is, with its cause (db#13).
 func (d *DB) note(err error) error {
+	var mine *ownError
 	switch {
 	case err == nil:
 		return nil
 	case errors.Is(err, ErrUnavailable):
-		return err
+		return unwrapOwn(err)
+	case errors.As(err, &mine):
+		if driverUnreachable(mine.err) {
+			d.doubt(describe(mine.err))
+			return unavailable(describe(mine.err))
+		}
+		return unwrapOwn(err)
 	case unreachable(err):
 		d.doubt(describe(err))
 		return unavailable(describe(err))
+	}
+	return err
+}
+
+// unwrapOwn takes the mark off what a transaction's function returned, so
+// that a caller compares it with its own errors as it made them.
+func unwrapOwn(err error) error {
+	if o, ok := err.(*ownError); ok {
+		return o.err
 	}
 	return err
 }
@@ -493,11 +530,46 @@ func unreachable(err error) bool {
 	return pgconn.SafeToRetry(err) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, net.ErrClosed) || errors.Is(err, errAwayDial) || strings.Contains(err.Error(), "conn closed") || strings.Contains(err.Error(), "connection reset") || strings.Contains(err.Error(), "broken pipe") || strings.Contains(err.Error(), "unexpected EOF")
 }
 
+// driverUnreachable is unreachable for what a transaction's own function
+// returned: only an error the driver made says the database was not
+// reached (a connection not made, a statement whose connection broke or
+// whose time ran out on the way, a server shutting down). A time run out
+// or a connection reset met by anything else the function did is its own.
+func driverUnreachable(err error) bool {
+	var ce *pgconn.ConnectError
+	var pg *pgconn.PgError
+	var made interface{ SafeToRetry() bool }
+	switch {
+	case errors.As(err, &ce):
+		return true
+	case errors.As(err, &pg):
+		return unreachable(pg)
+	case errors.Is(err, context.Canceled):
+		return false
+	case errors.Is(err, errAwayDial):
+		return true
+	case errors.As(err, &made):
+		// pgconn's own errors (a message not sent or not received, a time
+		// run out in the driver, a connection closed or busy).
+		return true
+	}
+	return false
+}
+
+// describedError is the driver's error shortened to what an operator
+// needs, which can still be asked about (errors.As, for the code).
+type describedError struct{ pg *pgconn.PgError }
+
+func (e *describedError) Error() string {
+	return fmt.Sprintf("%s (PostgreSQL %s)", e.pg.Message, e.pg.Code)
+}
+func (e *describedError) Unwrap() error { return e.pg }
+
 // describe shortens the driver's errors to what an operator needs.
 func describe(err error) error {
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) {
-		return fmt.Errorf("%s (PostgreSQL %s)", pg.Message, pg.Code)
+		return &describedError{pg}
 	}
 	return err
 }

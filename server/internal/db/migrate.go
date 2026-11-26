@@ -83,8 +83,11 @@ func (d *DB) Migrate(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	n, err := d.migrate(ctx, steps)
-	return n, d.note(err)
+	// Not note(): a step that waits for a lock past its time, or that the
+	// database refuses, is the step's failure with its cause, and not the
+	// database away (db#13). A connection not made is said as the driver
+	// says it, which names no secret.
+	return d.migrate(ctx, steps)
 }
 
 func (d *DB) migrate(ctx context.Context, steps []Migration) (int, error) {
