@@ -266,3 +266,26 @@ func TestTheClassifierIsNotSetWhereItCannotClassify(t *testing.T) {
 		t.Fatalf("a classifier on OpenAI's API: %q", v.ClassifierOff)
 	}
 }
+
+// ai-cut-5: choosing the classifier is checked against the providers as
+// the save reads them, not a cached read: a provider removed on another
+// replica a moment before is not made the classifier.
+func TestTheClassifierIsCheckedInTheSave(t *testing.T) {
+	w := setup(t, nil)
+	ctx := context.Background()
+	classifierFake(t, w)
+	if err := w.ai.SetClassifier(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+	w.ai.read(ctx)
+	// Another replica removes the provider; this one's read is still fresh.
+	if _, err := change(ctx, w.ai.opts.Backend, ProvidersKey, func(ps *Providers) error { ps.List = nil; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.ai.SetClassifier(ctx, "a5000"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a provider removed a moment before was made the classifier: %v", err)
+	}
+	if v := w.ai.View(ctx); v.Classifier != "" {
+		t.Fatalf("the classifier: %q", v.Classifier)
+	}
+}

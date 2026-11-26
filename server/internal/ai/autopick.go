@@ -160,28 +160,39 @@ func (s *Service) takesChoice(p Provider) bool {
 }
 
 // SetClassifier chooses the provider the classifier asks, on its default
-// model: an OpenAI-compatible provider of the list; "" turns it off.
+// model: an OpenAI-compatible provider of the list; "" turns it off. The
+// provider is checked as the save reads the providers, not as a cached
+// read has them (ai-cut-5).
 func (s *Service) SetClassifier(ctx context.Context, id string) error {
 	defer s.forget()
-	if id != "" {
-		snap := s.read(ctx)
-		p, ok := s.provider(snap, id)
-		switch {
-		case !ok || id == DefaultProvider:
-			return fmt.Errorf("%w: there is no provider %q to classify with", ErrInvalid, id)
-		case p.Provider.Kind != sherlock.KindOpenAI:
-			return fmt.Errorf("%w: the classifier runs on an OpenAI-compatible provider (vLLM's constrained choice); %s is %s", ErrInvalid, p.Name, KindLabel(p.Provider.Kind))
-		case !s.takesChoice(p):
-			return fmt.Errorf("%w: the classifier asks with vLLM's constrained choice, which %s's API refuses: choose an in-house server such as vLLM or SGLang", ErrInvalid, p.Name)
-		case p.Model == "":
-			return fmt.Errorf("%w: give %s a default model first: the classifier asks it", ErrInvalid, p.Name)
-		}
-	}
+	snap := s.read(ctx)
 	_, err := change(ctx, s.opts.Backend, ProvidersKey, func(ps *Providers) error {
+		if id != "" {
+			snap.providers = *ps
+			if err := s.checkClassifier(snap, id); err != nil {
+				return err
+			}
+		}
 		ps.ClassifierID = id
 		return nil
 	})
 	return err
+}
+
+// checkClassifier says why a provider may not be the classifier.
+func (s *Service) checkClassifier(snap snapshot, id string) error {
+	p, ok := s.provider(snap, id)
+	switch {
+	case !ok || id == DefaultProvider:
+		return fmt.Errorf("%w: there is no provider %q to classify with", ErrInvalid, id)
+	case p.Provider.Kind != sherlock.KindOpenAI:
+		return fmt.Errorf("%w: the classifier runs on an OpenAI-compatible provider (vLLM's constrained choice); %s is %s", ErrInvalid, p.Name, KindLabel(p.Provider.Kind))
+	case !s.takesChoice(p):
+		return fmt.Errorf("%w: the classifier asks with vLLM's constrained choice, which %s's API refuses: choose an in-house server such as vLLM or SGLang", ErrInvalid, p.Name)
+	case p.Model == "":
+		return fmt.Errorf("%w: give %s a default model first: the classifier asks it", ErrInvalid, p.Name)
+	}
+	return nil
 }
 
 // PickRun is the rules' pick for one step of a job's run (AI-45), put in
