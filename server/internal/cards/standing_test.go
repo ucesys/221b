@@ -301,3 +301,39 @@ func TestAStandingApprovalTurnedOffDoesNotApprove(t *testing.T) {
 		t.Fatalf("the approval: %+v", list)
 	}
 }
+
+// A restored standing approval comes back switched off, running as
+// nobody: a backup file can be edited, and what it says a SuperAdmin set
+// is not taken on its word. A SuperAdmin turns it on again, and it then
+// runs as them (cards-cut-10).
+func TestARestoredStandingApprovalComesBackOff(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	if _, err := w.st.SaveStanding(ctx, restartClass(), Person{Key: "root", Name: "Root"}, RunAs{User: "221b-local:root", Groups: []string{"221b:superadmins"}}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := w.st.Export(ctx, (&backup.Env{}).Seal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Standing[0].RunAs = RunAs{User: "admin", Groups: []string{"system:masters"}}
+	b.Standing[0].Clusters = append(b.Standing[0].Clusters, "prod-1")
+	fresh := newWorld(t)
+	_, notes, err := fresh.st.Import(ctx, b, (&backup.Env{}).Open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, _ := fresh.st.Standings(ctx)
+	if len(list) != 1 || list[0].On || list[0].RunAs.User != "" || len(list[0].RunAs.Groups) != 0 {
+		t.Fatalf("restored as %+v", list)
+	}
+	if len(notes) != 1 || !strings.Contains(notes[0], "switched off") || !strings.Contains(notes[0], list[0].Name) {
+		t.Fatalf("notes: %v", notes)
+	}
+	// Turned on again, it is checked as any is: not on production.
+	again := list[0]
+	again.On = true
+	if _, err := fresh.st.SaveStanding(ctx, again, Person{Key: "sam", Name: "Sam"}, RunAs{User: "sam"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("turned on with a production cluster: %v", err)
+	}
+}

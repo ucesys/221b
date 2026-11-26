@@ -30,6 +30,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - A backup, or a restore of the part `cases`, now fails while the notification channels' Secret (`<release>-cases`) cannot be read, where it went on without the addresses (cards#14): see [docs/upgrading.md](docs/upgrading.md).
 - A proposed change whose alert resolves now expires 6 minutes later, once the alert has stayed resolved (cards#8), not at the first look.
 - From a release before 0.13, the proposed changes and their conversations are copied from the ConfigMap only into a database that holds none yet (cards#3): see [docs/upgrading.md](docs/upgrading.md).
+- A restored standing approval comes back switched off (cards-cut-10): after a restore, a SuperAdmin turns each on again in Administration › Settings › Watson ([docs/upgrading.md](docs/upgrading.md)).
 
 ### Fixed
 
@@ -208,6 +209,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 
 - **A standing approval approves only the namespaces and the class it names** (WC-13, cards#1). It read a command line by splitting it on spaces, while Watson parses it: `kubectl rollout restart deployment/web -n dev -n prod` counted as in `dev` (the first `-n`) and restarted in `prod` (the last), and with the class `kubectl delete pod` the line `kubectl delete -l pod namespace payments -n shop` counted `pod`, a selector's value, as a word of the class and deleted the namespace `payments`. The line is now read with Watson's own parser: the last `-n`, quotes and escapes undone, flag values left out of the class's words, and a line Watson refuses is covered by nothing. A standing approval limited to namespaces no longer covers what acts outside every namespace (`cordon`, `uncordon`, `drain`, `taint`, and kinds without a namespace such as `namespace`, `node`, `clusterrole`, `persistentvolume`).
 - **A chat's change no longer posts its command line to Slack, Teams or a webhook** (WC-15, cards#4). A change a person sent to Watson from a chat is kept as a proposed change titled by its line (its parameters masked, the rest whole: `kubectl annotate deployment web -n shop note=…`, a release, its chart and its namespaces), and that title went to every notification channel, although a message never carries the commands. Such a card, and an agent's whose title is one of its commands, is now announced by the kinds of its actions (*1 kubectl command*), with what started it.
+- **A restored standing approval no longer runs as whoever the backup file names** (WC-18, cards-cut-10). A restore took each standing approval as the file had it, switched on, with the user and groups its changes run as, and skipped the checks a SuperAdmin's save makes: an edited file could restore one on a production cluster, or running as `system:masters`. A restored standing approval now comes back switched off and running as nobody, and the restore notes each one that was on; a SuperAdmin turns it on again, which checks it and makes it run as them.
 
 ## 0.13.2 (2026-11-25)
 

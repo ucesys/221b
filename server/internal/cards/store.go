@@ -1683,13 +1683,22 @@ func (s *Store) Import(ctx context.Context, b Backup, open func(inFile, name, wh
 	}
 	if len(b.Standing) > 0 {
 		k := 0
+		var off []string
 		err := s.changeStanding(ctx, func(rec *standingRecord) error {
-			k = 0
+			k, off = 0, nil
 			for _, x := range b.Standing {
 				if x.ID == "" {
 					continue
 				}
-				x.Applied = nil
+				// A backup file can be edited: what it says a SuperAdmin set,
+				// and whom its changes run as, is not taken on its word. It
+				// comes back off, running as nobody, until a SuperAdmin saves it
+				// on again, which checks it and makes it run as them
+				// (cards-cut-10).
+				if x.On {
+					off = append(off, x.Name)
+				}
+				x.On, x.RunAs, x.Applied = false, RunAs{}, nil
 				if i := slices.IndexFunc(rec.Standing, func(y Standing) bool { return y.ID == x.ID }); i >= 0 {
 					rec.Standing[i] = x
 				} else {
@@ -1703,6 +1712,9 @@ func (s *Store) Import(ctx context.Context, b Backup, open func(inFile, name, wh
 			return n, notes, err
 		}
 		n += k
+		for _, name := range off {
+			notes = append(notes, fmt.Sprintf("standing approvals: %q is restored switched off; a SuperAdmin checks it and turns it on in Administration › Settings › Watson, and its changes then run as them", name))
+		}
 	}
 	if b.Notify != nil {
 		// Read as none, the addresses kept here would be written over with
