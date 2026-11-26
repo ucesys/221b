@@ -463,3 +463,61 @@ func TestAnEmbeddingPassDoesNotHoldBackTheIndex(t *testing.T) {
 		t.Fatalf("%d batches were sent, the model set to none after the first", n)
 	}
 }
+
+// twoProviders is the fake embedding model on two providers, whose
+// embeddings by the same model's name differ.
+type twoProviders struct{ topics }
+
+func (e *twoProviders) Embed(ctx context.Context, provider, model string, texts []string) ([][]float32, error) {
+	if provider == "cloud" {
+		return e.topics.Embed(ctx, "a5000", "other", texts)
+	}
+	return e.topics.Embed(ctx, provider, model, texts)
+}
+
+func (e *twoProviders) Providers(context.Context) []EmbeddingProvider {
+	return []EmbeddingProvider{{ID: "a5000", Name: "A5000"}, {ID: "cloud", Name: "Cloud"}}
+}
+
+// knowledge-cut-12: the same model's name on another provider is another
+// model: moving the embeddings to it embeds every passage again, since
+// the embeddings are kept by the model's name alone.
+func TestAnotherProviderOfTheSameModelEmbedsAgain(t *testing.T) {
+	d := dbtest.Open(t)
+	store := NewMemoryStore()
+	leader := pgReplica(t, d, store, true)
+	leader.o.Embedder = &twoProviders{}
+	if err := store.Write(ctx, []Change{
+		excerptFile("documents:backups.md", "Backups", "Copies are kept on the NAS for thirty days."),
+		{Path: ManifestPath, Body: newManifest().encode()},
+	}, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := leader.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	leader.Wait()
+	if !leader.pg.features(ctx).vector {
+		t.Skip("no pgvector here")
+	}
+	vector := func() []float32 {
+		t.Helper()
+		var v []float32
+		if err := d.Pool().QueryRow(ctx, "SELECT embedding FROM knowledge_embeddings").Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	if err := leader.SetEmbeddings(ctx, admin, EmbeddingSettings{Provider: "a5000", Model: "qwen3-embedding"}); err != nil {
+		t.Fatal(err)
+	}
+	leader.Wait()
+	before := vector()
+	if err := leader.SetEmbeddings(ctx, admin, EmbeddingSettings{Provider: "cloud", Model: "qwen3-embedding"}); err != nil {
+		t.Fatal(err)
+	}
+	leader.Wait()
+	if after := vector(); fmt.Sprint(after) == fmt.Sprint(before) {
+		t.Fatalf("the passages keep the other provider's embeddings: %v", after)
+	}
+}

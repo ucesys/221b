@@ -118,6 +118,14 @@ func (s *Service) SetEmbeddings(ctx context.Context, c Caller, e EmbeddingSettin
 	}); err != nil {
 		return err
 	}
+	// The embeddings are kept by the model's name: the same name on
+	// another provider is another model, whose embeddings are made anew
+	// (knowledge-cut-12).
+	if s.pg != nil && was.on() && e.on() && was.Model == e.Model && was.Provider != e.Provider {
+		if err := s.pg.forgetEmbeddings(ctx, e.Model); err != nil {
+			s.o.Logger.Warn("the embeddings of the provider before could not be let go; the passages keep them until they change", "model", e.Model, "err", err)
+		}
+	}
 	words := func(x EmbeddingSettings) string {
 		if !x.on() {
 			return "none"
@@ -179,6 +187,9 @@ func (s *Service) embedAll(ctx context.Context) error {
 		done, left, err := s.embedBatch(ctx, e, batch)
 		total += done
 		skipped += left
+		if errors.Is(err, errEmbeddingsChanged) {
+			break
+		}
 		if err != nil {
 			s.embedded.note(err, s.o.Now())
 			return err
@@ -216,6 +227,11 @@ func (s *Service) embedBatch(ctx context.Context, e EmbeddingSettings, batch []u
 		if err != nil {
 			return fmt.Errorf("embedding with %s: %w", e.Model, err)
 		}
+		// Not kept when the model changed while the endpoint answered: the
+		// same name on another provider is another model (knowledge-cut-12).
+		if cur, err := s.Settings(ctx); err == nil && cur.Embeddings != e {
+			return errEmbeddingsChanged
+		}
 		if err := s.pg.storeEmbeddings(ctx, e.Model, ids, vecs); err != nil {
 			return errStore{err}
 		}
@@ -227,7 +243,7 @@ func (s *Service) embedBatch(ctx context.Context, e EmbeddingSettings, batch []u
 	if err == nil {
 		return len(batch), 0, nil
 	}
-	if ctx.Err() != nil || errors.As(err, new(errStore)) {
+	if ctx.Err() != nil || errors.As(err, new(errStore)) || errors.Is(err, errEmbeddingsChanged) {
 		return 0, 0, err
 	}
 	if len(batch) == 1 {
@@ -236,7 +252,7 @@ func (s *Service) embedBatch(ctx context.Context, e EmbeddingSettings, batch []u
 	first := err
 	for i, x := range batch {
 		if err := ask([]unembeddedPassage{x}); err != nil {
-			if ctx.Err() != nil || errors.As(err, new(errStore)) {
+			if ctx.Err() != nil || errors.As(err, new(errStore)) || errors.Is(err, errEmbeddingsChanged) {
 				return done, refused, err
 			}
 			refused++
@@ -251,6 +267,9 @@ func (s *Service) embedBatch(ctx context.Context, e EmbeddingSettings, batch []u
 	}
 	return done, refused, nil
 }
+
+// errEmbeddingsChanged is a pass's model changed while it ran: it stops.
+var errEmbeddingsChanged = errors.New("the embedding model changed")
 
 // errStore is a failure to keep embeddings, which stops a pass.
 type errStore struct{ error }

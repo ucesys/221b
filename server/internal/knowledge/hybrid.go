@@ -353,6 +353,14 @@ func (x *PGIndex) storeEmbeddings(ctx context.Context, model string, ids []strin
 	return err
 }
 
+// forgetEmbeddings deletes a model's embeddings.
+func (x *PGIndex) forgetEmbeddings(ctx context.Context, model string) error {
+	return x.d.Do(ctx, func(q db.Querier) error {
+		_, err := q.Exec(ctx, "DELETE FROM knowledge_embeddings WHERE model = $1", model)
+		return err
+	})
+}
+
 // dimensionsOf is the size of a model's embeddings, 0 when it has none.
 func (x *PGIndex) dimensionsOf(ctx context.Context, model string) (int, error) {
 	n := 0
