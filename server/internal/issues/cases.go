@@ -708,6 +708,11 @@ func (tx *Tx) Merge(r, target *Case, by Person, explanation string, own *Signal)
 		AttachSignal(target, g, tx.now)
 	}
 	r.Signals = nil
+	// The safety net looks a node's case up by its key (CF-117): a target
+	// with none takes it (issues#2).
+	if target.CorrelationKey == "" {
+		target.CorrelationKey = r.CorrelationKey
+	}
 	closeDuplicate(tx.st, r, target.Number, by, explanation, tx.now)
 	r.MergedInto = target.Number
 	target.Updated = tx.now

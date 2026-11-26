@@ -102,21 +102,7 @@ func (s *Service) correlate(ctx context.Context, a jobs.Alert, cov AlertCovers, 
 		return false
 	}
 	if t, ok := cov.Node(a.Cluster, node); ok {
-		if t.Number == 0 {
-			return false
-		}
-		res, err := s.attachAlert(ctx, t.Number, a, signalWhyNode)
-		if err != nil {
-			s.o.Logger.Warn("the safety net could not attach an alert to its node's case", "cluster", a.Cluster, "alert", a.Key, "case", t.ID, "err", err)
-			return true
-		}
-		if res == issues.SignalFull || res == issues.SignalRefused {
-			// The node's case takes no more: the alert opens its own.
-			s.o.Logger.Warn("a node's case could not take an alert: the alert opens its own case", "cluster", a.Cluster, "alert", a.Key, "case", t.ID, "why", res.String(), "max", issues.MaxSignals)
-			return false
-		}
-		s.netOpened(a, t.ID)
-		return true
+		return s.attachToNode(ctx, a, t)
 	}
 	if !down {
 		return false
@@ -125,6 +111,16 @@ func (s *Service) correlate(ctx context.Context, a jobs.Alert, cov AlertCovers, 
 	// power manager) opens no case, through a pod's alert neither
 	// (casework#5): the pod keeps its own handling.
 	if s.concluded(ctx, na) {
+		return false
+	}
+	// The node's alert as WatchAlerts looks at an alert (casework#4): a
+	// case that covers it (one its node's case was merged into) takes the
+	// pod's alert; and once the net handled it in this occurrence, a case
+	// a person closed since is not opened again: the pod keeps its own.
+	if list := cov.For(na.Key, na.CaseObject()); len(list) > 0 {
+		return s.attachToNode(ctx, a, list[0])
+	}
+	if s.netDone(na) {
 		return false
 	}
 	// The node's own alert opens the case once it has been critical for
@@ -147,7 +143,7 @@ func (s *Service) correlate(ctx context.Context, a jobs.Alert, cov AlertCovers, 
 	n, _ := number(id)
 	var pods []jobs.Alert
 	for _, p := range crit {
-		if p.Cluster == a.Cluster && p.Kind == "pod" && p.Node == node && len(cov.For(p.Key, p.CaseObject())) == 0 && !s.concluded(ctx, p) {
+		if p.Cluster == a.Cluster && p.Kind == "pod" && p.Node == node && len(cov.For(p.Key, p.CaseObject())) == 0 && !s.netDone(p) && !s.concluded(ctx, p) {
 			pods = append(pods, p)
 		}
 	}
@@ -163,6 +159,27 @@ func (s *Service) correlate(ctx context.Context, a jobs.Alert, cov AlertCovers, 
 			s.netOpened(p, id)
 		}
 	}
+	return true
+}
+
+// attachToNode attaches an alert to the open case of its node (CF-117):
+// true when the case took it, or the attach failed (it is tried again at
+// the next look); false when the case has no room for it, so it opens a
+// case of its own.
+func (s *Service) attachToNode(ctx context.Context, a jobs.Alert, t CoverCase) bool {
+	if t.Number == 0 {
+		return false
+	}
+	res, err := s.attachAlert(ctx, t.Number, a, signalWhyNode)
+	if err != nil {
+		s.o.Logger.Warn("the safety net could not attach an alert to its node's case", "cluster", a.Cluster, "alert", a.Key, "case", t.ID, "err", err)
+		return true
+	}
+	if res == issues.SignalFull || res == issues.SignalRefused {
+		s.o.Logger.Warn("a node's case could not take an alert: the alert opens its own case", "cluster", a.Cluster, "alert", a.Key, "case", t.ID, "why", res.String(), "max", issues.MaxSignals)
+		return false
+	}
+	s.netOpened(a, t.ID)
 	return true
 }
 
