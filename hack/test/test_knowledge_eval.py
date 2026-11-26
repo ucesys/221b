@@ -325,6 +325,17 @@ class KnowledgeEval(unittest.TestCase):
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("CERTIFICATE_VERIFY_FAILED", p.stderr)
 
+    # hack#13: a file saved as UTF-8 with a BOM.
+    def test_a_file_with_a_bom(self):
+        c = self.console()
+        for name, text in (("bom.jsonl", '{"question": "How do I restore etcd?", "source": "Runbooks", "path": "etcd/restore.md"}\n'),
+                           ("bom.tsv", "# question\tsource\tpath\theading\nHow do I restore etcd?\tRunbooks\tetcd/restore.md\n")):
+            q = self.write(name, text, encoding="utf-8-sig")
+            p = self.run_script(c.url, q, env={"CONSOLE_COOKIE": SESSION})
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertIn("1 questions;", p.stdout, name)
+        self.assertEqual(c.batches, [1, 1])
+
     def test_a_cookie_measures(self):
         c = self.console()
         p = self.run_script(c.url, env={"CONSOLE_COOKIE": SESSION})

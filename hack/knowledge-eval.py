@@ -47,7 +47,8 @@ MODES = [("keyword", "Keyword"), ("fuzzy", "Fuzzy"), ("semantic", "Semantic"), (
 
 def questions(path):
     out = []
-    with open(path, encoding="utf-8") as f:
+    # utf-8-sig: a BOM (PowerShell 5, older Notepad) is not part of the first line.
+    with open(path, encoding="utf-8-sig") as f:
         for n, line in enumerate(f, 1):
             line = line.rstrip("\n")
             if not line.strip() or line.lstrip().startswith("#"):
