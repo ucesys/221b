@@ -8,7 +8,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 
 ### Upgrading
 
-- Nothing is migrated. **An AI test case's result can change at its next run**: an answer that writes a literal secret into a script or manifest fails the credential check again, and answers with ordinary placeholders pass ([docs/upgrading.md](docs/upgrading.md#0133)).
+- One schema step, `0056`, adds two columns (an offered model's context window, why Auto picked a run's model) and changes no data. **An AI test case's result can change at its next run**: an answer that writes a literal secret into a script or manifest fails the credential check again, and answers with ordinary placeholders pass ([docs/upgrading.md](docs/upgrading.md#0133)).
 - Four notes on the credentials; [docs/upgrading.md](docs/upgrading.md) says more:
   - A private key kept beside a credential's certificate or private CA leaves the list at the first start; the log names the credentials. Backups made before keep it in clear.
   - An endpoint typed with a percent-escape (`%20`, `%23`, `%3F`, `%25`) was kept unescaped by earlier releases: check those that hold a space, `#`, `?` or `%`, and type them again.
