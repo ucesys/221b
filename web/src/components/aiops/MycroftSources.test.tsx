@@ -213,6 +213,14 @@ describe('AIOps › Mycroft › Sources', () => {
     expect(JSON.parse(String(sent?.init?.body))).toEqual({ source: 'vendor', id: '/blog/old.html' })
   })
 
+  it('says a source that is no longer there is gone, not empty (web-api-cut-9)', async () => {
+    stub({ items: () => page({ items: [], total: 0 }) })
+    render(<MycroftSources open="old-wiki" />)
+    expect((await screen.findByTestId('sources-gone')).textContent).toContain('There is no source “old-wiki”: it was removed')
+    expect(screen.queryByTestId('sources-items-table')).toBeNull()
+    expect(screen.getByTestId('sources-back').getAttribute('href')).toBe('#/aiops/mycroft/sources')
+  })
+
   it('offers an Admin, who is no SuperAdmin, to write a page from an item (web-api#3, web-components#8)', async () => {
     stub({ items: () => page({ mayExclude: false }), detail: () => ({ item: site, excerpts: ['First part.'], excerptCount: 1, pages: [], provenance: true }) })
     render(<MycroftSources open="vendor" />)

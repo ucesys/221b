@@ -330,6 +330,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
   - **An Admin sees *Write a page from it*** (web-api#3, web-components#8) on an item of AIOps › Mycroft › Sources: it was shown to SuperAdmins alone, though an Admin may ask Mycroft for a page (KN-59).
   - **A Mycroft search hit with no address opens its own source** (web-api#13, web-components-cut-14): a note's or an uploaded document's excerpt opened the list of every source; it opens its source in Mycroft › Sources.
   - **A source's trust, product and version show what was kept** (web-api#14, web-components-cut-13): a value the server normalized to the one it held (`1.33.4` kept as `1.33`, `RKE2` as `rke2`) stayed as typed, with *Save* still shown after *Saved.*
+  - **A removed source opened in Mycroft › Sources says it is gone** (web-api-cut-9), where it showed as an existing source with no items.
 
 ### Security
 

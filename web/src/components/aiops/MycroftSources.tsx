@@ -390,6 +390,15 @@ function SourceItems({ source, onToast }: { source: string; onToast?: (msg: stri
         </p>
       </MycroftPage>
     )
+  // A source the settings no longer have (removed, or an address mistyped) is said to be gone, not shown as an empty one (web-api-cut-9).
+  if (data && !named)
+    return (
+      <MycroftPage testId="mycroft-sources" lead={lead} filter={null}>
+        <p className="rk-callout" data-tone="warn" style={{ margin: 0, fontSize: 12.5 }} data-testid="sources-gone">
+          There is no source “{source}”: it was removed, or the address is wrong.
+        </p>
+      </MycroftPage>
+    )
   return (
     <MycroftPage
       testId="mycroft-sources"
