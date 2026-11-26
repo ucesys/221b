@@ -17,6 +17,8 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - A connection made again in 0.12, after a rollback, for another API server than the database keeps for it shows as failed until it is edited and given its credential (clusters review, finding 4; see [docs/upgrading.md](docs/upgrading.md)).
 - A kubeconfig connection whose user acts as another (`as:`, `as-groups:`, `as-uid:`, `as-user-extra:`) is now refused: a saved one shows as failed until a kubeconfig whose user signs in as itself is pasted (clusters review, sweep).
 - The Helm tab keeps less of a release record that is very large (kube#3), more of a Secret's annotations are hidden (kube#2), and a finding that names a namespaced object without its namespace is invalid (kube#12): see [docs/upgrading.md](docs/upgrading.md).
+- `hack/knowledge-eval.py` (KN-60) refuses `CONSOLE_COOKIE` and `CONSOLE_USER` set together (unset one; hack#9), keeps a password's spaces (only the line end is taken off; hack#15), and sends the questions 25 a request (`--batch N`), merging the reports (hack#5). A console with sign-in off is measured without either variable (hack-cut-5).
+- For maintainers: CI no longer runs for a tag that is not `vX.Y.Z` (a `v0.14.0-rc1` made a console image and no release; workflows-cut-6), and the release waits until the console's image is signed and attested by CI at its tag, not only published (workflows#12). [releasing.md](docs/releasing.md) says more.
 
 ### Fixed
 

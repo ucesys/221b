@@ -71,6 +71,8 @@ The objects that are not the chart's (connections, accounts, Sherlock's key, ses
 - **More of a Secret's annotations are hidden** (kube#2): `kapp.k14s.io/original`, `kapp.k14s.io/original-diff` and `objectset.rio.cattle.io/applied` show as their sizes, as the last-applied configuration does, in the drawer and the YAML view.
 - **A finding that names a namespaced object without its namespace is invalid** (kube#12): `Deployment/web` is kept on its run with why, and opens no case; an agent names it `shop/Deployment/web`. Cases opened from such findings by earlier releases stay as they are.
 - **A cluster's alerts start no alert job until it has listed every kind** (kube#13), and acknowledgements are not pruned before then (kube#14): after the upgrade, an alert that comes in the first seconds, while the events are still being listed, starts its job at the next look once they are.
+- **`hack/knowledge-eval.py`** (KN-60) refuses `CONSOLE_COOKIE` and `CONSOLE_USER` set together (unset one; hack#9), keeps a password's spaces (only the line end is taken off; hack#15), and sends the questions 25 a request (`--batch N`), merging the reports (hack#5). A console with sign-in off is measured without either variable (hack-cut-5).
+- **For maintainers:** CI no longer runs for a tag that is not `vX.Y.Z` (a `v0.14.0-rc1` made a console image and no release; workflows-cut-6), and the release waits until the console's image is signed and attested by CI at its tag, not only published (workflows#12). [releasing.md](releasing.md) says more.
 
 ## 0.13.2 (2026-11-25)
 
