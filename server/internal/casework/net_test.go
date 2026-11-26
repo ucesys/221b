@@ -52,7 +52,6 @@ func TestANodeCaseTakesNoPodAlertOnceTheNodeIsBack(t *testing.T) {
 	}
 }
 
-
 // A node alert a diagnosis concluded on (CF-82: put to sleep by its power
 // manager, acknowledged by the job) opens no P0 node case through one of
 // its pods (casework#5): the pod keeps its own case, as before CF-117.
