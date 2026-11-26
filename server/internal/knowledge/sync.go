@@ -92,6 +92,9 @@ type SyncResult struct {
 	// indexed counts the items read for the search alone: Mycroft writes
 	// no page from them (KN-59). Said in the report.
 	indexed int
+	// writeErr is why the manifest and excerpts could not all be
+	// written, which fails the run (knowledge#12).
+	writeErr error
 }
 
 // The outcomes of a batch (KN-27).
@@ -497,7 +500,9 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 	// manifest written is this sync's, with the retirements as they are
 	// now (KN-24).
 	s.manifestMu.Lock()
-	let := s.letGo(uploads)
+	// The uploads' text is let go once the manifest is written
+	// (knowledge-cut-20): a write that fails reads them again.
+	let := s.heldFor(uploads)
 	s.mu.RLock()
 	m.Retired = maps.Clone(s.manifest.Retired)
 	// So are the trust levels set on the documents' rows while it ran,
@@ -513,10 +518,23 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 		toDraft = slices.DeleteFunc(toDraft, func(ri readItem) bool { return m.Items[ri.key] != nil && m.Items[ri.key].Gone })
 	}
 	m.Updated = now
-	writes = append(writes, Change{Path: ManifestPath, Body: m.encode()})
-	if err := store.Write(ctx, writes, fmt.Sprintf("Mycroft read %d changed items (%s)", len(changed), req.By)); err != nil {
+	msg := fmt.Sprintf("Mycroft read %d changed items (%s)", len(changed), req.By)
+	err = store.Write(ctx, append(writes, Change{Path: ManifestPath, Body: m.encode()}), msg)
+	if errors.Is(err, ErrStoreFull) {
+		// What fits is written, with the manifest; the rest is read again
+		// at the next run, and the run fails (knowledge#12).
+		var left int
+		left, err = s.writeWhatFits(ctx, store, writes, m, changed, uploads, msg)
+		if err == nil {
+			res.writeErr = fmt.Errorf("the wiki's store is full: %d changed items could not be kept, and are read again at the next run; delete pages or uploads no longer needed, or move the wiki to Git or S3 in Administration › AI › Knowledge", left)
+			res.Errors = append(res.Errors, res.writeErr.Error())
+		}
+	}
+	if err != nil {
+		res.writeErr = err
 		res.Errors = append(res.Errors, "the manifest and excerpts could not be written: "+err.Error())
 	} else {
+		s.letGo(uploads)
 		if err := s.Refresh(ctx); err != nil {
 			s.o.Logger.Warn("reading the wiki after a sync failed", "err", err)
 		}
@@ -583,9 +601,20 @@ func keepRemoved(now *Manifest, goneAtStart map[string]bool, m *Manifest, writes
 	return writes
 }
 
-// letGo lets go of the uploaded documents' text a sync gave Mycroft: the
-// pending documents of those keys, at those versions, which it returns.
+// heldFor are the pending uploaded documents a sync read: those of the
+// keys, at the versions, given.
+func (s *Service) heldFor(read map[string]string) []pendingDoc {
+	return s.pendingRead(read, false)
+}
+
+// letGo lets go of the uploaded documents' text a sync gave Mycroft, once
+// its manifest is written: the pending documents of those keys, at those
+// versions, which it returns.
 func (s *Service) letGo(read map[string]string) []pendingDoc {
+	return s.pendingRead(read, true)
+}
+
+func (s *Service) pendingRead(read map[string]string, forget bool) []pendingDoc {
 	if len(read) == 0 {
 		return nil
 	}
@@ -594,11 +623,77 @@ func (s *Service) letGo(read map[string]string) []pendingDoc {
 	var out []pendingDoc
 	for k, p := range s.pending {
 		if v, ok := read[itemKey(p.source, p.name)]; ok && len(p.hash) >= 16 && p.hash[:16] == v {
-			delete(s.pending, k)
+			if forget {
+				delete(s.pending, k)
+			}
 			out = append(out, p)
 		}
 	}
 	return out
+}
+
+// writeWhatFits writes a sync's excerpts to a store that refused them
+// whole for want of room (knowledge#12): first what frees room (the
+// excerpts emptied), then the excerpts that hold text, a few at a time,
+// until the store is full; the items whose excerpt was not written are
+// read again at the next sync (their version and hash let go, an
+// upload's text held), and the manifest is written with them so. It says
+// how many items were left. manifestMu is held.
+func (s *Service) writeWhatFits(ctx context.Context, store Store, writes []Change, m *Manifest, changed []readItem, uploads map[string]string, msg string) (int, error) {
+	var grow, shrink []Change
+	for _, c := range writes {
+		if strings.HasPrefix(c.Path, ExcerptsDir) && !c.Delete && holdsText(c.Body) {
+			grow = append(grow, c)
+		} else {
+			shrink = append(shrink, c)
+		}
+	}
+	if len(shrink) > 0 {
+		if err := store.Write(ctx, shrink, msg); err != nil {
+			return 0, err
+		}
+	}
+	written := map[string]bool{}
+	for len(grow) > 0 {
+		n := min(fitBatch, len(grow))
+		if err := store.Write(ctx, grow[:n], msg); err != nil {
+			if !errors.Is(err, ErrStoreFull) {
+				return 0, err
+			}
+			break
+		}
+		for _, c := range grow[:n] {
+			written[c.Path] = true
+		}
+		grow = grow[n:]
+	}
+	left := 0
+	for _, ri := range changed {
+		if written[excerptPath(ri.key)] {
+			continue
+		}
+		left++
+		if st := m.Items[ri.key]; st != nil {
+			st.Version, st.Hash = "", ""
+		}
+		delete(uploads, ri.key)
+		if ri.doc != "" {
+			if d := m.Items[ri.doc]; d != nil {
+				d.Version, d.Hash = "", ""
+			}
+			delete(uploads, ri.doc)
+		}
+	}
+	return left, store.Write(ctx, []Change{{Path: ManifestPath, Body: m.encode()}}, msg)
+}
+
+// fitBatch is how many excerpts a write of writeWhatFits holds.
+const fitBatch = 16
+
+// holdsText says an excerpt's file holds a chunk.
+func holdsText(b []byte) bool {
+	var e Excerpt
+	return json.Unmarshal(b, &e) == nil && len(e.Chunks) > 0
 }
 
 // keepTrust keeps, in a manifest about to be written (m), an uploaded

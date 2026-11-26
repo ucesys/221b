@@ -235,6 +235,10 @@ func (s *Service) runSync(ctx context.Context, env *jobs.RunEnv, id string) (job
 	if res.failed {
 		return out, errors.New(res.Errors[0])
 	}
+	// The manifest and excerpts not all written fail the run (knowledge#12).
+	if res.writeErr != nil {
+		return out, res.writeErr
+	}
 	return out, nil
 }
 
