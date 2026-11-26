@@ -109,9 +109,10 @@ jobs:
       - name: Install
         working-directory: web
         run: npm ci --no-fund 2>&1 | tee -a "$RUNNER_TEMP/ci.log"
-      - name: Type check and lint
+      - name: Type check, lint and format
+        # What make lint-web runs (hack/test/ci_web_lint_test.sh).
         working-directory: web
-        run: (npm run typecheck && npm run lint) 2>&1 | tee -a "$RUNNER_TEMP/ci.log"
+        run: (npm run typecheck && npm run lint && npm run format:check) 2>&1 | tee -a "$RUNNER_TEMP/ci.log"
       - name: Unit tests
         working-directory: web
         run: npm test 2>&1 | tee -a "$RUNNER_TEMP/ci.log"

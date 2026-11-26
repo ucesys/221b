@@ -117,6 +117,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - The scale test's cleanup no longer stops half way when `kubectl proxy` has already exited (workflows-cut-2): its `[ -n "$proxy" ] && kill` failed under `set -e` and ended the EXIT trap with status 1, turning a passed run into a failure and leaving the kind cluster and no diagnostics behind.
 - The HA test's check that a setting saved through one replica reaches the other can no longer pass without testing anything (hack#8): after the failover it wrote 5, inside the 5 to 54 the check draws from, and matched `"refreshSeconds":5` without its end, which 50 to 54 also match. The failover now writes 4, and the setting is matched whole.
 - The HA test's failover step can catch a write the new primary lost (hack#6): it took the console's `GET /api/v1/settings`, which the leader answers from memory reloaded every 3 seconds, as proof that the setting saved before the failover survived, and its next PUT then overwrote the row. It now first reads the settings row on the new primary itself.
+- CI's *Browser app* job checks the formatting, as `make lint-web` does (workflows#13): without `format:check`, unformatted TypeScript passed CI and then failed `make lint` on main for everyone (`UsersPage.tsx` in 0.13).
 
 ### Security
 
