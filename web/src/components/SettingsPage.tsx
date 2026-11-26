@@ -341,7 +341,16 @@ function General({ settings, refreshedAt }: Omit<Props, 'route'>) {
     const why = (err: unknown) => (err instanceof Error ? err.message : String(err))
     if (settingsChanged && picked !== undefined) {
       try {
-        await saveSettings({ refreshSeconds: picked, timeFormat: pickedFormat, pendingGraceSeconds: pickedGrace, alertBanners: pickedBanners, fleetsPage: pickedFleets, imageChecks: pickedImages, starPrompt: pickedStar })
+        // starPrompt only when it changed: a 0.13 leader, during a rolling upgrade, refuses a field it does not know (web-api-cut-10).
+        await saveSettings({
+          refreshSeconds: picked,
+          timeFormat: pickedFormat,
+          pendingGraceSeconds: pickedGrace,
+          alertBanners: pickedBanners,
+          fleetsPage: pickedFleets,
+          imageChecks: pickedImages,
+          ...(pickedStar !== currentStar ? { starPrompt: pickedStar } : {}),
+        })
         setDraft(undefined)
         setStarDraft(undefined)
         setBannersDraft(undefined)

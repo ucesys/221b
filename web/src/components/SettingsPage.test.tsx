@@ -125,6 +125,16 @@ describe('Settings (0.12.1)', () => {
     expect(((await screen.findByTestId('settings-star-prompt')) as HTMLInputElement).checked).toBe(true)
   })
 
+  // web-api-cut-10: a leader of 0.13, during a rolling upgrade, refuses starPrompt.
+  it('sends Ask to star only when it changed', async () => {
+    vi.mocked(settingsApi.saveSettings).mockResolvedValue(settings)
+    render(<SettingsPanel route={parseHash('#/admin/settings')} settings={settings} refreshedAt={null} />)
+    fireEvent.click(within(await screen.findByTestId('settings-fleets-page')).getByRole('button', { name: 'Hide' }))
+    fireEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(settingsApi.saveSettings).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(settingsApi.saveSettings).mock.calls[0]![0]).not.toHaveProperty('starPrompt')
+  })
+
   it('leaves the field out without the issue service', async () => {
     vi.mocked(issues.fetchIssueSettings).mockRejectedValue(new Error('not found'))
     render(<SettingsPanel route={parseHash('#/admin/settings')} settings={settings} refreshedAt={null} />)

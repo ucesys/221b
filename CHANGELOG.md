@@ -385,6 +385,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **Sherlock is told a validation rule is open, not a job named "rules"** (web-lib-cut-31): under AIOps › Jobs › Rules the view Sherlock reads named the open item as job `rules`.
 - **The Inbox and its count keep the newest list** (web-lib-cut-32): a slow reading of a shared list (cases, proposed changes, approvals) that answered after a newer one, such as the reload after a change, put the list from before the change back until the next reading.
 - **A column added in a later release stays hidden when it is hidden by default** (web-lib-cut-33): a table whose columns the person had chosen showed every column added since, hidden by default or not, since the choice kept only the hidden ones. A choice saved from 0.14.0 on also keeps the columns there were; one saved before reads as before.
+- **Saving the General settings during a rolling upgrade from 0.13** (web-api-cut-10): the page always sent *Ask to star 221B on GitHub*, which a 0.13 leader does not know and refused with 400, so no setting could be saved until every replica ran 0.14. It is now sent only when it changed.
 
 ### Security
 
