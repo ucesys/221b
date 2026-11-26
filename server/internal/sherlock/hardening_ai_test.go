@@ -3,6 +3,7 @@ package sherlock
 import (
 	"encoding/json"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 
@@ -93,5 +94,24 @@ func TestATrimKeepsTheEffortInForce(t *testing.T) {
 	a, last := w.ask(t, "Is pod web/api-1 ready?")
 	if a.Effort != "low" || EffortInForce(last) != "low" {
 		t.Fatalf("after the trim the answer says %q, the request runs at %q", a.Effort, EffortInForce(last))
+	}
+}
+
+// sherlock#6: Claude Fable 5 and Mythos 5 themselves take no change of
+// effort mid-conversation (their .1 and .2 do): the effort is folded to
+// the top level for them.
+func TestBaseFableAndMythosTakeNoPerMessageEffort(t *testing.T) {
+	for model, per := range map[string]bool{"claude-fable-5": false, "claude-mythos-5": false, "claude-fable-5-1": true,
+		"claude-fable-5-2": true, "claude-mythos-5-1": true, "claude-mythos-5-2": true} {
+		if PerMessageEffort(model) != per {
+			t.Errorf("%s: per-message %v", model, !per)
+		}
+		if EffortFor(model, "xhigh") != "xhigh" {
+			t.Errorf("%s takes no xhigh", model)
+		}
+	}
+	req := claudeEffort(withEffortMsg("claude-fable-5", ""), true)
+	if req.OutputConfig == nil || slices.ContainsFunc(req.Messages, IsEffortMessage) || slices.Contains(req.Betas, BetaMidConversationEffort) {
+		t.Fatalf("Claude Fable 5's request: %+v", req)
 	}
 }

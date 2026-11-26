@@ -49,8 +49,15 @@ type effortModel struct {
 // of their id; the first that matches answers. A model not here is sent
 // no effort, so no request is refused for it.
 var effortModels = []effortModel{
-	{"claude-fable-5", effortLevels, true, ""},
-	{"claude-mythos-5", effortLevels, true, ""},
+	// Claude Fable 5.1 and 5.2, and Mythos 5.1 and 5.2, take the change
+	// mid-conversation; Fable 5 and Mythos 5 themselves do not, and are
+	// refused it with a 400 (sherlock#6).
+	{"claude-fable-5-1", effortLevels, true, ""},
+	{"claude-fable-5-2", effortLevels, true, ""},
+	{"claude-mythos-5-1", effortLevels, true, ""},
+	{"claude-mythos-5-2", effortLevels, true, ""},
+	{"claude-fable-5", effortLevels, false, ""},
+	{"claude-mythos-5", effortLevels, false, ""},
 	{"claude-opus-5-5", effortLevels, true, "medium"},
 	{"claude-opus-5", effortLevels, true, ""},
 	{"claude-sonnet-5-5", effortLevels, true, ""},
