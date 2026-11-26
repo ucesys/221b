@@ -686,13 +686,14 @@ func (tx *Tx) CloseDuplicate(r *Case, original int, by Person, explanation strin
 }
 
 // Merge merges r into target (CF-119): r closes as a duplicate of it,
-// named merged; its alerts move to target, and its own alert, when an
-// alert opened it, is attached there too (own). target is counted seen
+// named merged; its alerts move to target, and its own alerts, the one
+// that opened it and the one about its object, are attached there too
+// (own). target is counted seen
 // again for each alert it takes. Both must be open; the caller audits.
 // A merge whose alerts do not all fit in target (MaxSignals) is refused,
 // saying how many do not (casework#9, issues#4): an alert is never left
 // on neither case.
-func (tx *Tx) Merge(r, target *Case, by Person, explanation string, own *Signal) error {
+func (tx *Tx) Merge(r, target *Case, by Person, explanation string, own ...Signal) error {
 	if r.Number == target.Number {
 		return invalid("a case is not merged into itself")
 	}
@@ -703,8 +704,10 @@ func (tx *Tx) Merge(r, target *Case, by Person, explanation string, own *Signal)
 		return invalid("C-%d is closed: merge into an open case", target.Number)
 	}
 	moved := append([]Signal(nil), r.Signals...)
-	if own != nil && !r.HasSignal(own.Cluster, own.Key) {
-		moved = append(moved, *own)
+	for _, g := range own {
+		if !r.HasSignal(g.Cluster, g.Key) && !slices.ContainsFunc(moved, func(x Signal) bool { return x.Cluster == g.Cluster && AlertKey(x.Key) == AlertKey(g.Key) }) {
+			moved = append(moved, g)
+		}
 	}
 	var fresh []Signal
 	for _, g := range moved {

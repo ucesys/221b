@@ -321,7 +321,8 @@ type MergeInput struct {
 // Merge merges an open case into another open case (CF-119), by hand or
 // from the analysis's suggestion: the case closes as a duplicate of it,
 // "Merged into C-n", pointing at it; its alerts move there, its own
-// alert too when an alert opened it, each counted seen on the target;
+// alert too when an alert opened it, and the alert about its object it
+// covered (casework#8), each counted seen on the target;
 // both histories say so, and its conversation with Sherlock stays on it,
 // linked from the target's history. Its SLA and its place in the Inbox
 // end with it: the target's stand. A data operation of the console,
@@ -367,13 +368,18 @@ func (s *Service) Merge(ctx context.Context, id string, in MergeInput, c Caller)
 			return err
 		}
 		agent = r.AgentFound()
-		var own *issues.Signal
+		var own []issues.Signal
 		if w.Source.AlertKey != "" && r.Cluster != "" {
-			own = &issues.Signal{Cluster: r.Cluster, Key: w.Source.AlertKey, Name: w.Source.Alert, Object: r.Object}
+			own = append(own, issues.Signal{Cluster: r.Cluster, Key: w.Source.AlertKey, Name: w.Source.Alert, Object: r.Object})
+		}
+		// The alert it covered by what it is about (CF-77), as one opened
+		// by hand or agent-found does, moves too (casework#8).
+		if k, o := objectAlert(r.Object); k != "" && r.Cluster != "" {
+			own = append(own, issues.Signal{Cluster: r.Cluster, Key: k, Object: o})
 		}
 		before := len(tg.Signals)
 		if err := tx.Touch(r, func() error {
-			return tx.Touch(tg, func() error { return tx.Merge(r, tg, p, text, own) })
+			return tx.Touch(tg, func() error { return tx.Merge(r, tg, p, text, own...) })
 		}); err != nil {
 			return err
 		}
@@ -403,6 +409,29 @@ func (s *Service) Merge(ctx context.Context, id string, in MergeInput, c Caller)
 	// close's (CF-34, CF-47).
 	s.closed(ctx, n, c.card())
 	return s.Get(ctx, c, caseID(n))
+}
+
+// objectAlert is the key of the alert about an object a case may be
+// about ("pod:shop/web-1" for shop/Pod/web-1), with the object as the
+// alerts name it; "" for an object no alert is about.
+func objectAlert(object string) (string, string) {
+	o, err := jobs.NormalizeObject(object)
+	if err != nil || !alertObjects[o.Kind] || o.Name == "" {
+		return "", ""
+	}
+	switch o.Kind {
+	case "Node":
+		return "node:" + o.Name, o.String()
+	case "Pod":
+		if o.Namespace != "" {
+			return "pod:" + o.Namespace + "/" + o.Name, o.String()
+		}
+	case "PersistentVolumeClaim":
+		if o.Namespace != "" {
+			return "pvc:" + o.Namespace + "/" + o.Name, o.String()
+		}
+	}
+	return "", ""
 }
 
 func (h *handler) merge(w http.ResponseWriter, r *http.Request, c Caller) {

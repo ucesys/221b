@@ -284,3 +284,43 @@ func TestAMergePastTheAlertCapIsRefused(t *testing.T) {
 		t.Errorf("the target holds %d", tg.SignalCount)
 	}
 }
+
+// A case that covers an alert by its object alone (opened by hand, or
+// agent-found) hands that cover to the case it is merged into
+// (casework#8): the safety net opens no P0 case for the alert once the
+// merged case is closed, and the Alerts tab shows the target on it.
+func TestAMergedCaseHandsOnTheAlertsItCoveredByObject(t *testing.T) {
+	w := setup(t)
+	ctx := context.Background()
+	web, err := w.svc.Create(ctx, NewCase{Title: "web rollout", Cluster: "prod", Resource: "shop/Deployment/web"}, olivia)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pod, err := w.svc.Create(ctx, NewCase{Title: "web-1 keeps restarting", Cluster: "prod", Resource: "shop/Pod/web-1"}, olivia)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := []jobs.Alert{crashing("web-1", "n1")}
+	w.watch(&list, 60)
+	if n := len(w.openLines(t)); n != 2 {
+		t.Fatalf("%d open", n)
+	}
+	v, err := w.svc.Merge(ctx, pod.ID, MergeInput{Into: web.ID}, olivia)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := v.History[len(v.History)-1].What; last != "Merged into C-1; its 1 alert moved there" {
+		t.Errorf("its history %q", last)
+	}
+	w.watch(&list, 2)
+	if open := w.openLines(t); len(open) != 1 || open[0].Number != web.Number {
+		t.Fatalf("the net opened a case for the alert the merged case covered: %+v", open)
+	}
+	covers, _ := w.svc.AlertCovers(ctx, "prod")
+	if got := numbers(covers.For("pod:shop/web-1", "shop/Pod/web-1")); len(got) != 1 || got[0] != web.Number {
+		t.Errorf("covered by %v", got)
+	}
+	if got := signalKeys(w.get(t, web.ID)); len(got) != 1 || got[0] != "pod:shop/web-1" {
+		t.Errorf("the target's alerts %v", got)
+	}
+}
