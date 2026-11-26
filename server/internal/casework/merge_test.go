@@ -3,6 +3,7 @@ package casework
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -234,5 +235,52 @@ func TestAlertsMergedIntoACaseOnAnotherClusterStayCovered(t *testing.T) {
 	w.watch(&list, 20)
 	if n := len(w.openLines(t)); n != before {
 		t.Errorf("the safety net opened %d cases for alerts merged", n-before)
+	}
+}
+
+// A merge whose alerts do not all fit in the target is refused, saying
+// how many do not (casework#9, issues#4): no alert ends up on neither
+// case. One that fits moves them all.
+func TestAMergePastTheAlertCapIsRefused(t *testing.T) {
+	w, node, pod := mergeWorld(t)
+	ctx := context.Background()
+	w.fill(t, node.Number, issues.MaxSignals-5)
+	if err := w.iss.Batch(ctx, func(tx *issues.Tx) error {
+		r, err := tx.Case(pod.Number)
+		if err != nil {
+			return err
+		}
+		for i := range 12 {
+			issues.AttachSignal(r, issues.Signal{Cluster: "prod", Key: fmt.Sprintf("pod:shop/p-%d", i), Why: "same node"}, tx.Now())
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := w.svc.Merge(ctx, pod.ID, MergeInput{Into: node.ID}, olivia)
+	if !errors.Is(err, ErrFull) || !strings.Contains(err.Error(), "8 of the 13 alerts of C-2 do not fit") {
+		t.Fatalf("merged past the cap: %v", err)
+	}
+	if v := w.get(t, pod.ID); v.Status != issues.StatusNew || v.SignalCount != 12 {
+		t.Errorf("the source after a refused merge %+v, %d alerts", v.Brief, v.SignalCount)
+	}
+	if v := w.get(t, node.ID); v.SignalCount != issues.MaxSignals-5 {
+		t.Errorf("the target holds %d", v.SignalCount)
+	}
+	// With room for all: every alert moves, its own too.
+	w.svc.o.Issues.Batch(ctx, func(tx *issues.Tx) error {
+		r, err := tx.Case(node.Number)
+		if err != nil {
+			return err
+		}
+		r.Signals = r.Signals[:issues.MaxSignals-13]
+		return nil
+	})
+	v, err := w.svc.Merge(ctx, pod.ID, MergeInput{Into: node.ID}, olivia)
+	if err != nil || v.MergedInto != node.ID {
+		t.Fatalf("a merge that fits: %v", err)
+	}
+	if tg := w.get(t, node.ID); tg.SignalCount != issues.MaxSignals {
+		t.Errorf("the target holds %d", tg.SignalCount)
 	}
 }

@@ -689,6 +689,9 @@ func (tx *Tx) CloseDuplicate(r *Case, original int, by Person, explanation strin
 // named merged; its alerts move to target, and its own alert, when an
 // alert opened it, is attached there too (own). target is counted seen
 // again for each alert it takes. Both must be open; the caller audits.
+// A merge whose alerts do not all fit in target (MaxSignals) is refused,
+// saying how many do not (casework#9, issues#4): an alert is never left
+// on neither case.
 func (tx *Tx) Merge(r, target *Case, by Person, explanation string, own *Signal) error {
 	if r.Number == target.Number {
 		return invalid("a case is not merged into itself")
@@ -703,7 +706,17 @@ func (tx *Tx) Merge(r, target *Case, by Person, explanation string, own *Signal)
 	if own != nil && !r.HasSignal(own.Cluster, own.Key) {
 		moved = append(moved, *own)
 	}
+	var fresh []Signal
 	for _, g := range moved {
+		if k := AlertKey(g.Key); k != "" && !target.HasSignal(g.Cluster, k) && !slices.ContainsFunc(fresh, func(x Signal) bool { return x.Cluster == g.Cluster && AlertKey(x.Key) == k }) {
+			fresh = append(fresh, g)
+		}
+	}
+	if room := MaxSignals - len(target.Signals); len(fresh) > room {
+		return fmt.Errorf("%w: C-%d holds %d alerts and keeps %d at most: %d of the %d alerts of C-%d do not fit; it stays open with them: merge it into a case with room",
+			ErrFull, target.Number, len(target.Signals), MaxSignals, len(fresh)-max(room, 0), len(moved), r.Number)
+	}
+	for _, g := range fresh {
 		g.Why, g.At, g.ByKey, g.By = fmt.Sprintf("merged from C-%d", r.Number), tx.now, by.ID, by.Label()
 		AttachSignal(target, g, tx.now)
 	}
