@@ -563,8 +563,11 @@ export interface TestAt {
   effort?: string
   model?: string
 }
-export const estimateTest = (id: string, replays: number, live = false, at?: TestAt) => call<{ estimateUSD: number; cases: number; replays: number }>('POST', `/api/v1/ai/agents/${enc(id)}/test`, { replays, estimate: true, live, ...at })
-export const startTest = (id: string, replays: number, live = false, at?: TestAt) => call<{ estimateUSD: number; started: boolean }>('POST', `/api/v1/ai/agents/${enc(id)}/test`, { replays, live, ...at })
+/** The body's effort and model of a run at its own (AI-48): only those two, only when given (web-api-cut-11: a wider object spread last could set the rest). */
+const atBody = (at?: TestAt) => ({ ...(at?.effort ? { effort: at.effort } : {}), ...(at?.model ? { model: at.model } : {}) })
+export const estimateTest = (id: string, replays: number, live = false, at?: TestAt) =>
+  call<{ estimateUSD: number; cases: number; replays: number }>('POST', `/api/v1/ai/agents/${enc(id)}/test`, { ...atBody(at), replays, estimate: true, live })
+export const startTest = (id: string, replays: number, live = false, at?: TestAt) => call<{ estimateUSD: number; started: boolean }>('POST', `/api/v1/ai/agents/${enc(id)}/test`, { ...atBody(at), replays, live })
 /** The agent's test run: the one in flight, with each case's state, else the latest that ended (Phase 12.1). */
 export const fetchTestRun = (id: string) => call<TestRun>('GET', `/api/v1/ai/agents/${enc(id)}/tests/run`)
 /** Stops the agent's tests in flight; the run is kept as stopped. */
