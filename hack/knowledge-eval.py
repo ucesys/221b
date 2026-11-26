@@ -15,7 +15,8 @@ Signing in, one of (not both):
   CONSOLE_USER    a local account, its password on stdin (asked for when
                   stdin is a terminal; only a line end is taken off):
                   printf %s "$PW" | CONSOLE_USER=ann@example.com hack/knowledge-eval.py q.jsonl
-CONSOLE_CA is a CA bundle for a console with a private certificate.
+CONSOLE_CA is a CA bundle for a console with a private certificate;
+CONSOLE_TIMEOUT how long one answer may take, in seconds (600).
 
 The questions: JSON Lines, one object a line,
   {"question": "How do I restore etcd?", "source": "Runbooks", "path": "etcd/restore.md", "heading": "From a snapshot"}
@@ -26,15 +27,20 @@ heading, optional, a long document's section (the end of its heading path).
 Lines that start with # are left out.
 """
 import html
+import http.client
 import http.cookiejar
 import json
 import os
 import re
+import socket
 import ssl
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+
+# How long one answer may take, in seconds.
+TIMEOUT = 600
 
 MODES = [("keyword", "Keyword"), ("fuzzy", "Fuzzy"), ("semantic", "Semantic"), ("hybrid", "Hybrid")]
 
@@ -47,7 +53,12 @@ def questions(path):
             if not line.strip() or line.lstrip().startswith("#"):
                 continue
             if line.lstrip().startswith("{"):
-                q = json.loads(line)
+                try:
+                    q = json.loads(line)
+                except ValueError as e:
+                    sys.exit("%s:%d: not a JSON object: %s" % (path, n, e))
+                if not isinstance(q, dict):
+                    sys.exit("%s:%d: not a JSON object" % (path, n))
             else:
                 cells = line.split("\t")
                 if len(cells) < 3:
@@ -113,7 +124,8 @@ class Console:
         if cookie:
             self.cookie = "221b_session=" + cookie
 
-    def req(self, method, path, body=None, form=False, timeout=600):
+    def req(self, method, path, body=None, form=False, timeout=None):
+        timeout = timeout or TIMEOUT
         data, h = None, dict(self.headers)
         if body is not None:
             if form:
@@ -131,7 +143,16 @@ class Console:
         except urllib.error.HTTPError as e:
             if 300 <= e.code < 400:
                 return e.code, redirected(e.headers.get("Location", ""))
-            return e.code, e.read().decode()
+            return e.code, e.read().decode(errors="replace")
+        except (TimeoutError, socket.timeout):
+            sys.exit("%s %s: the console did not answer within %d s (CONSOLE_TIMEOUT)" % (method, self.base + path, timeout))
+        except urllib.error.URLError as e:
+            reason = e.reason
+            if isinstance(reason, (TimeoutError, socket.timeout)):
+                sys.exit("%s %s: the console did not answer within %d s (CONSOLE_TIMEOUT)" % (method, self.base + path, timeout))
+            sys.exit("%s %s: the console could not be reached: %s" % (method, self.base + path, reason))
+        except (OSError, http.client.HTTPException) as e:
+            sys.exit("%s %s: the connection failed: %s" % (method, self.base + path, e or type(e).__name__))
 
     def signin(self, user, password):
         _, page = self.req("GET", "/signin")
@@ -199,10 +220,17 @@ def main():
     out = None
     if "--json" in args:
         i = args.index("--json")
+        if i + 1 >= len(args) or args[i + 1].startswith("-"):
+            sys.exit("--json takes the file to write the report to: --json report.json")
         out = args[i + 1]
         del args[i:i + 2]
     if len(args) != 1 or not os.environ.get("CONSOLE"):
         sys.exit(__doc__)
+    global TIMEOUT
+    try:
+        TIMEOUT = int(os.environ.get("CONSOLE_TIMEOUT") or TIMEOUT)
+    except ValueError:
+        sys.exit("CONSOLE_TIMEOUT is a number of seconds")
     if os.environ.get("CONSOLE_COOKIE") and os.environ.get("CONSOLE_USER"):
         # The cookie would be sent with the sign-in too, which the console
         # then refuses, or the measurement would run as the cookie's person.
@@ -216,7 +244,10 @@ def main():
     st, body = c.req("POST", "/api/v1/knowledge/evaluate", {"questions": qs})
     if st != 200:
         sys.exit("the console answered %s: %s" % (st, body[:500]))
-    rep = json.loads(body)
+    try:
+        rep = json.loads(body)
+    except ValueError:
+        sys.exit("the console answered 200, but not with JSON: %s" % " ".join(body[:300].split()))
     if out:
         with open(out, "w", encoding="utf-8") as f:
             json.dump(rep, f, indent=1)

@@ -51,7 +51,12 @@ class Server:
 
             do_GET = do_POST = do_PUT = answer
 
-        self.httpd = http.server.ThreadingHTTPServer((host, 0), Handler)
+        class Quiet(http.server.ThreadingHTTPServer):
+            def handle_error(self, request, client_address):
+                if not isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
+                    super().handle_error(request, client_address)
+
+        self.httpd = Quiet((host, 0), Handler)
         self.url = "http://%s:%d" % (host, self.httpd.server_address[1])
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
 
@@ -247,6 +252,47 @@ class KnowledgeEval(unittest.TestCase):
         for stdin in (" " + PASSWORD + " ", " " + PASSWORD + " \n", " " + PASSWORD + " \r\n"):
             p = self.run_script(c.url, env={"CONSOLE_USER": "ann@example.com"}, stdin=stdin)
             self.assertEqual(p.returncode, 0, p.stderr)
+
+    # hack#12: common mistakes and network failures end in one line.
+    def assertOneLine(self, p, *want):
+        self.assertNotEqual(p.returncode, 0, p.stdout)
+        self.assertNotIn("Traceback", p.stderr)
+        self.assertEqual(len(p.stderr.strip().splitlines()), 1, p.stderr)
+        for w in want:
+            self.assertIn(w, p.stderr)
+
+    def test_a_console_that_does_not_answer(self):
+        import socket
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        sock.close()
+        p = self.run_script("http://127.0.0.1:%d" % port, env={"CONSOLE_COOKIE": SESSION})
+        self.assertOneLine(p, "127.0.0.1:%d" % port)
+
+    def test_a_console_that_answers_too_late(self):
+        import time
+
+        def slow(qs):
+            time.sleep(3)
+            return 200, [], json.dumps(evaluate(qs))
+        c = self.console(evaluate=slow)
+        p = self.run_script(c.url, env={"CONSOLE_COOKIE": SESSION, "CONSOLE_TIMEOUT": "1"})
+        self.assertOneLine(p, "1 s")
+
+    def test_an_answer_that_is_not_json(self):
+        c = self.console(evaluate=lambda qs: (200, [("Content-Type", "text/html")], "<html>a proxy's page</html>"))
+        p = self.run_script(c.url, env={"CONSOLE_COOKIE": SESSION})
+        self.assertOneLine(p, "JSON", "<html>a proxy's page</html>")
+
+    def test_json_without_its_file(self):
+        p = self.run_script("http://127.0.0.1:9", self.questions, "--json", env={"CONSOLE_COOKIE": SESSION})
+        self.assertOneLine(p, "--json")
+
+    def test_a_line_that_is_not_json(self):
+        q = self.write("bad.jsonl", '# a comment\n{"question": "q", "source": "s", "path": "p"}\n{"question": "q", "source": "s",}\n')
+        p = self.run_script("http://127.0.0.1:9", q, env={"CONSOLE_COOKIE": SESSION})
+        self.assertOneLine(p, "bad.jsonl:3:")
 
     def test_a_cookie_measures(self):
         c = self.console()
