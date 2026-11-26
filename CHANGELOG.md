@@ -351,6 +351,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **Sizes under 1 MiB no longer read "0Mi"** (web-lib#15): a Secret's or ConfigMap's key between 1 KiB and 512 KiB (nearly every certificate and token) and every S3 backup under 512 KB showed as `0Mi`. Sizes below 1 MiB now read in Ki, and below 1 KiB in bytes.
 - **Numbered steps go on counting after a blank line or a code block** (web-lib#14): in Sherlock's answers, run reports and wiki pages, steps such as *1. Check the logs:* and *2. Restart it:*, each followed by a command block, both read *1.*, and so did items parted by blank lines. A list keeps its first number, and items parted only by blank lines are one list.
 - **Bold around a link or code reads as such** (web-lib-cut-12): in Sherlock's answers and the wiki, `**[web/api-0](…)**` and ``**`kubectl get pods`**`` showed their brackets and backticks inside the bold text.
+- **A code block whose fence names a file is read as code** (web-lib-cut-14): a fence such as ```` ```yaml:values.yaml ```` or ```` ```sh title="…" ```` was not seen as one, so the block's lines read as paragraphs and its closing fence opened a block that ran to the end of the answer.
 
 ### Security
 

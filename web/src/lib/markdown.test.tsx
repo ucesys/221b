@@ -32,6 +32,14 @@ describe('markdown', () => {
     expect(container.textContent).not.toContain('`')
   })
 
+  it('reads a fence with an info string after its language (web-lib-cut-14)', () => {
+    expect(parseBlocks('```yaml:values.yaml\nreplicas: 2\n```\nDone.')).toEqual([
+      { t: 'code', lang: 'yaml', text: 'replicas: 2', open: false },
+      { t: 'p', text: 'Done.' },
+    ])
+    expect(parseBlocks('```sh title="restart"\nkubectl rollout restart deploy/web\n```')).toEqual([{ t: 'code', lang: 'sh', text: 'kubectl rollout restart deploy/web', open: false }])
+  })
+
   it('runs an unclosed fence to the end, as an answer arrives', () => {
     expect(parseBlocks('Run:\n\n```\nkubectl drain')).toEqual([
       { t: 'p', text: 'Run:' },

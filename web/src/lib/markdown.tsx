@@ -7,7 +7,10 @@ import { Fragment, type ReactNode } from 'react'
 export type Block =
   { t: 'p'; text: string } | { t: 'h'; text: string } | { t: 'ul'; items: string[] } | { t: 'ol'; items: string[]; start: number } | { t: 'code'; lang: string; text: string; open: boolean } | { t: 'table'; head: string[]; rows: string[][] }
 
-const fence = /^\s*(```|~~~)\s*([\w+-]*)\s*$/
+// An opening fence may carry an info string after its language (```yaml:values.yaml, ```sh title="x");
+// a closing one is the fence alone (web-lib-cut-14).
+const fence = /^\s*(```|~~~)\s*([\w+-]*)[^`]*$/
+const fenceEnd = /^\s*(```|~~~)\s*$/
 const bullet = /^\s*[-*+]\s+(.*)$/
 const numbered = /^\s*(\d{1,3})[.)]\s+(.*)$/
 const heading = /^\s*#{1,6}\s+(.*)$/
@@ -35,7 +38,7 @@ export function parseBlocks(src: string): Block[] {
       flush()
       const body: string[] = []
       let j = i + 1
-      while (j < lines.length && !fence.test(lines[j]!)) body.push(lines[j++]!)
+      while (j < lines.length && !fenceEnd.test(lines[j]!)) body.push(lines[j++]!)
       out.push({ t: 'code', lang: f[2] ?? '', text: body.join('\n'), open: j >= lines.length })
       i = j
       continue
