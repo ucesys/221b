@@ -323,6 +323,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
   - **A run at the model's default effort reads Default** (web-api#6, web-components#7, jobs#13): every run at an agent's Default effort, as every agent is out of the box, showed *—* in Jobs › Runs and no Effort on its page, as if from before 0.13.2. A run with a provider and no effort now reads *Default*; *—* is left for a run with no provider.
   - **A run says why Auto picked its model** (web-api#11, web-components#7, the screen wave 1 left of jobs#3): under the Runs table's Model, *Auto: a P0 case*, and on the run's page *picked: …* beside the model; the Effort says Auto only for an effort Auto picked.
   - **Jobs › Schedule says an agent on Auto has no tiered model** (web-api-sweep-1, jobs#15's screen): such an agent reads *Default (<model>)* with *Auto: no tiered model* under it, where it read *Auto* before wave 1's fix and *Default* alone after it.
+  - **Effort and Health sort by level** (web-api-cut-2, web-components-cut-2) in Jobs › Schedule and Runs: they sorted as text, High before Low, Critical before Info.
 
 ### Security
 

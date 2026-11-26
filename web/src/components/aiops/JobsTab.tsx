@@ -34,7 +34,7 @@ import { Select } from '../Select'
 import { jobHref, pathId, runHref, scheduleHref } from './jobsRoute'
 import { PRIORITIES, PRIORITY } from './parts'
 import { RunDetail } from './RunDetail'
-import { SaidCell, saidText, setupEffort, setupModel } from './modelEffort'
+import { SaidCell, saidText, setupEffort, setupEffortRank, setupModel } from './modelEffort'
 import { runSummary, StatusPill } from './RunsTab'
 import { useUnsaved } from '../../lib/unsaved'
 
@@ -324,7 +324,8 @@ export function jobColumns(costs: boolean, names: Map<string, string>, order: Ma
       hint: "Its agent's effort as set now: Default, a level, or Auto with its floor",
       width: '',
       min: 90,
-      sortValue: (j) => setupEffort(j.setup).text.replace('—', ''),
+      // By level, not as text (web-api-cut-2).
+      sortValue: (j) => setupEffortRank(j.setup),
       cell: (j) => <SaidCell said={setupEffort(j.setup)} testId="job-effort" />,
       export: (j) => [{ head: 'Effort', cell: saidText(setupEffort(j.setup)) }],
     },

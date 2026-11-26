@@ -51,6 +51,19 @@ export function runEffort(r: Pick<RunBrief, 'effort' | 'pickBy' | 'pickWhy' | 'p
   return { text: effortWords(r.effort), hint: r.pickBy ? (r.pickWhy ? `Auto: ${r.pickWhy}` : 'Auto') : undefined }
 }
 
+/** An effort's place for a sort, lowest first: Default, Low … Max, then Auto; null for none (web-api-cut-2). */
+export function effortRank(e: string | undefined): number | null {
+  if (e === undefined) return null
+  const i = EFFORTS.findIndex((x) => x.id === e)
+  return i < 0 ? null : i
+}
+
+/** A run's effort for the sort: its level, Default for a run on a provider that kept none, nothing for one with no provider. */
+export const runEffortRank = (r: Pick<RunBrief, 'effort' | 'provider'>) => effortRank(r.effort || (r.provider ? '' : undefined))
+
+/** A job's agent's effort for the sort, as set now. */
+export const setupEffortRank = (s?: AgentSetup) => (s ? effortRank(s.effort ?? '') : null)
+
 /** A cell of words with its line under them. */
 export function SaidCell({ said, testId }: { said: Said; testId?: string }) {
   return (

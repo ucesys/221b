@@ -461,6 +461,9 @@ const HEALTH_TONE: Record<RunHealth, 'ok' | 'warn' | 'err'> = { critical: 'err',
 /** A run's health in words, for the Health column (JR-01). */
 export const HEALTH_LABEL: Record<RunHealth, string> = { critical: 'Critical', warning: 'Warning', info: 'Info', none: 'None found', failed: 'Failed' }
 
+/** A run's health for a sort, best first: none found, info, warning, critical, then a failed run. */
+export const HEALTH_RANK: Record<RunHealth, number> = { none: 0, info: 1, warning: 2, critical: 3, failed: 4 }
+
 /** The tone a run's health takes. */
 export const healthTone = (h: RunHealth | undefined) => (h ? HEALTH_TONE[h] : undefined)
 

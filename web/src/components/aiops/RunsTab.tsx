@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { fetchRuns, HEALTH_LABEL, healthTone, mergedNote, runStatus, usd, type RunBrief } from '../../api/jobs'
+import { fetchRuns, HEALTH_LABEL, HEALTH_RANK, healthTone, mergedNote, runStatus, usd, type RunBrief } from '../../api/jobs'
 import { useShowCosts } from '../../lib/costs'
 import { fmtTs } from '../../lib/format'
 import { navigate, type Route } from '../../lib/router'
@@ -12,7 +12,7 @@ import { ExportMenu } from '../ExportMenu'
 import { Select } from '../Select'
 import { pathId, runHref, runsHref, scheduleHref } from './jobsRoute'
 import { refLink, RunDetail } from './RunDetail'
-import { runEffort, runModel, SaidCell, saidText } from './modelEffort'
+import { runEffort, runEffortRank, runModel, SaidCell, saidText } from './modelEffort'
 import { useRunNames, type RunNames } from './runNames'
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -257,7 +257,8 @@ export function runColumns(costs: boolean, names: RunNames): ColumnDef<RunBrief>
       hint: 'The highest effort a step ran at, and why Auto picked it',
       width: '',
       min: 90,
-      sortValue: (r) => r.effort ?? '',
+      // By level, not as text (web-api-cut-2).
+      sortValue: (r) => runEffortRank(r),
       cell: (r) => <SaidCell said={runEffort(r)} testId="run-effort-cell" />,
       export: (r) => [{ head: 'Effort', cell: saidText(runEffort(r)) }],
     },
@@ -300,7 +301,8 @@ export function runColumns(costs: boolean, names: RunNames): ColumnDef<RunBrief>
       label: 'Health',
       width: '',
       min: 90,
-      sortValue: (r) => (r.health ? HEALTH_LABEL[r.health] : null),
+      // By how bad, not as text (web-components-cut-2).
+      sortValue: (r) => (r.health ? HEALTH_RANK[r.health] : null),
       cell: (r) => <HealthPill run={r} />,
       export: (r) => [{ head: 'Health', cell: r.health ? HEALTH_LABEL[r.health] : '' }],
     },
