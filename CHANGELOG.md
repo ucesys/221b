@@ -237,6 +237,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **A conversation whose answer reached its last round keeps working** (PM-C5, sherlock#10): the last-round note went only in the request, so the next question replayed that message without it, and on organizations where preserved thinking is enforced (Opus, Sonnet and Haiku 5.5) every later question failed with *Invalid signature in thinking block*. The note is now kept as it was sent.
 - **A long conversation keeps working after it is trimmed** (AI-50, sherlock#11): past its bound the oldest turns are cut, and the later turns were replayed with thinking signed over the turns cut, so on organizations where preserved thinking is enforced the request after the cut, and every one after it, failed with *Invalid signature in thinking block*. The kept turns' thinking is now dropped at the cut; their text and tool calls stay.
 - **The diagnosis written before a view call is kept however the answer ends** (AI-51, sherlock#12): it was kept only when the answer ended with a round of no calls; at the round limit, a cap, a broken stream or a stop the answer was the last round's line (*Opened the nodes.*).
+- **Text before a read of the person's view no longer heads the answer** (AI-51, sherlock#13): *Let me check which node you have open.* written before `view_state` was kept as the answer's lead, as if it were the answer before a view change.
 
 ### Security
 

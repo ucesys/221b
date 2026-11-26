@@ -980,14 +980,20 @@ func (s *Service) answer(ctx context.Context, c *Conversation, ans *Msg, q Quest
 		// But text before view calls alone is kept as the answer's lead: a
 		// model that has written its answer and then opens a view answers
 		// after it with a line about the view only (F6, AI-51).
-		onlyUI := true
+		// A read of the view (view_state, which changes nothing) is a read
+		// like any other: the text before it stays a note, and it leaves
+		// the lead as it is (sherlock#13).
+		onlyUI, changes := true, false
 		for _, b := range calls {
 			onlyUI = onlyUI && IsUITool(b.Name)
+			if act, ok := uiAction(b.Name); ok && act.Changes {
+				changes = true
+			}
 		}
 		switch {
 		case !onlyUI:
 			lead = ""
-		case strings.TrimSpace(ans.Text) != "":
+		case changes && strings.TrimSpace(ans.Text) != "":
 			lead = strings.TrimSpace(strings.TrimSpace(lead) + "\n\n" + strings.TrimSpace(ans.Text))
 		}
 		if ans.Text != "" {

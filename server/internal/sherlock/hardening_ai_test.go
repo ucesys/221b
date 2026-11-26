@@ -379,3 +379,20 @@ func TestTheLeadStaysWhenTheAnswerEndsAtTheRoundLimit(t *testing.T) {
 		t.Fatalf("the answer at the round limit: %q", got)
 	}
 }
+
+// sherlock#13: text before a read of the person's view (view_state) is
+// thinking aloud, as before any read: it does not lead the answer.
+func TestTextBeforeAViewStateReadIsNotTheLead(t *testing.T) {
+	w := newEffortWorld(t, Options{})
+	w.set(Agent{ID: SherlockID, Name: "Sherlock", Model: "claude-sonnet-5-5"})
+	c, err := w.s.Ask(Question{Key: Key{Session: "s1", Cluster: "local"}, Cluster: "local", Tools: stubTools{}, ViewChanges: true,
+		Text: `Which node is this? [[say {"text":"` + strings.Repeat("Let me check which node you have open, and what it shows. ", 20) + `"}]][[view_state {}]]`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.s.Wait()
+	m := c.View().Messages
+	if got := m[len(m)-1].Text; strings.Contains(got, "Let me check") {
+		t.Fatalf("the line before view_state leads the answer: %q", got)
+	}
+}
