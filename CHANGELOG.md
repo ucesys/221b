@@ -380,6 +380,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **The Permissions page shows the full SuperAdmin's reads** (RB-44, web-lib-cut-25): a rule with every verb (`*`) was listed under Write only, so the matrix's Read view showed the full SuperAdmin reading nothing.
 - **A rule limited to named objects no longer shows as allowing create** (P4-03, web-lib-cut-26): the Access tab's matrix and Who can, and Sherlock's who-can, showed `create` on a rule with `resourceNames` as allowed for those names, though the API server never allows it (the name is not known when it decides), nor a `deletecollection`.
 - **Sherlock's Report this no longer fails on an answer cut inside an emoji** (CS-18, web-lib-cut-28): the summary cut the answer at 1,200 UTF-16 units, which could leave half of a character, and building the report link then threw *URIError: URI malformed*.
+- **A report page address with a query works for every link** (CS-15, web-lib-cut-29): with the issue service's report address set to one with a query (`https://help.corp/report?tenant=eu`), *My reports* went to `…?tenant=eu/mine` and *On behalf of* added a second `?`. The path now goes before the query and the links' parameters join it.
 
 ### Security
 

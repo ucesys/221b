@@ -78,9 +78,13 @@ export interface ReportLink {
  * it is not, and never in the query.
  */
 export function reportHref(reportURL: string | undefined, link: ReportLink = {}, now = Date.now()): string {
-  const base = reportBase(reportURL)
-  let url = link.mine ? base + '/mine' : base
-  if (link.forUser?.trim()) url += '?for=' + encodeURIComponent(link.forUser.trim())
+  // The settings' address may carry a query (?tenant=…): the path goes
+  // before it and our parameters join it, and its fragment gives way to
+  // the handover's (web-lib-cut-29).
+  const [, path = '', query = ''] = /^([^?#]*)(?:\?([^#]*))?/.exec(reportBase(reportURL))!
+  let url = path.replace(/\/+$/, '') + (link.mine ? '/mine' : '')
+  const q = [query, link.forUser?.trim() ? 'for=' + encodeURIComponent(link.forUser.trim()) : ''].filter(Boolean).join('&')
+  if (q) url += '?' + q
   const text = clip((link.text ?? '').trim(), HANDOFF_MAX)
   if (!text) return url
   if (!sameOrigin(url)) return url + '#text=' + encodeURIComponent(text)

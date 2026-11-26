@@ -16,6 +16,10 @@ describe('links into the report page (CS-15 to CS-19, ADR-89)', () => {
     expect(reportHref('')).toBe('/report')
     expect(reportHref('/report', { mine: true })).toBe('/report/mine')
     expect(reportHref('/report', { forUser: 'bob smith' })).toBe('/report?for=bob%20smith')
+    // web-lib-cut-29: an address with a query keeps it, after the path.
+    expect(reportHref('https://help.example.com/report?tenant=eu', { mine: true })).toBe('https://help.example.com/report/mine?tenant=eu')
+    expect(reportHref('https://help.example.com/report/?tenant=eu', { forUser: 'bob' })).toBe('https://help.example.com/report?tenant=eu&for=bob')
+    expect(reportHref('https://help.example.com/report?tenant=eu#top', { text: 'Hangs' })).toBe('https://help.example.com/report?tenant=eu#text=Hangs')
   })
 
   it('hands text over in this browser, the fragment naming it, never in the query', () => {
