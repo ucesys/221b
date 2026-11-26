@@ -563,6 +563,9 @@ func (s *Service) remember(st *state) {
 	s.cacheMu.Unlock()
 }
 
+// cleanupTimeout bounds the clean-up of a save that failed.
+const cleanupTimeout = 10 * time.Second
+
 // change is what one change to the records does besides saving: the
 // events and audit records it raises, sent once the save holds.
 type change struct {
@@ -726,11 +729,15 @@ func (s *Service) save(ctx context.Context, st *state, parts int) error {
 	var made []int
 	saved := false
 	defer func() {
-		if saved {
+		if saved || len(made) == 0 {
 			return
 		}
+		// Not on the save's context: one cancelled (a SIGTERM, a client
+		// that hung up) would fail the clean-up too (issues#9).
+		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+		defer cancel()
 		for _, n := range made {
-			if err := s.cases.Delete(ctx, caseName(n)); err != nil {
+			if err := s.cases.Delete(dctx, caseName(n)); err != nil {
 				s.log.Warn("a case made by a save that failed could not be deleted: its number is skipped", "case", n, "err", err)
 				s.skipTo = max(s.skipTo, n+1)
 			}

@@ -84,3 +84,52 @@ func TestAFailedKnownIssuesSaveLeavesNoListedCaseWithoutItsObject(t *testing.T) 
 		t.Errorf("a later change of the case: %v", err)
 	}
 }
+
+// ctxObjects is a store of case objects that, as the database does,
+// refuses work on a context that is done.
+type ctxObjects struct{ *kv.MemoryObjects }
+
+func (o ctxObjects) Delete(ctx context.Context, name string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return o.MemoryObjects.Delete(ctx, name)
+}
+
+// cancelAt cancels the change's context at the save of one key, as a
+// SIGTERM or a client that hangs up does.
+type cancelAt struct {
+	*kv.Memory
+	cancel func()
+}
+
+func (c *cancelAt) SaveKey(ctx context.Context, key string, b []byte, version string) (string, error) {
+	if c.cancel != nil && key == IndexKey {
+		c.cancel()
+		c.cancel = nil
+		return "", ctx.Err()
+	}
+	return c.Memory.SaveKey(ctx, key, b, version)
+}
+
+// A save cancelled by its context still deletes the object it made
+// (issues#9): the clean-up does not run on the dead context, so the next
+// case takes the number, and no object is left behind it.
+func TestACancelledSaveLeavesNoObject(t *testing.T) {
+	objs := ctxObjects{&kv.MemoryObjects{}}
+	store := &cancelAt{Memory: &kv.Memory{}}
+	f := newFixture(t, Options{Backend: store, Cases: objs})
+	c, cancel := context.WithCancel(ctx)
+	defer cancel()
+	store.cancel = cancel
+	if _, err := f.s.Submit(c, alice, Submission{Text: "the shop is down"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("the cancelled submit: %v", err)
+	}
+	if names, _ := objs.List(ctx); len(names) != 0 {
+		t.Fatalf("left behind: %v", names)
+	}
+	r, err := f.s.Submit(ctx, alice, Submission{Text: "the shop is down"})
+	if err != nil || r.Report.Number != 1 {
+		t.Fatalf("the next: C-%d, %v", r.Report.Number, err)
+	}
+}
