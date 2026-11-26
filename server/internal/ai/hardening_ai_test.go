@@ -289,3 +289,37 @@ func TestTheClassifierIsCheckedInTheSave(t *testing.T) {
 		t.Fatalf("the classifier: %q", v.Classifier)
 	}
 }
+
+// ai-cut-4: an agent's save keeps a model its provider no longer offers
+// only when the save itself reads it as the agent's: a save that came
+// between from another replica, to another model, is not taken for it.
+func TestKeepingAModelNoLongerOfferedIsCheckedInTheSave(t *testing.T) {
+	w := setup(t, nil)
+	ctx := context.Background()
+	gateway(t, w)
+	setModel := func(m string) {
+		t.Helper()
+		if _, err := change(ctx, w.ai.opts.Backend, AgentsKey, func(a *Agents) error {
+			if a.Agents == nil {
+				a.Agents = map[string]AgentSettings{}
+			}
+			a.Agents[Auditor] = AgentSettings{Provider: "gw", Model: m}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setModel("qwen-old")
+	w.ai.forget()
+	w.ai.read(ctx)
+	// The Auditor keeps qwen-old: its other settings may be saved.
+	if err := w.ai.SaveAgent(ctx, Auditor, AgentChange{AgentSettings: AgentSettings{Provider: "gw", Model: "qwen-old", DailyUSD: 2}}); err != nil {
+		t.Fatalf("keeping a model no longer offered: %v", err)
+	}
+	w.ai.read(ctx)
+	// Another replica moves it to qwen-big; this one's read is still fresh.
+	setModel("qwen-big")
+	if err := w.ai.SaveAgent(ctx, Auditor, AgentChange{AgentSettings: AgentSettings{Provider: "gw", Model: "qwen-old"}}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a model no longer offered was set anew: %v", err)
+	}
+}

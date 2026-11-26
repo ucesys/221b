@@ -1327,16 +1327,24 @@ func (s *Service) ChangeAgent(ctx context.Context, id string, in AgentChange) (w
 	// may Auto's model on a provider that lost its last tier (it answers
 	// on the default model, AutoNoTier): the agent can still be turned
 	// off or its caps lowered.
-	before := snap.agents.Agents[id]
-	kept := cmp.Or(before.Provider, s.defaultID(snap)) == cmp.Or(set.Provider, s.defaultID(snap))
-	ladder := ladderOf(prov)
-	switch {
-	case set.Model == auto.Auto && ladder.Empty() && !(kept && before.Model == auto.Auto):
-		return was, fmt.Errorf("%w: Auto picks among the models %s offers by their tiers, and none has a tier: give its models tiers in Administration › AI › Providers, or pick its model", ErrInvalid, prov.Name)
-	case set.Model != "" && set.Model != auto.Auto && !offers(prov, set.Model) && !(kept && set.Model == before.Model):
-		return was, fmt.Errorf("%w: %s does not offer %s to the agents: pick one of the models it offers, or offer it in Administration › AI › Providers", ErrInvalid, prov.Name, set.Model)
-	case set.FloorModel != "" && ladder.Rank(set.FloorModel) < 0 && !(kept && set.FloorModel == before.FloorModel):
-		return was, fmt.Errorf("%w: the lowest model Auto may pick is one of the models %s offers with a tier, not %s", ErrInvalid, prov.Name, set.FloorModel)
+	// Checked before anything is saved, and again in the save against
+	// what it replaces: a save of another replica that came between is
+	// not taken for what the agent kept (ai-cut-4).
+	offered := func(before AgentSettings) error {
+		kept := cmp.Or(before.Provider, s.defaultID(snap)) == cmp.Or(set.Provider, s.defaultID(snap))
+		ladder := ladderOf(prov)
+		switch {
+		case set.Model == auto.Auto && ladder.Empty() && !(kept && before.Model == auto.Auto):
+			return fmt.Errorf("%w: Auto picks among the models %s offers by their tiers, and none has a tier: give its models tiers in Administration › AI › Providers, or pick its model", ErrInvalid, prov.Name)
+		case set.Model != "" && set.Model != auto.Auto && !offers(prov, set.Model) && !(kept && set.Model == before.Model):
+			return fmt.Errorf("%w: %s does not offer %s to the agents: pick one of the models it offers, or offer it in Administration › AI › Providers", ErrInvalid, prov.Name, set.Model)
+		case set.FloorModel != "" && ladder.Rank(set.FloorModel) < 0 && !(kept && set.FloorModel == before.FloorModel):
+			return fmt.Errorf("%w: the lowest model Auto may pick is one of the models %s offers with a tier, not %s", ErrInvalid, prov.Name, set.FloorModel)
+		}
+		return nil
+	}
+	if err := offered(snap.agents.Agents[id]); err != nil {
+		return was, err
 	}
 	if set.Provider == s.defaultID(snap) {
 		set.Provider = ""
@@ -1365,6 +1373,9 @@ func (s *Service) ChangeAgent(ctx context.Context, id string, in AgentChange) (w
 		}
 		// Each try reads what it replaces: the last is the one saved.
 		was = a.Agents[id]
+		if err := offered(was); err != nil {
+			return err
+		}
 		next := cloneAgents(a.Agents)
 		next[id] = set
 		author, reviewer := cmp.Or(next[AutomationAuthor].Provider, s.defaultID(snap)), cmp.Or(next[ScriptReviewer].Provider, s.defaultID(snap))
