@@ -1,4 +1,4 @@
-import { usePref } from '../lib/prefs'
+import { getPref, usePref } from '../lib/prefs'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { signOut } from '../api/auth'
 import { copyText } from '../lib/clipboard'
@@ -408,12 +408,26 @@ export function TopBar({ cluster, counts, tones, labelTones, tab, stream, update
             : tab === 'nodes'
               ? nodesArea
               : 'kubernetes'
+  // Each is written when this tab's own area changes, not when another
+  // tab's write arrives: two tabs in different areas wrote theirs back to
+  // each other for ever (web-lib#5).
+  const wroteNodes = useRef<Area | null>(null)
+  const wroteLast = useRef<Area | null>(null)
+  // Away from where it is written, the next arrival writes it again.
   useEffect(() => {
-    if (tab && tab !== 'nodes' && area !== nodesArea && area !== 'aiops') setNodesArea(area)
-  }, [tab, area, nodesArea, setNodesArea])
+    if (!tab || tab === 'nodes' || area === 'aiops') wroteNodes.current = null
+    else if (wroteNodes.current !== area) {
+      wroteNodes.current = area
+      if (area !== getPref<Area>('221b.nodes-area', 'kubernetes')) setNodesArea(area)
+    }
+  }, [tab, area, setNodesArea])
   useEffect(() => {
-    if ((tab !== null || route.view === 'aiops') && area !== lastArea) setLastArea(area)
-  }, [tab, route.view, area, lastArea, setLastArea])
+    if (tab === null && route.view !== 'aiops') wroteLast.current = null
+    else if (wroteLast.current !== area) {
+      wroteLast.current = area
+      if (area !== getPref<Area>('221b.last-area', 'kubernetes')) setLastArea(area)
+    }
+  }, [tab, route.view, area, setLastArea])
   // The Helm tab needs Secrets; without them there is nothing to show.
   const tabs = TABS.filter((t) => (area === 'automation' ? t.id === 'nodes' || isAutomationTab(t.id) : !isAutomationTab(t.id) && (t.id !== 'helm' || cluster?.secrets !== 'off') && (t.id !== 'fleets' || settings?.fleetsPage !== false)))
   const ids = tabs.map((t) => t.id)
