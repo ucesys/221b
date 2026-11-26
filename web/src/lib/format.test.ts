@@ -21,6 +21,13 @@ describe('numbers', () => {
     expect(fMem(250 * 1024 ** 3)).toBe('250Gi')
     expect(fMem(2 * 1024 ** 4)).toBe('2Ti')
     expect(fMem(null)).toBe('—')
+    // web-lib#15: a 1,900-byte certificate, a 200 KB key and a 300 KB backup read "0Mi".
+    expect(fMem(1900)).toBe('2Ki')
+    expect(fMem(200_000)).toBe('195Ki')
+    expect(fMem(300 * 1024)).toBe('300Ki')
+    expect(fMem(512)).toBe('512B')
+    expect(fMem(0)).toBe('0Mi')
+    expect(fMem(1024 * 1024)).toBe('1Mi')
   })
 
   it('shows percentages, with <1% for tiny shares', () => {

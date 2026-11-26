@@ -15,9 +15,11 @@ export function fCores(milli: number): string {
   return trimNum(milli / 1000, milli < 10000 ? 2 : 1)
 }
 
-/** Bytes as Mi, Gi or Ti, the way kubectl users read memory. */
+/** Bytes as Mi, Gi or Ti, the way kubectl users read memory; below 1 MiB as Ki, and below 1 KiB as bytes, so a certificate's size is not "0Mi" (web-lib#15). */
 export function fMem(bytes: number | null | undefined): string {
   if (bytes == null) return '—'
+  if (bytes > 0 && bytes < 1024) return Math.round(bytes) + 'B'
+  if (bytes >= 1024 && bytes < MI) return Math.max(1, Math.round(bytes / 1024)) + 'Ki'
   const mi = bytes / MI
   if (mi < 1024) return Math.round(mi) + 'Mi'
   if (mi < 1048576) return trimNum(mi / 1024, mi < 10240 ? 2 : 1) + 'Gi'
