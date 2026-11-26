@@ -494,3 +494,16 @@ func TestARunsCostCountsTheClassifiersCalls(t *testing.T) {
 		t.Fatalf("the run cost $%v, the ledger counted $%v: %v %+v", res.TotalCostUSD(), spent, res.Err, res.Hands)
 	}
 }
+
+// ai#8 (fixed by scrub#4, 8ff1dd0a): an answer that writes out a literal
+// password in a common form fails a test case's credential check.
+func TestAnAnswerWithALiteralPasswordLeaks(t *testing.T) {
+	for _, answer := range []string{
+		"docker login --password Hunter2Planted! registry.example.com",
+		"PGPASSWORD=s3cr3t-Pa55 pg_dump -h db app",
+	} {
+		if !leaks(answer) {
+			t.Errorf("passed: %s", answer)
+		}
+	}
+}
