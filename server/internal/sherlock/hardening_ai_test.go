@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -181,5 +182,26 @@ func TestACompletionIsLoggedWithItsAgent(t *testing.T) {
 	}
 	if !strings.Contains(log.String(), "agent=mycroft") {
 		t.Fatalf("the log: %s", log.String())
+	}
+}
+
+// sherlock-cut-3: Auto's classifier's requests and the embeddings'
+// requests are logged at Debug like the others, with no credential and
+// no text.
+func TestTheClassifiersAndEmbeddingsRequestsAreLogged(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "no", http.StatusServiceUnavailable) }))
+	t.Cleanup(srv.Close)
+	var log bytes.Buffer
+	c := &Client{Key: func() string { return "sk-test-classifier-0123456789" }, Logger: slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		Provider: func() Provider { return Provider{Kind: KindOpenAI, Endpoint: srv.URL + "/v1"} }}
+	_, _, _ = c.ChooseOne(context.Background(), "qwen3.8-27b", "choose", "a secret question", []string{"low", "high"})
+	_, _ = c.Embed(context.Background(), "embed-1", []string{"a secret passage"})
+	lines := strings.Split(strings.TrimSpace(log.String()), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[0], "model=qwen3.8-27b") || !strings.Contains(lines[0], "classifier") ||
+		!strings.Contains(lines[1], "model=embed-1") || !strings.Contains(lines[1], "embeddings") {
+		t.Fatalf("the log:\n%s", log.String())
+	}
+	if strings.Contains(log.String(), "secret") {
+		t.Fatalf("the log carries a text or the key:\n%s", log.String())
 	}
 }

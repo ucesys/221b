@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"log/slog"
 	"net/url"
 	"slices"
 	"strings"
@@ -252,6 +253,9 @@ func (c *Client) ChooseOne(ctx context.Context, model, system, text string, choi
 	})
 	if err != nil {
 		return "", Usage{}, err
+	}
+	if l := c.logger(); l.Enabled(ctx, slog.LevelDebug) {
+		l.Debug("a request to the model's API", "agent", "", "purpose", "Auto's classifier", "provider", p.Name(), "kind", string(p.Kind), "model", model, "effort", readSentEffort(body), "betas", "")
 	}
 	addr := strings.TrimSuffix(p.Endpoint, "/")
 	if !strings.HasSuffix(addr, "/chat/completions") {

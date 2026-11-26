@@ -38,6 +38,7 @@ func (c *Client) Embed(ctx context.Context, model string, texts []string) ([][]f
 	if err != nil {
 		return nil, err
 	}
+	c.logger().Debug("a request to the model's API", "agent", "", "purpose", "embeddings", "provider", p.Name(), "kind", string(p.Kind), "model", model, "texts", len(texts))
 	hr, err := http.NewRequestWithContext(ctx, http.MethodPost, addr, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
