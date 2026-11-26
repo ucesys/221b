@@ -465,3 +465,32 @@ func TestTheEstimateOfAnAutoAgentKeepsItsFloors(t *testing.T) {
 		t.Fatalf("estimated $%.4f, where a run at high on Opus is $%.4f", got, want)
 	}
 }
+
+// ai#14, sherlock-cut-5: what a run of an agent on Auto cost counts its
+// classifier's calls, the hand-overs' too, as the ledger does, and the
+// test estimate counts one a case.
+func TestARunsCostCountsTheClassifiersCalls(t *testing.T) {
+	w := setup(t, nil)
+	ctx := context.Background()
+	if err := w.ai.SaveAgent(ctx, Troubleshooter, AgentChange{AgentSettings: AgentSettings{Effort: auto.Auto}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.ai.SaveAgent(ctx, Auditor, AgentChange{AgentSettings: AgentSettings{Effort: auto.Auto}}); err != nil {
+		t.Fatal(err)
+	}
+	without, _, _, err := w.ai.Estimate(ctx, Troubleshooter, TestOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	classifierFake(t, w)
+	with, cases, _, err := w.ai.Estimate(ctx, Troubleshooter, TestOptions{})
+	if err != nil || cases == 0 || with <= without {
+		t.Fatalf("the estimate with a classifier $%v, without $%v (%d cases): %v", with, without, cases, err)
+	}
+	before := w.engine.Ledger().Now(ctx).DayUSD
+	res := w.run(t, Troubleshooter, "[[chain auditor]] the outage")
+	spent := w.engine.Ledger().Now(ctx).DayUSD - before
+	if res.Err != nil || res.PickCostUSD <= 0 || len(res.Hands) != 1 || res.Hands[0].PickCostUSD <= 0 || math.Abs(res.TotalCostUSD()-spent) > 1e-9 {
+		t.Fatalf("the run cost $%v, the ledger counted $%v: %v %+v", res.TotalCostUSD(), spent, res.Err, res.Hands)
+	}
+}

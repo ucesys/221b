@@ -477,6 +477,9 @@ type Hand struct {
 	// Effort is the effort the receiver worked at, "" for its model's
 	// default (AI-48).
 	Effort string `json:"effort,omitempty"`
+	// PickCostUSD is what Auto's classifier's call for the receiver cost,
+	// charged to its ledger (ai#14).
+	PickCostUSD float64 `json:"pickCostUSD,omitempty"`
 }
 
 func copyHands(in []*Hand) []*Hand {
@@ -662,9 +665,11 @@ func (s *Service) handOver(ctx context.Context, from *Agent, q Question, r *run,
 		return refuse("Not asked: " + err.Error())
 	}
 	task := clipBytes(strings.TrimSpace(in.Task), MaxHandOverTask)
-	// hand shows the hand-over on the answer, as it runs or refused.
+	// hand shows the hand-over on the answer, as it runs or refused, with
+	// what its pick cost.
+	pickCost := 0.0
 	hand := func() *Hand {
-		h := &Hand{From: from.ID, FromName: from.Name, To: to.ID, ToName: to.Name, Task: task, Status: "running", Model: to.Model, Effort: to.Effort}
+		h := &Hand{From: from.ID, FromName: from.Name, To: to.ID, ToName: to.Name, Task: task, Status: "running", Model: to.Model, Effort: to.Effort, PickCostUSD: pickCost}
 		r.lock()
 		defer r.unlock()
 		if r.seq != nil {
@@ -698,7 +703,9 @@ func (s *Service) handOver(ctx context.Context, from *Agent, q Question, r *run,
 		if inRun {
 			inherit = from.Effort
 		}
-		applyChoice(&to, s.choose(ctx, &to, task, inRun, inherit, q.Run))
+		ch := s.choose(ctx, &to, task, inRun, inherit, q.Run)
+		pickCost = ch.CostUSD
+		applyChoice(&to, ch)
 	}
 	h := hand()
 	// The pick's own cost may have reached a cap.
@@ -762,9 +769,12 @@ type RunResult struct {
 	HandOvers []string
 	Usage     Usage
 	CostUSD   float64
-	Hands     []*Hand
-	Refs      []Ref
-	Err       error
+	// PickCostUSD is what Auto's classifier's call for the agent cost,
+	// charged to its ledger beside CostUSD (ai#14).
+	PickCostUSD float64
+	Hands       []*Hand
+	Refs        []Ref
+	Err         error
 }
 
 // RunAgent runs an agent on a task without a conversation, as a test case
@@ -775,15 +785,18 @@ func (s *Service) RunAgent(ctx context.Context, a Agent, q Question, task string
 	if err := s.capsErr(ctx, &a); err != nil {
 		return RunResult{Err: err, Model: a.Model}
 	}
+	pickCost := 0.0
 	if a.Auto != nil {
-		applyChoice(&a, s.choose(ctx, &a, task, false, "", nil))
+		pick := s.choose(ctx, &a, task, false, "", nil)
+		pickCost = pick.CostUSD
+		applyChoice(&a, pick)
 	}
 	ch := &chain{agents: []string{a.ID}}
 	var hands []*Hand
 	seq := 0
 	r := &run{chain: ch, known: Known{}, hands: &hands, seq: &seq}
 	res := s.loop(ctx, &a, q, task, r, nil)
-	res.Hands, res.HandOvers = hands, ch.asked
+	res.Hands, res.HandOvers, res.PickCostUSD = hands, ch.asked, pickCost
 	res.Tools = append(res.Tools, handTools(hands)...)
 	if err := s.opts.Ledger.Save(context.Background()); err != nil {
 		s.opts.Logger.Warn("saving the Sherlock spend failed", "err", err)
@@ -795,14 +808,15 @@ func (s *Service) RunAgent(ctx context.Context, a Agent, q Question, task string
 // TotalCostUSD is what the run cost with the agents it handed work to,
 // each charged to its own budget (CostUSD is the agent's own): what a
 // test case or a replay cost (AI-53).
+// Auto's classifier's calls for them are counted too (ai#14).
 func (r RunResult) TotalCostUSD() float64 {
-	return r.CostUSD + handsCost(r.Hands)
+	return r.CostUSD + r.PickCostUSD + handsCost(r.Hands)
 }
 
 func handsCost(hands []*Hand) float64 {
 	usd := 0.0
 	for _, h := range hands {
-		usd += h.CostUSD + handsCost(h.Hands)
+		usd += h.CostUSD + h.PickCostUSD + handsCost(h.Hands)
 	}
 	return usd
 }

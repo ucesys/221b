@@ -226,6 +226,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **An agent on Auto whose provider has no tiered model left no longer asks the classifier** (AI-57; ai#10, jobs#15). Its model is the provider's default there, and with its effort fixed nothing is left to Auto, yet every message waited for (and paid) a classifier call whose answer was thrown away, and AIOps › Jobs › Schedule said *Auto* with no range. It now gets no pick, and the Schedule says the model it answers on (the job's agent setup carries `autoNoTier`).
 - **A model Auto picks is counted at its own price** (AI-57, ai#3). On a provider with prices set, every model Auto picked was counted at that one price: a Bedrock provider priced at Haiku's counted its Opus runs 40 times under, so a $5 cap let about $200 through. The provider's price is now its default model's; another model is counted at the higher of that and its listed price, or at the highest listed price when it is not listed.
 - **A test run's estimate for an agent on Auto counts its floors** (AI-53, ai#9): it was made at the standard model at medium, while the cases ran raised to the agent's floors, so an agent with floors at high and Opus was estimated at about a third of what it cost.
+- **A test run's cost counts Auto's classifier's calls** (AI-53; ai#14, sherlock-cut-5): they were charged to the ledger but left out of the run's cost and its estimate, so the dialog showed less than was spent. A hand-over now says what its pick cost (`pickCostUSD`).
 
 ### Security
 

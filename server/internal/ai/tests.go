@@ -549,11 +549,24 @@ func (s *Service) Estimate(ctx context.Context, id string, o TestOptions) (float
 		u := sherlock.Usage{InputTokens: (in*rounds + results*rounds/2) / 4, OutputTokens: OutputPerRound(ag.Effort) * rounds}
 		return ag.Price.Cost(u)
 	}
+	// Auto's classifier is asked once for an agent on Auto, for each case
+	// and replay, and for the agent it hands work to (ai#14).
+	classify := func(ag sherlock.Agent, question string) float64 {
+		c, ok := ag.Auto.(*chooser)
+		if !ok || !c.settings.AutoEffort() && !c.settings.AutoModel() {
+			return 0
+		}
+		p, model, why := s.classifier(snap)
+		if why != "" {
+			return 0
+		}
+		return priceOf(model, p).Cost(sherlock.Usage{InputTokens: 300 + len(question)/4, OutputTokens: 1})
+	}
 	run := func(question string, rec []sherlock.Recorded) {
-		usd += cost(a, question, rec)
+		usd += cost(a, question, rec) + classify(a, question)
 		dearest := 0.0
 		for _, h := range asked {
-			dearest = max(dearest, cost(h, question, rec))
+			dearest = max(dearest, cost(h, question, rec)+classify(h, question))
 		}
 		usd += dearest
 	}
