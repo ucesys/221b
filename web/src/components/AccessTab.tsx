@@ -717,6 +717,7 @@ function IdentityPage({
           </span>
         </div>
         <DataTable<GrantView>
+          pageKeys={null}
           label={`Bindings of ${id.name}`}
           rows={gt.shown}
           cols={gt.cols}

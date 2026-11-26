@@ -255,6 +255,7 @@ export function ObjectPanel({ kind, namespace: ns, name, row, gone, cluster, now
             </div>
           </div>
           <DataTable<PodView>
+            pageKeys={null}
             label={`Pods of ${name}`}
             rows={podTable.shown}
             cols={podTable.cols}

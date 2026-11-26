@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { defaultHidden, exportFileName, exportTable, csvText, matchesQuery, nextSort, queryWords, sortRows, visibleColumns, type ColumnDef, type ExportFormat, type SortState, type Term } from './table'
 import { usePref } from './prefs'
-import { noteUserChange, registerTable, tableOfRows, type TableHandle } from './tables'
+import { noteUserChange, queryOfRows, registerTable, tableOfRows, type TableHandle } from './tables'
 import { download, xlsxBytes } from './xlsx'
 
 export interface TableState<R> {
@@ -18,7 +18,7 @@ export interface TableState<R> {
   shown: R[]
   /** The rows the query leaves, sorted, before `narrow`: what a page's own filters count from. */
   matched: R[]
-  /** Downloads the rows and columns on screen. */
+  /** Downloads the rows the query and filters keep, every page of them (owner-4), in the columns on screen. */
   exportRows: (format: ExportFormat, cluster: string | undefined, what: string, onToast: (msg: string) => void) => void
 }
 
@@ -119,6 +119,7 @@ export function useTable<R>({ id, columns, rows, terms, now, compact = false, de
   const matched = useMemo(() => sortRows(filtered, columns, sort, now), [filtered, columns, sort, now])
   const shown = useMemo(() => (narrow ? matched.filter(narrow) : matched), [matched, narrow])
   tableOfRows.set(shown, id)
+  queryOfRows.set(shown, query)
 
   // Registered under its id while mounted, read through a ref so the
   // handle always sees this render's state.

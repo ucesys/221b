@@ -4,6 +4,7 @@
 import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ColumnDef } from '../lib/table'
+import { setRouteForTests } from '../lib/router'
 import { DataTable } from './DataTable'
 
 interface R {
@@ -128,6 +129,9 @@ describe('a long table', () => {
       },
     )
     const many = Array.from({ length: 300 }, (_, i) => ({ name: `n${i}`, ns: 'web' }))
+    // Every row on one page, as before the pager (owner-4).
+    window.history.replaceState(null, '', '#/pods?size=all')
+    setRouteForTests('#/pods?size=all')
     const { container } = render(
       <div className="pane" style={{ overflowY: 'auto' }}>
         <div className="rk-card">

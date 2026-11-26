@@ -787,6 +787,32 @@ a:hover {
   border: 1px solid var(--line);
   border-radius: 10px;
 }
+/* The pager under a table (owner-4): it stays in view when the table scrolls sideways. */
+.rk-pager {
+  position: sticky;
+  left: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--fg2);
+}
+.rk-pager-range {
+  font-variant-numeric: tabular-nums;
+}
+.rk-pager-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+.rk-pager .rk-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
 .rk-chip {
   display: inline-flex;
   align-items: center;

@@ -138,6 +138,9 @@ const highlightListeners = new Set<() => void>()
 /** The rows array a table shows, by its table id, so DataTable knows which table it draws. */
 export const tableOfRows = new WeakMap<object, string>()
 
+/** The search text that left a table's rows, so the pager goes back to page 1 when it changes (owner-4). */
+export const queryOfRows = new WeakMap<object, string>()
+
 export const HIGHLIGHT_MS = 4000
 
 export function setHighlight(table: string, row: object): void {

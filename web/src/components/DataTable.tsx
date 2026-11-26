@@ -1,6 +1,10 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { gridTemplate, type ColumnDef, type SortState } from '../lib/table'
-import { currentHighlight, onHighlight, tableOfRows } from '../lib/tables'
+import { DEFAULT_PAGE_KEYS, pageOf, type PageKeys } from '../lib/pager'
+import { useRoute } from '../lib/router'
+import { currentHighlight, onHighlight, queryOfRows, tableOfRows } from '../lib/tables'
+import { filterSignature, usePager } from '../lib/usePager'
+import { Pager } from './Pager'
 
 interface Props<R> {
   /** Names the table for assistive technology: "Nodes", "Pods". */
@@ -24,6 +28,12 @@ interface Props<R> {
   rowHeight?: number
   /** Rendered after the rows, inside the card. */
   footer?: ReactNode
+  /**
+   * The address keys the pager keeps the page and its size under (owner-4):
+   * ?page=&size= by default. A page that uses one of them for its own names
+   * others; null keeps them in the table, for a table in a drawer.
+   */
+  pageKeys?: PageKeys | null
 }
 
 /** Rows above and below the visible range that are rendered anyway. */
@@ -237,14 +247,24 @@ const Row = memo(function Row<R>({
 /**
  * A sortable grid of rows with a fixed height each. Rows are focusable: Enter
  * opens one, the arrow keys move between rows and into a row's links, and
- * Home and End jump to the ends. Only the rows in view are rendered.
+ * Home and End jump to the ends of the page. A table longer than 50 rows is
+ * paged (owner-4): the rows are sorted and filtered first, and a page is a
+ * slice of them. Only the rows in view are rendered.
  */
-export function DataTable<R>({ label, rows, cols, rowKey, rowLabel, sort, onSort, selected = null, onOpen, compact = false, now, empty, rowAttr, rowHeight = 37, footer }: Props<R>) {
+export function DataTable<R>({ label, rows, cols, rowKey, rowLabel, sort, onSort, selected = null, onOpen, compact = false, now, empty, rowAttr, rowHeight = 37, footer, pageKeys = DEFAULT_PAGE_KEYS }: Props<R>) {
   const container = useRef<HTMLDivElement>(null)
   const { template, minWidth } = useMemo(() => gridTemplate(cols, compact), [cols, compact])
-  const windowed = rows.length > WINDOW_FROM
-  const [winFirst, winLast] = useWindow(windowed ? rows.length : 0, rowHeight, container)
-  const [first, last] = windowed ? [winFirst, winLast] : [0, rows.length]
+  const route = useRoute()
+  // The sort, the search and the page's own filters in the address: when
+  // one changes, the table goes back to its first page.
+  const filters = `${sort.col}:${sort.dir}\n${queryOfRows.get(rows as object) ?? ''}\n${filterSignature(route.params, pageKeys, selected)}`
+  const pager = usePager(rows.length, pageKeys, filters)
+  const [start, end] = pager.range
+  const all = rows
+  const paged = useMemo(() => (start === 0 && end === all.length ? all : all.slice(start, end)), [all, start, end])
+  const windowed = paged.length > WINDOW_FROM
+  const [winFirst, winLast] = useWindow(windowed ? paged.length : 0, rowHeight, container)
+  const [first, last] = windowed ? [winFirst, winLast] : [0, paged.length]
   const groups = useMemo(() => {
     const out: { label: string; start: number; end: number }[] = []
     cols.forEach((c, i) => {
@@ -255,16 +275,16 @@ export function DataTable<R>({ label, rows, cols, rowKey, rowLabel, sort, onSort
     })
     return out
   }, [cols])
-  const shown = rows.slice(first, last)
+  const shown = paged.slice(first, last)
   const above = first * rowHeight
-  const below = Math.max(0, rows.length - last) * rowHeight
+  const below = Math.max(0, paged.length - last) * rowHeight
 
   // Scrolls the first or last row into view, then focuses it once it is
   // rendered. The latest rows are read through a ref, so the callback is
   // stable and rows are not re-rendered for it.
-  const latest = useRef({ rows, rowKey, rowHeight })
+  const latest = useRef({ rows: paged, rowKey, rowHeight })
   useEffect(() => {
-    latest.current = { rows, rowKey, rowHeight }
+    latest.current = { rows: paged, rowKey, rowHeight }
   })
   const jump = useCallback((edge: 'first' | 'last') => {
     const { rows, rowKey, rowHeight } = latest.current
@@ -287,8 +307,8 @@ export function DataTable<R>({ label, rows, cols, rowKey, rowLabel, sort, onSort
     requestAnimationFrame(() => focus(6))
   }, [])
 
-  // A row Sherlock highlights (P6U-05): scrolled into view and marked for a
-  // few seconds, without taking focus (P6U-09).
+  // A row Sherlock highlights (P6U-05): its page opened, scrolled into view
+  // and marked for a few seconds, without taking focus (P6U-09).
   const hl = useSyncExternalStore(onHighlight, currentHighlight, () => null)
   const tableId = tableOfRows.get(rows as object)
   const hlIndex = hl && tableId && hl.table === tableId ? rows.indexOf(hl.row as R) : -1
@@ -299,13 +319,48 @@ export function DataTable<R>({ label, rows, cols, rowKey, rowLabel, sort, onSort
     const el = container.current
     if (!el) return
     const { rowHeight } = latest.current
+    const hlPage = pageOf(hlIndex, pager.size)
+    if (hlPage !== pager.page) pager.setPage(hlPage)
+    const onPage = pager.size === 'all' ? hlIndex : hlIndex - (hlPage - 1) * pager.size
     const sp = scrollParent(el)
     const viewTop = sp === window ? 0 : (sp as HTMLElement).getBoundingClientRect().top
     const viewHeight = sp === window ? window.innerHeight : (sp as HTMLElement).clientHeight
-    const rowTop = el.getBoundingClientRect().top + hlIndex * rowHeight - viewTop
+    const rowTop = el.getBoundingClientRect().top + onPage * rowHeight - viewTop
     if (rowTop < 0 || rowTop + rowHeight > viewHeight) sp.scrollBy({ top: rowTop - viewHeight / 3 })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hlSeq])
+
+  // A new page starts at its top: a person who paged from the pager under a
+  // long page sees its first rows, not its last.
+  const shownPage = pager.page
+  const firstPage = useRef(shownPage)
+  useEffect(() => {
+    if (firstPage.current === shownPage) return
+    firstPage.current = shownPage
+    const card = container.current?.closest('.rk-card')
+    if (!card) return
+    const sp = scrollParent(container.current)
+    const viewTop = sp === window ? 0 : (sp as HTMLElement).getBoundingClientRect().top
+    const top = card.getBoundingClientRect().top - viewTop
+    if (top < 0) sp.scrollBy({ top: top - 8 })
+  }, [shownPage])
+
+  // A row opened from outside the table (a link, the address, a search
+  // elsewhere): its page is shown, once, when the rows that hold it are in.
+  // Paging by hand afterwards is left alone.
+  const opening = useRef<string | null>(selected)
+  useEffect(() => {
+    opening.current = selected
+  }, [selected])
+  useEffect(() => {
+    const want = opening.current
+    if (want === null || rows.length === 0) return
+    opening.current = null
+    if (pager.size === 'all') return
+    const i = rows.findIndex((r) => rowKey(r) === want)
+    if (i < 0 || (i >= start && i < end)) return
+    pager.setPage(pageOf(i, pager.size))
+  })
 
   return (
     <div className="rk-card" style={{ overflowX: 'auto' }}>
@@ -368,7 +423,7 @@ export function DataTable<R>({ label, rows, cols, rowKey, rowLabel, sort, onSort
                 r={r}
                 cols={cols}
                 rowKey={k}
-                index={first + i}
+                index={start + first + i}
                 label={rowLabel(r, selected === k)}
                 selected={selected === k}
                 onOpen={onOpen}
@@ -384,6 +439,7 @@ export function DataTable<R>({ label, rows, cols, rowKey, rowLabel, sort, onSort
         </div>
       </div>
       {rows.length === 0 && <p style={{ margin: 0, padding: '28px 16px', textAlign: 'center', fontSize: 12.5, color: 'var(--fg3)' }}>{empty}</p>}
+      {pager.shown && <Pager label={label} total={rows.length} pager={pager} />}
       {footer}
     </div>
   )

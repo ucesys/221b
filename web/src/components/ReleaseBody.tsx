@@ -258,6 +258,7 @@ export function ReleaseBody({ cluster, now, onToast, route, current, d, error, s
             </div>
           </div>
           <DataTable<PodView>
+            pageKeys={null}
             label="Pods in this release"
             rows={podTable.shown}
             cols={podTable.cols}
@@ -284,6 +285,7 @@ export function ReleaseBody({ cluster, now, onToast, route, current, d, error, s
             </div>
           </div>
           <DataTable<ReleaseResource>
+            pageKeys={null}
             label={`${sub} of the release`}
             rows={resTable.shown}
             cols={resTable.cols}
@@ -353,6 +355,7 @@ export function ReleaseBody({ cluster, now, onToast, route, current, d, error, s
             </div>
           </div>
           <DataTable<Revision>
+            pageKeys={null}
             label="History"
             rows={histTable.shown}
             cols={histTable.cols}

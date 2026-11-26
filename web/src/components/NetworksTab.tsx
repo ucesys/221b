@@ -349,6 +349,7 @@ export function NetworksTab({ cluster, now, onToast, route }: TabProps) {
           </span>
         </div>
         <DataTable<NodeNetRow>
+          pageKeys={{ page: 'nodepage', size: 'nodesize' }}
           label="Node addresses"
           rows={nt.shown}
           cols={nt.cols}
