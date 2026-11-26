@@ -107,6 +107,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - A question over several lines no longer breaks `hack/knowledge-eval.py`'s report table (hack-cut-4): a newline in a JSON Lines question ended its row, shifting the rest; questions are put on one line in the table and the *Not found* list.
 - `hack/knowledge-eval.py` sends the `Origin` a browser would (hack-cut-3): `CONSOLE` was sent as given, so `https://221b.example.com:443` behind a proxy that passes the host without its port was refused with 403 as a cross-site request. The address is now written as a browser writes it: the scheme and host in lower case, a default port left out.
 - `hack/knowledge-eval.py` measures a console with sign-in off without a cookie (hack-cut-5): it refused to run without `CONSOLE_COOKIE` or `CONSOLE_USER`, so such a console could only be measured with a dummy cookie. It now asks without either, and says to sign in when the console answers 401 or 403.
+- A question `hack/knowledge-eval.py`'s console would refuse is named by its file's line (hack-cut-2): the console's *question N* counted the questions sent, so it pointed at the wrong line once comments or blank lines came first. The script checks each question as the console does, and puts the console's *question N* as `file:line`.
 
 ### Security
 

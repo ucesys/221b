@@ -46,7 +46,8 @@ MODES = [("keyword", "Keyword"), ("fuzzy", "Fuzzy"), ("semantic", "Semantic"), (
 
 
 def questions(path):
-    out = []
+    """The questions of the file, and the line of each."""
+    out, lines = [], []
     # utf-8-sig: a BOM (PowerShell 5, older Notepad) is not part of the first line.
     with open(path, encoding="utf-8-sig") as f:
         for n, line in enumerate(f, 1):
@@ -67,10 +68,25 @@ def questions(path):
                 q = {"question": cells[0], "source": cells[1], "path": cells[2]}
                 if len(cells) > 3 and cells[3]:
                     q["heading"] = cells[3]
+            # As the console checks them (knowledge.Evaluate), by the
+            # file's line rather than the console's count of questions.
+            for k in ("question", "source", "path"):
+                if not isinstance(q.get(k), str) or not q[k].strip():
+                    sys.exit("%s:%d: give the question, the source and the path of the passage that answers it (no %s)" % (path, n, k))
             out.append(q)
+            lines.append(n)
     if not out:
         sys.exit("%s holds no question" % path)
-    return out
+    return out, lines
+
+
+def by_line(text, path, lines, first=0):
+    """The console's "question N" (of a request whose first question is
+    the file's question first + 1) as the file's path:line."""
+    def line(m):
+        i = first + int(m.group(1)) - 1
+        return "%s:%d" % (path, lines[i]) if 0 <= i < len(lines) else m.group(0)
+    return re.sub(r"\bquestion (\d+)", line, text)
 
 
 # The secrets of this run, hidden from whatever is printed (a traceback too).
@@ -269,7 +285,7 @@ def main():
         # The cookie would be sent with the sign-in too, which the console
         # then refuses, or the measurement would run as the cookie's person.
         sys.exit("sign in one way: CONSOLE_COOKIE or CONSOLE_USER, not both (unset the other)")
-    qs = questions(args[0])
+    qs, lines = questions(args[0])
     c = Console(os.environ["CONSOLE"])
     if os.environ.get("CONSOLE_USER"):
         c.signin(os.environ["CONSOLE_USER"], password(os.environ["CONSOLE_USER"]))
@@ -279,7 +295,7 @@ def main():
         # sign-in off and an anonymous Admin takes (auth.mode none).
         sys.exit("the console answered %s: sign in with CONSOLE_COOKIE, or CONSOLE_USER with the password on stdin" % st)
     if st != 200:
-        sys.exit("the console answered %s: %s" % (st, body[:500]))
+        sys.exit("the console answered %s: %s" % (st, by_line(body[:500], args[0], lines)))
     try:
         rep = json.loads(body)
     except ValueError:

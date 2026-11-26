@@ -137,6 +137,12 @@ class Console:
                 return 401, [], '{"error": "sign in"}'
             qs = json.loads(body)["questions"]
             self.batches.append(len(qs))
+            # As knowledge.Evaluate checks them.
+            if len(qs) > 500:
+                return 400, [], '{"error": "at most 500 questions at a time"}'
+            for i, q in enumerate(qs, 1):
+                if not all(str(q.get(k) or "").strip() for k in ("question", "source", "path")):
+                    return 400, [], json.dumps({"error": "question %d: give the question, the source and the path of the passage that answers it" % i})
             if self.evaluate:
                 return self.evaluate(qs)
             return 200, [("Content-Type", "application/json")], json.dumps(evaluate(qs))
@@ -383,6 +389,18 @@ class KnowledgeEval(unittest.TestCase):
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("CONSOLE_COOKIE", p.stderr)
         self.assertIn("CONSOLE_USER", p.stderr)
+
+    # hack-cut-2: a question the console would refuse is named by its line.
+    def test_a_refused_question_is_named_by_its_line(self):
+        c = self.console()
+        q = self.write("lines.jsonl", '# the questions\n\n{"question": "q1", "source": "s", "path": "p"}\n'
+                       '# another\n{"question": "q2", "source": "s", "path": " "}\n')
+        p = self.run_script(c.url, q, env={"CONSOLE_COOKIE": SESSION})
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("lines.jsonl:5:", p.stderr)
+        self.assertNotIn("question 2", p.stderr)
+        # What the console says of a question is put by its line too.
+        self.assertEqual(self.module().by_line("question 2: why", "q.jsonl", [3, 5, 9], first=1), "q.jsonl:9: why")
 
     def test_a_cookie_measures(self):
         c = self.console()
