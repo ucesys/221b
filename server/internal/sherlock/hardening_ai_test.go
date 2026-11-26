@@ -1,9 +1,13 @@
 package sherlock
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -113,5 +117,31 @@ func TestBaseFableAndMythosTakeNoPerMessageEffort(t *testing.T) {
 	req := claudeEffort(withEffortMsg("claude-fable-5", ""), true)
 	if req.OutputConfig == nil || slices.ContainsFunc(req.Messages, IsEffortMessage) || slices.Contains(req.Betas, BetaMidConversationEffort) {
 		t.Fatalf("Claude Fable 5's request: %+v", req)
+	}
+}
+
+// sherlock#5: a provider's own anthropic-beta header is merged with the
+// betas the request needs, not put in their place, and the log says the
+// header sent.
+func TestAProvidersBetaHeaderKeepsTheEffortsBeta(t *testing.T) {
+	cp := &capture{}
+	srv := httptest.NewServer(cp)
+	t.Cleanup(srv.Close)
+	for _, own := range []string{"context-1m-2025-08-07", "context-1m-2025-08-07, " + BetaMidConversationEffort} {
+		var log bytes.Buffer
+		c := &Client{Key: func() string { return "k" }, Logger: slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})),
+			Provider: func() Provider {
+				return Provider{Kind: KindAnthropic, Endpoint: srv.URL, Headers: map[string]string{"Anthropic-Beta": own}}
+			}}
+		if _, err := c.Stream(context.Background(), withEffortMsg("claude-opus-5-5", ""), nil); err != nil {
+			t.Fatal(err)
+		}
+		want := "context-1m-2025-08-07," + BetaMidConversationEffort
+		if _, beta := cp.last(); beta != want {
+			t.Fatalf("the provider's %q: anthropic-beta sent %q", own, beta)
+		}
+		if !strings.Contains(log.String(), "betas="+want) {
+			t.Fatalf("the log: %s", log.String())
+		}
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -279,6 +280,20 @@ func (c *Client) logger() *slog.Logger {
 	return slog.Default()
 }
 
+// mergeBetas is anthropic-beta's value for lists of betas, each comma-
+// separated: every beta once, in the order given.
+func mergeBetas(lists ...string) string {
+	var out []string
+	for _, l := range lists {
+		for _, b := range strings.Split(l, ",") {
+			if b = strings.TrimSpace(b); b != "" && !slices.Contains(out, b) {
+				out = append(out, b)
+			}
+		}
+	}
+	return strings.Join(out, ",")
+}
+
 // sentEffort says what effort a request's body carries, as sent: the
 // top-level output_config.effort, the effort messages' (in order), an
 // OpenAI-compatible server's enable_thinking, or "none".
@@ -427,17 +442,21 @@ func (c *Client) once(ctx context.Context, p Provider, req Request, onDelta func
 	} else {
 		hr.Header.Set("Accept", "text/event-stream")
 	}
-	betas := ""
 	if p.Kind == KindAnthropic {
 		hr.Header.Set("anthropic-version", APIVersion)
-		if betas = betasOf(req); betas != "" {
+	}
+	for k, v := range p.Headers {
+		hr.Header.Set(k, v)
+	}
+	// The provider's own betas (the 1M context, say) go with those the
+	// request needs, never in their place (sherlock#5).
+	betas := ""
+	if p.Kind == KindAnthropic {
+		if betas = mergeBetas(hr.Header.Get("anthropic-beta"), betasOf(req)); betas != "" {
 			hr.Header.Set("anthropic-beta", betas)
 		}
 	}
 	c.logger().Debug("a request to the model's API", "agent", req.Agent, "provider", p.Name(), "kind", string(p.Kind), "model", req.Model, "effort", sentEffort(body), "betas", betas)
-	for k, v := range p.Headers {
-		hr.Header.Set(k, v)
-	}
 	if err := c.authorize(ctx, p, hr, body); err != nil {
 		return Response{}, false, err
 	}
