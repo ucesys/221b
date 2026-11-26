@@ -226,7 +226,9 @@ export function AgentDrawer({ agent, ov, onClose, onSaved, onToast }: Props) {
                 const keepsModel = !!set.model && set.model !== AUTO && ((next?.offersAll ?? !next?.offeredChosen) || (next?.offers ?? []).some((o) => o.model === set.model))
                 const model = autoModel ? (keepsAuto ? AUTO : undefined) : keepsModel ? set.model : undefined
                 // The default provider is kept as none, as the server keeps it; any other, the built-in one too, by its id.
-                setSet({ ...set, provider: v === defaultId ? undefined : v, model, ...(model === AUTO ? {} : { floorModel: undefined }), ...(model ? {} : { contextWindow: undefined }) })
+                // Auto's lowest model is one of the provider's own tiered models: the old provider's is dropped (web-api#5).
+                const floorModel = model === AUTO && tieredOf(next).some((o) => o.model === set.floorModel) ? set.floorModel : undefined
+                setSet({ ...set, provider: v === defaultId ? undefined : v, model, floorModel, ...(model ? {} : { contextWindow: undefined }) })
               }}
               testId="agent-provider"
               width={200}

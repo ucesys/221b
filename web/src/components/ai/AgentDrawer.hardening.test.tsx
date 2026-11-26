@@ -184,3 +184,30 @@ describe('the agent drawer’s context window (web-api#2, web-components#5)', ()
     expect((within(d).getByTestId('agent-context') as HTMLInputElement).value).toBe('32768')
   })
 })
+
+describe('Auto’s lowest model after a provider move (web-api#5, web-components#12, ai-out-2)', () => {
+  it('drops the old provider’s floor model, and keeps one the new provider offers with a tier', async () => {
+    const ov = overviewOf([anthropic(), gateway()])
+    const d = open(agentOf({ settings: { model: 'auto', floorModel: 'claude-sonnet-5-5' }, model: 'auto', defaultModel: false }), ov)
+    expect(select(d, 'agent-floor-model').value).toBe('claude-sonnet-5-5')
+    fireEvent.change(select(d, 'agent-provider'), { target: { value: 'gw' } })
+    expect(select(d, 'agent-model-list').value).toBe('auto')
+    expect(select(d, 'agent-floor-model').value).toBe('')
+    expect(optionsOf(select(d, 'agent-floor-model'))).toEqual(['', 'qwen-small', 'qwen-big'])
+    fireEvent.change(select(d, 'agent-floor-model'), { target: { value: 'qwen-small' } })
+    // Back and forth: a floor the provider offers stays.
+    fireEvent.click(within(d).getByTestId('agent-save'))
+    const body = await saved()
+    expect(body).toMatchObject({ provider: 'gw', model: 'auto', floorModel: 'qwen-small' })
+  })
+
+  it('saves no floor of the provider it left', async () => {
+    const ov = overviewOf([anthropic(), gateway()])
+    const d = open(agentOf({ settings: { model: 'auto', floorModel: 'claude-sonnet-5-5' }, model: 'auto', defaultModel: false }), ov)
+    fireEvent.change(select(d, 'agent-provider'), { target: { value: 'gw' } })
+    fireEvent.click(within(d).getByTestId('agent-save'))
+    const body = await saved()
+    expect(body.model).toBe('auto')
+    expect(body.floorModel).toBeUndefined()
+  })
+})
