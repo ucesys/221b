@@ -26,7 +26,9 @@ db_values
 proxy=""
 cleanup() {
   local code=$?
-  [ -n "$proxy" ] && kill "$proxy" 2>/dev/null
+  # Not "[ -n ] && kill": under set -e a proxy already gone ended the trap
+  # here, with status 1, before the diagnostics and the cluster's deletion.
+  if [ -n "$proxy" ]; then kill "$proxy" 2>/dev/null || true; fi
   if [ "$code" -ne 0 ]; then
     {
       kubectl get nodes --no-headers | awk '{print $2}' | sort | uniq -c
