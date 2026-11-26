@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { fetchRuns, HEALTH_LABEL, HEALTH_RANK, healthTone, mergedNote, runStatus, usd, type RunBrief } from '../../api/jobs'
 import { useShowCosts } from '../../lib/costs'
 import { fmtTs } from '../../lib/format'
@@ -82,15 +82,19 @@ export function RunsTab({ route, onToast }: { route: Route; onToast?: (msg: stri
   const columns = useMemo(() => runColumns(costs, names), [costs, names])
   const rows = useMemo(() => runs ?? [], [runs])
   const table = useTable<RunBrief>({ id: 'aiops-runs', columns, rows, terms: runTerms, now, defaultSort: { col: 'started', dir: 'desc' } })
+  // Only the latest request's answer is shown: a slow one for the filters before is dropped (web-components-cut-1).
+  const asked = useRef(0)
   const load = useCallback(
     (background = false) => {
+      const n = ++asked.current
       fetchRuns({ status, mine, limit: 200 }, background).then(
         (r) => {
+          if (n !== asked.current) return
           setRuns(r.runs ?? [])
           setTotal(r.total)
           setError('')
         },
-        (e: unknown) => setError(errorText(e)),
+        (e: unknown) => n === asked.current && setError(errorText(e)),
       )
     },
     [status, mine],

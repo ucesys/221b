@@ -325,6 +325,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
   - **Jobs › Schedule says an agent on Auto has no tiered model** (web-api-sweep-1, jobs#15's screen): such an agent reads *Default (<model>)* with *Auto: no tiered model* under it, where it read *Auto* before wave 1's fix and *Default* alone after it.
   - **Effort and Health sort by level** (web-api-cut-2, web-components-cut-2) in Jobs › Schedule and Runs: they sorted as text, High before Low, Critical before Info.
   - **A dated Claude model is named without its date** (web-api#10) in Jobs and the agent drawer, as the server names it since ai-cut-3: *Claude Sonnet 4*, not *Claude Sonnet 4.20250514*.
+  - **A slow answer no longer replaces the filtered Runs list** (web-components-cut-1): the list asked for the filters before, answering after the filtered one, showed every run under the filter chosen.
 
 ### Security
 

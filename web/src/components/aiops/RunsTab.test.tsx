@@ -366,3 +366,24 @@ describe('a run in a few words', () => {
     expect(runSummary({ ...r, proposals: 1, notFiled: 2 })).toBe('34 findings, 1 proposed change, 2 proposed changes not filed')
   })
 })
+
+describe('the Runs list’s filters (web-components-cut-1)', () => {
+  beforeAll(() => {
+    Element.prototype.scrollTo = () => {}
+  })
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+  })
+  it('keeps the filtered list when the answer for the filters before comes late', async () => {
+    let slow: (v: { runs: api.RunBrief[]; total: number }) => void = () => {}
+    vi.mocked(api.fetchRuns).mockImplementation((q) => (q?.status ? Promise.resolve({ runs: [{ ...brief, id: 'run-failed', label: 'Only the failed one', status: 'failed' }], total: 1 }) : new Promise((res) => (slow = res))))
+    render(<RunsTab route={route()} />)
+    fireEvent.change(screen.getByTestId('runs-status'), { target: { value: 'failed' } })
+    const shown = () => screen.queryAllByTestId('run-row').map((r) => r.textContent?.includes('Only the failed one'))
+    await waitFor(() => expect(shown()).toEqual([true]))
+    slow({ runs: [brief, { ...brief, id: 'run-11' }], total: 2 })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(shown()).toEqual([true])
+  })
+})
