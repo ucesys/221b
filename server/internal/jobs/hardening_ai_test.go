@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/ucesys/221b/server/internal/ai/auto"
@@ -72,5 +73,26 @@ func TestAStepThatMadeNoCallRecordsNoMoveUp(t *testing.T) {
 	}
 	if r.MovedUp != nil {
 		t.Fatalf("a step that made no call moved the run up: %+v", r.MovedUp)
+	}
+}
+
+// jobs#9: a run whose identity cannot read one of its clusters keeps the
+// clusters it covered, the one it could not read too, whole.
+func TestARunWithABlindClusterKeepsItsClusters(t *testing.T) {
+	w := setup(t)
+	w.s.RegisterBuiltins()
+	w.s.SetRouter(&recheckRouter{})
+	agents := &blindAgents{clusterAgents: clusterAgents{text: map[string]string{"prod": "Read it.\n\n```json\n{\"findings\": [], \"proposals\": []}\n```"}}, blind: map[string]bool{"local": true}}
+	w.s.SetAgents(agents)
+	on(t, w.s, KindAudit, Change{})
+	ctx := context.Background()
+	b, err := w.s.RunNow(ctx, KindAudit, Person{Email: "bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.s.Wait()
+	r, _ := w.s.GetRun(ctx, b.ID)
+	if fmt.Sprint(r.Clusters) != "[local prod]" {
+		t.Fatalf("the run's clusters: %q", r.Clusters)
 	}
 }

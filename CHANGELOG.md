@@ -230,6 +230,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **A test case stopped at a cap before it starts fails with the cap's words** (AI-25, ai-cut-1): it was left *waiting* while the run said it stopped at it.
 - **Stopping an answer while Auto's classifier is asked is no longer logged as the classifier failing** (AI-45, ai-cut-2): it wrote a Warn line and recorded *the classifier failed* as the pick's reason.
 - **A dated Claude model id is named without its date** (ai-cut-3): `claude-sonnet-4-20250514` read *Claude Sonnet 4.20250514* in a pick's reason (*moved up from …*); it now reads *Claude Sonnet 4*.
+- **A run with a cluster its identity cannot read keeps its cluster list** (JB-23, jobs#9): covered `[local, prod]` with `local` unreadable was saved as `[prod, '']`, and a single unreadable cluster as `['']`, so the run page showed a blank cluster and its audit record named none; the list was also rewritten while it was being read (a data race).
 
 ### Security
 

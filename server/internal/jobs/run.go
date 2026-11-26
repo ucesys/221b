@@ -442,7 +442,7 @@ func (s *Service) execute(ctx context.Context, j Job, k Kind, trig Trigger, ev *
 		return r, Outcome{}, fmt.Errorf("%w: %s", ErrBudget, r.Note)
 	}
 	env := &RunEnv{Job: j, Kind: k, Trigger: trig, Event: ev, Clusters: s.covered(j, ev), Started: now, s: s, settings: rec.Settings, daySpent: d.USD}
-	r := Run{Job: j.ID, Kind: k.ID, Label: labelOf(j, k), Agent: k.Agent, Trigger: trig, Clusters: env.Clusters, Started: now, Status: StatusRunning, Instance: s.instance, NoFindings: k.NoFindings}
+	r := Run{Job: j.ID, Kind: k.ID, Label: labelOf(j, k), Agent: k.Agent, Trigger: trig, Clusters: slices.Clone(env.Clusters), Started: now, Status: StatusRunning, Instance: s.instance, NoFindings: k.NoFindings}
 	if ev != nil {
 		r.Subject, r.Ref, r.LastSeen = ev.Key, ev.Ref, now
 		if ev.Kind == EventAlert {
@@ -479,7 +479,9 @@ func (s *Service) execute(ctx context.Context, j Job, k Kind, trig Trigger, ev *
 	// An audit reads only the clusters its identity can read (JB-23): the
 	// others are said, and none counts as read.
 	blind := s.blind(rctx, k, env)
-	env.Clusters = slices.DeleteFunc(env.Clusters, func(c string) bool { return slices.Contains(blind, c) })
+	// A copy: the run keeps every cluster it covered (jobs#9), and
+	// DeleteFunc compacts in place.
+	env.Clusters = slices.DeleteFunc(slices.Clone(env.Clusters), func(c string) bool { return slices.Contains(blind, c) })
 	switch {
 	case len(blind) > 0 && len(env.Clusters) == 0:
 		rerr = errNoAccess
