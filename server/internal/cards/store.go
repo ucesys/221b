@@ -1089,13 +1089,11 @@ func (s *Store) apply(c Card, by Approver) {
 			break
 		}
 	}
-	saveCtx, cancelSave := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancelSave()
 	// A new leader's sweep may have failed the card while this replica
 	// still ran it (W-11, ADR-149): that state stays, and what was done is
 	// kept on the card with a note, so its state never flips twice.
 	late := ""
-	out, err := s.edit(saveCtx, c.ID, func(x *Card) error {
+	out, err := s.saveResult(c.ID, func(x *Card) error {
 		late = ""
 		if x.State != Approved {
 			late = x.State
@@ -1108,7 +1106,7 @@ func (s *Store) apply(c Card, by Approver) {
 		return nil
 	})
 	if err != nil {
-		s.opts.Logger.Warn("a proposal's result could not be saved", "proposal", c.ID, "err", err)
+		s.opts.Logger.Error("a proposal's result could not be saved", "proposal", c.ID, "err", err)
 		out = c
 	}
 	var names []string
@@ -1127,9 +1125,42 @@ func (s *Store) apply(c Card, by Approver) {
 	if late != "" {
 		detail = fmt.Sprintf("the actions finished %s after the card was marked %s, which it stays; approved by %s; %s", state, late, strings.Join(names, ", "), strings.Join(done, "; "))
 	}
+	if err != nil {
+		// The card still says approved, and the sweep fails it as stopped
+		// mid-run: the log says what was done, and that the card does not.
+		detail += "; the result could not be saved on the card (" + err.Error() + "), which the console fails as stopped while it ran"
+	}
 	s.record(audit.ActionCardApply, out, by.Person, outcome, detail)
 	if err == nil {
 		s.changed(out)
+	}
+}
+
+// How long apply keeps trying to save a card's result, and its first
+// wait; tests make them short.
+var (
+	saveWithin  = 3 * time.Minute
+	saveBackoff = time.Second
+)
+
+// saveResult saves what an approved card's actions did, trying again
+// while the database is away (a failover just as a helm upgrade ends),
+// for up to saveWithin: the card stays in s.applying meanwhile, so this
+// replica's sweep leaves it alone, and its audit record and onChange wait
+// for the save (cards#15). A card gone is not tried again.
+func (s *Store) saveResult(id string, edit func(*Card) error) (Card, error) {
+	until := time.Now().Add(saveWithin)
+	wait := saveBackoff
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		out, err := s.edit(ctx, id, edit)
+		cancel()
+		if err == nil || errors.Is(err, ErrNotFound) || !time.Now().Add(wait).Before(until) {
+			return out, err
+		}
+		s.opts.Logger.Warn("a proposal's result could not be saved; trying again", "proposal", id, "in", wait, "err", err)
+		time.Sleep(wait)
+		wait = min(2*wait, 15*time.Second)
 	}
 }
 

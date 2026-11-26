@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ucesys/221b/server/internal/audit"
+	"github.com/ucesys/221b/server/internal/db"
 	"github.com/ucesys/221b/server/internal/db/dbtest"
 	"github.com/ucesys/221b/server/internal/kv"
 )
@@ -62,6 +63,8 @@ type fakeExec struct {
 	applied []string
 	as      []string
 	fail    bool
+	// onApply, when set, runs as each action is applied.
+	onApply func()
 }
 
 func (f *fakeExec) Admin() bool { return false }
@@ -89,6 +92,9 @@ func (f *fakeExec) Apply(_ context.Context, c Card, i int, by Approver) (Result,
 	line, _ := c.Actions[i].Args["command"].(string)
 	f.applied = append(f.applied, line)
 	f.as = append(f.as, by.Name)
+	if f.onApply != nil {
+		f.onApply()
+	}
 	if f.fail {
 		return Result{Summary: "exit 1"}, errors.New("exit 1")
 	}
@@ -651,5 +657,77 @@ func TestACardThisConsoleCannotRunIsRefusedCleanly(t *testing.T) {
 	}
 	if c, _ := st.Get(ctx, id); c.State != Queued {
 		t.Fatalf("it is %s", c.State)
+	}
+}
+
+// flakyChanges fails the edits of the changes while fail is above zero,
+// as a database that fails over does.
+type flakyChanges struct {
+	Changes
+	mu   sync.Mutex
+	fail int
+}
+
+func (f *flakyChanges) Edit(ctx context.Context, id string, edit func(*Card) error) (Card, error) {
+	f.mu.Lock()
+	if f.fail > 0 {
+		f.fail--
+		f.mu.Unlock()
+		return Card{}, db.ErrUnavailable
+	}
+	f.mu.Unlock()
+	return f.Changes.Edit(ctx, id, edit)
+}
+
+func (f *flakyChanges) failNext(n int) {
+	f.mu.Lock()
+	f.fail = n
+	f.mu.Unlock()
+}
+
+// When the save of what an approved card did fails, it is tried again
+// before anything is said of it; a save that never lands is said in the
+// audit log (cards#15).
+func TestApplysResultIsSavedAgainWhenTheDatabaseIsAway(t *testing.T) {
+	defer func(within, backoff time.Duration) { saveWithin, saveBackoff = within, backoff }(saveWithin, saveBackoff)
+	saveWithin, saveBackoff = 5*time.Second, time.Millisecond
+	ctx := context.Background()
+	w := newWorld(t)
+	w.fire("pod:shop/web-7f9", true)
+	flaky := &flakyChanges{Changes: w.st.changes}
+	w.st.changes = flaky
+	var heard []string
+	var mu sync.Mutex
+	w.st.OnChange(func(c Card) { mu.Lock(); heard = append(heard, c.State); mu.Unlock() })
+	w.exec.mu.Lock()
+	w.exec.onApply = func() { flaky.failNext(3) }
+	w.exec.mu.Unlock()
+	id, _ := w.st.Propose(ctx, restart("dev-1", ""))
+	if _, err := w.st.Approve(ctx, id, person("pat"), ""); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, w.st, id, Applied)
+	mu.Lock()
+	if heard[len(heard)-1] != Applied {
+		t.Errorf("heard %v", heard)
+	}
+	mu.Unlock()
+	if log := w.audit.String(); strings.Count(log, `"cards.apply"`) != 1 || strings.Contains(log, "could not be saved") {
+		t.Fatalf("audit: %s", log)
+	}
+	// One that never lands: the log says so.
+	saveWithin = 20 * time.Millisecond
+	w.exec.mu.Lock()
+	w.exec.onApply = func() { flaky.failNext(1 << 20) }
+	w.exec.mu.Unlock()
+	id2, _ := w.st.Propose(ctx, restart("dev-1", ""))
+	if _, err := w.st.Approve(ctx, id2, person("pat"), ""); err != nil {
+		t.Fatal(err)
+	}
+	w.st.Wait()
+	flaky.failNext(0)
+	waitState(t, w.st, id2, Approved)
+	if log := w.audit.String(); !strings.Contains(log, "the result could not be saved on the card") {
+		t.Fatalf("audit: %s", log)
 	}
 }
