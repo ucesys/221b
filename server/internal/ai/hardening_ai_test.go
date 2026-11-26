@@ -370,3 +370,33 @@ func TestABackupKeepsTheWholeProvidersDocument(t *testing.T) {
 		t.Fatalf("the list restored: %+v", ps.List)
 	}
 }
+
+// ai#10, jobs#15: an agent whose model is Auto on a provider whose models
+// lost their tiers, with its effort fixed, has nothing left to Auto: it is
+// given no chooser (so no classifier is asked for its messages), and the
+// jobs' Schedule says the model it answers on, the provider's default.
+func TestAutoWithNoTierLeftPicksNothing(t *testing.T) {
+	w := setup(t, nil)
+	ctx := context.Background()
+	gateway(t, w)
+	gw, _ := w.ai.ProviderOf(ctx, "gw")
+	gw.Offered = []auto.Offered{{Model: "qwen-small"}, {Model: "qwen-big"}}
+	if err := w.ai.SaveProvider(ctx, gw, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := change(ctx, w.ai.opts.Backend, AgentsKey, func(a *Agents) error {
+		a.Agents = map[string]AgentSettings{Auditor: {Provider: "gw", Model: auto.Auto, Effort: auto.High}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w.ai.forget()
+	a, err := w.ai.Agent(Auditor, sherlock.Question{})
+	if err != nil || a.Auto != nil || a.Model != "qwen-big" || a.Effort != auto.High {
+		t.Fatalf("resolved: on %s at %q, chooser %v: %v", a.Model, a.Effort, a.Auto != nil, err)
+	}
+	st, _ := w.ai.SetupOf(ctx, Auditor)
+	if st.Model != "qwen-big" || !st.DefaultModel || !st.AutoNoTier || st.AutoFrom != "" || st.AutoTo != "" {
+		t.Fatalf("the setup: %+v", st)
+	}
+}

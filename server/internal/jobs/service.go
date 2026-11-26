@@ -137,9 +137,12 @@ type AgentSetup struct {
 	DefaultModel bool   `json:"defaultModel,omitempty"`
 	AutoFrom     string `json:"autoFrom,omitempty"`
 	AutoTo       string `json:"autoTo,omitempty"`
-	Provider     string `json:"provider,omitempty"`
-	Effort       string `json:"effort,omitempty"`
-	FloorEffort  string `json:"floorEffort,omitempty"`
+	// AutoNoTier says the model is left to Auto on a provider with no
+	// tiered model: it answers on Model, the provider's default (jobs#15).
+	AutoNoTier  bool   `json:"autoNoTier,omitempty"`
+	Provider    string `json:"provider,omitempty"`
+	Effort      string `json:"effort,omitempty"`
+	FloorEffort string `json:"floorEffort,omitempty"`
 }
 
 // AgentsPath is where a person turns an agent on.

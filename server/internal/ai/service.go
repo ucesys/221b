@@ -685,8 +685,11 @@ func (s *Service) resolve(snap snapshot, id, cluster string, names []string, ove
 	if set.Effort != auto.Auto {
 		a.Effort = set.Effort
 	}
-	if set.usesAuto() {
-		a.Auto = &chooser{s: s, settings: autoSettings(set, p, model), provider: p}
+	// A chooser only when Auto has something to pick: a model left to
+	// Auto on a provider with no tiered model is the provider's default,
+	// and with the effort fixed nothing is left (ai#10).
+	if as := autoSettings(set, p, model); as.AutoEffort() || as.AutoModel() {
+		a.Auto = &chooser{s: s, settings: as, provider: p}
 	}
 	if id == Sherlock && s.compact(set, window, a, view) {
 		a = compactForm(a, set, info, parts, text)
@@ -760,9 +763,13 @@ type Setup struct {
 	DefaultModel bool
 	AutoFrom     string
 	AutoTo       string
-	Provider     string
-	Effort       string
-	FloorEffort  string
+	// AutoNoTier says the model is left to Auto on a provider none of
+	// whose offered models has a tier: it answers on Model, the provider's
+	// default (jobs#15).
+	AutoNoTier  bool
+	Provider    string
+	Effort      string
+	FloorEffort string
 }
 
 // SetupOf is an agent's model and effort as set now; false for no agent.
@@ -786,7 +793,9 @@ func (s *Service) SetupOf(ctx context.Context, id string) (Setup, bool) {
 	}
 	out.Provider = p.Name
 	out.Model, out.DefaultModel = modelOf(set, p), set.Model == ""
-	if set.Model == auto.Auto {
+	if set.Model == auto.Auto && ladderOf(p).Empty() {
+		out.Model, out.DefaultModel, out.AutoNoTier = modelOf(AgentSettings{}, p), true, true
+	} else if set.Model == auto.Auto {
 		out.Model, out.DefaultModel = auto.Auto, false
 		l := ladderOf(p)
 		low := 0
