@@ -298,6 +298,8 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **A rollback soon after a roll forward still ends the sessions from before it** (DB-66, cmd-221b#3): every start's "same roll forward" sign moved the 10-minute window on, so a second rollback inside it ended nothing at the next roll forward, and a session signed out or reset on the rolled-back console was valid again. Only an ending moves the window now.
 - **A start whose session copy is made but whose emptying never ran tries the emptying again** (DB-66, cmd-221b#7): when the database reset the connection just after the copy, before it could say the copy was made, nothing was emptied and no retry was armed, so the copied session Secrets stayed whole until the next start, and a console from before the move (after a rollback) could take up sessions ended since.
 
+- **Mycroft's search no longer sends a pasted token to the embedding provider** (KN-55, cmd-221b#8). With an embedding model chosen, every search's query went to the provider's `/embeddings` as typed, so a bearer token or a provider's key pasted into AIOps › Mycroft's search reached a cloud endpoint. Every text embedded, a query or a passage, is now scrubbed as the agents' text is, and every provider's credential taken out.
+
 ## 0.13.2 (2026-11-25)
 
 Phase 13.1, the AI phase: **the agents' effort and Auto** (part A; AI-43 to AI-48, JB-24). Select an agent's provider, "and then it's all auto".
