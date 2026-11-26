@@ -53,6 +53,9 @@ describe('tokens', () => {
     expect(credentialNote({ ...base, token: jwt({ sub: 'system:serviceaccount:kube-system:cluster-console', exp: 4102444800 }) }, now)).toEqual({ tone: 'ok', text: 'Token for kube-system/cluster-console, valid until 2100-01-01.' })
     expect(credentialNote({ ...base, token: jwt({ sub: 'x', exp: 1 }) }, now)?.text).toContain('expired on 1970-01-01')
     expect(credentialNote({ ...base, token: jwt({ sub: 'x' }) }, now)?.text).toContain('with no expiry')
+    // web-lib#11: an exp past what a date holds (int64 max, as "never") threw while the editor rendered.
+    for (const exp of [9999999999999, 2 ** 63 - 1, 1e300]) expect(credentialNote({ ...base, token: jwt({ sub: 'x', exp }) }, now)?.text).toBe('Token for x, with an expiry too far ahead to show.')
+    for (const exp of [-1e300, 'soon']) expect(credentialNote({ ...base, token: jwt({ sub: 'x', exp }) }, now)?.text).toBe('Token for x, with no expiry.')
   })
 })
 

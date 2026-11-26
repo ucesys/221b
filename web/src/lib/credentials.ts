@@ -111,6 +111,22 @@ export function kubeContext(k: Kubeconfig, want: string): { name: string; ctx: R
   return { name, ctx, cluster, user }
 }
 
+/** The latest time a Date holds, in ms: beyond it toISOString throws. */
+const MAX_DATE_MS = 8.64e15
+
+/**
+ * When a token expires, in ms; 0 for no expiry. An `exp` that is not a
+ * positive number counts as none, and one beyond what a date holds
+ * (int64's largest, meaning "never") as too far ahead to show: formatting
+ * it threw while the editor rendered (web-lib#11).
+ */
+export function expiryOf(claims: Claims | null): { ms: number; far: boolean } {
+  const exp = claims?.exp
+  if (typeof exp !== 'number' || !Number.isFinite(exp) || exp <= 0) return { ms: 0, far: false }
+  const ms = exp * 1000
+  return ms <= MAX_DATE_MS ? { ms, far: false } : { ms: 0, far: true }
+}
+
 /** "2026-11-30" */
 function ymd(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10)
@@ -135,9 +151,9 @@ export function credentialNote(d: Draft, now = Date.now()): CredNote | null {
       if (!JWT_RE.test(t)) return { tone: 'err', text: 'That isn’t a service account token: those are three dot-separated parts that start with eyJ.' }
       const claims = jwtClaims(t)
       const who = jwtWho(claims)
-      const exp = claims?.exp ? claims.exp * 1000 : 0
+      const { ms: exp, far } = expiryOf(claims)
       if (exp && exp < now) return { tone: 'err', text: `This token expired on ${ymd(exp)}. Create a new one.` }
-      return { tone: 'ok', text: `Token for ${who || 'an account the token doesn’t name'}${exp ? ', valid until ' + ymd(exp) : ', with no expiry'}.` }
+      return { tone: 'ok', text: `Token for ${who || 'an account the token doesn’t name'}${exp ? ', valid until ' + ymd(exp) : far ? ', with an expiry too far ahead to show' : ', with no expiry'}.` }
     }
     case 'kubeconfig': {
       if (!(d.kubeconfig ?? '').trim()) return null
