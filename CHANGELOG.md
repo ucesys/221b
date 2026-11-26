@@ -116,6 +116,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - Two CI assertions are real checks (workflows#11). Written `[ A ] && [ B ]` under `set -e`, they stopped the script only when B failed: the kind e2e job passed with an out-of-cluster console that showed no nodes, and the scale job measured although kwok's nodes never turned Ready. `hack/test/assertions_test.sh` refuses such a line in the scripts and workflows.
 - The scale test's cleanup no longer stops half way when `kubectl proxy` has already exited (workflows-cut-2): its `[ -n "$proxy" ] && kill` failed under `set -e` and ended the EXIT trap with status 1, turning a passed run into a failure and leaving the kind cluster and no diagnostics behind.
 - The HA test's check that a setting saved through one replica reaches the other can no longer pass without testing anything (hack#8): after the failover it wrote 5, inside the 5 to 54 the check draws from, and matched `"refreshSeconds":5` without its end, which 50 to 54 also match. The failover now writes 4, and the setting is matched whole.
+- The HA test's failover step can catch a write the new primary lost (hack#6): it took the console's `GET /api/v1/settings`, which the leader answers from memory reloaded every 3 seconds, as proof that the setting saved before the failover survived, and its next PUT then overwrote the row. It now first reads the settings row on the new primary itself.
 
 ### Security
 

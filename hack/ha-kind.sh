@@ -301,6 +301,20 @@ if [ "$MEMBERS" = 3 ]; then
   # The console's connections to the old primary fail; it opens new ones
   # through the Service, which now selects the new primary.
   check_database "$BASE_URL" api
+  # The row on the new primary first (hack#6): the console answers GET
+  # /api/v1/settings from the leader's memory, reloaded every 3 s, so the
+  # setting it shows could be one the new primary lost (and the PUT below
+  # would then hide that). With database.bundled.synchronous quorum, a
+  # commit the old primary acknowledged is on a standby that may take over.
+  rows=
+  for _ in $(seq 30); do
+    rows=$(db_sql "$NS" "$now" "select count(*) from settings where value::text ~ '\"refreshSeconds\": ?${n}[,}]'" 2> "$WORK/settings-row.err" || true)
+    [ "${rows:-0}" -ge 1 ] 2>/dev/null && break
+    sleep 1
+  done
+  [ "${rows:-0}" -ge 1 ] 2>/dev/null ||
+    { echo "the new primary $now lost the setting saved before the failover (refreshSeconds=$n): ${rows:-} $(cat "$WORK/settings-row.err")"; exit 1; }
+  notice "Database" "The new primary $now holds the setting saved through $old before the failover."
   # Each request is tried again for a while: right after a standby takes
   # over, a request can still get a 503 before the console has reconnected
   # (CI on main, November 22, 2026: 30 ms after the database answered, the

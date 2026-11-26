@@ -38,4 +38,14 @@ else
   pass "the failover writes $after, outside check_both's $lo to $hi"
 fi
 
+# hack#6: the setting saved before the failover is looked for in the new
+# primary's row, before the console's answer (from the leader's memory) is
+# taken.
+row=$(grep -n 'db_sql "$NS" "$now" .*refreshSeconds' "$ha" | head -1 | cut -d: -f1 || true)
+get=$(grep -n '^  kept=' "$ha" | head -1 | cut -d: -f1 || true)
+if [ -n "$row" ] && [ -n "$get" ] && [ "$row" -lt "$get" ]; then
+  pass "the new primary's row is read (line $row) before the console's answer (line $get)"
+else
+  fail "the failover takes the console's answer without the new primary's row (row: ${row:-none}, GET: ${get:-none})"
+fi
 finish
