@@ -101,6 +101,20 @@ export function strictAPI(endpoint?: string): boolean {
 /** The endpoint a provider's requests go to: its own, or its kind's (the server's, in `resolved`). */
 export const endpointOf = (p: ProviderView) => p.resolved?.endpoint || p.endpoint
 
+/**
+ * The model Auto takes for a tier, as the server's Ladder.Of: the tier's
+ * first model; with none of that tier, the next tier up that has one,
+ * else the next down; '' with none (web-api-cut-4).
+ */
+export function tierModel(tiered: OfferedModel[], tier: Exclude<Tier, ''>): string {
+  const order: Tier[] = ['light', 'standard', 'strong']
+  const r = order.indexOf(tier)
+  const first = (t: Tier) => tiered.find((o) => o.tier === t)?.model
+  for (let d = r; d < order.length; d++) if (first(order[d]!)) return first(order[d]!)!
+  for (let d = r - 1; d >= 0; d--) if (first(order[d]!)) return first(order[d]!)!
+  return ''
+}
+
 /** A model with its tier: "qwen3.8-27b · standard". */
 export function offeredLabel(o: OfferedModel): string {
   return o.tier ? `${o.model} · ${o.tier}` : o.model

@@ -5,6 +5,7 @@ import {
   EFFORTS,
   modelLabel,
   tieredOf,
+  tierModel,
   backToDraft,
   discardDraft,
   estimateTest,
@@ -160,7 +161,8 @@ export function AgentDrawer({ agent, ov, onClose, onSaved, onToast }: Props) {
   const autoModel = set.model === AUTO
   const autoEffort = set.effort === AUTO
   const tiered = tieredOf(provider)
-  const standard = tiered.find((o) => o.tier === 'standard')?.model ?? tiered[0]?.model
+  // The defaults' model: the standard tier's, or the next tier up, else down, as the server picks it (web-api-cut-4).
+  const standard = tierModel(tiered, 'standard')
   // The model saved is one its provider no longer offers (A9): it keeps answering on it until changed.
   const offersAll = provider?.offersAll ?? !provider?.offeredChosen
   const notOffered = !!set.model && set.model !== AUTO && !offersAll && !(provider?.offers ?? []).some((o) => o.model === set.model)

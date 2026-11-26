@@ -348,3 +348,12 @@ describe('the Auto line’s classifier (web-api-cut-1)', () => {
     expect(within(d).getByTestId('agent-auto-line').textContent).toContain('by the classifier (A5000)')
   })
 })
+
+describe('the Auto line’s default model (web-api-cut-4, web-components-cut-7)', () => {
+  it('is the next tier up when no model has the standard tier, as the server picks', () => {
+    // light first, then strong: with no standard model the server takes strong (Ladder.Of).
+    const ov = overviewOf([anthropic(), gateway()])
+    const d = open(agentOf({ settings: { provider: 'gw', model: 'auto' }, providerId: 'gw', model: 'auto', defaultModel: false }), ov)
+    expect(within(d).getByTestId('agent-auto-line').textContent).toContain('(off: medium on qwen-big)')
+  })
+})
