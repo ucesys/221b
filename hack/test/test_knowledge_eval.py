@@ -241,6 +241,13 @@ class KnowledgeEval(unittest.TestCase):
             self.assertNotIn("Traceback", p.stderr)
             self.assertNotIn(PASSWORD, p.stdout + p.stderr)
 
+    # hack#15: the password as the console keeps it, spaces and all.
+    def test_a_password_keeps_its_spaces(self):
+        c = self.console(password=" " + PASSWORD + " ")
+        for stdin in (" " + PASSWORD + " ", " " + PASSWORD + " \n", " " + PASSWORD + " \r\n"):
+            p = self.run_script(c.url, env={"CONSOLE_USER": "ann@example.com"}, stdin=stdin)
+            self.assertEqual(p.returncode, 0, p.stderr)
+
     def test_a_cookie_measures(self):
         c = self.console()
         p = self.run_script(c.url, env={"CONSOLE_COOKIE": SESSION})

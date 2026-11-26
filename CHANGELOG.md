@@ -99,6 +99,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **CPU and memory in use of other pods or nodes, all at zero, are a change** (kube-cut-7): two readings were compared by value alone, so new pods reading zero in place of others left the browsers unchanged.
 - `hack/knowledge-eval.py` refuses `CONSOLE_COOKIE` and `CONSOLE_USER` together (hack#9). With both, the fixed cookie kept the sign-in's own cookies off, so a stale cookie failed the sign-in as *401*, and another person's valid cookie measured as that person whatever password was given, without a word.
 - `hack/knowledge-eval.py` says why a sign-in was refused (hack#11): every refusal read *failed (401)*, the answer of `/api/v1/me` without a session, so a lockout (429) read as a wrong password and invited more tries, and a form-token refusal (403) or a console without local sign-in (404) looked the same. The status and the console's own message are now printed.
+- `hack/knowledge-eval.py` signs in with a password that starts or ends with a space (hack#15): it cut spaces off both ends, where the console keeps them (`221b hash-password` takes only the line end off), so such an account could not sign in and each try counted against its limit. Only the line end is taken off now; at a terminal the password is asked for without echo, where the script used to wait with no prompt and echo it.
 
 ### Security
 

@@ -12,7 +12,8 @@ Signing in, one of (not both):
   CONSOLE_COOKIE  the value of the 221b_session cookie of a browser signed in
                   to the console (read from the environment, never printed,
                   sent to the console alone);
-  CONSOLE_USER    a local account, its password on stdin:
+  CONSOLE_USER    a local account, its password on stdin (asked for when
+                  stdin is a terminal; only a line end is taken off):
                   printf %s "$PW" | CONSOLE_USER=ann@example.com hack/knowledge-eval.py q.jsonl
 CONSOLE_CA is a CA bundle for a console with a private certificate.
 
@@ -150,6 +151,20 @@ class Console:
             sys.exit("signing in as %s failed: the console took the password, then answered %s for the session" % (user, st))
 
 
+def password(user):
+    """The password as the console keeps it: only the line end is taken
+    off, as 221b hash-password does, so spaces at either end stay. Asked
+    for without echo when stdin is a terminal."""
+    if sys.stdin.isatty():
+        import getpass
+        pw = getpass.getpass("The password of %s: " % user)
+    else:
+        pw = sys.stdin.read().rstrip("\r\n")
+    if len(pw) >= 6:
+        SECRETS.append(pw)
+    return pw
+
+
 def redirected(location):
     """What a redirect is told as: where it went, and that nothing followed."""
     u = urllib.parse.urlsplit(location)
@@ -195,7 +210,7 @@ def main():
     qs = questions(args[0])
     c = Console(os.environ["CONSOLE"])
     if os.environ.get("CONSOLE_USER"):
-        c.signin(os.environ["CONSOLE_USER"], sys.stdin.read().strip())
+        c.signin(os.environ["CONSOLE_USER"], password(os.environ["CONSOLE_USER"]))
     elif not os.environ.get("CONSOLE_COOKIE"):
         sys.exit("sign in: CONSOLE_COOKIE, or CONSOLE_USER with the password on stdin")
     st, body = c.req("POST", "/api/v1/knowledge/evaluate", {"questions": qs})
