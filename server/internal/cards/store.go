@@ -800,8 +800,12 @@ func (s *Store) propose(ctx context.Context, p Proposal, requester *Person, wats
 	addEvent(&c, now, what, p.Source.SetBy, proposer)
 	var replaced []Card
 	var kept *Card
+	resolves, resolvesBy := slices.Clone(c.Resolves), maps.Clone(c.ResolvesBy)
 	err := s.changes.Add(ctx, func(open []Card, next int) (*Card, []Card, error) {
+		// A transaction tried again starts afresh: what it took over from
+		// a card it replaced the first time is not kept (cards-cut-8).
 		replaced, kept = nil, nil
+		c.Resolves, c.ResolvesBy = slices.Clone(resolves), maps.Clone(resolvesBy)
 		// The same change an agent proposed waits already: it is kept,
 		// with the approvals it has, and says it was proposed again
 		// (CF-110). Replacing it took a first approval away each time the
