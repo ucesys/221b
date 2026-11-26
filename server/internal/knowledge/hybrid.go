@@ -283,29 +283,45 @@ func (x *PGIndex) vectorIndex(ctx context.Context, model string, dims int) {
 	}
 }
 
-// unembedded are passages without an embedding by a model, with the text
-// to embed: their document's title and heading, and their body.
-func (x *PGIndex) unembedded(ctx context.Context, model string, limit int) (ids, texts []string, err error) {
-	err = x.d.Do(ctx, func(q db.Querier) error {
-		rows, err := q.Query(ctx, `SELECT p.knowledge_passage_id, d.title, d.heading, p.body FROM knowledge_passages p JOIN knowledge_documents d USING (knowledge_document_id)
+// unembeddedPassage is a passage to embed: its id and the text to embed,
+// its document's title and heading, then its body.
+type unembeddedPassage struct{ id, text string }
+
+// embedCursor is where a pass of embeddings is in the index's order: the
+// last passage it read, by its document's path and its position.
+type embedCursor struct {
+	path     string
+	position int
+}
+
+// unembedded are passages after a cursor without an embedding by a
+// model, in the index's order, with the cursor after them: a pass reads
+// each passage once, not every passage at every batch (db#6).
+func (x *PGIndex) unembedded(ctx context.Context, model string, after embedCursor, limit int) ([]unembeddedPassage, embedCursor, error) {
+	var out []unembeddedPassage
+	next := after
+	err := x.d.Do(ctx, func(q db.Querier) error {
+		out, next = out[:0], after
+		rows, err := q.Query(ctx, `SELECT p.knowledge_passage_id, d.path, p.position, d.title, d.heading, p.body FROM knowledge_passages p JOIN knowledge_documents d USING (knowledge_document_id)
 				LEFT JOIN knowledge_embeddings e ON e.knowledge_passage_id = p.knowledge_passage_id AND e.model = $1
-			WHERE e.knowledge_passage_id IS NULL ORDER BY d.path, p.position LIMIT $2`, model, limit)
+			WHERE e.knowledge_passage_id IS NULL AND (d.path, p.position) > ($3, $4) ORDER BY d.path, p.position LIMIT $2`, model, limit, after.path, after.position)
 		if err != nil {
 			return err
 		}
-		var id, title, heading, body string
-		_, err = pgx.ForEachRow(rows, []any{&id, &title, &heading, &body}, func() error {
-			ids = append(ids, id)
+		var id, path, title, heading, body string
+		var pos int
+		_, err = pgx.ForEachRow(rows, []any{&id, &path, &pos, &title, &heading, &body}, func() error {
 			t := title
 			if heading != "" && !strings.Contains(title, heading) {
 				t += " › " + heading
 			}
-			texts = append(texts, t+"\n\n"+body)
+			out = append(out, unembeddedPassage{id: id, text: t + "\n\n" + body})
+			next = embedCursor{path: path, position: pos}
 			return nil
 		})
 		return err
 	})
-	return ids, texts, err
+	return out, next, err
 }
 
 // storeEmbeddings keeps passages' embeddings by a model, in place of any

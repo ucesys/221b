@@ -279,3 +279,57 @@ func TestAFailingRankingLeavesTheOthers(t *testing.T) {
 		t.Fatal("a search by a failing ranking alone did not fail")
 	}
 }
+
+// knowledge-cut-11, db#6: a passage the embedding endpoint always refuses
+// (too long for its model, say) no longer blocks every passage after it:
+// the others are embedded, the view says how many were refused, and a
+// pass reads the passages in the index's order once.
+func TestAPassageTheEndpointRefusesDoesNotBlockTheOthers(t *testing.T) {
+	d := dbtest.Open(t)
+	store := NewMemoryStore()
+	leader := pgReplica(t, d, store, true)
+	emb := &topics{failOn: func(texts []string) bool {
+		for _, x := range texts {
+			if strings.Contains(x, "poison") {
+				return true
+			}
+		}
+		return false
+	}}
+	leader.o.Embedder = emb
+	changes := []Change{excerptFile("documents:a-first.md", "First", "The poison passage the endpoint refuses.")}
+	for i := range 40 {
+		changes = append(changes, excerptFile(fmt.Sprintf("documents:b-%02d.md", i), fmt.Sprintf("Note %d", i), fmt.Sprintf("Backups of the shop's database, copy %d.", i)))
+	}
+	changes = append(changes, Change{Path: ManifestPath, Body: newManifest().encode()})
+	if err := store.Write(ctx, changes, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := leader.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	leader.Wait()
+	if !leader.pg.features(ctx).vector {
+		t.Skip("no pgvector here")
+	}
+	if err := leader.SetEmbeddings(ctx, admin, EmbeddingSettings{Provider: "a5000", Model: "qwen3-embedding"}); err != nil {
+		t.Fatal(err)
+	}
+	leader.Wait()
+	_ = leader.embedAll(ctx)
+	if n, _ := leader.pg.embedded(ctx, "qwen3-embedding"); n != 40 {
+		t.Fatalf("%d passages embedded of the 40 the endpoint takes", n)
+	}
+	if _, why := leader.embedded.get(); !strings.Contains(why, "1 passages could not be embedded") {
+		t.Fatalf("the view says: %q", why)
+	}
+	// The endpoint away: the pass stops after a few passages asked alone.
+	emb.failOn = func([]string) bool { return true }
+	if _, err := d.Pool().Exec(ctx, "DELETE FROM knowledge_embeddings"); err != nil {
+		t.Fatal(err)
+	}
+	emb.calls = 0
+	if err := leader.embedAll(ctx); err == nil || emb.calls > 1+embedTries {
+		t.Fatalf("a pass with the endpoint away: %v after %d requests", err, emb.calls)
+	}
+}
