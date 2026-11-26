@@ -387,3 +387,19 @@ describe('the Runs list’s filters (web-components-cut-1)', () => {
     expect(shown()).toEqual([true])
   })
 })
+
+describe('the Runs table’s column hints (web-components-cut-6)', () => {
+  beforeAll(() => {
+    Element.prototype.scrollTo = () => {}
+  })
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+  })
+  it('are in their headings’ tooltips', async () => {
+    vi.mocked(api.fetchRuns).mockResolvedValue({ runs: [brief], total: 1 })
+    render(<RunsTab route={route()} />)
+    const head = await within(await screen.findByTestId('runs-table')).findByRole('button', { name: /^Effort/ })
+    expect(head.getAttribute('title')).toBe('Sort by effort\n\nThe highest effort a step ran at, and why Auto picked it')
+  })
+})

@@ -334,6 +334,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
   - **An attached alert with no time is listed without one** (the screen of issues#11): `CaseSignal.at` is optional, as the server now sends list rows' alerts with none, and the case drawer no longer ends such a row with *· —*.
   - **A merged case says *Merged into C-13* once, with no empty *Other cases*** (web-api-cut-8, web-components-cut-3): the drawer of a case merged into another showed an empty *Other cases* heading, and the merge's explanation repeated the line under it; only the reason given is shown now.
   - **The test panel runs a draft's tests at an effort and on a model of its own** (web-api#12): *At the effort* and *on the model* (the provider's offered models), to measure the lowest that still passes before setting Auto's floor, as AI-48 says. Such a run is made with Auto off and is not kept as the draft's test; before, it needed a hand-made request.
+  - **The Jobs tables' column hints are shown** (web-components-cut-6) in their headings' tooltips (Model, Effort), as other tables' are.
 
 ### Security
 

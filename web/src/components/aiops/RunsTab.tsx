@@ -144,7 +144,7 @@ export function RunsTab({ route, onToast }: { route: Route; onToast?: (msg: stri
               <thead>
                 <tr>
                   {table.cols.map((c) => (
-                    <SortTh key={c.id} col={c.id} label={c.label} sort={table.sort} onSort={table.onSort} />
+                    <SortTh key={c.id} col={c.id} label={c.label} hint={c.hint} sort={table.sort} onSort={table.onSort} />
                   ))}
                 </tr>
               </thead>
