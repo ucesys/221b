@@ -192,7 +192,10 @@ export function memoryMeter(r: NodeRow): Meter {
 export function taintNote(r: NodeRow): string {
   if (!r.taints.length) return 'No taints — any pod can be scheduled here.'
   if (r.cordoned) return 'Cordoned: no new pods land here. Pods already running stay until the node is drained.'
-  if (r.role === 'control-plane') return 'The control-plane taint keeps ordinary workloads off this node; only pods that tolerate it — control-plane components, DaemonSets and a few add-ons — run here.'
+  // Only when the node carries it: a control plane may run without it, or with other taints (web-lib-cut-20).
+  const cp = r.taints.some((t) => t.key === 'node-role.kubernetes.io/control-plane' || t.key === 'node-role.kubernetes.io/master')
+  if (cp && r.taints.length === 1) return 'The control-plane taint keeps ordinary workloads off this node; only pods that tolerate it — control-plane components, DaemonSets and a few add-ons — run here.'
+  if (cp) return 'The control-plane taint and the others keep ordinary workloads off this node; only pods that tolerate them all can be scheduled here.'
   return 'Only pods that tolerate these taints can be scheduled here.'
 }
 

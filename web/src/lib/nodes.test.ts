@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { controlPlane, row } from '../test/rows'
-import { facetMatch, facetText, memoryMeter, quantity, nodeFacets, ownLabels, problemsCell, reserved, reservedText, resourceSections, roleTag, taintShort, usedPct } from './nodes'
+import { facetMatch, facetText, memoryMeter, taintNote, quantity, nodeFacets, ownLabels, problemsCell, reserved, reservedText, resourceSections, roleTag, taintShort, usedPct } from './nodes'
 
 const GI = 1024 ** 3
 
@@ -32,6 +32,15 @@ const rows = [
 ]
 
 describe('label and taint facets', () => {
+  // web-lib-cut-20: a control plane's note named the control-plane taint whatever its taints were.
+  it('names the control-plane taint only on a node that carries it', () => {
+    const cpTaint = { key: 'node-role.kubernetes.io/control-plane', value: '', effect: 'NoSchedule' }
+    const gpu = { key: 'nvidia.com/gpu', value: 'true', effect: 'NoSchedule' }
+    expect(taintNote(row('cp-1', { role: 'control-plane', taints: [cpTaint] }))).toContain('The control-plane taint keeps ordinary workloads off')
+    expect(taintNote(row('cp-1', { role: 'control-plane', taints: [gpu] }))).toBe('Only pods that tolerate these taints can be scheduled here.')
+    expect(taintNote(row('cp-1', { role: 'control-plane', taints: [cpTaint, gpu] }))).toContain('The control-plane taint and the others')
+  })
+
   it('lists labels by key and taints with counts, leaving kubernetes.io labels out', () => {
     const f = nodeFacets(rows)
     expect(f.labels).toEqual([{ key: 'workload', values: [{ text: 'workload=analytics', value: 'analytics', count: 1 }] }])
