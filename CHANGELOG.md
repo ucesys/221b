@@ -306,6 +306,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
   - **Moving an agent on Auto to another provider no longer keeps the old floor** (web-api#5, web-components#12, ai-out-2): its *Lowest model Auto may pick* stayed the old provider's model, and Save answered 400. The floor is now kept only when the new provider offers it with a tier.
   - **Auto's lowest effort is dropped when the effort leaves Auto** (web-api-cut-3), the model staying on Auto: it stayed saved out of sight and came back when Auto was picked again.
   - **A model typed by name keeps its field while it is cleared** (web-components#9): on a provider whose models cannot be listed, emptying the name made the field vanish and set the agent to Default, and a name typed as `auto` turned Auto on. The field now stays until another choice is made, and `auto` is refused as a name (*choose it in the list*).
+  - **A late answer of the provider before no longer fills the Model dropdown** (web-components#13): a *List the provider's models again* still in flight when the agent's provider changed wrote the old provider's models, or its error, into the new one's list, and one of them could be saved for it. Only the latest listing's answer is taken.
 
 ### Security
 

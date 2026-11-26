@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AUTO, offeredLabel, tieredOf, type ListedModel, type ModelList, type ProviderView } from '../../api/ai'
 import { RefreshIcon } from '../Icons'
 import { Select } from '../Select'
@@ -71,29 +71,31 @@ export function ModelChoice({ provider, defaultText, value, onChange, load, test
     setError(r.error ?? (models.length ? '' : 'The endpoint lists no models.'))
   }
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e))
+  // Each listing is numbered: only the latest one's answer is taken, so a refresh still in flight when the provider changes is dropped (web-components#13).
+  const asked = useRef(0)
   const fetchList = async () => {
+    const n = ++asked.current
     setBusy(true)
     setError('')
     try {
-      take(await load())
+      const r = await load()
+      if (n === asked.current) take(r)
     } catch (e) {
-      fail(e)
+      if (n === asked.current) fail(e)
     } finally {
-      setBusy(false)
+      if (n === asked.current) setBusy(false)
     }
   }
   useEffect(() => {
+    const n = ++asked.current
     if (!all) return
-    let live = true
+    const latest = () => n === asked.current
     load()
       .then(
-        (r) => live && take(r),
-        (e: unknown) => live && fail(e),
+        (r) => latest() && take(r),
+        (e: unknown) => latest() && fail(e),
       )
-      .finally(() => live && setBusy(false))
-    return () => {
-      live = false
-    }
+      .finally(() => latest() && setBusy(false))
     // As it appears, and when the provider changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [from])

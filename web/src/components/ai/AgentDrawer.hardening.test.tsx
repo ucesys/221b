@@ -257,3 +257,26 @@ describe('a model typed by name (web-components#9)', () => {
     expect(within(d).getByTestId('agent-save-state').textContent).toBe('No changes.')
   })
 })
+
+describe('the Model dropdown’s list after a provider change (web-components#13)', () => {
+  it('drops a refresh of the provider before that answers late', async () => {
+    const all = { offeredChosen: false, offered: undefined, offers: [], offersAll: true }
+    const ov = overviewOf([anthropic(), gateway({ ...all }), gateway({ ...all, id: 'gw2', name: 'Second gateway', model: 'b-default' })])
+    let late: (l: ModelList) => void = () => {}
+    let asks = 0
+    lists = {
+      gw: () => (++asks === 1 ? Promise.resolve({ models: [{ id: 'a-first' }] }) : new Promise<ModelList>((res) => (late = res))),
+      gw2: { models: [{ id: 'b-model' }] },
+    }
+    const d = open(agentOf({ settings: { provider: 'gw' }, providerId: 'gw', providerName: 'Gateway', model: 'qwen-big' }), ov)
+    await waitFor(() => expect(optionsOf(select(d, 'agent-model-list'))).toContain('a-first'))
+    // List A again, then move to B before A answers.
+    fireEvent.click(within(d).getByTestId('agent-model-load'))
+    fireEvent.change(select(d, 'agent-provider'), { target: { value: 'gw2' } })
+    await waitFor(() => expect(optionsOf(select(d, 'agent-model-list'))).toContain('b-model'))
+    late({ models: [{ id: 'a-late' }] })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(optionsOf(select(d, 'agent-model-list'))).toEqual(['', 'b-model'])
+    expect((within(d).getByTestId('agent-model-load') as HTMLButtonElement).disabled).toBe(false)
+  })
+})
