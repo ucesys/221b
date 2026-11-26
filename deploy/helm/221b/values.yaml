@@ -2,9 +2,12 @@
 clusterName: ""
 
 localCluster:
-  # What Watson may do in the cluster the console runs in (Phase 6): read
-  # runs reads only and refuses every change; write lets changes run once
-  # someone approves them. Other clusters set this per connection.
+  # What may change the cluster the console runs in (Phase 6): read runs
+  # reads only and refuses every change, Watson's and the console's own
+  # (a Secret's edit, a new Secret, a new namespace: RB-36), so on a
+  # default install nobody edits a Secret here through the console; write
+  # lets changes run once someone approves them, and those edits as the
+  # person's own RBAC allows. Other clusters set this per connection.
   mode: read
   # With sign-in on, a change runs as the person who approved it, so their
   # own RBAC decides, and the console needs nothing more than impersonation.
@@ -396,13 +399,22 @@ secrets:
   # (its connections' credentials and the other secrets), and SuperAdmin,
   # whose definitions both read every Secret (make people SuperViewers to
   # withhold Secrets).
+  # On, it is more than reading for the full Admin (rbac.roles.admin
+  # template full): its role then also holds create, update and delete on
+  # every Secret of its namespaces, TLS and ServiceAccount-token Secrets
+  # and other applications' among them (Helm's rollback deletes its oldest
+  # record, RB-12). Off, the Admin holds nothing on Secrets.
   read: true
   # Let Admins and SuperAdmins see a Secret's values (Phase 10): on the
   # Namespaces tab a Secret's keys gain a Reveal button, which shows one
   # value at a time, read live as the person and written to the audit
   # log; the cache, exports, logs and Sherlock still never hold a value.
-  # Off, Admins and SuperAdmins can still edit a Secret, but blind: they
-  # type new values without seeing the old ones.
+  # Off, Admins and SuperAdmins edit a Secret blind: they type new values
+  # without seeing the old ones. Either way they edit or make a Secret
+  # only on a connection that allows changes: not in the console's own
+  # cluster while localCluster.mode is read (the default), where the
+  # Namespaces tab offers no Edit or New Secret, nor where rbac.enforce
+  # strict refuses changes.
   reveal: false
 
 automation:
@@ -980,7 +992,9 @@ rbac:
   # Which definition of the two roles that can change things is installed.
   # full: Admin may do the namespaced changes Watson supports and forward
   # ports (the Toolbox), and with admin.exec open shells and start debug
-  # pods, whose shell is an exec; SuperAdmin may do everything. readOnly: the role exists, with no write verb, so
+  # pods, whose shell is an exec; with secrets.read it also creates,
+  # updates and deletes every Secret of its namespaces; SuperAdmin may do
+  # everything. readOnly: the role exists, with no write verb, so
   # nobody can change anything through the console; the read-only
   # SuperAdmin lists and watches everything and gets everything except
   # the subresources that run a command or proxy to one (pods/exec,
