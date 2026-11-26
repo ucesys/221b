@@ -229,3 +229,31 @@ describe('Auto’s lowest effort (web-api-cut-3)', () => {
     expect(body.floorEffort).toBeUndefined()
   })
 })
+
+describe('a model typed by name (web-components#9)', () => {
+  const typedOn = async () => {
+    const ov = overviewOf([anthropic(), gateway({ offeredChosen: false, offered: undefined, offers: [], offersAll: true })])
+    lists = { gw: { models: [], error: 'The endpoint lists no models.' } }
+    const d = open(agentOf({ settings: { provider: 'gw', model: 'my-old-model' }, providerId: 'gw', providerName: 'Gateway', model: 'my-old-model', defaultModel: false }), ov)
+    await waitFor(() => expect(within(d).getByTestId('agent-model-picker').dataset.state).toBe('typed'))
+    return d
+  }
+
+  it('keeps its field while the name is cleared and typed again', async () => {
+    const d = await typedOn()
+    fireEvent.change(within(d).getByTestId('agent-model'), { target: { value: '' } })
+    expect(within(d).getByTestId('agent-model')).toBeTruthy()
+    fireEvent.change(within(d).getByTestId('agent-model'), { target: { value: 'my-new-model' } })
+    fireEvent.click(within(d).getByTestId('agent-save'))
+    expect((await saved()).model).toBe('my-new-model')
+  })
+
+  it('never takes a typed “auto” for Auto', async () => {
+    const d = await typedOn()
+    fireEvent.change(within(d).getByTestId('agent-model'), { target: { value: 'auto' } })
+    expect((within(d).getByTestId('agent-model') as HTMLInputElement).value).toBe('auto')
+    expect(within(d).getByTestId('agent-model-auto-name').textContent).toContain('choose it in the list')
+    expect(within(d).queryByTestId('agent-auto')).toBeNull()
+    expect(within(d).getByTestId('agent-save-state').textContent).toBe('No changes.')
+  })
+})

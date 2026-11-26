@@ -53,14 +53,17 @@ export function ModelChoice({ provider, defaultText, value, onChange, load, test
   const [list, setList] = useState<ListedModel[] | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(all)
-  // "A model by name…" chosen, before a name is typed.
+  // "A model by name…" chosen, or a name being typed: the field stays while it is emptied (web-components#9).
   const [byName, setByName] = useState(false)
+  // What is typed, while it differs from the model set: "auto" names Auto, never a model.
+  const [text, setText] = useState<string | null>(null)
   const [listFrom, setListFrom] = useState(from)
   if (listFrom !== from) {
     setListFrom(from)
     setList(null)
     setError('')
     setBusy(all)
+    setText(null)
   }
   const take = (r: ModelList) => {
     const models = r.models ?? []
@@ -117,6 +120,7 @@ export function ModelChoice({ provider, defaultText, value, onChange, load, test
               return
             }
             setByName(false)
+            setText(null)
             onChange(
               v,
               listed?.find((m) => m.id === v),
@@ -128,7 +132,24 @@ export function ModelChoice({ provider, defaultText, value, onChange, load, test
         {typing && selected === OTHER && (
           <span className="rk-field" style={{ width: 220 }}>
             <span className="rk-sr">The model’s name</span>
-            <input spellCheck={false} value={fixed ? value : ''} placeholder="The model’s name" onChange={(e) => onChange(e.target.value.trim(), undefined, true)} data-testid={testId} />
+            <input
+              spellCheck={false}
+              value={text ?? (fixed ? value : '')}
+              placeholder="The model’s name"
+              onChange={(e) => {
+                const name = e.target.value.trim()
+                setByName(true)
+                setText(e.target.value)
+                // "auto" is Auto's value: it is chosen in the list, not typed as a model's name.
+                if (name !== AUTO) onChange(name, undefined, true)
+              }}
+              data-testid={testId}
+            />
+          </span>
+        )}
+        {typing && selected === OTHER && text?.trim() === AUTO && (
+          <span className="rk-fhint" data-tone="warn" role="alert" data-testid={`${testId}-auto-name`}>
+            “auto” is Auto: choose it in the list.
           </span>
         )}
         {all && (
