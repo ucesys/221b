@@ -95,4 +95,23 @@ cat /tmp/err
 grep -q "pg_trgm could not be created in 221b: .*pg_trgm" /tmp/err && ! grep -q "vector could not" /tmp/err
 '
 
+# The deploy review, finding 10: a primary that is not ready when Patroni
+# runs the script is tried again: extensions.sh waits for it, and Patroni
+# also runs it when the member restarts (on_restart).
+check "extensions.sh waits for a database that is not up yet" "" '
+initdb -D "$PGDATA" -U "$PGUSER" --auth-local=trust --encoding UTF8 --locale C.UTF-8 > /dev/null 2>&1 || exit 1
+DB_EXTENSIONS_WAIT=60 /usr/local/bin/extensions.sh on_start primary 221b-db & pid=$!
+sleep 5
+pg_ctl -D "$PGDATA" -w -l /tmp/pg.log -o "-c listen_addresses= -c unix_socket_directories=/var/run/postgresql" start > /dev/null || exit 1
+q "CREATE DATABASE \"221b\"" postgres || exit 1
+wait "$pid" && [ "$(exts)" = "pg_trgm vector" ]
+'
+check "Patroni runs extensions.sh when a member starts, restarts or changes role" "" '
+mkdir -p /tmp/fake && printf "#!/bin/sh\ncat \"\$1\"\n" > /tmp/fake/patroni && chmod +x /tmp/fake/patroni
+PATH=/tmp/fake:$PATH PATRONI_KUBERNETES_POD_IP=10.0.0.1 PATRONI_REPLICATION_USERNAME=replicator /usr/local/bin/entrypoint.sh > /tmp/patroni.yml || exit 1
+for cb in on_start on_restart on_role_change; do
+  grep -q "^    $cb: /usr/local/bin/extensions.sh$" /tmp/patroni.yml || { echo "no $cb callback"; sed -n "/callbacks:/,/parameters:/p" /tmp/patroni.yml; exit 1; }
+done
+'
+
 exit "$fail"
