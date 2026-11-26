@@ -42,6 +42,8 @@ export const TIERS: { id: Tier; label: string }[] = [
 export interface OfferedModel {
   model: string
   tier?: Tier
+  /** Its context window in tokens, as its provider serves it; none is not known (ai#7). */
+  contextWindow?: number
 }
 
 /** A provider's last connection test, kept by the console. */

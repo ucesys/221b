@@ -1,0 +1,161 @@
+// The agent drawer's fixes of the 0.14.0 hardening (wave 2): the review
+// items of web-api and web-components each test names.
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AgentView, AIOverview, Instructions, ModelList, ProviderView } from '../../api/ai'
+import { AgentDrawer } from './AgentDrawer'
+
+const anthropic = (extra: Partial<ProviderView> = {}): ProviderView => ({
+  id: 'default',
+  name: 'Anthropic',
+  kind: 'anthropic',
+  model: 'claude-opus-5-5',
+  resolved: { kind: 'anthropic', auth: 'header' },
+  default: true,
+  locked: false,
+  needsKey: true,
+  key: { set: true, store: 'secret' },
+  offers: [
+    { model: 'claude-haiku-5-5', tier: 'light' },
+    { model: 'claude-sonnet-5-5', tier: 'standard' },
+    { model: 'claude-opus-5-5', tier: 'strong' },
+  ],
+  offersAll: true,
+  ...extra,
+})
+
+/** gw: an OpenAI-compatible gateway whose offered models were chosen, each with its window (ai#7). */
+const gateway = (extra: Partial<ProviderView> = {}): ProviderView => ({
+  id: 'gw',
+  name: 'Gateway',
+  kind: 'openai',
+  model: 'qwen-big',
+  resolved: { kind: 'openai', auth: 'header' },
+  default: false,
+  locked: false,
+  needsKey: true,
+  key: { set: true, store: 'secret' },
+  offeredChosen: true,
+  offered: [
+    { model: 'qwen-small', tier: 'light', contextWindow: 16384 },
+    { model: 'qwen-big', tier: 'strong', contextWindow: 131072 },
+  ],
+  offers: [
+    { model: 'qwen-small', tier: 'light', contextWindow: 16384 },
+    { model: 'qwen-big', tier: 'strong', contextWindow: 131072 },
+  ],
+  offersAll: false,
+  ...extra,
+})
+
+const agentOf = (extra: Partial<AgentView> = {}): AgentView => ({
+  id: 'troubleshooter',
+  name: 'Troubleshooter',
+  purpose: 'Finds out why',
+  tools: ['list_pods'],
+  on: true,
+  settings: {},
+  enabled: true,
+  providerId: 'default',
+  providerName: 'Anthropic',
+  model: 'claude-opus-5-5',
+  defaultModel: true,
+  inForce: ['list_pods'],
+  clusters: null,
+  state: 'in-sync',
+  valuesKey: 'agents.troubleshooter.instructions',
+  spend: { dayUSD: 0, monthUSD: 0, dayAsked: 0, monthAsked: 0 },
+  ...extra,
+})
+
+const overviewOf = (providers: ProviderView[], extra: Partial<AIOverview> = {}): AIOverview => ({
+  providers,
+  agents: [agentOf()],
+  models: [{ id: 'claude-opus-5-5', label: 'Claude Opus 5.5', in: 4, out: 20 }],
+  defaultModel: 'claude-opus-5-5',
+  dailyUSD: 0,
+  monthlyUSD: 0,
+  spend: { day: '2026-11-26', dayUSD: 0, month: '2026-11', monthUSD: 0 },
+  singleProvider: false,
+  viewControl: true,
+  clusters: [{ id: 'local', name: 'Here', env: '' }],
+  running: 0,
+  knowledge: 'later',
+  ...extra,
+})
+
+const instructions: Instructions = {
+  agent: 'troubleshooter',
+  core: '',
+  baseline: '',
+  house: '',
+  state: 'in-sync',
+  valuesKey: 'agents.troubleshooter.instructions',
+  live: 0,
+  versions: [],
+  maxWords: 2000,
+  parts: [],
+  maxPartWords: 6000,
+}
+
+const calls: { method: string; url: string; body?: Record<string, unknown> }[] = []
+/** What each provider's endpoint lists, by id. */
+let lists: Record<string, ModelList | (() => Promise<ModelList>)> = {}
+
+beforeEach(() => {
+  Element.prototype.scrollTo = () => {}
+  calls.length = 0
+  lists = {}
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET'
+    calls.push({ method, url: String(url), body: init?.body ? JSON.parse(String(init.body)) : undefined })
+    if (String(url).endsWith('/instructions')) return new Response(JSON.stringify(instructions))
+    const m = /\/providers\/([^/]+)\/models$/.exec(String(url))
+    if (m) {
+      const l = lists[decodeURIComponent(m[1]!)] ?? { models: [] }
+      return new Response(JSON.stringify(typeof l === 'function' ? await l() : l))
+    }
+    return new Response(JSON.stringify({}))
+  })
+})
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+const open = (agent: AgentView, ov: AIOverview) => {
+  render(<AgentDrawer agent={agent} ov={ov} onClose={() => {}} onSaved={() => {}} />)
+  return screen.getByTestId('agent-drawer')
+}
+const select = (d: HTMLElement, id: string) => within(d).getByTestId(id) as HTMLSelectElement
+const optionsOf = (s: HTMLSelectElement) => [...s.options].map((o) => o.value)
+const saved = async () => {
+  await waitFor(() => expect(calls.find((c) => c.method === 'PUT')).toBeTruthy())
+  return calls.find((c) => c.method === 'PUT')!.body!
+}
+
+describe('the agent drawer’s provider (web-api#1, web-components#3)', () => {
+  it('shows an agent that names no provider on the provider made default, and keeps the built-in one when it is chosen', async () => {
+    // gw was made the default: the Troubleshooter, naming none, runs on it.
+    const ov = overviewOf([anthropic({ default: false }), gateway({ default: true })])
+    const d = open(agentOf({ providerId: 'gw', providerName: 'Gateway', model: 'qwen-big' }), ov)
+    expect(select(d, 'agent-provider').value).toBe('gw')
+    // The gateway's own models, not Claude's; nothing listed, as gw's offered models were chosen.
+    expect(optionsOf(select(d, 'agent-model-list'))).toEqual(['', 'auto', 'qwen-small', 'qwen-big'])
+    expect(select(d, 'agent-model-list').options[0]!.textContent).toBe('Default (qwen-big on Gateway)')
+    expect(calls.some((c) => c.url.endsWith('/models'))).toBe(false)
+    // Choosing the built-in Anthropic by hand saves it by its id, not as the default.
+    fireEvent.change(select(d, 'agent-provider'), { target: { value: 'default' } })
+    fireEvent.click(within(d).getByTestId('agent-save'))
+    expect((await saved()).provider).toBe('default')
+  })
+
+  it('keeps the provider made default as none, as the server keeps it', async () => {
+    const ov = overviewOf([anthropic({ default: false }), gateway({ default: true })])
+    const d = open(agentOf({ settings: { provider: 'default' } }), ov)
+    fireEvent.change(select(d, 'agent-provider'), { target: { value: 'gw' } })
+    fireEvent.click(within(d).getByTestId('agent-save'))
+    const body = await saved()
+    expect(body.provider).toBeUndefined()
+  })
+})

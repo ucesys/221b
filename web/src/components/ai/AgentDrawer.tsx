@@ -146,10 +146,12 @@ export function AgentDrawer({ agent, ov, onClose, onSaved, onToast }: Props) {
   const [error, setError] = useState('')
   const [confirmSingle, setConfirmSingle] = useState(false)
   const sherlock = agent.id === 'sherlock'
-  const providerId = set.provider || 'default'
+  // An agent that names no provider is on the provider marked default, which Make default may have moved off the built-in one (web-api#1).
+  const defaultId = ov.providers.find((p) => p.default)?.id ?? 'default'
+  const providerId = set.provider || defaultId
   const provider = ov.providers.find((p) => p.id === providerId)
   const author = ov.agents.find((a) => a.id === 'automationAuthor')
-  const sameAsAuthor = agent.id === 'scriptReviewer' && (author?.providerId ?? 'default') === providerId && !ov.singleProvider
+  const sameAsAuthor = agent.id === 'scriptReviewer' && (author?.providerId ?? defaultId) === providerId && !ov.singleProvider
   const changed = canon(set) !== canon({ ...agent.settings, ...(sherlock ? { sherlockClusters: agent.clusters ?? [], viewControl: ov.viewControl } : {}) })
   useUnsaved(changed, 'the agent drawer')
   const tools = set.tools ?? agent.tools
@@ -221,7 +223,8 @@ export function AgentDrawer({ agent, ov, onClose, onSaved, onToast }: Props) {
                 const keepsAuto = tieredOf(next).length > 0
                 const keepsModel = !!set.model && set.model !== AUTO && ((next?.offersAll ?? !next?.offeredChosen) || (next?.offers ?? []).some((o) => o.model === set.model))
                 const model = autoModel ? (keepsAuto ? AUTO : undefined) : keepsModel ? set.model : undefined
-                setSet({ ...set, provider: v === 'default' ? undefined : v, model, ...(model === AUTO ? {} : { floorModel: undefined }), ...(model ? {} : { contextWindow: undefined }) })
+                // The default provider is kept as none, as the server keeps it; any other, the built-in one too, by its id.
+                setSet({ ...set, provider: v === defaultId ? undefined : v, model, ...(model === AUTO ? {} : { floorModel: undefined }), ...(model ? {} : { contextWindow: undefined }) })
               }}
               testId="agent-provider"
               width={200}
@@ -432,7 +435,7 @@ export function AgentDrawer({ agent, ov, onClose, onSaved, onToast }: Props) {
           0 means no cap of its own. Its spend counts toward the total limits and its provider’s too, set in Administration › AI › Limits.{costs ? ` Spent: ${usd(agent.spend.dayUSD)} today, ${usd(agent.spend.monthUSD)} this month.` : ''}
         </p>
         {/* --- AI-28, AI-39: the total and the provider's limits stop every agent under them, whatever its own cap says. --- */}
-        {overallHints(set, ov, costs ? usd : undefined, set.provider ? ov.providers.find((p) => p.id === set.provider) : ov.providers.find((p) => p.default)).map((h) => (
+        {overallHints(set, ov, costs ? usd : undefined, provider).map((h) => (
           <p
             key={h.which}
             className="rk-callout"

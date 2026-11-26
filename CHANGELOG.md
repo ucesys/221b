@@ -300,6 +300,9 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **A Word document's headings are found in every language and under tracked changes** (KN-52, knowledge-cut-10): only the English style ids (`Heading1`, `Title`) were taken for headings, so a document written in a German or French Word was never cut by its headings; and a paragraph whose tracked change had been a heading was still read as one.
 - **pg_trgm and pgvector in a schema of their own serve the knowledge search** (KN-54, db-out-4): with the extensions installed outside the console's `search_path` (an external database's `extensions` schema), fuzzy search failed on `<%`, the trigram indexes and the embeddings' index were never made, and semantic search failed on `vector`. They are now named in their schema. The trigram indexes are also made concurrently, so writes go on while they are built.
 
+- **The AI, knowledge and cases screens** (web-api and web-components reviews; wave 1 left them the screens of its server fixes). What you may notice:
+  - **An agent that names no provider is shown on the default provider** (web-api#1, web-components#3): after *Make default* moved the default off the built-in Anthropic, the agent drawer still showed and checked such an agent against Anthropic (its models, Auto, the tiers, the endpoint's list), and choosing Anthropic by hand saved no provider, leaving the agent where it was. It now shows the provider marked default, and saves the built-in one by its id.
+
 ### Security
 
 - **A password under a secret-named parent key no longer reaches the Claude API** (P5-03, scrub#10): in `auth:\n  rootPassword: …` (a chart's values in a ConfigMap) and `{"auth": {"password": "…"}}` (a JSON log line) the scrubber took the child key, or the `{`, for the parent's value and kept the password. A pair's value now stays on its key's line and is no object, so the inner pair is scrubbed on its own.
