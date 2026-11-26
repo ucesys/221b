@@ -40,6 +40,11 @@ describe('markdown', () => {
     expect(parseBlocks('```sh title="restart"\nkubectl rollout restart deploy/web\n```')).toEqual([{ t: 'code', lang: 'sh', text: 'kubectl rollout restart deploy/web', open: false }])
   })
 
+  it('splits a table row only on its own pipes (web-lib-cut-15)', () => {
+    expect(parseBlocks('| Command | What |\n| --- | --- |\n| `kubectl get pods \\| grep web` | finds a \\| b |\n')).toEqual([{ t: 'table', head: ['Command', 'What'], rows: [['`kubectl get pods | grep web`', 'finds a | b']] }])
+    expect(parseBlocks('| A | B |\n| --- | --- |\n| `x | y` | z |\n')[0]).toEqual({ t: 'table', head: ['A', 'B'], rows: [['`x | y`', 'z']] })
+  })
+
   it('runs an unclosed fence to the end, as an answer arrives', () => {
     expect(parseBlocks('Run:\n\n```\nkubectl drain')).toEqual([
       { t: 'p', text: 'Run:' },

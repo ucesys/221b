@@ -17,9 +17,28 @@ const heading = /^\s*#{1,6}\s+(.*)$/
 const tableRow = /^\s*\|(.*)\|\s*$/
 const tableRule = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/
 
+/** A row's cells: split on pipes that are neither escaped (\\|) nor inside `code` (web-lib-cut-15). */
 function cells(line: string): string[] {
   const m = tableRow.exec(line)
-  return (m ? m[1]! : line).split('|').map((c) => c.trim())
+  const row = m ? m[1]! : line
+  const out: string[] = []
+  let cell = ''
+  let code = false
+  for (let i = 0; i < row.length; i++) {
+    const c = row[i]!
+    if (c === '\\' && row[i + 1] === '|') {
+      cell += '|'
+      i++
+    } else if (c === '`') {
+      code = !code
+      cell += c
+    } else if (c === '|' && !code) {
+      out.push(cell.trim())
+      cell = ''
+    } else cell += c
+  }
+  out.push(cell.trim())
+  return out
 }
 
 /** Reads Markdown into blocks. An unclosed code fence (an answer still arriving) runs to the end. */

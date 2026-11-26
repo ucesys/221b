@@ -352,6 +352,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **Numbered steps go on counting after a blank line or a code block** (web-lib#14): in Sherlock's answers, run reports and wiki pages, steps such as *1. Check the logs:* and *2. Restart it:*, each followed by a command block, both read *1.*, and so did items parted by blank lines. A list keeps its first number, and items parted only by blank lines are one list.
 - **Bold around a link or code reads as such** (web-lib-cut-12): in Sherlock's answers and the wiki, `**[web/api-0](…)**` and ``**`kubectl get pods`**`` showed their brackets and backticks inside the bold text.
 - **A code block whose fence names a file is read as code** (web-lib-cut-14): a fence such as ```` ```yaml:values.yaml ```` or ```` ```sh title="…" ```` was not seen as one, so the block's lines read as paragraphs and its closing fence opened a block that ran to the end of the answer.
+- **A table cell keeps an escaped pipe and a pipe in code** (web-lib-cut-15): a row such as ``| `kubectl get pods | grep web` | … |`` or one with `\|` was cut at every pipe, so its cells moved into the wrong columns.
 
 ### Security
 
