@@ -121,8 +121,12 @@ func (sshStub) List(context.Context, string) ([]nodessh.Pairing, error) {
 	return []nodessh.Pairing{{Node: "worker-001", LoginUser: "ops", Port: 22, Principal: "221b-superadmins", CAFinger: "SHA256:x", HostKeys: []string{"ssh-ed25519 AAAAsecret"}}}, nil
 }
 
+// The chart's networkPolicy.nodeCIDRs, as *nodessh.Service gives them.
+func (sshStub) NodeCIDRs() []string { return []string{"192.168.1.0/24"} }
+
 // The page is told this console's principal, for new pairings, and what
-// each pairing recorded, which its sessions use; never a host key.
+// each pairing recorded, which its sessions use; never a host key. It is
+// told networkPolicy.nodeCIDRs too, to mark a node outside them (owner-1).
 func TestToolboxSaysThePrincipals(t *testing.T) {
 	cfg := tb.Default()
 	cfg.SSH.Enabled = true
@@ -144,7 +148,8 @@ func TestToolboxSaysThePrincipals(t *testing.T) {
 	}
 	var v struct {
 		SSH struct {
-			Principal string `json:"principal"`
+			Principal string   `json:"principal"`
+			NodeCIDRs []string `json:"nodeCIDRs"`
 			Pairings  map[string]struct {
 				Principal string `json:"principal"`
 			} `json:"pairings"`
@@ -155,6 +160,9 @@ func TestToolboxSaysThePrincipals(t *testing.T) {
 	}
 	if v.SSH.Principal != "221b-superadmins-ns.console" || v.SSH.Pairings["worker-001"].Principal != "221b-superadmins" || strings.Contains(b, "AAAAsecret") {
 		t.Fatalf("%s", b)
+	}
+	if len(v.SSH.NodeCIDRs) != 1 || v.SSH.NodeCIDRs[0] != "192.168.1.0/24" {
+		t.Fatalf("the node CIDRs: %s", b)
 	}
 }
 

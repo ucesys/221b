@@ -1092,7 +1092,11 @@ networkPolicy:
   # nodes on toolbox.ssh.port. List the nodes' CIDRs to allow nothing
   # else; empty allows any address on that port. Hosts outside Kubernetes
   # (Automation's "Add host", docs/automation.md) are reached the same
-  # way: their addresses must be inside these CIDRs too.
+  # way: their addresses must be inside these CIDRs too. The console is
+  # given the list (SSH_NODE_CIDRS): an SSH connection to an address
+  # outside it that fails says "192.168.1.32 is outside
+  # networkPolicy.nodeCIDRs: add 192.168.1.32/32 to it, or the node's
+  # subnet", and the node's or host's details on the Nodes tab say so.
   nodeCIDRs: []
   # The SSH ports of hosts outside Kubernetes whose sshd does not listen
   # on toolbox.ssh.port, allowed to the same addresses.

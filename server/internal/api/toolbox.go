@@ -141,7 +141,14 @@ type sshView struct {
 	Principal   string                 `json:"principal"`
 	Fingerprint string                 `json:"caFingerprint,omitempty"`
 	Pairings    map[string]pairingView `json:"pairings"`
+	// NodeCIDRs are the chart's networkPolicy.nodeCIDRs, outside which the
+	// console opens no SSH connection: the node and host drawers mark an
+	// address outside them (owner-1). Absent when the chart lists none.
+	NodeCIDRs []string `json:"nodeCIDRs,omitempty"`
 }
+
+// nodeCIDRs is what *nodessh.Service knows of networkPolicy.nodeCIDRs.
+type nodeCIDRs interface{ NodeCIDRs() []string }
 
 type pairingView struct {
 	LoginUser string    `json:"loginUser"`
@@ -223,6 +230,9 @@ func (s *Server) getToolbox(w http.ResponseWriter, r *http.Request) {
 		sv := &sshView{Enabled: s.opts.SSH != nil, Port: cfg.SSH.Port, LoginUser: cfg.SSH.LoginUser, Pairings: map[string]pairingView{}}
 		if s.opts.SSH != nil {
 			sv.Principal = s.opts.SSH.Principal()
+			if n, ok := s.opts.SSH.(nodeCIDRs); ok {
+				sv.NodeCIDRs = n.NodeCIDRs()
+			}
 		}
 		// Only a node's menu reads the pairings.
 		if s.opts.SSH != nil && r.URL.Query().Get("nodes") != "" {

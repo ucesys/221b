@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { fetchFacts, fetchFleets, nodeParams, refreshFacts, type NodeFacts, type ResolvedParam } from '../api/automation'
 import { fetchKubelet, type KubeletView } from '../api/fleets'
+import { fetchToolbox } from '../api/toolbox'
 import type { NodeRow, Tone } from '../api/types'
+import { outsideCIDRs } from '../lib/cidrs'
 import { clampPct, fmtAge, fmtTs, localTimes, nWord } from '../lib/format'
 import { effectTone, isSystemLabel, resourceSections, roleTag, taintNote, type ResourceSection } from '../lib/nodes'
 import { href, useRoute } from '../lib/router'
@@ -116,6 +118,34 @@ export function useNodeParams(node: string): { list: ResolvedParam[]; fleets: st
     }
   }, [cluster, key, node])
   return read?.key === key ? read : null
+}
+
+/**
+ * Says when the console's network policy keeps SSH from a node or host
+ * (owner-1): its address is outside networkPolicy.nodeCIDRs, which the
+ * console is told while SSH is on. Nothing with no list (every address),
+ * for a host given by a name, or while the toolbox cannot be read.
+ */
+export function SSHPolicyNote({ address, what }: { address: string; what: 'node' | 'host' }) {
+  const { cluster } = useRoute()
+  const [read, setRead] = useState<{ cluster: string; cidrs: string[] } | null>(null)
+  useEffect(() => {
+    let gone = false
+    fetchToolbox(cluster, [], true).then(
+      (i) => !gone && setRead({ cluster, cidrs: i.ssh?.enabled && !i.ssh.off ? (i.ssh.nodeCIDRs ?? []) : [] }),
+      () => undefined,
+    )
+    return () => {
+      gone = true
+    }
+  }, [cluster])
+  const add = read?.cluster === cluster ? outsideCIDRs(address, read.cidrs) : null
+  if (!add) return null
+  return (
+    <p className="rk-callout" data-tone="warn" style={{ margin: 0, fontSize: 12 }} data-testid="ssh-policy-note">
+      SSH blocked by the network policy: {address} is outside networkPolicy.nodeCIDRs. Add {add} to it, or the {what}&apos;s subnet; the console opens no SSH connection outside that list.
+    </p>
+  )
 }
 
 /** What the node said about itself when Automation last asked, for a SuperAdmin. */
@@ -308,6 +338,7 @@ function KubeNodePanel({ r, metrics, metricsNote, uptimeNote, now, onClose, onTo
                 </span>
               ))}
             </div>
+            {r.internalIP && <SSHPolicyNote address={r.internalIP} what="node" />}
           </Section>
           {r.problems.length > 0 && (
             <section style={{ display: 'flex', flexDirection: 'column', gap: 8, gridColumn: '1 / -1' }} aria-label="Problems">

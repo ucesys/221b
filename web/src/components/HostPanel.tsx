@@ -9,7 +9,7 @@ import { ConfirmDialog } from './ConfirmDialog'
 import { CopyName } from './CopyName'
 import { HostDialog, type HostStep } from './HostDialog'
 import { CloseIcon } from './Icons'
-import { FactsSection, Section, useNodeParams } from './NodePanel'
+import { FactsSection, Section, SSHPolicyNote, useNodeParams } from './NodePanel'
 
 interface Props {
   r: NodeRow
@@ -146,6 +146,7 @@ export function HostPanel({ r, now, onClose, onToast }: Props) {
               )}
             </div>
             <p style={{ margin: 0, fontSize: 12, color: 'var(--fg2)' }}>{localTimes(r.statusTip)}</p>
+            <SSHPolicyNote address={h.address} what="host" />
             {error && (
               <p className="rk-t" data-tone="err" role="alert" style={{ margin: 0, fontSize: 12 }}>
                 {error}

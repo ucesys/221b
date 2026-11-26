@@ -172,7 +172,7 @@ func (s *Service) ScanHost(ctx context.Context, cluster, name string) (KeyOffer,
 		},
 	}
 	hostPort := net.JoinHostPort(h.Address, strconv.Itoa(h.Port))
-	c, err := s.dial(ctx, hostPort, cfg)
+	c, err := s.dial(ctx, hostPort, "host", cfg)
 	if c != nil {
 		c.Close()
 	}
@@ -199,8 +199,13 @@ func (s *Service) ScanHost(ctx context.Context, cluster, name string) (KeyOffer,
 
 // unreachableHost says why a host's SSH port did not answer, and where to
 // look: its sshd, a firewall, and the console's network policy, which lets
-// it open SSH connections only inside networkPolicy.nodeCIDRs.
+// it open SSH connections only inside networkPolicy.nodeCIDRs. A host
+// whose address is outside them is told so alone (owner-1).
 func unreachableHost(hostPort string, err error) error {
+	var op outsidePolicy
+	if errors.As(err, &op) {
+		return fmt.Errorf("could not reach %s: %w", hostPort, op)
+	}
 	why := "it did not answer"
 	var ne net.Error
 	switch {
@@ -437,7 +442,7 @@ func (s *Service) PairHost(ctx context.Context, cluster, name string, cred *Cred
 		},
 	}
 	hostPort := net.JoinHostPort(h.Address, strconv.Itoa(h.Port))
-	c, err := s.dial(ctx, hostPort, cfg)
+	c, err := s.dial(ctx, hostPort, "host", cfg)
 	if err != nil {
 		var ce connectError
 		switch {

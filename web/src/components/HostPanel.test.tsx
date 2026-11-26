@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanupCommand, fetchHosts, removeHost } from '../api/hosts'
+import { fetchToolbox } from '../api/toolbox'
 import { row } from '../test/rows'
 import { NodePanel } from './NodePanel'
 
@@ -9,6 +10,12 @@ vi.mock('../api/hosts', async (orig) => ({
   fetchHosts: vi.fn(async () => ({ hosts: [], loginUser: 'root', port: 22 })),
   cleanupCommand: vi.fn(async () => ({ command: "sudo sh <<'221B-CLEANUP'\n221B-UNPAIRED\n221B-CLEANUP\n" })),
   removeHost: vi.fn(async () => ({ cleanup: '' })),
+}))
+// The chart's networkPolicy.nodeCIDRs, as the toolbox's answer gives them (owner-1).
+const ssh = vi.hoisted(() => ({ nodeCIDRs: undefined as string[] | undefined }))
+vi.mock('../api/toolbox', async (orig) => ({
+  ...(await orig<typeof import('../api/toolbox')>()),
+  fetchToolbox: vi.fn(async () => ({ ssh: { enabled: true, port: 22, loginUser: 'root', principal: 'p', pairings: {}, nodeCIDRs: ssh.nodeCIDRs } })),
 }))
 vi.mock('../api/automation', async (orig) => ({
   ...(await orig<typeof import('../api/automation')>()),
@@ -31,6 +38,40 @@ const host = (over: Parameters<typeof row>[1] = {}) =>
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
+  ssh.nodeCIDRs = undefined
+})
+
+describe('SSH outside networkPolicy.nodeCIDRs (owner-1)', () => {
+  const open = (r: ReturnType<typeof host>) => render(<NodePanel r={r} metrics={false} metricsNote="" uptimeNote="" now={now} onClose={() => undefined} />)
+
+  it('marks a host or a node whose address is outside the list, with what to add', async () => {
+    ssh.nodeCIDRs = ['192.168.1.0/24']
+    open(host())
+    expect((await screen.findByTestId('ssh-policy-note')).textContent).toBe(
+      "SSH blocked by the network policy: 10.0.0.9 is outside networkPolicy.nodeCIDRs. Add 10.0.0.9/32 to it, or the host's subnet; the console opens no SSH connection outside that list.",
+    )
+    cleanup()
+    open(row('r740b', { internalIP: '192.168.2.32' }))
+    expect((await screen.findByTestId('ssh-policy-note')).textContent).toContain('192.168.2.32 is outside networkPolicy.nodeCIDRs. Add 192.168.2.32/32 to it, or the node')
+  })
+
+  it('says nothing inside the list, with none listed, or for a host given by name', async () => {
+    ssh.nodeCIDRs = ['10.0.0.0/8']
+    open(host())
+    await screen.findByTestId('host-connection')
+    await waitFor(() => expect(vi.mocked(fetchToolbox)).toHaveBeenCalled())
+    expect(screen.queryByTestId('ssh-policy-note')).toBeNull()
+    cleanup()
+    ssh.nodeCIDRs = ['192.168.1.0/24']
+    open(host({ host: { address: 'backup.example', port: 22, loginUser: 'root', state: 'paired' } }))
+    await waitFor(() => expect(vi.mocked(fetchToolbox)).toHaveBeenCalledTimes(2))
+    expect(screen.queryByTestId('ssh-policy-note')).toBeNull()
+    cleanup()
+    ssh.nodeCIDRs = undefined
+    open(row('r740b', { internalIP: '192.168.2.32' }))
+    await waitFor(() => expect(vi.mocked(fetchToolbox)).toHaveBeenCalledTimes(3))
+    expect(screen.queryByTestId('ssh-policy-note')).toBeNull()
+  })
 })
 
 describe('the details of a host', () => {

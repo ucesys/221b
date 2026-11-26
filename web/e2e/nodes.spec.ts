@@ -367,6 +367,36 @@ test('opens node details with Enter and closes them with Escape', async ({ page,
   await expect(page.locator('.rk-gh [data-col="cpuAlloc"]')).toBeVisible()
 })
 
+test('marks a node whose address is outside networkPolicy.nodeCIDRs, which keeps SSH from it (owner-1)', async ({ page, request }) => {
+  const target = nodeRows(await snapshot(request)).find((r) => r.role === 'worker')!
+  // The console is told the chart's list while SSH is on (SSH_NODE_CIDRS);
+  // the simulator's console has none, so the page is given one.
+  let cidrs = ['203.0.113.0/24']
+  await page.route(/\/api\/v1\/(clusters\/[^/]+\/)?toolbox(\?|$)/, async (route) => {
+    const res = await route.fetch()
+    const body = (await res.json()) as { ssh?: Record<string, unknown> }
+    expect(res.status(), JSON.stringify(body)).toBe(200)
+    expect(body.ssh?.enabled).toBe(true)
+    await route.fulfill({ response: res, json: { ...body, ssh: { ...body.ssh, nodeCIDRs: cidrs } } })
+  })
+  // A new page: what the old one read of the toolbox is not kept.
+  await page.reload()
+  await expect(page.getByTestId('cluster-state')).toHaveText('Connected')
+  await page.locator(`[data-node="${target.name}"]`).click()
+  const panel = page.getByTestId('node-panel')
+  await expect(panel.getByTestId('ssh-policy-note')).toHaveText(
+    `SSH blocked by the network policy: ${target.internalIP} is outside networkPolicy.nodeCIDRs. Add ${target.internalIP}/32 to it, or the node's subnet; the console opens no SSH connection outside that list.`,
+  )
+  // Inside the list, nothing is said.
+  cidrs = [`${target.internalIP}/32`]
+  const asked = page.waitForResponse(/\/api\/v1\/(clusters\/[^/]+\/)?toolbox(\?|$)/)
+  await page.reload()
+  await asked
+  await expect(panel.getByRole('heading', { level: 2 })).toHaveText(target.name)
+  await expect(panel.getByTestId('node-status')).toBeVisible()
+  await expect(panel.getByTestId('ssh-policy-note')).toHaveCount(0)
+})
+
 test('sends security headers', async ({ request }) => {
   const res = await request.get('/')
   const h = res.headers()

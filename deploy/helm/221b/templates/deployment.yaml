@@ -364,6 +364,14 @@ spec:
             # The Toolbox's values (Phase 9).
             - name: TOOLBOX_CONFIG_FILE
               value: /etc/221b/toolbox/toolbox.json
+            {{- if and (include "b221.sshOn" .) .Values.networkPolicy.enabled .Values.networkPolicy.nodeCIDRs }}
+            # networkPolicy.nodeCIDRs, outside which the network policy lets
+            # the console open no SSH connection: an SSH error to an address
+            # outside them says so, and the Nodes tab marks such a node
+            # (owner-1). Not passed when the list is empty (every address).
+            - name: SSH_NODE_CIDRS
+              value: {{ join "," .Values.networkPolicy.nodeCIDRs | quote }}
+            {{- end }}
             {{- if include "b221.localUsers" . }}
             - name: LOCAL_USERS_FILE
               value: /etc/221b/auth/users.yaml

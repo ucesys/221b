@@ -297,6 +297,20 @@ ssh_egress() {
     ! netpol "$WORK/chart-ssh-off.yaml" | has 'port: 22$' &&
     netpol "$WORK/chart-ssh-cidr.yaml" | grep -A4 'port: 2222$' | has 'cidr: "192.168.1.0/24"'
 }
+# The console is given networkPolicy.nodeCIDRs while SSH and the network
+# policy are on, to say when an SSH address is outside them (owner-1);
+# never with none listed (every address), SSH off or no network policy.
+ssh_node_cidrs_env() {
+  local o
+  o=$(render k8s-console --set clusterName=ci --set toolbox.ssh.enabled=true --set 'networkPolicy.nodeCIDRs={192.168.1.0/24,10.0.0.0/8}')
+  validate <<<"$o" > /dev/null &&
+    grep -A1 'name: SSH_NODE_CIDRS$' <<<"$o" | has 'value: "192.168.1.0/24,10.0.0.0/8"' &&
+    grep -A1 'name: SSH_NODE_CIDRS$' "$WORK/chart-ssh-cidr.yaml" | has 'value: "192.168.1.0/24"' &&
+    ! grep -q 'SSH_NODE_CIDRS' "$WORK/chart-ssh-on.yaml" &&
+    ! grep -q 'SSH_NODE_CIDRS' "$out" &&
+    ! render k8s-console --set clusterName=ci --set toolbox.ssh.enabled=false --set 'networkPolicy.nodeCIDRs[0]=192.168.1.0/24' | grep -q 'SSH_NODE_CIDRS' &&
+    ! render k8s-console --set clusterName=ci --set toolbox.ssh.enabled=true --set networkPolicy.enabled=false --set 'networkPolicy.nodeCIDRs[0]=192.168.1.0/24' | grep -q 'SSH_NODE_CIDRS'
+}
 # A nulled toolbox.ssh.port is 22 for the network policy and the console
 # alike, not a rule open on every port; one outside 1 to 65535 is refused
 # (the toolbox review, finding 15).
@@ -1205,6 +1219,7 @@ check "a toolbox key the chart does not know, or in another case, is refused" to
 check "SSH to nodes is in the toolbox config, off by default with port 22 and root, and a value of its own when asked" ssh_values
 check "a read-only SuperAdmin definition, or values kept from an older release, leave SSH off and its egress out" ssh_gated
 check "the network policy lets the console reach sshd on the nodes only with SSH on, narrowed to networkPolicy.nodeCIDRs" ssh_egress
+check "the console is given networkPolicy.nodeCIDRs (SSH_NODE_CIDRS) only with SSH and the network policy on and CIDRs listed" ssh_node_cidrs_env
 check "a nulled toolbox.ssh.port is 22 in the network policy and the console's values, and one outside 1 to 65535 is refused" ssh_port_nulled
 check "the database: bundled by default, as one member or three, closed to all but the console, changing only its own ConfigMaps and pods; external from values; the start waits for it and no value starts without it; none, values from before 0.13 and what cannot work are refused" database_modes
 check "an external database's IAM sign-in: the way and the region passed and no password; a password, no TLS, no region and an unknown way refused" database_iam

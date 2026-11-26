@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"sort"
 	"strconv"
 	"strings"
@@ -50,6 +51,11 @@ type Options struct {
 	// never reaches it (automation.NewMask); nil masks the whole output
 	// once it ended.
 	Mask func(w io.Writer, secrets []string) io.Writer
+	// NodeCIDRs are the chart's networkPolicy.nodeCIDRs (ParseNodeCIDRs),
+	// outside which the network policy lets the console open no SSH
+	// connection: a connection to an address outside them that fails says
+	// so (owner-1). Empty, the chart lists none and allows every address.
+	NodeCIDRs []netip.Prefix
 }
 
 // Service implements sessions.SSH.
@@ -253,7 +259,11 @@ func (s *Service) connect(ctx context.Context, cluster, node, keyID string) (*ss
 			return mismatch
 		},
 	}
-	c, err := s.dial(ctx, hostPort, cfg)
+	what := "node"
+	if isHost {
+		what = "host"
+	}
+	c, err := s.dial(ctx, hostPort, what, cfg)
 	if err != nil {
 		var ce connectError
 		if errors.As(err, &ce) {
@@ -279,10 +289,16 @@ func (e connectError) Unwrap() error { return e.error }
 // dial connects and shakes hands. NewClientConn has no deadline of its
 // own and does not see ctx: the socket carries both, or a machine that
 // takes the connection and says nothing would hold the caller for good.
-func (s *Service) dial(ctx context.Context, hostPort string, cfg *ssh.ClientConfig) (*ssh.Client, error) {
+// what ("node" or "host") names the machine in the network policy's hint:
+// a connect that fails to an address outside networkPolicy.nodeCIDRs
+// says that, not the bare "dial tcp …: i/o timeout" (owner-1).
+func (s *Service) dial(ctx context.Context, hostPort, what string, cfg *ssh.ClientConfig) (*ssh.Client, error) {
 	dialer := net.Dialer{Timeout: dialTimeout}
 	conn, err := dialer.DialContext(ctx, "tcp", hostPort)
 	if err != nil {
+		if hint := policyHint(s.opts.NodeCIDRs, hostPort, what, err); hint != nil {
+			err = hint
+		}
 		return nil, connectError{fmt.Errorf("connecting to %s: %w", hostPort, err)}
 	}
 	_ = conn.SetDeadline(time.Now().Add(s.opts.Handshake))

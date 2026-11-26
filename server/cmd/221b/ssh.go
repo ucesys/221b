@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -82,10 +83,20 @@ func (w *wiring) wireSSH(ctx context.Context) error {
 			}
 		}
 	}()
+	// The chart's networkPolicy.nodeCIDRs (owner-1), passed while SSH and
+	// the network policy are on: a connection to a node or host outside
+	// them says so. A list that cannot be read is said once and left out,
+	// so nothing wrong is said about it.
+	nodeCIDRs, err := nodessh.ParseNodeCIDRs(os.Getenv("SSH_NODE_CIDRS"))
+	if err != nil {
+		log.Warn("SSH_NODE_CIDRS is left out: the SSH errors will not name the network policy", "err", err)
+		nodeCIDRs = nil
+	}
 	sshSvc := nodessh.New(nodessh.Options{
-		CA:       nodessh.NewCA(caStore),
-		Pairings: nodessh.NewPairings(w.spendBackend),
-		Hosts:    hosts,
+		NodeCIDRs: nodeCIDRs,
+		CA:        nodessh.NewCA(caStore),
+		Pairings:  nodessh.NewPairings(w.spendBackend),
+		Hosts:     hosts,
 		// A host that takes its hostname keeps its place in lists of nodes.
 		OnRename: func(ctx context.Context, cluster, from, to string) {
 			if _, err := w.shared.RenameNode(ctx, cluster, from, to); err != nil {
