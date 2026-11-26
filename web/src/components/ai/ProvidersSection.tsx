@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   addProvider,
+  endpointOf,
   fetchAI,
   fetchModelsFor,
   kindLabel,
@@ -10,6 +11,7 @@ import {
   saveClassifier,
   saveProvider,
   saveProviderKey,
+  strictAPI,
   testProvider,
   tokensText,
   tryProvider,
@@ -109,7 +111,8 @@ export function ProvidersSection({ onToast, initial }: { onToast?: (msg: string)
  */
 export function ClassifierChoice({ ov, onChange, onError, onToast }: { ov: AIOverview; onChange: (o: AIOverview) => void; onError: (e: string) => void; onToast?: (msg: string) => void }) {
   const [busy, setBusy] = useState(false)
-  const choices = ov.providers.filter((p) => p.kind === 'openai' && p.id !== 'default')
+  // What the server takes (checkClassifier): an OpenAI-compatible provider with a default model, on a server that takes vLLM's constrained choice (web-api-cut-7).
+  const choices = ov.providers.filter((p) => p.kind === 'openai' && p.id !== 'default' && !!p.model && !strictAPI(endpointOf(p)))
   const set = async (id: string) => {
     setBusy(true)
     onError('')
@@ -147,7 +150,7 @@ export function ClassifierChoice({ ov, onChange, onError, onToast }: { ov: AIOve
       </span>
       {ov.classifierOff && (
         <span className="rk-t" data-tone="warn" style={{ fontSize: 12.5 }} data-testid="classifier-off">
-          Not used now: {ov.classifierOff}.
+          Not used now: {ov.classifierOff.replace(/\.$/, '')}.
         </span>
       )}
     </div>

@@ -74,3 +74,23 @@ describe('a saved choice no longer among the options (web-api#4, web-components#
     await waitFor(() => expect(calls.find((c) => c.method === 'PUT')).toMatchObject({ url: '/api/v1/ai/classifier', body: { provider: '' } }))
   })
 })
+
+describe('Auto’s classifier’s choices (web-api-cut-7, web-components-cut-9)', () => {
+  it('offers only the providers the server takes, and ends its reason with one full stop', () => {
+    ov = overviewOf(
+      [
+        anthropic,
+        provider({ id: 'a5000', name: 'A5000' }),
+        provider({ id: 'bare', name: 'No model', model: undefined }),
+        provider({ id: 'oai', name: 'OpenAI', endpoint: 'https://api.openai.com:443/v1', resolved: { kind: 'openai', endpoint: 'https://api.openai.com:443/v1' } }),
+        provider({ id: 'own', name: 'OpenAI by default', endpoint: undefined, resolved: { kind: 'openai', endpoint: 'https://api.openai.com/v1' } }),
+        provider({ id: 'az', name: 'Azure', endpoint: 'https://corp.openai.azure.com/openai', resolved: { kind: 'openai' } }),
+      ],
+      { classifier: 'a5000', classifierOff: 'the classifier’s provider cannot be used: no key yet.' },
+    )
+    render(<ClassifierChoice ov={ov} onChange={() => {}} onError={() => {}} />)
+    const box = screen.getByTestId('classifier')
+    expect([...sel(box, 'classifier-provider').options].map((o) => o.value)).toEqual(['', 'a5000'])
+    expect(within(box).getByTestId('classifier-off').textContent).toBe('Not used now: the classifier’s provider cannot be used: no key yet.')
+  })
+})

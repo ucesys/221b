@@ -107,7 +107,7 @@ describe('the Providers section', () => {
 
   it('chooses Auto’s classifier among the OpenAI-compatible providers, or off, saved at once (AI-45)', async () => {
     const two = overview()
-    two.providers.push({ ...two.providers[0]!, id: 'a5000', name: 'A5000', kind: 'openai', model: 'qwen3.8-27b', default: false, usedBy: [] })
+    two.providers.push({ ...two.providers[0]!, id: 'a5000', name: 'A5000', kind: 'openai', model: 'qwen3.8-27b', endpoint: 'http://a5000:8000/v1', resolved: { kind: 'openai', endpoint: 'http://a5000:8000/v1' }, default: false, usedBy: [] })
     let classifier = ''
     vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
       const body = init?.body ? JSON.parse(String(init.body)) : undefined

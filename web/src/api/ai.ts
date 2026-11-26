@@ -81,6 +81,26 @@ export function tieredOf(p?: ProviderView): OfferedModel[] {
   return (p?.offers ?? []).filter((o) => !!o.tier)
 }
 
+/**
+ * Whether an endpoint is an API known to refuse a request argument it does
+ * not know, as the server's sherlock.strictAPI says: OpenAI's and Azure's
+ * (on any port), Google's and Mistral's. Such an API takes no effort and
+ * no classifier's constrained choice (sherlock#7, sherlock#9).
+ */
+export function strictAPI(endpoint?: string): boolean {
+  let h: string
+  try {
+    h = new URL(endpoint || 'https://api.openai.com/v1').hostname.toLowerCase()
+  } catch {
+    return false
+  }
+  const under = (d: string) => h === d || h.endsWith('.' + d)
+  return h === 'api.openai.com' || h.endsWith('.openai.azure.com') || h.endsWith('.cognitiveservices.azure.com') || h.endsWith('.services.ai.azure.com') || under('googleapis.com') || h === 'api.mistral.ai'
+}
+
+/** The endpoint a provider's requests go to: its own, or its kind's (the server's, in `resolved`). */
+export const endpointOf = (p: ProviderView) => p.resolved?.endpoint || p.endpoint
+
 /** A model with its tier: "qwen3.8-27b · standard". */
 export function offeredLabel(o: OfferedModel): string {
   return o.tier ? `${o.model} · ${o.tier}` : o.model
