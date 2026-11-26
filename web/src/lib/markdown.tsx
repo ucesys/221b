@@ -130,7 +130,8 @@ function inline(s: string, link: MarkdownProps['link']): ReactNode {
           </code>
         )
       case 'b':
-        return <strong key={i}>{x.text}</strong>
+        // Bold may hold a link or code: they are read inside it (web-lib-cut-12).
+        return <strong key={i}>{inline(x.text, link)}</strong>
       case 'link': {
         const el = link(x.url, x.text)
         return <Fragment key={i}>{el ?? x.text}</Fragment>

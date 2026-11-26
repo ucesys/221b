@@ -350,6 +350,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **The connection editor reads JSON and minikube kubeconfigs** (P3-05, web-lib#8): it read block YAML line by line, so a JSON kubeconfig (`kubectl config view --raw -o json`) had *no contexts* and Save and Test were refused, and a minikube one's `extensions:` lists made phantom entries (*Context minikube: user minikube on cluster ?.*, the server not filled in, a blank context chip). It now reads the kubeconfig with a YAML parser, as the server does, and a kubeconfig it cannot read or finds no context in is a warning, left to the server's check.
 - **Sizes under 1 MiB no longer read "0Mi"** (web-lib#15): a Secret's or ConfigMap's key between 1 KiB and 512 KiB (nearly every certificate and token) and every S3 backup under 512 KB showed as `0Mi`. Sizes below 1 MiB now read in Ki, and below 1 KiB in bytes.
 - **Numbered steps go on counting after a blank line or a code block** (web-lib#14): in Sherlock's answers, run reports and wiki pages, steps such as *1. Check the logs:* and *2. Restart it:*, each followed by a command block, both read *1.*, and so did items parted by blank lines. A list keeps its first number, and items parted only by blank lines are one list.
+- **Bold around a link or code reads as such** (web-lib-cut-12): in Sherlock's answers and the wiki, `**[web/api-0](…)**` and ``**`kubectl get pods`**`` showed their brackets and backticks inside the bold text.
 
 ### Security
 

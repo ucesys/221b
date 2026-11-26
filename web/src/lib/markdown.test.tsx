@@ -24,6 +24,14 @@ describe('markdown', () => {
     expect([...lists].map((o) => o.getAttribute('start'))).toEqual([null, '2'])
   })
 
+  it('reads a link or code inside bold (web-lib-cut-12)', () => {
+    const { container } = render(<Markdown text={'**[web/api-0](221b://Pod/web/api-0)** and **`kubectl get pods`**'} link={(url, label) => <a href={url}>{label}</a>} code={() => null} />)
+    expect(container.querySelector('strong a')?.getAttribute('href')).toBe('221b://Pod/web/api-0')
+    expect(container.querySelector('strong code')?.textContent).toBe('kubectl get pods')
+    expect(container.textContent).not.toContain('**')
+    expect(container.textContent).not.toContain('`')
+  })
+
   it('runs an unclosed fence to the end, as an answer arrives', () => {
     expect(parseBlocks('Run:\n\n```\nkubectl drain')).toEqual([
       { t: 'p', text: 'Run:' },
