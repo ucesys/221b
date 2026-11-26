@@ -444,6 +444,8 @@ export interface RunQuery {
   /** The runs the person signed in started with Run now or Rebuild now, matched by their sign-in identity (owner-5). */
   by?: 'me'
   limit?: number
+  /** The runs past the first this many (owner-4). */
+  offset?: number
 }
 export function fetchRuns(q: RunQuery = {}, background = false) {
   const p = new URLSearchParams()
@@ -453,6 +455,7 @@ export function fetchRuns(q: RunQuery = {}, background = false) {
   if (q.trigger) p.set('trigger', q.trigger)
   if (q.by) p.set('by', q.by)
   if (q.limit) p.set('limit', String(q.limit))
+  if (q.offset) p.set('offset', String(q.offset))
   const qs = p.toString()
   return call<{ runs: RunBrief[]; total: number }>('/api/v1/runs' + (qs ? '?' + qs : ''), {}, background)
 }

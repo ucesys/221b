@@ -583,9 +583,12 @@ export interface AdminRequest {
 /** What waits for this person, first, then what was decided, newest first. */
 export interface Approvals {
   items: ApprovalRow[]
+  /** How many decisions there are (owner-4); absent from a server before 0.14. */
+  total?: number
 }
 
-export const fetchApprovals = (background = false) => call<Approvals>('/api/v1/admin/approvals', {}, background)
+/** Every decision, not the newest 200 (owner-4): the server's largest page holds them all; a server before 0.14 answers its 200. */
+export const fetchApprovals = (background = false) => call<Approvals>('/api/v1/admin/approvals?limit=5000', {}, background)
 
 /** Approves or rejects a console change that waits for a second SuperAdmin; whoever asked may only reject (withdraw) it. */
 export const decideRequest = (id: string, approve: boolean, comment = '') => call<unknown>(`/api/v1/admin/requests/${encodeURIComponent(id)}/${approve ? 'approve' : 'reject'}`, post({ comment }))

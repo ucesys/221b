@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { apiPath } from '../lib/router'
 import { BACKGROUND, unauthorized } from './auth'
+import { readAllPages } from './paging'
 
 export type RoleId = 'superAdmin' | 'superViewer' | 'admin' | 'viewer'
 
@@ -313,8 +314,10 @@ export interface AuditEvent {
 
 export interface AuditPage {
   events: AuditEvent[]
-  /** How many events are kept, before the filter and the limit. */
+  /** How many events the filters keep, before the page (owner-4); until 0.14, how many are kept. */
   total: number
+  /** How many events are kept, before the filters; absent from a server before 0.14. */
+  kept?: number
   /** Whether events are kept at all (they are, with the settings ConfigMap). */
   stored: boolean
   /** How many events never reached the webhook. */
@@ -323,8 +326,14 @@ export interface AuditPage {
   actions: string[]
 }
 
-/** Every event the console keeps: the server's most, above what it keeps (the newest 2,000). */
-export const fetchAudit = () => request<AuditPage>('GET', '/api/v1/admin/audit?limit=5000')
+/** Every event the console keeps (the newest 2,000), read in the server's pages of at most 5,000 (owner-4). */
+export async function fetchAudit(): Promise<AuditPage> {
+  const { first, rows } = await readAllPages(
+    (offset) => request<AuditPage>('GET', `/api/v1/admin/audit?limit=5000${offset ? `&offset=${offset}` : ''}`),
+    (p) => p.events,
+  )
+  return { ...first, events: rows, kept: first.kept ?? first.total }
+}
 
 /** The events with the words, each somewhere in them, of an action or its family and an outcome: as the server's filter. */
 export function filterAudit(events: AuditEvent[], f: { q: string; action: string; outcome: string }): AuditEvent[] {

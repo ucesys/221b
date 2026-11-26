@@ -82,7 +82,7 @@ describe('AIOps › Runs', () => {
     expect(rows[0]!.textContent).toContain('$0.31')
     expect(rows[1]!.textContent).toContain('Budget spent')
     expect(rows[1]!.textContent).toContain('budget of $10.00 is spent')
-    expect(api.fetchRuns).toHaveBeenLastCalledWith({ status: '', limit: 200 }, false)
+    expect(api.fetchRuns).toHaveBeenLastCalledWith({ status: '', limit: 500, offset: 0 }, false)
   })
 
   // --- Started by (owner-5): in the address, in place of "Jobs I set" ---
@@ -94,18 +94,18 @@ describe('AIOps › Runs', () => {
     const box = screen.getByTestId('runs-started-by') as HTMLSelectElement
     expect(box.value).toBe('me')
     expect([...box.options].map((o) => o.text)).toEqual(['Started by anyone', 'Started by me', 'Started by a schedule', 'Started by an event'])
-    expect(api.fetchRuns).toHaveBeenLastCalledWith({ status: '', by: 'me', limit: 200 }, false)
+    expect(api.fetchRuns).toHaveBeenLastCalledWith({ status: '', by: 'me', limit: 500, offset: 0 }, false)
     fireEvent.change(box, { target: { value: 'schedule' } })
     expect(window.location.hash).toBe('#/aiops/jobs/runs?by=schedule')
     fireEvent.click((await screen.findAllByTestId('run-row'))[0]!)
     expect(window.location.hash).toBe('#/aiops/jobs/runs/run-12?by=me')
     cleanup()
     render(<RunsTab route={at('event')} />)
-    await waitFor(() => expect(api.fetchRuns).toHaveBeenLastCalledWith({ status: '', trigger: 'event', limit: 200 }, false))
+    await waitFor(() => expect(api.fetchRuns).toHaveBeenLastCalledWith({ status: '', trigger: 'event', limit: 500, offset: 0 }, false))
     cleanup()
     // An unknown choice in an old or hand-made link is Anyone.
     render(<RunsTab route={at('jobs-i-set')} />)
-    await waitFor(() => expect(api.fetchRuns).toHaveBeenLastCalledWith({ status: '', limit: 200 }, false))
+    await waitFor(() => expect(api.fetchRuns).toHaveBeenLastCalledWith({ status: '', limit: 500, offset: 0 }, false))
     expect((screen.getByTestId('runs-started-by') as HTMLSelectElement).value).toBe('')
   })
 
@@ -252,7 +252,7 @@ describe('AIOps › Runs', () => {
     })
     render(<RunsTab route={route()} />)
     const rows = await screen.findAllByTestId('run-row')
-    expect(screen.getByTestId('runs-table').querySelector('thead')!.textContent!.replace(/[↑↓]/g, '')).toBe('StartedEndedJobModelEffortStarted byStatusHealthResultCost')
+    expect([...screen.getByTestId('runs-table').querySelectorAll('[role="columnheader"]')].map((h) => h.textContent!.replace(/[↑↓]/g, '')).join('')).toBe('StartedEndedJobModelEffortStarted byStatusHealthResultCost')
     const status = (i: number) => within(rows[i]!).getByTestId('run-status-cell')
     const health = (i: number) => within(rows[i]!).queryByTestId('run-health-cell')
     expect(status(0).textContent).toBe('Done · 2 critical')
@@ -375,7 +375,7 @@ describe('AIOps › Runs since wave 6c (CF-33, CF-39, CF-40)', () => {
     expect(within(detail).queryByTestId('run-cost')).toBeNull()
     expect(within(detail).getByTestId('run-tokens').textContent).toBe('5,200 in, 800 out')
     const table = screen.getByTestId('runs-table')
-    expect([...table.querySelectorAll('th')].map((h) => h.textContent)).not.toContain('Cost')
+    expect([...table.querySelectorAll('[role="columnheader"]')].map((h) => h.textContent)).not.toContain('Cost')
     expect(table.textContent).not.toContain('$')
     expect(detail.textContent).not.toContain('$')
   })
@@ -424,5 +424,43 @@ describe('the Runs table’s column hints (web-components-cut-6)', () => {
     render(<RunsTab route={route()} />)
     const head = await within(await screen.findByTestId('runs-table')).findByRole('button', { name: /^Effort/ })
     expect(head.getAttribute('title')).toBe('Sort by effort\n\nThe highest effort a step ran at, and why Auto picked it')
+  })
+})
+
+// owner-4: the Runs tab asked for the newest 200 of the 400 runs kept, so
+// runs 201 to 400 could not be reached. It now reads every page the server
+// gives (?offset=) and pages them 50 at a time, the oldest on the last page.
+describe('every run kept, paged (owner-4)', () => {
+  beforeAll(() => {
+    Element.prototype.scrollTo = () => {}
+  })
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+    vi.unstubAllGlobals()
+  })
+  it('reads all 400 runs in the server’s pages and reaches the oldest', async () => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+        unobserve() {}
+      },
+    )
+    window.history.replaceState(null, '', '#/aiops/jobs/runs')
+    const all = Array.from({ length: 400 }, (_, i) => ({ ...brief, id: `run-${400 - i}`, label: `Run ${400 - i}`, started: new Date(Date.UTC(2026, 10, 20) - i * 60_000).toISOString() }))
+    // The server's pages of at most 300 here, to see the second asked for.
+    vi.mocked(api.fetchRuns).mockImplementation((q) => Promise.resolve({ runs: all.slice(q?.offset ?? 0, (q?.offset ?? 0) + 300), total: all.length }))
+    render(<RunsTab route={route()} />)
+    await waitFor(() => expect(screen.getByTestId('pager-range').textContent).toBe('1–50 of 400'))
+    expect(vi.mocked(api.fetchRuns).mock.calls.map((c) => c[0]?.offset ?? 0)).toEqual([0, 300])
+    expect(screen.getAllByTestId('run-row')).toHaveLength(50)
+    // Newest first, whatever an earlier test left the sort at.
+    const started = () => screen.getByTestId('runs-table').querySelector('[role="columnheader"][aria-colindex="1"]')!
+    while (started().getAttribute('aria-sort') !== 'descending') fireEvent.click(within(started() as HTMLElement).getByRole('button'))
+    fireEvent.click(screen.getByTestId('pager-last'))
+    expect(screen.getByTestId('pager-range').textContent).toBe('351–400 of 400')
+    expect(screen.getByTestId('runs-table').textContent).toContain('Run 1')
   })
 })

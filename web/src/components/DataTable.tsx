@@ -24,6 +24,8 @@ interface Props<R> {
   empty: string
   /** A data attribute on each row, for tests: data-<rowAttr>=key. */
   rowAttr?: string
+  /** A data-testid on each row, for a table that had one on its rows before it was a DataTable. */
+  rowTestId?: string
   /** A fixed row height in px; rows must not wrap. */
   rowHeight?: number
   /** Rendered after the rows, inside the card. */
@@ -138,6 +140,7 @@ const Row = memo(function Row<R>({
   onJump,
   now,
   rowAttr,
+  rowTestId,
   style,
   highlighted = false,
 }: {
@@ -152,9 +155,11 @@ const Row = memo(function Row<R>({
   onJump: (edge: 'first' | 'last') => void
   now: number
   rowAttr?: string
+  rowTestId?: string
   style?: React.CSSProperties
 }) {
   const attrs: Record<string, string> = rowAttr ? { [`data-${rowAttr}`]: rowKey } : {}
+  if (rowTestId) attrs['data-testid'] = rowTestId
   return (
     <div
       className="rk-gr"
@@ -240,6 +245,7 @@ const Row = memo(function Row<R>({
   onJump: (edge: 'first' | 'last') => void
   now: number
   rowAttr?: string
+  rowTestId?: string
   style?: React.CSSProperties
   highlighted?: boolean
 }) => ReactNode
@@ -251,7 +257,7 @@ const Row = memo(function Row<R>({
  * paged (owner-4): the rows are sorted and filtered first, and a page is a
  * slice of them. Only the rows in view are rendered.
  */
-export function DataTable<R>({ label, rows, cols, rowKey, rowLabel, sort, onSort, selected = null, onOpen, compact = false, now, empty, rowAttr, rowHeight = 37, footer, pageKeys = DEFAULT_PAGE_KEYS }: Props<R>) {
+export function DataTable<R>({ label, rows, cols, rowKey, rowLabel, sort, onSort, selected = null, onOpen, compact = false, now, empty, rowAttr, rowTestId, rowHeight = 37, footer, pageKeys = DEFAULT_PAGE_KEYS }: Props<R>) {
   const container = useRef<HTMLDivElement>(null)
   const { template, minWidth } = useMemo(() => gridTemplate(cols, compact), [cols, compact])
   const route = useRoute()
@@ -430,6 +436,7 @@ export function DataTable<R>({ label, rows, cols, rowKey, rowLabel, sort, onSort
                 onJump={jump}
                 now={now}
                 rowAttr={rowAttr}
+                rowTestId={rowTestId}
                 style={{ height: rowHeight }}
                 highlighted={k === hlKey}
               />
