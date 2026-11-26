@@ -95,6 +95,10 @@ describe('alerts', () => {
     expect(badgeOf(rows)).toEqual({ count: 4, tone: 'err' })
     expect(badgeOf([oom])).toEqual({ count: 0, tone: 'muted' })
     expect(badgeOf([pending])).toEqual({ count: 1, tone: 'warn' })
+    // web-lib-cut-17: a Lost claim is an error, red as its banner is; acknowledged, it is not.
+    const lost = { ...pending, key: 'pvc:web/data', kind: 'pvc', severity: 'error', name: 'data', status: 'Lost' } as AlertRow
+    expect(badgeOf([lost])).toEqual({ count: 1, tone: 'err' })
+    expect(badgeOf([{ ...lost, ack: { by: 'ann', at: ago(1) } } as AlertRow])).toEqual({ count: 1, tone: 'warn' })
   })
 
   it('puts each pod under the node it runs on, the most pressing group first', () => {

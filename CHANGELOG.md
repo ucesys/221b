@@ -370,6 +370,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **Sherlock keeps a table that is still on screen when another of its id closes** (web-lib-cut-9): with two tables of one id mounted, the later one's going took the earlier one out of what Sherlock could read and drive.
 - **Undo from Sherlock's own window marks the answer undone there** (P6U-10, web-lib-cut-10): the main window put the view back, and the pop-out window still offered *Undo* on that answer.
 - **Show in 221B from Sherlock's own window waits while the main window makes the changes** (SR-15, web-lib-cut-11): it gave up after 8 seconds and said no window answered, though the main window was still making them, each waiting up to 3 seconds for its table. The main window now says at once that it has them, and the pop-out then waits for them to be made.
+- **The Alerts badge is red for a Lost claim** (web-lib-cut-17): a volume with errors made its banner and the tab's name red, while the badge stayed amber.
 
 ### Security
 

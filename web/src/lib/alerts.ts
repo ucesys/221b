@@ -203,7 +203,8 @@ export function badgeOf(rows: AlertRow[]): { count: number; tone: string } {
   for (const r of rows) {
     if (!isActive(r)) continue
     count++
-    if (!r.ack && ((r.kind === 'pod' && r.severity === 'failed') || (r.kind === 'node' && r.severity === 'error'))) err = true
+    // A volume with errors (a Lost claim) is red too, as its banner and the tab's name are (web-lib-cut-17).
+    if (!r.ack && ((r.kind === 'pod' && r.severity === 'failed') || ((r.kind === 'node' || r.kind === 'pvc') && r.severity === 'error'))) err = true
   }
   return { count, tone: err ? 'err' : count ? 'warn' : 'muted' }
 }
