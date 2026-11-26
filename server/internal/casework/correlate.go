@@ -202,22 +202,25 @@ func (s *Service) sameCause(ctx context.Context, c caseInfo, refs []string, root
 			out = append(out, caseID(n))
 		}
 	}
+	// The root first, so that more than maxSameCause others never crowd
+	// it out.
+	rootID, self := "", false
+	if n, ok := number(root); ok {
+		switch {
+		case n == c.Number:
+			self = true
+		case open[n]:
+			add(n)
+			rootID = caseID(n)
+		}
+	}
 	for _, ref := range refs {
 		if n, ok := number(ref); ok {
 			add(n)
 		}
 	}
-	rootID := ""
-	if n, ok := number(root); ok {
-		switch {
-		case n == c.Number && len(out) > 0:
-			rootID = caseID(n)
-		case open[n]:
-			add(n)
-			if slices.Contains(out, caseID(n)) {
-				rootID = caseID(n)
-			}
-		}
+	if self && len(out) > 0 {
+		rootID = caseID(c.Number)
 	}
 	return out, rootID
 }

@@ -3,6 +3,8 @@ package casework
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -91,5 +93,31 @@ func TestMergingAnAgentFoundCaseCountsADuplicate(t *testing.T) {
 	}
 	if set, _ := w.svc.Settings(ctx); set.DuplicatesOfAgentCases != 1 {
 		t.Errorf("a person's case merged counted: %d", set.DuplicatesOfAgentCases)
+	}
+}
+
+// An analysis that names more than ten cases as sharing the cause keeps
+// the root it names (CF-118, casework#11): the suggestion is to merge into
+// the root, not into the first of the others.
+func TestTheRootIsKeptAmongManySameCauseCases(t *testing.T) {
+	w := setup(t)
+	ctx := context.Background()
+	for i := 1; i <= 14; i++ {
+		if _, err := w.svc.Create(ctx, NewCase{Title: fmt.Sprintf("case %d", i), Cluster: "prod"}, olivia); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var refs []string
+	for i := 2; i <= 12; i++ {
+		refs = append(refs, fmt.Sprintf("C-%d", i))
+	}
+	refs = append(refs, "C-13")
+	same, root := w.svc.sameCause(ctx, caseInfo{Number: 14, Cluster: "prod"}, refs, "C-13")
+	if root != "C-13" || len(same) != maxSameCause || !slices.Contains(same, "C-13") {
+		t.Fatalf("same cause %v, root %q", same, root)
+	}
+	// The case itself as the root, with others named: it stays the root.
+	if same, root = w.svc.sameCause(ctx, caseInfo{Number: 14, Cluster: "prod"}, refs, "C-14"); root != "C-14" || len(same) != maxSameCause {
+		t.Errorf("itself as the root: %v, %q", same, root)
 	}
 }
