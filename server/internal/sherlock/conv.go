@@ -541,7 +541,7 @@ func (s *Service) Ask(q Question) (*Conversation, error) {
 	}
 	c.msgs = append(c.msgs, question)
 	c.seq++
-	ans := &Msg{ID: c.seq, Role: "sherlock", Status: "thinking", At: now, Model: a.Model, Effort: a.Effort}
+	ans := &Msg{ID: c.seq, Role: "sherlock", Status: "thinking", At: now, Model: a.Model, Effort: s.clientOf(&a).EffortSent(a.Model, a.Effort)}
 	if a.ID != SherlockID {
 		ans.Agent = a.ID
 	}
@@ -1072,7 +1072,7 @@ func (s *Service) pick(ctx context.Context, c *Conversation, ans *Msg, q Questio
 	applyChoice(a, ch)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	ans.Model, ans.Effort, ans.PickBy, ans.PickWhy, ans.PickCostUSD, ans.MovedUpFrom = a.Model, a.Effort, ch.By, ch.Why, ch.CostUSD, ch.MovedUpFrom
+	ans.Model, ans.Effort, ans.PickBy, ans.PickWhy, ans.PickCostUSD, ans.MovedUpFrom = a.Model, s.clientOf(a).EffortSent(a.Model, a.Effort), ch.By, ch.Why, ch.CostUSD, ch.MovedUpFrom
 	// Stopped, or started over (Reset cancels the answer under the lock),
 	// while the classifier was asked: the history is no longer this
 	// answer's (sherlock#8).

@@ -31,6 +31,11 @@ func autoSettings(set AgentSettings, p Provider, model string) auto.Settings {
 	if s.Model != auto.Auto || s.Ladder.Empty() {
 		s.Model = model
 	}
+	// An effort no request of the provider carries is not picked: it is
+	// the model's own (sherlock#14).
+	if s.Effort == auto.Auto && !sherlock.CarriesEffort(p.Provider.Normalized("")) {
+		s.Effort = ""
+	}
 	return s
 }
 

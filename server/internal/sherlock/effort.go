@@ -260,6 +260,42 @@ func strictAPI(base string) bool {
 	return h == "googleapis.com" || strings.HasSuffix(h, ".googleapis.com") || h == "api.mistral.ai"
 }
 
+// CarriesEffort says a provider's requests can carry an effort at all:
+// not Amazon Bedrock's Converse, nor an OpenAI-compatible API that
+// refuses the chat template's arguments (strictAPI).
+func CarriesEffort(p Provider) bool {
+	switch p.Kind {
+	case KindBedrock:
+		return false
+	case KindOpenAI:
+		return !strictAPI(p.Endpoint)
+	}
+	return true
+}
+
+// EffortSent is the effort a request of a model at a level carries on
+// the client's provider, as an answer records it (sherlock#14): the
+// nearest level a Claude model takes, none for one that takes none; the
+// level on an OpenAI-compatible server that reads the chat template's
+// arguments; none on Bedrock, OpenAI's and Azure's APIs, or a server that
+// refused them.
+func (c *Client) EffortSent(model, level string) string {
+	if level == "" {
+		return ""
+	}
+	p := c.provider()
+	switch {
+	case !CarriesEffort(p):
+		return ""
+	case p.Kind == KindOpenAI:
+		if c.refusesKwargs(p.Endpoint) || !slices.Contains(effortLevels, level) {
+			return ""
+		}
+		return level
+	}
+	return EffortFor(model, level)
+}
+
 // TakesChoice says an OpenAI-compatible endpoint may be Auto's
 // classifier: one that takes vLLM's constrained choice (structured_outputs)
 // and the chat template's arguments ChooseOne sends. OpenAI's own API,

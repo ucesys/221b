@@ -239,6 +239,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **The diagnosis written before a view call is kept however the answer ends** (AI-51, sherlock#12): it was kept only when the answer ended with a round of no calls; at the round limit, a cap, a broken stream or a stop the answer was the last round's line (*Opened the nodes.*).
 - **Text before a read of the person's view no longer heads the answer** (AI-51, sherlock#13): *Let me check which node you have open.* written before `view_state` was kept as the answer's lead, as if it were the answer before a view change.
 - **An agent's audit record lists only the tools it called** (AI-52, sherlock#15): a job's Auditor that handed a crash loop to the Troubleshooter was recorded with the Troubleshooter's reads too (*tools [hand_over, get_pod, list_events]*), so both agents were credited with them.
+- **Answers, hand-overs and runs record the effort that was sent** (AI-48, sherlock#14): they recorded the level set or picked, though Bedrock is sent none, a model without effort gets none and a level a model lacks is sent lower (`xhigh` as `high` on Opus 4.6); and under Auto on Bedrock the classifier was paid for a level that was thrown away. The record now says what the requests carried, and an effort no request carries is not picked.
 
 ### Security
 

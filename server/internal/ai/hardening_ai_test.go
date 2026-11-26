@@ -572,3 +572,22 @@ func TestAnAgentsRecordListsItsOwnTools(t *testing.T) {
 		t.Fatalf("no record of the Troubleshooter: %s", w.audit.String())
 	}
 }
+
+// sherlock#14: an effort left to Auto on a provider that carries no
+// effort (Amazon Bedrock) is not picked: with its model fixed the agent
+// has nothing left to Auto, and no classifier is asked for it.
+func TestNoEffortIsPickedWhereNoneIsSent(t *testing.T) {
+	w := setup(t, nil)
+	ctx := context.Background()
+	p := Provider{ID: "br", Name: "Bedrock", Provider: sherlock.Provider{Kind: sherlock.KindBedrock, Region: "us-east-1"}, Model: "anthropic.claude-opus-5-5"}
+	if err := w.ai.SaveProvider(ctx, p, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.ai.SaveAgent(ctx, Auditor, AgentChange{AgentSettings: AgentSettings{Provider: "br", Effort: auto.Auto}}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := w.ai.Agent(Auditor, sherlock.Question{})
+	if err != nil || a.Auto != nil || a.Effort != "" {
+		t.Fatalf("on Bedrock: at %q, chooser %v: %v", a.Effort, a.Auto != nil, err)
+	}
+}

@@ -396,3 +396,29 @@ func TestTextBeforeAViewStateReadIsNotTheLead(t *testing.T) {
 		t.Fatalf("the line before view_state leads the answer: %q", got)
 	}
 }
+
+// sherlock#14: an answer records the effort its requests carried: the
+// nearest level its model takes, none for a model that takes none.
+func TestAnAnswerRecordsTheEffortSent(t *testing.T) {
+	w := newEffortWorld(t, Options{})
+	w.set(Agent{ID: SherlockID, Name: "Sherlock", Model: "claude-opus-4-6", Effort: "xhigh"})
+	if a, last := w.ask(t, "Is pod web/api-0 ready?"); a.Effort != "high" || last.OutputConfig == nil || last.OutputConfig.Effort != "high" {
+		t.Fatalf("xhigh on Opus 4.6: recorded %q", a.Effort)
+	}
+	w.set(Agent{ID: SherlockID, Name: "Sherlock", Model: "claude-haiku-4-5", Effort: "high"})
+	if a, _ := w.ask(t, "And now?"); a.Effort != "" {
+		t.Fatalf("high on Haiku 4.5, which takes none: recorded %q", a.Effort)
+	}
+	c := &Client{Provider: func() Provider { return Provider{Kind: KindBedrock, Region: "us-east-1"} }}
+	if e := c.EffortSent("anthropic.claude-opus-5-5", "high"); e != "" {
+		t.Fatalf("Bedrock: %q", e)
+	}
+	oa := &Client{Provider: func() Provider { return Provider{Kind: KindOpenAI} }}
+	if e := oa.EffortSent("gpt-5", "high"); e != "" || CarriesEffort(oa.provider()) {
+		t.Fatalf("OpenAI's API: %q", e)
+	}
+	vl := &Client{Provider: func() Provider { return Provider{Kind: KindOpenAI, Endpoint: "https://vllm.example.com/v1"} }}
+	if e := vl.EffortSent("qwen", "low"); e != "low" || !CarriesEffort(vl.provider()) {
+		t.Fatalf("vLLM: %q", e)
+	}
+}

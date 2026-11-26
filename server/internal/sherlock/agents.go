@@ -669,7 +669,7 @@ func (s *Service) handOver(ctx context.Context, from *Agent, q Question, r *run,
 	// what its pick cost.
 	pickCost := 0.0
 	hand := func() *Hand {
-		h := &Hand{From: from.ID, FromName: from.Name, To: to.ID, ToName: to.Name, Task: task, Status: "running", Model: to.Model, Effort: to.Effort, PickCostUSD: pickCost}
+		h := &Hand{From: from.ID, FromName: from.Name, To: to.ID, ToName: to.Name, Task: task, Status: "running", Model: to.Model, Effort: s.clientOf(&to).EffortSent(to.Model, to.Effort), PickCostUSD: pickCost}
 		r.lock()
 		defer r.unlock()
 		if r.seq != nil {
@@ -877,7 +877,7 @@ func lastRound(history []Message, round, maxRounds int) []Message {
 // replay's; a question's own answer runs in Service.answer. Progress
 // shows in h when given.
 func (s *Service) loop(ctx context.Context, a *Agent, q Question, task string, r *run, h *Hand) RunResult {
-	out := RunResult{Model: a.Model, Effort: a.Effort, PickBy: a.PickBy, PickWhy: a.PickWhy}
+	out := RunResult{Model: a.Model, Effort: s.clientOf(a).EffortSent(a.Model, a.Effort), PickBy: a.PickBy, PickWhy: a.PickWhy}
 	defs := defsFor(a, q.Tools, r.chain.depth())
 	if n := len(defs); n > 0 {
 		defs[n-1].CacheControl = &CacheControl{Type: "ephemeral"}
