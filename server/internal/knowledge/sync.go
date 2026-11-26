@@ -536,11 +536,7 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 // excerpt is emptied instead of written; had says an excerpt is in the
 // wiki. manifestMu is held.
 func keepRemoved(now *Manifest, goneAtStart map[string]bool, m *Manifest, writes []Change, had func(path string) bool) []Change {
-	for key, cur := range now.Items {
-		st := m.Items[key]
-		if !cur.Gone || goneAtStart[key] || st == nil || st.Gone {
-			continue
-		}
+	gone := func(key string, st *ItemState) {
 		p := excerptPath(key)
 		written := false
 		writes = slices.DeleteFunc(writes, func(c Change) bool {
@@ -551,6 +547,27 @@ func keepRemoved(now *Manifest, goneAtStart map[string]bool, m *Manifest, writes
 		if written || had(p) {
 			b, _ := json.Marshal(Excerpt{Key: key, Chunks: []string{}})
 			writes = append(writes, Change{Path: p, Body: b})
+		}
+	}
+	removed := map[string]bool{}
+	for key, cur := range now.Items {
+		st := m.Items[key]
+		if !cur.Gone || goneAtStart[key] || st == nil {
+			continue
+		}
+		if cur.Of == "" {
+			removed[key] = true
+		}
+		if !st.Gone {
+			gone(key, st)
+		}
+	}
+	// The sections of a document removed while it ran, also those the
+	// sync's read of a new version made, which the wiki's manifest has
+	// never held (knowledge#7).
+	for key, st := range m.Items {
+		if st.Of != "" && !st.Gone && removed[itemKey(st.Source, st.Of)] {
+			gone(key, st)
 		}
 	}
 	return writes

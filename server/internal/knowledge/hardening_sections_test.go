@@ -59,3 +59,35 @@ func found(hits []Hit, word string) bool {
 	}
 	return false
 }
+
+// knowledge#7: a document removed while a sync reads its new, long
+// version is gone with every section that version added: none is
+// written live, listed nowhere, nor searched.
+func TestARemovalDuringASyncTakesTheNewSections(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.s.Add(ctx, admin, AddInput{Kind: AddDocument, Name: "guide.md", Data: []byte("# Guide\n\nShort.")}); err != nil {
+		t.Fatal(err)
+	}
+	f.s.Wait()
+	started, release := holdOn(f, "added:guide.md#")
+	long := "# Guide\n\n## One\n\nThe zebrafish rotation.\n\n" + prose("one", 30<<10) + "## Two\n\n" + prose("two", 30<<10)
+	if _, err := f.s.Add(ctx, admin, AddInput{Kind: AddDocument, Name: "guide.md", Data: []byte(long)}); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, started, "the sync's draft of the long version")
+	if _, err := f.s.RemoveUpload(ctx, admin, AddedSourceID, "guide.md"); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	f.s.Wait()
+	if found(f.s.Search("zebrafish rotation", "excerpt", 6), "zebrafish") {
+		t.Fatal("a section of the removed document is searched")
+	}
+	f.s.mu.RLock()
+	defer f.s.mu.RUnlock()
+	for k, st := range f.s.manifest.Items {
+		if st.Of == "guide.md" && !st.Gone {
+			t.Fatalf("a section of the removed document is live: %s", k)
+		}
+	}
+}
