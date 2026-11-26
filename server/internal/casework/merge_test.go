@@ -324,3 +324,39 @@ func TestAMergedCaseHandsOnTheAlertsItCoveredByObject(t *testing.T) {
 		t.Errorf("the target's alerts %v", got)
 	}
 }
+
+// A merged case reopened takes back the alerts its merge moved (CF-119,
+// casework#14): the target no longer holds or covers them, and both
+// histories say so; alerts the target held of its own stay there.
+func TestAReopenedMergedCaseTakesBackItsAlerts(t *testing.T) {
+	w, node, pod := mergeWorld(t)
+	ctx := context.Background()
+	w.fill(t, node.Number, 2)
+	if _, err := w.svc.Merge(ctx, pod.ID, MergeInput{Into: node.ID}, olivia); err != nil {
+		t.Fatal(err)
+	}
+	if got := signalKeys(w.get(t, node.ID)); len(got) != 3 {
+		t.Fatalf("the target after the merge %v", got)
+	}
+	r, err := w.svc.Reopen(ctx, pod.ID, "Not the node after all.", olivia)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := signalKeys(r); len(got) != 1 || got[0] != "pod:shop/app-3" || r.SignalCount != 1 || r.MergedInto != "" {
+		t.Fatalf("the reopened case %v %+v", got, r.Brief)
+	}
+	tg := w.get(t, node.ID)
+	if got := signalKeys(tg); len(got) != 2 || slices.Contains(got, "pod:shop/app-3") {
+		t.Errorf("the target keeps %v", got)
+	}
+	covers, _ := w.svc.AlertCovers(ctx, "prod")
+	if got := numbers(covers.For("pod:shop/app-3", "shop/Pod/app-3")); len(got) != 1 || got[0] != pod.Number {
+		t.Errorf("covered by %v", got)
+	}
+	if last := tg.History[len(tg.History)-1].What; last != "C-2 was reopened: its 1 alert moved back to it" {
+		t.Errorf("the target's history %q", last)
+	}
+	if last := r.History[len(r.History)-1].What; last != "Reopened: Not the node after all.; its 1 alert moved back from C-1" {
+		t.Errorf("its history %q", last)
+	}
+}

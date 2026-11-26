@@ -752,6 +752,51 @@ func (tx *Tx) Merge(r, target *Case, by Person, explanation string, own ...Signa
 	return held + len(fresh), nil
 }
 
+// Unmerge moves back to a merged case about to be reopened the alerts
+// its merge moved to the target (casework#14); it says how many, and the
+// target's number. Call it before ReopenCase, which forgets the target.
+func (tx *Tx) Unmerge(r *Case) (int, int) { return tx.st.unmerge(r, tx.now) }
+
+// unmerge is Unmerge: the alerts the target holds "merged from C-n" go
+// back to C-n (as many as it keeps), and the target notes it. r is saved
+// before the target, so a save that fails between leaves an alert on
+// both, never on neither.
+func (st *state) unmerge(r *Case, now time.Time) (int, int) {
+	t := r.MergedInto
+	if t == 0 {
+		return 0, 0
+	}
+	o := st.report(t)
+	if o == nil {
+		return 0, t
+	}
+	why := fmt.Sprintf("merged from C-%d", r.Number)
+	var keep []Signal
+	back := 0
+	for _, g := range o.Signals {
+		if g.Why == why && !r.HasSignal(g.Cluster, g.Key) && len(r.Signals) < MaxSignals {
+			g.Why, g.At = fmt.Sprintf("moved back from C-%d", t), now
+			r.Signals = append(r.Signals, g)
+			back++
+			continue
+		}
+		keep = append(keep, g)
+	}
+	if back == 0 {
+		return 0, t
+	}
+	o.Signals, o.Updated = keep, now
+	alerts := "alerts"
+	if back == 1 {
+		alerts = "alert"
+	}
+	_ = addMessage(o, Message{At: now, Kind: FromSystem, Internal: true, Text: fmt.Sprintf("C-%d was reopened: %d %s merged from it moved back to it.", r.Number, back, alerts)})
+	if !slices.Contains(st.first, r.Number) {
+		st.first = append(st.first, r.Number)
+	}
+	return back, t
+}
+
 // LinkKnown closes r as a known issue a person chose: an agent-found
 // case's key is added to it, so its repeats are recorded there.
 func (tx *Tx) LinkKnown(r *Case, k *KnownIssue, by Person) {

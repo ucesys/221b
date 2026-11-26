@@ -985,10 +985,13 @@ func (s *Service) Reopen(ctx context.Context, id, reason string, c Caller) (View
 		ex = v.Case.Exception
 	}
 	p := c.issue().Person
+	back, from := 0, 0
 	r, err := s.apply(ctx, n, c.actor(), func(tx *issues.Tx, r *issues.Case) error {
 		if r.Status.Open() {
 			return fmt.Errorf("%w: %s is still open", issues.ErrInvalid, caseID(n))
 		}
+		// A merged case takes back the alerts its merge moved (casework#14).
+		back, from = tx.Unmerge(r)
 		issues.ReopenCase(r, tx.Now())
 		return tx.Note(r, p, "Reopened: "+reason, true)
 	})
@@ -1003,6 +1006,11 @@ func (s *Service) Reopen(ctx context.Context, id, reason string, c Caller) (View
 	what := "Reopened: " + reason
 	if ex != "" {
 		what += "; the exception " + ex + " is removed"
+	}
+	if back > 0 {
+		alerts := fmt.Sprintf("%d %s", back, plural(back, "alert", "alerts"))
+		what += fmt.Sprintf("; its %s moved back from %s", alerts, caseID(from))
+		s.note(ctx, from, Event{At: s.now(), What: fmt.Sprintf("%s was reopened: its %s moved back to it", caseID(n), alerts), By: c.actor()})
 	}
 	s.note(ctx, n, Event{At: s.now(), What: what, By: c.actor()})
 	s.tellBy(n, c, "reopened it, now "+shownStatus(r))
