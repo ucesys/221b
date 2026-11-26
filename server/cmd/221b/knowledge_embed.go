@@ -13,7 +13,6 @@ import (
 
 	"github.com/ucesys/221b/server/internal/ai"
 	"github.com/ucesys/221b/server/internal/knowledge"
-	"github.com/ucesys/221b/server/internal/sherlock"
 )
 
 // knowledgeEmbedder embeds the knowledge search's passages and queries
@@ -34,11 +33,8 @@ func (e knowledgeEmbedder) Providers(ctx context.Context) []knowledge.EmbeddingP
 	if e.ai == nil {
 		return out
 	}
-	for _, p := range e.ai.View(ctx).Providers {
-		if p.Resolved.Kind != sherlock.KindOpenAI {
-			continue
-		}
-		out = append(out, knowledge.EmbeddingProvider{ID: p.ID, Name: p.Name, Endpoint: p.Resolved.Endpoint})
+	for _, p := range e.ai.EmbeddingProviders(ctx) {
+		out = append(out, knowledge.EmbeddingProvider{ID: p.ID, Name: p.Name, Endpoint: p.Endpoint})
 	}
 	return out
 }

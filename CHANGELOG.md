@@ -261,6 +261,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **The 80 % database warning follows the data claim's size from the next start** (KN-58, cmd-221b#13, deploy#2's console side): the console reads the capacity the cluster reports for the bundled database's claim at each start, so an expansion counts before the next upgrade; and a mistyped size (`500m`, one byte, made the warning permanent; `-10Gi` a negative size; `100E` none) is now not known, and logged.
 
 - **The knowledge search's embeddings count in Spend and keep to the limits** (KN-55, cmd-221b#9). Embedding the passages and each search's query checked only that the provider was OpenAI-compatible: none of it showed in Spend or counted toward the provider's daily or monthly limit, and a provider without its credential was called anyway. Each request is now refused while the provider cannot be used or a limit is reached, and counted on the provider's share of Spend.
+- **Administration › AI › Knowledge no longer builds the whole AI overview at each reload** (KN-55, cmd-221b#14): listing the providers an embedding model may be chosen on resolved every agent, measured each one's footprint and read the spend, every 3 seconds per open tab while a sync ran. It now reads the providers alone.
 
 ### Security
 

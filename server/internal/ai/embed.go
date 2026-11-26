@@ -87,3 +87,26 @@ func (s *Service) Embed(ctx context.Context, id, model string, texts []string) (
 	}
 	return vecs, err
 }
+
+// EmbeddingProviders are the providers an embedding model may be chosen
+// on: the OpenAI-compatible ones, the default provider first, each with
+// its endpoint as resolved. It reads the providers alone, not the whole
+// overview (View): Administration › AI › Knowledge asks for them at every
+// reload, every 3 s while a sync runs (cmd-221b#14).
+func (s *Service) EmbeddingProviders(ctx context.Context) []Provider {
+	snap := s.read(ctx)
+	list := snap.providers.List
+	if !snap.providers.DefaultRemoved {
+		list = append([]Provider{s.defaultProvider(snap)}, list...)
+	}
+	var out []Provider
+	for _, p := range list {
+		r := p.Provider.Normalized(s.opts.DefaultURL)
+		if r.Kind != sherlock.KindOpenAI {
+			continue
+		}
+		p.Provider = r
+		out = append(out, p)
+	}
+	return out
+}

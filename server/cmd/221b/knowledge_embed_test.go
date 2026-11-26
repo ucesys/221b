@@ -163,3 +163,44 @@ func TestEmbeddingsAreCountedAndKeepToTheLimits(t *testing.T) {
 		t.Fatal("a provider without its credential was asked")
 	}
 }
+
+// countingKV counts its reads.
+type countingKV struct {
+	kv.Memory
+	mu    sync.Mutex
+	loads int
+}
+
+func (c *countingKV) LoadKey(ctx context.Context, key string) ([]byte, string, error) {
+	c.mu.Lock()
+	c.loads++
+	c.mu.Unlock()
+	return c.Memory.LoadKey(ctx, key)
+}
+
+func (c *countingKV) reads() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.loads
+}
+
+// cmd-221b#14: listing the providers an embedding model may be chosen on
+// (every GET /api/v1/knowledge, every 3 s while a sync runs) reads the
+// providers alone: not the whole AI overview, whose agents' resolutions,
+// footprints and spend it threw away. Each listed provider is
+// OpenAI-compatible, with its endpoint as resolved.
+func TestTheEmbeddingProvidersAreListedFromTheProvidersAlone(t *testing.T) {
+	w := newEmbedWorld(t)
+	ctx := context.Background()
+	spend := &countingKV{}
+	engine := sherlock.New(sherlock.Options{Ledger: sherlock.NewLedger(spend, nil, nil)})
+	w.ai.SetEngine(engine)
+	engine.Ledger().Reload()
+	got := knowledgeEmbedder{w.ai}.Providers(ctx)
+	if n := spend.reads(); n != 0 {
+		t.Fatalf("listing the embedding providers read the spend %d times", n)
+	}
+	if len(got) != 1 || got[0].ID != "emb" || got[0].Name != "Embedder" || !strings.HasSuffix(got[0].Endpoint, "/v1") {
+		t.Fatalf("the embedding providers: %+v", got)
+	}
+}
