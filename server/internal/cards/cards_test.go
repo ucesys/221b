@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ucesys/221b/server/internal/audit"
 	"github.com/ucesys/221b/server/internal/db/dbtest"
@@ -581,5 +582,46 @@ func TestAProposalKeepsTheJobThatMadeIt(t *testing.T) {
 	b, _ := json.Marshal(c.Source)
 	if !strings.Contains(string(b), `"job":"Nightly audit"`) {
 		t.Fatalf("JSON: %s", b)
+	}
+}
+
+// textOK says whether a card's text is what the database's text columns
+// take: valid UTF-8 with no NUL byte.
+func textOK(s string) bool { return utf8.ValidString(s) && !strings.Contains(s, "\x00") }
+
+// A proposal whose text holds a NUL byte or invalid UTF-8 (a chat's
+// question cut inside a character, a termination message with 0x00 in
+// the evidence) becomes a card, its text made valid; arguments with a NUL
+// byte, which is what runs, are refused (cards#9).
+func TestAProposalWithANULOrInvalidUTF8BecomesACard(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	p := restart("dev-1", "restart:\x00dev-1")
+	cut := "Перезапуск"[:3]
+	p.Title = "Restart \x00shop/web " + cut
+	p.Reasoning = strings.Repeat("why ", 499) + cut
+	p.Source.ID, p.Source.Label = "a\x001", "Alert \xff on shop"
+	p.Evidence[0].Kind, p.Evidence[0].Text, p.Evidence[0].Ref = "log\x00", "exit: \x00\x00 "+cut, "pod\xc3"
+	p.Actions[0].Impact = "2 pods \x00 replaced " + cut
+	id, err := w.st.Propose(ctx, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := w.st.Get(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{c.Title, c.Reasoning, c.Source.ID, c.Source.Label, c.DedupKey, c.Evidence[0].Kind, c.Evidence[0].Text, c.Evidence[0].Ref, c.Actions[0].Impact} {
+		if !textOK(s) {
+			t.Errorf("kept as %q", s)
+		}
+	}
+	if !strings.HasPrefix(c.Title, "Restart") || !strings.HasPrefix(c.Reasoning, "why why") {
+		t.Errorf("the text went: %q, %q", c.Title, c.Reasoning)
+	}
+	bad := restart("dev-1", "")
+	bad.Actions[0].Args["command"] = "kubectl rollout restart deployment web\x00 -n shop"
+	if _, err := w.st.Propose(ctx, bad); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("arguments with a NUL byte: %v", err)
 	}
 }

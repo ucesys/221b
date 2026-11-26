@@ -370,6 +370,7 @@ func (s *Store) changeCards(ctx context.Context, edit func(*record) error) error
 }
 
 func addEvent(c *Card, at time.Time, what, by string, a Actor) {
+	what, by, a.Name = pgText(what), pgText(by), pgText(a.Name)
 	c.Updated = at
 	c.LastBy, c.LastAt = &a, &at
 	c.History = append(c.History, Event{At: at, What: what, By: by, Actor: &a})
@@ -448,11 +449,39 @@ func (s *Store) ProposeFor(ctx context.Context, p Proposal, requester Person, wa
 // hostKeyRE is an SSH public key, which never goes on a card.
 var hostKeyRE = regexp.MustCompile(`(?:ssh-(?:rsa|dss|ed25519)|ecdsa-sha2-nistp[0-9]+|sk-ssh-ed25519@openssh\.com) AAAA[A-Za-z0-9+/]+=*`)
 
-// clean is free text as a card keeps it: no credential, no host key, cut
-// to max.
+// clean is free text as a card keeps it: text the database takes, no
+// credential, no host key, cut to max.
 func clean(s string, max int) string {
-	s = strings.TrimSpace(scrub.Text(hostKeyRE.ReplaceAllString(s, scrub.Redacted)))
+	s = strings.TrimSpace(scrub.Text(hostKeyRE.ReplaceAllString(pgText(s), scrub.Redacted)))
 	return audit.Clip(s, max)
+}
+
+// pgText is text as the database's text columns take it, which refuse a
+// NUL byte and invalid UTF-8 (SQLSTATE 22021): each such byte is U+FFFD,
+// as the audit log keeps it (cards#9). A chat's question cut inside a
+// character, or a termination message with a NUL in the evidence, would
+// otherwise lose the whole proposal.
+func pgText(s string) string {
+	s = strings.ToValidUTF8(s, "\uFFFD")
+	return strings.ReplaceAll(s, "\x00", "\uFFFD")
+}
+
+// hasNUL says whether a value holds a NUL byte anywhere, which a JSON
+// column refuses (\u0000).
+func hasNUL(v any) bool {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, e := range x {
+			if strings.Contains(k, "\x00") || hasNUL(e) {
+				return true
+			}
+		}
+	case []any:
+		return slices.ContainsFunc(x, hasNUL)
+	case string:
+		return strings.Contains(x, "\x00")
+	}
+	return false
 }
 
 // secretArg names the arguments a card never carries: a credential or a
@@ -491,13 +520,13 @@ func noSecrets(v any, path string) error {
 
 // check validates a proposal and cleans its text.
 func (s *Store) check(p *Proposal, now time.Time) error {
-	p.Agent, p.Cluster = strings.TrimSpace(p.Agent), strings.TrimSpace(p.Cluster)
+	p.Agent, p.Cluster = strings.TrimSpace(pgText(p.Agent)), strings.TrimSpace(pgText(p.Cluster))
 	p.Title = clean(p.Title, MaxTitle)
 	p.Reasoning = clean(p.Reasoning, MaxReasoning)
 	p.Source.Label, p.Source.SetBy = clean(p.Source.Label, MaxTitle), clean(p.Source.SetBy, 120)
 	p.Source.Job = clean(p.Source.Job, 120)
-	p.Source.ID = audit.Clip(strings.TrimSpace(p.Source.ID), 120)
-	p.DedupKey = audit.Clip(strings.TrimSpace(p.DedupKey), 300)
+	p.Source.ID = audit.Clip(strings.TrimSpace(pgText(p.Source.ID)), 120)
+	p.DedupKey = audit.Clip(strings.TrimSpace(pgText(p.DedupKey)), 300)
 	switch {
 	case p.Agent == "":
 		return fmt.Errorf("%w: name the agent", ErrInvalid)
@@ -519,7 +548,7 @@ func (s *Store) check(p *Proposal, now time.Time) error {
 	}
 	for i := range p.Evidence {
 		e := &p.Evidence[i]
-		e.Kind, e.Text, e.Ref = audit.Clip(strings.TrimSpace(e.Kind), 20), clean(e.Text, MaxText), clean(e.Ref, 400)
+		e.Kind, e.Text, e.Ref = audit.Clip(strings.TrimSpace(pgText(e.Kind)), 20), clean(e.Text, MaxText), clean(e.Ref, 400)
 	}
 	for i := range p.Actions {
 		a := &p.Actions[i]
@@ -537,6 +566,11 @@ func (s *Store) check(p *Proposal, now time.Time) error {
 		}
 		if err := noSecrets(map[string]any(a.Args), ""); err != nil {
 			return fmt.Errorf("action %d: %w", i+1, err)
+		}
+		// The arguments are what runs: one with a NUL byte is refused, not
+		// changed (cards#9).
+		if hasNUL(map[string]any(a.Args)) {
+			return fmt.Errorf("%w: action %d's arguments hold a NUL byte", ErrInvalid, i+1)
 		}
 		e := s.executor(a.Kind)
 		if e == nil {
@@ -656,7 +690,7 @@ func firstNonEmpty(v ...string) string {
 
 // checkCondition validates a condition, and names an alert by its key.
 func checkCondition(c *Condition) error {
-	str := func(k string) string { v, _ := c.Args[k].(string); return strings.TrimSpace(v) }
+	str := func(k string) string { v, _ := c.Args[k].(string); return strings.TrimSpace(pgText(v)) }
 	switch c.Kind {
 	case "", ConditionNone:
 		c.Kind, c.Args = ConditionNone, nil
@@ -723,7 +757,7 @@ func (s *Store) propose(ctx context.Context, p Proposal, requester *Person, wats
 		if pl.Summary == "" {
 			pl.Summary = a.Kind
 		}
-		plans[i] = pl
+		plans[i] = validPlan(pl)
 	}
 	c := Card{Proposal: p, State: Queued, Created: now, Updated: now, Requester: requester, Production: info.Production, Needed: needed(info, requester), Plans: plans, WatsonItem: watsonItem}
 	if s.opts.ModelOf != nil {
@@ -1145,10 +1179,35 @@ func (s *Store) Recheck(ctx context.Context, id string, by Person) (Card, error)
 	return c, nil
 }
 
+// validPlan is what Watson read as the database takes it (cards#9).
+func validPlan(p Plan) Plan {
+	p.Summary, p.Fingerprint, p.Unread, p.Warning = pgText(p.Summary), pgText(p.Fingerprint), pgText(p.Unread), pgText(p.Warning)
+	for i := range p.Targets {
+		p.Targets[i] = pgText(p.Targets[i])
+	}
+	for i := range p.Impact {
+		p.Impact[i] = pgText(p.Impact[i])
+	}
+	return p
+}
+
 // recheck tests that a card's condition still holds and that its targets
 // have not changed since it was proposed (design: Re-checked at
-// approval).
+// approval), its text as the database takes it (cards#9): it names what
+// Watson read, and the errors it met.
 func (s *Store) recheck(ctx context.Context, c Card) Recheck {
+	rc := s.recheckOf(ctx, c)
+	rc.Why = pgText(rc.Why)
+	for i := range rc.Checked {
+		rc.Checked[i] = pgText(rc.Checked[i])
+	}
+	for i := range rc.Warnings {
+		rc.Warnings[i] = pgText(rc.Warnings[i])
+	}
+	return rc
+}
+
+func (s *Store) recheckOf(ctx context.Context, c Card) Recheck {
 	rc := Recheck{At: s.now(), OK: true}
 	fail := func(format string, a ...any) Recheck {
 		rc.OK, rc.Why = false, fmt.Sprintf(format, a...)
