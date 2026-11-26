@@ -2,6 +2,7 @@ package knowledge
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -55,5 +56,44 @@ func TestMycroftWritesPagesForWhatMatters(t *testing.T) {
 	res, err = f.s.SyncWith(ctx, SyncRequest{Source: "site", Rebuild: true, By: "test"})
 	if err != nil || res.Run == "" || len(f.model.calls()) < 2 {
 		t.Fatalf("trusted high: %+v, %v", res, err)
+	}
+}
+
+// web-api-out-1: a web page added in Mycroft before 0.12.1 is listed
+// under the web site made of it until the site's first read (KN-46), but
+// kept under Added in Mycroft: a page is asked from it where it is
+// listed, and its details show the pages drawn from it.
+func TestAPageIsAskedFromAWebPageMadeASite(t *testing.T) {
+	f, x := crawlFixture(t)
+	f.s.readSoon(ctx, bob, []pendingDoc{{source: AddedSourceID, name: "web " + strings.TrimPrefix(x.URL, "http://") + "/docs/runbook.html", title: "Runbook", url: x.URL + "/docs/runbook.html",
+		text: "Restart the web pods after db-1.", hash: hashOf([]byte("old")), at: f.clock.now(), by: "Bob"}}, "addition")
+	f.s.Wait()
+	if n, err := f.s.MigrateWebItems(ctx); err != nil || n != 1 {
+		t.Fatalf("migrated: %d %v", n, err)
+	}
+	set, _ := f.s.Settings(ctx)
+	i := slices.IndexFunc(set.Sources, func(s Source) bool { return s.Kind == SourceWeb })
+	if i < 0 {
+		t.Fatalf("no web site: %+v", set.Sources)
+	}
+	w := set.Sources[i]
+	items := itemsOf(t, f, ItemsQuery{Source: w.ID})
+	if len(items) != 1 {
+		t.Fatalf("listed under its web site: %+v", items)
+	}
+	var id string
+	for k := range items {
+		id = k
+	}
+	f.model.reply = func(string) string {
+		return `{"pages":[{"path":"pages/runbook/web-pods.md","title":"Restarting the web pods","sources":["` + itemKey(AddedSourceID, id) + `"],"body":"Restart the web pods after db-1 (source: “Runbook”)."}]}`
+	}
+	out, err := f.s.WritePage(ctx, bob, w.ID, id)
+	if err != nil || out.Run == "" || out.Pages != 1 {
+		t.Fatalf("a page asked from the web site's page: %+v, %v", out, err)
+	}
+	d, err := f.s.Item(ctx, bob, w.ID, id)
+	if err != nil || len(d.Excerpts) == 0 || !slices.ContainsFunc(d.Pages, func(p PageBrief) bool { return p.Path == "pages/runbook/web-pods.md" }) {
+		t.Fatalf("its details: %+v, %v", d, err)
 	}
 }

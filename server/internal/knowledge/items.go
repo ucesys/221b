@@ -535,6 +535,20 @@ type ItemDetail struct {
 	Provenance bool `json:"provenance"`
 }
 
+// heldUnder is the source whose items hold an item listed under source.
+// A web page added in Mycroft before 0.12.1 is listed under the web site
+// made of it (KN-46), but kept under Added in Mycroft until the site's
+// first read reads it again (web-api-out-1).
+func heldUnder(set Settings, m *Manifest, source, id string) string {
+	if m.Items[itemKey(source, id)] != nil {
+		return source
+	}
+	if x, ok := set.source(source); ok && slices.Contains(x.MigratedFrom, id) {
+		return AddedSourceID
+	}
+	return source
+}
+
 // detailExcerpts is how many excerpts the details give.
 const detailExcerpts = 3
 
@@ -563,12 +577,13 @@ func (s *Service) Item(ctx context.Context, c Caller, source, id string) (ItemDe
 	}
 	s.mu.RLock()
 	// A long document's pages and excerpts are its sections' too (KN-52,
-	// knowledge#10).
-	pages := docPages(s.manifest, source, id)
+	// knowledge#10), under the source that holds it (web-api-out-1).
+	held := heldUnder(set, s.manifest, source, id)
+	pages := docPages(s.manifest, held, id)
 	paths := []string{excerptPath(found.key)}
-	for _, sec := range sectionsOf(s.manifest, source, id) {
+	for _, sec := range sectionsOf(s.manifest, held, id) {
 		if !sec.Gone {
-			paths = append(paths, excerptPath(itemKey(source, sec.ID)))
+			paths = append(paths, excerptPath(itemKey(held, sec.ID)))
 		}
 	}
 	var bodies [][]byte

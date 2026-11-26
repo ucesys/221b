@@ -129,16 +129,23 @@ func (s *Service) WritePage(ctx context.Context, c Caller, source, id string) (P
 	s.mu.RLock()
 	m := s.manifest.clone()
 	s.mu.RUnlock()
-	key := itemKey(source, id)
+	// A web page added in Mycroft before 0.12.1 is listed under its web
+	// site but kept under Added in Mycroft until the site's first read
+	// (KN-46, web-api-out-1).
+	held, hx := heldUnder(set, m, source, id), x
+	if held != source {
+		hx, _ = set.source(held)
+	}
+	key := itemKey(held, id)
 	st := m.Items[key]
 	if st == nil || st.Gone || st.Of != "" {
 		return PageRequestResult{}, wrapf(ErrNotFound, "no item %q in %s", id, x.Name)
 	}
 	// The item's excerpts, or its sections'.
 	keys := []string{key}
-	for _, sec := range sectionsOf(m, source, id) {
+	for _, sec := range sectionsOf(m, held, id) {
 		if !sec.Gone {
-			keys = append(keys, itemKey(source, sec.ID))
+			keys = append(keys, itemKey(held, sec.ID))
 		}
 	}
 	var items []readItem
@@ -158,7 +165,7 @@ func (s *Service) WritePage(ctx context.Context, c Caller, source, id string) (P
 		if corrects == "" {
 			corrects = st.Corrects
 		}
-		items = append(items, readItem{source: x, item: Item{ID: is.ID, Title: is.Title, Version: is.Version, Modified: is.Modified, URL: is.URL, By: is.By, Type: is.Type, Corrects: corrects}, key: k, text: strings.Join(e.Chunks, "\n\n")})
+		items = append(items, readItem{source: hx, item: Item{ID: is.ID, Title: is.Title, Version: is.Version, Modified: is.Modified, URL: is.URL, By: is.By, Type: is.Type, Corrects: corrects}, key: k, text: strings.Join(e.Chunks, "\n\n")})
 	}
 	if len(items) == 0 {
 		return PageRequestResult{}, invalid("the wiki keeps no excerpt of “%s” to write a page from: read its source first", st.Title)
