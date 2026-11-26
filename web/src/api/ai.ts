@@ -164,7 +164,8 @@ export interface Footprint {
 export interface AgentFootprint extends Footprint {
   whole: Footprint
   window: number
-  windowFrom?: 'agent' | 'provider' | 'model'
+  /** Whose window it is: the agent's own, its provider's for its default model, an offered model's on its provider (ai#7), or a Claude model's. */
+  windowFrom?: 'agent' | 'provider' | 'offered' | 'model'
   compact: boolean
   mode: CompactMode
   share: number

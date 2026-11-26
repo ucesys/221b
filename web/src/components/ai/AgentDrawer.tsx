@@ -164,6 +164,8 @@ export function AgentDrawer({ agent, ov, onClose, onSaved, onToast }: Props) {
   // The model saved is one its provider no longer offers (A9): it keeps answering on it until changed.
   const offersAll = provider?.offersAll ?? !provider?.offeredChosen
   const notOffered = !!set.model && set.model !== AUTO && !offersAll && !(provider?.offers ?? []).some((o) => o.model === set.model)
+  // The window its provider gives the model it offers (ai#7): what the agent is sized for while its own field is empty.
+  const offeredWindow = (provider?.offers ?? []).find((o) => o.model === set.model)?.contextWindow
   const save = async () => {
     setBusy(true)
     setError('')
@@ -235,11 +237,12 @@ export function AgentDrawer({ agent, ov, onClose, onSaved, onToast }: Props) {
             provider={provider}
             defaultText={`${provider?.model || ov.defaultModel} on ${provider?.name ?? 'the default provider'}`}
             value={set.model ?? ''}
-            onChange={(model, listed) =>
+            onChange={(model, listed, typed) =>
               setSet({
                 ...set,
                 model: model || undefined,
-                contextWindow: !model || model === AUTO ? undefined : listed?.contextWindow || set.contextWindow,
+                // A window is a model's: another model picked from the list brings its own or none (web-api#2); one typed keeps what was typed beside it.
+                contextWindow: !model || model === AUTO ? undefined : listed?.contextWindow || (typed || model === set.model ? set.contextWindow : undefined),
                 ...(model === AUTO ? {} : { floorModel: undefined }),
               })
             }
@@ -267,7 +270,7 @@ export function AgentDrawer({ agent, ov, onClose, onSaved, onToast }: Props) {
                   min={0}
                   step={1024}
                   value={set.contextWindow ?? ''}
-                  placeholder="Not known"
+                  placeholder={offeredWindow ? `${offeredWindow.toLocaleString('en')}, its provider’s` : 'Not known'}
                   onChange={(e) => setSet({ ...set, contextWindow: Math.max(0, Math.round(Number(e.target.value) || 0)) || undefined })}
                   data-testid="agent-context"
                 />

@@ -159,3 +159,28 @@ describe('the agent drawer’s provider (web-api#1, web-components#3)', () => {
     expect(body.provider).toBeUndefined()
   })
 })
+
+describe('the agent drawer’s context window (web-api#2, web-components#5)', () => {
+  it('drops the window of the model it leaves for another model picked from the list, and shows the provider’s', async () => {
+    const ov = overviewOf([anthropic(), gateway()])
+    const d = open(agentOf({ settings: { provider: 'gw', model: 'qwen-big', contextWindow: 131072 }, providerId: 'gw', providerName: 'Gateway', model: 'qwen-big', defaultModel: false }), ov)
+    expect((within(d).getByTestId('agent-context') as HTMLInputElement).value).toBe('131072')
+    fireEvent.change(select(d, 'agent-model-list'), { target: { value: 'qwen-small' } })
+    const field = within(d).getByTestId('agent-context') as HTMLInputElement
+    expect(field.value).toBe('')
+    expect(field.placeholder).toBe('16,384, its provider’s')
+    fireEvent.click(within(d).getByTestId('agent-save'))
+    const body = await saved()
+    expect(body.model).toBe('qwen-small')
+    expect(body.contextWindow).toBeUndefined()
+  })
+
+  it('keeps a window typed beside a model typed by name', async () => {
+    const ov = overviewOf([anthropic(), gateway({ offeredChosen: false, offered: undefined, offers: [], offersAll: true })])
+    lists = { gw: { models: [], error: 'The endpoint lists no models.' } }
+    const d = open(agentOf({ settings: { provider: 'gw', model: 'my-model', contextWindow: 32768 }, providerId: 'gw', providerName: 'Gateway', model: 'my-model', defaultModel: false }), ov)
+    await waitFor(() => expect(within(d).getByTestId('agent-model-picker').dataset.state).toBe('typed'))
+    fireEvent.change(within(d).getByTestId('agent-model'), { target: { value: 'my-model-2' } })
+    expect((within(d).getByTestId('agent-context') as HTMLInputElement).value).toBe('32768')
+  })
+})

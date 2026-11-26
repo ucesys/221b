@@ -302,6 +302,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 
 - **The AI, knowledge and cases screens** (web-api and web-components reviews; wave 1 left them the screens of its server fixes). What you may notice:
   - **An agent that names no provider is shown on the default provider** (web-api#1, web-components#3): after *Make default* moved the default off the built-in Anthropic, the agent drawer still showed and checked such an agent against Anthropic (its models, Auto, the tiers, the endpoint's list), and choosing Anthropic by hand saved no provider, leaving the agent where it was. It now shows the provider marked default, and saves the built-in one by its id.
+  - **Another model keeps no context window of the model before** (web-api#2, web-components#5): picking another of a provider's offered models in the agent drawer saved the first model's window with it, so the agent was sized for the wrong model (a 16k model sent requests sized for 131k). A model picked from the list now brings its own window or none, and the field shows the window its provider gives the model (ai#7) while it is empty; a window typed beside a model typed by name stays.
 
 ### Security
 

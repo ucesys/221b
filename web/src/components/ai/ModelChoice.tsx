@@ -32,7 +32,8 @@ interface Props {
   defaultText: string
   /** '' the default, 'auto', or a model. */
   value: string
-  onChange: (model: string, listed?: ListedModel) => void
+  /** A model chosen: from the endpoint's list with its entry, or typed by name (typed). */
+  onChange: (model: string, listed?: ListedModel, typed?: boolean) => void
   /** Lists the provider's models: wanted only while it offers every model it lists. */
   load: () => Promise<ModelList>
   testId: string
@@ -127,7 +128,7 @@ export function ModelChoice({ provider, defaultText, value, onChange, load, test
         {typing && selected === OTHER && (
           <span className="rk-field" style={{ width: 220 }}>
             <span className="rk-sr">The model’s name</span>
-            <input spellCheck={false} value={fixed ? value : ''} placeholder="The model’s name" onChange={(e) => onChange(e.target.value.trim())} data-testid={testId} />
+            <input spellCheck={false} value={fixed ? value : ''} placeholder="The model’s name" onChange={(e) => onChange(e.target.value.trim(), undefined, true)} data-testid={testId} />
           </span>
         )}
         {all && (
