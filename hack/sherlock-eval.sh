@@ -4,7 +4,8 @@
 # console with sign-in off and Sherlock on from its settings, and bin/221b-eval asking about
 # each problem. With ANTHROPIC_API_KEY set it asks the Claude API (the
 # nightly run) and fails below MIN cases found; without, it asks the
-# simulator's fake API, which checks the plumbing and grades nothing.
+# simulator's fake API, which checks the plumbing and grades nothing, and
+# fails when any conversation does not finish with an answer.
 # The console keeps its records in PostgreSQL and does not start without
 # it (DB-69): the one DEV_DATABASE names (host:port, the user postgres
 # without a password, the database DEV_DB_NAME, empty or this evaluation's
@@ -31,13 +32,17 @@ endstep
 
 api="http://127.0.0.1:$SIM_PORT/claude"
 key="sk-ant-fake-evaluation-0123456789"
+require=()
 if [ -n "${ANTHROPIC_API_KEY:-}" ]; then
   api="https://api.anthropic.com"
   key=$ANTHROPIC_API_KEY
 else
+  # The fake grades nothing, but every case and UI task must go through:
+  # a conversation that ends in an error fails the run (workflows#15).
   MIN=0
   UI_MIN=0
-  notice "Sherlock evaluation" "No ANTHROPIC_API_KEY: asking the simulator's fake Claude API, which checks the plumbing only."
+  require=(-require-answers)
+  notice "Sherlock evaluation" "No ANTHROPIC_API_KEY: asking the simulator's fake Claude API, which checks the plumbing only: every conversation must finish."
 fi
 
 step "Start the database, the simulator and the console"
@@ -80,7 +85,7 @@ endstep
 
 step "Ask Sherlock about each sample problem"
 status=0
-bin/221b-eval -console "http://127.0.0.1:$PORT" -report "$REPORT" -min "$MIN" -ui-min "$UI_MIN" || status=$?
+bin/221b-eval -console "http://127.0.0.1:$PORT" -report "$REPORT" -min "$MIN" -ui-min "$UI_MIN" "${require[@]}" || status=$?
 endstep
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then cat "$REPORT" >> "$GITHUB_STEP_SUMMARY"; fi
 exit $status

@@ -333,6 +333,10 @@ type uiResult struct {
 	View     string   `json:"view"`
 	Answer   string   `json:"answer"`
 	Error    string   `json:"error,omitempty"`
+	// Status and AnswerError are how the conversation's last message
+	// ended (done, error, stopped) and its error, for -require-answers.
+	Status      string `json:"status,omitempty"`
+	AnswerError string `json:"answerError,omitempty"`
 }
 
 // uiCases are built from what the cluster has, as the other cases are.
@@ -464,7 +468,7 @@ func runUI(c *client, w *window, k uiCase, timeout time.Duration) uiResult {
 		}
 	}
 	if n := len(cv.Messages); n > 0 {
-		r.Answer = cv.Messages[n-1].Text
+		r.Answer, r.Status, r.AnswerError = cv.Messages[n-1].Text, cv.Messages[n-1].Status, cv.Messages[n-1].Error
 	}
 	v, actions := w.state()
 	b, _ := json.Marshal(v)
