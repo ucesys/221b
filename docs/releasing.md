@@ -49,7 +49,7 @@ Add the 0.7.1 notes to CHANGELOG.md on main too. The previous minor gets high an
 
 ## Verify a release
 
-Every image CI publishes, the console's and the bundled database's, a release's images, chart, copy of the database's packages and `221b` command, are signed with [cosign](https://docs.sigstore.dev/) keyless (P7-05, #79): no key is kept anywhere; the certificate names this repository's workflow and the ref it ran for, and the signature is in Sigstore's public transparency log. The images and the chart also carry SLSA build provenance, and each image an SPDX SBOM, as GitHub attestations kept beside them in the registry. A release's images and chart are never replaced: a rerun keeps what was published and only signs it again.
+Every image CI publishes, the console's and the bundled database's, a release's images, chart, copy of the database's packages and `221b` command, are signed with [cosign](https://docs.sigstore.dev/) keyless (P7-05, #79): no key is kept anywhere; the certificate names this repository's workflow and the ref it ran for, and the signature is in Sigstore's public transparency log. The images and the chart also carry SLSA build provenance, and each image an SPDX SBOM, as GitHub attestations kept beside them in the registry. A release's images and chart are never replaced: a rerun keeps what was published and only signs it again, and a registry that cannot be asked whether it has them (unauthorized, a rate limit, a 5xx) stops the run rather than publish again (`hack/published.sh`).
 
 The console's image (the chart is checked the same way, as `ghcr.io/ucesys/charts/221b:0.12.1`):
 

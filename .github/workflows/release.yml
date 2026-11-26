@@ -137,8 +137,12 @@ jobs:
         run: |
           ref="$DB_IMAGE:$VERSION"
           # A release's image is never replaced: a rerun after it was
-          # published keeps it as it is, and only signs it again.
-          if docker buildx imagetools inspect "$ref" > /dev/null 2>&1; then
+          # published keeps it as it is, and only signs it again. A registry
+          # that cannot be asked stops the job (hack/published.sh).
+          state=0
+          hack/published.sh docker buildx imagetools inspect "$ref" > /dev/null || state=$?
+          [ "$state" -lt 2 ] || exit 1
+          if [ "$state" = 0 ]; then
             echo "::notice title=Published::$ref exists already and is kept as it is; a release's image is never replaced"
           else
             export DB_LABELS="org.opencontainers.image.revision=$GITHUB_SHA
@@ -201,9 +205,11 @@ jobs:
         run: |
           ref="$PACKAGES:$VERSION"
           hack/wolfi-postgres.sh tools
-          if bin/tools/crane digest "$ref" > /dev/null 2>&1; then
+          state=0
+          digest=$(hack/published.sh bin/tools/crane digest "$ref") || state=$?
+          [ "$state" -lt 2 ] || exit 1
+          if [ "$state" = 0 ]; then
             echo "::notice title=Packages::$ref exists already and is kept as it is"
-            digest=$(bin/tools/crane digest "$ref")
           else
             keys="$RUNNER_TEMP/packages-key"
             hack/wolfi-postgres.sh keygen "$keys" "221b-packages-$VERSION"
@@ -228,7 +234,11 @@ jobs:
           mkdir -p bin "$RUNNER_TEMP/pushed"
           echo "$TOKEN" | helm registry login ghcr.io -u "$ACTOR" --password-stdin
           # A release's chart is never replaced: a rerun keeps the one pushed.
-          if helm show chart "$CHARTS/221b" --version "$VERSION" >/dev/null 2>&1; then
+          # A registry that cannot be asked stops the job (hack/published.sh).
+          state=0
+          hack/published.sh helm show chart "$CHARTS/221b" --version "$VERSION" > /dev/null || state=$?
+          [ "$state" -lt 2 ] || exit 1
+          if [ "$state" = 0 ]; then
             echo "::notice title=Chart::$CHARTS/221b:$VERSION exists already and is kept as it is"
           else
             helm package deploy/helm/221b -d "$RUNNER_TEMP"

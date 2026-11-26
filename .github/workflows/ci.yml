@@ -538,11 +538,15 @@ jobs:
             [ "$(git rev-list -n 1 "$tag")" = "$here" ] && continue
             git merge-base --is-ancestor "$tag" HEAD || continue
             # A release whose image was never published (0.7.0) cannot be
-            # installed, so nobody upgrades from it.
-            if ! docker manifest inspect "$IMAGE:${tag#v}" > /dev/null 2>&1; then
+            # installed, so nobody upgrades from it; a registry that cannot
+            # be asked stops the job rather than skip a source.
+            state=0
+            hack/published.sh docker manifest inspect "$IMAGE:${tag#v}" > /dev/null || state=$?
+            if [ "$state" = 1 ]; then
               echo "::notice title=Upgrade::$tag has no image $IMAGE:${tag#v}; skipped."
               continue
             fi
+            [ "$state" = 0 ] || exit 1
             from+=("$tag")
             [ "${#from[@]}" -lt 2 ] || break
           done < <(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true)
@@ -667,10 +671,16 @@ jobs:
             echo "version=$version"
           } >> "$GITHUB_OUTPUT"
           # A release's image is never replaced: a rerun after it was
-          # published keeps it as it is, and only signs it again.
-          if [[ "$GITHUB_REF" == refs/tags/v* ]] && docker manifest inspect "$IMAGE:$version" >/dev/null 2>&1; then
-            echo "::notice title=Published::$IMAGE:$version exists already and is kept as it is; a release's image is never replaced"
-            exit 0
+          # published keeps it as it is, and only signs it again. A registry
+          # that cannot be asked stops the job (hack/published.sh).
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            state=0
+            hack/published.sh docker manifest inspect "$IMAGE:$version" > /dev/null || state=$?
+            if [ "$state" = 0 ]; then
+              echo "::notice title=Published::$IMAGE:$version exists already and is kept as it is; a release's image is never replaced"
+              exit 0
+            fi
+            [ "$state" = 1 ] || exit 1
           fi
           # The build the image job tested, when it was pushed for this tree
           # (hack/push-prebuilt.sh): published under these tags as it is,
