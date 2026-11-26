@@ -182,6 +182,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **A merged case keeps its conversation with Sherlock** (casework#1, CF-119): a merge closed the case as any close does, which deleted its conversation (and Housekeeping deleted it again later), though the target's history said it stays on the merged case. It now stays; only Sherlock's memory of it is let go.
 - **Merging an agent-found case counts it as a duplicate** (casework#15): *Agent-found cases people closed as duplicates* in Administration › AI › Cases counted a close as a duplicate but not a merge, which closes the case as one too.
 - **An analysis that names more than ten cases with the same cause keeps its root** (casework#11, CF-118): the ten places filled from *same cause as* first, so the root it named was dropped and *Merge into…* offered the first other case, another pod's, instead of the node's.
+- **A pod's alert on a node whose case is full gets a case of its own** (casework#10, issues#6, CF-117): a node's case keeps 200 alerts; past that the safety net marked each further critical pod alert on the node handled for its occurrence with no case, no history, no audit and no log line, and the Alerts tab offered New Case. The alert now opens its own case, and the log says the node's case is full.
 
 ### Security
 

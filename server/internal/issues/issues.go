@@ -361,12 +361,39 @@ func (r *Case) HasSignal(cluster, key string) bool {
 	return false
 }
 
+// Attach is what AttachSignal did with an alert.
+type Attach int
+
+const (
+	// SignalAttached is an alert attached.
+	SignalAttached Attach = iota
+	// SignalHeld is an alert the case held already: it covers it.
+	SignalHeld
+	// SignalFull is an alert not attached because the case holds
+	// MaxSignals: it does not cover it.
+	SignalFull
+)
+
+func (a Attach) String() string {
+	switch a {
+	case SignalAttached:
+		return "attached"
+	case SignalHeld:
+		return "held"
+	}
+	return "full"
+}
+
 // AttachSignal attaches an alert to a case as its evidence, and counts
-// it as the case seen again (CF-117); false when the case holds it
-// already, or holds MaxSignals.
-func AttachSignal(r *Case, g Signal, now time.Time) bool {
-	if r.HasSignal(g.Cluster, g.Key) || len(r.Signals) >= MaxSignals {
-		return false
+// it as the case seen again (CF-117); SignalHeld when the case holds it
+// already, SignalFull when it holds MaxSignals (casework#10, issues#6):
+// the caller then looks after the alert itself.
+func AttachSignal(r *Case, g Signal, now time.Time) Attach {
+	if r.HasSignal(g.Cluster, g.Key) {
+		return SignalHeld
+	}
+	if len(r.Signals) >= MaxSignals {
+		return SignalFull
 	}
 	g.Key, g.Name, g.Object, g.Why = clip(g.Key, MaxShort), clip(g.Name, MaxShort), clip(g.Object, MaxObject), clip(g.Why, MaxShort)
 	if g.At.IsZero() {
@@ -379,7 +406,7 @@ func AttachSignal(r *Case, g Signal, now time.Time) bool {
 	r.Seen.Count++
 	r.Seen.Last = now
 	r.Updated = now
-	return true
+	return SignalAttached
 }
 
 // AppliedChange is a change applied to fix a case (CF-29): the card, its

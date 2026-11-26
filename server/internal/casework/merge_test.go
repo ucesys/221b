@@ -7,6 +7,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/ucesys/221b/server/internal/issues"
+	"github.com/ucesys/221b/server/internal/jobs"
 )
 
 // A merged case keeps its conversation with Sherlock (CF-119,
@@ -119,5 +123,68 @@ func TestTheRootIsKeptAmongManySameCauseCases(t *testing.T) {
 	// The case itself as the root, with others named: it stays the root.
 	if same, root = w.svc.sameCause(ctx, caseInfo{Number: 14, Cluster: "prod"}, refs, "C-14"); root != "C-14" || len(same) != maxSameCause {
 		t.Errorf("itself as the root: %v, %q", same, root)
+	}
+}
+
+// fill attaches made-up alerts to a case up to MaxSignals.
+func (w *world) fill(t *testing.T, n, upTo int) {
+	t.Helper()
+	if err := w.iss.Batch(context.Background(), func(tx *issues.Tx) error {
+		r, err := tx.Case(n)
+		if err != nil {
+			return err
+		}
+		for i := len(r.Signals); i < upTo; i++ {
+			issues.AttachSignal(r, issues.Signal{Cluster: "prod", Key: fmt.Sprintf("pod:old/gone-%d", i), Why: "same node"}, tx.Now())
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A node's case that holds MaxSignals alerts takes no more (casework#10,
+// issues#6): a further pod's alert on the node is not marked handled with
+// no case, it opens its own, and the log says why.
+func TestAFullNodeCaseLetsAPodAlertOpenItsOwnCase(t *testing.T) {
+	w := setup(t)
+	ctx := context.Background()
+	node, err := w.svc.Create(ctx, NewCase{Title: "r620-worker stopped reporting", Cluster: "prod", Resource: "Node/r620-worker"}, olivia)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.fill(t, node.Number, issues.MaxSignals)
+	list := []jobs.Alert{nodeUnknown("r620-worker"), podUnknown("shop", "api-7c9", "r620-worker")}
+	w.watch(&list, 16)
+	open := w.openLines(t)
+	if len(open) != 2 || open[1].Object != "shop/Pod/api-7c9" {
+		t.Fatalf("open %+v", open)
+	}
+	if v := w.get(t, node.ID); v.SignalCount != issues.MaxSignals {
+		t.Errorf("the node's case holds %d", v.SignalCount)
+	}
+	covers, _ := w.svc.AlertCovers(ctx, "prod")
+	if got := covers.For("pod:shop/api-7c9", "shop/Pod/api-7c9"); len(got) != 1 || got[0].Number != open[1].Number {
+		t.Errorf("covered by %+v", got)
+	}
+}
+
+func TestAttachSignalTellsFullFromHeld(t *testing.T) {
+	r := &issues.Case{}
+	now := time.Now()
+	if got := issues.AttachSignal(r, issues.Signal{Cluster: "prod", Key: "pod:a/b"}, now); got != issues.SignalAttached {
+		t.Fatalf("first %v", got)
+	}
+	if got := issues.AttachSignal(r, issues.Signal{Cluster: "prod", Key: "pod:a/b"}, now); got != issues.SignalHeld {
+		t.Fatalf("again %v", got)
+	}
+	for i := len(r.Signals); i < issues.MaxSignals; i++ {
+		issues.AttachSignal(r, issues.Signal{Cluster: "prod", Key: fmt.Sprintf("pod:a/%d", i)}, now)
+	}
+	if got := issues.AttachSignal(r, issues.Signal{Cluster: "prod", Key: "pod:a/new"}, now); got != issues.SignalFull {
+		t.Fatalf("full %v", got)
+	}
+	if got := issues.AttachSignal(r, issues.Signal{Cluster: "prod", Key: "pod:a/b"}, now); got != issues.SignalHeld {
+		t.Fatalf("held when full %v", got)
 	}
 }

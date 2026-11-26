@@ -99,9 +99,15 @@ func (s *Service) correlate(ctx context.Context, a jobs.Alert, cov AlertCovers, 
 		if t.Number == 0 {
 			return false
 		}
-		if err := s.attachAlert(ctx, t.Number, a, signalWhyNode); err != nil {
+		res, err := s.attachAlert(ctx, t.Number, a, signalWhyNode)
+		if err != nil {
 			s.o.Logger.Warn("the safety net could not attach an alert to its node's case", "cluster", a.Cluster, "alert", a.Key, "case", t.ID, "err", err)
 			return true
+		}
+		if res == issues.SignalFull {
+			// The node's case takes no more: the alert opens its own.
+			s.o.Logger.Warn("a node's case holds the most alerts it keeps: the alert opens its own case", "cluster", a.Cluster, "alert", a.Key, "case", t.ID, "max", issues.MaxSignals)
+			return false
 		}
 		s.netOpened(a, t.ID)
 		return true
@@ -125,11 +131,15 @@ func (s *Service) correlate(ctx context.Context, a jobs.Alert, cov AlertCovers, 
 	}
 	slices.SortFunc(pods, func(x, y jobs.Alert) int { return strings.Compare(x.Key, y.Key) })
 	for _, p := range pods {
-		if err := s.attachAlert(ctx, n, p, signalWhyNode); err != nil {
+		res, err := s.attachAlert(ctx, n, p, signalWhyNode)
+		if err != nil {
 			s.o.Logger.Warn("the safety net could not attach an alert to its node's case", "cluster", p.Cluster, "alert", p.Key, "case", id, "err", err)
 			continue
 		}
-		s.netOpened(p, id)
+		// One the case had no room for is due again, and opens its own.
+		if res != issues.SignalFull {
+			s.netOpened(p, id)
+		}
 	}
 	return true
 }
@@ -155,26 +165,27 @@ func (s *Service) netDone(a jobs.Alert) bool {
 // attachAlert attaches an alert to an open case as its evidence (CF-117):
 // a row of the case's signals, its seen count up one, a line of its
 // history ("Alert … attached: same node") and the audit log. An alert it
-// holds already is not attached again.
-func (s *Service) attachAlert(ctx context.Context, n int, a jobs.Alert, why string) error {
+// holds already is not attached again (SignalHeld), and one a case full
+// of alerts has no room for is not attached (SignalFull).
+func (s *Service) attachAlert(ctx context.Context, n int, a jobs.Alert, why string) (issues.Attach, error) {
 	by := issues.ActorOf(netCaller.Person)
-	attached := false
+	res := issues.SignalHeld
 	r, err := s.apply(ctx, n, by, func(tx *issues.Tx, r *issues.Case) error {
 		if !r.Status.Open() {
 			return fmt.Errorf("%w: %s is closed", ErrState, caseID(n))
 		}
-		attached = issues.AttachSignal(r, issues.Signal{Cluster: a.Cluster, Key: a.Key, Name: a.Named(), Object: a.CaseObject(),
+		res = issues.AttachSignal(r, issues.Signal{Cluster: a.Cluster, Key: a.Key, Name: a.Named(), Object: a.CaseObject(),
 			ByKey: netCaller.ID, By: netCaller.Name, Why: why}, tx.Now())
 		return nil
 	})
-	if err != nil || !attached {
-		return err
+	if err != nil || res != issues.SignalAttached {
+		return res, err
 	}
 	name := clip(a.Named(), 200) + bracketed(a.CaseObject())
 	s.note(ctx, n, Event{At: s.now(), What: fmt.Sprintf("Alert %s attached: %s", name, why), By: by})
 	s.record(audit.Event{Action: ActionAttach, Who: netWho, Cluster: r.Cluster, Target: caseID(n), Outcome: audit.OutcomeOK,
 		Detail: fmt.Sprintf("the alert %s attached to case %s: %s", name, caseID(n), why)})
-	return nil
+	return res, nil
 }
 
 // ---------- the analysis's "same cause as" (CF-118) ----------
