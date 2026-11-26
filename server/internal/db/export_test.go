@@ -37,6 +37,24 @@ func SetStepLockTimeout(t interface{ Cleanup(func()) }, d time.Duration) {
 	t.Cleanup(func() { stepLockTimeout = was })
 }
 
+// ProbeOnly makes a handle of cfg without connecting, probes the database
+// as a call that met it would have it probed, and says whether the probe
+// found it answering, unable to say, or away.
+func ProbeOnly(ctx context.Context, cfg Config) (answered, away bool, err error) {
+	d := newDB(cfg, slog.New(slog.DiscardHandler))
+	if d.pool, err = d.open(ctx, cfg.Host, cfg.Port, 2, cfg.pooled()); err != nil {
+		return false, false, err
+	}
+	defer d.pool.Close()
+	host, port := cfg.direct()
+	if d.direct, err = d.open(ctx, host, port, 2, false); err != nil {
+		return false, false, err
+	}
+	defer d.direct.Close()
+	found, err := d.probe()
+	return found == answers, found == silent, err
+}
+
 // Unreachable and Note are what a call's error is made of (note), for the
 // test of what a person is shown.
 func Unreachable(err error) bool { return unreachable(err) }

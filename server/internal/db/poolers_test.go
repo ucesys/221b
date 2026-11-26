@@ -2,11 +2,13 @@ package db_test
 
 import (
 	"context"
+	"net"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgproto3"
 
 	"github.com/ucesys/221b/server/internal/awsv4"
 	"github.com/ucesys/221b/server/internal/db"
@@ -68,6 +70,73 @@ func TestAPoolerInTransactionModeIsSentNoNamedStatement(t *testing.T) {
 		}
 		if _, err := conn.Exec(ctx, "DEALLOCATE ALL"); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+// A pooler's own sign-in says nothing of the database (db#14): PgBouncer
+// with an auth_file, or RDS Proxy, completes it with no server behind, so
+// the probe asks one question. This one answers the sign-in and nothing
+// after it.
+func TestAProbeAsksAQuestion(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go signInOnly(c)
+		}
+	}()
+	addr := l.Addr().(*net.TCPAddr)
+	cfg := db.Config{Host: "127.0.0.1", Port: addr.Port, Name: "app", User: "app_221b", SSLMode: "disable", MaxConns: 4}
+	ctx := ctxT(t)
+	answered, away, err := db.ProbeOnly(ctx, cfg)
+	if answered || !away {
+		t.Fatalf("a pooler with no server behind it: answered %v, away %v (%v)", answered, away, err)
+	}
+	// A database that answers is found answering, also through its
+	// listener's own address.
+	real := dbtest.Config(t)
+	real.ListenerHost = real.Host
+	if answered, _, err := db.ProbeOnly(ctx, real); !answered {
+		t.Fatalf("a database that answers: %v", err)
+	}
+}
+
+// signInOnly is a pooler with no server behind it: it signs a client in,
+// then never answers.
+func signInOnly(c net.Conn) {
+	defer c.Close()
+	be := pgproto3.NewBackend(c, c)
+	for {
+		m, err := be.ReceiveStartupMessage()
+		if err != nil {
+			return
+		}
+		if _, ok := m.(*pgproto3.SSLRequest); ok {
+			_, _ = c.Write([]byte("N"))
+			continue
+		}
+		break
+	}
+	be.Send(&pgproto3.AuthenticationOk{})
+	be.Send(&pgproto3.ParameterStatus{Name: "server_version", Value: "16.4"})
+	be.Send(&pgproto3.BackendKeyData{ProcessID: 1, SecretKey: []byte{0, 0, 0, 2}})
+	be.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
+	if err := be.Flush(); err != nil {
+		return
+	}
+	_ = c.SetReadDeadline(time.Now().Add(30 * time.Second))
+	buf := make([]byte, 4096)
+	for {
+		if _, err := c.Read(buf); err != nil {
+			return
 		}
 	}
 }

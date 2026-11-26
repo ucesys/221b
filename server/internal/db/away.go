@@ -40,9 +40,10 @@ import (
 //     waited is told (OnAvailable).
 
 const (
-	// probeTime is the longest a probe may take: making a connection and
-	// signing in. It is what the first request to meet a database that
-	// swallows what it is sent may wait, after its own time.
+	// probeTime is the longest a probe may take: making a connection,
+	// signing in and having one answer. It is what the first request to
+	// meet a database that swallows what it is sent may wait, after its
+	// own time.
 	probeTime = 2 * time.Second
 	// probeEvery is the pause between two probes while the database is
 	// away, and the time a probe's answer stands: a call that fails within
@@ -150,11 +151,22 @@ func (d *DB) probeUntilAnswered() {
 // database is away.
 type probeKey struct{}
 
-// probe makes a connection of its own to the database, signs in and closes
-// it. It does not use the pools: a pool whose connections are all waiting
-// says nothing of the database.
+// probe makes a connection of its own to the database, signs in, asks it
+// one question and closes it. It does not use the pools: a pool whose
+// connections are all waiting says nothing of the database. The question
+// is what tells a database that answers from a pooler that does (db#14):
+// PgBouncer with an auth_file, or RDS Proxy, completes a sign-in with no
+// server behind it. Where the listener and the locks have an address of
+// their own (ListenerHost), it is asked too, and the worse answer counts.
 func (d *DB) probe() (int, error) {
-	cc := d.pool.Config().ConnConfig
+	found, err := d.probeAt(d.pool.Config().ConnConfig)
+	if found != answers || !d.cfg.pooled() {
+		return found, err
+	}
+	return d.probeAt(d.direct.Config().ConnConfig)
+}
+
+func (d *DB) probeAt(cc *pgx.ConnConfig) (int, error) {
 	ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), probeKey{}, true), probeTime)
 	defer cancel()
 	if err := d.password(ctx, cc); err != nil {
@@ -163,10 +175,13 @@ func (d *DB) probe() (int, error) {
 	cc.ConnectTimeout = probeTime
 	conn, err := pgx.ConnectConfig(ctx, cc)
 	if err == nil {
+		_, err = conn.Exec(ctx, "SELECT 1", pgx.QueryExecModeSimpleProtocol)
 		cctx, ccancel := context.WithTimeout(context.Background(), time.Second)
 		_ = conn.Close(cctx)
 		ccancel()
-		return answers, nil
+		if err == nil {
+			return answers, nil
+		}
 	}
 	var pg *pgconn.PgError
 	var dns *net.DNSError
