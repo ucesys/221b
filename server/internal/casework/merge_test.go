@@ -360,3 +360,44 @@ func TestAReopenedMergedCaseTakesBackItsAlerts(t *testing.T) {
 		t.Errorf("its history %q", last)
 	}
 }
+
+// A finding on a merged case's object is not routed to the case it was
+// merged into when that one is about another object (casework#13): the
+// pod's finding opens a case of its own, naming the merged one as its
+// earlier close, and no regression of the node's case later. A merge
+// into a case about the same object is followed, as a duplicate is.
+func TestAFindingOnAMergedCasesObjectIsNotRoutedAcrossObjects(t *testing.T) {
+	w := setup(t)
+	ctx := context.Background()
+	canal := finding("pod.not-ready", "kube-system/Pod/canal-x", "canal-x is not ready")
+	w.route(t, "nightly-audit", true, canal)
+	node, err := w.svc.Create(ctx, NewCase{Title: "r620-worker stopped reporting", Cluster: "prod", Resource: "Node/r620-worker"}, olivia)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.svc.Merge(ctx, "C-1", MergeInput{Into: node.ID}, olivia); err != nil {
+		t.Fatal(err)
+	}
+	w.now = w.now.Add(72 * time.Hour)
+	res := w.route(t, "nightly-audit", true, canal)
+	if f := res.Findings[0]; f.Routing != jobs.RoutedOpened || f.Case == node.ID || f.Case == "C-1" {
+		t.Fatalf("routed %+v", f)
+	}
+	if v := w.get(t, res.Findings[0].Case); v.Previous == nil || v.Previous.Case != "C-1" || v.RegressionOf != "" {
+		t.Errorf("the new case %+v previous %+v", v.Brief, v.Previous)
+	}
+	// Into a case about the same object: followed.
+	w2 := setup(t)
+	web := finding("pod.no-limits", "shop/Pod/web", "web has no limits")
+	w2.route(t, "nightly-audit", true, web)
+	same, err := w2.svc.Create(ctx, NewCase{Title: "web pod", Cluster: "prod", Resource: "shop/Pod/web"}, olivia)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w2.svc.Merge(ctx, "C-1", MergeInput{Into: same.ID}, olivia); err != nil {
+		t.Fatal(err)
+	}
+	if f := w2.route(t, "nightly-audit", true, web).Findings[0]; f.Routing != jobs.RoutedSeen || f.Case != same.ID {
+		t.Errorf("into the same object %+v", f)
+	}
+}

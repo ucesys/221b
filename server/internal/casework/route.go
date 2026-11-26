@@ -453,8 +453,19 @@ func (r *router) by(f *jobs.Finding, k issues.Key, n, depth int) error {
 	}
 	switch l.Outcome {
 	case issues.OutcomeDuplicate:
-		if l.DuplicateOf != 0 {
+		// A merge is a duplicate too, but often of a case about another
+		// object (a pod's merged into its node's, CF-119): followed only to
+		// one about the same, so the pod's later findings are not counted
+		// on, or found regressions of, the node's case (casework#13).
+		if l.DuplicateOf != 0 && (l.MergedInto == 0 || r.sameObject(l, l.DuplicateOf)) {
 			return r.by(f, k, l.DuplicateOf, depth+1)
+		}
+		if l.DuplicateOf != 0 {
+			c, err := r.tx.Case(n)
+			if err != nil {
+				return err
+			}
+			return r.open(f, k, c)
 		}
 	case issues.OutcomeKnownIssue:
 		if ki := r.tx.Known(l.KnownIssue); ki != nil {
@@ -501,6 +512,24 @@ func (r *router) by(f *jobs.Finding, k issues.Key, n, depth int) error {
 		return r.open(f, k, c)
 	}
 	return r.open(f, k, nil)
+}
+
+// sameObject says whether case n is about what line l is: its cluster
+// and object (a finding's key's, else the case's own).
+func (r *router) sameObject(l *issues.Line, n int) bool {
+	t := r.tx.Line(n)
+	if t == nil {
+		return false
+	}
+	about := func(x *issues.Line) (string, string) {
+		if x.Key != nil {
+			return x.Key.Cluster, x.Key.Object
+		}
+		return x.Cluster, x.Object
+	}
+	lc, lo := about(l)
+	tc, to := about(t)
+	return lc == tc && lo != "" && strings.EqualFold(lo, to)
 }
 
 // counted is how this run already routed a finding to an open case, when
