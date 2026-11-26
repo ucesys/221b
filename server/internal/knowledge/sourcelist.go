@@ -121,7 +121,8 @@ func lastSync(st Status, x Source) *SourceSync {
 		if !ok || ss.LastRead.IsZero() {
 			return nil
 		}
-		return &SourceSync{At: ss.LastRead.UTC()}
+		// Its last read's error is its own (web-api-out-2).
+		return &SourceSync{At: ss.LastRead.UTC(), Failed: ss.Error != "", Error: ss.Error}
 	}
 	out := &SourceSync{At: best.Finished.UTC(), Every: best.Source == ""}
 	name := x.Name

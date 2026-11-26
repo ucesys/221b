@@ -389,6 +389,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **Saving the General settings during a rolling upgrade from 0.13** (web-api-cut-10): the page always sent *Ask to star 221B on GitHub*, which a 0.13 leader does not know and refused with 400, so no setting could be saved until every replica ran 0.14. It is now sent only when it changed.
 - **AIOps › Jobs says what Wiki sync and the Drift check still do while Mycroft is off** (jobs#1, jobs#2): the row and the drawer show the server's note (*The Mycroft is off. Its runs still read the source.*) instead of nothing, as these jobs are no longer refused without their agent.
 - ***Write a page from it* works on a web page added in Mycroft before 0.12.1** (KN-46, web-api-out-1). Such a page is listed under the web site made of it until the site's first read, but kept under *Added in Mycroft*: asking for a page from it answered *no item …* (404), and its details listed no wiki page drawn from it. Both now find it where it is kept.
+- **Pages asked of Mycroft no longer hide a failed sync of their source** (KN-50, web-api-out-2). The syncs kept are the newest twenty, page requests included, so twenty *Write a page from it* pushed out the sync that could not read the source, and AIOps › Mycroft › Sources showed it read, not failed. A page request now goes before any sync when the history is full, and a source whose failed sync is no longer kept shows its last read's error.
 
 ### Security
 

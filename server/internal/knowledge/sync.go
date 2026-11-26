@@ -891,7 +891,7 @@ func (s *Service) saveStatus(ctx context.Context, res SyncResult, sources map[st
 		if len(st.History) == 0 {
 			return false
 		}
-		st.History = st.History[1:]
+		st.History = dropOldest(st.History)
 		return true
 	}
 	_, err := update(ctx, s.kv, StatusKey, s.limits.StatusBytes, fit, func(st *Status) error {
@@ -906,14 +906,29 @@ func (s *Service) saveStatus(ctx context.Context, res SyncResult, sources map[st
 		short := res
 		short.Text, short.Batches = clip(short.Text, 2000), nil
 		st.History = append(st.History, short)
-		if len(st.History) > 20 {
-			st.History = st.History[len(st.History)-20:]
+		for len(st.History) > keptSyncs {
+			st.History = dropOldest(st.History)
 		}
 		return nil
 	})
 	if err != nil {
 		s.o.Logger.Warn("the knowledge sync's status could not be saved", "err", err)
 	}
+}
+
+// keptSyncs is how many results the syncs' history keeps.
+const keptSyncs = 20
+
+// dropOldest leaves out the oldest page request of a history, or its
+// oldest result when it holds none: a page asked of Mycroft is no sync,
+// and pages asked one after another must not push out the sync that
+// says a source could not be read (lastSync, web-api-out-2).
+func dropOldest(h []SyncResult) []SyncResult {
+	i := slices.IndexFunc(h, func(r SyncResult) bool { return strings.HasPrefix(r.By, pageRequestBy) })
+	if i < 0 {
+		i = 0
+	}
+	return slices.Delete(slices.Clone(h), i, i+1)
 }
 
 // syncPrompt is what Mycroft is told when it writes the wiki, after its
