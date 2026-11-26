@@ -233,6 +233,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **A run with a cluster its identity cannot read keeps its cluster list** (JB-23, jobs#9): covered `[local, prod]` with `local` unreadable was saved as `[prod, '']`, and a single unreadable cluster as `['']`, so the run page showed a blank cluster and its audit record named none; the list was also rewritten while it was being read (a data race).
 - **A case analysis queued at start-up no longer fails before the agents are ready** (JB-25, jobs#10): the case loop starts before the console gives the jobs their agents, so a queued analysis could fail with *the agents are not running on this console*, and reading them raced setting them. A run now waits for them up to a minute, and they are read and set atomically.
 - **The daily digest's model no longer depends on which cluster comes first** (AI-45, jobs#6): it summarizes every cluster it covers but was picked by the first, so with the local cluster ahead of a production one it always ran on the light tier. It is now picked for a production cluster when any it covers is one.
+- **Starting a conversation over while Auto's classifier decides no longer breaks the new one** (AI-44, sherlock#8): the stopped answer still wrote its effort message and a *This answer was stopped* note into the emptied history, which the API refuses as the start of a conversation, so every later question failed until another start over.
 
 ### Security
 

@@ -907,7 +907,9 @@ func (s *Service) answer(ctx context.Context, c *Conversation, ans *Msg, q Quest
 		}
 		c.mu.Lock()
 		s.trimLocked(c)
-		keepEffortLocked(c, a.Model, want, auto)
+		if ctx.Err() == nil {
+			keepEffortLocked(c, a.Model, want, auto)
+		}
 		turn := -1
 		if k := len(c.starts); k > 0 {
 			turn = c.starts[k-1]
@@ -1058,6 +1060,13 @@ func (s *Service) pick(ctx context.Context, c *Conversation, ans *Msg, q Questio
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	ans.Model, ans.Effort, ans.PickBy, ans.PickWhy, ans.PickCostUSD, ans.MovedUpFrom = a.Model, a.Effort, ch.By, ch.Why, ch.CostUSD, ch.MovedUpFrom
+	// Stopped, or started over (Reset cancels the answer under the lock),
+	// while the classifier was asked: the history is no longer this
+	// answer's (sherlock#8).
+	if ctx.Err() != nil {
+		c.changedLocked()
+		return
+	}
 	if a.Effort != "" && a.Effort != EffortInForce(Request{Messages: c.history}) {
 		c.history = append(c.history, EffortMessage(a.Effort))
 	}
@@ -1129,9 +1138,10 @@ func (s *Service) trimLocked(c *Conversation) {
 
 // repairLocked leaves the history as the API expects it after an answer
 // that stopped part way: every tool call answered, and the last turn the
-// assistant's.
+// assistant's. A history with no question, as after a start over, is
+// left as it is (sherlock#8).
 func (c *Conversation) repairLocked(status string) {
-	if len(c.history) == 0 {
+	if len(c.history) == 0 || len(c.starts) == 0 {
 		return
 	}
 	last := c.history[len(c.history)-1]

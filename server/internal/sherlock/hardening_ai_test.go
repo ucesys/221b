@@ -265,3 +265,38 @@ func TestAListedModelIsFoundByItsCloudID(t *testing.T) {
 		t.Fatalf("an unlisted model: %+v %v", m, ok)
 	}
 }
+
+// heldChooser holds each pick until it is let go, as a slow classifier.
+type heldChooser struct {
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (h *heldChooser) Choose(context.Context, ChooseInput) Choice {
+	h.entered <- struct{}{}
+	<-h.release
+	return Choice{Model: "claude-sonnet-5-5", Effort: "low", By: "classifier", Why: "the classifier said low"}
+}
+
+// sherlock#8: a conversation started over while Auto's classifier is
+// asked is left empty: the stopped answer writes no effort message and
+// no note into the new conversation.
+func TestStartingOverDuringThePickLeavesTheNewConversationEmpty(t *testing.T) {
+	w := newEffortWorld(t, Options{})
+	h := &heldChooser{entered: make(chan struct{}), release: make(chan struct{})}
+	w.set(Agent{ID: SherlockID, Name: "Sherlock", Model: "claude-sonnet-5-5", Auto: h})
+	k := Key{Session: "s1", Cluster: "local"}
+	c, err := w.s.Ask(Question{Key: k, Text: "Is pod web/api-0 ready?", Cluster: "prod", Tools: stubTools{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-h.entered
+	w.s.Reset(k)
+	close(h.release)
+	w.s.Wait()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.history) != 0 || len(c.starts) != 0 {
+		t.Fatalf("the new conversation's history: %+v", c.history)
+	}
+}
