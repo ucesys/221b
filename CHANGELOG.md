@@ -103,6 +103,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - `hack/knowledge-eval.py` ends common mistakes and network failures in one line (hack#12), where a refused connection (a stopped port-forward), a DNS or TLS failure or a read timeout printed some 60 lines of traceback, as did `--json` given last, a JSON line with a trailing comma (now named by its file and line) and a 200 that is not JSON (a proxy's page, now shown). `CONSOLE_TIMEOUT` sets how long one answer may take (600 seconds).
 - `hack/knowledge-eval.py` takes a private CA without keyUsage on Python 3.13 and later (hack#10), the kind `openssl req -x509` makes with the stock `openssl.cnf`: Python 3.13's default context is strict and refused it (*CA cert does not include key usage extension*) where curl and browsers take it. With `CONSOLE_CA` the strict flag is now off; the certificate is still checked against the CA.
 - `hack/knowledge-eval.py` reads a questions file saved as UTF-8 with a BOM (hack#13), as PowerShell 5 and older Notepad save it: a JSON Lines file was refused at its first line, and a tab-separated file's header comment was sent as a question that could never be found, lowering every figure of the report.
+- The *Not found by the hybrid search* list of `hack/knowledge-eval.py`'s report keeps the questions' numbers once rendered (hack#14): it was an ordered list, which Markdown numbers on from its first item, so misses 3, 7 and 12 showed as 3, 4 and 5. It is a bullet list of `#3`, `#7`, `#12` now.
 
 ### Security
 

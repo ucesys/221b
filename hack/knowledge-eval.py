@@ -215,8 +215,10 @@ def report(rep):
     missed = [(i, a) for i, a in enumerate(rep["answers"], 1) if not a["ranks"].get("hybrid")]
     if missed:
         lines += ["", "## Not found by the hybrid search", ""]
+        # A bullet list: Markdown renumbers an ordered one from its first
+        # item, and the numbers are those of the table above.
         for i, a in missed:
-            lines.append("%d. %s; it found: %s" % (i, a["question"], "; ".join(a.get("found") or ["nothing"])))
+            lines.append("- #%d %s; it found: %s" % (i, a["question"], "; ".join(a.get("found") or ["nothing"])))
     return "\n".join(lines) + "\n"
 
 

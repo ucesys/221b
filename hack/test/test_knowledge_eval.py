@@ -205,13 +205,17 @@ class KnowledgeEval(unittest.TestCase):
             self.assertNoSecret(p, SESSION[:8], SESSION[8:])
         self.assertEqual(c.batches, [])
 
-    def test_a_traceback_hides_the_cookie(self):
-        import contextlib
+    def module(self):
         import importlib.util
-        import io
         spec = importlib.util.spec_from_file_location("knowledge_eval", SCRIPT)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
+        return mod
+
+    def test_a_traceback_hides_the_cookie(self):
+        import contextlib
+        import io
+        mod = self.module()
         os.environ["CONSOLE_COOKIE"] = SESSION + "\n"
         self.addCleanup(os.environ.pop, "CONSOLE_COOKIE")
         mod.session_cookie()
@@ -335,6 +339,17 @@ class KnowledgeEval(unittest.TestCase):
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertIn("1 questions;", p.stdout, name)
         self.assertEqual(c.batches, [1, 1])
+
+    # hack#14: the numbers of the questions not found survive Markdown,
+    # which renumbers an ordered list from its first item.
+    def test_the_questions_not_found_keep_their_numbers(self):
+        import re
+        qs = [{"question": ("miss %d" if i in (3, 7, 12) else "found %d") % i} for i in range(1, 13)]
+        text = self.module().report(evaluate(qs))
+        part = text.split("## Not found by the hybrid search", 1)[1]
+        self.assertFalse(re.search(r"(?m)^\s*\d+[.)] ", part), part)
+        for n in (3, 7, 12):
+            self.assertIn("#%d " % n, part)
 
     def test_a_cookie_measures(self):
         c = self.console()
