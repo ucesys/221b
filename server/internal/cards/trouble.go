@@ -345,12 +345,15 @@ func (s *Store) CheckCommand(ctx context.Context, id, cluster string) (Card, err
 	return c, nil
 }
 
-// clipLine cuts a command's line to MaxCommandLine bytes.
+// clipLine cuts a command's line to MaxCommandLine bytes, at a character
+// (cards#10): a cut inside one left invalid UTF-8, which the database
+// refuses, and the whole log of the submission went.
 func clipLine(l string) string {
+	l = pgText(l)
 	if len(l) <= MaxCommandLine {
 		return l
 	}
-	return l[:MaxCommandLine] + "…"
+	return audit.Clip(l, MaxCommandLine) + "…"
 }
 
 // logCommand adds a command to a card's log, or brings its entry up to
@@ -359,6 +362,7 @@ func clipLine(l string) string {
 // goes first.
 func logCommand(c *Card, cmd Command) bool {
 	cmd.Line = clipLine(cmd.Line)
+	cmd.By, cmd.Approver, cmd.Status = pgText(cmd.By), pgText(cmd.Approver), pgText(cmd.Status)
 	for i := range c.Commands {
 		e := &c.Commands[i]
 		if e.ID != cmd.ID {

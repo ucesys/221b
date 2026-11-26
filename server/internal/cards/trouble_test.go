@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ucesys/221b/server/internal/sherlock"
 )
@@ -283,5 +284,34 @@ func TestAProposalAsDataCF61(t *testing.T) {
 		if !strings.Contains(txt, want) {
 			t.Errorf("no %q in %q", want, txt)
 		}
+	}
+}
+
+// A long command whose 500th byte falls inside a character is logged, cut
+// before that character (cards#10).
+func TestALongCommandCutInsideACharacterIsLogged(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	id, err := w.st.Propose(ctx, restart("dev-1", "long"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := "kubectl annotate deployment web -n shop note='"
+	line := head + strings.Repeat("a", MaxCommandLine-len(head)-1) + strings.Repeat("Перезапуск ", 10) + "'"
+	pat := Person{Key: "pat", Name: "Pat"}
+	zero := 0
+	if err := w.st.LogCommands(ctx, id, []Command{{ID: "w1", Line: line, By: "Pat", At: w.clock.Now(), Change: true, Status: "pending"}}, pat); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.st.CommandEnded(ctx, id, Command{ID: "w1", Line: line, Change: true, Status: "done", Exit: &zero, Approver: "Sam"}); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := w.st.Get(ctx, id)
+	if len(c.Commands) != 1 || c.Commands[0].Status != "done" {
+		t.Fatalf("the log: %+v", c.Commands)
+	}
+	got := c.Commands[0].Line
+	if !utf8.ValidString(got) || !strings.HasSuffix(got, "…") || !strings.HasPrefix(line, strings.TrimSuffix(got, "…")) || len(strings.TrimSuffix(got, "…")) != MaxCommandLine-1 {
+		t.Fatalf("logged as %q", got)
 	}
 }
