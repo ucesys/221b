@@ -372,6 +372,18 @@ class KnowledgeEval(unittest.TestCase):
             c = mod.Console(given)
             self.assertEqual((c.base, c.headers["Origin"]), (base, origin), given)
 
+    # hack-cut-5: a console with sign-in off whose anonymous person may
+    # measure needs no cookie; one that wants a session says so.
+    def test_a_console_without_sign_in(self):
+        c = self.console(anonymous=True)
+        p = self.run_script(c.url)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        c = self.console()
+        p = self.run_script(c.url)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("CONSOLE_COOKIE", p.stderr)
+        self.assertIn("CONSOLE_USER", p.stderr)
+
     def test_a_cookie_measures(self):
         c = self.console()
         p = self.run_script(c.url, env={"CONSOLE_COOKIE": SESSION})

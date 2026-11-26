@@ -8,7 +8,7 @@ an Admin's or a SuperAdmin's) and keeps nothing; this prints the report.
   CONSOLE=https://221b.example.com hack/knowledge-eval.py questions.jsonl [--json report.json]
   make knowledge-eval CONSOLE=https://221b.example.com QUESTIONS=questions.jsonl
 
-Signing in, one of (not both):
+Signing in, one of (not both; neither for a console with sign-in off):
   CONSOLE_COOKIE  the value of the 221b_session cookie of a browser signed in
                   to the console (read from the environment, never printed,
                   sent to the console alone);
@@ -273,9 +273,11 @@ def main():
     c = Console(os.environ["CONSOLE"])
     if os.environ.get("CONSOLE_USER"):
         c.signin(os.environ["CONSOLE_USER"], password(os.environ["CONSOLE_USER"]))
-    elif not os.environ.get("CONSOLE_COOKIE"):
-        sys.exit("sign in: CONSOLE_COOKIE, or CONSOLE_USER with the password on stdin")
     st, body = c.req("POST", "/api/v1/knowledge/evaluate", {"questions": qs})
+    if st in (401, 403) and not os.environ.get("CONSOLE_COOKIE") and not os.environ.get("CONSOLE_USER"):
+        # Without either the request goes as nobody, which a console with
+        # sign-in off and an anonymous Admin takes (auth.mode none).
+        sys.exit("the console answered %s: sign in with CONSOLE_COOKIE, or CONSOLE_USER with the password on stdin" % st)
     if st != 200:
         sys.exit("the console answered %s: %s" % (st, body[:500]))
     try:
