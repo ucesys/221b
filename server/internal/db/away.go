@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -41,9 +42,9 @@ import (
 
 const (
 	// probeTime is the longest a probe may take: making a connection,
-	// signing in and having one answer. It is what the first request to
-	// meet a database that swallows what it is sent may wait, after its
-	// own time.
+	// signing in and having one answer (with iamAuth, as long again for
+	// the token). It is what the first request to meet a database that
+	// swallows what it is sent may wait, after its own time.
 	probeTime = 2 * time.Second
 	// probeEvery is the pause between two probes while the database is
 	// away, and the time a probe's answer stands: a call that fails within
@@ -167,11 +168,28 @@ func (d *DB) probe() (int, error) {
 }
 
 func (d *DB) probeAt(cc *pgx.ConnConfig) (int, error) {
-	ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), probeKey{}, true), probeTime)
-	defer cancel()
-	if err := d.password(ctx, cc); err != nil {
+	base := context.WithValue(context.Background(), probeKey{}, true)
+	// The token (iamAuth) is made first, in a time of its own: a slow
+	// answer of the identity's server is no verdict on the database, and
+	// does not spend the time the connection is given (db#15).
+	tctx, tcancel := context.WithTimeout(base, probeTime)
+	err := d.password(tctx, cc)
+	tcancel()
+	if err != nil {
+		// Whether the database is there can still be asked of its
+		// address: one that takes no connection is away whatever the
+		// token.
+		dctx, dcancel := context.WithTimeout(base, probeTime)
+		defer dcancel()
+		c, derr := cc.DialFunc(dctx, "tcp", net.JoinHostPort(cc.Host, strconv.Itoa(int(cc.Port))))
+		if derr != nil {
+			return silent, derr
+		}
+		_ = c.Close()
 		return unsure, err
 	}
+	ctx, cancel := context.WithTimeout(base, probeTime)
+	defer cancel()
 	cc.ConnectTimeout = probeTime
 	conn, err := pgx.ConnectConfig(ctx, cc)
 	if err == nil {

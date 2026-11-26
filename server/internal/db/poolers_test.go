@@ -2,13 +2,16 @@ package db_test
 
 import (
 	"context"
+	"errors"
 	"net"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgproto3"
+	"golang.org/x/oauth2"
 
 	"github.com/ucesys/221b/server/internal/awsv4"
 	"github.com/ucesys/221b/server/internal/db"
@@ -138,6 +141,45 @@ func signInOnly(c net.Conn) {
 		if _, err := c.Read(buf); err != nil {
 			return
 		}
+	}
+}
+
+// slowGoogle is a metadata server that takes its time.
+type slowGoogle struct {
+	took  time.Duration
+	asked atomic.Int32
+}
+
+func (s *slowGoogle) Token() (*oauth2.Token, error) {
+	s.asked.Add(1)
+	time.Sleep(s.took)
+	return &oauth2.Token{AccessToken: "ya29.fake-for-the-test", Expiry: time.Now().Add(time.Hour)}, nil
+}
+
+// With iamAuth gcp, a slow token refresh neither fakes an outage nor holds
+// anyone past their time (db#15): the token is asked in a time of its
+// own, the dial in another, and a caller waits no longer than its own
+// context for a token being made. Before, the probe spent its 2 seconds
+// on the token, its dial failed at once, and a database that answered
+// was taken for one away, every connection closed.
+func TestASlowTokenIsNoOutage(t *testing.T) {
+	slow := &slowGoogle{took: 3 * time.Second}
+	tokens := iamauth.GCP(slow, nil)
+	ctx := ctxT(t)
+	short, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := tokens.Token(short); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a token asked with 200 ms: %v", err)
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Errorf("a caller with 200 ms waited %s for a slow token", took)
+	}
+	cfg := dbtest.Config(t)
+	cfg.IAMAuth, cfg.Tokens = db.IAMGCP, iamauth.GCP(&slowGoogle{took: 3 * time.Second}, nil)
+	_, away, err := db.ProbeOnly(ctx, cfg)
+	if away {
+		t.Fatalf("a database that answers was found away while its token was slow: %v", err)
 	}
 }
 
