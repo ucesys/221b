@@ -669,6 +669,23 @@ func (p params) fleetName(cluster, id string) (string, bool) {
 	return id, false
 }
 
+// paramChanges says what setting a fleet's parameters changes: its
+// values, then each node's, in order.
+func paramChanges(cur, next automation.FleetVariables) []string {
+	out := changes("", cur.Values, next.Values)
+	nodes := map[string]bool{}
+	for n := range cur.Nodes {
+		nodes[n] = true
+	}
+	for n := range next.Nodes {
+		nodes[n] = true
+	}
+	for _, n := range slices.Sorted(maps.Keys(nodes)) {
+		out = append(out, changes("node "+n+": ", cur.Nodes[n], next.Nodes[n])...)
+	}
+	return out
+}
+
 func changes(prefix string, a, b map[string]string) []string {
 	var out []string
 	keys := map[string]bool{}
@@ -715,17 +732,7 @@ func (p params) Describe(ctx context.Context, cluster string, a Action) (Plan, e
 	cur := automation.View(all, in.Fleet, in.nodes())
 	next := in.next(cur)
 	pl.Fingerprint = digest(cur)
-	pl.Impact = changes("", cur.Values, next.Values)
-	nodes := map[string]bool{}
-	for n := range cur.Nodes {
-		nodes[n] = true
-	}
-	for n := range next.Nodes {
-		nodes[n] = true
-	}
-	for _, n := range slices.Sorted(maps.Keys(nodes)) {
-		pl.Impact = append(pl.Impact, changes("node "+n+": ", cur.Nodes[n], next.Nodes[n])...)
-	}
+	pl.Impact = paramChanges(cur, next)
 	if len(pl.Impact) == 0 {
 		pl.Impact = []string{"No parameter changes: they are as the card asks already."}
 	}
@@ -757,7 +764,9 @@ func (p params) Apply(ctx context.Context, c Card, i int, by Approver) (Result, 
 		p.c.record(audit.ActionAutomationParams, c, by, "fleet "+in.Fleet, audit.OutcomeFailed, err.Error())
 		return Result{}, err
 	}
-	changed := changes("", cur.Values, next.Values)
+	// The fleet's values and each node's, as the card's plan says them
+	// (cards-cut-3).
+	changed := paramChanges(cur, next)
 	p.c.record(audit.ActionAutomationParams, c, by, "fleet "+in.Fleet, audit.OutcomeOK, "parameters set: "+strings.Join(changed, ", "))
 	return Result{OK: true, Summary: "parameters of fleet " + name + " set"}, nil
 }

@@ -176,6 +176,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **A proposal tried again by the database takes over only what it replaces** (CF-28, cards-cut-8). When its transaction ran a second time, the cases it had taken over from a card it replaced the first time stayed on it, though the second time that card no longer waited and was not replaced: the new change resolved cases nobody linked to it.
 - **With 300 changes waiting, a newer proposal for one of them still replaces it** (WC-03, cards-cut-2). The limit was checked before the replacement, so the newer proposal was refused as *too many proposed changes wait* and the older, stale one stayed.
 - **A restore counts the proposed changes it keeps** (WC-18, cards-cut-1). It counted every change of the backup it added, while the database keeps only the newest 500 decided ones: a backup with more said it restored them all. It now counts those kept, and a note says how many older ones were left out.
+- **The audit record of a card's Automation parameters names each node's change** (WC-12, cards-cut-3). It listed the fleet's values alone, though the card's plan and its apply changed per-node values too.
 
 ### Security
 

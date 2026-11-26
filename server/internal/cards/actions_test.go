@@ -194,6 +194,10 @@ func TestTheConsoleActions(t *testing.T) {
 	if v := c.params.vars["db"]; v.Values["SWAPPINESS"] != "10" || v.Nodes["db-0"]["HUGEPAGES"] != "512" {
 		t.Fatalf("params %+v", v)
 	}
+	// Its audit record names a node's changes too (cards-cut-3).
+	if log := w.audit.String(); !strings.Contains(log, `parameters set: SWAPPINESS: \"60\" → \"10\", node db-0: sets HUGEPAGES = \"512\"`) {
+		t.Fatalf("the automation.params record: %s", log)
+	}
 	if _, err := w.st.Propose(ctx, proposal(Action{Kind: KindAutomationParams, Args: map[string]any{"fleet": "db", "ceiling": "full"}})); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("raising the ceiling: %v", err)
 	}
