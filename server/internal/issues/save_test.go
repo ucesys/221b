@@ -2,10 +2,12 @@ package issues
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
 
+	"github.com/ucesys/221b/server/internal/db/dbtest"
 	"github.com/ucesys/221b/server/internal/kv"
 )
 
@@ -131,5 +133,23 @@ func TestACancelledSaveLeavesNoObject(t *testing.T) {
 	r, err := f.s.Submit(ctx, alice, Submission{Text: "the shop is down"})
 	if err != nil || r.Report.Number != 1 {
 		t.Fatalf("the next: C-%d, %v", r.Report.Number, err)
+	}
+}
+
+// A case row a failed save left behind does not stop case creation, in
+// this process or any other (issues#10): the database's index numbers the
+// next case past the highest case it holds, whatever the counter says.
+func TestALeftOverCaseRowIsSkippedByEveryProcess(t *testing.T) {
+	d := dbtest.Open(t)
+	objs := NewCasesPG(d, nil)
+	raw, _ := json.Marshal(Case{Number: 1, Title: "left behind", Source: CaseManual, Status: StatusNew})
+	if _, err := objs.Save(ctx, "1", CaseKey, raw, ""); err != nil {
+		t.Fatal(err)
+	}
+	set := NewSetPG(d)
+	f := newFixture(t, Options{Backend: &kv.Keyed{Keys: map[string]kv.Backend{IndexKey: set, KnownKey: set, ConfigKey: set}, Rest: &kv.Memory{}}, Cases: objs})
+	r, err := f.s.Submit(ctx, alice, Submission{Text: "the shop is down"})
+	if err != nil || r.Report.Number != 2 {
+		t.Fatalf("past a left-over row: C-%d, %v", r.Report.Number, err)
 	}
 }

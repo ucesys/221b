@@ -929,6 +929,15 @@ func readIndex(ctx context.Context, q db.Querier) (indexDoc, bool, error) {
 	if doc.Lines, err = scanLines(rows); err != nil {
 		return doc, false, err
 	}
+	// The next case is numbered past every case row, whatever the counter
+	// says: a row a failed save could not delete is skipped by every
+	// process, and the counter moves past it at the next save of the index
+	// (issues#10).
+	var highest int
+	if err := q.QueryRow(ctx, "SELECT coalesce(max(case_number), 0) FROM cases").Scan(&highest); err != nil {
+		return doc, false, err
+	}
+	doc.Next = max(doc.Next, highest+1)
 	return doc, found || len(doc.Lines) > 0, nil
 }
 
