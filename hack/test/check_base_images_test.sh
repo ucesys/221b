@@ -54,4 +54,8 @@ for i in 1 2 3 4 5; do
 done
 check 1 "apko.yaml with a repository from elsewhere" \
   "$(printf "foreign '%s' deploy/postgres/apko.yaml '%s'" '    - https://packages.example.com/os' '    - https://packages.wolfi.dev/os')"
+# workflows#1: the lock is of apko.yaml as committed (apko refuses a lock
+# whose config checksum is another file's, and the database image never
+# built in 0.13.2's first run).
+check 1 "apko.yaml changed without a new lock" "printf '# a change\n' >> deploy/postgres/apko.yaml"
 finish

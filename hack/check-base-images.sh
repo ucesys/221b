@@ -42,6 +42,15 @@ want POSTGRES_IMAGE "$(sed -n 's/^POSTGRES_IMAGE ?= //p' Makefile)" Makefile
 db=deploy/postgres/Dockerfile
 [[ "$(sed -n 's/^ARG WOLFI_BASE_DIGEST=//p' "$db")" =~ ^sha256:[0-9a-f]{64}$ ]] || bad "$db: WOLFI_BASE_DIGEST is not a digest"
 [ -s deploy/postgres/apko.lock.json ] || bad "$db: no apko.lock.json beside it"
+# The lock is of apko.yaml as it is: apko publish --lockfile refuses a lock
+# whose config checksum is another's, which only the image's build found
+# (workflows#1, 0.13.2). make postgres-lock makes a new one.
+python3 - <<'PY' || bad "deploy/postgres/apko.lock.json is not the lock of deploy/postgres/apko.yaml as committed: run make postgres-lock"
+import base64, hashlib, json, sys
+lock = json.load(open("deploy/postgres/apko.lock.json"))
+have = "sha256-" + base64.b64encode(hashlib.sha256(open("deploy/postgres/apko.yaml", "rb").read()).digest()).decode()
+sys.exit(0 if lock.get("config", {}).get("checksum") == have else 1)
+PY
 grep -q '^FROM ${WOLFI_BASE_REPO}@${WOLFI_BASE_DIGEST}$' "$db" || bad "$db does not start from the base by its digest"
 [[ "$(sed -n 's/^ARG WALG_VERSION=//p' "$db")" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || bad "$db: WALG_VERSION is not a release"
 for arg in WALG_SHA256_AMD64 WALG_SHA256_ARM64; do

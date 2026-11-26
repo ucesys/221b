@@ -128,6 +128,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - CI runs for the version tags the release workflow takes, `vX.Y.Z`, and no other (workflows-cut-6): it ran for any `v*` tag and published the console's image for it, while a tag such as `v0.14.0-rc1` made no database image, chart or release.
 - Refreshed screenshots are no longer lost when their branch moves during the Screenshots workflow (workflows#14): the commit job committed on top of the commit the run was for and pushed with no fetch, so any push to the branch meanwhile (one that changed no screenshot, and so cancelled nothing) got it rejected, and a re-run was rejected the same way. `hack/commit-screenshots.sh` now commits them onto the branch's head as it is when it pushes, and tries again if the branch moves under it.
 - **The linux/arm64 half of each image has an SBOM of its own** (workflows-cut-3): the SBOM attested to a multi-arch image was syft's reading of the runner's platform alone, so the arm64 image's packages were listed nowhere. Its SBOM is now made from the arm64 manifest and attested to that manifest, for the console's and the database's images ([docs/releasing.md](docs/releasing.md#verify-a-release)).
+- CI's *Base images pinned* checks that the database image's lock is of `apko.yaml` as committed (workflows#1, already fixed for 0.13.2 by a new lock): a lock left behind by a change to `apko.yaml` was found only by the image's build, which failed every later job.
 
 ### Security
 
