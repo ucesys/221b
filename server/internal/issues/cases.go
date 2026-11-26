@@ -533,7 +533,12 @@ func closeDuplicate(st *state, r *Case, original int, by Person, explanation str
 	if r.Kind() == CaseReport {
 		who = ", reported by " + r.Reporter.Label()
 	}
-	_ = addMessage(o, Message{At: now, Kind: FromSystem, Internal: true, Text: fmt.Sprintf("C-%d (%s%s) was closed as a duplicate of this case.", r.Number, clip(firstTitle(r), 120), who)})
+	// Once: a merge tried again after the original was saved finds it
+	// there, last.
+	text := fmt.Sprintf("C-%d (%s%s) was closed as a duplicate of this case.", r.Number, clip(firstTitle(r), 120), who)
+	if n := len(o.Messages); n == 0 || o.Messages[n-1].Kind != FromSystem || o.Messages[n-1].Text != text {
+		_ = addMessage(o, Message{At: now, Kind: FromSystem, Internal: true, Text: text})
+	}
 	o.Updated = now
 }
 
@@ -692,16 +697,17 @@ func (tx *Tx) CloseDuplicate(r *Case, original int, by Person, explanation strin
 // again for each alert it takes. Both must be open; the caller audits.
 // A merge whose alerts do not all fit in target (MaxSignals) is refused,
 // saying how many do not (casework#9, issues#4): an alert is never left
-// on neither case.
-func (tx *Tx) Merge(r, target *Case, by Person, explanation string, own ...Signal) error {
+// on neither case. It says how many of r's alerts target holds now: a
+// merge tried again after target was saved finds them there already.
+func (tx *Tx) Merge(r, target *Case, by Person, explanation string, own ...Signal) (int, error) {
 	if r.Number == target.Number {
-		return invalid("a case is not merged into itself")
+		return 0, invalid("a case is not merged into itself")
 	}
 	if !r.Status.Open() {
-		return invalid("C-%d is closed: only an open case is merged", r.Number)
+		return 0, invalid("C-%d is closed: only an open case is merged", r.Number)
 	}
 	if !target.Status.Open() {
-		return invalid("C-%d is closed: merge into an open case", target.Number)
+		return 0, invalid("C-%d is closed: merge into an open case", target.Number)
 	}
 	moved := append([]Signal(nil), r.Signals...)
 	for _, g := range own {
@@ -710,13 +716,17 @@ func (tx *Tx) Merge(r, target *Case, by Person, explanation string, own ...Signa
 		}
 	}
 	var fresh []Signal
+	held := 0
 	for _, g := range moved {
+		if k := AlertKey(g.Key); k != "" && target.HasSignal(g.Cluster, k) {
+			held++
+		}
 		if k := AlertKey(g.Key); k != "" && !target.HasSignal(g.Cluster, k) && !slices.ContainsFunc(fresh, func(x Signal) bool { return x.Cluster == g.Cluster && AlertKey(x.Key) == k }) {
 			fresh = append(fresh, g)
 		}
 	}
 	if room := MaxSignals - len(target.Signals); len(fresh) > room {
-		return fmt.Errorf("%w: C-%d holds %d alerts and keeps %d at most: %d of the %d alerts of C-%d do not fit; it stays open with them: merge it into a case with room",
+		return 0, fmt.Errorf("%w: C-%d holds %d alerts and keeps %d at most: %d of the %d alerts of C-%d do not fit; it stays open with them: merge it into a case with room",
 			ErrFull, target.Number, len(target.Signals), MaxSignals, len(fresh)-max(room, 0), len(moved), r.Number)
 	}
 	for _, g := range fresh {
@@ -729,10 +739,17 @@ func (tx *Tx) Merge(r, target *Case, by Person, explanation string, own ...Signa
 	if target.CorrelationKey == "" {
 		target.CorrelationKey = r.CorrelationKey
 	}
+	// CloseCase clears MergedInto: it is set after it.
 	closeDuplicate(tx.st, r, target.Number, by, explanation, tx.now)
 	r.MergedInto = target.Number
 	target.Updated = tx.now
-	return nil
+	// The target is saved first: a write that races it fails the save
+	// before r is closed, so the merge is tried again whole, and an alert
+	// is never left on neither case (issues#3).
+	if !slices.Contains(tx.st.first, target.Number) {
+		tx.st.first = append(tx.st.first, target.Number)
+	}
+	return held + len(fresh), nil
 }
 
 // LinkKnown closes r as a known issue a person chose: an agent-found

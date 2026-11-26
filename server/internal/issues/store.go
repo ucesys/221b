@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -286,6 +287,9 @@ type state struct {
 	// actor is who makes the change: each case it changes names them as
 	// its last changer (CF-35); nil is the system.
 	actor *Actor
+	// first are the cases saved before the others, in this order: a
+	// merge's target before its source (issues#3).
+	first []int
 }
 
 func (st *state) settings() Settings {
@@ -668,7 +672,22 @@ func (s *Service) save(ctx context.Context, st *state, parts int) error {
 		}
 	}
 	sort.Slice(creates, func(i, j int) bool { return creates[i].n < creates[j].n })
-	sort.Slice(changes, func(i, j int) bool { return changes[i].n < changes[j].n })
+	// The case objects are saved one at a time, each at its own version: a
+	// case another case's change depends on goes first, so that a conflict
+	// on it leaves the other as it was, and the change is tried again
+	// whole (a merge's target before its source: issues#3).
+	rank := func(n int) int {
+		if i := slices.Index(st.first, n); i >= 0 {
+			return i - len(st.first)
+		}
+		return 0
+	}
+	sort.Slice(changes, func(i, j int) bool {
+		if a, b := rank(changes[i].n), rank(changes[j].n); a != b {
+			return a < b
+		}
+		return changes[i].n < changes[j].n
+	})
 	if parts&saveReports != 0 {
 		// The index fits before anything is written: a case it lets go is
 		// dropped with the rest.

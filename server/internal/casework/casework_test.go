@@ -134,6 +134,12 @@ func setup(t *testing.T) *world {
 // setupOn builds a world over the given cases' and issues' backends.
 func setupOn(t *testing.T, backend, issueBackend *kv.Memory) *world {
 	t.Helper()
+	return setupWith(t, backend, issueBackend, nil)
+}
+
+// setupWith is setupOn with the case objects' store wrapped by wrap.
+func setupWith(t *testing.T, backend, issueBackend *kv.Memory, wrap func(kv.Objects) kv.Objects) *world {
+	t.Helper()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	w := &world{agents: &fakeAgents{answer: fixAnswer, draft: `{"cause": "The limit was too low.", "fixApplied": "Raised it to 512Mi.", "prevention": "Load-test before release."}`},
 		props: &jobs.MemoryProposer{}, audit: &bytes.Buffer{}, backend: backend, objects: &kv.MemoryObjects{},
@@ -152,6 +158,9 @@ func setupOn(t *testing.T, backend, issueBackend *kv.Memory) *world {
 		set := issues.NewSetPG(d)
 		issueStore = &kv.Keyed{Keys: map[string]kv.Backend{issues.IndexKey: set, issues.KnownKey: set, issues.ConfigKey: set}, Rest: issueBackend}
 		w.objects = issues.NewCasesPG(d, CaseParts())
+	}
+	if wrap != nil {
+		w.objects = wrap(w.objects)
 	}
 	w.store = store
 	kinds := jobs.NewRegistry()

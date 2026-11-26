@@ -377,13 +377,15 @@ func (s *Service) Merge(ctx context.Context, id string, in MergeInput, c Caller)
 		if k, o := objectAlert(r.Object); k != "" && r.Cluster != "" {
 			own = append(own, issues.Signal{Cluster: r.Cluster, Key: k, Object: o})
 		}
-		before := len(tg.Signals)
 		if err := tx.Touch(r, func() error {
-			return tx.Touch(tg, func() error { return tx.Merge(r, tg, p, text, own...) })
+			return tx.Touch(tg, func() error {
+				var err error
+				moved, err = tx.Merge(r, tg, p, text, own...)
+				return err
+			})
 		}); err != nil {
 			return err
 		}
-		moved = len(tg.Signals) - before
 		tx.Changed(r, &p)
 		tx.Changed(tg, &p)
 		src, dst = *r, *tg
