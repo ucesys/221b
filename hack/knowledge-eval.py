@@ -199,6 +199,11 @@ def redirected(location):
     return "a redirect to %s, not followed: the session is sent to the console alone. Is a sign-in proxy in front of it? Point CONSOLE at the console, e.g. a kubectl port-forward" % where
 
 
+def oneline(text):
+    """Text on one line, for a table's cell or a list's item."""
+    return " ".join(text.split())
+
+
 def report(rep):
     n = rep["questions"]
     lines = ["# The knowledge search, measured", "",
@@ -211,14 +216,14 @@ def report(rep):
     lines += ["", "| # | Question | " + " | ".join(label for _, label in MODES) + " |", "| --- | --- |" + " --- |" * len(MODES)]
     for i, a in enumerate(rep["answers"], 1):
         ranks = [str(a["ranks"].get(mode, 0) or "—") for mode, _ in MODES]
-        lines.append("| %d | %s | %s |" % (i, a["question"].replace("|", "\\|"), " | ".join(ranks)))
+        lines.append("| %d | %s | %s |" % (i, oneline(a["question"]).replace("|", "\\|"), " | ".join(ranks)))
     missed = [(i, a) for i, a in enumerate(rep["answers"], 1) if not a["ranks"].get("hybrid")]
     if missed:
         lines += ["", "## Not found by the hybrid search", ""]
         # A bullet list: Markdown renumbers an ordered one from its first
         # item, and the numbers are those of the table above.
         for i, a in missed:
-            lines.append("- #%d %s; it found: %s" % (i, a["question"], "; ".join(a.get("found") or ["nothing"])))
+            lines.append("- #%d %s; it found: %s" % (i, oneline(a["question"]), "; ".join(oneline(f) for f in a.get("found") or ["nothing"])))
     return "\n".join(lines) + "\n"
 
 

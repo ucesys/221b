@@ -351,6 +351,16 @@ class KnowledgeEval(unittest.TestCase):
         for n in (3, 7, 12):
             self.assertIn("#%d " % n, part)
 
+    # hack-cut-4: a question over several lines stays one row.
+    def test_a_question_over_lines_stays_one_row(self):
+        qs = [{"question": "How do I\nrestore etcd?\r\nFrom a | snapshot"}, {"question": "miss\nthis one"}]
+        text = self.module().report(evaluate(qs))
+        rows = [l for l in text.splitlines() if l.startswith("| ") and l[2:3].isdigit()]
+        self.assertEqual(len(rows), 2, text)
+        self.assertIn("How do I restore etcd? From a \\| snapshot", rows[0])
+        missed = text.split("## Not found by the hybrid search", 1)[1].strip().splitlines()
+        self.assertEqual(missed, ["- #2 miss this one; it found: Runbooks › other.md"])
+
     def test_a_cookie_measures(self):
         c = self.console()
         p = self.run_script(c.url, env={"CONSOLE_COOKIE": SESSION})
