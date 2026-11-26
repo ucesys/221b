@@ -968,6 +968,21 @@ local_users_checked() {
     render k8s-console --set clusterName=ci --set 'auth.local.users[0].email=ops@corp.example' --set "auth.local.users[0].passwordHash=$h" \
       --set 'auth.local.users[1].username=ops' --set "auth.local.users[1].passwordHash=$h" > /dev/null
 }
+# Values the console never reads do not fail an upgrade (the deploy review,
+# finding 13): local users left in values under OIDC, or beside
+# auth.local.existingSecret, and auth.kubernetes's prefixes with sign-in
+# off. Where they are read, they are checked as before.
+unread_values() {
+  local bad=(--set 'auth.local.users[0].username=Ops Team' --set 'auth.local.users[0].passwordHash=h')
+  local oidc=(--set auth.mode=oidc --set auth.oidc.issuer=https://idp.example --set auth.oidc.clientID=c --set auth.oidc.clientSecret=s)
+  render k8s-console --set clusterName=ci "${oidc[@]}" "${bad[@]}" > /dev/null &&
+    render k8s-console --set clusterName=ci --set auth.local.existingSecret=accounts "${bad[@]}" > /dev/null &&
+    render k8s-console --set clusterName=ci --set auth.mode=none --set 'auth.kubernetes.groupPrefix=221b:' > /dev/null &&
+    ! render k8s-console --set clusterName=ci "${bad[@]}" > /dev/null 2>&1 &&
+    ! render k8s-console --set clusterName=ci -f "$ROOT/hack/chart-values/ldap.yaml" "${bad[@]}" > /dev/null 2>&1 &&
+    ! render k8s-console --set clusterName=ci "${oidc[@]}" --set 'auth.kubernetes.groupPrefix=221b:' > /dev/null 2>&1 &&
+    ! render k8s-console --set clusterName=ci --set 'auth.kubernetes.groupPrefix=221b:' > /dev/null 2>&1
+}
 # A switch is true or false (the deploy review, finding 5): a quoted "false"
 # is a string a template reads as on, so --set-string
 # rbac.roles.admin.exec=false granted pods/exec and stopped the console at
@@ -1050,6 +1065,7 @@ check "a switch given as a string, such as a quoted \"false\", is refused with i
 check "a group is bound only in namespaces named as Kubernetes names them, a number as its digits; an empty one is refused" binding_namespaces
 check "a toolbox or release namespace of digits is a string in every object; a toolbox namespace that is no name is refused" numeric_namespaces
 check "two local users of one login, or a hash that is not pbkdf2-sha256, fail the chart, not the console's start" local_users_checked
+check "local users and OIDC prefixes the console does not read are not checked; where it reads them, they are" unread_values
 check "the Service listens on 8081" exposed_port
 check "moving tags are pulled on every start and rolled on every upgrade; releases, sha- tags and digests once" pull_policy
 check "a LoadBalancer Service carries its class, address list, node port and annotations" lb_service

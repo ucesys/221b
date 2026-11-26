@@ -167,7 +167,15 @@ name of what is wrong. Renders nothing.
        auth.prefixes.local 221b: the local group superadmins is
        221b:superadmins (RB-17). The console refuses them at start too. */ -}}
 {{- $k8s := $v.auth.kubernetes | default dict -}}
-{{- range $k, $p := dict "auth.prefixes.local" $v.auth.prefixes.local "auth.prefixes.ldap" $v.auth.prefixes.ldap "auth.kubernetes.userPrefix" ($k8s.userPrefix | default "") "auth.kubernetes.groupPrefix" ($k8s.groupPrefix | default "") -}}
+{{- $checked := dict "auth.prefixes.local" $v.auth.prefixes.local "auth.prefixes.ldap" $v.auth.prefixes.ldap -}}
+{{- /* The console is told auth.kubernetes's (IMPERSONATE_*) only with
+       sign-in on: with auth.mode none they are not read, and not checked
+       (the deploy review, finding 13). */ -}}
+{{- if ne $v.auth.mode "none" -}}
+{{- $_ := set $checked "auth.kubernetes.userPrefix" ($k8s.userPrefix | default "") -}}
+{{- $_ := set $checked "auth.kubernetes.groupPrefix" ($k8s.groupPrefix | default "") -}}
+{{- end -}}
+{{- range $k, $p := $checked -}}
 {{- if ne (toString $p) (trim (toString $p)) -}}
 {{- fail (printf "%s %q has white space at an end" $k (toString $p)) -}}
 {{- end -}}
@@ -206,9 +214,15 @@ name of what is wrong. Renders nothing.
 {{- fail (printf "auth.local.groups: %q needs at least one namespace" $g.name) -}}
 {{- end -}}
 {{- end -}}
-{{- /* Local users. */ -}}
+{{- /* Local users: checked where the chart's users.yaml is what the
+       console reads (local sign-in, or LDAP's break-glass accounts, and no
+       auth.local.existingSecret in its place); in any other case the
+       values are not mounted and not read (the deploy review, finding
+       13). */ -}}
 {{- $logins := dict -}}
-{{- range $u := $v.auth.local.users -}}
+{{- $users := list -}}
+{{- if and (include "b221.localUsers" .) (not $v.auth.local.existingSecret) -}}{{- $users = $v.auth.local.users | default list -}}{{- end -}}
+{{- range $u := $users -}}
 {{- $who := coalesce $u.username $u.email "an account" -}}
 {{- if not (or $u.username $u.email) -}}
 {{- fail "every entry of auth.local.users needs a username or an email" -}}
