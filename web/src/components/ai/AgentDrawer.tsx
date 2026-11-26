@@ -3,7 +3,9 @@ import {
   ALL_CLUSTERS,
   AUTO,
   EFFORTS,
+  endpointOf,
   modelLabel,
+  strictAPI,
   tieredOf,
   tierModel,
   backToDraft,
@@ -346,7 +348,14 @@ export function AgentDrawer({ agent, ov, onClose, onSaved, onToast }: Props) {
         )}
         {!!set.effort && set.effort !== AUTO && !anthropic && (
           <span className="rk-fhint" data-testid="agent-effort-hint">
-            {provider?.kind === 'openai' ? 'On an OpenAI-compatible provider, Low turns the model’s thinking off and any other level on.' : 'Sent where the model takes it; a model that takes no effort is sent none.'}
+            {/* What is sent, as the server's sherlock.CarriesEffort says it (web-api-cut-6). */}
+            {provider?.kind === 'bedrock'
+              ? 'Amazon Bedrock carries no effort: none is sent, and the model answers at its own.'
+              : provider?.kind === 'openai' && strictAPI(endpointOf(provider))
+                ? 'This API (OpenAI’s, Azure’s, Google’s or Mistral’s) refuses arguments it does not know: no effort is sent, and the model answers at its own.'
+                : provider?.kind === 'openai'
+                  ? 'On an OpenAI-compatible provider, Low turns the model’s thinking off and any other level on.'
+                  : 'Sent where the model takes it; a model that takes no effort is sent none.'}
           </span>
         )}
         <ContextLine agent={agent} />

@@ -357,3 +357,18 @@ describe('the Auto line’s default model (web-api-cut-4, web-components-cut-7)'
     expect(within(d).getByTestId('agent-auto-line').textContent).toContain('(off: medium on qwen-big)')
   })
 })
+
+describe('the effort’s hint (web-api-cut-6)', () => {
+  const hint = (p: ProviderView) => {
+    const d = open(agentOf({ settings: { provider: p.id, effort: 'high' }, providerId: p.id }), overviewOf([anthropic(), p]))
+    const t = within(d).getByTestId('agent-effort-hint').textContent
+    cleanup()
+    return t
+  }
+  it('says no effort is sent on Bedrock nor on OpenAI’s or Azure’s API, and what Low does elsewhere', () => {
+    expect(hint(gateway({ id: 'bed', kind: 'bedrock', resolved: { kind: 'bedrock', auth: 'aws' } }))).toContain('Amazon Bedrock carries no effort')
+    expect(hint(gateway({ id: 'oai', endpoint: 'https://api.openai.com/v1', resolved: { kind: 'openai', endpoint: 'https://api.openai.com/v1' } }))).toContain('no effort is sent')
+    expect(hint(gateway({ id: 'az', resolved: { kind: 'openai', endpoint: 'https://corp.openai.azure.com/openai' } }))).toContain('no effort is sent')
+    expect(hint(gateway({ id: 'vllm', resolved: { kind: 'openai', endpoint: 'http://a5000:8000/v1' } }))).toContain('Low turns the model’s thinking off')
+  })
+})

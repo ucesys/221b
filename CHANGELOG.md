@@ -314,6 +314,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
   - **Auto's classifier offers only the providers it can use** (web-api-cut-7, web-components-cut-9): an OpenAI-compatible provider with no default model, or on OpenAI's, Azure's, Google's or Mistral's API, was offered and refused with 400. *Not used now: …* no longer ends with two full stops.
   - **The agent drawer's Auto line says when the classifier is not used** (web-api-cut-1): it named the chosen classifier even when the server said it was not used (no key, no default model, another kind), instead of the defaults that apply.
   - **The Auto line names the model the defaults run on** (web-api-cut-4, web-components-cut-7): with no model of the standard tier it named the provider's first tiered model, where Auto takes the next tier up (strong), else the next down.
+  - **The effort's hint says where no effort is sent** (web-api-cut-6): on Amazon Bedrock, and on OpenAI's, Azure's, Google's or Mistral's API, the agent drawer said an effort was sent where the model takes it; none is (sherlock#14).
 
 ### Security
 
