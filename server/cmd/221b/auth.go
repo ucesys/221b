@@ -95,10 +95,19 @@ func (w *wiring) wireAuthConfig() error {
 		if err != nil {
 			return err
 		}
-		// Said at every start, so a file that names nobody is seen.
-		if len(users) == 0 {
+		// Said at every start, so a file that names nobody is seen. In
+		// local mode that is the default install's (auth.local.users: [],
+		// which the chart always renders), whose accounts are made on the
+		// first-run page and in the console: no warning there
+		// (cmd-221b#12). A file of another shape stops the start (RB-26).
+		// Where the file is the way in when the directory is not (LDAP's
+		// break-glass accounts), naming none is warned of.
+		switch {
+		case len(users) == 0 && authCfg.Mode == auth.ModeLocal:
+			log.Info("the local accounts' file names no account; the accounts are the ones made on the first-run page and in the console", "file", cfg.LocalUsersFile)
+		case len(users) == 0:
 			log.Warn("the local accounts' file names no account", "file", cfg.LocalUsersFile)
-		} else {
+		default:
 			log.Info("read the local accounts' file", "file", cfg.LocalUsersFile, "accounts", len(users))
 		}
 		authCfg.Local = users
