@@ -172,12 +172,13 @@ export function nsKeyOf(p: StoragePair): string {
 }
 
 /**
- * The nodes a row is filtered under: those its pods run on and those its
- * volume is attached to, so an RWX claim mounted on several nodes matches
- * each; (no-node) when there are none.
+ * The nodes a row is filtered under: those its pods run on, those its
+ * volume is attached to, and the one a local or hostPath volume lives on
+ * (web-lib-cut-18), so an RWX claim mounted on several nodes matches each,
+ * and an unmounted local volume its node; (no-node) when there are none.
  */
 export function nodeKeysOf(p: StoragePair): string[] {
-  const out = new Set([...(p.nodes ?? []), ...(p.attached ?? [])])
+  const out = new Set([...(p.nodes ?? []), ...(p.attached ?? []), ...(p.source?.node ? [p.source.node] : [])])
   return out.size ? [...out] : [NO_NODE]
 }
 
