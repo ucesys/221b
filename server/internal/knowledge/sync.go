@@ -253,6 +253,8 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 	// handedOver are the web sites that took over the pages they were
 	// made from (KN-46).
 	var handedOver []string
+	// strays are excerpts kept at a path not their key's (knowledge#5).
+	var strays []string
 	for _, x := range set.Sources {
 		// A live source is never read into the wiki (KN-39).
 		if x.Off || x.Kind == SourceLive || (req.Source != "" && x.ID != req.Source) {
@@ -389,6 +391,11 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 			if sl, ok := rd.(skippedLister); ok {
 				keepSkipped(m, x.ID, sl.SkippedItems(), listed, now)
 			}
+			// Excerpts kept at a path not their key's are emptied
+			// (knowledge#5).
+			if err == nil && complete {
+				strays = append(strays, strayExcerpts(files, x.ID, "")...)
+			}
 			// A web site made from the pages added in Mycroft takes them
 			// over once it has read its own (KN-46).
 			if err == nil && x.Kind == SourceWeb {
@@ -430,6 +437,9 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 			b, _ := json.Marshal(Excerpt{Key: key, Chunks: []string{}})
 			writes = append(writes, Change{Path: excerptPath(key), Body: b})
 		}
+	}
+	for _, p := range strays {
+		writes = append(writes, Change{Path: p, Body: emptyExcerpt("")})
 	}
 	// Mycroft drafts the pages from what matters (KN-59): the items of
 	// a source of high trust and the corrections; the rest is excerpted

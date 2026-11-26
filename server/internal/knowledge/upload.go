@@ -190,6 +190,14 @@ func (s *Service) removeDocument(ctx context.Context, c Caller, source, name str
 			writes = append(writes, Change{Path: excerptPath(k), Body: []byte(`{"key":"` + k + `","chunks":[]}`)})
 		}
 	}
+	// And those of its sections kept at a path not their key's
+	// (knowledge#5).
+	s.mu.RLock()
+	strays := strayExcerpts(s.files, source, name)
+	s.mu.RUnlock()
+	for _, p := range strays {
+		writes = append(writes, Change{Path: p, Body: emptyExcerpt("")})
+	}
 	writes = append(writes, Change{Path: ManifestPath, Body: m.encode()})
 	if err := store.Write(ctx, writes, "Mycroft forgets the document "+name); err != nil {
 		return err

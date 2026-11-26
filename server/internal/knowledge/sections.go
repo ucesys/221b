@@ -1,10 +1,13 @@
 package knowledge
 
 import (
+	"encoding/json"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Documents cut by section (phase-13.1-ai, part B, KN-52). A document
@@ -235,7 +238,14 @@ func anchorOf(path []string) string {
 		}
 		s := strings.Trim(b.String(), "-")
 		if len(s) > 60 {
-			s = strings.Trim(s[:60], "-")
+			// On a letter's boundary: a letter cut in two is written to
+			// the manifest as U+FFFD, and its excerpt's path is the raw
+			// key's (knowledge#5).
+			cut := 60
+			for cut > 0 && !utf8.RuneStart(s[cut]) {
+				cut--
+			}
+			s = strings.Trim(s[:cut], "-")
 		}
 		if s == "" {
 			s = "section"
@@ -326,4 +336,35 @@ func readSections(m *Manifest, x Source, it Item, doc *ItemState, secs []section
 	}
 	doc.Sections = len(secs)
 	return read, gone
+}
+
+// strayExcerpts are the excerpts of a source, of a document's sections
+// alone when doc is given, kept at a path that is not their key's: those
+// of a section whose heading 0.14.0's earlier builds cut inside a letter
+// (knowledge#5), whose key the manifest holds with U+FFFD. Nothing else
+// empties them; a sync of their source, or the document's removal, does.
+func strayExcerpts(files map[string]File, source, doc string) []string {
+	var out []string
+	prefix := ExcerptsDir + source + "/"
+	for p, f := range files {
+		if !strings.HasPrefix(p, prefix) || !strings.Contains(string(f.Body), "\uFFFD") && !strings.Contains(string(f.Body), "\\ufffd") {
+			continue
+		}
+		var e Excerpt
+		if json.Unmarshal(f.Body, &e) != nil || len(e.Chunks) == 0 || excerptPath(e.Key) == p {
+			continue
+		}
+		if doc != "" && !strings.HasPrefix(e.Key, itemKey(source, doc)+"#") {
+			continue
+		}
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// emptyExcerpt is an excerpt emptied, of its key.
+func emptyExcerpt(key string) []byte {
+	b, _ := json.Marshal(Excerpt{Key: key, Chunks: []string{}})
+	return b
 }
