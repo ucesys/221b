@@ -12,9 +12,11 @@ import (
 )
 
 // BackupKind is the scheduled backups to S3 as a job (JB-02): listed in
-// AIOps › Jobs with their schedule and last run, run now and paused from
-// there, and set in Administration › Backup. The backups' scheduler keeps
-// its own schedule (ADR-81); nothing here runs it twice.
+// AIOps › Jobs with their schedule and last run, run now, paused and given
+// their schedule there (owner-2), their bucket, credentials, retention and
+// encryption set in Administration › Backup. The backups' scheduler keeps
+// its own schedule in the backups' settings (ADR-81), whichever page sets
+// it, so a rollback keeps it; nothing here runs it twice.
 func BackupKind(b *backup.Scheduler) Kind {
 	return Kind{ID: KindBackup, Label: "Backup to S3", Order: 50,
 		Does: "Every record of the console, secrets as placeholders, put in a bucket",
@@ -79,6 +81,18 @@ func BackupKind(b *backup.Scheduler) Kind {
 					_, _ = b.RunNow(rctx, audit.Who{Subject: by.Subject, Email: by.Email, Name: by.Name}, by.From)
 				}()
 				return nil
+			},
+			SetSchedule: func(ctx context.Context, sp schedule.Spec, by Person) error {
+				set, saved, err := b.Settings(ctx)
+				if err != nil {
+					return err
+				}
+				if !saved || set.Bucket == "" {
+					return errors.New("the backups to S3 are not set up: save a bucket in Administration › Backup first")
+				}
+				set.Schedule = sp
+				_, _, err = b.Save(ctx, set, backup.KeysChange{}, by.Label())
+				return err
 			},
 			SetOn: func(ctx context.Context, on bool, by Person) error {
 				set, saved, err := b.Settings(ctx)

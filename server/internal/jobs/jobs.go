@@ -592,15 +592,19 @@ type Covered struct {
 // External is a job that runs elsewhere, on its own schedule, and is only
 // shown and driven from AIOps › Jobs: the backups to S3.
 type External struct {
-	// Where says where it is set: "Administration › Backup", with a link.
+	// Where says where the rest of it is set: "Administration › Backup",
+	// with a link.
 	Where string
 	Link  string
 	// State is how it stands now.
 	State func(ctx context.Context) (ExternalState, error)
 	// RunNow starts a run, which goes on in the background; Pause and
-	// resume turn its schedule off and on.
-	RunNow func(ctx context.Context, by Person) error
-	SetOn  func(ctx context.Context, on bool, by Person) error
+	// resume turn its schedule off and on. SetSchedule, when set, changes
+	// its schedule where it keeps it (the backups' settings, ADR-81), from
+	// the job's drawer (owner-2); only a SuperAdmin may.
+	RunNow      func(ctx context.Context, by Person) error
+	SetOn       func(ctx context.Context, on bool, by Person) error
+	SetSchedule func(ctx context.Context, sp schedule.Spec, by Person) error
 }
 
 // ExternalState is how an external job stands.

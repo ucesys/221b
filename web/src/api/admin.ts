@@ -622,6 +622,5 @@ export const fetchBackupS3 = () => request<S3View>('GET', '/api/v1/admin/backup/
 export const saveBackupS3 = (settings: S3Settings, keys: S3Keys) => request<S3View>('PUT', '/api/v1/admin/backup/s3', { settings, keys })
 export const testBackupS3 = (settings: S3Settings, keys: S3Keys) => request<{ steps: S3Step[] }>('POST', '/api/v1/admin/backup/s3/test', { settings, keys }).then((r) => r.steps ?? [])
 export const runBackupS3 = () => request<S3Run>('POST', '/api/v1/admin/backup/s3/run')
-export const describeSchedule = (s: ScheduleSpec) => request<{ description?: string; next?: string[]; error?: string }>('POST', '/api/v1/admin/backup/s3/schedule', s)
 export const listBackupsS3 = () => request<{ backups: S3Backup[] }>('GET', '/api/v1/admin/backup/s3/objects').then((r) => r.backups ?? [])
 export const fetchBackupFromS3 = (key: string) => request<BackupFile>('GET', '/api/v1/admin/backup/s3/object?key=' + enc(key))

@@ -107,8 +107,15 @@ func (s *Service) Update(ctx context.Context, id string, c Change, by Person) (V
 		}
 		kind, before = k, j
 		if k.External != nil {
-			if c.When != nil || c.Clusters != nil || c.Budget != nil || c.Name != nil || c.Task != nil || c.MinPriority != nil {
-				return fmt.Errorf("%w: %s is set in %s; here it can only be run or paused", ErrInvalid, k.Label, k.External.Where)
+			if c.When != nil && k.External.SetSchedule == nil || c.Clusters != nil || c.Budget != nil || c.Name != nil || c.Task != nil || c.MinPriority != nil {
+				what := "run or paused"
+				if k.External.SetSchedule != nil {
+					what = "run, paused or given its schedule"
+				}
+				return fmt.Errorf("%w: %s is set in %s; here it can only be %s", ErrInvalid, k.Label, k.External.Where, what)
+			}
+			if c.When != nil && (c.When.Schedule == nil || c.When.Event != "") {
+				return fmt.Errorf("%w: %s runs on a schedule only; pause it to stop it", ErrInvalid, k.Label)
 			}
 			return errUnchanged
 		}
@@ -187,6 +194,11 @@ func (s *Service) Update(ctx context.Context, id string, c Change, by Person) (V
 		return View{}, err
 	}
 	if kind.External != nil {
+		if c.When != nil {
+			if err := s.externalSchedule(ctx, id, kind, *c.When.Schedule, by); err != nil {
+				return View{}, err
+			}
+		}
 		if c.On != nil {
 			if err := kind.External.SetOn(ctx, *c.On, by); err != nil {
 				return View{}, fmt.Errorf("%w: %v", ErrInvalid, err)
@@ -197,6 +209,27 @@ func (s *Service) Update(ctx context.Context, id string, c Change, by Person) (V
 	}
 	s.record(audit.Event{Action: ActionJob, Who: who(by), Target: id, From: by.From, Outcome: audit.OutcomeOK, Detail: s.describeChange(kind, before, after)})
 	return s.Get(ctx, id)
+}
+
+// externalSchedule sets an external job's schedule where the job keeps
+// it (owner-2: the backups' settings), checked first, and audits the
+// change with its old and new words.
+func (s *Service) externalSchedule(ctx context.Context, id string, k Kind, sp schedule.Spec, by Person) error {
+	sp.Kind, sp.Cron, sp.TimeZone = strings.TrimSpace(sp.Kind), strings.TrimSpace(sp.Cron), strings.TrimSpace(sp.TimeZone)
+	sc, err := schedule.Parse(sp)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	before := ""
+	if st, err := k.External.State(ctx); err == nil {
+		before = st.When
+	}
+	if err := k.External.SetSchedule(ctx, sp, by); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	s.record(audit.Event{Action: ActionJob, Who: who(by), Target: id, From: by.From, Outcome: audit.OutcomeOK,
+		Detail: fmt.Sprintf("%s when %s → %s (kept in %s's settings)", k.Label, firstNonEmpty(before, "none"), sc.Describe(), k.External.Where)})
+	return nil
 }
 
 func who(p Person) audit.Who { return audit.Who{Subject: p.Subject, Email: p.Email, Name: p.Name} }

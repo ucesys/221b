@@ -221,6 +221,14 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request, c Caller) {
 	if !decode(w, r, &in) {
 		return
 	}
+	// The backups' schedule is set from their job's drawer since owner-2,
+	// by those who set it in Administration › Backup before: SuperAdmins.
+	if in.When != nil && !c.Admin {
+		if v, err := h.s.Get(r.Context(), r.PathValue("id")); err == nil && v.Where != "" {
+			fail(w, http.StatusForbidden, "Only a SuperAdmin sets "+v.Label+"'s schedule.")
+			return
+		}
+	}
 	v, err := h.s.Update(r.Context(), r.PathValue("id"), in, c.Person)
 	if err != nil {
 		failErr(w, err)

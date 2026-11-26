@@ -1,51 +1,12 @@
 import { useEffect, useState } from 'react'
-import {
-  describeSchedule,
-  fetchBackupFromS3,
-  fetchBackupS3,
-  listBackupsS3,
-  runBackupS3,
-  saveBackupS3,
-  testBackupS3,
-  type BackupFile,
-  type S3Backup,
-  type S3Keys,
-  type S3Run,
-  type S3Settings,
-  type S3Step,
-  type S3View,
-  type ScheduleSpec,
-} from '../api/admin'
+import { fetchBackupFromS3, fetchBackupS3, listBackupsS3, runBackupS3, saveBackupS3, testBackupS3, type BackupFile, type S3Backup, type S3Keys, type S3Run, type S3Settings, type S3Step, type S3View } from '../api/admin'
 import { fMem, fmtTs } from '../lib/format'
 import type { AdminProps } from './AdminPage'
+import { jobHref } from './aiops/jobsRoute'
 import { Select } from './Select'
 
-const KINDS: [ScheduleSpec['kind'], string][] = [
-  ['daily', 'Every day'],
-  ['weekdays', 'Weekdays (Monday to Friday)'],
-  ['weekly', 'Weekly, on some days'],
-  ['hours', 'Every N hours'],
-  ['cron', 'Cron expression'],
-]
-
-const DAYS: [string, string][] = [
-  ['mon', 'Mon'],
-  ['tue', 'Tue'],
-  ['wed', 'Wed'],
-  ['thu', 'Thu'],
-  ['fri', 'Fri'],
-  ['sat', 'Sat'],
-  ['sun', 'Sun'],
-]
-
-/** The time zones the browser knows, for the schedule's list. */
-function zones(): string[] {
-  try {
-    return (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.('timeZone') ?? []
-  } catch {
-    return []
-  }
-}
+/** The Backup to S3 job in AIOps › Jobs, where the schedule is set since 0.14.0 (owner-2). */
+export const BACKUP_JOB_HREF = jobHref('backup-s3')
 
 /** One row of the card: what it is on the left, its fields on the right. */
 function Row({ label, hint, children, testId }: { label: string; hint?: string; children: React.ReactNode; testId?: string }) {
@@ -89,6 +50,14 @@ function SecretState({ set, what, open, onOpen, children, testId }: { set: boole
   )
 }
 
+/** The schedule as the Backup page shows it, read-only (owner-2): "Every day at 03:00, America/Los_Angeles · next …", or that it is paused. */
+export function scheduleLine(v: Pick<S3View, 'saved' | 'schedule' | 'next' | 'settings'>): string {
+  if (!v.saved) return 'Set once the bucket is saved.'
+  const when = v.schedule || 'No valid schedule'
+  if (!v.settings.enabled) return `${when} · paused`
+  return v.next ? `${when} · next ${fmtTs(v.next)}` : when
+}
+
 /** What a run says, in a line. */
 export function runLine(r: S3Run): string {
   if (r.missed) return `${fmtTs(r.slot ?? r.started)}: ${r.error ?? 'missed'}`
@@ -99,9 +68,12 @@ export function runLine(r: S3Run): string {
 
 /**
  * Administration › Backup › Scheduled backups to S3 (Phase 12, ADR-81):
- * where, with which credentials, when, how long to keep them, how they are
+ * where, with which credentials, how long to keep them, how they are
  * encrypted, how the last runs went, and the backups in the bucket to
- * restore from, through the same picking as a file.
+ * restore from, through the same picking as a file. When they run is set
+ * with the Backup to S3 job in AIOps › Jobs since 0.14.0 (owner-2): shown
+ * here, read-only, with a link there. It stays in these settings, so a
+ * save here keeps the schedule and its on or off as they are saved now.
  */
 export function AdminBackupS3({ onToast, onRestore }: Pick<AdminProps, 'onToast'> & { onRestore: (name: string, backup: BackupFile, source: string) => void }) {
   const [view, setView] = useState<S3View | null>(null)
@@ -113,7 +85,6 @@ export function AdminBackupS3({ onToast, onRestore }: Pick<AdminProps, 'onToast'
   const [busy, setBusy] = useState('')
   const [err, setErr] = useState('')
   const [steps, setSteps] = useState<S3Step[] | null>(null)
-  const [words, setWords] = useState<{ description?: string; next?: string[]; error?: string }>({})
   const [list, setList] = useState<S3Backup[] | null>(null)
   const [listErr, setListErr] = useState('')
 
@@ -140,24 +111,6 @@ export function AdminBackupS3({ onToast, onRestore }: Pick<AdminProps, 'onToast'
       live = false
     }
   }, [])
-  // The schedule in words and its next times, as it is edited.
-  const spec = draft?.schedule
-  const specKey = JSON.stringify(spec ?? null)
-  useEffect(() => {
-    if (!spec) return
-    let live = true
-    const t = setTimeout(() => {
-      describeSchedule(spec)
-        .then((w) => live && setWords(w))
-        .catch(() => live && setWords({}))
-    }, 250)
-    return () => {
-      live = false
-      clearTimeout(t)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [specKey])
-
   if (loadErr && !view) {
     return (
       <section className="rk-card" style={{ padding: '16px 18px' }} aria-label="Scheduled backups to S3" data-testid="admin-backup-s3">
@@ -168,7 +121,6 @@ export function AdminBackupS3({ onToast, onRestore }: Pick<AdminProps, 'onToast'
   }
   if (!view || !draft) return null
   const set = (p: Partial<S3Settings>) => setDraft({ ...draft, ...p })
-  const setSched = (p: Partial<ScheduleSpec>) => setDraft({ ...draft, schedule: { ...draft.schedule, ...p } })
   const sentKeys = (): S3Keys => {
     const k: S3Keys = {}
     if (replaceKey) {
@@ -191,13 +143,15 @@ export function AdminBackupS3({ onToast, onRestore }: Pick<AdminProps, 'onToast'
   }
   const save = () =>
     act('save', async () => {
-      const v = await saveBackupS3(draft, sentKeys())
+      // The schedule and its on or off are the job's (owner-2): saved as they are now, so one set in AIOps › Jobs since this page loaded stays.
+      const now = (await fetchBackupS3()).settings
+      const v = await saveBackupS3({ ...draft, schedule: now.schedule, enabled: now.enabled }, sentKeys())
       setView(v)
       setDraft(v.settings)
       setKeys({})
       setReplaceKey(false)
       setReplacePass(false)
-      onToast('The backups to S3 are saved.')
+      onToast(view.saved ? 'The backups to S3 are saved.' : 'The backups to S3 are saved. Set when they run, and turn them on, with the Backup to S3 job in AIOps › Jobs.')
     })
   const test = () =>
     act('test', async () => {
@@ -225,20 +179,14 @@ export function AdminBackupS3({ onToast, onRestore }: Pick<AdminProps, 'onToast'
       onRestore(b.key.split('/').pop() ?? b.key, file, `s3://${view.settings.bucket}/${b.key}`)
     })
 
-  const sc = draft.schedule
   const r = draft.retention
   const recent = view.status.recent ?? []
   const last = recent.find((x) => !x.missed) ?? recent[0]
-  const tz = zones()
   return (
     <section className="rk-card" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 4 }} aria-label="Scheduled backups to S3" data-testid="admin-backup-s3">
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12, paddingBottom: 8 }}>
         <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>Scheduled backups to S3</h2>
         <span style={{ fontSize: 12.5, color: 'var(--fg3)' }}>The same file as the download, put in a bucket on a schedule by the leading replica, each secret a placeholder. Amazon S3 or any S3-compatible store.</span>
-        <label style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 600 }}>
-          <input type="checkbox" checked={draft.enabled} onChange={(e) => set({ enabled: e.target.checked })} data-testid="s3-enabled" />
-          On schedule
-        </label>
       </div>
 
       <Row label="Destination" hint="The bucket, where in it, and how the bucket encrypts what it stores." testId="s3-destination">
@@ -339,71 +287,11 @@ export function AdminBackupS3({ onToast, onRestore }: Pick<AdminProps, 'onToast'
         )}
       </Row>
 
-      <Row label="Schedule" hint="Runs on the leading replica. A time missed while the console was down runs once within the hour, else waits." testId="s3-schedule">
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-          <Labeled label="Repeat" width={220}>
-            <Select
-              label="Repeat"
-              value={sc.kind}
-              options={KINDS}
-              onChange={(v) => setSched({ kind: v as ScheduleSpec['kind'], at: sc.at || '03:00', every: sc.every || 6, days: sc.days?.length ? sc.days : ['mon'] })}
-              testId="s3-sched-kind"
-              width="100%"
-            />
-          </Labeled>
-          {sc.kind === 'hours' && (
-            <Labeled label="Every (hours)" width={110}>
-              <span className="rk-field">
-                <input type="number" min={1} max={23} value={sc.every ?? 6} onChange={(e) => setSched({ every: Number(e.target.value) || 1 })} data-testid="s3-sched-every" />
-              </span>
-            </Labeled>
-          )}
-          {sc.kind !== 'cron' ? (
-            <Labeled label={sc.kind === 'hours' ? 'From' : 'At'} width={110}>
-              <span className="rk-field">
-                <input type="time" value={sc.at ?? '03:00'} onChange={(e) => setSched({ at: e.target.value })} data-testid="s3-sched-at" />
-              </span>
-            </Labeled>
-          ) : (
-            <Labeled label="Cron (minute hour day month weekday)" width={260}>
-              <span className="rk-field">
-                <input spellCheck={false} className="rk-mono" value={sc.cron ?? ''} placeholder="0 3 * * *" onChange={(e) => setSched({ cron: e.target.value })} data-testid="s3-sched-cron" />
-              </span>
-            </Labeled>
-          )}
-          <Labeled label="Time zone" width={200}>
-            <span className="rk-field">
-              <input spellCheck={false} list="s3-zones" value={sc.timeZone ?? ''} placeholder="UTC" onChange={(e) => setSched({ timeZone: e.target.value })} data-testid="s3-sched-tz" />
-            </span>
-            <datalist id="s3-zones">
-              {tz.map((z) => (
-                <option key={z} value={z} />
-              ))}
-            </datalist>
-          </Labeled>
-        </div>
-        {sc.kind === 'weekly' && (
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }} role="group" aria-label="Days">
-            {DAYS.map(([d, l]) => (
-              <label key={d} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                <input type="checkbox" checked={!!sc.days?.includes(d)} onChange={(e) => setSched({ days: e.target.checked ? [...(sc.days ?? []), d] : (sc.days ?? []).filter((x) => x !== d) })} data-testid={`s3-day-${d}`} />
-                {l}
-              </label>
-            ))}
-          </div>
-        )}
-        {words.error ? (
-          <p className="tb-err" style={{ margin: 0 }} data-testid="s3-sched-error">
-            {words.error}
-          </p>
-        ) : (
-          words.description && (
-            <p className="tb-hint" style={{ margin: 0 }} data-testid="s3-sched-words">
-              {words.description}
-              {words.next?.length ? `. Next: ${words.next.map((t) => fmtTs(t)).join(', ')}` : ''}
-            </p>
-          )
-        )}
+      <Row label="Schedule" hint="Set with the Backup to S3 job in AIOps › Jobs: on or off, when, in which time zone." testId="s3-schedule">
+        <span data-testid="s3-sched-words">{scheduleLine(view)}</span>
+        <a className="rk-link" href={BACKUP_JOB_HREF} style={{ alignSelf: 'flex-start' }} data-testid="s3-sched-link">
+          Set it in AIOps › Jobs › Backup to S3
+        </a>
       </Row>
 
       <Row label="Retention" hint="After each backup, older ones under the prefix go; other objects there are left alone." testId="s3-retention">

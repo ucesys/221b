@@ -650,11 +650,13 @@ type View struct {
 	// (Kind.WithoutAgent), says its agent cannot answer now and what its
 	// runs do meanwhile; AgentOff and Unusable are empty then (jobs#2).
 	AgentNote string `json:"agentNote,omitempty"`
-	// External is a job run elsewhere (the backups to S3), with where it
-	// is set.
-	External *ExternalState `json:"external,omitempty"`
-	Where    string         `json:"where,omitempty"`
-	Link     string         `json:"link,omitempty"`
+	// External is a job run elsewhere (the backups to S3), with where the
+	// rest of it is set; SetsSchedule says its schedule is set here, by a
+	// SuperAdmin (owner-2).
+	External     *ExternalState `json:"external,omitempty"`
+	Where        string         `json:"where,omitempty"`
+	Link         string         `json:"link,omitempty"`
+	SetsSchedule bool           `json:"setsSchedule,omitempty"`
 }
 
 // describeWhen says what starts a job in plain words.
@@ -705,7 +707,7 @@ func (s *Service) view(ctx context.Context, rec jobsRecord, runs []Run, j Job, k
 	v.WhenText = describeWhen(j.When)
 	now := s.o.Now()
 	if k.External != nil {
-		v.Where, v.Link, v.Manual = k.External.Where, k.External.Link, true
+		v.Where, v.Link, v.Manual, v.SetsSchedule = k.External.Where, k.External.Link, true, k.External.SetSchedule != nil
 		if st, err := k.External.State(ctx); err == nil {
 			v.External = &st
 			v.On = st.On

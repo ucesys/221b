@@ -288,7 +288,7 @@ export function jobColumns(costs: boolean, names: Map<string, string>, order: Ma
           )}
           <br />
           <span style={{ color: 'var(--fg2)', fontSize: 12 }}>
-            {j.external ? `Set in ${j.where ?? 'Administration'}${j.external.detail ? ` · ${j.external.detail}` : ''}` : `${j.agentName ? '' : 'No agent · '}${clustersText(j, names)}`}
+            {j.external ? `${j.setsSchedule ? 'Its bucket set' : 'Set'} in ${j.where ?? 'Administration'}${j.external.detail ? ` · ${j.external.detail}` : ''}` : `${j.agentName ? '' : 'No agent · '}${clustersText(j, names)}`}
           </span>
           {j.agentNote && !j.agentOff && (
             <span className="rk-t" style={{ display: 'block', fontSize: 12, color: 'var(--fg2)' }} data-testid="job-agent-note">
@@ -645,7 +645,8 @@ function JobPanel({ job, view, onSaved, onRemoved, onAdded, onToast }: { job: Jo
         </span>
       )}
       {job.external ? (
-        <ExternalPanel job={job} />
+        // Keyed by the schedule kept, so a schedule saved here or elsewhere starts the form afresh.
+        <ExternalPanel key={JSON.stringify(job.external.spec ?? null)} job={job} admin={view.admin} onSaved={onSaved} onToast={onToast} />
       ) : tab === 'history' ? (
         <JobHistory job={job} onToast={onToast} />
       ) : (
@@ -855,12 +856,38 @@ function Definition({ job, draft, set, may }: { job: Job; draft: Draft; set: (p:
   )
 }
 
-/** The backups to S3: shown here, set in Administration › Backup. */
-function ExternalPanel({ job }: { job: Job }) {
+/**
+ * The backups to S3: run now, paused and resumed here, and since 0.14.0
+ * given their schedule here too, by a SuperAdmin as on Administration ›
+ * Backup before (owner-2), with the same picker as every job; their
+ * bucket, credentials, retention and encryption are set there. The
+ * schedule stays in the backups' settings (ADR-81).
+ */
+function ExternalPanel({ job, admin, onSaved, onToast }: { job: Job; admin: boolean; onSaved: (j: Job) => void; onToast?: (msg: string) => void }) {
   const x = job.external!
+  const kept: Schedule = x.spec ?? job.when.schedule ?? { kind: 'daily', at: '03:00', timeZone: 'UTC' }
+  const [draft, setDraft] = useState<Schedule>(kept)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const sets = !!job.setsSchedule && x.ready
+  const may = sets && admin
+  const changed = may && JSON.stringify(draft) !== JSON.stringify(kept)
+  useUnsaved(changed, 'the backup schedule')
+  const save = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      onSaved(await updateJob(job.id, { when: { schedule: draft } }))
+      onToast?.(`${job.label}: its schedule is saved.`)
+    } catch (e) {
+      setError(errorText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }} data-testid="job-external">
-      <span>
+      <span data-testid="job-external-when">
         {x.when ?? job.whenText}
         {x.next ? ` · next ${fmtTs(x.next)}` : ''}
       </span>
@@ -870,12 +897,36 @@ function ExternalPanel({ job }: { job: Job }) {
         </span>
       )}
       <span style={{ color: x.lastAt && !x.lastOk ? 'var(--err)' : 'var(--fg2)' }}>{x.lastAt ? `Last: ${fmtTs(x.lastAt)} · ${x.last ?? ''}` : 'Not run yet.'}</span>
+      {sets && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }} data-testid="job-backup-schedule">
+          <span style={label}>Schedule</span>
+          <SchedulePicker value={draft} onChange={setDraft} describe={describeJobSchedule} defaultZone="UTC" disabled={!may || busy} testId="job-backup-sched" />
+          <span className="rk-fhint">Runs on the leading replica. A time missed while the console was down runs once within the hour, else waits. Pause stops it; Resume starts it again.</span>
+          {may ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <button className="rk-btn" data-primary="true" disabled={!changed || busy} onClick={() => void save()} data-testid="job-backup-sched-save">
+                Save schedule
+              </button>
+              <span style={{ color: 'var(--fg2)', fontSize: 12.5 }}>{changed ? 'Not saved yet.' : 'No changes.'}</span>
+            </div>
+          ) : (
+            <span className="rk-fhint" data-testid="job-backup-sched-readonly">
+              Only a SuperAdmin sets the backups’ schedule.
+            </span>
+          )}
+          {error && (
+            <p className="rk-t" data-tone="err" style={{ margin: 0 }} data-testid="job-backup-sched-error">
+              {error}
+            </p>
+          )}
+        </div>
+      )}
       <span>
-        Its bucket, schedule, retention and encryption are set in{' '}
+        Its bucket, {job.setsSchedule ? '' : 'schedule, '}credentials, retention and encryption are set in{' '}
         <a className="rk-link" href={job.link ?? '#/admin/backup'}>
           {job.where ?? 'Administration › Backup'}
         </a>
-        ; here it runs now or pauses.
+        {job.setsSchedule ? '; here it runs now, pauses and takes its schedule.' : '; here it runs now or pauses.'}
       </span>
     </div>
   )

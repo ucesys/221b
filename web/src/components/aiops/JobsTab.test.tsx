@@ -84,9 +84,10 @@ const backup: api.Job = {
   nextText: 'Paused',
   running: false,
   spentToday: 0,
-  external: { ready: true, on: false, detail: 's3://backups/221b/', lastAt: '2026-11-05T02:00:00Z', last: '18234 bytes, kept 14', lastOk: true },
+  external: { ready: true, on: false, detail: 's3://backups/221b/', spec: { kind: 'daily', at: '03:00', timeZone: 'UTC' }, lastAt: '2026-11-05T02:00:00Z', last: '18234 bytes, kept 14', lastOk: true },
   where: 'Administration › Backup',
   link: '#/admin/backup',
+  setsSchedule: true,
 }
 
 const view = (mayEdit = true): api.JobsView => ({
@@ -140,7 +141,7 @@ describe('AIOps › Jobs', () => {
     expect(b.textContent).toContain('When an alert fires, warning and above')
     expect(b.textContent).toContain('Never')
     expect(within(b).getByTestId('job-state').textContent).toBe('Paused')
-    expect(c.textContent).toContain('Set in Administration › Backup · s3://backups/221b/')
+    expect(c.textContent).toContain('Its bucket set in Administration › Backup · s3://backups/221b/')
     expect(within(c).queryByTestId('job-agent')).toBeNull()
     expect(c.textContent).toContain('18234 bytes, kept 14')
     expect(c.textContent).toContain('None')
@@ -231,10 +232,47 @@ describe('AIOps › Jobs', () => {
   it('shows the backup to S3 as set elsewhere, with Run now and Resume', async () => {
     render(<JobsTab route={route('backup-s3')} />)
     const panel = await screen.findByTestId('job-panel')
-    expect(within(panel).getByTestId('job-external').textContent).toContain('Administration › Backup')
+    expect(within(panel).getByTestId('job-external').textContent).toContain('Its bucket, credentials, retention and encryption are set in Administration › Backup; here it runs now, pauses and takes its schedule.')
     expect(within(panel).queryByTestId('job-form')).toBeNull()
     expect(screen.getByTestId('job-toggle').textContent).toBe('Resume')
     expect(screen.getByTestId('job-run-now')).toBeTruthy()
+  })
+
+  // --- owner-2: the backups' schedule is set in their job's drawer, by a SuperAdmin ---
+  it('sets the backups’ schedule from the Backup to S3 job’s drawer, a SuperAdmin only', async () => {
+    vi.mocked(api.updateJob).mockImplementation(async (_id, c) => ({
+      ...backup,
+      when: c.when!,
+      whenText: 'Every day at 02:30, America/Los_Angeles',
+      external: { ...backup.external!, spec: c.when!.schedule, when: 'Every day at 02:30, America/Los_Angeles' },
+    }))
+    render(<JobsTab route={route('backup-s3')} />)
+    const box = await screen.findByTestId('job-backup-schedule')
+    expect((within(box).getByTestId('job-backup-sched-at') as HTMLInputElement).value).toBe('03:00')
+    expect((within(box).getByTestId('job-backup-sched-save') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.change(within(box).getByTestId('job-backup-sched-at'), { target: { value: '02:30' } })
+    fireEvent.change(within(box).getByTestId('job-backup-sched-tz'), { target: { value: 'America/Los_Angeles' } })
+    await waitFor(() => expect(api.describeJobSchedule).toHaveBeenLastCalledWith({ kind: 'daily', at: '02:30', timeZone: 'America/Los_Angeles' }))
+    expect(box.textContent).toContain('Not saved yet.')
+    fireEvent.click(within(box).getByTestId('job-backup-sched-save'))
+    await waitFor(() => expect(api.updateJob).toHaveBeenCalledWith('backup-s3', { when: { schedule: { kind: 'daily', at: '02:30', timeZone: 'America/Los_Angeles' } } }))
+    await waitFor(() => expect(screen.getByTestId('job-external-when').textContent).toBe('Every day at 02:30, America/Los_Angeles'))
+    expect(screen.getByTestId('job-backup-schedule').textContent).toContain('No changes.')
+    cleanup()
+    // A job editor who is not a SuperAdmin runs and pauses it, and reads the schedule.
+    vi.mocked(api.fetchJobs).mockResolvedValue({ ...view(), admin: false })
+    render(<JobsTab route={route('backup-s3')} />)
+    const read = await screen.findByTestId('job-backup-schedule')
+    expect((within(read).getByTestId('job-backup-sched-at') as HTMLInputElement).disabled).toBe(true)
+    expect(within(read).queryByTestId('job-backup-sched-save')).toBeNull()
+    expect(within(read).getByTestId('job-backup-sched-readonly').textContent).toBe('Only a SuperAdmin sets the backups’ schedule.')
+    expect(screen.getByTestId('job-toggle')).toBeTruthy()
+    cleanup()
+    // Not set up yet: no schedule to set, and the way there.
+    vi.mocked(api.fetchJobs).mockResolvedValue({ ...view(), jobs: [{ ...backup, external: { ready: false, on: false, when: 'Not set up: save a bucket in Administration › Backup' } }] })
+    render(<JobsTab route={route('backup-s3')} />)
+    expect((await screen.findByTestId('job-external-when')).textContent).toBe('Not set up: save a bucket in Administration › Backup')
+    expect(screen.queryByTestId('job-backup-schedule')).toBeNull()
   })
 
   it('lets someone who may not edit read, not change', async () => {

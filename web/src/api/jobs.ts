@@ -293,6 +293,8 @@ export interface ExternalState {
   detail?: string
   on: boolean
   when?: string
+  /** The schedule as it is kept (the backups' settings, ADR-81). */
+  spec?: ScheduleSpec
   next?: string
   lastAt?: string
   last?: string
@@ -350,6 +352,8 @@ export interface Job {
   external?: ExternalState
   where?: string
   link?: string
+  /** An external job whose schedule is set here, by a SuperAdmin: the backups to S3 (owner-2). */
+  setsSchedule?: boolean
 }
 
 export interface JobKind {
