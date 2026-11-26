@@ -86,8 +86,11 @@ const (
 	approvalRevoked  = "revoked"
 	// approvalExpired is a run request nobody decided in time (FU-05a).
 	approvalExpired = "expired"
-	// approvalsKept is how many decided rows the page lists.
-	approvalsKept = 200
+	// approvalsKept is how many decided rows the list gives a client that
+	// asks for no page (until 0.14, all it gave); ?limit=&offset= page
+	// through the rest, up to approvalsMaxPage at a time (owner-4).
+	approvalsKept    = 200
+	approvalsMaxPage = 5000
 	// Who decides what a person asked for and cannot decide themselves:
 	// Automation is a SuperAdmin's alone, so a script's version and a
 	// variable change wait for another one, as a session card does (TB-07);
@@ -314,11 +317,25 @@ func (s *Server) getApprovals(w http.ResponseWriter, r *http.Request) {
 		return *t
 	}
 	sort.SliceStable(pending, func(i, j int) bool { return at(pending[i].RequestedAt).Before(at(pending[j].RequestedAt)) })
-	sort.SliceStable(decided, func(i, j int) bool { return at(decided[i].ApprovedAt).After(at(decided[j].ApprovedAt)) })
-	if len(decided) > approvalsKept {
-		decided = decided[:approvalsKept]
-	}
+	// The decisions newest first, then by kind and id, one order every
+	// time, so their pages never overlap (owner-4).
+	sort.SliceStable(decided, func(i, j int) bool {
+		a, b := at(decided[i].ApprovedAt), at(decided[j].ApprovedAt)
+		if !a.Equal(b) {
+			return a.After(b)
+		}
+		if decided[i].Kind != decided[j].Kind {
+			return decided[i].Kind < decided[j].Kind
+		}
+		return decided[i].ID+decided[i].What > decided[j].ID+decided[j].What
+	})
+	total := len(decided)
+	limit, offset := pageArgs(r.URL.Query(), approvalsKept, approvalsMaxPage)
+	decided = pageSlice(decided, limit, offset)
+	// What waits is listed whole on every page; Total counts the decided
+	// rows, which the pages are of.
 	answerJSON(w, r, struct {
 		Items []approvalRow `json:"items"`
-	}{Items: append(append([]approvalRow{}, pending...), decided...)})
+		Total int           `json:"total"`
+	}{Items: append(append([]approvalRow{}, pending...), decided...), Total: total})
 }

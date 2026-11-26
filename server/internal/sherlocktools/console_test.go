@@ -226,13 +226,13 @@ func TestWatsonHistoryIsThePersonsAndScrubbed(t *testing.T) {
 func TestAuditLogIsASuperAdmins(t *testing.T) {
 	api := newConsoleAPI()
 	api.route("GET /api/v1/admin/audit", false, func(*http.Request) any {
-		return map[string]any{"events": []map[string]any{{"action": "watson.command", "outcome": "ok", "detail": "kubectl get secret --token abcdefghijklmnopq"}}, "total": 40, "actions": []string{"watson.command"}}
+		return map[string]any{"events": []map[string]any{{"action": "watson.command", "outcome": "ok", "detail": "kubectl get secret --token abcdefghijklmnopq"}}, "total": 1, "kept": 40, "actions": []string{"watson.command"}}
 	})
 	if r := api.run(t, viewer, "audit_log", nil); !r.Error || !strings.Contains(r.Text, "Not allowed") {
 		t.Fatalf("a Viewer read the audit log: %s", r.Text)
 	}
 	r := api.run(t, super, "audit_log", map[string]any{"query": "drain worker", "action": "watson", "outcome": "denied", "limit": 9999})
-	if r.Error || strings.Contains(r.Text, "abcdefghijklmnopq") || !strings.Contains(r.Text, `"kept":40`) {
+	if r.Error || strings.Contains(r.Text, "abcdefghijklmnopq") || !strings.Contains(r.Text, `"kept":40`) || !strings.Contains(r.Text, `"matched":1`) {
 		t.Fatalf("the audit log: %s", r.Text)
 	}
 	if got := api.asks["/api/v1/admin/audit"]; got != "action=watson&limit=200&outcome=denied&q=drain+worker" {

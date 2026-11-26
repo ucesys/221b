@@ -313,6 +313,8 @@ func (h *handler) listRuns(w http.ResponseWriter, r *http.Request, c Caller, job
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	f := RunFilter{Job: job, Status: q.Get("status"), Ref: q.Get("ref"), Trigger: q.Get("trigger"), Limit: limit}
+	// A page past the first (owner-4); none, or a bad one, is the first.
+	f.Offset, _ = strconv.Atoi(q.Get("offset"))
 	// Who or what started them (owner-5): ?trigger=schedule|event|manual,
 	// and ?by=me for the caller's own Run now or Rebuild now.
 	switch f.Trigger {

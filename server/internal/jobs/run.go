@@ -1334,6 +1334,9 @@ type RunFilter struct {
 	Trigger string
 	By      *Person
 	Limit   int
+	// Offset skips the first runs that match, for a page past the first
+	// (owner-4); total still counts them all.
+	Offset int
 }
 
 // StartedBy says a run is one the person started: their Run now or
@@ -1349,7 +1352,9 @@ func (r Run) StartedBy(p Person) bool {
 	return r.Trigger.By == p.Label()
 }
 
-// Runs lists the runs, newest first.
+// Runs lists the runs, newest first: in the order they are kept, each put
+// first when it starts (by its position in the database), so the pages of
+// the list are in one order and never overlap.
 func (s *Service) Runs(ctx context.Context, f RunFilter) ([]RunBrief, int, error) {
 	rec, err := s.loadRuns(ctx)
 	if err != nil {
@@ -1365,7 +1370,7 @@ func (s *Service) Runs(ctx context.Context, f RunFilter) ([]RunBrief, int, error
 			continue
 		}
 		total++
-		if len(out) < f.Limit {
+		if total > f.Offset && len(out) < f.Limit {
 			out = append(out, brief(r))
 		}
 	}

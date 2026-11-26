@@ -192,7 +192,11 @@ func (s *Server) getBackupS3Objects(w http.ResponseWriter, r *http.Request) {
 	if list == nil {
 		list = []backup.Listed{}
 	}
-	out, _ := json.Marshal(map[string]any{"backups": list})
+	// Newest first by the time in the name, then by key (owner-4):
+	// ?limit=&offset= give a page, total counts every backup; without a
+	// limit, every one, as before.
+	limit, offset := pageArgs(r.URL.Query(), 0, 0)
+	out, _ := json.Marshal(map[string]any{"backups": pageSlice(list, limit, offset), "total": len(list)})
 	writeJSON(w, r, out)
 }
 
