@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -151,5 +152,75 @@ func TestALeftOverCaseRowIsSkippedByEveryProcess(t *testing.T) {
 	r, err := f.s.Submit(ctx, alice, Submission{Text: "the shop is down"})
 	if err != nil || r.Report.Number != 2 {
 		t.Fatalf("past a left-over row: C-%d, %v", r.Report.Number, err)
+	}
+}
+
+// otherWriter changes a case another process just made, and saves the
+// index, between that process's save of the case and of its counter: a
+// leader handover.
+type otherWriter struct {
+	kv.Backend
+	mu   sync.Mutex
+	once func()
+}
+
+func (o *otherWriter) SaveKey(ctx context.Context, key string, b []byte, version string) (string, error) {
+	o.mu.Lock()
+	f := o.once
+	if key == IndexKey {
+		o.once = nil
+	} else {
+		f = nil
+	}
+	o.mu.Unlock()
+	if f != nil {
+		f()
+	}
+	return o.Backend.SaveKey(ctx, key, b, version)
+}
+
+// The clean-up of a failed save never deletes a case row another process
+// changed since (issues#8): the change is kept, and the retry numbers its
+// own case past it.
+func TestTheCleanUpKeepsACaseAnotherProcessChanged(t *testing.T) {
+	d := dbtest.Open(t)
+	objs := NewCasesPG(d, nil)
+	set := NewSetPG(d)
+	store := &otherWriter{Backend: &kv.Keyed{Keys: map[string]kv.Backend{IndexKey: set, KnownKey: set, ConfigKey: set}, Rest: &kv.Memory{}}}
+	f := newFixture(t, Options{Backend: store, Cases: objs})
+	store.once = func() {
+		keys, version, err := objs.Load(ctx, "1")
+		if err != nil {
+			t.Errorf("the other process reads C-1: %v", err)
+			return
+		}
+		var r Case
+		_ = json.Unmarshal(keys[CaseKey], &r)
+		AttachSignal(&r, Signal{Cluster: "prod", Key: "pod:shop/web-1", Why: "same node"}, time.Now())
+		b, _ := json.Marshal(r)
+		if _, err := objs.Save(ctx, "1", CaseKey, b, version); err != nil {
+			t.Errorf("the other process saves C-1: %v", err)
+		}
+		// Its save of the set moves the set's version on.
+		doc, v, err := set.LoadKey(ctx, IndexKey)
+		if err == nil {
+			_, err = set.SaveKey(ctx, IndexKey, doc, v)
+		}
+		if err != nil {
+			t.Errorf("the other process saves the index: %v", err)
+		}
+	}
+	// The retry numbers the report past the case kept: C-2.
+	if r, err := f.s.Submit(ctx, alice, Submission{Text: "the shop is down"}); err != nil || r.Report.Number != 2 {
+		t.Fatalf("the retry: C-%d, %v", r.Report.Number, err)
+	}
+	keys, _, err := objs.Load(ctx, "1")
+	if err != nil {
+		t.Fatalf("C-1 was deleted: %v", err)
+	}
+	var r Case
+	_ = json.Unmarshal(keys[CaseKey], &r)
+	if !r.HasSignal("prod", "pod:shop/web-1") {
+		t.Errorf("the other process's change was lost: %+v", r.Signals)
 	}
 }

@@ -828,6 +828,33 @@ func (s *CasesPG) Delete(ctx context.Context, name string) error {
 	})
 }
 
+// DeleteAt removes an object with every key while it is still at
+// version; kv.ErrConflict when another writer changed it since. One that
+// is not there is no error.
+func (s *CasesPG) DeleteAt(ctx context.Context, name, version string) error {
+	return s.DB.Tx(ctx, func(tx pgx.Tx) error {
+		var id string
+		var v int64
+		err := tx.QueryRow(ctx, "SELECT case_id::text, version FROM cases WHERE object_name = $1 FOR UPDATE", name).Scan(&id, &v)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if strconv.FormatInt(v, 10) != version {
+			return kv.ErrConflict
+		}
+		for _, key := range s.partKeys() {
+			if err := s.Parts[key].Drop(ctx, tx, id, name); err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec(ctx, "DELETE FROM cases WHERE case_id = $1", id)
+		return err
+	})
+}
+
 // List returns the names of the objects, sorted as text.
 func (s *CasesPG) List(ctx context.Context) ([]string, error) {
 	var out []string

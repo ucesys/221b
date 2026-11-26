@@ -563,6 +563,12 @@ func (s *Service) remember(st *state) {
 	s.cacheMu.Unlock()
 }
 
+// versionDeleter is a store of case objects that deletes one only while
+// it is at a version (the database's).
+type versionDeleter interface {
+	DeleteAt(ctx context.Context, name, version string) error
+}
+
 // cleanupTimeout bounds the clean-up of a save that failed.
 const cleanupTimeout = 10 * time.Second
 
@@ -726,7 +732,11 @@ func (s *Service) save(ctx context.Context, st *state, parts int) error {
 	// a save that fails after them (another writer saved the index first)
 	// deletes them, so that the retry, which numbers its cases from the
 	// index again, does not find its own object there and fail on it.
-	var made []int
+	type madeAt struct {
+		n       int
+		version string
+	}
+	var made []madeAt
 	saved := false
 	defer func() {
 		if saved || len(made) == 0 {
@@ -736,8 +746,21 @@ func (s *Service) save(ctx context.Context, st *state, parts int) error {
 		// that hung up) would fail the clean-up too (issues#9).
 		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 		defer cancel()
-		for _, n := range made {
-			if err := s.cases.Delete(dctx, caseName(n)); err != nil {
+		for _, m := range made {
+			n := m.n
+			// Only as this save wrote it: on PostgreSQL the row is listed at
+			// once, and another process may have changed it since, around a
+			// leader handover (issues#8).
+			var err error
+			if d, ok := s.cases.(versionDeleter); ok {
+				err = d.DeleteAt(dctx, caseName(n), m.version)
+			} else {
+				err = s.cases.Delete(dctx, caseName(n))
+			}
+			if errors.Is(err, kv.ErrConflict) {
+				s.log.Warn("a case made by a save that failed was changed by another writer since: it is kept, and its number skipped", "case", n)
+				s.skipTo = max(s.skipTo, n+1)
+			} else if err != nil {
 				s.log.Warn("a case made by a save that failed could not be deleted: its number is skipped", "case", n, "err", err)
 				s.skipTo = max(s.skipTo, n+1)
 			}
@@ -751,7 +774,7 @@ func (s *Service) save(ctx context.Context, st *state, parts int) error {
 		if err != nil {
 			return err
 		}
-		made = append(made, w.n)
+		made = append(made, madeAt{w.n, v})
 		w.l.version, w.l.was = v, w.b
 	}
 	for _, p := range docs {
