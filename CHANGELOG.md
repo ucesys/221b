@@ -38,6 +38,8 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - The knowledge search's embeddings now count in Spend and stop at the provider's limits and the total ones, and a provider without its credential is no longer asked (cmd-221b#9): see [docs/upgrading.md](docs/upgrading.md#0140-unreleased).
 - Long documents read before the upgrade are read again whole by their source's next run; uploaded ones cut by an earlier release are named in the log, to upload again (knowledge#13): see [docs/upgrading.md](docs/upgrading.md#0140-unreleased).
 
+- Give the offered models of a provider that is not Claude's their context windows, in the new field of each offered model's row of its drawer (ai#7): until then an agent on Auto is sized as before, a window not known being skipped. See [docs/upgrading.md](docs/upgrading.md).
+
 ### Fixed
 
 - **A test case's credential check finds a password in an HTTP Basic header** (AI-49, scrub#1): `Authorization: Basic <base64 of user:password>` passed the check; a Basic value that decodes to `user:password` with a password that is not a placeholder now fails it.
