@@ -1533,7 +1533,13 @@ func (s *Store) Export(ctx context.Context, seal func(string) string) (Backup, e
 	}
 	out := Backup{Next: rec.Next, Cards: rec.Cards, Standing: st.Standing}
 	if len(n.Channels) > 0 || n.Link != "" {
-		urls, _, _ := s.urls(ctx)
+		// Without the addresses the backup would hold every channel with
+		// none, and a restore would bring them back on with nowhere to send
+		// (cards#14): the backup fails, as for the other reads.
+		urls, _, err := s.urls(ctx)
+		if err != nil {
+			return Backup{}, err
+		}
 		nb := &NotifyBackup{Link: n.Link}
 		for _, ch := range n.Channels {
 			b := ChannelBackup{Channel: ch}
@@ -1607,7 +1613,12 @@ func (s *Store) Import(ctx context.Context, b Backup, open func(inFile, name, wh
 		n += k
 	}
 	if b.Notify != nil {
-		urls, version, _ := s.urls(ctx)
+		// Read as none, the addresses kept here would be written over with
+		// the file's (cards#14).
+		urls, version, err := s.urls(ctx)
+		if err != nil {
+			return n, notes, err
+		}
 		next := maps.Clone(urls)
 		if next == nil {
 			next = map[string]string{}
@@ -1638,7 +1649,7 @@ func (s *Store) Import(ctx context.Context, b Backup, open func(inFile, name, wh
 			}
 		}
 		s.mu.Lock()
-		err := changeJSON(ctx, s.opts.Backend, NotifyKey, func(x *NotifySettings) error {
+		err = changeJSON(ctx, s.opts.Backend, NotifyKey, func(x *NotifySettings) error {
 			*x = set
 			return nil
 		})

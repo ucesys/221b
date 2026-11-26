@@ -27,6 +27,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **Going back to 0.13.0 with the bundled database: drop the two trigram indexes first** (deploy#12). 0.13.0's database image has no `contrib`, so after a rollback from 0.13.2 or later `VACUUM`, `REINDEX` and autovacuum of the knowledge index's table fail with *could not access file "pg_trgm"*; [docs/upgrading.md](docs/upgrading.md#going-back) gives the two `DROP INDEX` commands to run before the rollback.
 
 - A standing approval limited to namespaces no longer approves node commands (`cordon`, `drain`, `taint`) or changes to kinds without a namespace, and reads each line as Watson does (cards#1): such cards now wait for a person ([docs/upgrading.md](docs/upgrading.md)).
+- A backup, or a restore of the part `cases`, now fails while the notification channels' Secret (`<release>-cases`) cannot be read, where it went on without the addresses (cards#14): see [docs/upgrading.md](docs/upgrading.md).
 
 ### Fixed
 
@@ -159,6 +160,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **A proposal with a NUL byte or a character cut in two is no longer lost** (WC-05, cards#9). The database's text columns refuse both, and nothing made a card's text valid: a chat's question longer than 2,000 bytes cut inside a Cyrillic letter or a typographic quote, or an alert's evidence quoting a termination message with a 0x00, failed the whole proposal with a database error, and only a warning was logged. Each such byte is now U+FFFD, as the audit log keeps it, in the title, the reasoning, the evidence, what started it, its key, the condition, what Watson read and its history; arguments holding a NUL byte, which are what runs, are refused.
 - **A long command with a character at its 500th byte is logged on its proposal** (CF-61, cards#10). The log cut a line to 500 bytes inside the character, and the database refused the invalid UTF-8: the whole submission's log went, and every later end of those commands, so a decided proposal kept no record of a change it ran. The line is now cut before the character.
 - **Approve and Check again answer why on a card this console cannot run** (WC-08, cards#11). A waiting card whose kind of action has no executor here (`host.add` with toolbox SSH turned off since, `automation.params` without Automation, a card restored from another console) made both panic, answered by a bare 500 *internal error* at every try. Its check now fails with *Watson does not run "host.add" on this console …; reject this card*, and the card can be rejected.
+- **A backup taken while the notification channels' Secret cannot be read fails** (WC-18, cards#14). It dropped the read's error and wrote every channel with no address, so a restore onto a fresh install brought the channels back on with nowhere to send, and listed nothing to enter again. A restore that could not read the addresses kept on this console went on and could write the backup's over them. Both now fail with the Secret's error, as for the backup's other reads.
 
 ### Security
 
