@@ -4,10 +4,10 @@
 // own window runs none: it names the main window that opened it, which it
 // follows, and asks that window for its view.
 
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { postUIResult, setUIHandler, type AskContext, type Conversation } from '../api/sherlock'
 import { onPop, post } from './sherlock'
-import { canUndo, endAnswering, markUndone, runRequest, setAnswering, showChanges, undo, viewState, WINDOW_ID, type ShowChange, type UIRequest } from './uiControl'
+import { canUndo, endAnswering, forgetAnswers, markUndone, runRequest, setAnswering, showChanges, undo, viewState, WINDOW_ID, type ShowChange, type UIRequest } from './uiControl'
 
 declare global {
   interface Window {
@@ -143,6 +143,17 @@ export function useUIControl(cluster: string, conv: Conversation | null): void {
   useEffect(() => {
     mainCluster = cluster
   }, [cluster])
+
+  // Another conversation on this cluster (the console restarted, or it was
+  // cleared): its answers' ids start again, so the old records go (web-lib-cut-3).
+  const convs = useRef(new Map<string, string>())
+  const convId = conv?.id ?? ''
+  useEffect(() => {
+    if (!convId) return
+    const was = convs.current.get(cluster)
+    if (was && was !== convId) forgetAnswers(cluster)
+    convs.current.set(cluster, convId)
+  }, [cluster, convId])
 
   // Sherlock changes the view only while it answers (P6U-09): the answer
   // in progress is the last one while the conversation is busy.

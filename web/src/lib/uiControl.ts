@@ -1017,6 +1017,21 @@ export function followUp(go: () => void): void {
 }
 
 /**
+ * Forgets the answers of a conversation that is no more (the console
+ * restarted, or the conversation was cleared): a new one's message ids
+ * count from 1 again, and its answers must not find the old ones' records,
+ * touched or with their Undo (web-lib-cut-3).
+ */
+export function forgetAnswers(cluster: string): void {
+  const prefix = `${cluster}/`
+  for (const k of [...answers.keys()]) {
+    if (k === answering || !k.startsWith(prefix) || !/^\d+$/.test(k.slice(prefix.length))) continue
+    answers.delete(k)
+    undone.delete(k)
+  }
+}
+
+/**
  * Ends one answer, if it is the one being given: for a shared conversation
  * (a case's, SR-19), whose end must not end the person's own answer.
  */
