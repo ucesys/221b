@@ -358,7 +358,8 @@ jobs:
             echo "::warning title=Vulnerability findings in the console's image::$(sed ':a;N;$!ba;s/\n/%0A/g' "$RUNNER_TEMP/findings-grype.txt")"
           fi
           if [ -s "$RUNNER_TEMP/findings-grype-db.txt" ]; then
-            echo "::warning title=Vulnerability findings in the database's image, $(wc -l < "$RUNNER_TEMP/findings-grype-db.txt")::$(head -40 "$RUNNER_TEMP/findings-grype-db.txt" | sed ':a;N;$!ba;s/\n/%0A/g')"
+            # No comma in a title: a workflow command's property ends there.
+            echo "::warning title=Vulnerability findings in the database's image ($(wc -l < "$RUNNER_TEMP/findings-grype-db.txt"))::$(head -40 "$RUNNER_TEMP/findings-grype-db.txt" | sed ':a;N;$!ba;s/\n/%0A/g')"
           fi
           if [ "$code" -ne 0 ]; then exit "$code"; fi
           if [ "$dbcode" -ne 0 ]; then exit "$dbcode"; fi

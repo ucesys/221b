@@ -119,6 +119,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - The HA test's failover step can catch a write the new primary lost (hack#6): it took the console's `GET /api/v1/settings`, which the leader answers from memory reloaded every 3 seconds, as proof that the setting saved before the failover survived, and its next PUT then overwrote the row. It now first reads the settings row on the new primary itself.
 - CI's *Browser app* job checks the formatting, as `make lint-web` does (workflows#13): without `format:check`, unformatted TypeScript passed CI and then failed `make lint` on main for everyone (`UsersPage.tsx` in 0.13).
 - **Cancelling a CI run stops its publishing** (workflows#10): the publish job's condition began with `always()`, which GitHub keeps running through a cancellation once its needs are in, so a main run cancelled to stop a bad merge still moved `main` and `sha-` of both images to that build, signed. It now begins with `!cancelled()`; a pull request's image is still published when only the browser tests failed.
+- The warning of the database image's vulnerability findings keeps its count (workflows-cut-1): its title had a comma before the count, where a workflow command's property ends, so the count was dropped. The notices of the kind scripts are escaped the same way.
 
 ### Security
 
