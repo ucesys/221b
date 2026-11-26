@@ -92,6 +92,8 @@ export interface RunBrief {
   /** Why Auto picked its effort, and the step that moved its model up: the Runs table's Model and Effort columns. */
   pickWhy?: string
   movedUp?: MovedUp
+  /** Why Auto picked the model the run started on, when it did; pickBy and pickWhy are the effort's only (jobs#3). */
+  modelPickWhy?: string
   health?: RunHealth
   severities?: Severities
   /** What the run could not be used for (I-3): see RunLimits. */
@@ -257,6 +259,8 @@ export interface Run {
   pickBy?: string
   pickWhy?: string
   movedUp?: MovedUp
+  /** Why Auto picked the model it started on (jobs#3). */
+  modelPickWhy?: string
 }
 
 /** One thing a run did, for its drawer (KN-28): a label, the value in words, where it leads. */

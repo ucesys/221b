@@ -31,10 +31,10 @@ export function setupEffort(s?: AgentSetup): Said {
   return { text: effortWords(s.effort) }
 }
 
-/** The model a run ran on, on its provider, and the model it moved up from; "—" for one that ran none. */
-export function runModel(r: Pick<RunBrief, 'model' | 'provider' | 'movedUp'>): Said {
+/** The model a run ran on, on its provider, why Auto picked it (web-api#11), and the model it moved up from; "—" for one that ran none. */
+export function runModel(r: Pick<RunBrief, 'model' | 'provider' | 'movedUp' | 'modelPickWhy'>): Said {
   if (!r.model) return { text: '—' }
-  const hint = [r.provider ? `on ${r.provider}` : '', r.movedUp ? `moved up from ${modelLabel(r.movedUp.from)}` : ''].filter(Boolean).join(' · ')
+  const hint = [r.provider ? `on ${r.provider}` : '', r.modelPickWhy ? `Auto: ${r.modelPickWhy}` : '', r.movedUp ? `moved up from ${modelLabel(r.movedUp.from)}` : ''].filter(Boolean).join(' · ')
   return { text: modelLabel(r.model), hint: hint || undefined }
 }
 

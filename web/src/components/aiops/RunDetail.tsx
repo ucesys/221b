@@ -179,6 +179,13 @@ export function RunDetail({ id, onToast }: { id: string; onToast?: (msg: string)
               {modelLabel(run.model)}
               {run.provider ? <span style={{ color: 'var(--fg3)' }}> · {run.provider}</span> : null}
             </span>
+            {/* Why Auto picked the model, kept apart from the effort's pick since 0.14.0 (web-api#11). */}
+            {run.modelPickWhy && (
+              <span style={{ color: 'var(--fg3)' }} data-testid="run-model-pick">
+                {' '}
+                · picked: {run.modelPickWhy}
+              </span>
+            )}
             {run.movedUp && (
               <span style={{ color: 'var(--fg3)' }} data-testid="run-moved-up">
                 {' '}

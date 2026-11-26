@@ -165,3 +165,19 @@ describe('the run drawer’s Effort (web-api#6, web-components#7, jobs#13)', () 
     expect(screen.queryByTestId('run-effort')).toBeNull()
   })
 })
+
+describe('the run drawer’s Model (web-api#11, web-components#7)', () => {
+  beforeAll(() => {
+    Element.prototype.scrollTo = () => {}
+  })
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+  })
+  it('says why Auto picked the model, and its fixed effort without Auto', async () => {
+    vi.mocked(api.fetchRun).mockResolvedValue({ ...sync, provider: 'Anthropic', effort: 'high', modelPickWhy: 'a schedule, an audit' })
+    render(<RunDetail id="run-40" />)
+    expect((await screen.findByTestId('run-model-pick')).textContent).toBe(' · picked: a schedule, an audit')
+    expect(screen.getByTestId('run-effort').textContent).toBe('high')
+  })
+})
