@@ -235,7 +235,16 @@ export function SourceIndexCell({ x, clusters, run, busy, about = true }: { x: S
         <button
           className="rk-link"
           disabled={busy}
-          onClick={() => void run(() => saveSourceIndex(x.id, { trust, product: product.trim(), productVersion: version.trim(), followsClusterVersions: follows }), 'Saved.')}
+          onClick={() =>
+            void run(async () => {
+              // The fields take what the server kept (lower case, major.minor): a value it normalized to the one it held leaves no Save behind (web-api#14).
+              const kept = await saveSourceIndex(x.id, { trust, product: product.trim(), productVersion: version.trim(), followsClusterVersions: follows })
+              setTrust(kept.trust ?? '')
+              setProduct(kept.product ?? '')
+              setVersion(kept.productVersion ?? '')
+              setFollows(!!kept.followsClusterVersions)
+            }, 'Saved.')
+          }
           data-testid="knowledge-index-save"
         >
           Save

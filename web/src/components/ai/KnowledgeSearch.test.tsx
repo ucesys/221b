@@ -162,3 +162,23 @@ describe('the embedding provider saved, no longer listed (web-components#6, web-
     vi.unstubAllGlobals()
   })
 })
+
+describe('a source’s index settings as the server keeps them (web-api#14, web-components-cut-13)', () => {
+  afterEach(cleanup)
+  it('take the normalized value back, so that no Save is left when it is the one held', async () => {
+    const run = vi.fn(async (fn: () => Promise<unknown>) => {
+      await fn()
+    })
+    // RKE2 docs holds rke2 1.33; 1.33.4 is kept as 1.33, the key the row is mounted on does not change.
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ id: 'rke2', name: 'RKE2 docs', kind: 'web', product: 'rke2', productVersion: '1.33' })))
+    const x = { ...view().index!.sources[1]!, product: 'rke2', productVersion: '1.33' }
+    render(<SourceIndexCell x={x} clusters={['1.33']} run={run} busy={false} />)
+    fireEvent.change(screen.getByTestId('knowledge-index-version'), { target: { value: '1.33.4' } })
+    fireEvent.change(screen.getByTestId('knowledge-index-product'), { target: { value: 'RKE2' } })
+    fireEvent.click(screen.getByTestId('knowledge-index-save'))
+    await vi.waitFor(() => expect((screen.getByTestId('knowledge-index-version') as HTMLInputElement).value).toBe('1.33'))
+    expect((screen.getByTestId('knowledge-index-product') as HTMLInputElement).value).toBe('rke2')
+    expect(screen.queryByTestId('knowledge-index-save')).toBeNull()
+    vi.unstubAllGlobals()
+  })
+})

@@ -57,6 +57,11 @@ export interface KnowledgeSource {
   excluded?: Exclusion[]
   /** The web items of Added in Mycroft this web site was made from at the upgrade. */
   migratedFrom?: string[]
+  /** Its trust ('' or none: its kind's) and what it is about (KN-56, KN-57), as the server keeps them: lower case, the version major.minor. */
+  trust?: '' | TrustLevel
+  product?: string
+  productVersion?: string
+  followsClusterVersions?: boolean
   added?: string
   addedBy?: string
   /** The credential of Administration › Credentials it signs in with, by id (0.12.1, CR-11); none when absent, or a bucket's pod identity. */
@@ -431,7 +436,7 @@ const enc = encodeURIComponent
 
 export const fetchKnowledge = () => call<KnowledgeView>(base + 'settings')
 export const saveStaleDays = (staleDays: number) => call<KnowledgeView>(base + 'settings', { method: 'PUT', body: JSON.stringify({ staleDays }) })
-/** Sets a source's trust and what it is about (KN-56, KN-57). */
+/** Sets a source's trust and what it is about (KN-56, KN-57); the source comes back with them as kept (web-api#14). */
 export const saveSourceIndex = (id: string, s: SourceIndexSettings) => call<KnowledgeSource>(base + 'sources/' + enc(id) + '/index', { method: 'PUT', body: JSON.stringify(s) })
 /** Chooses the embedding model of the search, or none (KN-55). */
 export const saveEmbeddings = (e: EmbeddingSettings) => call<KnowledgeView>(base + 'embeddings', { method: 'PUT', body: JSON.stringify(e) })
