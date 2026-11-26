@@ -343,6 +343,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 
 - **Administration › Auth › Permissions offers the roles' YAML to a SuperAdmin alone** (RB-44, web-lib#1, web-api#7, web-components#14): when the roles drifted, everyone was offered *Download the roles as YAML*, and anyone but a SuperAdmin got a 403 (or saved its error as `221b-roles.yaml`). Others are now told that a SuperAdmin can download it, as on the Roles page.
 - **The Roles page of a cluster without the 221B roles has the YAML link it promises** (RB-42, web-components#11): a SuperAdmin was told to download the roles as YAML *from this page*, and the link was only in the page shown once the roles exist.
+- **Adding someone to a Reporter group says what it gives** (RB-43, web-lib#12, web-api#8): the confirmation read *ann will be a Reporter in , on every cluster that has the group's bindings*, and the form said the bindings exist from Helm and the person keeps the nodes, though a Reporter group binds nothing and someone who holds Reporter alone is kept on the report page. It now says they may report problems on the report page, and warns when Reporter would be all they hold. A Reporter holding on the Users page no longer links to the Roles page, which lists only the four Kubernetes roles.
 
 ### Security
 

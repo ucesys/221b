@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { changeGroups, type LocalGroup, type UserRow } from '../api/admin'
-import { afterJoining, groupChoice, ROLE_NAME } from '../lib/admin'
+import { afterJoining, groupChoice, isKubeRole, joiningText, onlyReporter, ROLE_NAME } from '../lib/admin'
 import { Card } from './Drawer'
 import { ConfirmDialog } from './ConfirmDialog'
 import { Select } from './Select'
@@ -39,7 +39,7 @@ function Result({ user, group, groups }: { user: UserRow; group: string; groups:
           {h.via && <span style={{ fontSize: 12, color: 'var(--fg3)' }}>through {h.via}</span>}
         </span>
       ))}
-      <span style={{ fontSize: 12, color: 'var(--fg3)' }}>Plus the nodes, for everyone who signs in.</span>
+      <span style={{ fontSize: 12, color: 'var(--fg3)' }}>{onlyReporter(rows) ? 'Nothing in the console: someone who holds Reporter alone is kept on the report page.' : 'Plus the nodes, for everyone who signs in.'}</span>
     </div>
   )
 }
@@ -125,7 +125,7 @@ export function AddToGroup({ users, groups, user: userProp, group: groupProp, on
         </label>
         {user && g && <Result user={user} group={member ? '' : g.name} groups={groups} />}
         <Card pad>
-          <span style={{ fontSize: 12.5, color: 'var(--fg2)' }}>This changes 221B, not the cluster. The bindings for the group already exist from Helm.</span>
+          <span style={{ fontSize: 12.5, color: 'var(--fg2)' }}>This changes 221B, not the cluster. {g && !isKubeRole(g.role) ? 'A Reporter group has no bindings in a cluster.' : 'The bindings for the group already exist from Helm.'}</span>
         </Card>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
           <button className="rk-btn" onClick={onClose}>
@@ -139,8 +139,7 @@ export function AddToGroup({ users, groups, user: userProp, group: groupProp, on
       {asking && user && g && (
         <ConfirmDialog title={`Add ${user.username} to ${g.name}?`} confirm="Add to group" busy={busy} error={error} onConfirm={() => void apply()} onCancel={() => setAsking(false)}>
           <p style={{ margin: 0 }}>
-            {user.username} will be {g.role === 'admin' ? 'an' : 'a'} {ROLE_NAME[g.role]} in <span className="rk-mono">{g.namespaces.join(', ')}</span>, on every cluster that has the group’s bindings. The change applies within 2 minutes,
-            while {user.username} is signed in.
+            {joiningText(user.username, g, afterJoining(user, [g.name], groups))} The change applies within 2 minutes, while {user.username} is signed in.
           </p>
           <p className="rk-fhint" style={{ margin: 0 }}>
             Nothing is written to Kubernetes. The change is kept by 221B and recorded in the audit log with your name.

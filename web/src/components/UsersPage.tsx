@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { changeGroups, changeUser, deleteUser, endSessions, fetchUsers, refreshLdap, setSuperRoles, useAdmin, type LocalGroup, type SuperRole, type UserRow } from '../api/admin'
 import { USER_COLUMNS, userTerms } from '../columns/admin'
-import { holdingParts, joinable, passwordProblem, ROLE_NAME, SOURCE_NAME, SUPER_ROLES } from '../lib/admin'
+import { holdingParts, isKubeRole, joinable, onlyReporter, passwordProblem, ROLE_NAME, SOURCE_NAME, SUPER_ROLES } from '../lib/admin'
 import { fmtAge, fmtClock, fmtTs, localTimes, nWord } from '../lib/format'
 import { navigate, authHref } from '../lib/router'
 import { useTable } from '../lib/useTable'
@@ -367,13 +367,16 @@ function UserDrawer({
               )}
               {p.via && <span style={{ color: 'var(--fg3)' }}>{p.via}</span>}
               <span style={{ flex: '1 1 auto' }} />
-              <a className="rk-link" href={authHref('roles', [h.role])}>
-                Open in Roles
-              </a>
+              {/* The Roles page lists the four Kubernetes roles; Reporter binds nothing there (web-api#8). */}
+              {isKubeRole(h.role) && (
+                <a className="rk-link" href={authHref('roles', [h.role])}>
+                  Open in Roles
+                </a>
+              )}
             </div>
           )
         })}
-        <span className="rk-fhint">Plus the nodes, for everyone who signs in.</span>
+        <span className="rk-fhint">{onlyReporter(user.holdings) ? 'Reporter is all they hold, so they are kept on the report page: no console, and no nodes.' : 'Plus the nodes, for everyone who signs in.'}</span>
       </Card>
       {local && (
         <Card title="Super role" label="Super role">

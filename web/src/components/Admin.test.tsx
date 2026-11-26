@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PermissionsResponse, RolesResponse, UsersResponse } from '../api/admin'
 import type { Me } from '../api/types'
 import { parseHash } from '../lib/router'
+import { AddToGroup } from './AddToGroup'
 import { AdminPageView, authPagesFor, pagesFor } from './AdminPage'
 import { PermissionsPage } from './PermissionsPage'
 import { RolesPage } from './RolesPage'
@@ -529,5 +530,40 @@ describe('Users (RB-45, RB-46)', () => {
     expect(within(form).getByTestId('after-joining').textContent).toContain('Viewer')
     expect(within(form).getByTestId('after-joining').textContent).toContain('through web-readers')
     expect(within(form).getByTestId('after-joining').textContent).toContain('through checkout-ops')
+  })
+
+  // web-lib#12, web-api#8: a Reporter group (auth.local.groups role
+  // reporter) has no namespaces and no binding, and Reporter alone keeps a
+  // person on the report page.
+  it('says what joining a Reporter group gives, and warns when it would be all the person holds', async () => {
+    const ann = { ...users.users[0]!, id: 'local:ann', username: 'ann', name: 'ann', holdings: [], groups: [], kubeName: '221b-local:ann' }
+    const groups = [...users.groups, { name: 'staff', role: 'reporter' as const, namespaces: [], members: 0 }]
+    render(<AddToGroup users={[ann]} groups={groups} user="ann" group="staff" onClose={vi.fn()} onDone={vi.fn()} />)
+    const form = screen.getByTestId('add-to-group')
+    expect(within(form).getByTestId('after-joining').textContent).toContain('Nothing in the console')
+    expect(form.textContent).not.toContain('bindings for the group already exist')
+    expect(form.textContent).toContain('A Reporter group has no bindings in a cluster.')
+    fireEvent.click(within(form).getByTestId('add-submit'))
+    const text = screen.getByTestId('confirm').textContent!
+    expect(text).toContain('ann will be a Reporter: they may report problems and follow them on the report page. Nothing is bound in a cluster.')
+    expect(text).toContain('Reporter will be all ann holds')
+    expect(text).not.toContain(' in ,')
+    cleanup()
+    // Someone who holds a Kubernetes role keeps it: no warning.
+    render(<AddToGroup users={[users.users[0]!]} groups={groups} user="bob" group="staff" onClose={vi.fn()} onDone={vi.fn()} />)
+    fireEvent.click(screen.getByTestId('add-submit'))
+    expect(screen.getByTestId('confirm').textContent).not.toContain('Reporter will be all')
+  })
+
+  it('opens no Roles page for a Reporter holding (web-api#8)', async () => {
+    const reporter = { ...users.users[0]!, holdings: [{ role: 'reporter' as const, via: 'staff' }, ...users.users[0]!.holdings], groups: ['staff', 'checkout-ops'] }
+    serve((_m, url) => (url.endsWith('/admin/users') ? { body: { ...users, users: [reporter, ...users.users.slice(1)] } } : { body: {} }))
+    render(<UsersPage {...common('#/admin/users/bob')} />)
+    const card = await screen.findByRole('region', { name: 'What this person can do' })
+    const links = within(card)
+      .getAllByRole('link', { name: 'Open in Roles' })
+      .map((a) => a.getAttribute('href'))
+    expect(links).toEqual(['#/admin/auth/roles/admin'])
+    expect(card.textContent).toContain('Plus the nodes')
   })
 })

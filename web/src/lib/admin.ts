@@ -35,6 +35,16 @@ export function perNamespace(id: HeldRole): boolean {
   return id === 'admin' || id === 'viewer'
 }
 
+/** Whether Reporter is all a person holds: the server then keeps them on the report page, with no console and no nodes (IS-20). */
+export function onlyReporter(h: Pick<Holding, 'role'>[]): boolean {
+  return h.length > 0 && h.every((x) => x.role === 'reporter')
+}
+
+/** Whether a role is one of the four Kubernetes roles, which the Roles page lists; Reporter binds nothing in a cluster. */
+export function isKubeRole(id: HeldRole): id is RoleId {
+  return (KUBE_ROLES as HeldRole[]).includes(id)
+}
+
 /** The highest role a person holds, or null for none. */
 export function topRole(h: Holding[]): HeldRole | null {
   for (const r of ROLE_ORDER) if (h.some((x) => x.role === r)) return r
@@ -128,7 +138,7 @@ export function driftText(d: Drift): { tone: 'ok' | 'warn' | 'muted'; text: stri
 
 /** Names the sources' groups the way a person says them: "web-readers · Viewer · web". */
 export function groupChoice(g: LocalGroup): string {
-  return `${g.name} · ${ROLE_NAME[g.role]} · ${g.namespaces.join(', ') || 'no namespaces'}`
+  return `${g.name} · ${ROLE_NAME[g.role]} · ${isKubeRole(g.role) ? g.namespaces.join(', ') || 'no namespaces' : 'the report page'}`
 }
 
 /** What a person can do after joining groups: each group's role and namespaces, worked out from values (RB-43). */
@@ -140,6 +150,21 @@ export function afterJoining(user: Pick<UserRow, 'groups' | 'superRoles'>, join:
     if (g) out.push({ role: g.role, via: g.name, namespaces: g.namespaces })
   }
   return out
+}
+
+/**
+ * What the confirmation of joining a group says the person will be (RB-43):
+ * a Kubernetes role where the group's bindings are; Reporter (a group of
+ * role reporter, IS-20) only on the report page, with a warning when it
+ * would be all they hold (web-lib#12, web-api#8).
+ */
+export function joiningText(username: string, g: Pick<LocalGroup, 'role' | 'namespaces'>, after: Pick<Holding, 'role'>[]): string {
+  if (!isKubeRole(g.role)) {
+    const only = onlyReporter(after) ? ` Reporter will be all ${username} holds, so they are kept on the report page and no longer see the console, the nodes included.` : ''
+    return `${username} will be a Reporter: they may report problems and follow them on the report page. Nothing is bound in a cluster.${only}`
+  }
+  const where = g.namespaces.length ? `in ${g.namespaces.join(', ')}` : 'in no namespace yet'
+  return `${username} will be ${g.role === 'admin' ? 'an' : 'a'} ${ROLE_NAME[g.role]} ${where}, on every cluster that has the group’s bindings.`
 }
 
 /** The groups a local user may still join. */
