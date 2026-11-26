@@ -32,6 +32,8 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - From a release before 0.13, the proposed changes and their conversations are copied from the ConfigMap only into a database that holds none yet (cards#3): see [docs/upgrading.md](docs/upgrading.md).
 - A restored standing approval comes back switched off (cards-cut-10): after a restore, a SuperAdmin turns each on again in Administration › Settings › Watson ([docs/upgrading.md](docs/upgrading.md)).
 
+- Nothing is migrated for the cases. **A merge whose alerts do not all fit in the target** (200 a case keeps) is now refused with how many do not fit, and the alert safety net opens a node's case a little less often (not for a node that is back, a short NotReady blip, or a node alert a diagnosis concluded on): see [docs/upgrading.md](docs/upgrading.md) (casework and issues reviews).
+
 ### Fixed
 
 - **A test case's credential check finds a password in an HTTP Basic header** (AI-49, scrub#1): `Authorization: Basic <base64 of user:password>` passed the check; a Basic value that decodes to `user:password` with a password that is not a placeholder now fails it.
