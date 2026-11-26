@@ -49,8 +49,10 @@ type RunEnv struct {
 	steps     int
 	pickModel string
 	movedUp   *MovedUp
-	// modelPickWhy is why Auto picked the model the run started on.
-	modelPickWhy string
+	// modelPickWhy is why Auto picked the model the run started on, and
+	// modelPickTier that model's tier (owner-6).
+	modelPickWhy  string
+	modelPickTier string
 	// about are the clusters the run's steps are about when each step
 	// names one but reads them all (the daily digest, SetAbout).
 	about []string
@@ -80,7 +82,7 @@ func (s *Service) clusterEnv(id string) string {
 // production, the job's kind and the share of its day budget spent. mu
 // is held.
 func (e *RunEnv) autoStep(cluster string) *AutoStep {
-	in := auto.RunInput{Trigger: e.Trigger.Kind, CasePriority: -1, Kind: e.Kind.ID, Production: e.s.clusterEnv(cluster) == "production"}
+	in := auto.RunInput{Trigger: e.Trigger.Kind, CasePriority: -1, Kind: e.Kind.ID, Production: e.s.clusterEnv(cluster) == "production", Button: buttonOf(e.Trigger)}
 	for _, c := range e.about {
 		in.Production = in.Production || e.s.clusterEnv(c) == "production"
 	}
@@ -94,6 +96,21 @@ func (e *RunEnv) autoStep(cluster string) *AutoStep {
 		in.DayShare = (e.daySpent + e.cost) / b
 	}
 	return &AutoStep{Input: in, Model: e.pickModel, MovedUp: e.movedUp != nil}
+}
+
+// buttonOf is the button a person pressed to start a run by hand, for
+// Auto's reason ("started with Rebuild now", owner-6); "" for a run they
+// started otherwise (a knowledge source added) or none started.
+func buttonOf(t Trigger) string {
+	switch {
+	case t.Kind != TriggerManual:
+		return ""
+	case t.Rebuild:
+		return auto.ButtonRebuild
+	case strings.HasPrefix(t.What, "Run now"):
+		return auto.ButtonRun
+	}
+	return ""
 }
 
 // noteStep keeps what a step ran with; mu is held.
@@ -118,7 +135,7 @@ func (e *RunEnv) noteStep(res AgentResult) {
 		effortPicked, modelPicked = false, false
 	}
 	if modelPicked && e.pickModel == "" {
-		e.pickModel, e.modelPickWhy = res.Model, res.PickWhy
+		e.pickModel, e.modelPickWhy, e.modelPickTier = res.Model, res.PickWhy, res.ModelTier
 	}
 	// A step that made no call (refused at a cap) moved nothing up
 	// (cmd-221b#11): a step that ran was picked.
@@ -564,7 +581,7 @@ func (s *Service) execute(ctx context.Context, j Job, k Kind, trig Trigger, ev *
 	r.Ended = s.o.Now().UTC()
 	env.mu.Lock()
 	r.Model, r.Tokens, r.CostUSD = env.model, env.tokens, round(env.cost)
-	r.Provider, r.Effort, r.PickBy, r.PickWhy, r.MovedUp, r.ModelPickWhy = env.provider, env.effort, env.pickBy, env.pickWhy, env.movedUp, env.modelPickWhy
+	r.Provider, r.Effort, r.PickBy, r.PickWhy, r.MovedUp, r.ModelPickWhy, r.ModelPickTier = env.provider, env.effort, env.pickBy, env.pickWhy, env.movedUp, env.modelPickWhy, env.modelPickTier
 	notes := append([]string(nil), env.notes...)
 	env.mu.Unlock()
 	switch {

@@ -175,9 +175,31 @@ describe('the run drawer’s Model (web-api#11, web-components#7)', () => {
     vi.clearAllMocks()
   })
   it('says why Auto picked the model, and its fixed effort without Auto', async () => {
-    vi.mocked(api.fetchRun).mockResolvedValue({ ...sync, provider: 'Anthropic', effort: 'high', modelPickWhy: 'a schedule, an audit' })
+    vi.mocked(api.fetchRun).mockResolvedValue({ ...sync, provider: 'Anthropic', effort: 'high', modelPickWhy: 'a nightly audit, on its schedule', modelPickTier: 'standard' })
     render(<RunDetail id="run-40" />)
-    expect((await screen.findByTestId('run-model-pick')).textContent).toBe(' · picked: a schedule, an audit')
+    expect((await screen.findByTestId('run-model-pick')).textContent).toBe(' · Auto picked the standard model: a nightly audit, on its schedule')
     expect(screen.getByTestId('run-effort').textContent).toBe('high')
+  })
+
+  // owner-6: Auto's picks read as sentences on the run's page too; a run from before keeps its words, and names the model it started on.
+  it('says Auto’s picks as sentences, an old run’s in its own words', async () => {
+    vi.mocked(api.fetchRun).mockResolvedValue({ ...sync, provider: 'Anthropic', effort: 'xhigh', pickBy: 'rules', pickWhy: 'a P0 case', modelPickWhy: 'a P0 case', modelPickTier: 'strong' })
+    render(<RunDetail id="run-40" />)
+    expect((await screen.findByTestId('run-effort')).textContent).toBe('Auto picked Extra high: a P0 case')
+    expect(screen.getByTestId('run-model-pick').textContent).toBe(' · Auto picked the strong model: a P0 case')
+    cleanup()
+    vi.mocked(api.fetchRun).mockResolvedValue({
+      ...sync,
+      model: 'claude-opus-5-5',
+      provider: 'Anthropic',
+      effort: 'medium',
+      pickBy: 'rules',
+      pickWhy: 'Run now, an audit',
+      modelPickWhy: 'Run now, an audit',
+      movedUp: { step: 2, from: 'claude-sonnet-5-5' },
+    })
+    render(<RunDetail id="run-40" />)
+    expect((await screen.findByTestId('run-effort')).textContent).toBe('Auto picked Medium: Run now, an audit')
+    expect(screen.getByTestId('run-model-pick').textContent).toBe(' · Auto picked Claude Sonnet 5.5: Run now, an audit')
   })
 })

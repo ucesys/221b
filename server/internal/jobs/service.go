@@ -92,8 +92,10 @@ type AgentResult struct {
 	PickWhy     string
 	MovedUpFrom string
 	// EffortPicked and ModelPicked say which Auto picked, the effort or
-	// the model; PickBy and PickWhy are the pick's (jobs#3).
+	// the model; PickBy and PickWhy are the pick's (jobs#3). ModelTier is
+	// the tier of the model Auto picked, "" for none (owner-6).
 	EffortPicked, ModelPicked bool
+	ModelTier                 string
 	Tokens                    Tokens
 	CostUSD                   float64
 	Tools                     []string
@@ -566,8 +568,11 @@ type RunBrief struct {
 	// moved up: the Runs table's Model and Effort columns say them.
 	PickWhy string   `json:"pickWhy,omitempty"`
 	MovedUp *MovedUp `json:"movedUp,omitempty"`
-	// ModelPickWhy is why Auto picked its model (jobs#3).
-	ModelPickWhy string `json:"modelPickWhy,omitempty"`
+	// ModelPickWhy is why Auto picked its model (jobs#3), and
+	// ModelPickTier the tier of the model it picked, "" for none or a run
+	// from before step 0060 (owner-6).
+	ModelPickWhy  string `json:"modelPickWhy,omitempty"`
+	ModelPickTier string `json:"modelPickTier,omitempty"`
 	// NotRouted says why its findings were not routed into cases (W-8).
 	NotRouted string `json:"notRouted,omitempty"`
 	// Health is the worst of what it found, or failed, and Severities its
@@ -584,7 +589,7 @@ type RunBrief struct {
 func brief(r Run) RunBrief {
 	b := RunBrief{ID: r.ID, Job: r.Job, Label: r.Label, Agent: r.Agent, Trigger: r.Trigger, Subject: r.Subject, Repeats: r.Repeats, Ref: r.Ref, Clusters: r.Clusters,
 		Started: r.Started, Ended: r.Ended, Status: r.Status, Note: r.Note, Findings: len(r.Findings), Open: r.Open(), Routed: r.Routed, NotRouted: r.NotRouted, CostUSD: r.CostUSD, Model: r.Model,
-		FailedClusters: r.FailedClusters, LeftOut: r.LeftOut, NotRechecked: r.NotRechecked, Provider: r.Provider, Effort: r.Effort, PickBy: r.PickBy, PickWhy: r.PickWhy, MovedUp: r.MovedUp, ModelPickWhy: r.ModelPickWhy}
+		FailedClusters: r.FailedClusters, LeftOut: r.LeftOut, NotRechecked: r.NotRechecked, Provider: r.Provider, Effort: r.Effort, PickBy: r.PickBy, PickWhy: r.PickWhy, MovedUp: r.MovedUp, ModelPickWhy: r.ModelPickWhy, ModelPickTier: r.ModelPickTier}
 	// Who pressed Run now is shown by their label; the sign-in subject
 	// is only matched (owner-5).
 	b.Trigger.BySubject = ""

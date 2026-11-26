@@ -94,6 +94,8 @@ export interface RunBrief {
   movedUp?: MovedUp
   /** Why Auto picked the model the run started on, when it did; pickBy and pickWhy are the effort's only (jobs#3). */
   modelPickWhy?: string
+  /** The tier of the model Auto picked (light, standard, strong), for "Auto picked the standard model"; none on a run from before 0.14.0 (owner-6). */
+  modelPickTier?: string
   health?: RunHealth
   severities?: Severities
   /** What the run could not be used for (I-3): see RunLimits. */
@@ -261,8 +263,9 @@ export interface Run {
   pickBy?: string
   pickWhy?: string
   movedUp?: MovedUp
-  /** Why Auto picked the model it started on (jobs#3). */
+  /** Why Auto picked the model it started on (jobs#3), and that model's tier (owner-6). */
   modelPickWhy?: string
+  modelPickTier?: string
 }
 
 /** One thing a run did, for its drawer (KN-28): a label, the value in words, where it leads. */

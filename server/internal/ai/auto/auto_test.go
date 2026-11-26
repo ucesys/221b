@@ -8,34 +8,43 @@ import (
 var both = Settings{Effort: Auto, Model: Auto, Ladder: Claude}
 
 // The rules pick a run's step from what started it (AI-45): the table,
-// the limits and the fixed settings.
+// the limits and the fixed settings. Each reason is what the run is about
+// and what started it, apart and as one ("a nightly audit, started with
+// Run now", owner-6), and the pick names its model's tier.
 func TestRulesPickFromWhatStartedTheRunAI45(t *testing.T) {
 	for _, c := range []struct {
-		name                string
-		in                  RunInput
-		effort, model, says string
+		name                       string
+		in                         RunInput
+		effort, model, tier, about string
+		start, says                string
 	}{
-		{"P0", RunInput{Trigger: "event", Event: "case", CasePriority: 0}, XHigh, Opus, "a P0 case"},
-		{"P1", RunInput{Trigger: "event", Event: "case", CasePriority: 1}, High, Opus, "a P1 case"},
-		{"P3", RunInput{Trigger: "event", Event: "case", CasePriority: 3}, Medium, Sonnet, "a P3 case"},
-		{"alert on production", RunInput{Trigger: "event", Event: "alert", CasePriority: -1, Production: true}, High, Sonnet, "an alert on a production cluster"},
-		{"alert", RunInput{Trigger: "event", Event: "alert", CasePriority: -1}, Medium, Sonnet, "an alert"},
-		{"report", RunInput{Trigger: "event", Event: "report", CasePriority: -1}, Medium, Sonnet, "a problem report"},
-		{"digest", RunInput{Trigger: "schedule", Kind: "daily-digest", CasePriority: -1}, Low, Haiku, "a schedule, a summary"},
-		{"digest on production", RunInput{Trigger: "schedule", Kind: "daily-digest", CasePriority: -1, Production: true}, Low, Sonnet, "on a production cluster"},
-		{"audit", RunInput{Trigger: "schedule", Kind: "nightly-audit", CasePriority: -1}, Medium, Sonnet, "a schedule, an audit"},
-		{"run now", RunInput{Trigger: "manual", Kind: "other", CasePriority: -1}, Low, Sonnet, "Run now"},
-		// Past 80% of the day's budget, one level lower.
-		{"budget", RunInput{Trigger: "event", Event: "alert", CasePriority: -1, Production: true, DayShare: 0.85}, Medium, Sonnet, "85% spent: one level lower"},
+		{"P0", RunInput{Trigger: "event", Event: "case", CasePriority: 0}, XHigh, Opus, Strong, "a P0 case", "", "a P0 case"},
+		{"P1", RunInput{Trigger: "event", Event: "case", CasePriority: 1}, High, Opus, Strong, "a P1 case", "", "a P1 case"},
+		{"P3", RunInput{Trigger: "event", Event: "case", CasePriority: 3}, Medium, Sonnet, Standard, "a P3 case", "", "a P3 case"},
+		{"alert on production", RunInput{Trigger: "event", Event: "alert", CasePriority: -1, Production: true}, High, Sonnet, Standard, "an alert on a production cluster", "", "an alert on a production cluster"},
+		{"alert", RunInput{Trigger: "event", Event: "alert", CasePriority: -1}, Medium, Sonnet, Standard, "an alert", "", "an alert"},
+		{"report", RunInput{Trigger: "event", Event: "report", CasePriority: -1}, Medium, Sonnet, Standard, "a problem report", "", "a problem report"},
+		{"source", RunInput{Trigger: "event", Event: "source", CasePriority: -1}, Low, Haiku, Light, "a knowledge source changed", "", "a knowledge source changed"},
+		{"digest", RunInput{Trigger: "schedule", Kind: "daily-digest", CasePriority: -1}, Low, Haiku, Light, "a daily digest", "on its schedule", "a daily digest, on its schedule"},
+		{"digest on production", RunInput{Trigger: "schedule", Kind: "daily-digest", CasePriority: -1, Production: true}, Low, Sonnet, Standard, "a daily digest of a production cluster", "on its schedule", "a daily digest of a production cluster, on its schedule"},
+		{"audit", RunInput{Trigger: "schedule", Kind: "nightly-audit", CasePriority: -1}, Medium, Sonnet, Standard, "a nightly audit", "on its schedule", "a nightly audit, on its schedule"},
+		{"audit on production", RunInput{Trigger: "schedule", Kind: "nightly-audit", CasePriority: -1, Production: true}, Medium, Sonnet, Standard, "a nightly audit of a production cluster", "on its schedule", "a nightly audit of a production cluster, on its schedule"},
+		{"audit by Run now", RunInput{Trigger: "manual", Button: ButtonRun, Kind: "nightly-audit", CasePriority: -1}, Medium, Sonnet, Standard, "a nightly audit", "started with Run now", "a nightly audit, started with Run now"},
+		{"run now", RunInput{Trigger: "manual", Button: ButtonRun, Kind: "other", CasePriority: -1}, Low, Sonnet, Standard, "", "started with Run now", "started with Run now"},
+		{"rebuild now", RunInput{Trigger: "manual", Button: ButtonRebuild, Kind: "wiki-sync", CasePriority: -1}, Low, Sonnet, Standard, "", "started with Rebuild now", "started with Rebuild now"},
+		{"by hand elsewhere", RunInput{Trigger: "manual", Kind: "wiki-sync", CasePriority: -1}, Low, Sonnet, Standard, "", "started by hand", "started by hand"},
+		{"on production", RunInput{Trigger: "schedule", Kind: "other", CasePriority: -1, Production: true}, Medium, Sonnet, Standard, "a run on a production cluster", "on its schedule", "a run on a production cluster, on its schedule"},
+		// Past 80% of the day's budget, one level lower, said after the parts.
+		{"budget", RunInput{Trigger: "event", Event: "alert", CasePriority: -1, Production: true, DayShare: 0.85}, Medium, Sonnet, Standard, "an alert on a production cluster", "", "an alert on a production cluster; the day's budget is 85% spent: one level lower"},
 	} {
 		p := Rules(both, c.in)
-		if p.Effort != c.effort || p.Model != c.model || p.By != ByRules || !strings.Contains(p.Why, c.says) {
+		if p.Effort != c.effort || p.Model != c.model || p.Tier != c.tier || p.By != ByRules || p.About != c.about || p.Start != c.start || p.Why != c.says {
 			t.Errorf("%s: %+v", c.name, p)
 		}
 	}
 	// What is fixed stays fixed; the floor raises what is left to Auto.
 	p := Rules(Settings{Effort: Auto, Model: "claude-fable-5-1"}, RunInput{Trigger: "schedule", Kind: "daily-digest", CasePriority: -1})
-	if p.Model != "claude-fable-5-1" || p.Effort != Low {
+	if p.Model != "claude-fable-5-1" || p.Effort != Low || p.Tier != "" {
 		t.Fatalf("fixed model: %+v", p)
 	}
 	p = Rules(Settings{Effort: "high", Model: Auto, Ladder: Claude}, RunInput{Trigger: "event", Event: "case", CasePriority: 0})
@@ -43,7 +52,7 @@ func TestRulesPickFromWhatStartedTheRunAI45(t *testing.T) {
 		t.Fatalf("fixed effort: %+v", p)
 	}
 	p = Rules(Settings{Effort: Auto, Model: Auto, FloorEffort: Medium, FloorModel: Sonnet, Ladder: Claude}, RunInput{Trigger: "schedule", Kind: "daily-digest", CasePriority: -1})
-	if p.Effort != Medium || p.Model != Sonnet || !strings.Contains(p.Why, "floor") {
+	if p.Effort != Medium || p.Model != Sonnet || p.Tier != Standard || p.Why != "a daily digest, on its schedule; raised to the agent's floor; raised to the agent's floor model" {
 		t.Fatalf("floor: %+v", p)
 	}
 }

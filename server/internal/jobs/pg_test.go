@@ -197,7 +197,8 @@ func TestJobRunsInTheDatabase(t *testing.T) {
 		Routed: Routed{Opened: 1, Seen: 2, Known: 3, Excepted: 4, Reopened: 5, Regression: 6, Verified: 7, Capped: 8, Invalid: 9, Ignored: 10, Expected: 11}, VerifiedCases: []string{"C-3", "C-4"},
 		NewChecks: []string{"pod-crash-loop"}, Proposals: []ProposalRef{{ID: "PC-1", Title: "Raise the memory limit", Resolves: []string{"C-12", "C-13"}, ResolvesTitles: map[string]string{"C-12": "web-1 restarts", "C-13": ""}}, {ID: "PC-2", Title: "Bad", Error: "it names no object"}},
 		FailedClusters: []string{"dev"}, LeftOut: &LeftOut{Count: 5, Severities: Counts{Critical: 1, Warning: 2, Info: 2}, Cap: 40}, NotRechecked: 2, Tokens: Tokens{In: 12000, Out: 800}, CostUSD: 0.75,
-		NotRouted: "the cases' ConfigMap was full", Reroute: true, Instance: "221b-0", Facts: []Fact{{Label: "Alert", Text: "KubePodCrashLooping", Href: "/alerts", Tone: "bad"}, {Label: "Since", Text: "02:00"}}, NoFindings: true}
+		NotRouted: "the cases' ConfigMap was full", Reroute: true, Instance: "221b-0", Facts: []Fact{{Label: "Alert", Text: "KubePodCrashLooping", Href: "/alerts", Tone: "bad"}, {Label: "Since", Text: "02:00"}}, NoFindings: true,
+		ModelPickWhy: "a nightly audit, on its schedule", ModelPickTier: "standard"}
 	rec := runsRecord{Next: 3, Runs: []Run{run(3), run(2), full}}
 	saved(t, doc, other, RunsKey, rec)
 	for table, want := range map[string]int{"job_runs": 3, "findings": 2, "job_run_facts": 2, "job_run_proposals": 2, "job_run_proposal_cases": 2} {

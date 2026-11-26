@@ -350,6 +350,9 @@ func (a agentRunner) Run(ctx context.Context, req jobs.AgentRequest) jobs.AgentR
 	r := stepResult(agent, a.engine.RunAgent(ctx, agent, q, req.Task), movedFrom)
 	// Which half Auto picked, for the run's record (jobs#3).
 	r.EffortPicked, r.ModelPicked = r.PickBy != "" && pick.AutoEffort, r.PickBy != "" && pick.AutoModel
+	if r.ModelPicked {
+		r.ModelTier = pick.Tier
+	}
 	return r
 }
 

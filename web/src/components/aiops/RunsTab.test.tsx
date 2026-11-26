@@ -117,7 +117,7 @@ describe('AIOps › Runs', () => {
     const rows = await screen.findAllByTestId('run-row')
     expect(within(rows[0]!).getByTestId('run-agent-line').textContent).toBe('troubleshooter')
     expect(within(rows[0]!).getByTestId('run-model').textContent).toBe('Claude Opus 5.5on Anthropic · moved up from Claude Sonnet 5.5')
-    expect(within(rows[0]!).getByTestId('run-effort-cell').textContent).toBe('HighAuto: a P0 case')
+    expect(within(rows[0]!).getByTestId('run-effort-cell').textContent).toBe('HighAuto picked High: a P0 case')
     expect(within(rows[1]!).getByTestId('run-model').textContent).toBe('Claude Haiku 5.5')
     expect(within(rows[1]!).getByTestId('run-effort-cell').textContent).toBe('—')
     // Each sorts: by model, Haiku before Opus.
@@ -132,7 +132,7 @@ describe('AIOps › Runs', () => {
     const names = { agent: (id?: string) => id ?? '', cluster: (id: string) => id, job: (id?: string) => id ?? '' }
     const sheet = exportTable([auto, { ...brief, id: 'run-11' }], runColumns(true, names), Date.now())
     expect(sheet.head).toEqual(['Started', 'Ended', 'Job', 'Agent', 'Clusters', 'Model', 'Provider', 'Moved up from', 'Effort', 'Started by', 'Status', 'Health', 'Result', 'Cost (US$)'])
-    expect(sheet.rows[0]!.slice(5, 9)).toEqual(['claude-opus-5-5', 'Anthropic', 'claude-sonnet-5-5', 'High (Auto: a P0 case)'])
+    expect(sheet.rows[0]!.slice(5, 9)).toEqual(['claude-opus-5-5', 'Anthropic', 'claude-sonnet-5-5', 'High (Auto picked High: a P0 case)'])
     expect(sheet.rows[1]!.slice(5, 9)).toEqual(['claude-opus-5-5', '', '', ''])
   })
 
@@ -141,7 +141,7 @@ describe('AIOps › Runs', () => {
     render(<RunsTab route={route('run-12')} />)
     const detail = await screen.findByTestId('run-detail')
     expect(within(detail).getByTestId('run-model').textContent).toBe('Claude Opus 5.5 · Anthropic')
-    expect(within(detail).getByTestId('run-effort').textContent).toBe('high, picked: a P0 case')
+    expect(within(detail).getByTestId('run-effort').textContent).toBe('Auto picked High: a P0 case')
     expect(within(detail).getByTestId('run-moved-up').textContent).toContain('moved up from Claude Sonnet 5.5 at step 2')
     cleanup()
     // An old run: the model alone, no effort.

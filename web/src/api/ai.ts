@@ -183,12 +183,6 @@ export function modelLabel(id?: string): string {
   return `Claude ${family[0]!.toUpperCase()}${family.slice(1)} ${m[2]}${m[3] ? '.' + m[3] : ''}`
 }
 
-/** What Auto's pick says: "high, picked: a P0 case". */
-export function pickText(effort?: string, why?: string): string {
-  if (!effort) return ''
-  return why ? `${effort}, picked: ${why}` : effort
-}
-
 export type CompactMode = '' | 'always' | 'never'
 
 /** Tokens of an agent's instructions and tool definitions. */

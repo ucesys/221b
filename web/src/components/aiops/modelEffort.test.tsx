@@ -14,9 +14,31 @@ describe('a run’s Effort cell', () => {
   })
 })
 
+describe('Auto’s reasons as sentences (owner-6)', () => {
+  it('says the effort and the job, as the tracker’s table does', () => {
+    const effort = (effort: string, pickWhy: string) => runEffort({ provider: 'Anthropic', effort, pickBy: 'rules', pickWhy }).hint
+    expect(effort('medium', 'a nightly audit, started with Run now')).toBe('Auto picked Medium: a nightly audit, started with Run now')
+    expect(effort('medium', 'a nightly audit of a production cluster, on its schedule')).toBe('Auto picked Medium: a nightly audit of a production cluster, on its schedule')
+    expect(effort('low', 'a daily digest, on its schedule')).toBe('Auto picked Low: a daily digest, on its schedule')
+    expect(effort('high', 'an alert on a production cluster')).toBe('Auto picked High: an alert on a production cluster')
+    expect(effort('xhigh', 'a P0 case')).toBe('Auto picked Extra high: a P0 case')
+    expect(effort('low', 'started with Run now')).toBe('Auto picked Low: started with Run now')
+    // A run from before keeps its stored words.
+    expect(effort('medium', 'Run now, an audit')).toBe('Auto picked Medium: Run now, an audit')
+    expect(runEffort({ provider: 'Anthropic', effort: 'low', pickBy: 'rules' }).hint).toBe('Auto picked Low')
+  })
+  it('reads the model’s alike: its tier, or the model it started on for a run that kept none', () => {
+    expect(runModel({ model: 'claude-sonnet-5-5', provider: 'Anthropic', modelPickWhy: 'a nightly audit, started with Run now', modelPickTier: 'standard' }).hint).toBe(
+      'on Anthropic · Auto picked the standard model: a nightly audit, started with Run now',
+    )
+    expect(runModel({ model: 'claude-opus-5-5', modelPickWhy: 'a P0 case', modelPickTier: 'strong', movedUp: { step: 2, from: 'claude-sonnet-5-5' } }).hint).toBe('Auto picked the strong model: a P0 case · moved up from Claude Sonnet 5.5')
+    expect(runModel({ model: 'claude-opus-5-5', modelPickWhy: 'a schedule, an audit', movedUp: { step: 2, from: 'claude-sonnet-5-5' } }).hint).toBe('Auto picked Claude Sonnet 5.5: a schedule, an audit · moved up from Claude Sonnet 5.5')
+  })
+})
+
 describe('a run’s Model cell (web-api#11, web-components#7)', () => {
   it('says why Auto picked the model, apart from the effort', () => {
-    expect(runModel({ model: 'claude-opus-5-5', provider: 'Anthropic', modelPickWhy: 'a P0 case' })).toEqual({ text: 'Claude Opus 5.5', hint: 'on Anthropic · Auto: a P0 case' })
+    expect(runModel({ model: 'claude-opus-5-5', provider: 'Anthropic', modelPickWhy: 'a P0 case' })).toEqual({ text: 'Claude Opus 5.5', hint: 'on Anthropic · Auto picked Claude Opus 5.5: a P0 case' })
     // A fixed effort with the model on Auto: the effort says nothing of Auto.
     expect(runEffort({ provider: 'Anthropic', effort: 'high' })).toEqual({ text: 'High' })
   })

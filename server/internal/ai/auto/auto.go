@@ -195,7 +195,18 @@ type Pick struct {
 	Model  string `json:"model,omitempty"`
 	Effort string `json:"effort,omitempty"`
 	By     string `json:"by,omitempty"`
-	Why    string `json:"why,omitempty"`
+	// Why is the reason, as the page puts it after "Auto picked Medium: "
+	// (owner-6): for a run's step, what the run is about and what started
+	// it ("a nightly audit, started with Run now"), then what the limits
+	// changed ("; the day's budget is 85% spent: one level lower").
+	Why string `json:"why,omitempty"`
+	// About and Start are those two parts of a run's step's reason, apart
+	// (owner-6); either may be "". Tier is the tier of Model on the
+	// agent's ladder when Auto picked it ("" for none): the page says "the
+	// standard model".
+	About string `json:"about,omitempty"`
+	Start string `json:"start,omitempty"`
+	Tier  string `json:"tier,omitempty"`
 	// AutoEffort and AutoModel say which of the two Auto picked; the
 	// other is as it is set (jobs#3).
 	AutoEffort bool `json:"-"`
@@ -231,6 +242,10 @@ type RunInput struct {
 	Production bool `json:"production,omitempty"`
 	// Kind is the job's kind (nightly-audit, alert-diagnosis, …).
 	Kind string `json:"kind,omitempty"`
+	// Button is what a person pressed to start a run by hand: ButtonRun or
+	// ButtonRebuild; "" for a start by hand from elsewhere (a knowledge
+	// source added, KN-28).
+	Button string `json:"button,omitempty"`
 	// DayShare is the share of the job's day budget spent.
 	DayShare float64 `json:"dayShare,omitempty"`
 }
@@ -241,53 +256,87 @@ const (
 	kindAudit  = "nightly-audit"
 )
 
+// The buttons that start a run by hand (RunInput.Button).
+const (
+	ButtonRun     = "Run now"
+	ButtonRebuild = "Rebuild now"
+)
+
 // Rules is the pick for one step of a job's run, from what started it and
 // what the step is about (AI-45), with the limits and the floor applied.
 // A setting that is fixed stays as it is set.
 func Rules(s Settings, in RunInput) Pick {
-	effort, tier, why := rule(in)
-	p := Pick{Effort: effort, Model: s.Ladder.Of(tier), By: ByRules, Why: why}
-	return finish(s, p, Limits{Urgent: in.Urgent(), DayShare: in.DayShare})
+	effort, tier, about, start := rule(in)
+	p := Pick{Effort: effort, Model: s.Ladder.Of(tier), By: ByRules, Why: Reason(about, start), About: about, Start: start}
+	p = finish(s, p, Limits{Urgent: in.Urgent(), DayShare: in.DayShare})
+	if p.AutoModel {
+		p.Tier = s.Ladder.Tier(p.Model)
+	}
+	return p
+}
+
+// Reason is a run's step's reason from its two parts: what the run is
+// about and what started it, "a nightly audit, started with Run now"
+// (owner-6), either alone when the other is "".
+func Reason(about, start string) string {
+	if about != "" && start != "" {
+		return about + ", " + start
+	}
+	return about + start
+}
+
+// Tier is the tier a model has on the ladder; "" for a model it does
+// not have, or has with no tier.
+func (l Ladder) Tier(model string) string {
+	if r := l.Rank(model); r >= 0 {
+		return Tiers[r]
+	}
+	return ""
 }
 
 // Urgent says an open P0 or P1 case is what the run is about (AI-46).
 func (in RunInput) Urgent() bool { return in.CasePriority == 0 || in.CasePriority == 1 }
 
-// rule is the table of the rules: the effort, the tier and why.
-func rule(in RunInput) (string, string, string) {
+// rule is the table of the rules: the effort, the tier, and the reason in
+// two parts, what the run is about and what started it (owner-6). A run an
+// event started is about the event, which says what started it too.
+func rule(in RunInput) (effort, tier, about, start string) {
 	switch {
 	case in.CasePriority == 0:
-		return XHigh, Strong, "a P0 case"
+		return XHigh, Strong, "a P0 case", ""
 	case in.CasePriority == 1:
-		return High, Strong, "a P1 case"
+		return High, Strong, "a P1 case", ""
 	case in.Event == "alert" && in.Production:
-		return High, Standard, "an alert on a production cluster"
+		return High, Standard, "an alert on a production cluster", ""
 	case in.Event == "alert":
-		return Medium, Standard, "an alert"
+		return Medium, Standard, "an alert", ""
 	case in.Event == "case" && in.CasePriority > 1:
-		return Medium, Standard, fmt.Sprintf("a P%d case", in.CasePriority)
+		return Medium, Standard, fmt.Sprintf("a P%d case", in.CasePriority), ""
 	case in.Event == "case" || in.Event == "report":
-		return Medium, Standard, "a problem report"
+		return Medium, Standard, "a problem report", ""
 	case in.Event == "source":
-		return Low, Light, "a knowledge source changed"
+		return Low, Light, "a knowledge source changed", ""
 	}
-	what := "a schedule"
+	start = "on its schedule"
 	if in.Trigger == "manual" {
-		what = "Run now"
+		start = "started by hand"
+		if in.Button != "" {
+			start = "started with " + in.Button
+		}
 	}
 	switch {
 	case in.Kind == kindDigest && in.Production:
-		return Low, Standard, what + ", a summary, on a production cluster"
+		return Low, Standard, "a daily digest of a production cluster", start
 	case in.Kind == kindDigest:
-		return Low, Light, what + ", a summary"
+		return Low, Light, "a daily digest", start
 	case in.Kind == kindAudit && in.Production:
-		return Medium, Standard, what + ", an audit of a production cluster"
+		return Medium, Standard, "a nightly audit of a production cluster", start
 	case in.Kind == kindAudit:
-		return Medium, Standard, what + ", an audit"
+		return Medium, Standard, "a nightly audit", start
 	case in.Production:
-		return Medium, Standard, what + " on a production cluster"
+		return Medium, Standard, "a run on a production cluster", start
 	}
-	return Low, Standard, what
+	return Low, Standard, "", start
 }
 
 // TierOf is the tier an effort level starts a conversation on: low

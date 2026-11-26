@@ -231,6 +231,9 @@ func (s *Service) PickRun(ctx context.Context, a *sherlock.Agent, in auto.RunInp
 		} else {
 			p.Model = runModel
 		}
+		// The tier of the model the step runs on, for the run's "Auto
+		// picked the standard model" (owner-6).
+		p.Tier = as.Ladder.Tier(p.Model)
 	}
 	a.Model, a.Price, a.Effort, a.PickBy, a.PickWhy = p.Model, autoPrice(p.Model, prov), p.Effort, p.By, p.Why
 	return p, movedFrom

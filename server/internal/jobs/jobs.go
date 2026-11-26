@@ -406,6 +406,10 @@ type Run struct {
 	// Auto picked the model; PickBy and PickWhy are its effort's only
 	// (jobs#3).
 	ModelPickWhy string `json:"modelPickWhy,omitempty"`
+	// ModelPickTier is the tier of that model on its provider then: the
+	// page says "Auto picked the standard model"; "" for none, or a run
+	// from before step 0060 (owner-6).
+	ModelPickTier string `json:"modelPickTier,omitempty"`
 }
 
 // MovedUp is a run's model moved up at one of its steps (AI-44): the step,

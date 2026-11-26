@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { modelLabel, pickText } from '../../api/ai'
+import { modelLabel } from '../../api/ai'
 import { caseHref } from '../../api/casework'
 import { cancelRun, fetchRun, HEALTH_LABEL, healthTone, mergedNote, runLimits, runStatus, usd, type Finding, type FindingRouting, type Routed, type Run, type RunFact } from '../../api/jobs'
 import { useAIOpsItem } from '../../lib/aiopsItem'
@@ -10,6 +10,7 @@ import { clusterHref } from '../../lib/router'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { FindingObject, RoutingChip, SeverityPill } from './FindingParts'
 import { proposalHref, Resolves } from './ProposalLinks'
+import { effortPick, modelPick } from './modelEffort'
 import { useRunNames } from './runNames'
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -179,11 +180,11 @@ export function RunDetail({ id, onToast }: { id: string; onToast?: (msg: string)
               {modelLabel(run.model)}
               {run.provider ? <span style={{ color: 'var(--fg3)' }}> · {run.provider}</span> : null}
             </span>
-            {/* Why Auto picked the model, kept apart from the effort's pick since 0.14.0 (web-api#11). */}
+            {/* Why Auto picked the model, kept apart from the effort's pick since 0.14.0 (web-api#11), as a sentence (owner-6). */}
             {run.modelPickWhy && (
               <span style={{ color: 'var(--fg3)' }} data-testid="run-model-pick">
                 {' '}
-                · picked: {run.modelPickWhy}
+                · {modelPick(run)}
               </span>
             )}
             {run.movedUp && (
@@ -197,7 +198,7 @@ export function RunDetail({ id, onToast }: { id: string; onToast?: (msg: string)
         {/* A run on a provider that kept no effort ran at its model's default (web-api#6). */}
         {(run.effort || run.provider) && (
           <Fact label="Effort">
-            <span data-testid="run-effort">{!run.effort ? 'default' : run.pickBy ? pickText(run.effort, run.pickWhy) : run.effort}</span>
+            <span data-testid="run-effort">{!run.effort ? 'default' : run.pickBy ? effortPick(run.effort, run.pickWhy) : run.effort}</span>
           </Fact>
         )}
         <Fact label="When">

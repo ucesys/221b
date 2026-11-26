@@ -205,3 +205,40 @@ func TestARunKeepsTheEffortsPickApartFromTheModels(t *testing.T) {
 		}
 	}
 }
+
+// owner-6: a run keeps the tier of the model Auto picked, for "Auto picked
+// the standard model: …", and the rules read which button started it.
+func TestARunKeepsItsPickedModelsTierOwner6(t *testing.T) {
+	ctx := context.Background()
+	w := setup(t)
+	var inputs []auto.RunInput
+	w.agents.picked = func(req AgentRequest) AgentResult {
+		inputs = append(inputs, req.Auto.Input)
+		return AgentResult{Model: auto.Sonnet, Effort: auto.Medium, PickBy: auto.ByRules, PickWhy: "a nightly audit, started with Run now", EffortPicked: true, ModelPicked: true, ModelTier: auto.Standard}
+	}
+	steps(t, w, "local")
+	b := runs(t, w.s)[0]
+	r, err := w.s.GetRun(ctx, b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.ModelPickTier != auto.Standard || b.ModelPickTier != auto.Standard || r.ModelPickWhy != "a nightly audit, started with Run now" || r.PickWhy != r.ModelPickWhy {
+		t.Fatalf("the run kept tier %q (brief %q), modelPickWhy %q, pickWhy %q", r.ModelPickTier, b.ModelPickTier, r.ModelPickWhy, r.PickWhy)
+	}
+	if len(inputs) != 1 || inputs[0].Button != auto.ButtonRun {
+		t.Fatalf("what the rules read: %+v", inputs)
+	}
+	for _, c := range []struct {
+		t    Trigger
+		want string
+	}{
+		{Trigger{Kind: TriggerManual, What: "Run now by ann"}, auto.ButtonRun},
+		{Trigger{Kind: TriggerManual, What: "Rebuild now by ann", Rebuild: true}, auto.ButtonRebuild},
+		{Trigger{Kind: TriggerManual, What: "Source added by ann"}, ""},
+		{Trigger{Kind: TriggerSchedule, What: "Every day at 02:00, UTC"}, ""},
+	} {
+		if got := buttonOf(c.t); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.t, got, c.want)
+		}
+	}
+}
