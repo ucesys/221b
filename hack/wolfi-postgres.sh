@@ -22,6 +22,8 @@
 #   hack/wolfi-postgres.sh push           that copy to WOLFI_PACKAGES_REF as one OCI artifact (oras), signed
 #                                         with cosign: keyless (the release job's identity), or COSIGN_KEY
 #   hack/wolfi-postgres.sh verify REF     the copy's signature: REF is a digest or a tag of WOLFI_PACKAGES_REPO
+#   hack/wolfi-postgres.sh sign REF       signs a copy pushed already (REF as for verify), as push does, when it
+#                                         is of this tree's lock: for a release whose signing failed
 #   hack/wolfi-postgres.sh rebuild-base REF
 #                                         the base again from the copy alone: the signature checked, the
 #                                         artifact pulled by digest, apko run against it trusting only the
@@ -294,18 +296,45 @@ push() {
     apko.lock.json:application/vnd.ucesys.221b.apko-lock.v1+json keys x86_64 aarch64 wal-g)
   echo "$digest" > "$OUT/packages.digest"
   local ref=${WOLFI_PACKAGES_REF%:*}@$digest
+  cosign_sign "$ref"
+  echo "$ref"
+}
+
+# cosign_sign REF: signs the copy at REF (a digest).
+cosign_sign() {
   if [ -n "$COSIGN_KEY" ]; then
     # A key pair of our own, for tests: a signing config without services,
     # so nothing goes to the public transparency log or a timestamp
     # authority.
     cosign signing-config create --out "$OUT/signing-config-keyed.json"
-    cosign sign --yes --key "$COSIGN_KEY" --signing-config "$OUT/signing-config-keyed.json" "$ref"
+    cosign sign --yes --key "$COSIGN_KEY" --signing-config "$OUT/signing-config-keyed.json" "$1"
   else
     # As the release job does: keyless, the workflow's identity in the
     # certificate, recorded in the transparency log.
-    cosign sign --yes "$ref"
+    cosign sign --yes "$1"
   fi
-  echo "$ref"
+}
+
+# sign REF: signs a copy pushed already, a digest or a tag of
+# WOLFI_PACKAGES_REPO, as push does: for a release whose signing failed
+# after its copy was tagged, which a rerun keeps as it is (workflows#8).
+# Only a copy of this tree's lock is signed: its apko.lock.json layer
+# (pushed as the file itself) must have the lock's digest.
+sign_copy() {
+  local digest ref want got
+  digest=$(resolve "${1:-}")
+  ref=$WOLFI_PACKAGES_REPO@$digest
+  want=sha256:$(sha256sum "$LOCK" | cut -d' ' -f1)
+  got=$(crane manifest "$ref" | python3 -c '
+import json, sys
+m = json.load(sys.stdin)
+print(next((l["digest"] for l in m.get("layers") or [] if (l.get("annotations") or {}).get("org.opencontainers.image.title") == "apko.lock.json"), "none"))')
+  if [ "$got" != "$want" ]; then
+    echo "$ref holds another lock than $LOCK (its apko.lock.json is $got, the tree's $want): not signed" >&2
+    return 1
+  fi
+  cosign_sign "$ref"
+  echo "$ref, a copy of this tree's lock, signed"
 }
 
 # resolve REF: the digest of REF, a digest already or a tag of
@@ -427,6 +456,7 @@ case "$cmd" in
   packages) tools; packages ;;
   push) tools; push ;;
   verify) tools; verify_signature "$WOLFI_PACKAGES_REPO@$(resolve "${1:-}")" ;;
+  sign) tools; sign_copy "$@" ;;
   rebuild-base) tools; rebuild_base "$@" ;;
   rebuild)
     tools

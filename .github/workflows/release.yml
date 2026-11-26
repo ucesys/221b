@@ -205,7 +205,8 @@ jobs:
         # keylessly by this workflow: a rebuild checks that signature
         # (this workflow, at a version tag) and then trusts only the key
         # inside. Checked here as a rebuild checks it. Never replaced: a
-        # rerun keeps the copy pushed, since a new key would not match it.
+        # rerun keeps the copy pushed, since a new key would not match it,
+        # and signs it when the run that pushed it did not.
         id: packages
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -217,6 +218,13 @@ jobs:
           [ "$state" -lt 2 ] || exit 1
           if [ "$state" = 0 ]; then
             echo "::notice title=Packages::$ref exists already and is kept as it is"
+            # The copy is tagged before it is signed: a run whose signing
+            # failed left it unsigned, and only signing it again finishes
+            # the release (workflows#8). Only a copy of this tree's lock is.
+            if ! hack/wolfi-postgres.sh verify "$digest"; then
+              echo "::notice title=Packages::$PACKAGES@$digest has no signature of this workflow; signing it"
+              hack/wolfi-postgres.sh sign "$digest"
+            fi
           else
             keys="$RUNNER_TEMP/packages-key"
             hack/wolfi-postgres.sh keygen "$keys" "221b-packages-$VERSION"
