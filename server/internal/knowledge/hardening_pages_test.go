@@ -2,6 +2,8 @@ package knowledge
 
 import (
 	"context"
+	"encoding/json"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -137,5 +139,47 @@ func TestAPageRequestOutlivesItsRequest(t *testing.T) {
 	}
 	if n, _ := f.s.Waiting(ctx, admin); n != waiting+1 {
 		t.Fatalf("%d runs wait for review, %d before", n, waiting)
+	}
+}
+
+var shownPage = regexp.MustCompile(`(?s)<page path="pages/runbook/backups\.md" title="[^"]*">\n(.*?)\n</page>`)
+
+// knowledge#9: a page Mycroft drafts from a long document's sections,
+// which go in several requests, keeps what every request added: each
+// later one is shown the page as this run proposed it, not as published.
+func TestAPageFromALongDocumentKeepsEveryBatch(t *testing.T) {
+	f := newFixture(t)
+	f.model.mu.Lock()
+	f.model.reply = func(text string) string {
+		body := ""
+		if m := shownPage.FindStringSubmatch(text); m != nil {
+			body = m[1]
+		}
+		var keys []string
+		for _, m := range sourceTag.FindAllStringSubmatch(text, -1) {
+			keys = append(keys, m[1])
+			body += "\n- what " + m[1] + " says"
+		}
+		b, _ := json.Marshal(map[string]any{"pages": []map[string]any{{"path": "pages/runbook/backups.md", "title": "Backups", "sources": keys, "body": strings.TrimSpace(body)}}})
+		return string(b)
+	}
+	f.model.mu.Unlock()
+	long := "# Runbook\n\n## Schedule\n\n" + prose("schedule", 20<<10) + "## Copies\n\n" + prose("copies", 20<<10) + "## Retention\n\n" + prose("retention", 20<<10)
+	if _, err := f.s.Add(ctx, admin, AddInput{Kind: AddDocument, Name: "backups.md", Data: []byte(long)}); err != nil {
+		t.Fatal(err)
+	}
+	f.s.Wait()
+	if n := len(f.model.calls()); n < 3 {
+		t.Fatalf("the sections went in %d requests", n)
+	}
+	runs, _ := f.s.Runs(ctx, false)
+	if len(runs) != 1 || len(runs[0].Pages) != 1 {
+		t.Fatalf("the run: %+v", runs)
+	}
+	diff := runs[0].Pages[0].Diff
+	for _, sec := range []string{"schedule", "copies", "retention"} {
+		if !strings.Contains(diff, "#runbook/"+sec+" says") {
+			t.Fatalf("the page lost what the %s section's request drafted:\n%s", sec, diff)
+		}
 	}
 }

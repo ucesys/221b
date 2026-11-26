@@ -896,6 +896,9 @@ func (s *Service) draft(ctx context.Context, store Store, files map[string]File,
 	// contra are the fixes each page says otherwise than (KN-33).
 	contra := map[string][]Contradiction{}
 	var order []string
+	// drew are the pages this run drafted from each document, by its key:
+	// a long document's later sections are shown them (knowledge#9).
+	drew := map[string][]string{}
 	var cause error
 	queue := batches(changed)
 	// notSent sets aside the batches left, never asked.
@@ -917,7 +920,7 @@ func (s *Service) draft(ctx context.Context, store Store, files map[string]File,
 			break
 		}
 		given := s.fixesOf(ctx, b)
-		text, keys, must := s.batchText(idx, m, files, b)
+		text, keys, must := s.batchText(idx, m, files, b, proposed, drew)
 		text += fixesText(given)
 		for _, f := range given {
 			if !slices.Contains(res.Fixes, f.ID) {
@@ -1060,6 +1063,9 @@ func (s *Service) draft(ctx context.Context, store Store, files map[string]File,
 				if st := m.Items[r.Key]; st != nil && !slices.Contains(st.Pages, p) {
 					st.Pages = append(st.Pages, p)
 				}
+				if doc := docKeyOf(r.Key); !slices.Contains(drew[doc], p) {
+					drew[doc] = append(drew[doc], p)
+				}
 			}
 			pg := ParsePage(File{Path: p})
 			page := Page{Path: p, Title: clip(title, 200), Kind: pg.Kind, Critical: old.Critical || rp.Critical || criticalKinds[pg.Kind], Sources: refs, Updated: now, Body: body}
@@ -1102,8 +1108,11 @@ func titles(b []readItem) []string {
 // batchText is what Mycroft is given for a batch: the wiki's pages, the
 // retired ones, the pages it may change and must change, the sources, and
 // how many pages it may write. It returns the batch's keys, and the pages
-// a correction in it is for.
-func (s *Service) batchText(idx *Index, m *Manifest, files map[string]File, b []readItem) (string, map[string]bool, map[string][]string) {
+// a correction in it is for. The pages this run proposed already are
+// shown as proposed, not as published (knowledge#9): the new ones listed,
+// and those drawn from a document of the batch given to change, so a
+// long document's later sections add to what its earlier ones drafted.
+func (s *Service) batchText(idx *Index, m *Manifest, files map[string]File, b []readItem, proposed map[string]Page, drew map[string][]string) (string, map[string]bool, map[string][]string) {
 	keys := map[string]bool{}
 	var text strings.Builder
 	text.WriteString("The wiki's pages now (path: title):\n")
@@ -1115,6 +1124,11 @@ func (s *Service) batchText(idx *Index, m *Manifest, files map[string]File, b []
 		}
 		fmt.Fprintf(&text, "- %s: %s\n", p.Path, p.Title)
 	}
+	for _, p := range sortedKeys(pageSet(proposed)) {
+		if _, ok := files[p]; !ok {
+			fmt.Fprintf(&text, "- %s: %s (drafted in this run)\n", p, proposed[p].Title)
+		}
+	}
 	if len(m.Retired) > 0 {
 		text.WriteString("\nPages people retired, never to be written (path: why):\n")
 		for _, p := range sortedKeys(retiredSet(m)) {
@@ -1122,6 +1136,9 @@ func (s *Service) batchText(idx *Index, m *Manifest, files map[string]File, b []
 		}
 	}
 	related := map[string]bool{}
+	// ours are the pages this run drafted from the batch's documents,
+	// given first (knowledge#9).
+	ours := map[string]bool{}
 	// must are the pages a correction in this batch is for (KN-23):
 	// each goes to Mycroft whatever else does, to be rewritten.
 	must := map[string][]string{}
@@ -1137,19 +1154,28 @@ func (s *Service) batchText(idx *Index, m *Manifest, files map[string]File, b []
 		for _, p := range m.Items[ri.key].Pages {
 			related[p] = true
 		}
+		for _, p := range drew[docKeyOf(ri.key)] {
+			ours[p] = true
+		}
 		for _, h := range idx.Search(ri.item.Title+" "+clip(ri.text, 300), "page", 2) {
 			related[h.Path] = true
 		}
 	}
-	for p := range related {
-		if _, gone := m.Retired[p]; gone || must[p] != nil {
-			delete(related, p)
+	for _, set := range []map[string]bool{related, ours} {
+		for p := range set {
+			if _, gone := m.Retired[p]; gone || must[p] != nil {
+				delete(set, p)
+			}
 		}
+	}
+	for p := range ours {
+		delete(related, p)
 	}
 	paths := sortedKeys(related)
 	if len(paths) > maxRelated {
 		paths = paths[:maxRelated]
 	}
+	paths = append(sortedKeys(ours), paths...)
 	if len(must) > 0 {
 		text.WriteString("\nPages you must change: a person corrected each, and the correction wins over older sources. Rewrite the page with it, and list the correction's key in its sources:\n")
 		for _, p := range sortedKeys(mustSet(must)) {
@@ -1160,7 +1186,9 @@ func (s *Service) batchText(idx *Index, m *Manifest, files map[string]File, b []
 	if len(paths) > 0 {
 		text.WriteString("\nPages that may need changing, as they read now:\n")
 		for _, p := range paths {
-			if f, ok := files[p]; ok {
+			if pg, ok := proposed[p]; ok {
+				fmt.Fprintf(&text, "<page path=%q title=%q>\n%s\n</page>\n", p, pg.Title, clip(pg.Body, 16<<10))
+			} else if f, ok := files[p]; ok {
 				pg := ParsePage(f)
 				fmt.Fprintf(&text, "<page path=%q title=%q>\n%s\n</page>\n", p, pg.Title, clip(pg.Body, 16<<10))
 			}
@@ -1183,6 +1211,14 @@ func (s *Service) batchText(idx *Index, m *Manifest, files map[string]File, b []
 func retiredSet(m *Manifest) map[string]bool {
 	out := map[string]bool{}
 	for p := range m.Retired {
+		out[p] = true
+	}
+	return out
+}
+
+func pageSet(m map[string]Page) map[string]bool {
+	out := map[string]bool{}
+	for p := range m {
 		out[p] = true
 	}
 	return out
