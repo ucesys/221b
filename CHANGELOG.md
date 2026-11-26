@@ -383,6 +383,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **A report page address with a query works for every link** (CS-15, web-lib-cut-29): with the issue service's report address set to one with a query (`https://help.corp/report?tenant=eu`), *My reports* went to `…?tenant=eu/mine` and *On behalf of* added a second `?`. The path now goes before the query and the links' parameters join it.
 - **Sherlock's own window follows Show costs** (CF-40, web-lib-cut-30): the pop-out window does not load the console's settings, so it showed every dollar amount (Sherlock's usage) with costs switched off. It now hides them until it has read the switch, and reads it again every minute.
 - **Sherlock is told a validation rule is open, not a job named "rules"** (web-lib-cut-31): under AIOps › Jobs › Rules the view Sherlock reads named the open item as job `rules`.
+- **The Inbox and its count keep the newest list** (web-lib-cut-32): a slow reading of a shared list (cases, proposed changes, approvals) that answered after a newer one, such as the reload after a change, put the list from before the change back until the next reading.
 
 ### Security
 

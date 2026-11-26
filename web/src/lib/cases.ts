@@ -258,6 +258,8 @@ export function reloadShared(key: string): void {
 function entryFor<T>(key: string, load: (background: boolean) => Promise<T>): Shared<T> {
   let e = shared.get(key) as Shared<T> | undefined
   if (e) return e
+  let asked = 0
+  let answered = 0
   const made: Shared<T> = {
     value: null,
     error: '',
@@ -266,9 +268,15 @@ function entryFor<T>(key: string, load: (background: boolean) => Promise<T>): Sh
     snapshot: EMPTY as { value: T | null; error: string; away: boolean },
     subscribe: () => () => undefined,
     load: (background = true) => {
+      // Readings may answer out of order (a reload after a change while
+      // the timer's is slow): an older answer never overwrites a newer
+      // one (web-lib-cut-32).
+      const n = ++asked
       const reading = background ? inBackground(() => load(true)) : load(false)
       reading.then(
         (v) => {
+          if (n < answered) return
+          answered = n
           made.value = v
           made.error = ''
           made.away = false
@@ -276,6 +284,8 @@ function entryFor<T>(key: string, load: (background: boolean) => Promise<T>): Sh
           for (const fn of made.listeners) fn()
         },
         (err: unknown) => {
+          if (n < answered) return
+          answered = n
           made.error = err instanceof Error ? err.message : String(err)
           made.away = err instanceof CallError && err.databaseAway
           made.snapshot = { value: made.value, error: made.error, away: made.away }

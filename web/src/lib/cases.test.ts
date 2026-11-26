@@ -126,6 +126,25 @@ describe('the shared lists read in the background (P3-01, web-lib#3)', () => {
     expect(flags).toEqual([false, true, true])
   })
 
+  // web-lib-cut-32: a slow older reading answered after a newer one and put the old list back.
+  it('keeps the newest answer when readings answer out of order', async () => {
+    const pending: ((v: string) => void)[] = []
+    const load = () => new Promise<string>((r) => pending.push(r))
+    const h = renderHook(() => useShared('test.order', load, 60_000))
+    // The first reading is slow; a reload after a change asks again.
+    act(() => h.result.current.reload())
+    await act(async () => {
+      pending[1]!('after the change')
+      await Promise.resolve()
+    })
+    await act(async () => {
+      pending[0]!('before the change')
+      await Promise.resolve()
+    })
+    expect(h.result.current.value).toBe('after the change')
+    h.unmount()
+  })
+
   it('leaves a call outside a shared list as its caller says', async () => {
     const marked: boolean[] = []
     vi.stubGlobal(
