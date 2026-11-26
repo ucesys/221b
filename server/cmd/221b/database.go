@@ -8,6 +8,8 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/ucesys/221b/server/internal/api"
@@ -225,7 +227,152 @@ func (w *wiring) inScopes(ctx context.Context, from kv.Backend, scopes map[strin
 	for key := range scopes {
 		keys[key] = s
 	}
+	if w.notCopied != nil {
+		var waiting []*copyPending
+		for key := range scopes {
+			if w.notCopied[key] {
+				p := &copyPending{now: s, from: from, key: key}
+				keys[key] = p
+				waiting = append(waiting, p)
+			}
+		}
+		if len(waiting) > 0 {
+			w.copyLater(func(ctx context.Context) error {
+				_, err := s.Import(ctx, from, "configmap")
+				return err
+			}, "", waiting...)
+		}
+	}
 	return &kv.Keyed{Keys: keys, Rest: notNamed(from)}
+}
+
+// --- A copy that failed at the start is tried again (cards#3) ---
+//
+// A record set whose one-time copy failed (the database slow at the start,
+// a time run out) is not taken for one the database holds. While the
+// database holds none of a document, it is read from the ConfigMap, as the
+// console of before had it (copyPending), so what the console shows, and
+// what a save of it writes, is the ConfigMap's records with the change; a
+// repository that writes single records (the changes', DB-45) is not
+// offered meanwhile, so the service saves the document whole. The copy is
+// tried again every copyAgainEvery until it is recorded: it leaves a
+// document a save wrote meanwhile as it is (db.Doc.Import), and the
+// ConfigMap is deleted once every record set it held is recorded. Before,
+// the key went to the database at once: new changes were numbered PC-1
+// again, and the next start's copy wrote the ConfigMap's changes over
+// them.
+
+// copyPending is a document whose copy is still to be made.
+type copyPending struct {
+	now  kv.Backend
+	from kv.Backend
+	// key is the document's, for the log and the order of the copies.
+	key  string
+	done atomic.Bool
+}
+
+func (p *copyPending) LoadKey(ctx context.Context, key string) ([]byte, string, error) {
+	b, version, err := p.now.LoadKey(ctx, key)
+	if p.done.Load() || !errors.Is(err, kv.ErrNotFound) {
+		return b, version, err
+	}
+	// Nothing in the database yet: the ConfigMap's, at the database's
+	// version of nothing, which a save is made over.
+	was, _, ferr := p.from.LoadKey(ctx, key)
+	switch {
+	case errors.Is(ferr, kv.ErrNotFound):
+		return nil, version, kv.ErrNotFound
+	case ferr != nil:
+		return nil, "", ferr
+	}
+	return was, version, nil
+}
+
+func (p *copyPending) SaveKey(ctx context.Context, key string, b []byte, version string) (string, error) {
+	return p.now.SaveKey(ctx, key, b, version)
+}
+
+func (p *copyPending) DeleteKey(ctx context.Context, key string) error {
+	if d, ok := p.now.(kv.Deleter); ok {
+		return d.DeleteKey(ctx, key)
+	}
+	return nil
+}
+
+// laterCopy is a copy to try again: its record sets' documents, and the
+// key whose copy it waits for ("" none).
+type laterCopy struct {
+	try   func(ctx context.Context) error
+	after string
+	docs  []*copyPending
+	key   string
+}
+
+// copyLater notes a copy to try again once the wiring is done.
+func (w *wiring) copyLater(try func(ctx context.Context) error, after string, docs ...*copyPending) {
+	w.laterMu.Lock()
+	defer w.laterMu.Unlock()
+	names := make([]string, 0, len(docs))
+	for _, d := range docs {
+		names = append(names, d.key)
+	}
+	sort.Strings(names)
+	key := strings.Join(names, ",")
+	w.later = append(w.later, &laterCopy{try: try, after: after, docs: docs, key: key})
+}
+
+// copyAgainEvery is how often a copy that failed is tried again.
+const copyAgainEvery = time.Minute
+
+// copyAgain tries the copies that failed at the start again, in the order
+// they were wired, every copyAgainEvery until each is recorded or ctx
+// ends, and says whether it made any.
+func (w *wiring) copyAgain(ctx context.Context) bool {
+	every := w.copyAgainEvery
+	if every <= 0 {
+		every = copyAgainEvery
+	}
+	log := w.dbLog()
+	made := false
+	for {
+		w.laterMu.Lock()
+		left := slices.Clone(w.later)
+		w.laterMu.Unlock()
+		if len(left) == 0 {
+			return made
+		}
+		select {
+		case <-ctx.Done():
+			return made
+		case <-time.After(every):
+		}
+		failed := map[string]bool{}
+		var still []*laterCopy
+		for _, c := range left {
+			if c.after != "" && failed[c.after] {
+				failed[c.key] = true
+				still = append(still, c)
+				continue
+			}
+			cctx, cancel := context.WithTimeout(ctx, time.Minute)
+			err := c.try(cctx)
+			cancel()
+			if err != nil {
+				failed[c.key] = true
+				still = append(still, c)
+				log.Warn("copying records from their ConfigMap into the database failed again; it is tried again", "in", every.String(), "err", err)
+				continue
+			}
+			for _, d := range c.docs {
+				d.done.Store(true)
+			}
+			made = true
+			log.Info("copied records from their ConfigMap into the database, after the copy at the start failed", "key", c.key)
+		}
+		w.laterMu.Lock()
+		w.later = still
+		w.laterMu.Unlock()
+	}
 }
 
 // noteNotCopied remembers that the one-time copy of a key failed at this
@@ -324,10 +471,25 @@ func (w *wiring) inTables(ctx context.Context, from kv.Backend, make func(d *db.
 		if err != nil {
 			notCopied[key] = true
 			w.noteNotCopied(key)
-			log.Warn("copying records from their ConfigMap into the database failed; the next start tries again", "key", key, "err", err)
+			log.Warn("copying records from their ConfigMap into the database failed; it is read from the ConfigMap, and the copy is tried again", "key", key, "err", err)
 		} else if copied {
 			log.Info("copied records from their ConfigMap into the database", "key", key)
 		}
+	}
+	// What was not copied is read from the ConfigMap while the database
+	// holds none of it, and copied later (copyAgain), each after the one
+	// it hangs from.
+	for _, key := range copyOrder(docs) {
+		if !notCopied[key] {
+			continue
+		}
+		doc := docs[key]
+		p := &copyPending{now: doc, from: from, key: key}
+		keys[key] = p
+		w.copyLater(func(ctx context.Context) error {
+			_, err := doc.Import(ctx, from, "configmap")
+			return err
+		}, copiedAfter[key], p)
 	}
 	return &kv.Keyed{Keys: keys, Rest: notNamed(from)}
 }

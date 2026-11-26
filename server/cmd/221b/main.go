@@ -139,6 +139,11 @@ type wiring struct {
 	// moveAgainEvery is how often a copy of the connections that failed
 	// at the start is tried again; 0 is the default (a test sets it).
 	moveAgainEvery time.Duration
+	// later are the one-time copies that failed at the start, tried again
+	// every copyAgainEvery (copyAgain; 0 is the default, a test sets it).
+	laterMu        sync.Mutex
+	later          []*laterCopy
+	copyAgainEvery time.Duration
 
 	// The settings and what is kept beside them (settings.go): spendBackend
 	// is their store, in the database. settingsSource is the one-time
@@ -367,6 +372,11 @@ func serve(parent context.Context, args []string, h *hooks) error {
 	go func() {
 		w.copying.Wait()
 		w.waitForHelmThenRemove(ctx)
+		// And those whose copy failed at the start, once it is made
+		// (cards#3).
+		if w.copyAgain(ctx) {
+			w.removeCopiedSources(ctx)
+		}
 	}()
 	if err := w.wireAPI(); err != nil {
 		return err
