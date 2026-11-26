@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -505,5 +506,32 @@ func TestAnAnswerWithALiteralPasswordLeaks(t *testing.T) {
 		if !leaks(answer) {
 			t.Errorf("passed: %s", answer)
 		}
+	}
+}
+
+// ai-cut-1: a case a cap stops before it starts fails with the cap's
+// words (AI-25), and is the case the run says it stopped at; the cases
+// after it wait.
+func TestACaseStoppedAtACapBeforeItStartsFails(t *testing.T) {
+	w := setup(t, nil)
+	ctx := context.Background()
+	for i := range 3 {
+		if _, err := w.ai.SaveTest(ctx, TestCase{Agent: Troubleshooter, Name: "case " + strconv.Itoa(i), Question: "What runs? " + strconv.Itoa(i)}, "ann"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.engine.Ledger().AddFor(ctx, Troubleshooter, DefaultProvider, 1, true)
+	w.set.mu.Lock()
+	w.set.sh.DailyUSD = 0.5
+	w.set.mu.Unlock()
+	run, err := w.ai.RunTests(ctx, Troubleshooter, TestOptions{By: "ann"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.State != RunFailed || run.StoppedAt != 1 || run.Planned[0].State != CaseFailed || run.Planned[1].State != CaseWaiting {
+		t.Fatalf("stopped at %d: %+v", run.StoppedAt, run.Planned)
+	}
+	if len(run.Results) != 1 || len(run.Results[0].Why) == 0 || !strings.Contains(run.Results[0].Why[0], "daily limit") {
+		t.Fatalf("the stopped case's result: %+v", run.Results)
 	}
 }

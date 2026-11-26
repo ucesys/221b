@@ -864,9 +864,17 @@ func (s *Service) runCases(ctx context.Context, id string, o TestOptions, snap s
 			break
 		}
 		// A cap reached while earlier cases ran stops the run before this
-		// case starts: the case waits, as every case after it does.
+		// case starts: the case fails with the cap's words, and every case
+		// after it waits (AI-25, ai-cut-1). Its points are not graded: no
+		// answer was given.
 		s.capsNow(ctx, &a)
 		if cerr := s.engine.CapsErr(ctx, &a); cerr != nil {
+			unasked := c
+			unasked.Expect.Points = nil
+			cr := s.check(ctx, grader, unasked, sherlock.RunResult{Err: cerr})
+			done[i] = &cr
+			run.Cases++
+			run.Planned[i].State = CaseFailed
 			halt, haltAt = cerr, i+1
 			show()
 			mu.Unlock()
