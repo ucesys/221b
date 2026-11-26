@@ -857,6 +857,15 @@ func (w *wiring) wireKnowledge(ctx context.Context) error {
 		w.knowledgeSvc.Start(ctx)
 		w.knowledgeSvc.Run(ctx)
 	}()
+	// A replica that takes the lead brings the shared search index up to
+	// its copy of the wiki at once: no read of the wiki does until its next
+	// refresh, and the first upgrade to a release with the index leaves it
+	// empty until then (cmd-221b#1).
+	w.activity.OnChange(func(active bool) {
+		if active {
+			svc.Leading()
+		}
+	})
 	w.mycroftProposals, w.knowledgeStored = mycroftProposals, knowledgeStored
 	return nil
 }

@@ -327,8 +327,9 @@ type Service struct {
 	indexRunning bool
 	indexDirty   bool
 	sourcesSaved atomic.Bool
-	// docs is how many documents the copy of the wiki gives the search.
-	docs atomic.Int64
+	// docs is how many documents the copy of the wiki gives the search,
+	// pageDocs how many of them are approved pages.
+	docs, pageDocs atomic.Int64
 	// embedded is the leader's last pass of embeddings (KN-55).
 	embedded embedState
 }

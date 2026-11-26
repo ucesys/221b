@@ -40,6 +40,39 @@ type PGIndex struct {
 	syncMu sync.Mutex
 	// feat is what extensions the database has (KN-54).
 	feat featureCache
+	// pages is how many approved pages it holds, as last counted
+	// (pagesFresh), for the search to know it lacks some (knowledge#4).
+	pagesMu sync.Mutex
+	pagesAt time.Time
+	pagesN  int
+}
+
+// pagesFresh is how long a count of the index's pages stands.
+const pagesFresh = 10 * time.Second
+
+// pages is how many approved pages the index holds, counted at most every
+// pagesFresh.
+func (x *PGIndex) pages(ctx context.Context) (int, error) {
+	x.pagesMu.Lock()
+	defer x.pagesMu.Unlock()
+	if !x.pagesAt.IsZero() && time.Since(x.pagesAt) < pagesFresh {
+		return x.pagesN, nil
+	}
+	n := 0
+	if err := x.d.Do(ctx, func(q db.Querier) error {
+		return q.QueryRow(ctx, "SELECT count(*) FROM knowledge_documents WHERE kind = 'page'").Scan(&n)
+	}); err != nil {
+		return 0, err
+	}
+	x.pagesAt, x.pagesN = time.Now(), n
+	return n, nil
+}
+
+// forgetPages has the next search count the pages again.
+func (x *PGIndex) forgetPages() {
+	x.pagesMu.Lock()
+	x.pagesAt = time.Time{}
+	x.pagesMu.Unlock()
 }
 
 // NewPGIndex keeps the index in d.
@@ -90,7 +123,14 @@ func docsOf(files map[string]File, m *Manifest, sources map[string]Source) []ind
 			out = append(out, d)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].path < out[j].path })
+	// The pages first: a pass stopped half way has written them, which
+	// the search answers before any excerpt (db-out-2).
+	sort.Slice(out, func(i, j int) bool {
+		if pi, pj := out[i].kind == "page", out[j].kind == "page"; pi != pj {
+			return pi
+		}
+		return out[i].path < out[j].path
+	})
 	return out
 }
 
@@ -113,6 +153,7 @@ type IndexSync struct {
 func (x *PGIndex) Sync(ctx context.Context, docs []indexDoc, sources map[string]bool) (IndexSync, error) {
 	x.syncMu.Lock()
 	defer x.syncMu.Unlock()
+	defer x.forgetPages()
 	var res IndexSync
 	have := map[string]string{}
 	rows := map[string]bool{}

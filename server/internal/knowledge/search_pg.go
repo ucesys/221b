@@ -96,10 +96,63 @@ func (s *Service) SyncIndex(ctx context.Context) (IndexSync, error) {
 	return res, err
 }
 
+// Leading has the index brought up to the wiki now: for a replica that
+// has just taken the lead, which no read of the wiki does until its next
+// refresh (cmd-221b#1).
+func (s *Service) Leading() { s.kickIndex() }
+
 // searchPG searches the index in the database: the pages and the
-// excerpts that answer a query best, ranked together.
+// excerpts that answer a query best, ranked together. While the index
+// lacks approved pages this replica's copy holds (empty after the
+// upgrade until the leader's first pass, half built while passes fail),
+// the copy's pages answer with the excerpts it has (knowledge#4).
 func (s *Service) searchPG(ctx context.Context, query, kind string, limit int) ([]Hit, error) {
-	return s.searchModes(ctx, query, kind, limit, nil)
+	hits, err := s.searchModes(ctx, query, kind, limit, nil)
+	if err != nil || kind == "excerpt" || !s.indexLacksPages(ctx) {
+		return hits, err
+	}
+	s.mu.RLock()
+	idx := s.index
+	s.mu.RUnlock()
+	return mergeByRank(idx.Search(query, "page", limit), hits, limit), nil
+}
+
+// indexLacksPages says the index holds fewer approved pages than this
+// replica's copy.
+func (s *Service) indexLacksPages(ctx context.Context) bool {
+	local := s.pageDocs.Load()
+	if local == 0 {
+		return false
+	}
+	n, err := s.pg.pages(ctx)
+	return err == nil && int64(n) < local
+}
+
+// mergeByRank merges the copy's pages with the index's hits by their
+// ranks, a page before a hit of the same rank, each page once: the
+// copy's, which the index may lack or hold as it was.
+func mergeByRank(pages, hits []Hit, limit int) []Hit {
+	have := map[string]bool{}
+	for _, p := range pages {
+		have[p.Path] = true
+	}
+	rest := make([]Hit, 0, len(hits))
+	for _, h := range hits {
+		if h.Kind == "page" && have[h.Path] {
+			continue
+		}
+		rest = append(rest, h)
+	}
+	out := make([]Hit, 0, min(limit, len(pages)+len(rest)))
+	for i := 0; len(out) < limit && (i < len(pages) || i < len(rest)); i++ {
+		if i < len(pages) {
+			out = append(out, pages[i])
+		}
+		if i < len(rest) && len(out) < limit {
+			out = append(out, rest[i])
+		}
+	}
+	return out
 }
 
 // searchModes is searchPG by the ways of searching named (none: all).

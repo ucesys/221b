@@ -122,3 +122,78 @@ func TestALeaderThatHasNotReadTheWikiKeepsTheIndex(t *testing.T) {
 		t.Fatalf("after its read: %+v %v", res, err)
 	}
 }
+
+// knowledge#4, cmd-221b#1, db-out-2: while the index in the database
+// lacks the approved pages this replica's copy holds (after the upgrade,
+// before the new leader's first index pass; or while passes fail), a
+// search answers them from the copy, with the excerpts the index has; a
+// replica that takes the lead builds the index at once; and a pass
+// writes the pages before the excerpts.
+func TestASearchAnswersThePagesTheIndexLacks(t *testing.T) {
+	d := dbtest.Open(t)
+	store := NewMemoryStore()
+	page := Page{Path: "pages/runbook/restart-shop.md", Title: "Restart the shop", Kind: "runbook", Body: "Restart the shop's web pods one at a time, then check the queue."}
+	files := []Change{
+		excerptFile("documents:network.md", "Network", "The database db-3 sits behind the firewall fw-1."),
+		{Path: page.Path, Body: page.Format()},
+		{Path: ManifestPath, Body: newManifest().encode()},
+	}
+	if err := store.Write(ctx, files, "test"); err != nil {
+		t.Fatal(err)
+	}
+	var leads atomic.Bool
+	r := pgReplica(t, d, store, true)
+	r.o.Leads = leads.Load
+	if err := r.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.Wait()
+	if docs, _, _ := r.pg.Count(ctx); docs != 0 {
+		t.Fatalf("a follower indexed %d documents", docs)
+	}
+	// Nobody built the index yet: the copy's pages answer.
+	if hits := r.Search("restart the shop", "", 6); len(hits) != 1 || hits[0].Kind != "page" || hits[0].Path != page.Path {
+		t.Fatalf("an empty index answers nothing: %+v", hits)
+	}
+	if hits, err := r.Ask(ctx, "how do I restart the shop", 6); err != nil || len(hits) == 0 || hits[0].Path != page.Path {
+		t.Fatalf("ask_knowledge over an empty index: %+v %v", hits, err)
+	}
+	if found := r.Find("restart shop", nil, 10, nil); found.Counts["page"] != 1 {
+		t.Fatalf("the search for people over an empty index: %+v", found)
+	}
+	// Half built: the excerpts, not the pages.
+	m := newManifest()
+	docs := docsOf(map[string]File{page.Path: {Path: page.Path, Body: page.Format()}, excerptPath("documents:network.md"): {Path: excerptPath("documents:network.md"), Body: files[0].Body}}, m, nil)
+	if len(docs) != 2 || docs[0].kind != "page" {
+		t.Fatalf("a pass writes the pages first: %+v", docs)
+	}
+	// The sources' rows, which an excerpt is kept by.
+	if _, err := r.editSettings(ctx, func(*Settings) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := r.pg.Sync(ctx, docs[1:], nil); err != nil || res.Written != 1 {
+		t.Fatalf("the excerpt: %+v %v", res, err)
+	}
+	if res, err := r.pg.Sync(ctx, docs[1:], nil); err != nil || res.Kept != 1 {
+		t.Fatalf("again: %+v %v", res, err)
+	}
+	r.pg.forgetPages()
+	hits := r.Search("restart the shop behind the firewall", "", 6)
+	kinds := map[string]bool{}
+	for _, h := range hits {
+		kinds[h.Kind] = true
+	}
+	if !kinds["page"] || !kinds["excerpt"] {
+		t.Fatalf("a half-built index: %+v", hits)
+	}
+	// The replica takes the lead: the index is built at once.
+	leads.Store(true)
+	r.Leading()
+	r.Wait()
+	if docs, _, _ := r.pg.Count(ctx); docs != 2 {
+		t.Fatalf("the new leader indexed %d documents of 2", docs)
+	}
+	if hits := r.Search("restart the shop", "page", 6); len(hits) != 1 {
+		t.Fatalf("the built index: %+v", hits)
+	}
+}

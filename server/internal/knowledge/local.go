@@ -214,7 +214,15 @@ func (s *Service) reindexWith(ctx context.Context) {
 	s.index = idx
 	s.mu.Unlock()
 	if s.pg != nil {
-		s.docs.Store(int64(len(docsOf(files, m, nil))))
+		docs := docsOf(files, m, nil)
+		pages := 0
+		for _, d := range docs {
+			if d.kind == "page" {
+				pages++
+			}
+		}
+		s.docs.Store(int64(len(docs)))
+		s.pageDocs.Store(int64(pages))
 		s.kickIndex()
 	}
 }
