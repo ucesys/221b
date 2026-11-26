@@ -103,7 +103,12 @@ func TestAnExcerptCutBeforeIsReadAgainWhole(t *testing.T) {
 	for _, f := range f.store.files {
 		var e Excerpt
 		if json.Unmarshal(f.Body, &e) == nil && e.Source == "infra" {
-			text = append(text, e.Chunks...)
+			// The page's start, as 0.13 kept it: never its end.
+			for _, c := range e.Chunks {
+				if !strings.Contains(c, "kingfisher") {
+					text = append(text, c)
+				}
+			}
 		}
 	}
 	doc.Sections = 0
