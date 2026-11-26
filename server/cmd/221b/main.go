@@ -436,6 +436,11 @@ func serve(parent context.Context, args []string, h *hooks) error {
 	var work sync.WaitGroup
 	work.Go(func() { w.sherlockSvc.Drain(workCtx, settleWithin) })
 	work.Go(func() { w.watsonSvc.Drain(workCtx, settleWithin) })
+	// An approved card's action under way writes its result and its
+	// audit record as it ends (cards#12).
+	if w.cardStore != nil {
+		work.Go(func() { w.cardStore.Drain(workCtx) })
+	}
 	work.Wait()
 	closeCtx, cancelClose := context.WithTimeout(context.Background(), closeWithin)
 	defer cancelClose()
