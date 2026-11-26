@@ -135,6 +135,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - CI's *Base images pinned* checks that the database image's lock is of `apko.yaml` as committed (workflows#1, already fixed for 0.13.2 by a new lock): a lock left behind by a change to `apko.yaml` was found only by the image's build, which failed every later job.
 
 - **A toolbox namespace, or a release namespace, of digits no longer breaks the install** (TB-49, deploy#8). `toolbox.nodeShell.namespace=1234` was rendered unquoted as the Namespace's name and the NetworkPolicy's namespace, so `helm template` passed and `helm install` failed with *cannot unmarshal number into … metadata.name of type string*; every object's namespace was rendered the same way, so a release installed with `-n 1234` failed too. Each is now quoted, and a toolbox namespace that is no namespace's name (`Tools`, `tools_x`) fails the chart with why.
+- **Two local users of one name, or a hash that is not the console's, fail the chart** (RB-16, deploy#6), not the console's start. `auth.local.users` with `email: Ops@corp.example` and `username: ops@corp.example`, or a user whose `passwordHash` is a bcrypt `$2y$…` from htpasswd, passed `helm upgrade`, and the console then crash-looped with *local user ops@corp.example appears twice* or *passwordHash is not a pbkdf2-sha256 hash*. The chart now refuses both with the same words.
 
 ### Security
 

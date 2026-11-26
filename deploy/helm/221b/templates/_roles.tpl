@@ -207,6 +207,7 @@ name of what is wrong. Renders nothing.
 {{- end -}}
 {{- end -}}
 {{- /* Local users. */ -}}
+{{- $logins := dict -}}
 {{- range $u := $v.auth.local.users -}}
 {{- $who := coalesce $u.username $u.email "an account" -}}
 {{- if not (or $u.username $u.email) -}}
@@ -218,8 +219,18 @@ name of what is wrong. Renders nothing.
 {{- if or (gt (len $login) 254) (not (regexMatch "^[a-z0-9._@+-]+$" $login)) (has $login (list "." "..")) -}}
 {{- fail (printf "auth.local.users: %s: a user's username, or its email when it has none, uses letters, digits, '.', '-', '_', '@' and '+', up to 254 characters" $who) -}}
 {{- end -}}
+{{- /* The console refuses two accounts of one name, and a hash that is
+       not its own kind, at start (auth.ValidateLocalUsers; the deploy
+       review, finding 6). */ -}}
+{{- if hasKey $logins $login -}}
+{{- fail (printf "auth.local.users: %s appears twice: a user's username, or its email when it has none, read in lower case, names one account" $login) -}}
+{{- end -}}
+{{- $_ := set $logins $login true -}}
 {{- if not $u.passwordHash -}}
 {{- fail (printf "auth.local.users: %s needs a passwordHash (make one with the hash-password command)" $who) -}}
+{{- end -}}
+{{- if not (hasPrefix "pbkdf2-sha256$" (toString $u.passwordHash)) -}}
+{{- fail (printf "auth.local.users: %s: passwordHash is not a pbkdf2-sha256 hash (a bcrypt hash of htpasswd is not one); make one with the hash-password command" $who) -}}
 {{- end -}}
 {{- range $g := ($u.groups | default list) -}}
 {{- if not (hasKey $names $g) -}}

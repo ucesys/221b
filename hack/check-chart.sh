@@ -798,7 +798,7 @@ roles_refused() {
     ! render k8s-console --set clusterName=ci --set rbac.roles.admin.template=sometimes > /dev/null 2>&1 &&
     ! render k8s-console --set clusterName=ci --set rbac.enforce=maybe > /dev/null 2>&1 &&
     ! render k8s-console --set clusterName=ci --set 'auth.local.groups[0].name=g' --set 'auth.local.groups[0].role=superAdmin' --set 'auth.local.groups[0].namespaces[0]=a' > /dev/null 2>&1 &&
-    ! render k8s-console --set clusterName=ci --set 'auth.local.users[0].username=a' --set 'auth.local.users[0].passwordHash=h' --set 'auth.local.users[0].groups[0]=undefined' > /dev/null 2>&1 &&
+    ! render k8s-console --set clusterName=ci --set 'auth.local.users[0].username=a' --set 'auth.local.users[0].passwordHash=pbkdf2-sha256$600000$c2FsdA$aGFzaA' --set 'auth.local.users[0].groups[0]=undefined' > /dev/null 2>&1 &&
     ! render k8s-console --set clusterName=ci --set 'auth.local.groups[0].name=g' --set 'auth.local.groups[0].role=admin' --set 'auth.local.groups[0].namespaces[0]=consoles' > /dev/null 2>&1 &&
     ! render k8s-console --set clusterName=ci --set 'auth.local.groups[0].name=g' --set 'auth.local.groups[0].role=viewer' --set 'auth.local.groups[0].namespaces[0]=web' --set 'auth.local.groups[0].namespaces[1]=consoles-privileged' > /dev/null 2>&1 &&
     ! render k8s-console --set clusterName=ci --set toolbox.nodeShell.namespace=tools --set 'auth.local.groups[0].name=g' --set 'auth.local.groups[0].role=admin' --set 'auth.local.groups[0].namespaces[0]=tools' > /dev/null 2>&1 &&
@@ -809,10 +809,10 @@ roles_refused() {
     ! render k8s-console $ldap --set 'auth.ldap.roles.viewer[0].group=system:masters' > /dev/null 2>&1 &&
     ! render k8s-console --set clusterName=ci --set 'auth.prefixes.local=221b:' > /dev/null 2>&1 &&
     render k8s-console --set clusterName=ci --set 'auth.local.groups[0].name=g' --set 'auth.local.groups[0].role=viewer' --set-string 'auth.local.groups[0].namespaces[0]=1234' 2>/dev/null | grep -A3 '^kind: RoleBinding' | has '^  namespace: "1234"$' &&
-    ! render k8s-console --set clusterName=ci --set 'auth.local.users[0].email=ops k8s@corp.example' --set 'auth.local.users[0].passwordHash=h' > /dev/null 2>&1 &&
-    ! render k8s-console --set clusterName=ci --set 'auth.local.users[0].username=..' --set 'auth.local.users[0].passwordHash=h' > /dev/null 2>&1 &&
+    ! render k8s-console --set clusterName=ci --set 'auth.local.users[0].email=ops k8s@corp.example' --set 'auth.local.users[0].passwordHash=pbkdf2-sha256$600000$c2FsdA$aGFzaA' > /dev/null 2>&1 &&
+    ! render k8s-console --set clusterName=ci --set 'auth.local.users[0].username=..' --set 'auth.local.users[0].passwordHash=pbkdf2-sha256$600000$c2FsdA$aGFzaA' > /dev/null 2>&1 &&
     ! render k8s-console --set clusterName=ci --set 'auth.local.groups[0].name=a-very-long-group-name-that-is-more-than-sixty-four-characters-long' --set 'auth.local.groups[0].role=viewer' --set 'auth.local.groups[0].namespaces[0]=web' > /dev/null 2>&1 &&
-    render k8s-console --set clusterName=ci --set 'auth.local.users[0].email=Ops+K8s@corp.example' --set 'auth.local.users[0].passwordHash=h' > /dev/null 2>&1 &&
+    render k8s-console --set clusterName=ci --set 'auth.local.users[0].email=Ops+K8s@corp.example' --set 'auth.local.users[0].passwordHash=pbkdf2-sha256$600000$c2FsdA$aGFzaA' > /dev/null 2>&1 &&
     ! render k8s-console --set clusterName=ci --set 'auth.prefixes.ldap=system:' > /dev/null 2>&1 &&
     ! render k8s-console --set clusterName=ci --set 'auth.kubernetes.groupPrefix=221b:' > /dev/null 2>&1 &&
     ! render k8s-console --set clusterName=ci --set 'auth.kubernetes.groupPrefix=sys' > /dev/null 2>&1 &&
@@ -954,6 +954,20 @@ if bad:
   ! render k8s-console --set clusterName=ci --set toolbox.nodeShell.namespace=Tools > /dev/null 2>&1 &&
     ! render k8s-console --set clusterName=ci --set toolbox.nodeShell.namespace=tools_x > /dev/null 2>&1
 }
+# Local users the console would refuse at start fail the chart (the deploy
+# review, finding 6): two of one login (the username, or else the email,
+# in lower case), and a hash that is not pbkdf2-sha256, such as htpasswd's
+# bcrypt.
+local_users_checked() {
+  local h='pbkdf2-sha256$600000$c2FsdA$aGFzaA' msg
+  msg=$(render k8s-console --set clusterName=ci --set 'auth.local.users[0].email=Ops@corp.example' --set "auth.local.users[0].passwordHash=$h" \
+    --set 'auth.local.users[1].username=ops@corp.example' --set "auth.local.users[1].passwordHash=$h" 2>&1 || true)
+  has 'ops@corp.example appears twice' <<<"$msg" || return 1
+  msg=$(render k8s-console --set clusterName=ci --set 'auth.local.users[0].email=ops@corp.example' --set 'auth.local.users[0].passwordHash=$2y$10$abcdefghijklmnopqrstuv' 2>&1 || true)
+  has 'passwordHash is not a pbkdf2-sha256 hash' <<<"$msg" &&
+    render k8s-console --set clusterName=ci --set 'auth.local.users[0].email=ops@corp.example' --set "auth.local.users[0].passwordHash=$h" \
+      --set 'auth.local.users[1].username=ops' --set "auth.local.users[1].passwordHash=$h" > /dev/null
+}
 # A switch is true or false (the deploy review, finding 5): a quoted "false"
 # is a string a template reads as on, so --set-string
 # rbac.roles.admin.exec=false granted pods/exec and stopped the console at
@@ -1035,6 +1049,7 @@ check "an override that starts with a digit still gets a valid name" digit_overr
 check "a switch given as a string, such as a quoted \"false\", is refused with its name" quoted_switches
 check "a group is bound only in namespaces named as Kubernetes names them, a number as its digits; an empty one is refused" binding_namespaces
 check "a toolbox or release namespace of digits is a string in every object; a toolbox namespace that is no name is refused" numeric_namespaces
+check "two local users of one login, or a hash that is not pbkdf2-sha256, fail the chart, not the console's start" local_users_checked
 check "the Service listens on 8081" exposed_port
 check "moving tags are pulled on every start and rolled on every upgrade; releases, sha- tags and digests once" pull_policy
 check "a LoadBalancer Service carries its class, address list, node port and annotations" lb_service
