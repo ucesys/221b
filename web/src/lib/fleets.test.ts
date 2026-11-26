@@ -1,5 +1,26 @@
 import { describe, expect, it } from 'vitest'
-import { fixCommand, fleetOf, has, mxColumns, mxHas, joinCommands, joinNotes, labelValueOf, leaveCommands, leaveNotes, missing, newId, nextColor, ownLabels, parseReq, reservedGroups, reservedLine, reqText, withLabel } from './fleets'
+import {
+  fixCommand,
+  fleetOf,
+  has,
+  mxColumns,
+  mxHas,
+  selectorText,
+  joinCommands,
+  joinNotes,
+  labelValueOf,
+  leaveCommands,
+  leaveNotes,
+  missing,
+  newId,
+  nextColor,
+  ownLabels,
+  parseReq,
+  reservedGroups,
+  reservedLine,
+  reqText,
+  withLabel,
+} from './fleets'
 import type { Fleet, FleetRow, NodeRow } from '../api/types'
 import { row } from '../test/rows'
 
@@ -131,6 +152,11 @@ describe('fleets', () => {
     ])
     // No node with the role: the column stays, for the empty value.
     expect(mxColumns([row('w-1')]).find((c) => c.key === 'node-role.kubernetes.io/worker')!.fx).toBe('node-role.kubernetes.io/worker=')
+  })
+
+  it('writes a selector that asks for an empty value as k=, not a bare key (web-lib-cut-23)', () => {
+    expect(selectorText(['node-role.kubernetes.io/control-plane=', 'pool=gpu'])).toBe('node-role.kubernetes.io/control-plane=,pool=gpu')
+    expect(selectorText(['zone=a', 'zone=b'])).toBe('zone in (a,b)')
   })
 
   it('reads typed requirements', () => {

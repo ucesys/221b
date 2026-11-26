@@ -90,14 +90,14 @@ export function reqText(f: Pick<Fleet, 'labels' | 'taints' | 'kind' | 'nodes'>):
   return parts.length ? parts.join(', ') : 'no requirements'
 }
 
-/** The selector kubectl takes: k=v, a bare k for an empty value. Taints have none. */
+/** The selector kubectl takes: k=v, and k= for an empty value, which a bare k (any value) is not (web-lib-cut-23). Taints have none. */
 export function selectorText(labels: string[]): string {
   const byKey = new Map<string, string[]>()
   for (const l of labels) {
     const [k, v] = splitLabel(l)
     byKey.set(k, [...(byKey.get(k) ?? []), v])
   }
-  return [...byKey.entries()].map(([k, vs]) => (vs.length > 1 ? `${k} in (${vs.join(',')})` : vs[0] ? `${k}=${vs[0]}` : k)).join(',')
+  return [...byKey.entries()].map(([k, vs]) => (vs.length > 1 ? `${k} in (${vs.join(',')})` : `${k}=${vs[0]}`)).join(',')
 }
 
 export interface Req {
