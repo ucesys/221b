@@ -8,7 +8,9 @@ set -euo pipefail
 
 : "${DB_APP_USER:?}" "${DB_APP_DATABASE:?}" "${DB_APP_PASSWORD:?}"
 
-psql -v ON_ERROR_STOP=1 -h /var/run/postgresql -U "${PATRONI_SUPERUSER_USERNAME:-postgres}" -d postgres \
+# Patroni takes the PATRONI_ variables out of the environment before it
+# runs a script, so the superuser's name is PGUSER, which the chart sets.
+psql -v ON_ERROR_STOP=1 -h /var/run/postgresql -U "${PGUSER:-postgres}" -d postgres \
   -v user="$DB_APP_USER" -v db="$DB_APP_DATABASE" -v pw="$DB_APP_PASSWORD" <<'SQL'
 SELECT format('CREATE ROLE %I LOGIN', :'user')
   WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'user') \gexec

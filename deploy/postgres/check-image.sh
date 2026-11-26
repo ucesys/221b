@@ -126,4 +126,14 @@ for cb in on_start on_restart on_role_change; do
 done
 '
 
+# The deploy review, cut list 4: Patroni takes PATRONI_SUPERUSER_USERNAME
+# out of the environment before it runs a script, so the scripts sign in
+# as PGUSER, which the chart sets to the superuser's name.
+SU=dbsuper check "the scripts sign in as PGUSER, the superuser's name, not as postgres by default" "" '
+start_db || exit 1
+[ "$PGUSER" = dbsuper ] || exit 1
+/usr/local/bin/post-bootstrap.sh || exit 1
+[ "$(exts)" = "pg_trgm vector" ] && /usr/local/bin/extensions.sh on_start primary 221b-db
+'
+
 exit "$fail"

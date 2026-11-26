@@ -321,6 +321,10 @@ spec:
               value: /var/lib/postgresql/data/pgdata
             - name: PGHOST
               value: /var/run/postgresql
+            # The superuser's name, PATRONI_SUPERUSER_USERNAME's: the
+            # scripts Patroni runs (post-bootstrap.sh, extensions.sh) sign in
+            # as PGUSER, since Patroni takes the PATRONI_ variables out of
+            # its environment before it runs them.
             - name: PGUSER
               value: postgres
             - name: DB_APP_USER

@@ -26,7 +26,9 @@ case "$role" in
 esac
 : "${DB_APP_DATABASE:?}"
 
-user=${PATRONI_SUPERUSER_USERNAME:-postgres}
+# Patroni takes the PATRONI_ variables out of the environment before it
+# runs a script, so the superuser's name is PGUSER, which the chart sets.
+user=${PGUSER:-postgres}
 deadline=$((SECONDS + ${DB_EXTENSIONS_WAIT:-600}))
 missing=(pg_trgm vector)
 declare -A why
