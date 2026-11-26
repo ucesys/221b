@@ -80,7 +80,11 @@ for _ in $(seq 240); do
   [ "$ready" -gt "$NODES" ] && [ "$running" -ge "$PODS" ] && break
   sleep 5
 done
-[ "$ready" -gt "$NODES" ] && [ "$running" -ge "$PODS" ]
+# One check, not a list: under set -e "[ A ] && [ B ]" passes when A fails.
+if ! { [ "$ready" -gt "$NODES" ] && [ "$running" -ge "$PODS" ]; }; then
+  echo "kwok did not come up: $ready nodes Ready (want more than $NODES), $running of $PODS pods Running" >&2
+  exit 1
+fi
 notice "kwok" "$NODES nodes and $PODS pods running $(( $(date +%s) - start ))s after creation."
 endstep
 

@@ -181,7 +181,11 @@ incluster=$(names "$BASE_URL")
 docker rm -f 221b-kubeconfig 221b-kubeconfig-db > /dev/null
 echo "kubeconfig: $laptop"
 echo "in-cluster: $incluster"
-[ -n "$laptop" ] && [ "$laptop" = "$incluster" ]
+# One check, not a list: under set -e "[ A ] && [ B ]" passes when A fails.
+if ! { [ -n "$laptop" ] && [ "$laptop" = "$incluster" ]; }; then
+  echo "the kubeconfig instance shows the nodes '$laptop', the in-cluster one '$incluster': they must be the same, and some" >&2
+  exit 1
+fi
 endstep
 
 step "Open it through kubectl port-forward: the sign-in page, then the app (P3-01)"
