@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -241,5 +242,62 @@ func TestSlowChannelsLeaveTheStandingApprovalItsTime(t *testing.T) {
 	w.st.Wait()
 	if c := waitState(t, w.st, id, Applied); c.Standing == "" {
 		t.Fatalf("not by the standing approval: %+v", c)
+	}
+}
+
+// flipsOff runs off once, right after the standing approvals are next
+// read: someone turns one off just as a card arrives.
+type flipsOff struct {
+	kv.Backend
+	armed atomic.Bool
+	off   func()
+}
+
+func (f *flipsOff) LoadKey(ctx context.Context, key string) ([]byte, string, error) {
+	b, v, err := f.Backend.LoadKey(ctx, key)
+	if key == StandingKey && err == nil && f.armed.CompareAndSwap(true, false) {
+		f.off()
+	}
+	return b, v, err
+}
+
+// A standing approval turned off just as a card arrives does not approve
+// it: whether it covers the card is decided again as its slot is taken
+// (cards-cut-9).
+func TestAStandingApprovalTurnedOffDoesNotApprove(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	w.fire("pod:shop/web-7f9", true)
+	flip := &flipsOff{}
+	if k, ok := w.backend.(*kv.Keyed); ok {
+		flip.Backend = k.Keys[StandingKey]
+		k.Keys[StandingKey] = flip
+	} else {
+		flip.Backend = w.backend
+		w.backend = flip
+	}
+	w.st = w.open()
+	root := Person{Key: "root", Name: "Root"}
+	st, err := w.st.SaveStanding(ctx, restartClass(), root, RunAs{User: "root"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	flip.off = func() {
+		st.On = false
+		if _, err := w.st.SaveStanding(ctx, st, root, RunAs{User: "root"}); err != nil {
+			t.Error(err)
+		}
+	}
+	flip.armed.Store(true)
+	id, err := w.st.Propose(ctx, restart("dev-1", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.st.Wait()
+	if c := waitState(t, w.st, id, Queued); c.Standing != "" || len(c.Approvals) != 0 {
+		t.Fatalf("approved by an approval turned off: %+v", c.Approvals)
+	}
+	if list, _ := w.st.Standings(ctx); len(list) != 1 || list[0].On || len(list[0].Applied) != 0 {
+		t.Fatalf("the approval: %+v", list)
 	}
 }

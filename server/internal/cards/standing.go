@@ -309,15 +309,21 @@ func (s *Store) tryStanding(ctx context.Context, c Card) {
 		// To the microsecond, as the database keeps it, so the slot is found
 		// again to give back (cards#5).
 		now := s.now().Truncate(time.Microsecond)
-		took := false
+		took, covers := false, true
 		var kept Standing
 		err := s.changeStanding(ctx, func(rec *standingRecord) error {
-			took = false
+			took, covers = false, true
 			i := slices.IndexFunc(rec.Standing, func(x Standing) bool { return x.ID == st.ID })
 			if i < 0 {
 				return ErrNotFound
 			}
 			x := &rec.Standing[i]
+			// As it is now, in the turn its slot is taken in: one turned off
+			// or narrowed since it was read approves nothing (cards-cut-9).
+			if ok, _ := x.Matches(c, info); !ok {
+				covers = false
+				return errUnchanged
+			}
 			x.Applied = slices.DeleteFunc(x.Applied, func(t time.Time) bool { return now.Sub(t) >= time.Hour })
 			if len(x.Applied) >= x.PerHour {
 				return nil
@@ -326,7 +332,7 @@ func (s *Store) tryStanding(ctx context.Context, c Card) {
 			took, kept = true, *x
 			return nil
 		})
-		if err != nil {
+		if !covers || err != nil {
 			continue
 		}
 		if !took {
