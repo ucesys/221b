@@ -1,9 +1,13 @@
 package knowledge
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ucesys/221b/server/internal/audit"
 )
 
 // within fails the test when f does not return within a few seconds.
@@ -126,5 +130,38 @@ func TestAMeasuredQuestionsSourceIsReadAsTyped(t *testing.T) {
 	}
 	if evalMatch(EvalQuestion{Source: "other", Path: "restore.md"}, h, map[string]string{"docs site": "docs"}) {
 		t.Error("another source matches")
+	}
+}
+
+// failing is Mycroft failing every request.
+type failing struct{}
+
+func (failing) CompleteAs(context.Context, string, audit.Who, string, string, string, string) (string, error) {
+	return "", errors.New("the provider does not answer")
+}
+
+// knowledge-cut-18: excluding an item Mycroft never received (its model
+// failed, so it is read again next time) empties its excerpt all the
+// same: the item leaves the search.
+func TestExcludingAnItemMycroftNeverHadEmptiesIt(t *testing.T) {
+	f := newFixture(t)
+	f.s.o.Model = failing{}
+	home := f.conf.AddSpace("OPS")
+	page := f.conf.AddPage("OPS", home, "Old platform", "The zebrafish platform ran on vm-1.")
+	tok := "read-token-123456"
+	if _, err := f.s.SaveSource(ctx, admin, Source{ID: "ops", Name: "OPS", Kind: SourceConfluence, BaseURL: f.conf.URL, Flavor: "datacenter", Space: "OPS"}, &tok, true); err != nil {
+		t.Fatal(err)
+	}
+	if res := syncSource(t, f, "ops"); res.Unsent != 1 {
+		t.Fatalf("the sync: %+v", res)
+	}
+	if !found(f.s.Search("zebrafish platform", "excerpt", 6), "zebrafish") {
+		t.Fatal("its excerpt is not searched")
+	}
+	if _, err := f.s.Exclude(ctx, admin, "ops", ExcludeInput{Item: page}); err != nil {
+		t.Fatal(err)
+	}
+	if found(f.s.Search("zebrafish platform", "excerpt", 6), "zebrafish") {
+		t.Fatal("an excluded item Mycroft never had is still searched")
 	}
 }
