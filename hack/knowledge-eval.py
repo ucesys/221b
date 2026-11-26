@@ -110,9 +110,30 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def address(given):
+    """CONSOLE as a browser writes it, and its origin: the scheme and host
+    in lower case, a default port left out (a proxy that drops the port
+    from the Host header would refuse an Origin that has it)."""
+    u = urllib.parse.urlsplit(given.strip())
+    scheme = u.scheme.lower()
+    if scheme not in ("http", "https") or not u.hostname:
+        sys.exit("CONSOLE is the console's address, http:// or https://, e.g. https://221b.example.com")
+    host = u.hostname.lower()
+    if ":" in host:
+        host = "[%s]" % host
+    try:
+        port = u.port
+    except ValueError:
+        sys.exit("CONSOLE has a port that is not a number")
+    if port and port != {"http": 80, "https": 443}[scheme]:
+        host += ":%d" % port
+    origin = "%s://%s" % (scheme, host)
+    return origin + u.path.rstrip("/"), origin
+
+
 class Console:
     def __init__(self, base):
-        self.base = base.rstrip("/")
+        self.base, origin = address(base)
         self.jar = http.cookiejar.CookieJar()
         ctx = ssl.create_default_context(cafile=os.environ.get("CONSOLE_CA") or None)
         if os.environ.get("CONSOLE_CA"):
@@ -122,7 +143,7 @@ class Console:
             ctx.verify_flags &= ~ssl.VERIFY_X509_STRICT
         self.op = urllib.request.build_opener(NoRedirect, urllib.request.HTTPCookieProcessor(self.jar), urllib.request.HTTPSHandler(context=ctx))
         # What a browser sends on the console's own requests.
-        self.headers = {"Origin": self.base, "Sec-Fetch-Site": "same-origin", "Referer": self.base + "/"}
+        self.headers = {"Origin": origin, "Sec-Fetch-Site": "same-origin", "Referer": self.base + "/"}
         # The session goes on each request to the console as an unredirected
         # header, which urllib never copies to a redirect's request.
         self.cookie = None

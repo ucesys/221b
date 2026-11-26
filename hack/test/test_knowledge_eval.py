@@ -361,6 +361,17 @@ class KnowledgeEval(unittest.TestCase):
         missed = text.split("## Not found by the hybrid search", 1)[1].strip().splitlines()
         self.assertEqual(missed, ["- #2 miss this one; it found: Runbooks › other.md"])
 
+    # hack-cut-3: the Origin a browser would send, without a default port,
+    # so a proxy that passes the Host without one does not refuse it.
+    def test_the_origin_is_a_browsers(self):
+        mod = self.module()
+        for given, base, origin in (("https://221B.example.com:443/", "https://221b.example.com", "https://221b.example.com"),
+                                    ("http://221b.example.com:80", "http://221b.example.com", "http://221b.example.com"),
+                                    ("http://127.0.0.1:8080/console/", "http://127.0.0.1:8080/console", "http://127.0.0.1:8080"),
+                                    ("https://[::1]:443", "https://[::1]", "https://[::1]")):
+            c = mod.Console(given)
+            self.assertEqual((c.base, c.headers["Origin"]), (base, origin), given)
+
     def test_a_cookie_measures(self):
         c = self.console()
         p = self.run_script(c.url, env={"CONSOLE_COOKIE": SESSION})
