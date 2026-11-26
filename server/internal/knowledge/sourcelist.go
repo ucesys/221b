@@ -105,7 +105,7 @@ func lastSync(st Status, x Source) *SourceSync {
 	var best *SyncResult
 	consider := func(r *SyncResult) {
 		// A page asked of Mycroft read no source (knowledge-cut-8).
-		if r == nil || r.Finished.IsZero() || r.PageRequest || (r.Source != "" && r.Source != x.ID) {
+		if r == nil || r.Finished.IsZero() || strings.HasPrefix(r.By, pageRequestBy) || (r.Source != "" && r.Source != x.ID) {
 			return
 		}
 		if best == nil || r.Finished.After(best.Finished) {

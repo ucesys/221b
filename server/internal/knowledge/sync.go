@@ -75,9 +75,6 @@ type SyncResult struct {
 	// Source and SourceName are the source a sync of one source read.
 	Source     string `json:"source,omitempty"`
 	SourceName string `json:"sourceName,omitempty"`
-	// PageRequest says it was a page asked of Mycroft (KN-59), which reads
-	// no source: no source's last sync (knowledge-cut-8).
-	PageRequest bool `json:"pageRequest,omitempty"`
 	// Skipped are the items the sources hold that Mycroft does not read,
 	// and why (KN-25).
 	Skipped    int    `json:"skipped,omitempty"`

@@ -63,6 +63,11 @@ func drafted(before, m, cur *Manifest) {
 	}
 }
 
+// pageRequestBy starts what a page request's result says it is by: a
+// page asked of Mycroft reads no source, and is no source's last sync
+// (knowledge-cut-8). The syncs kept say it in their started_by.
+const pageRequestBy = "a page asked by "
+
 // pageRequestTimeout bounds a page request, which goes on when the
 // request that asked for it ends.
 const pageRequestTimeout = 30 * time.Minute
@@ -159,8 +164,8 @@ func (s *Service) WritePage(ctx context.Context, c Caller, source, id string) (P
 		return PageRequestResult{}, invalid("the wiki keeps no excerpt of “%s” to write a page from: read its source first", st.Title)
 	}
 	now := s.o.Now().UTC()
-	req := SyncRequest{Source: source, By: fmt.Sprintf("a page asked by %s from “%s”", c.label(), clip(st.Title, 120)), Who: c.who()}
-	res := SyncResult{Started: now, By: req.By, Source: source, SourceName: x.Name, Read: len(items), PageRequest: true}
+	req := SyncRequest{Source: source, By: fmt.Sprintf(pageRequestBy+"%s from “%s”", c.label(), clip(st.Title, 120)), Who: c.who()}
+	res := SyncResult{Started: now, By: req.By, Source: source, SourceName: x.Name, Read: len(items)}
 	before := m.clone()
 	run, _, err := s.draft(ctx, store, files, m, items, req, s.secretValues(ctx), &res)
 	if err != nil {

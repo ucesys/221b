@@ -116,7 +116,7 @@ func TestASourcesLastSyncIsItsReads(t *testing.T) {
 	if ls := lastSync(st, x); ls == nil || ls.Failed {
 		t.Fatalf("one item that could not be read fails its source: %+v", ls)
 	}
-	st.Last = &SyncResult{Source: "docs", SourceName: "Docs", Started: at(2), Finished: at(3), Read: 1, PageRequest: true}
+	st.Last = &SyncResult{Source: "docs", SourceName: "Docs", Started: at(2), Finished: at(3), Read: 1, By: pageRequestBy + "Ann from “Guide”"}
 	if ls := lastSync(st, x); ls == nil || !ls.At.Equal(at(1)) {
 		t.Fatalf("a page request is the source's last sync: %+v", ls)
 	}
