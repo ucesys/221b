@@ -2,12 +2,15 @@ package knowledge
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ucesys/221b/server/internal/db/dbtest"
 )
@@ -331,5 +334,132 @@ func TestAPassageTheEndpointRefusesDoesNotBlockTheOthers(t *testing.T) {
 	emb.calls = 0
 	if err := leader.embedAll(ctx); err == nil || emb.calls > 1+embedTries {
 		t.Fatalf("a pass with the endpoint away: %v after %d requests", err, emb.calls)
+	}
+}
+
+// held is the fake embedding model whose first batch waits for release:
+// a pass of embeddings under way.
+type held struct {
+	topics
+	started, release chan struct{}
+	once             sync.Once
+	mu               sync.Mutex
+	batches          int
+}
+
+func (h *held) Embed(ctx context.Context, provider, model string, texts []string) ([][]float32, error) {
+	if len(texts) > 1 {
+		h.mu.Lock()
+		h.batches++
+		h.mu.Unlock()
+		h.once.Do(func() {
+			close(h.started)
+			<-h.release
+		})
+	}
+	return h.topics.Embed(ctx, provider, model, texts)
+}
+
+func (h *held) asked() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.batches
+}
+
+// knowledge#6: a pass of embeddings under way no longer holds back the
+// index: a removal is out of it at once, not when the pass ends; setting
+// the model to none stops the pass before its next request; and a
+// replica never answers what its copy says is retired or gone, whatever
+// the index still holds.
+func TestAnEmbeddingPassDoesNotHoldBackTheIndex(t *testing.T) {
+	d := dbtest.Open(t)
+	store := NewMemoryStore()
+	leader := pgReplica(t, d, store, true)
+	emb := &held{started: make(chan struct{}), release: make(chan struct{})}
+	leader.o.Embedder = emb
+	page := Page{Path: "pages/runbook/old-restart.md", Title: "Old restart", Kind: "runbook", Body: "Restart the shop by rebooting every node."}
+	changes := []Change{
+		excerptFile("documents:customers.md", "Customer list", "The zebrafish account and its contacts."),
+		{Path: page.Path, Body: page.Format()},
+	}
+	for i := range 80 {
+		changes = append(changes, excerptFile(fmt.Sprintf("documents:b-%02d.md", i), fmt.Sprintf("Note %d", i), fmt.Sprintf("Backups of the shop's database, copy %d.", i)))
+	}
+	changes = append(changes, Change{Path: ManifestPath, Body: newManifest().encode()})
+	if err := store.Write(ctx, changes, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := leader.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	leader.Wait()
+	if !leader.pg.features(ctx).vector {
+		t.Skip("no pgvector here")
+	}
+	// A follower reads the wiki too, and never writes the index.
+	follower := pgReplica(t, d, store, false)
+	if err := follower.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := leader.SetEmbeddings(ctx, admin, EmbeddingSettings{Provider: "a5000", Model: "qwen3-embedding"}); err != nil {
+		t.Fatal(err)
+	}
+	released := false
+	defer func() {
+		if !released {
+			close(emb.release)
+		}
+		leader.Wait()
+	}()
+	select {
+	case <-emb.started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no pass of embeddings started")
+	}
+	// The customer list is removed, and the page retired, while the pass
+	// waits on the endpoint.
+	m := newManifest()
+	m.Retired = map[string]Retirement{page.Path: {Reason: "outdated"}}
+	m.Items[itemKey("documents", "customers.md")] = &ItemState{Source: "documents", ID: "customers.md", Title: "Customer list", Gone: true}
+	empty, _ := json.Marshal(Excerpt{Key: "documents:customers.md", Chunks: []string{}})
+	if err := store.Write(ctx, []Change{{Path: excerptPath("documents:customers.md"), Body: empty}, {Path: ManifestPath, Body: m.encode()}}, "test"); err != nil {
+		t.Fatal(err)
+	}
+	// The follower's copy knows at once: the index's rows are not answered.
+	if err := follower.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if hits := follower.Search("zebrafish account", "", 6); len(hits) != 0 {
+		t.Fatalf("a removed item answered from the index: %+v", hits)
+	}
+	if hits := follower.Search("restart the shop by rebooting", "page", 6); len(hits) != 0 {
+		t.Fatalf("a retired page answered from the index: %+v", hits)
+	}
+	if err := leader.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var n int
+		if err := d.Pool().QueryRow(ctx, "SELECT count(*) FROM knowledge_documents WHERE path = ANY($1)", []string{excerptPath("documents:customers.md"), page.Path}).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the index kept a removal back while a pass of embeddings ran")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	// None chosen while the pass waits: no request after the one under way.
+	if err := leader.SetEmbeddings(ctx, admin, EmbeddingSettings{}); err != nil {
+		t.Fatal(err)
+	}
+	close(emb.release)
+	released = true
+	leader.Wait()
+	if n := emb.asked(); n != 1 {
+		t.Fatalf("%d batches were sent, the model set to none after the first", n)
 	}
 }

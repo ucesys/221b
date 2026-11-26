@@ -39,8 +39,10 @@ func (s *Service) kickIndex() {
 				s.o.Logger.Debug("the knowledge index waits for the first read of the wiki")
 			} else if err != nil {
 				s.o.Logger.Warn("the knowledge index could not be brought up to the wiki; the next read of the wiki tries again", "err", err)
-			} else if err := s.embedAll(ctx); err != nil {
-				s.o.Logger.Warn("the knowledge index's passages could not all be embedded; the next read of the wiki tries again", "err", err)
+			} else {
+				// The embeddings run by themselves, so a long pass never
+				// holds back the next Sync, a removal's (knowledge#6).
+				s.kickEmbed()
 			}
 			cancel()
 			s.indexMu.Lock()
@@ -50,6 +52,42 @@ func (s *Service) kickIndex() {
 				return
 			}
 			s.indexDirty = false
+			s.indexMu.Unlock()
+		}
+	}()
+}
+
+// kickEmbed has the passages without an embedding embedded in the
+// background, on the leader: one pass at a time, and one more after it
+// when the index changed while it ran. It runs apart from the index's
+// Syncs, which go on meanwhile (knowledge#6).
+func (s *Service) kickEmbed() {
+	if s.pg == nil || s.o.Embedder == nil || !s.o.Leads() {
+		return
+	}
+	s.indexMu.Lock()
+	defer s.indexMu.Unlock()
+	if s.embedRunning {
+		s.embedDirty = true
+		return
+	}
+	s.embedRunning = true
+	s.bg.Add(1)
+	go func() {
+		defer s.bg.Done()
+		for {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+			if err := s.embedAll(ctx); err != nil {
+				s.o.Logger.Warn("the knowledge index's passages could not all be embedded; the next read of the wiki tries again", "err", err)
+			}
+			cancel()
+			s.indexMu.Lock()
+			if !s.embedDirty {
+				s.embedRunning = false
+				s.indexMu.Unlock()
+				return
+			}
+			s.embedDirty = false
 			s.indexMu.Unlock()
 		}
 	}()
@@ -199,7 +237,7 @@ func (s *Service) searchModes(ctx context.Context, query, kind string, limit int
 	}
 	q := terms(query)
 	s.mu.RLock()
-	idx := s.index
+	idx, m := s.index, s.manifest
 	s.mu.RUnlock()
 	pages := map[string]Page{}
 	for _, p := range idx.Pages() {
@@ -207,6 +245,17 @@ func (s *Service) searchModes(ctx context.Context, query, kind string, limit int
 	}
 	out := make([]Hit, 0, len(found))
 	for _, f := range found {
+		// What this replica's copy says is retired or gone is never
+		// answered, whatever the index still holds (knowledge#6).
+		if f.kind == "page" {
+			if _, gone := m.Retired[f.path]; gone {
+				continue
+			}
+		} else if st := m.Items[f.itemKey]; st != nil && st.Gone {
+			continue
+		} else if st := m.Items[docKeyOf(f.itemKey)]; st != nil && st.Gone {
+			continue
+		}
 		h := Hit{Kind: f.kind, Title: f.title, Date: f.date, Score: math.Round(f.score*1e4) / 1e4, Text: bestText(paragraphs(f.body), q),
 			Reviewed: f.reviewed, Heading: f.heading, Product: f.product, ProductVersion: f.productVersion}
 		if f.kind == "page" {

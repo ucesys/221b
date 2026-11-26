@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/ucesys/221b/server/internal/db"
 )
@@ -325,17 +326,28 @@ func (x *PGIndex) unembedded(ctx context.Context, model string, after embedCurso
 }
 
 // storeEmbeddings keeps passages' embeddings by a model, in place of any
-// they had.
+// they had; a passage deleted meanwhile (a Sync runs beside a pass,
+// knowledge#6) is left out.
 func (x *PGIndex) storeEmbeddings(ctx context.Context, model string, ids []string, vecs [][]float32) error {
-	return x.d.Tx(ctx, func(tx pgx.Tx) error {
-		b := &pgx.Batch{}
-		for i, id := range ids {
-			b.Queue(`INSERT INTO knowledge_embeddings (knowledge_passage_id, model, dimensions, embedding, embedded_at) VALUES ($1, $2, $3, $4, now())
-				ON CONFLICT (knowledge_passage_id) DO UPDATE SET model = excluded.model, dimensions = excluded.dimensions, embedding = excluded.embedding, embedded_at = excluded.embedded_at`,
-				id, model, len(vecs[i]), vecs[i])
-		}
-		return tx.SendBatch(ctx, b).Close()
-	})
+	store := func() error {
+		return x.d.Tx(ctx, func(tx pgx.Tx) error {
+			b := &pgx.Batch{}
+			for i, id := range ids {
+				b.Queue(`INSERT INTO knowledge_embeddings (knowledge_passage_id, model, dimensions, embedding, embedded_at)
+					SELECT $1, $2, $3, $4, now() WHERE EXISTS (SELECT 1 FROM knowledge_passages WHERE knowledge_passage_id = $1)
+					ON CONFLICT (knowledge_passage_id) DO UPDATE SET model = excluded.model, dimensions = excluded.dimensions, embedding = excluded.embedding, embedded_at = excluded.embedded_at`,
+					id, model, len(vecs[i]), vecs[i])
+			}
+			return tx.SendBatch(ctx, b).Close()
+		})
+	}
+	err := store()
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) && pe.Code == "23503" {
+		// Deleted between the check and the commit: once more.
+		err = store()
+	}
+	return err
 }
 
 // dimensionsOf is the size of a model's embeddings, 0 when it has none.

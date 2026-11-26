@@ -161,6 +161,12 @@ func (s *Service) embedAll(ctx context.Context) error {
 	var refused error
 	var after embedCursor
 	for ctx.Err() == nil {
+		// A change of the model, none chosen, or the lead lost stops the
+		// pass before its next request (knowledge#6).
+		if cur, err := s.Settings(ctx); err == nil && cur.Embeddings != e || !s.o.Leads() {
+			s.o.Logger.Info("a pass of the knowledge index's embeddings stopped: the embedding model changed, or this console no longer leads", "model", e.Model, "passages", total)
+			break
+		}
 		batch, next, err := s.pg.unembedded(ctx, e.Model, after, embedBatch)
 		if err != nil {
 			s.embedded.note(err, s.o.Now())

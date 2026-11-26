@@ -326,6 +326,10 @@ type Service struct {
 	indexMu      sync.Mutex
 	indexRunning bool
 	indexDirty   bool
+	// embedRunning and embedDirty are the same for the embeddings' passes,
+	// which run apart from the Syncs (knowledge#6).
+	embedRunning bool
+	embedDirty   bool
 	sourcesSaved atomic.Bool
 	// docs is how many documents the copy of the wiki gives the search,
 	// pageDocs how many of them are approved pages.
