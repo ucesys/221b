@@ -33,8 +33,16 @@ type CardsPG struct {
 }
 
 // NewCardsPG keeps the proposed changes in d.
+//
+// Its one-time copy from the ConfigMap is recorded under its own key, and
+// ImportAs makes it a copy only into a database that holds no change yet
+// (cards#3): a copy that failed at one start, while the changes proposed
+// meanwhile went to the database, would at the next start write the
+// ConfigMap's PC-1 over the database's, delete every change the ConfigMap
+// lacks and set the counter back, so a case naming PC-2 would name
+// another change, and a change proposed again meanwhile could run twice.
 func NewCardsPG(d *db.DB) *CardsPG {
-	return &CardsPG{&db.Doc[record]{DB: d, Key: CardsKey, Read: readCards, Write: writeCards}}
+	return &CardsPG{&db.Doc[record]{DB: d, Key: CardsKey, ImportAs: CardsKey, Read: readCards, Write: writeCards}}
 }
 
 // openWhere selects the changes that wait for a decision (Open).
@@ -202,8 +210,10 @@ type ChatsPG struct {
 }
 
 // NewChatsPG keeps the waiting changes' conversations with Sherlock in d.
+// As for the changes (NewCardsPG), its one-time copy goes only into a
+// database that holds no conversation of a change yet (cards#3).
 func NewChatsPG(d *db.DB) *ChatsPG {
-	return &ChatsPG{&db.Doc[chatsRecord]{DB: d, Key: ChatsKey, Read: readChats, Write: writeChats}}
+	return &ChatsPG{&db.Doc[chatsRecord]{DB: d, Key: ChatsKey, ImportAs: ChatsKey, Read: readChats, Write: writeChats}}
 }
 
 func (p *ChatsPG) Chat(ctx context.Context, id string) (chatRecord, error) {
