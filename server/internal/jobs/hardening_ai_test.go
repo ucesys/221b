@@ -178,3 +178,30 @@ func TestTheDigestIsPickedForEveryClusterItCovers(t *testing.T) {
 		t.Fatalf("what the rules read: %+v", inputs)
 	}
 }
+
+// jobs#3: a run keeps how its effort was picked only when Auto picked the
+// effort, and why its model was picked apart (modelPickWhy): a fixed
+// effort beside an Auto model is not shown as Auto's pick, and a model
+// Auto picked beside the model's default effort keeps its reason.
+func TestARunKeepsTheEffortsPickApartFromTheModels(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		res              AgentResult
+		pickBy, modelWhy string
+	}{
+		{AgentResult{Model: auto.Sonnet, Effort: auto.High, PickBy: auto.ByRules, PickWhy: "a schedule, an audit", ModelPicked: true}, "", "a schedule, an audit"},
+		{AgentResult{Model: auto.Sonnet, PickBy: auto.ByRules, PickWhy: "a schedule, an audit", ModelPicked: true}, "", "a schedule, an audit"},
+		{AgentResult{Model: "claude-opus-5-5", Effort: auto.Medium, PickBy: auto.ByRules, PickWhy: "a schedule, an audit", EffortPicked: true}, auto.ByRules, ""},
+	} {
+		w := setup(t)
+		w.agents.picked = func(AgentRequest) AgentResult { return c.res }
+		steps(t, w, "local")
+		r, err := w.s.GetRun(ctx, runs(t, w.s)[0].ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.PickBy != c.pickBy || r.ModelPickWhy != c.modelWhy || r.Effort != c.res.Effort {
+			t.Fatalf("%+v: the run kept pickBy %q, pickWhy %q, modelPickWhy %q", c.res, r.PickBy, r.PickWhy, r.ModelPickWhy)
+		}
+	}
+}

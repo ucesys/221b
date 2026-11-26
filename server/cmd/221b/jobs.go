@@ -14,6 +14,7 @@ import (
 
 	"github.com/ucesys/221b/server/internal/acks"
 	"github.com/ucesys/221b/server/internal/ai"
+	"github.com/ucesys/221b/server/internal/ai/auto"
 	"github.com/ucesys/221b/server/internal/api"
 	"github.com/ucesys/221b/server/internal/audit"
 	"github.com/ucesys/221b/server/internal/auth"
@@ -341,11 +342,15 @@ func (a agentRunner) Run(ctx context.Context, req jobs.AgentRequest) jobs.AgentR
 	}
 	// A run's step is picked by rules alone (the owner, November 22), from
 	// what started the run and what the step is about (AI-45).
+	var pick auto.Pick
 	movedFrom := ""
 	if req.Auto != nil {
-		_, movedFrom = a.ai.PickRun(ctx, &agent, req.Auto.Input, req.Auto.Model, req.Auto.MovedUp)
+		pick, movedFrom = a.ai.PickRun(ctx, &agent, req.Auto.Input, req.Auto.Model, req.Auto.MovedUp)
 	}
-	return stepResult(agent, a.engine.RunAgent(ctx, agent, q, req.Task), movedFrom)
+	r := stepResult(agent, a.engine.RunAgent(ctx, agent, q, req.Task), movedFrom)
+	// Which half Auto picked, for the run's record (jobs#3).
+	r.EffortPicked, r.ModelPicked = r.PickBy != "" && pick.AutoEffort, r.PickBy != "" && pick.AutoModel
+	return r
 }
 
 // stepResult is what a step of a run came to. A step refused before its

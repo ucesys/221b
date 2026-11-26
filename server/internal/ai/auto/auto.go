@@ -196,6 +196,10 @@ type Pick struct {
 	Effort string `json:"effort,omitempty"`
 	By     string `json:"by,omitempty"`
 	Why    string `json:"why,omitempty"`
+	// AutoEffort and AutoModel say which of the two Auto picked; the
+	// other is as it is set (jobs#3).
+	AutoEffort bool `json:"-"`
+	AutoModel  bool `json:"-"`
 }
 
 // BudgetShare is the share of the day's budget spent above which Auto
@@ -377,6 +381,7 @@ func finish(s Settings, p Pick, l Limits) Pick {
 		p.Model = s.FloorModel
 		p.Why += "; raised to the agent's floor model"
 	}
+	p.AutoEffort, p.AutoModel = s.AutoEffort(), s.AutoModel()
 	return p
 }
 

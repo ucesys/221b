@@ -397,6 +397,10 @@ type Run struct {
 	PickBy   string   `json:"pickBy,omitempty"`
 	PickWhy  string   `json:"pickWhy,omitempty"`
 	MovedUp  *MovedUp `json:"movedUp,omitempty"`
+	// ModelPickWhy is why Auto picked the model the run started on, when
+	// Auto picked the model; PickBy and PickWhy are its effort's only
+	// (jobs#3).
+	ModelPickWhy string `json:"modelPickWhy,omitempty"`
 }
 
 // MovedUp is a run's model moved up at one of its steps (AI-44): the step,

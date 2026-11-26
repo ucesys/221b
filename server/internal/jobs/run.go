@@ -49,6 +49,8 @@ type RunEnv struct {
 	steps     int
 	pickModel string
 	movedUp   *MovedUp
+	// modelPickWhy is why Auto picked the model the run started on.
+	modelPickWhy string
 	// about are the clusters the run's steps are about when each step
 	// names one but reads them all (the daily digest, SetAbout).
 	about []string
@@ -106,8 +108,17 @@ func (e *RunEnv) noteStep(res AgentResult) {
 		}
 		e.provider = res.Provider
 	}
-	if res.PickBy != "" && e.pickModel == "" {
-		e.pickModel = res.Model
+	// Which half Auto picked (jobs#3); a runner that says neither picked
+	// both, as before.
+	effortPicked, modelPicked := res.EffortPicked, res.ModelPicked
+	if res.PickBy != "" && !effortPicked && !modelPicked {
+		effortPicked, modelPicked = true, true
+	}
+	if res.PickBy == "" {
+		effortPicked, modelPicked = false, false
+	}
+	if modelPicked && e.pickModel == "" {
+		e.pickModel, e.modelPickWhy = res.Model, res.PickWhy
 	}
 	// A step that made no call (refused at a cap) moved nothing up
 	// (cmd-221b#11): a step that ran was picked.
@@ -115,8 +126,13 @@ func (e *RunEnv) noteStep(res AgentResult) {
 		e.movedUp = &MovedUp{Step: e.steps, From: res.MovedUpFrom, Why: res.PickWhy}
 		e.pickModel = res.Model
 	}
+	// The effort's pick is kept only for an effort Auto picked: a fixed
+	// one is not shown as Auto's (jobs#3).
 	if res.Effort != "" && (e.effort == "" || auto.Rank(res.Effort) > auto.Rank(e.effort)) {
-		e.effort, e.pickBy, e.pickWhy = res.Effort, res.PickBy, res.PickWhy
+		e.effort, e.pickBy, e.pickWhy = res.Effort, "", ""
+		if effortPicked {
+			e.pickBy, e.pickWhy = res.PickBy, res.PickWhy
+		}
 	}
 }
 
@@ -532,7 +548,7 @@ func (s *Service) execute(ctx context.Context, j Job, k Kind, trig Trigger, ev *
 	r.Ended = s.o.Now().UTC()
 	env.mu.Lock()
 	r.Model, r.Tokens, r.CostUSD = env.model, env.tokens, round(env.cost)
-	r.Provider, r.Effort, r.PickBy, r.PickWhy, r.MovedUp = env.provider, env.effort, env.pickBy, env.pickWhy, env.movedUp
+	r.Provider, r.Effort, r.PickBy, r.PickWhy, r.MovedUp, r.ModelPickWhy = env.provider, env.effort, env.pickBy, env.pickWhy, env.movedUp, env.modelPickWhy
 	notes := append([]string(nil), env.notes...)
 	env.mu.Unlock()
 	switch {
