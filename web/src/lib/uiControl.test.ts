@@ -1,4 +1,4 @@
-import { act, renderHook } from '@testing-library/react'
+import { act, cleanup, renderHook } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -538,6 +538,18 @@ describe('never away from unsaved changes; Show in 221B applies them later (SR-1
   // The screen moves only once the answer is done (SR-18): during it a
   // change is checked and held, a page the role does not open is refused at
   // once, and unsaved changes still leave it for Show in 221B.
+  // web-lib-cut-8: a held search of an Administration page not open yet
+  // was checked against the tables of the page on screen.
+  it('holds a search of the page a held change will open, without the tables of this one', async () => {
+    // Settings, on screen, has no table.
+    cleanup()
+    expect(tableHandles()).toEqual([])
+    setAnswering('local', 24)
+    expect(await runRequest({ ...ask(24, 'view_admin', { page: 'users' }), hold: true }, 'local')).toEqual({ applied: false, held: true })
+    expect(await runRequest({ ...ask(24, 'view_search', { text: 'bob' }), hold: true }, 'local')).toEqual({ applied: false, held: true })
+    expect(window.location.hash).toBe('#/admin/settings')
+  })
+
   it('holds a change asked for during the answer, refusing at once what it never could do', async () => {
     setAnswering('local', 23)
     expect(await runRequest({ ...ask(23, 'view_admin', { page: 'sla' }), hold: true }, 'local')).toEqual({ applied: false, held: true })

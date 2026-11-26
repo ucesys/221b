@@ -1183,12 +1183,16 @@ async function settleDetails() {
 function plan(rec: AnswerRecord, a: ActionDef, run: (route: Route, input: Record<string, unknown>) => Applied, input: Record<string, unknown>): ActionError | null {
   const here = window.location.hash || '#/'
   const at = rec.planned ?? here
-  const onTable = a.name === 'view_sort' || a.name === 'view_columns' || a.name === 'view_highlight' || (a.name === 'view_search' && input.table !== undefined)
+  const route = at === here ? currentRoute() : parseHash(at)
+  // A search with no table names one when the page has no search in its
+  // address: Administration's pages, or a tab without one (web-lib-cut-8).
+  const searchesTable = input.table !== undefined || route.view !== 'tabs' || !TAB_SPECS[route.tab].search
+  const onTable = a.name === 'view_sort' || a.name === 'view_columns' || a.name === 'view_highlight' || (a.name === 'view_search' && searchesTable)
   // The tables of a page not open yet are not there to check.
   if (onTable && at !== here) return null
   planned = at
   try {
-    run(at === here ? currentRoute() : parseHash(at), input)
+    run(route, input)
     rec.planned = planned
     return null
   } catch (e) {
