@@ -81,3 +81,19 @@ func TestAHeadingWithoutTextIsNoSection(t *testing.T) {
 		}
 	}
 }
+
+// knowledge-cut-9: a document's YAML front matter is not read as
+// headings: its last line over the closing --- is no setext heading.
+func TestFrontMatterIsNoHeading(t *testing.T) {
+	doc := "---\nproduct: kubernetes\nversion: 1.33\n---\n\n# Upgrade\n\n" + prose("upgrade", 30<<10)
+	for _, b := range blocksOf(doc) {
+		if b.level > 0 && b.title != "Upgrade" {
+			t.Fatalf("a heading of the front matter: %+v", b.title)
+		}
+	}
+	for _, s := range cutSections(doc) {
+		if strings.Contains(strings.Join(s.Path, " › "), "version") {
+			t.Fatalf("a section of the front matter: %v", s.Path)
+		}
+	}
+}

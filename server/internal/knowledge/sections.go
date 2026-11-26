@@ -62,7 +62,21 @@ func blocksOf(text string) []block {
 		cur.Reset()
 	}
 	fenced := false
-	for i := 0; i < len(lines); i++ {
+	// YAML front matter (KN-56) is text, never a heading: its last line
+	// over the closing --- would be a setext one (knowledge-cut-9).
+	start := 0
+	if len(lines) > 0 && strings.TrimPrefix(lines[0], "\ufeff") == "---" {
+		for j := 1; j < len(lines) && j < 200; j++ {
+			if strings.TrimSpace(lines[j]) == "---" {
+				for _, l := range lines[:j+1] {
+					cur.WriteString(l + "\n")
+				}
+				start = j + 1
+				break
+			}
+		}
+	}
+	for i := start; i < len(lines); i++ {
 		l := lines[i]
 		if fenceLine.MatchString(l) {
 			fenced = !fenced
