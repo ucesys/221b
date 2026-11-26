@@ -643,7 +643,7 @@ func (s *Service) CompleteMeasured(ctx context.Context, agent string, who audit.
 		blocks = []Block{{Type: "text", Text: a.Instructions}, {Type: "text", Text: system}}
 	}
 	req := Request{Model: a.Model, MaxTokens: s.maxTokens(&a), System: blocks,
-		Messages: []Message{{Role: "user", Content: []Block{{Type: "text", Text: scrub.Known(scrub.Text(text), a.Secrets)}}}}, OutputConfig: topEffort(&a)}
+		Messages: []Message{{Role: "user", Content: []Block{{Type: "text", Text: scrub.Known(scrub.Text(text), a.Secrets)}}}}, OutputConfig: topEffort(&a), Agent: a.ID}
 	resp, err := s.clientOf(&a).Stream(ctx, req, func(Delta) {})
 	cost := a.Price.Cost(resp.Usage)
 	s.opts.Ledger.AddFor(context.Background(), a.ID, a.Provider, cost, true)

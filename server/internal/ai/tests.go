@@ -1103,7 +1103,7 @@ func (s *Service) grade(ctx context.Context, a sherlock.Agent, answer string, po
 	}
 	b.WriteString("</points>")
 	req := sherlock.Request{Model: a.Model, MaxTokens: 2000, System: []sherlock.Block{{Type: "text", Text: gradeSystem}},
-		Messages: []sherlock.Message{{Role: "user", Content: []sherlock.Block{{Type: "text", Text: b.String()}}}}}
+		Messages: []sherlock.Message{{Role: "user", Content: []sherlock.Block{{Type: "text", Text: b.String()}}}}, Agent: a.ID}
 	resp, err := a.Client.Stream(ctx, req, func(sherlock.Delta) {})
 	cost := a.Price.Cost(resp.Usage)
 	s.engine.Ledger().AddFor(context.Background(), a.ID, a.Provider, cost, false)

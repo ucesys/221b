@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/ucesys/221b/server/internal/audit"
 	"github.com/ucesys/221b/server/internal/fakeclaude"
 )
 
@@ -165,5 +166,20 @@ func TestTheEffortIsReadForTheLogOnlyAtDebug(t *testing.T) {
 		if want := map[slog.Level]int{slog.LevelInfo: 0, slog.LevelDebug: 1}[level]; read != want {
 			t.Fatalf("at %v the body was read %d times for the log", level, read)
 		}
+	}
+}
+
+// sherlock-cut-2: one request outside a conversation (CompleteMeasured,
+// a Wiki sync's call to Mycroft) is logged with its agent.
+func TestACompletionIsLoggedWithItsAgent(t *testing.T) {
+	var log bytes.Buffer
+	w := newEffortWorld(t, Options{})
+	w.s.opts.Client.Logger = slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	w.set(Agent{ID: "mycroft", Name: "Mycroft", Model: "claude-opus-5-5"})
+	if _, err := w.s.CompleteMeasured(context.Background(), "mycroft", audit.Who{}, "local", "a page", "Write a page.", "the sources"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(log.String(), "agent=mycroft") {
+		t.Fatalf("the log: %s", log.String())
 	}
 }

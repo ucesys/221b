@@ -213,6 +213,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **Claude Fable 5 and Mythos 5 on Auto are no longer refused** (AI-43, sherlock#6). Their ids were taken as those of Fable 5.x and Mythos 5.x, which take a change of effort mid-conversation; Fable 5 and Mythos 5 themselves do not, so every request of a conversation on Auto was refused with a 400. They now get the effort at the top level.
 - **A provider with its own `anthropic-beta` header no longer fails every Auto answer** (AI-44, sherlock#5). The provider's header replaced the beta that lets an effort change mid-conversation, so the API refused the effort message with a 400, and every later question of the conversation failed too. The two are now sent together, and the Debug log names the header actually sent.
 - **A request's body is no longer parsed for a log line that is not written** (AI-55, sherlock-cut-4): the effort of every request to a model was read from its body for the Debug line even at the default log level.
+- **A completion's request is logged with its agent** (AI-55, sherlock-cut-2): a Wiki sync's calls to Mycroft and a test's grading were logged with `agent=""`.
 
 ### Security
 
