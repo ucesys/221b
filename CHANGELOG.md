@@ -324,6 +324,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
   - **A run says why Auto picked its model** (web-api#11, web-components#7, the screen wave 1 left of jobs#3): under the Runs table's Model, *Auto: a P0 case*, and on the run's page *picked: …* beside the model; the Effort says Auto only for an effort Auto picked.
   - **Jobs › Schedule says an agent on Auto has no tiered model** (web-api-sweep-1, jobs#15's screen): such an agent reads *Default (<model>)* with *Auto: no tiered model* under it, where it read *Auto* before wave 1's fix and *Default* alone after it.
   - **Effort and Health sort by level** (web-api-cut-2, web-components-cut-2) in Jobs › Schedule and Runs: they sorted as text, High before Low, Critical before Info.
+  - **A dated Claude model is named without its date** (web-api#10) in Jobs and the agent drawer, as the server names it since ai-cut-3: *Claude Sonnet 4*, not *Claude Sonnet 4.20250514*.
 
 ### Security
 

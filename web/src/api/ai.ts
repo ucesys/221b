@@ -170,10 +170,14 @@ export const EFFORTS: { id: Effort; label: string }[] = [
 /** The value of a model left to Auto. */
 export const AUTO = 'auto'
 
-/** A model's name for people: "Claude Opus 5.5" for claude-opus-5-5; anything else as it is. */
+/**
+ * A model's name for people: "Claude Opus 5.5" for claude-opus-5-5,
+ * "Claude Sonnet 4" for claude-sonnet-4-20250514 (its date left out, as the
+ * server's auto.Label does; web-api#10); anything else as it is.
+ */
 export function modelLabel(id?: string): string {
   if (!id) return ''
-  const m = /^claude-(haiku|sonnet|opus|fable|mythos)-(\d+)(?:-(\d+))?$/.exec(id)
+  const m = /^claude-(haiku|sonnet|opus|fable|mythos)-(\d{1,2})(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(id)
   if (!m) return id
   const family = m[1]!
   return `Claude ${family[0]!.toUpperCase()}${family.slice(1)} ${m[2]}${m[3] ? '.' + m[3] : ''}`
