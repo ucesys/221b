@@ -272,8 +272,8 @@ type Client struct {
 	// noKwargs are the endpoints that refused the chat template's
 	// arguments (sherlock#7).
 	noKwargs map[string]bool
-	aws     *awsCreds
-	google  *googleToken
+	aws      *awsCreds
+	google   *googleToken
 }
 
 func (c *Client) refusesKwargs(endpoint string) bool {
