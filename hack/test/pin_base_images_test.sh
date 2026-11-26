@@ -20,6 +20,24 @@ case "$1 ${2:-}" in
 esac'
 moved() { printf '%s@sha256:%s' "$1" "$(printf 'moved %s' "$1" | sha256sum | cut -c1-64)"; }
 
+# Services written every way the check refuses (hack#4, workflows#3).
+cat > "$tree/.github/workflows/extra.yaml" <<'YAML'
+on: push
+jobs:
+  a:
+    runs-on: ubuntu-24.04
+    services:
+      untagged:
+        image: postgres
+      digest:
+        image: postgres@sha256:eb6302bbd6b49e1bba3d5dfc0f9a0c0e3fb05f5e1f0b2c9c27a1cd21ad1b25fb
+      quoted:
+        image: "pgvector/pgvector:0.8.6-pg18"
+      registry:
+        image: docker.io/library/postgres:18 # a comment
+    steps:
+      - run: true
+YAML
 tag=$(sed -n 's/^POSTGRES_IMAGE ?= //p' "$tree/Makefile")
 want=$(moved "$tag")
 if PATH="$SCRATCH/bin:$PATH" bash "$tree/hack/pin-base-images.sh" > "$SCRATCH/out.txt" 2>&1; then
@@ -32,7 +50,7 @@ n=0
 while IFS= read -r line; do
   n=$((n + 1))
   [ "${line#*image: }" = "$want" ] || fail "a service still runs ${line#*image: }"
-done < <(grep -h -E '^ +image: [^$]*(postgres|pgvector)' "$tree/.github/workflows/"*.yml)
-[ "$n" -ge 3 ] && pass "$n PostgreSQL services found" || fail "only $n PostgreSQL services found"
+done < <(grep -h -E '^ +image: [^$]*(postgres|pgvector)' "$tree/.github/workflows/"*.y*ml)
+[ "$n" -ge 7 ] && pass "$n PostgreSQL services found" || fail "only $n PostgreSQL services found"
 grep -q "PostgreSQL services run the pin" "$SCRATCH/out.txt" && pass "the check passed" || fail "the check did not pass"
 finish

@@ -26,8 +26,13 @@ pin() {
   pin POSTGRES_IMAGE "$(sed -n 's/^POSTGRES_IMAGE ?= //p' Makefile)"
 } > hack/base-images.env
 postgres=$(sed -n 's/^POSTGRES_IMAGE=//p' hack/base-images.env)
-# '#' delimits: the pattern's alternation holds '|'. The '\$' is sed's end of
-# line (a bare '$#' would be bash's argument count).
-sed -i -E "s#^( +image: )(postgres|pgvector/pgvector):[^ ]+\$#\1$postgres#" .github/workflows/*.yml
+# Every PostgreSQL image line, however it is written: with or without a
+# tag or a digest, quoted, with its registry, a comment after it
+# (hack/check-base-images.sh reads the services themselves). ',' delimits:
+# the pattern holds '|' and '#'. The '\$' is sed's end of line.
+shopt -s nullglob
+workflows=(.github/workflows/*.yml .github/workflows/*.yaml)
+shopt -u nullglob
+sed -i -E "s,^( +image: )[\"']?([^ \"'/]+/)*(postgres|pgvector/pgvector)([:@][^ \"']*)?[\"']?( +#.*)?\$,\1$postgres," "${workflows[@]}"
 cat hack/base-images.env
 hack/check-base-images.sh
