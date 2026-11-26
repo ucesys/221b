@@ -126,6 +126,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **A failed signing of the database's packages copy can be retried** (workflows#8): the copy is tagged before it is signed, and a rerun kept the tagged copy and went straight to checking its signature, which failed every time, so a Sigstore error at the first run blocked the release until the package was deleted by hand. A rerun now signs a copy it finds unsigned, when the copy is of the tree's lock (`hack/wolfi-postgres.sh sign`).
 - The release job no longer runs out of time after a long wait for CI's image (workflows-cut-4): its 140 minutes against a wait of up to 120 left 20 for the database's image, the packages' copy, the chart and the command. The wait has a limit of its own (125 minutes) and the job 260.
 - CI runs for the version tags the release workflow takes, `vX.Y.Z`, and no other (workflows-cut-6): it ran for any `v*` tag and published the console's image for it, while a tag such as `v0.14.0-rc1` made no database image, chart or release.
+- Refreshed screenshots are no longer lost when their branch moves during the Screenshots workflow (workflows#14): the commit job committed on top of the commit the run was for and pushed with no fetch, so any push to the branch meanwhile (one that changed no screenshot, and so cancelled nothing) got it rejected, and a re-run was rejected the same way. `hack/commit-screenshots.sh` now commits them onto the branch's head as it is when it pushes, and tries again if the branch moves under it.
 
 ### Security
 
