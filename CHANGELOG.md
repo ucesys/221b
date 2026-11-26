@@ -357,6 +357,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **A diff against an empty text counts no line on that side** (web-lib-cut-16): a script's first version, or an agent's prompt compared with none, showed one removed empty line and `@@ -1,1 …`.
 - **Two console tabs in different areas no longer rewrite the last area to each other for ever** (web-lib#5): one tab in Cases and one on a cluster tab (or, for a SuperAdmin, one in Automation) each wrote its area back when the other's arrived, so both re-rendered every table without end. A tab now writes the area only when it moves.
 - **One failed who-am-I request no longer removes AIOps and reporting until a reload** (CS-01, web-lib#9): when the issue service's answer failed once as a page loaded (the database away, the leader moving), the console took it as off for good: an Admin had no AIOps area, and nobody had *Report a problem*, *My cases* or Sherlock's *Report this*, though `docs/database.md` says nothing has to be reloaded. It is now asked again every 30 seconds until it answers.
+- **On k3s and RKE2, a role column of the Fleets matrix selects its nodes** (P4-01, web-lib#13): the Control plane and Worker columns showed a check for every node with the role, but picked the label with an empty value, while these distributions set it to `true`, so *No node has all of …* dimmed every row and *Save as a fleet…* saved a fleet with no members. A role column now picks the value its nodes carry, one column per value.
 
 ### Security
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fixCommand, fleetOf, has, joinCommands, joinNotes, labelValueOf, leaveCommands, leaveNotes, missing, newId, nextColor, ownLabels, parseReq, reservedGroups, reservedLine, reqText, withLabel } from './fleets'
+import { fixCommand, fleetOf, has, mxColumns, mxHas, joinCommands, joinNotes, labelValueOf, leaveCommands, leaveNotes, missing, newId, nextColor, ownLabels, parseReq, reservedGroups, reservedLine, reqText, withLabel } from './fleets'
 import type { Fleet, FleetRow, NodeRow } from '../api/types'
 import { row } from '../test/rows'
 
@@ -110,6 +110,27 @@ describe('fleets', () => {
     expect(ownLabels(all, all)).toEqual(['zone=1'])
     expect(labelValueOf('GPU nodes (A100)!')).toBe('gpu-nodes-a100')
     expect(labelValueOf('***')).toBe('fleet')
+  })
+
+  // web-lib#13: k3s and RKE2 set node-role labels to "true", kubeadm to "".
+  it('picks the role value the nodes carry, so a role column selects them', () => {
+    const cp = (name: string, v: string): NodeRow => ({ ...row(name), labels: { 'node-role.kubernetes.io/control-plane': v } })
+    const rke2 = [cp('cp-1', 'true'), cp('cp-2', 'true'), row('w-1')]
+    const roles = mxColumns(rke2).filter((c) => c.kind === 'r')
+    const control = roles.find((c) => c.key === 'node-role.kubernetes.io/control-plane')!
+    expect(control.fx).toBe('node-role.kubernetes.io/control-plane=true')
+    expect(control.main).toBe('Control plane')
+    expect(rke2.filter((n) => mxHas(n, control)).map((n) => n.name)).toEqual(['cp-1', 'cp-2'])
+    // A fleet saved from the pick takes them, as the server's membership does.
+    expect(rke2.filter((n) => has({ labels: [control.fx], taints: [] }, n)).map((n) => n.name)).toEqual(['cp-1', 'cp-2'])
+    // Nodes of both kinds: one column per value.
+    const mixed = mxColumns([cp('a', ''), cp('b', 'true')]).filter((c) => c.key === 'node-role.kubernetes.io/control-plane')
+    expect(mixed.map((c) => [c.fx, c.main])).toEqual([
+      ['node-role.kubernetes.io/control-plane=', 'Control plane'],
+      ['node-role.kubernetes.io/control-plane=true', 'Control plane (true)'],
+    ])
+    // No node with the role: the column stays, for the empty value.
+    expect(mxColumns([row('w-1')]).find((c) => c.key === 'node-role.kubernetes.io/worker')!.fx).toBe('node-role.kubernetes.io/worker=')
   })
 
   it('reads typed requirements', () => {

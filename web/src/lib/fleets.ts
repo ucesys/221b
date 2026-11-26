@@ -240,19 +240,29 @@ function splitKey(k: string): [string, string] {
   return i < 0 ? ['', k] : [k.slice(0, i + 1), k.slice(i + 1)]
 }
 
-/** One column per role, per label value and per taint, across every node. */
+/**
+ * One column per role and value the nodes carry, per label value and per
+ * taint, across every node. kubeadm sets a role's label to "", k3s and RKE2
+ * to "true": a column picks the value its nodes have, since a fleet
+ * compares values exactly (web-lib#13).
+ */
 export function mxColumns(nodes: NodeRow[]): MxColumn[] {
-  const out: MxColumn[] = MX_ROLES.map(([role, head]) => ({
-    id: 'r:' + role,
-    kind: 'r',
-    main: head,
-    pre: '',
-    full: `Role ${head.toLowerCase()} (label node-role.kubernetes.io/${role})`,
-    fx: `node-role.kubernetes.io/${role}=`,
-    key: `node-role.kubernetes.io/${role}`,
-    first: false,
-    label: `${head} role`,
-  }))
+  const out: MxColumn[] = MX_ROLES.flatMap(([role, head]): MxColumn[] => {
+    const key = `node-role.kubernetes.io/${role}`
+    const held = [...new Set(nodes.filter((n) => Object.hasOwn(n.labels, key)).map((n) => n.labels[key]!))].sort()
+    const values = held.length ? held : ['']
+    return values.map((v) => ({
+      id: 'r:' + role + (v ? '=' + v : ''),
+      kind: 'r',
+      main: head + (values.length > 1 && v ? ` (${v})` : ''),
+      pre: '',
+      full: `Role ${head.toLowerCase()} (label ${labelText(key, v)})`,
+      fx: `${key}=${v}`,
+      key,
+      first: false,
+      label: `${head} role`,
+    }))
+  })
   const labels = new Set<string>()
   const taints = new Map<string, string>()
   for (const n of nodes) {
@@ -280,8 +290,7 @@ export function mxColumns(nodes: NodeRow[]): MxColumn[] {
 
 /** Whether a node has a column's role, label value or taint. */
 export function mxHas(n: NodeRow, c: MxColumn): boolean {
-  if (c.kind === 'r') return c.key in n.labels
-  if (c.kind === 'l') {
+  if (c.kind === 'l' || c.kind === 'r') {
     const [k, v] = splitLabel(c.fx)
     return k in n.labels && n.labels[k] === v
   }
