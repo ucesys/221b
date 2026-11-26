@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -834,4 +835,35 @@ func TestDecidedTextKeepsTheTimeOfTheEnding(t *testing.T) {
 	if got := DecidedText(c); got != "a newer proposed change, "+b+", replaced it at "+at {
 		t.Fatalf("%q", got)
 	}
+}
+
+// With as many changes waiting as may wait, a newer proposal for one of
+// them still replaces it: the count is of what waits once it has
+// (cards-cut-2). A proposal for something new is refused.
+func TestAFullInboxStillTakesANewerProposalForOneThatWaits(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	p := restart("dev-1", "")
+	p.Condition = Condition{}
+	for i := 0; i < MaxOpen; i++ {
+		p.DedupKey = fmt.Sprintf("key-%d", i)
+		if _, err := w.st.Propose(ctx, p); err != nil {
+			t.Fatalf("%d: %v", i, err)
+		}
+	}
+	w.st.Wait()
+	p.DedupKey = "new"
+	if _, err := w.st.Propose(ctx, p); !errors.Is(err, ErrFull) {
+		t.Fatalf("one more: %v", err)
+	}
+	w.exec.set("v2")
+	p.DedupKey = "key-7"
+	id, err := w.st.Propose(ctx, p)
+	if err != nil {
+		t.Fatalf("a newer one for key-7: %v", err)
+	}
+	if c, _ := w.st.Get(ctx, id); c.Replaces == "" {
+		t.Fatalf("it replaced nothing: %+v", c)
+	}
+	w.st.Wait()
 }

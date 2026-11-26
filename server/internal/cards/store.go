@@ -823,7 +823,17 @@ func (s *Store) propose(ctx context.Context, p Proposal, requester *Person, wats
 				}
 			}
 		}
-		if len(open) >= MaxOpen {
+		// What waits once it is added: the cards it replaces wait no more
+		// (cards-cut-2).
+		waiting := len(open)
+		if c.DedupKey != "" {
+			for _, x := range open {
+				if x.DedupKey == c.DedupKey || keyedBefore(x, c.DedupKey) {
+					waiting--
+				}
+			}
+		}
+		if waiting >= MaxOpen {
 			return nil, nil, fmt.Errorf("%w: %d proposed changes wait already; decide some first", ErrFull, len(open))
 		}
 		c.ID = cardid.Of(next)
