@@ -377,6 +377,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **A node's limits and requests notes show without metrics-server** (web-lib-cut-21): *CPU limits are overcommitted*, *Memory limits exceed allocatable* and *Less than N% of memory is left* come from the pods' requests and limits, but were hidden on a cluster without metrics.
 - **A node whose memory requests pass allocatable says none is left** (web-lib-cut-22): it read *Less than -3% of memory is left for new requests.*
 - **The home page's Pods bar leaves out completed pods** (web-lib-cut-24): a cluster with many finished Jobs' pods showed its pod slots nearly full, though a completed pod takes no slot.
+- **The Permissions page shows the full SuperAdmin's reads** (RB-44, web-lib-cut-25): a rule with every verb (`*`) was listed under Write only, so the matrix's Read view showed the full SuperAdmin reading nothing.
 
 ### Security
 

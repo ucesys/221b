@@ -49,6 +49,11 @@ describe('permissions', () => {
       ['write', ['patch', 'delete']],
     ])
     expect(splitRule({ group: '', resource: 'pods', verbs: ['get'], scope: 'bound', flags: [] })).toHaveLength(1)
+    // web-lib-cut-25: every verb is a read and a change.
+    expect(splitRule({ group: '*', resource: '*', verbs: ['*'], scope: 'all', flags: [] }).map((p) => [p.kind, p.verbs])).toEqual([
+      ['read', ['get', 'list', 'watch']],
+      ['write', ['*']],
+    ])
     expect(isRead(['get', 'watch'])).toBe(true)
     expect(isRead(['get', 'delete'])).toBe(false)
     expect(isRead([])).toBe(false)

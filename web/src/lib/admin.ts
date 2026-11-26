@@ -102,7 +102,8 @@ export function isRead(verbs: string[]): boolean {
 
 /** Splits a rule's verbs into a Read rule and a Write rule, so the page can list them apart; a rule with both becomes two. */
 export function splitRule(r: Pick<PermRule, 'group' | 'resource' | 'verbs' | 'flags' | 'scope' | 'resourceNames' | 'nonResource'>): PermRule[] {
-  const reads = r.verbs.filter((v) => v === 'get' || v === 'list' || v === 'watch')
+  // Every verb (*) reads too: the full SuperAdmin's rule has a Read row (web-lib-cut-25).
+  const reads = r.verbs.includes('*') ? ['get', 'list', 'watch'] : r.verbs.filter((v) => v === 'get' || v === 'list' || v === 'watch')
   const writes = r.verbs.filter((v) => !(v === 'get' || v === 'list' || v === 'watch'))
   const out: PermRule[] = []
   if (reads.length) out.push({ ...r, verbs: reads, kind: 'read' })
