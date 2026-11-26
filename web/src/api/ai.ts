@@ -500,8 +500,9 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 const enc = encodeURIComponent
 
 export const fetchAI = () => call<AIOverview>('GET', '/api/v1/ai')
-/** Saves the total limits and, when given, the providers' (by id; one left out keeps its own). */
+/** Chooses the provider Auto's classifier asks, on its default model; '' turns it off (AI-45). Saved at once and audited. */
 export const saveClassifier = (provider: string) => call<AIOverview>('PUT', '/api/v1/ai/classifier', { provider })
+/** Saves the total limits and, when given, the providers' (by id; one left out keeps its own). */
 export const saveLimits = (dailyUSD: number, monthlyUSD: number, providers?: Record<string, Caps>) => call<AIOverview>('PUT', '/api/v1/ai/limits', { dailyUSD, monthlyUSD, providers })
 export const addProvider = (p: AIProvider) => call<AIOverview>('POST', '/api/v1/ai/providers', p)
 export const saveProvider = (p: AIProvider) => call<AIOverview>('PUT', `/api/v1/ai/providers/${enc(p.id)}`, p)
@@ -599,12 +600,12 @@ export function stateTone(s: PromptState): string {
   return s === 'in-sync' ? 'ok' : s === 'edited' ? 'info' : 'warn'
 }
 
-/** A test run in one line: "12 of 12 cases passed · 18 of 20 replays the same · $1.40"; no cost without `usd`. */
 /** Whether a run ran every case to the end: only such a run tests a draft (a run kept before Phase 12.1 does unless its error says otherwise). */
 export function testComplete(t: TestRun): boolean {
   return t.state ? t.state === 'done' : !t.error
 }
 
+/** A test run in one line: "12 of 12 cases passed · 18 of 20 replays the same · $1.40"; no cost without `usd`. */
 export function testLine(t: TestSummary | TestRun, usd?: (n: number) => string): string {
   const replays = 'replays' in t ? (Array.isArray(t.replays) ? t.replays.length : t.replays) : 0
   const parts = [`${t.passed} of ${t.cases} recorded case${t.cases === 1 ? '' : 's'} passed`]

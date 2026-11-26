@@ -2156,7 +2156,6 @@ function SkipValidationForm({ c, busy, onCancel, act, err, onDone }: FormProps) 
   )
 }
 
-/** Reopen: why, always. */
 /** Merge into case… (CF-119): the open case it goes into, the analysis's suggestion first, and why. */
 function MergeForm({ c, busy, onCancel, act, err, onDone }: FormProps) {
   const [into, setInto] = useState(c.mergeSuggestion?.id ?? '')
@@ -2196,6 +2195,7 @@ function MergeForm({ c, busy, onCancel, act, err, onDone }: FormProps) {
   )
 }
 
+/** Reopen: why, always. */
 function ReopenForm({ c, busy, onCancel, act, err, onDone }: FormProps) {
   const [reason, setReason] = useState('')
   return (

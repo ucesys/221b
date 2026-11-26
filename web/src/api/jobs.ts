@@ -102,7 +102,6 @@ export interface RunBrief {
   notRechecked?: number
 }
 
-/** A run's model moved up at one of its steps (AI-44): the step, from 1, the model before, and why. */
 /** A job's agent's model and effort as set now: model "auto" picks from autoFrom to autoTo; effort "" is the model's default, "auto" at least floorEffort. */
 export interface AgentSetup {
   model?: string
@@ -116,6 +115,7 @@ export interface AgentSetup {
   floorEffort?: string
 }
 
+/** A run's model moved up at one of its steps (AI-44): the step, from 1, the model before, and why. */
 export interface MovedUp {
   step: number
   from: string
