@@ -354,6 +354,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **A code block whose fence names a file is read as code** (web-lib-cut-14): a fence such as ```` ```yaml:values.yaml ```` or ```` ```sh title="…" ```` was not seen as one, so the block's lines read as paragraphs and its closing fence opened a block that ran to the end of the answer.
 - **A table cell keeps an escaped pipe and a pipe in code** (web-lib-cut-15): a row such as ``| `kubectl get pods | grep web` | … |`` or one with `\|` was cut at every pipe, so its cells moved into the wrong columns.
 - **A nested list stays under its item** (web-lib-cut-13): sub-points indented under a numbered step were run into the step's text (*Check the node: - its conditions - its taints*), and indented bullets became items of the outer list. They now render as a list inside the item.
+- **A diff against an empty text counts no line on that side** (web-lib-cut-16): a script's first version, or an agent's prompt compared with none, showed one removed empty line and `@@ -1,1 …`.
 
 ### Security
 

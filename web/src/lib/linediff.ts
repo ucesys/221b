@@ -49,7 +49,9 @@ export interface LineDiff {
 
 /** The difference between two texts: hunks with three lines of context, and how many lines each side lost. */
 export function lineDiff(from: string, to: string): LineDiff {
-  const ops = operations(from.split('\n'), to.split('\n'))
+  // An empty text has no lines, not one empty line (web-lib-cut-16).
+  const lines = (t: string) => (t === '' ? [] : t.split('\n'))
+  const ops = operations(lines(from), lines(to))
   const changed = ops.flatMap(([kind], i) => (kind === ' ' ? [] : [i]))
   const added = ops.filter(([kind]) => kind === '+').length
   const removed = ops.filter(([kind]) => kind === '-').length
@@ -63,9 +65,12 @@ export function lineDiff(from: string, to: string): LineDiff {
     const end = Math.min(ops.length - 1, last + CONTEXT)
     const before = ops.slice(0, first)
     const hunk = ops.slice(first, end + 1)
-    const oldStart = before.filter(([kind]) => kind !== '+').length + 1
-    const newStart = before.filter(([kind]) => kind !== '-').length + 1
-    out.push(`@@ -${oldStart},${hunk.filter(([kind]) => kind !== '+').length} +${newStart},${hunk.filter(([kind]) => kind !== '-').length} @@`)
+    const oldCount = hunk.filter(([kind]) => kind !== '+').length
+    const newCount = hunk.filter(([kind]) => kind !== '-').length
+    // A side with no lines in the hunk starts at the line before it, as unified diffs number it.
+    const oldStart = before.filter(([kind]) => kind !== '+').length + (oldCount ? 1 : 0)
+    const newStart = before.filter(([kind]) => kind !== '-').length + (newCount ? 1 : 0)
+    out.push(`@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`)
     for (const [kind, line] of hunk) out.push(kind + line)
   }
   return { text: out.join('\n'), added, removed }
