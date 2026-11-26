@@ -4,7 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
+	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/ucesys/221b/server/internal/audit"
@@ -27,6 +28,31 @@ import (
 // document's is (KN-61).
 func writesPages(ri readItem, doc *ItemState) bool {
 	return ri.source.levelOf(doc) == TrustHigh || ri.item.Corrects != ""
+}
+
+// drafted applies to a manifest (cur) what a draft changed in its copy
+// (m, before is the copy before it): the pages it added to an item, and
+// the hosts and groups of hosts it learned of one, to the items cur still
+// holds.
+func drafted(before, m, cur *Manifest) {
+	for key, st := range m.Items {
+		c := cur.Items[key]
+		if c == nil {
+			continue
+		}
+		was := before.Items[key]
+		if was == nil {
+			was = &ItemState{}
+		}
+		for _, p := range st.Pages {
+			if !slices.Contains(was.Pages, p) && !slices.Contains(c.Pages, p) {
+				c.Pages = append(c.Pages, p)
+			}
+		}
+		if !reflect.DeepEqual(st.Hosts, was.Hosts) || !reflect.DeepEqual(st.Fleets, was.Fleets) {
+			c.Hosts, c.Fleets = st.Hosts, st.Fleets
+		}
+	}
 }
 
 // ActionPageRequest is a person's request that Mycroft write pages from
@@ -112,6 +138,7 @@ func (s *Service) WritePage(ctx context.Context, c Caller, source, id string) (P
 	now := s.o.Now().UTC()
 	req := SyncRequest{Source: source, By: fmt.Sprintf("a page asked by %s from “%s”", c.label(), clip(st.Title, 120)), Who: c.who()}
 	res := SyncResult{Started: now, By: req.By, Source: source, SourceName: x.Name, Read: len(items)}
+	before := m.clone()
 	run, _, err := s.draft(ctx, store, files, m, items, req, s.secretValues(ctx), &res)
 	if err != nil {
 		res.Errors = append(res.Errors, err.Error())
@@ -122,14 +149,17 @@ func (s *Service) WritePage(ctx context.Context, c Caller, source, id string) (P
 			res.Errors = append(res.Errors, "the drafts could not be listed for review: "+err.Error())
 		}
 	}
-	// The manifest learns the pages the item drew on, with the
-	// retirements as they are now (KN-24).
+	// The manifest learns the pages the item drew on and the hosts its
+	// excerpts list, and nothing else: it is the manifest as it is now,
+	// with what a SuperAdmin removed, excluded or set the trust of while
+	// Mycroft drafted (knowledge#1), and the retirements (KN-24).
 	s.manifestMu.Lock()
 	s.mu.RLock()
-	m.Retired = maps.Clone(s.manifest.Retired)
+	cur := s.manifest.clone()
 	s.mu.RUnlock()
-	m.Updated = now
-	if err := store.Write(ctx, []Change{{Path: ManifestPath, Body: m.encode()}}, req.By); err != nil {
+	drafted(before, m, cur)
+	cur.Updated = now
+	if err := store.Write(ctx, []Change{{Path: ManifestPath, Body: cur.encode()}}, req.By); err != nil {
 		res.Errors = append(res.Errors, "the manifest could not be written: "+err.Error())
 	} else if err := s.Refresh(ctx); err != nil {
 		s.o.Logger.Warn("reading the wiki after a page request failed", "err", err)
