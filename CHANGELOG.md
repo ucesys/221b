@@ -228,6 +228,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **A test run's estimate for an agent on Auto counts its floors** (AI-53, ai#9): it was made at the standard model at medium, while the cases ran raised to the agent's floors, so an agent with floors at high and Opus was estimated at about a third of what it cost.
 - **A test run's cost counts Auto's classifier's calls** (AI-53; ai#14, sherlock-cut-5): they were charged to the ledger but left out of the run's cost and its estimate, so the dialog showed less than was spent. A hand-over now says what its pick cost (`pickCostUSD`).
 - **A test case stopped at a cap before it starts fails with the cap's words** (AI-25, ai-cut-1): it was left *waiting* while the run said it stopped at it.
+- **Stopping an answer while Auto's classifier is asked is no longer logged as the classifier failing** (AI-45, ai-cut-2): it wrote a Warn line and recorded *the classifier failed* as the pick's reason.
 
 ### Security
 

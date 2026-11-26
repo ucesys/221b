@@ -117,6 +117,9 @@ func (s *Service) classify(ctx context.Context, text string, first bool) (level,
 	answer, u, err := s.Client(p.ID).ChooseOne(cctx, model, auto.ClassifierPrompt(first), text, auto.Choices)
 	cost = priceOf(model, p).Cost(u)
 	switch {
+	case err != nil && ctx.Err() != nil:
+		// The answer was stopped: not the classifier's failure (ai-cut-2).
+		return "", "the answer was stopped", cost, p.ID
 	case err != nil && errors.Is(cctx.Err(), context.DeadlineExceeded):
 		return "", fmt.Sprintf("the classifier did not answer in %.1f s", ClassifierTimeout.Seconds()), cost, p.ID
 	case err != nil:

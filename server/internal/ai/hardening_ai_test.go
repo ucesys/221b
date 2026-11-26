@@ -1,8 +1,10 @@
 package ai
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"math"
 	"net/http/httptest"
 	"strconv"
@@ -533,5 +535,20 @@ func TestACaseStoppedAtACapBeforeItStartsFails(t *testing.T) {
 	}
 	if len(run.Results) != 1 || len(run.Results[0].Why) == 0 || !strings.Contains(run.Results[0].Why[0], "daily limit") {
 		t.Fatalf("the stopped case's result: %+v", run.Results)
+	}
+}
+
+// ai-cut-2: an answer stopped while the classifier is asked is not a
+// classifier that failed: no warning, and the pick says it was stopped.
+func TestAStoppedAnswerIsNotAFailedClassifier(t *testing.T) {
+	w := setup(t, nil)
+	classifierFake(t, w)
+	var log bytes.Buffer
+	w.ai.opts.Logger = slog.New(slog.NewTextHandler(&log, nil))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	level, failed, _, _ := w.ai.classify(ctx, "an outage", true)
+	if level != "" || failed == "the classifier failed" || !strings.Contains(failed, "stopped") || log.Len() != 0 {
+		t.Fatalf("stopped: %q %q, the log: %s", level, failed, log.String())
 	}
 }
