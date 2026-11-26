@@ -79,23 +79,32 @@ export function useTable<R>({ id, columns, rows, terms, now, compact = false, de
     },
     [rawSetQuery],
   )
-  // Kept in this browser (lib/prefs).
+  // Kept in this browser (lib/prefs): the hidden columns, and, beside them,
+  // the columns there were when the person chose, so a column added since
+  // that is hidden by default stays hidden (web-lib-cut-33). The list keeps
+  // its key and form, which an earlier release reads after a rollback; a
+  // list with no columns beside it was kept before, and reads as before.
   const [saved, setSaved] = usePref<string[] | null>(key, null)
+  const [seen, setSeen] = usePref<string[] | null>(`221b.${id}.seen`, null)
   // Sherlock's column choice lasts until reload or the person's own (P6U-11).
   const [override, setOverride] = useState<Set<string> | null>(null)
   const hidden = useMemo(() => {
     if (override) return override
     if (!saved) return new Set(defaults)
     const ids = new Set(columns.map((c) => c.id))
-    return new Set(saved.filter((c) => ids.has(c)))
-  }, [saved, columns, defaults, override])
+    const kept = saved.filter((c) => ids.has(c))
+    if (!Array.isArray(seen)) return new Set(kept)
+    const known = new Set(seen)
+    return new Set([...kept, ...[...defaults].filter((c) => !known.has(c))])
+  }, [saved, seen, columns, defaults, override])
   const setHidden = useCallback(
     (h: Set<string>) => {
       noteUserChange()
       setOverride(null)
+      setSeen(columns.map((c) => c.id))
       setSaved([...h])
     },
-    [setSaved],
+    [setSaved, setSeen, columns],
   )
   const onSort = useCallback(
     (col: string) => {
