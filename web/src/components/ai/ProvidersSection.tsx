@@ -427,7 +427,8 @@ function ProviderDrawer({ seed, ov, onClose, onSaved }: { seed: ProviderView | n
   const tested = test?.r?.ok && test.form === formKey
   // A9: the models it offers, from the endpoint's list the default model's field fetched.
   const [listed, setListed] = useState<ListedModel[] | null>(null)
-  const offered = f.offeredChosen ? (f.offered ?? []) : offeredStart(seed, f.kind, listed)
+  // None chosen: what the server offers for the kind in the form, the saved provider's own only while its kind is unchanged (web-api-sweep-2).
+  const offered = f.offeredChosen ? (f.offered ?? []) : offeredStart((seed?.kind || 'anthropic') === f.kind ? seed : null, f.kind, listed)
   const runTest = async () => {
     setTest({ busy: true })
     try {

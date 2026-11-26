@@ -125,7 +125,7 @@ const rows = (d: HTMLElement) =>
     .queryAllByTestId('provider-offered-row')
     .map((r) => `${r.dataset.model}${r.dataset.offered === 'true' ? '' : ' (not offered)'}`)
 
-describe('the Kind preset and the offered models (web-components#2, ai-out-1)', () => {
+describe('the Kind preset and the offered models (web-components#2, ai-out-1; web-api-sweep-2)', () => {
   it('keeps the offered models chosen when the Kind preset changes, and saves them', async () => {
     ov = overviewOf([anthropic, gw])
     const d = await edit('gw')
@@ -140,5 +140,23 @@ describe('the Kind preset and the offered models (web-components#2, ai-out-1)', 
         { model: 'qwen-big', tier: 'strong' },
       ],
     })
+  })
+
+  it('starts a provider whose kind changes, none chosen, from what the new kind offers', async () => {
+    ov = overviewOf([
+      {
+        ...anthropic,
+        offers: [
+          { model: 'claude-haiku-5-5', tier: 'light' },
+          { model: 'claude-sonnet-5-5', tier: 'standard' },
+          { model: 'claude-opus-5-5', tier: 'strong' },
+        ],
+      },
+    ])
+    const d = await edit('default')
+    expect(rows(d)).toContain('claude-haiku-5-5')
+    fireEvent.change(sel(d, 'provider-kind'), { target: { value: 'compatible' } })
+    // An OpenAI-compatible provider with none chosen offers Auto no tier: Claude's three are not its.
+    expect(rows(d)).toEqual(['claude-opus-5-5'])
   })
 })
