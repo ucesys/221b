@@ -179,19 +179,18 @@ func (s *Service) SetClassifier(ctx context.Context, id string) error {
 // they were picked. runModel is the model the run started on with Auto, ""
 // for its first step; movedUp says it was moved up already. movedFrom is
 // the model this step moved the run up from, "" when it did not. An agent
-// with nothing left to Auto keeps what is set, picked by nobody.
+// with nothing left to Auto keeps what is set, picked by nobody. The pick
+// is made from the settings and the provider the agent was resolved with
+// (its chooser), never from a second read, which a save in between could
+// make another provider's or one with Auto off (ai#11); the agent is left
+// with no chooser, so no classifier is asked for a step.
 func (s *Service) PickRun(ctx context.Context, a *sherlock.Agent, in auto.RunInput, runModel string, movedUp bool) (p auto.Pick, movedFrom string) {
-	snap := s.read(ctx)
-	set := s.settingsOf(snap, a.ID)
-	if !set.usesAuto() {
-		return auto.Pick{Model: a.Model, Effort: a.Effort}, ""
-	}
-	prov, ok := s.provider(snap, set.Provider)
+	c, ok := a.Auto.(*chooser)
+	a.Auto = nil
 	if !ok {
-		a.Auto = nil
 		return auto.Pick{Model: a.Model, Effort: a.Effort}, ""
 	}
-	as := autoSettings(set, prov, a.Model)
+	as, prov := c.settings, c.provider
 	p = auto.Rules(as, in)
 	// The run's model holds while the agent's provider offers it: one of
 	// another provider (the agent moved during the run) is not sent to
@@ -204,6 +203,6 @@ func (s *Service) PickRun(ctx context.Context, a *sherlock.Agent, in auto.RunInp
 			p.Model = runModel
 		}
 	}
-	a.Model, a.Price, a.Effort, a.Auto, a.PickBy, a.PickWhy = p.Model, priceOf(p.Model, prov), p.Effort, nil, p.By, p.Why
+	a.Model, a.Price, a.Effort, a.PickBy, a.PickWhy = p.Model, priceOf(p.Model, prov), p.Effort, p.By, p.Why
 	return p, movedFrom
 }

@@ -207,3 +207,35 @@ func TestAfterAProviderMoveAutoTakesTheNewProvidersModel(t *testing.T) {
 		t.Fatalf("a run's later step after the move: %+v %q", p, moved)
 	}
 }
+
+// ai#11, jobs#8, cmd-221b#5: a job's step is picked from the settings
+// its agent was resolved with, not from a second read: a save between
+// the two that turns Auto off leaves no classifier on the agent, and one
+// that moves the agent to another provider gives the step no model of
+// that provider while its client reaches the old one.
+func TestPickRunUsesTheSettingsTheAgentWasResolvedWith(t *testing.T) {
+	w := setup(t, nil)
+	ctx := context.Background()
+	gateway(t, w)
+	if err := w.ai.SaveAgent(ctx, Auditor, AgentChange{AgentSettings: AgentSettings{Effort: auto.Auto, Model: auto.Auto}}); err != nil {
+		t.Fatal(err)
+	}
+	in := auto.RunInput{Trigger: "schedule", Kind: "nightly-audit", CasePriority: -1}
+	a, _ := w.ai.Agent(Auditor, sherlock.Question{})
+	if err := w.ai.SaveAgent(ctx, Auditor, AgentChange{AgentSettings: AgentSettings{Effort: auto.High}}); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := w.ai.PickRun(ctx, &a, in, "", false); a.Auto != nil || p.By != auto.ByRules || a.Model != auto.Sonnet || a.Effort != auto.Medium {
+		t.Fatalf("Auto turned off between resolve and PickRun: %+v, the agent on %s at %q, Auto left %v", p, a.Model, a.Effort, a.Auto != nil)
+	}
+	if err := w.ai.SaveAgent(ctx, Auditor, AgentChange{AgentSettings: AgentSettings{Effort: auto.Auto, Model: auto.Auto}}); err != nil {
+		t.Fatal(err)
+	}
+	a, _ = w.ai.Agent(Auditor, sherlock.Question{})
+	if err := w.ai.SaveAgent(ctx, Auditor, AgentChange{AgentSettings: AgentSettings{Provider: "gw", Effort: auto.Auto, Model: auto.Auto}}); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := w.ai.PickRun(ctx, &a, in, "", false); a.Model != auto.Sonnet || a.Provider != DefaultProvider || p.Model != auto.Sonnet {
+		t.Fatalf("moved to gw between resolve and PickRun: %+v, the agent on %s with %s", p, a.Provider, a.Model)
+	}
+}
