@@ -1067,7 +1067,14 @@ func (s *Store) apply(c Card, by Approver) {
 	var results []Result
 	state, reason := Applied, ""
 	for i, a := range c.Actions {
-		r, err := s.executor(a.Kind).Apply(ctx, c, i, by)
+		var r Result
+		var err error
+		if e := s.executor(a.Kind); e == nil {
+			// Gone since the re-check (cards#11): fail cleanly.
+			err = fmt.Errorf("Watson does not run %q on this console", a.Kind)
+		} else {
+			r, err = e.Apply(ctx, c, i, by)
+		}
 		r.Action, r.At = i, s.now()
 		r.Summary, r.Detail = clean(r.Summary, MaxText), clean(r.Detail, 4*MaxText)
 		if err != nil {
@@ -1234,6 +1241,13 @@ func (s *Store) recheckOf(ctx context.Context, c Card) Recheck {
 		rc.Checked = append(rc.Checked, upper(conditionText(c.Condition))+": it still does.")
 	}
 	for i, a := range c.Actions {
+		e := s.executor(a.Kind)
+		if e == nil {
+			// Its kind is not run here: toolbox SSH or Automation turned off
+			// since it was proposed, or a card restored from another console
+			// (cards#11).
+			return fail("Watson does not run %q on this console, so action %d cannot be checked or run here; reject this card.", a.Kind, i+1)
+		}
 		var was Plan
 		if i < len(c.Plans) {
 			was = c.Plans[i]
@@ -1246,7 +1260,7 @@ func (s *Store) recheckOf(ctx context.Context, c Card) Recheck {
 			return fail("Watson could not read what action %d acts on when it was proposed (%s), so it cannot tell whether that changed since. Reject this card; the agent proposes it again.", i+1, strings.TrimSuffix(why, "."))
 		}
 		dctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		now, err := s.executor(a.Kind).Describe(withRequester(dctx, c.Requester), c.Cluster, a)
+		now, err := e.Describe(withRequester(dctx, c.Requester), c.Cluster, a)
 		cancel()
 		if err != nil {
 			return fail("Watson could not read what action %d acts on now: %v. Try again in a moment.", i+1, err)

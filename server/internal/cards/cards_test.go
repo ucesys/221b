@@ -625,3 +625,31 @@ func TestAProposalWithANULOrInvalidUTF8BecomesACard(t *testing.T) {
 		t.Fatalf("arguments with a NUL byte: %v", err)
 	}
 }
+
+// A card whose kind of action this console does not run (toolbox SSH
+// turned off since, a restored card) is refused cleanly on Approve and
+// Check again, never with a panic (cards#11).
+func TestACardThisConsoleCannotRunIsRefusedCleanly(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	w.fire("pod:shop/web-7f9", true)
+	id, err := w.st.Propose(ctx, restart("dev-1", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.st.Wait()
+	// The console restarts without that kind of action.
+	st := New(Options{Backend: w.backend, Now: w.clock.Now, Condition: func(context.Context, string, Condition) (bool, string, error) { return true, "", nil }})
+	c, err := st.Recheck(ctx, id, Person{Key: "sam", Name: "Sam"})
+	if err != nil || c.Recheck == nil || c.Recheck.OK || !strings.Contains(c.Recheck.Why, `does not run "kubectl"`) {
+		t.Fatalf("Check again: %v %+v", err, c.Recheck)
+	}
+	admin := person("root")
+	admin.Admin = true
+	if _, err := st.Approve(ctx, id, admin, ""); !errors.Is(err, ErrStale) || !strings.Contains(err.Error(), "reject this card") {
+		t.Fatalf("Approve: %v", err)
+	}
+	if c, _ := st.Get(ctx, id); c.State != Queued {
+		t.Fatalf("it is %s", c.State)
+	}
+}
