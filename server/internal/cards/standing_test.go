@@ -2,10 +2,14 @@ package cards
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ucesys/221b/server/internal/kv"
 )
 
 func restartClass() Standing {
@@ -129,5 +133,70 @@ func TestWhatAStandingApprovalCovers(t *testing.T) {
 	}
 	if ok, _ := st.Matches(Card{Proposal: Proposal{Agent: "auditor", Cluster: "dev-1", Condition: Condition{Kind: ConditionAlert}}}, ClusterInfo{}); ok {
 		t.Error("covered another agent")
+	}
+}
+
+// microseconds keeps the standing approvals' times as the database does,
+// to the microsecond (approval_policies.applied_times).
+type microseconds struct{ kv.Backend }
+
+func (m microseconds) SaveKey(ctx context.Context, key string, b []byte, version string) (string, error) {
+	if key == StandingKey {
+		var rec standingRecord
+		if err := json.Unmarshal(b, &rec); err == nil {
+			for i := range rec.Standing {
+				for j, t := range rec.Standing[i].Applied {
+					rec.Standing[i].Applied[j] = t.Truncate(time.Microsecond)
+				}
+			}
+			b, _ = json.Marshal(rec)
+		}
+	}
+	return m.Backend.SaveKey(ctx, key, b, version)
+}
+
+// A standing approval that took its slot and then did not approve gives
+// the slot back, also where its times are kept to the microsecond
+// (cards#5).
+func TestAStandingApprovalThatFailsGivesItsSlotBack(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	if os.Getenv("TEST_STORE") != "database" {
+		w.backend = microseconds{w.backend}
+		w.st = w.open()
+	}
+	w.clock.add(123456789 * time.Nanosecond)
+	w.fire("pod:shop/web-7f9", true)
+	class := restartClass()
+	class.PerHour = 1
+	if _, err := w.st.SaveStanding(ctx, class, Person{Key: "root", Name: "Root"}, RunAs{User: "root"}); err != nil {
+		t.Fatal(err)
+	}
+	// What the first acts on could not be read: its re-check fails.
+	w.exec.mu.Lock()
+	w.exec.unread = errors.New("forbidden")
+	w.exec.mu.Unlock()
+	first, err := w.st.Propose(ctx, restart("dev-1", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.st.Wait()
+	waitState(t, w.st, first, Queued)
+	w.exec.mu.Lock()
+	w.exec.unread = nil
+	w.exec.mu.Unlock()
+	w.clock.add(time.Minute + 987654321*time.Nanosecond)
+	second, err := w.st.Propose(ctx, restart("dev-1", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.st.Wait()
+	c := waitState(t, w.st, second, Applied)
+	if c.Standing == "" {
+		t.Fatalf("not by the standing approval: %+v", c)
+	}
+	list, _ := w.st.Standings(ctx)
+	if len(list) != 1 || len(list[0].Applied) != 1 {
+		t.Fatalf("its slots: %+v", list)
 	}
 }

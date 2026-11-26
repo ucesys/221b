@@ -155,6 +155,8 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **A newer pgvector or pg_trgm in the database's image takes effect** (KN-51, deploy-cut-3): an extension, once made, stayed at the version it was made with, since nothing ran `ALTER EXTENSION … UPDATE`; a later image's pgvector would have run its new library under the old SQL definitions. `extensions.sh` now brings both to the image's versions whenever it runs on the primary.
 - **The database's scripts sign in as the superuser the chart names** (deploy-cut-4): `post-bootstrap.sh` and `extensions.sh` used `${PATRONI_SUPERUSER_USERNAME:-postgres}`, which is always `postgres` there, since Patroni takes the `PATRONI_` variables out of its environment before it runs a script. They now use `PGUSER`, which the chart sets to the same name. Nothing changes for the chart's database, whose superuser is `postgres`.
 
+- **A standing approval that did not approve gives its hour's slot back** (WC-13, cards#5). It took the slot, and when the card's re-check failed it looked the slot up by its exact time, in nanoseconds, while the database keeps microseconds: the slot was never found, so each failed attempt used up one of its approvals an hour, and the audit log said it had approved as many. Its times are now kept to the microsecond.
+
 ### Security
 
 - **A password under a secret-named parent key no longer reaches the Claude API** (P5-03, scrub#10): in `auth:\n  rootPassword: …` (a chart's values in a ConfigMap) and `{"auth": {"password": "…"}}` (a JSON log line) the scrubber took the child key, or the `{`, for the parent's value and kept the password. A pair's value now stays on its key's line and is no object, so the inner pair is scrubbed on its own.
