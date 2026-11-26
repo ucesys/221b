@@ -1,6 +1,7 @@
 package knowledge
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -89,5 +90,52 @@ func TestAPageRequestKeepsWhatChangedWhileItDrafted(t *testing.T) {
 	}
 	if st := m.Items[itemKey(AddedSourceID, "target.md")]; st == nil || len(st.Pages) != 1 {
 		t.Fatalf("the page drafted is not recorded: %+v", st)
+	}
+}
+
+// ctxModel is the fixture's Mycroft answering as a provider's stream does:
+// a request whose context ends fails.
+type ctxModel struct{ *model }
+
+func (m ctxModel) CompleteMeasured(ctx context.Context, agent string, who audit.Who, cluster, label, system, text string) (Completion, error) {
+	c, err := m.model.CompleteMeasured(ctx, agent, who, cluster, label, system, text)
+	if ctx.Err() != nil {
+		return Completion{Model: c.Model, In: c.In, CostUSD: c.CostUSD}, ctx.Err()
+	}
+	return c, err
+}
+
+// knowledge#11: a page request goes on when the browser or a proxy goes
+// away (its request's context ends): the tokens spent are not lost, and
+// its run waits for review.
+func TestAPageRequestOutlivesItsRequest(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.s.Add(ctx, admin, AddInput{Kind: AddDocument, Name: "guide.md", Data: []byte("# Guide\n\nHow the shop's queue drains.")}); err != nil {
+		t.Fatal(err)
+	}
+	f.s.Wait()
+	f.s.o.Model = ctxModel{f.model}
+	waiting, _ := f.s.Waiting(ctx, admin)
+	started, release := holdOn(f, "added:guide.md")
+	rctx, cancel := context.WithCancel(ctx)
+	done := make(chan PageRequestResult, 1)
+	go func() {
+		out, _ := f.s.WritePage(rctx, admin, AddedSourceID, "guide.md")
+		done <- out
+	}()
+	wait(t, started, "the page request's draft")
+	cancel()
+	close(release)
+	var out PageRequestResult
+	select {
+	case out = <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the page request did not end")
+	}
+	if out.Pages != 1 || out.Run == "" {
+		t.Fatalf("a page request whose browser went away: %+v", out)
+	}
+	if n, _ := f.s.Waiting(ctx, admin); n != waiting+1 {
+		t.Fatalf("%d runs wait for review, %d before", n, waiting)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/ucesys/221b/server/internal/audit"
 )
@@ -55,6 +56,10 @@ func drafted(before, m, cur *Manifest) {
 	}
 }
 
+// pageRequestTimeout bounds a page request, which goes on when the
+// request that asked for it ends.
+const pageRequestTimeout = 30 * time.Minute
+
 // ActionPageRequest is a person's request that Mycroft write pages from
 // an item (KN-59).
 const ActionPageRequest = "knowledge.page.request"
@@ -81,6 +86,11 @@ func (s *Service) WritePage(ctx context.Context, c Caller, source, id string) (P
 	if s.o.Model == nil {
 		return PageRequestResult{}, invalid("Mycroft has no model here: no page is written")
 	}
+	// Mycroft's answers, the run and the manifest outlive the request: a
+	// browser closed or a proxy's read timeout would lose the run after
+	// its tokens were spent (knowledge#11).
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pageRequestTimeout)
+	defer cancel()
 	set, err := s.Settings(ctx)
 	if err != nil {
 		return PageRequestResult{}, err
