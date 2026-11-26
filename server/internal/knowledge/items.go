@@ -533,6 +533,9 @@ type ItemDetail struct {
 	// Provenance says the pages are as the manifest records them: every
 	// page Mycroft drafted from an item, kept as the item's pages.
 	Provenance bool `json:"provenance"`
+	// PageRequest is the last page asked of Mycroft from it since the
+	// console started: being written, or how it ended (web-api-out-3).
+	PageRequest *PageRequestResult `json:"pageRequest,omitempty"`
 }
 
 // heldUnder is the source whose items hold an item listed under source.
@@ -572,6 +575,9 @@ func (s *Service) Item(ctx context.Context, c Caller, source, id string) (ItemDe
 		return ItemDetail{}, wrapf(ErrNotFound, "no item %q in %q", id, source)
 	}
 	d := ItemDetail{Item: *found, Excerpts: []string{}, Pages: []PageBrief{}, Provenance: true}
+	if r, ok := s.pages.of(source, id); ok {
+		d.PageRequest = &r
+	}
 	if found.key == "" {
 		return d, nil
 	}

@@ -872,17 +872,30 @@ export interface ItemDetail {
   pages: PageBrief[]
   /** Whether the wiki records which pages drew on the item. */
   provenance: boolean
+  /** The last page asked of Mycroft from it since the console started: being written, or how it ended (web-api-out-3). */
+  pageRequest?: PageRequestResult
 }
 
 export const fetchItemDetail = (source: string, id: string) => call<ItemDetail>(base + 'items/detail?source=' + enc(source) + '&id=' + enc(id))
-/** What asking Mycroft for a page from an item did (KN-59). */
+/** A page asked of Mycroft from an item (KN-59): being written, then done, with the run that waits for review if any, or failed, saying why (web-api-out-3). */
 export interface PageRequestResult {
+  source: string
+  id: string
+  title?: string
+  state: 'writing' | 'done' | 'failed'
+  started: string
+  finished?: string
   run?: string
   pages: number
   text: string
 }
-/** Has Mycroft write the wiki's pages from one item, whatever its source's trust (KN-59): they wait for review. */
+/**
+ * Has Mycroft write the wiki's pages from one item, whatever its source's trust (KN-59): they wait for review. It answers at once (202), Mycroft
+ * drafting in the background; asked again while it writes, it answers the request under way (web-api-out-3).
+ */
 export const writePage = (source: string, id: string) => call<PageRequestResult>(base + 'items/page', post({ source, id }))
+/** How the page asked of Mycroft from an item goes (web-api-out-3); 404 when the console that leads knows of none. */
+export const fetchPageRequest = (source: string, id: string) => call<PageRequestResult>(base + 'items/page?source=' + enc(source) + '&id=' + enc(id), {}, true)
 
 export interface ExcludeResult {
   exclusion: Exclusion

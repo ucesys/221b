@@ -56,14 +56,9 @@ func TestAPageRequestKeepsWhatChangedWhileItDrafted(t *testing.T) {
 		f.s.Wait()
 	}
 	started, release := holdOn(f, "added:target.md")
-	done := make(chan PageRequestResult, 1)
-	go func() {
-		out, err := f.s.WritePage(ctx, admin, AddedSourceID, "target.md")
-		if err != nil {
-			t.Error(err)
-		}
-		done <- out
-	}()
+	if _, err := f.s.WritePage(ctx, admin, AddedSourceID, "target.md"); err != nil {
+		t.Fatal(err)
+	}
 	wait(t, started, "the page request's draft")
 	if _, err := f.s.RemoveUpload(ctx, admin, AddedSourceID, "vendor.md"); err != nil {
 		t.Fatal(err)
@@ -72,14 +67,9 @@ func TestAPageRequestKeepsWhatChangedWhileItDrafted(t *testing.T) {
 		t.Fatal(err)
 	}
 	close(release)
-	var out PageRequestResult
-	select {
-	case out = <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the page request did not end")
-	}
-	if out.Pages != 1 {
-		t.Fatalf("the page request: %+v", out)
+	f.s.Wait()
+	if out, err := f.s.PageRequest(admin, AddedSourceID, "target.md"); err != nil || out.Pages != 1 {
+		t.Fatalf("the page request: %+v, %v", out, err)
 	}
 	f.s.mu.RLock()
 	defer f.s.mu.RUnlock()
@@ -120,21 +110,15 @@ func TestAPageRequestOutlivesItsRequest(t *testing.T) {
 	waiting, _ := f.s.Waiting(ctx, admin)
 	started, release := holdOn(f, "added:guide.md")
 	rctx, cancel := context.WithCancel(ctx)
-	done := make(chan PageRequestResult, 1)
-	go func() {
-		out, _ := f.s.WritePage(rctx, admin, AddedSourceID, "guide.md")
-		done <- out
-	}()
+	if _, err := f.s.WritePage(rctx, admin, AddedSourceID, "guide.md"); err != nil {
+		t.Fatal(err)
+	}
 	wait(t, started, "the page request's draft")
 	cancel()
 	close(release)
-	var out PageRequestResult
-	select {
-	case out = <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the page request did not end")
-	}
-	if out.Pages != 1 || out.Run == "" {
+	f.s.Wait()
+	out, err := f.s.PageRequest(admin, AddedSourceID, "guide.md")
+	if err != nil || out.Pages != 1 || out.Run == "" {
 		t.Fatalf("a page request whose browser went away: %+v", out)
 	}
 	if n, _ := f.s.Waiting(ctx, admin); n != waiting+1 {
@@ -323,9 +307,7 @@ func TestAPageRequestFromACorrectionKeepsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.s.Wait()
-	if _, err := f.s.WritePage(ctx, admin, AddedSourceID, res.Correction.ID); err != nil {
-		t.Fatal(err)
-	}
+	askPage(t, f, admin, AddedSourceID, res.Correction.ID)
 	calls := f.model.calls()
 	if last := calls[len(calls)-1]; !strings.Contains(last, "Pages you must change") || !strings.Contains(last, `kind="correction"`) {
 		t.Fatalf("the page request from a correction: %s", last)

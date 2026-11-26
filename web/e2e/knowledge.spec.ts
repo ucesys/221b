@@ -273,6 +273,19 @@ test('Administration › AI › Knowledge › Uploaded documents with a store: a
     await expect.poll(async () => (await cluster.auditLog()).some((r) => r.action === 'knowledge.add'), { timeout: 15_000 }).toBe(true)
     expect(JSON.stringify(await cluster.auditLog())).not.toContain('e2e-hunter2-secret-value')
 
+    // Write a page from it (KN-59): the answer comes at once (202), Mycroft
+    // drafting in the background, and the item's drawer follows the draft
+    // until it is done (web-api-out-3).
+    await expect.poll(async () => (JSON.parse((await api('/api/v1/knowledge/status')).body) as { running?: boolean }).running ?? false, { timeout: 60_000 }).toBe(false)
+    await items.filter({ hasText: 'E2E zephyr backups' }).getByTestId('sources-item-open').click()
+    const drawer = page.getByTestId('sources-item-drawer')
+    const asked = page.waitForResponse((r) => r.url().endsWith('/api/v1/knowledge/items/page') && r.request().method() === 'POST')
+    await drawer.getByTestId('sources-item-write-page').click()
+    expect((await asked).status()).toBe(202)
+    const written = drawer.getByTestId('sources-item-write-result')
+    await expect(written).toHaveAttribute('data-state', 'done', { timeout: 60_000 })
+    await expect(written).toContainText(/wait for review|nothing to add/)
+
     // Removed again, item by item, in Administration › AI › Knowledge: final, and said so.
     await page.goto('/#/admin/ai/knowledge/added')
     for (const [tab, title] of [

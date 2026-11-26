@@ -56,6 +56,7 @@ func (s *Service) Handler(caller func(*http.Request) (Caller, bool)) http.Handle
 	route("PUT embeddings", h.putEmbeddings)
 	route("PUT sources/{id}/index", h.putSourceIndex)
 	route("POST items/page", h.postItemPage)
+	route("GET items/page", h.getItemPage)
 	route("POST evaluate", h.postEvaluate)
 	route("POST sources", h.postSource)
 	route("PUT sources/{id}", h.putSource)
@@ -216,7 +217,21 @@ func (h *handler) postItemPage(w http.ResponseWriter, r *http.Request, c Caller)
 	if !decode(w, r, maxBody, &in) {
 		return
 	}
+	// Mycroft drafts in the background: the answer comes at once, the
+	// draft being written (web-api-out-3).
 	res, err := h.s.WritePage(r.Context(), c, in.Source, in.ID)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, res)
+}
+
+// getItemPage says how the page asked of Mycroft from an item goes
+// (web-api-out-3).
+func (h *handler) getItemPage(w http.ResponseWriter, r *http.Request, c Caller) {
+	q := r.URL.Query()
+	res, err := h.s.PageRequest(c, q.Get("source"), q.Get("id"))
 	if err != nil {
 		fail(w, err)
 		return

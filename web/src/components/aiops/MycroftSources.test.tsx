@@ -1,8 +1,8 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { itemsUrl, type ItemsPage, type SourceItem, type SourcesView } from '../../api/knowledge'
 import { fmtTs } from '../../lib/format'
-import { lastSyncedText, MycroftSources } from './MycroftSources'
+import { lastSyncedText, MycroftSources, PAGE_POLL_MS } from './MycroftSources'
 import { MYCROFT_TABLE_MIN } from './mycroftTable'
 
 // AIOps › Mycroft › Sources (0.12.1): one row a source since
@@ -94,6 +94,7 @@ describe('AIOps › Mycroft › Sources', () => {
   afterEach(() => {
     cleanup()
     vi.unstubAllGlobals()
+    vi.useRealTimers()
   })
 
   it('lists one row a source: its kind, its items, on or off, and its last sync; a row opens the source', async () => {
@@ -201,7 +202,8 @@ describe('AIOps › Mycroft › Sources', () => {
   it('asks Mycroft for a page from an item, whatever its source’s trust (KN-59)', async () => {
     stub({
       detail: () => ({ item: site, excerpts: ['First part.'], excerptCount: 1, pages: [], provenance: true }),
-      items: (_u, init) => (init?.method === 'POST' ? { run: 'r-1', pages: 1, text: '1 page change waits for review in AIOps › Inbox (run r-1).' } : page()),
+      items: (_u, init) =>
+        init?.method === 'POST' ? { source: 'vendor', id: '/blog/old.html', state: 'done', started: '2026-11-26T10:00:00Z', run: 'r-1', pages: 1, text: '1 page change waits for review in AIOps › Inbox (run r-1).' } : page(),
     })
     render(<MycroftSources open="vendor" />)
     fireEvent.click(within((await screen.findAllByTestId('sources-item'))[0]!).getByTestId('sources-item-open'))
@@ -211,6 +213,62 @@ describe('AIOps › Mycroft › Sources', () => {
     const sent = calls.find((c) => c.url === '/api/v1/knowledge/items/page')
     expect(sent?.init?.method).toBe('POST')
     expect(JSON.parse(String(sent?.init?.body))).toEqual({ source: 'vendor', id: '/blog/old.html' })
+  })
+
+  it('answers at once, says the page is being written and where it will appear, and follows it until it is done (web-api-out-3)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const asked = { source: 'vendor', id: '/blog/old.html', title: 'Old post', started: '2026-11-26T10:00:00Z', pages: 0 }
+    const writing = { ...asked, state: 'writing', text: 'Mycroft is writing pages from it. They will wait for review in AIOps › Inbox, as wiki changes; this says when they do.' }
+    let reads = 0
+    stub({
+      detail: () => ({ item: site, excerpts: ['First part.'], excerptCount: 1, pages: [], provenance: true }),
+      items: (u, init) => {
+        if (init?.method === 'POST') return new Response(JSON.stringify(writing), { status: 202 })
+        if (u.includes('items/page?')) {
+          reads++
+          return reads < 2 ? writing : { ...asked, state: 'done', run: 'r-2', pages: 1, finished: '2026-11-26T10:02:00Z', text: '1 page change waits for review in AIOps › Inbox (run r-2).' }
+        }
+        return page()
+      },
+    })
+    render(<MycroftSources open="vendor" />)
+    fireEvent.click(within((await screen.findAllByTestId('sources-item'))[0]!).getByTestId('sources-item-open'))
+    const drawer = await screen.findByTestId('sources-item-drawer')
+    fireEvent.click(await within(drawer).findByTestId('sources-item-write-page'))
+    const result = await within(drawer).findByTestId('sources-item-write-result')
+    expect(result.dataset.state).toBe('writing')
+    expect(result.textContent).toContain('wait for review in AIOps › Inbox')
+    expect(within(drawer).getByTestId('sources-item-write-inbox').getAttribute('href')).toBe('#/aiops/inbox')
+    // A second press is not offered while Mycroft writes.
+    expect(within(drawer).getByTestId('sources-item-write-page')).toHaveProperty('disabled', true)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(PAGE_POLL_MS)
+    })
+    expect(within(drawer).getByTestId('sources-item-write-result').dataset.state).toBe('writing')
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(PAGE_POLL_MS)
+    })
+    await waitFor(() => expect(within(drawer).getByTestId('sources-item-write-result').dataset.state).toBe('done'))
+    expect(within(drawer).getByTestId('sources-item-write-run').getAttribute('href')).toBe('#/aiops/inbox/knowledge/r-2')
+    expect(within(drawer).getByTestId('sources-item-write-page')).toHaveProperty('disabled', false)
+    expect(calls.filter((c) => c.url === '/api/v1/knowledge/items/page' && c.init?.method === 'POST')).toHaveLength(1)
+    // Done, it is read no more.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(PAGE_POLL_MS * 3)
+    })
+    expect(reads).toBe(2)
+  })
+
+  it('shows, when an item is opened again, why the page asked from it failed (web-api-out-3)', async () => {
+    const failed = { source: 'vendor', id: '/blog/old.html', state: 'failed', started: '2026-11-26T10:00:00Z', finished: '2026-11-26T10:01:00Z', pages: 0, text: 'Mycroft wrote no page: the provider does not answer' }
+    stub({ detail: () => ({ item: site, excerpts: ['First part.'], excerptCount: 1, pages: [], provenance: true, pageRequest: failed }) })
+    render(<MycroftSources open="vendor" />)
+    fireEvent.click(within((await screen.findAllByTestId('sources-item'))[0]!).getByTestId('sources-item-open'))
+    const drawer = await screen.findByTestId('sources-item-drawer')
+    const result = await within(drawer).findByTestId('sources-item-write-result')
+    expect(result.textContent).toContain('Mycroft wrote no page: the provider does not answer')
+    expect(result.dataset.tone).toBe('err')
+    expect(within(drawer).getByTestId('sources-item-write-page')).toHaveProperty('disabled', false)
   })
 
   it('says a source that is no longer there is gone, not empty (web-api-cut-9)', async () => {

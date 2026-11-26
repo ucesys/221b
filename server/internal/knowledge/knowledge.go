@@ -266,8 +266,11 @@ type Service struct {
 	manifestMu sync.Mutex
 	// syncMu lets one sync run at a time; syncing says one runs.
 	syncMu sync.Mutex
-	// bg counts the first reads running in the background.
-	bg      sync.WaitGroup
+	// bg counts the first reads running in the background, and the
+	// page requests Mycroft drafts.
+	bg sync.WaitGroup
+	// pages are the page requests asked of Mycroft (web-api-out-3).
+	pages   pageRequests
 	syncing atomic.Bool
 	runSeq  atomic.Int64
 

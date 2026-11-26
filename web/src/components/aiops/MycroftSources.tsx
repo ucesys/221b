@@ -40,6 +40,7 @@ import {
   documentTrustOptions,
   excludeItems,
   fetchItemDetail,
+  fetchPageRequest,
   writePage,
   fetchItems,
   fetchSources,
@@ -56,13 +57,14 @@ import {
   type ItemsPage,
   type ItemStateName,
   type PageBrief,
+  type PageRequestResult,
   type SourceItem,
   type SourceSummary,
   type SourcesView,
   type TrustLevel,
 } from '../../api/knowledge'
 import { fmtTs, nWord } from '../../lib/format'
-import { aiHref } from '../../lib/router'
+import { aiHref, aiopsHref } from '../../lib/router'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { Drawer } from '../Drawer'
 import { Select } from '../Select'
@@ -598,37 +600,76 @@ function ExcludeDialog({ it, onCancel, onDone }: { it: SourceItem; onCancel: () 
   )
 }
 
+/** How often the drawer asks how a page request goes while Mycroft writes. */
+export const PAGE_POLL_MS = 3000
+
+/** A page request the console that leads no longer knows of. */
+const PAGE_REQUEST_LOST = 'The console no longer knows of this request: it restarted, or another one leads now. Look in AIOps › Inbox for its wiki changes, or ask again.'
+
 /** An item's details: its excerpts, the pages that drew on it, and the original. */
 function ItemDrawer({ it, mayWrite, onClose }: { it: SourceItem; mayWrite?: boolean; onClose: () => void }) {
   const [d, setD] = useState<ItemDetail | null>(null)
   const [error, setError] = useState('')
-  // A page asked of Mycroft from the item (KN-59), and what it did.
-  const [writing, setWriting] = useState(false)
-  const [written, setWritten] = useState('')
+  // A page asked of Mycroft from the item (KN-59): the server answers at
+  // once and Mycroft drafts in the background, so the drawer follows the
+  // request until it is done or failed (web-api-out-3).
+  const [req, setReq] = useState<PageRequestResult | null>(null)
+  const [asking, setAsking] = useState(false)
+  const [askError, setAskError] = useState('')
+  const [reload, setReload] = useState(0)
+  const writing = asking || req?.state === 'writing'
   const ask = () => {
-    setWriting(true)
-    setWritten('')
+    setAsking(true)
+    setAskError('')
     writePage(it.source, it.id).then(
       (r) => {
-        setWriting(false)
-        setWritten(r.text)
+        setAsking(false)
+        setReq(r)
       },
       (e: unknown) => {
-        setWriting(false)
-        setWritten(errorText(e))
+        setAsking(false)
+        setAskError(errorText(e))
       },
     )
   }
   useEffect(() => {
     let stop = false
     fetchItemDetail(it.source, it.id).then(
-      (x) => !stop && setD(x),
+      (x) => {
+        if (stop) return
+        setD(x)
+        if (x.pageRequest) setReq(x.pageRequest)
+      },
       (e: unknown) => !stop && setError(errorText(e)),
     )
     return () => {
       stop = true
     }
-  }, [it.source, it.id])
+  }, [it.source, it.id, reload])
+  useEffect(() => {
+    if (req?.state !== 'writing') return
+    let stop = false
+    const t = window.setTimeout(() => {
+      fetchPageRequest(it.source, it.id).then(
+        (r) => {
+          if (stop) return
+          setReq(r)
+          // Its pages are the item's now.
+          if (r.state === 'done' && r.pages > 0) setReload((n) => n + 1)
+        },
+        (e: unknown) => {
+          if (stop) return
+          // The console that leads knows of none: it restarted, or another leads.
+          if (e instanceof CallError && e.status === 404) setReq({ ...req, state: 'failed', text: PAGE_REQUEST_LOST })
+          else setReq({ ...req })
+        },
+      )
+    }, PAGE_POLL_MS)
+    return () => {
+      stop = true
+      window.clearTimeout(t)
+    }
+  }, [req, it.source, it.id])
   const url = d?.item.url ?? it.url
   return (
     <Drawer label="Source item" kicker={`${it.sourceName} · ${ITEM_TYPE_LABEL[it.type] ?? it.type}`} title={it.title || it.id} copy={false} onClose={onClose} width={760} testId="sources-item-drawer">
@@ -682,10 +723,25 @@ function ItemDrawer({ it, mayWrite, onClose }: { it: SourceItem; mayWrite?: bool
                 <button className="rk-btn" disabled={writing} onClick={ask} data-testid="sources-item-write-page">
                   {writing ? 'Mycroft is writing…' : 'Write a page from it'}
                 </button>
-                <span className="rk-fhint">Mycroft writes pages from a source of high trust by itself; from this item on request. The pages wait for review in AIOps › Inbox.</span>
-                {written && (
-                  <span className="rk-t" style={{ fontSize: 12 }} role="status" data-testid="sources-item-write-result">
-                    {written}
+                <span className="rk-fhint">Mycroft writes pages from a source of high trust by itself; from this item on request. The pages wait for review in AIOps › Inbox, as wiki changes.</span>
+                {req && (
+                  <span className="rk-t" data-tone={req.state === 'failed' ? 'err' : undefined} style={{ fontSize: 12 }} role="status" data-state={req.state} data-testid="sources-item-write-result">
+                    {req.text}{' '}
+                    {req.state === 'writing' && (
+                      <a className="rk-link" href={aiopsHref('inbox')} data-testid="sources-item-write-inbox">
+                        AIOps › Inbox
+                      </a>
+                    )}
+                    {req.state === 'done' && req.run && (
+                      <a className="rk-link" href={aiopsHref('inbox', ['knowledge', req.run])} data-testid="sources-item-write-run">
+                        Review the wiki changes
+                      </a>
+                    )}
+                  </span>
+                )}
+                {askError && (
+                  <span className="rk-t" data-tone="err" style={{ fontSize: 12 }} role="alert" data-testid="sources-item-write-error">
+                    {askError}
                   </span>
                 )}
               </section>
