@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { BindingRow, RoleRow, SARow } from '../api/types'
-import { canI, canICommand, canIListCommand, check, grantsOf, identities, isSystem, roleIndex, ruleAllows, summary, whoCan } from './rbac'
+import { canI, canICommand, canIListCommand, check, grantsOf, identities, isSystem, roleIndex, ruleAllows, rulesCover, summary, whoCan } from './rbac'
 
 const src = { kind: 'manual' as const }
 const role = (name: string, rules: RoleRow['rules'], namespace?: string): RoleRow => ({
@@ -102,6 +102,15 @@ describe('rbac', () => {
     expect(ids.find((i) => i.key === 'Group:system:serviceaccounts')!.system).toBe(false)
     expect(isSystem('User', 'system:anonymous', undefined, [mine])).toBe(false)
     expect(isSystem('User', 'system:kube-scheduler', undefined, [{ ...own, source: def }])).toBe(true)
+  })
+
+  // web-lib-cut-26: Kubernetes never lets a named rule create the resource.
+  it('lets a rule limited to names create nothing but a subresource of them', () => {
+    const named = { apiGroups: [''], resources: ['configmaps', 'pods/exec'], verbs: ['create', 'update'], resourceNames: ['app'] }
+    expect(rulesCover([named], { verb: 'create', group: '', resource: 'configmaps' })).toBeNull()
+    expect(rulesCover([named], { verb: 'update', group: '', resource: 'configmaps' })).toEqual(['app'])
+    expect(rulesCover([named], { verb: 'create', group: '', resource: 'pods', sub: 'exec' })).toEqual(['app'])
+    expect(ruleAllows(named, { verb: 'create', group: '', resource: 'configmaps', name: 'app' })).toBe(false)
   })
 
   it('writes the kubectl command that checks an answer', () => {

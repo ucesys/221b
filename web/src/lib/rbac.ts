@@ -74,6 +74,8 @@ function resourceMatches(rules: string[] | undefined, resource: string, sub?: st
 export function ruleCovers(r: RBACRule, q: Request): string[] | null {
   if (r.nonResourceURLs?.length && !r.resources?.length) return null
   if (!has(r.verbs, q.verb) || !has(r.apiGroups, q.group) || !resourceMatches(r.resources, q.resource, q.sub)) return null
+  // A create of the resource itself, or a deletecollection, carries no name when it is decided, so a rule limited to names allows neither (web-lib-cut-26).
+  if (r.resourceNames?.length && ((q.verb === 'create' && !q.sub) || q.verb === 'deletecollection')) return null
   return r.resourceNames ?? []
 }
 

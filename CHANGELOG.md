@@ -378,6 +378,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **A node whose memory requests pass allocatable says none is left** (web-lib-cut-22): it read *Less than -3% of memory is left for new requests.*
 - **The home page's Pods bar leaves out completed pods** (web-lib-cut-24): a cluster with many finished Jobs' pods showed its pod slots nearly full, though a completed pod takes no slot.
 - **The Permissions page shows the full SuperAdmin's reads** (RB-44, web-lib-cut-25): a rule with every verb (`*`) was listed under Write only, so the matrix's Read view showed the full SuperAdmin reading nothing.
+- **A rule limited to named objects no longer shows as allowing create** (P4-03, web-lib-cut-26): the Access tab's matrix and Who can, and Sherlock's who-can, showed `create` on a rule with `resourceNames` as allowed for those names, though the API server never allows it (the name is not known when it decides), nor a `deletecollection`.
 
 ### Security
 

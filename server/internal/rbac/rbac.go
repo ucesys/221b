@@ -45,7 +45,19 @@ func RuleCovers(r rbacv1.PolicyRule, q Request) (ok bool, names []string) {
 	if !has(r.Verbs, q.Verb) || !has(r.APIGroups, q.Group) || !resourceMatches(r.Resources, q.Resource, q.Subresource) {
 		return false, nil
 	}
+	if len(r.ResourceNames) > 0 && unnamed(q) {
+		return false, nil
+	}
 	return true, r.ResourceNames
+}
+
+// unnamed says whether a request carries no object's name when the API
+// server authorizes it, so a rule limited to names never allows it: a
+// create of the resource itself (its name is in the body) and a
+// deletecollection (web-lib-cut-26). A create of a subresource, such as
+// pods/exec, names its object.
+func unnamed(q Request) bool {
+	return (q.Verb == "create" && q.Subresource == "") || q.Verb == "deletecollection"
 }
 
 // RolesCover says how a set of rules covers a request for any object:
