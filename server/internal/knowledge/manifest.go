@@ -227,6 +227,11 @@ func chunks(text string) []string {
 				for cut > 0 && (para[cut]&0xC0) == 0x80 {
 					cut--
 				}
+				// No letter's start in it (not UTF-8): at the size
+				// (knowledge-cut-19).
+				if cut == 0 {
+					cut = chunkSize
+				}
 			}
 			if cur.Len() > 0 {
 				out = append(out, cur.String())

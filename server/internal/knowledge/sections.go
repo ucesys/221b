@@ -187,6 +187,11 @@ func emitParts(path []string, text string, out *[]section) {
 				for cut > 0 && (para[cut]&0xC0) == 0x80 {
 					cut--
 				}
+				// No letter's start in it (not UTF-8): at the size
+				// (knowledge-cut-19).
+				if cut == 0 {
+					cut = sectionBytes
+				}
 			}
 			if cur.Len() > 0 {
 				parts = append(parts, cur.String())
