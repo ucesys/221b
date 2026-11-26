@@ -21,6 +21,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - For maintainers: CI no longer runs for a tag that is not `vX.Y.Z` (a `v0.14.0-rc1` made a console image and no release; workflows-cut-6), and the release waits until the console's image is signed and attested by CI at its tag, not only published (workflows#12). [releasing.md](docs/releasing.md) says more.
 
 - **A chart switch given as a string fails the upgrade** (deploy#5): every `true`/`false` value of the chart (`secrets.read`, `rbac.roles.admin.exec`, `toolbox.*.enabled`, `database.bundled.ha` and the others) must now be an unquoted boolean; `--set-string` or a quoted `"true"` is refused with the value's name. Write it unquoted, or with `--set` ([docs/upgrading.md](docs/upgrading.md#0140-unreleased)).
+- **A database volume size without a unit fails the upgrade** (deploy#15): `database.external.volumeSize` and `database.bundled.storage.size` take a quantity with a unit (`100Gi`, `500G`); `100`, `500m` or `100GB` is refused.
 
 ### Fixed
 
@@ -140,6 +141,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **An OIDC issuer without its scheme, or an LDAP sync interval the console refuses, fails the chart** (P3-01, RB-24, deploy#7), not the console's start: `auth.oidc.issuer: login.microsoftonline.com/<tenant>/v2.0` passed `helm upgrade` and the console exited with *the OIDC issuer … is not a URL*; `auth.ldap.syncInterval: 1d` or `30s` passed and it exited with *must be a duration of at least a minute*. Both are now refused by the chart with what to write.
 - **A listed group the console would drop, or a prefix with a control character, fails the chart** (RB-17, deploy-cut-1, deploy-cut-5). A group name in `auth.ldap.roles`, `auth.oidc.roles` or `issues.reporterGroups` with white space at an end (`"devs "`), a control character, or a source's prefix already on it (`221b-ldap:ops`) passed the chart, and the console dropped it from everyone's groups at sign-in, so its members got nothing; an `auth.kubernetes` prefix with a tab inside passed the chart and stopped the console at start. Both now fail `helm template` with the name.
 - **The chart says why `.` and `..` are no user name** (RB-16, deploy-cut-2): it refused them with the list of characters a name may use, which both are made of. It now says that a browser folds them out of the account's address, so the account could not be disabled or deleted in the console.
+- **A database volume size without a unit fails the chart** (KN-58, deploy#15). `database.external.volumeSize` went to the console unchecked: `100` (meant as 100Gi) was 100 bytes, so Knowledge always said the database filled its volume, and `100GB` was no quantity, so the console logged one line and never warned. It and `database.bundled.storage.size` must now be a quantity with a binary or decimal unit (`100Gi`, `500G`), more than zero.
 
 ### Security
 

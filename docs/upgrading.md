@@ -75,6 +75,7 @@ The objects that are not the chart's (connections, accounts, Sherlock's key, ses
 - **For maintainers:** CI no longer runs for a tag that is not `vX.Y.Z` (a `v0.14.0-rc1` made a console image and no release; workflows-cut-6), and the release waits until the console's image is signed and attested by CI at its tag, not only published (workflows#12). [releasing.md](releasing.md) says more.
 
 - **Every switch of the chart is `true` or `false`, unquoted** (deploy#5). The chart's `values.schema.json` refuses a string where values.yaml has a boolean, naming it (*at '/secrets/read': got string, want boolean*): a quoted `"false"` was read as on by the templates, so `--set-string rbac.roles.admin.exec=false` granted `pods/exec` to every Admin. A values file or `--set-string` that gives a switch as a string now fails `helm upgrade` before anything changes: write it unquoted (`exec: false`), or use `--set`. Check what the release has with `helm get values <release> -n <namespace>`: a quoted value is shown in quotes.
+- **A database volume size is a quantity with a unit** (deploy#15): `database.external.volumeSize` and `database.bundled.storage.size` are refused unless written like `100Gi` or `500G`, more than zero. A bare `100` was 100 bytes to the console, so the Knowledge page said the database filled its volume; `100GB` was no quantity, so it never warned. If `helm upgrade` stops on this, write the size with its unit.
 
 ## 0.13.2 (2026-11-25)
 

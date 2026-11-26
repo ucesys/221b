@@ -1037,6 +1037,25 @@ dot_users() {
     has "\"$u\" is no user name: a browser folds . and .. out of the account's address" <<<"$msg" || return 1
   done
 }
+# The database's volume size the 80 % warning divides by (KN-58) is a
+# quantity with a unit, more than zero and within an int64 of bytes (the
+# deploy review, finding 15): a bare 100 was 100 bytes, so the warning
+# never went away, and 100GB was no quantity, so it never came.
+volume_sizes() {
+  local ext=(--set database.mode=external --set database.external.host=h) s
+  for s in 100 100GB 500m 0Gi 0.0G -10Gi 1e3 100E 10Ei Gi 10gi; do
+    if render_db k8s-console --set clusterName=ci "${ext[@]}" --set-string "database.external.volumeSize=$s" > /dev/null 2>&1; then
+      echo "rendered with database.external.volumeSize $s"
+      return 1
+    fi
+  done
+  { render_db k8s-console --set clusterName=ci "${ext[@]}" --set database.external.volumeSize=100 2>&1 || true; } | has 'database.external.volumeSize "100" is not a size' || return 1
+  for s in 100Gi 500G 1.5Ti 7E 512Mi; do
+    render_db k8s-console --set clusterName=ci "${ext[@]}" --set-string "database.external.volumeSize=$s" | grep -A1 'name: DB_VOLUME_SIZE' | has "\"$s\"" || { echo "refused $s"; return 1; }
+  done
+  ! render_db k8s-console --set clusterName=ci --set-string database.bundled.storage.size=10 > /dev/null 2>&1 &&
+    render_db k8s-console --set clusterName=ci --set database.bundled.storage.size=20Gi | grep -A1 'name: DB_VOLUME_SIZE' | has '"20Gi"'
+}
 # A switch is true or false (the deploy review, finding 5): a quoted "false"
 # is a string a template reads as on, so --set-string
 # rbac.roles.admin.exec=false granted pods/exec and stopped the console at
@@ -1123,6 +1142,7 @@ check "local users and OIDC prefixes the console does not read are not checked; 
 check "an OIDC issuer without its scheme and an LDAP sync interval under a minute or not a duration fail the chart" start_checks
 check "a prefix with a control character, and a listed group the console would drop, fail the chart" unclean_names
 check "the user names . and .. are refused saying why" dot_users
+check "the database's volume size is a quantity with a unit, more than zero; anything else fails the chart" volume_sizes
 check "the Service listens on 8081" exposed_port
 check "moving tags are pulled on every start and rolled on every upgrade; releases, sha- tags and digests once" pull_policy
 check "a LoadBalancer Service carries its class, address list, node port and annotations" lb_service

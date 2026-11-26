@@ -336,6 +336,26 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | 
 {{- .Values.database.bundled.tls.secretName | default (printf "%s-tls" (include "b221.dbName" .)) -}}
 {{- end -}}
 
+{{/* Fails unless a size is a quantity with a binary or decimal suffix
+     (10Gi, 500G), more than zero: what DB_VOLUME_SIZE needs to mean what
+     was meant. A bare number is bytes, 500m is half a byte, and 100GB is
+     no quantity at all, which turned the 80 % warning off (the deploy
+     review, finding 15). Takes a list: the value's name, the value. */}}
+{{- define "b221.checkSize" -}}
+{{- $what := index . 0 -}}
+{{- $size := toString (index . 1) -}}
+{{- $bytes := 0.0 -}}
+{{- if regexMatch "^([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)$" $size -}}
+{{- $n := regexFind "^[0-9.]+" $size -}}
+{{- $unit := get (dict "Ki" 1024.0 "Mi" 1048576.0 "Gi" 1073741824.0 "Ti" 1099511627776.0 "Pi" 1125899906842624.0 "Ei" 1152921504606846976.0 "k" 1000.0 "M" 1000000.0 "G" 1000000000.0 "T" 1000000000000.0 "P" 1000000000000000.0 "E" 1000000000000000000.0) (trimPrefix $n $size) -}}
+{{- $bytes = mulf (float64 $n) $unit -}}
+{{- end -}}
+{{- /* More than zero, and within what an int64 of bytes holds. */ -}}
+{{- if or (le $bytes 0.0) (ge $bytes 9000000000000000000.0) -}}
+{{- fail (printf "%s %q is not a size: write a number with a unit, such as 100Gi or 500G (a bare number is bytes, m is a thousandth, and GB is no unit)" $what $size) -}}
+{{- end -}}
+{{- end -}}
+
 {{/* What cannot work is refused when the chart is rendered. */}}
 {{- define "b221.validateDatabase" -}}
 {{- $mode := include "b221.dbMode" . -}}
@@ -374,12 +394,16 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | 
 {{- if and (eq $e.sslMode "disable") (not $e.allowInsecure) -}}
 {{- fail "database.external.sslMode=disable sends the password and every record in the clear; set database.external.allowInsecure=true if that is meant" -}}
 {{- end -}}
+{{- with $e.volumeSize -}}
+{{- include "b221.checkSize" (list "database.external.volumeSize" .) -}}
+{{- end -}}
 {{- if lt (int $e.maxConnections) (mul 2 (int .Values.replicaCount)) -}}
 {{- fail (printf "database.external.maxConnections=%d leaves a replica fewer than 2 connections; give %d or more" (int $e.maxConnections) (mul 2 (int .Values.replicaCount))) -}}
 {{- end -}}
 {{- end -}}
 {{- if eq $mode "bundled" -}}
 {{- $b := .Values.database.bundled -}}
+{{- include "b221.checkSize" (list "database.bundled.storage.size" $b.storage.size) -}}
 {{- if not (has $b.synchronous (list "quorum" "off")) -}}
 {{- fail (printf "database.bundled.synchronous must be quorum or off, not %q" (toString $b.synchronous)) -}}
 {{- end -}}
