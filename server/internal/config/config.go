@@ -54,6 +54,11 @@ type Config struct {
 	// quantity (10Gi), as the chart knows it: the knowledge index warns
 	// at 80 % of it (KN-58). Empty is not known.
 	DatabaseVolume string
+	// DatabaseVolumeClaim is the bundled database's data claim, in the
+	// release's namespace: its capacity, read at start, is the volume's
+	// size, so an expansion counts from the next start, not the next
+	// upgrade (cmd-221b#13). Empty: DatabaseVolume alone.
+	DatabaseVolumeClaim string
 	// Automation turns Automation on (Phase 11 part 2, ADR-73); it runs
 	// only where SSH is on too.
 	Automation bool
@@ -250,6 +255,7 @@ func Parse(args []string) (Config, error) {
 	fs.StringVar(&c.Database.ListenerHost, "db-listener-host", env("DB_LISTENER_HOST", ""), "direct address of the database for the listener and the locks, when -db-host is a pooler in transaction mode (empty: -db-host)")
 	fs.IntVar(&c.Database.ListenerPort, "db-listener-port", envInt("DB_LISTENER_PORT", 0), "the port of -db-listener-host, where the server listens on another port than the pooler (0: -db-port)")
 	fs.StringVar(&c.DatabaseVolume, "db-volume-size", env("DB_VOLUME_SIZE", ""), "the size of the database's volume, a Kubernetes quantity such as 10Gi: the knowledge index warns at 80 % of it (empty: not known)")
+	fs.StringVar(&c.DatabaseVolumeClaim, "db-volume-claim", env("DB_VOLUME_CLAIM", ""), "the bundled database's data claim in -release-namespace, whose capacity, read at start, is the volume's size over -db-volume-size (empty: -db-volume-size alone)")
 	fs.DurationVar(&c.Database.Poll, "db-poll-interval", envDuration("DB_POLL_INTERVAL", db.DefaultPoll), "how often a replica looks for changes other replicas made, besides being told")
 	// The release that runs the console, which names every ConfigMap of
 	// before (DB-72): the chart passes its namespace and fullname.

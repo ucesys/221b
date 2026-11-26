@@ -1084,7 +1084,12 @@ bundled_volume() {
   has 'database.bundled.storage.size is 50Gi, but the database.s StatefulSet was made with 10Gi' <<<"$msg" && has 'set database.bundled.storage.size back to 10Gi' <<<"$msg" &&
     ! helm template k8s-console "$c" --namespace consoles --set clusterName=ci --set database.bundled.storage.volumeSize=100 > /dev/null 2>&1 &&
     # External: volumeSize as given, never a claim's.
-    [ "$(size --set-json "$claim50" --set database.mode=external --set database.external.host=h --set database.external.volumeSize=70Gi)" = 70Gi ]
+    [ "$(size --set-json "$claim50" --set database.mode=external --set database.external.host=h --set database.external.volumeSize=70Gi)" = 70Gi ] &&
+    # The console is told the claim, whose capacity it reads at start
+    # (cmd-221b#13), unless storage.volumeSize names the size by hand.
+    helm template k8s-console "$c" --namespace consoles --set clusterName=ci | grep -A1 'name: DB_VOLUME_CLAIM' | has '"data-k8s-console-221b-db-0"' &&
+    ! helm template k8s-console "$c" --namespace consoles --set clusterName=ci --set database.bundled.storage.volumeSize=50Gi | has 'DB_VOLUME_CLAIM' &&
+    ! helm template k8s-console "$c" --namespace consoles --set clusterName=ci --set database.mode=external --set database.external.host=h | has 'DB_VOLUME_CLAIM'
 }
 # The release that holds the shared roles is upgraded last (the deploy
 # review, finding 3): its install notes say so at an upgrade, not at an

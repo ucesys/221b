@@ -33,6 +33,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - An agent on Auto on a provider with prices counts a model other than the provider's default at its own price, or the highest listed one (ai#3), so it may reach its caps sooner: see [docs/upgrading.md](docs/upgrading.md).
 - **New chart value `database.external.listenerPort`** (db#12): `listenerHost`'s own port, where the server listens on another port than the pooler; 0 (the default) is `port`, as before.
 - Schema step `0058` (and `0057`, reserved for the knowledge step and empty) makes this release's AI and knowledge settings survive a rollback to 0.13.0: Model Auto is a mark of its own with the model left empty, the default provider's chosen models no longer hang from its row, and a knowledge source written again by 0.13.0 keeps its index and its index settings (db#1, db#3, db#4, db-cut-2). Two unread indexes go (db-cut-4).
+- The console reads the bundled database's data claim's capacity at each start (new variable `DB_VOLUME_CLAIM`, set by the chart unless `database.bundled.storage.volumeSize` is), so an expansion counts from the next start (cmd-221b#13).
 
 ### Fixed
 
@@ -255,6 +256,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **One roll forward signs everyone out once** (DB-66, cmd-221b#6): the "same roll forward" window ran from the rolled-back console's last sign-in, not from the ending, so an old pod still serving after the ending signed someone in "too late", and the next start ended every session again, those made on the upgraded pods included. It now runs from the ending.
 - **The Star us on GitHub dialog matches the installers as sign-in matches the administrators** (CU-21, cmd-221b#10): a SuperAdmin made in the console whose name Unicode-folds to one of `auth.admins` (the Kelvin sign for k) was taken for an installer, shown the dialog and allowed *Never show this again*. The match is now ASCII case alone, as sign-in's.
 - **The default local-mode install no longer warns at every start that its accounts file names no account** (RB-26, cmd-221b#12): the chart always renders `auth.local.users: []`, and the accounts come from the first-run page. In local mode this is said at Info; LDAP's break-glass file that names none is still warned of.
+- **The 80 % database warning follows the data claim's size from the next start** (KN-58, cmd-221b#13, deploy#2's console side): the console reads the capacity the cluster reports for the bundled database's claim at each start, so an expansion counts before the next upgrade; and a mistyped size (`500m`, one byte, made the warning permanent; `-10Gi` a negative size; `100E` none) is now not known, and logged.
 
 ### Security
 

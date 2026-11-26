@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"k8s.io/client-go/kubernetes"
+
 	"github.com/ucesys/221b/server/internal/api"
 	"github.com/ucesys/221b/server/internal/automation"
 	"github.com/ucesys/221b/server/internal/cards"
@@ -120,6 +122,12 @@ func (w *wiring) wireDatabase(ctx context.Context) error {
 		return fmt.Errorf("reading the database's schema version: %w", err)
 	}
 	log.Info("the database is open", "host", cfg.Host, "database", cfg.Name, "schema", version, "steps_applied", n)
+	// The size of its volume, as the cluster has it now (cmd-221b#13).
+	if w.cfg.DatabaseVolumeClaim != "" && w.restCfg != nil {
+		if cs, err := kubernetes.NewForConfig(w.restCfg); err == nil {
+			w.databaseVolume(ctx, cs)
+		}
+	}
 	go d.Listen(ctx)
 	go d.Watch(ctx, 10*time.Second)
 	w.database, w.schemaVersion = d, version

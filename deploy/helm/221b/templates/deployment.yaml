@@ -160,6 +160,12 @@ spec:
             # claim's capacity, or storage.volumeSize, or storage.size.
             - name: DB_VOLUME_SIZE
               value: {{ include "b221.dbVolumeSize" . | quote }}
+            {{- if not .Values.database.bundled.storage.volumeSize }}
+            # And the claim, whose capacity the console reads at start, so an
+            # expansion counts before the next upgrade (cmd-221b#13).
+            - name: DB_VOLUME_CLAIM
+              value: {{ printf "data-%s-0" (include "b221.dbName" .) | quote }}
+            {{- end }}
             {{- else if eq $dbMode "external" }}
             {{- $e := .Values.database.external }}
             # The database (Phase 13): one the operator runs.
