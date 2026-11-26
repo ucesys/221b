@@ -37,6 +37,8 @@ interface Props {
   onChange: (model: string, listed?: ListedModel, typed?: boolean) => void
   /** Lists the provider's models: wanted only while it offers every model it lists. */
   load: () => Promise<ModelList>
+  /** Names suggested as a model is typed (web-components-cut-11). */
+  suggestions?: string[]
   testId: string
 }
 
@@ -48,7 +50,7 @@ interface Props {
  * appears and when the provider changes, and a model is typed only when the
  * list cannot be had (FU-01).
  */
-export function ModelChoice({ provider, defaultText, value, onChange, load, testId }: Props) {
+export function ModelChoice({ provider, defaultText, value, onChange, load, suggestions = [], testId }: Props) {
   const all = provider?.offersAll ?? !provider?.offeredChosen
   const from = `${provider?.id ?? ''} ${all}`
   const [list, setList] = useState<ListedModel[] | null>(null)
@@ -137,6 +139,7 @@ export function ModelChoice({ provider, defaultText, value, onChange, load, test
             <span className="rk-sr">The model’s name</span>
             <input
               spellCheck={false}
+              list={suggestions.length ? `${testId}-suggestions` : undefined}
               value={text ?? (fixed ? value : '')}
               placeholder="The model’s name"
               onChange={(e) => {
@@ -148,6 +151,13 @@ export function ModelChoice({ provider, defaultText, value, onChange, load, test
               }}
               data-testid={testId}
             />
+            {suggestions.length > 0 && (
+              <datalist id={`${testId}-suggestions`} data-testid={`${testId}-suggestions`}>
+                {suggestions.map((m) => (
+                  <option key={m} value={m} />
+                ))}
+              </datalist>
+            )}
           </span>
         )}
         {typing && selected === OTHER && text?.trim() === AUTO && (

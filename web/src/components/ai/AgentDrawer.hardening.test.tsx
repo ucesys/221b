@@ -305,3 +305,16 @@ describe('the Model dropdown while it lists (web-components-cut-5)', () => {
     expect(label()).toBe('claude-sonnet-5-5 (not listed by the provider)')
   })
 })
+
+describe('a model typed by name on a Claude provider (web-components-cut-11)', () => {
+  it('is suggested the Claude models the console knows', async () => {
+    const ov = overviewOf([anthropic()])
+    lists = { default: { models: [], error: 'The endpoint lists no models.' } }
+    const d = open(agentOf({ settings: { model: 'claude-x' }, model: 'claude-x', defaultModel: false }), ov)
+    await waitFor(() => expect(within(d).getByTestId('agent-model-picker').dataset.state).toBe('typed'))
+    const field = within(d).getByTestId('agent-model') as HTMLInputElement
+    const list = within(d).getByTestId('agent-model-suggestions')
+    expect(field.getAttribute('list')).toBe(list.id)
+    expect([...list.querySelectorAll('option')].map((o) => o.getAttribute('value'))).toEqual(['claude-opus-5-5'])
+  })
+})

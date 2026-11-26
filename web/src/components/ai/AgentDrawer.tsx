@@ -249,6 +249,7 @@ export function AgentDrawer({ agent, ov, onClose, onSaved, onToast }: Props) {
               })
             }
             load={() => fetchModels(providerId)}
+            suggestions={anthropic ? ov.models.map((m) => m.id) : []}
             testId="agent-model"
           />
           {/* --- Effort (phase-13.1-ai, AI-43): beside the model. --- */}
