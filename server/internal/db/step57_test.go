@@ -67,13 +67,13 @@ func TestASourceWrittenAgainKeepsItsIndex(t *testing.T) {
 	}
 }
 
-// Step 0058 on a database where an agent is on Model Auto, as the steps
+// Step 0057 on a database where an agent is on Model Auto, as the steps
 // before kept it (the word in agents.model): the word goes, the mark
 // stays (db#1).
-func TestStep0058MarksModelAuto(t *testing.T) {
+func TestStep0057MarksModelAuto(t *testing.T) {
 	d := dbtest.OpenConfig(t, dbtest.Config(t))
 	ctx := context.Background()
-	if _, err := d.MigrateTo(ctx, 57); err != nil {
+	if _, err := d.MigrateTo(ctx, 56); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.Pool().Exec(ctx, "INSERT INTO agents (agent_id, model) VALUES ('troubleshooter', 'auto'), ('sherlock', 'claude-opus-5-5')"); err != nil {

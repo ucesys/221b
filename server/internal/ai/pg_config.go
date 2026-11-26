@@ -27,7 +27,7 @@ import (
 // the row 'default'.
 //
 // What a console of 0.13.0 does on these rows after a rollback breaks
-// nothing and loses no setting (step 0058): an agent on Model Auto has an
+// nothing and loses no setting (step 0057): an agent on Model Auto has an
 // empty model and is_model_auto, as 0.13.0 sends any model it finds to the
 // provider (db#1); and a provider's models name it by its id with no key
 // that deletes them with its row, since 0.13.0 deletes the row 'default'
