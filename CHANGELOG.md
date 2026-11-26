@@ -304,6 +304,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
   - **An agent that names no provider is shown on the default provider** (web-api#1, web-components#3): after *Make default* moved the default off the built-in Anthropic, the agent drawer still showed and checked such an agent against Anthropic (its models, Auto, the tiers, the endpoint's list), and choosing Anthropic by hand saved no provider, leaving the agent where it was. It now shows the provider marked default, and saves the built-in one by its id.
   - **Another model keeps no context window of the model before** (web-api#2, web-components#5): picking another of a provider's offered models in the agent drawer saved the first model's window with it, so the agent was sized for the wrong model (a 16k model sent requests sized for 131k). A model picked from the list now brings its own window or none, and the field shows the window its provider gives the model (ai#7) while it is empty; a window typed beside a model typed by name stays.
   - **Moving an agent on Auto to another provider no longer keeps the old floor** (web-api#5, web-components#12, ai-out-2): its *Lowest model Auto may pick* stayed the old provider's model, and Save answered 400. The floor is now kept only when the new provider offers it with a tier.
+  - **Auto's lowest effort is dropped when the effort leaves Auto** (web-api-cut-3), the model staying on Auto: it stayed saved out of sight and came back when Auto was picked again.
 
 ### Security
 

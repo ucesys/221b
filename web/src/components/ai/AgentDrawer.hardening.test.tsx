@@ -211,3 +211,21 @@ describe('Auto’s lowest model after a provider move (web-api#5, web-components
     expect(body.floorModel).toBeUndefined()
   })
 })
+
+describe('Auto’s lowest effort (web-api-cut-3)', () => {
+  it('is dropped when the effort leaves Auto, the model staying on Auto', async () => {
+    const ov = overviewOf([anthropic()])
+    const d = open(agentOf({ settings: { model: 'auto', effort: 'auto', floorEffort: 'medium' }, model: 'auto', defaultModel: false }), ov)
+    expect(select(d, 'agent-floor-effort').value).toBe('medium')
+    fireEvent.change(select(d, 'agent-effort'), { target: { value: 'high' } })
+    expect(within(d).queryByTestId('agent-floor-effort')).toBeNull()
+    // Auto again starts from no floor: none was kept out of sight.
+    fireEvent.change(select(d, 'agent-effort'), { target: { value: 'auto' } })
+    expect(select(d, 'agent-floor-effort').value).toBe('')
+    fireEvent.change(select(d, 'agent-effort'), { target: { value: 'high' } })
+    fireEvent.click(within(d).getByTestId('agent-save'))
+    const body = await saved()
+    expect(body).toMatchObject({ model: 'auto', effort: 'high' })
+    expect(body.floorEffort).toBeUndefined()
+  })
+})

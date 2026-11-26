@@ -258,7 +258,7 @@ export function AgentDrawer({ agent, ov, onClose, onSaved, onToast }: Props) {
               label="Effort"
               value={set.effort ?? ''}
               options={EFFORTS.map((e) => [e.id, e.label] as [string, string])}
-              onChange={(v) => setSet({ ...set, effort: (v || undefined) as Effort | undefined, ...(v === AUTO || autoModel ? {} : { floorEffort: undefined }) })}
+              onChange={(v) => setSet({ ...set, effort: (v || undefined) as Effort | undefined, ...(v === AUTO ? {} : { floorEffort: undefined }) })}
               testId="agent-effort"
               width={150}
             />
