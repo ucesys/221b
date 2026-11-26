@@ -149,3 +149,61 @@ func TestTheClassifierKeepsToTheLimits(t *testing.T) {
 		t.Fatalf("the classifier was asked %d times for a receiver over its cap", n)
 	}
 }
+
+// gateway is an OpenAI-compatible provider gw on a fake API of its own,
+// offering two tiered models, tested without a credential.
+func gateway(t *testing.T, w *world) {
+	t.Helper()
+	ctx := context.Background()
+	fake := fakeclaude.New()
+	fake.Delay = 0
+	srv := httptest.NewServer(fake)
+	t.Cleanup(srv.Close)
+	p := Provider{ID: "gw", Name: "GW", Provider: sherlock.Provider{Kind: sherlock.KindOpenAI, Endpoint: srv.URL + "/open/v1"}, Model: "qwen-big",
+		Offered: []auto.Offered{{Model: "qwen-small", Tier: auto.Light}, {Model: "qwen-big", Tier: auto.Standard}}, OfferedChosen: true}
+	if err := w.ai.SaveProvider(ctx, p, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.ai.RecordTest(ctx, "gw", "qwen-big", nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// ai#2, sherlock#3, jobs#5, cmd-221b#4: after an agent on Auto moves to
+// another provider, its conversations and a run under way take a model
+// of the new provider, instead of sending it the old provider's.
+func TestAfterAProviderMoveAutoTakesTheNewProvidersModel(t *testing.T) {
+	w := setup(t, nil)
+	ctx := context.Background()
+	gateway(t, w)
+	if err := w.ai.SaveAgent(ctx, Sherlock, AgentChange{AgentSettings: AgentSettings{Model: auto.Auto}}); err != nil {
+		t.Fatal(err)
+	}
+	k := sherlock.Key{Session: "s", Cluster: "local"}
+	c, err := w.engine.Ask(sherlock.Question{Key: k, Text: "Hello", Cluster: "local"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.engine.Wait()
+	if m := c.View().Messages[1]; m.Model != auto.Sonnet {
+		t.Fatalf("the first answer: %+v", m)
+	}
+	if err := w.ai.SaveAgent(ctx, Sherlock, AgentChange{AgentSettings: AgentSettings{Provider: "gw", Model: auto.Auto}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.engine.Ask(sherlock.Question{Key: k, Text: "Hello again", Cluster: "local"}); err != nil {
+		t.Fatal(err)
+	}
+	w.engine.Wait()
+	if m := c.View().Messages[3]; m.Model != "qwen-big" || m.Status != "done" {
+		t.Fatalf("after the move the answer ran on %s: %+v", m.Model, m)
+	}
+	// A run whose first step ran on Sonnet, its agent moved to gw.
+	if err := w.ai.SaveAgent(ctx, Auditor, AgentChange{AgentSettings: AgentSettings{Provider: "gw", Model: auto.Auto, Effort: auto.Auto}}); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := w.ai.Agent(Auditor, sherlock.Question{})
+	if p, moved := w.ai.PickRun(ctx, &a, auto.RunInput{Trigger: "schedule", Kind: "nightly-audit", CasePriority: -1}, auto.Sonnet, false); p.Model != "qwen-big" || a.Model != "qwen-big" || moved != "" {
+		t.Fatalf("a run's later step after the move: %+v %q", p, moved)
+	}
+}

@@ -212,3 +212,19 @@ func TestAHandOverIsPickedWithinTheRunsLimits(t *testing.T) {
 		t.Fatalf("85%% of the day's budget: %+v", p)
 	}
 }
+
+// ai#2, sherlock#3: a conversation whose model is not on the agent's
+// ladder (its provider changed, or the model lost its tier) starts again
+// as on its first message, instead of keeping a model the provider does
+// not serve.
+func TestAConversationOffTheLadderStartsAgain(t *testing.T) {
+	gw := Ladder{{Model: "qwen-small", Tier: Light}, {Model: "qwen-big", Tier: Standard}}
+	s := Settings{Effort: Auto, Model: Auto, Ladder: gw}
+	p, moved := Conversation(s, Turn{Level: Low, Model: Sonnet, MovedUp: true}, Limits{})
+	if p.Model != "qwen-small" || moved {
+		t.Fatalf("a model of another provider was kept: %+v %v", p, moved)
+	}
+	if p, _ := Conversation(s, Turn{Level: Low, Model: "qwen-big"}, Limits{}); p.Model != "qwen-big" {
+		t.Fatalf("a model on the ladder is kept: %+v", p)
+	}
+}

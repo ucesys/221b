@@ -83,6 +83,12 @@ func (e *RunEnv) autoStep(cluster string) *AutoStep {
 func (e *RunEnv) noteStep(res AgentResult) {
 	e.steps++
 	if res.Provider != "" {
+		// A step on another provider than the run's earlier ones starts
+		// the run's model afresh: the old one is not that provider's
+		// (jobs#5).
+		if e.provider != "" && res.Provider != e.provider {
+			e.pickModel = ""
+		}
 		e.provider = res.Provider
 	}
 	if res.PickBy != "" && e.pickModel == "" {

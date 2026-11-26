@@ -75,6 +75,12 @@ func (c *chooser) Choose(ctx context.Context, in sherlock.ChooseInput) sherlock.
 	case in.InRun:
 		p = auto.Inherited(c.settings, in.Inherit, auto.Limits{Urgent: in.Urgent, DayShare: in.DayShare})
 	default:
+		// A model the agent's provider does not offer is another
+		// provider's (the agent moved): the message is picked as the
+		// conversation's first (ai#2).
+		if !c.settings.Ladder.Has(in.Model) {
+			in.Model, in.MovedUp = "", false
+		}
 		t := auto.Turn{Model: in.Model, MovedUp: in.MovedUp}
 		t.Level, t.Failed, cost, on = c.s.classify(ctx, in.Text, in.Model == "")
 		p, moved = auto.Conversation(c.settings, t, auto.Limits{DayShare: in.DayShare})
@@ -187,7 +193,10 @@ func (s *Service) PickRun(ctx context.Context, a *sherlock.Agent, in auto.RunInp
 	}
 	as := autoSettings(set, prov, a.Model)
 	p = auto.Rules(as, in)
-	if as.AutoModel() && runModel != "" {
+	// The run's model holds while the agent's provider offers it: one of
+	// another provider (the agent moved during the run) is not sent to
+	// this one (jobs#5, cmd-221b#4).
+	if as.AutoModel() && as.Ladder.Has(runModel) {
 		if auto.MoveUp(as.Ladder, runModel, p.Model, movedUp, in.DayShare) {
 			movedFrom = runModel
 			p.Why += "; moved up from " + auto.Label(runModel)

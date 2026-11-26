@@ -87,6 +87,11 @@ func (l Ladder) Rank(model string) int {
 	return -1
 }
 
+// Has says the ladder offers a model, with a tier or none.
+func (l Ladder) Has(model string) bool {
+	return model != "" && slices.ContainsFunc(l, func(o Offered) bool { return o.Model == model })
+}
+
 // Empty says it has no model with a tier: Auto cannot pick the model.
 func (l Ladder) Empty() bool {
 	return !slices.ContainsFunc(l, func(o Offered) bool { return TierRank(o.Tier) >= 0 })
@@ -301,7 +306,9 @@ type Turn struct {
 	Level  string
 	Failed string
 	// Model is the model the conversation started on with Auto; "" on its
-	// first message. MovedUp says it was moved up already.
+	// first message. MovedUp says it was moved up already. A model the
+	// agent's ladder does not offer (its provider changed) is taken as
+	// none: the message is picked as a first one.
 	Model   string
 	MovedUp bool
 }
@@ -312,6 +319,9 @@ type Turn struct {
 // the strongest above it) when a later message is high, never down. moved says this message moved it. The limits and the floor
 // apply; a setting that is fixed stays as it is set.
 func Conversation(s Settings, t Turn, l Limits) (p Pick, moved bool) {
+	if !s.Ladder.Has(t.Model) {
+		t.Model, t.MovedUp = "", false
+	}
 	p = Pick{By: ByClassifier, Effort: t.Level, Why: "the classifier said " + t.Level}
 	if t.Level == "" || Rank(t.Level) < 0 || Rank(t.Level) > Rank(High) {
 		p = Pick{By: ByFixed, Effort: DefaultEffort, Why: firstOf(t.Failed, "no classifier") + ": the defaults"}

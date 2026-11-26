@@ -1,0 +1,52 @@
+package jobs
+
+import (
+	"context"
+	"testing"
+
+	"github.com/ucesys/221b/server/internal/ai/auto"
+	"github.com/ucesys/221b/server/internal/schedule"
+)
+
+// The hardening release 0.14.0, the AI theme: what the reviews of
+// phase-13.1-ai found in the jobs' side of Auto.
+
+// steps registers a job of kind "steps" that asks its agent once on each
+// cluster given, and runs it now.
+func steps(t *testing.T, w *world, clusters ...string) {
+	t.Helper()
+	w.kinds.Register(Kind{ID: "steps", Label: "Steps", Agent: "auditor", AgentName: "Auditor", Schedulable: true,
+		Default: When{Schedule: &schedule.Spec{Kind: schedule.Daily, At: "02:00"}},
+		Run: func(ctx context.Context, env *RunEnv) (Outcome, error) {
+			for _, c := range clusters {
+				if _, err := env.Ask(ctx, c, "check"); err != nil {
+					return Outcome{}, err
+				}
+			}
+			return Outcome{Report: "done"}, nil
+		}})
+	on(t, w.s, "steps", Change{})
+	if _, err := w.s.RunNow(context.Background(), "steps", Person{Email: "alice@example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	w.s.Wait()
+}
+
+// jobs#5: a step on another provider than the run's earlier steps (its
+// agent was moved during the run) starts the run's model afresh, so the
+// next step is not pinned to the old provider's model.
+func TestAProviderMoveDuringARunStartsItsModelAfresh(t *testing.T) {
+	w := setup(t)
+	var inputs []AutoStep
+	w.agents.picked = func(req AgentRequest) AgentResult {
+		inputs = append(inputs, *req.Auto)
+		if len(inputs) == 1 {
+			return AgentResult{Model: auto.Sonnet, Provider: "Anthropic", Effort: auto.Medium, PickBy: auto.ByRules, PickWhy: "Run now"}
+		}
+		return AgentResult{Model: "qwen-big", Provider: "GW", Effort: auto.Medium, PickBy: auto.ByRules, PickWhy: "Run now"}
+	}
+	steps(t, w, "local", "local", "local")
+	if len(inputs) != 3 || inputs[1].Model != auto.Sonnet || inputs[2].Model != "qwen-big" {
+		t.Fatalf("the run's model at each step: %+v", inputs)
+	}
+}
