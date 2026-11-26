@@ -232,15 +232,23 @@ const enc = encodeURIComponent
 
 export const fetchRoles = (cluster: string, background = false) => request<RolesResponse>('GET', apiPath('admin/roles', cluster), undefined, background)
 export const fetchPermissions = (cluster: string, background = false) => request<PermissionsResponse>('GET', apiPath('admin/permissions', cluster), undefined, background)
-export const fetchUsers = (background = false) => request<UsersResponse>('GET', '/api/v1/admin/users', undefined, background)
+/** A row as the page reads it: lists, never null, whatever an older or odd server sent (web-lib#7). */
+export function userRowOf(u: UserRow): UserRow {
+  // A change may answer with no row (204).
+  if (!u) return u
+  return { ...u, holdings: u.holdings ?? [], groups: u.groups ?? [], superRoles: u.superRoles ?? [] }
+}
 
-export const createUser = (u: NewUser) => request<UserRow>('POST', '/api/v1/admin/users', u)
-export const changeUser = (username: string, c: UserChange) => request<UserRow>('PATCH', `/api/v1/admin/users/${enc(username)}`, c)
+export const fetchUsers = (background = false) =>
+  request<UsersResponse>('GET', '/api/v1/admin/users', undefined, background).then((r) => ({ ...r, users: (r.users ?? []).map(userRowOf), groups: (r.groups ?? []).map((g) => ({ ...g, namespaces: g.namespaces ?? [] })) }))
+
+export const createUser = (u: NewUser) => request<UserRow>('POST', '/api/v1/admin/users', u).then(userRowOf)
+export const changeUser = (username: string, c: UserChange) => request<UserRow>('PATCH', `/api/v1/admin/users/${enc(username)}`, c).then(userRowOf)
 export const deleteUser = (username: string) => request<void>('DELETE', `/api/v1/admin/users/${enc(username)}`)
 /** Adds a local user to groups and removes them from others: a change to 221B, not to a cluster (RB-51). */
-export const changeGroups = (username: string, g: { add?: string[]; remove?: string[] }) => request<UserRow>('POST', `/api/v1/admin/users/${enc(username)}/groups`, g)
+export const changeGroups = (username: string, g: { add?: string[]; remove?: string[] }) => request<UserRow>('POST', `/api/v1/admin/users/${enc(username)}/groups`, g).then(userRowOf)
 /** Gives or takes SuperAdmin and SuperViewer (RB-05, RB-51). */
-export const setSuperRoles = (username: string, roles: SuperRole[]) => request<UserRow>('PUT', `/api/v1/admin/users/${enc(username)}/super`, { roles })
+export const setSuperRoles = (username: string, roles: SuperRole[]) => request<UserRow>('PUT', `/api/v1/admin/users/${enc(username)}/super`, { roles }).then(userRowOf)
 /** Ends every open session of a local user (RB-46). */
 export const endSessions = (username: string) => request<void>('DELETE', `/api/v1/admin/users/${enc(username)}/sessions`)
 /** Starts a directory sync in the background; one runs at a time (RB-25). */

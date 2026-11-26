@@ -555,6 +555,17 @@ describe('Users (RB-45, RB-46)', () => {
     expect(screen.getByTestId('confirm').textContent).not.toContain('Reporter will be all')
   })
 
+  // web-lib#7: an LDAP admin named by subject came with "holdings": null,
+  // and the Users page crashed the whole console.
+  it('lists a person whose holdings came as null, as holding nothing', async () => {
+    const odd = { ...users.users[1]!, id: 'ldap:alice', username: 'alice', name: 'Alice', holdings: null, superRoles: null } as unknown as (typeof users.users)[number]
+    serve((_m, url) => (url.endsWith('/admin/users') ? { body: { ...users, users: [...users.users, odd] } } : { body: {} }))
+    const { container } = render(<UsersPage {...common('#/admin/users/alice')} />)
+    const drawer = await screen.findByTestId('user-drawer')
+    expect(drawer.textContent).toContain('No role yet')
+    expect(container.querySelector('[data-user="ldap:alice"]')).not.toBeNull()
+  })
+
   it('opens no Roles page for a Reporter holding (web-api#8)', async () => {
     const reporter = { ...users.users[0]!, holdings: [{ role: 'reporter' as const, via: 'staff' }, ...users.users[0]!.holdings], groups: ['staff', 'checkout-ops'] }
     serve((_m, url) => (url.endsWith('/admin/users') ? { body: { ...users, users: [reporter, ...users.users.slice(1)] } } : { body: {} }))
