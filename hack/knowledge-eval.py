@@ -8,7 +8,7 @@ an Admin's or a SuperAdmin's) and keeps nothing; this prints the report.
   CONSOLE=https://221b.example.com hack/knowledge-eval.py questions.jsonl [--json report.json]
   make knowledge-eval CONSOLE=https://221b.example.com QUESTIONS=questions.jsonl
 
-Signing in, one of:
+Signing in, one of (not both):
   CONSOLE_COOKIE  the value of the 221b_session cookie of a browser signed in
                   to the console (read from the environment, never printed,
                   sent to the console alone);
@@ -181,6 +181,10 @@ def main():
         del args[i:i + 2]
     if len(args) != 1 or not os.environ.get("CONSOLE"):
         sys.exit(__doc__)
+    if os.environ.get("CONSOLE_COOKIE") and os.environ.get("CONSOLE_USER"):
+        # The cookie would be sent with the sign-in too, which the console
+        # then refuses, or the measurement would run as the cookie's person.
+        sys.exit("sign in one way: CONSOLE_COOKIE or CONSOLE_USER, not both (unset the other)")
     qs = questions(args[0])
     c = Console(os.environ["CONSOLE"])
     if os.environ.get("CONSOLE_USER"):

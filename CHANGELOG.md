@@ -97,6 +97,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **A refusal of the console's ConfigMaps reads as a sentence** (kube-cut-5): *not allowed to read the settings ConfigMap …*, not *not allowed to reading*.
 - **The log no longer carries the v1 Endpoints deprecation warning at every watch** (kube-cut-6); other warnings of the API server are still logged.
 - **CPU and memory in use of other pods or nodes, all at zero, are a change** (kube-cut-7): two readings were compared by value alone, so new pods reading zero in place of others left the browsers unchanged.
+- `hack/knowledge-eval.py` refuses `CONSOLE_COOKIE` and `CONSOLE_USER` together (hack#9). With both, the fixed cookie kept the sign-in's own cookies off, so a stale cookie failed the sign-in as *401*, and another person's valid cookie measured as that person whatever password was given, without a word.
 
 ### Security
 

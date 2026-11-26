@@ -209,6 +209,22 @@ class KnowledgeEval(unittest.TestCase):
         self.assertIn("ValueError", err.getvalue())
         self.assertNotIn(SESSION, err.getvalue())
 
+    # hack#9: a cookie and an account are not both taken.
+    def test_a_cookie_and_an_account_together_are_refused(self):
+        c = self.console()
+        p = self.run_script(c.url, env={"CONSOLE_COOKIE": SESSION, "CONSOLE_USER": "ann@example.com"}, stdin="wrong password")
+        self.assertNotEqual(p.returncode, 0, p.stdout)
+        self.assertIn("CONSOLE_COOKIE", p.stderr)
+        self.assertIn("CONSOLE_USER", p.stderr)
+        self.assertEqual(c.batches, [], "it measured as the cookie's person")
+        self.assertNoSecret(p)
+
+    def test_a_password_signs_in(self):
+        c = self.console()
+        p = self.run_script(c.url, env={"CONSOLE_USER": "ann@example.com"}, stdin=PASSWORD + "\n")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("| Hybrid | 1 of 1 | 100 % |", p.stdout)
+
     def test_a_cookie_measures(self):
         c = self.console()
         p = self.run_script(c.url, env={"CONSOLE_COOKIE": SESSION})
