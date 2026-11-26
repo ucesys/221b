@@ -1,8 +1,11 @@
 package knowledge
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -163,5 +166,46 @@ func TestExcludingAnItemMycroftNeverHadEmptiesIt(t *testing.T) {
 	}
 	if found(f.s.Search("zebrafish platform", "excerpt", 6), "zebrafish") {
 		t.Fatal("an excluded item Mycroft never had is still searched")
+	}
+}
+
+// wordDoc is a Word document of a body's XML and a styles part.
+func wordDoc(t *testing.T, body, styles string) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	w, _ := z.Create("word/document.xml")
+	_, _ = io.WriteString(w, `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>`+body+`</w:body></w:document>`)
+	if styles != "" {
+		w, _ = z.Create("word/styles.xml")
+		_, _ = io.WriteString(w, `<?xml version="1.0"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">`+styles+`</w:styles>`)
+	}
+	_ = z.Close()
+	return b.Bytes()
+}
+
+// knowledge-cut-10: a Word document's headings are read by their styles'
+// names, as Word writes them whatever its language (a German Word's
+// style id "berschrift1" is named "heading 1"), and a paragraph whose
+// tracked change was a heading before is not one now.
+func TestWordHeadingsAreReadByTheirStyles(t *testing.T) {
+	styles := `<w:style w:type="paragraph" w:styleId="berschrift1"><w:name w:val="heading 1"/></w:style>` +
+		`<w:style w:type="paragraph" w:styleId="Titel"><w:name w:val="Title"/></w:style>` +
+		`<w:style w:type="paragraph" w:styleId="Gliederung"><w:name w:val="Gliederung"/><w:pPr><w:outlineLvl w:val="1"/></w:pPr></w:style>`
+	body := `<w:p><w:pPr><w:pStyle w:val="Titel"/></w:pPr><w:r><w:t>Handbuch</w:t></w:r></w:p>` +
+		`<w:p><w:pPr><w:pStyle w:val="berschrift1"/></w:pPr><w:r><w:t>Sicherung</w:t></w:r></w:p>` +
+		`<w:p><w:pPr><w:pStyle w:val="Gliederung"/></w:pPr><w:r><w:t>Zeitplan</w:t></w:r></w:p>` +
+		`<w:p><w:pPr><w:pStyle w:val="Standard"/><w:pPrChange w:id="1" w:author="a"><w:pPr><w:pStyle w:val="Heading2"/></w:pPr></w:pPrChange></w:pPr><w:r><w:t>Ein Absatz.</w:t></w:r></w:p>`
+	text, err := docxText(wordDoc(t, body, styles))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"# Handbuch\n", "# Sicherung\n", "## Zeitplan\n", "\n\nEin Absatz."} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("%q is not in:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "## Ein Absatz") {
+		t.Fatalf("a tracked change's old style made a heading:\n%s", text)
 	}
 }
