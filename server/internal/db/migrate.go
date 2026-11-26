@@ -5,13 +5,17 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // The schema, one file per step, applied in the order of their numbers
@@ -130,27 +134,74 @@ func (d *DB) migrate(ctx context.Context, steps []Migration) (int, error) {
 			}
 			continue
 		}
-		tx, err := conn.Begin(ctx)
-		if err != nil {
-			return done, err
-		}
-		// A step is several statements, which only the simple protocol
-		// takes in one call.
-		if _, err := tx.Conn().PgConn().Exec(ctx, m.SQL).ReadAll(); err != nil {
-			_ = tx.Rollback(context.WithoutCancel(ctx))
-			return done, fmt.Errorf("schema step %04d_%s: %w", m.ID, m.Name, describe(err))
-		}
-		if _, err := tx.Exec(ctx, "INSERT INTO schema_migrations (schema_migration_id, name, checksum) VALUES ($1, $2, $3)", m.ID, m.Name, m.Checksum); err != nil {
-			_ = tx.Rollback(context.WithoutCancel(ctx))
-			return done, err
-		}
-		if err := tx.Commit(ctx); err != nil {
-			return done, fmt.Errorf("schema step %04d_%s: %w", m.ID, m.Name, describe(err))
+		for try := 0; ; try++ {
+			err := d.applyStep(ctx, conn, m)
+			if err == nil {
+				break
+			}
+			if !lockedOut(err) {
+				return done, err
+			}
+			// A table the step changes is held by another session (a
+			// replica of the release before reading it, a long reader, a
+			// pg_dump), or two waited for each other: the step gave its
+			// locks back rather than hold the tables it has while it
+			// waits, and is tried again (db#5).
+			pause := min(time.Second<<min(try, 4), 15*time.Second)
+			d.log.Info("a schema step waits for a table another session holds; it gave back what it held and tries again", "step", fmt.Sprintf("%04d_%s", m.ID, m.Name), "in", pause.String(), "err", err)
+			select {
+			case <-ctx.Done():
+				return done, fmt.Errorf("schema step %04d_%s: waited for tables other sessions hold until its time ran out: %w", m.ID, m.Name, err)
+			case <-time.After(pause):
+			}
 		}
 		d.log.Info("applied a schema step", "step", fmt.Sprintf("%04d_%s", m.ID, m.Name))
 		done++
 	}
 	return done, nil
+}
+
+// stepLockTimeout is the longest a schema step waits for a lock on a table
+// before it gives back every lock it took and is tried again: the time the
+// replicas still running the release before may wait on a table the step
+// has taken (db#5). Without it a step that waits for one table, holding
+// another, froze every query of the release before on the table it held,
+// until the migration's own deadline.
+var stepLockTimeout = 3 * time.Second
+
+// applyStep applies one step in a transaction of its own, waiting at most
+// stepLockTimeout for each lock.
+func (d *DB) applyStep(ctx context.Context, conn *pgxpool.Conn, m Migration) error {
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, fmt.Sprintf("SET LOCAL lock_timeout = %d", stepLockTimeout.Milliseconds())); err != nil {
+		_ = tx.Rollback(context.WithoutCancel(ctx))
+		return err
+	}
+	// A step is several statements, which only the simple protocol
+	// takes in one call.
+	if _, err := tx.Conn().PgConn().Exec(ctx, m.SQL).ReadAll(); err != nil {
+		_ = tx.Rollback(context.WithoutCancel(ctx))
+		return fmt.Errorf("schema step %04d_%s: %w", m.ID, m.Name, describe(err))
+	}
+	if _, err := tx.Exec(ctx, "INSERT INTO schema_migrations (schema_migration_id, name, checksum) VALUES ($1, $2, $3)", m.ID, m.Name, m.Checksum); err != nil {
+		_ = tx.Rollback(context.WithoutCancel(ctx))
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("schema step %04d_%s: %w", m.ID, m.Name, describe(err))
+	}
+	return nil
+}
+
+// lockedOut says a step failed for a lock it could not have in its time
+// (55P03) or a deadlock (40P01): nothing it did was kept, and it can be
+// tried again.
+func lockedOut(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && (pg.Code == "55P03" || pg.Code == "40P01")
 }
 
 // SchemaVersion is the newest step the database has, 0 before the first.

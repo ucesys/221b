@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -21,6 +22,19 @@ func (d *DB) MigrateTo(ctx context.Context, last int) (int, error) {
 		}
 	}
 	return d.migrate(ctx, upTo)
+}
+
+// MigrateSteps applies the steps given, as Migrate applies the build's.
+func (d *DB) MigrateSteps(ctx context.Context, steps []Migration) (int, error) {
+	return d.migrate(ctx, steps)
+}
+
+// SetStepLockTimeout sets how long a step waits for a lock, until the test
+// ends.
+func SetStepLockTimeout(t interface{ Cleanup(func()) }, d time.Duration) {
+	was := stepLockTimeout
+	stepLockTimeout = d
+	t.Cleanup(func() { stepLockTimeout = was })
 }
 
 // Unreachable and Note are what a call's error is made of (note), for the
