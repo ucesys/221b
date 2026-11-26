@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useView } from '../api/live'
 import type { NamespaceRow, NodeRow } from '../api/types'
 import type { StoragePair, StorageRow } from '../api/storage'
@@ -8,6 +8,7 @@ import { nWord } from '../lib/format'
 import { parsePeek, peekLink } from '../lib/peek'
 import { href, listParam, navigate, withParams } from '../lib/router'
 import { csvText, exportFileName, exportTable, type ExportFormat } from '../lib/table'
+import { currentHighlight, onHighlight } from '../lib/tables'
 import { useTable } from '../lib/useTable'
 import {
   accessShort,
@@ -249,20 +250,22 @@ export function StorageTab({ cluster, now, onToast, route }: TabProps) {
   const classOf = useMemo(() => new Map(data.classes.map((c) => [c.name, c])), [data.classes])
   const cols = useMemo(() => storageColumns((x) => classOf.get(x.class)?.binding), [classOf])
   const labelled = useMemo(() => data.pairs.filter((x) => labelMatch(x, labels)), [data.pairs, labels])
-  // Claim ascending by default (ST-04): a namespace's claims sit together.
-  const table = useTable<StoragePair>({ id: 'storage', columns: cols, rows: labelled, terms: pairTerms, now, defaultSort: { col: 'claim', dir: 'asc' }, query, onQuery: (q) => set({ q: q || undefined }) })
-
   // The sidebar (ST-02): its entries come from every row the person may
   // see; its counts and the table from the rows search, labels and Needs
   // attention leave.
   const sels: Selections = useMemo(() => ({ ns: readSelection(p, 'ns'), node: readSelection(p, 'node'), cls: readSelection(p, 'class') }), [p])
+  // The rows on screen are the table's: Sherlock's count, find and
+  // highlight see the sidebar and Needs attention too (web-lib-cut-6).
+  const narrow = useCallback((x: StoragePair) => sidebarMatch(x, sels) && (!attention || !!x.attention), [sels, attention])
+  // Claim ascending by default (ST-04): a namespace's claims sit together.
+  const table = useTable<StoragePair>({ id: 'storage', columns: cols, rows: labelled, terms: pairTerms, now, defaultSort: { col: 'claim', dir: 'asc' }, query, onQuery: (q) => set({ q: q || undefined }), narrow })
   // Hosts outside Kubernetes hold no volumes.
   const nodeInfo = useMemo(() => nodesView.rows.filter((n) => n.role !== 'host').map((n) => ({ name: n.name, role: n.role, cordoned: n.cordoned })), [nodesView.rows])
   const nsNames = useMemo(() => namespacesView.rows.map((n) => n.name), [namespacesView.rows])
   const nsList = useMemo(() => namespaceEntries(data.pairs, data.quotas, nsNames), [data.pairs, data.quotas, nsNames])
   const nodeList = useMemo(() => nodeEntries(data.pairs, nodeInfo), [data.pairs, nodeInfo])
   const classList = useMemo(() => classEntries(data.pairs, data.classes, canClasses), [data.pairs, data.classes, canClasses])
-  const base = useMemo(() => (attention ? table.shown.filter((x) => x.attention) : table.shown), [attention, table.shown])
+  const base = useMemo(() => (attention ? table.matched.filter((x) => x.attention) : table.matched), [attention, table.matched])
   const counts = useMemo(() => {
     const c: Record<Section, Map<string, number>> = { ns: new Map(), node: new Map(), cls: new Map() }
     const add = (m: Map<string, number>, k: string) => m.set(k, (m.get(k) ?? 0) + 1)
@@ -273,9 +276,18 @@ export function StorageTab({ cluster, now, onToast, route }: TabProps) {
     }
     return c
   }, [base, sels])
-  const inSidebar = useMemo(() => table.shown.filter((x) => sidebarMatch(x, sels)), [table.shown, sels])
+  const inSidebar = useMemo(() => table.matched.filter((x) => sidebarMatch(x, sels)), [table.matched, sels])
   const needing = inSidebar.filter((x) => x.attention).length
-  const shown = attention ? inSidebar.filter((x) => x.attention) : inSidebar
+  const shown = table.shown
+  // A row Sherlock highlights (P6U-05), as DataTable marks its own.
+  const hl = useSyncExternalStore(onHighlight, currentHighlight, () => null)
+  const hlKey = hl && hl.table === 'storage' && shown.includes(hl.row as StoragePair) ? pairKey(hl.row as StoragePair) : null
+  const hlSeq = hlKey ? hl!.seq : 0
+  useEffect(() => {
+    if (!hlSeq || !hlKey) return
+    document.querySelector(`[data-testid="storage-row"][data-row="${CSS.escape(hlKey)}"]`)?.scrollIntoView?.({ block: 'center' })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hlSeq])
   const [podsOpen, setPodsOpen] = useState<Record<string, boolean>>({})
   const podOpen = (x: StoragePair) => podsOpen[pairKey(x)] ?? podsOpenByDefault(x)
   const namesOnlyNodes = nodesView.loaded && nodesView.rows.length === 0 && nodeList.some((e) => e.mono)
@@ -473,7 +485,16 @@ export function StorageTab({ cluster, now, onToast, route }: TabProps) {
     const k = pairKey(x)
     const pods = x.pods ?? []
     return [
-      <tr key={k} className={'rk-st-vol' + (two(x) ? ' rk-st-two' : '')} data-sel={selected === k || undefined} data-row={k} data-attention={x.attention || undefined} data-testid="storage-row">
+      <tr
+        key={k}
+        className={'rk-st-vol' + (two(x) ? ' rk-st-two' : '')}
+        data-sel={selected === k || undefined}
+        data-row={k}
+        data-attention={x.attention || undefined}
+        data-highlight={hlKey === k ? 'true' : undefined}
+        aria-description={hlKey === k ? 'Highlighted by Sherlock' : undefined}
+        data-testid="storage-row"
+      >
         {visible.map((c) => (
           <td key={c.id} className={c.right ? 'rk-r rk-num' : undefined}>
             {cell(c.id, x)}

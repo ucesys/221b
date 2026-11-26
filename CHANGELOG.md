@@ -364,6 +364,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **A new conversation's answers start clean after a console restart** (web-lib-cut-3): a conversation's message ids count from 1, and a window kept the records of the old conversation's answers, so after the console restarted (or the conversation was cleared) an answer could have every view change dropped because the person had moved during the old answer of that number, or its Undo went back to the old answer's view.
 - **A tool dialog Sherlock asks for during an answer is refused at once when it would be** (SR-18, TB-42, web-lib-cut-4): a held `open_tool_dialog` was checked without asking the console, so *The tools are off here* came only at the answer's end, after Sherlock had told the person the dialog would open.
 - **Sherlock's `view_filter` that clears a list and adds to it keeps only what it adds** (web-lib-cut-5): `{clear: ["ns"], add: {ns: "c"}}` on Pods filtered by `a,b` gave `a,b,c`, the cleared values back.
+- **On Storage, Sherlock sees the rows on screen and its highlight shows** (P6U-05, web-lib-cut-6): its handle on the table counted and found the rows before the sidebar's namespace, node and class filters and *Needs attention*, so it could point at a row not shown, and the tab drew no highlight at all.
 
 ### Security
 

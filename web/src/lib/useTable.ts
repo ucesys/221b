@@ -14,8 +14,10 @@ export interface TableState<R> {
   defaults: Set<string>
   /** The columns on screen. */
   cols: ColumnDef<R>[]
-  /** The rows on screen: filtered by the query and sorted. */
+  /** The rows on screen: filtered by the query and sorted, and narrowed. */
   shown: R[]
+  /** The rows the query leaves, sorted, before `narrow`: what a page's own filters count from. */
+  matched: R[]
   /** Downloads the rows and columns on screen. */
   exportRows: (format: ExportFormat, cluster: string | undefined, what: string, onToast: (msg: string) => void) => void
 }
@@ -34,6 +36,8 @@ interface Options<R> {
   onQuery?: (q: string) => void
   /** What Sherlock may drive (P6U-01); all by default. A table that only holds column choices for others drives just its columns. */
   drives?: ('sort' | 'search' | 'columns')[]
+  /** A page's own filters past the query (Storage's sidebar), so the rows on screen, which Sherlock counts, finds and highlights, are the table's (web-lib-cut-6). */
+  narrow?: (r: R) => boolean
 }
 
 const ALL_DRIVES: ('sort' | 'search' | 'columns')[] = ['sort', 'search', 'columns']
@@ -45,7 +49,7 @@ const lastSort = new Map<string, SortState>()
 const lastQuery = new Map<string, string>()
 
 /** The state every table keeps: sort, query, hidden columns, and the rows that result. */
-export function useTable<R>({ id, columns, rows, terms, now, compact = false, defaultSort, query: outerQuery, onQuery, drives = ALL_DRIVES }: Options<R>): TableState<R> {
+export function useTable<R>({ id, columns, rows, terms, now, compact = false, defaultSort, query: outerQuery, onQuery, drives = ALL_DRIVES, narrow }: Options<R>): TableState<R> {
   const key = `221b.${id}.hidden`
   const defaults = useMemo(() => defaultHidden(columns), [columns])
   const [sort, setSortNow] = useState<SortState>(() => lastSort.get(id) ?? defaultSort)
@@ -103,7 +107,8 @@ export function useTable<R>({ id, columns, rows, terms, now, compact = false, de
   const cols = useMemo(() => visibleColumns(columns, hidden, compact), [columns, hidden, compact])
   const words = useMemo(() => queryWords(query), [query])
   const filtered = useMemo(() => (words.length ? rows.filter((r) => matchesQuery(terms(r), words)) : rows), [rows, terms, words])
-  const shown = useMemo(() => sortRows(filtered, columns, sort, now), [filtered, columns, sort, now])
+  const matched = useMemo(() => sortRows(filtered, columns, sort, now), [filtered, columns, sort, now])
+  const shown = useMemo(() => (narrow ? matched.filter(narrow) : matched), [matched, narrow])
   tableOfRows.set(shown, id)
 
   // Registered under its id while mounted, read through a ref so the
@@ -168,5 +173,5 @@ export function useTable<R>({ id, columns, rows, terms, now, compact = false, de
     },
     [shown, cols, now],
   )
-  return { sort, onSort, query, setQuery, hidden, setHidden, defaults, cols, shown, exportRows }
+  return { sort, onSort, query, setQuery, hidden, setHidden, defaults, cols, shown, matched, exportRows }
 }
