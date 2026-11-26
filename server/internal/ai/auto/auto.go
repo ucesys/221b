@@ -345,30 +345,31 @@ func Conversation(s Settings, t Turn, l Limits) (p Pick, moved bool) {
 	return finish(s, p, l), moved
 }
 
-// finish applies the limits Auto never crosses, then the floor, then the
-// settings that are fixed.
+// finish applies the limits Auto never crosses, then the floor, to what
+// is left to Auto; a setting that is fixed stays as it is set, and the
+// pick's reason names no change to it (ai#15).
 func finish(s Settings, p Pick, l Limits) Pick {
-	if r := Rank(p.Effort); r > Rank(High) && !l.Urgent {
-		p.Effort = High
-		p.Why += "; no xhigh or max without an open P0 or P1 case"
-	}
-	if l.DayShare >= BudgetShare && Rank(p.Effort) > 0 {
-		p.Effort = Levels[Rank(p.Effort)-1]
-		p.Why += fmt.Sprintf("; the day's budget is %d%% spent: one level lower", int(l.DayShare*100))
-	}
-	if f := Rank(s.FloorEffort); f >= 0 && Rank(p.Effort) < f {
-		p.Effort = s.FloorEffort
-		p.Why += "; raised to the agent's floor"
-	}
-	if f := s.Ladder.Rank(s.FloorModel); f >= 0 && s.Ladder.Rank(p.Model) >= 0 && s.Ladder.Rank(p.Model) < f {
-		p.Model = s.FloorModel
-		p.Why += "; raised to the agent's floor model"
-	}
-	if !s.AutoEffort() {
+	if s.AutoEffort() {
+		if r := Rank(p.Effort); r > Rank(High) && !l.Urgent {
+			p.Effort = High
+			p.Why += "; no xhigh or max without an open P0 or P1 case"
+		}
+		if l.DayShare >= BudgetShare && Rank(p.Effort) > 0 {
+			p.Effort = Levels[Rank(p.Effort)-1]
+			p.Why += fmt.Sprintf("; the day's budget is %d%% spent: one level lower", int(l.DayShare*100))
+		}
+		if f := Rank(s.FloorEffort); f >= 0 && Rank(p.Effort) < f {
+			p.Effort = s.FloorEffort
+			p.Why += "; raised to the agent's floor"
+		}
+	} else {
 		p.Effort = s.Effort
 	}
 	if !s.AutoModel() {
 		p.Model = s.Model
+	} else if f := s.Ladder.Rank(s.FloorModel); f >= 0 && s.Ladder.Rank(p.Model) >= 0 && s.Ladder.Rank(p.Model) < f {
+		p.Model = s.FloorModel
+		p.Why += "; raised to the agent's floor model"
 	}
 	return p
 }

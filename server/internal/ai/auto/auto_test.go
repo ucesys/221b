@@ -228,3 +228,22 @@ func TestAConversationOffTheLadderStartsAgain(t *testing.T) {
 		t.Fatalf("a model on the ladder is kept: %+v", p)
 	}
 }
+
+// ai#15, jobs#14: a pick's reason names only what Auto changed: a fixed
+// effort is not stepped down for the day's budget nor raised to a floor
+// in words either, and a fixed model is not raised to the floor model.
+func TestAPicksReasonClaimsNoChangeToAFixedSetting(t *testing.T) {
+	in := RunInput{Trigger: "event", Event: "alert", Production: true, CasePriority: -1, DayShare: 0.85}
+	p := Rules(Settings{Effort: High, Model: Auto, FloorEffort: Medium, Ladder: Claude}, in)
+	if p.Effort != High || strings.Contains(p.Why, "one level lower") || strings.Contains(p.Why, "floor") {
+		t.Fatalf("a fixed effort: %+v", p)
+	}
+	p = Rules(Settings{Effort: Auto, Model: Sonnet, FloorModel: Opus, Ladder: Claude}, RunInput{Trigger: "schedule", Kind: "daily-digest", CasePriority: -1})
+	if p.Model != Sonnet || strings.Contains(p.Why, "floor model") {
+		t.Fatalf("a fixed model: %+v", p)
+	}
+	p = Rules(Settings{Effort: Auto, Model: Auto, Ladder: Claude}, in)
+	if p.Effort != Medium || !strings.Contains(p.Why, "85% spent: one level lower") {
+		t.Fatalf("an effort left to Auto is still stepped down: %+v", p)
+	}
+}
