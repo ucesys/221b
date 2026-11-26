@@ -1,0 +1,183 @@
+"""Tests of hack/knowledge-eval.py (KN-60) against a fake console.
+
+The fake answers as server/internal/auth and server/internal/knowledge do:
+the sign-in page with its form token, POST /signin (303 and a session, or
+the page again with its error), GET /api/v1/me and POST
+/api/v1/knowledge/evaluate. Every secret here is an obvious fake.
+
+  python3 hack/test/test_knowledge_eval.py -v
+"""
+import http.server
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.parse
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+SCRIPT = os.path.join(ROOT, "hack", "knowledge-eval.py")
+SESSION = "fake-session-0123456789abcdef"
+FORM = "fake-form-token-0123456789"
+PASSWORD = "fake password 0123"
+
+
+class Server:
+    """An HTTP server on host:port 0; handler(method, path, headers, body)
+    answers (status, headers, body). It keeps every request it got."""
+
+    def __init__(self, handler, host="127.0.0.1"):
+        self.requests = []
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def answer(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(n).decode() if n else ""
+                outer.requests.append({"method": self.command, "path": self.path, "headers": self.headers, "body": body})
+                status, headers, out = handler(self.command, self.path, self.headers, body)
+                data = out.encode() if isinstance(out, str) else out
+                self.send_response(status)
+                for k, v in headers:
+                    self.send_header(k, v)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            do_GET = do_POST = do_PUT = answer
+
+        self.httpd = http.server.ThreadingHTTPServer((host, 0), Handler)
+        self.url = "http://%s:%d" % (host, self.httpd.server_address[1])
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+def cookies(headers):
+    out = {}
+    for h in headers.get_all("Cookie") or []:
+        for part in h.split(";"):
+            k, _, v = part.strip().partition("=")
+            out[k] = v
+    return out
+
+
+def evaluate(questions):
+    """The console's report: a question holding "miss" is not found."""
+    answers, hits = [], {"keyword": 0, "fuzzy": 0, "semantic": 0, "hybrid": 0}
+    for q in questions:
+        found = "miss" not in q["question"]
+        ranks = {m: (1 if found else 0) for m in hits}
+        for m in hits:
+            hits[m] += 1 if found else 0
+        answers.append({"question": q["question"], "ranks": ranks, "found": ["Runbooks › other.md"]})
+    n = len(questions)
+    return {"limit": 6, "questions": n, "answers": answers, "hits": hits,
+            "recall": {m: hits[m] / n for m in hits}, "semantic": True}
+
+
+class Console:
+    """The fake console. Settings: password, signin_status (to refuse a
+    sign-in with), evaluate (a handler of its own for the measurement)."""
+
+    def __init__(self, **kw):
+        self.password = kw.get("password", PASSWORD)
+        self.signin_status = kw.get("signin_status")
+        self.evaluate = kw.get("evaluate")
+        self.anonymous = kw.get("anonymous", False)
+        self.batches = []
+        self.server = Server(self.handle)
+        self.url = self.server.url
+
+    def page(self, status, error=""):
+        err = '<p class="si-error" role="alert" data-testid="signin-error">%s</p>' % error if error else ""
+        body = '<html><body>%s<form method="post" action="/signin"><input type="hidden" name="form" value="%s"></form></body></html>' % (err, FORM)
+        return status, [("Content-Type", "text/html; charset=utf-8"), ("Set-Cookie", "221b_form=%s; Path=/signin; HttpOnly" % FORM)], body
+
+    def handle(self, method, path, headers, body):
+        c = cookies(headers)
+        signed = c.get("221b_session") == SESSION or self.anonymous
+        if path.startswith("/signin") and method == "GET":
+            return self.page(200)
+        if path == "/signin" and method == "POST":
+            form = urllib.parse.parse_qs(body)
+            if self.signin_status == 429:
+                return self.page(429, "Too many attempts. Wait a minute and try again.")
+            if c.get("221b_form") != FORM or form.get("form") != [FORM]:
+                return self.page(403, "That sign-in did not come from this console. Try again from this page.")
+            if form.get("password") != [self.password]:
+                return self.page(401, "You cannot sign in. Check your username and password.")
+            return 303, [("Location", "/"), ("Set-Cookie", "221b_session=%s; Path=/; HttpOnly" % SESSION)], ""
+        if path == "/api/v1/me":
+            return (200, [], '{"username": "ann"}') if signed else (401, [], '{"error": "sign in"}')
+        if path == "/api/v1/knowledge/evaluate" and method == "POST":
+            if not signed:
+                return 401, [], '{"error": "sign in"}'
+            qs = json.loads(body)["questions"]
+            self.batches.append(len(qs))
+            if self.evaluate:
+                return self.evaluate(qs)
+            return 200, [("Content-Type", "application/json")], json.dumps(evaluate(qs))
+        return 404, [], "not found"
+
+    def close(self):
+        self.server.close()
+
+
+class KnowledgeEval(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.questions = self.write("q.jsonl", '{"question": "How do I restore etcd?", "source": "Runbooks", "path": "etcd/restore.md"}\n')
+
+    def write(self, name, text, encoding="utf-8"):
+        path = os.path.join(self.tmp.name, name)
+        with open(path, "w", encoding=encoding, newline="") as f:
+            f.write(text)
+        return path
+
+    def console(self, **kw):
+        c = Console(**kw)
+        self.addCleanup(c.close)
+        return c
+
+    def run_script(self, console_url, *args, env=None, stdin=""):
+        e = {k: v for k, v in os.environ.items() if not k.startswith("CONSOLE")}
+        e["CONSOLE"] = console_url
+        e.update(env or {})
+        return subprocess.run([sys.executable, SCRIPT, *(args or [self.questions])], env=e, input=stdin,
+                              capture_output=True, text=True, timeout=60)
+
+    def assertNoSecret(self, p, *secrets):
+        for s in secrets or (SESSION,):
+            self.assertNotIn(s, p.stdout + p.stderr)
+
+    # hack#2: the cookie never goes to another host.
+    def test_cookie_is_not_sent_on_a_redirect(self):
+        other = Server(lambda *a: (200, [("Content-Type", "application/json")], json.dumps(evaluate([{"question": "x"}]))), host="127.0.0.2")
+        self.addCleanup(other.close)
+        proxy = Server(lambda m, p, h, b: (302, [("Location", other.url + "/oauth2/start?rd=" + p)], ""))
+        self.addCleanup(proxy.close)
+        p = self.run_script(proxy.url, env={"CONSOLE_COOKIE": SESSION})
+        sent = [r for r in other.requests if SESSION in str(r["headers"])]
+        self.assertEqual(sent, [], "the session went to %s" % other.url)
+        self.assertNotEqual(p.returncode, 0, p.stdout)
+        self.assertIn("redirect", p.stderr)
+        self.assertNoSecret(p)
+
+    def test_a_cookie_measures(self):
+        c = self.console()
+        p = self.run_script(c.url, env={"CONSOLE_COOKIE": SESSION})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("| Hybrid | 1 of 1 | 100 % |", p.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

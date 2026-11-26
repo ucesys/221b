@@ -25,7 +25,7 @@ LDFLAGS := -s -w -X $(PKG).Version=$(VERSION) -X $(PKG).Commit=$(COMMIT) -X $(PK
 UI_DIST := server/internal/ui/dist
 
 .DEFAULT_GOAL := build
-.PHONY: help build web ui server sim cli cli-release test test-go test-go-store test-web lint lint-go lint-web licenses image image-postgres postgres-lock postgres-packages postgres-rebuild image-postgres-wolfi postgres-wolfi-lock postgres-wolfi-packages postgres-wolfi-rebuild test-db chart-lint dev-sim e2e-sim screenshots sherlock-eval knowledge-eval clean
+.PHONY: help build web ui server sim cli cli-release test test-go test-go-store test-web test-hack lint lint-go lint-web licenses image image-postgres postgres-lock postgres-packages postgres-rebuild image-postgres-wolfi postgres-wolfi-lock postgres-wolfi-packages postgres-wolfi-rebuild test-db chart-lint dev-sim e2e-sim screenshots sherlock-eval knowledge-eval clean
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-11s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -59,7 +59,7 @@ cli-release: ## Build the 221b command for macOS, Linux and Windows into bin/cli
 sim: ## Build bin/221b-sim, the simulated API server for development and tests
 	cd server && CGO_ENABLED=0 $(GO) build -trimpath -o ../bin/221b-sim ./cmd/221b-sim
 
-test: test-go test-web ## Run the Go and browser unit tests
+test: test-go test-web test-hack ## Run the Go and browser unit tests, and the scripts' tests
 
 test-go:
 	cd server && $(GO) test -race -timeout 30m ./...
@@ -70,6 +70,9 @@ test-go-store: ## Run the tests of the packages whose records have moved with th
 
 test-web: web/node_modules
 	cd web && $(NPM) test
+
+test-hack: ## Run the tests of the hack/ scripts (hack/test): no network, no cluster
+	hack/test/run.sh
 
 lint: lint-go lint-web ## Check formatting, vet, types and lint
 

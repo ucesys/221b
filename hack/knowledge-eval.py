@@ -58,17 +58,28 @@ def questions(path):
     return out
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Follows no redirect: a 3xx is the answer (the sign-in's 303), and
+    nothing, the session least of all, goes on to the host it names."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class Console:
     def __init__(self, base):
         self.base = base.rstrip("/")
         self.jar = http.cookiejar.CookieJar()
         ctx = ssl.create_default_context(cafile=os.environ.get("CONSOLE_CA") or None)
-        self.op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar), urllib.request.HTTPSHandler(context=ctx))
+        self.op = urllib.request.build_opener(NoRedirect, urllib.request.HTTPCookieProcessor(self.jar), urllib.request.HTTPSHandler(context=ctx))
         # What a browser sends on the console's own requests.
         self.headers = {"Origin": self.base, "Sec-Fetch-Site": "same-origin", "Referer": self.base + "/"}
+        # The session goes on each request to the console as an unredirected
+        # header, which urllib never copies to a redirect's request.
+        self.cookie = None
         cookie = os.environ.get("CONSOLE_COOKIE", "")
         if cookie:
-            self.headers["Cookie"] = "221b_session=" + cookie.removeprefix("221b_session=")
+            self.cookie = "221b_session=" + cookie.removeprefix("221b_session=")
 
     def req(self, method, path, body=None, form=False, timeout=600):
         data, h = None, dict(self.headers)
@@ -80,10 +91,14 @@ class Console:
                 data = json.dumps(body).encode()
                 h["Content-Type"] = "application/json"
         r = urllib.request.Request(self.base + path, data=data, headers=h, method=method)
+        if self.cookie:
+            r.add_unredirected_header("Cookie", self.cookie)
         try:
             with self.op.open(r, timeout=timeout) as resp:
                 return resp.status, resp.read().decode()
         except urllib.error.HTTPError as e:
+            if 300 <= e.code < 400:
+                return e.code, redirected(e.headers.get("Location", ""))
             return e.code, e.read().decode()
 
     def signin(self, user, password):
@@ -96,6 +111,13 @@ class Console:
         st, _ = self.req("GET", "/api/v1/me")
         if st != 200:
             sys.exit("signing in as %s failed (%s)" % (user, st))
+
+
+def redirected(location):
+    """What a redirect is told as: where it went, and that nothing followed."""
+    u = urllib.parse.urlsplit(location)
+    where = "%s://%s" % (u.scheme, u.netloc) if u.netloc else "the console itself"
+    return "a redirect to %s, not followed: the session is sent to the console alone. Is a sign-in proxy in front of it? Point CONSOLE at the console, e.g. a kubectl port-forward" % where
 
 
 def report(rep):

@@ -251,7 +251,10 @@ jobs:
       - name: The database's backup container
         run: hack/check-db-backup.sh 2>&1 | tee -a "$RUNNER_TEMP/ci.log"
       - name: Shell scripts
-        run: shellcheck -x --severity=warning hack/*.sh deploy/postgres/*.sh 2>&1 | tee -a "$RUNNER_TEMP/ci.log"
+        run: shellcheck -x --severity=warning hack/*.sh hack/test/*.sh deploy/postgres/*.sh 2>&1 | tee -a "$RUNNER_TEMP/ci.log"
+      # The scripts' own tests (hack/test), with fakes for what they call.
+      - name: The scripts' tests
+        run: hack/test/run.sh 2>&1 | tee -a "$RUNNER_TEMP/ci.log"
       - name: Report
         if: failure()
         run: hack/annotate.sh "Chart" "$RUNNER_TEMP/ci.log"
