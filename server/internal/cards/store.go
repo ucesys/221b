@@ -142,7 +142,7 @@ type Store struct {
 	// resolved is when this replica's sweep first found a waiting card's
 	// alert resolved, since it last found it firing (cards#8).
 	resolved sync.Map
-	wg   sync.WaitGroup
+	wg       sync.WaitGroup
 	// memSecrets stands in for the Secret without one.
 	memSecrets memorySecret
 	// onChange hears each card whose state changed (CF-29), set once
