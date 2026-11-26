@@ -82,7 +82,10 @@ export interface RunBrief {
   notFiled?: number
   costUSD: number
   model?: string
-  /** The provider its agent ran on, the highest effort a step ran at, and how Auto picked it (AI-48). */
+  /**
+   * The provider its agent ran on, the highest effort a step ran at, and how Auto picked it (AI-48).
+   * A run with a provider and no effort ran at its model's default (or on a provider that carries none, sherlock#14); one with neither ran no agent, or predates 0.13.2.
+   */
   provider?: string
   effort?: string
   pickBy?: string

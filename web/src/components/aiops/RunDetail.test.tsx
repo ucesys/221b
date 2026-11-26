@@ -144,3 +144,24 @@ describe('what a run could not be used for (I-3, W-1 to W-3)', () => {
     expect(api.runLimits({ notRechecked: 3 })).toEqual([{ key: 'notRechecked', text: '3 fixes in its scope were not re-checked: they keep waiting for a run that does.' }])
   })
 })
+
+describe('the run drawer’s Effort (web-api#6, web-components#7, jobs#13)', () => {
+  beforeAll(() => {
+    Element.prototype.scrollTo = () => {}
+  })
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+  })
+  it('says a run on a provider that kept no effort ran at the default', async () => {
+    vi.mocked(api.fetchRun).mockResolvedValue({ ...sync, provider: 'Anthropic' })
+    render(<RunDetail id="run-40" />)
+    expect((await screen.findByTestId('run-effort')).textContent).toBe('default')
+  })
+  it('shows no Effort for a run with no provider', async () => {
+    vi.mocked(api.fetchRun).mockResolvedValue({ ...sync })
+    render(<RunDetail id="run-40" />)
+    await screen.findByTestId('run-facts')
+    expect(screen.queryByTestId('run-effort')).toBeNull()
+  })
+})

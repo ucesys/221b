@@ -187,9 +187,10 @@ export function RunDetail({ id, onToast }: { id: string; onToast?: (msg: string)
             )}
           </Fact>
         )}
-        {run.effort && (
+        {/* A run on a provider that kept no effort ran at its model's default (web-api#6). */}
+        {(run.effort || run.provider) && (
           <Fact label="Effort">
-            <span data-testid="run-effort">{run.pickBy ? pickText(run.effort, run.pickWhy) : run.effort}</span>
+            <span data-testid="run-effort">{!run.effort ? 'default' : run.pickBy ? pickText(run.effort, run.pickWhy) : run.effort}</span>
           </Fact>
         )}
         <Fact label="When">

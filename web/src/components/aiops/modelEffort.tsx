@@ -38,9 +38,14 @@ export function runModel(r: Pick<RunBrief, 'model' | 'provider' | 'movedUp'>): S
   return { text: modelLabel(r.model), hint: hint || undefined }
 }
 
-/** The highest effort a run's steps ran at, with Auto's reason; "—" for a run from before 0.13.2, which kept none. */
-export function runEffort(r: Pick<RunBrief, 'effort' | 'pickBy' | 'pickWhy'>): Said {
-  if (!r.effort) return { text: '—' }
+/**
+ * The highest effort a run's steps ran at, with Auto's reason; "Default"
+ * for a run on a provider that kept none, which ran at its model's default
+ * (web-api#6, jobs#13); "—" for a run with no provider: one that ran no
+ * agent, or from before 0.13.2, which kept none.
+ */
+export function runEffort(r: Pick<RunBrief, 'effort' | 'pickBy' | 'pickWhy' | 'provider'>): Said {
+  if (!r.effort) return { text: r.provider ? 'Default' : '—' }
   return { text: effortWords(r.effort), hint: r.pickBy ? (r.pickWhy ? `Auto: ${r.pickWhy}` : 'Auto') : undefined }
 }
 

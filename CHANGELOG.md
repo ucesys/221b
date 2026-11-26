@@ -320,6 +320,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
   - **A provider whose Kind changes, its offered models not chosen, starts from what the new kind offers** (web-api-sweep-2): the drawer showed the old kind's (Claude's three tiers on a provider made OpenAI-compatible), which the server does not offer it.
   - **The offered models no longer keep the endpoint before's list** (web-components#4): after another Kind, Endpoint or Region, *Models offered to the agents* still listed the old endpoint's models and windows, and one the new endpoint does not serve could be offered. The list is dropped then, and when a listing fails, until the endpoint is listed again; a listing that answers after the change is dropped.
   - **Each offered model has its context window field** in the provider's drawer (ai#7, the screen wave 1 left): filled from the endpoint's list when the model is offered from it (*Use the listed N* for one offered before), and saved with the provider. An agent on Auto is sized for the smallest of these windows; one left empty is not known, as before.
+  - **A run at the model's default effort reads Default** (web-api#6, web-components#7, jobs#13): every run at an agent's Default effort, as every agent is out of the box, showed *—* in Jobs › Runs and no Effort on its page, as if from before 0.13.2. A run with a provider and no effort now reads *Default*; *—* is left for a run with no provider.
 
 ### Security
 
