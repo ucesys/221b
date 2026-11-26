@@ -437,6 +437,19 @@ describe('AIOps › Jobs: a job whose agent is off, and a failed last run', () =
     expect(within(row).getByTestId('job-state').textContent).toBe('On, cannot run')
   })
 
+  it('offers the link to turn the agent on to a SuperAdmin alone (web-components-cut-10)', async () => {
+    // A SuperViewer sees the jobs, may edit none, and may not open Administration › AI.
+    vi.mocked(api.fetchJobs).mockResolvedValue({ ...view(false), jobs: [failed, digest] })
+    render(<JobsTab route={route('daily-digest')} />)
+    const rows = await screen.findAllByTestId('job-row')
+    const off = within(rows.find((r) => r.dataset.job === 'daily-digest')!).getByTestId('job-agent-off')
+    expect(off.textContent).toBe('The Summarizer is off: a SuperAdmin turns it on in Administration › AI › Agents')
+    expect(within(off).queryByRole('link')).toBeNull()
+    const callout = await screen.findByTestId('job-agent-off-callout')
+    expect(callout.textContent).toContain('until a SuperAdmin turns it on in Administration › AI › Agents › Summarizer.')
+    expect(within(callout).queryByRole('link')).toBeNull()
+  })
+
   it('shows a failed last run’s reason on the row and in the drawer, linked to the run', async () => {
     render(<JobsTab route={route('nightly-audit')} />)
     const rows = await screen.findAllByTestId('job-row')

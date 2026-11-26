@@ -168,7 +168,8 @@ export function JobsTab({ route, onToast }: { route: Route; onToast?: (msg: stri
   const names = useMemo(() => new Map((view?.clusters ?? []).map((c) => [c.id, c.name])), [view])
   const [now] = useState(() => Date.now())
   const rows = useMemo(() => view?.jobs ?? [], [view])
-  const columns = useMemo(() => jobColumns(costs, names, new Map(rows.map((j, i) => [j.id, i]))), [costs, names, rows])
+  const admin = !!view?.admin
+  const columns = useMemo(() => jobColumns(costs, names, new Map(rows.map((j, i) => [j.id, i])), admin), [costs, names, rows, admin])
   const table = useTable<Job>({ id: 'aiops-jobs', columns, rows, terms: jobTerms, now, defaultSort: { col: 'job', dir: 'asc' } })
   const job = view?.jobs.find((j) => j.id === open)
   return (
@@ -265,7 +266,7 @@ function lastText(j: Job): string {
  * the job's agent's as set now (the owner, November 23), from the jobs'
  * list, so a person who may not open Administration › AI sees them too.
  */
-export function jobColumns(costs: boolean, names: Map<string, string>, order: Map<string, number>): ColumnDef<Job>[] {
+export function jobColumns(costs: boolean, names: Map<string, string>, order: Map<string, number>, admin = false): ColumnDef<Job>[] {
   const cols: ColumnDef<Job>[] = [
     {
       id: 'job',
@@ -291,10 +292,14 @@ export function jobColumns(costs: boolean, names: Map<string, string>, order: Ma
           </span>
           {j.agentOff && (
             <span className="rk-t" data-tone="warn" style={{ display: 'block', fontSize: 12 }} data-testid="job-agent-off">
-              {sentence(j.agentOff)}:{' '}
-              <a className="rk-link" href={agentHref(j)} onClick={(e) => e.stopPropagation()}>
-                turn it on
-              </a>
+              {sentence(j.agentOff)}: {/* Only a SuperAdmin turns an agent on: a SuperViewer is told who does (web-components-cut-10). */}
+              {admin ? (
+                <a className="rk-link" href={agentHref(j)} onClick={(e) => e.stopPropagation()}>
+                  turn it on
+                </a>
+              ) : (
+                'a SuperAdmin turns it on in Administration › AI › Agents'
+              )}
             </span>
           )}
         </>
@@ -580,10 +585,14 @@ function JobPanel({ job, view, onSaved, onRemoved, onAdded, onToast }: { job: Jo
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-testid="job-panel">
       {job.agentOff && (
         <p className="rk-callout" data-tone="warn" style={{ margin: 0, fontSize: 12.5 }} data-testid="job-agent-off-callout">
-          {sentence(job.agentOff)}: Run now is refused, and {job.on ? 'its runs fail' : 'its runs would fail once it is on'}, until it is turned on in{' '}
-          <a className="rk-link" href={agentHref(job)}>
-            Administration › AI › Agents › {job.agentName ?? job.agent}
-          </a>
+          {sentence(job.agentOff)}: Run now is refused, and {job.on ? 'its runs fail' : 'its runs would fail once it is on'}, until {view.admin ? 'it is turned on in ' : 'a SuperAdmin turns it on in '}
+          {view.admin ? (
+            <a className="rk-link" href={agentHref(job)}>
+              Administration › AI › Agents › {job.agentName ?? job.agent}
+            </a>
+          ) : (
+            `Administration › AI › Agents › ${job.agentName ?? job.agent}`
+          )}
           .
         </p>
       )}
