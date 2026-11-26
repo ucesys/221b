@@ -131,3 +131,36 @@ func TestALongDocumentsPagesAreItsSections(t *testing.T) {
 		t.Fatalf("a long correction: %+v %v", c, err)
 	}
 }
+
+// knowledge-cut-2: a long document whose front matter's version changes
+// tags all its sections with it, also those whose text did not change.
+func TestASectionKeepsItsDocumentsTags(t *testing.T) {
+	f := newFixture(t)
+	doc := func(version string) []byte {
+		return []byte("---\nproduct: kubernetes\nversion: " + version + "\n---\n\n# Guide\n\n## One\n\n" + prose("one", 20<<10) + "## Two\n\n" + prose("two", 20<<10))
+	}
+	if _, err := f.s.Add(ctx, admin, AddInput{Kind: AddDocument, Name: "guide.md", Data: doc("1.32")}); err != nil {
+		t.Fatal(err)
+	}
+	f.s.Wait()
+	if _, err := f.s.Add(ctx, admin, AddInput{Kind: AddDocument, Name: "guide.md", Data: doc("1.33")}); err != nil {
+		t.Fatal(err)
+	}
+	f.s.Wait()
+	f.s.mu.RLock()
+	defer f.s.mu.RUnlock()
+	n := 0
+	for p, file := range f.s.files {
+		var e Excerpt
+		if !strings.HasPrefix(p, ExcerptsDir) || json.Unmarshal(file.Body, &e) != nil || len(e.Chunks) == 0 || !strings.HasPrefix(e.Key, "added:guide.md#") {
+			continue
+		}
+		n++
+		if e.ProductVersion != "1.33" {
+			t.Errorf("the section %s is tagged %q", e.Key, e.ProductVersion)
+		}
+	}
+	if n < 2 {
+		t.Fatalf("%d sections", n)
+	}
+}

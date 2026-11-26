@@ -380,7 +380,7 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 					// Its sections list its hosts now (knowledge#15).
 					st.Hosts, st.Fleets = nil, nil
 				}
-				read, dropped := readSections(m, x, it, st, secs, req.Rebuild, now)
+				read, dropped, same := readSections(m, x, it, st, secs, req.Rebuild, now)
 				if len(secs) == 0 {
 					read = append(read, readItem{source: x, item: it, key: key, text: text})
 				}
@@ -388,6 +388,14 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 				for i := range read {
 					read[i].product, read[i].version = product, version
 					read[i].indexOnly = rechunk
+				}
+				// An unchanged section is excerpted again, for the search
+				// alone, when its document's tags changed (knowledge-cut-2).
+				for _, ri := range same {
+					if e, ok := excerptOf(files, ri.key); ok && (e.Product != product || e.ProductVersion != version) {
+						ri.product, ri.version, ri.indexOnly = product, version, true
+						read = append(read, ri)
+					}
 				}
 				changed = append(changed, read...)
 				gone = append(gone, dropped...)

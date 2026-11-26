@@ -362,8 +362,8 @@ func seeSections(m *Manifest, source, doc string, now time.Time) {
 // now (secs; none when it is short enough to be one item): it returns the
 // sections that changed, to be read, and the keys of those it no longer
 // has, whose excerpts are emptied.
-func readSections(m *Manifest, x Source, it Item, doc *ItemState, secs []section, rebuild bool, now time.Time) ([]readItem, []string) {
-	var read []readItem
+func readSections(m *Manifest, x Source, it Item, doc *ItemState, secs []section, rebuild bool, now time.Time) ([]readItem, []string, []readItem) {
+	var read, same []readItem
 	var gone []string
 	have := map[string]bool{}
 	for _, sec := range secs {
@@ -381,11 +381,13 @@ func readSections(m *Manifest, x Source, it Item, doc *ItemState, secs []section
 		// A section that reads as it did is not read again, whatever its
 		// document's version.
 		st.Version = it.Version
+		ri := readItem{source: x, item: Item{ID: id, Title: st.Title, Version: it.Version, Modified: it.Modified, URL: it.URL, By: it.By, Corrects: it.Corrects, Type: it.Type, Check: it.Check}, key: key, text: sec.Text, doc: itemKey(x.ID, it.ID)}
 		if st.Hash == h && !rebuild {
+			same = append(same, ri)
 			continue
 		}
 		st.Hash, st.LastRead = h, now
-		read = append(read, readItem{source: x, item: Item{ID: id, Title: st.Title, Version: it.Version, Modified: it.Modified, URL: it.URL, By: it.By, Corrects: it.Corrects, Type: it.Type, Check: it.Check}, key: key, text: sec.Text, doc: itemKey(x.ID, it.ID)})
+		read = append(read, ri)
 	}
 	for _, st := range sectionsOf(m, x.ID, it.ID) {
 		key := itemKey(x.ID, st.ID)
@@ -395,7 +397,17 @@ func readSections(m *Manifest, x Source, it Item, doc *ItemState, secs []section
 		}
 	}
 	doc.Sections = len(secs)
-	return read, gone
+	return read, gone, same
+}
+
+// excerptOf is the excerpt the wiki holds of an item.
+func excerptOf(files map[string]File, key string) (Excerpt, bool) {
+	var e Excerpt
+	f, ok := files[excerptPath(key)]
+	if !ok || json.Unmarshal(f.Body, &e) != nil {
+		return e, false
+	}
+	return e, true
 }
 
 // strayExcerpts are the excerpts of a source, of a document's sections
