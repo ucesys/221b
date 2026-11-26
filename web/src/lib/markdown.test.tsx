@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { parseBlocks, parseInline } from './markdown'
+import { render } from '@testing-library/react'
+import { Markdown, parseBlocks, parseInline } from './markdown'
 
 describe('markdown', () => {
   it('reads paragraphs, lists, code and tables', () => {
@@ -9,6 +10,18 @@ describe('markdown', () => {
     expect(b[1]).toEqual({ t: 'ul', items: ['one', 'two continued'] })
     expect(b[3]).toEqual({ t: 'code', lang: 'sh', text: 'kubectl get pods', open: false })
     expect(b[4]).toEqual({ t: 'table', head: ['A', 'B'], rows: [['1', '2']] })
+  })
+
+  // web-lib#14: steps parted by a blank line or a code block all read "1.".
+  it('keeps numbering steps across blank lines and code blocks', () => {
+    const b = parseBlocks('1. Check the logs:\n\n```sh\nkubectl logs web\n```\n\n2. Restart it:\n\n```sh\nkubectl rollout restart deploy/web\n```\n')
+    expect(b.map((x) => x.t)).toEqual(['ol', 'code', 'ol', 'code'])
+    expect(b[0]).toEqual({ t: 'ol', items: ['Check the logs:'], start: 1 })
+    expect(b[2]).toEqual({ t: 'ol', items: ['Restart it:'], start: 2 })
+    expect(parseBlocks('1. a\n\n2. b\n\n3. c')).toEqual([{ t: 'ol', items: ['a', 'b', 'c'], start: 1 }])
+    const { container } = render(<Markdown text={'1. a\n\n```\nx\n```\n\n2. b'} link={() => null} code={(t, _l, _o, k) => <pre key={k}>{t}</pre>} />)
+    const lists = container.querySelectorAll('ol')
+    expect([...lists].map((o) => o.getAttribute('start'))).toEqual([null, '2'])
   })
 
   it('runs an unclosed fence to the end, as an answer arrives', () => {

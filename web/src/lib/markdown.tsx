@@ -4,11 +4,12 @@
 
 import { Fragment, type ReactNode } from 'react'
 
-export type Block = { t: 'p'; text: string } | { t: 'h'; text: string } | { t: 'ul' | 'ol'; items: string[] } | { t: 'code'; lang: string; text: string; open: boolean } | { t: 'table'; head: string[]; rows: string[][] }
+export type Block =
+  { t: 'p'; text: string } | { t: 'h'; text: string } | { t: 'ul'; items: string[] } | { t: 'ol'; items: string[]; start: number } | { t: 'code'; lang: string; text: string; open: boolean } | { t: 'table'; head: string[]; rows: string[][] }
 
 const fence = /^\s*(```|~~~)\s*([\w+-]*)\s*$/
 const bullet = /^\s*[-*+]\s+(.*)$/
-const numbered = /^\s*\d{1,3}[.)]\s+(.*)$/
+const numbered = /^\s*(\d{1,3})[.)]\s+(.*)$/
 const heading = /^\s*#{1,6}\s+(.*)$/
 const tableRow = /^\s*\|(.*)\|\s*$/
 const tableRule = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/
@@ -64,16 +65,24 @@ export function parseBlocks(src: string): Block[] {
     if (b || n) {
       flush()
       const kind = b ? 'ul' : 'ol'
-      const items: string[] = [(b ?? n)![1]!]
+      const item = (m: RegExpExecArray) => m[kind === 'ul' ? 1 : 2]!
+      const items: string[] = [item((b ?? n)!)]
       let j = i + 1
       for (; j < lines.length; j++) {
         const l = lines[j]!
         const more = kind === 'ul' ? bullet.exec(l) : numbered.exec(l)
-        if (more) items.push(more[1]!)
+        if (more) items.push(item(more))
         else if (l.trim() && /^\s{2,}/.test(l) && !fence.test(l)) items[items.length - 1] += ' ' + l.trim()
-        else break
+        else if (!l.trim()) {
+          // Blank lines between items keep one list, as CommonMark reads them (web-lib#14).
+          let k = j
+          while (k < lines.length && !lines[k]!.trim()) k++
+          if (k < lines.length && (kind === 'ul' ? bullet.test(lines[k]!) : numbered.test(lines[k]!))) j = k - 1
+          else break
+        } else break
       }
-      out.push({ t: kind, items })
+      // A numbered list keeps its first number, so steps parted by a code block go on counting (web-lib#14).
+      out.push(kind === 'ul' ? { t: 'ul', items } : { t: 'ol', items, start: Number(n![1]) })
       i = j - 1
       continue
     }
@@ -156,7 +165,7 @@ export function Markdown({ text, link, code }: MarkdownProps) {
             )
           case 'ol':
             return (
-              <ol key={i} className="rk-ol">
+              <ol key={i} className="rk-ol" start={b.start !== 1 ? b.start : undefined}>
                 {b.items.map((it, j) => (
                   <li key={j}>{inline(it, link)}</li>
                 ))}
