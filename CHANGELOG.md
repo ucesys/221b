@@ -341,6 +341,9 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
   - **The Jobs tables' column hints are shown** (web-components-cut-6) in their headings' tooltips (Model, Effort), as other tables' are.
   - **"Turn it on" for a job's agent is a SuperAdmin's link** (web-components-cut-10): a SuperViewer, who may not open Administration › AI, was offered it; they are told a SuperAdmin turns the agent on there.
 
+- **Administration › Auth › Permissions offers the roles' YAML to a SuperAdmin alone** (RB-44, web-lib#1, web-api#7, web-components#14): when the roles drifted, everyone was offered *Download the roles as YAML*, and anyone but a SuperAdmin got a 403 (or saved its error as `221b-roles.yaml`). Others are now told that a SuperAdmin can download it, as on the Roles page.
+- **The Roles page of a cluster without the 221B roles has the YAML link it promises** (RB-42, web-components#11): a SuperAdmin was told to download the roles as YAML *from this page*, and the link was only in the page shown once the roles exist.
+
 ### Security
 
 - **The copied `kubectl auth can-i` commands no longer run someone else's shell code** (P4-03, web-lib#2): the Access tab put User and Group names into them unquoted, and anyone who may create a RoleBinding picks those names, so a group named `$(curl …|sh)` ran its payload in the shell of the admin who pasted the command; a link's `scope=` went in as `-n` the same way. Every name is now quoted for the shell, and the namespace is taken only when it is one of the cluster's. A name with a space, such as `Domain Admins`, now checks that name.

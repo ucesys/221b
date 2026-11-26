@@ -5,9 +5,10 @@ import { driftName, driftText, KUBE_ROLES, matrixOf, permTotals, reachText, ROLE
 import { fmtClock } from '../lib/format'
 import { navigate, authHref } from '../lib/router'
 import { useTable } from '../lib/useTable'
-import type { AdminProps } from './AdminPage'
+import { isSuperAdmin, type AdminProps } from './AdminPage'
 import { ColumnsMenu } from './ColumnsMenu'
 import { DataTable } from './DataTable'
+import { RolesYaml } from './RolesPage'
 import { Card, Drawer } from './Drawer'
 import { ExportMenu } from './ExportMenu'
 import { SearchBox } from './SearchBox'
@@ -116,7 +117,8 @@ function RoleDrawer({ perm, row, differences, onClose, onToast }: { perm: PermRo
  * everyone, and compared with the definitions shipped with 221B (RB-36).
  * The role tiles filter the table; a row opens its role's details.
  */
-export function PermissionsPage({ route, now, cluster, onToast }: AdminProps) {
+export function PermissionsPage({ route, me, now, cluster, onToast }: AdminProps) {
+  const sup = isSuperAdmin(me)
   const name = route.cluster
   const loaded = useAdmin(`permissions:${name}`, (bg) => fetchPermissions(name, bg), 60_000)
   const described = useAdmin(`roles:${name}`, (bg) => fetchRoles(name, bg), 60_000)
@@ -177,10 +179,8 @@ export function PermissionsPage({ route, now, cluster, onToast }: AdminProps) {
               {differing.flatMap((r) => r.differences.map((d) => <li key={`${r.id}:${d}`}>{`${driftName(r.id)}: ${d}`}</li>))}
             </ul>
             <div style={{ fontSize: 12.5 }}>
-              <a className="rk-link" href="/api/v1/admin/roles/manifest" download="221b-roles.yaml" data-testid="roles-yaml">
-                Download the roles as YAML
-              </a>{' '}
-              to put them back; 221B never writes a role itself.
+              {/* Only a SuperAdmin may download it (web-lib#1, web-api#7, web-components#14). */}
+              <RolesYaml sup={sup} then="to put them back; 221B never writes a role itself." />
             </div>
           </>
         )}

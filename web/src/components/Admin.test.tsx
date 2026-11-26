@@ -332,6 +332,16 @@ describe('Roles (RB-42)', () => {
     await waitFor(() => expect(container.querySelectorAll('[data-role]')).toHaveLength(4))
     expect(screen.queryByTestId('roles-yaml')).toBeNull()
   })
+
+  // web-components#11: a SuperAdmin gets the hidden card too before the
+  // roles' bindings exist, and the message points at a link on this page.
+  it('gives a SuperAdmin the YAML link on a cluster without the roles', async () => {
+    const message = 'The four 221B roles are not on this cluster. A SuperAdmin can download the roles as YAML from this page and apply them.'
+    serve(() => ({ body: { ...roles, visible: false, roles: [], message } }))
+    render(<RolesPage {...common('#/admin/roles')} />)
+    const card = await screen.findByTestId('roles-hidden')
+    expect(within(card).getByTestId('roles-yaml').getAttribute('href')).toBe('/api/v1/admin/roles/manifest')
+  })
 })
 
 describe('Permissions (RB-44)', () => {
@@ -348,6 +358,21 @@ describe('Permissions (RB-44)', () => {
     // The definitions are said on each tile in words, not as coloured tags.
     expect(screen.queryByText('SuperAdmin: read-only')).toBeNull()
     expect(container.querySelector('[data-role-summary="superAdmin"]')!.textContent).toContain('Read-only')
+  })
+
+  // web-lib#1, web-api#7, web-components#14: the YAML is a SuperAdmin's
+  // download; anyone else got a link that answered 403.
+  it("offers the drifted roles' YAML to a SuperAdmin alone", async () => {
+    for (const who of [viewer, me({ admin: false, roles: ['superViewer'] }), me({ admin: false, roles: ['admin'] })]) {
+      render(<PermissionsPage {...common('#/admin/permissions', who)} />)
+      await screen.findByTestId('drift-details')
+      expect(screen.queryByTestId('roles-yaml')).toBeNull()
+      expect(screen.getByText(/A SuperAdmin can download the roles as YAML to put them back/)).toBeTruthy()
+      cleanup()
+    }
+    render(<PermissionsPage {...common('#/admin/permissions')} />)
+    await screen.findByTestId('drift-details')
+    expect(screen.getByTestId('roles-yaml').getAttribute('download')).toBe('221b-roles.yaml')
   })
 
   it('splits Read from Write and finds the sensitive rows', async () => {

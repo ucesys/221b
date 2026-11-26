@@ -127,6 +127,22 @@ function SubjectsTable({ role, cluster, canAdd, onAdd }: { role: RoleRow; cluste
   )
 }
 
+/**
+ * The roles' YAML, a SuperAdmin's download (RB-29): anyone else would get a
+ * 403, so they are told who can download it. `then` ends the sentence.
+ */
+export function RolesYaml({ sup, then }: { sup: boolean; then: string }) {
+  if (!sup) return <>A SuperAdmin can download the roles as YAML {then}</>
+  return (
+    <>
+      <a className="rk-link" href="/api/v1/admin/roles/manifest" download="221b-roles.yaml" data-testid="roles-yaml">
+        Download the roles as YAML
+      </a>{' '}
+      {then}
+    </>
+  )
+}
+
 /** Roles (RB-42): the four roles, and on the right the one chosen, with its permissions and holders. */
 export function RolesPage({ route, me, now, cluster, onToast }: AdminProps) {
   const sup = isSuperAdmin(me)
@@ -160,6 +176,12 @@ export function RolesPage({ route, me, now, cluster, onToast }: AdminProps) {
         <h2 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>Roles</h2>
         <p style={{ margin: 0, color: 'var(--fg2)' }}>Your role cannot list RoleBindings on this cluster, so there is nothing to show here. Permissions shows what each role may do.</p>
         {loaded.data.message && <p style={{ margin: 0, color: 'var(--fg2)' }}>{loaded.data.message}</p>}
+        {/* A SuperAdmin is shown this card too before the roles' bindings exist (web-components#11): the message's link is here. */}
+        {sup && (
+          <p style={{ margin: 0, color: 'var(--fg2)' }}>
+            <RolesYaml sup then="to apply on this cluster; 221B never writes a role itself." />
+          </p>
+        )}
       </section>
     )
   }
@@ -207,16 +229,7 @@ export function RolesPage({ route, me, now, cluster, onToast }: AdminProps) {
           <Note>
             Everyone who signs in can also see the nodes, through <span className="rk-mono">{loaded.data?.nodesRole ?? '221b-nodes'}</span>. A person with no role sees an otherwise empty console.
             {loaded.data?.message ? ` ${loaded.data.message}` : ''} {/* The YAML is a SuperAdmin's download (RB-29): anyone else would get a 403. */}
-            {sup ? (
-              <>
-                <a className="rk-link" href="/api/v1/admin/roles/manifest" download="221b-roles.yaml" data-testid="roles-yaml">
-                  Download the roles as YAML
-                </a>{' '}
-                to apply on a cluster the chart is not installed in; 221B never writes a role itself.
-              </>
-            ) : (
-              '221B never writes a role itself.'
-            )}
+            {sup ? <RolesYaml sup then="to apply on a cluster the chart is not installed in; 221B never writes a role itself." /> : '221B never writes a role itself.'}
           </Note>
         </div>
       </section>
