@@ -4,7 +4,8 @@ import * as issues from '../api/issues'
 import * as mailApi from '../api/mail'
 import * as settingsApi from '../api/settings'
 import type { Settings } from '../api/types'
-import { parseHash } from '../lib/router'
+import { parseHash, setRouteForTests } from '../lib/router'
+import { runRequest, setAnswering, setUIMe } from '../lib/uiControl'
 import { sectionOf, SettingsPanel } from './SettingsPage'
 
 vi.mock('../api/issues', async (original) => ({ ...(await original<typeof import('../api/issues')>()), fetchIssueSettings: vi.fn(), saveIssueSettings: vi.fn() }))
@@ -69,6 +70,26 @@ describe('Settings (0.12.1)', () => {
     expect(screen.getByTestId('settings-email-section').textContent).toContain('SMTP server')
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('General')
     await waitFor(() => expect(window.location.hash).toBe('#/admin/settings/general'))
+  })
+
+  // web-lib#10: the rewrite of the Email section's address after Sherlock
+  // opened it counted as the person's move, and Sherlock's next change of
+  // the same answer was dropped.
+  it("takes the rewrite after Sherlock opened the Email section as Sherlock's", async () => {
+    setUIMe({ mode: 'oidc', user: { subject: 's', username: 'sam' }, admin: true, roles: ['superAdmin'], method: 'oidc', sessionIdleSeconds: 0 })
+    setRouteForTests('#/admin/settings')
+    const ask = (action: string, input: unknown) => ({ id: 'e1', window: 'w', answer: 31, action, input })
+    try {
+      setAnswering('local', 31)
+      expect(await runRequest(ask('view_admin', { page: 'email' }), 'local')).toMatchObject({ applied: true })
+      expect(window.location.hash).toBe('#/admin/settings/general/email')
+      render(<SettingsPanel route={parseHash(window.location.hash)} settings={settings} refreshedAt={null} />)
+      await waitFor(() => expect(window.location.hash).toBe('#/admin/settings/general'))
+      expect(await runRequest(ask('view_admin', { page: 'watson' }), 'local')).toMatchObject({ applied: true })
+    } finally {
+      setAnswering('local', null)
+      setUIMe(null)
+    }
   })
 
   // Administration › Settings › Repositories (0.12.1, RP-01): Applications before; its old address leads there.

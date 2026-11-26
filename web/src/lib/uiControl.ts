@@ -7,6 +7,7 @@
 // way the person's own clicks do, so what a tab then shows comes through
 // the same access-filtered API (P6U-07).
 
+import { useSyncExternalStore } from 'react'
 import actionsFile from '../../../server/internal/sherlock/ui_actions.json'
 import { AC_RES, AC_VERBS } from './rbac'
 import { parsePeek, peekParam, type Peek } from './peek'
@@ -977,11 +978,42 @@ function capture(): Saved {
   }
 }
 
+const answeringListeners = new Set<() => void>()
+
 /** The answer Sherlock is giving now, from the conversation; null when it is not answering. */
 export function setAnswering(cluster: string, id: number | null): void {
+  const was = answering
   answering = id === null ? null : answerKey(cluster, id)
   for (const k of narrowed.keys()) if (k !== answering) narrowed.delete(k)
   if (answering !== null && !answers.has(answering)) answers.set(answering, { touched: false, before: null })
+  if (was !== answering) for (const fn of answeringListeners) fn()
+}
+
+/** Whether Sherlock is giving an answer in this window: what the console does by itself then waits (web-lib#10). */
+export function useAnswering(): boolean {
+  return useSyncExternalStore(
+    (fn) => {
+      answeringListeners.add(fn)
+      return () => answeringListeners.delete(fn)
+    },
+    () => answering !== null,
+    () => false,
+  )
+}
+
+/**
+ * A move the console makes by itself after a navigation (an old address
+ * rewritten, the cluster of the item opened followed): when Sherlock made
+ * that navigation, and the page is still where it left it, the move is
+ * Sherlock's too, not the person's, so the rest of the answer's changes
+ * are not dropped (web-lib#10).
+ */
+export function followUp(go: () => void): void {
+  if (expected === null || window.location.hash !== expected) return go()
+  drive(() => {
+    go()
+    expected = window.location.hash
+  })
 }
 
 /**

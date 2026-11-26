@@ -3,6 +3,7 @@ import { DEFAULT_GRACE, GRACE_CHOICES, REFRESH_CHOICES, refreshLabel, saveSettin
 import type { Settings } from '../api/types'
 import { DEFAULT_TIME_FORMAT, fmtClock, fmtTs, setTimeFormat, type TimeFormat } from '../lib/format'
 import { adminHref, aiHref, navigate, settingsHref, type AIPage, type Route, type SettingsPage } from '../lib/router'
+import { followUp } from '../lib/uiControl'
 import { fetchIssueSettings, saveIssueSettings } from '../api/issues'
 import { IssueSettings } from './IssueSettings'
 import { SLASettings } from './SLASettings'
@@ -146,7 +147,8 @@ export function SettingsPanel({ route, settings, refreshedAt, onToast }: Props) 
   useEffect(() => {
     if (!askedEmail) return
     document.getElementById('settings-email')?.scrollIntoView?.({ block: 'start' })
-    navigate(settingsHref('general'), true)
+    // After Sherlock's view_admin {page: 'email'}, the rewrite is its own (web-lib#10).
+    followUp(() => navigate(settingsHref('general'), true))
   }, [askedEmail])
 
   // Leaving a page with changes not saved asks first (CU-16): Save (where

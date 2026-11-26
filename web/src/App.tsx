@@ -38,7 +38,7 @@ import { openTarget, SherlockContext, SherlockPane } from './components/Sherlock
 import { Dock, PoppedOutFab, type DockMode } from './components/Dock'
 import { autoRunReads, WatsonContext, watsonOff, WatsonPane } from './components/Watson'
 import { askContext, useUIControl } from './lib/uiWindow'
-import { setToolOpener, WINDOW_ID } from './lib/uiControl'
+import { followUp, setToolOpener, useAnswering, WINDOW_ID } from './lib/uiControl'
 import type { ToolName } from './api/toolbox'
 import { ViewAnnouncer } from './components/ViewAnnouncer'
 import { AssistantWindow } from './components/AssistantWindow'
@@ -359,10 +359,14 @@ function Shell() {
   // address moves to that cluster, which is then the last one used.
   const aiopsItem = useOpenAIOpsItem()
   const itemCluster = view === 'aiops' ? (aiopsItem?.cluster ?? '') : ''
+  // Not while Sherlock answers: the dock would move to the other cluster
+  // and close the answer's stream. It follows once the answer is done, and
+  // a move after Sherlock's own navigation is Sherlock's (web-lib#10).
+  const answering = useAnswering()
   useEffect(() => {
-    if (!itemCluster || itemCluster === route.cluster || !clusters.some((c) => c.id === itemCluster)) return
-    navigate(withParams({ ...currentRoute(), cluster: itemCluster }, {}), true)
-  }, [itemCluster, route.cluster, clusters])
+    if (answering || !itemCluster || itemCluster === route.cluster || !clusters.some((c) => c.id === itemCluster)) return
+    followUp(() => navigate(withParams({ ...currentRoute(), cluster: itemCluster }, {}), true))
+  }, [answering, itemCluster, route.cluster, clusters])
   // Open in Watson: Watson's pane on that cluster, the command in its box.
   const [watsonFill, setWatsonFill] = useState<WatsonFill | null>(null)
   useEffect(

@@ -2,10 +2,10 @@ import { act, renderHook } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ACTIONS, ADMIN_VIEW_PAGES, canUndo, checkInput, isUndone, markUndone, REGISTRY, runRequest, setAnswering, setToolOpener, setUIMe, showChanges, TAB_SPECS, undo, viewState, type ActionDef } from './uiControl'
+import { ACTIONS, ADMIN_VIEW_PAGES, canUndo, checkInput, followUp, isUndone, markUndone, REGISTRY, runRequest, setAnswering, setToolOpener, setUIMe, showChanges, TAB_SPECS, undo, useAnswering, viewState, type ActionDef } from './uiControl'
 import { holdUnsaved } from './unsaved'
 import type { Me } from '../api/types'
-import { currentRoute, setRouteForTests, TABS } from './router'
+import { currentRoute, navigate, setRouteForTests, TABS } from './router'
 import { tableHandle, tableHandles } from './tables'
 import { useTable } from './useTable'
 import type { ColumnDef } from './table'
@@ -212,6 +212,23 @@ describe('an answer’s Undo (P6U-10)', () => {
     expect(canUndo('b', 2)).toBe(true)
     markUndone('b', 3)
     expect(isUndone('a', 3)).toBe(false)
+  })
+
+  // web-lib#10: the console's own redirect after Sherlock's navigation is Sherlock's.
+  it("counts a follow-up of Sherlock's navigation as Sherlock's, and the person's own move as theirs", async () => {
+    window.location.hash = '#/nodes'
+    setAnswering('a', 11)
+    const answering = renderHook(() => useAnswering())
+    expect(answering.result.current).toBe(true)
+    expect((await runRequest(ask(11, 'pods'), 'a')).applied).toBe(true)
+    followUp(() => navigate('#/c/b/pods', true))
+    expect((await runRequest(ask(11, 'nodes'), 'a')).applied).toBe(true)
+    // The person's move, then a follow-up of it: the answer's next change is dropped.
+    navigate('#/alerts', true)
+    followUp(() => navigate('#/alerts?acked=hide', true))
+    expect(await runRequest(ask(11, 'pods'), 'a')).toMatchObject({ applied: false, dropped: true })
+    act(() => setAnswering('a', null))
+    expect(answering.result.current).toBe(false)
   })
 
   it('refuses a request from a conversation that is not answering here', async () => {
