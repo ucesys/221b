@@ -1683,12 +1683,14 @@ func (s *Store) Import(ctx context.Context, b Backup, open func(inFile, name, wh
 	n := 0
 	var notes []string
 	if len(b.Cards) > 0 || b.Next > 0 {
+		left := 0
 		err := s.changeCards(ctx, func(rec *record) error {
-			n = 0
+			n, left = 0, 0
 			have := map[string]bool{}
 			for _, c := range rec.Cards {
 				have[c.ID] = true
 			}
+			added := map[string]bool{}
 			for _, c := range b.Cards {
 				// A backup made before CF-56 names its cards c<n>: each comes
 				// back as PC-<n>.
@@ -1697,15 +1699,27 @@ func (s *Store) Import(ctx context.Context, b Backup, open func(inFile, name, wh
 					continue
 				}
 				have[c.ID] = true
+				added[c.ID] = true
 				rec.Cards = append(rec.Cards, c)
-				n++
 			}
 			rec.Next = max(rec.Next, b.Next)
 			sort.SliceStable(rec.Cards, func(i, j int) bool { return rec.Cards[i].Created.Before(rec.Cards[j].Created) })
+			// The newest decided changes are kept, keepFinished of them, as
+			// everywhere: what is restored is counted after (cards-cut-1).
+			keepRecent(rec)
+			for _, c := range rec.Cards {
+				if added[c.ID] {
+					n++
+				}
+			}
+			left = len(added) - n
 			return nil
 		})
 		if err != nil {
 			return 0, nil, err
+		}
+		if left > 0 {
+			notes = append(notes, fmt.Sprintf("proposed changes: %d decided changes of the backup are older than the newest %d kept, and were not restored", left, keepFinished))
 		}
 	}
 	if len(b.Standing) > 0 {

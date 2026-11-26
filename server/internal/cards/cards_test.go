@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ucesys/221b/server/internal/audit"
+	"github.com/ucesys/221b/server/internal/backup"
 	"github.com/ucesys/221b/server/internal/db"
 	"github.com/ucesys/221b/server/internal/db/dbtest"
 	"github.com/ucesys/221b/server/internal/kv"
@@ -866,4 +867,32 @@ func TestAFullInboxStillTakesANewerProposalForOneThatWaits(t *testing.T) {
 		t.Fatalf("it replaced nothing: %+v", c)
 	}
 	w.st.Wait()
+}
+
+// A restore keeps the newest decided changes, as many as are kept, and
+// says how many it restored of what it kept, and how many it left out
+// (cards-cut-1).
+func TestARestoreCountsTheChangesItKeeps(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	var b Backup
+	at := w.clock.Now().Add(-48 * time.Hour)
+	for i := 1; i <= keepFinished+10; i++ {
+		id := fmt.Sprintf("PC-%d", i)
+		b.Cards = append(b.Cards, Card{ID: id, Proposal: Proposal{Agent: "mycroft", Source: Source{Kind: SourceJob, Label: "Audit"}, Cluster: "dev-1", Title: "Change " + id,
+			Actions: []Action{{Kind: KindKubectl, Args: map[string]any{"command": "kubectl get ns"}}}, Condition: Condition{Kind: ConditionNone}},
+			State: Applied, Created: at.Add(time.Duration(i) * time.Minute), Updated: at.Add(time.Duration(i) * time.Minute), Needed: 1, Plans: []Plan{{Summary: "kubectl get ns", Fingerprint: "x"}}})
+	}
+	b.Next = keepFinished + 10
+	n, notes, err := w.st.Import(ctx, b, (&backup.Env{}).Open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, _ := w.st.loadCards(ctx)
+	if n != keepFinished || len(rec.Cards) != keepFinished || rec.Cards[0].ID != "PC-11" {
+		t.Fatalf("restored %d, kept %d from %s", n, len(rec.Cards), rec.Cards[0].ID)
+	}
+	if len(notes) != 1 || !strings.Contains(notes[0], "10 ") {
+		t.Fatalf("notes: %v", notes)
+	}
 }
