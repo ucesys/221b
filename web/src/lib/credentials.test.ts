@@ -85,6 +85,78 @@ describe('kubeconfigs', () => {
   })
 })
 
+// web-lib#8: the server's clientcmd.Load reads JSON and any YAML; the
+// editor read block YAML by line prefix.
+const MINIKUBE = `apiVersion: v1
+clusters:
+- cluster:
+    certificate-authority-data: ${btoa('-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n')}
+    extensions:
+    - extension:
+        last-update: Thu, 26 Nov 2026 10:00:00 UTC
+        provider: minikube.sigs.k8s.io
+        version: v1.37.0
+      name: cluster_info
+    server: https://192.168.49.2:8443
+  name: minikube
+contexts:
+- context:
+    cluster: minikube
+    extensions:
+    - extension:
+        provider: minikube.sigs.k8s.io
+      name: context_info
+    namespace: default
+    user: minikube
+  name: minikube
+current-context: minikube
+kind: Config
+users:
+- name: minikube
+  user:
+    client-certificate-data: Y2VydA==
+    client-key-data: a2V5
+`
+
+describe('kubeconfigs as the server reads them (web-lib#8)', () => {
+  const base = { name: 'x', env: 'development' as const, description: '', server: '', ca: 'pem' as const, auth: 'kubeconfig' as const, mode: 'read' as const }
+
+  it('reads a JSON kubeconfig', () => {
+    const json = JSON.stringify({
+      apiVersion: 'v1',
+      kind: 'Config',
+      clusters: [{ name: 'dev', cluster: { server: 'https://dev.example:6443', 'insecure-skip-tls-verify': true } }],
+      contexts: [{ name: 'dev', context: { cluster: 'dev', user: 'dev-admin' } }],
+      users: [{ name: 'dev-admin', user: { token: 'abc' } }],
+      'current-context': 'dev',
+    })
+    const k = parseKubeconfig(json)
+    expect(kubeContext(k, '').cluster).toEqual({ name: 'dev', server: 'https://dev.example:6443', 'insecure-skip-tls-verify': 'true' })
+    expect(credentialNote({ ...base, kubeconfig: json })).toEqual({ tone: 'ok', text: 'Context dev: user dev-admin on cluster dev.' })
+  })
+
+  it('keeps nested lists inside their entry, as in minikube', () => {
+    const k = parseKubeconfig(MINIKUBE)
+    expect(k.clusters).toHaveLength(1)
+    expect(k.contexts).toEqual([{ name: 'minikube', cluster: 'minikube', user: 'minikube', namespace: 'default' }])
+    const kc = kubeContext(k, '')
+    expect(kc.cluster?.server).toBe('https://192.168.49.2:8443')
+    expect(kubeconfigCA(k, '')).toContain('BEGIN CERTIFICATE')
+    expect(credentialNote({ ...base, kubeconfig: MINIKUBE })).toEqual({ tone: 'ok', text: 'Context minikube: user minikube on cluster minikube.' })
+  })
+
+  it('never matches an entry without a name', () => {
+    const k = parseKubeconfig('contexts:\n- context: {cluster: c}\n  name: a\nclusters:\n- cluster: {server: https://nameless:6443}\n')
+    expect(kubeContext(k, 'a').cluster).toBeNull()
+  })
+
+  it('warns, without refusing, what it cannot read or finds no context in', () => {
+    expect(credentialNote({ ...base, kubeconfig: 'clusters: [\n' })).toMatchObject({ tone: 'warn' })
+    expect(credentialNote({ ...base, kubeconfig: 'clusters: [\n' })?.text).toContain('the server reads it again')
+    expect(credentialNote({ ...base, kubeconfig: 'apiVersion: v1\nkind: Config\n' })).toEqual({ tone: 'warn', text: 'That kubeconfig has no contexts.' })
+  })
+})
+
 describe('the RBAC to grant', () => {
   it('reads only, or also changes, and impersonates', () => {
     const read = rbacYAML('read', true)

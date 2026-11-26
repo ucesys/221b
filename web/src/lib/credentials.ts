@@ -5,6 +5,7 @@
 
 import type { AuthMethod, CAMode, Draft } from '../api/clusters'
 import type { Tone } from '../api/types'
+import { parse as parseYAML } from 'yaml'
 
 export const NAME_RE = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,61}[A-Za-z0-9])?$/
 export const URL_RE = /^https?:\/\/([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(?::(\d{1,5}))?(\/\S*)?$/
@@ -52,62 +53,73 @@ export interface Kubeconfig {
   contexts: Record<string, string>[]
   users: Record<string, string>[]
   current: string
+  /** Why the text could not be read as YAML or JSON; the server's reader may still take it. */
+  error?: string
 }
+
+type Obj = Record<string, unknown>
+const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v)
+/** A scalar as text: a string, a number or a boolean; "" for anything else. */
+const scalar = (v: unknown): string => (typeof v === 'string' ? v : typeof v === 'number' || typeof v === 'boolean' ? String(v) : '')
+
+// The fields the editor reads under each entry's cluster, context or user.
+const FIELDS = {
+  clusters: { inner: 'cluster', keys: ['server', 'certificate-authority-data', 'certificate-authority', 'insecure-skip-tls-verify'] },
+  contexts: { inner: 'context', keys: ['cluster', 'user', 'namespace'] },
+  users: { inner: 'user', keys: ['token', 'client-certificate-data', 'client-key-data'] },
+} as const
 
 /**
  * The parts of a kubeconfig the editor needs: cluster servers and CA data,
- * contexts, users with exec plugins. A light reader of the usual layout;
- * the server parses it properly when it is saved.
+ * contexts, users with exec plugins. It is read with a YAML parser, which
+ * reads JSON too (`kubectl config view --raw -o json`), as the server's
+ * clientcmd.Load does; nested lists such as minikube's `extensions` are
+ * part of their entry, not entries of their own (web-lib#8). The server
+ * reads it again when it is tested or saved.
  */
 export function parseKubeconfig(text: string): Kubeconfig {
   const out: Kubeconfig = { clusters: [], contexts: [], users: [], current: '' }
-  let section: keyof Kubeconfig | '' = ''
-  let item: Record<string, string> | null = null
-  let nested = ''
-  const clean = (v: string) => v.trim().replace(/^["']|["']$/g, '')
-  for (const line of (text || '').split(/\r?\n/)) {
-    if (/^\s*#/.test(line) || !line.trim()) continue
-    if (/^[A-Za-z]/.test(line)) {
-      const m = /^([\w-]+):\s*(.*)$/.exec(line)
-      const key = m?.[1] ?? ''
-      section = key === 'clusters' || key === 'contexts' || key === 'users' ? key : ''
-      if (key === 'current-context') out.current = clean(m?.[2] ?? '')
-      item = null
-      continue
-    }
-    if (!section) continue
-    const start = /^\s*-\s+([\w-]+):\s*(.*)$/.exec(line)
-    if (start) {
-      item = {}
+  let doc: unknown
+  try {
+    doc = parseYAML(text || '', { uniqueKeys: false, prettyErrors: false })
+  } catch (e) {
+    out.error = (e instanceof Error ? e.message : String(e)).split('\n')[0]
+    return out
+  }
+  if (!isObj(doc)) return out
+  out.current = scalar(doc['current-context'])
+  for (const section of ['clusters', 'contexts', 'users'] as const) {
+    const list = doc[section]
+    if (!Array.isArray(list)) continue
+    const { inner, keys } = FIELDS[section]
+    for (const entry of list) {
+      if (!isObj(entry)) continue
+      const item: Record<string, string> = {}
+      const name = scalar(entry.name)
+      if (name) item.name = name
+      const body = isObj(entry[inner]) ? (entry[inner] as Obj) : {}
+      for (const k of keys) {
+        const v = scalar(body[k])
+        if (v) item[k] = v
+      }
+      if (section === 'users' && isObj(body.exec)) {
+        item.exec = 'yes'
+        const command = scalar(body.exec.command)
+        if (command) item.command = command
+      }
       out[section].push(item)
-      nested = ''
-      if (start[2]) item[start[1]!] = clean(start[2])
-      continue
     }
-    if (!item) continue
-    // The item's own fields are one level in; "cluster:", "context:" and
-    // "user:" hold the fields that matter one level further.
-    const kv = /^(\s+)([\w-]+):\s*(.*)$/.exec(line)
-    if (!kv) continue
-    const key = kv[2]!
-    const value = clean(kv[3] ?? '')
-    if (!value) {
-      nested = key
-      if (key === 'exec') item.exec = 'yes'
-      continue
-    }
-    if (nested === 'exec' && key === 'command') item.command = value
-    if (/^(name|server|cluster|user|namespace|certificate-authority-data|certificate-authority|token|insecure-skip-tls-verify|client-certificate-data|client-key-data|command)$/.test(key)) item[key] = value
   }
   return out
 }
 
-/** The context a kubeconfig uses: the one wanted, else the current one, else the first. */
+/** The context a kubeconfig uses: the one wanted, else the current one, else the first. Only a name matches a name: an entry without one is never found. */
 export function kubeContext(k: Kubeconfig, want: string): { name: string; ctx: Record<string, string> | null; cluster: Record<string, string> | null; user: Record<string, string> | null } {
-  const name = want || k.current || k.contexts[0]?.name || ''
-  const ctx = k.contexts.find((c) => c.name === name) ?? null
-  const cluster = ctx ? (k.clusters.find((c) => c.name === ctx.cluster) ?? null) : null
-  const user = ctx ? (k.users.find((u) => u.name === ctx.user) ?? null) : null
+  const name = want || k.current || k.contexts.find((c) => c.name)?.name || ''
+  const named = <T extends Record<string, string>>(list: T[], n: string | undefined) => (n ? (list.find((x) => x.name === n) ?? null) : null)
+  const ctx = named(k.contexts, name)
+  const cluster = ctx ? named(k.clusters, ctx.cluster) : null
+  const user = ctx ? named(k.users, ctx.user) : null
   return { name, ctx, cluster, user }
 }
 
@@ -158,7 +170,9 @@ export function credentialNote(d: Draft, now = Date.now()): CredNote | null {
     case 'kubeconfig': {
       if (!(d.kubeconfig ?? '').trim()) return null
       const k = parseKubeconfig(d.kubeconfig ?? '')
-      if (!k.contexts.length) return { tone: 'err', text: 'That kubeconfig has no contexts.' }
+      // The server's reader decides: what this one cannot read is a warning, not a refusal (web-lib#8).
+      if (k.error) return { tone: 'warn', text: `The console cannot read that kubeconfig here (${k.error}); the server reads it again when it is tested or saved.` }
+      if (!k.contexts.length) return { tone: 'warn', text: 'That kubeconfig has no contexts.' }
       const kc = kubeContext(k, (d.context ?? '').trim())
       if (!kc.ctx) return { tone: 'err', text: `The kubeconfig has no context “${kc.name}”. It has ${listText(k.contexts.map((c) => c.name ?? '?'))}.` }
       if (kc.user?.exec)
