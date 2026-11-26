@@ -38,6 +38,10 @@ type DocSet struct {
 type SetMember interface {
 	load(ctx context.Context, q Querier) ([]byte, bool, error)
 	save(ctx context.Context, tx pgx.Tx, doc []byte) error
+	// kept says whether the rows hold anything of the document itself:
+	// what a save compares with (old), not what a read builds from other
+	// rows too (the index's lines, read from the cases' rows).
+	kept(ctx context.Context, q Querier) (bool, error)
 }
 
 type member[T any] struct {
@@ -67,6 +71,15 @@ func (m member[T]) load(ctx context.Context, q Querier) ([]byte, bool, error) {
 	}
 	b, err := json.Marshal(doc)
 	return b, true, err
+}
+
+func (m member[T]) kept(ctx context.Context, q Querier) (bool, error) {
+	read := m.read
+	if m.old != nil {
+		read = m.old
+	}
+	_, found, err := read(ctx, q)
+	return found, err
 }
 
 // save changes the rows to hold doc; nil is nothing kept.
@@ -203,7 +216,10 @@ func (s *DocSet) Import(ctx context.Context, from kv.Backend, source string) ([]
 				// What cannot be read was not readable before either.
 				continue
 			}
-			if _, held, err := s.Members[key].load(ctx, tx); err != nil {
+			// What the document keeps of its own: the index's counter, not
+			// its lines, which are the cases' rows and may be there first
+			// (db#7).
+			if held, err := s.Members[key].kept(ctx, tx); err != nil {
 				return 0, err
 			} else if held {
 				continue

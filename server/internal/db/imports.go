@@ -21,13 +21,28 @@ import (
 // the time in between. A record set that is edited in place cannot be
 // merged that way: there the database's is the one that counts.
 
+// importing runs fn behind the lock of the copy named id, waiting for a
+// replica that is making that copy (db#7): a replica that started with
+// another must not take a copy under way for one made, and go on with
+// what depends on it against rows not committed yet.
+func (d *DB) importing(ctx context.Context, id string, fn func(ctx context.Context) error) error {
+	l, err := d.WaitLock(ctx, "import/"+id)
+	if err != nil {
+		return err
+	}
+	defer l.Unlock()
+	return fn(ctx)
+}
+
 // ImportOnce runs copy in a transaction unless the record set named id was
 // copied before, and says whether it ran. copy returns how many records it
 // wrote; an error rolls everything back, and the next start tries again.
-// The replicas take turns behind a lock, so two never copy the same set.
+// The replicas take turns behind a lock, so two never copy the same set,
+// and one that finds another copying waits for it; false and no error is
+// a copy made before, never one under way (db#7).
 func (d *DB) ImportOnce(ctx context.Context, id, source string, copy func(ctx context.Context, tx pgx.Tx) (int, error)) (bool, error) {
 	ran := false
-	_, err := d.Sweep(ctx, "import/"+id, func(ctx context.Context) error {
+	err := d.importing(ctx, id, func(ctx context.Context) error {
 		return d.Tx(ctx, func(tx pgx.Tx) error {
 			var one int
 			err := tx.QueryRow(ctx, "SELECT 1 FROM imports WHERE import_id = $1", id).Scan(&one)
@@ -59,7 +74,7 @@ func (d *DB) ImportOnce(ctx context.Context, id, source string, copy func(ctx co
 // ImportNewer says how many records this run copied.
 func (d *DB) ImportNewer(ctx context.Context, id, source string, copy func(ctx context.Context, tx pgx.Tx, since time.Time) (int, time.Time, error)) (int, error) {
 	copied := 0
-	_, err := d.Sweep(ctx, "import/"+id, func(ctx context.Context) error {
+	err := d.importing(ctx, id, func(ctx context.Context) error {
 		return d.Tx(ctx, func(tx pgx.Tx) error {
 			var since time.Time
 			// A copy that found nothing, or one from before this column, has
