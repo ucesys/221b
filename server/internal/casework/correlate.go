@@ -70,13 +70,13 @@ func nodeDown(all []jobs.Alert, cluster, node string) (jobs.Alert, bool) {
 }
 
 // Node is the open case about a node of the cluster: the one whose
-// correlation key is the node's, else, when byObject, the newest about
-// the node itself (Node/<name>).
-func (c AlertCovers) Node(cluster, node string, byObject bool) (CoverCase, bool) {
+// correlation key is the node's, else the newest about the node itself
+// (Node/<name>).
+func (c AlertCovers) Node(cluster, node string) (CoverCase, bool) {
 	if list := c.Keys[issues.NodeKey(cluster, node)]; len(list) > 0 {
 		return list[0], true
 	}
-	if list := c.Objects[strings.ToLower("node/"+node)]; byObject && len(list) > 0 {
+	if list := c.Objects[strings.ToLower("node/"+node)]; len(list) > 0 {
 		return list[0], true
 	}
 	return CoverCase{}, false
@@ -84,10 +84,12 @@ func (c AlertCovers) Node(cluster, node string, byObject bool) (CoverCase, bool)
 
 // correlate is the safety net's look at an alert's node before it opens a
 // case for it (CF-117); true when it attached the alert, or opened the
-// node's case, so the alert opens nothing of its own. A node's open case
-// takes it by its correlation key; by its object too while the node is
-// down or the pod Unknown (its node stopped reporting), so a pod failing
-// on a healthy node with an unrelated case open keeps its own case.
+// node's case, so the alert opens nothing of its own. Only while the node
+// is down or the pod Unknown (its node stopped reporting): a node's open
+// case takes the alert by its correlation key or its object. A pod
+// failing on a healthy node keeps its own case, though the node's case,
+// or an unrelated one about it, is open (casework#3: a node's case stays
+// open for its RCA long after the node is back).
 func (s *Service) correlate(ctx context.Context, a jobs.Alert, cov AlertCovers, all []jobs.Alert, crit map[string]jobs.Alert, after time.Duration) bool {
 	node := alertNode(a)
 	if node == "" {
@@ -95,7 +97,10 @@ func (s *Service) correlate(ctx context.Context, a jobs.Alert, cov AlertCovers, 
 	}
 	na, down := nodeDown(all, a.Cluster, node)
 	unknown := a.Kind == "pod" && strings.EqualFold(a.Status, "Unknown")
-	if t, ok := cov.Node(a.Cluster, node, down || unknown); ok {
+	if !down && !unknown {
+		return false
+	}
+	if t, ok := cov.Node(a.Cluster, node); ok {
 		if t.Number == 0 {
 			return false
 		}
