@@ -137,13 +137,17 @@ const (
 var Claude = Ladder{{Model: Haiku, Tier: Light}, {Model: Sonnet, Tier: Standard}, {Model: Opus, Tier: Strong}}
 
 // Label names a model for people: "Claude Opus 5.5" for claude-opus-5-5,
-// any other name as it is.
+// "Claude Sonnet 4" for claude-sonnet-4-20250514 (its date left out,
+// ai-cut-3), any other name as it is.
 func Label(model string) string {
 	rest, ok := strings.CutPrefix(model, "claude-")
 	if !ok {
 		return model
 	}
 	parts := strings.Split(rest, "-")
+	if n := len(parts); n > 2 && len(parts[n-1]) == 8 && strings.Trim(parts[n-1], "0123456789") == "" {
+		parts = parts[:n-1]
+	}
 	if len(parts) < 2 || len(parts) > 3 || parts[0] == "" {
 		return model
 	}

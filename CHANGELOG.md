@@ -229,6 +229,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **A test run's cost counts Auto's classifier's calls** (AI-53; ai#14, sherlock-cut-5): they were charged to the ledger but left out of the run's cost and its estimate, so the dialog showed less than was spent. A hand-over now says what its pick cost (`pickCostUSD`).
 - **A test case stopped at a cap before it starts fails with the cap's words** (AI-25, ai-cut-1): it was left *waiting* while the run said it stopped at it.
 - **Stopping an answer while Auto's classifier is asked is no longer logged as the classifier failing** (AI-45, ai-cut-2): it wrote a Warn line and recorded *the classifier failed* as the pick's reason.
+- **A dated Claude model id is named without its date** (ai-cut-3): `claude-sonnet-4-20250514` read *Claude Sonnet 4.20250514* in a pick's reason (*moved up from …*); it now reads *Claude Sonnet 4*.
 
 ### Security
 

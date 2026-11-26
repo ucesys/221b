@@ -247,3 +247,13 @@ func TestAPicksReasonClaimsNoChangeToAFixedSetting(t *testing.T) {
 		t.Fatalf("an effort left to Auto is still stepped down: %+v", p)
 	}
 }
+
+// ai-cut-3: a model id ending in its date is named without it.
+func TestALabelLeavesOutTheDate(t *testing.T) {
+	for id, want := range map[string]string{"claude-sonnet-4-20250514": "Claude Sonnet 4", "claude-opus-4-1-20250805": "Claude Opus 4.1",
+		"claude-opus-5-5": "Claude Opus 5.5", "claude-haiku-4-5-20251001": "Claude Haiku 4.5", "qwen3.8-27b": "qwen3.8-27b"} {
+		if got := Label(id); got != want {
+			t.Errorf("%s: %q", id, got)
+		}
+	}
+}
