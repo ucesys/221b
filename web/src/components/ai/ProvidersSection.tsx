@@ -425,8 +425,14 @@ function ProviderDrawer({ seed, ov, onClose, onSaved }: { seed: ProviderView | n
   const [startKey] = useState(formKey)
   useUnsaved(formKey !== startKey, 'the provider drawer')
   const tested = test?.r?.ok && test.form === formKey
-  // A9: the models it offers, from the endpoint's list the default model's field fetched.
+  // A9: the models it offers, from the endpoint's list the default model's field fetched; another kind, endpoint or region drops it (web-components#4).
   const [listed, setListed] = useState<ListedModel[] | null>(null)
+  const listFrom = `${f.kind} ${f.endpoint ?? ''} ${f.region ?? ''}`
+  const [listedFrom, setListedFrom] = useState(listFrom)
+  if (listedFrom !== listFrom) {
+    setListedFrom(listFrom)
+    setListed(null)
+  }
   // None chosen: what the server offers for the kind in the form, the saved provider's own only while its kind is unchanged (web-api-sweep-2).
   const offered = f.offeredChosen ? (f.offered ?? []) : offeredStart((seed?.kind || 'anthropic') === f.kind ? seed : null, f.kind, listed)
   const runTest = async () => {
@@ -642,7 +648,7 @@ function ProviderDrawer({ seed, ov, onClose, onSaved }: { seed: ProviderView | n
           onChange={(model, listed) => set({ model: model || undefined, ...(listed?.contextWindow ? { contextWindow: listed.contextWindow } : {}) })}
           load={() => fetchModelsFor(providerFromForm(f), seed?.id)}
           auto={!!seed}
-          from={`${f.kind} ${f.endpoint ?? ''} ${f.region ?? ''}`}
+          from={listFrom}
           suggestions={models}
           onList={setListed}
           testId="provider-model"

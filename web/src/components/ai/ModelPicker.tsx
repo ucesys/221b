@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { tokensText, type ListedModel, type ModelList } from '../../api/ai'
 import { RefreshIcon } from '../Icons'
 import { Select } from '../Select'
@@ -47,8 +47,8 @@ interface Props {
   listOnly?: boolean
   /** Names suggested when nothing is listed. */
   suggestions?: string[]
-  /** Told the models the endpoint listed, each time it lists them (A9: the offered models). */
-  onList?: (models: ListedModel[]) => void
+  /** Told the models the endpoint listed, each time it lists them (A9: the offered models), and null when a listing fails (web-components#4). */
+  onList?: (models: ListedModel[] | null) => void
   disabled?: boolean
   testId: string
 }
@@ -82,30 +82,40 @@ export function ModelPicker({ label, hint, value, onChange, load, auto, from = '
     setError(r.error ?? (models.length ? '' : 'The endpoint lists no models: type the model’s name.'))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-  const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e))
+  const fail = (e: unknown) => {
+    setError(e instanceof Error ? e.message : String(e))
+    onList?.(null)
+  }
+  // Only the latest listing, of the kind and endpoint in force, is taken: one that answers after they changed is dropped (web-components#4).
+  const asked = useRef(0)
+  const current = useRef(from)
+  useEffect(() => {
+    current.current = from
+  }, [from])
   const fetchList = async () => {
+    const n = ++asked.current
+    const latest = () => n === asked.current && current.current === from
     setBusy(true)
     setError('')
     try {
-      take(await load())
+      const r = await load()
+      if (latest()) take(r)
     } catch (e) {
-      fail(e)
+      if (latest()) fail(e)
     } finally {
-      setBusy(false)
+      if (latest()) setBusy(false)
     }
   }
   useEffect(() => {
     if (!auto && !listOnly) return
-    let live = true
+    const n = ++asked.current
+    const latest = () => n === asked.current
     load()
       .then(
-        (r) => live && take(r),
-        (e: unknown) => live && fail(e),
+        (r) => latest() && take(r),
+        (e: unknown) => latest() && fail(e),
       )
-      .finally(() => live && setBusy(false))
-    return () => {
-      live = false
-    }
+      .finally(() => latest() && setBusy(false))
     // As it appears, and in the list-only form when the provider changes: the button lists again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [listOnly ? from : ''])

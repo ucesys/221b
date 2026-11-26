@@ -160,3 +160,34 @@ describe('the Kind preset and the offered models (web-components#2, ai-out-1; we
     expect(rows(d)).toEqual(['claude-opus-5-5'])
   })
 })
+
+describe('the offered models after another endpoint (web-components#4)', () => {
+  it('drops the list of the endpoint before, and of a listing that failed', async () => {
+    ov = overviewOf([anthropic, gw])
+    lists = [{ models: [{ id: 'qwen-small', contextWindow: 16384 }, { id: 'qwen-big' }, { id: 'qwen-old' }] }]
+    const d = await edit('gw')
+    await waitFor(() => expect(rows(d)).toContain('qwen-old (not offered)'))
+    fireEvent.change(within(d).getByTestId('provider-endpoint'), { target: { value: 'https://gw2.corp.example/v1' } })
+    expect(rows(d)).toEqual(['qwen-small', 'qwen-big'])
+    expect(within(d).getByTestId('provider-offered').textContent).not.toContain('16,384')
+    // Listed again, then a listing that fails: nothing is left of the list.
+    lists = [{ models: [{ id: 'qwen-small' }, { id: 'qwen-new' }] }, () => Promise.reject(new Error('down'))]
+    fireEvent.click(within(d).getByTestId('provider-model-load'))
+    await waitFor(() => expect(rows(d)).toContain('qwen-new (not offered)'))
+    fireEvent.click(within(d).getByTestId('provider-model-load'))
+    await waitFor(() => expect(rows(d)).toEqual(['qwen-small', 'qwen-big']))
+  })
+
+  it('drops a listing of the endpoint before that answers late', async () => {
+    ov = overviewOf([anthropic, gw])
+    let late: (l: ModelList) => void = () => {}
+    lists = [{ models: [{ id: 'qwen-small' }] }, () => new Promise<ModelList>((res) => (late = res))]
+    const d = await edit('gw')
+    await waitFor(() => expect(within(d).getByTestId('provider-model-picker').dataset.state).toBe('listed'))
+    fireEvent.click(within(d).getByTestId('provider-model-load'))
+    fireEvent.change(within(d).getByTestId('provider-endpoint'), { target: { value: 'https://gw2.corp.example/v1' } })
+    late({ models: [{ id: 'old-endpoint-model' }] })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(rows(d)).toEqual(['qwen-small', 'qwen-big'])
+  })
+})

@@ -318,6 +318,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
   - **The context line of an agent on Auto** (web-api-cut-5, web-components-cut-8) read *of auto's 16,384 tokens*, or *set it above* where no field is shown. It now says the smallest window of the models Auto may pick, and that their windows are set on the provider.
   - **Changing a provider's Kind keeps the offered models chosen** (web-components#2, ai-out-1): picking another Kind preset dropped them on Save, silently, while the drawer still showed them ticked with their tiers, so every listed model was offered again and Auto lost its tiers. They are now kept and saved as shown; those the new endpoint does not list say so.
   - **A provider whose Kind changes, its offered models not chosen, starts from what the new kind offers** (web-api-sweep-2): the drawer showed the old kind's (Claude's three tiers on a provider made OpenAI-compatible), which the server does not offer it.
+  - **The offered models no longer keep the endpoint before's list** (web-components#4): after another Kind, Endpoint or Region, *Models offered to the agents* still listed the old endpoint's models and windows, and one the new endpoint does not serve could be offered. The list is dropped then, and when a listing fails, until the endpoint is listed again; a listing that answers after the change is dropped.
 
 ### Security
 
