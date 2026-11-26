@@ -92,6 +92,14 @@ type indexDoc struct {
 	reviewed                                                            bool
 	passages                                                            []string
 	hash                                                                string
+	// raw is an excerpt's file, which its hash is of with its tags: one
+	// whose tags alone changed is tagged again in place (knowledge-cut-5).
+	raw string
+}
+
+// tagHash is an excerpt's hash with the tags given.
+func (d indexDoc) tagHash(product, version string) string {
+	return hashOf([]byte(d.raw + "\x00" + product + "\x00" + version))
 }
 
 // docsOf are the documents of a copy of the wiki: its approved pages (a
@@ -120,7 +128,8 @@ func docsOf(files map[string]File, m *Manifest, sources map[string]Source) []ind
 			// Its tags (KN-56): a change of its source's settings indexes
 			// it again.
 			d.product, d.productVersion = tagsOf(e, sources[e.Source])
-			d.hash = hashOf([]byte(string(f.Body) + "\x00" + d.product + "\x00" + d.productVersion))
+			d.raw = string(f.Body)
+			d.hash = d.tagHash(d.product, d.productVersion)
 			out = append(out, d)
 		}
 	}
@@ -147,6 +156,9 @@ type IndexSync struct {
 	// Failed are the documents the database refused, left as they were
 	// and logged: the next Sync tries them again (knowledge#2).
 	Failed int
+	// Retagged are the documents whose tags alone changed, tagged again
+	// in place (knowledge-cut-5).
+	Retagged int
 }
 
 // Sync makes the index hold the documents given, and only them. sources
@@ -156,15 +168,17 @@ func (x *PGIndex) Sync(ctx context.Context, docs []indexDoc, sources map[string]
 	defer x.syncMu.Unlock()
 	defer x.forgetPages()
 	var res IndexSync
-	have := map[string]string{}
+	type row struct{ hash, product, version string }
+	have := map[string]row{}
 	rows := map[string]bool{}
 	err := x.d.Do(ctx, func(q db.Querier) error {
-		r, err := q.Query(ctx, "SELECT path, content_hash FROM knowledge_documents")
+		r, err := q.Query(ctx, "SELECT path, content_hash, product, product_version FROM knowledge_documents")
 		if err != nil {
 			return err
 		}
-		var p, h string
-		if _, err := pgx.ForEachRow(r, []any{&p, &h}, func() error { have[p] = h; return nil }); err != nil {
+		var p string
+		var h row
+		if _, err := pgx.ForEachRow(r, []any{&p, &h.hash, &h.product, &h.version}, func() error { have[p] = h; return nil }); err != nil {
 			return err
 		}
 		r, err = q.Query(ctx, "SELECT knowledge_source_id FROM knowledge_sources")
@@ -178,18 +192,37 @@ func (x *PGIndex) Sync(ctx context.Context, docs []indexDoc, sources map[string]
 		return res, err
 	}
 	want := map[string]bool{}
-	var write []indexDoc
+	var write, retag []indexDoc
 	for _, d := range docs {
 		if d.kind == "excerpt" && (!rows[d.source] || (sources != nil && !sources[d.source])) {
 			res.Skipped++
 			continue
 		}
 		want[d.path] = true
-		if have[d.path] == d.hash {
+		h, ok := have[d.path]
+		switch {
+		case ok && h.hash == d.hash:
 			res.Kept++
-			continue
+		case ok && d.kind == "excerpt" && d.raw != "" && h.hash == d.tagHash(h.product, h.version):
+			// Its tags alone changed: tagged again in place, its passages
+			// and their embeddings kept (knowledge-cut-5, db-cut-5).
+			retag = append(retag, d)
+		default:
+			write = append(write, d)
 		}
-		write = append(write, d)
+	}
+	if len(retag) > 0 {
+		if err := x.d.Tx(ctx, func(tx pgx.Tx) error {
+			b := &pgx.Batch{}
+			for _, d := range retag {
+				b.Queue("UPDATE knowledge_documents SET product = $2, product_version = $3, content_hash = $4, indexed_at = now() WHERE path = $1",
+					d.path, pgText(d.product), pgText(d.productVersion), d.hash)
+			}
+			return tx.SendBatch(ctx, b).Close()
+		}); err != nil {
+			return res, err
+		}
+		res.Retagged = len(retag)
 	}
 	var gone []string
 	for p := range have {

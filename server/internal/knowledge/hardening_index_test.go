@@ -521,3 +521,46 @@ func TestAnotherProviderOfTheSameModelEmbedsAgain(t *testing.T) {
 		t.Fatalf("the passages keep the other provider's embeddings: %v", after)
 	}
 }
+
+// knowledge-cut-5, db-cut-5: changing only what a source is about (its
+// product or version) tags its documents again in place: their passages
+// and paid embeddings are kept.
+func TestRetaggingASourceKeepsItsEmbeddings(t *testing.T) {
+	d := dbtest.Open(t)
+	store := NewMemoryStore()
+	leader := pgReplica(t, d, store, true)
+	leader.o.Embedder = &topics{}
+	if err := store.Write(ctx, []Change{
+		excerptFile("documents:backups.md", "Backups", "Copies are kept on the NAS for thirty days."),
+		{Path: ManifestPath, Body: newManifest().encode()},
+	}, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := leader.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	leader.Wait()
+	if !leader.pg.features(ctx).vector {
+		t.Skip("no pgvector here")
+	}
+	if err := leader.SetEmbeddings(ctx, admin, EmbeddingSettings{Provider: "a5000", Model: "qwen3-embedding"}); err != nil {
+		t.Fatal(err)
+	}
+	leader.Wait()
+	var at time.Time
+	if err := d.Pool().QueryRow(ctx, "SELECT embedded_at FROM knowledge_embeddings").Scan(&at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := leader.SetSourceIndex(ctx, admin, "documents", SourceIndex{Product: "kubernetes", ProductVersion: "1.33"}); err != nil {
+		t.Fatal(err)
+	}
+	leader.Wait()
+	var product, version string
+	if err := d.Pool().QueryRow(ctx, "SELECT product, product_version FROM knowledge_documents").Scan(&product, &version); err != nil || product != "kubernetes" || version != "1.33" {
+		t.Fatalf("the document's tags: %q %q %v", product, version, err)
+	}
+	var again time.Time
+	if err := d.Pool().QueryRow(ctx, "SELECT embedded_at FROM knowledge_embeddings").Scan(&again); err != nil || !again.Equal(at) {
+		t.Fatalf("the embedding was made again: %v %v (before %v)", again, err, at)
+	}
+}

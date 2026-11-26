@@ -128,8 +128,8 @@ func (s *Service) SyncIndex(ctx context.Context) (IndexSync, error) {
 	}
 	s.pg.ensureExtensions(ctx)
 	res, err := s.pg.Sync(ctx, docsOf(files, m, bySource), sources)
-	if err == nil && (res.Written > 0 || res.Deleted > 0) {
-		s.o.Logger.Info("the knowledge index follows the wiki", "written", res.Written, "deleted", res.Deleted, "kept", res.Kept)
+	if err == nil && (res.Written > 0 || res.Deleted > 0 || res.Retagged > 0) {
+		s.o.Logger.Info("the knowledge index follows the wiki", "written", res.Written, "deleted", res.Deleted, "retagged", res.Retagged, "kept", res.Kept)
 	}
 	return res, err
 }
