@@ -505,6 +505,20 @@ export function forgetTabsForTests(): void {
   lastTab.clear()
 }
 
+/**
+ * Forgets every tab's last state, kept and in memory: at sign-out, so the
+ * next person to sign in in this browser tab does not open the last one's
+ * filters, searches and objects (web-lib-cut-27).
+ */
+export function forgetTabs(): void {
+  lastTab.clear()
+  try {
+    window.sessionStorage.removeItem(LAST_KEY)
+  } catch {
+    // Nothing kept.
+  }
+}
+
 const listeners = new Set<() => void>()
 let current = parseHash(typeof window === 'undefined' ? '' : window.location.hash)
 if (typeof window !== 'undefined') remember(current)
