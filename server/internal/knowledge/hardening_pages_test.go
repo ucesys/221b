@@ -183,3 +183,31 @@ func TestAPageFromALongDocumentKeepsEveryBatch(t *testing.T) {
 		}
 	}
 }
+
+// knowledge#8: the pages Mycroft wrote from an item keep following it
+// when its source's or document's trust is no longer high (web sites and
+// buckets are normal since 0.14.0): a change of the item is given to
+// Mycroft for those pages, whatever its trust.
+func TestPagesFollowTheirItemWhateverItsTrust(t *testing.T) {
+	f := newFixture(t)
+	add := func(text string) {
+		t.Helper()
+		if _, err := f.s.Add(ctx, admin, AddInput{Kind: AddDocument, Name: "etcd.md", Data: []byte(text)}); err != nil {
+			t.Fatal(err)
+		}
+		f.s.Wait()
+	}
+	add("# Etcd restore\n\nRestore etcd from the snapshot of the night.")
+	if it := uploadOf(t, f, "etcd.md"); len(it.Pages) != 1 {
+		t.Fatalf("the page drafted: %+v", it)
+	}
+	if _, err := f.s.SetDocumentTrust(ctx, admin, AddedSourceID, "etcd.md", TrustNormal); err != nil {
+		t.Fatal(err)
+	}
+	before := len(f.model.calls())
+	add("# Etcd restore\n\nRestore etcd from the snapshot of the hour, then check the members.")
+	calls := f.model.calls()
+	if len(calls) != before+1 || !strings.Contains(calls[len(calls)-1], "snapshot of the hour") {
+		t.Fatalf("the change of an item a page draws on did not reach Mycroft: %d calls, %d before", len(calls), before)
+	}
+}

@@ -26,9 +26,16 @@ import (
 
 // writesPages says whether Mycroft is given an item read to write pages
 // from; doc is its document's manifest entry, whose own trust an uploaded
-// document's is (KN-61).
-func writesPages(ri readItem, doc *ItemState) bool {
-	return ri.source.levelOf(doc) == TrustHigh || ri.item.Corrects != ""
+// document's is (KN-61), and st its own. An item pages draw on already
+// is given whatever its trust, so those pages follow it (knowledge#8):
+// web sites and buckets are of normal trust since 0.14.0, and pages 0.13
+// wrote from them would otherwise keep their old text, never marked
+// stale, ranked above the item's fresh excerpt.
+func writesPages(ri readItem, doc, st *ItemState) bool {
+	if ri.source.levelOf(doc) == TrustHigh || ri.item.Corrects != "" {
+		return true
+	}
+	return st != nil && len(st.Pages) > 0 || doc != nil && len(doc.Pages) > 0
 }
 
 // drafted applies to a manifest (cur) what a draft changed in its copy

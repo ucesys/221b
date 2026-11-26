@@ -446,7 +446,7 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 	// and indexed alone.
 	var toDraft []readItem
 	for _, ri := range changed {
-		if writesPages(ri, m.Items[docKeyOf(ri.key)]) {
+		if writesPages(ri, m.Items[docKeyOf(ri.key)], m.Items[ri.key]) {
 			toDraft = append(toDraft, ri)
 		} else {
 			res.indexed++
