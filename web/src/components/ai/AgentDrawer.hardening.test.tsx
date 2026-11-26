@@ -110,6 +110,7 @@ beforeEach(() => {
     const method = init?.method ?? 'GET'
     calls.push({ method, url: String(url), body: init?.body ? JSON.parse(String(init.body)) : undefined })
     if (String(url).endsWith('/instructions')) return new Response(JSON.stringify(instructions))
+    if (String(url).endsWith('/test')) return new Response(JSON.stringify({ estimateUSD: 0.5, cases: 3, replays: 10, started: true }))
     const m = /\/providers\/([^/]+)\/models$/.exec(String(url))
     if (m) {
       const l = lists[decodeURIComponent(m[1]!)] ?? { models: [] }
@@ -385,5 +386,25 @@ describe('the context line of an agent on Auto (web-api-cut-5, web-components-cu
     d = open(agentOf({ settings: { model: 'auto' }, model: 'auto', defaultModel: false, footprint: { ...footprint, window: 0 } }), ov)
     expect(within(d).getByTestId('agent-context-line').textContent).toContain('set them on its provider, in Administration › AI › Providers')
     expect(within(d).getByTestId('agent-context-line').textContent).not.toContain('set it above')
+  })
+})
+
+describe('the test panel’s effort and model (web-api#12)', () => {
+  it('estimates and starts a measuring run at the effort and on the model chosen', async () => {
+    const ov = overviewOf([anthropic()])
+    // A draft to test: the stepper's Run tests opens the panel.
+    instructions.draft = { rev: 1, house: 'x', stage: 'draft', by: 'ann', at: '2026-11-26T00:00:00Z' }
+    const d2 = open(agentOf({ model: 'claude-opus-5-5' }), ov)
+    fireEvent.click(await within(d2).findByTestId('ins-test'))
+    const panel = within(d2).getByTestId('ins-test-panel')
+    expect(optionsOf(select(panel, 'ins-test-model'))).toEqual(['', 'claude-opus-5-5', 'claude-haiku-5-5', 'claude-sonnet-5-5'])
+    expect(optionsOf(select(panel, 'ins-test-effort'))).toEqual(['', 'low', 'medium', 'high', 'xhigh', 'max'])
+    fireEvent.change(select(panel, 'ins-test-effort'), { target: { value: 'low' } })
+    fireEvent.change(select(panel, 'ins-test-model'), { target: { value: 'claude-haiku-5-5' } })
+    expect(within(panel).getByTestId('ins-test-at').textContent).toContain('Auto off')
+    await waitFor(() => expect(calls.filter((c) => c.url.endsWith('/test')).at(-1)?.body).toEqual({ effort: 'low', model: 'claude-haiku-5-5', replays: 10, estimate: true, live: false }))
+    fireEvent.click(within(panel).getByTestId('ins-test-run'))
+    await waitFor(() => expect(calls.filter((c) => c.url.endsWith('/test')).at(-1)?.body).toEqual({ effort: 'low', model: 'claude-haiku-5-5', replays: 10, live: false }))
+    delete instructions.draft
   })
 })

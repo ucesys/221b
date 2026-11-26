@@ -984,6 +984,7 @@ function InstructionsCard({ agent, ov, onToast }: { agent: AgentView; ov: AIOver
       {panel === 'test' && (
         <TestPanel
           id={agent.id}
+          models={testModels(agent, ov)}
           onStarted={() => {
             // The run shows in its dialog at once; closing it leaves the run going.
             setPanel('')
@@ -1375,17 +1376,35 @@ function UntestedConfirm({
   )
 }
 
-/** The cost of a test first, then the test, which runs in the background. */
-function TestPanel({ id, onStarted }: { id: string; onStarted: () => void }) {
+/** The models a test may run on (AI-48): those the agent's provider offers, its own model first. */
+export function testModels(agent: AgentView, ov: AIOverview): string[] {
+  const p = ov.providers.find((x) => x.id === agent.providerId)
+  const own = agent.model && agent.model !== AUTO ? [agent.model] : []
+  return [...new Set([...own, ...(p?.offers ?? []).map((o) => o.model)])]
+}
+
+/**
+ * The cost of a test first, then the test, which runs in the background.
+ * It may run at an effort and on a model of its own (AI-48, web-api#12):
+ * to measure the lowest effort and model whose answers still pass, Auto
+ * off; such a run is not kept as the draft's test.
+ */
+function TestPanel({ id, models, onStarted }: { id: string; models: string[]; onStarted: () => void }) {
   const costs = useShowCosts()
   const [replays, setReplays] = useState(10)
+  const [effort, setEffort] = useState('')
+  const [model, setModel] = useState('')
   const [est, setEst] = useState<{ estimateUSD: number; cases: number; replays: number } | null>(null)
   const [error, setError] = useState('')
+  const at = { effort, model }
   useEffect(() => {
-    estimateTest(id, replays)
-      .then(setEst)
+    estimateTest(id, replays, false, { effort, model })
+      .then((v) => {
+        setEst(v)
+        setError('')
+      })
       .catch((e: Error) => setError(e.message))
-  }, [id, replays])
+  }, [id, replays, effort, model])
   return (
     <div className="rk-callout" data-tone="info" style={{ margin: 0, fontSize: 12.5, display: 'flex', flexDirection: 'column', gap: 8 }} data-testid="ins-test-panel">
       <span>The draft answers the recorded test cases with their recorded tool results, and the latest real questions again, side by side with what was answered; nothing reads the cluster, and nothing proposed is filed.</span>
@@ -1404,11 +1423,26 @@ function TestPanel({ id, onStarted }: { id: string; onStarted: () => void }) {
         />
         conversations
       </label>
+      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+        <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          At the effort
+          <Select label="The test's effort" value={effort} options={[['', 'The agent’s own'], ...EFFORTS.filter((e) => e.id && e.id !== AUTO).map((e) => [e.id, e.label] as [string, string])]} onChange={setEffort} testId="ins-test-effort" />
+        </label>
+        <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          on the model
+          <Select label="The test's model" value={model} options={[['', 'The agent’s own'], ...models.map((m) => [m, modelLabel(m)] as [string, string])]} onChange={setModel} testId="ins-test-model" />
+        </label>
+      </div>
+      {(effort || model) && (
+        <span className="rk-fhint" data-testid="ins-test-at">
+          A run at an effort or on a model of its own measures them: it runs with Auto off, and is not kept as the draft’s test.
+        </span>
+      )}
       <span data-testid="ins-test-estimate">
         {error || (est ? `${est.cases} recorded cases and ${est.replays} replays${costs ? `: about ${usd(est.estimateUSD)}, charged to this agent` : ', charged to this agent'}.` : costs ? 'Working out the cost…' : 'Counting the cases…')}
       </span>
       <span>
-        <button className="rk-btn" data-primary="true" disabled={!est} onClick={() => void startTest(id, replays).then(onStarted, (e: Error) => setError(e.message))} data-testid="ins-test-run">
+        <button className="rk-btn" data-primary="true" disabled={!est} onClick={() => void startTest(id, replays, false, at).then(onStarted, (e: Error) => setError(e.message))} data-testid="ins-test-run">
           Run the test
         </button>
       </span>
