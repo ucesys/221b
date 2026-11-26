@@ -7,6 +7,11 @@
 {{- if and (eq .Values.auth.mode "oidc") (or (not .Values.auth.oidc.issuer) (not .Values.auth.oidc.clientID)) }}
 {{- fail "OIDC sign-in needs auth.oidc.issuer and auth.oidc.clientID" }}
 {{- end }}
+{{- /* The console refuses an issuer without its scheme at start (auth.New;
+       the deploy review, finding 7). */}}
+{{- if and (eq .Values.auth.mode "oidc") (not (or (hasPrefix "https://" (toString .Values.auth.oidc.issuer)) (hasPrefix "http://" (toString .Values.auth.oidc.issuer)))) }}
+{{- fail (printf "auth.oidc.issuer %q is not a URL: give it with its scheme, such as https://login.microsoftonline.com/<tenant>/v2.0" (toString .Values.auth.oidc.issuer)) }}
+{{- end }}
 {{- if and (eq .Values.auth.mode "oidc") (not .Values.auth.oidc.clientSecret) (not .Values.auth.oidc.existingSecret) }}
 {{- fail "OIDC sign-in needs the client secret: auth.oidc.clientSecret, or auth.oidc.existingSecret naming a Secret with the key client-secret" }}
 {{- end }}

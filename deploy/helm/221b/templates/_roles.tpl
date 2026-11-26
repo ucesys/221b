@@ -325,6 +325,23 @@ name of what is wrong. Renders nothing.
 {{- if not $l.groupSearch.baseDN -}}{{- fail "LDAP sign-in needs auth.ldap.groupSearch.baseDN" -}}{{- end -}}
 {{- if not (contains "{username}" $l.userSearch.filter) -}}{{- fail "auth.ldap.userSearch.filter must contain {username}" -}}{{- end -}}
 {{- if not (contains "{dn}" $l.groupSearch.filter) -}}{{- fail "auth.ldap.groupSearch.filter must contain {dn}" -}}{{- end -}}
+{{- /* How often the directory's people are read: a Go duration of a minute
+       or more, as the console requires at start (auth.LDAPFile.SyncEvery;
+       the deploy review, finding 7). 1d and 30s are refused, as are a
+       number and an empty string's other spellings. */ -}}
+{{- $si := toString ($l.syncInterval | default "1h") -}}
+{{- $part := "([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h)" -}}
+{{- $seconds := 0.0 -}}
+{{- if regexMatch (printf "^\\+?(%s)+$" $part) $si -}}
+{{- range $m := regexFindAll $part $si -1 -}}
+{{- $n := regexFind "^[0-9.]+" $m -}}
+{{- $unit := get (dict "h" 3600.0 "m" 60.0 "s" 1.0 "ms" 0.001 "us" 0.000001 "µs" 0.000001 "μs" 0.000001 "ns" 0.000000001) (trimPrefix $n $m) -}}
+{{- $seconds = addf $seconds (mulf (float64 $n) $unit) -}}
+{{- end -}}
+{{- end -}}
+{{- if lt $seconds 60.0 -}}
+{{- fail (printf "auth.ldap.syncInterval %q must be a duration of at least a minute, such as 1h or 30m (s, m and h; no d)" $si) -}}
+{{- end -}}
 {{- if not $lists -}}{{- fail "LDAP sign-in needs auth.ldap.roles: only members of a listed group may sign in" -}}{{- end -}}
 {{- end -}}
 {{- /* The console's namespaces are nobody's to be bound in: its own holds its

@@ -983,6 +983,28 @@ unread_values() {
     ! render k8s-console --set clusterName=ci "${oidc[@]}" --set 'auth.kubernetes.groupPrefix=221b:' > /dev/null 2>&1 &&
     ! render k8s-console --set clusterName=ci --set 'auth.kubernetes.groupPrefix=221b:' > /dev/null 2>&1
 }
+# Two more values the console refuses at start fail the chart (the deploy
+# review, finding 7): an OIDC issuer without its scheme, and an LDAP sync
+# interval that is not a Go duration of a minute or more.
+start_checks() {
+  local ldap="-f $ROOT/hack/chart-values/ldap.yaml" msg d
+  local oidc=(--set auth.mode=oidc --set auth.oidc.clientID=c --set auth.oidc.clientSecret=s)
+  msg=$(render k8s-console --set clusterName=ci "${oidc[@]}" --set 'auth.oidc.issuer=login.microsoftonline.com/t/v2.0' 2>&1 || true)
+  has 'auth.oidc.issuer "login.microsoftonline.com/t/v2.0" is not a URL' <<<"$msg" &&
+    render k8s-console --set clusterName=ci "${oidc[@]}" --set auth.oidc.issuer=http://dex.example:5556/dex > /dev/null || return 1
+  for d in 1d 30s 59.9s 3600 0 -1h 1h- 'h'; do
+    if render k8s-console $ldap --set-string "auth.ldap.syncInterval=$d" > /dev/null 2>&1; then
+      echo "rendered with syncInterval $d"
+      return 1
+    fi
+  done
+  msg=$(render k8s-console $ldap --set auth.ldap.syncInterval=1d 2>&1 || true)
+  has 'auth.ldap.syncInterval "1d" must be a duration of at least a minute' <<<"$msg" || return 1
+  for d in 1m 90s 1h30m 1.5h 24h 60000ms +2h; do
+    render k8s-console $ldap --set-string "auth.ldap.syncInterval=$d" | has "\"syncInterval\": \"$d\"" || { echo "refused syncInterval $d"; return 1; }
+  done
+  render k8s-console $ldap --set auth.ldap.syncInterval= | has '"syncInterval": "1h"'
+}
 # A switch is true or false (the deploy review, finding 5): a quoted "false"
 # is a string a template reads as on, so --set-string
 # rbac.roles.admin.exec=false granted pods/exec and stopped the console at
@@ -1066,6 +1088,7 @@ check "a group is bound only in namespaces named as Kubernetes names them, a num
 check "a toolbox or release namespace of digits is a string in every object; a toolbox namespace that is no name is refused" numeric_namespaces
 check "two local users of one login, or a hash that is not pbkdf2-sha256, fail the chart, not the console's start" local_users_checked
 check "local users and OIDC prefixes the console does not read are not checked; where it reads them, they are" unread_values
+check "an OIDC issuer without its scheme and an LDAP sync interval under a minute or not a duration fail the chart" start_checks
 check "the Service listens on 8081" exposed_port
 check "moving tags are pulled on every start and rolled on every upgrade; releases, sha- tags and digests once" pull_policy
 check "a LoadBalancer Service carries its class, address list, node port and annotations" lb_service
