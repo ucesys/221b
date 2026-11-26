@@ -16,7 +16,10 @@ on:
   pull_request:
   push:
     branches: [main]
-    tags: ['v*']
+    # The tags release.yml makes a release of, and no other: an image of
+    # a tag such as v0.14.0-rc1 would come with no database image, chart
+    # or release (workflows-cut-6).
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
   workflow_dispatch:
 
 permissions:
