@@ -213,6 +213,14 @@ describe('AIOps › Mycroft › Sources', () => {
     expect(JSON.parse(String(sent?.init?.body))).toEqual({ source: 'vendor', id: '/blog/old.html' })
   })
 
+  it('offers an Admin, who is no SuperAdmin, to write a page from an item (web-api#3, web-components#8)', async () => {
+    stub({ items: () => page({ mayExclude: false }), detail: () => ({ item: site, excerpts: ['First part.'], excerptCount: 1, pages: [], provenance: true }) })
+    render(<MycroftSources open="vendor" />)
+    fireEvent.click(within((await screen.findAllByTestId('sources-item'))[0]!).getByTestId('sources-item-open'))
+    const drawer = await screen.findByTestId('sources-item-drawer')
+    expect(await within(drawer).findByTestId('sources-item-write-page')).toBeTruthy()
+  })
+
   it('excludes everything under an item with a reason, says which pages drew on it, and includes it again from Excluded', async () => {
     stub({
       exclusions: (_u, init) =>

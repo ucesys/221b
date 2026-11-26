@@ -509,7 +509,8 @@ function SourceItems({ source, onToast }: { source: string; onToast?: (msg: stri
           </button>
         </div>
       )}
-      {open && <ItemDrawer it={open} mayWrite={!!data?.mayExclude} onClose={() => setOpen(null)} />}
+      {/* Writing a page from an item is an Admin's as a SuperAdmin's (KN-59, WritePage's MayAdd), as removing one is: whoever sees the items (web-api#3). */}
+      {open && <ItemDrawer it={open} mayWrite={!!data?.mayRemove} onClose={() => setOpen(null)} />}
       {excluding && (
         <ExcludeDialog
           it={excluding}
