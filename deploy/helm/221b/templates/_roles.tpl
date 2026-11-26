@@ -67,6 +67,12 @@ The release that installed the shared roles, when it is another one: renders
 {{- end -}}
 {{- end -}}
 
+{{/* Whether a string is a DNS label (RFC 1123), the form of a namespace's
+     name: renders "true" or nothing. */}}
+{{- define "b221.isDNSLabel" -}}
+{{- if and (kindIs "string" .) (le (len .) 63) (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .) -}}true{{- end -}}
+{{- end -}}
+
 {{/* Whether a role entry (a map) names a group: renders "true" or nothing. */}}
 {{- define "b221.hasGroup" -}}
 {{- if and (kindIs "map" .) .group (kindIs "string" .group) -}}true{{- end -}}
@@ -294,6 +300,13 @@ name of what is wrong. Renders nothing.
 {{- /* The console's namespaces are nobody's to be bound in: its own holds its
 Secrets, and the toolbox's runs at Pod Security privileged. */ -}}
 {{- range $s := (include "b221.bindingSpecs" . | fromJsonArray) -}}
+{{- /* A namespace's name, a DNS label: "" (an unset shell variable) would
+       be filled with the console's own namespace by Helm, and the lookup
+       below would find the list of namespaces (the deploy review, finding
+       4). A number is its digits (1234 is a name; hack review, finding 7). */ -}}
+{{- if not (include "b221.isDNSLabel" $s.namespace) -}}
+{{- fail (printf "the group %s lists %q as a namespace to be bound in, which is no namespace's name: lowercase letters, digits and '-', starting and ending with a letter or a digit, up to 63 characters" $s.group $s.namespace) -}}
+{{- end -}}
 {{- if eq $s.namespace $.Release.Namespace -}}
 {{- fail (printf "the group %s is bound as %s in %q, the console's own namespace, which holds its Secrets. Name other namespaces for it; a person who must manage the console holds superAdmin." $s.group $s.role $s.namespace) -}}
 {{- end -}}
@@ -319,7 +332,8 @@ Kubernetes sees it, the namespace and the object's name.
 {{- $specs := dict -}}
 {{- if or (eq .Values.auth.mode "local") (eq .Values.auth.mode "ldap") -}}
 {{- range $g := .Values.auth.local.groups -}}
-{{- range $ns := $g.namespaces -}}
+{{- range $n := $g.namespaces -}}
+{{- $ns := toString $n -}}
 {{- $subject := printf "%s%s" $.Values.auth.prefixes.local $g.name -}}
 {{- $name := printf "221b-%s-%s-%s" $g.role (include "b221.slug" (printf "local-%s" $g.name)) (printf "%s/%s/%s" $g.role $subject $ns | sha256sum | trunc 8) -}}
 {{- $_ := set $specs $name (dict "name" $name "role" $g.role "subject" $subject "group" $g.name "namespace" $ns) -}}
@@ -331,7 +345,8 @@ Kubernetes sees it, the namespace and the object's name.
 {{- range $role, $entries := $lists -}}
 {{- if has $role (list "viewer" "admin") -}}
 {{- range $e := $entries -}}
-{{- range $ns := ($e.namespaces | default list) -}}
+{{- range $n := ($e.namespaces | default list) -}}
+{{- $ns := toString $n -}}
 {{- $subject := printf "%s%s" $prefix $e.group -}}
 {{- $name := printf "221b-%s-%s-%s" $role (include "b221.slug" (printf "%s-%s" $.Values.auth.mode $e.group)) (printf "%s/%s/%s" $role $subject $ns | sha256sum | trunc 8) -}}
 {{- $_ := set $specs $name (dict "name" $name "role" $role "subject" $subject "group" $e.group "namespace" $ns) -}}
@@ -384,7 +399,9 @@ before, and so cannot be. Renders "true" or nothing.
 {{- $groups := list -}}
 {{- if or (eq $v.auth.mode "local") (eq $v.auth.mode "ldap") -}}
 {{- range $g := $v.auth.local.groups -}}
-{{- $groups = append $groups (dict "name" $g.name "role" $g.role "namespaces" $g.namespaces) -}}
+{{- $nss := list -}}
+{{- range $n := ($g.namespaces | default list) -}}{{- $nss = append $nss (toString $n) -}}{{- end -}}
+{{- $groups = append $groups (dict "name" $g.name "role" $g.role "namespaces" (ternary $nss $g.namespaces (not (empty $g.namespaces)))) -}}
 {{- end -}}
 {{- end -}}
 {{- $cfg := dict "lists" $lists "localGroups" $groups "rbacEnforce" $v.rbac.enforce -}}

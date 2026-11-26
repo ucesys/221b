@@ -889,6 +889,35 @@ admin_exec() {
     ! admin "$WORK/chart-protected.yaml" | has 'pods/portforward'
 }
 digit_override() { render 221b --set clusterName=ci --set fullnameOverride=2b | grep -A3 '^kind: Service$' | has 'name: k8s-console-2b'; }
+# A namespace a group is bound in is a namespace's name (the deploy review,
+# finding 4): an empty one, which Helm filled with the console's own
+# namespace, and one in capitals or with white space are refused, naming
+# it; a number is its digits, given with --set or in a values file (the
+# hack review, finding 7: it stopped the render with "incompatible types
+# for comparison"), in the RoleBinding and in the console's auth.json.
+binding_namespaces() {
+  local g=(--set 'auth.local.groups[0].name=g' --set 'auth.local.groups[0].role=admin')
+  local ldap="-f $ROOT/hack/chart-values/ldap.yaml"
+  local oidc=(--set auth.mode=oidc --set auth.oidc.issuer=https://idp.example --set auth.oidc.clientID=c --set auth.oidc.clientSecret=s)
+  local msg o n
+  msg=$(render k8s-console --set clusterName=ci "${g[@]}" --set 'auth.local.groups[0].namespaces[0]=' 2>&1 || true)
+  has 'lists "" as a namespace' <<<"$msg" && ! has '^kind: RoleBinding' <<<"$msg" || return 1
+  for n in Web ' web' 'web/x' -web; do
+    if render k8s-console --set clusterName=ci "${g[@]}" --set "auth.local.groups[0].namespaces[0]=$n" > /dev/null 2>&1; then
+      echo "rendered with the namespace '$n'"
+      return 1
+    fi
+  done
+  ! render k8s-console $ldap --set 'auth.ldap.roles.viewer[0].group=g' --set 'auth.ldap.roles.viewer[0].namespaces[0]=' > /dev/null 2>&1 &&
+    ! render k8s-console --set clusterName=ci "${oidc[@]}" --set 'auth.oidc.roles.admin[0].group=g' --set 'auth.oidc.roles.admin[0].namespaces[0]=Web' > /dev/null 2>&1 || return 1
+  for o in "--set auth.local.groups[0].namespaces[0]=1234" '--set-json auth.local.groups=[{"name":"g","role":"admin","namespaces":[1234]}]'; do
+    # shellcheck disable=SC2086
+    n=$(render k8s-console --set clusterName=ci "${g[@]}" $o) || return 1
+    grep -A3 '^kind: RoleBinding' <<<"$n" | has '^  namespace: "1234"$' &&
+      sed -n '/"localGroups": \[/,/\]/p' <<<"$n" | grep -A2 '"namespaces": \[' | has '^ *"1234"$' || return 1
+  done
+  render k8s-console $ldap --set 'auth.ldap.roles.viewer[0].group=g' --set 'auth.ldap.roles.viewer[0].namespaces[0]=1234' | grep -A3 '^kind: RoleBinding' | has '^  namespace: "1234"$'
+}
 # A switch is true or false (the deploy review, finding 5): a quoted "false"
 # is a string a template reads as on, so --set-string
 # rbac.roles.admin.exec=false granted pods/exec and stopped the console at
@@ -968,6 +997,7 @@ check "the proxies to believe come from values, and none by default" trusted_pro
 check "the setup token is a Secret's value, not an environment value" setup_token
 check "an override that starts with a digit still gets a valid name" digit_override
 check "a switch given as a string, such as a quoted \"false\", is refused with its name" quoted_switches
+check "a group is bound only in namespaces named as Kubernetes names them, a number as its digits; an empty one is refused" binding_namespaces
 check "the Service listens on 8081" exposed_port
 check "moving tags are pulled on every start and rolled on every upgrade; releases, sha- tags and digests once" pull_policy
 check "a LoadBalancer Service carries its class, address list, node port and annotations" lb_service
