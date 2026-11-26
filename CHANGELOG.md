@@ -360,6 +360,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **On k3s and RKE2, a role column of the Fleets matrix selects its nodes** (P4-01, web-lib#13): the Control plane and Worker columns showed a check for every node with the role, but picked the label with an empty value, while these distributions set it to `true`, so *No node has all of …* dimmed every row and *Save as a fleet…* saved a fleet with no members. A role column now picks the value its nodes carry, one column per value.
 - **A fleet's `kubectl get nodes -l` selector asks for an empty value as `key=`** (web-lib-cut-23): it wrote a bare `key`, which kubectl reads as any value, so the command listed more nodes than the fleet holds.
 - **The console's own redirects after Sherlock's navigation are Sherlock's** (SR-18, web-lib#10): when Sherlock opened Settings' Email section, the address's rewrite counted as the person's move, so the answer's next view change was dropped with *Sherlock left your view as you set it*; and a case opened on another cluster moved the dock there mid-answer, closing the answer's stream. A redirect that follows Sherlock's navigation is now its own, and the dock follows the case's cluster once the answer is done.
+- **The password forms count characters as the server does** (web-lib-cut-2): a password of six emoji passed the form's *at least 12 characters* (twelve UTF-16 units) and was then refused by the server.
 
 ### Security
 

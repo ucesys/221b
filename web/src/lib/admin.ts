@@ -174,7 +174,8 @@ export function joinable(user: Pick<UserRow, 'groups'>, groups: LocalGroup[]): L
 
 /** Why a local user's password is refused, or '' (RB-46): at least 12 characters and not the user name. */
 export function passwordProblem(password: string, username: string): string {
-  if (password.length < 12) return 'Use at least 12 characters.'
+  // Characters as the server counts them (runes), not UTF-16 units: an emoji is one (web-lib-cut-2).
+  if ([...password].length < 12) return 'Use at least 12 characters.'
   if (username && password.toLowerCase() === username.toLowerCase()) return 'The password cannot be the user name.'
   return ''
 }

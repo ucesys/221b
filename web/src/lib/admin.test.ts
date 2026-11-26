@@ -104,6 +104,9 @@ describe('local users', () => {
     expect(passwordProblem('alicealicealice', 'alice')).toBe('')
     expect(passwordProblem('ALICE', 'alice')).toContain('12')
     expect(passwordProblem('a-long-enough-password', 'alice')).toBe('')
+    // web-lib-cut-2: six emoji are 12 UTF-16 units but 6 characters, which the server refuses.
+    expect(passwordProblem('🔑🔑🔑🔑🔑🔑', 'alice')).toContain('12')
+    expect(passwordProblem('🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑', 'alice')).toBe('')
   })
 })
 
