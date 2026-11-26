@@ -188,3 +188,51 @@ func TestAttachSignalTellsFullFromHeld(t *testing.T) {
 		t.Fatalf("held when full %v", got)
 	}
 }
+
+// Merged into a case with no cluster, or on another, the alerts moved
+// stay covered (casework#7, issues#2): the Alerts tab shows the target
+// on them, and the safety net opens no new case for them.
+func TestAlertsMergedIntoACaseOnAnotherClusterStayCovered(t *testing.T) {
+	w := setup(t)
+	ctx := context.Background()
+	shop, err := w.svc.Create(ctx, NewCase{Title: "Shop outage"}, olivia)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, err := w.svc.Create(ctx, NewCase{Title: "the mirror is down too", Cluster: "local"}, olivia)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a3, a4 := crashing("app-3", "n1"), crashing("app-4", "n1")
+	for i, into := range []View{shop, local} {
+		a := []jobs.Alert{a3, a4}[i]
+		id, err := w.svc.openForAlert(ctx, a, 15*time.Minute, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.svc.Merge(ctx, id, MergeInput{Into: into.ID}, olivia); err != nil {
+			t.Fatal(err)
+		}
+	}
+	covers, err := w.svc.AlertCovers(ctx, "prod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := numbers(covers.For(a3.Key, a3.CaseObject())); len(got) != 1 || got[0] != shop.Number {
+		t.Errorf("app-3 is covered by %v", got)
+	}
+	if got := numbers(covers.For(a4.Key, a4.CaseObject())); len(got) != 1 || got[0] != local.Number {
+		t.Errorf("app-4 is covered by %v", got)
+	}
+	// Not on the cluster of the target's own.
+	if other, _ := w.svc.AlertCovers(ctx, "local"); len(other.For(a4.Key, a4.CaseObject())) != 0 {
+		t.Errorf("a prod alert covered on local: %+v", other)
+	}
+	before := len(w.openLines(t))
+	list := []jobs.Alert{a3, a4}
+	w.now = w.now.Add(netForget + time.Minute)
+	w.watch(&list, 20)
+	if n := len(w.openLines(t)); n != before {
+		t.Errorf("the safety net opened %d cases for alerts merged", n-before)
+	}
+}
