@@ -382,6 +382,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **Sherlock's Report this no longer fails on an answer cut inside an emoji** (CS-18, web-lib-cut-28): the summary cut the answer at 1,200 UTF-16 units, which could leave half of a character, and building the report link then threw *URIError: URI malformed*.
 - **A report page address with a query works for every link** (CS-15, web-lib-cut-29): with the issue service's report address set to one with a query (`https://help.corp/report?tenant=eu`), *My reports* went to `…?tenant=eu/mine` and *On behalf of* added a second `?`. The path now goes before the query and the links' parameters join it.
 - **Sherlock's own window follows Show costs** (CF-40, web-lib-cut-30): the pop-out window does not load the console's settings, so it showed every dollar amount (Sherlock's usage) with costs switched off. It now hides them until it has read the switch, and reads it again every minute.
+- **Sherlock is told a validation rule is open, not a job named "rules"** (web-lib-cut-31): under AIOps › Jobs › Rules the view Sherlock reads named the open item as job `rules`.
 
 ### Security
 

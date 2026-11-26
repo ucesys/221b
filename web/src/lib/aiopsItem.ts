@@ -7,7 +7,7 @@ import { useEffect, useSyncExternalStore } from 'react'
 import { proposalId } from '../api/cards'
 import type { Route } from './router'
 
-export type AIOpsItemKind = 'case' | 'proposal' | 'approval' | 'knowledge' | 'run' | 'job' | 'report' | 'known' | 'exception' | 'page'
+export type AIOpsItemKind = 'case' | 'proposal' | 'approval' | 'knowledge' | 'run' | 'job' | 'report' | 'known' | 'exception' | 'page' | 'rule'
 
 export interface AIOpsItem {
   kind: AIOpsItemKind
@@ -83,6 +83,8 @@ export function aiopsItemOf(route: Pick<Route, 'view' | 'path' | 'params'>): AIO
   if (page === 'mycroft' && a === 'exceptions' && b) return { kind: 'exception', id: b }
   if (page === 'mycroft' && a === 'wiki' && b === 'pages' && route.path.length > 3) return { kind: 'page', id: route.path.slice(3).join('/') }
   if (page === 'jobs' && a === 'runs' && b) return { kind: 'run', id: b }
+  // The validation rules live under Jobs since CF-89: #/aiops/jobs/rules/<id> is a rule, not a job named "rules" (web-lib-cut-31).
+  if (page === 'jobs' && a === 'rules') return b ? { kind: 'rule', id: b } : null
   if (page === 'jobs' && a && a !== 'runs') return { kind: 'job', id: a }
   return null
 }
