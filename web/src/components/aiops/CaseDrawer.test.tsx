@@ -1248,6 +1248,22 @@ describe('one case for one failure (CF-117 to CF-119)', () => {
     expect(await screen.findByTestId('case-merged-into')).toBeTruthy()
   })
 
+  it('says why the server refused a merge past the target’s 200 alerts, in the form and from the suggestion (casework#9, issues#4)', async () => {
+    const full = 'C-13 holds 195 alerts and keeps 200 at most: 8 of the 12 alerts of C-15 do not fit; it stays open with them: merge it into a case with room'
+    vi.mocked(api.fetchCase).mockResolvedValue(podCase())
+    vi.mocked(api.mergeCase).mockRejectedValue(new CallError(full, 507))
+    render(<CaseDrawer id="15" onClose={() => undefined} onToast={() => undefined} />)
+    // One click from the analysis's suggestion: said in the footer.
+    fireEvent.click(await screen.findByTestId('case-merge-suggested'))
+    await waitFor(() => expect(txt(screen.getByTestId('case-drawer'))).toContain('8 of the 12 alerts of C-15 do not fit'))
+    // By hand: said in the form, which stays open.
+    fireEvent.click(screen.getByTestId('case-merge-open'))
+    fireEvent.change(screen.getByTestId('case-merge-into'), { target: { value: '13' } })
+    fireEvent.click(screen.getByTestId('case-merge-save'))
+    await waitFor(() => expect(txt(screen.getByTestId('case-merge-form'))).toContain('8 of the 12 alerts of C-15 do not fit'))
+    expect(screen.queryByTestId('case-merged-into')).toBeNull()
+  })
+
   it('lists the alerts attached to a node’s case (CF-117)', async () => {
     vi.mocked(api.fetchCase).mockResolvedValue(
       kase({
