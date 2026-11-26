@@ -546,6 +546,7 @@ func TestAStoppedAnswerIsNotAFailedClassifier(t *testing.T) {
 	classifierFake(t, w)
 	var log bytes.Buffer
 	w.ai.opts.Logger = slog.New(slog.NewTextHandler(&log, nil))
+	w.ai.read(context.Background())
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	level, failed, _, _ := w.ai.classify(ctx, "an outage", true)
@@ -589,5 +590,34 @@ func TestNoEffortIsPickedWhereNoneIsSent(t *testing.T) {
 	a, err := w.ai.Agent(Auditor, sherlock.Question{})
 	if err != nil || a.Auto != nil || a.Effort != "" {
 		t.Fatalf("on Bedrock: at %q, chooser %v: %v", a.Effort, a.Auto != nil, err)
+	}
+}
+
+// ai#7: an offered model may say its context window, and an agent whose
+// model is left to Auto is sized for the smallest of the models it may be
+// put on, an offered one's too, not only the provider's default.
+func TestAnOfferedModelsWindowSizesAnAutoAgent(t *testing.T) {
+	w := setup(t, nil)
+	ctx := context.Background()
+	gateway(t, w)
+	gw, _ := w.ai.ProviderOf(ctx, "gw")
+	gw.ContextWindow = 16_384
+	gw.Offered = []auto.Offered{{Model: "qwen-small", Tier: auto.Light, ContextWindow: 8_192}, {Model: "qwen-big", Tier: auto.Standard}}
+	if err := w.ai.SaveProvider(ctx, gw, false); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := w.ai.ProviderOf(ctx, "gw"); got.Offered[0].ContextWindow != 8_192 {
+		t.Fatalf("the offered window was not kept: %+v", got.Offered)
+	}
+	if err := w.ai.SaveAgent(ctx, Auditor, AgentChange{AgentSettings: AgentSettings{Provider: "gw", Model: auto.Auto}}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := w.ai.Agent(Auditor, sherlock.Question{})
+	if err != nil || a.MaxTokens != replyBound(8_192) {
+		t.Fatalf("the Auditor's reply bound %d, want %d: %v", a.MaxTokens, replyBound(8_192), err)
+	}
+	gw.Offered[0].ContextWindow = 100
+	if err := w.ai.SaveProvider(ctx, gw, false); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("an offered window of 100: %v", err)
 	}
 }

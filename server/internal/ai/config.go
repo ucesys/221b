@@ -87,6 +87,9 @@ func checkOffered(p Provider) error {
 		if !auto.ValidTier(o.Tier) {
 			return fmt.Errorf("a model's tier is light, standard, strong or none, not %q", o.Tier)
 		}
+		if err := checkWindow(o.ContextWindow); err != nil {
+			return fmt.Errorf("%s: %v", o.Model, err)
+		}
 	}
 	return nil
 }

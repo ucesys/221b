@@ -566,6 +566,14 @@ func windowOf(set AgentSettings, p Provider, model string) (int, string) {
 // agent that gives none of its own: the provider's for its default model
 // (providerDefault: the agent names none), a Claude model's, or 0.
 func modelWindow(p Provider, model string, providerDefault bool) (int, string) {
+	// An offered model's own window, as its provider says it (ai#7).
+	if !providerDefault {
+		for _, o := range ladderOf(p) {
+			if o.Model == model && o.ContextWindow > 0 {
+				return o.ContextWindow, "offered"
+			}
+		}
+	}
 	switch {
 	case (providerDefault || model == p.Model) && p.ContextWindow > 0:
 		return p.ContextWindow, "provider"

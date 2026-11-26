@@ -108,13 +108,14 @@ func readProviders(ctx context.Context, q db.Querier) (Providers, bool, error) {
 	}); err != nil {
 		return ps, false, err
 	}
-	rows, err = q.Query(ctx, "SELECT ai_provider_id, model, tier FROM ai_provider_models ORDER BY ai_provider_id, position")
+	rows, err = q.Query(ctx, "SELECT ai_provider_id, model, tier, context_window FROM ai_provider_models ORDER BY ai_provider_id, position")
 	if err != nil {
 		return ps, false, err
 	}
 	var model, tier string
-	if _, err := pgx.ForEachRow(rows, []any{&id, &model, &tier}, func() error {
-		o := auto.Offered{Model: model, Tier: tier}
+	var window int
+	if _, err := pgx.ForEachRow(rows, []any{&id, &model, &tier, &window}, func() error {
+		o := auto.Offered{Model: model, Tier: tier, ContextWindow: window}
 		if id == DefaultProvider {
 			ps.DefaultOffered = append(ps.DefaultOffered, o)
 		} else if i, ok := at[id]; ok {
@@ -158,8 +159,8 @@ func writeProviders(ctx context.Context, tx pgx.Tx, old, next Providers) error {
 			return err
 		}
 		for i, o := range p.Offered {
-			if _, err := tx.Exec(ctx, "INSERT INTO ai_provider_models (ai_provider_model_id, ai_provider_id, model, tier, position) VALUES ($1, $2, $3, $4, $5)",
-				db.NewID(), p.ID, o.Model, o.Tier, i); err != nil {
+			if _, err := tx.Exec(ctx, "INSERT INTO ai_provider_models (ai_provider_model_id, ai_provider_id, model, tier, position, context_window) VALUES ($1, $2, $3, $4, $5, $6)",
+				db.NewID(), p.ID, o.Model, o.Tier, i, o.ContextWindow); err != nil {
 				return err
 			}
 		}

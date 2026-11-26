@@ -64,11 +64,13 @@ func TierRank(t string) int { return slices.Index(Tiers, t) }
 // not pick it) or one of Tiers.
 func ValidTier(t string) bool { return t == "" || TierRank(t) >= 0 }
 
-// Offered is a model a provider offers its agents, with its tier for Auto;
-// "" is none.
+// Offered is a model a provider offers its agents, with its tier for Auto
+// ("" is none) and its context window in tokens, from the endpoint's list
+// or set by hand (0 is not known; ai#7).
 type Offered struct {
-	Model string `json:"model"`
-	Tier  string `json:"tier,omitempty"`
+	Model         string `json:"model"`
+	Tier          string `json:"tier,omitempty"`
+	ContextWindow int    `json:"contextWindow,omitempty"`
 }
 
 // Ladder is what Auto picks among on one provider: its offered models, in
