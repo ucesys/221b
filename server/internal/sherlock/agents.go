@@ -797,11 +797,14 @@ func (s *Service) RunAgent(ctx context.Context, a Agent, q Question, task string
 	r := &run{chain: ch, known: Known{}, hands: &hands, seq: &seq}
 	res := s.loop(ctx, &a, q, task, r, nil)
 	res.Hands, res.HandOvers, res.PickCostUSD = hands, ch.asked, pickCost
-	res.Tools = append(res.Tools, handTools(hands)...)
 	if err := s.opts.Ledger.Save(context.Background()); err != nil {
 		s.opts.Logger.Warn("saving the Sherlock spend failed", "err", err)
 	}
+	// Its record lists its own calls, beside its own cost: each agent it
+	// asked has its own (sherlock#15). The result counts theirs too, for a
+	// test's checks (AI-52).
 	s.recordAgent(q, nil, &a, res)
+	res.Tools = append(slices.Clone(res.Tools), handTools(hands)...)
 	return res
 }
 

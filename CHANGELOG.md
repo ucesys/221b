@@ -238,6 +238,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **A long conversation keeps working after it is trimmed** (AI-50, sherlock#11): past its bound the oldest turns are cut, and the later turns were replayed with thinking signed over the turns cut, so on organizations where preserved thinking is enforced the request after the cut, and every one after it, failed with *Invalid signature in thinking block*. The kept turns' thinking is now dropped at the cut; their text and tool calls stay.
 - **The diagnosis written before a view call is kept however the answer ends** (AI-51, sherlock#12): it was kept only when the answer ended with a round of no calls; at the round limit, a cap, a broken stream or a stop the answer was the last round's line (*Opened the nodes.*).
 - **Text before a read of the person's view no longer heads the answer** (AI-51, sherlock#13): *Let me check which node you have open.* written before `view_state` was kept as the answer's lead, as if it were the answer before a view change.
+- **An agent's audit record lists only the tools it called** (AI-52, sherlock#15): a job's Auditor that handed a crash loop to the Troubleshooter was recorded with the Troubleshooter's reads too (*tools [hand_over, get_pod, list_events]*), so both agents were credited with them.
 
 ### Security
 

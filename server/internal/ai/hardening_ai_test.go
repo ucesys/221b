@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -550,5 +551,24 @@ func TestAStoppedAnswerIsNotAFailedClassifier(t *testing.T) {
 	level, failed, _, _ := w.ai.classify(ctx, "an outage", true)
 	if level != "" || failed == "the classifier failed" || !strings.Contains(failed, "stopped") || log.Len() != 0 {
 		t.Fatalf("stopped: %q %q, the log: %s", level, failed, log.String())
+	}
+}
+
+// sherlock#15: an agent run on its own is audited with the tools it
+// called itself; those of the agents it handed work to are in their own
+// records (a test's result still counts them, AI-52).
+func TestAnAgentsRecordListsItsOwnTools(t *testing.T) {
+	w := setup(t, nil)
+	res := w.run(t, Sherlock, `[[chain troubleshooter]] [[get_pod {"namespace":"shop","name":"web-1"}]]`)
+	if res.Err != nil || !slices.Contains(res.Tools, "get_pod") {
+		t.Fatalf("the result's tools: %v %v", res.Tools, res.Err)
+	}
+	for _, line := range strings.Split(w.audit.String(), "\n") {
+		if strings.Contains(line, "agent sherlock; run on its own") && strings.Contains(line, "get_pod") {
+			t.Fatalf("Sherlock's record lists the Troubleshooter's call: %s", line)
+		}
+	}
+	if !strings.Contains(w.audit.String(), "agent troubleshooter; asked by sherlock") {
+		t.Fatalf("no record of the Troubleshooter: %s", w.audit.String())
 	}
 }
