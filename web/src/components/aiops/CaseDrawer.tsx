@@ -740,7 +740,8 @@ function Signals({ c }: { c: Case }) {
             <span className="tb-sub">
               {' '}
               · {g.why || 'attached'}
-              {g.by ? ` · ${g.by}` : ''} · {fmtTs(g.at)}
+              {g.by ? ` · ${g.by}` : ''}
+              {g.at ? ` · ${fmtTs(g.at)}` : ''}
             </span>
           </li>
         ))}

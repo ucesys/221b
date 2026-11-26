@@ -1255,4 +1255,11 @@ describe('one case for one failure (CF-117 to CF-119)', () => {
     expect(rows[0]).toContain('Pod status Unknown: node r620-worker stopped reporting (shop/Pod/app-3) · same node · The console (alert safety net)')
     expect(rows[1]).toContain('pod:shop/app-4 · merged from C-15 · Olivia')
   })
+
+  it('lists an attached alert with no time without a made-up one (issues#11, the screen of CaseSignal.at)', async () => {
+    vi.mocked(api.fetchCase).mockResolvedValue(kase({ id: 'C-13', number: 13, signalCount: 1, signals: [{ cluster: 'prod', key: 'pod:shop/app-5', by: 'Olivia', why: 'same node' }] }))
+    render(<CaseDrawer id="13" onClose={() => undefined} />)
+    await screen.findByTestId('case-signals')
+    expect(txt(screen.getByTestId('case-signal'))).toBe('pod:shop/app-5 · same node · Olivia')
+  })
 })

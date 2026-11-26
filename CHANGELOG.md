@@ -331,6 +331,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
   - **A Mycroft search hit with no address opens its own source** (web-api#13, web-components-cut-14): a note's or an uploaded document's excerpt opened the list of every source; it opens its source in Mycroft › Sources.
   - **A source's trust, product and version show what was kept** (web-api#14, web-components-cut-13): a value the server normalized to the one it held (`1.33.4` kept as `1.33`, `RKE2` as `rke2`) stayed as typed, with *Save* still shown after *Saved.*
   - **A removed source opened in Mycroft › Sources says it is gone** (web-api-cut-9), where it showed as an existing source with no items.
+  - **An attached alert with no time is listed without one** (the screen of issues#11): `CaseSignal.at` is optional, as the server now sends list rows' alerts with none, and the case drawer no longer ends such a row with *· —*.
 
 ### Security
 
