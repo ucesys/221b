@@ -93,6 +93,7 @@ The objects that are not the chart's (connections, accounts, Sherlock's key, ses
 
 - **A standing approval approves only what it names** (cards#1): it reads a command line as Watson does, so a line with a second `-n`, an escaped flag or a flag value where the class's words are is no longer covered by it, and one limited to namespaces no longer covers `kubectl cordon`, `uncordon`, `drain` or `taint`, nor a change to a kind without a namespace (`namespace`, `node`, `clusterrole`, `persistentvolume`…). Such cards wait in AIOps › Inbox for a person. Nothing is to be done; a standing approval meant for nodes is set without namespaces.
 - **A backup needs the notification channels' addresses** (cards#14): while the Secret `<release>-cases` cannot be read (an API-server error, or RBAC narrowed to refuse it), a backup, scheduled or by hand, now fails with that error instead of writing every channel with no address, and so does a restore of the part `cases`. A failed scheduled backup is retried at its next time; a lasting failure means the console's Role no longer lets it read that Secret.
+- **A proposed change whose alert resolves waits 6 minutes more** (cards#8): it expires once its alert has stayed resolved at every sweep for 6 minutes, not at the first sweep that finds it resolved, so the card for a crash-looping pod outlives the seconds the pod runs between two crashes. Nothing is to be done.
 
 ## 0.13.2 (2026-11-25)
 

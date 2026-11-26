@@ -4,7 +4,9 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -21,8 +23,11 @@ import (
 // a claim's, is missing until they are listed.
 func TestACardWaitsUntilTheClusterIsComplete(t *testing.T) {
 	var st *cards.Store
+	// The cards' clock, moved on past the time an alert stays resolved
+	// before its card expires (cards#8).
+	var later atomic.Int64
 	_, _, _, _, local, store := multiSetupWith(t, "ops@corp.example", nil, func(o *Options) {
-		st = cards.New(cards.Options{Audit: o.Audit, Logger: quietLog(), Cluster: func(id string) (cards.ClusterInfo, bool) {
+		st = cards.New(cards.Options{Audit: o.Audit, Logger: quietLog(), Now: func() time.Time { return time.Now().Add(time.Duration(later.Load())) }, Cluster: func(id string) (cards.ClusterInfo, bool) {
 			return cards.ClusterInfo{Name: "Here"}, id == clusters.LocalID
 		}})
 		st.Register(cards.KindKubectl, &cardExec{print: "v1"})
@@ -53,6 +58,11 @@ func TestACardWaitsUntilTheClusterIsComplete(t *testing.T) {
 	}
 	local.SetInfo(func(i *kube.Info) { i.Complete = true })
 	set(corev1.ContainerState{Running: &corev1.ContainerStateRunning{}})
+	st.Sweep(ctx)
+	if c, _ := st.Get(ctx, id); c.State != cards.Queued {
+		t.Fatalf("expired as soon as it ran: %+v", c)
+	}
+	later.Store(int64(7 * time.Minute))
 	st.Sweep(ctx)
 	if c, _ := st.Get(ctx, id); c.State != cards.Expired || !strings.Contains(c.Reason, "its alert resolved") {
 		t.Fatalf("once complete: %+v", c)

@@ -253,8 +253,8 @@ func TestAProposalIsDurableAndANewerOneReplacesIt(t *testing.T) {
 	}
 }
 
-// A card expires after 24 hours, or as soon as its alert resolves; the
-// expiry is in the audit log.
+// A card expires after 24 hours, or once its alert has stayed resolved
+// for alertSettle; the expiry is in the audit log.
 func TestACardExpiresAfter24HoursOrWhenItsAlertResolves(t *testing.T) {
 	ctx := context.Background()
 	w := newWorld(t)
@@ -265,8 +265,14 @@ func TestACardExpiresAfter24HoursOrWhenItsAlertResolves(t *testing.T) {
 	if c, _ := w.st.Get(ctx, first); c.State != Queued {
 		t.Fatalf("swept early: %+v", c)
 	}
-	// The alert resolves: both expire.
+	// The alert resolves: both expire once it has stayed resolved for
+	// alertSettle (cards#8).
 	w.fire("pod:shop/web-7f9", false)
+	w.st.Sweep(ctx)
+	if c, _ := w.st.Get(ctx, first); c.State != Queued {
+		t.Fatalf("expired at once: %+v", c)
+	}
+	w.clock.add(alertSettle)
 	w.st.Sweep(ctx)
 	for _, id := range []string{first, second} {
 		if c, _ := w.st.Get(ctx, id); c.State != Expired || !strings.Contains(c.Reason, "its alert resolved") {
@@ -761,5 +767,33 @@ func TestAStoppingConsoleDrainsTheActionsUnderWay(t *testing.T) {
 	}
 	if c, _ := w.st.Get(ctx, id); c.State != Applied {
 		t.Fatalf("after the drain: %s", c.State)
+	}
+}
+
+// A crash-looping pod reads as recovered while it runs between two
+// crashes: its card waits on while the alert comes back, and expires only
+// once it has stayed resolved, sweep after sweep, for alertSettle
+// (cards#8).
+func TestACardForACrashLoopingPodDoesNotExpireBetweenCrashes(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	w.fire("pod:shop/web-7f9", true)
+	id, _ := w.st.Propose(ctx, restart("dev-1", ""))
+	for i := 0; i < 30; i++ {
+		// Up for 40 seconds, then down again for 20: sweeps 30 seconds apart.
+		w.fire("pod:shop/web-7f9", i%2 == 0)
+		w.st.Sweep(ctx)
+		w.clock.add(30 * time.Second)
+	}
+	if c, _ := w.st.Get(ctx, id); c.State != Queued {
+		t.Fatalf("expired while it crash-loops: %s %s", c.State, c.Reason)
+	}
+	w.fire("pod:shop/web-7f9", false)
+	for i := 0; i <= int(alertSettle/(30*time.Second)); i++ {
+		w.st.Sweep(ctx)
+		w.clock.add(30 * time.Second)
+	}
+	if c, _ := w.st.Get(ctx, id); c.State != Expired || !strings.Contains(c.Reason, "its alert resolved") {
+		t.Fatalf("once it stays up: %s %s", c.State, c.Reason)
 	}
 }

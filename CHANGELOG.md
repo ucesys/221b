@@ -28,6 +28,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 
 - A standing approval limited to namespaces no longer approves node commands (`cordon`, `drain`, `taint`) or changes to kinds without a namespace, and reads each line as Watson does (cards#1): such cards now wait for a person ([docs/upgrading.md](docs/upgrading.md)).
 - A backup, or a restore of the part `cases`, now fails while the notification channels' Secret (`<release>-cases`) cannot be read, where it went on without the addresses (cards#14): see [docs/upgrading.md](docs/upgrading.md).
+- A proposed change whose alert resolves now expires 6 minutes later, once the alert has stayed resolved (cards#8), not at the first look.
 
 ### Fixed
 
@@ -162,6 +163,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **Approve and Check again answer why on a card this console cannot run** (WC-08, cards#11). A waiting card whose kind of action has no executor here (`host.add` with toolbox SSH turned off since, `automation.params` without Automation, a card restored from another console) made both panic, answered by a bare 500 *internal error* at every try. Its check now fails with *Watson does not run "host.add" on this console …; reject this card*, and the card can be rejected.
 - **A backup taken while the notification channels' Secret cannot be read fails** (WC-18, cards#14). It dropped the read's error and wrote every channel with no address, so a restore onto a fresh install brought the channels back on with nowhere to send, and listed nothing to enter again. A restore that could not read the addresses kept on this console went on and could write the backup's over them. Both now fail with the Secret's error, as for the backup's other reads.
 - **When the save of an applied change's result fails, it is tried again** (WC-09, cards#15). A failover just as PC-7's `helm upgrade` finished left the card approved, while the audit log said *applied, … exit 0*; five minutes on the sweep failed it as *the console stopped while it ran the actions*, and the cases noted *Change PC-7 failed*. The result is now saved again, with a growing wait, for up to 3 minutes, and the audit record and the cases hear of the change only once it is saved; a result never saved is said so in the audit record.
+- **A card for a crash-looping pod no longer expires between two crashes** (WC-04, cards#8). The leader's sweep expired a waiting card the first time one 30-second look found its alert resolved, and a crash-looping pod with no readiness probe reads as recovered, or leaves the Alerts tab, for the seconds it runs before it crashes again: the restart proposed for it expired as *its alert resolved*, and the case noted it expired unapproved. A card now expires only once its alert has stayed resolved at every sweep for 6 minutes, longer than a crash loop's longest back-off. An approval made while the pod runs is still refused as stale, with why; approving again once it crashes works.
 
 ### Security
 

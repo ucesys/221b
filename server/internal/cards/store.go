@@ -139,6 +139,9 @@ type Store struct {
 	applying sync.Map
 	// sent is each channel's last delivery, on this replica.
 	sent sync.Map
+	// resolved is when this replica's sweep first found a waiting card's
+	// alert resolved, since it last found it firing (cards#8).
+	resolved sync.Map
 	wg   sync.WaitGroup
 	// memSecrets stands in for the Secret without one.
 	memSecrets memorySecret
@@ -1397,10 +1400,22 @@ func (s *Store) Sweep(ctx context.Context) {
 			cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			holds, why, err := s.condition()(cctx, c.Cluster, c.Condition)
 			cancel()
-			if err == nil && !holds {
+			switch {
+			case err != nil:
+			case holds:
+				s.resolved.Delete(c.ID)
+			default:
+				// A crash-looping pod reads as recovered, or leaves the Alerts
+				// tab, while it runs between two crashes: the card expires only
+				// once its alert has stayed resolved for alertSettle (cards#8).
+				first, _ := s.resolved.LoadOrStore(c.ID, now)
+				if now.Sub(first.(time.Time)) < alertSettle {
+					continue
+				}
 				if why == "" {
 					why = "it is no longer firing"
 				}
+				s.resolved.Delete(c.ID)
 				_, _ = s.expire(ctx, c.ID, "its alert resolved: "+strings.TrimSuffix(why, "."))
 			}
 		case c.State == Approved && now.Sub(c.Updated) > 5*time.Minute:
@@ -1421,7 +1436,25 @@ func (s *Store) Sweep(ctx context.Context) {
 			}
 		}
 	}
+	// What the sweep remembers of cards that no longer wait goes.
+	waiting := map[string]bool{}
+	for _, c := range rec.Cards {
+		if c.State == Queued {
+			waiting[c.ID] = true
+		}
+	}
+	s.resolved.Range(func(k, _ any) bool {
+		if !waiting[k.(string)] {
+			s.resolved.Delete(k)
+		}
+		return true
+	})
 }
+
+// alertSettle is how long a waiting card's alert stays resolved, sweep
+// after sweep, before the card expires (cards#8): longer than a crash
+// loop's runs between two crashes, and its longest back-off (5 minutes).
+const alertSettle = 6 * time.Minute
 
 // Run sweeps the cards every so often while this replica leads.
 func (s *Store) Run(ctx context.Context, every time.Duration) {
