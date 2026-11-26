@@ -311,3 +311,30 @@ test('Jobs has Schedule and Runs, and an old link to a run opens it under Runs (
   await expect(page.getByTestId('run-drawer')).toBeVisible()
   await expect(page.getByTestId('jobs-sub-runs')).toHaveAttribute('aria-pressed', 'true')
 })
+
+// owner-5: Runs' Started by replaces "Jobs I set": Me keeps the person's own
+// Run now, A schedule and An event what they started, and the choice is in the
+// address, kept as a run opens and closes.
+test('Runs are filtered by who or what started them, in the address (owner-5)', async ({ page }) => {
+  await page.goto('/#/nodes')
+  await expect(page.getByTestId('cluster-state')).toHaveText('Connected')
+  const run = await audit(page)
+  const ids = async (q: string) => ((await api(page, 'GET', `/api/v1/runs${q}`)).json as { runs: { id: string }[] }).runs.map((r) => r.id)
+  expect(await ids('?by=me')).toContain(run.id)
+  expect(await ids('?trigger=event')).not.toContain(run.id)
+  expect(await ids('?trigger=schedule')).not.toContain(run.id)
+  await page.goto('/#/aiops/jobs/runs?by=me')
+  const box = page.getByTestId('runs-started-by')
+  await expect(box).toHaveValue('me')
+  await expect(page.getByTestId('runs-mine')).toHaveCount(0)
+  const row = page.getByTestId('run-row').first()
+  await expect(row).toContainText('Run now by')
+  await row.click()
+  await expect(page).toHaveURL(/#\/aiops\/jobs\/runs\/run-\d+\?by=me$/)
+  await page.keyboard.press('Escape')
+  await expect(page).toHaveURL(/#\/aiops\/jobs\/runs\?by=me$/)
+  await box.selectOption('event')
+  await expect(page).toHaveURL(/#\/aiops\/jobs\/runs\?by=event$/)
+  await box.selectOption('')
+  await expect(page).toHaveURL(/#\/aiops\/jobs\/runs$/)
+})
