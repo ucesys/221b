@@ -386,7 +386,7 @@ export function providerFromForm(f: FormState): AIProvider {
   // A9: the models it offers, once a SuperAdmin chose them.
   if (f.offeredChosen) {
     out.offeredChosen = true
-    out.offered = (f.offered ?? []).map((o) => (o.tier ? { model: o.model, tier: o.tier } : { model: o.model }))
+    out.offered = (f.offered ?? []).map((o) => ({ model: o.model, ...(o.tier ? { tier: o.tier } : {}), ...(o.contextWindow ? { contextWindow: o.contextWindow } : {}) }))
   }
   return out
 }

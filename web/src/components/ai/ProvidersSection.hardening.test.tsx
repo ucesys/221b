@@ -191,3 +191,43 @@ describe('the offered models after another endpoint (web-components#4)', () => {
     expect(rows(d)).toEqual(['qwen-small', 'qwen-big'])
   })
 })
+
+describe('each offered model’s context window (ai#7, left to the screens by wave 1)', () => {
+  it('is a field of its row, filled from the endpoint’s list, and saved with the provider', async () => {
+    ov = overviewOf([
+      anthropic,
+      {
+        ...gw,
+        model: 'qwen-default',
+        offered: [
+          { model: 'qwen-small', tier: 'light', contextWindow: 16384 },
+          { model: 'qwen-big', tier: 'strong' },
+        ],
+      },
+    ])
+    lists = [{ models: [{ id: 'qwen-small', contextWindow: 16384 }, { id: 'qwen-big', contextWindow: 131072 }, { id: 'qwen-mid', contextWindow: 32768 }, { id: 'qwen-default' }] }]
+    const d = await edit('gw')
+    await waitFor(() => expect(rows(d)).toContain('qwen-mid (not offered)'))
+    const row = (m: string) =>
+      within(d)
+        .getAllByTestId('provider-offered-row')
+        .find((r) => r.dataset.model === m)!
+    const field = (m: string) => within(row(m)).getByTestId('provider-offered-window') as HTMLInputElement
+    expect(field('qwen-small').value).toBe('16384')
+    expect(field('qwen-big').value).toBe('')
+    // The default model's window is the provider's own field: its row has none.
+    expect(within(row('qwen-default')).queryByTestId('provider-offered-window')).toBeNull()
+    fireEvent.click(within(row('qwen-big')).getByTestId('provider-offered-use-window'))
+    expect(field('qwen-big').value).toBe('131072')
+    fireEvent.click(within(row('qwen-mid')).getByTestId('provider-offered-check'))
+    expect(field('qwen-mid').value).toBe('32768')
+    fireEvent.change(field('qwen-small'), { target: { value: '8192' } })
+    fireEvent.click(within(d).getByTestId('provider-save'))
+    await waitFor(() => expect(calls.find((c) => c.method === 'PUT')).toBeTruthy())
+    expect(calls.find((c) => c.method === 'PUT')!.body!.offered).toEqual([
+      { model: 'qwen-small', tier: 'light', contextWindow: 8192 },
+      { model: 'qwen-big', tier: 'strong', contextWindow: 131072 },
+      { model: 'qwen-mid', contextWindow: 32768 },
+    ])
+  })
+})
