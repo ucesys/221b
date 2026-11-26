@@ -302,17 +302,11 @@ func (w *wiring) sessionsInDatabase(ctx context.Context, secrets sessionSecrets)
 		}
 		return n, first
 	}
-	failed := false
 	const what = "the sign-in sessions"
-	w.moveFromSecrets(ctx, auth.SessionsImportID, what,
+	failed := w.moveSessions(ctx, auth.SessionsImportID, what,
 		func(ctx context.Context) (int, error) {
 			return auth.CopySessions(ctx, w.database, secrets.All, idle, time.Now())
-		},
-		func(ctx context.Context) (int, error) {
-			n, err := empty(ctx)
-			failed = err != nil
-			return n, err
-		})
+		}, empty)
 	if failed {
 		w.sessionsLeft = func(ctx context.Context) bool {
 			// Failed until the emptying has run and gone through: a try
@@ -328,6 +322,28 @@ func (w *wiring) sessionsInDatabase(ctx context.Context, secrets sessionSecrets)
 		}
 	}
 	return auth.NewPGSessions(w.database, nil)
+}
+
+// moveSessions moves the sessions out of their Secrets (moveFromSecrets)
+// and says whether the emptying is still to be done: the copy is made (or
+// was before) and no emptying has gone through since. A start whose
+// emptying never ran (the database could not say the copy was made) is
+// not taken for done, so the retry is armed (cmd-221b#7); a copy that
+// failed arms none, and the next start tries the copy again.
+func (w *wiring) moveSessions(ctx context.Context, importID, what string, copy, empty func(ctx context.Context) (int, error)) bool {
+	left := false
+	w.moveFromSecrets(ctx, importID, what,
+		func(ctx context.Context) (int, error) {
+			n, err := copy(ctx)
+			left = err == nil
+			return n, err
+		},
+		func(ctx context.Context) (int, error) {
+			n, err := empty(ctx)
+			left = err != nil
+			return n, err
+		})
+	return left
 }
 
 // endAfterRollback ends every stored session when the session Secrets
