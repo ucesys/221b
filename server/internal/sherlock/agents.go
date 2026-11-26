@@ -662,6 +662,32 @@ func (s *Service) handOver(ctx context.Context, from *Agent, q Question, r *run,
 		return refuse("Not asked: " + err.Error())
 	}
 	task := clipBytes(strings.TrimSpace(in.Task), MaxHandOverTask)
+	// hand shows the hand-over on the answer, as it runs or refused.
+	hand := func() *Hand {
+		h := &Hand{From: from.ID, FromName: from.Name, To: to.ID, ToName: to.Name, Task: task, Status: "running", Model: to.Model, Effort: to.Effort}
+		r.lock()
+		defer r.unlock()
+		if r.seq != nil {
+			*r.seq++
+			h.ID = *r.seq
+		}
+		if r.hands != nil {
+			*r.hands = append(*r.hands, h)
+		}
+		return h
+	}
+	refused := func(h *Hand, err error) ToolResult {
+		r.lock()
+		h.Status, h.Error = "refused", err.Error()
+		r.unlock()
+		r.chain.stop = err
+		return refuse("Not asked: " + err.Error())
+	}
+	// A receiver over its caps is refused before it is picked for, so no
+	// classifier's call is charged to it first (ai#12, sherlock-cut-1).
+	if err := s.capsErr(ctx, &to); err != nil {
+		return refused(hand(), err)
+	}
 	// A receiver left to Auto is picked for the task: in a job's run from
 	// the effort the run's rules gave the agent that handed it, never by
 	// the classifier (the owner, November 22), its model's default effort
@@ -674,22 +700,10 @@ func (s *Service) handOver(ctx context.Context, from *Agent, q Question, r *run,
 		}
 		applyChoice(&to, s.choose(ctx, &to, task, inRun, inherit, q.Run))
 	}
-	h := &Hand{From: from.ID, FromName: from.Name, To: to.ID, ToName: to.Name, Task: task, Status: "running", Model: to.Model, Effort: to.Effort}
-	r.lock()
-	if r.seq != nil {
-		*r.seq++
-		h.ID = *r.seq
-	}
-	if r.hands != nil {
-		*r.hands = append(*r.hands, h)
-	}
-	r.unlock()
+	h := hand()
+	// The pick's own cost may have reached a cap.
 	if err := s.capsErr(ctx, &to); err != nil {
-		r.lock()
-		h.Status, h.Error = "refused", err.Error()
-		r.unlock()
-		r.chain.stop = err
-		return refuse("Not asked: " + err.Error())
+		return refused(h, err)
 	}
 	r.chain.agents = append(r.chain.agents, to.ID)
 	r.chain.asked = append(r.chain.asked, to.ID)

@@ -106,3 +106,46 @@ func TestAHandOverInARunKeepsTheRunsLimits(t *testing.T) {
 		t.Fatalf("85%% of the job's day budget spent: the receiver ran at %q", h.Effort)
 	}
 }
+
+// ai#12, sherlock-cut-1: the classifier is not asked once its provider's
+// daily limit is reached (Auto's defaults apply, saying why), and a
+// hand-over to an agent over its cap is refused before its pick, so no
+// classifier call is charged to it first.
+func TestTheClassifierKeepsToTheLimits(t *testing.T) {
+	w := setup(t, nil)
+	ctx := context.Background()
+	asked := classifierFake(t, w)
+	if err := w.ai.SetLimits(ctx, Limits{DailyUSD: 20, MonthlyUSD: 200, Providers: map[string]sherlock.Caps{"a5000": {DailyUSD: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	w.engine.Ledger().AddFor(ctx, Troubleshooter, "a5000", 1.5, true)
+	if err := w.ai.SaveAgent(ctx, Sherlock, AgentChange{AgentSettings: AgentSettings{Effort: auto.Auto, Model: auto.Auto}}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := w.engine.Ask(sherlock.Question{Key: sherlock.Key{Session: "s", Cluster: "local"}, Text: "What is the status of pod web/api-0?", Cluster: "local"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.engine.Wait()
+	m := c.View().Messages[1]
+	if n := asked(); n != 0 || m.PickBy != auto.ByFixed || !strings.Contains(m.PickWhy, "limit") || m.PickCostUSD != 0 {
+		t.Fatalf("past its provider's limit the classifier was asked %d times: %+v", n, m)
+	}
+	// A hand-over to an agent over its own cap.
+	if err := w.ai.SetLimits(ctx, Limits{DailyUSD: 20, MonthlyUSD: 200, Providers: map[string]sherlock.Caps{"a5000": {}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.ai.SaveAgent(ctx, Sherlock, AgentChange{AgentSettings: AgentSettings{}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.ai.SaveAgent(ctx, Troubleshooter, AgentChange{AgentSettings: AgentSettings{Effort: auto.Auto, DailyUSD: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	res := w.run(t, Sherlock, "[[chain troubleshooter]]")
+	if len(res.Hands) != 1 || res.Hands[0].Status != "refused" {
+		t.Fatalf("a hand-over over the receiver's cap: %+v", res.Hands)
+	}
+	if n := asked(); n != 0 {
+		t.Fatalf("the classifier was asked %d times for a receiver over its cap", n)
+	}
+}

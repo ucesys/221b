@@ -98,6 +98,13 @@ func (s *Service) classify(ctx context.Context, text string, first bool) (level,
 	if why != "" {
 		return "", why, 0, ""
 	}
+	// Its call is charged to its provider: a limit reached there, or the
+	// total one, is no classifier (ai#12).
+	if s.engine != nil {
+		if err := s.engine.CapsErr(ctx, &sherlock.Agent{Provider: p.ID, ProviderName: p.Name, ProviderCaps: snap.providers.Limits[p.ID]}); err != nil {
+			return "", "the classifier is not asked: " + err.Error(), 0, ""
+		}
+	}
 	cctx, cancel := context.WithTimeout(ctx, ClassifierTimeout)
 	defer cancel()
 	text = scrub.Known(scrub.Text(text), s.allSecrets(snap))
