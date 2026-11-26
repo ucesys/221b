@@ -4,6 +4,7 @@
 
 import type { NodeRow, Taint, Tone } from '../api/types'
 import { fCores, fMem, nWord, pct, pctTxt } from './format'
+import { dict } from './dict'
 
 export type RoleFilter = 'all' | 'control-plane' | 'worker' | 'host'
 
@@ -217,14 +218,15 @@ export interface ResourceSection {
   noteTone: Tone
 }
 
+const UNITS = dict<number>({ '': 1, Ki: 1024, Mi: 1024 ** 2, Gi: 1024 ** 3, Ti: 1024 ** 4, k: 1e3, K: 1e3, M: 1e6, G: 1e9, T: 1e12 })
+
 /** A Kubernetes quantity in the unit the rows use: millicores or bytes. Percentages and the unreadable are 0. */
 export function quantity(text: string | undefined, kind: 'cpu' | 'memory'): number {
   const m = /^([0-9.]+)([a-zA-Z]*)$/.exec(text ?? '')
   if (!m) return 0
   const n = Number(m[1])
   if (kind === 'cpu') return m[2] === 'm' ? n : n * 1000
-  const unit: Record<string, number> = { '': 1, Ki: 1024, Mi: 1024 ** 2, Gi: 1024 ** 3, Ti: 1024 ** 4, k: 1e3, K: 1e3, M: 1e6, G: 1e9, T: 1e12 }
-  return n * (unit[m[2]!] ?? 0)
+  return n * (UNITS[m[2]!] ?? 0)
 }
 
 /** What the kubelet keeps from pods, as the node details list it. */

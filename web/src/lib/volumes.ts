@@ -6,6 +6,7 @@
 import type { PairState, StorageClassInfo, StoragePair, StorageQuota, StorageRow } from '../api/storage'
 import { compareNatural, minutesSince, nWord } from './format'
 import type { Term } from './table'
+import { dict } from './dict'
 
 /** Usage thresholds (ST-08), as the server has them. */
 export const NEARLY_FULL = 85
@@ -423,7 +424,7 @@ export function nodeText(p: StoragePair): string {
 
 /** A provisioner's name for people: "Longhorn" for driver.longhorn.io. */
 export function provisionerName(provisioner: string, className: string): string {
-  const known: Record<string, string> = {
+  const known = dict<string>({
     'driver.longhorn.io': 'Longhorn',
     'rancher.io/local-path': 'local-path',
     'ebs.csi.aws.com': 'EBS',
@@ -432,13 +433,13 @@ export function provisionerName(provisioner: string, className: string): string 
     'nfs.csi.k8s.io': 'NFS',
     'rook-ceph.rbd.csi.ceph.com': 'Ceph RBD',
     'rook-ceph.cephfs.csi.ceph.com': 'CephFS',
-  }
+  })
   return known[provisioner] ?? className
 }
 
 /** A plain-language note on a known provisioner, for the class drawer (ST-17). */
 export function provisionerNote(provisioner: string): string {
-  const notes: Record<string, string> = {
+  const notes = dict<string>({
     'driver.longhorn.io': 'CSI, replicated across node disks',
     'kubernetes.io/no-provisioner': 'no provisioner: volumes are made by hand, usually local disks',
     'rancher.io/local-path': 'a folder on the node’s disk, made when a pod first uses the claim',
@@ -448,7 +449,7 @@ export function provisionerNote(provisioner: string): string {
     'disk.csi.azure.com': 'CSI, Azure managed disks',
     'rook-ceph.rbd.csi.ceph.com': 'CSI, Ceph block images',
     'rook-ceph.cephfs.csi.ceph.com': 'CSI, CephFS folders',
-  }
+  })
   return notes[provisioner] ?? (provisioner.includes('.') ? 'CSI driver' : 'in-tree provisioner')
 }
 

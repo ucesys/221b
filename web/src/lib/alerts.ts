@@ -5,10 +5,11 @@
 
 import type { AlertEntry, AlertRow } from '../api/types'
 import { fmtAge, fMem, minutesSince, nWord } from './format'
+import { dict } from './dict'
 
 export type AlertKind = 'all' | 'pods' | 'nodes' | 'volumes'
 
-const SEV_RANK: Record<string, number> = { failed: 0, pending: 1, recovered: 2 }
+const SEV_RANK = dict<number>({ failed: 0, pending: 1, recovered: 2 })
 
 export function sevLabel(r: AlertRow): { label: string; tone: string } {
   switch (r.severity) {

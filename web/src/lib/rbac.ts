@@ -7,6 +7,7 @@
 
 import type { BindingRow, Finding, FindingSeverity, RBACRule, RBACSource, RBACSubject, RoleRow, SARow } from '../api/types'
 import { nWord } from './format'
+import { dict } from './dict'
 
 export const AC_VERBS = ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete'] as const
 
@@ -421,7 +422,7 @@ export function roleStatus(powers: string[]): { text: string; tone: string } | n
 }
 
 /** The purpose of Kubernetes' well-known roles. */
-const PURPOSE: Record<string, string> = {
+const PURPOSE = dict<string>({
   'cluster-admin': 'Every action on every object, in every namespace',
   admin: 'Everything in a namespace, including its roles and bindings, but not the namespace itself or its quotas',
   edit: 'Read and change most objects in a namespace, Secrets included; not roles or bindings',
@@ -435,7 +436,7 @@ const PURPOSE: Record<string, string> = {
   'system:kube-controller-manager': 'What the controller manager needs',
   'system:monitoring': 'Read the API server’s metrics and health endpoints',
   'system:auth-delegator': 'Check tokens and access with the API server, for aggregated API servers',
-}
+})
 
 export function purpose(r: Pick<RoleRow, 'name' | 'kind'>): string {
   if (r.kind === 'ClusterRole' && PURPOSE[r.name]) return PURPOSE[r.name]!

@@ -5,6 +5,7 @@ import type { CNIRow, DrainRow, HookRow, LimitsRow, NetPolRow, NoClassRow, PDBRo
 import { nWord } from './format'
 import type { Tab } from './router'
 import { listText } from './rbac'
+import { dict } from './dict'
 
 export interface PolicyModel {
   cni?: CNIRow
@@ -296,8 +297,8 @@ export function sectionSub(s: Section, m: PolicyModel, fs: PolicyFinding[]): str
   }
 }
 
-export const PSA_TONE: Record<string, string> = { restricted: 'ok', baseline: 'info', privileged: 'warn', '': 'muted' }
-export const PSA_RANK: Record<string, number> = { '': 0, privileged: 1, baseline: 2, restricted: 3 }
+export const PSA_TONE = dict<string>({ restricted: 'ok', baseline: 'info', privileged: 'warn', '': 'muted' })
+export const PSA_RANK = dict<number>({ '': 0, privileged: 1, baseline: 2, restricted: 3 })
 
 /** The level stricter than the one enforced: what a tightening would check. */
 export function nextLevel(n: PolicyNSRow): 'baseline' | 'restricted' | null {

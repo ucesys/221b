@@ -44,6 +44,7 @@ import { Select } from './Select'
 import type { TabProps } from './tabs'
 import { objectLink } from '../lib/peek'
 import { copyText } from '../lib/clipboard'
+import { dict } from '../lib/dict'
 
 type KindFilter = 'all' | 'users' | 'groups' | 'sas'
 const KIND_OF: Record<KindFilter, string | null> = { all: null, users: 'User', groups: 'Group', sas: 'ServiceAccount' }
@@ -136,7 +137,7 @@ function identityFromKey(key: string): Identity | null {
   return { key, kind: s.kind, name: s.name, namespace: s.namespace, exists: s.kind !== 'ServiceAccount', system: s.name.startsWith('system:'), bindings: [] }
 }
 
-const SEV_RANK: Record<string, number> = { high: 0, medium: 1, low: 2 }
+const SEV_RANK = dict<number>({ high: 0, medium: 1, low: 2 })
 
 function Aside({ ids, items, sel, showSys, route, set, loaded }: { ids: Identity[]; items: ReviewItem[]; sel: string; showSys: boolean; route: TabProps['route']; set: (c: Record<string, string | undefined>) => void; loaded: boolean }) {
   const p = route.params

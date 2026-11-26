@@ -109,7 +109,8 @@ export function queryWords(query: string): string[] {
 /** A row matches when every word of the query is found in one of its terms. */
 export function matchesQuery(terms: Term[], words: string[]): boolean {
   if (!words.length) return true
-  return words.every((w) => terms.some((t) => t.text.toLowerCase().includes(w)))
+  // A term that is not text (a lookup that found something else, web-lib#6) matches nothing rather than taking the page down.
+  return words.every((w) => terms.some((t) => typeof t.text === 'string' && t.text.toLowerCase().includes(w)))
 }
 
 /**

@@ -7,6 +7,7 @@
 // keeps the short form, so every Phase 1 and 2 link still works.
 
 import { useSyncExternalStore } from 'react'
+import { dict } from './dict'
 
 export type Tab = 'nodes' | 'fleets' | 'scripts' | 'run-history' | 'variables' | 'run-profiles' | 'namespaces' | 'pods' | 'helm' | 'alerts' | 'services' | 'networks' | 'storage' | 'access' | 'policies'
 
@@ -130,11 +131,11 @@ function decodeSeg(seg: string): string {
 }
 
 /** Pages that changed their names, by the name a saved link still uses. */
-const RENAMED: Record<string, Tab> = {
+const RENAMED = dict<Tab>({
   executions: 'run-history',
   parameters: 'variables',
   configurations: 'run-profiles',
-}
+})
 
 export function parseHash(hash: string): Route {
   const h = hash.replace(/^#\/?/, '')
@@ -183,12 +184,12 @@ export function parseHash(hash: string): Route {
   if (first === 'aiops' || first === 'cases') {
     // Old addresses of tabs that moved: Runs under Jobs; cases and reports
     // in the Inbox; known issues and the wiki under Mycroft.
-    const moved: Record<string, string[]> = {
+    const moved = dict<string[]>({
       cases: ['inbox', 'case'],
       reports: ['inbox', 'report'],
       known: ['mycroft', 'known'],
       knowledge: ['mycroft', 'wiki'],
-    }
+    })
     // --- Mycroft tab (Phase 12, wave 5) ---
     // Since wave 6e an RCA is part of its case, and past RCAs are found by
     // searching the closed cases: Mycroft › RCAs' old addresses, and the

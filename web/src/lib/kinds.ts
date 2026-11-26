@@ -1,6 +1,8 @@
 // The kinds 221B watches, as the server's registry names them, so screens
 // label and link them alike: NetworkPolicy → NetworkPolicies → networkpolicies.
 
+import { dict } from './dict'
+
 interface KindNames {
   /** The server's name for the kind: "deployments". */
   name: string
@@ -8,7 +10,7 @@ interface KindNames {
   plural: string
 }
 
-const KNOWN: Record<string, KindNames> = {
+const KNOWN = dict<KindNames>({
   Node: { name: 'nodes', plural: 'Nodes' },
   Namespace: { name: 'namespaces', plural: 'Namespaces' },
   Pod: { name: 'pods', plural: 'Pods' },
@@ -36,7 +38,7 @@ const KNOWN: Record<string, KindNames> = {
   LimitRange: { name: 'limitranges', plural: 'LimitRanges' },
   Lease: { name: 'leases', plural: 'Leases' },
   Event: { name: 'events', plural: 'Events' },
-}
+})
 
 /** The kinds that run pods, whose drawers list them. */
 export const WORKLOAD_KINDS = new Set(['Deployment', 'StatefulSet', 'DaemonSet', 'ReplicaSet', 'Job', 'CronJob'])

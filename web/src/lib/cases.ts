@@ -6,6 +6,7 @@ import type { Me } from '../api/types'
 import { CallError, inBackground } from '../api/call'
 import { fetchIssueMe, type IssueMe, type OpKnown } from '../api/issues'
 import type { AIOpsTab } from './router'
+import { dict } from './dict'
 
 // ---------- who is signed in, as the issue service sees them ----------
 
@@ -124,7 +125,7 @@ export const INBOX_KINDS: { id: InboxKind; label: string; plural: string }[] = [
 
 // The groups' names before the Inbox was one table, which old links and
 // Administration › Approvals' address still use: ?kind=approvals.
-const OLD_KINDS: Record<string, InboxKind> = { approvals: 'approval', proposals: 'proposal', cases: 'case', reports: 'case' }
+const OLD_KINDS = dict<InboxKind>({ approvals: 'approval', proposals: 'proposal', cases: 'case', reports: 'case' })
 
 /** The kind an address asks for, old group names too; null for none or one unknown. */
 export function inboxKindOf(v: string | null): InboxKind | null {
