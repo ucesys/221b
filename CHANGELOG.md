@@ -234,6 +234,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **A case analysis queued at start-up no longer fails before the agents are ready** (JB-25, jobs#10): the case loop starts before the console gives the jobs their agents, so a queued analysis could fail with *the agents are not running on this console*, and reading them raced setting them. A run now waits for them up to a minute, and they are read and set atomically.
 - **The daily digest's model no longer depends on which cluster comes first** (AI-45, jobs#6): it summarizes every cluster it covers but was picked by the first, so with the local cluster ahead of a production one it always ran on the light tier. It is now picked for a production cluster when any it covers is one.
 - **Starting a conversation over while Auto's classifier decides no longer breaks the new one** (AI-44, sherlock#8): the stopped answer still wrote its effort message and a *This answer was stopped* note into the emptied history, which the API refuses as the start of a conversation, so every later question failed until another start over.
+- **A conversation whose answer reached its last round keeps working** (PM-C5, sherlock#10): the last-round note went only in the request, so the next question replayed that message without it, and on organizations where preserved thinking is enforced (Opus, Sonnet and Haiku 5.5) every later question failed with *Invalid signature in thinking block*. The note is now kept as it was sent.
 
 ### Security
 

@@ -851,7 +851,8 @@ const LastRoundNote = "This is your last round: answer now from what you have re
 // lastRound is the messages of a round's request: on the last round the
 // engine allows, the last message, which is the person's, the task's or
 // the tools' results, also carries LastRoundNote. The history itself is
-// left as it is, so the note is never kept.
+// left as it is; a conversation keeps the copy returned, as it was sent
+// (sherlock#10).
 func lastRound(history []Message, round, maxRounds int) []Message {
 	at := len(history) - 1
 	// A change of effort after the person's message is not the message.

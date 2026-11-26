@@ -300,3 +300,28 @@ func TestStartingOverDuringThePickLeavesTheNewConversationEmpty(t *testing.T) {
 		t.Fatalf("the new conversation's history: %+v", c.history)
 	}
 }
+
+// sherlock#10: the last-round note is kept in the conversation's history
+// as it was sent, so the next question replays the message the reply was
+// signed over.
+func TestTheLastRoundNoteIsKeptAsSent(t *testing.T) {
+	w := newEffortWorld(t, Options{MaxRounds: 2})
+	w.set(Agent{ID: SherlockID, Name: "Sherlock", Model: "claude-sonnet-5-5"})
+	_, last := w.ask(t, `Why is web-1 failing? [[get_pod {"namespace":"shop","name":"web-1"}]]`)
+	sent := last.Messages[len(last.Messages)-1]
+	c := w.s.convs[Key{Session: "s1", Cluster: "local"}]
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var kept *Message
+	for i, m := range c.history {
+		if len(m.Content) > 0 && m.Content[0].ToolUseID != "" && m.Content[0].ToolUseID == sent.Content[0].ToolUseID {
+			kept = &c.history[i]
+		}
+	}
+	if kept == nil {
+		t.Fatalf("the last round's message is not in the history: %+v", c.history)
+	}
+	if n := len(kept.Content); n == 0 || kept.Content[n-1].Text != LastRoundNote || len(kept.Content) != len(sent.Content) {
+		t.Fatalf("the last round's message kept: %+v, sent: %+v", kept.Content, sent.Content)
+	}
+}
