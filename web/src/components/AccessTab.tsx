@@ -9,8 +9,8 @@ import {
   AC_RES,
   AC_VERBS,
   acResource,
-  asArgs,
   canICommand,
+  canIListCommand,
   canText,
   check,
   flagOf,
@@ -579,7 +579,7 @@ function IdentityPage({
   const grantRows = useMemo<GrantView[]>(() => grants.map((g) => ({ ...g, key: g.binding.key + (g.via ?? ''), created: g.binding.created })), [grants])
   const gt = useTable<GrantView>({ id: 'access-grants', columns: GRANT_COLUMNS, rows: grantRows, terms: grantTerms, now, defaultSort: { col: 'how', dir: 'asc' } })
   const sections = [...new Set(AC_RES.map((r) => r.section))]
-  const listCmd = `kubectl auth can-i --list ${asArgs(id)}${scope !== '*' ? ` -n ${scope}` : ''}`
+  const listCmd = canIListCommand(id, scope, namespaces)
   return (
     <>
       <a className="rk-link" href={withParams(route, { id: undefined, scope: undefined, open: undefined })} style={{ fontSize: 12.5, textDecoration: 'none' }} data-testid="access-back">

@@ -455,17 +455,31 @@ export function canText(n: number): string {
   return `${nWord(n, 'identity', 'identities')} can`
 }
 
+/**
+ * One shell word: bare when it holds only characters no shell treats
+ * specially, otherwise in single quotes. The names in these commands come
+ * from bindings anyone with RoleBinding rights writes (web-lib#2).
+ */
+export function shq(s: string): string {
+  return /^[A-Za-z0-9@%+=:,./_-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`
+}
+
 /** The command that checks an answer with the API server. */
 export function canICommand(id: Pick<Identity, 'kind' | 'name' | 'namespace'>, verb: string, res: string, ns: string, name?: string): string {
   const [resource, sub] = res.split('/')
-  const target = name ? `${resource}/${name}` : resource
-  const where = acResource(res).cluster ? '' : ns === '*' ? ' -A' : ` -n ${ns}`
-  return `kubectl auth can-i ${verb} ${target}${sub ? ` --subresource=${sub}` : ''}${where} ${asArgs(id)}`
+  const target = name ? `${resource}/${name}` : resource!
+  const where = acResource(res).cluster ? '' : ns === '*' ? ' -A' : ` -n ${shq(ns)}`
+  return `kubectl auth can-i ${shq(verb)} ${shq(target)}${sub ? ` ${shq(`--subresource=${sub}`)}` : ''}${where} ${asArgs(id)}`
 }
 
-/** --as for a person or ServiceAccount; a made-up person in the group for a group. */
+/** The command that lists what an identity may do; scope is used only when it is one of the cluster's namespaces. */
+export function canIListCommand(id: Pick<Identity, 'kind' | 'name' | 'namespace'>, scope: string, namespaces: readonly string[]): string {
+  return `kubectl auth can-i --list ${asArgs(id)}${scope !== '*' && namespaces.includes(scope) ? ` -n ${shq(scope)}` : ''}`
+}
+
+/** --as for a person or ServiceAccount; a made-up person in the group for a group. Each part is quoted for the shell. */
 export function asArgs(id: Pick<Identity, 'kind' | 'name' | 'namespace'>): string {
-  if (id.kind === 'ServiceAccount') return `--as=system:serviceaccount:${id.namespace}:${id.name}`
-  if (id.kind === 'User') return `--as=${id.name}`
-  return `--as=probe --as-group=${id.name}`
+  if (id.kind === 'ServiceAccount') return shq(`--as=system:serviceaccount:${id.namespace}:${id.name}`)
+  if (id.kind === 'User') return shq(`--as=${id.name}`)
+  return `--as=probe ${shq(`--as-group=${id.name}`)}`
 }
