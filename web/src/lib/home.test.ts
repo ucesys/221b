@@ -86,5 +86,9 @@ describe('home', () => {
     // Without metrics-server, only what is requested.
     expect(resourceLine('CPU', cluster().cpu, false)).toMatchObject({ usePct: null, text: '3 of 12 cores requested (25%)' })
     expect(podLine(cluster()).text).toBe('30 of 330 (9%)')
+    // web-lib-cut-24: 300 completed Jobs' pods take no slot.
+    const jobs = podLine(cluster({ pods: { ...cluster().pods, total: 330, completed: 300 } }))
+    expect(jobs.text).toBe('30 of 330 (9%)')
+    expect(jobs.tip).toContain('300 completed, which take no slot')
   })
 })
