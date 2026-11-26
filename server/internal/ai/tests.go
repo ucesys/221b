@@ -533,9 +533,12 @@ func (s *Service) Estimate(ctx context.Context, id string, o TestOptions) (float
 	var asked []sherlock.Agent
 	for _, e := range a.Roster {
 		if h, err := s.resolve(snap, e.ID, "", nil, nil, nil, false); err == nil {
-			asked = append(asked, h)
+			asked = append(asked, atPick(h))
 		}
 	}
+	// An agent on Auto runs at what Auto picks for it, its floors raising
+	// the pick (ai#9); it is graded as resolved.
+	a = atPick(a)
 	usd := 0.0
 	cost := func(ag sherlock.Agent, question string, rec []sherlock.Recorded) float64 {
 		in, results := len(ag.Instructions)+6000+len(question), 0
@@ -564,6 +567,19 @@ func (s *Service) Estimate(ctx context.Context, id string, o TestOptions) (float
 		run(t.Question, t.Tools)
 	}
 	return usd, len(cases), len(traces), nil
+}
+
+// atPick is an agent on Auto as the estimate counts it: at Auto's pick
+// for one request (the defaults, raised to its floors), not at the model
+// it starts on with its model's default effort (ai#9).
+func atPick(a sherlock.Agent) sherlock.Agent {
+	c, ok := a.Auto.(*chooser)
+	if !ok {
+		return a
+	}
+	p := auto.Single(c.settings)
+	a.Model, a.Price, a.Effort = p.Model, autoPrice(p.Model, c.provider), p.Effort
+	return a
 }
 
 // Complete says the run ran every case it planned to the end: only such a

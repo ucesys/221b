@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -440,5 +441,27 @@ func TestAutosPicksAreCountedAtTheirOwnPrice(t *testing.T) {
 	w.ai.PickRun(ctx, &a, auto.RunInput{Trigger: "event", Event: "source", CasePriority: -1}, "", false)
 	if dear, _ := sherlock.ModelOf("not-listed"); a.Model != "qwen-small" || a.Price.In != dear.In || a.Price.Out != dear.Out {
 		t.Fatalf("a model of unknown price, %s, counted at $%v/$%v", a.Model, a.Price.In, a.Price.Out)
+	}
+}
+
+// ai#9: the test estimate of an agent on Auto is made at what Auto picks
+// for it with its floors, not at the standard model at medium: with its
+// floors at high and Opus it is the estimate of a run at high on Opus.
+func TestTheEstimateOfAnAutoAgentKeepsItsFloors(t *testing.T) {
+	w := setup(t, nil)
+	ctx := context.Background()
+	if err := w.ai.SaveAgent(ctx, Troubleshooter, AgentChange{AgentSettings: AgentSettings{Effort: auto.Auto, FloorEffort: auto.High, Model: auto.Auto, FloorModel: auto.Opus}}); err != nil {
+		t.Fatal(err)
+	}
+	got, _, _, err := w.ai.Estimate(ctx, Troubleshooter, TestOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _, _, err := w.ai.Estimate(ctx, Troubleshooter, TestOptions{Effort: auto.High, Model: auto.Opus})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if math.Abs(got-want) > 1e-9 {
+		t.Fatalf("estimated $%.4f, where a run at high on Opus is $%.4f", got, want)
 	}
 }
