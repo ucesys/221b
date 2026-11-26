@@ -17,12 +17,13 @@ const WIDTH = 300
  * chosen, those its endpoint lists), and the current model first when it is
  * not among them, saying why.
  */
-export function modelChoices(p: ProviderView | undefined, defaultText: string, value: string, listed: ListedModel[] | null): [string, string][] {
+export function modelChoices(p: ProviderView | undefined, defaultText: string, value: string, listed: ListedModel[] | null, loading = false): [string, string][] {
   const out: [string, string][] = [['', `Default (${defaultText})`]]
   if (tieredOf(p).length > 0) out.push([AUTO, 'Auto'])
   const all = p?.offersAll ?? !p?.offeredChosen
   const models: [string, string][] = all ? (listed ?? []).map((m): [string, string] => [m.id, modelLabel(m)]) : (p?.offers ?? []).map((o): [string, string] => [o.model, offeredLabel(o)])
-  if (value && value !== AUTO && !models.some(([m]) => m === value)) out.push([value, `${value} (${all ? 'not listed by the provider' : 'no longer offered'})`])
+  // While the list loads, nothing is known yet of the model saved (web-components-cut-5).
+  if (value && value !== AUTO && !models.some(([m]) => m === value)) out.push([value, all && loading ? value : `${value} (${all ? 'not listed by the provider' : 'no longer offered'})`])
   return [...out, ...models]
 }
 
@@ -104,7 +105,7 @@ export function ModelChoice({ provider, defaultText, value, onChange, load, test
   // Every model listed, and none could be: a model is typed.
   const typing = all && !loading && !listed
   const fixed = !!value && value !== AUTO
-  const options = modelChoices(provider, defaultText, value, listed)
+  const options = modelChoices(provider, defaultText, value, listed, loading)
   const shown: [string, string][] = loading ? [...options, [LOADING, 'Listing the provider’s models…']] : typing ? [...options.filter(([v]) => v === '' || v === AUTO), [OTHER, 'A model by name…']] : options
   const selected = typing && (fixed || byName) ? OTHER : value
   return (

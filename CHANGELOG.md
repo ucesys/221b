@@ -308,6 +308,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
   - **A model typed by name keeps its field while it is cleared** (web-components#9): on a provider whose models cannot be listed, emptying the name made the field vanish and set the agent to Default, and a name typed as `auto` turned Auto on. The field now stays until another choice is made, and `auto` is refused as a name (*choose it in the list*).
   - **A late answer of the provider before no longer fills the Model dropdown** (web-components#13): a *List the provider's models again* still in flight when the agent's provider changed wrote the old provider's models, or its error, into the new one's list, and one of them could be saved for it. Only the latest listing's answer is taken.
   - **"Type the model's name." is said once** (web-components-cut-4) under the agent's Model dropdown, when the server's reason already says it.
+  - **While the agent's Model dropdown lists the provider's models, the saved model is named plainly** (web-components-cut-5), not *(not listed by the provider)* before the list has come.
 
 ### Security
 

@@ -290,3 +290,18 @@ describe('the Model dropdown’s words', () => {
     expect(within(d).getByTestId('agent-model-hint').textContent).toBe("this provider does not list its models here: type the model's name.")
   })
 })
+
+describe('the Model dropdown while it lists (web-components-cut-5)', () => {
+  it('names the saved model plainly until the list says whether it has it', async () => {
+    const ov = overviewOf([anthropic()])
+    let answer: (l: ModelList) => void = () => {}
+    lists = { default: () => new Promise<ModelList>((res) => (answer = res)) }
+    const d = open(agentOf({ settings: { model: 'claude-sonnet-5-5' }, model: 'claude-sonnet-5-5', defaultModel: false }), ov)
+    expect(within(d).getByTestId('agent-model-picker').dataset.state).toBe('loading')
+    const label = () => [...select(d, 'agent-model-list').options].find((o) => o.value === 'claude-sonnet-5-5')?.textContent
+    expect(label()).toBe('claude-sonnet-5-5')
+    answer({ models: [{ id: 'claude-opus-5-5' }] })
+    await waitFor(() => expect(within(d).getByTestId('agent-model-picker').dataset.state).toBe('listed'))
+    expect(label()).toBe('claude-sonnet-5-5 (not listed by the provider)')
+  })
+})
