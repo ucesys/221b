@@ -328,6 +328,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
   - **A slow answer no longer replaces the filtered Runs list** (web-components-cut-1): the list asked for the filters before, answering after the filtered one, showed every run under the filter chosen.
   - **A refused Rebuild now says why in its dialog** (web-components#10): with the job's agent off (JB-25), the confirmation stayed open with no word, the refusal being behind it in the drawer's footer.
   - **An Admin sees *Write a page from it*** (web-api#3, web-components#8) on an item of AIOps › Mycroft › Sources: it was shown to SuperAdmins alone, though an Admin may ask Mycroft for a page (KN-59).
+  - **A Mycroft search hit with no address opens its own source** (web-api#13, web-components-cut-14): a note's or an uploaded document's excerpt opened the list of every source; it opens its source in Mycroft › Sources.
 
 ### Security
 

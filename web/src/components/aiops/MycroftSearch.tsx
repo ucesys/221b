@@ -12,7 +12,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent, type ReactNode } from 'react'
 import { CallError } from '../../api/call'
 import { fixHref } from '../../api/fixes'
-import { findInMycroft, pageHref, SOURCES_HREF, type FindHit, type FindKind, type FindResult } from '../../api/knowledge'
+import { findInMycroft, pageHref, sourceHref, SOURCES_HREF, type FindHit, type FindKind, type FindResult } from '../../api/knowledge'
 import { exceptionHref } from '../../api/lessons'
 import { navigate } from '../../lib/router'
 import { knownHref } from './FindingParts'
@@ -41,8 +41,8 @@ export function findHref(h: FindHit): string {
     case 'exception':
       return h.id ? exceptionHref(h.id) : ''
     default:
-      // An excerpt opens its source; one with no address, Mycroft › Sources.
-      return h.url || SOURCES_HREF
+      // An excerpt opens its address; one with none (a note, an uploaded document) its source in Mycroft › Sources, by its item key '<source>:<id>' (web-api#13).
+      return h.url || (h.source ? sourceHref(h.source.split(':')[0]!) : SOURCES_HREF)
   }
 }
 
