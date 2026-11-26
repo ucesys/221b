@@ -718,6 +718,53 @@ type CasesPG struct {
 	DB *db.DB
 	// Parts are the keys other packages keep in a case's object.
 	Parts map[string]CasePart
+	// Set is the service's documents, where they are this database's
+	// (NewSetPG): a new case's row is then written in one transaction with
+	// the index that numbers it (SaveNew). Nil saves them apart.
+	Set *db.DocSet
+}
+
+// NewObject is a case object to make: its name and its case.
+type NewObject struct {
+	Name string
+	Case []byte
+}
+
+// errApart is SaveNew's answer when no set is given.
+var errApart = errors.New("the case objects are not saved with the service's documents")
+
+// SaveNew makes the new case objects and saves the service's documents
+// over version, in one transaction (issues#8, #10), and returns each new
+// object's version and the documents' new version. Nothing is written on
+// kv.ErrConflict: a number taken, or a document saved since. Before, a new
+// case's row was committed, and listed, before the index that numbers it
+// was saved: a save that failed then had to delete it, which could wipe
+// another process's change to it, and when the delete failed too, the
+// retry opened a second case for the same report.
+func (s *CasesPG) SaveNew(ctx context.Context, news []NewObject, docs []db.KeyDoc, version string) ([]string, string, error) {
+	if s.Set == nil {
+		return nil, "", errApart
+	}
+	var versions []string
+	next, err := s.Set.SaveKeysWith(ctx, version, docs, func(ctx context.Context, tx pgx.Tx) error {
+		versions = versions[:0]
+		for _, n := range news {
+			v, err := s.saveIn(ctx, tx, n.Name, CaseKey, n.Case, "")
+			if err != nil {
+				return err
+			}
+			versions = append(versions, v)
+		}
+		return nil
+	})
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.Code == "23505" {
+		return nil, "", kv.ErrConflict
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	return versions, next, nil
 }
 
 // NewCasesPG keeps the case objects in d.
@@ -778,12 +825,27 @@ func (s *CasesPG) Load(ctx context.Context, name string) (map[string][]byte, str
 // object, and is refused when it is there; any other version is refused
 // unless the object is still at it.
 func (s *CasesPG) Save(ctx context.Context, name, key string, b []byte, version string) (string, error) {
+	out := ""
+	err := s.DB.Tx(ctx, func(tx pgx.Tx) (err error) {
+		out, err = s.saveIn(ctx, tx, name, key, b, version)
+		return err
+	})
+	// Two writers that both make the object: the second finds its name taken.
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.Code == "23505" {
+		return "", kv.ErrConflict
+	}
+	return out, err
+}
+
+// saveIn is Save inside tx.
+func (s *CasesPG) saveIn(ctx context.Context, tx pgx.Tx, name, key string, b []byte, version string) (string, error) {
 	part, isPart := s.Parts[key]
 	if key != CaseKey && !isPart {
 		return "", fmt.Errorf("a case's object has no key %s in the database", key)
 	}
 	out := ""
-	err := s.DB.Tx(ctx, func(tx pgx.Tx) error {
+	err := func() error {
 		var id string
 		var v int64
 		err := tx.QueryRow(ctx, "SELECT case_id::text, version FROM cases WHERE object_name = $1 FOR UPDATE", name).Scan(&id, &v)
@@ -824,12 +886,7 @@ func (s *CasesPG) Save(ctx context.Context, name, key string, b []byte, version 
 		}
 		out = strconv.FormatInt(v, 10)
 		return nil
-	})
-	// Two writers that both make the object: the second finds its name taken.
-	var pg *pgconn.PgError
-	if errors.As(err, &pg) && pg.Code == "23505" {
-		return "", kv.ErrConflict
-	}
+	}()
 	return out, err
 }
 

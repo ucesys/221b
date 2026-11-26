@@ -147,6 +147,9 @@ func (w *wiring) casesInDatabase(ctx context.Context) func(kv.Backend, kv.Object
 		w.claimImport(cases.ImportID())
 		set := issues.NewSetPG(w.database)
 		w.claimImport(set.ImportID())
+		// A new case's row is written with the index that numbers it, in
+		// one transaction (issues#8, #10).
+		cases.Set = set
 		// The three documents first, then the cases: the index's lines are
 		// read from the cases' rows, so an index copied after them would
 		// look kept already, and its counter would not be copied. The cases

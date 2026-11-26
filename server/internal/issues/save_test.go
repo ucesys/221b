@@ -224,3 +224,45 @@ func TestTheCleanUpKeepsACaseAnotherProcessChanged(t *testing.T) {
 		t.Errorf("the other process's change was lost: %+v", r.Signals)
 	}
 }
+
+// A new case's row and the counter that numbers it are one write (issues#8,
+// #10): a save whose counter another process moved meanwhile writes
+// nothing, so nothing is left to clean up, and its retry opens the one
+// case. Before, the row was committed first; here its clean-up cannot
+// delete it (the database refuses), and the retry opened a second case
+// for the same report.
+func TestANewCaseAndItsCounterAreOneWrite(t *testing.T) {
+	d := dbtest.Open(t)
+	if _, err := d.Pool().Exec(ctx, `CREATE FUNCTION refuse_case_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'the clean-up cannot delete'; END $$;
+		CREATE TRIGGER refuse_case_delete BEFORE DELETE ON cases FOR EACH ROW EXECUTE FUNCTION refuse_case_delete();`); err != nil {
+		t.Fatal(err)
+	}
+	objs := NewCasesPG(d, nil)
+	set := NewSetPG(d)
+	objs.Set = set
+	f := newFixture(t, Options{Backend: &kv.Keyed{Keys: map[string]kv.Backend{IndexKey: set, KnownKey: set, ConfigKey: set}, Rest: &kv.Memory{}}, Cases: objs})
+	// The service reads the documents; another process saves them since,
+	// as a leader handover's writer does.
+	if _, err := f.s.Index(ctx); err != nil {
+		t.Fatal(err)
+	}
+	doc, v, err := set.LoadKey(ctx, IndexKey)
+	if err != nil && !errors.Is(err, kv.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if doc == nil {
+		doc = []byte(`{}`)
+	}
+	if _, err := set.SaveKey(ctx, IndexKey, doc, v); err != nil {
+		t.Fatal(err)
+	}
+	r, err := f.s.Submit(ctx, alice, Submission{Text: "the shop is down"})
+	if err != nil || r.Report.Number != 1 {
+		t.Fatalf("the submission: C-%d, %v", r.Report.Number, err)
+	}
+	var n int
+	if err := d.Pool().QueryRow(ctx, "SELECT count(*) FROM cases").Scan(&n); err != nil || n != 1 {
+		t.Fatalf("one submission made %d cases: %v", n, err)
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ucesys/221b/server/internal/db"
 	"github.com/ucesys/221b/server/internal/kv"
 )
 
@@ -563,6 +564,13 @@ func (s *Service) remember(st *state) {
 	s.cacheMu.Unlock()
 }
 
+// togetherStore is a store of case objects that makes new ones in one
+// transaction with the service's documents (the database's, CasesPG with
+// its Set); errApart when it is not given them.
+type togetherStore interface {
+	SaveNew(ctx context.Context, news []NewObject, docs []db.KeyDoc, version string) ([]string, string, error)
+}
+
 // versionDeleter is a store of case objects that deletes one only while
 // it is at a version (the database's).
 type versionDeleter interface {
@@ -766,6 +774,36 @@ func (s *Service) save(ctx context.Context, st *state, parts int) error {
 			}
 		}
 	}()
+	// Where the store can (the database's), the new cases and the
+	// documents are one transaction (issues#8, #10): no row is seen
+	// without the counter that numbers it, and a save that fails leaves
+	// nothing to clean up.
+	if t, ok := s.cases.(togetherStore); ok && len(creates) > 0 {
+		var news []NewObject
+		var kept []write
+		for _, w := range creates {
+			if !st.cases[w.n].dropped {
+				news = append(news, NewObject{Name: caseName(w.n), Case: w.b})
+				kept = append(kept, w)
+			}
+		}
+		keyDocs := make([]db.KeyDoc, 0, len(docs))
+		for _, p := range docs {
+			keyDocs = append(keyDocs, db.KeyDoc{Key: p.key, Doc: p.b})
+		}
+		versions, next, err := t.SaveNew(ctx, news, keyDocs, st.version)
+		switch {
+		case err == nil:
+			for i, w := range kept {
+				w.l.version, w.l.was, w.l.created = versions[i], w.b, false
+			}
+			st.version = next
+			creates, docs = nil, nil
+			saved = true
+		case !errors.Is(err, errApart):
+			return err
+		}
+	}
 	for _, w := range creates {
 		if st.cases[w.n].dropped {
 			continue

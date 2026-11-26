@@ -179,6 +179,43 @@ func (s *DocSet) SaveKey(ctx context.Context, key string, b []byte, version stri
 	return s.change(ctx, version, func(tx pgx.Tx) error { return m.save(ctx, tx, b) })
 }
 
+// KeyDoc is a document of a set, by its key, as JSON (nil: nothing kept).
+type KeyDoc struct {
+	Key string
+	Doc []byte
+}
+
+// SaveKeysWith writes several documents of the set, when the set is still
+// at version ("" whatever it is at), in one transaction with what with
+// writes in it first, and returns the set's new version; kv.ErrConflict,
+// with nothing written, when any document of the set was saved since. It
+// is for rows that must never be seen without the documents that count
+// them (a new case and the counter that numbers it: issues#8, #10).
+func (s *DocSet) SaveKeysWith(ctx context.Context, version string, docs []KeyDoc, with func(ctx context.Context, tx pgx.Tx) error) (string, error) {
+	for _, d := range docs {
+		if _, ok := s.Members[d.Key]; !ok {
+			return "", errors.New("the document set " + s.Name + " has no key " + d.Key)
+		}
+	}
+	return s.change(ctx, version, func(tx pgx.Tx) error {
+		if with != nil {
+			if err := with(ctx, tx); err != nil {
+				return err
+			}
+		}
+		for _, d := range docs {
+			b := d.Doc
+			if b == nil {
+				b = []byte("null")
+			}
+			if err := s.Members[d.Key].save(ctx, tx, b); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // DeleteKey removes every row of a document of the set.
 func (s *DocSet) DeleteKey(ctx context.Context, key string) error {
 	m, ok := s.Members[key]
