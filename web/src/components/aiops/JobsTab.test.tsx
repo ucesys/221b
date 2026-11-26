@@ -203,6 +203,18 @@ describe('AIOps › Jobs', () => {
     expect(screen.queryByTestId('job-rebuild-now')).toBeNull()
   })
 
+  it('says in its dialog why a Rebuild now was refused (web-components#10)', async () => {
+    const v = view()
+    vi.mocked(api.fetchJobs).mockResolvedValue({ ...v, jobs: v.jobs.map((j) => (j.id === 'nightly-audit' ? { ...j, rebuild: true } : j)) })
+    vi.mocked(api.rebuildJobNow).mockRejectedValue(new Error('The Wiki sync runs on the Mycroft, which is off: turn it on in Administration › AI › Agents.'))
+    render(<JobsTab route={route('nightly-audit')} />)
+    await screen.findByTestId('job-panel')
+    fireEvent.click(within(screen.getByTestId('job-actions')).getByTestId('job-rebuild-now'))
+    fireEvent.click(screen.getByTestId('confirm-ok'))
+    const dialog = screen.getByTestId('job-rebuild-text').closest('[role="alertdialog"]') as HTMLElement
+    await waitFor(() => expect(within(dialog).getByRole('alert').textContent).toContain('which is off'))
+  })
+
   it('says in the header whether the job runs and when, keeps its actions in the footer, and its tabs apart from them', async () => {
     render(<JobsTab route={route('nightly-audit')} />)
     const drawer = await screen.findByTestId('job-drawer')

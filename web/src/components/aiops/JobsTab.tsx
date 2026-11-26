@@ -510,12 +510,22 @@ function JobActions({ job, onSaved, onToast }: { job: Job; onSaved: (j: Job) => 
         </button>
       )}
       {job.manual && job.rebuild && (
-        <button className="rk-btn" disabled={busy || job.running} onClick={() => setRebuilding(true)} title="Gives Mycroft every item again, unchanged ones too, and redrafts the pages from all of them" data-testid="job-rebuild-now">
+        <button
+          className="rk-btn"
+          disabled={busy || job.running}
+          onClick={() => {
+            setError('')
+            setRebuilding(true)
+          }}
+          title="Gives Mycroft every item again, unchanged ones too, and redrafts the pages from all of them"
+          data-testid="job-rebuild-now"
+        >
           Rebuild now…
         </button>
       )}
       {rebuilding && (
-        <ConfirmDialog title={`Rebuild ${job.label}?`} confirm="Rebuild now" busy={busy} onCancel={() => setRebuilding(false)} onConfirm={() => void rebuildNow()}>
+        // A refusal is said in the dialog, which stays open over the footer (web-components#10).
+        <ConfirmDialog title={`Rebuild ${job.label}?`} confirm="Rebuild now" busy={busy} error={error} onCancel={() => setRebuilding(false)} onConfirm={() => void rebuildNow()}>
           <p style={{ margin: 0 }} data-testid="job-rebuild-text">
             Mycroft gets every item of this source again, unchanged ones too, and redrafts the pages from them. Nothing is deleted; the drafts wait for review in AIOps › Inbox. It costs as much as reading the source the first time.
           </p>
