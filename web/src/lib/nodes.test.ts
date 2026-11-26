@@ -165,4 +165,11 @@ describe('resource sections', () => {
     expect(cpu!.noteTone).toBe('warn')
     expect(memory!.note).toBe('Memory limits exceed allocatable (200%) — pods can be OOM-killed if they all grow at once.')
   })
+
+  // web-lib-cut-22: requests past allocatable read "Less than -3%".
+  it('says no memory is left when the requests pass allocatable', () => {
+    const r = rows[1]!
+    const full = { ...r, memory: { ...r.memory, requested: r.memory.allocatable * 1.03, limits: r.memory.allocatable } }
+    expect(resourceSections(full, true, '')[1]!.note).toBe('No memory is left for new requests: the pods ask for all of it, or more.')
+  })
 })

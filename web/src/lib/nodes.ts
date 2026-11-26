@@ -304,7 +304,14 @@ export function resourceSections(r: NodeRow, metrics: boolean, metricsNote: stri
         { k: 'In use', v: usage ? fMem(r.memory.used) : '—', sub: usage ? `${pctTxt(mU)} of the machine` : '', tone: mU > 85 ? 'err' : undefined },
         { k: 'Limits', v: fMem(r.memory.limits), sub: pctTxt(mL), tone: mL > 100 ? 'warn' : undefined },
       ],
-      note: mL > 100 ? `Memory limits exceed allocatable (${pctTxt(mL)}) — pods can be OOM-killed if they all grow at once.` : mR > 75 ? `Less than ${pctTxt(100 - mR)} of memory is left for new requests.` : '',
+      note:
+        mL > 100
+          ? `Memory limits exceed allocatable (${pctTxt(mL)}) — pods can be OOM-killed if they all grow at once.`
+          : mR >= 100
+            ? 'No memory is left for new requests: the pods ask for all of it, or more.'
+            : mR > 75
+              ? `Less than ${pctTxt(100 - mR)} of memory is left for new requests.`
+              : '',
       noteTone: 'warn',
     },
     {
