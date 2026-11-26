@@ -82,8 +82,31 @@ describe('AIOps › Runs', () => {
     expect(rows[0]!.textContent).toContain('$0.31')
     expect(rows[1]!.textContent).toContain('Budget spent')
     expect(rows[1]!.textContent).toContain('budget of $10.00 is spent')
-    fireEvent.click(screen.getByTestId('runs-mine'))
-    await waitFor(() => expect(api.fetchRuns).toHaveBeenLastCalledWith({ status: '', mine: true, limit: 200 }, false))
+    expect(api.fetchRuns).toHaveBeenLastCalledWith({ status: '', limit: 200 }, false)
+  })
+
+  // --- Started by (owner-5): in the address, in place of "Jobs I set" ---
+  it('filters by who or what started a run, from the address, and keeps it as a run opens and closes', async () => {
+    const at = (by: string, ...path: string[]): Route => ({ cluster: 'local', view: 'aiops', tab: 'alerts', path: ['jobs', 'runs', ...path], params: new URLSearchParams(by ? { by } : {}) })
+    render(<RunsTab route={at('me')} />)
+    await screen.findAllByTestId('run-row')
+    expect(screen.queryByTestId('runs-mine')).toBeNull()
+    const box = screen.getByTestId('runs-started-by') as HTMLSelectElement
+    expect(box.value).toBe('me')
+    expect([...box.options].map((o) => o.text)).toEqual(['Started by anyone', 'Started by me', 'Started by a schedule', 'Started by an event'])
+    expect(api.fetchRuns).toHaveBeenLastCalledWith({ status: '', by: 'me', limit: 200 }, false)
+    fireEvent.change(box, { target: { value: 'schedule' } })
+    expect(window.location.hash).toBe('#/aiops/jobs/runs?by=schedule')
+    fireEvent.click((await screen.findAllByTestId('run-row'))[0]!)
+    expect(window.location.hash).toBe('#/aiops/jobs/runs/run-12?by=me')
+    cleanup()
+    render(<RunsTab route={at('event')} />)
+    await waitFor(() => expect(api.fetchRuns).toHaveBeenLastCalledWith({ status: '', trigger: 'event', limit: 200 }, false))
+    cleanup()
+    // An unknown choice in an old or hand-made link is Anyone.
+    render(<RunsTab route={at('jobs-i-set')} />)
+    await waitFor(() => expect(api.fetchRuns).toHaveBeenLastCalledWith({ status: '', limit: 200 }, false))
+    expect((screen.getByTestId('runs-started-by') as HTMLSelectElement).value).toBe('')
   })
 
   // --- Model and Effort columns (the owner, November 23; AI-48) ---

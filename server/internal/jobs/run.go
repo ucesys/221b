@@ -1311,9 +1311,25 @@ type RunFilter struct {
 	Job    string
 	Status string
 	Ref    string
-	// SetBy keeps the runs of jobs whose trigger the person set.
-	SetBy string
-	Limit int
+	// Trigger keeps the runs a schedule, an event or a person started
+	// (TriggerSchedule, TriggerEvent, TriggerManual); By, when set, those
+	// the person started with Run now or Rebuild now (owner-5).
+	Trigger string
+	By      *Person
+	Limit   int
+}
+
+// StartedBy says a run is one the person started: their Run now or
+// Rebuild now, matched by their sign-in subject; a run from before step
+// 0059 keeps only the label, and is matched by it (owner-5).
+func (r Run) StartedBy(p Person) bool {
+	switch {
+	case r.Trigger.By == "":
+		return false
+	case r.Trigger.BySubject != "":
+		return r.Trigger.BySubject == p.Subject
+	}
+	return r.Trigger.By == p.Label()
 }
 
 // Runs lists the runs, newest first.
@@ -1328,7 +1344,7 @@ func (s *Service) Runs(ctx context.Context, f RunFilter) ([]RunBrief, int, error
 	out := []RunBrief{}
 	total := 0
 	for _, r := range rec.Runs {
-		if f.Job != "" && r.Job != f.Job || f.Status != "" && r.Status != f.Status || f.Ref != "" && r.Ref != f.Ref || f.SetBy != "" && r.Trigger.SetBy != f.SetBy {
+		if f.Job != "" && r.Job != f.Job || f.Status != "" && r.Status != f.Status || f.Ref != "" && r.Ref != f.Ref || f.Trigger != "" && r.Trigger.Kind != f.Trigger || f.By != nil && !r.StartedBy(*f.By) {
 			continue
 		}
 		total++

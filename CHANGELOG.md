@@ -48,6 +48,12 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 
 - `POST /api/v1/knowledge/items/page` (*Write a page from it*, KN-59) now answers `202` with the request being written (`state: writing`), not its result: a script that read `run` or `pages` from its answer reads `GET /api/v1/knowledge/items/page?source=…&id=…` until `state` is `done` or `failed` (web-api-out-3; [docs/upgrading.md](docs/upgrading.md#0140-unreleased)).
 
+- Jobs › Runs' *Jobs I set* is replaced by *Started by*: anyone, me, a schedule or an event (owner-5); schema step `0059` keeps who pressed *Run now* by their sign-in subject, and `GET /api/v1/runs?mine=1` no longer filters (`?by=me`). See [docs/upgrading.md](docs/upgrading.md#0140-unreleased).
+
+### Changed
+
+- **Jobs › Runs: filter by who or what started a run** (owner-5, JB-16). *Started by* (anyone, me, a schedule, an event) replaces *Jobs I set*, and is kept in the address as the Inbox's filters are. *Me* is your own *Run now* or *Rebuild now*, matched by your sign-in subject, which each run now keeps beside the name it shows (step `0059`); a run from before is matched by that name. *Jobs I set* matched who last set the job's trigger, by name: as the person who set the built-in jobs it kept 162 of 176 runs on a console, so it seemed to filter nothing. The API takes `?by=me` and `?trigger=schedule`, `event` or `manual`.
+
 ### Fixed
 
 - **A test case's credential check finds a password in an HTTP Basic header** (AI-49, scrub#1): `Authorization: Basic <base64 of user:password>` passed the check; a Basic value that decodes to `user:password` with a password that is not a placeholder now fails it.

@@ -344,7 +344,7 @@ func (s *Service) RunNow(ctx context.Context, id string, by Person) (RunBrief, e
 	if err := s.agentReady(ctx, j, k); err != nil {
 		return RunBrief{}, err
 	}
-	return s.start(ctx, j, k, Trigger{Kind: TriggerManual, What: "Run now by " + by.Label(), SetBy: j.SetBy, By: by.Label()})
+	return s.start(ctx, j, k, Trigger{Kind: TriggerManual, What: "Run now by " + by.Label(), SetBy: j.SetBy, By: by.Label(), BySubject: by.Subject})
 }
 
 // RebuildNow starts a run that redoes everything, by hand (KN-29): a
@@ -367,7 +367,7 @@ func (s *Service) RebuildNow(ctx context.Context, id string, by Person) (RunBrie
 	if err := s.agentAnswers(ctx, j, k); err != nil {
 		return RunBrief{}, err
 	}
-	return s.start(ctx, j, k, Trigger{Kind: TriggerManual, What: "Rebuild now by " + by.Label(), SetBy: j.SetBy, By: by.Label(), Rebuild: true})
+	return s.start(ctx, j, k, Trigger{Kind: TriggerManual, What: "Rebuild now by " + by.Label(), SetBy: j.SetBy, By: by.Label(), BySubject: by.Subject, Rebuild: true})
 }
 
 // Start starts a run of a job at once, by hand as by, saying what
@@ -390,7 +390,7 @@ func (s *Service) Start(ctx context.Context, id, what string, by Person) (RunBri
 	if err := s.agentReady(ctx, j, k); err != nil {
 		return RunBrief{}, err
 	}
-	return s.start(ctx, j, k, Trigger{Kind: TriggerManual, What: what, SetBy: j.SetBy, By: by.Label()})
+	return s.start(ctx, j, k, Trigger{Kind: TriggerManual, What: what, SetBy: j.SetBy, By: by.Label(), BySubject: by.Subject})
 }
 
 // start runs a job by hand in the background, and returns the run once

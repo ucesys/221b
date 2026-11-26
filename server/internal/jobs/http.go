@@ -304,9 +304,22 @@ type runsView struct {
 func (h *handler) listRuns(w http.ResponseWriter, r *http.Request, c Caller, job string) {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
-	f := RunFilter{Job: job, Status: q.Get("status"), Ref: q.Get("ref"), Limit: limit}
-	if q.Get("mine") == "1" || q.Get("mine") == "true" {
-		f.SetBy = c.Label()
+	f := RunFilter{Job: job, Status: q.Get("status"), Ref: q.Get("ref"), Trigger: q.Get("trigger"), Limit: limit}
+	// Who or what started them (owner-5): ?trigger=schedule|event|manual,
+	// and ?by=me for the caller's own Run now or Rebuild now.
+	switch f.Trigger {
+	case "", TriggerSchedule, TriggerEvent, TriggerManual:
+	default:
+		fail(w, http.StatusBadRequest, "trigger is schedule, event or manual")
+		return
+	}
+	switch q.Get("by") {
+	case "":
+	case "me":
+		f.By = &c.Person
+	default:
+		fail(w, http.StatusBadRequest, "by is me, or none")
+		return
 	}
 	runs, total, err := h.s.Runs(r.Context(), f)
 	if err != nil {
@@ -388,6 +401,7 @@ func (h *handler) run(w http.ResponseWriter, r *http.Request, c Caller) {
 			}
 		}
 	}
+	run.Trigger.BySubject = ""
 	v := runView{Run: run, MayCancel: h.mayEdit(r.Context(), c), RuleMeanings: ruleMeanings(run)}
 	v.Health, v.Severities = run.Health()
 	writeJSON(w, http.StatusOK, v)

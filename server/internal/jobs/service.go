@@ -585,6 +585,9 @@ func brief(r Run) RunBrief {
 	b := RunBrief{ID: r.ID, Job: r.Job, Label: r.Label, Agent: r.Agent, Trigger: r.Trigger, Subject: r.Subject, Repeats: r.Repeats, Ref: r.Ref, Clusters: r.Clusters,
 		Started: r.Started, Ended: r.Ended, Status: r.Status, Note: r.Note, Findings: len(r.Findings), Open: r.Open(), Routed: r.Routed, NotRouted: r.NotRouted, CostUSD: r.CostUSD, Model: r.Model,
 		FailedClusters: r.FailedClusters, LeftOut: r.LeftOut, NotRechecked: r.NotRechecked, Provider: r.Provider, Effort: r.Effort, PickBy: r.PickBy, PickWhy: r.PickWhy, MovedUp: r.MovedUp, ModelPickWhy: r.ModelPickWhy}
+	// Who pressed Run now is shown by their label; the sign-in subject
+	// is only matched (owner-5).
+	b.Trigger.BySubject = ""
 	for _, p := range r.Proposals {
 		if p.ID == "" {
 			b.NotFiled++

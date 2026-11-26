@@ -202,9 +202,14 @@ type Trigger struct {
 	// What says it in words: "Every day at 02:00, Europe/Berlin", "Alert
 	// CrashLoopBackOff on shop/web-7f9 at 03:12", "Run now".
 	What string `json:"what"`
-	// SetBy is who set the job's trigger; By who pressed Run now.
-	SetBy string `json:"setBy,omitempty"`
-	By    string `json:"by,omitempty"`
+	// SetBy is who set the job's trigger; By who pressed Run now (or
+	// Rebuild now), by the label the records name them by, and BySubject
+	// by their sign-in subject: what Runs' Started by "Me" matches, kept
+	// since step 0059 (owner-5). It is not shown: a run before has only
+	// By.
+	SetBy     string `json:"setBy,omitempty"`
+	By        string `json:"by,omitempty"`
+	BySubject string `json:"bySubject,omitempty"`
 	// Slot is the scheduled time a scheduled run is for.
 	Slot time.Time `json:"slot,omitzero"`
 	// Event is the event's kind and its key, for an event's run.

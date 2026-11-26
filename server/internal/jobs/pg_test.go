@@ -185,7 +185,7 @@ func TestJobRunsInTheDatabase(t *testing.T) {
 		return Run{ID: "r" + string(rune('0'+n)), Job: "audit", Kind: "audit", Label: "Audit", Started: day1.Add(time.Duration(n) * time.Hour), Status: StatusRunning}
 	}
 	full := Run{ID: "r1", Job: "audit", Kind: "audit", Label: "Nightly audit", Agent: "auditor",
-		Trigger: Trigger{Kind: TriggerSchedule, What: "every day at 02:00", SetBy: "alice@example.com", By: "bob@example.com", Slot: day1.Add(2 * time.Hour), Event: EventAlert, Key: "KubePodCrashLooping/web", Rebuild: true},
+		Trigger: Trigger{Kind: TriggerSchedule, What: "every day at 02:00", SetBy: "alice@example.com", By: "bob@example.com", BySubject: "oidc|bob", Slot: day1.Add(2 * time.Hour), Event: EventAlert, Key: "KubePodCrashLooping/web", Rebuild: true},
 		Subject: "web-1 is crash looping", Repeats: 3, LastSeen: day1.Add(4 * time.Hour), Severity: SeverityError, Fingerprint: "abc123", Ref: "case-7", Clusters: []string{"local", "prod"},
 		Model: "claude-opus-5-5", Started: day1.Add(2 * time.Hour), Ended: day1.Add(2*time.Hour + 3*time.Minute), Status: StatusOK, Note: "two clusters", Report: "All is not well.",
 		Findings: []Finding{

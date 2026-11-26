@@ -66,7 +66,7 @@ Approvals: script versions, variable changes, Watson commands and console change
 
 Jobs:
 - Jobs › Schedule (#/aiops/jobs) lists the agents' jobs with their triggers and budgets, among them a Wiki sync per Mycroft source. A job's drawer has Run now (and Rebuild now for a Wiki sync: every item again), Pause and its settings.
-- Jobs › Runs (#/aiops/jobs/runs): every run with its report, what each finding did (linked to its case, known issue or exception), its proposed changes and cost; a running run can be cancelled.
+- Jobs › Runs (#/aiops/jobs/runs): every run with its report, what each finding did (linked to its case, known issue or exception), its proposed changes and cost; a running run can be cancelled. Started by keeps the runs started by anyone, by the person (their own Run now or Rebuild now), by a schedule or by an event (#/aiops/jobs/runs?by=me, schedule or event).
 - Jobs › Validation rules (#/aiops/jobs/rules[/<id>]): the ids agents name findings by, one table filtered Active, Suggested, Unlisted (other.<slug> ids agents made up, with their description), Retired, Replaced or All; a SuperAdmin edits, retires, replaces, adds, promotes or dismisses.
 
 Mycroft (#/aiops/mycroft):

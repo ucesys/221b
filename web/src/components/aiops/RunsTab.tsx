@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { fetchRuns, HEALTH_LABEL, HEALTH_RANK, healthTone, mergedNote, runStatus, usd, type RunBrief } from '../../api/jobs'
+import { fetchRuns, HEALTH_LABEL, HEALTH_RANK, healthTone, mergedNote, runStatus, usd, type RunBrief, type RunQuery } from '../../api/jobs'
 import { useShowCosts } from '../../lib/costs'
 import { fmtTs } from '../../lib/format'
-import { navigate, type Route } from '../../lib/router'
+import { navigate, withParams, type Route } from '../../lib/router'
 import type { ColumnDef, Term } from '../../lib/table'
 import { useTable } from '../../lib/useTable'
 import { SortTh } from '../automation/SortTh'
@@ -29,6 +29,26 @@ const STATUSES: [string, string][] = [
   ['cancelled', 'Cancelled'],
   ['noAccess', 'Cannot read the cluster'],
 ]
+
+/**
+ * Started by (owner-5): anyone, the person signed in (their Run now or
+ * Rebuild now), a schedule or an event; ?by= in the address. Each choice
+ * says the filter's name, as the Inbox's "From anyone" does: the label is
+ * for screen readers.
+ */
+export const STARTED_BY: [string, string][] = [
+  ['', 'Started by anyone'],
+  ['me', 'Started by me'],
+  ['schedule', 'Started by a schedule'],
+  ['event', 'Started by an event'],
+]
+
+/** The runs query a Started by choice asks for; an unknown one is Anyone. */
+export function startedByQuery(by: string): Pick<RunQuery, 'trigger' | 'by'> {
+  if (by === 'me') return { by: 'me' }
+  if (by === 'schedule' || by === 'event') return { trigger: by }
+  return {}
+}
 
 /** A run's status, as a pill: a run done takes the tone of what it found, "Done · 2 critical" (JR-01); "Done, with errors" when a cluster did not answer (W-2). */
 export function StatusPill({ run, testId }: { run: Pick<RunBrief, 'status' | 'health' | 'severities' | 'failedClusters'>; testId?: string }) {
@@ -72,7 +92,9 @@ export function runSummary(r: RunBrief): string {
 export function RunsTab({ route, onToast }: { route: Route; onToast?: (msg: string) => void }) {
   const open = pathId(route.path, 'runs')
   const [status, setStatus] = useState('')
-  const [mine, setMine] = useState(false)
+  // Started by is in the address, as the Inbox's filters are (owner-5); the run opened and closed keeps it.
+  const startedBy = STARTED_BY.some(([v]) => v && v === route.params.get('by')) ? (route.params.get('by') ?? '') : ''
+  const keep = startedBy ? `?by=${startedBy}` : ''
   const [runs, setRuns] = useState<RunBrief[] | null>(null)
   const costs = useShowCosts()
   const names = useRunNames()
@@ -87,7 +109,7 @@ export function RunsTab({ route, onToast }: { route: Route; onToast?: (msg: stri
   const load = useCallback(
     (background = false) => {
       const n = ++asked.current
-      fetchRuns({ status, mine, limit: 200 }, background).then(
+      fetchRuns({ status, ...startedByQuery(startedBy), limit: 200 }, background).then(
         (r) => {
           if (n !== asked.current) return
           setRuns(r.runs ?? [])
@@ -97,7 +119,7 @@ export function RunsTab({ route, onToast }: { route: Route; onToast?: (msg: stri
         (e: unknown) => n === asked.current && setError(errorText(e)),
       )
     },
-    [status, mine],
+    [status, startedBy],
   )
   useEffect(() => {
     load()
@@ -111,9 +133,7 @@ export function RunsTab({ route, onToast }: { route: Route; onToast?: (msg: stri
           Runs
         </h2>
         <Select label="Status" value={status} options={STATUSES} onChange={setStatus} testId="runs-status" />
-        <label className="rk-tcheck" style={{ color: 'var(--fg)' }}>
-          <input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} data-testid="runs-mine" /> Jobs I set
-        </label>
+        <Select label="Started by" value={startedBy} options={STARTED_BY} onChange={(v) => navigate(withParams(route, { by: v || undefined }), true)} testId="runs-started-by" />
       </div>
       <p style={{ margin: 0, color: 'var(--fg2)', lineHeight: 1.5, fontSize: 13 }}>
         Each run of a job: what started it, the agent's report, what it found and proposed, and what it cost. Runs are read-only; a change one proposes waits in the Inbox. The oldest runs are let go as new ones come.
@@ -150,7 +170,7 @@ export function RunsTab({ route, onToast }: { route: Route; onToast?: (msg: stri
               </thead>
               <tbody>
                 {table.shown.map((r) => (
-                  <tr key={r.id} style={{ background: r.id === open ? 'var(--accent-weak)' : undefined, cursor: 'pointer' }} onClick={() => navigate(runHref(r.id))} data-testid="run-row">
+                  <tr key={r.id} style={{ background: r.id === open ? 'var(--accent-weak)' : undefined, cursor: 'pointer' }} onClick={() => navigate(runHref(r.id) + keep)} data-testid="run-row">
                     {table.cols.map((c) => (
                       <td key={c.id} style={td}>
                         {c.cell(r, now)}
@@ -169,7 +189,7 @@ export function RunsTab({ route, onToast }: { route: Route; onToast?: (msg: stri
         </>
       )}
       {open && (
-        <Drawer label="Run" kicker="Run" title={runs?.find((r) => r.id === open)?.label ?? open} facts={open} onClose={() => navigate(runsHref)} width={860} copy={false} testId="run-drawer">
+        <Drawer label="Run" kicker="Run" title={runs?.find((r) => r.id === open)?.label ?? open} facts={open} onClose={() => navigate(runsHref + keep)} width={860} copy={false} testId="run-drawer">
           <RunDetail id={open} onToast={onToast} />
         </Drawer>
       )}

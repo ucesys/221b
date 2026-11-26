@@ -425,11 +425,17 @@ export const describeJobSchedule = (s: ScheduleSpec) => call<{ description?: str
 export const fetchJobsSettings = () => call<JobsSettings>('/api/v1/jobs/settings')
 export const saveJobsSettings = (s: JobsSettings) => call<JobsSettings>('/api/v1/jobs/settings', put(s))
 
+/** What started a run: a schedule, an event or a person (Run now, Rebuild now). */
+export type TriggerKind = 'schedule' | 'event' | 'manual'
+
 export interface RunQuery {
   job?: string
   status?: string
   ref?: string
-  mine?: boolean
+  /** The runs a schedule, an event or a person started (owner-5). */
+  trigger?: TriggerKind
+  /** The runs the person signed in started with Run now or Rebuild now, matched by their sign-in identity (owner-5). */
+  by?: 'me'
   limit?: number
 }
 export function fetchRuns(q: RunQuery = {}, background = false) {
@@ -437,7 +443,8 @@ export function fetchRuns(q: RunQuery = {}, background = false) {
   if (q.job) p.set('job', q.job)
   if (q.status) p.set('status', q.status)
   if (q.ref) p.set('ref', q.ref)
-  if (q.mine) p.set('mine', '1')
+  if (q.trigger) p.set('trigger', q.trigger)
+  if (q.by) p.set('by', q.by)
   if (q.limit) p.set('limit', String(q.limit))
   const qs = p.toString()
   return call<{ runs: RunBrief[]; total: number }>('/api/v1/runs' + (qs ? '?' + qs : ''), {}, background)
