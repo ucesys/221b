@@ -588,7 +588,17 @@ database:
       digest: ""
       pullPolicy: ""
     storage:
+      # The data volume's size at install. It cannot change later (a
+      # StatefulSet's claim template is fixed, and the chart refuses an
+      # upgrade that changes it): to give the database more room, expand
+      # its claims (Storage › Expand, or kubectl patch pvc).
       size: 10Gi
+      # The size the 80 % warning of Administration › AI › Knowledge
+      # measures the database against (KN-58). Empty: the capacity the
+      # cluster reports for the first member's claim at each install and
+      # upgrade (after an expansion, the next helm upgrade takes it up),
+      # else size. Set it when that is not the volume's real size.
+      volumeSize: ""
       # Empty uses the cluster's default class.
       storageClass: ""
     resources:
@@ -672,8 +682,8 @@ database:
     # unit such as 100Gi or 500G (a bare number would be bytes, and 100GB
     # is refused), when it is known: Administration › AI › Knowledge warns when
     # the database holds 80 % of it (the knowledge index has no cap of its
-    # own, KN-58). Empty: no warning. The bundled database's is its
-    # storage.size.
+    # own, KN-58). Empty: no warning. The bundled database's is
+    # database.bundled.storage.volumeSize, or its claim's capacity.
     volumeSize: ""
     port: 5432
     # Made beforehand, owned by the user below; the console makes its

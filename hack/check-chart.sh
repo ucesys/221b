@@ -1056,6 +1056,35 @@ volume_sizes() {
   ! render_db k8s-console --set clusterName=ci --set-string database.bundled.storage.size=10 > /dev/null 2>&1 &&
     render_db k8s-console --set clusterName=ci --set database.bundled.storage.size=20Gi | grep -A1 'name: DB_VOLUME_SIZE' | has '"20Gi"'
 }
+# The bundled database's volume size the 80 % warning divides by (the
+# deploy review, finding 2): storage.volumeSize when set, else the capacity
+# the cluster reports for the first member's claim (expanded, or a kept
+# claim of another size), else storage.size; and an upgrade that changes
+# storage.size, which the StatefulSet cannot take, is refused before
+# anything changes. The lookups read values in a copy of the chart, as in
+# database_guard; a storage.size other than the default reaches the
+# console too (the hack review, cut list 1).
+bundled_volume() {
+  local c=$WORK/volume-chart
+  rm -rf "$c" && cp -r "$CHART" "$c" &&
+    sed -i -e 's#lookup "v1" "PersistentVolumeClaim" .Release.Namespace (printf "data-%s-0" (include "b221.dbName" .))#((.Values.volTest | default dict).claim)#' \
+      -e 's#lookup "apps/v1" "StatefulSet" .Release.Namespace (include "b221.dbName" .)#((.Values.volTest | default dict).sts)#' "$c/templates/_helpers.tpl" &&
+    [ "$(grep -c 'volTest' "$c/templates/_helpers.tpl")" = 2 ] || return 1
+  size() { helm template k8s-console "$c" --namespace consoles --set clusterName=ci "$@" | grep -A1 'name: DB_VOLUME_SIZE' | sed -n 's/^ *value: "\(.*\)"$/\1/p'; }
+  local claim50='volTest.claim={"status":{"capacity":{"storage":"50Gi"}}}'
+  local sts10='volTest.sts={"spec":{"volumeClaimTemplates":[{"metadata":{"name":"data"},"spec":{"resources":{"requests":{"storage":"10Gi"}}}},{"metadata":{"name":"backup"},"spec":{"resources":{"requests":{"storage":"20Gi"}}}}]}}'
+  local msg
+  [ "$(size)" = 10Gi ] && [ "$(size --set database.bundled.storage.size=20Gi)" = 20Gi ] &&
+    [ "$(size --set database.bundled.storage.volumeSize=50Gi)" = 50Gi ] &&
+    [ "$(size --set-json "$claim50")" = 50Gi ] && [ "$(size --set-json "$claim50" --set database.bundled.storage.volumeSize=60Gi)" = 60Gi ] &&
+    [ "$(size --set-json 'volTest.claim={"status":{"phase":"Pending"}}')" = 10Gi ] &&
+    [ "$(size --set-json "$sts10" --set-json "$claim50")" = 50Gi ] || return 1
+  msg=$(helm template k8s-console "$c" --namespace consoles --set clusterName=ci --set-json "$sts10" --set database.bundled.storage.size=50Gi 2>&1 || true)
+  has 'database.bundled.storage.size is 50Gi, but the database.s StatefulSet was made with 10Gi' <<<"$msg" && has 'set database.bundled.storage.size back to 10Gi' <<<"$msg" &&
+    ! helm template k8s-console "$c" --namespace consoles --set clusterName=ci --set database.bundled.storage.volumeSize=100 > /dev/null 2>&1 &&
+    # External: volumeSize as given, never a claim's.
+    [ "$(size --set-json "$claim50" --set database.mode=external --set database.external.host=h --set database.external.volumeSize=70Gi)" = 70Gi ]
+}
 # A switch is true or false (the deploy review, finding 5): a quoted "false"
 # is a string a template reads as on, so --set-string
 # rbac.roles.admin.exec=false granted pods/exec and stopped the console at
@@ -1143,6 +1172,7 @@ check "an OIDC issuer without its scheme and an LDAP sync interval under a minut
 check "a prefix with a control character, and a listed group the console would drop, fail the chart" unclean_names
 check "the user names . and .. are refused saying why" dot_users
 check "the database's volume size is a quantity with a unit, more than zero; anything else fails the chart" volume_sizes
+check "the bundled database's volume size is storage.volumeSize, else its claim's capacity, else storage.size; a change of storage.size is refused" bundled_volume
 check "the Service listens on 8081" exposed_port
 check "moving tags are pulled on every start and rolled on every upgrade; releases, sha- tags and digests once" pull_policy
 check "a LoadBalancer Service carries its class, address list, node port and annotations" lb_service

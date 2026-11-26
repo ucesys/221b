@@ -156,9 +156,10 @@ spec:
               value: /etc/221b/db-ca/ca.crt
             - name: DB_POLL_INTERVAL
               value: {{ .Values.database.pollInterval | quote }}
-            # The knowledge index warns at 80 % of the volume (KN-58).
+            # The knowledge index warns at 80 % of the volume (KN-58): the
+            # claim's capacity, or storage.volumeSize, or storage.size.
             - name: DB_VOLUME_SIZE
-              value: {{ .Values.database.bundled.storage.size | quote }}
+              value: {{ include "b221.dbVolumeSize" . | quote }}
             {{- else if eq $dbMode "external" }}
             {{- $e := .Values.database.external }}
             # The database (Phase 13): one the operator runs.

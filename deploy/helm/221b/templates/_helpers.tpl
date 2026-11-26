@@ -356,6 +356,30 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | 
 {{- end -}}
 {{- end -}}
 
+{{/* The bundled database's first member's data claim, as the cluster has
+     it, or nothing (helm template, or before the first install). */}}
+{{- define "b221.dbDataClaim" -}}
+{{- toJson (lookup "v1" "PersistentVolumeClaim" .Release.Namespace (printf "data-%s-0" (include "b221.dbName" .)) | default dict) -}}
+{{- end -}}
+
+{{/* The bundled database's StatefulSet as the cluster has it, or nothing. */}}
+{{- define "b221.dbStatefulSet" -}}
+{{- toJson (lookup "apps/v1" "StatefulSet" .Release.Namespace (include "b221.dbName" .) | default dict) -}}
+{{- end -}}
+
+{{/* The size of the bundled database's volume, for the 80 % warning
+     (KN-58, DB_VOLUME_SIZE): storage.volumeSize when set; else the
+     capacity the cluster reports for the first member's claim, which is
+     the size after an expansion and that of a kept claim used again;
+     else storage.size, the claim template's (the deploy review, finding
+     2). */}}
+{{- define "b221.dbVolumeSize" -}}
+{{- $st := .Values.database.bundled.storage -}}
+{{- $claim := include "b221.dbDataClaim" . | fromJson -}}
+{{- $capacity := dig "status" "capacity" "storage" "" $claim -}}
+{{- $st.volumeSize | default $capacity | default $st.size -}}
+{{- end -}}
+
 {{/* What cannot work is refused when the chart is rendered. */}}
 {{- define "b221.validateDatabase" -}}
 {{- $mode := include "b221.dbMode" . -}}
@@ -404,6 +428,19 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | 
 {{- if eq $mode "bundled" -}}
 {{- $b := .Values.database.bundled -}}
 {{- include "b221.checkSize" (list "database.bundled.storage.size" $b.storage.size) -}}
+{{- with $b.storage.volumeSize -}}
+{{- include "b221.checkSize" (list "database.bundled.storage.volumeSize" .) -}}
+{{- end -}}
+{{- /* A StatefulSet's claim template cannot change: an upgrade with
+       another storage.size would fail at the StatefulSet after Helm had
+       updated the rest (the deploy review, finding 2). */ -}}
+{{- $sts := include "b221.dbStatefulSet" . | fromJson -}}
+{{- range $t := (dig "spec" "volumeClaimTemplates" list $sts) -}}
+{{- $made := dig "spec" "resources" "requests" "storage" "" $t -}}
+{{- if and (eq (dig "metadata" "name" "" $t) "data") $made (ne (toString $made) (toString $b.storage.size)) -}}
+{{- fail (printf "database.bundled.storage.size is %s, but the database's StatefulSet was made with %s, and Kubernetes does not let a StatefulSet's claim size change: set database.bundled.storage.size back to %s. To give the database more room, expand its claims (Storage > Expand, or kubectl patch pvc data-%s-0), and the 80 %% warning follows the claim's capacity at the next upgrade; database.bundled.storage.volumeSize names the size by hand" (toString $b.storage.size) (toString $made) (toString $made) (include "b221.dbName" $)) -}}
+{{- end -}}
+{{- end -}}
 {{- if not (has $b.synchronous (list "quorum" "off")) -}}
 {{- fail (printf "database.bundled.synchronous must be quorum or off, not %q" (toString $b.synchronous)) -}}
 {{- end -}}
