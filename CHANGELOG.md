@@ -374,6 +374,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **Storage's node filter finds a local volume on its node** (ST-02, web-lib-cut-18): a `local` or `hostPath` volume no pod mounted was listed under *Not on a node*, though it lives on one.
 - **Storage's totals leave out the volume of a Lost claim** (ST-03, web-lib-cut-19): a claim whose volume is gone counted as a volume and its size as provisioned.
 - **A control-plane node's taint note names the taints it has** (web-lib-cut-20): it spoke of *the control-plane taint* on every control-plane node, also one without it (an RKE2 server that runs workloads) or with other taints as well.
+- **A node's limits and requests notes show without metrics-server** (web-lib-cut-21): *CPU limits are overcommitted*, *Memory limits exceed allocatable* and *Less than N% of memory is left* come from the pods' requests and limits, but were hidden on a cluster without metrics.
 
 ### Security
 

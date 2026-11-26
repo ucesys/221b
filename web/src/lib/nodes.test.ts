@@ -155,4 +155,14 @@ describe('resource sections', () => {
     const [, , pods] = resourceSections(rows[3]!, false, '')
     expect(pods!.lines[3]).toMatchObject({ k: 'Not ready', v: '2', sub: '1 failing, 1 still starting', tone: 'err' })
   })
+
+  // web-lib-cut-21: limits and requests come from the pods, so their notes need no metrics.
+  it('says overcommitted limits without metrics', () => {
+    const r = rows[1]!
+    const over = { ...r, cpu: { ...r.cpu, limits: r.cpu.allocatable * 2 }, memory: { ...r.memory, limits: r.memory.allocatable * 2 } }
+    const [cpu, memory] = resourceSections(over, false, 'metrics-server is not installed, so CPU and memory in use are not shown.')
+    expect(cpu!.note).toBe('CPU limits are overcommitted (200% of allocatable) — expect throttling under load. metrics-server is not installed, so CPU and memory in use are not shown.')
+    expect(cpu!.noteTone).toBe('warn')
+    expect(memory!.note).toBe('Memory limits exceed allocatable (200%) — pods can be OOM-killed if they all grow at once.')
+  })
 })

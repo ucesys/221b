@@ -286,8 +286,9 @@ export function resourceSections(r: NodeRow, metrics: boolean, metricsNote: stri
         { k: 'In use', v: usage ? fCores(r.cpu.used ?? 0) : '—', sub: usage ? `${pctTxt(cU)} of the machine` : '', tone: cU > 85 ? 'err' : undefined },
         { k: 'Limits', v: fCores(r.cpu.limits), sub: pctTxt(cL), tone: cL > 100 ? 'warn' : undefined },
       ],
-      note: !usage ? noUsage : cL > 100 ? `CPU limits are overcommitted (${pctTxt(cL)} of allocatable) — expect throttling under load.` : '',
-      noteTone: !usage ? 'muted' : 'warn',
+      // Limits come from the pods, not from metrics: their note shows without metrics too (web-lib-cut-21).
+      note: cL > 100 ? `CPU limits are overcommitted (${pctTxt(cL)} of allocatable) — expect throttling under load.${!usage ? ' ' + noUsage : ''}` : !usage ? noUsage : '',
+      noteTone: cL > 100 ? 'warn' : 'muted',
     },
     {
       label: 'Memory',
@@ -303,7 +304,7 @@ export function resourceSections(r: NodeRow, metrics: boolean, metricsNote: stri
         { k: 'In use', v: usage ? fMem(r.memory.used) : '—', sub: usage ? `${pctTxt(mU)} of the machine` : '', tone: mU > 85 ? 'err' : undefined },
         { k: 'Limits', v: fMem(r.memory.limits), sub: pctTxt(mL), tone: mL > 100 ? 'warn' : undefined },
       ],
-      note: !usage ? '' : mL > 100 ? `Memory limits exceed allocatable (${pctTxt(mL)}) — pods can be OOM-killed if they all grow at once.` : mR > 75 ? `Less than ${pctTxt(100 - mR)} of memory is left for new requests.` : '',
+      note: mL > 100 ? `Memory limits exceed allocatable (${pctTxt(mL)}) — pods can be OOM-killed if they all grow at once.` : mR > 75 ? `Less than ${pctTxt(100 - mR)} of memory is left for new requests.` : '',
       noteTone: 'warn',
     },
     {
