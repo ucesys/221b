@@ -2,6 +2,7 @@ package knowledge
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -45,8 +46,10 @@ type featureCache struct {
 	mu   sync.Mutex
 	at   time.Time
 	have features
-	// made says the trigram indexes were made.
-	made bool
+	// made says the trigram indexes were made; vectors which indexes of
+	// the embeddings were made or tried, by model and size (db#6).
+	made    bool
+	vectors map[string]bool
 }
 
 const featureTTL = 2 * time.Minute
@@ -108,7 +111,7 @@ func (x *PGIndex) ensureExtensions(ctx context.Context) features {
 	if f.trgm && !made {
 		err := x.d.Do(ctx, func(q db.Querier) error {
 			for _, col := range []string{"body", "squashed"} {
-				if _, err := q.Exec(ctx, fmt.Sprintf("CREATE INDEX IF NOT EXISTS knowledge_passages_%s_trgm_idx ON knowledge_passages USING gin (%s gin_trgm_ops)", col, col)); err != nil {
+				if _, err := q.Exec(ctx, fmt.Sprintf("CREATE INDEX CONCURRENTLY IF NOT EXISTS knowledge_passages_%s_trgm_idx ON knowledge_passages USING gin (%s gin_trgm_ops)", col, col)); err != nil {
 					return err
 				}
 			}
@@ -195,18 +198,38 @@ func (x *PGIndex) fuzzy(ctx context.Context, q IndexQuery, f features) ([]string
 }
 
 // semantic ranks the passages by how close their embeddings are to the
-// query's, by the model that made it.
+// query's, by the model that made it. The nearest embeddings of that
+// model and size are found first, by themselves, so that the index of
+// their kind serves the search (db#6, vectorIndex): candidates of them,
+// or four times as many when the search keeps to a kind or to the
+// clusters' versions, and those of the passages it keeps are ranked.
 func (x *PGIndex) semantic(ctx context.Context, q IndexQuery) ([]string, error) {
 	if len(q.Vector) == 0 || q.Model == "" {
 		return nil, nil
 	}
-	where, args := docFilter(q, 5)
+	n := len(q.Vector)
+	where, args := docFilter(q, 4)
+	nearest := candidates
+	if len(args) > 0 {
+		nearest = 4 * candidates
+	}
+	vec := fmt.Sprintf("vector(%d)", n)
+	sql := fmt.Sprintf(`SELECT c.id FROM (
+			SELECT e.knowledge_passage_id AS id, (e.embedding::%[1]s) <=> $1::real[]::%[1]s AS dist FROM knowledge_embeddings e
+			WHERE e.model = %[2]s AND e.dimensions = %[3]d
+			ORDER BY (e.embedding::%[1]s) <=> $1::real[]::%[1]s LIMIT $2) c
+		JOIN knowledge_passages p ON p.knowledge_passage_id = c.id JOIN knowledge_documents d USING (knowledge_document_id)
+		WHERE %[4]s
+		ORDER BY c.dist, c.id LIMIT $3`, vec, sqlLiteral(q.Model), n, where)
 	var out []string
-	err := x.d.Do(ctx, func(qq db.Querier) error {
-		rows, err := qq.Query(ctx, `SELECT e.knowledge_passage_id FROM knowledge_embeddings e JOIN knowledge_passages p USING (knowledge_passage_id)
-				JOIN knowledge_documents d USING (knowledge_document_id)
-			WHERE e.model = $2 AND e.dimensions = $3 AND `+where+`
-			ORDER BY e.embedding::vector <=> $1::real[]::vector, e.knowledge_passage_id LIMIT $4`, append([]any{q.Vector, q.Model, len(q.Vector), candidates}, args...)...)
+	err := x.d.Tx(ctx, func(tx pgx.Tx) error {
+		out = out[:0]
+		// The index's search looks at ef_search candidates (40 by
+		// default): as many as the nearest asked.
+		if _, err := tx.Exec(ctx, fmt.Sprintf("SET LOCAL hnsw.ef_search = %d", max(40, nearest))); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, sql, append([]any{q.Vector, nearest, candidates}, args...)...)
 		if err != nil {
 			return err
 		}
@@ -215,6 +238,49 @@ func (x *PGIndex) semantic(ctx context.Context, q IndexQuery) ([]string, error) 
 		return err
 	})
 	return out, err
+}
+
+// sqlLiteral is a string as an SQL literal (standard_conforming_strings,
+// PostgreSQL's default since 9.1).
+func sqlLiteral(s string) string {
+	return "'" + strings.ReplaceAll(strings.ReplaceAll(s, "\x00", ""), "'", "''") + "'"
+}
+
+// maxIndexedDims is the most dimensions pgvector's HNSW index takes for
+// the type vector.
+const maxIndexedDims = 2000
+
+// vectorIndex, on the leader, makes the HNSW index of a model's
+// embeddings of a size, once a process: the expression the semantic
+// search orders by, for that model and size alone (db#6). It is made
+// concurrently, so the embeddings are written meanwhile. One that cannot
+// be made (no HNSW in an old pgvector, more than 2,000 dimensions) is
+// logged once, and the search reads every embedding of the model.
+func (x *PGIndex) vectorIndex(ctx context.Context, model string, dims int) {
+	key := fmt.Sprintf("%s\x00%d", model, dims)
+	x.feat.mu.Lock()
+	if x.feat.vectors == nil {
+		x.feat.vectors = map[string]bool{}
+	}
+	done := x.feat.vectors[key]
+	x.feat.vectors[key] = true
+	x.feat.mu.Unlock()
+	if done || dims <= 0 {
+		return
+	}
+	if dims > maxIndexedDims {
+		x.log.Info("the knowledge search's embeddings have more dimensions than an index takes; semantic search reads every embedding", "model", model, "dimensions", dims)
+		return
+	}
+	name := "knowledge_embeddings_" + hashOf([]byte(key))[:16] + "_hnsw_idx"
+	sql := fmt.Sprintf("CREATE INDEX CONCURRENTLY IF NOT EXISTS %s ON knowledge_embeddings USING hnsw ((embedding::vector(%d)) vector_cosine_ops) WHERE model = %s AND dimensions = %d",
+		name, dims, sqlLiteral(model), dims)
+	if err := x.d.Do(ctx, func(q db.Querier) error {
+		_, err := q.Exec(ctx, sql)
+		return err
+	}); err != nil {
+		x.log.Warn("the index of the knowledge search's embeddings could not be made; semantic search reads every embedding", "model", model, "dimensions", dims, "err", err)
+	}
 }
 
 // unembedded are passages without an embedding by a model, with the text
@@ -254,6 +320,19 @@ func (x *PGIndex) storeEmbeddings(ctx context.Context, model string, ids []strin
 		}
 		return tx.SendBatch(ctx, b).Close()
 	})
+}
+
+// dimensionsOf is the size of a model's embeddings, 0 when it has none.
+func (x *PGIndex) dimensionsOf(ctx context.Context, model string) (int, error) {
+	n := 0
+	err := x.d.Do(ctx, func(q db.Querier) error {
+		err := q.QueryRow(ctx, "SELECT dimensions FROM knowledge_embeddings WHERE model = $1 LIMIT 1", model).Scan(&n)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
+	})
+	return n, err
 }
 
 // embedded is how many passages have an embedding by a model.

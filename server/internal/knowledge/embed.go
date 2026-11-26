@@ -146,6 +146,11 @@ func (s *Service) embedAll(ctx context.Context) error {
 		return err
 	}
 	e := set.Embeddings
+	// The embeddings already made by the model have their index too, as
+	// those of a release before it (db#6).
+	if dims, err := s.pg.dimensionsOf(ctx, e.Model); err == nil && dims > 0 {
+		s.pg.vectorIndex(ctx, e.Model, dims)
+	}
 	total := 0
 	for ctx.Err() == nil {
 		ids, texts, err := s.pg.unembedded(ctx, e.Model, embedBatch)
@@ -169,6 +174,8 @@ func (s *Service) embedAll(ctx context.Context) error {
 			s.embedded.note(err, s.o.Now())
 			return err
 		}
+		// The index the semantic search orders by (db#6).
+		s.pg.vectorIndex(ctx, e.Model, len(vecs[0]))
 		total += len(ids)
 	}
 	if total > 0 {

@@ -1,6 +1,7 @@
 package knowledge
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -383,6 +384,10 @@ func (x *PGIndex) keyword(ctx context.Context, q IndexQuery) ([]string, error) {
 	return out, err
 }
 
+// optionalTimeout bounds the fuzzy and the semantic ranking each, within
+// the search's searchTimeout (knowledge#14).
+const optionalTimeout = 3 * time.Second
+
 // rrfK is reciprocal rank fusion's constant: a passage's score from one
 // ranking is 1/(rrfK + its rank).
 const rrfK = 60
@@ -407,19 +412,32 @@ func (x *PGIndex) Search(ctx context.Context, q IndexQuery) ([]indexHit, error) 
 		fuse(ranked)
 	}
 	f := x.features(ctx)
-	if q.mode(ModeFuzzy) {
-		ranked, err := x.fuzzy(ctx, q, f)
+	// The fuzzy and semantic rankings are optional (knowledge#14, db#6):
+	// each has a time of its own within the search's, and one that fails
+	// or runs out of it is left out, logged, and what the others ranked
+	// answers. Only when nothing ranked does the search fail.
+	var failed error
+	ranked := q.mode(ModeKeyword)
+	optional := func(name string, rank func(context.Context) ([]string, error)) {
+		octx, cancel := context.WithTimeout(ctx, optionalTimeout)
+		defer cancel()
+		list, err := rank(octx)
 		if err != nil {
-			return nil, err
+			x.log.Warn("a ranking of the knowledge search failed; the others answer", "ranking", name, "err", err)
+			failed = cmp.Or(failed, err)
+			return
 		}
-		fuse(ranked)
+		ranked = true
+		fuse(list)
+	}
+	if q.mode(ModeFuzzy) {
+		optional(ModeFuzzy, func(c context.Context) ([]string, error) { return x.fuzzy(c, q, f) })
 	}
 	if q.mode(ModeSemantic) && f.vector {
-		ranked, err := x.semantic(ctx, q)
-		if err != nil {
-			return nil, err
-		}
-		fuse(ranked)
+		optional(ModeSemantic, func(c context.Context) ([]string, error) { return x.semantic(c, q) })
+	}
+	if !ranked && failed != nil {
+		return nil, failed
 	}
 	return x.hits(ctx, score, q.Limit, q.Weight)
 }

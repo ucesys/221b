@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -195,5 +196,86 @@ func TestASearchAnswersThePagesTheIndexLacks(t *testing.T) {
 	}
 	if hits := r.Search("restart the shop", "page", 6); len(hits) != 1 {
 		t.Fatalf("the built index: %+v", hits)
+	}
+}
+
+// nanQueries is the fake embedding model whose query embeddings pgvector
+// refuses (NaN): the semantic ranking fails at every search.
+type nanQueries struct{ topics }
+
+func (e *nanQueries) Embed(ctx context.Context, provider, model string, texts []string) ([][]float32, error) {
+	out, err := e.topics.Embed(ctx, provider, model, texts)
+	if err == nil && len(texts) == 1 {
+		out[0][0] = float32(math.NaN())
+	}
+	return out, err
+}
+
+// knowledge#14, db#6: a failing semantic ranking (or a slow one, past its
+// own time) leaves the search to the keyword and fuzzy rankings, with the
+// excerpts they found, instead of failing it; and the embeddings of the
+// chosen model have the HNSW index the semantic search orders by.
+func TestAFailingRankingLeavesTheOthers(t *testing.T) {
+	d := dbtest.Open(t)
+	store := NewMemoryStore()
+	leader := pgReplica(t, d, store, true)
+	emb := &nanQueries{}
+	leader.o.Embedder = emb
+	if err := store.Write(ctx, []Change{
+		excerptFile("documents:network.md", "Network", "The firewall fw-1 separates the VLAN of the shop."),
+		excerptFile("documents:backups.md", "Backups", "Copies are kept on the NAS for thirty days, and an archive monthly."),
+		{Path: ManifestPath, Body: newManifest().encode()},
+	}, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := leader.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	leader.Wait()
+	if !leader.pg.features(ctx).vector {
+		t.Skip("no pgvector here")
+	}
+	if err := leader.SetEmbeddings(ctx, admin, EmbeddingSettings{Provider: "a5000", Model: "qwen3-embedding"}); err != nil {
+		t.Fatal(err)
+	}
+	leader.Wait()
+	if err := leader.embedAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var idx int
+	if err := d.Pool().QueryRow(ctx, "SELECT count(*) FROM pg_indexes WHERE tablename = 'knowledge_embeddings' AND indexdef LIKE '%hnsw%vector(4)%qwen3-embedding%'").Scan(&idx); err != nil || idx != 1 {
+		t.Fatalf("the embeddings' index: %d %v", idx, err)
+	}
+	// The semantic search's nearest embeddings are found by it.
+	tx, err := d.Pool().Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "SET LOCAL enable_seqscan = off"); err != nil {
+		t.Fatal(err)
+	}
+	var plan strings.Builder
+	rows, err := tx.Query(ctx, `EXPLAIN SELECT e.knowledge_passage_id FROM knowledge_embeddings e WHERE e.model = 'qwen3-embedding' AND e.dimensions = 4
+		ORDER BY (e.embedding::vector(4)) <=> '{1,0,0,0}'::real[]::vector(4) LIMIT 60`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var line string
+		_ = rows.Scan(&line)
+		plan.WriteString(line + "\n")
+	}
+	if !strings.Contains(plan.String(), "_hnsw_idx") {
+		t.Fatalf("the semantic search does not use the index:\n%s", plan.String())
+	}
+	_ = tx.Rollback(ctx)
+	hits, err := leader.Ask(ctx, "the firewall of the shop", 6)
+	if err != nil || len(hits) == 0 || hits[0].Kind != "excerpt" || hits[0].Title != "Network" {
+		t.Fatalf("a failing semantic ranking: %+v %v", hits, err)
+	}
+	// The semantic ranking alone, failing, fails.
+	if _, err := leader.searchModes(ctx, "the firewall of the shop", "", 6, []string{ModeSemantic}); err == nil {
+		t.Fatal("a search by a failing ranking alone did not fail")
 	}
 }
