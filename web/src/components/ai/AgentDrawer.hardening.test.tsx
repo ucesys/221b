@@ -318,3 +318,16 @@ describe('a model typed by name on a Claude provider (web-components-cut-11)', (
     expect([...list.querySelectorAll('option')].map((o) => o.getAttribute('value'))).toEqual(['claude-opus-5-5'])
   })
 })
+
+describe('Auto saved on a provider that lost its tiers (web-api#4, web-components#6)', () => {
+  it('is the choice shown, and Default can be chosen', async () => {
+    const ov = overviewOf([anthropic(), gateway({ offered: [{ model: 'qwen-big' }], offers: [{ model: 'qwen-big' }] })])
+    const d = open(agentOf({ settings: { provider: 'gw', model: 'auto' }, providerId: 'gw', providerName: 'Gateway', model: 'qwen-big', autoNoTier: true }), ov)
+    const s = select(d, 'agent-model-list')
+    expect(s.value).toBe('auto')
+    expect(s.selectedOptions[0]!.textContent).toBe('Auto (no tiered model)')
+    fireEvent.change(s, { target: { value: '' } })
+    fireEvent.click(within(d).getByTestId('agent-save'))
+    expect((await saved()).model).toBeUndefined()
+  })
+})

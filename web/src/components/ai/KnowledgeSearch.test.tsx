@@ -139,3 +139,26 @@ describe('Administration › AI › Knowledge › Search', () => {
     expect(screen.queryByTestId('knowledge-search')).toBeNull()
   })
 })
+
+describe('the embedding provider saved, no longer listed (web-components#6, web-api#4)', () => {
+  afterEach(cleanup)
+  it('stays the choice shown, so that None can be chosen and saved', async () => {
+    const run = vi.fn(async (fn: () => Promise<unknown>) => {
+      await fn()
+    })
+    const fetched: { url: string; body?: unknown }[] = []
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      fetched.push({ url: String(url), body: init?.body ? JSON.parse(String(init.body)) : undefined })
+      return new Response(JSON.stringify(view()))
+    })
+    // The embeddings are on a5000, which was removed: the index lists no provider.
+    render(<SearchCard v={view({ providers: [] }, { embeddings: { provider: 'a5000', model: 'bge-m3' } })} run={run} busy={false} />)
+    const s = screen.getByTestId('knowledge-embedding-provider') as HTMLSelectElement
+    expect(s.value).toBe('a5000')
+    expect(s.selectedOptions[0]!.textContent).toBe('a5000 (removed, or no longer OpenAI-compatible)')
+    fireEvent.change(s, { target: { value: '' } })
+    fireEvent.click(screen.getByTestId('knowledge-embedding-save'))
+    await vi.waitFor(() => expect(fetched.find((f) => f.url.endsWith('/embeddings'))?.body).toEqual({}))
+    vi.unstubAllGlobals()
+  })
+})

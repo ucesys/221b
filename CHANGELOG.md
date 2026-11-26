@@ -310,6 +310,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
   - **"Type the model's name." is said once** (web-components-cut-4) under the agent's Model dropdown, when the server's reason already says it.
   - **While the agent's Model dropdown lists the provider's models, the saved model is named plainly** (web-components-cut-5), not *(not listed by the provider)* before the list has come.
   - **A model typed by name on a Claude provider is suggested the Claude models again** (web-components-cut-11), as the field was before the one Model dropdown.
+  - **A saved choice that dropped out of a dropdown's options is still shown** (web-api#4, web-components#6): an agent on Auto whose provider lost its tiers read *Default*, Auto's classifier on a provider whose kind changed read *Off*, and the embedding provider of a removed provider read *None*, and the option shown could not then be chosen. Each now shows what is saved (*Auto (no tiered model)*, *A5000 (not used)*, *a5000 (removed, or no longer OpenAI-compatible)*), so that another choice can be made.
 
 ### Security
 

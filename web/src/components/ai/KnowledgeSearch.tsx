@@ -71,7 +71,12 @@ function Embeddings({ v, run, busy }: { v: KnowledgeView; run: Run; busy: boolea
           value={provider}
           onChange={(x) => setProvider(x)}
           testId="knowledge-embedding-provider"
-          options={[['', 'None: keyword and fuzzy search'], ...ix.providers.map((p): [string, string] => [p.id, p.endpoint ? `${p.name} · ${p.endpoint}` : p.name])]}
+          options={[
+            ['', 'None: keyword and fuzzy search'],
+            // The provider saved stays an option when it is no longer listed (removed, or no longer OpenAI-compatible), so that None can be chosen (web-components#6).
+            ...(e.provider && !ix.providers.some((p) => p.id === e.provider) ? [[e.provider, `${e.provider} (removed, or no longer OpenAI-compatible)`] as [string, string]] : []),
+            ...ix.providers.map((p): [string, string] => [p.id, p.endpoint ? `${p.name} · ${p.endpoint}` : p.name]),
+          ]}
         />
         {provider !== '' && (
           <span className="rk-field" style={{ width: 260 }}>

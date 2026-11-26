@@ -1,0 +1,76 @@
+// Administration › AI › Providers: the fixes of the 0.14.0 hardening (wave 2), by the review items each test names.
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AIOverview, ModelList, ProviderView } from '../../api/ai'
+import { ClassifierChoice } from './ProvidersSection'
+
+const provider = (extra: Partial<ProviderView> & { id: string; name: string }): ProviderView => ({
+  kind: 'openai',
+  model: 'qwen3.8-27b',
+  endpoint: 'http://a5000:8000/v1',
+  resolved: { kind: 'openai', auth: 'header' },
+  default: false,
+  locked: false,
+  needsKey: true,
+  key: { set: true, store: 'secret' },
+  usedBy: [],
+  offers: [],
+  offersAll: true,
+  ...extra,
+})
+
+const overviewOf = (providers: ProviderView[], extra: Partial<AIOverview> = {}): AIOverview => ({
+  providers,
+  agents: [],
+  models: [{ id: 'claude-opus-5-5', label: 'Claude Opus 5.5', in: 4, out: 20 }],
+  defaultModel: 'claude-opus-5-5',
+  dailyUSD: 0,
+  monthlyUSD: 0,
+  spend: { day: '', dayUSD: 0, month: '', monthUSD: 0 },
+  singleProvider: false,
+  viewControl: true,
+  clusters: [],
+  running: 0,
+  knowledge: 'later',
+  ...extra,
+})
+
+const anthropic = provider({ id: 'default', name: 'Anthropic', kind: 'anthropic', model: 'claude-opus-5-5', endpoint: undefined, resolved: { kind: 'anthropic', auth: 'header' }, default: true })
+
+const calls: { method: string; url: string; body?: Record<string, unknown> }[] = []
+let ov = overviewOf([anthropic])
+/** What POST /api/v1/ai/providers/models answers, in order. */
+let lists: (ModelList | (() => Promise<ModelList>))[] = []
+
+beforeEach(() => {
+  Element.prototype.scrollTo = () => {}
+  calls.length = 0
+  lists = []
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET'
+    calls.push({ method, url: String(url), body: init?.body ? JSON.parse(String(init.body)) : undefined })
+    if (String(url) === '/api/v1/ai/providers/models') {
+      const l = lists.shift() ?? { models: [] }
+      return new Response(JSON.stringify(typeof l === 'function' ? await l() : l))
+    }
+    return new Response(JSON.stringify(ov))
+  })
+})
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+const sel = (el: HTMLElement, id: string) => within(el).getByTestId(id) as HTMLSelectElement
+
+describe('a saved choice no longer among the options (web-api#4, web-components#6)', () => {
+  it('shows the classifier saved on a provider no longer OpenAI-compatible, so that Off can be chosen', async () => {
+    ov = overviewOf([anthropic, provider({ id: 'a5000', name: 'A5000', kind: 'anthropic', resolved: { kind: 'anthropic', auth: 'header' } })], { classifier: 'a5000', classifierOff: 'the classifier’s provider is not OpenAI-compatible' })
+    render(<ClassifierChoice ov={ov} onChange={() => {}} onError={() => {}} />)
+    const s = sel(screen.getByTestId('classifier'), 'classifier-provider')
+    expect(s.value).toBe('a5000')
+    expect([...s.options].map((o) => o.textContent)).toEqual(['Off', 'A5000 (not used)'])
+    fireEvent.change(s, { target: { value: '' } })
+    await waitFor(() => expect(calls.find((c) => c.method === 'PUT')).toMatchObject({ url: '/api/v1/ai/classifier', body: { provider: '' } }))
+  })
+})

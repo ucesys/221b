@@ -129,7 +129,12 @@ export function ClassifierChoice({ ov, onChange, onError, onToast }: { ov: AIOve
         <Select
           label="Auto’s classifier"
           value={ov.classifier || ''}
-          options={[['', 'Off'], ...choices.map((p) => [p.id, `${p.name}${p.model ? ` · ${p.model}` : ''}`] as [string, string])]}
+          options={[
+            ['', 'Off'],
+            // The provider saved stays an option when it is no longer one to choose (its kind changed, or it is gone), so that the select shows it and Off can be chosen (web-api#4).
+            ...(ov.classifier && !choices.some((p) => p.id === ov.classifier) ? [[ov.classifier, `${ov.providers.find((p) => p.id === ov.classifier)?.name ?? ov.classifier} (not used)`] as [string, string]] : []),
+            ...choices.map((p) => [p.id, `${p.name}${p.model ? ` · ${p.model}` : ''}`] as [string, string]),
+          ]}
           onChange={(v) => void set(v)}
           disabled={busy}
           testId="classifier-provider"

@@ -19,7 +19,9 @@ const WIDTH = 300
  */
 export function modelChoices(p: ProviderView | undefined, defaultText: string, value: string, listed: ListedModel[] | null, loading = false): [string, string][] {
   const out: [string, string][] = [['', `Default (${defaultText})`]]
+  // Auto saved on a provider whose models lost their tiers stays an option, so that the select shows it and Default can be chosen (web-api#4).
   if (tieredOf(p).length > 0) out.push([AUTO, 'Auto'])
+  else if (value === AUTO) out.push([AUTO, 'Auto (no tiered model)'])
   const all = p?.offersAll ?? !p?.offeredChosen
   const models: [string, string][] = all ? (listed ?? []).map((m): [string, string] => [m.id, modelLabel(m)]) : (p?.offers ?? []).map((o): [string, string] => [o.model, offeredLabel(o)])
   // While the list loads, nothing is known yet of the model saved (web-components-cut-5).
