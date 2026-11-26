@@ -9,6 +9,34 @@ import (
 	"github.com/ucesys/221b/server/internal/db/dbtest"
 )
 
+// Behind a pooler in transaction mode, the console prepares no statement
+// under a name (db#11): pgx caches named statements per client connection,
+// and the pooler runs the next one on whichever server session it has,
+// which never saw it (26000, before PgBouncer 1.21). A server session that
+// lost them (DEALLOCATE ALL, as a session handed to another client looks)
+// is what the test makes.
+func TestAPoolerInTransactionModeIsSentNoNamedStatement(t *testing.T) {
+	cfg := dbtest.Config(t)
+	// listenerHost given: host is a pooler in transaction mode (DB-06).
+	cfg.ListenerHost = cfg.Host
+	d := dbtest.OpenConfig(t, cfg)
+	ctx := ctxT(t)
+	conn, err := d.Pool().Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	var n int
+	for i := range 3 {
+		if err := conn.QueryRow(ctx, "SELECT $1::integer + 1", i).Scan(&n); err != nil {
+			t.Fatalf("statement %d through the pooler: %v", i, err)
+		}
+		if _, err := conn.Exec(ctx, "DEALLOCATE ALL"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // listenerHost may listen on another port than the pooler (db#12): the
 // direct sessions (the migrations, the locks, the listener) dial
 // listenerPort, here a relay in front of the server, while everything else

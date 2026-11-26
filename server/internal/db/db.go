@@ -151,6 +151,10 @@ func (c Config) direct() (string, int) {
 	return host, port
 }
 
+// pooled says that Host is a pooler in transaction mode: a ListenerHost is
+// given for the sessions it does not keep (DB-06).
+func (c Config) pooled() bool { return c.ListenerHost != "" }
+
 // dsn is the connection string for one address, in libpq's keyword form.
 // The password is not in it; BeforeConnect reads it.
 func (c Config) dsn(host string, port int) string {
@@ -237,12 +241,12 @@ func Open(ctx context.Context, cfg Config, log *slog.Logger) (*DB, error) {
 	}
 	d := newDB(cfg, log)
 	var err error
-	if d.pool, err = d.open(ctx, cfg.Host, cfg.Port, int32(cfg.MaxConns)); err != nil {
+	if d.pool, err = d.open(ctx, cfg.Host, cfg.Port, int32(cfg.MaxConns), cfg.pooled()); err != nil {
 		return nil, err
 	}
 	// One session for the listener and a few for the locks held at once.
 	host, port := cfg.direct()
-	if d.direct, err = d.open(ctx, host, port, 4); err != nil {
+	if d.direct, err = d.open(ctx, host, port, 4, false); err != nil {
 		d.pool.Close()
 		return nil, err
 	}
@@ -267,11 +271,20 @@ func newDB(cfg Config, log *slog.Logger) *DB {
 	return &DB{cfg: cfg, log: log, subs: map[string][]func(){}, done: make(chan struct{}), conns: map[*trackedConn]struct{}{}, dialing: map[uint64]context.CancelFunc{}}
 }
 
-// open makes a pool of connections to host:port.
-func (d *DB) open(ctx context.Context, host string, port int, max int32) (*pgxpool.Pool, error) {
+// open makes a pool of connections to host:port. pooled is a pool through
+// a pooler in transaction mode, which hands each transaction whichever
+// server session it has: there no statement is prepared under a name
+// (pgx caches them so by default, per client connection), since the next
+// one may run on a session that never saw it, 26000 "prepared statement
+// does not exist", before PgBouncer 1.21 (db#11). The statements are
+// described and run unnamed instead, which every pooler passes.
+func (d *DB) open(ctx context.Context, host string, port int, max int32, pooled bool) (*pgxpool.Pool, error) {
 	pc, err := pgxpool.ParseConfig(d.cfg.dsn(host, port))
 	if err != nil {
 		return nil, fmt.Errorf("the database settings: %w", err)
+	}
+	if pooled {
+		pc.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeCacheDescribe
 	}
 	// Every connection is one the console can end when a probe finds the
 	// database away (away.go).
