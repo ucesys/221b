@@ -47,10 +47,13 @@ grep -q '^FROM ${WOLFI_BASE_REPO}@${WOLFI_BASE_DIGEST}$' "$db" || bad "$db does 
 for arg in WALG_SHA256_AMD64 WALG_SHA256_ARM64; do
   [[ "$(sed -n "s/^ARG $arg=//p" "$db")" =~ ^[0-9a-f]{64}$ ]] || bad "$db: $arg is not a SHA-256"
 done
-if grep -E '^ +- +https?://' deploy/postgres/apko.yaml | grep -qv 'https://packages\.wolfi\.dev/'; then
+# The second grep reads all its input (no -q): grep -q stops at the first
+# line from elsewhere, and under pipefail the first grep, killed writing
+# to it (SIGPIPE), made the pipeline fail and the source pass (workflows#6).
+if grep -E '^ +- +https?://' deploy/postgres/apko.yaml | grep -v 'https://packages\.wolfi\.dev/' > /dev/null; then
   bad "deploy/postgres/apko.yaml names a repository or key outside packages.wolfi.dev"
 fi
-if grep -E '"url": "https?://' deploy/postgres/apko.lock.json | grep -qv '"url": "https://packages\.wolfi\.dev/'; then
+if grep -E '"url": "https?://' deploy/postgres/apko.lock.json | grep -v '"url": "https://packages\.wolfi\.dev/' > /dev/null; then
   bad "deploy/postgres/apko.lock.json takes something from outside packages.wolfi.dev"
 fi
 

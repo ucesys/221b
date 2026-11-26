@@ -40,4 +40,18 @@ check 0 "the pin, quoted" "$(first "'$pin'")"
 check 0 "the pin, with a comment after it" "$(first "$pin  # the pin")"
 check 1 "a service in a .yaml workflow" "printf '%s\n' 'on: push' 'jobs:' '  t:' '    runs-on: ubuntu-24.04' '    services:' '      db:' '        image: postgres:18' '    steps:' '      - run: true' > .github/workflows/extra.yaml"
 check 1 "a service whose env holds the pin under image:" "printf '%s\n' 'on: push' 'jobs:' '  t:' '    runs-on: ubuntu-24.04' '    services:' '      db:' '        env:' '          image: $pin' '        image: \"postgres\"' '    steps:' '      - run: true' > .github/workflows/extra.yml"
+# workflows#6: a source outside packages.wolfi.dev fails every run, not
+# only when the reading grep wins its race with the writing one (under
+# pipefail, grep -q's early exit killed the writer with SIGPIPE).
+foreign() {
+  printf '%s\n' "$1" > "$2.new"
+  awk -v line="$3" 'BEGIN { for (i = 0; i < 200000; i++) print line }' >> "$2.new"
+  mv "$2.new" "$2"
+}
+for i in 1 2 3 4 5; do
+  check 1 "a lock with a key from elsewhere (run $i)" \
+    "$(printf "foreign '%s' deploy/postgres/apko.lock.json '%s'" '"url": "https://keys.example.com/wolfi-signing.rsa.pub",' '"url": "https://packages.wolfi.dev/os/x86_64/a.apk",')"
+done
+check 1 "apko.yaml with a repository from elsewhere" \
+  "$(printf "foreign '%s' deploy/postgres/apko.yaml '%s'" '    - https://packages.example.com/os' '    - https://packages.wolfi.dev/os')"
 finish
