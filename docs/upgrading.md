@@ -58,6 +58,15 @@ helm rollback k8s-console -n 221b    # to the previous revision
 
 The earlier release reads what the newer one saved: it ignores fields it does not know. A console that finds a document saved in a **newer format than it knows** keeps reading it but refuses to save it, so it cannot destroy what the newer release wrote: the Settings page and the Users page say so until you upgrade again. CI checks a rollback from this release to each of the two before it.
 
+**Back to 0.13.0 with the bundled database, from 0.13.2 or later**: its database image has no `contrib` modules, while 0.13.2 and later make the extension `pg_trgm` and two indexes of its kind on the knowledge index. Back on the old image, everything that reads those indexes' C functions fails with *could not access file "pg_trgm": No such file or directory*: `VACUUM knowledge_passages`, a database-wide `vacuumdb`, `REINDEX`, and autovacuum, every cycle, once that table is due (after a source is edited, for example). So drop the two indexes before the rollback (the later release makes them again at its next start):
+
+```sh
+kubectl -n 221b exec k8s-console-221b-db-0 -c postgres -- psql -d 221b \
+  -c 'DROP INDEX IF EXISTS knowledge_passages_body_trgm_idx' -c 'DROP INDEX IF EXISTS knowledge_passages_squashed_trgm_idx'
+```
+
+Run it on the primary: with `database.bundled.ha`, find it with `kubectl -n 221b get pods -l app.kubernetes.io/name=221b-db,role=primary`. The extensions themselves can stay: nothing calls them once the indexes are gone. A rollback to 0.13.2 or later needs none of this.
+
 The objects that are not the chart's (connections, accounts, Sherlock's key, sessions, from 0.12.0 the AIOps cases, the backup key and the credentials of AI providers, knowledge sources and Helm repositories, and from 0.13.0 the session key) survive `helm uninstall` too; [README.md](../README.md#1-deploy) says how to remove them.
 
 ## 0.14.0 (unreleased)
