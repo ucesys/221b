@@ -45,6 +45,14 @@ describe('markdown', () => {
     expect(parseBlocks('| A | B |\n| --- | --- |\n| `x | y` | z |\n')[0]).toEqual({ t: 'table', head: ['A', 'B'], rows: [['`x | y`', 'z']] })
   })
 
+  it('keeps a nested list under its item (web-lib-cut-13)', () => {
+    expect(parseBlocks('1. Check the node:\n   - its conditions\n   - its taints\n2. Drain it')).toEqual([{ t: 'ol', start: 1, items: ['Check the node:', 'Drain it'], subs: [[{ t: 'ul', items: ['its conditions', 'its taints'] }]] }])
+    expect(parseBlocks('- a\n  - b\n- c')).toEqual([{ t: 'ul', items: ['a', 'c'], subs: [[{ t: 'ul', items: ['b'] }]] }])
+    const { container } = render(<Markdown text={'- a\n  - b\n- c'} link={() => null} code={() => null} />)
+    expect(container.querySelectorAll('ul ul li')).toHaveLength(1)
+    expect(container.querySelector('ul > li')!.textContent).toBe('ab')
+  })
+
   it('runs an unclosed fence to the end, as an answer arrives', () => {
     expect(parseBlocks('Run:\n\n```\nkubectl drain')).toEqual([
       { t: 'p', text: 'Run:' },

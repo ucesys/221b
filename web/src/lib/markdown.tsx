@@ -4,8 +4,11 @@
 
 import { Fragment, type ReactNode } from 'react'
 
+/** A list's items; subs[i], when there, holds what is nested under item i (web-lib-cut-13). */
+type ListBody = { items: string[]; subs?: (Block[] | undefined)[] }
+
 export type Block =
-  { t: 'p'; text: string } | { t: 'h'; text: string } | { t: 'ul'; items: string[] } | { t: 'ol'; items: string[]; start: number } | { t: 'code'; lang: string; text: string; open: boolean } | { t: 'table'; head: string[]; rows: string[][] }
+  { t: 'p'; text: string } | { t: 'h'; text: string } | ({ t: 'ul' } & ListBody) | ({ t: 'ol'; start: number } & ListBody) | { t: 'code'; lang: string; text: string; open: boolean } | { t: 'table'; head: string[]; rows: string[][] }
 
 // An opening fence may carry an info string after its language (```yaml:values.yaml, ```sh title="x");
 // a closing one is the fence alone (web-lib-cut-14).
@@ -14,6 +17,7 @@ const fenceEnd = /^\s*(```|~~~)\s*$/
 const bullet = /^\s*[-*+]\s+(.*)$/
 const numbered = /^\s*(\d{1,3})[.)]\s+(.*)$/
 const heading = /^\s*#{1,6}\s+(.*)$/
+const indentOf = (l: string) => l.length - l.trimStart().length
 const tableRow = /^\s*\|(.*)\|\s*$/
 const tableRule = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/
 
@@ -89,9 +93,23 @@ export function parseBlocks(src: string): Block[] {
       const kind = b ? 'ul' : 'ol'
       const item = (m: RegExpExecArray) => m[kind === 'ul' ? 1 : 2]!
       const items: string[] = [item((b ?? n)!)]
+      const subs: (Block[] | undefined)[] = []
+      const base = indentOf(line)
+      const deeper = (l: string) => !!l.trim() && indentOf(l) >= base + 2
       let j = i + 1
       for (; j < lines.length; j++) {
         const l = lines[j]!
+        // A list indented under an item is that item's, not more of its text (web-lib-cut-13).
+        if (deeper(l) && (bullet.test(l) || numbered.test(l))) {
+          const sub: string[] = []
+          let k = j
+          while (k < lines.length && deeper(lines[k]!)) sub.push(lines[k++]!)
+          const cut = Math.min(...sub.map(indentOf))
+          const at = items.length - 1
+          subs[at] = [...(subs[at] ?? []), ...parseBlocks(sub.map((x) => x.slice(cut)).join('\n'))]
+          j = k - 1
+          continue
+        }
         const more = kind === 'ul' ? bullet.exec(l) : numbered.exec(l)
         if (more) items.push(item(more))
         else if (l.trim() && /^\s{2,}/.test(l) && !fence.test(l)) items[items.length - 1] += ' ' + l.trim()
@@ -104,7 +122,8 @@ export function parseBlocks(src: string): Block[] {
         } else break
       }
       // A numbered list keeps its first number, so steps parted by a code block go on counting (web-lib#14).
-      out.push(kind === 'ul' ? { t: 'ul', items } : { t: 'ol', items, start: Number(n![1]) })
+      const body: ListBody = subs.length ? { items, subs } : { items }
+      out.push(kind === 'ul' ? { t: 'ul', ...body } : { t: 'ol', ...body, start: Number(n![1]) })
       i = j - 1
       continue
     }
@@ -166,62 +185,68 @@ function inline(s: string, link: MarkdownProps['link']): ReactNode {
 
 /** An answer, rendered. */
 export function Markdown({ text, link, code }: MarkdownProps) {
-  return (
-    <>
-      {parseBlocks(text).map((b, i) => {
-        switch (b.t) {
-          case 'p':
-            return <p key={i}>{inline(b.text, link)}</p>
-          case 'h':
-            return (
-              <p key={i}>
-                <strong>{inline(b.text, link)}</strong>
-              </p>
-            )
-          case 'ul':
-            return (
-              <ul key={i}>
-                {b.items.map((it, j) => (
-                  <li key={j}>{inline(it, link)}</li>
-                ))}
-              </ul>
-            )
-          case 'ol':
-            return (
-              <ol key={i} className="rk-ol" start={b.start !== 1 ? b.start : undefined}>
-                {b.items.map((it, j) => (
-                  <li key={j}>{inline(it, link)}</li>
-                ))}
-              </ol>
-            )
-          case 'code':
-            return code(b.text, b.lang, b.open, i)
-          case 'table':
-            return (
-              <div key={i} className="rk-mdtable-wrap">
-                <table className="rk-mdtable">
-                  <thead>
-                    <tr>
-                      {b.head.map((h, j) => (
-                        <th key={j}>{inline(h, link)}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {b.rows.map((r, j) => (
-                      <tr key={j}>
-                        {r.map((c, k) => (
-                          <td key={k}>{inline(c, link)}</td>
-                        ))}
-                      </tr>
+  return <>{blocks(parseBlocks(text), link, code)}</>
+}
+
+function blocks(list: Block[], link: MarkdownProps['link'], code: MarkdownProps['code']): ReactNode {
+  return list.map((b, i) => {
+    switch (b.t) {
+      case 'p':
+        return <p key={i}>{inline(b.text, link)}</p>
+      case 'h':
+        return (
+          <p key={i}>
+            <strong>{inline(b.text, link)}</strong>
+          </p>
+        )
+      case 'ul':
+        return (
+          <ul key={i}>
+            {b.items.map((it, j) => (
+              <li key={j}>
+                {inline(it, link)}
+                {b.subs?.[j] && blocks(b.subs[j], link, code)}
+              </li>
+            ))}
+          </ul>
+        )
+      case 'ol':
+        return (
+          <ol key={i} className="rk-ol" start={b.start !== 1 ? b.start : undefined}>
+            {b.items.map((it, j) => (
+              <li key={j}>
+                {inline(it, link)}
+                {b.subs?.[j] && blocks(b.subs[j], link, code)}
+              </li>
+            ))}
+          </ol>
+        )
+      case 'code':
+        return code(b.text, b.lang, b.open, i)
+      case 'table':
+        return (
+          <div key={i} className="rk-mdtable-wrap">
+            <table className="rk-mdtable">
+              <thead>
+                <tr>
+                  {b.head.map((h, j) => (
+                    <th key={j}>{inline(h, link)}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {b.rows.map((r, j) => (
+                  <tr key={j}>
+                    {r.map((c, k) => (
+                      <td key={k}>{inline(c, link)}</td>
                     ))}
-                  </tbody>
-                </table>
-              </div>
-            )
-        }
-        return null
-      })}
-    </>
-  )
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
+    }
+    return null
+  })
 }
