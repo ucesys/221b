@@ -93,6 +93,10 @@ type ItemState struct {
 	// their document's. The manifest holds it, as it holds the
 	// retirements, so that it travels with the wiki.
 	Trust string `json:"trust,omitempty"`
+	// Rechunk says its excerpt was cut at 24 chunks by an earlier release
+	// (knowledge#13): it is read again in whole at the next read, given
+	// to Mycroft only when its text changed.
+	Rechunk bool `json:"rechunk,omitempty"`
 }
 
 // record says the entry is a record of an item never read (KN-47): one a

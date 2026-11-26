@@ -59,6 +59,7 @@ func (s *Service) SetJobs(ctx context.Context, js *jobs.Service) {
 	s.syncKinds(ctx)
 	s.migrateJobs(ctx)
 	s.migrateWebSites(ctx)
+	s.migrateCutExcerpts(ctx)
 	go func() {
 		t := time.NewTicker(syncKindsEvery)
 		defer t.Stop()
@@ -71,6 +72,7 @@ func (s *Service) SetJobs(ctx context.Context, js *jobs.Service) {
 			s.syncKinds(ctx)
 			s.migrateJobs(ctx)
 			s.migrateWebSites(ctx)
+			s.migrateCutExcerpts(ctx)
 		}
 	}()
 }

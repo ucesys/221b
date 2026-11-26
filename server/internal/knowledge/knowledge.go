@@ -314,6 +314,9 @@ type Service struct {
 	// webMigrated says the web pages added in Mycroft were made web
 	// sites (KN-46).
 	webMigrated atomic.Bool
+	// excerptsMigrated says the items an earlier release cut at 24
+	// chunks were marked to be read again (knowledge#13).
+	excerptsMigrated atomic.Bool
 
 	// fixes are the console's fixes, from Options or SetFixes (KN-33).
 	fixes atomic.Pointer[Fixes]

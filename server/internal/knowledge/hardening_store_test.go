@@ -1,6 +1,8 @@
 package knowledge
 
 import (
+	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -56,5 +58,89 @@ func TestASyncThatDoesNotFitWritesWhatFits(t *testing.T) {
 	}
 	if !found(f.s.Search("large service keeps its state", "excerpt", 6), "large") {
 		t.Fatal("what did not fit is not read once there is room")
+	}
+}
+
+// knowledge#13: an item an earlier release read and cut at 24 chunks is
+// read again in whole after the upgrade, once, without being given to
+// Mycroft again; an uploaded one, which cannot be, is named.
+func TestAnExcerptCutBeforeIsReadAgainWhole(t *testing.T) {
+	f := newFixture(t)
+	var body strings.Builder
+	for i := range 400 {
+		fmt.Fprintf(&body, "<p>Paragraph %d of the long runbook: the shop's database is restored from the archive in order.</p>", i)
+	}
+	body.WriteString("<p>At the very end, the kingfisher check closes the restore.</p>")
+	f.space(t, map[string]string{"Long runbook": body.String()})
+	res, err := f.s.SyncWith(ctx, SyncRequest{Source: "infra", By: "test"})
+	if err != nil || res.Read != 1 {
+		t.Fatalf("the first read: %+v %v", res, err)
+	}
+	// As 0.13 kept it: one excerpt of the first 24 chunks, no sections.
+	f.s.mu.RLock()
+	m := f.s.manifest.clone()
+	f.s.mu.RUnlock()
+	var doc *ItemState
+	var changes []Change
+	var text []string
+	for k, st := range m.Items {
+		switch {
+		case st.Source == "infra" && st.Of != "":
+			delete(m.Items, k)
+			changes = append(changes, Change{Path: excerptPath(k), Body: emptyExcerpt(k)})
+		case st.Source == "infra" && st.Sections > 0:
+			doc = st
+		}
+	}
+	if doc == nil {
+		t.Fatal("the long page was not read by its sections")
+	}
+	for _, f := range f.store.files {
+		var e Excerpt
+		if json.Unmarshal(f.Body, &e) == nil && e.Source == "infra" {
+			text = append(text, e.Chunks...)
+		}
+	}
+	doc.Sections = 0
+	key := itemKey(doc.Source, doc.ID)
+	b, _ := json.Marshal(Excerpt{Key: key, Source: "infra", Kind: SourceConfluence, Title: doc.Title, Version: doc.Version, Chunks: text[:oldExcerptChunks]})
+	changes = append(changes, Change{Path: excerptPath(key), Body: b}, Change{Path: ManifestPath, Body: m.encode()})
+	if err := f.store.Write(ctx, changes, "as 0.13 kept it"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if found(f.s.Search("kingfisher check", "excerpt", 6), "kingfisher") {
+		t.Fatal("the end of the page is searched before")
+	}
+	if _, err := f.s.Add(ctx, admin, AddInput{Kind: AddDocument, Name: "old.md", Data: []byte("# Old\n\nAn upload.")}); err != nil {
+		t.Fatal(err)
+	}
+	f.s.Wait()
+	up := itemKey(AddedSourceID, "old.md")
+	b, _ = json.Marshal(Excerpt{Key: up, Source: AddedSourceID, Kind: SourceUpload, Title: "old.md", Chunks: text[:oldExcerptChunks]})
+	if err := f.store.Write(ctx, []Change{{Path: excerptPath(up), Body: b}}, "as 0.13 kept it"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	n, uploads, err := f.s.MigrateCutExcerpts(ctx)
+	if err != nil || n != 1 || len(uploads) != 1 || !strings.HasSuffix(uploads[0], "› old.md") {
+		t.Fatalf("the migration: %d %v %v", n, uploads, err)
+	}
+	if n, _, _ := f.s.MigrateCutExcerpts(ctx); n != 0 {
+		t.Fatal("the migration ran twice")
+	}
+	calls := len(f.model.calls())
+	if res, err := f.s.SyncWith(ctx, SyncRequest{Source: "infra", By: "test"}); err != nil || res.Read != 1 {
+		t.Fatalf("the read after: %+v %v", res, err)
+	}
+	if !found(f.s.Search("kingfisher check", "excerpt", 6), "kingfisher") {
+		t.Fatal("the end of the page is not searched after the upgrade")
+	}
+	if len(f.model.calls()) != calls {
+		t.Fatal("an unchanged page read again in whole went to Mycroft")
 	}
 }

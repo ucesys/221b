@@ -184,6 +184,9 @@ type readItem struct {
 	// product and version are what its document's front matter says it
 	// is about (KN-56).
 	product, version string
+	// indexOnly says it is read again to be excerpted whole, its text
+	// unchanged: it is not given to Mycroft (knowledge#13).
+	indexOnly bool
 }
 
 // Status reads the syncs' status.
@@ -343,7 +346,11 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 				if it.Corrects != "" {
 					st.Corrects = it.Corrects
 				}
-				if st.Hash == h && !req.Rebuild || strings.TrimSpace(text) == "" {
+				// Cut by an earlier release, it is excerpted whole; its text
+				// unchanged, Mycroft is not given it again (knowledge#13).
+				rechunk := st.Rechunk && st.Hash == h && !req.Rebuild
+				st.Rechunk = false
+				if st.Hash == h && !req.Rebuild && !rechunk || strings.TrimSpace(text) == "" {
 					// Unchanged, or nothing to read (a page of children only).
 					st.Hash = h
 					st.Version = it.Version
@@ -371,6 +378,7 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 				product, version := frontTags(text)
 				for i := range read {
 					read[i].product, read[i].version = product, version
+					read[i].indexOnly = rechunk
 				}
 				changed = append(changed, read...)
 				gone = append(gone, dropped...)
@@ -451,7 +459,7 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 	// and indexed alone.
 	var toDraft []readItem
 	for _, ri := range changed {
-		if writesPages(ri, m.Items[docKeyOf(ri.key)], m.Items[ri.key]) {
+		if !ri.indexOnly && writesPages(ri, m.Items[docKeyOf(ri.key)], m.Items[ri.key]) {
 			toDraft = append(toDraft, ri)
 		} else {
 			res.indexed++

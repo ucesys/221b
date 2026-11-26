@@ -36,6 +36,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - The console reads the bundled database's data claim's capacity at each start (new variable `DB_VOLUME_CLAIM`, set by the chart unless `database.bundled.storage.volumeSize` is), so an expansion counts from the next start (cmd-221b#13).
 
 - The knowledge search's embeddings now count in Spend and stop at the provider's limits and the total ones, and a provider without its credential is no longer asked (cmd-221b#9): see [docs/upgrading.md](docs/upgrading.md#0140-unreleased).
+- Long documents read before the upgrade are read again whole by their source's next run; uploaded ones cut by an earlier release are named in the log, to upload again (knowledge#13): see [docs/upgrading.md](docs/upgrading.md#0140-unreleased).
 
 ### Fixed
 
@@ -277,6 +278,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **Wiki pages keep following the items they were written from, whatever their trust** (KN-59, knowledge#8). Since web sites and S3 buckets became sources of normal trust, a changed item of theirs was excerpted without going to Mycroft even when a page Mycroft wrote under 0.13 drew on it, so the page kept its old text, was never marked stale (the item stayed seen) and still ranked twice as high as the item's fresh excerpt. A changed item a page draws on now goes to Mycroft for that page.
 - **Inventory proposals and the drift check no longer use hosts a source no longer lists** (KN-59, knowledge#15). The hosts of an item were learned again only when Mycroft drafted it, so an item read without it (normal or low trust) kept an older draft's list: a host deleted from the file was still proposed for the inventory and reported by the nightly drift check as listed but not answering. Such an item now forgets the hosts, as does a document first cut into sections, and proposals come from the items Mycroft was given.
 - **A sync that does not fit in the wiki's database store writes what fits and fails visibly** (DB-96, knowledge#12, knowledge-cut-20). Excerpts are no longer capped, and a sync wrote every excerpt with the manifest in one write: past the store's 256 MiB the whole write was refused, the manifest with it, the run still ended *succeeded*, and every later run read the whole source again and was refused again; an upload's text was also let go before the write, so it had to be uploaded again. A sync now writes what fits and the manifest, fails its run saying how many items were not kept, and reads those again at its next run, an upload's text held until its manifest is written.
+- **Long documents read before 0.14.0 are read again whole** (KN-53, knowledge#13). Up to 0.13 an excerpt kept the first 24 chunks (about 29 KB) of its item, and an unchanged item is not read again, so the rest of every long document read before the upgrade stayed unsearchable. Once, after the upgrade, the leader marks each such item to be read again by its source's next run, by section, without giving it to Mycroft again; uploaded documents, which cannot be read again, are named in the log.
 
 ### Security
 
