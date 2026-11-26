@@ -95,6 +95,18 @@ cat /tmp/err
 grep -q "pg_trgm could not be created in 221b: .*pg_trgm" /tmp/err && ! grep -q "vector could not" /tmp/err
 '
 
+# The deploy review, cut list 3: an extension made by an earlier image is
+# brought to the version this image ships (ALTER EXTENSION ... UPDATE),
+# so a newer pgvector or pg_trgm takes effect without anyone's hand.
+check "an extension of an earlier version is updated to the image's" "" '
+start_db || exit 1
+q "CREATE DATABASE \"221b\"" postgres && q "CREATE EXTENSION pg_trgm VERSION '"'1.3'"'" || exit 1
+/usr/local/bin/extensions.sh on_role_change primary 221b-db || exit 1
+want=$(q "SELECT default_version FROM pg_available_extensions WHERE name = '"'pg_trgm'"'")
+got=$(q "SELECT extversion FROM pg_extension WHERE extname = '"'pg_trgm'"'")
+[ "$got" = "$want" ] || { echo "pg_trgm is $got, the image ships $want"; exit 1; }
+'
+
 # The deploy review, finding 10: a primary that is not ready when Patroni
 # runs the script is tried again: extensions.sh waits for it, and Patroni
 # also runs it when the member restarts (on_restart).
