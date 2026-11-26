@@ -186,3 +186,49 @@ func TestEachChannelGetsItsOwnShape(t *testing.T) {
 		t.Errorf("webhook %+v", hookBody)
 	}
 }
+
+// A chat's card is titled by its command line, and an agent may title its
+// card by one: the channels are told neither, only what kind of change it
+// is (cards#4).
+func TestANotificationNeverCarriesACommandLine(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	w.st.opts.Secrets = &backup.MemorySecret{}
+	h := &hook{}
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	in := NotifyInput{Channels: []ChannelInput{{Channel: Channel{Kind: ChannelWebhook, Name: "ops", On: true}, URL: srv.URL + "/hook"}}}
+	if _, err := w.st.SaveNotifications(ctx, in, Person{Key: "root", Name: "Root"}); err != nil {
+		t.Fatal(err)
+	}
+	line := "kubectl annotate deployment web -n shop note=pg-prod.internal"
+	chat := Proposal{Agent: "sherlock", Source: Source{Kind: SourceChat, Label: "Asked by Pat in a chat on dev-1", SetBy: "Pat"}, Cluster: "dev-1", Title: line,
+		Actions: []Action{{Kind: KindKubectl, Args: map[string]any{"command": line}}}}
+	if _, err := w.st.ProposeFor(ctx, chat, Person{Key: "pat", Name: "Pat"}, "w1"); err != nil {
+		t.Fatal(err)
+	}
+	agent := restart("dev-1", "")
+	agent.Title = "kubectl scale deployment web --replicas=0 -n shop"
+	agent.Actions[0].Args["command"] = agent.Title
+	if _, err := w.st.Propose(ctx, agent); err != nil {
+		t.Fatal(err)
+	}
+	w.st.Wait()
+	got := h.got()
+	if len(got) != 2 {
+		t.Fatalf("%d messages: %v", len(got), got)
+	}
+	for _, body := range got {
+		for _, never := range []string{"annotate", "pg-prod", "note=", "scale deployment", "replicas"} {
+			if strings.Contains(body, never) {
+				t.Errorf("the message holds %q: %s", never, body)
+			}
+		}
+		if !strings.Contains(body, "1 kubectl command") || !strings.Contains(body, "dev-1") {
+			t.Errorf("the message does not say what it is: %s", body)
+		}
+	}
+	if !strings.Contains(got[0]+got[1], "Asked by Pat in a chat") {
+		t.Errorf("no message says the chat: %v", got)
+	}
+}

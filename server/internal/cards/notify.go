@@ -309,16 +309,55 @@ type summary struct {
 	Expires time.Time `json:"expires"`
 }
 
+// notifyTitle is a card's title as the channels are told it, never a
+// command (cards#4): a chat's card is titled by the line the person sent
+// to Watson, and an agent may title its card by one of its commands; such
+// a card is said by the kinds of its actions ("1 kubectl command").
+func notifyTitle(c Card) string {
+	title := clean(c.Title, MaxTitle)
+	command := c.Source.Kind == SourceChat || c.Requester != nil
+	for _, a := range c.Actions {
+		line, _ := a.Args["command"].(string)
+		if f := strings.Fields(line); (a.Kind == KindKubectl || a.Kind == KindHelm) && len(f) >= 2 && strings.Contains(strings.ToLower(title), strings.ToLower(f[0]+" "+f[1])) {
+			command = true
+		}
+	}
+	if !command {
+		return title
+	}
+	count := map[string]int{}
+	var kinds []string
+	for _, a := range c.Actions {
+		if count[a.Kind] == 0 {
+			kinds = append(kinds, a.Kind)
+		}
+		count[a.Kind]++
+	}
+	parts := make([]string, len(kinds))
+	for i, k := range kinds {
+		switch n := count[k]; {
+		case k != KindKubectl && k != KindHelm:
+			parts[i] = k
+		case n == 1:
+			parts[i] = "1 " + k + " command"
+		default:
+			parts[i] = fmt.Sprintf("%d %s commands", n, k)
+		}
+	}
+	return strings.Join(parts, " and ")
+}
+
 // messageFor is a card's announcement. The title and the source's label
-// were scrubbed when the card was stored, and are again here; nothing
-// else of the card is said.
+// were scrubbed when the card was stored, and are again here, and a title
+// that is a command is said by the card's kinds of action; nothing else
+// of the card is said.
 func (s *Store) messageFor(c Card, link string) message {
 	info, _ := s.opts.Cluster(c.Cluster)
 	cluster := info.Name
 	if cluster == "" {
 		cluster = c.Cluster
 	}
-	sum := summary{ID: c.ID, Title: clean(c.Title, MaxTitle), Cluster: cluster, Agent: s.agentName(c.Agent), Source: clean(c.Source.Label, MaxTitle), Needed: c.Needed, Expires: c.Expires}
+	sum := summary{ID: c.ID, Title: notifyTitle(c), Cluster: cluster, Agent: s.agentName(c.Agent), Source: clean(c.Source.Label, MaxTitle), Needed: c.Needed, Expires: c.Expires}
 	people := "1 approval"
 	if c.Needed > 1 {
 		people = fmt.Sprintf("%d people's approval", c.Needed)
