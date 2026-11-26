@@ -17,6 +17,7 @@ import threading
 import unittest
 import urllib.parse
 
+sys.dont_write_bytecode = True
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPT = os.path.join(ROOT, "hack", "knowledge-eval.py")
 SESSION = "fake-session-0123456789abcdef"
@@ -28,7 +29,7 @@ class Server:
     """An HTTP server on host:port 0; handler(method, path, headers, body)
     answers (status, headers, body). It keeps every request it got."""
 
-    def __init__(self, handler, host="127.0.0.1"):
+    def __init__(self, handler, host="127.0.0.1", tls=None):
         self.requests = []
         outer = self
 
@@ -57,7 +58,14 @@ class Server:
                     super().handle_error(request, client_address)
 
         self.httpd = Quiet((host, 0), Handler)
-        self.url = "http://%s:%d" % (host, self.httpd.server_address[1])
+        scheme = "http"
+        if tls:
+            import ssl
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(*tls)
+            self.httpd.socket = ctx.wrap_socket(self.httpd.socket, server_side=True)
+            scheme = "https"
+        self.url = "%s://%s:%d" % (scheme, host, self.httpd.server_address[1])
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
 
     def close(self):
@@ -98,7 +106,7 @@ class Console:
         self.evaluate = kw.get("evaluate")
         self.anonymous = kw.get("anonymous", False)
         self.batches = []
-        self.server = Server(self.handle)
+        self.server = Server(self.handle, tls=kw.get("tls"))
         self.url = self.server.url
 
     def page(self, status, error=""):
@@ -293,6 +301,29 @@ class KnowledgeEval(unittest.TestCase):
         q = self.write("bad.jsonl", '# a comment\n{"question": "q", "source": "s", "path": "p"}\n{"question": "q", "source": "s",}\n')
         p = self.run_script("http://127.0.0.1:9", q, env={"CONSOLE_COOKIE": SESSION})
         self.assertOneLine(p, "bad.jsonl:3:")
+
+    # hack#10: a private CA without keyUsage, as openssl req -x509 makes
+    # one, is taken on Python 3.13 too (VERIFY_X509_STRICT).
+    def test_a_private_ca_without_key_usage(self):
+        import shutil
+        if not shutil.which("openssl"):
+            self.skipTest("no openssl to make the certificates with")
+        d = self.tmp.name
+        conf = self.write("ca.cnf", "[req]\ndistinguished_name = dn\nx509_extensions = v3\nprompt = no\n[dn]\nCN = Fake CA\n"
+                          "[v3]\nbasicConstraints = critical, CA:TRUE\nsubjectKeyIdentifier = hash\n")
+        leaf = self.write("leaf.ext", "subjectAltName = IP:127.0.0.1\nauthorityKeyIdentifier = keyid\nsubjectKeyIdentifier = hash\n")
+        run = lambda *a: subprocess.run(["openssl", *a], cwd=d, check=True, capture_output=True)
+        run("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-config", conf, "-keyout", "ca.key", "-out", "ca.crt", "-days", "2")
+        run("req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=127.0.0.1", "-keyout", "leaf.key", "-out", "leaf.csr")
+        run("x509", "-req", "-in", "leaf.csr", "-CA", "ca.crt", "-CAkey", "ca.key", "-CAcreateserial", "-days", "2", "-extfile", leaf, "-out", "leaf.crt")
+        self.assertNotIn(b"Key Usage", run("x509", "-in", "ca.crt", "-noout", "-text").stdout)
+        c = self.console(tls=(os.path.join(d, "leaf.crt"), os.path.join(d, "leaf.key")))
+        p = self.run_script(c.url, env={"CONSOLE_COOKIE": SESSION, "CONSOLE_CA": os.path.join(d, "ca.crt")})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        # Without the CA the certificate is still refused.
+        p = self.run_script(c.url, env={"CONSOLE_COOKIE": SESSION})
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("CERTIFICATE_VERIFY_FAILED", p.stderr)
 
     def test_a_cookie_measures(self):
         c = self.console()

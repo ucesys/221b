@@ -114,6 +114,11 @@ class Console:
         self.base = base.rstrip("/")
         self.jar = http.cookiejar.CookieJar()
         ctx = ssl.create_default_context(cafile=os.environ.get("CONSOLE_CA") or None)
+        if os.environ.get("CONSOLE_CA"):
+            # Python 3.13 made the default context strict, which refuses a
+            # private CA without keyUsage (openssl req -x509 with the stock
+            # openssl.cnf makes one), where curl and browsers take it.
+            ctx.verify_flags &= ~ssl.VERIFY_X509_STRICT
         self.op = urllib.request.build_opener(NoRedirect, urllib.request.HTTPCookieProcessor(self.jar), urllib.request.HTTPSHandler(context=ctx))
         # What a browser sends on the console's own requests.
         self.headers = {"Origin": self.base, "Sec-Fetch-Site": "same-origin", "Referer": self.base + "/"}
