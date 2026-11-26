@@ -179,6 +179,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **The audit record of a card's Automation parameters names each node's change** (WC-12, cards-cut-3). It listed the fleet's values alone, though the card's plan and its apply changed per-node values too.
 
 - **A list of cases no longer gives its alerts a made-up time** (issues#11): each alert attached to a case in `GET /api/issues/v1/reports` read `"at":"0001-01-01T00:00:00Z"`. A list row names an alert by its cluster and key alone; the case itself gives when, by whom and why it was attached.
+- **A merged case keeps its conversation with Sherlock** (casework#1, CF-119): a merge closed the case as any close does, which deleted its conversation (and Housekeeping deleted it again later), though the target's history said it stays on the merged case. It now stays; only Sherlock's memory of it is let go.
 
 ### Security
 
