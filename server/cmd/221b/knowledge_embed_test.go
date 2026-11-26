@@ -13,15 +13,43 @@ import (
 
 	"github.com/ucesys/221b/server/internal/ai"
 	"github.com/ucesys/221b/server/internal/kv"
+	"github.com/ucesys/221b/server/internal/settings"
 	"github.com/ucesys/221b/server/internal/sherlock"
 )
+
+// embedSettings are the AI settings of embedWorld, in memory.
+type embedSettings struct {
+	mu sync.Mutex
+	sh settings.Sherlock
+}
+
+func (f *embedSettings) Current() settings.State {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	sh := f.sh
+	return settings.State{Settings: settings.Settings{Sherlock: &sh}}
+}
+
+func (f *embedSettings) UpdateSherlock(_ context.Context, sh settings.Sherlock) (settings.State, error) {
+	f.mu.Lock()
+	f.sh = sh
+	f.mu.Unlock()
+	return f.Current(), nil
+}
 
 // embedWorld is an AI service with an OpenAI-compatible provider "emb"
 // on a fake /embeddings endpoint, which keeps the texts it was sent.
 type embedWorld struct {
 	ai     *ai.Service
+	engine *sherlock.Service
 	mu     sync.Mutex
 	inputs []string
+}
+
+func (w *embedWorld) count() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return len(w.inputs)
 }
 
 func (w *embedWorld) sent() string {
@@ -59,7 +87,13 @@ func newEmbedWorld(t *testing.T) *embedWorld {
 	t.Cleanup(srv.Close)
 	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	w.ai = ai.New(ai.Options{Backend: &kv.Memory{}, Keys: sherlock.NewKeys(nil, "", nil), Logger: logger})
+	set := &embedSettings{sh: settings.Sherlock{Model: "claude-opus-5-5", DailyUSD: 20, MonthlyUSD: 200}}
+	w.ai = ai.New(ai.Options{Backend: &kv.Memory{}, Settings: set, Keys: sherlock.NewKeys(nil, "", nil), Logger: logger})
+	w.engine = sherlock.New(sherlock.Options{Logger: logger, Settings: func() sherlock.Settings {
+		sh := set.Current().SherlockOrDefault()
+		return sherlock.Settings{Model: sh.Model, Caps: sherlock.Caps{DailyUSD: sh.DailyUSD, MonthlyUSD: sh.MonthlyUSD}}
+	}})
+	w.ai.SetEngine(w.engine)
 	if err := w.ai.SaveProvider(ctx, ai.Provider{ID: "emb", Name: "Embedder", Provider: sherlock.Provider{Kind: sherlock.KindOpenAI, Endpoint: srv.URL + "/v1"}, Model: "chat-1"}, true); err != nil {
 		t.Fatal(err)
 	}
@@ -85,5 +119,47 @@ func TestEmbeddingsAreScrubbed(t *testing.T) {
 	}
 	if !strings.Contains(got, "fails with 401") || !strings.Contains(got, "was rotated") {
 		t.Fatalf("the texts were not sent:\n%s", got)
+	}
+}
+
+// cmd-221b#9: embeddings are counted in Spend, on their provider's
+// share, and stopped by its limits and by the total ones, as the agents'
+// calls are; a provider that cannot be used is not called.
+func TestEmbeddingsAreCountedAndKeepToTheLimits(t *testing.T) {
+	w := newEmbedWorld(t)
+	ctx := context.Background()
+	e := knowledgeEmbedder{w.ai}
+	// Two texts of 1,000 tokens each at text-embedding-3-small's $0.02
+	// a million.
+	if _, err := e.Embed(ctx, "emb", "text-embedding-3-small", []string{"a", "b"}); err != nil {
+		t.Fatal(err)
+	}
+	sp := w.engine.Ledger().Now(ctx)
+	if got := sp.Providers["emb"].DayUSD; got < 0.0000399 || got > 0.0000401 || sp.DayUSD != got {
+		t.Fatalf("the embeddings' spend: %+v", sp)
+	}
+	// The provider's daily limit reached: no request, and why.
+	if err := w.ai.SetLimits(ctx, ai.Limits{DailyUSD: 20, MonthlyUSD: 200, Providers: map[string]sherlock.Caps{"emb": {DailyUSD: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	w.engine.Ledger().AddFor(ctx, "", "emb", 1.5, false)
+	before := w.count()
+	if _, err := e.Embed(ctx, "emb", "text-embedding-3-small", []string{"c"}); err == nil || !strings.Contains(err.Error(), "limit") {
+		t.Fatalf("past the provider's limit: %v", err)
+	}
+	if w.count() != before {
+		t.Fatal("the provider was asked past its limit")
+	}
+	// A provider without its credential is not called.
+	p, _ := w.ai.ProviderOf(ctx, "emb")
+	p.ID, p.Name = "nokey", "No key"
+	if err := w.ai.SaveProvider(ctx, p, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Embed(ctx, "nokey", "text-embedding-3-small", []string{"d"}); err == nil || !strings.Contains(err.Error(), "credential") {
+		t.Fatalf("a provider without its credential: %v", err)
+	}
+	if w.count() != before {
+		t.Fatal("a provider without its credential was asked")
 	}
 }

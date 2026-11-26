@@ -2,7 +2,10 @@ package ai
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"math"
+	"strings"
 
 	"github.com/ucesys/221b/server/internal/scrub"
 	"github.com/ucesys/221b/server/internal/sherlock"
@@ -10,11 +13,45 @@ import (
 
 // Embeddings for the knowledge search (KN-55): its passages and every
 // search's query, embedded by a model of an OpenAI-compatible provider of
-// Administration › AI. They go to the provider as the agents' text does:
+// Administration › AI. They go to the provider as the agents' calls do:
 // scrubbed first (cmd-221b#8), so a token a person pastes into Mycroft's
-// search never reaches a third-party endpoint.
+// search never reaches a third-party endpoint; refused when the provider
+// cannot be used or a limit is reached, and counted in Spend, on the
+// provider's share (cmd-221b#9).
 
-// Embed embeds texts with a model of the provider id, in order.
+// embeddingPrices are the listed embedding models' prices, in US dollars
+// per million tokens; dearestEmbedding is the highest, at which a model
+// not listed counts on a provider with no prices of its own.
+var embeddingPrices = map[string]float64{
+	"text-embedding-3-small": 0.02,
+	"text-embedding-3-large": 0.13,
+	"text-embedding-ada-002": 0.10,
+}
+
+const dearestEmbedding = 0.13
+
+// embeddingPrice is what a million tokens of an embedding model cost, as
+// the spend counts them: a listed model's price (also when a gateway
+// names it "openai/…"); else the provider's input price, when it sets
+// one; else the dearest listed embedding model's.
+func embeddingPrice(model string, p Provider) float64 {
+	m := strings.ToLower(strings.TrimSpace(model))
+	if i := strings.LastIndex(m, "/"); i >= 0 {
+		m = m[i+1:]
+	}
+	if v, ok := embeddingPrices[m]; ok {
+		return v
+	}
+	if p.PriceIn > 0 {
+		return p.PriceIn
+	}
+	return dearestEmbedding
+}
+
+// Embed embeds texts with a model of the provider id, in order. The
+// provider must be OpenAI-compatible and usable, and neither the total
+// limits nor its own reached; what the call cost is counted on its share
+// of the spend.
 func (s *Service) Embed(ctx context.Context, id, model string, texts []string) ([][]float32, error) {
 	snap := s.read(ctx)
 	if id == "" {
@@ -27,10 +64,26 @@ func (s *Service) Embed(ctx context.Context, id, model string, texts []string) (
 	if p.Provider.Kind != sherlock.KindOpenAI {
 		return nil, fmt.Errorf("%s is not an OpenAI-compatible provider", p.Name)
 	}
+	if why := s.usable(p); why != "" {
+		return nil, errors.New(why)
+	}
+	if s.engine != nil {
+		if err := s.engine.CapsErr(ctx, &sherlock.Agent{Provider: p.ID, ProviderName: p.Name, ProviderCaps: snap.providers.Limits[p.ID]}); err != nil {
+			return nil, fmt.Errorf("the embeddings are not asked: %w", err)
+		}
+	}
 	secrets := s.allSecrets(snap)
 	sent := make([]string, len(texts))
 	for i, t := range texts {
 		sent[i] = scrub.Known(scrub.Text(t), secrets)
 	}
-	return s.Client(p.ID).Embed(ctx, model, sent)
+	vecs, u, err := s.Client(p.ID).EmbedMeasured(ctx, model, sent)
+	if s.engine != nil && u.InputTokens > 0 {
+		cost := math.Round(float64(u.InputTokens)*embeddingPrice(model, p)) / 1e6
+		s.engine.Ledger().AddFor(context.Background(), "", p.ID, cost, false)
+		if serr := s.engine.Ledger().Save(context.Background()); serr != nil {
+			s.opts.Logger.Warn("saving the spend of the knowledge search's embeddings failed", "err", serr)
+		}
+	}
+	return vecs, err
 }

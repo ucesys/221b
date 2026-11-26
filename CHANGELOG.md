@@ -35,6 +35,8 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - Schema step `0058` (and `0057`, reserved for the knowledge step and empty) makes this release's AI and knowledge settings survive a rollback to 0.13.0: Model Auto is a mark of its own with the model left empty, the default provider's chosen models no longer hang from its row, and a knowledge source written again by 0.13.0 keeps its index and its index settings (db#1, db#3, db#4, db-cut-2). Two unread indexes go (db-cut-4).
 - The console reads the bundled database's data claim's capacity at each start (new variable `DB_VOLUME_CLAIM`, set by the chart unless `database.bundled.storage.volumeSize` is), so an expansion counts from the next start (cmd-221b#13).
 
+- The knowledge search's embeddings now count in Spend and stop at the provider's limits and the total ones, and a provider without its credential is no longer asked (cmd-221b#9): see [docs/upgrading.md](docs/upgrading.md#0140-unreleased).
+
 ### Fixed
 
 - **A test case's credential check finds a password in an HTTP Basic header** (AI-49, scrub#1): `Authorization: Basic <base64 of user:password>` passed the check; a Basic value that decodes to `user:password` with a password that is not a placeholder now fails it.
@@ -257,6 +259,8 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **The Star us on GitHub dialog matches the installers as sign-in matches the administrators** (CU-21, cmd-221b#10): a SuperAdmin made in the console whose name Unicode-folds to one of `auth.admins` (the Kelvin sign for k) was taken for an installer, shown the dialog and allowed *Never show this again*. The match is now ASCII case alone, as sign-in's.
 - **The default local-mode install no longer warns at every start that its accounts file names no account** (RB-26, cmd-221b#12): the chart always renders `auth.local.users: []`, and the accounts come from the first-run page. In local mode this is said at Info; LDAP's break-glass file that names none is still warned of.
 - **The 80 % database warning follows the data claim's size from the next start** (KN-58, cmd-221b#13, deploy#2's console side): the console reads the capacity the cluster reports for the bundled database's claim at each start, so an expansion counts before the next upgrade; and a mistyped size (`500m`, one byte, made the warning permanent; `-10Gi` a negative size; `100E` none) is now not known, and logged.
+
+- **The knowledge search's embeddings count in Spend and keep to the limits** (KN-55, cmd-221b#9). Embedding the passages and each search's query checked only that the provider was OpenAI-compatible: none of it showed in Spend or counted toward the provider's daily or monthly limit, and a provider without its credential was called anyway. Each request is now refused while the provider cannot be used or a limit is reached, and counted on the provider's share of Spend.
 
 ### Security
 
