@@ -169,6 +169,9 @@ type APIError struct {
 	// Provider names who answered, for the message: "the Claude API" when
 	// empty.
 	Provider string
+	// kwargsRefused says an OpenAI-compatible server refused the chat
+	// template's arguments it was sent (sherlock#7).
+	kwargsRefused bool
 }
 
 func (e *APIError) Error() string {

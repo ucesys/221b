@@ -215,6 +215,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **A request's body is no longer parsed for a log line that is not written** (AI-55, sherlock-cut-4): the effort of every request to a model was read from its body for the Debug line even at the default log level.
 - **A completion's request is logged with its agent** (AI-55, sherlock-cut-2): a Wiki sync's calls to Mycroft and a test's grading were logged with `agent=""`.
 - **Auto's classifier's and the embeddings' requests are logged** (AI-55, sherlock-cut-3): they were the only requests to a model with no Debug line.
+- **An effort on an OpenAI-compatible provider no longer breaks strict APIs** (AI-43, sherlock#7). `chat_template_kwargs` (vLLM's and SGLang's) went to every host but `api.openai.com` and `*.openai.azure.com`: Vertex AI's endpoint for Gemini, Azure AI Services and Foundry, OpenAI addressed with `:443`, and Mistral refused every request of an agent with an effort set. Those APIs are now sent none, and any other server that refuses it is asked again at once without it and sent no effort after.
 
 ### Security
 

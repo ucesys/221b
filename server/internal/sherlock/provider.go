@@ -269,8 +269,26 @@ type Client struct {
 
 	mu      sync.Mutex
 	clients map[string]*http.Client
+	// noKwargs are the endpoints that refused the chat template's
+	// arguments (sherlock#7).
+	noKwargs map[string]bool
 	aws     *awsCreds
 	google  *googleToken
+}
+
+func (c *Client) refusesKwargs(endpoint string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.noKwargs[endpoint]
+}
+
+func (c *Client) refuseKwargs(endpoint string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.noKwargs == nil {
+		c.noKwargs = map[string]bool{}
+	}
+	c.noKwargs[endpoint] = true
 }
 
 func (c *Client) logger() *slog.Logger {
@@ -389,9 +407,21 @@ func (c *Client) Stream(ctx context.Context, req Request, onDelta func(Delta)) (
 	if wait <= 0 {
 		wait = time.Second
 	}
+	// A server that refused the chat template's arguments is sent no
+	// effort again: they are all an OpenAI-compatible server is told of it
+	// (sherlock#7).
+	if p.Kind == KindOpenAI && c.refusesKwargs(p.Endpoint) {
+		req = withoutEffort(req)
+	}
 	for attempt := 0; ; attempt++ {
 		resp, started, err := c.once(ctx, p, req, onDelta)
 		var ae *APIError
+		if err != nil && !started && errors.As(err, &ae) && ae.kwargsRefused && p.Kind == KindOpenAI {
+			c.logger().Warn("the provider refuses the chat template's arguments: its requests are sent no effort", "provider", p.Name())
+			c.refuseKwargs(p.Endpoint)
+			req = withoutEffort(req)
+			continue
+		}
 		if err != nil && !started && attempt < c.Retries && errors.As(err, &ae) && ae.Retryable() {
 			select {
 			case <-ctx.Done():
@@ -480,6 +510,8 @@ func (c *Client) once(ctx context.Context, p Provider, req Request, onDelta func
 		b, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
 		e := apiError(res.StatusCode, b)
 		e.Provider = p.Name()
+		e.kwargsRefused = p.Kind == KindOpenAI && (res.StatusCode == http.StatusBadRequest || res.StatusCode == http.StatusUnprocessableEntity) &&
+			bytes.Contains(body, []byte(`"chat_template_kwargs"`)) && bytes.Contains(b, []byte("chat_template_kwargs"))
 		return Response{}, false, e
 	}
 	out, started, err := read(res.Body, onDelta)

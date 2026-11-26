@@ -221,17 +221,51 @@ func claudeEffort(req Request, perMessage bool) Request {
 // openAIThinking is what an OpenAI-compatible server is told of the
 // effort: enable_thinking off at low and on above, in the chat template's
 // arguments that vLLM and SGLang read; nothing when no effort is set, and
-// nothing to OpenAI's own API and Azure's, which refuse arguments they do
-// not know.
+// nothing to the APIs known to refuse arguments they do not know
+// (strictAPI). A server that refuses it anyway is asked again without it
+// (Client.Stream, sherlock#7).
 func openAIThinking(base string, req Request) (map[string]any, bool) {
 	e := EffortInForce(req)
-	if e == "" || !slices.Contains(effortLevels, e) {
-		return nil, false
-	}
-	if u, err := url.Parse(base); err == nil && (u.Host == "api.openai.com" || strings.HasSuffix(u.Host, ".openai.azure.com")) {
+	if e == "" || !slices.Contains(effortLevels, e) || strictAPI(base) {
 		return nil, false
 	}
 	return map[string]any{"enable_thinking": e != "low"}, true
+}
+
+// openAIOwn says an endpoint is OpenAI's own API or Azure's (Azure OpenAI,
+// Azure AI Services, Foundry), on any port: they take
+// max_completion_tokens, and refuse arguments they do not know.
+func openAIOwn(base string) bool {
+	u, err := url.Parse(base)
+	if err != nil {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	return h == "api.openai.com" || strings.HasSuffix(h, ".openai.azure.com") || strings.HasSuffix(h, ".cognitiveservices.azure.com") ||
+		strings.HasSuffix(h, ".services.ai.azure.com")
+}
+
+// strictAPI says an endpoint is an API known to refuse a request argument
+// it does not know: OpenAI's and Azure's, Google's (Vertex AI's
+// OpenAI-compatible endpoint for its other models) and Mistral's.
+func strictAPI(base string) bool {
+	if openAIOwn(base) {
+		return true
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	return h == "googleapis.com" || strings.HasSuffix(h, ".googleapis.com") || h == "api.mistral.ai"
+}
+
+// withoutEffort is a request with no effort, at the top level or in its
+// messages.
+func withoutEffort(req Request) Request {
+	req.OutputConfig = nil
+	req.Messages = withoutEffortMessages(req.Messages)
+	return req
 }
 
 // ChooseOne asks an OpenAI-compatible model for one word of choices (the

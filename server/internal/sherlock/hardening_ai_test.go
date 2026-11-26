@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -203,5 +204,51 @@ func TestTheClassifiersAndEmbeddingsRequestsAreLogged(t *testing.T) {
 	}
 	if strings.Contains(log.String(), "secret") {
 		t.Fatalf("the log carries a text or the key:\n%s", log.String())
+	}
+}
+
+// sherlock#7: the chat template's enable_thinking, which vLLM and SGLang
+// read, is not sent to the APIs known to refuse an argument they do not
+// know (OpenAI's on any port, Azure's, Google's, Mistral's), and a server
+// that refuses it anyway is asked again without it, once, and not sent
+// it again.
+func TestEnableThinkingGoesOnlyWhereItIsTaken(t *testing.T) {
+	high := Request{OutputConfig: &OutputConfig{Effort: "high"}}
+	for _, base := range []string{"https://api.openai.com:443/v1", "https://x.openai.azure.com/openai", "https://x.cognitiveservices.azure.com/openai",
+		"https://x.services.ai.azure.com/models", "https://us-east5-aiplatform.googleapis.com/v1/projects/p/locations/l/endpoints/openapi", "https://api.mistral.ai/v1"} {
+		if _, ok := openAIThinking(base, high); ok {
+			t.Errorf("%s was sent enable_thinking", base)
+		}
+	}
+	if _, ok := openAIThinking("https://vllm.example.com/v1", high); !ok {
+		t.Fatal("an in-house vLLM was not sent enable_thinking")
+	}
+	var mu sync.Mutex
+	var kwargs []bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		has := bytes.Contains(b, []byte("chat_template_kwargs"))
+		mu.Lock()
+		kwargs = append(kwargs, has)
+		mu.Unlock()
+		if has {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			w.Write([]byte(`{"detail":[{"type":"extra_forbidden","loc":["body","chat_template_kwargs"],"msg":"Extra inputs are not permitted"}]}`))
+			return
+		}
+		w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))
+	}))
+	t.Cleanup(srv.Close)
+	c := &Client{Key: func() string { return "k" }, Provider: func() Provider { return Provider{Kind: KindOpenAI, Endpoint: srv.URL + "/v1"} }}
+	req := Request{Model: "m", MaxTokens: 100, Messages: []Message{{Role: "user", Content: []Block{{Type: "text", Text: "hi"}}}}, OutputConfig: &OutputConfig{Effort: "high"}}
+	for i := 0; i < 2; i++ {
+		if _, err := c.Stream(context.Background(), req, nil); err != nil {
+			t.Fatalf("request %d: %v", i, err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(kwargs) != 3 || !kwargs[0] || kwargs[1] || kwargs[2] {
+		t.Fatalf("chat_template_kwargs sent: %v", kwargs)
 	}
 }
