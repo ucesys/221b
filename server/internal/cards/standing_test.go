@@ -82,21 +82,48 @@ func TestWhatAStandingApprovalCovers(t *testing.T) {
 	st := restartClass()
 	st.Namespaces = []string{"shop"}
 	for line, want := range map[string]bool{
-		"kubectl rollout restart deployment web -n shop":         true,
-		"kubectl -n shop rollout restart deployment web":         true,
-		"kubectl delete pod web-7f9 --namespace=shop":            true,
-		"kubectl rollout restart deployment web -n payments":     false,
-		"kubectl rollout undo deployment web -n shop":            false,
-		"kubectl delete deployment web -n shop":                  false,
-		"helm rollback shop 3 -n shop":                           false,
-		"kubectl rollout restart deployment web":                 false,
-		"kubectl rollout restart deployment web -n shop --force": true,
+		"kubectl rollout restart deployment web -n shop":            true,
+		"kubectl -n shop rollout restart deployment web":            true,
+		"kubectl delete pod web-7f9 --namespace=shop":               true,
+		"kubectl rollout restart deployment web -n payments":        false,
+		"kubectl rollout undo deployment web -n shop":               false,
+		"kubectl delete deployment web -n shop":                     false,
+		"helm rollback shop 3 -n shop":                              false,
+		"kubectl rollout restart deployment web":                    false,
+		"kubectl rollout restart deployment web -n shop -l app=web": true,
+		// As Watson reads the line (cards#1): the last -n counts, a
+		// value flag's value is no word of the class, and a line Watson
+		// refuses is covered by nothing.
+		"kubectl rollout restart deployment/web -n shop -n payments": false,
+		"kubectl -n payments rollout restart deployment web -n shop": true,
+		`kubectl delete -n shop -n\ pod namespace payments`:          false,
+		"kubectl delete -l pod namespace payments -n shop":           false,
+		"kubectl delete -lpod namespace payments -n shop":            false,
+		"kubectl rollout restart deployment web -n shop --force":     false,
+		"kubectl delete pod web-7f9 -nshop":                          true,
 	} {
 		a := Action{Kind: KindKubectl, Args: map[string]any{"command": line}}
 		if strings.HasPrefix(line, "helm") {
 			a.Kind = KindHelm
 		}
 		if got := st.covers(a); got != want {
+			t.Errorf("%s: %v", line, got)
+		}
+	}
+	// Limited to namespaces, it covers nothing outside every namespace:
+	// a namespace, a node (cards#1).
+	wide := Standing{On: true, Clusters: []string{"dev-1"}, Actions: []string{"kubectl delete", "kubectl drain", "kubectl label"}, Namespaces: []string{"shop"}, PerHour: 1}
+	for line, want := range map[string]bool{
+		"kubectl delete pod web-7f9 -n shop":                                 true,
+		"kubectl delete namespace payments -n shop":                          false,
+		"kubectl delete ns shop -n shop":                                     false,
+		"kubectl drain node-3 --ignore-daemonsets -n shop":                   false,
+		"kubectl label nodes node-3 pool=gpu -n shop":                        false,
+		"kubectl label node/node-3 pool=gpu -n shop":                         false,
+		"kubectl label deployment web tier=front -n shop":                    true,
+		"kubectl label clusterroles.rbac.authorization.k8s.io x a=b -n shop": false,
+	} {
+		if got := wide.covers(Action{Kind: KindKubectl, Args: map[string]any{"command": line}}); got != want {
 			t.Errorf("%s: %v", line, got)
 		}
 	}

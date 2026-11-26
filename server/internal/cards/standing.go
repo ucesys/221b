@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ucesys/221b/server/internal/audit"
+	"github.com/ucesys/221b/server/internal/watson"
 )
 
 // Standing approvals (ADR-102): a SuperAdmin approves a narrow class of
@@ -200,20 +201,36 @@ func (s *Store) recordStanding(st Standing, by Person, outcome, detail string) {
 	s.opts.Audit.Record(audit.Event{Time: s.now(), Action: audit.ActionCardStanding, Who: audit.Who{Subject: by.Key, Name: by.Name}, Target: "standing approval " + st.Name, Outcome: outcome, Detail: detail})
 }
 
-// namespaceOf is the namespace a kubectl or helm command line names, or
-// "default".
-func namespaceOf(fields []string) string {
-	for i, f := range fields {
-		switch {
-		case (f == "-n" || f == "--namespace") && i+1 < len(fields):
-			return fields[i+1]
-		case strings.HasPrefix(f, "--namespace="):
-			return strings.TrimPrefix(f, "--namespace=")
-		case strings.HasPrefix(f, "-n") && len(f) > 2:
-			return f[2:]
-		}
+// clusterWide are the commands and kinds outside every namespace: what a
+// standing approval limited to namespaces never covers (cards#1).
+var (
+	clusterWideVerbs = map[string]bool{"cordon": true, "uncordon": true, "drain": true, "taint": true}
+	clusterWideKinds = map[string]bool{"namespace": true, "namespaces": true, "ns": true, "node": true, "nodes": true, "no": true,
+		"persistentvolume": true, "persistentvolumes": true, "pv": true, "clusterrole": true, "clusterroles": true,
+		"clusterrolebinding": true, "clusterrolebindings": true, "storageclass": true, "storageclasses": true, "sc": true,
+		"customresourcedefinition": true, "customresourcedefinitions": true, "crd": true, "crds": true,
+		"priorityclass": true, "priorityclasses": true, "pc": true, "ingressclass": true, "ingressclasses": true,
+		"runtimeclass": true, "runtimeclasses": true, "mutatingwebhookconfiguration": true, "mutatingwebhookconfigurations": true,
+		"validatingwebhookconfiguration": true, "validatingwebhookconfigurations": true, "apiservice": true, "apiservices": true,
+		"csidriver": true, "csidrivers": true, "csinode": true, "csinodes": true, "volumeattachment": true, "volumeattachments": true}
+)
+
+// clusterWide says whether a command acts outside every namespace: on
+// nodes, or on a kind that has no namespace (its first argument, TYPE or
+// TYPE/NAME, its group left out).
+func clusterWide(c *watson.Command) bool {
+	if c.Tool != KindKubectl {
+		return false
 	}
-	return "default"
+	if len(c.Verb) > 0 && clusterWideVerbs[c.Verb[0]] {
+		return true
+	}
+	if len(c.Positionals) == 0 {
+		return false
+	}
+	kind, _, _ := strings.Cut(strings.ToLower(c.Positionals[0]), "/")
+	kind, _, _ = strings.Cut(kind, ".")
+	return clusterWideKinds[kind]
 }
 
 // Matches says whether a standing approval covers a card, and why not.
@@ -240,31 +257,31 @@ func (st Standing) Matches(c Card, info ClusterInfo) (bool, string) {
 	return true, ""
 }
 
-// covers says whether one action is of a class the approval names.
+// covers says whether one action is of a class the approval names. The
+// line is read as Watson reads it, which is what runs (cards#1): its
+// namespace is the last -n, quotes and escapes are undone, and a flag's
+// value is no word of the class; a line Watson refuses is covered by
+// nothing.
 func (st Standing) covers(a Action) bool {
 	if a.Kind != KindKubectl && a.Kind != KindHelm {
 		return slices.Contains(st.Actions, a.Kind)
 	}
 	line, _ := a.Args["command"].(string)
-	fields := strings.Fields(line)
-	if len(fields) == 0 || fields[0] != a.Kind {
+	cmd, err := watson.Parse(line)
+	if err != nil || cmd.Tool != a.Kind {
 		return false
 	}
-	if len(st.Namespaces) > 0 && !slices.Contains(st.Namespaces, namespaceOf(fields)) {
-		return false
+	if len(st.Namespaces) > 0 {
+		ns := cmd.Namespace
+		if ns == "" {
+			ns = "default"
+		}
+		if cmd.Has("all-namespaces") || clusterWide(cmd) || !slices.Contains(st.Namespaces, ns) {
+			return false
+		}
 	}
 	// The command's words, flags left out, must start with the class's.
-	var words []string
-	for i := 0; i < len(fields); i++ {
-		f := fields[i]
-		if f == "-n" || f == "--namespace" {
-			i++
-			continue
-		}
-		if !strings.HasPrefix(f, "-") {
-			words = append(words, f)
-		}
-	}
+	words := append(append([]string{cmd.Tool}, cmd.Verb...), cmd.Positionals...)
 	for _, class := range st.Actions {
 		want := strings.Fields(class)
 		if len(want) >= 2 && len(words) >= len(want) && slices.Equal(words[:len(want)], want) {
