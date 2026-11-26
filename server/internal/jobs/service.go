@@ -756,6 +756,22 @@ func (s *Service) view(ctx context.Context, rec jobsRecord, runs []Run, j Job, k
 	return v
 }
 
+// AgentReady says whether a job's agent can answer now, for a run a
+// person starts outside Run now (a case's "Analyze again", jobs#11):
+// nil, or why not in the words of agentReady (ErrNoAgent), or
+// ErrNotFound for no such job.
+func (s *Service) AgentReady(ctx context.Context, id string) error {
+	rec, err := s.loadJobs(ctx)
+	if err != nil {
+		return err
+	}
+	j, k, ok := s.job(rec, id)
+	if !ok {
+		return fmt.Errorf("%w: there is no job %q", ErrNotFound, id)
+	}
+	return s.agentReady(ctx, j, k)
+}
+
 // agentReady refuses a run asked by hand of a job whose agent cannot
 // answer now (JB-25): turned off, or with a provider that cannot. Nothing
 // is recorded; the error says why and what to do. Scheduled and event

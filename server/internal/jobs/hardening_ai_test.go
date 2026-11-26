@@ -137,3 +137,23 @@ func TestARunWaitsForTheAgentsAtStartUp(t *testing.T) {
 		t.Fatalf("with no agents: %v", err)
 	}
 }
+
+// jobs#11: what a person starts outside Run now (a case's "Analyze
+// again") can ask first whether the job's agent can answer, as Run now
+// does (JB-25): AgentReady refuses with why while it is off.
+func TestAgentReadySaysWhenAJobsAgentIsOff(t *testing.T) {
+	w := setup(t)
+	agents := &checkingAgents{fakeAgents: w.agents, off: map[string]string{"auditor": "the Auditor is off"}}
+	w.s.SetAgents(agents)
+	ctx := context.Background()
+	if err := w.s.AgentReady(ctx, "test"); !errors.Is(err, ErrNoAgent) || !strings.Contains(err.Error(), "off") {
+		t.Fatalf("the Auditor off: %v", err)
+	}
+	delete(agents.off, "auditor")
+	if err := w.s.AgentReady(ctx, "test"); err != nil {
+		t.Fatalf("the Auditor on: %v", err)
+	}
+	if err := w.s.AgentReady(ctx, "no-such-job"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("no job: %v", err)
+	}
+}
