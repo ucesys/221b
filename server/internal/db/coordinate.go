@@ -149,9 +149,13 @@ func (d *DB) call(topic string) {
 	}
 }
 
-// Listen hears the notices until ctx ends, on one direct connection it
-// opens again whenever it drops.
+// Listen hears the notices until ctx ends or the handle is closed, on one
+// direct connection it opens again whenever it drops. Close does not wait
+// for ctx: the listener gives its connection back when Close is called, so
+// a start that fails after the database opened ends at once (db#9).
 func (d *DB) Listen(ctx context.Context) {
+	ctx, cancel := d.untilClosed(ctx)
+	defer cancel()
 	wait := time.Second
 	for ctx.Err() == nil {
 		if !d.Health().Available {

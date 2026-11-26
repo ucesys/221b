@@ -291,7 +291,23 @@ func (d *DB) password(ctx context.Context, cc *pgx.ConnConfig) error {
 	return nil
 }
 
-// Close ends every connection.
+// untilClosed is ctx, ended also when the handle is closed: what runs for
+// as long as the console does (the listener, the watch) holds no connection
+// Close would wait for.
+func (d *DB) untilClosed(ctx context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	go func() {
+		select {
+		case <-d.done:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, cancel
+}
+
+// Close ends every connection. It does not wait for the listener or the
+// watch (untilClosed), only for the calls under way.
 func (d *DB) Close() {
 	d.mu.Lock()
 	if !d.closed {
@@ -428,6 +444,8 @@ func (d *DB) set(ok bool, why, detail string) {
 // a call left waiting with no time of its own is ended. While the database
 // is away the probe asks, by itself (away.go).
 func (d *DB) Watch(ctx context.Context, every time.Duration) {
+	ctx, cancel := d.untilClosed(ctx)
+	defer cancel()
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {

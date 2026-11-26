@@ -282,7 +282,14 @@ func serve(parent context.Context, args []string, h *hooks) error {
 	if err := w.wireDatabase(ctx); err != nil {
 		return err
 	}
-	defer w.database.Close()
+	// The start's own goroutines end first (stop), then the connections: a
+	// start that fails from here on returns its error at once, not after
+	// the startup probe gave up on a console that waits for its listener
+	// (db#9).
+	defer func() {
+		stop()
+		w.database.Close()
+	}()
 	if err := w.wireAuth(ctx); err != nil {
 		return err
 	}

@@ -236,6 +236,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **A fixed effort is no longer shown as Auto's pick, and an Auto model's reason is kept** (AI-48, jobs#3): an agent with a fixed effort and the model on Auto showed its runs as *High · Auto: a schedule, an audit*, and one at the model's default effort kept no reason for the model Auto picked. A run now keeps the effort's pick only when Auto picked the effort, and the model's reason apart (`modelPickWhy`).
 - **Analyze again is refused while the case analysis job's agent is off** (jobs#11): it said the analysis started, then the run failed. It now answers why, as Run now does (JB-25).
 - **A console that stops waits for an approved card's action under way** (cards#12), as it waits for Sherlock's answers and Watson's commands, so the card's result and its audit record are written before the audit log closes.
+- **A start that fails after the database opened ends at once, with its error** (DB-02, db#9): a bad `-sherlock-provider`, an OIDC or LDAP setting `auth` refuses, or a port in use left the console hung, with its error unprinted, until the startup probe killed it about 7.5 minutes later, at every restart. Closing the database waited for the listener, which held a connection until the start's context ended; the listener and the watch now end when the database is closed, and the start's context ends before it.
 
 ### Security
 
