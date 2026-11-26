@@ -1183,6 +1183,15 @@ func (s *Service) Analyze(ctx context.Context, id string, c Caller) (View, error
 	if s.o.Jobs == nil || !s.o.Jobs.On(ctx, jobs.KindCase, s.event(info, false)) {
 		return View{}, fmt.Errorf("%w: turn the case analysis job on in AIOps › Jobs (it must cover %s)", ErrOff, v.Cluster)
 	}
+	// Its agent must be able to answer now (jobs#11): a run asked of an
+	// agent that is off only fails after this has said it started.
+	if r, ok := s.o.Jobs.(interface {
+		AgentReady(ctx context.Context, id string) error
+	}); ok {
+		if err := r.AgentReady(ctx, jobs.KindCase); err != nil {
+			return View{}, fmt.Errorf("%w: %s", ErrOff, err.Error())
+		}
+	}
 	s.note(ctx, n, Event{At: s.now(), What: "Asked the case analysis job to analyze it again", By: c.actor()})
 	s.record(audit.Event{Action: ActionAnalyze, Who: who(c.Person), Cluster: v.Cluster, Target: caseID(n), From: c.From, Outcome: audit.OutcomeOK, Detail: fmt.Sprintf("case %s: its analysis started again", caseID(n))})
 	s.startAnalysis(ctx, n, c.actor())

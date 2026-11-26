@@ -31,6 +31,17 @@ type fakeAgents struct {
 	// answer is the analysis's block; draft the RCA draft's.
 	answer string
 	draft  string
+	// off says the agent is turned off (jobs.AgentChecker).
+	off bool
+}
+
+func (f *fakeAgents) Available(context.Context, string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.off {
+		return jobs.ErrAgentOff
+	}
+	return nil
 }
 
 func (f *fakeAgents) Run(_ context.Context, req jobs.AgentRequest) jobs.AgentResult {
