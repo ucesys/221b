@@ -50,3 +50,37 @@ func TestANodeCaseTakesNoPodAlertOnceTheNodeIsBack(t *testing.T) {
 	}
 }
 
+
+// A node alert a diagnosis concluded on (CF-82: put to sleep by its power
+// manager, acknowledged by the job) opens no P0 node case through one of
+// its pods (casework#5): the pod keeps its own case, as before CF-117.
+func TestAConcludedNodeAlertOpensNoNodeCaseThroughItsPods(t *testing.T) {
+	w := setup(t)
+	node := nodeUnknown("r620-worker")
+	node.JobAck = true
+	list := []jobs.Alert{node, podUnknown("kube-system", "canal-x", "r620-worker")}
+	w.watch(&list, 16)
+	if got := w.openAbout(t, "Node/r620-worker", "node:prod/r620-worker"); len(got) != 0 {
+		t.Fatalf("a case for the concluded node: %+v", got)
+	}
+	if own := w.openAbout(t, "kube-system/Pod/canal-x", ""); len(own) != 1 {
+		t.Fatalf("the pod's own case: %+v", w.openLines(t))
+	}
+}
+
+// A pod's alert a diagnosis concluded on is not attached to its node's
+// case when the case opens (casework#5).
+func TestAConcludedPodIsNotAttachedToItsNodesCase(t *testing.T) {
+	w := setup(t)
+	done := podUnknown("shop", "app-2", "r620-worker")
+	done.JobAck = true
+	list := []jobs.Alert{nodeUnknown("r620-worker"), podUnknown("shop", "app-1", "r620-worker"), done}
+	w.watch(&list, 16)
+	open := w.openLines(t)
+	if len(open) != 1 {
+		t.Fatalf("open %+v", open)
+	}
+	if got := signalKeys(w.get(t, caseID(open[0].Number))); len(got) != 1 || got[0] != "pod:shop/app-1" {
+		t.Errorf("attached %v", got)
+	}
+}

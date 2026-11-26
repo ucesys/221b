@@ -120,6 +120,12 @@ func (s *Service) correlate(ctx context.Context, a jobs.Alert, cov AlertCovers, 
 	if !down {
 		return false
 	}
+	// A node's alert a diagnosis concluded on (CF-82: put to sleep by its
+	// power manager) opens no case, through a pod's alert neither
+	// (casework#5): the pod keeps its own handling.
+	if s.concluded(ctx, na) {
+		return false
+	}
 	// One case about the node, and every pod's alert on it attached.
 	id, err := s.openForAlert(ctx, na, after, issues.NodeKey(a.Cluster, node))
 	if err != nil {
@@ -130,7 +136,7 @@ func (s *Service) correlate(ctx context.Context, a jobs.Alert, cov AlertCovers, 
 	n, _ := number(id)
 	var pods []jobs.Alert
 	for _, p := range crit {
-		if p.Cluster == a.Cluster && p.Kind == "pod" && p.Node == node && len(cov.For(p.Key, p.CaseObject())) == 0 {
+		if p.Cluster == a.Cluster && p.Kind == "pod" && p.Node == node && len(cov.For(p.Key, p.CaseObject())) == 0 && !s.concluded(ctx, p) {
 			pods = append(pods, p)
 		}
 	}
