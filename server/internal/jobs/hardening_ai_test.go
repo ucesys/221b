@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/ucesys/221b/server/internal/ai/auto"
@@ -48,5 +49,28 @@ func TestAProviderMoveDuringARunStartsItsModelAfresh(t *testing.T) {
 	steps(t, w, "local", "local", "local")
 	if len(inputs) != 3 || inputs[1].Model != auto.Sonnet || inputs[2].Model != "qwen-big" {
 		t.Fatalf("the run's model at each step: %+v", inputs)
+	}
+}
+
+// cmd-221b#11, jobs-cut-1: a step that made no call (its agent's cap was
+// reached) records no move up, even when its runner says it moved.
+func TestAStepThatMadeNoCallRecordsNoMoveUp(t *testing.T) {
+	w := setup(t)
+	n := 0
+	w.agents.picked = func(req AgentRequest) AgentResult {
+		n++
+		if n == 1 {
+			return AgentResult{Model: auto.Haiku, Provider: "Anthropic", Effort: auto.Low, PickBy: auto.ByRules, PickWhy: "Run now"}
+		}
+		return AgentResult{Model: auto.Sonnet, MovedUpFrom: auto.Haiku, Err: errors.New("the Auditor's daily cap is reached")}
+	}
+	steps(t, w, "local", "local")
+	list := runs(t, w.s)
+	r, err := w.s.GetRun(context.Background(), list[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.MovedUp != nil {
+		t.Fatalf("a step that made no call moved the run up: %+v", r.MovedUp)
 	}
 }

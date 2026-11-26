@@ -94,7 +94,9 @@ func (e *RunEnv) noteStep(res AgentResult) {
 	if res.PickBy != "" && e.pickModel == "" {
 		e.pickModel = res.Model
 	}
-	if res.MovedUpFrom != "" && e.movedUp == nil {
+	// A step that made no call (refused at a cap) moved nothing up
+	// (cmd-221b#11): a step that ran was picked.
+	if res.MovedUpFrom != "" && res.PickBy != "" && e.movedUp == nil {
 		e.movedUp = &MovedUp{Step: e.steps, From: res.MovedUpFrom, Why: res.PickWhy}
 		e.pickModel = res.Model
 	}

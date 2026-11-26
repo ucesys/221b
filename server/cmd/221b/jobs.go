@@ -345,7 +345,16 @@ func (a agentRunner) Run(ctx context.Context, req jobs.AgentRequest) jobs.AgentR
 	if req.Auto != nil {
 		_, movedFrom = a.ai.PickRun(ctx, &agent, req.Auto.Input, req.Auto.Model, req.Auto.MovedUp)
 	}
-	res := a.engine.RunAgent(ctx, agent, q, req.Task)
+	return stepResult(agent, a.engine.RunAgent(ctx, agent, q, req.Task), movedFrom)
+}
+
+// stepResult is what a step of a run came to. A step refused before its
+// first call (a cap reached) was not picked, and moved nothing up
+// (cmd-221b#11).
+func stepResult(agent sherlock.Agent, res sherlock.RunResult, movedFrom string) jobs.AgentResult {
+	if res.PickBy == "" {
+		movedFrom = ""
+	}
 	return jobs.AgentResult{Text: res.Text, Model: res.Model, Tokens: jobs.Tokens{In: res.Usage.Prompt(), Out: res.Usage.OutputTokens}, CostUSD: res.CostUSD, Tools: res.Tools, Err: res.Err,
 		Provider: agent.ProviderName, Effort: res.Effort, PickBy: res.PickBy, PickWhy: res.PickWhy, MovedUpFrom: movedFrom}
 }
