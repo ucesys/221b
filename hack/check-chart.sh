@@ -1005,6 +1005,29 @@ start_checks() {
   done
   render k8s-console $ldap --set auth.ldap.syncInterval= | has '"syncInterval": "1h"'
 }
+# Names the console refuses or drops for what a header could change
+# (roles.Unclean, RB-17) fail the chart: a prefix with a control
+# character (the deploy review, cut list 1) and a listed group name with
+# white space at an end, a control character, or a source's prefix already
+# on it (cut list 5), which the console dropped from everyone's groups.
+unclean_names() {
+  local oidc=(--set auth.mode=oidc --set auth.oidc.issuer=https://idp.example --set auth.oidc.clientID=c --set auth.oidc.clientSecret=s)
+  local ldap="-f $ROOT/hack/chart-values/ldap.yaml" msg j
+  msg=$(render k8s-console --set clusterName=ci "${oidc[@]}" --set "auth.kubernetes.groupPrefix=oidc$(printf '\t'):" 2>&1 || true)
+  has 'auth.kubernetes.groupPrefix .* control character' <<<"$msg" &&
+    ! render k8s-console --set clusterName=ci "${oidc[@]}" --set "auth.kubernetes.userPrefix=oi$(printf '\x7f')dc:" > /dev/null 2>&1 || return 1
+  msg=$(render k8s-console --set clusterName=ci "${oidc[@]}" --set-json 'auth.oidc.roles={"viewer":[{"group":"devs "}]}' 2>&1 || true)
+  has 'auth.oidc.roles: the group name "devs " has white space at an end' <<<"$msg" || return 1
+  for j in '{"viewer":[{"group":" ops","namespaces":["web"]}]}' '{"superAdmin":[{"group":"ops\u0007"}]}' '{"admin":[{"group":"221b-ldap:ops","namespaces":["web"]}]}'; do
+    if render k8s-console $ldap --set-json "auth.ldap.roles=$j" > /dev/null 2>&1; then
+      echo "rendered with auth.ldap.roles=$j"
+      return 1
+    fi
+  done
+  ! render k8s-console --set clusterName=ci --set-json 'issues.reporterGroups=["staff "]' > /dev/null 2>&1 &&
+    render k8s-console --set clusterName=ci "${oidc[@]}" --set-json 'auth.oidc.roles={"viewer":[{"group":"dev ops"}]}' > /dev/null &&
+    render k8s-console $ldap --set-json 'auth.ldap.roles={"superAdmin":[{"group":"CN=Platform Admins,OU=Groups"}]}' > /dev/null
+}
 # A switch is true or false (the deploy review, finding 5): a quoted "false"
 # is a string a template reads as on, so --set-string
 # rbac.roles.admin.exec=false granted pods/exec and stopped the console at
@@ -1089,6 +1112,7 @@ check "a toolbox or release namespace of digits is a string in every object; a t
 check "two local users of one login, or a hash that is not pbkdf2-sha256, fail the chart, not the console's start" local_users_checked
 check "local users and OIDC prefixes the console does not read are not checked; where it reads them, they are" unread_values
 check "an OIDC issuer without its scheme and an LDAP sync interval under a minute or not a duration fail the chart" start_checks
+check "a prefix with a control character, and a listed group the console would drop, fail the chart" unclean_names
 check "the Service listens on 8081" exposed_port
 check "moving tags are pulled on every start and rolled on every upgrade; releases, sha- tags and digests once" pull_policy
 check "a LoadBalancer Service carries its class, address list, node port and annotations" lb_service

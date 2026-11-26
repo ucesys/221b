@@ -73,6 +73,30 @@ The release that installed the shared roles, when it is another one: renders
 {{- if and (kindIs "string" .) (le (len .) 63) (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .) -}}true{{- end -}}
 {{- end -}}
 
+{{/* Whether a name has white space at either end or a control character
+     anywhere (roles.Unclean): a header could change it on the way, so the
+     console refuses such a prefix and drops such a group. "true" or
+     nothing. */}}
+{{- define "b221.unclean" -}}
+{{- if or (ne . (trim .)) (regexMatch "\\p{Cc}" .) -}}true{{- end -}}
+{{- end -}}
+
+{{/* Fails for a listed group name the console would drop from everyone's
+     groups (roles.Prefixes.Reserved): one with white space at an end or a
+     control character, or one that already carries a source's prefix.
+     Takes a dict: name, where (the value's name), v (.Values). */}}
+{{- define "b221.listedName" -}}
+{{- $n := toString .name -}}
+{{- if include "b221.unclean" $n -}}
+{{- fail (printf "%s: the group name %q has white space at an end or a control character, and the console would drop it: write it without" .where $n) -}}
+{{- end -}}
+{{- range $p := list .v.auth.prefixes.local .v.auth.prefixes.ldap "221b-local:" "221b-ldap:" -}}
+{{- if and $p (hasPrefix $p $n) -}}
+{{- fail (printf "%s: the group name %q already carries the prefix %s, which the console adds itself, and would be dropped: write the name without it" $.where $n $p) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{/* Whether a role entry (a map) names a group: renders "true" or nothing. */}}
 {{- define "b221.hasGroup" -}}
 {{- if and (kindIs "map" .) .group (kindIs "string" .group) -}}true{{- end -}}
@@ -176,8 +200,8 @@ name of what is wrong. Renders nothing.
 {{- $_ := set $checked "auth.kubernetes.groupPrefix" ($k8s.groupPrefix | default "") -}}
 {{- end -}}
 {{- range $k, $p := $checked -}}
-{{- if ne (toString $p) (trim (toString $p)) -}}
-{{- fail (printf "%s %q has white space at an end" $k (toString $p)) -}}
+{{- if include "b221.unclean" (toString $p) -}}
+{{- fail (printf "%s %q has white space at an end or a control character" $k (toString $p)) -}}
 {{- end -}}
 {{- range $r := list "system:" "221b:" -}}
 {{- if and $p (or (hasPrefix $r (toString $p)) (hasPrefix (toString $p) $r)) -}}
@@ -292,6 +316,7 @@ name of what is wrong. Renders nothing.
 {{- if or (hasPrefix "system:" $g) (hasPrefix "221b:" $g) -}}
 {{- fail (printf "the group name %q is reserved: names that start with system: or 221b: are never accepted" $g) -}}
 {{- end -}}
+{{- include "b221.listedName" (dict "name" $g "where" "issues.reporterGroups" "v" $v) -}}
 {{- end -}}
 {{- /* Names no source may use. */ -}}
 {{- $reserved := list -}}
@@ -301,6 +326,7 @@ name of what is wrong. Renders nothing.
 {{- if or (hasPrefix "system:" $n) (hasPrefix "221b:" $n) -}}
 {{- fail (printf "the group name %q is reserved: names that start with system: or 221b: are never accepted" $n) -}}
 {{- end -}}
+{{- include "b221.listedName" (dict "name" $n "where" (printf "auth.%s.roles" $v.auth.mode) "v" $v) -}}
 {{- end -}}
 {{- /* LDAP. */ -}}
 {{- if eq $v.auth.mode "ldap" -}}
