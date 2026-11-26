@@ -101,23 +101,45 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Wait for CI to publish the console's image
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+        with:
+          cosign-release: ${{ env.COSIGN_VERSION }}
+      - name: Wait for CI to publish the console's image, signed and attested
         # The image exists only when every gate of CI's run for this tag
         # passed, so nothing names an image that never comes. Those gates
         # ran the database's image built from the same commit and lock for
-        # linux/amd64; this job builds the one it publishes (below). A
-        # failed run can be rerun within the wait; past it, rerun this job.
+        # linux/amd64; this job builds the one it publishes (below). CI's
+        # publish job tags the image before it signs it and attests its
+        # provenance and SBOM, so the wait goes on until all three are
+        # there and are ci.yml's at this tag (workflows#12): a signing that
+        # failed holds the release back rather than let its notes say the
+        # image is signed. A failed run can be rerun within the wait; past
+        # it, rerun this job.
         env:
           VERSION: ${{ steps.version.outputs.version }}
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ACTOR: ${{ github.actor }}
         run: |
           echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin >/dev/null
-          for _ in $(seq 240); do
-            docker manifest inspect "ghcr.io/ucesys/221b:$VERSION" > /dev/null 2>&1 && exit 0
+          image="ghcr.io/ucesys/221b:$VERSION"
+          deadline=$((SECONDS + 7200))
+          state=1
+          while :; do
+            state=0
+            hack/published.sh docker manifest inspect "$image" > /dev/null || state=$?
+            if [ "$state" = 0 ] && hack/verify-image.sh "$image" ci.yml > "$RUNNER_TEMP/verify.log" 2>&1; then
+              cat "$RUNNER_TEMP/verify.log"
+              exit 0
+            fi
+            [ "$SECONDS" -lt "$deadline" ] || break
             sleep 30
           done
-          echo "::error::ghcr.io/ucesys/221b:$VERSION was not published within two hours: CI's run for this tag has not passed."
+          if [ "$state" = 0 ]; then
+            echo "::error::$image is published but not signed and attested by CI's publish job at this tag ($(tail -1 "$RUNNER_TEMP/verify.log")): rerun CI's publish job for the tag, then this job."
+          else
+            echo "::error::$image was not published within two hours: CI's run for this tag has not passed."
+          fi
           exit 1
       - uses: anchore/scan-action/download-grype@27805bf3b4e84b4a5c980df22ed233c00390a439 # v7.4.2
         id: grype
@@ -185,9 +207,6 @@ jobs:
           subject-name: ${{ env.DB_IMAGE }}
           subject-digest: ${{ steps.db.outputs.digest }}
           push-to-registry: true
-      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
-        with:
-          cosign-release: ${{ env.COSIGN_VERSION }}
       - name: Sign the database's image
         # Keyless, as the console's image: the certificate names this
         # workflow and the tag.
