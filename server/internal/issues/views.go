@@ -90,6 +90,9 @@ func forReporter(r Case) Case {
 	// What a case is about names clusters and objects outside their scope
 	// (CU-01).
 	out.Cluster, out.Object, out.Key, out.Job, out.Run, out.Finding = "", "", nil, "", "", ""
+	// So do the alerts attached to it and the key it groups them by: a
+	// cluster, a namespace, a pod or node each (CF-117).
+	out.Signals, out.CorrelationKey = nil, ""
 	out.Seen, out.Previous, out.ClosedBy, out.SLAFrom = nil, nil, redactedPerson(r.ClosedBy), nil
 	out.OpenedBy = redactedPerson(r.OpenedBy)
 	// The change that fixed it is the console's own (CF-29).
