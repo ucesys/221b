@@ -82,7 +82,8 @@ export function AppsTab({ cluster, now, onToast, route }: TabProps) {
   const p = route.params
   const tab: AppTab = APP_TABS.includes(p.get('tab') as AppTab) ? (p.get('tab') as AppTab) : 'overview'
   const set = useCallback((changes: Record<string, string | string[] | undefined>) => navigate(withParams(route, changes), true), [route])
-  const table = useTable<AppRow>({ id: 'apps', columns: APP_COLUMNS, rows: shown, terms: appTerms, now, defaultSort: { col: 'name', dir: 'asc' } })
+  // The search is the address's q, as on the other tabs and as Sherlock's view_search sets it (web-lib-cut-7).
+  const table = useTable<AppRow>({ id: 'apps', columns: APP_COLUMNS, rows: shown, terms: appTerms, now, defaultSort: { col: 'name', dir: 'asc' }, query: p.get('q') ?? '', onQuery: (q) => set({ q: q || undefined }) })
   const namespaces = useMemo(() => [...new Set(releases.map((r) => r.namespace))].sort(), [releases])
   // Only an Admin or a SuperAdmin changes applications (HA-02); the server refuses the rest.
   const mayManage = !!me && (me.mode === 'none' || me.admin || !!me.roles?.some((r) => r === 'admin' || r === 'superAdmin'))

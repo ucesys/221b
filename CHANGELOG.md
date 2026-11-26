@@ -365,6 +365,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **A tool dialog Sherlock asks for during an answer is refused at once when it would be** (SR-18, TB-42, web-lib-cut-4): a held `open_tool_dialog` was checked without asking the console, so *The tools are off here* came only at the answer's end, after Sherlock had told the person the dialog would open.
 - **Sherlock's `view_filter` that clears a list and adds to it keeps only what it adds** (web-lib-cut-5): `{clear: ["ns"], add: {ns: "c"}}` on Pods filtered by `a,b` gave `a,b,c`, the cleared values back.
 - **On Storage, Sherlock sees the rows on screen and its highlight shows** (P6U-05, web-lib-cut-6): its handle on the table counted and found the rows before the sidebar's namespace, node and class filters and *Needs attention*, so it could point at a row not shown, and the tab drew no highlight at all.
+- **The Helm tab's search is in the address, as Sherlock sets it** (web-lib-cut-7): Sherlock's search of the Helm tab set `?q=`, which the tab never read, so it reported *Searched Helm for …* and the list did not change. The tab's search box now reads and writes `q`, as the other tabs' do, so a link keeps it too.
 
 ### Security
 
