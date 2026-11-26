@@ -402,6 +402,50 @@ class KnowledgeEval(unittest.TestCase):
         # What the console says of a question is put by its line too.
         self.assertEqual(self.module().by_line("question 2: why", "q.jsonl", [3, 5, 9], first=1), "q.jsonl:9: why")
 
+    # hack#5: questions go in batches, so that no one answer outlives a
+    # proxy's read timeout, and the reports are merged.
+    def test_questions_go_in_batches(self):
+        c = self.console()
+        rows = ['{"question": "%s %d", "source": "s", "path": "p"}' % ("miss" if i in (30, 58) else "q", i) for i in range(1, 61)]
+        q = self.write("many.jsonl", "\n".join(rows) + "\n")
+        out = os.path.join(self.tmp.name, "report.json")
+        p = self.run_script(c.url, q, "--json", out, env={"CONSOLE_COOKIE": SESSION})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(c.batches, [25, 25, 10])
+        self.assertIn("60 questions;", p.stdout)
+        self.assertIn("| Hybrid | 58 of 60 | 97 % |", p.stdout)
+        self.assertIn("| 60 | q 60 |", p.stdout)
+        self.assertIn("- #30 miss 30;", p.stdout)
+        self.assertIn("- #58 miss 58;", p.stdout)
+        with open(out, encoding="utf-8") as f:
+            rep = json.load(f)
+        self.assertEqual((rep["questions"], len(rep["answers"]), rep["hits"]["hybrid"]), (60, 60, 58))
+        self.assertAlmostEqual(rep["recall"]["hybrid"], 58 / 60)
+        # Smaller batches when asked.
+        c = self.console()
+        p = self.run_script(c.url, q, "--batch", "40", env={"CONSOLE_COOKIE": SESSION})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(c.batches, [40, 20])
+
+    def test_a_proxy_that_gave_up_asks_for_smaller_batches(self):
+        c = self.console(evaluate=lambda qs: (504, [("Content-Type", "text/html")], "<html><h1>504 Gateway Time-out</h1></html>"))
+        p = self.run_script(c.url, env={"CONSOLE_COOKIE": SESSION})
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("504", p.stderr)
+        self.assertIn("--batch", p.stderr)
+
+    def test_a_batch_without_semantic_search_says_so(self):
+        def some(qs):
+            rep = evaluate(qs)
+            if qs[0]["question"] == "q 26":
+                rep["semantic"], rep["note"] = False, "semantic search did not run: no embedding model is chosen"
+            return 200, [], json.dumps(rep)
+        c = self.console(evaluate=some)
+        q = self.write("many.jsonl", "\n".join('{"question": "q %d", "source": "s", "path": "p"}' % i for i in range(1, 31)) + "\n")
+        p = self.run_script(c.url, q, env={"CONSOLE_COOKIE": SESSION})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("Note: semantic search did not run", p.stdout)
+
     def test_a_cookie_measures(self):
         c = self.console()
         p = self.run_script(c.url, env={"CONSOLE_COOKIE": SESSION})

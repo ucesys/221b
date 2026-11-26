@@ -4,8 +4,10 @@ each of a set of questions is among the 6 hits ask_knowledge gives, for
 keyword, fuzzy and semantic search and the three ranked together. The
 console asks each question of its own index (POST /api/v1/knowledge/evaluate,
 an Admin's or a SuperAdmin's) and keeps nothing; this prints the report.
+The questions go 25 a request (--batch), so that no one answer outlives
+a proxy's read timeout, and the reports are merged.
 
-  CONSOLE=https://221b.example.com hack/knowledge-eval.py questions.jsonl [--json report.json]
+  CONSOLE=https://221b.example.com hack/knowledge-eval.py questions.jsonl [--json report.json] [--batch 25]
   make knowledge-eval CONSOLE=https://221b.example.com QUESTIONS=questions.jsonl
 
 Signing in, one of (not both; neither for a console with sign-in off):
@@ -41,6 +43,12 @@ import urllib.request
 
 # How long one answer may take, in seconds.
 TIMEOUT = 600
+# How many questions go in one request: the console answers once it has
+# searched each four ways, and a proxy in front of it gives up on a quiet
+# request after its read timeout (ingress-nginx's is 60 s); the console
+# takes at most 500 (knowledge.MaxEvalQuestions).
+BATCH = 25
+MAX_BATCH = 500
 
 MODES = [("keyword", "Keyword"), ("fuzzy", "Fuzzy"), ("semantic", "Semantic"), ("hybrid", "Hybrid")]
 
@@ -236,6 +244,24 @@ def redirected(location):
     return "a redirect to %s, not followed: the session is sent to the console alone. Is a sign-in proxy in front of it? Point CONSOLE at the console, e.g. a kubectl port-forward" % where
 
 
+def merge(reps):
+    """One report of the batches' reports, as the console would have made
+    it of all the questions at once."""
+    rep = {"limit": reps[0]["limit"], "questions": 0, "answers": [], "hits": {}, "recall": {},
+           "semantic": all(r.get("semantic") for r in reps)}
+    for r in reps:
+        rep["questions"] += r["questions"]
+        rep["answers"] += r["answers"]
+        for mode, n in r["hits"].items():
+            rep["hits"][mode] = rep["hits"].get(mode, 0) + n
+    for mode, _ in MODES:
+        rep["recall"][mode] = rep["hits"].get(mode, 0) / rep["questions"]
+    note = next((r["note"] for r in reps if r.get("note")), "")
+    if note:
+        rep["note"] = note
+    return rep
+
+
 def oneline(text):
     """Text on one line, for a table's cell or a list's item."""
     return " ".join(text.split())
@@ -268,6 +294,16 @@ def main():
     sys.excepthook = excepthook
     args = sys.argv[1:]
     out = None
+    batch = BATCH
+    if "--batch" in args:
+        i = args.index("--batch")
+        try:
+            batch = int(args[i + 1])
+        except (IndexError, ValueError):
+            batch = 0
+        if not 1 <= batch <= MAX_BATCH:
+            sys.exit("--batch takes how many questions go in one request, 1 to %d" % MAX_BATCH)
+        del args[i:i + 2]
     if "--json" in args:
         i = args.index("--json")
         if i + 1 >= len(args) or args[i + 1].startswith("-"):
@@ -289,17 +325,26 @@ def main():
     c = Console(os.environ["CONSOLE"])
     if os.environ.get("CONSOLE_USER"):
         c.signin(os.environ["CONSOLE_USER"], password(os.environ["CONSOLE_USER"]))
-    st, body = c.req("POST", "/api/v1/knowledge/evaluate", {"questions": qs})
-    if st in (401, 403) and not os.environ.get("CONSOLE_COOKIE") and not os.environ.get("CONSOLE_USER"):
-        # Without either the request goes as nobody, which a console with
-        # sign-in off and an anonymous Admin takes (auth.mode none).
-        sys.exit("the console answered %s: sign in with CONSOLE_COOKIE, or CONSOLE_USER with the password on stdin" % st)
-    if st != 200:
-        sys.exit("the console answered %s: %s" % (st, by_line(body[:500], args[0], lines)))
-    try:
-        rep = json.loads(body)
-    except ValueError:
-        sys.exit("the console answered 200, but not with JSON: %s" % " ".join(body[:300].split()))
+    reps = []
+    for first in range(0, len(qs), batch):
+        part = qs[first:first + batch]
+        which = "questions %d to %d of %d" % (first + 1, first + len(part), len(qs)) if len(qs) > batch else "the questions"
+        st, body = c.req("POST", "/api/v1/knowledge/evaluate", {"questions": part})
+        if st in (401, 403) and not os.environ.get("CONSOLE_COOKIE") and not os.environ.get("CONSOLE_USER"):
+            # Without either the request goes as nobody, which a console with
+            # sign-in off and an anonymous Admin takes (auth.mode none).
+            sys.exit("the console answered %s: sign in with CONSOLE_COOKIE, or CONSOLE_USER with the password on stdin" % st)
+        if st in (502, 503, 504):
+            sys.exit("the console answered %s for %s: %s; a proxy may have given up waiting, try a smaller --batch (%d now)" % (st, which, " ".join(body[:300].split()), batch))
+        if st != 200:
+            sys.exit("the console answered %s for %s: %s" % (st, which, by_line(body[:500], args[0], lines, first)))
+        try:
+            reps.append(json.loads(body))
+        except ValueError:
+            sys.exit("the console answered 200 for %s, but not with JSON: %s" % (which, " ".join(body[:300].split())))
+        if len(qs) > batch:
+            sys.stderr.write("%s measured\n" % which)
+    rep = merge(reps)
     if out:
         with open(out, "w", encoding="utf-8") as f:
             json.dump(rep, f, indent=1)
