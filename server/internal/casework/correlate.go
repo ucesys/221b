@@ -291,7 +291,7 @@ func (s *Service) Merge(ctx context.Context, id string, in MergeInput, c Caller)
 	}
 	p := c.issue().Person
 	var src, dst issues.Case
-	moved := 0
+	moved, agent := 0, false
 	err = s.o.Issues.Batch(ctx, func(tx *issues.Tx) error {
 		tx.As(c.actor())
 		r, err := tx.Case(n)
@@ -305,6 +305,7 @@ func (s *Service) Merge(ctx context.Context, id string, in MergeInput, c Caller)
 		if err := r.MayClose(issues.OutcomeDuplicate); err != nil {
 			return err
 		}
+		agent = r.AgentFound()
 		var own *issues.Signal
 		if w.Source.AlertKey != "" && r.Cluster != "" {
 			own = &issues.Signal{Cluster: r.Cluster, Key: w.Source.AlertKey, Name: w.Source.Alert, Object: r.Object}
@@ -331,6 +332,10 @@ func (s *Service) Merge(ctx context.Context, id string, in MergeInput, c Caller)
 		caseID(n), clip(src.Title, 120), alerts, caseID(n)), By: c.actor()})
 	s.tellBy(n, c, "merged it into "+caseID(t))
 	s.tellBy(t, c, caseID(n)+" was merged into this case")
+	// It closed as a duplicate: counted as Close counts one (CF-42).
+	if agent {
+		_ = s.updateRecord(ctx, func(rec *record) error { rec.Duplicates++; return nil })
+	}
 	s.record(audit.Event{Action: ActionMerge, Who: who(c.Person), Cluster: src.Cluster, Target: caseID(n), From: c.From, Outcome: audit.OutcomeOK,
 		Detail: fmt.Sprintf("case %s merged into %s (%s), %s moved%s", caseID(n), caseID(t), clip(dst.Title, 120), alerts, prefixed(": ", explanation))})
 	// Its troubleshooting ends and its waiting changes are settled, as a

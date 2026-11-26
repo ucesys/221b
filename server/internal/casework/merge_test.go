@@ -65,3 +65,31 @@ func TestAMergedCaseKeepsItsConversation(t *testing.T) {
 		t.Errorf("a case closed as no action kept its conversation: %s", keys[ChatKey])
 	}
 }
+
+// Merging an agent-found case counts it under "Agent-found cases people
+// closed as duplicates" (CF-42, CF-119, casework#15), as closing it as a
+// duplicate does; merging a person's case does not.
+func TestMergingAnAgentFoundCaseCountsADuplicate(t *testing.T) {
+	w := setup(t)
+	ctx := context.Background()
+	w.route(t, "nightly-audit", true, finding("pod.no-limits", "shop/Pod/web", "web has no limits"), finding("pod.root-user", "shop/Pod/api", "api runs as root"))
+	if v := w.get(t, "C-1"); !v.AgentFound {
+		t.Fatalf("C-1 %+v", v.Brief)
+	}
+	if _, err := w.svc.Merge(ctx, "C-1", MergeInput{Into: "C-2"}, olivia); err != nil {
+		t.Fatal(err)
+	}
+	if set, _ := w.svc.Settings(ctx); set.DuplicatesOfAgentCases != 1 {
+		t.Fatalf("the counter after a merge: %d", set.DuplicatesOfAgentCases)
+	}
+	mine, err := w.svc.Create(ctx, NewCase{Title: "the shop is slow", Cluster: "prod"}, olivia)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.svc.Merge(ctx, mine.ID, MergeInput{Into: "C-2"}, olivia); err != nil {
+		t.Fatal(err)
+	}
+	if set, _ := w.svc.Settings(ctx); set.DuplicatesOfAgentCases != 1 {
+		t.Errorf("a person's case merged counted: %d", set.DuplicatesOfAgentCases)
+	}
+}
