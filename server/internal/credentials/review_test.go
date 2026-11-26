@@ -1,6 +1,6 @@
 package credentials
 
-// The fixes of the code review of November 25 (0.13.3): each test names
+// The fixes of the code review of November 25 (0.14.0): each test names
 // the review's item it holds to.
 
 import (

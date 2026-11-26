@@ -2,9 +2,9 @@
 
 What changed in each release of 221B, for people who use it and people who install it. Versions follow [semantic versioning](https://semver.org/): while the major version is 0, a minor version (0.7.0) may change behaviour and chart values, and a patch version (0.7.1) only fixes. [docs/upgrading.md](docs/upgrading.md) says how to upgrade and what each upgrade changes.
 
-## 0.13.3 (unreleased)
+## 0.14.0 (unreleased)
 
-Fixes from the code reviews of November 25 (scrub, kube, clusters, credentials).
+The hardening release: fixes from the code reviews of November 24 and 25. So far: scrub, kube, clusters and credentials.
 
 ### Upgrading
 

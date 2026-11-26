@@ -598,7 +598,7 @@ func (s *Service) SecretValues(ctx context.Context, id string) []string {
 
 // CleanCertificates takes out of every credential's certificate and
 // private CA what is not a certificate: a private key pasted with its
-// certificate before 0.13.3, which was kept, shown and backed up in clear
+// certificate before 0.14.0, which was kept, shown and backed up in clear
 // (credentials#2). It says which credentials it changed, by id; the
 // secrets and everything else stay as they are. It runs at each start.
 func CleanCertificates(ctx context.Context, list Repo) ([]string, error) {
