@@ -63,6 +63,13 @@ gh attestation verify oci://ghcr.io/ucesys/221b:0.12.1 --repo ucesys/221b --pred
 
 For the chart, the identity is `release.yml` instead of `ci.yml`.
 
+The SBOM attested to an image's tag (its index) is that of linux/amd64. From 0.14.0 the SBOM of linux/arm64 is attested to the arm64 manifest itself (workflows-cut-3), for the console's image and the database's:
+
+```sh
+arm64=$(docker buildx imagetools inspect --raw ghcr.io/ucesys/221b:0.14.0 | jq -r '.manifests[] | select(.platform.architecture == "arm64") | .digest')
+gh attestation verify "oci://ghcr.io/ucesys/221b@$arm64" --repo ucesys/221b --predicate-type https://spdx.dev/Document/v2.3
+```
+
 From 0.13.0, a release's database image and the copy of its packages are made by `release.yml`, so that is the identity for both (the database's images of main and of pull requests are CI's, `ci.yml`):
 
 ```sh

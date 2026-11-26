@@ -213,6 +213,34 @@ jobs:
           subject-name: ${{ env.DB_IMAGE }}
           subject-digest: ${{ steps.db.outputs.digest }}
           push-to-registry: true
+      - name: The database's image's linux/arm64 manifest
+        # Its SBOM is attested to that manifest: syft, given the index,
+        # reads the runner's platform alone, so the index's SBOM is
+        # linux/amd64's (workflows-cut-3). Nothing for a single platform.
+        id: dbarm64
+        env:
+          REF: ${{ env.DB_IMAGE }}@${{ steps.db.outputs.digest }}
+        run: |
+          echo "arm64=$(hack/platform-digest.sh "$REF" linux/arm64)" >> "$GITHUB_OUTPUT"
+          printf 'platform: linux/arm64\n' > "$RUNNER_TEMP/syft-arm64.yaml"
+      - uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        if: ${{ steps.dbarm64.outputs.arm64 != '' }}
+        with:
+          image: ${{ env.DB_IMAGE }}@${{ steps.dbarm64.outputs.arm64 }}
+          config: ${{ runner.temp }}/syft-arm64.yaml
+          syft-version: ${{ env.SYFT_VERSION }}
+          format: spdx-json
+          output-file: bin/sbom-postgres-arm64.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: The database's image's SBOM attestation for linux/arm64
+        if: ${{ steps.dbarm64.outputs.arm64 != '' }}
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-name: ${{ env.DB_IMAGE }}
+          subject-digest: ${{ steps.dbarm64.outputs.arm64 }}
+          sbom-path: bin/sbom-postgres-arm64.spdx.json
+          push-to-registry: true
       - name: Sign the database's image
         # Keyless, as the console's image: the certificate names this
         # workflow and the tag.
