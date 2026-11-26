@@ -229,9 +229,28 @@ func (s *Store) executor(kind string) Executor {
 	return s.execs[kind]
 }
 
-// Wait waits for the actions and notifications under way, for shutdown
-// and tests.
+// Wait waits for the actions and notifications under way, for tests.
 func (s *Store) Wait() { s.wg.Wait() }
+
+// Drain waits, until ctx ends, for the actions and notifications under
+// way, and says whether they all ended: what a stopping console does once
+// Watson has drained, before it closes the audit log and the database, so
+// an approved card's results are saved and audited rather than failed by
+// the next leader's sweep (cards#12).
+func (s *Store) Drain(ctx context.Context) bool {
+	done := make(chan struct{})
+	go func() {
+		s.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-ctx.Done():
+		s.opts.Logger.Warn("the proposals' actions under way had not ended when the console stopped", "err", ctx.Err())
+		return false
+	}
+}
 
 func (s *Store) now() time.Time { return s.opts.Now().UTC() }
 

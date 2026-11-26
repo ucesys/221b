@@ -731,3 +731,35 @@ func TestApplysResultIsSavedAgainWhenTheDatabaseIsAway(t *testing.T) {
 		t.Fatalf("audit: %s", log)
 	}
 }
+
+// A stopping console drains the actions under way, for as long as it
+// may: an approved card's result is saved before the audit log and the
+// database close (cards#12).
+func TestAStoppingConsoleDrainsTheActionsUnderWay(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	w.fire("pod:shop/web-7f9", true)
+	release := make(chan struct{})
+	w.exec.mu.Lock()
+	w.exec.onApply = func() { <-release }
+	w.exec.mu.Unlock()
+	id, _ := w.st.Propose(ctx, restart("dev-1", ""))
+	if _, err := w.st.Approve(ctx, id, person("pat"), ""); err != nil {
+		t.Fatal(err)
+	}
+	short, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer cancel()
+	if w.st.Drain(short) {
+		t.Fatal("drained while an action ran")
+	}
+	go func() {
+		time.Sleep(10 * time.Millisecond)
+		close(release)
+	}()
+	if !w.st.Drain(ctx) {
+		t.Fatal("not drained")
+	}
+	if c, _ := w.st.Get(ctx, id); c.State != Applied {
+		t.Fatalf("after the drain: %s", c.State)
+	}
+}
