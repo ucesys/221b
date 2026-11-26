@@ -25,6 +25,11 @@ describe('who sees Cases (CS-01, CS-02, ADR-88)', () => {
     expect(a.approver).toBe(false)
   })
 
+  it('reads Reporter among the roles /api/v1/me sends (web-api#9)', () => {
+    // Me.roles is typed with Reporter: before, this did not compile.
+    expect(casesAccess(me({ roles: ['viewer', 'reporter'] }), im({ report: true })).tabs).toEqual(['inbox', 'mycroft'])
+  })
+
   it('offers nothing to someone with nothing there, and nothing while the issue service is off but to SuperAdmins', () => {
     expect(casesAccess(me(), im()).show).toBe(false)
     expect(casesAccess(me(), null).show).toBe(false)

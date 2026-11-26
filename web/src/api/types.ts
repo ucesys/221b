@@ -1,4 +1,5 @@
 import type { TimeFormat } from '../lib/format'
+import type { HeldRole } from './admin'
 
 // The shapes the server sends. They mirror server/internal/nodes,
 // server/internal/views, server/internal/live and server/internal/kube;
@@ -565,8 +566,8 @@ export interface Me {
   }
   /** True for a SuperAdmin: the console administrator of ADR-26 (RB-13). */
   admin: boolean
-  /** The roles this person holds (RB-04), highest first; empty for someone with no assignment. */
-  roles?: ('superAdmin' | 'superViewer' | 'admin' | 'viewer')[]
+  /** The roles this person holds (RB-04), highest first; empty for someone with no assignment. Reporter (IS-20) is among them for someone in `issues.reporterGroups` (web-api#9). */
+  roles?: HeldRole[]
   method: string
   provider?: string
   sessionIdleSeconds: number
