@@ -260,6 +260,12 @@ func strictAPI(base string) bool {
 	return h == "googleapis.com" || strings.HasSuffix(h, ".googleapis.com") || h == "api.mistral.ai"
 }
 
+// TakesChoice says an OpenAI-compatible endpoint may be Auto's
+// classifier: one that takes vLLM's constrained choice (structured_outputs)
+// and the chat template's arguments ChooseOne sends. OpenAI's own API,
+// Azure's, Google's and Mistral's refuse them (sherlock#9).
+func TakesChoice(endpoint string) bool { return !strictAPI(endpoint) }
+
 // withoutEffort is a request with no effort, at the top level or in its
 // messages.
 func withoutEffort(req Request) Request {

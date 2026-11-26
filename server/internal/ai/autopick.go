@@ -143,12 +143,20 @@ func (s *Service) classifier(snap snapshot) (Provider, string, string) {
 		return Provider{}, "", "the classifier's provider is gone"
 	case p.Provider.Kind != sherlock.KindOpenAI:
 		return Provider{}, "", "the classifier's provider is not OpenAI-compatible"
+	case !s.takesChoice(p):
+		return Provider{}, "", "the classifier's provider " + p.Name + " refuses vLLM's constrained choice the classifier asks with"
 	case p.Model == "":
 		return Provider{}, "", "the classifier's provider has no default model"
 	case s.usable(p) != "":
 		return Provider{}, "", "the classifier's provider cannot be used: " + s.usable(p)
 	}
 	return p, p.Model, ""
+}
+
+// takesChoice says a provider's endpoint takes the classifier's request
+// (sherlock.TakesChoice).
+func (s *Service) takesChoice(p Provider) bool {
+	return sherlock.TakesChoice(p.Provider.Normalized(s.opts.DefaultURL).Endpoint)
 }
 
 // SetClassifier chooses the provider the classifier asks, on its default
@@ -163,6 +171,8 @@ func (s *Service) SetClassifier(ctx context.Context, id string) error {
 			return fmt.Errorf("%w: there is no provider %q to classify with", ErrInvalid, id)
 		case p.Provider.Kind != sherlock.KindOpenAI:
 			return fmt.Errorf("%w: the classifier runs on an OpenAI-compatible provider (vLLM's constrained choice); %s is %s", ErrInvalid, p.Name, KindLabel(p.Provider.Kind))
+		case !s.takesChoice(p):
+			return fmt.Errorf("%w: the classifier asks with vLLM's constrained choice, which %s's API refuses: choose an in-house server such as vLLM or SGLang", ErrInvalid, p.Name)
 		case p.Model == "":
 			return fmt.Errorf("%w: give %s a default model first: the classifier asks it", ErrInvalid, p.Name)
 		}

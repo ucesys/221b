@@ -216,6 +216,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **A completion's request is logged with its agent** (AI-55, sherlock-cut-2): a Wiki sync's calls to Mycroft and a test's grading were logged with `agent=""`.
 - **Auto's classifier's and the embeddings' requests are logged** (AI-55, sherlock-cut-3): they were the only requests to a model with no Debug line.
 - **An effort on an OpenAI-compatible provider no longer breaks strict APIs** (AI-43, sherlock#7). `chat_template_kwargs` (vLLM's and SGLang's) went to every host but `api.openai.com` and `*.openai.azure.com`: Vertex AI's endpoint for Gemini, Azure AI Services and Foundry, OpenAI addressed with `:443`, and Mistral refused every request of an agent with an effort set. Those APIs are now sent none, and any other server that refuses it is asked again at once without it and sent no effort after.
+- **Auto's classifier can no longer be set where it cannot classify** (AI-45, sherlock#9). A classifier on OpenAI's own API or Azure OpenAI was accepted, but its constrained-choice request was refused every time, so every Auto message fell back to the defaults with a warning and no word why. Such a provider is now refused as the classifier, and one chosen before shows as off, saying why, in Administration › AI › Providers.
 
 ### Security
 

@@ -2,6 +2,7 @@ package ai
 
 import (
 	"context"
+	"errors"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -237,5 +238,31 @@ func TestPickRunUsesTheSettingsTheAgentWasResolvedWith(t *testing.T) {
 	}
 	if p, _ := w.ai.PickRun(ctx, &a, in, "", false); a.Model != auto.Sonnet || a.Provider != DefaultProvider || p.Model != auto.Sonnet {
 		t.Fatalf("moved to gw between resolve and PickRun: %+v, the agent on %s with %s", p, a.Provider, a.Model)
+	}
+}
+
+// sherlock#9: Auto's classifier is not set on OpenAI's own API or
+// Azure's, which refuse vLLM's constrained choice it asks with; one set
+// there before is off, saying why.
+func TestTheClassifierIsNotSetWhereItCannotClassify(t *testing.T) {
+	w := setup(t, nil)
+	ctx := context.Background()
+	for _, p := range []Provider{
+		{ID: "oa", Name: "OpenAI", Provider: sherlock.Provider{Kind: sherlock.KindOpenAI}, Model: "gpt-5"},
+		{ID: "az", Name: "Azure", Provider: sherlock.Provider{Kind: sherlock.KindOpenAI, Endpoint: "https://x.openai.azure.com/openai/deployments/d", AuthHeaderName: "api-key", Query: "api-version=2024-10-21"}, Model: "gpt-5"},
+	} {
+		if err := w.ai.SaveProvider(ctx, p, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.ai.SetClassifier(ctx, p.ID); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "constrained choice") {
+			t.Fatalf("%s as the classifier: %v", p.Name, err)
+		}
+	}
+	if _, err := change(ctx, w.ai.opts.Backend, ProvidersKey, func(ps *Providers) error { ps.ClassifierID = "oa"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	w.ai.forget()
+	if v := w.ai.View(ctx); !strings.Contains(v.ClassifierOff, "constrained choice") {
+		t.Fatalf("a classifier on OpenAI's API: %q", v.ClassifierOff)
 	}
 }
