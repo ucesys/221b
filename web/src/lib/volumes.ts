@@ -134,7 +134,8 @@ export function totals(pairs: StoragePair[]): Totals {
   const t: Totals = { volumes: 0, claims: 0, provisioned: 0, requested: 0, used: 0, usedPct: 0, pending: 0, waiting: 0, available: 0, released: 0 }
   let measured = 0
   for (const p of pairs) {
-    if (p.volume && p.state !== 'pending') {
+    // A Lost claim names a volume that is gone: nothing is provisioned for it (web-lib-cut-19).
+    if (p.volume && p.state !== 'pending' && p.state !== 'lost') {
       t.volumes++
       t.provisioned += p.capacity ?? 0
     }
