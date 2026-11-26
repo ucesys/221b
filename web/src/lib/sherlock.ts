@@ -107,6 +107,8 @@ export type PopMessage =
   /** Show in 221B (SR-15): the changes an answer left undone, for the main window to apply, and how it went. */
   | { type: 'show'; req: string; window: string; changes: { action: string; input: unknown }[]; force: boolean }
   | { type: 'shown'; req: string; applied: number; failed: string[]; unsaved?: string[] }
+  /** The main window has the changes and is making them: they may take a while (web-lib-cut-11). */
+  | { type: 'showing'; req: string }
   /** A question for the box in Sherlock's window, for the person to send. */
   | { type: 'fill'; cluster: string; text: string; pane?: 'sherlock' | 'watson' }
 

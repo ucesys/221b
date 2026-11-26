@@ -369,6 +369,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **A held search of an Administration page is no longer refused for the page on screen** (SR-18, web-lib-cut-8): during an answer, Sherlock's *open Users, then search for bob* had the search checked against the tables of the page still on screen, so on a page without one it was refused with *No table on screen can do that.*
 - **Sherlock keeps a table that is still on screen when another of its id closes** (web-lib-cut-9): with two tables of one id mounted, the later one's going took the earlier one out of what Sherlock could read and drive.
 - **Undo from Sherlock's own window marks the answer undone there** (P6U-10, web-lib-cut-10): the main window put the view back, and the pop-out window still offered *Undo* on that answer.
+- **Show in 221B from Sherlock's own window waits while the main window makes the changes** (SR-15, web-lib-cut-11): it gave up after 8 seconds and said no window answered, though the main window was still making them, each waiting up to 3 seconds for its table. The main window now says at once that it has them, and the pop-out then waits for them to be made.
 
 ### Security
 

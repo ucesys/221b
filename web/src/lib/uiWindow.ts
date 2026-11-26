@@ -96,11 +96,20 @@ export async function askShow(changes: ShowChange[], force = false, cluster = ''
   if (!win) return null
   const req = Math.random().toString(36).slice(2, 10)
   return new Promise((resolve) => {
-    const t = setTimeout(() => {
-      off()
-      resolve(null)
-    }, 8000)
+    // No window has the changes after a few seconds: none answered. Once
+    // the main window says it is making them, they may take as long as
+    // their tables take to load, up to 3 s each (web-lib-cut-11).
+    const give = (ms: number) =>
+      setTimeout(() => {
+        off()
+        resolve(null)
+      }, ms)
+    let t = give(SHOW_ACK_MS)
     const off = onPop((m) => {
+      if (m.type === 'showing' && m.req === req) {
+        clearTimeout(t)
+        t = give(SHOW_DONE_MS)
+      }
       if (m.type === 'shown' && m.req === req) {
         clearTimeout(t)
         off()
@@ -110,6 +119,11 @@ export async function askShow(changes: ShowChange[], force = false, cluster = ''
     post({ type: 'show', req, window: win, changes, force })
   })
 }
+
+/** How long Sherlock's window waits for a main window to take the changes of Show in 221B. */
+export const SHOW_ACK_MS = 8000
+/** And then for them to be made: ten changes, each waiting up to 3 s for its table, and some to spare. */
+export const SHOW_DONE_MS = 45_000
 
 /** In a main window: runs the UI actions sent to it, and follows the answer in progress. */
 export function useUIControl(cluster: string, conv: Conversation | null): void {
@@ -129,11 +143,13 @@ export function useUIControl(cluster: string, conv: Conversation | null): void {
           if (ok) post({ type: 'undone', cluster: m.cluster, answer: m.answer })
         })
       if (m.type === 'undone') markUndone(m.cluster, m.answer)
-      if (m.type === 'show' && m.window === WINDOW_ID)
+      if (m.type === 'show' && m.window === WINDOW_ID) {
+        post({ type: 'showing', req: m.req })
         void showChanges(m.changes, m.force).then((r) => {
           post({ type: 'shown', req: m.req, applied: r.applied.length, failed: r.failed, ...(r.unsaved ? { unsaved: r.unsaved } : {}) })
           if (r.applied.length) window.focus()
         })
+      }
     })
     return () => {
       isMain = false
