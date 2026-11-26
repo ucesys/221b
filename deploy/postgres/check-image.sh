@@ -69,6 +69,20 @@ start_db || exit 1
 /usr/local/bin/extensions.sh on_start replica 221b-db
 '
 
+# The deploy review, finding 9: an extension that cannot be made does not
+# fail the bootstrap (which Patroni would answer by moving the data aside
+# and starting over); the role and the database are made, the other
+# extension too, and the log says why.
+check "a missing extension leaves the bootstrap to succeed, and the log says why" vector '
+start_db || exit 1
+/usr/local/bin/post-bootstrap.sh 2> /tmp/err; rc=$?
+cat /tmp/err
+[ "$rc" = 0 ] || { echo "post-bootstrap.sh exited $rc"; exit 1; }
+[ "$(q "SELECT count(*) FROM pg_database WHERE datname = '"'221b'"'" postgres)" = 1 ] || exit 1
+[ "$(exts)" = pg_trgm ] || { echo "extensions: $(exts)"; exit 1; }
+grep -q "vector could not be created in 221b: .*vector" /tmp/err
+'
+
 # The deploy review, finding 11: each extension is made on its own, so one
 # that fails does not keep the other from being made, and the log names
 # what is missing with PostgreSQL's reason, not both names alike.
