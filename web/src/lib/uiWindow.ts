@@ -73,6 +73,8 @@ export async function askUndo(cluster: string, answer: number): Promise<boolean>
       if (m.type === 'undone' && m.cluster === cluster && m.answer === answer) {
         clearTimeout(t)
         off()
+        // This window shows the answer too: its Undo is done here as well (web-lib-cut-10).
+        markUndone(cluster, answer)
         resolve(true)
       }
     })

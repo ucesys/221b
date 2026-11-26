@@ -368,6 +368,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **The Helm tab's search is in the address, as Sherlock sets it** (web-lib-cut-7): Sherlock's search of the Helm tab set `?q=`, which the tab never read, so it reported *Searched Helm for …* and the list did not change. The tab's search box now reads and writes `q`, as the other tabs' do, so a link keeps it too.
 - **A held search of an Administration page is no longer refused for the page on screen** (SR-18, web-lib-cut-8): during an answer, Sherlock's *open Users, then search for bob* had the search checked against the tables of the page still on screen, so on a page without one it was refused with *No table on screen can do that.*
 - **Sherlock keeps a table that is still on screen when another of its id closes** (web-lib-cut-9): with two tables of one id mounted, the later one's going took the earlier one out of what Sherlock could read and drive.
+- **Undo from Sherlock's own window marks the answer undone there** (P6U-10, web-lib-cut-10): the main window put the view back, and the pop-out window still offered *Undo* on that answer.
 
 ### Security
 
