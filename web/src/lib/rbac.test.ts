@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { BindingRow, RoleRow, SARow } from '../api/types'
-import { canI, canICommand, canIListCommand, check, grantsOf, identities, roleIndex, ruleAllows, summary, whoCan } from './rbac'
+import { canI, canICommand, canIListCommand, check, grantsOf, identities, isSystem, roleIndex, ruleAllows, summary, whoCan } from './rbac'
 
 const src = { kind: 'manual' as const }
 const role = (name: string, rules: RoleRow['rules'], namespace?: string): RoleRow => ({
@@ -88,8 +88,20 @@ describe('rbac', () => {
     expect(ids.map((i) => i.key).sort()).toEqual(['Group:ops', 'Group:system:serviceaccounts:batch', 'ServiceAccount:web/ci', 'ServiceAccount:web/runner', 'User:dana'])
     const ops = ids.find((i) => i.key === 'Group:ops')!
     expect(summary(ops)).toBe('reader everywhere · named in web')
-    expect(ids.find((i) => i.key === 'Group:system:serviceaccounts:batch')!.system).toBe(true)
+    // A binding someone made for a system: group is not Kubernetes' own (web-lib#4).
+    expect(ids.find((i) => i.key === 'Group:system:serviceaccounts:batch')!.system).toBe(false)
     expect(summary(ids.find((i) => i.key === 'ServiceAccount:web/runner')!)).toBe('no bindings: only what every service account has')
+  })
+
+  it("counts a system: group as Kubernetes' own only while only its defaults bind it (web-lib#4)", () => {
+    const def = { kind: 'k8s' as const }
+    const own = bind('discovery', 'ClusterRole', 'system:discovery', [{ kind: 'Group', name: 'system:authenticated' }])
+    const mine = bind('all-sa', 'ClusterRole', 'cluster-admin', [{ kind: 'Group', name: 'system:serviceaccounts' }])
+    const ids = identities([{ ...own, source: def }, { ...bind('sa-disc', 'ClusterRole', 'system:discovery', [{ kind: 'Group', name: 'system:serviceaccounts' }]), source: def }, mine], [])
+    expect(ids.find((i) => i.key === 'Group:system:authenticated')!.system).toBe(true)
+    expect(ids.find((i) => i.key === 'Group:system:serviceaccounts')!.system).toBe(false)
+    expect(isSystem('User', 'system:anonymous', undefined, [mine])).toBe(false)
+    expect(isSystem('User', 'system:kube-scheduler', undefined, [{ ...own, source: def }])).toBe(true)
   })
 
   it('writes the kubectl command that checks an answer', () => {

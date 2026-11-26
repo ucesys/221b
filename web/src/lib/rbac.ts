@@ -292,9 +292,14 @@ export function whoAll(r: WhoRow): boolean {
 
 // ---------- identities and summaries ----------
 
-/** Kubernetes' own: system: users and groups, and kube-system ServiceAccounts only its defaults bind. */
+/**
+ * Kubernetes' own: system: users and groups, and kube-system ServiceAccounts,
+ * that only its defaults bind. A binding someone made for system:serviceaccounts,
+ * system:authenticated or another of them is not Kubernetes' own, so the
+ * identity shows, and counts in Who can (web-lib#4).
+ */
 export function isSystem(kind: IdentityKind, name: string, namespace: string | undefined, bindings: BindingRow[]): boolean {
-  if (kind !== 'ServiceAccount') return name.startsWith('system:')
+  if (kind !== 'ServiceAccount') return name.startsWith('system:') && bindings.every((b) => isDefault(b.source))
   if (namespace !== 'kube-system') return false
   return bindings.length > 0 && bindings.every((b) => isDefault(b.source))
 }

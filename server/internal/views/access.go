@@ -482,6 +482,16 @@ func findings(b BindingRow, powers []string) []Finding {
 			out = append(out, Finding{Severity: "medium", Title: fmt.Sprintf("ServiceAccount %s/%s can read every Secret in the cluster", s.Namespace, s.Name), Subject: &b.Subjects[i],
 				Text: fmt.Sprintf("%s grants %s %s, which reads Secrets in every namespace: list counts as read, since kubectl get secrets -o yaml returns every value. If it needs only some, grant them in their namespaces, or by name.", bindingText(b), SubjectText(s), roleText(b)) + fixHow(b)})
 		}
+		if who := broadSubject(s); who != "" && !b.Source.Default() && !platform {
+			// Kubernetes' groups of everyone (web-lib#4): a binding made for
+			// one of them gives its role to every pod's token, or to anyone.
+			sev := "medium"
+			if has(rbac.PowerEverything) || has(rbac.PowerSecrets) || has(rbac.PowerChangesRBAC) || has(rbac.PowerEscalate) || has(rbac.PowerBind) || has(rbac.PowerImpersonate) {
+				sev = "high"
+			}
+			out = append(out, Finding{Severity: sev, Title: fmt.Sprintf("%s has %s %s", who, b.RoleName, where), Subject: &b.Subjects[i], Command: deleteCommand(b),
+				Text: fmt.Sprintf("%s grants %s to %s %s, not to someone in particular. Kubernetes puts them in %s by itself, so nobody has to be added to it. Grant the role to the groups or ServiceAccounts that need it instead, then remove the subject.", bindingText(b), roleText(b), SubjectText(s), where, s.Name) + fixHow(b)})
+		}
 		if s.Kind == rbacv1.ServiceAccountKind && s.Missing && !b.Source.Default() {
 			out = append(out, Finding{Severity: "medium", Title: bindingText(b) + " names a ServiceAccount that doesn’t exist", Subject: &b.Subjects[i], Command: deleteCommand(b),
 				Text: fmt.Sprintf("There is no ServiceAccount %s/%s, so whoever creates one with that name gets %s %s. Delete the binding if nothing needs it, or remove the subject.", s.Namespace, s.Name, roleText(b), where) + fixHow(b)})
@@ -512,6 +522,23 @@ func findings(b BindingRow, powers []string) []Finding {
 }
 
 var sevRank = map[string]int{"high": 0, "medium": 1, "low": 2, "info": 3}
+
+// broadSubject names a subject Kubernetes fills with everyone of a kind:
+// every ServiceAccount (of a namespace), everyone signed in, anyone at all;
+// "" for any other subject.
+func broadSubject(s RBACSubject) string {
+	switch {
+	case s.Kind == rbacv1.GroupKind && s.Name == "system:serviceaccounts":
+		return "Every ServiceAccount"
+	case s.Kind == rbacv1.GroupKind && strings.HasPrefix(s.Name, "system:serviceaccounts:"):
+		return "Every ServiceAccount in " + strings.TrimPrefix(s.Name, "system:serviceaccounts:")
+	case s.Kind == rbacv1.GroupKind && s.Name == "system:authenticated":
+		return "Everyone signed in"
+	case s.Kind == rbacv1.GroupKind && s.Name == "system:unauthenticated", s.Kind == rbacv1.UserKind && s.Name == "system:anonymous":
+		return "Anyone without signing in"
+	}
+	return ""
+}
 
 func roleText(b BindingRow) string { return b.RoleKind + " " + b.RoleName }
 

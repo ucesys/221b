@@ -67,6 +67,12 @@ func TestAccessRowsAndFindings(t *testing.T) {
 		src.Put(&corev1.ServiceAccount{ObjectMeta: meta(ns, name, nil)})
 	}
 
+	// web-lib#4: bindings made for Kubernetes' groups of everyone.
+	src.Put(&rbacv1.ClusterRoleBinding{ObjectMeta: meta("", "all-sa-admin", nil), RoleRef: ref("ClusterRole", "cluster-admin"), Subjects: []rbacv1.Subject{{Kind: "Group", Name: "system:serviceaccounts"}}})
+	src.Put(&rbacv1.RoleBinding{ObjectMeta: meta("web", "signed-in-view", nil), RoleRef: ref("ClusterRole", "view"), Subjects: []rbacv1.Subject{{Kind: "Group", Name: "system:authenticated"}}})
+	src.Put(&rbacv1.ClusterRoleBinding{ObjectMeta: meta("", "anon-secrets", nil), RoleRef: ref("ClusterRole", "secret-reader"), Subjects: []rbacv1.Subject{{Kind: "User", Name: "system:anonymous"}, {Kind: "Group", Name: "system:serviceaccounts:web"}}})
+	src.Put(&rbacv1.ClusterRoleBinding{ObjectMeta: meta("", "system:discovery", defaults), RoleRef: ref("ClusterRole", "system:discovery"), Subjects: []rbacv1.Subject{{Kind: "Group", Name: "system:authenticated"}}})
+
 	rows := accessRows(t, src)
 	find := func(key string) views.BindingRow {
 		b, ok := rows[key].(views.BindingRow)
@@ -84,6 +90,19 @@ func TestAccessRowsAndFindings(t *testing.T) {
 	}
 	if got := sev(find("binding:ClusterRoleBinding/cluster-admin")); got != "info: system:masters bypasses RBAC" {
 		t.Errorf("masters: %s", got)
+	}
+	for key, want := range map[string]string{
+		"binding:ClusterRoleBinding/all-sa-admin":     "high: Every ServiceAccount has cluster-admin everywhere",
+		"binding:RoleBinding/web/signed-in-view":      "medium: Everyone signed in has view in web",
+		"binding:ClusterRoleBinding/anon-secrets":     "high: Anyone without signing in has secret-reader everywhere | high: Every ServiceAccount in web has secret-reader everywhere",
+		"binding:ClusterRoleBinding/system:discovery": "",
+	} {
+		if got := sev(find(key)); got != want {
+			t.Errorf("%s: %s", key, got)
+		}
+	}
+	if f := find("binding:ClusterRoleBinding/all-sa-admin").Findings[0]; f.Command != "kubectl delete clusterrolebinding all-sa-admin" || !strings.Contains(f.Text, "Kubernetes puts them in system:serviceaccounts by itself") {
+		t.Errorf("all-sa-admin: %+v", f)
 	}
 	if got := sev(find("binding:ClusterRoleBinding/ci")); got != "high: ServiceAccount default/ci has cluster-admin" {
 		t.Errorf("ci: %s", got)
