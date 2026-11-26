@@ -296,6 +296,22 @@ func (e *RunEnv) Spend(model string, t Tokens, usd float64) error {
 	return e.budgetErr()
 }
 
+// SpendStep is Spend of a call that says what it ran with (a Wiki sync's
+// call to Mycroft, jobs#12): its provider, its effort and Auto's pick go
+// on the run as an Ask's step's do.
+func (e *RunEnv) SpendStep(res AgentResult) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.noteStep(res)
+	e.cost += res.CostUSD
+	e.tokens.In += res.Tokens.In
+	e.tokens.Out += res.Tokens.Out
+	if res.Model != "" {
+		e.model = res.Model
+	}
+	return e.budgetErr()
+}
+
 // Budget says whether the run's or the day's budget is spent already.
 func (e *RunEnv) Budget() error {
 	e.mu.Lock()

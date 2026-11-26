@@ -147,6 +147,10 @@ type Completion struct {
 	CostUSD   float64
 	MaxTokens int
 	Cut       bool
+	// Provider is the provider it ran on, by name; Effort the effort it
+	// answered at, and PickBy and PickWhy how Auto picked it: for the run
+	// of the Wiki sync job that asked (jobs#12).
+	Provider, Effort, PickBy, PickWhy string
 }
 
 // MeasuredCompleter is a Completer that also says what an answer took

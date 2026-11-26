@@ -284,3 +284,30 @@ func TestMycroftsJobsWorkWithoutIt(t *testing.T) {
 		t.Error("the drift check needs Mycroft to run")
 	}
 }
+
+// pickedModel is the fixture's Mycroft saying the provider and effort it
+// answered at, as Auto picked them.
+type pickedModel struct{ *model }
+
+func (m pickedModel) CompleteMeasured(ctx context.Context, agent string, who audit.Who, cluster, label, system, text string) (Completion, error) {
+	c, err := m.model.CompleteMeasured(ctx, agent, who, cluster, label, system, text)
+	c.Provider, c.Effort, c.PickBy, c.PickWhy = "A5000", "medium", "rules", "one request: the defaults"
+	return c, err
+}
+
+// jobs#12: a Wiki sync run says the provider Mycroft ran on and its
+// effort, as a run of Ask's steps does.
+func TestAWikiSyncRunSaysItsProviderAndEffort(t *testing.T) {
+	f := newFixture(t)
+	js := f.withJobs(t, nil, nil)
+	f.s.o.Model = pickedModel{f.model}
+	if _, err := f.s.Add(ctx, admin, AddInput{Kind: AddDocument, Name: "guide.md", Data: []byte("# Guide\n\nHow the shop's queue drains.")}); err != nil {
+		t.Fatal(err)
+	}
+	f.s.Wait()
+	js.Wait()
+	runs := runsOf(t, js, SyncJobID(AddedSourceID))
+	if len(runs) != 1 || runs[0].Provider != "A5000" || runs[0].Effort != "medium" || runs[0].PickBy != "rules" || runs[0].Model != "claude-test" {
+		t.Fatalf("the run: %+v", runs)
+	}
+}

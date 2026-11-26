@@ -618,6 +618,10 @@ type Completion struct {
 	CostUSD   float64
 	MaxTokens int
 	Cut       bool
+	// Provider is the provider it ran on, by name; Effort the effort it
+	// answered at ("" the model's default), and PickBy and PickWhy how
+	// Auto picked it, "" when it was set (jobs#12).
+	Provider, Effort, PickBy, PickWhy string
 }
 
 // CompleteMeasured is CompleteAs saying what the answer took, and whether
@@ -655,7 +659,8 @@ func (s *Service) CompleteMeasured(ctx context.Context, agent string, who audit.
 	if a.ID != SherlockID {
 		agentNote = "agent " + a.ID
 	}
-	out := Completion{Model: a.Model, In: resp.Usage.Prompt(), Out: resp.Usage.OutputTokens, CostUSD: cost, MaxTokens: req.MaxTokens, Cut: resp.StopReason == "max_tokens"}
+	out := Completion{Model: a.Model, In: resp.Usage.Prompt(), Out: resp.Usage.OutputTokens, CostUSD: cost, MaxTokens: req.MaxTokens, Cut: resp.StopReason == "max_tokens",
+		Provider: a.ProviderName, Effort: a.Effort, PickBy: a.PickBy, PickWhy: a.PickWhy}
 	if err != nil {
 		s.record(q, a.Model, nil, resp.Usage, cost, audit.OutcomeFailed, strings.TrimPrefix(agentNote+"; "+err.Error(), "; "))
 		return out, errors.New(explain(err))

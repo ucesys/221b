@@ -224,7 +224,10 @@ func (s *Service) runSync(ctx context.Context, env *jobs.RunEnv, id string) (job
 	}
 	req := SyncRequest{Full: full, Rebuild: env.Trigger.Rebuild, Source: id, By: fmt.Sprintf("%s, %s", env.RunID, env.Trigger.What), Who: who,
 		Spend: func(c Completion) error {
-			return env.Spend(c.Model, jobs.Tokens{In: c.In, Out: c.Out}, c.CostUSD)
+			// With the provider and effort it ran at, as a step of Ask's
+			// is (jobs#12).
+			return env.SpendStep(jobs.AgentResult{Model: c.Model, Tokens: jobs.Tokens{In: c.In, Out: c.Out}, CostUSD: c.CostUSD,
+				Provider: c.Provider, Effort: c.Effort, PickBy: c.PickBy, PickWhy: c.PickWhy})
 		}}
 	res, err := s.syncWhenFree(ctx, req)
 	if err != nil {

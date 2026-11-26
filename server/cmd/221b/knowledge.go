@@ -153,7 +153,8 @@ type mycroftModel struct{ *sherlock.Service }
 
 func (m mycroftModel) CompleteMeasured(ctx context.Context, agent string, who audit.Who, cluster, label, system, text string) (knowledge.Completion, error) {
 	c, err := m.Service.CompleteMeasured(ctx, agent, who, cluster, label, system, text)
-	return knowledge.Completion{Text: c.Text, Model: c.Model, In: c.In, Out: c.Out, CostUSD: c.CostUSD, MaxTokens: c.MaxTokens, Cut: c.Cut}, err
+	return knowledge.Completion{Text: c.Text, Model: c.Model, In: c.In, Out: c.Out, CostUSD: c.CostUSD, MaxTokens: c.MaxTokens, Cut: c.Cut,
+		Provider: c.Provider, Effort: c.Effort, PickBy: c.PickBy, PickWhy: c.PickWhy}, err
 }
 
 // knowledgeHits is ask_knowledge's lookup, for Sherlock's agents.
