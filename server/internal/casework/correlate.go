@@ -104,9 +104,9 @@ func (s *Service) correlate(ctx context.Context, a jobs.Alert, cov AlertCovers, 
 			s.o.Logger.Warn("the safety net could not attach an alert to its node's case", "cluster", a.Cluster, "alert", a.Key, "case", t.ID, "err", err)
 			return true
 		}
-		if res == issues.SignalFull {
+		if res == issues.SignalFull || res == issues.SignalRefused {
 			// The node's case takes no more: the alert opens its own.
-			s.o.Logger.Warn("a node's case holds the most alerts it keeps: the alert opens its own case", "cluster", a.Cluster, "alert", a.Key, "case", t.ID, "max", issues.MaxSignals)
+			s.o.Logger.Warn("a node's case could not take an alert: the alert opens its own case", "cluster", a.Cluster, "alert", a.Key, "case", t.ID, "why", res.String(), "max", issues.MaxSignals)
 			return false
 		}
 		s.netOpened(a, t.ID)
@@ -137,7 +137,7 @@ func (s *Service) correlate(ctx context.Context, a jobs.Alert, cov AlertCovers, 
 			continue
 		}
 		// One the case had no room for is due again, and opens its own.
-		if res != issues.SignalFull {
+		if res == issues.SignalAttached || res == issues.SignalHeld {
 			s.netOpened(p, id)
 		}
 	}

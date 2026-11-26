@@ -95,3 +95,53 @@ func TestAListRowsAlertsHaveNoMadeUpTime(t *testing.T) {
 		t.Errorf("the report %s", body)
 	}
 }
+
+// An alert's key is kept as the alert names it (casework#12, issues#5):
+// not scrubbed (a pod named sk-inference-gateway-… is no API key) and not
+// cut (a namespace of 63 and a pod name of 253 characters), so the case
+// reads as holding it, and the alert is not attached again. The same for
+// a case's correlation key.
+func TestAnAlertsKeyIsKeptAsItIs(t *testing.T) {
+	f := newFixture(t, Options{})
+	long := "pod:" + strings.Repeat("n", 63) + "/" + strings.Repeat("p", 253)
+	keys := []string{"pod:ml/sk-inference-gateway-6d5f8b7c9-qz2lm", long, "pod:ml/ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+	var n int
+	if err := f.s.Batch(ctx, func(tx *Tx) error {
+		r, err := tx.Open(operator, Opening{Source: CaseAlert, Title: "Node not ready", Cluster: "prod", Object: "Node/sk-gpu-node-0123456789abcdefghij", CorrelationKey: NodeKey("prod", "sk-gpu-node-0123456789abcdefghij")})
+		if err != nil {
+			return err
+		}
+		n = r.Number
+		for _, k := range keys {
+			if got := AttachSignal(r, Signal{Cluster: "prod", Key: k}, tx.Now()); got != SignalAttached {
+				t.Errorf("%s: %v", k, got)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := f.s.Report(ctx, operator, n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.CorrelationKey != "node:prod/sk-gpu-node-0123456789abcdefghij" {
+		t.Errorf("the correlation key %q", r.CorrelationKey)
+	}
+	for i, k := range keys {
+		if i >= len(r.Signals) || r.Signals[i].Key != k || !r.HasSignal("prod", k) {
+			t.Errorf("kept %+v for %s", r.Signals, k)
+		}
+		if got := AttachSignal(&r, Signal{Cluster: "prod", Key: k}, f.clock.now()); got != SignalHeld {
+			t.Errorf("%s again: %v", k, got)
+		}
+	}
+	lines, _ := f.s.Index(ctx)
+	if len(lines) != 1 || len(lines[0].Signals) != 3 || lines[0].Signals[1] != "prod/"+long {
+		t.Errorf("the index line's alerts %v", lines[0].Signals)
+	}
+	// A key no alert has is refused, not cut.
+	if got := AttachSignal(&r, Signal{Cluster: "prod", Key: strings.Repeat("x", MaxAlertKey+1)}, f.clock.now()); got != SignalRefused {
+		t.Errorf("a key too long: %v", got)
+	}
+}

@@ -791,7 +791,7 @@ func (tx *Tx) Open(c Caller, in Opening) (*Case, error) {
 	r.PriorityBy = firstNonEmpty(in.PriorityBy, c.Label())
 	r.Key, r.Job, r.Run, r.Finding, r.Severity = in.Key, in.Job, in.Run, in.Finding, in.Severity
 	r.RegressionOf, r.PossibleDuplicateOf, r.Previous = in.RegressionOf, in.PossibleDuplicateOf, in.Previous
-	r.CorrelationKey = clip(strings.TrimSpace(in.CorrelationKey), MaxObject)
+	r.CorrelationKey = AlertKey(in.CorrelationKey)
 	if in.Source == CaseFinding {
 		if r.Priority <= 1 {
 			r.SLAFrom = ptr(now)

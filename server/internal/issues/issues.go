@@ -13,7 +13,9 @@ package issues
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ucesys/221b/server/internal/cardid"
 )
@@ -345,6 +347,24 @@ type Signal struct {
 // MaxSignals bounds the alerts one case keeps attached.
 const MaxSignals = 200
 
+// MaxAlertKey bounds an alert's key as a case keeps it, in characters:
+// the longest a Kubernetes object's key takes ("pod:" with a namespace of
+// 63 and a name of 253) fits well.
+const MaxAlertKey = 512
+
+// AlertKey is an alert's key, or a correlation key, as a case keeps it:
+// trimmed, and neither scrubbed nor cut (casework#12, issues#5), so that
+// it reads as the alert's own when it is looked up; "" for one longer
+// than MaxAlertKey, which is no alert's. A key names a Kubernetes object,
+// never a secret, though a name can look like one ("sk-inference-…").
+func AlertKey(k string) string {
+	k = strings.TrimSpace(k)
+	if utf8.RuneCountInString(k) > MaxAlertKey {
+		return ""
+	}
+	return k
+}
+
 // ID is how a case's line names a signal: cluster/key.
 func (g Signal) ID() string { return g.Cluster + "/" + g.Key }
 
@@ -353,6 +373,7 @@ func NodeKey(cluster, node string) string { return "node:" + cluster + "/" + nod
 
 // HasSignal says whether a case holds an alert as its evidence.
 func (r *Case) HasSignal(cluster, key string) bool {
+	key = AlertKey(key)
 	for _, x := range r.Signals {
 		if x.Cluster == cluster && x.Key == key {
 			return true
@@ -372,6 +393,9 @@ const (
 	// SignalFull is an alert not attached because the case holds
 	// MaxSignals: it does not cover it.
 	SignalFull
+	// SignalRefused is an alert not attached because its key is empty or
+	// longer than MaxAlertKey: no alert's.
+	SignalRefused
 )
 
 func (a Attach) String() string {
@@ -380,8 +404,10 @@ func (a Attach) String() string {
 		return "attached"
 	case SignalHeld:
 		return "held"
+	case SignalFull:
+		return "full"
 	}
-	return "full"
+	return "refused"
 }
 
 // AttachSignal attaches an alert to a case as its evidence, and counts
@@ -389,13 +415,16 @@ func (a Attach) String() string {
 // already, SignalFull when it holds MaxSignals (casework#10, issues#6):
 // the caller then looks after the alert itself.
 func AttachSignal(r *Case, g Signal, now time.Time) Attach {
+	if g.Key = AlertKey(g.Key); g.Key == "" {
+		return SignalRefused
+	}
 	if r.HasSignal(g.Cluster, g.Key) {
 		return SignalHeld
 	}
 	if len(r.Signals) >= MaxSignals {
 		return SignalFull
 	}
-	g.Key, g.Name, g.Object, g.Why = clip(g.Key, MaxShort), clip(g.Name, MaxShort), clip(g.Object, MaxObject), clip(g.Why, MaxShort)
+	g.Name, g.Object, g.Why = clip(g.Name, MaxShort), clip(g.Object, MaxObject), clip(g.Why, MaxShort)
 	if g.At.IsZero() {
 		g.At = now
 	}
