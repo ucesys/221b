@@ -135,6 +135,10 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           GRYPE: ${{ steps.grype.outputs.cmd }}
         run: |
+          # The SBOM step below writes into bin/, which only a build here
+          # makes: a rerun of a release whose image is published already
+          # failed there with ENOENT (workflows#7).
+          mkdir -p bin
           ref="$DB_IMAGE:$VERSION"
           # A release's image is never replaced: a rerun after it was
           # published keeps it as it is, and only signs it again. A registry
@@ -148,6 +152,9 @@ jobs:
             export DB_LABELS="org.opencontainers.image.revision=$GITHUB_SHA
           org.opencontainers.image.version=$VERSION"
             hack/wolfi-postgres.sh publish "$ref-candidate"
+            # The registry may not serve a tag just pushed for a while
+            # (ghcr.io answered MANIFEST_UNKNOWN 40 s after it for 0.13.2).
+            hack/wait-image.sh "$ref-candidate"
             for platform in linux/amd64 linux/arm64; do
               "$GRYPE" "registry:$ref-candidate" --platform "$platform" --fail-on high
             done

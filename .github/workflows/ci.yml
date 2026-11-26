@@ -706,6 +706,8 @@ jobs:
               --build-arg VERSION="$version" --build-arg COMMIT="$sha" \
               --label org.opencontainers.image.revision="$GITHUB_SHA" \
               -t "$IMAGE:$version-arm64" --push . 2>&1 | tee -a "$RUNNER_TEMP/ci.log"
+            # A tag just pushed can be unknown to the registry for a while.
+            hack/wait-image.sh "$IMAGE:$version-arm64" 2>&1 | tee -a "$RUNNER_TEMP/ci.log"
             # Named: the push is an index with an attestation beside the
             # image, and grype otherwise looks in it for the runner's platform.
             "$GRYPE" "registry:$IMAGE:$version-arm64" --platform linux/arm64 --fail-on high 2>&1 | tee -a "$RUNNER_TEMP/ci.log"
