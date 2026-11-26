@@ -160,7 +160,7 @@ func (s *Service) WritePage(ctx context.Context, c Caller, source, id string) (P
 	}
 	now := s.o.Now().UTC()
 	req := SyncRequest{Source: source, By: fmt.Sprintf("a page asked by %s from “%s”", c.label(), clip(st.Title, 120)), Who: c.who()}
-	res := SyncResult{Started: now, By: req.By, Source: source, SourceName: x.Name, Read: len(items)}
+	res := SyncResult{Started: now, By: req.By, Source: source, SourceName: x.Name, Read: len(items), PageRequest: true}
 	before := m.clone()
 	run, _, err := s.draft(ctx, store, files, m, items, req, s.secretValues(ctx), &res)
 	if err != nil {

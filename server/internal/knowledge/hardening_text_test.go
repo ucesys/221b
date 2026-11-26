@@ -97,3 +97,20 @@ func TestFrontMatterIsNoHeading(t *testing.T) {
 		}
 	}
 }
+
+// knowledge-cut-8: a source's last sync is not failed for one of its items
+// that could not be read, and a page asked of Mycroft is no sync.
+func TestASourcesLastSyncIsItsReads(t *testing.T) {
+	at := func(h int) time.Time { return time.Date(2026, 11, 22, h, 0, 0, 0, time.UTC) }
+	x := Source{ID: "docs", Name: "Docs", Kind: SourceGit}
+	st := Status{History: []SyncResult{
+		{Source: "docs", SourceName: "Docs", Started: at(0), Finished: at(1), Read: 2, Errors: []string{"Docs: “runbook.pdf” could not be read: it is encrypted"}},
+	}}
+	if ls := lastSync(st, x); ls == nil || ls.Failed {
+		t.Fatalf("one item that could not be read fails its source: %+v", ls)
+	}
+	st.Last = &SyncResult{Source: "docs", SourceName: "Docs", Started: at(2), Finished: at(3), Read: 1, PageRequest: true}
+	if ls := lastSync(st, x); ls == nil || !ls.At.Equal(at(1)) {
+		t.Fatalf("a page request is the source's last sync: %+v", ls)
+	}
+}
