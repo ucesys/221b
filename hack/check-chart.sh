@@ -889,6 +889,39 @@ admin_exec() {
     ! admin "$WORK/chart-protected.yaml" | has 'pods/portforward'
 }
 digit_override() { render 221b --set clusterName=ci --set fullnameOverride=2b | grep -A3 '^kind: Service$' | has 'name: k8s-console-2b'; }
+# A switch is true or false (the deploy review, finding 5): a quoted "false"
+# is a string a template reads as on, so --set-string
+# rbac.roles.admin.exec=false granted pods/exec and stopped the console at
+# start. values.schema.json types every boolean of values.yaml, and the
+# error names the value.
+quoted_switches() {
+  local msg k
+  python3 - "$CHART/values.yaml" "$CHART/values.schema.json" <<'PY' || return 1
+import json, sys, yaml
+values = yaml.safe_load(open(sys.argv[1]))
+schema = json.load(open(sys.argv[2]))
+missing = []
+def walk(d, s, path):
+    for k, x in d.items():
+        sub = (s.get("properties") or {}).get(k, {})
+        if isinstance(x, bool) and sub.get("type") != "boolean":
+            missing.append(".".join(path + [k]))
+        elif isinstance(x, dict):
+            walk(x, sub, path + [k])
+walk(values, schema, [])
+if missing:
+    sys.exit("values.schema.json does not type these switches as boolean: " + ", ".join(missing))
+PY
+  for k in rbac.roles.admin.exec secrets.read secrets.reveal toolbox.shell.enabled database.bundled.ha; do
+    if render k8s-console --set clusterName=ci --set-string "$k=false" > /dev/null 2>&1; then
+      echo "rendered with the string $k=\"false\""
+      return 1
+    fi
+  done
+  msg=$(render k8s-console --set clusterName=ci --set-string rbac.roles.admin.exec=false 2>&1 || true)
+  has '/rbac/roles/admin/exec' <<<"$msg" && has 'want boolean' <<<"$msg" &&
+    render k8s-console --set clusterName=ci --set rbac.roles.admin.exec=false --set secrets.read=false > /dev/null
+}
 
 check "renders a Deployment, Service, ServiceAccount, ConfigMap, ClusterRole, Role, their bindings, a Lease and a NetworkPolicy" kinds
 check "no Ingress" no_ingress
@@ -934,6 +967,7 @@ check "contradictory or unsafe role settings are refused" roles_refused
 check "the proxies to believe come from values, and none by default" trusted_proxies
 check "the setup token is a Secret's value, not an environment value" setup_token
 check "an override that starts with a digit still gets a valid name" digit_override
+check "a switch given as a string, such as a quoted \"false\", is refused with its name" quoted_switches
 check "the Service listens on 8081" exposed_port
 check "moving tags are pulled on every start and rolled on every upgrade; releases, sha- tags and digests once" pull_policy
 check "a LoadBalancer Service carries its class, address list, node port and annotations" lb_service

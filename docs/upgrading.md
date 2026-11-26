@@ -74,6 +74,8 @@ The objects that are not the chart's (connections, accounts, Sherlock's key, ses
 - **`hack/knowledge-eval.py`** (KN-60) refuses `CONSOLE_COOKIE` and `CONSOLE_USER` set together (unset one; hack#9), keeps a password's spaces (only the line end is taken off; hack#15), and sends the questions 25 a request (`--batch N`), merging the reports (hack#5). A console with sign-in off is measured without either variable (hack-cut-5).
 - **For maintainers:** CI no longer runs for a tag that is not `vX.Y.Z` (a `v0.14.0-rc1` made a console image and no release; workflows-cut-6), and the release waits until the console's image is signed and attested by CI at its tag, not only published (workflows#12). [releasing.md](releasing.md) says more.
 
+- **Every switch of the chart is `true` or `false`, unquoted** (deploy#5). The chart's `values.schema.json` refuses a string where values.yaml has a boolean, naming it (*at '/secrets/read': got string, want boolean*): a quoted `"false"` was read as on by the templates, so `--set-string rbac.roles.admin.exec=false` granted `pods/exec` to every Admin. A values file or `--set-string` that gives a switch as a string now fails `helm upgrade` before anything changes: write it unquoted (`exec: false`), or use `--set`. Check what the release has with `helm get values <release> -n <namespace>`: a quoted value is shown in quotes.
+
 ## 0.13.2 (2026-11-25)
 
 - **The bundled database's image** of this release adds PostgreSQL's `contrib` modules and pgvector (KN-51). It is the same PostgreSQL 18 (18.7); the upgrade rolls the database's pods as any change of image does, and at its first start the primary creates the extensions `pg_trgm` and `vector` in the console's database (`extensions.sh`, run by Patroni). Nothing is migrated by it.
