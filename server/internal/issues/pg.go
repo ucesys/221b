@@ -492,6 +492,27 @@ func readLinks(ctx context.Context, q db.Querier, id string) (caseLinks, error) 
 // row: a case's object is named by its number.
 const sqlCaseOf = "(SELECT t.case_id FROM cases t WHERE t.object_name = ($1::integer)::text)"
 
+// keyLink is a statement that gives the links naming a case the case's
+// key ($1) once it has a row: by its number ($2), or byName by the id
+// people read ("C-12", DB-90).
+type keyLink struct {
+	sql    string
+	byName bool
+}
+
+// keyLinks are what keyLinksTo runs, each through an index: a case's
+// making reads no other case (issues#13). A case merged into one made
+// after it is keyed by relinkMerged instead, which only a copy or a
+// restore needs: a merge's target is open, so it has a row already.
+var keyLinks = []keyLink{
+	{"UPDATE case_links SET linked_case_id = $1 WHERE linked_case_id IS NULL AND linked_case_number = $2", false},
+	// What other domains name it by, as people read it (DB-90).
+	{"UPDATE rca_cases SET linked_case_id = $1 WHERE linked_case_id IS NULL AND linked_case_key = $2", true},
+	{"UPDATE findings SET case_id = $1 WHERE case_id IS NULL AND case_key = $2", true},
+	{"UPDATE exceptions SET case_id = $1 WHERE case_id IS NULL AND case_key = $2", true},
+	{"UPDATE change_resolves SET resolved_case_id = $1 WHERE resolved_case_id IS NULL AND resolved_key = $2", true},
+}
+
 // keyLinksTo gives the links that name a case by its number the case's
 // key, now that it has a row: a case made after a case that names it, or
 // copied after it (DB-89).
@@ -500,24 +521,29 @@ func keyLinksTo(ctx context.Context, tx pgx.Tx, id, name string) error {
 	if err != nil || strconv.Itoa(n) != name {
 		return nil
 	}
-	if _, err := tx.Exec(ctx, "UPDATE case_links SET linked_case_id = $1 WHERE linked_case_id IS NULL AND linked_case_number = $2", id, n); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, "UPDATE cases SET merged_into_case_id = $1 WHERE merged_into_case_id IS NULL AND merged_into_case_number = $2", id, n); err != nil {
-		return err
-	}
-	// What other domains name it by, as people read it (DB-90).
-	for _, q := range []string{
-		"UPDATE rca_cases SET linked_case_id = $1 WHERE linked_case_id IS NULL AND linked_case_key = $2",
-		"UPDATE findings SET case_id = $1 WHERE case_id IS NULL AND case_key = $2",
-		"UPDATE exceptions SET case_id = $1 WHERE case_id IS NULL AND case_key = $2",
-		"UPDATE change_resolves SET resolved_case_id = $1 WHERE resolved_case_id IS NULL AND resolved_key = $2",
-	} {
-		if _, err := tx.Exec(ctx, q, id, "C-"+name); err != nil {
+	for _, k := range keyLinks {
+		var arg any = n
+		if k.byName {
+			arg = "C-" + name
+		}
+		if _, err := tx.Exec(ctx, k.sql, id, arg); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// sqlRelinkMerged keys every case merged into a case that has a row now,
+// in one statement: after a copy or a restore made the target after it.
+const sqlRelinkMerged = `UPDATE cases c SET merged_into_case_id = t.case_id FROM cases t
+	WHERE c.merged_into_case_id IS NULL AND c.merged_into_case_number > 0 AND t.object_name = c.merged_into_case_number::text`
+
+// RelinkMerged keys the cases merged into a case made after them (DB-98).
+func (s *CasesPG) RelinkMerged(ctx context.Context) error {
+	return s.DB.Tx(ctx, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, sqlRelinkMerged)
+		return err
+	})
 }
 
 // readMessages are a case's messages, in order.
@@ -929,6 +955,10 @@ func (s *CasesPG) Import(ctx context.Context, from kv.Objects, source string) (i
 				}
 			}
 			copied++
+		}
+		// The merges into cases copied after them (DB-98), all at once.
+		if _, err := tx.Exec(ctx, sqlRelinkMerged); err != nil {
+			return 0, err
 		}
 		return copied, nil
 	})
