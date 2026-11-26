@@ -53,7 +53,11 @@ jobs:
   release:
     name: Release
     runs-on: ubuntu-24.04
-    timeout-minutes: 140
+    # Up to 125 minutes of waiting for CI's image (that step's own limit),
+    # then the rest of the release: the database's image for two
+    # platforms, the packages' copy, the chart and the 221b command. 140
+    # left 20 minutes after a long wait (workflows-cut-4).
+    timeout-minutes: 260
     permissions:
       contents: write
       packages: write
@@ -114,7 +118,9 @@ jobs:
         # there and are ci.yml's at this tag (workflows#12): a signing that
         # failed holds the release back rather than let its notes say the
         # image is signed. A failed run can be rerun within the wait; past
-        # it, rerun this job.
+        # it, rerun this job. The step has its own limit, so that the job's
+        # leaves the rest of the release its time (workflows-cut-4).
+        timeout-minutes: 125
         env:
           VERSION: ${{ steps.version.outputs.version }}
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
