@@ -1,13 +1,18 @@
 package knowledge
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/ucesys/221b/server/internal/audit"
 	"github.com/ucesys/221b/server/internal/db/dbtest"
 )
 
@@ -142,5 +147,82 @@ func TestAnExcerptCutBeforeIsReadAgainWhole(t *testing.T) {
 	}
 	if len(f.model.calls()) != calls {
 		t.Fatal("an unchanged page read again in whole went to Mycroft")
+	}
+}
+
+// flaky is a store whose writes, or reads, fail while told to.
+type flaky struct {
+	Store
+	failWrite, failPull atomic.Bool
+}
+
+func (s *flaky) Write(ctx context.Context, files []Change, msg string) error {
+	if s.failWrite.Load() {
+		return errors.New("the store refuses the write")
+	}
+	return s.Store.Write(ctx, files, msg)
+}
+
+func (s *flaky) Pull(ctx context.Context) (map[string]File, error) {
+	if s.failPull.Load() {
+		return nil, errors.New("the store cannot be read")
+	}
+	return s.Store.Pull(ctx)
+}
+
+// knowledge-cut-7: a document's trust set while it waits to be read again
+// changes nothing when the manifest cannot be written; and once it is
+// written, the change is audited even when reading the wiki after fails.
+func TestADocumentsTrustIsKeptOnlyWhenWritten(t *testing.T) {
+	f := newFixture(t)
+	store := &flaky{Store: NewMemoryStore()}
+	var audits []string
+	f.s = New(Options{Backend: testStore(t), Store: store, Model: f.model, Console: f.console, Proposer: f.props, Dir: t.TempDir(), Now: f.clock.now,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Audit: func(e audit.Event) {
+			if e.Action == ActionIndexSettings {
+				audits = append(audits, e.Detail)
+			}
+		}})
+	t.Cleanup(f.s.Wait)
+	add := func() {
+		t.Helper()
+		if _, err := f.s.Add(ctx, admin, AddInput{Kind: AddDocument, Name: "vendor.md", Data: []byte("# Vendor\n\nRestart the appliance " + f.clock.now().String())}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add()
+	f.s.Wait()
+	// Uploaded again, it waits for Mycroft.
+	started, release := holdOn(f, "added:vendor.md")
+	released := false
+	t.Cleanup(func() {
+		if !released {
+			close(release)
+		}
+	})
+	f.clock.add(time.Minute)
+	add()
+	wait(t, started, "the second read")
+	store.failWrite.Store(true)
+	if _, err := f.s.SetDocumentTrust(ctx, admin, AddedSourceID, "vendor.md", TrustLow); err == nil {
+		t.Fatal("a trust that could not be written was taken")
+	}
+	f.s.pendingMu.Lock()
+	p := f.s.pending[AddedSourceID+"/vendor.md"]
+	f.s.pendingMu.Unlock()
+	if p.setTrust {
+		t.Fatalf("the waiting upload took a trust that was not written: %+v", p.trust)
+	}
+	store.failWrite.Store(false)
+	close(release)
+	released = true
+	f.s.Wait()
+	// Written, and the wiki not read after: audited all the same.
+	store.failPull.Store(true)
+	if _, err := f.s.SetDocumentTrust(ctx, admin, AddedSourceID, "vendor.md", TrustLow); err != nil {
+		t.Fatalf("a trust written: %v", err)
+	}
+	if len(audits) != 1 || !strings.Contains(audits[0], "trust low") {
+		t.Fatalf("audited: %v", audits)
 	}
 }

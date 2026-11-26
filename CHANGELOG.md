@@ -287,6 +287,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **A heading with no text under it is no longer a section** (KN-52, knowledge-cut-4): in a long document a heading followed only by subheadings, or by nothing, became a section holding its heading's line alone, listed, excerpted and sent to Mycroft.
 - **A document's front matter is no longer read as a heading** (KN-52, KN-56, knowledge-cut-9): the last line of YAML front matter (`version: 1.33`) over its closing `---` was taken for a setext heading, so a long document got a section named after it.
 - **A page asked for from a correction is the correction's** (KN-23, KN-59, knowledge-cut-6): *Write a page from it* on a note sent with *This is outdated…* gave Mycroft the note without the page it corrects, so it was not told to rewrite that page, and the redraft did not name the correction.
+- **A document's trust that could not be saved no longer applies, and one saved is always audited** (KN-61, knowledge-cut-7): setting the trust of an upload waiting to be read changed the waiting upload before the manifest was written, so a failed save still took effect at its read; and a save whose read of the wiki after it failed answered an error and was not audited, though it was written.
 
 ### Security
 
