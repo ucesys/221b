@@ -103,10 +103,14 @@ func applyChoice(a *Agent, ch Choice) {
 
 // choose is a pick for a task an agent works on alone (a hand-over, a
 // test or a replay); in a job's run (inRun) from the effort of the agent
-// that handed it, inherit. Its classifier's cost counts on the agent's
-// ledger.
-func (s *Service) choose(ctx context.Context, a *Agent, text string, inRun bool, inherit string) Choice {
-	ch := a.Auto.Choose(ctx, ChooseInput{Text: text, DayShare: DayShare(s.opts.Settings().Caps, s.opts.Ledger.Now(ctx), a), InRun: inRun, Inherit: inherit})
+// that handed it, inherit, within the run's limits, run (nil: none
+// known). Its classifier's cost counts on the agent's ledger.
+func (s *Service) choose(ctx context.Context, a *Agent, text string, inRun bool, inherit string, run *RunLimits) Choice {
+	in := ChooseInput{Text: text, DayShare: DayShare(s.opts.Settings().Caps, s.opts.Ledger.Now(ctx), a), InRun: inRun, Inherit: inherit}
+	if inRun && run != nil {
+		in.Urgent, in.DayShare = run.Urgent, max(in.DayShare, run.DayShare)
+	}
+	ch := a.Auto.Choose(ctx, in)
 	if ch.CostUSD > 0 {
 		s.opts.Ledger.AddFor(context.Background(), a.ID, ch.Provider, ch.CostUSD, false)
 	}
@@ -668,7 +672,7 @@ func (s *Service) handOver(ctx context.Context, from *Agent, q Question, r *run,
 		if inRun {
 			inherit = from.Effort
 		}
-		applyChoice(&to, s.choose(ctx, &to, task, inRun, inherit))
+		applyChoice(&to, s.choose(ctx, &to, task, inRun, inherit, q.Run))
 	}
 	h := &Hand{From: from.ID, FromName: from.Name, To: to.ID, ToName: to.Name, Task: task, Status: "running", Model: to.Model, Effort: to.Effort}
 	r.lock()
@@ -758,7 +762,7 @@ func (s *Service) RunAgent(ctx context.Context, a Agent, q Question, task string
 		return RunResult{Err: err, Model: a.Model}
 	}
 	if a.Auto != nil {
-		applyChoice(&a, s.choose(ctx, &a, task, false, ""))
+		applyChoice(&a, s.choose(ctx, &a, task, false, "", nil))
 	}
 	ch := &chain{agents: []string{a.ID}}
 	var hands []*Hand

@@ -122,7 +122,7 @@ func TestSaidAndRuns(t *testing.T) {
 	if !MoveUp(Claude, Haiku, Sonnet, false, 0) || MoveUp(Claude, Sonnet, Sonnet, false, 0) || MoveUp(Claude, Haiku, Opus, true, 0) || MoveUp(Claude, Haiku, Opus, false, 0.8) {
 		t.Fatal("MoveUp")
 	}
-	if p := Inherited(both, XHigh); p.Effort != XHigh || p.Model != Opus || p.By != ByRules {
+	if p := Inherited(both, XHigh, Limits{Urgent: true}); p.Effort != XHigh || p.Model != Opus || p.By != ByRules {
 		t.Fatalf("inherited: %+v", p)
 	}
 	if p := Single(Settings{Effort: Auto, Model: Auto, FloorModel: Opus, Ladder: Claude}); p.Effort != Medium || p.Model != Opus || p.By != ByFixed {
@@ -193,5 +193,22 @@ func TestAutoPicksByTierAmongTheOfferedModelsA9(t *testing.T) {
 	}
 	if !ValidTier("") || !ValidTier(Strong) || ValidTier("heavy") {
 		t.Fatal("ValidTier")
+	}
+}
+
+// ai#6: a task handed over in a job's run is picked within the run's
+// own limits, not guessed from the effort of the agent that handed it:
+// no xhigh or max without an open P0 or P1 case, and one level lower
+// past 80% of the job's day budget.
+func TestAHandOverIsPickedWithinTheRunsLimits(t *testing.T) {
+	both := Settings{Effort: Auto, Model: Auto, Ladder: Claude}
+	if p := Inherited(both, Max, Limits{}); p.Effort != High || !strings.Contains(p.Why, "no xhigh or max") {
+		t.Fatalf("a hander fixed at max, no urgent case: %+v", p)
+	}
+	if p := Inherited(both, XHigh, Limits{Urgent: true}); p.Effort != XHigh || p.Model != Opus {
+		t.Fatalf("a P0 case: %+v", p)
+	}
+	if p := Inherited(both, High, Limits{DayShare: 0.85}); p.Effort != Medium || !strings.Contains(p.Why, "85% spent") {
+		t.Fatalf("85%% of the day's budget: %+v", p)
 	}
 }

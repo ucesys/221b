@@ -481,6 +481,9 @@ type Question struct {
 	// agents it hands work to included, and stops the run before a call
 	// once it says so (a job's budget, JB-10).
 	Meter Meter
+	// Run, in a job's run, is what Auto's rules weighed for the step: a
+	// task handed over in it is picked within them (AI-46).
+	Run *RunLimits
 
 	// agent is the agent resolved, for its prompt.
 	agent *Agent

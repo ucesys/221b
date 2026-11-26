@@ -66,3 +66,43 @@ func TestAHandOverInARunIsPickedByTheRulesAtTheDefaultEffort(t *testing.T) {
 		t.Fatalf("outside a run: %v, %d classifier calls", res.Err, asked())
 	}
 }
+
+// ai#6: a hand-over in a job's run is picked within the run's limits:
+// a hander fixed at max gives its receiver no more than high without an
+// open P0 or P1 case, and past 80% of the job's day budget the receiver
+// runs one level lower.
+func TestAHandOverInARunKeepsTheRunsLimits(t *testing.T) {
+	w := setup(t, nil)
+	ctx := context.Background()
+	if err := w.ai.SaveAgent(ctx, Sherlock, AgentChange{AgentSettings: AgentSettings{Effort: auto.Max}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.ai.SaveAgent(ctx, Troubleshooter, AgentChange{AgentSettings: AgentSettings{Effort: auto.Auto, Model: auto.Auto}}); err != nil {
+		t.Fatal(err)
+	}
+	hand := func(run *sherlock.RunLimits) *sherlock.Hand {
+		t.Helper()
+		q := sherlock.Question{Key: sherlock.Key{Cluster: "local"}, Cluster: "local", Meter: &testMeter{}, Run: run}
+		a, err := w.ai.Agent(Sherlock, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := w.engine.RunAgent(ctx, a, q, "[[chain troubleshooter]]")
+		if res.Err != nil || len(res.Hands) != 1 {
+			t.Fatalf("%v %+v", res.Err, res.Hands)
+		}
+		return res.Hands[0]
+	}
+	if h := hand(&sherlock.RunLimits{}); h.Effort != auto.High {
+		t.Fatalf("a scheduled run with no case: the receiver ran at %q", h.Effort)
+	}
+	if h := hand(&sherlock.RunLimits{Urgent: true}); h.Effort != auto.Max || h.Model != auto.Opus {
+		t.Fatalf("a run about a P0 case: %q on %s", h.Effort, h.Model)
+	}
+	if err := w.ai.SaveAgent(ctx, Sherlock, AgentChange{AgentSettings: AgentSettings{Effort: auto.High}}); err != nil {
+		t.Fatal(err)
+	}
+	if h := hand(&sherlock.RunLimits{DayShare: 0.85}); h.Effort != auto.Medium {
+		t.Fatalf("85%% of the job's day budget spent: the receiver ran at %q", h.Effort)
+	}
+}

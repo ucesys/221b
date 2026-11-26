@@ -301,6 +301,14 @@ func DayShare(total Caps, s Spend, a *Agent) float64 {
 	return share
 }
 
+// RunLimits are what Auto's rules weigh for a step of a job's run
+// (AI-46): Urgent says an open P0 or P1 case is what it is about, and
+// DayShare is the share of the job's day budget spent.
+type RunLimits struct {
+	Urgent   bool
+	DayShare float64
+}
+
 // Chooser picks an agent's effort and model for a conversation's message,
 // or for a task handed to it (AI-45): package ai's Auto.
 type Chooser interface {
@@ -315,13 +323,17 @@ type ChooseInput struct {
 	// first message; MovedUp says it was moved up already.
 	Model   string
 	MovedUp bool
-	// DayShare is the share of the day's budget spent (DayShare).
+	// DayShare is the share of the day's budget spent (DayShare); for a
+	// task handed over in a job's run, the most of that and the job's.
 	DayShare float64
 	// InRun says the task is handed over in a job's run: picked by rules,
 	// never by the classifier (the owner), from Inherit, the effort of the
 	// agent that handed it ("" is its model's default).
 	InRun   bool
 	Inherit string
+	// Urgent, in a job's run, says an open P0 or P1 case is what the run
+	// is about: only then may a task handed over in it get xhigh or max.
+	Urgent bool
 	// Single says one request outside a conversation and a run (Complete):
 	// the defaults, no classifier.
 	Single bool

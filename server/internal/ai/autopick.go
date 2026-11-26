@@ -73,7 +73,7 @@ func (c *chooser) Choose(ctx context.Context, in sherlock.ChooseInput) sherlock.
 	case in.Single:
 		p = auto.Single(c.settings)
 	case in.InRun:
-		p = auto.Inherited(c.settings, in.Inherit)
+		p = auto.Inherited(c.settings, in.Inherit, auto.Limits{Urgent: in.Urgent, DayShare: in.DayShare})
 	default:
 		t := auto.Turn{Model: in.Model, MovedUp: in.MovedUp}
 		t.Level, t.Failed, cost, on = c.s.classify(ctx, in.Text, in.Model == "")

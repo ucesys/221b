@@ -232,8 +232,11 @@ const (
 func Rules(s Settings, in RunInput) Pick {
 	effort, tier, why := rule(in)
 	p := Pick{Effort: effort, Model: s.Ladder.Of(tier), By: ByRules, Why: why}
-	return finish(s, p, Limits{Urgent: in.CasePriority == 0 || in.CasePriority == 1, DayShare: in.DayShare})
+	return finish(s, p, Limits{Urgent: in.Urgent(), DayShare: in.DayShare})
 }
+
+// Urgent says an open P0 or P1 case is what the run is about (AI-46).
+func (in RunInput) Urgent() bool { return in.CasePriority == 0 || in.CasePriority == 1 }
 
 // rule is the table of the rules: the effort, the tier and why.
 func rule(in RunInput) (string, string, string) {
@@ -363,14 +366,15 @@ func finish(s Settings, p Pick, l Limits) Pick {
 // Inherited is the pick for a task handed to an agent in a job's run: the
 // effort the run's rules gave the agent that handed it, on the tier that
 // effort starts a conversation on, never the classifier (the owner: a
-// job's run is picked by rules alone). The day's budget was weighed when
-// the run's step was picked.
-func Inherited(s Settings, effort string) Pick {
+// job's run is picked by rules alone), within the run's limits l: the
+// effort of the agent that handed it may be one an administrator fixed,
+// so it says nothing of the case the run is about (ai#6).
+func Inherited(s Settings, effort string, l Limits) Pick {
 	p := Pick{Effort: effort, Model: s.Ladder.Of(TierOf(effort)), By: ByRules, Why: "handed work in a job's run at " + effort}
 	if Rank(effort) < 0 {
 		p = Pick{Effort: DefaultEffort, Model: s.Ladder.Of(DefaultTier), By: ByRules, Why: "handed work in a job's run: the defaults"}
 	}
-	return finish(s, p, Limits{Urgent: Rank(effort) > Rank(High)})
+	return finish(s, p, l)
 }
 
 // Single is the pick for one request outside a conversation and a run

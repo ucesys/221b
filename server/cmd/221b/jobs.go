@@ -331,6 +331,9 @@ func (a agentRunner) Run(ctx context.Context, req jobs.AgentRequest) jobs.AgentR
 		// The run's budget holds within the agent's rounds and its
 		// hand-overs (JB-10).
 		Meter: req.Meter,
+		// A task handed over in the run is picked within the limits the
+		// step's rules weighed (AI-46, ai#6).
+		Run: runLimits(req.Auto),
 	}
 	agent, err := a.ai.Agent(req.Agent, q)
 	if err != nil {
@@ -345,6 +348,16 @@ func (a agentRunner) Run(ctx context.Context, req jobs.AgentRequest) jobs.AgentR
 	res := a.engine.RunAgent(ctx, agent, q, req.Task)
 	return jobs.AgentResult{Text: res.Text, Model: res.Model, Tokens: jobs.Tokens{In: res.Usage.Prompt(), Out: res.Usage.OutputTokens}, CostUSD: res.CostUSD, Tools: res.Tools, Err: res.Err,
 		Provider: agent.ProviderName, Effort: res.Effort, PickBy: res.PickBy, PickWhy: res.PickWhy, MovedUpFrom: movedFrom}
+}
+
+// runLimits are the limits Auto's rules weigh for a step of a run
+// (AI-46), for the tasks handed over in it: an open P0 or P1 case, and
+// the share of the job's day budget spent.
+func runLimits(step *jobs.AutoStep) *sherlock.RunLimits {
+	if step == nil {
+		return nil
+	}
+	return &sherlock.RunLimits{Urgent: step.Input.Urgent(), DayShare: step.Input.DayShare}
 }
 
 // --- One flow for findings and cases (Phase 12, wave 6, CF-05) ---
