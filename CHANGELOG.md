@@ -362,6 +362,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **The console's own redirects after Sherlock's navigation are Sherlock's** (SR-18, web-lib#10): when Sherlock opened Settings' Email section, the address's rewrite counted as the person's move, so the answer's next view change was dropped with *Sherlock left your view as you set it*; and a case opened on another cluster moved the dock there mid-answer, closing the answer's stream. A redirect that follows Sherlock's navigation is now its own, and the dock follows the case's cluster once the answer is done.
 - **The password forms count characters as the server does** (web-lib-cut-2): a password of six emoji passed the form's *at least 12 characters* (twelve UTF-16 units) and was then refused by the server.
 - **A new conversation's answers start clean after a console restart** (web-lib-cut-3): a conversation's message ids count from 1, and a window kept the records of the old conversation's answers, so after the console restarted (or the conversation was cleared) an answer could have every view change dropped because the person had moved during the old answer of that number, or its Undo went back to the old answer's view.
+- **A tool dialog Sherlock asks for during an answer is refused at once when it would be** (SR-18, TB-42, web-lib-cut-4): a held `open_tool_dialog` was checked without asking the console, so *The tools are off here* came only at the answer's end, after Sherlock had told the person the dialog would open.
 
 ### Security
 

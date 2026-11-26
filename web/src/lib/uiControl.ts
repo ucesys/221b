@@ -420,13 +420,18 @@ export interface ToolDialogAsk {
   prefill: Record<string, unknown>
 }
 
-let toolOpener: ((a: ToolDialogAsk) => string | null) | null = null
+/** Opens a tool's dialog, or with open false only says whether it would; answers why not, or null. */
+export type ToolOpener = (a: ToolDialogAsk, open: boolean) => string | null
+
+let toolOpener: ToolOpener | null = null
 
 /**
  * The console registers how it opens a tool's dialog; the function answers
  * why not, or null when it opened. Unregistered, the Toolbox is not here.
+ * A change held for the end of the answer (SR-18) is checked with open
+ * false, so a refusal is said at once (web-lib-cut-4).
  */
-export function setToolOpener(f: ((a: ToolDialogAsk) => string | null) | null): void {
+export function setToolOpener(f: ToolOpener | null): void {
   toolOpener = f
 }
 
@@ -465,9 +470,9 @@ function openToolDialog(_route: Route, input: Record<string, unknown>): Applied 
     if (tool === 'debug-pod' && !ns) throw new ActionError('debug-pod needs the namespace it runs in.')
     ask = { tool, node, prefill }
   }
-  if (planned !== null) return { label: '' }
-  const refused = toolOpener(ask)
+  const refused = toolOpener(ask, planned === null)
   if (refused) throw new ActionError(refused)
+  if (planned !== null) return { label: '' }
   const what = ask.pod ? `pod ${ask.pod.namespace}/${ask.pod.name}` : `node ${ask.node}`
   return {
     label: `Opened the ${tool} dialog for ${what}, filled in; nothing is sent until the person presses its button`,

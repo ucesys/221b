@@ -486,8 +486,9 @@ function Shell() {
   // Sherlock may open a tool's dialog, filled in, for the person to send (TB-42).
   const toolsOff = toolboxApi.available ? null : (toolboxApi.off ?? 'The tools are off here.')
   useEffect(() => {
-    setToolOpener((a) => {
+    setToolOpener((a, open) => {
       if (toolsOff) return toolsOff
+      if (!open) return null
       setToolDialog({
         tool: a.tool as ToolName,
         pod: a.pod,

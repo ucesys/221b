@@ -28,6 +28,25 @@ describe('Sherlock opens a tool’s dialog, never a session (TB-42)', () => {
     expect(() => REGISTRY.open_tool_dialog!(currentRoute(), { tool: 'node-shell', node: 'worker-1' })).toThrow('your role')
     setToolOpener(null)
   })
+
+  // web-lib-cut-4: a change held for the end of the answer skipped the
+  // opener's refusal, so the tools being off was said only at the end.
+  it('says at once that a held dialog would be refused, and opens nothing while held', async () => {
+    const opened: boolean[] = []
+    setToolOpener((_a, open) => {
+      opened.push(open)
+      return 'The tools are off here.'
+    })
+    try {
+      setAnswering('local', 51)
+      const r = await runRequest({ id: 't1', window: 'w', answer: 51, action: 'open_tool_dialog', input: { tool: 'shell', namespace: 'web', pod: 'api-1' }, hold: true }, 'local')
+      expect(r).toMatchObject({ applied: false, error: 'The tools are off here.' })
+      expect(opened).toEqual([false])
+    } finally {
+      setToolOpener(null)
+      setAnswering('local', null)
+    }
+  })
 })
 
 describe('Sherlock’s UI actions are one list (P6U-04, P6U-12)', () => {
