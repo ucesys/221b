@@ -19,6 +19,16 @@ type checkingAgents struct {
 	broken map[string]string
 }
 
+// Usable answers as the console's does: an agent off or broken cannot
+// be used, in the same words, so the view's "unusable" stays empty only
+// because the view leaves it out for an agent that is off (jobs-cut-2).
+func (c *checkingAgents) Usable(agent, _ string) string {
+	if why, ok := c.off[agent]; ok {
+		return why
+	}
+	return c.broken[agent]
+}
+
 func (c *checkingAgents) Available(_ context.Context, agent string) error {
 	if why, ok := c.off[agent]; ok {
 		return AgentOff(why)
@@ -76,7 +86,7 @@ func TestRunByHandIsRefusedWhileTheAgentIsOff(t *testing.T) {
 	if v.AgentOff != "the Summarizer is off" || v.Unusable != "" {
 		t.Fatalf("the paused digest's view: agentOff %q, unusable %q", v.AgentOff, v.Unusable)
 	}
-	if v = on(t, w.s, KindDigest, Change{}); !v.On || v.AgentOff != "the Summarizer is off" {
+	if v = on(t, w.s, KindDigest, Change{}); !v.On || v.AgentOff != "the Summarizer is off" || v.Unusable != "" {
 		t.Fatalf("turning it on while its agent is off: %+v", v)
 	}
 	if v, _ = w.s.Get(ctx, KindAudit); v.AgentOff != "" {
