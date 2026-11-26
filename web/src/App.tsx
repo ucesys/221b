@@ -48,7 +48,9 @@ import { ToolboxContext, type OpenTool, type ToolboxApi } from './components/too
 import { ToolDialog } from './components/toolbox/ToolDialog'
 import { SessionPane, SessionsPane } from './components/toolbox/SessionPanes'
 import { setTimeFormat } from './lib/format'
-import { setShowCosts } from './lib/costs'
+import { setShowCosts, useShowCostsFrom } from './lib/costs'
+import { fetchUISettings } from './api/settings'
+import { inBackground } from './api/call'
 // --- Cases (Phase 12) ---
 import { AIOpsPage } from './components/aiops/AIOpsPage'
 import { useOpenAIOpsItem } from './lib/aiopsItem'
@@ -102,8 +104,13 @@ function Console() {
 }
 
 /** Sherlock's and Watson's own window: the panels alone, in the console's theme. */
+// What the costs switch says, for Sherlock's own window, read as the page's own (CF-40).
+const readUISettings = () => inBackground(() => fetchUISettings())
+
 function AssistantShell() {
   const route = useRoute()
+  // This window gets no console settings: costs follow the switch all the same (web-lib-cut-30).
+  useShowCostsFrom(readUISettings)
   const { clusters } = useClusters()
   const [theme] = useState<Theme>(initialTheme)
   const [toast, setToast] = useState('')
