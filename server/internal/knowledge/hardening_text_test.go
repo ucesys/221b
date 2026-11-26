@@ -70,3 +70,14 @@ func TestRepeatedHeadingsHaveAnchorsOfTheirOwn(t *testing.T) {
 		t.Fatalf("anchors: %v", seen)
 	}
 }
+
+// knowledge-cut-4: a heading with no text under it (only subheadings) is
+// no section of its own: none holds its heading's line alone.
+func TestAHeadingWithoutTextIsNoSection(t *testing.T) {
+	doc := "# Guide\n\n## Alpha\n\n" + prose("alpha", 20<<10) + "## Beta\n\n" + prose("beta", 20<<10) + "## Empty\n\n## Gamma\n\nSetup\n=====\n\n" + prose("gamma", 20<<10)
+	for _, s := range cutSections(doc) {
+		if strings.TrimSpace(strings.Trim(strings.TrimSpace(s.Text), "#=- ")) == "" || !strings.Contains(s.Text, "service keeps") {
+			t.Fatalf("an empty section %q: %q", s.Anchor, s.Text)
+		}
+	}
+}

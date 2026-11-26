@@ -183,10 +183,36 @@ func joinBlocks(bs []block) string {
 }
 
 func emit(path []string, text string, out *[]section) {
-	if strings.TrimSpace(text) == "" {
+	// Nothing but headings is no section (knowledge-cut-4).
+	if strings.TrimSpace(text) == "" || onlyHeadings(text) {
 		return
 	}
 	*out = append(*out, section{Path: path, Text: strings.TrimSpace(text)})
+}
+
+// onlyHeadings says a text holds headings and blank lines alone.
+func onlyHeadings(text string) bool {
+	for _, b := range blocksOf(text) {
+		rest := b.text
+		if b.level > 0 {
+			lines := strings.SplitN(rest, "\n", 2)
+			rest = ""
+			if len(lines) == 2 {
+				rest = lines[1]
+			}
+			// A setext heading's underline.
+			if l := strings.SplitN(rest, "\n", 2); setextHeader.MatchString(l[0]) {
+				rest = ""
+				if len(l) == 2 {
+					rest = l[1]
+				}
+			}
+		}
+		if strings.TrimSpace(rest) != "" {
+			return false
+		}
+	}
+	return true
 }
 
 // emitParts cuts a text too large for one section at paragraphs (or, a
