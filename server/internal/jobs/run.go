@@ -177,7 +177,8 @@ func (e *RunEnv) Ask(ctx context.Context, cluster, task string) (AgentResult, er
 	if err != nil {
 		return AgentResult{}, err
 	}
-	if e.s.o.Agents == nil {
+	agents := e.s.agentsFor(ctx)
+	if agents == nil {
 		return AgentResult{}, errors.New("the agents are not running on this console")
 	}
 	if e.Kind.Agent == "" {
@@ -187,7 +188,7 @@ func (e *RunEnv) Ask(ctx context.Context, cluster, task string) (AgentResult, er
 	e.mu.Lock()
 	step := e.autoStep(cluster)
 	e.mu.Unlock()
-	res := e.s.o.Agents.Run(ctx, AgentRequest{Agent: e.Kind.Agent, Cluster: cluster, Task: task, Job: e.Job.ID, RunID: e.RunID, Label: e.Kind.Label, SetBy: e.Job.SetBy, Reader: e.settings,
+	res := agents.Run(ctx, AgentRequest{Agent: e.Kind.Agent, Cluster: cluster, Task: task, Job: e.Job.ID, RunID: e.RunID, Label: e.Kind.Label, SetBy: e.Job.SetBy, Reader: e.settings,
 		ForReporters: e.Kind.ForReporters, Meter: m, Auto: step})
 	e.mu.Lock()
 	e.noteStep(res)
@@ -596,7 +597,7 @@ var errNoAccess = errors.New("the agents' identity cannot read the clusters")
 // cannot read (JB-23): asked before the run, of kinds whose agent's
 // findings go into cases. A cluster the answer is unknown for is read.
 func (s *Service) blind(ctx context.Context, k Kind, env *RunEnv) []string {
-	rc, ok := s.o.Agents.(ReadChecker)
+	rc, ok := s.agents().(ReadChecker)
 	if !ok || k.Agent == "" || len(k.Checks) == 0 {
 		return nil
 	}

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/ucesys/221b/server/internal/ai/auto"
 	"github.com/ucesys/221b/server/internal/schedule"
@@ -94,5 +96,44 @@ func TestARunWithABlindClusterKeepsItsClusters(t *testing.T) {
 	r, _ := w.s.GetRun(ctx, b.ID)
 	if fmt.Sprint(r.Clusters) != "[local prod]" {
 		t.Fatalf("the run's clusters: %q", r.Clusters)
+	}
+}
+
+// jobs#10: the agents are given to the service at start-up while a
+// queued run may already ask them: setting them and reading them do not
+// race (go test -race).
+func TestSettingTheAgentsWhileARunAsksDoesNotRace(t *testing.T) {
+	w := setup(t)
+	env := &RunEnv{s: w.s, Kind: Kind{ID: KindAudit, Label: "Nightly audit", Agent: agentAuditor}, Job: Job{ID: KindAudit}}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 50 {
+			w.s.SetAgents(w.agents)
+		}
+	}()
+	for range 50 {
+		_, _ = env.Ask(context.Background(), "local", "check")
+	}
+	<-done
+}
+
+// jobs#10: a run that asks before the console has given the service its
+// agents (a case analysis queued at start-up) waits for them, and fails
+// only when they do not come.
+func TestARunWaitsForTheAgentsAtStartUp(t *testing.T) {
+	w := setup(t)
+	s := New(Options{Backend: w.s.o.Backend, Kinds: w.kinds, Now: w.clock.Now, AgentsWait: 5 * time.Second})
+	env := &RunEnv{s: s, Kind: Kind{ID: KindAudit, Label: "Nightly audit", Agent: agentAuditor}, Job: Job{ID: KindAudit}}
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		s.SetAgents(w.agents)
+	}()
+	if _, err := env.Ask(context.Background(), "local", "check"); err != nil {
+		t.Fatalf("asked before the agents were set: %v", err)
+	}
+	none := New(Options{Backend: w.s.o.Backend, Kinds: w.kinds, Now: w.clock.Now, AgentsWait: 10 * time.Millisecond})
+	if _, err := (&RunEnv{s: none, Kind: env.Kind, Job: env.Job}).Ask(context.Background(), "local", "check"); err == nil || !strings.Contains(err.Error(), "not running") {
+		t.Fatalf("with no agents: %v", err)
 	}
 }

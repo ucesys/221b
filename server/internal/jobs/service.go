@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ucesys/221b/server/internal/ai/auto"
@@ -245,6 +246,10 @@ type Options struct {
 	MaxRuns int
 	// RunTimeout bounds one run; 30 minutes.
 	RunTimeout time.Duration
+	// AgentsWait is how long a run that asks before the console gave the
+	// service its agents (SetAgents, at start-up) waits for them; a
+	// minute (jobs#10).
+	AgentsWait time.Duration
 }
 
 // Service keeps the jobs and runs them.
@@ -260,6 +265,12 @@ type Service struct {
 	// claims claims the scheduled times where the jobs are kept in the
 	// database (DB-80); nil claims them in the jobs' record.
 	claims Claims
+	// agentsAt are the agents (Options.Agents, or SetAgents'), read and
+	// set at once (jobs#10).
+	agentsAt atomic.Pointer[agentsRef]
+	// agentsSet is closed once the agents are set.
+	agentsSet  chan struct{}
+	agentsOnce sync.Once
 
 	mu sync.Mutex
 	// sem holds each job's run under way on this replica; queued counts
@@ -316,14 +327,53 @@ func New(o Options) *Service {
 	if o.TimeZone == "" {
 		o.TimeZone = "UTC"
 	}
+	if o.AgentsWait <= 0 {
+		o.AgentsWait = time.Minute
+	}
 	tag := make([]byte, 6)
 	_, _ = rand.Read(tag)
 	base, cancel := context.WithCancel(context.Background())
-	return &Service{o: o, instance: hex.EncodeToString(tag), claims: claimsIn(o.Backend), sem: map[string]chan struct{}{}, queued: map[string]int{}, active: map[string]*activeRun{}, base: base, cancel: cancel}
+	s := &Service{o: o, instance: hex.EncodeToString(tag), claims: claimsIn(o.Backend), sem: map[string]chan struct{}{}, queued: map[string]int{}, active: map[string]*activeRun{}, base: base, cancel: cancel,
+		agentsSet: make(chan struct{})}
+	if o.Agents != nil {
+		s.SetAgents(o.Agents)
+	}
+	return s
 }
 
-// SetAgents gives the service its agents, once the console has them.
-func (s *Service) SetAgents(a AgentRunner) { s.o.Agents = a }
+// SetAgents gives the service its agents, once the console has them:
+// at start-up, while a queued run may already read them (jobs#10).
+func (s *Service) SetAgents(a AgentRunner) {
+	s.agentsAt.Store(&agentsRef{a})
+	s.agentsOnce.Do(func() { close(s.agentsSet) })
+}
+
+// agentsFor are the agents for a run's call: those set, or, before they
+// are, those set within Options.AgentsWait; nil when none came.
+func (s *Service) agentsFor(ctx context.Context) AgentRunner {
+	if a := s.agents(); a != nil {
+		return a
+	}
+	t := time.NewTimer(s.o.AgentsWait)
+	defer t.Stop()
+	select {
+	case <-s.agentsSet:
+	case <-ctx.Done():
+	case <-t.C:
+	}
+	return s.agents()
+}
+
+// agentsRef holds the agents for agentsAt.
+type agentsRef struct{ AgentRunner }
+
+// agents are the service's agents, nil before SetAgents.
+func (s *Service) agents() AgentRunner {
+	if r := s.agentsAt.Load(); r != nil {
+		return r.AgentRunner
+	}
+	return nil
+}
 
 // SetObjects gives the service the check of the findings' objects.
 func (s *Service) SetObjects(f ObjectCheck) { s.o.Objects = f }
@@ -685,21 +735,21 @@ func (s *Service) view(ctx context.Context, rec jobsRecord, runs []Run, j Job, k
 		}
 	}
 	if k.Agent != "" {
-		if s.o.Agents == nil {
+		if agents := s.agents(); agents == nil {
 			v.Unusable = "The agents are not running on this console."
 		} else {
-			if ad, ok := s.o.Agents.(AgentDescriber); ok {
+			if ad, ok := agents.(AgentDescriber); ok {
 				if st, ok := ad.SetupOf(ctx, k.Agent); ok {
 					v.Setup = &st
 				}
 			}
-			if ac, ok := s.o.Agents.(AgentChecker); ok {
+			if ac, ok := agents.(AgentChecker); ok {
 				if err := ac.Available(ctx, k.Agent); errors.Is(err, ErrAgentOff) {
 					v.AgentOff = err.Error()
 				}
 			}
 			if cl := s.covered(j, nil); v.AgentOff == "" && len(cl) > 0 {
-				v.Unusable = s.o.Agents.Usable(k.Agent, cl[0])
+				v.Unusable = agents.Usable(k.Agent, cl[0])
 			}
 		}
 	}
@@ -712,10 +762,10 @@ func (s *Service) view(ctx context.Context, rec jobsRecord, runs []Run, j Job, k
 // runs are not asked: they run and fail with the note, as nobody is at
 // the screen to read a refusal.
 func (s *Service) agentReady(ctx context.Context, j Job, k Kind) error {
-	if k.Agent == "" || s.o.Agents == nil {
+	ac, ok := s.agents().(AgentChecker)
+	if k.Agent == "" {
 		return nil
 	}
-	ac, ok := s.o.Agents.(AgentChecker)
 	if !ok {
 		return nil
 	}

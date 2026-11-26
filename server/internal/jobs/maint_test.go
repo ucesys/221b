@@ -91,7 +91,7 @@ func TestAnAnswerWithoutABlockIsAskedForOnce(t *testing.T) {
 	env := func(texts ...string) (*RunEnv, *seqAgents) {
 		a := &seqAgents{texts: texts}
 		w := setup(t)
-		w.s.o.Agents = a
+		w.s.SetAgents(a)
 		return &RunEnv{s: w.s, Kind: Kind{ID: KindAudit, Label: "Nightly audit", Agent: agentAuditor}, Job: Job{ID: KindAudit}}, a
 	}
 
