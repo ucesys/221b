@@ -147,7 +147,7 @@ func (s *Server) getMycroftSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	var found knowledge.Found
 	if s.opts.Knowledge != nil && may["page"] {
-		found = s.opts.Knowledge.Find(query, list, limit, records)
+		found = s.opts.Knowledge.FindContext(ctx, query, list, limit, records)
 	} else {
 		found = knowledge.NewIndex(nil, nil, 0, time.Time{}).Find(query, list, limit, records)
 	}

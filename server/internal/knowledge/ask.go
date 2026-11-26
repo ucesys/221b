@@ -10,7 +10,13 @@ import (
 
 // Search finds pages and excerpts; kind "" is both.
 func (s *Service) Search(query, kind string, limit int) []Hit {
-	hits, _ := s.search(context.Background(), query, kind, limit)
+	return s.SearchContext(context.Background(), query, kind, limit)
+}
+
+// SearchContext is Search for a request: its search of the index ends
+// with the request (knowledge-cut-15).
+func (s *Service) SearchContext(ctx context.Context, query, kind string, limit int) []Hit {
+	hits, _ := s.search(ctx, query, kind, limit)
 	return hits
 }
 

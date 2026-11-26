@@ -564,3 +564,32 @@ func TestRetaggingASourceKeepsItsEmbeddings(t *testing.T) {
 		t.Fatalf("the embedding was made again: %v %v (before %v)", again, err, at)
 	}
 }
+
+// knowledge-cut-15: a search for a request ends with it: the index is
+// not searched past it, and the replica's pages answer.
+func TestASearchEndsWithItsRequest(t *testing.T) {
+	d := dbtest.Open(t)
+	store := NewMemoryStore()
+	leader := pgReplica(t, d, store, true)
+	if err := store.Write(ctx, []Change{
+		excerptFile("documents:network.md", "Network", "The database db-3 sits behind the firewall fw-1."),
+		{Path: ManifestPath, Body: newManifest().encode()},
+	}, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := leader.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	leader.Wait()
+	if hits := leader.SearchContext(ctx, "firewall", "", 6); len(hits) != 1 {
+		t.Fatalf("the search: %+v", hits)
+	}
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+	if hits := leader.SearchContext(gone, "firewall", "", 6); len(hits) != 0 {
+		t.Fatalf("a search past its request: %+v", hits)
+	}
+	if found := leader.FindContext(gone, "firewall", nil, 10, nil); found.Counts["excerpt"] != 0 {
+		t.Fatalf("a search for people past its request: %+v", found)
+	}
+}

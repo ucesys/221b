@@ -798,7 +798,7 @@ func (h *handler) getSearch(w http.ResponseWriter, r *http.Request, c Caller) {
 		return
 	}
 	q := r.URL.Query()
-	writeJSON(w, http.StatusOK, map[string]any{"hits": h.s.Search(q.Get("q"), q.Get("kind"), 20)})
+	writeJSON(w, http.StatusOK, map[string]any{"hits": h.s.SearchContext(r.Context(), q.Get("q"), q.Get("kind"), 20)})
 }
 
 func (h *handler) getDrafts(w http.ResponseWriter, r *http.Request, c Caller) {
