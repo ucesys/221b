@@ -280,3 +280,13 @@ describe('the Model dropdown’s list after a provider change (web-components#13
     expect((within(d).getByTestId('agent-model-load') as HTMLButtonElement).disabled).toBe(false)
   })
 })
+
+describe('the Model dropdown’s words', () => {
+  it('says to type the model’s name once, when the server already says it (web-components-cut-4)', async () => {
+    const ov = overviewOf([anthropic(), gateway({ offeredChosen: false, offered: undefined, offers: [], offersAll: true })])
+    lists = { gw: { models: [], error: "this provider does not list its models here: type the model's name" } }
+    const d = open(agentOf({ settings: { provider: 'gw' }, providerId: 'gw', providerName: 'Gateway', model: 'qwen-big' }), ov)
+    await waitFor(() => expect(within(d).getByTestId('agent-model-picker').dataset.state).toBe('typed'))
+    expect(within(d).getByTestId('agent-model-hint').textContent).toBe("this provider does not list its models here: type the model's name.")
+  })
+})

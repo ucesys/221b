@@ -172,7 +172,7 @@ export function ModelChoice({ provider, defaultText, value, onChange, load, test
       </div>
       {all && error && (
         <span className="rk-fhint" data-tone="warn" role="alert" data-testid={`${testId}-hint`}>
-          {`${error.replace(/\.?$/, '.')} Type the model’s name.`}
+          {/type the model/i.test(error) ? error.replace(/\.?$/, '.') : `${error.replace(/\.?$/, '.')} Type the model’s name.`}
         </span>
       )}
     </div>
