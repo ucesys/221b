@@ -39,3 +39,18 @@ func TestCuttingTextThatIsNotUTF8Ends(t *testing.T) {
 		}
 	})
 }
+
+// knowledge-cut-17: fuzzy search's words are counted in letters, not
+// bytes: a Cyrillic word of three letters (six bytes) is as short as an
+// English one of three, and one of four is taken.
+func TestFuzzyWordsCountLetters(t *testing.T) {
+	if w, _ := fuzzyWords("кот ёж"); len(w) != 0 {
+		t.Fatalf("short words taken: %v", w)
+	}
+	if w, _ := fuzzyWords("ключ"); len(w) != 1 {
+		t.Fatalf("a word of four letters: %v", w)
+	}
+	if w, _ := fuzzyWords("db7 r74"); len(w) != 2 {
+		t.Fatalf("three with a digit: %v", w)
+	}
+}

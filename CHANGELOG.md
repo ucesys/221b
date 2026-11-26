@@ -282,6 +282,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **With Mycroft off, saving a knowledge source reads it again, and the Drift check and Wiki sync run** (JB-25, KN-28, jobs#1, jobs#2). Since Run now and a start by hand were refused while a job's agent was off, adding or changing a source with Mycroft off read nothing and told nobody (its job starts paused, so no run came), and the Drift check's Run now answered 409 and its row read *On, cannot run* while its scheduled runs ended OK. Neither needs Mycroft: the drift check asks no model, and a Wiki sync reads and indexes its source, only drafting pages with Mycroft. Both now run, and their row says what they do meanwhile (`agentNote`); *Rebuild now* still needs Mycroft.
 - **Wiki sync runs say the provider Mycroft ran on and its effort** (AI-48, jobs#12): they showed no provider and *—* for the effort, the mark of a run from before 0.14.0, since a Wiki sync counts its calls itself and they carried the model, tokens and cost alone.
 - **Reading a file that is not UTF-8 no longer hangs a sync** (KN-52, KN-53, knowledge-cut-19): a paragraph of bytes that only continue a letter, with no space or full stop, made the loops that cut text into chunks and sections cut nothing, for ever. They now cut at the size there.
+- **Fuzzy search counts a word's letters, not its bytes** (KN-54, knowledge-cut-17): a Cyrillic or Greek word of two or three letters counted as four or six and was matched fuzzily, where an English word of that length is not.
 
 ### Security
 

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -141,7 +142,9 @@ func fuzzyWords(text string) (words, squashed []string) {
 		f = strings.Trim(f, "-./_")
 		sq := squash(f)
 		digit := strings.IndexFunc(sq, unicode.IsDigit) >= 0
-		if stopWords[f] || seen[sq] || len(sq) < 3 || (len(sq) < 4 && !digit) {
+		// In letters, not bytes (knowledge-cut-17).
+		n := utf8.RuneCountInString(sq)
+		if stopWords[f] || seen[sq] || n < 3 || (n < 4 && !digit) {
 			continue
 		}
 		seen[sq] = true
