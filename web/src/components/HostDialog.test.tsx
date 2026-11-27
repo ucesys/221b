@@ -84,6 +84,34 @@ describe('the texts of Add hosts', () => {
   })
 })
 
+// owner-18: the pairing texts, plain, and in the one-host form for one host.
+const CRED_ONE = 'Provide an account with sudo or root. The console will sign in once, run the pairing as root and then log in with its own certificate. The credentials are not kept, logged or shown anywhere.'
+const CRED_MANY =
+  'Provide an account with sudo or root. It must work on every host. The console will sign in once on each host, run the pairing as root and then log in with its own certificate. The credentials are not kept, logged or shown anywhere.'
+
+describe('the pairing texts (owner-18)', () => {
+  it('say nothing is done before the next step, for one host or many', () => {
+    render(<HostDialog cluster="local" onClose={() => undefined} />)
+    const dialog = screen.getByTestId('host-dialog')
+    expect(dialog.textContent).toContain('No action will be taken until the next step.')
+    expect(dialog.textContent).not.toContain('Nothing is sent before')
+    expect(screen.getByTestId('host-cred-intro').textContent).toBe(CRED_MANY)
+    type('host-list', 'backup-1=10.0.0.9')
+    expect(screen.getByTestId('host-cred-intro').textContent).toBe(CRED_ONE)
+    type('host-list', 'backup-1=10.0.0.9 backup-2=10.0.0.10')
+    expect(screen.getByTestId('host-cred-intro').textContent).toBe(CRED_MANY)
+  })
+
+  it('name no next step on the last step', async () => {
+    render(<HostDialog cluster="local" host={{ name: 'backup-1', address: '10.0.0.9', port: 22 }} start="pair" onClose={() => undefined} />)
+    expect(screen.getByTestId('host-cred-intro').textContent).toBe(CRED_ONE)
+    expect(screen.getByTestId('host-dialog').textContent).not.toContain('next step')
+    fireEvent.click(screen.getByTestId('host-mode-command'))
+    await waitFor(() => expect(screen.getByTestId('host-setup-command')).toBeTruthy())
+    expect(screen.getByTestId('host-dialog').textContent).not.toContain('next step')
+  })
+})
+
 describe('pairing a host', () => {
   const host = { name: 'backup-1', address: '10.0.0.9', port: 22 }
 

@@ -331,10 +331,12 @@ export function HostDialog({ cluster, host, start, onClose, onDone }: Props) {
       </button>
     </div>
   )
+  // One host's form: one host in its row, or one typed on the details step (owner-18).
+  const single = step === 'details' && !host ? typeof entries !== 'string' && entries.length === 1 : one
   const credFields = (
     <>
-      <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg2)' }}>
-        Give an account that may use sudo, or root{one ? '' : ', the same on every host'}. The console signs in with it once{one ? '' : ' on each host'}, runs the pairing as root and then logs in with its own certificate. The credential is
+      <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg2)' }} data-testid="host-cred-intro">
+        Provide an account with sudo or root.{single ? '' : ' It must work on every host.'} The console will sign in once{single ? '' : ' on each host'}, run the pairing as root and then log in with its own certificate. The credentials are
         not kept, logged or shown anywhere.
       </p>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 12 }}>
@@ -486,7 +488,7 @@ export function HostDialog({ cluster, host, start, onClose, onDone }: Props) {
             {modeSwitch}
             {mode === 'credential' ? (
               <>
-                <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg2)' }}>Nothing is sent before you trust the host keys on the next step; then each host is paired with this account in turn.</p>
+                <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg2)' }}>No action will be taken until the next step.</p>
                 {credFields}
               </>
             ) : (

@@ -47,7 +47,11 @@ test('a host is added, its key confirmed, paired with a password, a node for Aut
   await dialog.getByTestId('host-port').fill(String(port))
   // A host has no labels (owner-17): it is in a fleet only when the fleet lists it.
   await expect(dialog.getByTestId('host-labels')).toHaveCount(0)
-  // The account to pair with comes with the host; it is sent once the key is trusted.
+  // The account to pair with comes with the host; it is sent once the key is trusted (owner-18's texts).
+  await expect(dialog).toContainText('No action will be taken until the next step.')
+  await expect(dialog.getByTestId('host-cred-intro')).toHaveText(
+    'Provide an account with sudo or root. The console will sign in once, run the pairing as root and then log in with its own certificate. The credentials are not kept, logged or shown anywhere.',
+  )
   await dialog.getByTestId('host-cred-user').fill('admin')
   await dialog.getByTestId('host-cred-password').fill('not-the-password')
   await dialog.getByTestId('host-next').click()
