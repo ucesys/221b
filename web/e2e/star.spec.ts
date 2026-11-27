@@ -1,5 +1,6 @@
 // Star 221B on GitHub (CU-21; a banner since 0.14.0, the owner, November
-// 27, 2026): every SuperAdmin sees a banner under the top bar; Close hides
+// 27, 2026): every SuperAdmin sees a banner under the top bar, whose title
+// is the link to the repository (owner-7); Close hides
 // it until their next sign-in, and Never show again keeps it away for
 // good, after a reload and a new sign-in, for that person alone. The test
 // account said never in signin.setup.ts; a SuperAdmin of this browser's
@@ -36,7 +37,10 @@ test('a SuperAdmin sees the banner; Close hides it until the next sign-in, and N
     const star = banner(page)
     await expect(star).toBeVisible()
     await expect(star).toContainText('Thank you for using 221B. If it helps you, a star on GitHub helps others find it.')
-    const link = star.getByRole('link', { name: 'github.com/ucesys/221b' })
+    // The title is the link (owner-7), and the only one.
+    const link = star.getByRole('link', { name: 'Star 221B on GitHub' })
+    await expect(star.getByRole('link')).toHaveCount(1)
+    await expect(star).not.toContainText('github.com/ucesys/221b')
     await expect(link).toHaveAttribute('href', 'https://github.com/ucesys/221b')
     await expect(link).toHaveAttribute('target', '_blank')
     await expect(link).toHaveAttribute('rel', 'noopener noreferrer')

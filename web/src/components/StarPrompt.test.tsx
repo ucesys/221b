@@ -22,14 +22,17 @@ describe('Star 221B on GitHub', () => {
     vi.unstubAllGlobals()
   })
 
-  it('is a banner with the link in a new tab, Never show again and Close, that takes no focus', async () => {
+  it('is a banner whose title is the link in a new tab, with Never show again and Close, that takes no focus', async () => {
     stub({ show: true, session: 's1' })
     const before = document.activeElement
     render(<StarPrompt />)
     const banner = await screen.findByRole('region', { name: 'Star 221B on GitHub' })
     expect(banner.textContent).toContain('Thank you for using 221B. If it helps you, a star on GitHub helps others find it.')
     expect(screen.getByTestId('star-prompt').getAttribute('data-tone')).toBe('info')
-    const link = screen.getByRole('link', { name: 'github.com/ucesys/221b' })
+    // The title is the link (owner-7), and the only one: no second link to github.com/ucesys/221b.
+    const link = within(banner).getByRole('link', { name: 'Star 221B on GitHub' })
+    expect(within(banner).getAllByRole('link')).toEqual([link])
+    expect(banner.textContent).not.toContain('github.com/ucesys/221b')
     expect(link.getAttribute('href')).toBe('https://github.com/ucesys/221b')
     expect(link.getAttribute('target')).toBe('_blank')
     expect(link.getAttribute('rel')).toBe('noopener noreferrer')

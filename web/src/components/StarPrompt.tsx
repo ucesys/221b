@@ -1,7 +1,8 @@
 // Star 221B on GitHub (CU-21; a banner since 0.14.0, the owner, November
 // 27, 2026): a banner under the top bar, with the console's other banners,
-// asks every SuperAdmin to star 221B on GitHub: a link to the repository
-// (a new tab), a checkbox Never show again and Close. The server says
+// asks every SuperAdmin to star 221B on GitHub: its title is the link to
+// the repository (a new tab; owner-7, the only link), then the thanks, a
+// checkbox Never show again and Close. The server says
 // whether to ask (GET /api/v1/star-prompt): the person is a SuperAdmin who
 // has not said never. Closed without the box, it shows again at the next
 // sign-in, not at every page load: the page keeps that it was closed under
@@ -58,13 +59,14 @@ export function StarPrompt() {
     <section aria-label={STAR_TITLE} style={{ flex: 'none', display: 'flex', flexDirection: 'column' }}>
       <div className="rk-banner" data-tone="info" data-testid="star-prompt" style={{ flexWrap: 'wrap' }}>
         <InfoIcon />
-        <strong className="rk-banner-title">{STAR_TITLE}</strong>
+        <strong className="rk-banner-title">
+          <a href={REPO_URL} target="_blank" rel="noopener noreferrer" style={{ color: 'inherit' }} data-testid="star-prompt-link">
+            {STAR_TITLE}
+          </a>
+        </strong>
         <span className="rk-banner-detail" style={{ whiteSpace: 'normal', flex: '1 1 260px' }}>
           {STAR_TEXT}
         </span>
-        <a href={REPO_URL} target="_blank" rel="noopener noreferrer" data-testid="star-prompt-link">
-          github.com/ucesys/221b
-        </a>
         <label className="rk-tcheck" style={{ display: 'flex', gap: 6, alignItems: 'center', flex: 'none', color: 'var(--fg)' }}>
           <input type="checkbox" checked={never} onChange={(e) => setNever(e.target.checked)} disabled={busy} data-testid="star-prompt-never" />
           Never show again
