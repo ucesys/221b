@@ -8,6 +8,7 @@ import { nWord } from '../lib/format'
 import { parsePeek, peekLink } from '../lib/peek'
 import { href, listParam, navigate, withParams } from '../lib/router'
 import { csvText, exportFileName, exportTable, type ExportFormat } from '../lib/table'
+import { useMenuFit } from '../lib/menu'
 import { currentHighlight, onHighlight } from '../lib/tables'
 import { useTable } from '../lib/useTable'
 import {
@@ -154,8 +155,9 @@ function ChevronRight() {
 
 /** Select by label (ST-10): the claims' and volumes' labels, as the Nodes tab selects nodes (P2-09). */
 function LabelPicker({ pairs, value, onChange }: { pairs: StoragePair[]; value: string[]; onChange: (v: string[]) => void }) {
-  const [open, setOpen] = useState(false)
   const button = useRef<HTMLButtonElement>(null)
+  // Wide, so placed inside the window as the Nodes tab's picker is (owner-13).
+  const { open, setOpen, menuRef, menuStyle } = useMenuFit(button, 420)
   const facets = useMemo(() => labelFacets(pairs), [pairs])
   const keys = [...facets.keys()].sort()
   const toggle = (l: string) => onChange(value.includes(l) ? value.filter((x) => x !== l) : [...value, l])
@@ -199,7 +201,7 @@ function LabelPicker({ pairs, value, onChange }: { pairs: StoragePair[]; value: 
       {open && (
         <>
           <button className="rk-ddcatch" tabIndex={-1} aria-hidden="true" onClick={() => setOpen(false)} />
-          <div className="rk-ddmenu" role="group" aria-label="Select by label" style={{ minWidth: 'min(520px, calc(100vw - 32px))', maxHeight: 420, overflow: 'auto', padding: 12, gap: 10 }}>
+          <div ref={menuRef} className="rk-ddmenu" role="group" aria-label="Select by label" style={{ minWidth: 'min(520px, calc(100vw - 32px))', overflow: 'auto', padding: 12, gap: 10, maxHeight: 420, ...menuStyle }}>
             {keys.length === 0 && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>No claim or volume has labels.</p>}
             {keys.map((k) => (
               <div key={k} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>

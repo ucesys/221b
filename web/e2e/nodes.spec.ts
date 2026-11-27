@@ -1,6 +1,6 @@
 // The Nodes tab, as P1-13 to P1-17 describe it.
 import { readFileSync } from 'node:fs'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { expect, test } from './test'
 import { NODE_COLUMNS, nodeTerms } from '../src/columns/nodes'
 import { compareNatural, fCores, fMem, pct } from '../src/lib/format'
@@ -192,6 +192,38 @@ test('narrows the nodes by label and taint, and keeps that in the link (P2-09)',
     .click()
   await expect(page.locator('[data-node]')).toHaveCount(rows.length)
 })
+
+/** A menu inside the window, 16 px from its sides, the page not scrolling sideways (owner-13). */
+async function insideWindow(page: Page, menu: Locator) {
+  await expect(menu).toBeVisible()
+  const box = (await menu.boundingBox())!
+  const vw = await page.evaluate(() => document.documentElement.clientWidth)
+  expect(box.x).toBeGreaterThanOrEqual(15.5)
+  expect(box.x + box.width).toBeLessThanOrEqual(vw - 15.5)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
+  return { box, vw }
+}
+
+for (const width of [1280, 390]) {
+  test.describe(`${width} px wide`, () => {
+    test.use({ viewport: { width, height: 844 } })
+
+    test(`the label-and-taint menu stays inside the window (owner-13)`, async ({ page }) => {
+      const button = page.getByRole('button', { name: /^Select nodes by label and taint/ })
+      const b = (await button.boundingBox())!
+      // The button far enough right that a menu from its left edge, 640 px wide, would leave the window.
+      if (width === 1280) expect(b.x + 640).toBeGreaterThan(width - 16)
+      await button.click()
+      const { box, vw } = await insideWindow(page, page.getByRole('group', { name: 'Select nodes by label and taint' }))
+      if (width === 1280) expect(box.width).toBeGreaterThanOrEqual(640)
+      // On a phone it spans the window less the gutters.
+      else expect(Math.abs(box.width - (vw - 32))).toBeLessThan(1)
+      // The chips still work in it, and Done closes it.
+      await page.getByRole('button', { name: 'Done', exact: true }).click()
+      await expect(page.getByRole('group', { name: 'Select nodes by label and taint' })).toHaveCount(0)
+    })
+  })
+}
 
 test('hides taints, zone, labels and kubelet until picked, and remembers the choice', async ({ page }) => {
   for (const col of DEFAULT_HIDDEN) await expect(page.locator(`.rk-gh [data-col="${col}"]`)).toHaveCount(0)

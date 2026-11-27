@@ -348,6 +348,18 @@ test.describe('on a phone', () => {
     const box = await page.getByTestId('pod-panel').boundingBox()
     expect(box!.x + box!.width).toBeLessThanOrEqual(390.5)
   })
+
+  test('the label-and-taint menu spans the window less its gutters (owner-13)', async ({ page }) => {
+    await open(page)
+    await page.getByRole('button', { name: /^Select nodes by label and taint/ }).click()
+    const menu = page.getByRole('group', { name: 'Select nodes by label and taint' })
+    await expect(menu).toBeVisible()
+    const box = (await menu.boundingBox())!
+    const vw = await page.evaluate(() => document.documentElement.clientWidth)
+    expect(Math.abs(box.x - 16)).toBeLessThan(1)
+    expect(Math.abs(box.x + box.width - (vw - 16))).toBeLessThan(1)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
+  })
 })
 
 export type { PodRow }

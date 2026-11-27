@@ -1,5 +1,6 @@
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useRef } from 'react'
 import type { NodeRow } from '../api/types'
+import { useMenuFit } from '../lib/menu'
 import { effectTone, facetMatch, facetsActive, nodeFacets, type FacetSelection } from '../lib/nodes'
 import { Chevron, CloseIcon, FilterIcon } from './Icons'
 
@@ -19,11 +20,13 @@ function toggle(list: string[], id: string): string[] {
  * The "Select nodes by label and taint" picker the Nodes and Pods tabs
  * share (P2-09). Values of one label match any of them; different labels
  * and taints must all match. The selection shows as chips beside the
- * button, each removable.
+ * button, each removable. The menu stays inside the window at every width
+ * (owner-13): it is placed when it opens, from its button's left edge
+ * moved left as it must be, and on a phone it spans the window.
  */
 export function FacetPicker({ nodes, value, onChange, block = false }: Props) {
-  const [open, setOpen] = useState(false)
   const button = useRef<HTMLButtonElement>(null)
+  const { open, setOpen, menuRef, menuStyle } = useMenuFit(button, 440)
   const facets = useMemo(() => nodeFacets(nodes), [nodes])
   const active = facetsActive(value)
   const matching = useMemo(() => (active ? nodes.filter((n) => facetMatch(n, value)) : nodes), [nodes, value, active])
@@ -66,7 +69,14 @@ export function FacetPicker({ nodes, value, onChange, block = false }: Props) {
         {open && (
           <>
             <button className="rk-ddcatch" tabIndex={-1} aria-hidden="true" onClick={() => setOpen(false)} />
-            <div className="rk-ddmenu" role="group" aria-label="Select nodes by label and taint" style={{ minWidth: 'min(640px, calc(100vw - 32px))', maxWidth: 'min(760px, calc(100vw - 32px))', padding: 12, gap: 10 }}>
+            <div
+              ref={menuRef}
+              className="rk-ddmenu"
+              role="group"
+              aria-label="Select nodes by label and taint"
+              data-testid="facet-menu"
+              style={{ minWidth: 'min(640px, calc(100vw - 32px))', maxWidth: 'min(760px, calc(100vw - 32px))', padding: 12, gap: 10, ...menuStyle }}
+            >
               <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '4px 10px' }}>
                 <h3 className="rk-h">Labels</h3>
                 <span style={{ flex: '1 1 auto' }} />

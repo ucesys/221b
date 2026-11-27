@@ -79,6 +79,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 - **Add hosts: the sudo password field is plainer** (owner-19): *Sudo password, if required*, with the hint *It will be given to sudo on its standard input, not on a command line.* What the console does with it is unchanged: left empty, sudo gets the account's sign-in password when the account signs in with one, and otherwise runs with `sudo -n`; for root no sudo runs.
 
 - **Nodes › Fleets shows each fleet's description** (owner-9, R2-02): the line under a fleet's name in the pane beside the Nodes table is the description set in the fleet's editor, on one line cut with an ellipsis and whole on hover, where it listed the fleet's labels and taints and *· deploys to …*. A fleet without a description has no line there; the line of reserved nodes, the count, the checkbox and the pencil stay. The labels, taints and deploy label stay in the editor and on the Fleets tab.
+- **The *Select nodes by label and taint* menu stays inside the window** (owner-13, P2-09): on the Nodes and Pods tabs it opened at its button's left edge, 640 px wide or more, so a button right of the toolbar's middle put it past the window's right edge. It is now placed when it opens, and again when the window is resized or the page scrolls: from the button's left edge, moved left as far as it must be to end 16 px inside the window; on a phone it spans the window less the 16 px gutters. The Storage tab's *Select by label* (520 px) does the same. The Columns and Export menus keep their place.
 
 ### Fixed
 
