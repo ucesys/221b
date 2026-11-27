@@ -413,3 +413,38 @@ func TestARenamedNodeKeepsItsPlaceInTheLists(t *testing.T) {
 		t.Fatal("the rename changed the fleets it was given")
 	}
 }
+
+// 0.13.2's switch, whether its dialog asked to star 221B on GitHub
+// (CU-21), is no setting since 0.14.0: kept as it was stored, for a
+// rollback to 0.13.2, never written whatever a save is given, and left out
+// of what the browsers are sent.
+func TestThe0132StarSwitchIsKeptAsStoredCU21(t *testing.T) {
+	ctx := context.Background()
+	on := true
+	mem := &settings.Memory{}
+	if _, err := mem.Save(ctx, []byte(`{"version":1,"refreshSeconds":5,"starPrompt":false}`), ""); err != nil {
+		t.Fatal(err)
+	}
+	svc := settings.NewService(ctx, mem, settings.Default, quiet, nil)
+	st, err := svc.Update(ctx, settings.Settings{RefreshSeconds: 7, StarPrompt: &on})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.StarPrompt == nil || *st.StarPrompt || st.RefreshSeconds != 7 {
+		t.Fatalf("the switch was written: %+v", st.Settings)
+	}
+	if b, _, _ := mem.Load(ctx); !strings.Contains(string(b), `"starPrompt":false`) {
+		t.Fatalf("stored: %s", b)
+	}
+	if b, _ := json.Marshal(st); strings.Contains(string(b), "starPrompt") || !strings.Contains(string(b), `"showCosts":true`) {
+		t.Fatalf("the browsers are sent %s", b)
+	}
+	// A console that never stored it never writes it.
+	fresh := &settings.Memory{}
+	if _, err := settings.NewService(ctx, fresh, settings.Default, quiet, nil).Update(ctx, settings.Settings{RefreshSeconds: 7, StarPrompt: &on}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _, _ := fresh.Load(ctx); strings.Contains(string(b), "starPrompt") {
+		t.Fatalf("written: %s", b)
+	}
+}

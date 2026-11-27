@@ -150,11 +150,6 @@ type Options struct {
 	Store    Store
 	Clusters Clusters
 	Auth     Auth
-	// Installer says whether a person installed the console: a SuperAdmin
-	// the Helm values name or the first-run page created, whom the Star us
-	// on GitHub dialog asks
-	// (CU-21); nil asks nobody.
-	Installer Installer
 	// Audit records the settings changes; nil records nothing.
 	Audit *audit.Log
 	// SSH is the SSH tools' authority and pairings (Phase 11); nil leaves
@@ -413,6 +408,8 @@ type Server struct {
 	backups *backup.Registry
 	// setup is Getting started's (Phase 12).
 	setup setupState
+	// star is the star banner's (CU-21).
+	star starState
 }
 
 type reqKey struct {
@@ -499,15 +496,15 @@ func New(o Options) *Server {
 		s.handle("DELETE /api/v1/clusters/{cluster}", "cluster-remove", s.removeCluster)
 		s.handle("POST /api/v1/clusters/{cluster}/test", "cluster-test", s.testCluster)
 	}
+	// --- Star 221B on GitHub (CU-21): a banner for every SuperAdmin.
+	s.handle("GET /api/v1/star-prompt", "star-prompt", s.getStarPrompt)
+	s.handle("POST /api/v1/star-prompt/never", "star-prompt-never", s.postStarNever)
 	if o.Settings != nil {
 		s.handle("GET /api/v1/settings", "settings", s.getSettings)
 		s.handle("PUT /api/v1/settings", "settings-update", s.putSettings)
 		// --- Show costs (Phase 12, wave 6c, CF-40).
 		s.handle("GET /api/v1/settings/ui", "settings-ui", s.getUISettings)
 		s.handle("PUT /api/v1/settings/ui", "settings-ui-update", s.putUISettings)
-		// --- Star us on GitHub (0.13.2, CU-21).
-		s.handle("GET /api/v1/star-prompt", "star-prompt", s.getStarPrompt)
-		s.handle("POST /api/v1/star-prompt/never", "star-prompt-never", s.postStarNever)
 		s.handle("PUT /api/v1/fleets", "fleets-update", s.putFleets)
 		s.handle("POST /api/v1/alerts/ack", "alert-ack", s.postAck)
 		s.handle("POST /api/v1/clusters/{cluster}/alerts/ack", "alert-ack", s.postAck)
@@ -1224,6 +1221,13 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusBadRequest, "Sherlock's and Watson's settings are not changed here: use their own pages")
 		return
 	}
+	// Ask to star 221B on GitHub is no longer a setting (CU-21, 0.14.0):
+	// every SuperAdmin is asked in a banner until they tick Never show
+	// again. The stored value stays as it was, for a rollback to 0.13.2.
+	if in.StarPrompt != nil {
+		jsonError(w, http.StatusBadRequest, "starPrompt is no longer a setting: every SuperAdmin is asked to star 221B in a banner, until they tick Never show again")
+		return
+	}
 	if err := in.Validate(); err != nil {
 		jsonError(w, http.StatusBadRequest, err.Error())
 		return
@@ -1245,9 +1249,6 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if !st.ChecksImages() {
 		detail += ", newer images not checked"
-	}
-	if before.AsksForStar() != st.AsksForStar() {
-		detail += map[bool]string{true: ", asking to star 221B on GitHub on", false: ", asking to star 221B on GitHub off"}[st.AsksForStar()]
 	}
 	detail += changedByCluster("fleets", before.Fleets, st.Fleets) + changedByCluster("acknowledged alerts", before.Acks, st.Acks)
 	s.record(r, audit.ActionSettings, "settings", detail)

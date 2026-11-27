@@ -20,8 +20,9 @@ import (
 func (w *wiring) wireSettings(ctx context.Context) error {
 	cfg, log := w.cfg, w.log
 	// Getting started's dismissed steps (GS-04) are a scope of the
-	// database's settings (Phase 13).
-	keys := w.scopes(map[string]string{api.SetupKey: "setup"})
+	// database's settings (Phase 13), and so is who said Never show again
+	// to the star banner (CU-21, 0.14.0).
+	keys := w.scopes(map[string]string{api.SetupKey: "setup", api.StarKey: "star-prompt"})
 	// The requests that wait for a second person, rows of the database's
 	// approval_requests, and the shared settings. Every reader of this
 	// backend, the backup among them, finds both where they are kept.
