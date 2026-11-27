@@ -384,7 +384,7 @@ Two tables are the database's own and belong to no domain: the steps applied, an
 | `schema_migrations` | The steps of the schema that were applied. A build whose file for an applied step differs is refused. | `schema_migration_id` PK (the step's number), `name` (the step's file name), `checksum` (of the step's file), `applied_at` |
 | `imports` | The record sets copied into the database from ConfigMaps and Secrets, once each, so that records deleted in the database do not come back. | `import_id` PK (text: the record set's name), `source` (where it was copied from), `record_count`, `imported_at`, `newest_at` (for a record set that only grows: the time of the newest record copied, where the next copy starts) |
 
-`schema_migrations` is the one table with an integer key, the step's number. `imports` is written in the transaction that copies a record set, and the console looks there before it reads a ConfigMap's key or a Secret's again.
+`schema_migrations` is the one table with an integer key, the step's number. `imports` was written by 0.13 in the transaction that copied a record set from a ConfigMap or a Secret of before 0.13. **Since 0.14.0 it is kept, with every row 0.13 wrote, and no longer written** (DB-100), but for the temporary wiki store's copy (`wiki-store`, DB-96): a start reads it to tell a record set of before that 0.13 copied, and leaves, from one never copied, beside which it refuses to start; and a 0.13.2 console rolled back onto this schema reads it, finds every copy made, and copies and deletes nothing.
 
 ## Every foreign key
 
