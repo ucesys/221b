@@ -419,8 +419,8 @@ kubectl -n "$NS" delete secret "$FULLNAME-cluster-local" --ignore-not-found
 # Sign-ins are kept one per Secret (P7-02); the chart does not own them
 # either, and they would let a reinstall keep its sessions.
 kubectl -n "$NS" delete secret -l app.kubernetes.io/component=session --ignore-not-found
-# The AIOps cases are ConfigMaps the console makes, one per case (ADR-128),
-# and the backup key (kept on purpose, BK-15) and the credentials of the
+# No case is a ConfigMap since 0.13 (a release before kept one each,
+# ADR-128); any left is deleted. The backup key (kept on purpose, BK-15) and the credentials of the
 # knowledge sources and Helm repositories, and Administration › Credentials
 # (<release>-credentials, 0.12.1), are Secrets it makes: records
 # of its own, which outlive the release like its connections. So is the
