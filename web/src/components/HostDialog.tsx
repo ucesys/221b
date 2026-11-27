@@ -377,7 +377,7 @@ export function HostDialog({ cluster, host, start, onClose, onDone }: Props) {
           </Field>
         </>
       )}
-      <Field label="Sudo password, if not the same" hint="Given to sudo on its standard input, never on a command line. Not needed for root.">
+      <Field label="Sudo password, if required" hint="It will be given to sudo on its standard input, not on a command line.">
         <input type="password" value={sudoPassword} onChange={(e) => setSudoPassword(e.target.value)} data-testid="host-cred-sudo" autoComplete="new-password" />
       </Field>
     </>

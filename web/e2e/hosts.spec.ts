@@ -54,6 +54,8 @@ test('a host is added, its key confirmed, paired with a password, a node for Aut
   )
   await dialog.getByTestId('host-cred-user').fill('admin')
   await dialog.getByTestId('host-cred-password').fill('not-the-password')
+  await expect(dialog.getByText('Sudo password, if required')).toBeVisible()
+  await expect(dialog).toContainText('It will be given to sudo on its standard input, not on a command line.')
   await dialog.getByTestId('host-next').click()
 
   // The fingerprint, never the key, and the command to compare it with.

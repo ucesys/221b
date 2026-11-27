@@ -112,6 +112,16 @@ describe('the pairing texts (owner-18)', () => {
   })
 })
 
+describe('the sudo password field (owner-19)', () => {
+  it('is asked for if required, and says how sudo is given it', () => {
+    render(<HostDialog cluster="local" host={{ name: 'backup-1', address: '10.0.0.9', port: 22 }} start="pair" onClose={() => undefined} />)
+    const field = screen.getByTestId('host-cred-sudo').closest('label')!
+    expect(field.firstChild!.textContent).toBe('Sudo password, if required')
+    expect(field.querySelector('.rk-fhint')!.textContent).toBe('It will be given to sudo on its standard input, not on a command line.')
+    expect(screen.getByTestId('host-dialog').textContent).not.toContain('if not the same')
+  })
+})
+
 describe('pairing a host', () => {
   const host = { name: 'backup-1', address: '10.0.0.9', port: 22 }
 
