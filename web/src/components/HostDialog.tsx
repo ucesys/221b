@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { addHost, checkHost, fetchHosts, PairError, pairHost, parseHosts, parseLabels, scanHost, setupCommand, trustHost, type Credential, type KeyOffer } from '../api/hosts'
+import { addHost, checkHost, fetchHosts, PairError, pairHost, parseHosts, scanHost, setupCommand, trustHost, type Credential, type KeyOffer } from '../api/hosts'
 import { copyText } from '../lib/clipboard'
 import { trapTab } from '../lib/focus'
 import { layer } from '../lib/layer'
@@ -113,7 +113,6 @@ export function HostDialog({ cluster, host, start, onClose, onDone }: Props) {
   const [refused, setRefused] = useState<string[]>([])
   const [port, setPort] = useState('')
   const [defaults, setDefaults] = useState({ loginUser: 'root', port: 22 })
-  const [labels, setLabels] = useState('')
   const [off, setOff] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -203,29 +202,18 @@ export function HostDialog({ cluster, host, start, onClose, onDone }: Props) {
 
   const credProblem = !user.trim() ? 'Give the account to sign in with.' : how === 'password' ? (!password ? 'Give its password.' : '') : !privateKey.trim() ? 'Paste its private key.' : ''
   const entries = parseHosts(list)
-  const parsed = parseLabels(labels)
   const portN = port.trim() === '' ? defaults.port : Number(port)
   const detailsProblem =
-    typeof entries === 'string'
-      ? entries
-      : !entries.length
-        ? 'Give the host’s address, or several.'
-        : !Number.isInteger(portN) || portN < 1 || portN > 65535
-          ? 'The SSH port is 1 to 65535.'
-          : typeof parsed === 'string'
-            ? parsed
-            : mode === 'credential'
-              ? credProblem
-              : ''
+    typeof entries === 'string' ? entries : !entries.length ? 'Give the host’s address, or several.' : !Number.isInteger(portN) || portN < 1 || portN > 65535 ? 'The SSH port is 1 to 65535.' : mode === 'credential' ? credProblem : ''
   const register = async () => {
-    if (detailsProblem || typeof parsed === 'string' || typeof entries === 'string') return
+    if (detailsProblem || typeof entries === 'string') return
     setBusy(true)
     setError('')
     const added: Row[] = []
     const no: string[] = []
     for (const e of entries) {
       try {
-        const h = await addHost(cluster, { name: e.name, address: e.address, port: portN, loginUser: defaults.loginUser, labels: parsed })
+        const h = await addHost(cluster, { name: e.name, address: e.address, port: portN, loginUser: defaults.loginUser })
         added.push({ name: h.name, address: h.address, port: h.port, reading: true })
       } catch (err) {
         no.push(entries.length === 1 ? errText(err) : `${e.name}: ${errText(err)}`)
@@ -494,9 +482,6 @@ export function HostDialog({ cluster, host, start, onClose, onDone }: Props) {
             )}
             <Field label="SSH port">
               <input value={port} placeholder={String(defaults.port)} inputMode="numeric" onChange={(e) => setPort(e.target.value)} data-testid="host-port" />
-            </Field>
-            <Field label="Labels (optional)" hint="key=value, by commas, for every host given. A host joins every fleet whose labels it has, and any list of nodes that names it.">
-              <input value={labels} onChange={(e) => setLabels(e.target.value)} data-testid="host-labels" autoComplete="off" spellCheck={false} />
             </Field>
             <h3 className="rk-h" style={{ margin: '4px 0 0' }}>
               Pairing

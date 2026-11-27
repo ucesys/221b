@@ -507,8 +507,8 @@ func (c consoleKnowledge) Fleets(_ context.Context, cluster string) ([]knowledge
 }
 
 // fleetNodes are a cluster's nodes and hosts as its fleets see them: a
-// node's labels and taints, a host's labels, a node's when a host has its
-// name too (as the Fleets page counts them).
+// node's labels and taints, a host as one only a list takes, a node's when
+// a host has its name too (as the Fleets page counts them).
 func fleetNodes(manager *clusters.Manager, hosts *nodessh.Hosts, cluster string) []fleets.Node {
 	var out []fleets.Node
 	known := map[string]bool{}
@@ -527,7 +527,7 @@ func fleetNodes(manager *clusters.Manager, hosts *nodessh.Hosts, cluster string)
 	if hosts != nil {
 		for _, h := range hosts.Cached(cluster) {
 			if !known[h.Name] {
-				out = append(out, fleets.Node{Name: h.Name})
+				out = append(out, fleets.Node{Name: h.Name, Host: true})
 			}
 		}
 	}

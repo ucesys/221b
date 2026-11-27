@@ -55,7 +55,6 @@ export function HostPanel({ r, now, onClose, onToast }: Props) {
   }, [r.name])
 
   const tag = roleTag(r)
-  const labels = Object.keys(r.labels).sort()
   const errors = r.problems.filter((p) => p.severity === 'error').length
   const at = `${h.address}:${h.port}`
   const connection: [string, string, string?][] = [
@@ -183,17 +182,6 @@ export function HostPanel({ r, now, onClose, onToast }: Props) {
             <p style={{ margin: 0, fontSize: 11.5, color: 'var(--fg3)' }}>
               Reached by SSH from the console, with a certificate it signs for each connection. Nothing cordons or drains a host, and a reboot is over once it answers from a new boot.
             </p>
-          </Section>
-          <Section title="Labels" count={labels.length}>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              {labels.map((k) => (
-                <span key={k} className="rk-chip">
-                  {k}
-                  <em>{r.labels[k] !== '' ? '=' + r.labels[k] : ''}</em>
-                </span>
-              ))}
-              {labels.length === 0 && <span style={{ fontSize: 12, color: 'var(--fg3)' }}>No labels: the host is only in lists of nodes that name it.</span>}
-            </div>
           </Section>
           <FactsSection node={r.name} />
           {params && (

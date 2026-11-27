@@ -13,7 +13,6 @@ export interface Host {
   address: string
   port: number
   loginUser: string
-  labels?: Record<string, string>
   state: 'pending' | 'paired'
   fingerprint?: string
   keyChanged?: boolean
@@ -86,7 +85,8 @@ const post = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.strin
 const hostPath = (cluster: string, name: string, rest = '') => apiPath(`hosts/${encodeURIComponent(name)}${rest}`, cluster)
 
 export const fetchHosts = (cluster: string) => call<HostList>(apiPath('hosts', cluster))
-export const addHost = (cluster: string, h: { name: string; address: string; port: number; loginUser: string; labels: Record<string, string> }) => call<Host>(apiPath('hosts', cluster), post(h))
+/** Adds a host. A host has no labels (owner-17): it is in a fleet only when the fleet lists it. */
+export const addHost = (cluster: string, h: { name: string; address: string; port: number; loginUser: string }) => call<Host>(apiPath('hosts', cluster), post(h))
 export const scanHost = (cluster: string, name: string) => call<KeyOffer>(hostPath(cluster, name, '/scan'), post({}))
 export const trustHost = (cluster: string, name: string, fingerprint: string) => call<Host>(hostPath(cluster, name, '/trust'), post({ fingerprint }))
 export const pairHost = (cluster: string, name: string, cred: Credential) => call<{ host: Host; steps: string[] }>(hostPath(cluster, name, '/pair'), post(cred))
@@ -94,22 +94,6 @@ export const setupCommand = (cluster: string, name: string) => call<{ command: s
 export const cleanupCommand = (cluster: string, name: string) => call<{ command: string }>(hostPath(cluster, name, '/cleanup'))
 export const checkHost = (cluster: string, name: string) => call<Host>(hostPath(cluster, name, '/check'), post({}))
 export const removeHost = (cluster: string, name: string) => call<{ cleanup: string }>(hostPath(cluster, name), { method: 'DELETE' })
-
-/** Reads "key=value" pairs, by commas or lines, into labels; says what is wrong instead. */
-export function parseLabels(text: string): Record<string, string> | string {
-  const out: Record<string, string> = {}
-  for (const part of text.split(/[,\n]/)) {
-    const t = part.trim()
-    if (!t) continue
-    const i = t.indexOf('=')
-    if (i <= 0) return `“${t}” is not key=value.`
-    const k = t.slice(0, i).trim()
-    const v = t.slice(i + 1).trim()
-    if (k in out) return `${k} is given twice.`
-    out[k] = v
-  }
-  return out
-}
 
 // A host's name is a node's: as nodessh's hostNameRE.
 const HOST_NAME_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$/

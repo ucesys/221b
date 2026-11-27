@@ -41,7 +41,8 @@ test('a host is added, its key confirmed, paired with a password, a node for Aut
   const dialog = page.getByTestId('host-dialog')
   await dialog.getByTestId('host-list').fill(`${name}=127.0.0.1`)
   await dialog.getByTestId('host-port').fill(String(port))
-  await dialog.getByTestId('host-labels').fill('role=e2e-backup')
+  // A host has no labels (owner-17): it is in a fleet only when the fleet lists it.
+  await expect(dialog.getByTestId('host-labels')).toHaveCount(0)
   // The account to pair with comes with the host; it is sent once the key is trusted.
   await dialog.getByTestId('host-cred-user').fill('admin')
   await dialog.getByTestId('host-cred-password').fill('not-the-password')
@@ -86,6 +87,7 @@ test('a host is added, its key confirmed, paired with a password, a node for Aut
   await expect(panel.getByTestId('node-status')).toContainText('Paired')
   await expect(panel.getByTestId('host-connection')).toContainText(`127.0.0.1:${port}`)
   await expect(panel.getByTestId('host-connection')).toContainText('SHA256:')
+  await expect(panel.getByRole('region', { name: 'Labels' })).toHaveCount(0)
   await expect(panel).not.toContainText('AAAA')
   await panel.getByTestId('host-remove').click()
   await expect(page.getByTestId('host-cleanup')).toContainText("sudo sh <<'221B-CLEANUP'")

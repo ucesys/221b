@@ -50,6 +50,23 @@ describe('label and taint facets', () => {
     ])
   })
 
+  // owner-17: a host outside Kubernetes has no labels or taints, whatever its row holds.
+  it('treat a host as having no labels or taints', () => {
+    const h = row('backup-1', {
+      role: 'host',
+      labels: { workload: 'backup' },
+      taints: [{ key: 'dedicated', value: 'backup', effect: 'NoSchedule' }],
+      host: { address: '10.0.0.9', port: 22, loginUser: 'root', state: 'paired' },
+    })
+    const f = nodeFacets([...rows, h])
+    expect(f.labels.map((l) => l.key)).toEqual(['workload'])
+    expect(f.labels[0]!.values.map((v) => v.value)).toEqual(['analytics'])
+    expect(f.taints.map((t) => t.id)).not.toContain('dedicated=backup:NoSchedule')
+    expect(facetMatch(h, { labels: ['workload=backup'], taints: [] })).toBe(false)
+    expect(facetMatch(h, { labels: [], taints: ['dedicated=backup:NoSchedule'] })).toBe(false)
+    expect(facetMatch(h, { labels: [], taints: [] })).toBe(true)
+  })
+
   it('matches any value of a label key, and every key and taint', () => {
     const analytics = { labels: ['workload=analytics'], taints: [] }
     expect(rows.filter((r) => facetMatch(r, analytics)).map((r) => r.name)).toEqual(['worker-3'])

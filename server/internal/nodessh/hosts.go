@@ -119,7 +119,7 @@ func (h *Hosts) OnRead(fn func(map[string]Host)) {
 func HostRows(list []Host) []nodes.Row {
 	out := make([]nodes.Row, 0, len(list))
 	for _, x := range list {
-		out = append(out, nodes.HostRow(x.Name, nil, x.AddedAt, nodes.Host{Address: x.Address, Port: x.Port, LoginUser: x.LoginUser, State: x.State,
+		out = append(out, nodes.HostRow(x.Name, x.AddedAt, nodes.Host{Address: x.Address, Port: x.Port, LoginUser: x.LoginUser, State: x.State,
 			Fingerprint: x.Fingerprint, KeyChanged: x.Mismatch != "", AddedBy: x.AddedBy, TrustedBy: x.TrustedBy, TrustedAt: x.TrustedAt, PairedBy: x.PairedBy, PairedAt: x.PairedAt}))
 	}
 	return out

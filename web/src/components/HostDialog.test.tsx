@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { addHost, checkHost, PairError, pairHost, parseHosts, parseLabels, scanHost, setupCommand, trustHost } from '../api/hosts'
+import { addHost, checkHost, PairError, pairHost, parseHosts, scanHost, setupCommand, trustHost } from '../api/hosts'
 import { HostDialog } from './HostDialog'
 
 vi.mock('../api/hosts', async (orig) => {
@@ -32,13 +32,12 @@ describe('adding a host', () => {
     render(<HostDialog cluster="local" onClose={() => undefined} />)
     expect(screen.getByTestId('host-dialog').dataset.step).toBe('details')
     type('host-list', 'backup-1=10.0.0.9')
-    type('host-labels', 'role=backup, site=fra')
     // The setup command by hand: no credential to give.
     fireEvent.click(screen.getByTestId('host-mode-command'))
     expect(screen.queryByTestId('host-login')).toBeNull()
     fireEvent.click(screen.getByTestId('host-next'))
     await waitFor(() => expect(screen.getByTestId('host-fingerprint').textContent).toBe('SHA256:abc123'))
-    expect(addHost).toHaveBeenCalledWith('local', { name: 'backup-1', address: '10.0.0.9', port: 22, loginUser: 'root', labels: { role: 'backup', site: 'fra' } })
+    expect(addHost).toHaveBeenCalledWith('local', { name: 'backup-1', address: '10.0.0.9', port: 22, loginUser: 'root' })
     expect(scanHost).toHaveBeenCalledWith('local', 'backup-1')
     expect(screen.getByTestId('host-keygen').textContent).toContain('ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub')
     expect(screen.queryByTestId('host-cred-password')).toBeNull()
@@ -56,9 +55,15 @@ describe('adding a host', () => {
     expect((screen.getByTestId('host-next') as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getByTestId('host-problem').textContent).toContain('write name=address')
     type('host-list', 'backup-1=10.0.0.9')
-    type('host-labels', 'role')
-    expect((screen.getByTestId('host-next') as HTMLButtonElement).disabled).toBe(true)
-    expect(screen.getByTestId('host-dialog').textContent).toContain('“role” is not key=value.')
+    fireEvent.click(screen.getByTestId('host-mode-command'))
+    expect((screen.getByTestId('host-next') as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  // owner-17: a host has no labels; it is in a fleet only when the fleet lists it.
+  it('asks for no labels', () => {
+    render(<HostDialog cluster="local" onClose={() => undefined} />)
+    expect(screen.queryByTestId('host-labels')).toBeNull()
+    expect(screen.getByTestId('host-dialog').textContent).not.toContain('Labels')
   })
 })
 
@@ -114,15 +119,6 @@ describe('pairing a host', () => {
     await waitFor(() => expect(screen.getByTestId('host-fingerprint')).toBeTruthy())
     fireEvent.click(screen.getByTestId('host-rescan'))
     await waitFor(() => expect(scanHost).toHaveBeenCalledTimes(2))
-  })
-})
-
-describe('labels', () => {
-  it('are key=value by commas or lines', () => {
-    expect(parseLabels('a=1, b=2\nc=')).toEqual({ a: '1', b: '2', c: '' })
-    expect(parseLabels('')).toEqual({})
-    expect(parseLabels('a=1,a=2')).toBe('a is given twice.')
-    expect(parseLabels('=x')).toBe('“=x” is not key=value.')
   })
 })
 

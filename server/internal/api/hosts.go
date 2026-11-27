@@ -59,20 +59,19 @@ func (s *Server) hostsRoutes() {
 // hostView is a host as the page sees it: never its host key, which stays
 // on the server, only the fingerprint.
 type hostView struct {
-	Name        string            `json:"name"`
-	Address     string            `json:"address"`
-	Port        int               `json:"port"`
-	LoginUser   string            `json:"loginUser"`
-	Labels      map[string]string `json:"labels,omitempty"`
-	State       string            `json:"state"`
-	Fingerprint string            `json:"fingerprint,omitempty"`
-	KeyChanged  bool              `json:"keyChanged,omitempty"`
-	AddedBy     string            `json:"addedBy,omitempty"`
-	AddedAt     time.Time         `json:"addedAt"`
-	TrustedBy   string            `json:"trustedBy,omitempty"`
-	TrustedAt   *time.Time        `json:"trustedAt,omitempty"`
-	PairedBy    string            `json:"pairedBy,omitempty"`
-	PairedAt    *time.Time        `json:"pairedAt,omitempty"`
+	Name        string     `json:"name"`
+	Address     string     `json:"address"`
+	Port        int        `json:"port"`
+	LoginUser   string     `json:"loginUser"`
+	State       string     `json:"state"`
+	Fingerprint string     `json:"fingerprint,omitempty"`
+	KeyChanged  bool       `json:"keyChanged,omitempty"`
+	AddedBy     string     `json:"addedBy,omitempty"`
+	AddedAt     time.Time  `json:"addedAt"`
+	TrustedBy   string     `json:"trustedBy,omitempty"`
+	TrustedAt   *time.Time `json:"trustedAt,omitempty"`
+	PairedBy    string     `json:"pairedBy,omitempty"`
+	PairedAt    *time.Time `json:"pairedAt,omitempty"`
 }
 
 func viewOfHost(h nodessh.Host) hostView {
@@ -167,13 +166,20 @@ func (s *Server) postHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Name      string            `json:"name"`
-		Address   string            `json:"address"`
-		Port      int               `json:"port"`
-		LoginUser string            `json:"loginUser"`
-		Labels    map[string]string `json:"labels"`
+		Name      string `json:"name"`
+		Address   string `json:"address"`
+		Port      int    `json:"port"`
+		LoginUser string `json:"loginUser"`
+		// Labels are refused (owner-17): a host has none, and is in a
+		// fleet only when the fleet lists it. An empty map, as pages
+		// before 0.14.0 send, is let through.
+		Labels map[string]string `json:"labels"`
 	}
 	if !decodeAutomation(w, r, &in) {
+		return
+	}
+	if len(in.Labels) > 0 {
+		jsonError(w, http.StatusBadRequest, "Hosts have no labels: a host is in a fleet only when the fleet lists it. Add it, then put it on a fleet of picked nodes.")
 		return
 	}
 	if in.LoginUser == "" {

@@ -69,17 +69,21 @@ export interface Facets {
   taints: { id: string; key: string; value: string; effect: string; count: number }[]
 }
 
+/** A host outside Kubernetes has no labels or taints (owner-17): the facets treat it so, whatever its row holds. */
+const facetLabels = (r: NodeRow): Record<string, string> => (r.host ? {} : r.labels)
+const facetTaints = (r: NodeRow): NodeRow['taints'] => (r.host ? [] : r.taints)
+
 export function nodeFacets(rows: NodeRow[]): Facets {
   const labels = new Map<string, Map<string, number>>()
   const taints = new Map<string, { id: string; key: string; value: string; effect: string; count: number }>()
   for (const r of rows) {
-    for (const [k, v] of Object.entries(r.labels)) {
+    for (const [k, v] of Object.entries(facetLabels(r))) {
       if (isSystemLabel(k) || k.startsWith('node-role.kubernetes.io/')) continue
       const m = labels.get(k) ?? new Map<string, number>()
       m.set(v, (m.get(v) ?? 0) + 1)
       labels.set(k, m)
     }
-    for (const t of r.taints) {
+    for (const t of facetTaints(r)) {
       const id = taintId(t)
       const e = taints.get(id) ?? { id, key: t.key, value: t.value ?? '', effect: t.effect, count: 0 }
       e.count++
@@ -115,10 +119,10 @@ export function facetMatch(r: NodeRow, f: FacetSelection): boolean {
     byKey.set(k, [...(byKey.get(k) ?? []), v])
   }
   for (const [k, values] of byKey) {
-    const have = r.labels[k]
+    const have = facetLabels(r)[k]
     if (have === undefined || !values.includes(have)) return false
   }
-  return f.taints.every((id) => r.taints.some((t) => taintId(t) === id))
+  return f.taints.every((id) => facetTaints(r).some((t) => taintId(t) === id))
 }
 
 /** "zone=a or zone=b, dedicated=analytics:NoSchedule" */

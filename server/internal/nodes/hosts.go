@@ -26,15 +26,14 @@ type Host struct {
 	PairedAt    *time.Time `json:"pairedAt,omitempty"`
 }
 
-// HostRow is a host as a row of the Nodes tab: a name, labels, an address
-// and where it stands, with the columns only Kubernetes fills left empty.
-func HostRow(name string, labels map[string]string, added time.Time, h Host) Row {
+// HostRow is a host as a row of the Nodes tab: a name, an address and
+// where it stands, with the columns only Kubernetes fills left empty. A
+// host has no labels or taints (owner-17): it is in a fleet only when the
+// fleet lists it.
+func HostRow(name string, added time.Time, h Host) Row {
 	r := Row{
-		Name: name, Role: RoleHost, Roles: []string{}, Labels: labels, Created: added.UTC(), InternalIP: h.Address,
+		Name: name, Role: RoleHost, Roles: []string{}, Labels: map[string]string{}, Created: added.UTC(), InternalIP: h.Address,
 		Taints: []Taint{}, Conditions: []Condition{}, Problems: []Problem{}, Host: &h,
-	}
-	if r.Labels == nil {
-		r.Labels = map[string]string{}
 	}
 	at := net.JoinHostPort(h.Address, strconv.Itoa(h.Port))
 	switch {

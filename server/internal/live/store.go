@@ -1547,7 +1547,7 @@ func buildFleets(s *Store, now time.Time) map[string]any {
 	}
 	for name, r := range s.hostRows() {
 		if s.src.Node(name) == nil {
-			ns = append(ns, fleets.Node{Name: name, Labels: r.Labels, Errors: r.Errors, Warnings: r.Warnings})
+			ns = append(ns, fleets.Node{Name: name, Host: true, Errors: r.Errors, Warnings: r.Warnings})
 		}
 	}
 	out := map[string]any{}

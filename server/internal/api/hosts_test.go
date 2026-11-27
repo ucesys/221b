@@ -115,8 +115,14 @@ func TestAHostIsAddedAndAutomationSeesIt(t *testing.T) {
 	if code, body := e.do(t, "POST", "/api/v1/hosts", `{"name":"n1","address":"10.0.0.9"}`); code != http.StatusConflict || !strings.Contains(body, "Kubernetes node") {
 		t.Fatalf("a node's name: %d %s", code, body)
 	}
+	// A host has no labels (owner-17): labels are refused, an empty map
+	// (pages before 0.14.0 send one) is let through.
 	code, body := e.do(t, "POST", "/api/v1/hosts", `{"name":"backup-1","address":"10.0.0.9","labels":{"role":"backup"}}`)
-	if code != http.StatusCreated || !strings.Contains(body, `"state":"pending"`) || !strings.Contains(body, `"loginUser":"root"`) {
+	if code != http.StatusBadRequest || !strings.Contains(body, "Hosts have no labels") {
+		t.Fatalf("labels: %d %s", code, body)
+	}
+	code, body = e.do(t, "POST", "/api/v1/hosts", `{"name":"backup-1","address":"10.0.0.9","labels":{}}`)
+	if code != http.StatusCreated || strings.Contains(body, `"labels"`) || !strings.Contains(body, `"state":"pending"`) || !strings.Contains(body, `"loginUser":"root"`) {
 		t.Fatalf("added: %d %s", code, body)
 	}
 	code, body = e.do(t, "GET", "/api/v1/hosts", "")

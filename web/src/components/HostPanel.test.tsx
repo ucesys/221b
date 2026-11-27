@@ -87,6 +87,16 @@ describe('the details of a host', () => {
     await waitFor(() => expect(fetchHosts).toHaveBeenCalled())
   })
 
+  // owner-17: a host has no labels, whatever its row holds; no Labels section.
+  it('show no labels', async () => {
+    render(<NodePanel r={host()} metrics={false} metricsNote="" uptimeNote="" now={now} onClose={() => undefined} />)
+    await screen.findByTestId('host-connection')
+    expect(screen.queryByRole('region', { name: 'Labels' })).toBeNull()
+    expect(screen.getByTestId('node-panel').textContent).not.toContain('No labels')
+    expect(screen.getByTestId('node-panel').textContent).not.toContain('role=backup')
+    await waitFor(() => expect(fetchHosts).toHaveBeenCalled())
+  })
+
   it('offer to check a changed key again', async () => {
     render(
       <NodePanel

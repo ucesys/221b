@@ -4,7 +4,9 @@
 // membership is never stored: it is worked out from the nodes as they are
 // now, so a node joins or leaves it only by changing its own labels and
 // taints. A list changes in the console alone, and a node may be on any
-// number of them. Fleets are kept with the console's settings, per cluster.
+// number of them. A host outside Kubernetes has no labels or taints: it is
+// in a fleet only when the fleet lists it (owner-17). Fleets are kept with
+// the console's settings, per cluster.
 package fleets
 
 import (
@@ -89,7 +91,8 @@ func ParseTaint(s string) (key, value, effect string, ok bool) {
 }
 
 // Takes says whether a node is in the fleet: on its list, or with all of
-// its labels and taints.
+// its labels and taints. A host is in a fleet only by being on its list: a
+// fleet of labels and taints holds Kubernetes nodes alone (owner-17).
 func (f Fleet) Takes(n Node) bool {
 	if f.Kind == KindNodes {
 		for _, name := range f.Nodes {
@@ -99,7 +102,7 @@ func (f Fleet) Takes(n Node) bool {
 		}
 		return false
 	}
-	return f.Has(n.Labels, n.Taints)
+	return !n.Host && f.Has(n.Labels, n.Taints)
 }
 
 // Has says whether a node with these labels and taints has every one of
@@ -244,6 +247,9 @@ type Node struct {
 	Name   string
 	Labels map[string]string
 	Taints []corev1.Taint
+	// Host is a host outside Kubernetes: only a list takes it, whatever
+	// its labels, and no suggestion groups it (owner-17).
+	Host bool
 	// Allocatable CPU in millicores and memory in bytes, and what the
 	// pods on it request.
 	CPU, Memory       int64
@@ -400,8 +406,15 @@ func LabelText(k, v string) string {
 // Suggest groups nodes that have the same labels and taints (leaving out
 // host names, zones and the taints Kubernetes sets), names each group, and
 // finds the fewest labels and taints that pick exactly its nodes. A group
-// no such selection picks is left out.
-func Suggest(nodes []Node) []Row {
+// no such selection picks is left out. Hosts outside Kubernetes are left
+// out: a fleet of labels and taints holds Kubernetes nodes alone.
+func Suggest(all []Node) []Row {
+	var nodes []Node
+	for _, n := range all {
+		if !n.Host {
+			nodes = append(nodes, n)
+		}
+	}
 	type group struct {
 		labels  []string
 		taints  []string
