@@ -367,39 +367,49 @@ export function setPickedNodes(cluster: string, names: string[]): void {
 
 const names = (ns: Pick<NodeRow, 'name'>[]) => ns.map((n) => n.name).join(' ')
 
+/** At most this many nodes on one line of kubectl label or taint (owner-11): more go on the next line. */
+export const NODES_PER_LINE = 50
+
+/** The nodes in runs of NODES_PER_LINE, one command line each. */
+function lines<T>(ns: T[]): T[][] {
+  const out: T[][] = []
+  for (let i = 0; i < ns.length; i += NODES_PER_LINE) out.push(ns.slice(i, i + NODES_PER_LINE))
+  return out
+}
+
 /**
  * The commands that bring nodes into a fleet (asked after 0.7.1): one per
- * label and taint, naming every node that lacks it. --overwrite where a
- * node has the key with another value, which takes it out of the fleets
- * that need the old one.
+ * label and taint, naming every node that lacks it, at most
+ * NODES_PER_LINE a line. --overwrite where a node has the key with
+ * another value, which takes it out of the fleets that need the old one.
  */
 export function joinCommands(f: Pick<Fleet, 'labels' | 'taints'>, nodes: Pick<NodeRow, 'name' | 'labels' | 'taints'>[]): string[] {
   const out: string[] = []
   for (const l of f.labels) {
     const [k, v] = splitLabel(l)
     const lack = nodes.filter((n) => !(k in n.labels) || n.labels[k] !== v)
-    if (lack.length) out.push(`kubectl label nodes ${names(lack)} ${k}=${v}${lack.some((n) => k in n.labels) ? ' --overwrite' : ''}`)
+    for (const part of lines(lack)) out.push(`kubectl label nodes ${names(part)} ${k}=${v}${part.some((n) => k in n.labels) ? ' --overwrite' : ''}`)
   }
   for (const t of f.taints) {
     const s = splitTaint(t)
     const lack = nodes.filter((n) => !n.taints.some((x) => taintId(x) === t))
-    if (lack.length) out.push(`kubectl taint nodes ${names(lack)} ${t}${lack.some((n) => n.taints.some((x) => x.key === s.key && x.effect === s.effect)) ? ' --overwrite' : ''}`)
+    for (const part of lines(lack)) out.push(`kubectl taint nodes ${names(part)} ${t}${part.some((n) => n.taints.some((x) => x.key === s.key && x.effect === s.effect)) ? ' --overwrite' : ''}`)
   }
   return out
 }
 
-/** The commands that take a fleet's labels and taints off nodes: each from the nodes that have it. */
+/** The commands that take a fleet's labels and taints off nodes: each from the nodes that have it, at most NODES_PER_LINE a line. */
 export function leaveCommands(f: Pick<Fleet, 'labels' | 'taints'>, nodes: Pick<NodeRow, 'name' | 'labels' | 'taints'>[]): string[] {
   const out: string[] = []
   for (const l of f.labels) {
     const [k, v] = splitLabel(l)
     const with_ = nodes.filter((n) => k in n.labels && n.labels[k] === v)
-    if (with_.length) out.push(`kubectl label nodes ${names(with_)} ${k}-`)
+    for (const part of lines(with_)) out.push(`kubectl label nodes ${names(part)} ${k}-`)
   }
   for (const t of f.taints) {
     const s = splitTaint(t)
     const with_ = nodes.filter((n) => n.taints.some((x) => taintId(x) === t))
-    if (with_.length) out.push(`kubectl taint nodes ${names(with_)} ${s.key}:${s.effect}-`)
+    for (const part of lines(with_)) out.push(`kubectl taint nodes ${names(part)} ${s.key}:${s.effect}-`)
   }
   return out
 }
@@ -466,4 +476,123 @@ export function labelValueOf(name: string): string {
       .slice(0, 63)
       .replace(/[^a-z0-9]+$/, '') || 'fleet'
   )
+}
+
+// ---------- changing a fleet's nodes from the editor (owner-11) ----------
+
+/**
+ * Why 221B will not put a label or taint key on nodes, or take it off:
+ * kubernetes.io/hostname names the node, and Kubernetes and its kubelet
+ * manage the kubernetes.io/ and k8s.io/ prefixes (node-role.kubernetes.io/
+ * is the person's to set). "" when it may.
+ */
+export function managedKey(key: string, what: 'label' | 'taint' = 'label'): string {
+  if (key === 'kubernetes.io/hostname') return 'kubernetes.io/hostname names the node: Kubernetes sets it, and 221B never changes it.'
+  if (key.startsWith('node-role.kubernetes.io/')) return ''
+  if (/^([^/]*\.)?(kubernetes\.io|k8s\.io)\//.test(key)) return `${key} is a ${what} Kubernetes manages (the kubernetes.io/ and k8s.io/ prefixes): 221B does not change it on nodes.`
+  return ''
+}
+
+/** A label or taint to put on a fleet's nodes or take off them, and what that takes. */
+export interface NodeChange {
+  op: 'add' | 'remove'
+  kind: 'l' | 't'
+  /** "key=value", or the taint "key[=value]:Effect". */
+  id: string
+  /** The nodes the commands name, fixed now: those that lack it (to add) or have it (to remove). */
+  nodes: string[]
+  /** Hosts among the fleet's nodes: outside Kubernetes, left out. */
+  hosts: string[]
+  commands: string[]
+  /** What else it does: other fleets the nodes leave, what a taint does to pods. */
+  notes: string[]
+  /** Set when 221B will not build it, and why. */
+  refused?: string
+}
+
+/**
+ * The commands that put a label or taint on every node of a fleet, or take
+ * it off them (owner-11), from checked fields only: the key and value must
+ * be ones Kubernetes takes, and a key Kubernetes manages is refused. The
+ * nodes are named, so the card changes the nodes that were in the fleet
+ * when it was made, and those that already have it (or lack it) are left
+ * out. Hosts are not Kubernetes nodes and are left out too.
+ */
+export function nodeChange(op: 'add' | 'remove', kind: 'l' | 't', id: string, fleetId: string, nodes: Pick<NodeRow, 'name' | 'labels' | 'taints' | 'host'>[], rows: FleetRow[]): NodeChange {
+  const kube = nodes.filter((n) => !n.host)
+  const hosts = nodes.filter((n) => n.host).map((n) => n.name)
+  const base: NodeChange = { op, kind, id, nodes: [], hosts, commands: [], notes: [] }
+  const t = splitTaint(id)
+  const [key, value] = kind === 'l' ? splitLabel(id) : [t.key, t.value]
+  const effect = kind === 'l' ? '' : t.effect
+  if (!LABEL_KEY_RE.test(key)) return { ...base, refused: `“${key}” isn’t a valid ${kind === 'l' ? 'label' : 'taint'} key.` }
+  if (!LABEL_VAL_RE.test(value)) return { ...base, refused: `“${value}” isn’t a valid value: up to 63 letters, digits, dashes, dots and underscores.` }
+  if (kind === 't' && !TAINT_EFFECTS.includes(effect)) return { ...base, refused: 'A taint effect is NoSchedule, PreferNoSchedule or NoExecute.' }
+  const managed = managedKey(key, kind === 'l' ? 'label' : 'taint')
+  if (managed) return { ...base, refused: managed }
+  const f = { id: fleetId, labels: kind === 'l' ? [id] : [], taints: kind === 't' ? [id] : [] }
+  const holds = (n: Pick<NodeRow, 'labels' | 'taints'>) => (kind === 'l' ? key in n.labels && n.labels[key] === value : n.taints.some((x) => taintId(x) === id))
+  const named = kube.filter((n) => (op === 'add' ? !holds(n) : holds(n)))
+  return {
+    ...base,
+    nodes: named.map((n) => n.name),
+    commands: op === 'add' ? joinCommands(f, named) : leaveCommands(f, named),
+    notes: !named.length ? [] : op === 'add' ? joinNotes(f, named, rows) : leaveNotes(f, named, rows),
+  }
+}
+
+/** The fleets' rows the notes read, worked out from the nodes in the browser: which fleets each node is in. */
+export function rowsOf(fleets: Fleet[], nodes: Pick<NodeRow, 'name' | 'labels' | 'taints'>[]): FleetRow[] {
+  return fleets.map(
+    (f, i) =>
+      ({
+        key: f.id,
+        kind: 'fleet',
+        id: f.id,
+        name: f.name,
+        color: f.color,
+        labels: f.labels,
+        taints: f.taints,
+        order: i,
+        members: nodes.filter((n) => has(f, n)).map((n) => n.name),
+      }) as FleetRow,
+  )
+}
+
+/** A label or taint of the cluster to suggest, with the nodes that carry it. */
+export interface Suggestion {
+  id: string
+  /** The key, and "=value" when it has one: a taint without its effect. */
+  text: string
+  effect?: string
+  nodes: string[]
+}
+
+/** Every label value or every taint of the cluster, with the nodes that carry it, sorted. */
+export function suggestions(kind: 'l' | 't', nodes: Pick<NodeRow, 'name' | 'labels' | 'taints'>[]): Suggestion[] {
+  const m = new Map<string, Suggestion>()
+  for (const n of nodes) {
+    if (kind === 'l') {
+      for (const [k, v] of Object.entries(n.labels)) {
+        const id = `${k}=${v}`
+        const s = m.get(id) ?? { id, text: id, nodes: [] }
+        s.nodes.push(n.name)
+        m.set(id, s)
+      }
+    } else {
+      for (const t of n.taints) {
+        const id = taintId(t)
+        const s = m.get(id) ?? { id, text: t.key + (t.value ? '=' + t.value : ''), effect: t.effect, nodes: [] }
+        s.nodes.push(n.name)
+        m.set(id, s)
+      }
+    }
+  }
+  return [...m.values()].sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }))
+}
+
+/** The suggestions that match what is typed and are not in the filter yet; kubernetes.io/hostname only once typed. */
+export function matching(all: Suggestion[], typed: string, taken: string[], max = 8): Suggestion[] {
+  const q = typed.trim().toLowerCase()
+  return all.filter((s) => !taken.includes(s.id) && (q ? s.id.toLowerCase().includes(q) : !s.id.startsWith('kubernetes.io/hostname='))).slice(0, max)
 }

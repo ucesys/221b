@@ -11,7 +11,11 @@ import {
   labelValueOf,
   leaveCommands,
   leaveNotes,
+  managedKey,
+  matching,
   missing,
+  NODES_PER_LINE,
+  nodeChange,
   newId,
   nextColor,
   ownLabels,
@@ -19,6 +23,8 @@ import {
   reservedGroups,
   reservedLine,
   reqText,
+  rowsOf,
+  suggestions,
   withLabel,
 } from './fleets'
 import type { Fleet, FleetRow, NodeRow } from '../api/types'
@@ -180,5 +186,67 @@ describe('fleets', () => {
     expect(newId('***', [])).toBe('fleet')
     expect(nextColor([fleet('a', 0), fleet('b', 1)])).toBe(2)
     expect(reqText(gpu)).toContain('taint nvidia.com/gpu=true:NoSchedule')
+  })
+
+  it('puts a label or taint on a fleet’s nodes, or takes it off, from checked fields only (owner-11)', () => {
+    const t = { key: 'dedicated', value: 'db', effect: 'NoSchedule' }
+    const ns = [
+      { name: 'w1', labels: { tier: 'db', pool: 'cpu' }, taints: [t] },
+      { name: 'w2', labels: { tier: 'db' }, taints: [] },
+      { name: 'h1', labels: { tier: 'db' }, taints: [], host: {} },
+    ] as unknown as NodeRow[]
+    // The nodes that lack it, named; a node with another value is overwritten; hosts are left out.
+    const add = nodeChange('add', 'l', 'pool=gpu', 'f', ns, [])
+    expect(add).toMatchObject({ nodes: ['w1', 'w2'], hosts: ['h1'], commands: ['kubectl label nodes w1 w2 pool=gpu --overwrite'] })
+    expect(add.refused).toBeUndefined()
+    expect(nodeChange('add', 'l', 'tier=db', 'f', ns, []).commands).toEqual([])
+    expect(nodeChange('remove', 'l', 'pool=cpu', 'f', ns, [])).toMatchObject({ nodes: ['w1'], commands: ['kubectl label nodes w1 pool-'] })
+    expect(nodeChange('add', 't', 'dedicated=db:NoSchedule', 'f', ns, []).commands).toEqual(['kubectl taint nodes w2 dedicated=db:NoSchedule'])
+    expect(nodeChange('remove', 't', 'dedicated=db:NoSchedule', 'f', ns, []).commands).toEqual(['kubectl taint nodes w1 dedicated:NoSchedule-'])
+    expect(nodeChange('add', 't', 'x=y:NoExecute', 'f', ns, []).notes.join(' ')).toContain('evicts the pods')
+    // The other fleets a node leaves are named.
+    const rows = rowsOf([{ id: 'cpu', name: 'CPU', color: 0, labels: ['pool=cpu'], taints: [] }], ns)
+    expect(rows[0]!.members).toEqual(['w1'])
+    expect(nodeChange('add', 'l', 'pool=gpu', 'f', ns, rows).notes[0]).toBe('w1: pool changes from cpu to gpu, so it leaves CPU.')
+    // Refused: what Kubernetes manages, and what it would not take.
+    for (const [kind, id] of [
+      ['l', 'kubernetes.io/hostname=w9'],
+      ['l', 'kubernetes.io/os=linux'],
+      ['l', 'node.kubernetes.io/instance-type=big'],
+      ['l', 'topology.k8s.io/zone=a'],
+      ['t', 'node.kubernetes.io/unschedulable:NoSchedule'],
+      ['l', 'bad key=x'],
+      ['l', 'k=a b'],
+      ['l', 'k=' + 'v'.repeat(64)],
+      ['t', 'k=v:Sometimes'],
+    ] as const) {
+      const c = nodeChange('add', kind, id, 'f', ns, [])
+      expect(c.refused, id).toBeTruthy()
+      expect(c.commands, id).toEqual([])
+    }
+    expect(managedKey('node-role.kubernetes.io/worker')).toBe('')
+    expect(managedKey('example.com/kubernetes.io')).toBe('')
+    expect(managedKey('kubernetes.io/arch')).toContain('Kubernetes manages')
+  })
+
+  it('names at most 50 nodes a line, more lines after (owner-11)', () => {
+    const ns = Array.from({ length: 2 * NODES_PER_LINE + 1 }, (_, i) => ({ name: `n${i}`, labels: {}, taints: [] }))
+    const lines = nodeChange('add', 'l', 'pool=gpu', 'f', ns, []).commands
+    expect(lines.map((l) => l.split(' ').length - 4)).toEqual([50, 50, 1])
+    expect(lines[2]).toBe('kubectl label nodes n100 pool=gpu')
+    expect(nodeChange('remove', 'l', 'pool=gpu', 'f', ns, []).commands).toEqual([])
+  })
+
+  it('suggests the cluster’s labels and taints with their nodes, not those in the filter, and the hostname only when typed (owner-11)', () => {
+    const ns = [
+      { name: 'a', labels: { 'kubernetes.io/hostname': 'a', pool: 'gpu' }, taints: [{ key: 'd', value: '', effect: 'NoExecute' }] },
+      { name: 'b', labels: { 'kubernetes.io/hostname': 'b', pool: 'gpu' }, taints: [] },
+    ] as unknown as NodeRow[]
+    const ls = suggestions('l', ns)
+    expect(ls.find((s) => s.id === 'pool=gpu')!.nodes).toEqual(['a', 'b'])
+    expect(matching(ls, '', []).map((s) => s.id)).toEqual(['pool=gpu'])
+    expect(matching(ls, 'host', []).map((s) => s.id)).toEqual(['kubernetes.io/hostname=a', 'kubernetes.io/hostname=b'])
+    expect(matching(ls, 'pool', ['pool=gpu'])).toEqual([])
+    expect(suggestions('t', ns)).toEqual([{ id: 'd:NoExecute', text: 'd', effect: 'NoExecute', nodes: ['a'] }])
   })
 })

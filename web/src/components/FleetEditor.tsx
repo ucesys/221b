@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Fleet, NodeRow } from '../api/types'
-import { COLOR_NAMES, fixCommand, has, missing, newId, nextColor, parseReq, reqsOf, withLabel, LABEL_KEY_RE, LABEL_VAL_RE, splitLabel } from '../lib/fleets'
-import { effectTone, labelText, taintId } from '../lib/nodes'
+import { COLOR_NAMES, fixCommand, has, labelText, listText, missing, newId, nextColor, nodeChange, reqsOf, rowsOf, suggestions, withLabel, LABEL_KEY_RE, LABEL_VAL_RE, splitLabel, type NodeChange } from '../lib/fleets'
+import { nWord } from '../lib/format'
 import { CloseIcon, CopyIcon, SearchIcon } from './Icons'
+import { ConfirmBox, ReqInput, ReqSection } from './FleetReqs'
 import { ToolsButton } from './toolbox/ToolsMenu'
+import { useWatsonApi } from './Watson'
 import { copyText } from '../lib/clipboard'
 
 /** What the editor opens with: a saved fleet, or a new one, perhaps prefilled. */
@@ -28,6 +30,16 @@ interface Props {
   /** How the Tools' Collect facts went. */
   onToast?: (msg: string) => void
 }
+
+/** A removal or Add new waiting for its confirmation (owner-11). */
+interface Pending {
+  how: 'filter' | 'add' | 'remove'
+  kind: 'l' | 't'
+  id: string
+  change?: NodeChange
+}
+
+const evicts = (note: string) => note.includes(' evicts ')
 
 function XIcon() {
   return (
@@ -95,15 +107,16 @@ export function FleetEditor({ seed, fleets, nodes, onClose, onSave, onDelete, on
   const [taints, setTaints] = useState<string[]>(orig?.taints ?? seed.taints ?? [])
   const [kind, setKind] = useState<'' | 'nodes'>(orig ? (orig.kind ?? '') : (seed.kind ?? ''))
   const [listed, setListed] = useState<string[]>(orig?.nodes ?? seed.nodes ?? [])
-  const [q, setQ] = useState('')
-  const [text, setText] = useState('')
-  const [textErr, setTextErr] = useState('')
+  const [pending, setPending] = useState<Pending | null>(null)
+  const [sent, setSent] = useState('')
   const [saveErr, setSaveErr] = useState('')
   const [confirmDel, setConfirmDel] = useState(false)
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState('')
   const nameRef = useRef<HTMLInputElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
+  const watson = useWatsonApi()
+  const runs = watson.available && !watson.readOnly
 
   useEffect(() => {
     if (orig) closeRef.current?.focus()
@@ -127,54 +140,48 @@ export function FleetEditor({ seed, fleets, nodes, onClose, onSave, onDelete, on
     [nodes, labels, taints], // eslint-disable-line react-hooks/exhaustive-deps
   )
 
-  // Every label value and taint in the cluster, with the nodes that carry it.
-  const facets = useMemo(() => {
-    const labelMap = new Map<string, Map<string, string[]>>()
-    const taintMap = new Map<string, { id: string; key: string; effect: string; nodes: string[] }>()
-    for (const n of nodes) {
-      for (const [k, v] of Object.entries(n.labels)) {
-        const m = labelMap.get(k) ?? new Map<string, string[]>()
-        m.set(v, [...(m.get(v) ?? []), n.name])
-        labelMap.set(k, m)
-      }
-      for (const t of n.taints) {
-        const id = taintId(t)
-        const e = taintMap.get(id) ?? { id, key: t.key + (t.value ? '=' + t.value : ''), effect: t.effect, nodes: [] }
-        e.nodes.push(n.name)
-        taintMap.set(id, e)
-      }
-    }
-    return { labels: labelMap, taints: [...taintMap.values()].sort((a, b) => a.id.localeCompare(b.id)) }
-  }, [nodes])
-  const lq = q.trim().toLowerCase()
-  const labelGroups = [...facets.labels.entries()]
-    .filter(([k]) => k !== 'kubernetes.io/hostname' || lq)
-    .map(([k, m]) => ({ key: k, values: [...m.entries()].filter(([v]) => !lq || `${k}=${v}`.toLowerCase().includes(lq)).sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })) }))
-    .filter((g) => g.values.length > 0)
-    .sort((a, b) => a.key.localeCompare(b.key))
-  const taintChips = facets.taints.filter((t) => !lq || t.id.toLowerCase().includes(lq))
-  const nodeList = (ns: string[]) => (ns.length > 6 ? ns.slice(0, 6).join(', ') + ` and ${ns.length - 6} more` : ns.join(', '))
+  // Every label value and taint in the cluster, with the nodes that carry it, to suggest.
+  const labelSugg = useMemo(() => suggestions('l', nodes), [nodes])
+  const taintSugg = useMemo(() => suggestions('t', nodes), [nodes])
+  const rows = useMemo(() => rowsOf(fleets, nodes), [fleets, nodes])
+  const fleetId = orig?.id ?? newId(name.trim() || 'fleet', fleets)
+  // The nodes a change from here names: the fleet's now, as the preview shows them, or the list's.
+  const fleetNodes = kind === 'nodes' ? nodes.filter((n) => listed.includes(n.name)) : members
 
-  const toggleLabel = (k: string, v: string) => {
-    const l = k + '=' + v
-    setLabels(labels.includes(l) ? labels.filter((x) => x !== l) : withLabel(labels, l))
+  const addToFilter = (k: 'l' | 't', id: string) => {
+    if (k === 'l') setLabels((ls) => withLabel(ls, id))
+    else setTaints((ts) => (ts.includes(id) ? ts : [...ts, id]))
     setSaveErr('')
   }
-  const toggleTaint = (id: string) => {
-    setTaints(taints.includes(id) ? taints.filter((x) => x !== id) : [...taints, id])
+  const dropFromFilter = (k: 'l' | 't', id: string) => {
+    if (k === 'l') setLabels((ls) => ls.filter((x) => x !== id))
+    else setTaints((ts) => ts.filter((x) => x !== id))
     setSaveErr('')
   }
-  const addText = () => {
-    const r = parseReq(text)
-    if (r.error) {
-      setTextErr(r.error)
-      return
+  const ask = (how: Pending['how'], k: 'l' | 't', id: string) => {
+    setSent('')
+    setPending({ how, kind: k, id, change: how === 'filter' ? undefined : nodeChange(how, k, id, fleetId, fleetNodes, rows) })
+  }
+  const confirmPending = async () => {
+    const p = pending
+    if (!p) return
+    setPending(null)
+    const c = p.change
+    const text = p.kind === 'l' ? labelText(...splitLabel(p.id)) : `the taint ${p.id}`
+    if (c && c.commands.length) {
+      const why = p.how === 'add' ? `Puts ${text} on ${nWord(c.nodes.length, 'node', 'nodes')} of the fleet “${title}”.` : `Takes ${text} off ${nWord(c.nodes.length, 'node', 'nodes')} of the fleet “${title}”.`
+      if (runs) watson.send(c.commands.join('\n'), { from: `Fleet ${title}`, why, over: true })
+      else await copyText(c.commands.join('\n'))
+      const n = c.commands.length
+      setSent(
+        runs
+          ? `Watson has ${nWord(n, 'command', 'commands')} for approval: ${text} ${p.how === 'add' ? 'goes on' : 'comes off'} the nodes once ${n === 1 ? 'it runs' : 'they run'}.`
+          : `The ${nWord(n, 'command is', 'commands are')} copied: run ${n === 1 ? 'it' : 'them'} to change the nodes.`,
+      )
     }
-    if (r.label) setLabels(withLabel(labels, r.label))
-    if (r.taint && !taints.includes(r.taint)) setTaints([...taints, r.taint])
-    setText('')
-    setTextErr('')
-    setSaveErr('')
+    if (kind === 'nodes') return
+    if (p.how === 'add') addToFilter(p.kind, p.id)
+    else dropFromFilter(p.kind, p.id)
   }
 
   const save = async () => {
@@ -214,6 +221,70 @@ export function FleetEditor({ seed, fleets, nodes, onClose, onSave, onDelete, on
   }
   const copy = (cmd: string) => {
     void copyText(cmd).then((ok) => ok && setCopied(cmd))
+  }
+
+  const nodeNames = (ns: string[]) => (ns.length > 6 ? ns.slice(0, 6).join(', ') + ` and ${ns.length - 6} more` : listText(ns))
+  let confirmBox: ReactNode = null
+  if (pending) {
+    const p = pending
+    const c = p.change
+    const text = p.kind === 'l' ? labelText(...splitLabel(p.id)) : `the taint ${p.id}`
+    const after = {
+      labels: p.kind !== 'l' ? labels : p.how === 'add' ? withLabel(labels, p.id) : labels.filter((x) => x !== p.id),
+      taints: p.kind !== 't' ? taints : p.how === 'add' ? [...taints.filter((x) => x !== p.id), p.id] : taints.filter((x) => x !== p.id),
+    }
+    const afterCount = after.labels.length + after.taints.length
+    const joiners = p.how !== 'add' && kind !== 'nodes' && afterCount ? nodes.filter((n) => has(after, n) && !members.includes(n)).map((n) => n.name) : []
+    const fleetLine =
+      kind === 'nodes' || p.how === 'add'
+        ? ''
+        : !afterCount
+          ? ' The fleet is then left with no label or taint: add one before you save it.'
+          : joiners.length
+            ? ` ${nodeNames(joiners)} ${joiners.length === 1 ? 'has' : 'have'} the fleet’s other labels and taints, so ${joiners.length === 1 ? 'it joins' : 'they join'} the fleet.`
+            : ''
+    const hostsLine = c?.hosts.length ? ` ${listText(c.hosts)} ${c.hosts.length === 1 ? 'is a host' : 'are hosts'} outside Kubernetes, left out.` : ''
+    const already = c && p.how === 'add' ? fleetNodes.filter((n) => !n.host && !c.nodes.includes(n.name)).length : 0
+    const runLine = !c?.commands.length
+      ? ''
+      : runs
+        ? 'Watson makes a card for each line, with what it changes and a dry run; nothing changes until someone approves it. It names the nodes in the fleet now.'
+        : watson.available
+          ? `Watson changes nothing on this cluster${watson.how ? `: ${watson.how}` : ''}. The commands are copied for you to run.`
+          : `${watson.off?.text ?? 'Watson is not on for this cluster.'} The commands are copied for you to run.`
+    const filterLine = kind === 'nodes' ? '' : 'The filter changes here at once; Save keeps it.'
+    let body: ReactNode
+    let go: string | undefined
+    if (p.how === 'filter') {
+      body = `Stop requiring ${text}? Nothing changes on the nodes.${fleetLine}`
+      go = 'Remove from filter'
+    } else if (c?.refused) {
+      body = c.refused
+    } else if (p.how === 'add') {
+      body = c?.nodes.length
+        ? `Put ${text} on ${nWord(c.nodes.length, 'node', 'nodes')} ${kind === 'nodes' ? 'on the list' : 'of the fleet'}: ${nodeNames(c.nodes)}? It goes on them in Kubernetes${kind === 'nodes' ? '; the list does not change.' : ', and in the filter, so the fleet keeps them.'}${already ? ` ${nWord(already, 'node has', 'nodes have')} it already.` : ''}${hostsLine}`
+        : kind === 'nodes'
+          ? `Every node on the list has ${text} already: nothing changes.${hostsLine}`
+          : `Every node of the fleet has ${text} already: it goes in the filter only.${hostsLine}`
+      go = c?.commands.length ? (runs ? 'Send to Watson' : 'Copy the commands') : kind === 'nodes' ? undefined : 'Add to filter'
+    } else {
+      body = c?.nodes.length
+        ? `Take ${text} off ${nWord(c.nodes.length, 'node', 'nodes')} of the fleet: ${nodeNames(c.nodes)}? It comes off them in Kubernetes, and out of the filter, so they stay in the fleet.${fleetLine}${hostsLine}`
+        : `No node of the fleet has ${text}: it comes out of the filter only.${fleetLine}${hostsLine}`
+      go = c?.commands.length ? (runs ? 'Send to Watson' : 'Copy the commands') : 'Remove from filter'
+    }
+    confirmBox = (
+      <ConfirmBox
+        text={body}
+        commands={c?.refused ? [] : (c?.commands ?? [])}
+        notes={c?.refused ? [] : (c?.notes ?? [])}
+        warn={evicts}
+        foot={go ? [runLine, filterLine].filter(Boolean).join(' ') : undefined}
+        goLabel={go}
+        onGo={() => void confirmPending()}
+        onCancel={() => setPending(null)}
+      />
+    )
   }
 
   const matchText = !reqCount ? 'Pick a label or taint to see which nodes match.' : members.length ? `${members.length} ${members.length === 1 ? 'node matches' : 'nodes match'} today` : 'No node has all of these yet'
@@ -312,142 +383,46 @@ export function FleetEditor({ seed, fleets, nodes, onClose, onSave, onDelete, on
           </section>
 
           {kind === 'nodes' ? (
-            <NodeList nodes={nodes} listed={listed} onChange={setListed} />
+            <>
+              <NodeList nodes={nodes} listed={listed} onChange={setListed} />
+              <section className="rk-card" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }} aria-label="Labels and taints on these nodes" data-testid="fleet-listnodes-change">
+                <h3 className="rk-h">Labels and taints on these nodes</h3>
+                <p className="rk-fhint" style={{ margin: 0 }}>
+                  Add new puts a label or taint on every node on the list, in Kubernetes, through Watson. The list itself does not change.
+                </p>
+                {pending && pending.how !== 'filter' && confirmBox}
+                <ReqInput kind="any" all={[...labelSugg, ...taintSugg]} taken={[]} onAddNew={(id, k) => ask('add', k, id)} addOff={fleetNodes.length ? undefined : 'No node on the list is in the cluster'} testId="fleet-listnodes" />
+                {sent && (
+                  <p className="rk-fhint" style={{ margin: 0 }} role="status" data-testid="fleet-sent">
+                    {sent}
+                  </p>
+                )}
+              </section>
+            </>
           ) : (
             <>
-              <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '4px 10px' }}>
-                  <h3 className="rk-h">Nodes in this fleet have all of these</h3>
-                  {reqCount > 0 && (
-                    <span style={{ fontSize: 12, color: 'var(--fg3)' }}>
-                      {reqCount} {reqCount === 1 ? 'requirement' : 'requirements'}
-                    </span>
-                  )}
-                </div>
-                {reqCount > 0 ? (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }} data-testid="fleet-reqs">
-                    {reqsOf(draft).map((r) => {
-                      const aria = r.kind === 'l' ? `Stop requiring ${r.text}` : `Stop requiring the taint ${r.id}`
-                      return (
-                        <button
-                          key={r.kind + r.id}
-                          className="rk-fchip"
-                          data-on="true"
-                          aria-label={aria}
-                          title={aria}
-                          onClick={() => (r.kind === 'l' ? setLabels(labels.filter((x) => x !== r.id)) : setTaints(taints.filter((x) => x !== r.id)))}
-                        >
-                          {r.text}
-                          {r.effect && (
-                            <span className="rk-tag" data-tone={r.tone}>
-                              {r.effect}
-                            </span>
-                          )}
-                          <XIcon />
-                        </button>
-                      )
-                    })}
-                  </div>
-                ) : (
-                  <p style={{ margin: 0, padding: '12px 14px', fontSize: 12.5, color: 'var(--fg3)', border: '1px dashed var(--line2)', borderRadius: 8 }}>Pick at least one label or taint below.</p>
-                )}
-              </section>
-
-              <section className="rk-card" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 12px' }}>
-                  <h3 className="rk-h" style={{ marginRight: 'auto' }}>
-                    Labels and taints in the cluster
-                  </h3>
-                  <label className="rk-field" style={{ width: 230, maxWidth: '100%' }}>
-                    <SearchIcon />
-                    <span className="rk-sr">Find a label or taint</span>
-                    <input type="search" placeholder="Find a label or taint" value={q} onChange={(e) => setQ(e.target.value)} />
-                  </label>
-                </div>
-                <div className="rk-fgroups">
-                  {labelGroups.map((g) => (
-                    <div key={g.key} style={{ minWidth: 0 }}>
-                      <span className="rk-fkey" title={g.key}>
-                        {g.key}
-                      </span>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-                        {g.values.map(([v, ns]) => {
-                          const on = labels.includes(g.key + '=' + v)
-                          return (
-                            <button
-                              key={v}
-                              className="rk-fchip"
-                              aria-pressed={on}
-                              title={`${labelText(g.key, v)} — on ${nodeList(ns)}\n${on ? 'Click to remove it' : 'Click to require it'}`}
-                              onClick={() => toggleLabel(g.key, v)}
-                              data-label={g.key + '=' + v}
-                            >
-                              {v || '(set)'}
-                              <span className="rk-cnt">{ns.length}</span>
-                            </button>
-                          )
-                        })}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-                {taintChips.length > 0 && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    <span className="rk-fkey">taints</span>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                      {taintChips.map((t) => {
-                        const on = taints.includes(t.id)
-                        return (
-                          <button key={t.id} className="rk-fchip" aria-pressed={on} title={`Taint ${t.id} — on ${nodeList(t.nodes)}\n${on ? 'Click to remove it' : 'Click to require it'}`} onClick={() => toggleTaint(t.id)} data-taint={t.id}>
-                            {t.key}
-                            <span className="rk-tag" data-tone={effectTone(t.effect)}>
-                              {t.effect}
-                            </span>
-                            <span className="rk-cnt">{t.nodes.length}</span>
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </div>
-                )}
-                {lq && labelGroups.length === 0 && taintChips.length === 0 && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>Nothing in the cluster matches “{q.trim()}”. Type it below to require it anyway.</p>}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 10, borderTop: '1px solid var(--line)' }}>
-                  <span style={{ fontSize: 12, color: 'var(--fg3)' }}>
-                    Or type one that no node has yet: <span className="rk-mono">key=value</span> for a label, <span className="rk-mono">key=value:NoSchedule</span> for a taint
-                  </span>
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <label className="rk-field" style={{ flex: '1 1 auto' }}>
-                      <span className="rk-sr">Label or taint to require</span>
-                      <input
-                        type="text"
-                        value={text}
-                        onChange={(e) => {
-                          setText(e.target.value)
-                          setTextErr('')
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault()
-                            addText()
-                          }
-                        }}
-                        placeholder="gpu=a100 or nvidia.com/gpu=true:NoSchedule"
-                        spellCheck={false}
-                        style={{ fontFamily: 'var(--mono)' }}
-                        data-testid="fleet-text"
-                      />
-                    </label>
-                    <button className="rk-btn" onClick={addText} disabled={!text.trim()} data-testid="fleet-text-add">
-                      Add
-                    </button>
-                  </div>
-                  {textErr && (
-                    <span className="rk-t" data-tone="err" style={{ fontSize: 12 }} data-testid="fleet-text-error">
-                      {textErr}
-                    </span>
-                  )}
-                </div>
-              </section>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 270px), 1fr))', gap: 14, alignItems: 'start' }} data-testid="fleet-reqs">
+                {(['l', 't'] as const).map((k) => (
+                  <ReqSection
+                    key={k}
+                    kind={k}
+                    items={reqsOf(draft).filter((r) => r.kind === k)}
+                    all={k === 'l' ? labelSugg : taintSugg}
+                    taken={k === 'l' ? labels : taints}
+                    onPick={(id, kk) => addToFilter(kk, id)}
+                    onAddNew={(id, kk) => ask('add', kk, id)}
+                    onRemove={(r, how) => ask(how === 'filter' ? 'filter' : 'remove', r.kind, r.id)}
+                    nodesOff={(r) => nodeChange('remove', r.kind, r.id, fleetId, members, rows).refused}
+                    addOff={members.length ? undefined : reqCount ? 'No node has all of the fleet’s labels and taints yet' : 'The fleet has no nodes yet: pick a label or taint first'}
+                    confirm={pending?.kind === k ? confirmBox : undefined}
+                  />
+                ))}
+              </div>
+              {sent && (
+                <p className="rk-fhint" style={{ margin: 0 }} role="status" data-testid="fleet-sent">
+                  {sent}
+                </p>
+              )}
 
               <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '4px 10px' }}>

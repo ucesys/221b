@@ -70,13 +70,14 @@ test('an administrator creates a fleet in the drawer, and its nodes are its memb
   await editor.getByTestId('fleet-save').click()
   await expect(editor.getByTestId('fleet-error')).toHaveText('Pick at least one label or taint.')
 
-  // A requirement typed wrong says why.
-  await editor.getByTestId('fleet-text').fill('=linux')
-  await editor.getByTestId('fleet-text-add').click()
-  await expect(editor.getByTestId('fleet-text-error')).toBeVisible()
-  await editor.getByTestId('fleet-text').fill('kubernetes.io/os=linux')
-  await editor.getByTestId('fleet-text-add').click()
-  await expect(editor.getByTestId('fleet-reqs')).toContainText('kubernetes.io/os=linux')
+  // A requirement typed wrong says why (owner-11: typed in Fleet labels, Enter adds it to the filter).
+  await editor.getByTestId('fleet-labels-input').fill('=linux')
+  await editor.getByTestId('fleet-labels-input').press('Enter')
+  await expect(editor.getByTestId('fleet-labels-error')).toBeVisible()
+  // The cluster's labels are suggested as you type; a pick requires it.
+  await editor.getByTestId('fleet-labels-input').fill('kubernetes.io/os=lin')
+  await editor.getByTestId('fleet-labels-suggestions').locator('[data-suggestion="kubernetes.io/os=linux"]').click()
+  await expect(editor.getByTestId('fleet-labels-items')).toContainText('kubernetes.io/os=linux')
   await expect(editor.getByTestId('fleet-preview')).toContainText(String(linux))
   await editor.getByTestId('fleet-save').click()
   await expect(editor).toHaveCount(0)
@@ -98,8 +99,8 @@ test('an administrator creates a fleet in the drawer, and its nodes are its memb
   // A second fleet may not take its name.
   await page.getByTestId('fleet-new').click()
   await editor.getByTestId('fleet-name').fill('Linux nodes')
-  await editor.getByTestId('fleet-text').fill('kubernetes.io/arch=amd64')
-  await editor.getByTestId('fleet-text-add').click()
+  await editor.getByTestId('fleet-labels-input').fill('kubernetes.io/arch=amd64')
+  await editor.getByTestId('fleet-labels-input').press('Enter')
   await editor.getByTestId('fleet-save').click()
   await expect(editor.getByTestId('fleet-error')).toHaveText('Another fleet is already called “Linux nodes”.')
   await page.keyboard.press('Escape')
@@ -361,4 +362,67 @@ test('a list of nodes is made and changed in the editor, by name', async ({ page
   await editor.locator(`[data-testid=fleet-nodelist-node][data-node="${w1}"]`).uncheck()
   await editor.getByTestId('fleet-save').click()
   await expect(f.getByTestId('fleet-count')).toHaveText('0', { timeout: 5_000 })
+})
+
+test("the editor's Add new and Remove from nodes change the fleet's nodes through one Watson card each (owner-11)", async ({ page, request }) => {
+  // Two cards to approve and the nodes to follow: longer than most.
+  test.setTimeout(120_000)
+  const skip = await consoleNode()
+  const worker = healthyWorkers(await snapshot(request))
+    .filter((r) => r.name !== skip && !r.name.startsWith('e2e-'))
+    .map((r) => r.name)[0]!
+  const n = await cluster.nodeWith(worker, { 'e2e.221b/edited': 'on' })
+  const on = await page.request.put('/api/v1/sherlock/config', { data: SHERLOCK_ON, headers: SAME })
+  expect(on.status(), await on.text()).toBe(200)
+  const approve = async (command: string) => {
+    const card = page.getByTestId('watson').locator(`[data-testid=watson-card][data-command="${command}"]`)
+    await card.getByTestId('watson-approve').click({ timeout: 30_000 })
+  }
+  try {
+    expect(await putFleets(page, [{ id: 'e2e-edited', name: 'E2E edited', color: 2, labels: ['e2e.221b/edited=on'], taints: [] }])).toBe(200)
+    await page.reload()
+    const f = row(page, 'e2e-edited')
+    await expect(f.getByTestId('fleet-count')).toHaveText('1', { timeout: 5_000 })
+    const editor = page.getByTestId('fleet-editor')
+    await f.getByTestId('fleet-edit').click()
+    await expect(editor.getByTestId('fleet-labels')).toBeVisible()
+    await expect(editor.getByTestId('fleet-taints')).toBeVisible()
+    await expect(editor).not.toContainText('Labels and taints in the cluster')
+
+    // Add new: confirmed with the nodes and the command, then a card in Watson.
+    const add = `kubectl label nodes ${n.node} e2e.221b/extra=yes`
+    await editor.getByTestId('fleet-labels-input').fill('e2e.221b/extra=yes')
+    await expect(editor.getByTestId('fleet-labels-addnew')).toBeEnabled({ timeout: 15_000 })
+    await editor.getByTestId('fleet-labels-addnew').click()
+    await expect(editor.getByTestId('fleet-confirm')).toContainText(n.node)
+    await expect(editor.getByTestId('fleet-confirm-commands')).toHaveText(add)
+    await expect(editor.getByTestId('fleet-confirm-go')).toHaveText('Send to Watson', { timeout: 15_000 })
+    await editor.getByTestId('fleet-confirm-go').click()
+    await approve(add)
+    await expect.poll(() => cluster.countNodes('e2e.221b/extra=yes'), { timeout: 30_000 }).toBe(1)
+    // Watson showed over the drawer; minimized, the editor is there with the filter changed.
+    await page.locator('[data-testid=sherlock-minimize]:visible').first().click()
+    await expect(editor.getByTestId('fleet-labels-items')).toContainText('e2e.221b/extra=yes')
+    // Saved with the filter, the fleet keeps its node.
+    await editor.getByTestId('fleet-save').click()
+    await expect(editor).toHaveCount(0)
+    await expect(f.getByTestId('fleet-count')).toHaveText('1', { timeout: 10_000 })
+    // The list has the saved filter at the next refresh; the editor opens from it.
+    await expect(f).toContainText('e2e.221b/extra=yes', { timeout: 10_000 })
+
+    // Remove from nodes: the label comes off through a card, and out of the filter.
+    const remove = `kubectl label nodes ${n.node} e2e.221b/extra-`
+    await f.getByTestId('fleet-edit').click()
+    await editor.locator('[data-req="e2e.221b/extra=yes"] [data-testid=fleet-req]').click()
+    await editor.getByTestId('fleet-req-nodes').click()
+    await expect(editor.getByTestId('fleet-confirm-commands')).toHaveText(remove)
+    await editor.getByTestId('fleet-confirm-go').click()
+    await approve(remove)
+    await expect.poll(() => cluster.countNodes('e2e.221b/extra=yes'), { timeout: 30_000 }).toBe(0)
+    await page.locator('[data-testid=sherlock-minimize]:visible').first().click()
+    await expect(editor.getByTestId('fleet-labels-items')).not.toContainText('e2e.221b/extra')
+  } finally {
+    await page.request.put('/api/v1/sherlock/config', { data: { ...SHERLOCK_ON, clusters: {} }, headers: SAME })
+    await n.cleanup()
+  }
 })

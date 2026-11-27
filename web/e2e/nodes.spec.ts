@@ -537,7 +537,8 @@ test('the fleets beside the table filter it, show their descriptions, and an adm
     // A new fleet from here.
     await aside.getByTestId('node-fleet-new').click()
     await page.getByTestId('fleet-editor').getByTestId('fleet-name').fill('Everything')
-    await page.getByTestId('fleet-editor').locator('[data-label^="kubernetes.io/os="]').first().click()
+    await page.getByTestId('fleet-editor').getByTestId('fleet-labels-input').fill('kubernetes.io/os=')
+    await page.getByTestId('fleet-editor').getByTestId('fleet-labels-suggestions').locator('[data-suggestion^="kubernetes.io/os="]').first().click()
     await page.getByTestId('fleet-editor').getByTestId('fleet-save').click()
     await expect(aside.getByTestId('node-fleet-count')).toHaveCount(2)
     // A fleet without a description has no line under its name.
