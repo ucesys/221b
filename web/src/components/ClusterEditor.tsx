@@ -611,9 +611,6 @@ export function ClusterEditor({ orig, now, onClose, onSaved, onRemoved }: Props)
           </Card>
         </>
       )}
-      <p style={{ margin: 0, fontSize: 11.5, color: 'var(--fg3)' }}>
-        Connections are kept in this console, in Secrets of its own namespace, not in the cluster. A token, key or kubeconfig is never shown again once saved, only what it says about itself.
-      </p>
     </Drawer>
   )
 }

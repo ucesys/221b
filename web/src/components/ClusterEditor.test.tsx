@@ -67,6 +67,19 @@ describe('the connection editor asks for the credentials again for another API s
   })
 })
 
+// owner-8: the note at the drawer's foot, on where connections are kept, is gone.
+describe('the connection drawer', () => {
+  it('has no note at its foot, for a new connection or an edit', () => {
+    for (const o of [null, orig]) {
+      render(<ClusterEditor orig={o} now={Date.parse('2026-11-20T10:00:00Z')} onClose={() => undefined} onSaved={() => undefined} onRemoved={() => undefined} />)
+      const drawer = screen.getByTestId('cluster-editor')
+      expect(drawer.textContent).not.toContain('Connections are kept in this console')
+      expect(drawer.textContent).not.toContain('never shown again once saved')
+      cleanup()
+    }
+  })
+})
+
 // A form as the editor starts one for a new connection.
 function toDraftForm() {
   return {
