@@ -81,6 +81,12 @@ var DefaultUsers = []User{
 	{Email: "admin@corp.example", Name: "Ada Admin", Password: "password", Groups: []string{"platform-admins", "oidc:platform-admins"}},
 	// A second SuperAdmin, for what one asks for and another approves.
 	{Email: "admin2@corp.example", Name: "Abe Admin", Password: "password", Groups: []string{"platform-admins", "oidc:platform-admins"}},
+	// A SuperAdmin for each browser of the end-to-end tests, for what a
+	// person keeps for themselves (the star banner's Never show again,
+	// CU-21): the browsers' runs share one console.
+	{Email: "chromium-admin@corp.example", Name: "Chris Admin", Password: "password", Groups: []string{"platform-admins", "oidc:platform-admins"}},
+	{Email: "firefox-admin@corp.example", Name: "Fern Admin", Password: "password", Groups: []string{"platform-admins", "oidc:platform-admins"}},
+	{Email: "webkit-admin@corp.example", Name: "Wes Admin", Password: "password", Groups: []string{"platform-admins", "oidc:platform-admins"}},
 	{Email: "dev@corp.example", Name: "Dev Eloper", Password: "password", Groups: []string{"developers"}},
 	{Email: "viewer@corp.example", Name: "Vera Viewer", Password: "password"},
 }

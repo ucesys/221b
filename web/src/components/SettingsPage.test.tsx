@@ -110,26 +110,16 @@ describe('Settings (0.12.1)', () => {
     await waitFor(() => expect(issues.saveIssueSettings).toHaveBeenCalledWith({ ...issueSettings, company: 'Acme IT' }))
   })
 
-  it('has Ask to star 221B on GitHub, a switch on by default, saved with the settings (CU-21)', async () => {
-    vi.mocked(settingsApi.saveSettings).mockResolvedValue(settings)
-    render(<SettingsPanel route={parseHash('#/admin/settings')} settings={{ ...settings, starPrompt: false }} refreshedAt={null} />)
-    const sw = (await screen.findByTestId('settings-star-prompt')) as HTMLInputElement
-    expect(sw.getAttribute('role')).toBe('switch')
-    expect(sw.checked).toBe(false)
-    expect(sw.closest('label')!.textContent).toBe('Ask to star 221B on GitHub')
-    fireEvent.click(sw)
-    fireEvent.click(screen.getByTestId('settings-save'))
-    await waitFor(() => expect(settingsApi.saveSettings).toHaveBeenCalledWith(expect.objectContaining({ refreshSeconds: 10, starPrompt: true })))
-    cleanup()
-    render(<SettingsPanel route={parseHash('#/admin/settings')} settings={settings} refreshedAt={null} />)
-    expect(((await screen.findByTestId('settings-star-prompt')) as HTMLInputElement).checked).toBe(true)
-  })
-
-  // web-api-cut-10: a leader of 0.13, during a rolling upgrade, refuses starPrompt.
-  it('sends Ask to star only when it changed', async () => {
+  // CU-21 (0.14.0, the owner): every SuperAdmin is asked in a banner, each
+  // until they say never; the console-wide switch is gone from General.
+  it('has no Star 221B on GitHub switch, and a save sends no starPrompt (CU-21)', async () => {
     vi.mocked(settingsApi.saveSettings).mockResolvedValue(settings)
     render(<SettingsPanel route={parseHash('#/admin/settings')} settings={settings} refreshedAt={null} />)
-    fireEvent.click(within(await screen.findByTestId('settings-fleets-page')).getByRole('button', { name: 'Hide' }))
+    const fleets = await screen.findByTestId('settings-fleets-page')
+    expect(screen.queryByTestId('settings-star-prompt')).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Star 221B on GitHub' })).toBeNull()
+    expect(screen.getByTestId('settings-page').textContent).not.toMatch(/star 221B/i)
+    fireEvent.click(within(fleets).getByRole('button', { name: 'Hide' }))
     fireEvent.click(screen.getByTestId('settings-save'))
     await waitFor(() => expect(settingsApi.saveSettings).toHaveBeenCalledTimes(1))
     expect(vi.mocked(settingsApi.saveSettings).mock.calls[0]![0]).not.toHaveProperty('starPrompt')

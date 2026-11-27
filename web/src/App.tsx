@@ -556,6 +556,8 @@ function Shell() {
             />
             {/* On every page while the console's database is away (DB-15). */}
             <DatabaseBanner />
+            {/* Star 221B on GitHub (CU-21): every SuperAdmin, until they tick Never show again; the server says whom it asks. */}
+            {me?.admin && <StarPrompt />}
             {view !== 'home' && view !== 'admin' && view !== 'aiops' && (
               <Banners
                 cluster={live.cluster}
@@ -692,8 +694,6 @@ function Shell() {
               />
             )}
             {toast && <Toast message={toast} onDone={clearToast} />}
-            {/* Star us on GitHub (CU-21): the server says whom it asks, a SuperAdmin the values name or the first-run page's. */}
-            {me?.admin && <StarPrompt />}
             <TipLayer />
           </div>
         </ToolboxContext.Provider>

@@ -1,21 +1,25 @@
-// Star us on GitHub (0.13.2, CU-21; the owner's decisions): after the
-// installation, a dialog asks the people who installed the console, the
-// SuperAdmins the Helm values name and the first-run page's, to star 221B on GitHub, with a link to
-// the repository (a new tab), Close and Never show this again. The server
-// says whether to ask (GET /api/v1/star-prompt): the person is one of them
-// and the console-wide setting, Administration › Settings › General › Ask to
-// star 221B on GitHub, is on. Closed with the box ticked, the setting goes
-// off for everyone (audited); closed without it, the dialog shows again at
-// the next sign-in, not at every page load: the page keeps that it was
-// closed under the session's key. The console never calls GitHub and keeps
-// nothing about starring.
+// Star 221B on GitHub (CU-21; a banner since 0.14.0, the owner, November
+// 27, 2026): a banner under the top bar, with the console's other banners,
+// asks every SuperAdmin to star 221B on GitHub: a link to the repository
+// (a new tab), a checkbox Never show again and Close. The server says
+// whether to ask (GET /api/v1/star-prompt): the person is a SuperAdmin who
+// has not said never. Closed without the box, it shows again at the next
+// sign-in, not at every page load: the page keeps that it was closed under
+// the session's key. Closed with it, the server keeps that this person
+// said never (POST /api/v1/star-prompt/never), for every browser and every
+// later sign-in; the other SuperAdmins are still asked. It covers nothing
+// and takes no focus. The console never calls GitHub and keeps nothing
+// about starring.
 import { useEffect, useState } from 'react'
 import { fetchStarPrompt, neverStarPrompt, REPO_URL } from '../api/starPrompt'
 import { readJSON, writeJSON } from '../lib/storage'
-import { ConfirmDialog } from './ConfirmDialog'
+import { InfoIcon } from './Icons'
 
-/** Where the page keeps that the dialog was closed in a session. */
+/** Where the page keeps that the banner was closed in a session. */
 export const starClosedKey = (session: string) => `221b.starPrompt.closed.${session}`
+
+export const STAR_TITLE = 'Star 221B on GitHub'
+export const STAR_TEXT = 'Thank you for using 221B. If it helps you, a star on GitHub helps others find it.'
 
 export function StarPrompt() {
   const [session, setSession] = useState('')
@@ -51,17 +55,29 @@ export function StarPrompt() {
     setSession('')
   }
   return (
-    <ConfirmDialog title="Star 221B on GitHub?" confirm="Close" alone busy={busy} error={error} onConfirm={() => void close()} onCancel={() => void close()}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }} data-testid="star-prompt">
-        <p style={{ margin: 0 }}>Thank you for installing 221B. If it helps you, a star on GitHub helps others find it.</p>
-        <a className="rk-link" href={REPO_URL} target="_blank" rel="noopener noreferrer" data-testid="star-prompt-link">
+    <section aria-label={STAR_TITLE} style={{ flex: 'none', display: 'flex', flexDirection: 'column' }}>
+      <div className="rk-banner" data-tone="info" data-testid="star-prompt" style={{ flexWrap: 'wrap' }}>
+        <InfoIcon />
+        <strong className="rk-banner-title">{STAR_TITLE}</strong>
+        <span className="rk-banner-detail" style={{ whiteSpace: 'normal', flex: '1 1 260px' }}>
+          {STAR_TEXT}
+        </span>
+        <a href={REPO_URL} target="_blank" rel="noopener noreferrer" data-testid="star-prompt-link">
           github.com/ucesys/221b
         </a>
-        <label className="rk-tcheck" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+        <label className="rk-tcheck" style={{ display: 'flex', gap: 6, alignItems: 'center', flex: 'none', color: 'var(--fg)' }}>
           <input type="checkbox" checked={never} onChange={(e) => setNever(e.target.checked)} disabled={busy} data-testid="star-prompt-never" />
-          Never show this again
+          Never show again
         </label>
+        <button type="button" className="rk-btn" data-size="sm" onClick={() => void close()} disabled={busy} data-testid="star-prompt-close">
+          Close
+        </button>
+        {error && (
+          <span role="alert" style={{ flexBasis: '100%', color: 'var(--err)' }} data-testid="star-prompt-error">
+            {error}
+          </span>
+        )}
       </div>
-    </ConfirmDialog>
+    </section>
   )
 }

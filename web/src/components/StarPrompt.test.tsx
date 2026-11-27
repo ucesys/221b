@@ -1,37 +1,53 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { StarPrompt, starClosedKey } from './StarPrompt'
 
-// Star us on GitHub (CU-21): the dialog the server says to show, once a
-// session; Never show this again turns the setting off.
+// Star 221B on GitHub (CU-21): a banner the server says to show, once a
+// session; Never show again is kept on the server, for the person.
 
 let calls: { url: string; method: string }[] = []
-function stub(answer: unknown) {
+function stub(answer: unknown, never: { status: number; body: unknown } = { status: 200, body: { show: false } }) {
   calls = []
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     calls.push({ url: String(url), method: init?.method ?? 'GET' })
-    return new Response(JSON.stringify(String(url).endsWith('/never') ? { show: false } : answer))
+    if (String(url).endsWith('/never')) return new Response(JSON.stringify(never.body), { status: never.status })
+    return new Response(JSON.stringify(answer))
   })
 }
 
-describe('Star us on GitHub', () => {
+describe('Star 221B on GitHub', () => {
   beforeEach(() => window.localStorage.clear())
   afterEach(() => {
     cleanup()
     vi.unstubAllGlobals()
   })
 
-  it('asks with a link to the repository in a new tab, and closed it stays closed for the session', async () => {
+  it('is a banner with the link in a new tab, Never show again and Close, that takes no focus', async () => {
     stub({ show: true, session: 's1' })
+    const before = document.activeElement
     render(<StarPrompt />)
-    const link = await screen.findByTestId('star-prompt-link')
+    const banner = await screen.findByRole('region', { name: 'Star 221B on GitHub' })
+    expect(banner.textContent).toContain('Thank you for using 221B. If it helps you, a star on GitHub helps others find it.')
+    expect(screen.getByTestId('star-prompt').getAttribute('data-tone')).toBe('info')
+    const link = screen.getByRole('link', { name: 'github.com/ucesys/221b' })
     expect(link.getAttribute('href')).toBe('https://github.com/ucesys/221b')
     expect(link.getAttribute('target')).toBe('_blank')
-    expect(link.getAttribute('rel')).toContain('noopener')
-    expect((screen.getByTestId('star-prompt-never') as HTMLInputElement).checked).toBe(false)
-    fireEvent.click(screen.getByText('Close'))
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer')
+    const box = screen.getByRole('checkbox', { name: 'Never show again' }) as HTMLInputElement
+    expect(box.checked).toBe(false)
+    expect(screen.getByRole('button', { name: 'Close' })).toBeTruthy()
+    // Not a dialog: nothing covers the page, and the focus stays where it was.
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(before)
+  })
+
+  it('Close without the box hides it for the session and sends nothing', async () => {
+    stub({ show: true, session: 's1' })
+    render(<StarPrompt />)
+    const banner = await screen.findByRole('region', { name: 'Star 221B on GitHub' })
+    fireEvent.click(within(banner).getByRole('button', { name: 'Close' }))
     await waitFor(() => expect(screen.queryByTestId('star-prompt')).toBeNull())
-    expect(calls.map((c) => c.url)).toEqual(['/api/v1/star-prompt'])
+    expect(calls).toEqual([{ url: '/api/v1/star-prompt', method: 'GET' }])
     expect(window.localStorage.getItem(starClosedKey('s1'))).toBe('true')
     // A page load in the same session: not again.
     cleanup()
@@ -45,13 +61,24 @@ describe('Star us on GitHub', () => {
     expect(await screen.findByTestId('star-prompt')).toBeTruthy()
   })
 
-  it('turns the setting off with Never show this again', async () => {
+  it('Close with Never show again sends never', async () => {
     stub({ show: true, session: 's1' })
     render(<StarPrompt />)
-    fireEvent.click(await screen.findByTestId('star-prompt-never'))
-    fireEvent.click(screen.getByText('Close'))
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Never show again' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     await waitFor(() => expect(screen.queryByTestId('star-prompt')).toBeNull())
     expect(calls.at(-1)).toEqual({ url: '/api/v1/star-prompt/never', method: 'POST' })
+  })
+
+  it('says why when Never show again is not saved, and stays', async () => {
+    stub({ show: true, session: 's1' }, { status: 503, body: { error: 'Never show again was not saved: the database is unavailable' } })
+    render(<StarPrompt />)
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Never show again' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('Never show again was not saved: the database is unavailable')
+    expect(screen.getByTestId('star-prompt')).toBeTruthy()
+    expect(window.localStorage.getItem(starClosedKey('s1'))).toBeNull()
+    expect((screen.getByRole('button', { name: 'Close' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
   it('shows nothing when the server does not ask', async () => {
