@@ -2,7 +2,7 @@ import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { fmtTs } from '../lib/format'
 import { controlPlane, row } from '../test/rows'
-import { defaultHidden, exportTable, gridTemplate, matchesQuery, queryWords, sortRows, visibleColumns } from '../lib/table'
+import { columnName, defaultHidden, exportTable, gridTemplate, matchesQuery, queryWords, sortRows, visibleColumns } from '../lib/table'
 import { NODE_COLUMNS, nodeTerms } from './nodes'
 
 const GI = 1024 ** 3
@@ -102,8 +102,8 @@ describe('columns and export', () => {
 
   it('sizes the grid from the columns', () => {
     const { template, minWidth } = gridTemplate(visibleColumns(NODE_COLUMNS, new Set(['role', 'taints', 'zone', 'labels', 'kubelet', 'reserved', 'age', 'memory', 'memAlloc', 'memFree', 'cpu', 'cpuAlloc', 'cpuFree']), false), false)
-    expect(template).toBe('minmax(180px, 1.4fr) 100px 84px')
-    expect(minWidth).toBe(180 + 100 + 84)
+    expect(template).toBe('minmax(140px, 1.4fr) 84px 64px')
+    expect(minWidth).toBe(140 + 84 + 64)
   })
 
   it('exports the rows and columns on screen, in screen order', () => {
@@ -143,6 +143,60 @@ describe('columns and export', () => {
     expect(out[0]).toEqual({ Node: 'cp-1', Role: 'Control plane', Status: 'Ready', Taints: ['node-role.kubernetes.io/control-plane:NoSchedule'], Labels: [] })
     expect(out[3]).toMatchObject({ Node: 'worker-3', Labels: ['workload=analytics'] })
     expect(JSON.parse(JSON.stringify(out))).toEqual(out)
+  })
+})
+
+describe('the table fits a laptop (owner-22)', () => {
+  const col = (id: string) => NODE_COLUMNS.find((c) => c.id === id)!
+
+  it('puts Requested, Allocatable and Free under CPU and Memory, and names them in full elsewhere', () => {
+    const shown = visibleColumns(NODE_COLUMNS, defaultHidden(NODE_COLUMNS), false)
+    expect(shown.map((c) => (c.group ? `${c.group}/${c.label}` : c.label))).toEqual([
+      'Node',
+      'Role',
+      'Status',
+      'CPU/Requested',
+      'CPU/Allocatable',
+      'CPU/Free',
+      'Memory/Requested',
+      'Memory/Allocatable',
+      'Memory/Free',
+      'Pods',
+      'Reserved',
+      'Age',
+    ])
+    // Sherlock's table commands and the headings' names for screen readers.
+    expect(['cpu', 'cpuAlloc', 'cpuFree', 'memory', 'memAlloc', 'memFree'].map((id) => columnName(col(id)))).toEqual(['CPU requested', 'CPU allocatable', 'CPU free', 'Memory requested', 'Memory allocatable', 'Memory free'])
+    expect(columnName({ group: 'External', label: 'IP' })).toBe('External IP')
+    // The sort tooltip names them in full too.
+    for (const id of ['cpu', 'cpuAlloc', 'cpuFree']) expect(col(id).sortName).toMatch(/^CPU /)
+    for (const id of ['memory', 'memAlloc', 'memFree']) expect(col(id).sortName).toMatch(/^memory /)
+  })
+
+  it('asks no more width than the table has at 1280 px, in both widths of the columns', () => {
+    // At 1280 px the table has 980 px: less the Fleets pane (250), the page's padding (48) and the card's border (2).
+    const shown = visibleColumns(NODE_COLUMNS, defaultHidden(NODE_COLUMNS), false)
+    expect(gridTemplate(shown, false).minWidth).toBeLessThanOrEqual(980)
+    expect(gridTemplate(shown, true).minWidth).toBeLessThanOrEqual(980)
+    // Every column but the name has a fixed width, so the sum is what the table asks.
+    const fixed = shown.slice(1).map((c) => Number(/^(\d+)px$/.exec(c.width)?.[1]))
+    expect(fixed.every((w) => w > 0)).toBe(true)
+  })
+
+  it('keeps Reserved narrow, cut with an ellipsis and whole in its title', () => {
+    expect(col('reserved').width).toBe('90px')
+    const r = row('w', { cpu: { requested: 0, limits: 0, allocatable: 3900, capacity: 4000, used: null }, memory: { requested: 0, limits: 0, allocatable: 15 * GI, capacity: 16 * GI, used: null } })
+    const { container } = render(<div>{col('reserved').cell(r, now)}</div>)
+    const span = container.querySelector('span')!
+    expect(span.title.split('\n')[0]).toBe(span.textContent)
+    expect(span.textContent).toBe('0.1 cores · 1Gi')
+  })
+
+  it('shows a requested share as its bar and percentage, the amount in the tooltip', () => {
+    const r = rows.find((x) => x.name === 'worker-10')!
+    const { container } = render(<div>{col('cpu').cell(r, now)}</div>)
+    expect(container.textContent).toBe('75%')
+    expect(container.querySelector('.rk-meter')!.getAttribute('title')).toContain('CPU requested 12 of 16 cores')
   })
 })
 

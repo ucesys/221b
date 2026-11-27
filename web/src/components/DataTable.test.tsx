@@ -116,6 +116,24 @@ describe('the grid', () => {
   })
 })
 
+describe('grouped and tight columns (owner-22)', () => {
+  it('pads a tight column 6 px a side, under its group, and names it in full for screen readers', () => {
+    const grouped: ColumnDef<R>[] = [cols[0]!, { ...cols[1]!, id: 'req', label: 'Requested', group: 'Memory', tight: true }, { ...cols[1]!, id: 'free', label: 'Free', group: 'Memory', tight: true }]
+    const { container } = render(<DataTable<R> label="Things" rows={rows} cols={grouped} rowKey={(r) => r.name} rowLabel={(r) => r.name} sort={{ col: 'name', dir: 'asc' }} onSort={() => {}} now={0} empty="None" rowAttr="thing" />)
+    const group = container.querySelector<HTMLElement>('.rk-ghg .rk-thl')!
+    expect(group.textContent).toBe('Memory')
+    expect(group.style.gridColumn).toBe('2 / 4')
+    expect(group.style.margin).toBe('6px 6px 0px')
+    const head = container.querySelector<HTMLElement>('.rk-gh [data-col="req"]')!
+    expect(head.textContent).toContain('Requested')
+    expect(head.getAttribute('aria-label')).toBe('Memory requested: sort')
+    expect([head.style.paddingLeft, head.style.paddingRight]).toEqual(['6px', '6px'])
+    const cells = container.querySelector('[data-thing="a"]')!.children
+    expect((cells[0] as HTMLElement).style.paddingLeft).toBe('')
+    expect([(cells[1] as HTMLElement).style.paddingLeft, (cells[2] as HTMLElement).style.paddingRight]).toEqual(['6px', '6px'])
+  })
+})
+
 describe('a long table', () => {
   afterEach(() => vi.unstubAllGlobals())
 

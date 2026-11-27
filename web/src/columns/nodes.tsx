@@ -13,18 +13,20 @@ const GIB = 1024 * 1024 * 1024
 export const BAR_LEGEND = 'Light bar: requested, of what is allocatable. Solid bar: in use, of the whole machine. The percentage is what is requested.'
 const FREE_LEGEND = 'Free = allocatable − requested.'
 
+/**
+ * A requested share: the bar and the percentage. The amount requested is in
+ * the tooltip and the export; beside Allocatable and Free it is their
+ * difference, and leaving it out lets the table fit a laptop (owner-22).
+ */
 function MeterCell({ m }: { m: Meter }) {
   return (
     <span className="rk-meter" title={`${m.tip}\n\n${BAR_LEGEND}`}>
-      <span className="rk-bar" style={{ width: 56 }}>
+      <span className="rk-bar" style={{ width: 32 }}>
         <span className="rk-req" style={{ width: `${clampPct(m.reqPct).toFixed(1)}%` }} />
         <span className="rk-use" style={{ width: `${clampPct(m.usePct).toFixed(1)}%` }} />
       </span>
       <span className="rk-num" style={{ minWidth: 30, textAlign: 'right' }}>
         {m.text}
-      </span>
-      <span className="rk-num" style={{ color: 'var(--fg3)' }}>
-        {m.sub}
       </span>
     </span>
   )
@@ -64,10 +66,10 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       id: 'name',
       label: 'Node',
       sortName: 'node name',
-      width: 'minmax(180px, 1.4fr)',
-      compactWidth: 'minmax(160px, 1.3fr)',
-      min: 180,
-      compactMin: 160,
+      width: 'minmax(140px, 1.4fr)',
+      compactWidth: 'minmax(130px, 1.3fr)',
+      min: 140,
+      compactMin: 130,
       sortValue: (r) => r.name,
       // The Tools button beside the name (TB-01); a host has no Kubernetes
       // tools, so none.
@@ -90,10 +92,9 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       id: 'role',
       label: 'Role',
       sortName: 'role (control plane first)',
-      width: '80px',
-      compactWidth: '76px',
-      min: 80,
-      compactMin: 76,
+      width: '68px',
+      min: 68,
+      tight: true,
       sortValue: (r) => (r.role === 'control-plane' ? 0 : r.role === 'host' ? 2 : 1),
       cell: (r) => {
         const t = roleTag(r)
@@ -109,10 +110,9 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       id: 'status',
       label: 'Status',
       sortName: 'status (problems first)',
-      width: '100px',
-      compactWidth: '96px',
-      min: 100,
-      compactMin: 96,
+      width: '84px',
+      min: 84,
+      tight: true,
       defaultDir: 'desc',
       sortValue: (r) => toneRank[r.tone] ?? 0,
       cell: (r) => <Tone tone={r.tone} text={r.status} tip={localTimes(r.statusTip)} />,
@@ -120,13 +120,13 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
     },
     {
       id: 'cpu',
-      label: 'CPU requested',
+      label: 'Requested',
+      group: 'CPU',
       sortName: 'CPU requested (% of allocatable)',
       hint: BAR_LEGEND,
-      width: '164px',
-      compactWidth: '154px',
-      min: 164,
-      compactMin: 154,
+      width: '84px',
+      min: 84,
+      tight: true,
       defaultDir: 'desc',
       sortValue: (r) => pct(r.cpu.requested, r.cpu.allocatable),
       cell: (r) => <MeterCell m={cpuMeter(r)} />,
@@ -138,12 +138,12 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
     },
     {
       id: 'cpuAlloc',
-      label: 'CPU allocatable',
+      label: 'Allocatable',
+      group: 'CPU',
       sortName: 'CPU allocatable to pods',
-      width: '104px',
-      compactWidth: '96px',
-      min: 104,
-      compactMin: 96,
+      width: '90px',
+      min: 90,
+      tight: true,
       right: true,
       wideOnly: true,
       defaultDir: 'desc',
@@ -157,13 +157,13 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
     },
     {
       id: 'cpuFree',
-      label: 'CPU free',
+      label: 'Free',
+      group: 'CPU',
       sortName: 'CPU free to schedule',
       hint: FREE_LEGEND,
-      width: '82px',
-      compactWidth: '76px',
-      min: 82,
-      compactMin: 76,
+      width: '56px',
+      min: 56,
+      tight: true,
       right: true,
       wideOnly: true,
       defaultDir: 'desc',
@@ -173,13 +173,13 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
     },
     {
       id: 'memory',
-      label: 'Memory requested',
+      label: 'Requested',
+      group: 'Memory',
       sortName: 'memory requested (% of allocatable)',
       hint: BAR_LEGEND,
-      width: '174px',
-      compactWidth: '164px',
-      min: 174,
-      compactMin: 164,
+      width: '84px',
+      min: 84,
+      tight: true,
       defaultDir: 'desc',
       sortValue: (r) => pct(r.memory.requested, r.memory.allocatable),
       cell: (r) => <MeterCell m={memoryMeter(r)} />,
@@ -191,12 +191,12 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
     },
     {
       id: 'memAlloc',
-      label: 'Memory allocatable',
+      label: 'Allocatable',
+      group: 'Memory',
       sortName: 'memory allocatable to pods',
-      width: '124px',
-      compactWidth: '112px',
-      min: 124,
-      compactMin: 112,
+      width: '90px',
+      min: 90,
+      tight: true,
       right: true,
       wideOnly: true,
       defaultDir: 'desc',
@@ -210,13 +210,13 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
     },
     {
       id: 'memFree',
-      label: 'Memory free',
+      label: 'Free',
+      group: 'Memory',
       sortName: 'memory free to schedule',
       hint: FREE_LEGEND,
-      width: '100px',
-      compactWidth: '92px',
-      min: 100,
-      compactMin: 92,
+      width: '68px',
+      min: 68,
+      tight: true,
       right: true,
       wideOnly: true,
       defaultDir: 'desc',
@@ -230,10 +230,9 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       id: 'pods',
       label: 'Pods',
       sortName: 'pod count',
-      width: '84px',
-      compactWidth: '78px',
-      min: 84,
-      compactMin: 78,
+      width: '64px',
+      min: 64,
+      tight: true,
       right: true,
       defaultDir: 'desc',
       sortValue: (r) => r.pods.running,
@@ -268,12 +267,13 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       id: 'reserved',
       label: 'Reserved',
       sortName: 'what the kubelet keeps from pods',
-      width: '130px',
-      min: 130,
+      width: '90px',
+      min: 90,
+      tight: true,
       wideOnly: true,
       sortValue: (r) => reserved(r.memory),
       cell: (r) => (
-        <span style={{ fontSize: 12, color: 'var(--fg2)' }} title="Capacity less allocatable: what the kubelet keeps from pods, for software beside Kubernetes and the agent itself">
+        <span style={{ fontSize: 12, color: 'var(--fg2)' }} title={`${reservedText(r)}\n\nCapacity less allocatable: what the kubelet keeps from pods, for software beside Kubernetes and the agent itself`}>
           {reservedText(r)}
         </span>
       ),
@@ -334,8 +334,9 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
     {
       id: 'age',
       label: 'Age',
-      width: '64px',
-      min: 64,
+      width: '50px',
+      min: 50,
+      tight: true,
       wideOnly: true,
       defaultDir: 'desc',
       sortValue: (r, now) => minutesSince(r.created, now),

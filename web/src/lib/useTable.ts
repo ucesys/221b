@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { defaultHidden, exportFileName, exportTable, csvText, matchesQuery, nextSort, queryWords, sortRows, visibleColumns, type ColumnDef, type ExportFormat, type SortState, type Term } from './table'
+import { columnName, defaultHidden, exportFileName, exportTable, csvText, matchesQuery, nextSort, queryWords, sortRows, visibleColumns, type ColumnDef, type ExportFormat, type SortState, type Term } from './table'
 import { usePref } from './prefs'
 import { noteUserChange, queryOfRows, registerTable, tableOfRows, type TableHandle } from './tables'
 import { download, xlsxBytes } from './xlsx'
@@ -140,7 +140,7 @@ export function useTable<R>({ id, columns, rows, terms, now, compact = false, de
       id,
       drives: new Set(drivesKey.split(',') as ('sort' | 'search' | 'columns')[]),
       get columns() {
-        return latest.current.columns.map((c, i) => ({ id: c.id, label: c.label, first: i === 0 }))
+        return latest.current.columns.map((c, i) => ({ id: c.id, label: columnName(c), first: i === 0 }))
       },
       sort: () => latest.current.sort,
       setSort: (s) => setSort(s),

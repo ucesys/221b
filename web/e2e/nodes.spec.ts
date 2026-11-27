@@ -48,10 +48,11 @@ test('shows the role, allocatable and free resources of every node', async ({ pa
     const cells = page.locator(`[data-node="${r.name}"] > span`)
     await expect(cells.nth(1)).toHaveText(r.role === 'control-plane' ? 'master' : 'worker')
     // Name, role, status, then the resources (Problems left the table at the Phase 10.1 review).
-    await expect(cells.nth(3)).toContainText(fCores(r.cpu.requested))
+    // The requested amounts are in the bars' tooltips (owner-22).
+    expect(await cells.nth(3).locator('.rk-meter').getAttribute('title')).toContain(`CPU requested ${fCores(r.cpu.requested)} of`)
     await expect(cells.nth(4)).toHaveText(fCores(r.cpu.allocatable))
     await expect(cells.nth(5)).toHaveText(fCores(free(r.cpu)))
-    await expect(cells.nth(6)).toContainText(fMem(r.memory.requested))
+    expect(await cells.nth(6).locator('.rk-meter').getAttribute('title')).toContain(`Memory requested ${fMem(r.memory.requested)} of`)
     await expect(cells.nth(7)).toHaveText(fMem(r.memory.allocatable))
     await expect(cells.nth(8)).toHaveText(fMem(free(r.memory)))
     // Pods come and go on a real cluster: the figure is the one the server has now.
@@ -225,6 +226,42 @@ for (const width of [1280, 390]) {
       await page.getByRole('button', { name: 'Done', exact: true }).click()
       await expect(page.getByRole('group', { name: 'Select nodes by label and taint' })).toHaveCount(0)
     })
+
+    if (width === 1280)
+      test('the default columns fit without a sideways scroll, under CPU and Memory, nothing cut (owner-22)', async ({ page }) => {
+        await expect(page.locator('[data-node]').first()).toBeVisible()
+        await expect(page.locator('.rk-ghg .rk-thl')).toHaveText(['CPU', 'Memory'])
+        for (const [col, text, name] of [
+          ['cpu', 'Requested', 'CPU requested'],
+          ['cpuAlloc', 'Allocatable', 'CPU allocatable'],
+          ['cpuFree', 'Free', 'CPU free'],
+          ['memory', 'Requested', 'Memory requested'],
+          ['memAlloc', 'Allocatable', 'Memory allocatable'],
+          ['memFree', 'Free', 'Memory free'],
+        ]) {
+          const head = page.locator(`.rk-gh [data-col="${col}"]`)
+          await expect(head).toHaveText(text!)
+          await expect(head).toHaveAttribute('aria-label', new RegExp(`^${name}: `))
+        }
+        const fits = () =>
+          page.evaluate(() => {
+            const card = document.querySelector('[aria-label="Node list"] .rk-card') as HTMLElement
+            // A heading or a cell cut with an ellipsis is wider inside than out; the name and Reserved may be.
+            const cut = [...card.querySelectorAll<HTMLElement>('.rk-gh .rk-th, [data-node] > span')]
+              .filter((el) => el.scrollWidth > el.clientWidth + 0.5)
+              .map((el) => el.dataset.col ?? String([...el.parentElement!.children].indexOf(el)))
+              .filter((c) => !['0', 'name', '10'].includes(c))
+            return { scroll: card.scrollWidth, width: card.clientWidth, cut: [...new Set(cut)] }
+          })
+        const comfortable = await fits()
+        expect(comfortable.scroll).toBe(comfortable.width)
+        expect(comfortable.cut).toEqual([])
+        // In the compact density likewise.
+        await page.evaluate(() => document.querySelector('.rk')!.setAttribute('data-density', 'compact'))
+        const compact = await fits()
+        expect(compact.scroll).toBe(compact.width)
+        expect(compact.cut).toEqual([])
+      })
   })
 }
 

@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { gridTemplate, type ColumnDef, type SortState } from '../lib/table'
+import { columnName, gridTemplate, type ColumnDef, type SortState } from '../lib/table'
 import { DEFAULT_PAGE_KEYS, pageOf, type PageKeys } from '../lib/pager'
 import { useRoute } from '../lib/router'
 import { currentHighlight, onHighlight, queryOfRows, tableOfRows } from '../lib/tables'
@@ -129,6 +129,9 @@ function neighbour(row: HTMLElement, dir: 1 | -1): HTMLElement | null {
   return el instanceof HTMLElement && el.classList.contains('rk-gr') ? el : null
 }
 
+/** The padding of a tight column's heading and cells (owner-22). */
+const TIGHT: React.CSSProperties = { paddingLeft: 6, paddingRight: 6 }
+
 const Row = memo(function Row<R>({
   r,
   cols,
@@ -228,7 +231,7 @@ const Row = memo(function Row<R>({
       {...attrs}
     >
       {cols.map((c, i) => (
-        <span key={c.id} role={i === 0 ? 'rowheader' : 'gridcell'} aria-colindex={i + 1} className={c.right ? 'rk-r rk-cell' : 'rk-cell'}>
+        <span key={c.id} role={i === 0 ? 'rowheader' : 'gridcell'} aria-colindex={i + 1} className={c.right ? 'rk-r rk-cell' : 'rk-cell'} style={c.tight ? TIGHT : undefined}>
           {c.cell(r, now)}
         </span>
       ))}
@@ -272,12 +275,12 @@ export function DataTable<R>({ label, rows, cols, rowKey, rowLabel, sort, onSort
   const [winFirst, winLast] = useWindow(windowed ? paged.length : 0, rowHeight, container)
   const [first, last] = windowed ? [winFirst, winLast] : [0, paged.length]
   const groups = useMemo(() => {
-    const out: { label: string; start: number; end: number }[] = []
+    const out: { label: string; start: number; end: number; tight: boolean }[] = []
     cols.forEach((c, i) => {
       if (!c.group) return
       const g = out[out.length - 1]
       if (g && g.label === c.group && g.end === i - 1) g.end = i
-      else out.push({ label: c.group, start: i, end: i })
+      else out.push({ label: c.group, start: i, end: i, tight: !!c.tight })
     })
     return out
   }, [cols])
@@ -385,7 +388,7 @@ export function DataTable<R>({ label, rows, cols, rowKey, rowLabel, sort, onSort
                   textTransform: 'uppercase',
                   color: 'var(--fg3)',
                   borderBottom: '1px solid var(--line2)',
-                  margin: '6px 10px 0',
+                  margin: g.tight ? '6px 6px 0' : '6px 10px 0',
                   padding: '0 0 4px',
                 }}
               >
@@ -403,11 +406,11 @@ export function DataTable<R>({ label, rows, cols, rowKey, rowLabel, sort, onSort
                 {c.head?.()}
                 <button
                   className={c.right ? 'rk-th rk-r' : 'rk-th'}
-                  style={c.head ? { paddingLeft: 4 } : undefined}
+                  style={c.head ? { ...(c.tight ? TIGHT : {}), paddingLeft: 4 } : c.tight ? TIGHT : undefined}
                   data-active={on}
                   data-col={c.id}
                   title={(on ? 'Sorted by ' : 'Sort by ') + name + (c.hint ? '\n\n' + c.hint : '')}
-                  aria-label={`${c.group ? c.group + ' ' : ''}${c.label}: ${on ? `sorted ${sort.dir === 'asc' ? 'ascending' : 'descending'}` : 'sort'}`}
+                  aria-label={`${columnName(c)}: ${on ? `sorted ${sort.dir === 'asc' ? 'ascending' : 'descending'}` : 'sort'}`}
                   onClick={() => onSort(c.id)}
                 >
                   {c.label}

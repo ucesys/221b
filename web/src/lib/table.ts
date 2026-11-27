@@ -36,6 +36,8 @@ export interface ColumnDef<R> {
   defaultDir?: SortDir
   /** Columns sharing a group get one heading above theirs (Services' External). */
   group?: string
+  /** Its heading and cells padded 6 px a side, not 10: for a table that must fit a laptop's width (the Nodes table, owner-22). */
+  tight?: boolean
   /** The first column: always shown, and the row's accessible name. */
   sortValue: (r: R, now: number) => number | string | null
   cell: (r: R, now: number) => ReactNode
@@ -48,6 +50,17 @@ export interface ColumnDef<R> {
 export interface SortState {
   col: string
   dir: SortDir
+}
+
+/**
+ * A column's full name, its group with its label: "Memory requested" for
+ * Requested under Memory, "External IP" (owner-22). Sherlock's table
+ * commands name the columns so.
+ */
+export function columnName<R>(c: Pick<ColumnDef<R>, 'label' | 'group'>): string {
+  if (!c.group) return c.label
+  const l = c.label
+  return `${c.group} ${/^[A-Z][a-z]/.test(l) ? l[0]!.toLowerCase() + l.slice(1) : l}`
 }
 
 /** The columns on screen: the first always, then the user's choice, less the wide-only ones while a panel is open. */
