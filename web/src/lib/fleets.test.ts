@@ -224,6 +224,8 @@ describe('fleets', () => {
       expect(c.refused, id).toBeTruthy()
       expect(c.commands, id).toEqual([])
     }
+    // A host row known by its role alone is left out too (owner-17).
+    expect(nodeChange('add', 'l', 'pool=gpu', 'f', [{ name: 'h2', role: 'host', labels: {}, taints: [] }] as unknown as NodeRow[], [])).toMatchObject({ hosts: ['h2'], commands: [] })
     expect(managedKey('node-role.kubernetes.io/worker')).toBe('')
     expect(managedKey('example.com/kubernetes.io')).toBe('')
     expect(managedKey('kubernetes.io/arch')).toContain('Kubernetes manages')

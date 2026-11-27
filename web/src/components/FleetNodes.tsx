@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Fleet, FleetRow, NodeRow } from '../api/types'
 import { copyText } from '../lib/clipboard'
-import { has, isList, joinCommands, joinNotes, LABEL_KEY_RE, LABEL_VAL_RE, labelValueOf, leaveCommands, leaveNotes, listText, newId, nextColor, ownLabels, reqText, splitLabel } from '../lib/fleets'
+import { has, isHost, isList, joinCommands, joinNotes, LABEL_KEY_RE, LABEL_VAL_RE, labelValueOf, leaveCommands, leaveNotes, listText, newId, nextColor, ownLabels, reqText, splitLabel } from '../lib/fleets'
 import { nWord } from '../lib/format'
 import { labelText } from '../lib/nodes'
 import { CommandBox, deployProblem, FleetDrawer, FleetFields } from './FleetDrawer'
@@ -59,6 +59,9 @@ export function FleetNodes({ mode, nodes, all, fleets, rows, current, onClose, o
   }, [])
 
   const names = nodes.map((n) => n.name)
+  // Hosts have no labels (owner-17): no kubectl command names them, and only a list takes them.
+  const kube = nodes.filter((n) => !isHost(n))
+  const hosts = nodes.filter(isHost).map((n) => n.name)
   const value = valTouched ? val : labelValueOf(name)
   const nameTaken = fleets.some((f) => f.name.toLowerCase() === name.trim().toLowerCase())
   const keyBad = !LABEL_KEY_RE.test(key.trim())
@@ -72,8 +75,13 @@ export function FleetNodes({ mode, nodes, all, fleets, rows, current, onClose, o
 
   const inIt = fleet && mode !== 'new' ? nodes.filter((n) => has(fleet, n)) : []
   const outOf = fleet && mode !== 'new' ? nodes.filter((n) => !has(fleet, n)) : []
-  const commands = !fleet || list ? [] : mode === 'remove' ? leaveCommands(fleet, inIt) : joinCommands(fleet, nodes)
-  const notes = !fleet || list ? [] : mode === 'remove' ? leaveNotes(fleet, inIt, rows) : joinNotes(fleet, nodes, rows)
+  const inItKube = inIt.filter((n) => !isHost(n))
+  const commands = !fleet || list ? [] : mode === 'remove' ? leaveCommands(fleet, inItKube) : joinCommands(fleet, kube)
+  const notes = !fleet || list ? [] : mode === 'remove' ? leaveNotes(fleet, inItKube, rows) : joinNotes(fleet, kube, rows)
+  if (fleet && !list && mode !== 'new' && hosts.length)
+    notes.unshift(
+      `${listText(hosts)} ${hosts.length === 1 ? 'is a host' : 'are hosts'} outside Kubernetes, with no labels: a fleet of labels and taints never takes ${hosts.length === 1 ? 'it' : 'them'}, so ${hosts.length === 1 ? 'it is' : 'they are'} left out.`,
+    )
   // Nodes outside the selection that already have a new fleet's label join it too.
   const alsoIn = mode === 'new' && how === 'new' && !keyBad && !valBad ? all.filter((n) => !names.includes(n.name) && key.trim() in n.labels && n.labels[key.trim()] === value) : []
   if (alsoIn.length) notes.push(`${listText(alsoIn.map((n) => n.name))} already ${alsoIn.length === 1 ? 'has' : 'have'} ${label}, so ${alsoIn.length === 1 ? 'it is' : 'they are'} in the fleet too.`)
@@ -93,7 +101,9 @@ export function FleetNodes({ mode, nodes, all, fleets, rows, current, onClose, o
         ? mode === 'add'
           ? 'Every one of these nodes is in every fleet already.'
           : 'None of these nodes is in a fleet.'
-        : ''
+        : !list && !kube.length
+          ? 'Hosts are never in a fleet of labels and taints: pick a list.'
+          : ''
 
   const pickedText = nWord(nodes.length, 'node', 'nodes')
   const title = mode === 'new' ? `New fleet from ${pickedText}` : mode === 'add' ? `Add ${pickedText} to a fleet` : `Remove ${pickedText} from a fleet`
@@ -204,7 +214,12 @@ export function FleetNodes({ mode, nodes, all, fleets, rows, current, onClose, o
                   Nothing changes in the cluster. A node may be on any number of lists; a new node joins only when someone adds it.
                 </span>
               </label>
-              {own.length > 0 && (
+              {hosts.length > 0 && (
+                <p className="rk-fhint" style={{ margin: 0 }} data-testid="fleet-nodes-hosts">
+                  {listText(hosts)} {hosts.length === 1 ? 'is a host' : 'are hosts'} outside Kubernetes, with no labels, so the fleet can only be a list.
+                </p>
+              )}
+              {own.length > 0 && !hosts.length && (
                 <label style={choice}>
                   <input type="radio" name="fleet-how" checked={how === 'own'} onChange={() => setHow('own')} style={radio} data-testid="fleet-nodes-own" />
                   <span style={titleStyle}>Every node with a label only these have</span>
@@ -217,31 +232,33 @@ export function FleetNodes({ mode, nodes, all, fleets, rows, current, onClose, o
                   </span>
                 </label>
               )}
-              <label style={choice}>
-                <input type="radio" name="fleet-how" checked={how === 'new'} onChange={() => setHow('new')} style={radio} data-testid="fleet-nodes-newlabel" />
-                <span style={titleStyle}>Every node gets a new label</span>
-                <span style={{ ...under, display: 'flex', flexWrap: 'nowrap', alignItems: 'center', gap: 8, minWidth: 0 }} data-testid="fleet-nodes-newlabel-row">
-                  <span className="rk-field" style={{ flex: '0 1 150px', minWidth: 0 }}>
-                    <span className="rk-sr">Label key</span>
-                    <input className="rk-mono" value={key} onChange={(e) => setKey(e.target.value)} onFocus={() => setHow('new')} aria-invalid={how === 'new' && keyBad} data-testid="fleet-nodes-key" />
+              {!hosts.length && (
+                <label style={choice}>
+                  <input type="radio" name="fleet-how" checked={how === 'new'} onChange={() => setHow('new')} style={radio} data-testid="fleet-nodes-newlabel" />
+                  <span style={titleStyle}>Every node gets a new label</span>
+                  <span style={{ ...under, display: 'flex', flexWrap: 'nowrap', alignItems: 'center', gap: 8, minWidth: 0 }} data-testid="fleet-nodes-newlabel-row">
+                    <span className="rk-field" style={{ flex: '0 1 150px', minWidth: 0 }}>
+                      <span className="rk-sr">Label key</span>
+                      <input className="rk-mono" value={key} onChange={(e) => setKey(e.target.value)} onFocus={() => setHow('new')} aria-invalid={how === 'new' && keyBad} data-testid="fleet-nodes-key" />
+                    </span>
+                    <span aria-hidden="true">=</span>
+                    <span className="rk-field" style={{ flex: '0 1 170px', minWidth: 0 }}>
+                      <span className="rk-sr">Label value</span>
+                      <input
+                        className="rk-mono"
+                        value={value}
+                        onChange={(e) => {
+                          setVal(e.target.value)
+                          setValTouched(true)
+                        }}
+                        onFocus={() => setHow('new')}
+                        aria-invalid={how === 'new' && valBad}
+                        data-testid="fleet-nodes-value"
+                      />
+                    </span>
                   </span>
-                  <span aria-hidden="true">=</span>
-                  <span className="rk-field" style={{ flex: '0 1 170px', minWidth: 0 }}>
-                    <span className="rk-sr">Label value</span>
-                    <input
-                      className="rk-mono"
-                      value={value}
-                      onChange={(e) => {
-                        setVal(e.target.value)
-                        setValTouched(true)
-                      }}
-                      onFocus={() => setHow('new')}
-                      aria-invalid={how === 'new' && valBad}
-                      data-testid="fleet-nodes-value"
-                    />
-                  </span>
-                </span>
-              </label>
+                </label>
+              )}
             </fieldset>
           </section>
         </>

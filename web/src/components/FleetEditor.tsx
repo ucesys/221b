@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Fleet, NodeRow } from '../api/types'
-import { fixCommand, has, labelText, listText, missing, newId, nextColor, nodeChange, reqsOf, rowsOf, suggestions, withLabel, splitLabel, type NodeChange } from '../lib/fleets'
+import { fixCommand, has, isHost, labelText, listText, missing, newId, nextColor, nodeChange, reqsOf, rowsOf, suggestions, withLabel, splitLabel, type NodeChange } from '../lib/fleets'
 import { nWord } from '../lib/format'
 import { CopyIcon, SearchIcon } from './Icons'
 import { deployProblem, FleetDrawer, FleetFields } from './FleetDrawer'
@@ -243,7 +243,7 @@ export function FleetEditor({ seed, fleets, nodes, onClose, onSave, onDelete, on
             ? ` ${nodeNames(joiners)} ${joiners.length === 1 ? 'has' : 'have'} the fleet’s other labels and taints, so ${joiners.length === 1 ? 'it joins' : 'they join'} the fleet.`
             : ''
     const hostsLine = c?.hosts.length ? ` ${listText(c.hosts)} ${c.hosts.length === 1 ? 'is a host' : 'are hosts'} outside Kubernetes, left out.` : ''
-    const already = c && p.how === 'add' ? fleetNodes.filter((n) => !n.host && !c.nodes.includes(n.name)).length : 0
+    const already = c && p.how === 'add' ? fleetNodes.filter((n) => !isHost(n) && !c.nodes.includes(n.name)).length : 0
     const runLine = !c?.commands.length
       ? ''
       : runs

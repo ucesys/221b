@@ -134,3 +134,32 @@ describe('the picked nodes’ choices and commands, tidied (owner-21)', () => {
     expect(screen.getByTestId('fleet-nodes-watson').textContent).toBe('Watson is not on for this cluster. The copy icon copies the commands to run yourself.')
   })
 })
+
+describe('hosts among the picked nodes are in no kubectl command (owner-17)', () => {
+  const host = { name: 'h1', role: 'host', labels: {}, taints: [], host: {} } as unknown as NodeRow
+  function withHost(mode: FleetNodesMode, fleets: Fleet[]) {
+    render(
+      <WatsonContext.Provider value={{ available: true, readOnly: false, send: vi.fn() }}>
+        <FleetNodes mode={mode} nodes={[a, host]} all={[a, b, c, host]} fleets={fleets} rows={[] as FleetRow[]} onClose={vi.fn()} onCreate={vi.fn(async () => undefined)} onSave={vi.fn(async () => undefined)} onDone={vi.fn()} />
+      </WatsonContext.Provider>,
+    )
+  }
+
+  it('offers only a list for a new fleet, and says why in one line', () => {
+    withHost('new', [])
+    expect(screen.getByTestId('fleet-nodes-list')).toBeTruthy()
+    expect(screen.queryByTestId('fleet-nodes-own')).toBeNull()
+    expect(screen.queryByTestId('fleet-nodes-newlabel')).toBeNull()
+    expect(screen.getByTestId('fleet-nodes-hosts').textContent).toBe('h1 is a host outside Kubernetes, with no labels, so the fleet can only be a list.')
+  })
+
+  it('leaves hosts out of the commands into or out of a fleet of labels, with a note', () => {
+    withHost('add', [gpu])
+    expect(screen.getByTestId('fleet-nodes-commands').textContent).toBe('kubectl label nodes a pool=gpu --overwrite')
+    expect(screen.getByTestId('fleet-nodes-notes').textContent).toContain('h1 is a host outside Kubernetes, with no labels: a fleet of labels and taints never takes it, so it is left out.')
+    cleanup()
+    withHost('remove', [{ id: 'dbs', name: 'DBs', color: 2, labels: ['pool=db'], taints: [] }])
+    expect(screen.getByTestId('fleet-nodes-commands').textContent).toBe('kubectl label nodes a pool-')
+    expect(screen.getByTestId('fleet-nodes-commands').textContent).not.toContain('h1')
+  })
+})

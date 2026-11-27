@@ -493,6 +493,13 @@ export function managedKey(key: string, what: 'label' | 'taint' = 'label'): stri
   return ''
 }
 
+type HostOrNode = Pick<NodeRow, 'name' | 'labels' | 'taints' | 'host'> & { role?: NodeRow['role'] }
+
+/** Whether a row is a host outside Kubernetes (Phase 12): it has no labels or taints, and no kubectl command names it (owner-17). */
+export function isHost(n: { host?: unknown; role?: string }): boolean {
+  return !!n.host || n.role === 'host'
+}
+
 /** A label or taint to put on a fleet's nodes or take off them, and what that takes. */
 export interface NodeChange {
   op: 'add' | 'remove'
@@ -518,9 +525,9 @@ export interface NodeChange {
  * when it was made, and those that already have it (or lack it) are left
  * out. Hosts are not Kubernetes nodes and are left out too.
  */
-export function nodeChange(op: 'add' | 'remove', kind: 'l' | 't', id: string, fleetId: string, nodes: Pick<NodeRow, 'name' | 'labels' | 'taints' | 'host'>[], rows: FleetRow[]): NodeChange {
-  const kube = nodes.filter((n) => !n.host)
-  const hosts = nodes.filter((n) => n.host).map((n) => n.name)
+export function nodeChange(op: 'add' | 'remove', kind: 'l' | 't', id: string, fleetId: string, nodes: HostOrNode[], rows: FleetRow[]): NodeChange {
+  const kube = nodes.filter((n) => !isHost(n))
+  const hosts = nodes.filter(isHost).map((n) => n.name)
   const base: NodeChange = { op, kind, id, nodes: [], hosts, commands: [], notes: [] }
   const t = splitTaint(id)
   const [key, value] = kind === 'l' ? splitLabel(id) : [t.key, t.value]
