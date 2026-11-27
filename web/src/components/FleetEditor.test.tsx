@@ -243,3 +243,15 @@ describe("the fleet's labels and taints, and changing its nodes (owner-11)", () 
     expect(send).toHaveBeenCalledWith('kubectl label nodes n2 pool=batch', expect.objectContaining({ from: 'Fleet Batch' }))
   })
 })
+
+describe("the editor's texts (owner-10, owner-12)", () => {
+  afterEach(cleanup)
+  const open = (f: Fleet) => render(<FleetEditor seed={{ fleet: f }} fleets={[f]} nodes={nodes} now={0} onClose={() => undefined} onSave={async () => undefined} onDelete={async () => undefined} />)
+
+  it('says in one short sentence what the deploy label is (owner-10)', () => {
+    open(fleet)
+    const hint = screen.getByTestId('fleet-deploy').closest('label')!.querySelector('span > span')!
+    expect(hint.textContent).toBe('— the node label that pins Helm applications to this fleet. Use tier=db')
+    expect(screen.getByTestId('fleet-deploy').getAttribute('placeholder')).toBe('fleet=edge (optional)')
+  })
+})

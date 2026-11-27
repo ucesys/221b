@@ -344,7 +344,7 @@ export function FleetEditor({ seed, fleets, nodes, onClose, onSave, onDelete, on
               <span>
                 Deploy label{' '}
                 <span style={{ fontWeight: 400 }}>
-                  — a node label, key=value, that a Helm application deployed to this fleet is pinned to (its pods’ nodeSelector). The fleet’s nodes must carry it.
+                  — the node label that pins Helm applications to this fleet.
                   {kind !== 'nodes' && labels.some((l) => splitLabel(l)[1]) && !deploy.trim() ? (
                     <>
                       {' '}
