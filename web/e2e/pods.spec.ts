@@ -308,7 +308,14 @@ test('the Columns menu and the Export menu are the same on every table', async (
       .click()
     const menu = page.getByRole('group', { name: 'Columns to show' })
     await expect(menu).toBeVisible()
-    await expect(menu.getByText('The first column always shows')).toBeVisible()
+    // The first column has no box: it always shows (owner-14: no text says so).
+    const first = ((await page.locator('.rk-gh').first().getByRole('columnheader').first().locator('button.rk-th').getAttribute('aria-label')) ?? '').replace(/: [^:]*$/, '')
+    expect(first).not.toBe('')
+    await expect(menu.getByRole('checkbox').first()).toBeVisible()
+    await expect(menu.getByRole('checkbox', { name: first, exact: true })).toHaveCount(0)
+    await expect(menu).not.toContainText('The first column always shows')
+    await expect(menu.getByRole('button', { name: 'Select all' })).toBeVisible()
+    await expect(menu.getByRole('button', { name: 'Clear all' })).toBeVisible()
     await expect(menu.getByRole('button', { name: 'Reset to default' })).toBeVisible()
     await page.keyboard.press('Escape')
     await page
