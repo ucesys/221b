@@ -243,11 +243,13 @@ database_iam() {
     refused "${ext[@]:2}" --set database.external.iamAuth=gcp --set database.external.sslMode=disable --set database.external.allowInsecure=true &&
     refused "${ext[@]:2}" --set database.external.iamAuth=aws
 }
-# The mode guard and the production refusal go by what a lookup finds,
-# which helm template never finds. So they are rendered from a copy of the
-# chart whose lookups read values instead (guardTest.namespace, .deployment
-# and .dbSecret, each what the lookup would return): an upgrade from a
-# release without a database (0.12, whose Deployment has no annotation, or
+# The mode guard, the refusal of a release before 0.13 and the production
+# refusal go by what a lookup finds, which helm template never finds. So
+# they are rendered from a copy of the chart whose lookups read values
+# instead (guardTest.namespace, .deployment, .dbSecret and .before, each
+# what the lookup would return): an upgrade from a release before 0.13
+# whose settings ConfigMap is there is refused (DB-100); one without a
+# database and without it (0.12, whose Deployment has no annotation, or
 # mode none) gets the bundled one with the default values, or an external
 # one; bundled to external and back is refused without allowModeChange; an
 # external one is refused where a bundled database's Secret is kept; one
@@ -258,8 +260,9 @@ database_guard() {
   rm -rf "$g" && cp -r "$CHART" "$g" &&
     sed -i -e 's#lookup "v1" "Namespace" "" .Release.Namespace#((.Values.guardTest | default dict).namespace | default dict)#' \
       -e 's#lookup "apps/v1" "Deployment" .Release.Namespace (include "b221.fullname" .)#((.Values.guardTest | default dict).deployment | default dict)#' \
-      -e 's#lookup "v1" "Secret" .Release.Namespace (include "b221.dbSecret" .)#((.Values.guardTest | default dict).dbSecret | default dict)#' "$g/templates/_helpers.tpl" &&
-    [ "$(grep -c 'guardTest' "$g/templates/_helpers.tpl")" = 3 ] || return 1
+      -e 's#lookup "v1" "Secret" .Release.Namespace (include "b221.dbSecret" .)#((.Values.guardTest | default dict).dbSecret | default dict)#' \
+      -e 's#lookup "v1" "ConfigMap" .Release.Namespace (include "b221.fullname" .)#((.Values.guardTest | default dict).before | default dict)#' "$g/templates/_helpers.tpl" &&
+    [ "$(grep -c 'guardTest' "$g/templates/_helpers.tpl")" = 5 ] || return 1
   passes() { helm template k8s-console "$g" --namespace consoles --set clusterName=ci "$@" > /dev/null 2>&1; }
   local was012='guardTest.deployment={"metadata":{"name":"k8s-console-221b"}}'
   local wasNone='guardTest.deployment={"metadata":{"annotations":{"221b.io/database-mode":"none"}}}'
@@ -269,6 +272,14 @@ database_guard() {
   local prod='guardTest.namespace={"metadata":{"labels":{"221b.io/environment":"production"}}}'
   local staging='guardTest.namespace={"metadata":{"labels":{"221b.io/environment":"staging"}}}'
   local ext=(--set database.mode=external --set database.external.host=pg.example.com)
+  # DB-100: an installed release before 0.13 (no annotation) whose settings
+  # ConfigMap of before is there is refused with the console's words; one
+  # that ran 0.13 (annotated) and left it, or a new install beside it, is not.
+  local before='guardTest.before={"metadata":{"name":"k8s-console-221b"}}' said
+  said=$({ helm template k8s-console "$g" --namespace consoles --set clusterName=ci --set-json "$was012" --set-json "$before" 2>&1 || true; })
+  has 'this release kept its records in ConfigMaps (before 0.13); upgrade to 0.13.2 first and let it start once, then upgrade to 0.14.0; roll back with helm rollback' <<<"$said" &&
+    ! passes --set-json "$was012" --set-json "$before" && ! passes --set-json "$was012" --set-json "$before" "${ext[@]}" &&
+    passes --set-json "$wasBundled" --set-json "$before" && passes --set-json "$before" || return 1
   passes && passes --set-json "$was012" && passes --set-json "$wasNone" && passes --set-json "$wasBundled" &&
     passes --set-json "$was012" "${ext[@]}" && passes --set-json "$wasNone" "${ext[@]}" && passes --set-json "$wasExternal" "${ext[@]}" &&
     ! passes --set-json "$wasBundled" "${ext[@]}" && passes --set-json "$wasBundled" "${ext[@]}" --set database.allowModeChange=true &&
@@ -339,12 +350,12 @@ helm_repos_egress() {
     ! netpol "$WORK/chart-default.yaml" | has 'port: 8443$' &&
     ! netpol "$WORK/chart-helm-repos-reuse.yaml" | has 'port: 8443$'
 }
-# Mycroft's knowledge (Phase 12): its ConfigMap of before 0.13, named
-# after the release (no env); the wiki's local copy in an emptyDir;
+# Mycroft's knowledge (Phase 12): no ConfigMap (DB-100) and no env names
+# one; the wiki's local copy in an emptyDir;
 # its sources and store reached at knowledge.egressCIDRs, a rule only when
 # listed; values from an older release take the defaults.
 knowledge_values() {
-  sed -n '/^kind: ConfigMap$/,/^---/p' "$out" | has '^  name: k8s-console-221b-knowledge$' &&
+  ! configmaps < "$out" | grep -q '^k8s-console-221b-knowledge ' &&
     ! grep -q 'name: KNOWLEDGE_CONFIGMAP' "$out" &&
     grep -A1 'name: KNOWLEDGE_DIR' "$out" | has '/var/lib/221b/knowledge' &&
     grep -A1 'name: KNOWLEDGE_REFRESH_GIT' "$out" | has '"15m"' &&
@@ -356,16 +367,16 @@ knowledge_values() {
     ! netpol "$out" | has 'cidr: "10.30.0.0/16"' &&
     ! netpol "$WORK/chart-knowledge-reuse.yaml" | has 'port: 7990$'
 }
-# The temporary wiki store of before (CF-57): its ConfigMap is a ConfigMap
-# of before 0.13 like the others (copy_sources), named in no env and
-# patched by no rule: the wiki is kept in the database (DB-96), and
-# knowledge.configMapStore is gone. Was: its ConfigMap, named in the env and the
-# Role, on by default and with values from an older release; none with
-# knowledge.configMapStore.enabled=false.
+# The temporary wiki store of before (CF-57): its ConfigMap is not
+# rendered, named in no env and patched by no rule: the wiki is kept in
+# the database (DB-96), and knowledge.configMapStore is gone. The Role may
+# delete it, by its name alone, once its wiki is copied (the one copy of
+# before 0.13 left).
 wiki_configmap() {
-  configmaps < "$out" | grep -qx 'k8s-console-221b-wiki keep -' &&
+  ! configmaps < "$out" | grep -q '^k8s-console-221b-wiki ' &&
     ! grep -q 'name: WIKI_CONFIGMAP' "$out" && ! grep -q 'name: WIKI_CONFIGMAP' "$WORK/chart-knowledge-reuse.yaml" &&
-    ! settings_role | has 'k8s-console-221b-wiki\|"patch"' &&
+    ! settings_role | has '"patch"' &&
+    settings_role | grep -A1 'resourceNames: \["k8s-console-221b-wiki"\]' | has 'verbs: \["delete"\]' &&
     ! grep -q 'configMapStore:' "$CHART/values.yaml" "$CHART"/templates/*
 }
 # Hosts outside Kubernetes (Phase 12) are reached on the same rule: their
@@ -380,29 +391,28 @@ host_ports() {
 # The Secret with the local accounts, the OIDC client secret and such; the
 # replicas' proxy token is a Secret of its own, always there.
 automation_configmap() {
-  # On by default: a ConfigMap of before 0.13, named after the release (no
-  # env); off, the same, since it is copied and deleted whatever is on (November
-  # 21, 2026), and Automation is off.
+  # On by default, with no ConfigMap (DB-100) and no env naming one; off,
+  # the same, and Automation is off.
   local off
-  sed -n '/^kind: ConfigMap$/,/^---/p' "$out" | has '^  name: k8s-console-221b-automation$' &&
+  ! configmaps < "$out" | grep -q '^k8s-console-221b-automation' &&
     ! grep -q 'name: AUTOMATION_CONFIGMAP' "$out" || return 1
   off=$(render k8s-console --set clusterName=ci --set automation.enabled=false)
-  sed -n '/^kind: ConfigMap$/,/^---/p' <<<"$off" | has '^  name: k8s-console-221b-automation$' &&
+  ! configmaps <<<"$off" | grep -q '^k8s-console-221b-automation' &&
     ! grep -q 'name: AUTOMATION_CONFIGMAP' <<<"$off" &&
     grep -A1 'name: AUTOMATION$' <<<"$off" | has '"false"'
 }
 issues_values() {
-  # On by default (Phase 12): a ConfigMap of before 0.13, named after the
-  # release (no env), and who reports and triages; reporter groups and
-  # local reporter groups reach the auth file and bind nothing; off, the
-  # report page is off and the ConfigMap stays, for the cases (wave 5).
+  # On by default (Phase 12): no ConfigMap (DB-100), and who reports and
+  # triages; reporter groups and local reporter groups reach the auth
+  # file and bind nothing; off, the report page is off, and the cases are
+  # kept all the same (wave 5).
   local off reporters
-  sed -n '/^kind: ConfigMap$/,/^---/p' "$out" | has '^  name: k8s-console-221b-issues$' &&
+  ! configmaps < "$out" | grep -q '^k8s-console-221b-issues ' &&
     ! grep -q 'name: ISSUES_CONFIGMAP' "$out" &&
     grep -A1 'name: ISSUES_REPORT_ROLES' "$out" | has '"superAdmin,superViewer,admin,viewer"' &&
     grep -A1 'name: ISSUES_OPERATOR_ROLES' "$out" | has '"superAdmin,admin"' || return 1
   off=$(render k8s-console --set clusterName=ci --set issues.enabled=false)
-  sed -n '/^kind: ConfigMap$/,/^---/p' <<<"$off" | has '^  name: k8s-console-221b-issues$' && ! grep -q 'name: ISSUES_CONFIGMAP' <<<"$off" &&
+  ! configmaps <<<"$off" | grep -q '^k8s-console-221b-issues ' && ! grep -q 'name: ISSUES_CONFIGMAP' <<<"$off" &&
     grep -A1 'name: ISSUES$' <<<"$off" | has '"false"' || return 1
   reporters=$(render k8s-console --set clusterName=ci --set 'issues.reporterGroups[0]=staff' \
     --set 'auth.local.groups[0].name=helpdesk' --set 'auth.local.groups[0].role=reporter')
@@ -421,12 +431,12 @@ issues_report_url() {
   reuse=$(render k8s-console --set clusterName=ci --set issues=null)
   ! grep -q 'name: ISSUES_REPORT_URL' <<<"$reuse"
 }
-# The AI agents (Phase 12): their ConfigMap of before 0.13, named after the
-# release (no env); the baselines from values in another, mounted,
+# The AI agents (Phase 12): no ConfigMap of their records (DB-100); the
+# baselines from values in one of their own, mounted,
 # with a checksum that restarts the console when they change.
 ai_configmaps() {
   local with
-  sed -n '/^kind: ConfigMap$/,/^---/p' "$out" | has '^  name: k8s-console-221b-ai$' &&
+  ! configmaps < "$out" | grep -q '^k8s-console-221b-ai ' &&
     ! grep -q 'name: AI_CONFIGMAP' "$out" &&
     grep -A1 'name: AGENTS_DIR' "$out" | has '/etc/221b/agents' || return 1
   with=$(render k8s-console --set clusterName=ci --set agents.troubleshooter.instructions='Cite our runbooks.')
@@ -434,61 +444,57 @@ ai_configmaps() {
     [ "$(grep 'checksum/agents' <<<"$with")" != "$(grep 'checksum/agents' "$out")" ] &&
     ! render k8s-console --set clusterName=ci --set agents.watson.instructions=x > /dev/null 2>&1
 }
-# The agents' proposed changes (Phase 12): their ConfigMap of before 0.13,
-# <release>-proposals since CF-104, named after the release, approved by
-# cases.approverRoles. <release>-cases, where builds before CF-104 kept
-# them, is rendered by the same rule (copy_sources) and read beside it by
-# the copy; it is not named in the env.
+# The agents' proposed changes (Phase 12): no ConfigMap (DB-100), neither
+# <release>-proposals nor <release>-cases of before CF-104, and no env
+# naming one; approved by cases.approverRoles.
 cases_values() {
-  sed -n '/^kind: ConfigMap$/,/^---/p' "$out" | has '^  name: k8s-console-221b-proposals$' &&
-    sed -n '/^kind: ConfigMap$/,/^---/p' "$out" | has '^  name: k8s-console-221b-cases$' &&
+  ! configmaps < "$out" | grep -q '^k8s-console-221b-proposals \|^k8s-console-221b-cases ' &&
     ! grep -q 'name: PROPOSALS_CONFIGMAP' "$out" &&
     ! grep -q 'name: CASES_CONFIGMAP' "$out" &&
     grep -A1 'name: CASES_APPROVER_ROLES' "$out" | has '"superAdmin,admin"' || return 1
   grep -A1 'name: CASES_APPROVER_ROLES' <<<"$(render k8s-console --set clusterName=ci --set 'cases.approverRoles[0]=viewer')" | has '"viewer"' &&
     ! render k8s-console --set clusterName=ci --set 'cases.approverRoles[0]=reporter' >/dev/null 2>&1
 }
-# --- Jobs (Phase 12): their ConfigMap of before 0.13, named after the release;
-# the time zone of new schedules only when set.
+# --- Jobs (Phase 12): no ConfigMap (DB-100); the time zone of new
+# schedules only when set.
 jobs_configmap() {
   local with
-  sed -n '/^kind: ConfigMap$/,/^---/p' "$out" | has '^  name: k8s-console-221b-runs$' &&
+  ! configmaps < "$out" | grep -q '^k8s-console-221b-runs ' &&
     ! grep -q 'name: RUNS_CONFIGMAP' "$out" &&
     ! grep -q 'name: JOBS_TIME_ZONE' "$out" || return 1
   with=$(render k8s-console --set clusterName=ci --set jobs.timeZone=Europe/Berlin)
   grep -A1 'name: JOBS_TIME_ZONE' <<<"$with" | has '"Europe/Berlin"'
 }
-# --- Case work (Phase 12): its ConfigMap of before 0.13, named after the release.
+# --- Case work (Phase 12): no ConfigMap (DB-100).
 casework_configmap() {
-  sed -n '/^kind: ConfigMap$/,/^---/p' "$out" | has '^  name: k8s-console-221b-casework$' &&
+  ! configmaps < "$out" | grep -q '^k8s-console-221b-casework ' &&
     ! grep -q 'name: CASEWORK_CONFIGMAP' "$out"
 }
 # --- One flow for findings and cases (Phase 12, wave 6): each case was a
 # ConfigMap, <release>-case-<n>, named after the release and labelled
-# with its name (SELF_RELEASE); the Role grants reading and deleting ConfigMaps in the namespace
-# only (a Role, never the ClusterRole), without resourceNames, since the
-# names are not known; the clean start's token and dry run reach the env.
+# with its name (SELF_RELEASE); the Role grants reading ConfigMaps in the
+# namespace only (a Role, never the ClusterRole), without resourceNames,
+# since the names are not known, for the start's look for records of
+# before 0.13 (DB-100), and deleting none without its name; the clean
+# start's token and dry run reach the env.
 case_configmaps() {
   ! grep -q 'name: CASE_CONFIGMAPS' "$out" && ! grep -q 'name: CASE_INSTANCE' "$out" &&
     grep -A1 'name: SELF_RELEASE' "$out" | has '"consoles/k8s-console"' &&
-    settings_role | grep -B1 'verbs: \["get", "list", "delete"\]' | has 'resources: \["configmaps"\]' &&
+    settings_role | grep -A1 'resources: \["configmaps"\]' | has 'verbs: \["get", "list"\]' &&
+    ! settings_role | grep -B1 'verbs: \["get", "list", "delete"\]' | has 'resources: \["configmaps"\]' &&
     grep -A1 'name: CASES_CLEAN_START_TOKEN' "$out" | has 'value: ""' &&
     grep -A1 'name: CASES_CLEAN_START_DRY_RUN' "$out" | has '"false"' &&
     grep -A1 'name: CASES_CLEAN_START_TOKEN' "$WORK/chart-clean.yaml" | has '"2026-11-07"' &&
     grep -A1 'name: CASES_CLEAN_START_DRY_RUN' "$WORK/chart-clean.yaml" | has '"true"'
 }
-# The ConfigMaps of before 0.13 (DB-72, ADR-167). Where the chart cannot
-# see the cluster (helm template), every one is rendered as 0.12 did, but
-# empty and with helm.sh/resource-policy keep, so nothing applying the
-# output deletes one before the console copied it. In a cluster (lookup,
-# here read from values in a copy of the chart) only those still there
-# are rendered, so Helm keeps them for the copy and never makes one again
-# once the console deleted it; Automation's too, whatever
-# automation.enabled says; the temporary wiki store's too (DB-96). The
-# configuration ConfigMaps are rendered as before, without keep. No env names a ConfigMap of
-# before: the env names the release (RELEASE_FULLNAME, POD_NAMESPACE),
-# and the console works out each name from it.
-COPY_SOURCES='k8s-console-221b k8s-console-221b-ai k8s-console-221b-audit k8s-console-221b-automation k8s-console-221b-automation-runs k8s-console-221b-cases k8s-console-221b-casework k8s-console-221b-issues k8s-console-221b-knowledge k8s-console-221b-proposals k8s-console-221b-runs k8s-console-221b-sessions'
+# The ConfigMaps of before 0.13 (DB-100; ADR-167 withdrawn): none is
+# rendered, blind (helm template) or in a cluster, and no lookup of one is
+# left but the refusal of a release before 0.13 (database_guard); the
+# configuration ConfigMaps are rendered as before, without keep. No env
+# names a ConfigMap of before: the env names the release
+# (RELEASE_FULLNAME, POD_NAMESPACE), which the console works each name
+# out from to look for them.
+OF_BEFORE='k8s-console-221b k8s-console-221b-ai k8s-console-221b-audit k8s-console-221b-automation k8s-console-221b-automation-runs k8s-console-221b-cases k8s-console-221b-casework k8s-console-221b-issues k8s-console-221b-knowledge k8s-console-221b-proposals k8s-console-221b-runs k8s-console-221b-sessions k8s-console-221b-wiki'
 # The ConfigMaps rendered, one line each: the name, keep or -, data or -.
 configmaps() {
   python3 -c '
@@ -499,46 +505,25 @@ for d in yaml.safe_load_all(sys.stdin):
         keep = (m.get("annotations") or {}).get("helm.sh/resource-policy") == "keep"
         print(m["name"], "keep" if keep else "-", "data" if d.get("data") else "-")' | sort
 }
-copy_sources() {
-  local c=$WORK/copy-chart blind seen audit auto_off auto_there n
-  rm -rf "$c" && cp -r "$CHART" "$c" &&
-    sed -i -e 's#lookup "v1" "Namespace" "" "kube-system"#((.Values.copyTest | default dict).seen | default dict)#' \
-      -e 's#lookup "v1" "ConfigMap" $.Release.Namespace $name#(get (($.Values.copyTest | default dict).present | default dict) $name)#' "$c/templates/_helpers.tpl" &&
-    [ "$(grep -c 'copyTest' "$c/templates/_helpers.tpl")" = 2 ] || return 1
-  rendered() { helm template k8s-console "$c" --namespace consoles --set clusterName=ci "$@"; }
-  local sees='copyTest.seen={"metadata":{"name":"kube-system"}}'
+no_configmaps_of_before() {
+  local blind n
   blind=$(configmaps < "$out")
-  for n in $COPY_SOURCES; do grep -qx "$n keep -" <<<"$blind" || return 1; done
+  for n in $OF_BEFORE; do ! grep -q "^$n " <<<"$blind" || return 1; done
   grep -qx "k8s-console-221b-agents - -" <<<"$blind" || return 1
   for n in auth-config toolbox; do grep -qx "k8s-console-221b-$n - data" <<<"$blind" || return 1; done
-  [ "$(grep -c ' keep ' <<<"$blind")" = 13 ] &&
-    # Every template that makes one goes through the rule.
-    [ "$(grep -c 'include "b221.copySource"' "$CHART/templates/configmap.yaml")" = 1 ] || return 1
-  # In a cluster that holds none (installed at 0.13, or copied and
-  # deleted): none rendered, and the env still names each.
-  seen=$(rendered --set-json "$sees")
-  [ "$(configmaps <<<"$seen" | grep -c ' keep ')" = 0 ] && ! configmaps <<<"$seen" | grep -q 'k8s-console-221b-wiki' &&
-    configmaps <<<"$seen" | grep -qx 'k8s-console-221b-agents - -' || return 1
-  # No env names one (November 21, 2026): the console works each name out
-  # from the release, <namespace>/<fullname>-<what>.
+  [ "$(grep -c ' keep ' <<<"$blind")" = 0 ] &&
+    ! grep -rq 'copySource\|clusterSeen' "$CHART/templates" &&
+    [ "$(cat "$CHART"/templates/* | grep -c 'lookup "v1" "ConfigMap"')" = 1 ] || return 1
   for n in SETTINGS AUDIT SESSIONS AI KNOWLEDGE AUTOMATION AUTOMATION_RUNS ISSUES PROPOSALS RUNS CASEWORK; do
-    ! grep -q "name: ${n}_CONFIGMAP\$" <<<"$seen" || return 1
+    ! grep -q "name: ${n}_CONFIGMAP\$" "$out" || return 1
   done
-  grep -A1 'name: RELEASE_FULLNAME$' <<<"$seen" | has '"k8s-console-221b"' &&
-    grep -A3 'name: POD_NAMESPACE$' <<<"$seen" | has 'fieldPath: metadata.namespace' || return 1
-  # One still there (a 0.12 release, or a copy that failed): that one.
-  audit=$(rendered --set-json "$sees" --set-json 'copyTest.present={"k8s-console-221b-audit":{"metadata":{"name":"k8s-console-221b-audit"}}}' | configmaps | grep ' keep ')
-  [ "$audit" = 'k8s-console-221b-audit keep -' ] || return 1
-  # Automation off: rendered blind as every other, and in a cluster
-  # while it is there; copied and deleted all the same (November 21).
-  auto_off=$(rendered --set automation.enabled=false | configmaps)
-  auto_there=$(rendered --set automation.enabled=false --set-json "$sees" --set-json 'copyTest.present={"k8s-console-221b-automation":{"metadata":{"name":"k8s-console-221b-automation"}}}' | configmaps | grep ' keep ')
-  grep -qx 'k8s-console-221b-automation keep -' <<<"$auto_off" && grep -qx 'k8s-console-221b-automation-runs keep -' <<<"$auto_off" &&
-    [ "$auto_there" = 'k8s-console-221b-automation keep -' ]
+  grep -A1 'name: RELEASE_FULLNAME$' "$out" | has '"k8s-console-221b"' &&
+    grep -A3 'name: POD_NAMESPACE$' "$out" | has 'fieldPath: metadata.namespace' &&
+    ! render k8s-console --set clusterName=ci --set automation.enabled=false | configmaps | grep -q ' keep '
 }
 auth_secret() { sed -n '/^kind: Secret$/,/^---/p' "$1" | has '^  name: k8s-console-221b-auth$'; }
 kinds() {
-  [ "$(grep -E '^kind: ' "$out" | sort | uniq -c | awk '{ printf "%s=%s ", $3, $1 }')" = "ClusterRole=6 ClusterRoleBinding=4 ConfigMap=16 Deployment=1 Lease=1 Namespace=1 NetworkPolicy=2 Role=1 RoleBinding=1 Secret=2 Service=1 ServiceAccount=1 " ]
+  [ "$(grep -E '^kind: ' "$out" | sort | uniq -c | awk '{ printf "%s=%s ", $3, $1 }')" = "ClusterRole=6 ClusterRoleBinding=4 ConfigMap=3 Deployment=1 Lease=1 Namespace=1 NetworkPolicy=2 Role=1 RoleBinding=1 Secret=2 Service=1 ServiceAccount=1 " ]
 }
 # Sign-in: local accounts by default, with the (empty) account list in a
 # Secret mounted as a file; OIDC with its client secret from a Secret;
@@ -598,7 +583,8 @@ hardened() { grep -q 'runAsNonRoot: true' "$out" && grep -q 'readOnlyRootFilesys
 # The ClusterRole reads the kinds the tabs show (from Phase 8 volumes,
 # storage classes and volume attachments too), pod logs, metrics and the
 # kubelets' stats, and Secrets only when asked to; the Role patches no
-# ConfigMap, and reads and deletes the ConfigMaps of before 0.13 (DB-72).
+# ConfigMap, reads the ConfigMaps of before 0.13 (DB-100) and deletes the
+# temporary wiki store's alone, by its name (DB-96).
 cluster_role() { sed -n '/^kind: ClusterRole$/,/^---/p' "${1:-$out}"; }
 settings_role() { sed -n '/^kind: Role$/,/^---/p' "$out"; }
 # Every resource the ClusterRole names, as group/resource, sorted.
@@ -654,7 +640,7 @@ sherlock_key() {
     grep -A4 'name: SHERLOCK_API_KEY' "$WORK/chart-sherlock.yaml" | has 'name: "claude"'
 }
 settings_only() {
-  [ "$(settings_role | grep -E 'verbs:' | tr -d ' ' | tr '\n' ' ')" = 'verbs:["get","list","delete"] verbs:["create"] verbs:["get","update"] verbs:["get"] verbs:["get","list","watch","create","update","delete"] ' ] &&
+  [ "$(settings_role | grep -E 'verbs:' | tr -d ' ' | tr '\n' ' ')" = 'verbs:["get","list"] verbs:["delete"] verbs:["create"] verbs:["get","update"] verbs:["get"] verbs:["get","list","watch","create","update","delete"] ' ] &&
     [ "$(grep -E 'verbs:' "$out" | grep -c -E 'update|delete|\*')" = 3 ] &&
     ! settings_role | has '"patch"'
 }
@@ -695,13 +681,9 @@ no_kubelet_stats() {
     grep -A1 'name: KUBELET_STATS' "$WORK/chart-nostats.yaml" | has '"false"'
 }
 settings_configmap() {
-  # Only the settings ConfigMap: the auth-config ConfigMap beside it has data.
-  awk 'function done() { if (cm && nm) { found = 1; if (data) bad = 1 } cm = nm = data = 0 }
-       /^---$/ { done(); next }
-       /^kind: ConfigMap$/ { cm = 1 }
-       /^  name: k8s-console-221b$/ { nm = 1 }
-       /^data:/ { data = 1 }
-       END { done(); exit !(found && !bad) }' "$out" &&
+  # No settings ConfigMap: the settings are in the database (DB-69), and a
+  # ConfigMap of before 0.13 is not rendered (DB-100).
+  ! configmaps < "$out" | grep -q '^k8s-console-221b ' &&
     ! grep -q 'name: SETTINGS_CONFIGMAP' "$out" && grep -A1 'name: RELEASE_FULLNAME' "$out" | has '"k8s-console-221b"' &&
     grep -A3 'name: POD_NAMESPACE' "$out" | has 'fieldPath: metadata.namespace' && grep -A1 'name: REFRESH' "$out" | has '"3s"'
 }
@@ -1161,12 +1143,12 @@ check "the ClusterRole's verbs are read-only, but for the access reviews" read_o
 check "with sign-in it impersonates people and reviews their access; without, neither" impersonation
 check "pod logs are only read" log_verbs
 check "secrets.read=false grants nothing on Secrets and tells the server" secrets_optional
-check "it patches no ConfigMap, reads and deletes the ConfigMaps of before 0.13, and writes the connection Secrets, in its namespace" settings_only
+check "it patches no ConfigMap, reads the ConfigMaps of before 0.13, deletes the temporary wiki store's alone, and writes the connection Secrets, in its namespace" settings_only
 check "connections are kept in Secrets in the release namespace, always; connections.store: memory is refused with what to do" connections_store
 check "the backups' key Secret is named in the Role and only read" backup_key
 check "a session made while the session store is away lasts auth.outageSession; its key's Secret is the console's to make" outage_session
 check "kubeletStats=false grants nothing on the kubelets" no_kubelet_stats
-check "the settings ConfigMap is rendered empty, and the release (RELEASE_FULLNAME, the pod's namespace) names it and every ConfigMap of before to the server" settings_configmap
+check "no settings ConfigMap is rendered, and the release (RELEASE_FULLNAME, the pod's namespace) is named to the server" settings_configmap
 check "column choices stay in the browser: nothing about preferences reaches the server" no_user_prefs
 check "Sherlock's API key is kept in the release's Secret or taken from sherlock.existingSecret, never in the values" sherlock_key
 check "Sherlock's provider from the chart, locked when asked (Phase 6 review)" sherlock_provider
@@ -1223,20 +1205,20 @@ check "the console is given networkPolicy.nodeCIDRs (SSH_NODE_CIDRS) only with S
 check "a nulled toolbox.ssh.port is 22 in the network policy and the console's values, and one outside 1 to 65535 is refused" ssh_port_nulled
 check "the database: bundled by default, as one member or three, closed to all but the console, changing only its own ConfigMaps and pods; external from values; the start waits for it and no value starts without it; none, values from before 0.13 and what cannot work are refused" database_modes
 check "an external database's IAM sign-in: the way and the region passed and no password; a password, no TLS, no region and an unknown way refused" database_iam
-check "the mode guard: a release without a database gets one, bundled by default or external; bundled and external do not flip without allowModeChange; one member in a production namespace only when acknowledged" database_guard
+check "the mode guard: a release before 0.13 whose settings ConfigMap is there is refused (DB-100); a release without a database gets one, bundled by default or external; bundled and external do not flip without allowModeChange; one member in a production namespace only when acknowledged" database_guard
 check "the network policy lets the console reach the backups' S3 endpoint only at backup.s3.egressCIDRs" backup_egress
 check "hosts outside Kubernetes are reached on the SSH rule, with their own ports when listed" host_ports
 check "the network policy lets the console reach the Helm repositories only at helmRepositories.egressCIDRs" helm_repos_egress
 check "Admin forwards ports and starts debug pods, and opens shells only when asked" admin_exec
-check "Automation's ConfigMap of before 0.13, the one-time copy's source, is rendered where the cluster cannot be seen, named after the release; off, the same" automation_configmap
-check "the AI agents' ConfigMap of before 0.13, the one-time copy's source, is rendered, and their baselines come from values, mounted" ai_configmaps
-check "the issue service's ConfigMap of before 0.13, the one-time copy's source, is named after the release, with its roles and reporter groups; off, the report page is off and the cases keep the ConfigMap" issues_values
+check "Automation keeps no ConfigMap and no env names one; off, the same" automation_configmap
+check "the AI agents keep no ConfigMap of their records, and their baselines come from values, mounted" ai_configmaps
+check "the issue service keeps no ConfigMap, with its roles and reporter groups; off, the report page is off" issues_values
 check "the report page's address reaches the console from issues.reportURL, and none is set by default" issues_report_url
-check "Mycroft's knowledge has its ConfigMap of before 0.13, the one-time copy's source, its local copy in an emptyDir, and reaches its sources only at knowledge.egressCIDRs" knowledge_values
-check "the temporary wiki store's ConfigMap is a ConfigMap of before 0.13, in no env and patched by no rule; knowledge.configMapStore is gone" wiki_configmap
-check "the jobs' ConfigMap of before 0.13, the one-time copy's source, is named after the release; the time zone of new schedules when set" jobs_configmap
-check "the cases' ConfigMap of before 0.13, the one-time copy's source, is named after the release" casework_configmap
-check "each case's ConfigMap of before 0.13, which the copy reads and deletes, is read and deleted by the Role without names, labelled with the release's name, with the clean start's values in the env" case_configmaps
-check "the ConfigMaps of before 0.13: rendered while they are there, empty and kept by helm upgrade, all of them where the cluster cannot be seen; none made again once deleted; the configuration ConfigMaps as before" copy_sources
-check "the agents' proposed changes' ConfigMap of before 0.13, <release>-proposals, the one-time copy's source, is named after the release, with who approves them; <release>-cases is read beside it by the copy" cases_values
+check "Mycroft's knowledge keeps no ConfigMap, has its local copy in an emptyDir, and reaches its sources only at knowledge.egressCIDRs" knowledge_values
+check "the temporary wiki store's ConfigMap is not rendered, in no env and patched by no rule, and deleted by its name alone; knowledge.configMapStore is gone" wiki_configmap
+check "the jobs keep no ConfigMap; the time zone of new schedules when set" jobs_configmap
+check "the case work keeps no ConfigMap" casework_configmap
+check "the cases' ConfigMaps of before 0.13 are read by the Role without names and deleted by none, labelled with the release's name, with the clean start's values in the env" case_configmaps
+check "no ConfigMap of before 0.13 is rendered, blind or in a cluster, none kept by helm, no env names one; the configuration ConfigMaps as before" no_configmaps_of_before
+check "the agents' proposed changes keep no ConfigMap, neither <release>-proposals nor <release>-cases, with who approves them" cases_values
 exit "$fail"

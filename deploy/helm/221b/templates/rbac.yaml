@@ -224,12 +224,11 @@ subjects:
 {{- end }}
 {{- end }}
 ---
-# What it writes, all in its own namespace (X-03): the temporary wiki
-# store's ConfigMap, the ConfigMaps of before 0.13 it deletes once their
-# records are in the database (DB-72), the connections to other clusters,
-# one Secret each (P3-04), and the Lease its replicas elect a leader with
-# (P7-02). Its records are in the database (DB-69). Kubernetes cannot
-# grant Secrets by name prefix, so the Role covers every Secret in this
+# What it writes, all in its own namespace (X-03): the connections to
+# other clusters, one Secret each (P3-04), and the other Secrets it keeps
+# its secrets in, and the Lease its replicas elect a leader with (P7-02).
+# Its records are in the database (DB-69). Kubernetes cannot grant
+# Secrets by name prefix, so the Role covers every Secret in this
 # namespace; keep the console in a namespace of its own. The replicas
 # watch the Secrets, so a change made through one reaches the others at
 # once.
@@ -241,18 +240,24 @@ metadata:
   labels:
     {{- include "b221.labels" . | nindent 4 }}
 rules:
-  # The ConfigMaps a release before 0.13 kept its records in, named after the
-  # release (<fullname>-<what>), and each case's own, <release>-case-<n>, labelled
-  # app.kubernetes.io/instance and 221b.io/case: read by the one-time
-  # copies and deleted once the database holds what they held (DB-55,
-  # DB-72). resourceNames cannot name the cases' ConfigMaps, which are
-  # listed by their labels, so this grants get, list and delete on the
-  # ConfigMaps of this namespace; the console deletes no other ConfigMap
-  # than those (the temporary wiki store's of before, <release>-wiki,
-  # among them: DB-96), and creates, patches and updates none.
+  # The ConfigMaps a release before 0.13 kept its records in, named after
+  # the release (<fullname>-<what>), and each case's own, <release>-case-<n>,
+  # labelled app.kubernetes.io/instance and 221b.io/case: read at every
+  # start, which refuses to start beside a record set of before that 0.13
+  # never copied into the database (DB-100). resourceNames cannot name
+  # the cases' ConfigMaps, which are listed by their labels, so this
+  # grants get and list on the ConfigMaps of this namespace; the console
+  # creates, patches, updates and deletes none but the one below.
   - apiGroups: [""]
     resources: ["configmaps"]
-    verbs: ["get", "list", "delete"]
+    verbs: ["get", "list"]
+  # The temporary wiki store's ConfigMap of before 0.13 (CF-57), deleted
+  # once its wiki is copied into the database (DB-96): the one copy of
+  # before 0.13 the console still makes.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: [{{ printf "%s-wiki" (include "b221.fullname" .) | quote }}]
+    verbs: ["delete"]
   # The election: the chart creates the Lease; a replica creates it again
   # if someone deleted it, and renews or takes over only this one.
   - apiGroups: ["coordination.k8s.io"]

@@ -363,8 +363,8 @@ agents:
   # easiest from a file:
   #   helm upgrade … --set-file agents.troubleshooter.instructions=troubleshooter.md
   # The agents' providers, models, budgets and versions of instructions are
-  # kept in the database; <release>-ai is where a release before 0.13 kept
-  # them, copied once at the first start with the database.
+  # kept in the database (<release>-ai is where a release before 0.13 kept
+  # them, which 0.13 copied; 0.14.0 upgrades only from 0.13.x).
   sherlock:
     instructions: ""
   troubleshooter:
@@ -424,8 +424,8 @@ automation:
   # toolbox.ssh.enabled is on too, since it reaches nodes only through
   # their SSH pairings. Its records are kept in the database
   # (<release>-automation and -automation-runs are where a release before
-  # 0.13 kept them, copied once and deleted at the first start, with this
-  # off too: turned on later, they are there).
+  # 0.13 kept them, which 0.13 copied with this off too: turned on later,
+  # they are there).
   enabled: true
   # runIdentities are the service accounts, by name, that Kubernetes scripts
   # and hooks may run as. Each adds impersonate on that name to the console's
@@ -440,7 +440,7 @@ issues:
   # told how it stands until it is resolved. Its API is /api/issues/v1/
   # (docs/issues-api.yaml). Its reports, known issues, services and
   # settings are kept in the database (<release>-issues held them before
-  # 0.13, and is copied once). Since Phase 12's wave
+  # 0.13, which copied them). Since Phase 12's wave
   # 5 a report is a case, and every case (reported, from a finding or an
   # alert, or opened by hand) is kept there: false turns off the report
   # page and the issue API only, and Cases keep working.
@@ -476,7 +476,7 @@ cases:
   # The agents' proposals (Phase 12, ADR-99 to ADR-102): every change an
   # agent wants, asked in a chat or on its own, waits as a durable Watson
   # card in AIOps › Inbox and the cluster's Watson panel, in the database
-  # (<release>-proposals held them before 0.13, and is copied once), until
+  # (<release>-proposals held them before 0.13, which copied them), until
   # people approve or reject it, it expires (24
   # hours, or when its alert resolves), or a newer one replaces it.
   # The roles that may approve proposals, of superAdmin, superViewer,
@@ -493,12 +493,13 @@ cases:
   # --- One flow for findings and cases (Phase 12, wave 6, CF-20, CF-23) ---
   # Every case is a row of the database. A release before 0.13 kept each
   # in a ConfigMap of its own, <release>-case-<n> (labels
-  # app.kubernetes.io/instance=<release> and 221b.io/case=<n>), which the
-  # first start with the database copies and deletes. So the console's
-  # Role still grants list, get and delete on ConfigMaps in its namespace
-  # (DB-72): Kubernetes cannot grant by a name it does not know, and the
-  # console lists only those with its labels. Keep the console in a
-  # namespace of its own.
+  # app.kubernetes.io/instance=<release> and 221b.io/case=<n>), which 0.13
+  # copied and deleted. A start still looks for them, and refuses to start
+  # beside one never copied (DB-100: 0.14.0 upgrades only from 0.13.x), so
+  # the console's Role grants list and get on ConfigMaps in its namespace:
+  # Kubernetes cannot grant by a name it does not know, and the console
+  # lists only those with its labels. It deletes none. Keep the console in
+  # a namespace of its own.
   #
   # The clean start: 0.12.0 changed what a case and a finding are, without
   # a migration. Set token to any new text (the date, say) and the leader
@@ -532,8 +533,8 @@ cases:
   # they open a case by hand or from a finding, change its priority,
   # complete it with an RCA, which goes to Knowledge, and reopen it. The
   # console-wide roles and those who may edit jobs read them. The cases
-  # are kept in the database (<release>-casework, which the chart still
-  # creates empty, held them before 0.13 and is copied once); opening one starts the Troubleshooter when the case analysis
+  # are kept in the database (<release>-casework held them before 0.13,
+  # which copied them); opening one starts the Troubleshooter when the case analysis
   # job is on in Cases › Jobs. Nothing to set here.
 
 jobs:
@@ -562,9 +563,11 @@ jobs:
 #   external  one you run: a managed service, your own Patroni or
 #             CloudNativePG cluster, a central database platform.
 # There is no mode without a database: none, which kept the records in
-# ConfigMaps, was removed in 0.13.0 and is refused. A release that had no
-# database (0.12, or none) gets the bundled one at its upgrade, and the
-# first start copies its ConfigMaps and Secrets in (docs/upgrading.md).
+# ConfigMaps, was removed in 0.13.0 and is refused. A release before 0.13
+# upgrades to 0.13.2 first, whose first start copies its ConfigMaps and
+# Secrets in, and then to this release: an upgrade straight from 0.12 is
+# refused, by the chart where it can see the cluster and by the console at
+# its start (DB-100, docs/upgrading.md).
 # Moving between bundled and external later is a migration (a backup export
 # restored into the new one), so the chart refuses to flip the mode of an
 # installed release unless allowModeChange says the data was moved.
@@ -791,7 +794,7 @@ knowledge:
   # Knowledge (Confluence spaces, git repositories of runbooks, uploaded
   # documents, and what the console knows), and the wiki it keeps in a git
   # repository or an S3 bucket. Its records are in the database
-  # (<release>-knowledge held them before 0.13, and is copied once), every
+  # (<release>-knowledge held them before 0.13, which copied them), every
   # credential in the Secret <release>-knowledge. A live source (Administration › AI › Knowledge,
   # mode Live) is never copied: its pages are fetched when an agent
   # troubleshoots, so its hosts must be reachable too (egressCIDRs below).
@@ -822,7 +825,8 @@ knowledge:
   # bucket, the wiki is kept in the console's database (DB-96), 256 MiB at
   # most (pages, excerpts and the changes waiting for review together); a
   # write past that is refused whole. The temporary ConfigMap store of
-  # before (<release>-wiki, CF-57) is copied in once and deleted, and
+  # before (<release>-wiki, CF-57) is copied in once and deleted, the one
+  # copy of before 0.13 this release still makes, and
   # knowledge.configMapStore is gone.
 
 # --- Helm repositories (Phase 12, wave 5, ADR-123 to ADR-125) ---
@@ -991,9 +995,10 @@ rbac:
   # secrets.read is on. With sign-in it may impersonate any user name
   # (Kubernetes cannot narrow that by rule, so the server alone decides
   # which name it sends; guard its token), only the groups listed in auth,
-  # and create access reviews. A Role on the ConfigMaps of before 0.13
-  # (read once for the copy into the database, then deleted: DB-72), the
-  # temporary wiki store's ConfigMap and its Secrets. It has no right on roles or
+  # and create access reviews. A Role in its own namespace: get and list
+  # on the ConfigMaps (those of before 0.13 are looked for at every
+  # start, DB-100), delete on the temporary wiki store's ConfigMap alone,
+  # by its name, once copied (DB-96), and its Secrets. It has no right on roles or
   # bindings, and no other writes, except Watson's with sign-in off and
   # localCluster.mode write (see localCluster.writeClusterRole).
   create: true

@@ -236,8 +236,7 @@ spec:
               value: {{ (($knowledge.refresh | default dict).s3 | default "5m") | quote }}
             # Automation (Phase 11 part 2): on with automation.enabled, and
             # runs only where toolbox.ssh.enabled is on too. A values file
-            # from before the setting has no automation block: on. Its
-            # ConfigMaps of before are copied and deleted either way.
+            # from before the setting has no automation block: on.
             {{- $automation := .Values.automation | default dict }}
             - name: AUTOMATION
               value: {{ ternary "false" "true" (eq (toString (dig "enabled" true $automation)) "false") | quote }}
@@ -263,7 +262,8 @@ spec:
               value: {{ join "," ((.Values.cases | default dict).approverRoles | default (list "superAdmin" "admin")) | quote }}
             # The release that runs this console: Watson's cards for it say
             # so, and refuse an upgrade that drops its values. Its name is
-            # also the label the cases' ConfigMaps of before carry.
+            # also the label the cases' ConfigMaps of before 0.13 carry,
+            # which a start looks for (DB-100).
             - name: SELF_RELEASE
               value: {{ printf "%s/%s" .Release.Namespace .Release.Name | quote }}
             {{- with (dig "cleanStart" dict (.Values.cases | default dict)) }}
