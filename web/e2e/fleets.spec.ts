@@ -283,7 +283,12 @@ test('picked nodes make a list of nodes, kept in 221B, or a fleet of labels chan
     await pick(a.node).check()
     await pick(b.node).check()
     await bar.getByTestId('fleet-nodebar-new').click()
+    // The fleet editor's look and fields (owner-20).
+    await expect(dlg.getByTestId('fleet-drawer-head')).toContainText('New fleet from 2 nodes')
     await dlg.getByTestId('fleet-nodes-name').fill('E2E picked')
+    await expect(dlg.getByTestId('fleet-drawer-head')).toContainText('E2E picked')
+    await dlg.getByTestId('fleet-nodes-desc').fill('Two workers')
+    await dlg.getByTestId('fleet-nodes-color').getByRole('radio', { name: 'Rose' }).click()
     await expect(dlg.getByTestId('fleet-nodes-list')).toBeChecked()
     await expect(dlg.getByTestId('fleet-nodes-commands')).toHaveCount(0)
     // The dialog meets WCAG 2.2 AA.
@@ -295,6 +300,8 @@ test('picked nodes make a list of nodes, kept in 221B, or a fleet of labels chan
     await expect(list.getByTestId('fleet-count')).toHaveText('2', { timeout: 5_000 })
     await expect(page).toHaveURL(/fleet=e2e-picked/)
     await expect(page.getByTestId('fleet-list-note')).toContainText('A list of 2 nodes')
+    const kept = (await (await page.request.get('/api/v1/settings')).json()) as { fleets?: Record<string, Fleet[]> }
+    expect(kept.fleets?.local?.find((x) => x.id === 'e2e-picked')).toMatchObject({ desc: 'Two workers', color: 4 })
 
     // Off the list and on again: the console alone changes.
     await pick(b.node).check()

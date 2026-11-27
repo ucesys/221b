@@ -1,0 +1,74 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { Fleet, FleetRow, NodeRow } from '../api/types'
+import { FleetEditor } from './FleetEditor'
+import { FleetNodes, type FleetNodesMode } from './FleetNodes'
+import { WatsonContext, type WatsonApi } from './Watson'
+
+const node = (name: string, labels: Record<string, string> = {}) => ({ name, labels, taints: [] }) as unknown as NodeRow
+const [a, b, c] = [node('a', { pool: 'db' }), node('b', { pool: 'db' }), node('c')]
+const gpu: Fleet = { id: 'gpu', name: 'GPU', color: 1, labels: ['pool=gpu'], taints: [] }
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+function drawer(mode: FleetNodesMode, w: Partial<WatsonApi> = {}, fleets: Fleet[] = [gpu]) {
+  const calls = { onClose: vi.fn(), onCreate: vi.fn(async (_f: Fleet) => undefined), onSave: vi.fn(async () => undefined), onDone: vi.fn() }
+  const watson: WatsonApi = { available: true, readOnly: false, send: vi.fn(), ...w }
+  render(
+    <WatsonContext.Provider value={watson}>
+      <FleetNodes mode={mode} nodes={[a, b]} all={[a, b, c]} fleets={fleets} rows={[] as FleetRow[]} {...calls} />
+    </WatsonContext.Provider>,
+  )
+  return { ...calls, watson }
+}
+
+describe('the picked nodes’ drawer looks like the fleet editor (owner-20)', () => {
+  const shape = (el: HTMLElement) => ({
+    drawer: el.classList.contains('rk-drawer'),
+    head: !!el.querySelector('[data-testid=fleet-drawer-head] h2'),
+    foot: !!el.querySelector('[data-testid=fleet-drawer-foot]'),
+  })
+
+  it('has the editor’s header, body and footer in every mode', () => {
+    render(<FleetEditor seed={{ fleet: null }} fleets={[]} nodes={[a, b]} now={0} onClose={() => undefined} onSave={async () => undefined} onDelete={async () => undefined} />)
+    const editor = shape(screen.getByTestId('fleet-editor'))
+    cleanup()
+    for (const mode of ['new', 'add', 'remove'] as const) {
+      drawer(mode, {}, [gpu, { id: 'dbs', name: 'DBs', color: 2, labels: ['pool=db'], taints: [] }])
+      const el = screen.getByTestId('fleet-nodes')
+      expect(shape(el), mode).toEqual(editor)
+      expect(el.querySelector('[data-testid=fleet-drawer-head] span')!.textContent).toBe(mode === 'new' ? 'New fleet from 2 nodes' : mode === 'add' ? 'Add 2 nodes to a fleet' : 'Remove 2 nodes from a fleet')
+      // The main button first in the footer, as the editor's Save.
+      expect(el.querySelector('[data-testid=fleet-drawer-foot] button')!.getAttribute('data-testid')).toBe('fleet-nodes-go')
+      cleanup()
+    }
+  })
+
+  it('takes a description, a colour and a deploy label for a new fleet, as the editor does', async () => {
+    const { onCreate } = drawer('new')
+    const el = screen.getByTestId('fleet-nodes')
+    expect(el.querySelector('[data-testid=fleet-drawer-head] h2')!.textContent).toBe('New fleet')
+    fireEvent.change(screen.getByTestId('fleet-nodes-name'), { target: { value: 'Databases' } })
+    expect(el.querySelector('[data-testid=fleet-drawer-head] h2')!.textContent).toBe('Databases')
+    fireEvent.change(screen.getByTestId('fleet-nodes-desc'), { target: { value: 'Postgres and Redis' } })
+    fireEvent.click(screen.getByTestId('fleet-nodes-color').querySelector('[aria-label=Rose]')!)
+    // Off a list, the fleet's label can be its deploy label.
+    fireEvent.click(screen.getByTestId('fleet-nodes-own'))
+    fireEvent.click(screen.getByTestId('fleet-nodes-deploy-use'))
+    expect((screen.getByTestId('fleet-nodes-deploy') as HTMLInputElement).value).toBe('pool=db')
+    fireEvent.click(screen.getByTestId('fleet-nodes-go'))
+    await waitFor(() => expect(onCreate).toHaveBeenCalled())
+    expect(onCreate.mock.calls[0]![0]).toMatchObject({ name: 'Databases', desc: 'Postgres and Redis', color: 4, deploy: 'pool=db', labels: ['pool=db'] })
+  })
+
+  it('refuses a deploy label that is not key=value', () => {
+    drawer('new')
+    fireEvent.change(screen.getByTestId('fleet-nodes-name'), { target: { value: 'Databases' } })
+    fireEvent.change(screen.getByTestId('fleet-nodes-deploy'), { target: { value: 'fleet' } })
+    expect(screen.getByTestId('fleet-nodes-problem').textContent).toContain('The deploy label is key=value')
+    expect((screen.getByTestId('fleet-nodes-go') as HTMLButtonElement).disabled).toBe(true)
+  })
+})

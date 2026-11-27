@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Fleet, NodeRow } from '../api/types'
-import { COLOR_NAMES, fixCommand, has, labelText, listText, missing, newId, nextColor, nodeChange, reqsOf, rowsOf, suggestions, withLabel, LABEL_KEY_RE, LABEL_VAL_RE, splitLabel, type NodeChange } from '../lib/fleets'
+import { fixCommand, has, labelText, listText, missing, newId, nextColor, nodeChange, reqsOf, rowsOf, suggestions, withLabel, splitLabel, type NodeChange } from '../lib/fleets'
 import { nWord } from '../lib/format'
-import { CloseIcon, CopyIcon, SearchIcon } from './Icons'
+import { CopyIcon, SearchIcon } from './Icons'
+import { deployProblem, FleetDrawer, FleetFields } from './FleetDrawer'
 import { ConfirmBox, ReqInput, ReqSection } from './FleetReqs'
 import { ToolsButton } from './toolbox/ToolsMenu'
 import { useWatsonApi } from './Watson'
@@ -190,10 +191,8 @@ export function FleetEditor({ seed, fleets, nodes, onClose, onSave, onDelete, on
     if (fleets.some((f) => f.id !== orig?.id && f.name.trim().toLowerCase() === n.toLowerCase())) return setSaveErr(`Another fleet is already called “${n}”.`)
     if (kind !== 'nodes' && !reqCount) return setSaveErr('Pick at least one label or taint.')
     const dep = deploy.trim()
-    if (dep) {
-      const [dk, dv] = splitLabel(dep)
-      if (!dep.includes('=') || !LABEL_KEY_RE.test(dk) || !dv || !LABEL_VAL_RE.test(dv)) return setSaveErr('The deploy label is key=value: a node label with a value, such as fleet=edge.')
-    }
+    const depBad = deployProblem(dep)
+    if (depBad) return setSaveErr(depBad)
     const base: Fleet = { id: orig?.id ?? newId(n, fleets), name: n, color, desc: desc.trim(), labels, taints, ...(dep ? { deploy: dep } : {}) }
     const f: Fleet = kind === 'nodes' ? { ...base, labels: [], taints: [], kind: 'nodes', nodes: listed } : base
     setBusy(true)
@@ -289,206 +288,157 @@ export function FleetEditor({ seed, fleets, nodes, onClose, onSave, onDelete, on
 
   const matchText = !reqCount ? 'Pick a label or taint to see which nodes match.' : members.length ? `${members.length} ${members.length === 1 ? 'node matches' : 'nodes match'} today` : 'No node has all of these yet'
 
+  const footer = (
+    <>
+      <button className="rk-btn" data-on="true" onClick={() => void save()} disabled={busy} style={{ height: 34, padding: '0 16px' }} data-testid="fleet-save">
+        {orig ? 'Save changes' : 'Create fleet'}
+      </button>
+      <button className="rk-btn" onClick={onClose} style={{ height: 34 }}>
+        Cancel
+      </button>
+      {saveErr && (
+        <span className="rk-t" data-tone="err" style={{ fontSize: 12 }} data-testid="fleet-error">
+          {saveErr}
+        </span>
+      )}
+      <span style={{ flex: '1 1 auto' }} />
+      {orig && (
+        <button className="rk-btn" onClick={() => void del()} disabled={busy} title="Removes the fleet from this console; nodes keep their labels and taints" style={{ height: 34, color: 'var(--err)' }} data-testid="fleet-delete">
+          {confirmDel ? 'Click again to delete' : 'Delete fleet'}
+        </button>
+      )}
+    </>
+  )
+
   return (
-    <div style={{ position: 'fixed', top: 0, right: 0, bottom: 0, left: 0, zIndex: 40, display: 'flex', justifyContent: 'flex-end' }}>
-      <button aria-label="Close the fleet editor" tabIndex={-1} onClick={onClose} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', border: 0, padding: 0, background: 'var(--backdrop)', cursor: 'default' }} />
-      <aside
-        className="rk-drawer"
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        data-testid="fleet-editor"
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') {
-            e.stopPropagation()
-            onClose()
-          }
+    <FleetDrawer
+      kindLine={orig ? 'Edit fleet' : 'New fleet'}
+      title={title}
+      label={title}
+      testId="fleet-editor"
+      closeLabel="Close the fleet editor"
+      closeRef={closeRef}
+      tools={orig && <ToolsButton target={{ kind: 'fleet', name: orig.name, nodes: saved.map((n) => n.name), kube: saved.filter((n) => !n.host).map((n) => n.name), onDone: onToast }} />}
+      footer={footer}
+      onClose={onClose}
+    >
+      <FleetFields
+        testPrefix="fleet"
+        name={name}
+        onName={(v) => {
+          setName(v)
+          setSaveErr('')
         }}
-        style={{ position: 'relative', width: 'min(700px, 100%)', height: '100%', display: 'flex', flexDirection: 'column', background: 'var(--surface)', borderLeft: '1px solid var(--line)', boxShadow: 'var(--shadow)' }}
+        nameRef={nameRef}
+        desc={desc}
+        onDesc={setDesc}
+        deploy={deploy}
+        onDeploy={setDeploy}
+        deployUse={kind !== 'nodes' ? labels.find((l) => splitLabel(l)[1]) : undefined}
+        color={color}
+        onColor={setColor}
       >
-        <div style={{ flex: 'none', padding: '16px 20px 14px', display: 'flex', alignItems: 'flex-start', gap: 10, borderBottom: '1px solid var(--line)' }}>
-          <div style={{ flex: '1 1 auto', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span style={{ fontSize: 11.5, color: 'var(--fg3)' }}>{orig ? 'Edit fleet' : 'New fleet'}</span>
-            <h2 style={{ margin: 0, fontSize: 17, fontWeight: 600, lineHeight: 1.3, overflowWrap: 'anywhere' }}>{title}</h2>
+        {!orig && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+            <span style={{ fontSize: 12, color: 'var(--fg3)', marginRight: 4 }}>Nodes join</span>
+            <div className="rk-seg" role="group" aria-label="How nodes join the fleet">
+              <button aria-pressed={kind === ''} onClick={() => setKind('')} title="Every node with all of the fleet's labels and taints, now and later" data-testid="fleet-kind-labels">
+                By their labels and taints
+              </button>
+              <button aria-pressed={kind === 'nodes'} onClick={() => setKind('nodes')} title="The nodes you pick, kept in 221B; nothing changes in the cluster" data-testid="fleet-kind-nodes">
+                By name, from a list
+              </button>
+            </div>
           </div>
-          {orig && <ToolsButton target={{ kind: 'fleet', name: orig.name, nodes: saved.map((n) => n.name), kube: saved.filter((n) => !n.host).map((n) => n.name), onDone: onToast }} />}
-          <button ref={closeRef} className="rk-icon-btn" aria-label="Close the fleet editor" title="Close (Esc)" onClick={onClose}>
-            <CloseIcon />
-          </button>
-        </div>
-        <div style={{ flex: '1 1 auto', minHeight: 0, overflow: 'auto', padding: '18px 20px 28px', display: 'flex', flexDirection: 'column', gap: 20, background: 'var(--bg)' }}>
-          <section className="rk-card" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: 'var(--fg3)' }}>
-              Name
-              <span className="rk-field">
-                <input
-                  ref={nameRef}
-                  type="text"
-                  value={name}
-                  onChange={(e) => {
-                    setName(e.target.value)
-                    setSaveErr('')
-                  }}
-                  placeholder="For example: GPU workers"
-                  data-testid="fleet-name"
-                />
+        )}
+      </FleetFields>
+
+      {kind === 'nodes' ? (
+        <>
+          <NodeList nodes={nodes} listed={listed} onChange={setListed} />
+          <section className="rk-card" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }} aria-label="Labels and taints on these nodes" data-testid="fleet-listnodes-change">
+            <h3 className="rk-h">Labels and taints on these nodes</h3>
+            <p className="rk-fhint" style={{ margin: 0 }}>
+              Add new puts a label or taint on every node on the list, in Kubernetes, through Watson. The list itself does not change.
+            </p>
+            {pending && pending.how !== 'filter' && confirmBox}
+            <ReqInput kind="any" all={[...labelSugg, ...taintSugg]} taken={[]} onAddNew={(id, k) => ask('add', k, id)} addOff={fleetNodes.length ? undefined : 'No node on the list is in the cluster'} testId="fleet-listnodes" />
+            {sent && (
+              <p className="rk-fhint" style={{ margin: 0 }} role="status" data-testid="fleet-sent">
+                {sent}
+              </p>
+            )}
+          </section>
+        </>
+      ) : (
+        <>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 270px), 1fr))', gap: 14, alignItems: 'start' }} data-testid="fleet-reqs">
+            {(['l', 't'] as const).map((k) => (
+              <ReqSection
+                key={k}
+                kind={k}
+                items={reqsOf(draft).filter((r) => r.kind === k)}
+                all={k === 'l' ? labelSugg : taintSugg}
+                taken={k === 'l' ? labels : taints}
+                onPick={(id, kk) => addToFilter(kk, id)}
+                onAddNew={(id, kk) => ask('add', kk, id)}
+                onRemove={(r, how) => ask(how === 'filter' ? 'filter' : 'remove', r.kind, r.id)}
+                nodesOff={(r) => nodeChange('remove', r.kind, r.id, fleetId, members, rows).refused}
+                addOff={members.length ? undefined : reqCount ? 'No node has all of the fleet’s labels and taints yet' : 'The fleet has no nodes yet: pick a label or taint first'}
+                confirm={pending?.kind === k ? confirmBox : undefined}
+              />
+            ))}
+          </div>
+          {sent && (
+            <p className="rk-fhint" style={{ margin: 0 }} role="status" data-testid="fleet-sent">
+              {sent}
+            </p>
+          )}
+
+          <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '4px 10px' }}>
+              <h3 className="rk-h">Preview</h3>
+              <span style={{ fontSize: 12, color: 'var(--fg3)' }} data-testid="fleet-preview">
+                {matchText}
               </span>
-            </label>
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: 'var(--fg3)' }}>
-              Description
-              <span className="rk-field">
-                <input type="text" value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="What runs on these nodes (optional)" data-testid="fleet-desc" />
-              </span>
-            </label>
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: 'var(--fg3)' }}>
-              <span>
-                Deploy label{' '}
-                <span style={{ fontWeight: 400 }}>
-                  — the node label that pins Helm applications to this fleet.
-                  {kind !== 'nodes' && labels.some((l) => splitLabel(l)[1]) && !deploy.trim() ? (
-                    <>
-                      {' '}
-                      <button type="button" className="rk-link" onClick={() => setDeploy(labels.find((l) => splitLabel(l)[1])!)} data-testid="fleet-deploy-use">
-                        Use {labels.find((l) => splitLabel(l)[1])}
-                      </button>
-                    </>
-                  ) : null}
-                </span>
-              </span>
-              <span className="rk-field">
-                <input type="text" className="rk-mono" value={deploy} onChange={(e) => setDeploy(e.target.value)} placeholder="fleet=edge (optional)" spellCheck={false} data-testid="fleet-deploy" />
-              </span>
-            </label>
-            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-              <span style={{ fontSize: 12, color: 'var(--fg3)', marginRight: 4 }}>Color</span>
-              <div role="radiogroup" aria-label="Color" style={{ display: 'flex', gap: 8 }}>
-                {COLOR_NAMES.map((c, i) => (
-                  <button key={c} className="rk-swatch" role="radio" aria-checked={color === i} aria-label={c} data-c={i} onClick={() => setColor(i)} />
+            </div>
+            {members.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {members.map((m) => (
+                  <span key={m.name} className="rk-chip" data-member={m.name}>
+                    {m.name}
+                    {m.cordoned && <em>cordoned</em>}
+                  </span>
                 ))}
               </div>
-            </div>
-            {!orig && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-                <span style={{ fontSize: 12, color: 'var(--fg3)', marginRight: 4 }}>Nodes join</span>
-                <div className="rk-seg" role="group" aria-label="How nodes join the fleet">
-                  <button aria-pressed={kind === ''} onClick={() => setKind('')} title="Every node with all of the fleet's labels and taints, now and later" data-testid="fleet-kind-labels">
-                    By their labels and taints
-                  </button>
-                  <button aria-pressed={kind === 'nodes'} onClick={() => setKind('nodes')} title="The nodes you pick, kept in 221B; nothing changes in the cluster" data-testid="fleet-kind-nodes">
-                    By name, from a list
-                  </button>
-                </div>
+            )}
+            {near.length > 0 && (
+              <div className="rk-card" style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 8 }} data-testid="fleet-near">
+                <strong style={{ fontSize: 12.5, fontWeight: 600 }}>Almost in: nodes that miss one requirement</strong>
+                {near.map(({ n, miss }) => {
+                  const m = miss[0]!
+                  const cmd = fixCommand(n.name, m)
+                  return (
+                    <div key={n.name} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 12px', paddingTop: 8, borderTop: '1px solid var(--line)' }}>
+                      <span className="rk-mono" style={{ fontWeight: 600 }}>
+                        {n.name}
+                      </span>
+                      <span style={{ flex: '1 1 260px', fontSize: 12, color: 'var(--fg2)' }}>
+                        Missing {m.text}
+                        {m.kind === 'l' && m.conflict !== null ? ` (its ${m.key} is ${m.conflict || '""'})` : ''}
+                      </span>
+                      <button className="rk-btn" onClick={() => copy(cmd)} title={`${cmd}\nCopies the command; the console does not change the cluster.`}>
+                        <CopyIcon />
+                        {copied === cmd ? 'Copied' : 'Copy the command'}
+                      </button>
+                    </div>
+                  )
+                })}
               </div>
             )}
           </section>
-
-          {kind === 'nodes' ? (
-            <>
-              <NodeList nodes={nodes} listed={listed} onChange={setListed} />
-              <section className="rk-card" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }} aria-label="Labels and taints on these nodes" data-testid="fleet-listnodes-change">
-                <h3 className="rk-h">Labels and taints on these nodes</h3>
-                <p className="rk-fhint" style={{ margin: 0 }}>
-                  Add new puts a label or taint on every node on the list, in Kubernetes, through Watson. The list itself does not change.
-                </p>
-                {pending && pending.how !== 'filter' && confirmBox}
-                <ReqInput kind="any" all={[...labelSugg, ...taintSugg]} taken={[]} onAddNew={(id, k) => ask('add', k, id)} addOff={fleetNodes.length ? undefined : 'No node on the list is in the cluster'} testId="fleet-listnodes" />
-                {sent && (
-                  <p className="rk-fhint" style={{ margin: 0 }} role="status" data-testid="fleet-sent">
-                    {sent}
-                  </p>
-                )}
-              </section>
-            </>
-          ) : (
-            <>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 270px), 1fr))', gap: 14, alignItems: 'start' }} data-testid="fleet-reqs">
-                {(['l', 't'] as const).map((k) => (
-                  <ReqSection
-                    key={k}
-                    kind={k}
-                    items={reqsOf(draft).filter((r) => r.kind === k)}
-                    all={k === 'l' ? labelSugg : taintSugg}
-                    taken={k === 'l' ? labels : taints}
-                    onPick={(id, kk) => addToFilter(kk, id)}
-                    onAddNew={(id, kk) => ask('add', kk, id)}
-                    onRemove={(r, how) => ask(how === 'filter' ? 'filter' : 'remove', r.kind, r.id)}
-                    nodesOff={(r) => nodeChange('remove', r.kind, r.id, fleetId, members, rows).refused}
-                    addOff={members.length ? undefined : reqCount ? 'No node has all of the fleet’s labels and taints yet' : 'The fleet has no nodes yet: pick a label or taint first'}
-                    confirm={pending?.kind === k ? confirmBox : undefined}
-                  />
-                ))}
-              </div>
-              {sent && (
-                <p className="rk-fhint" style={{ margin: 0 }} role="status" data-testid="fleet-sent">
-                  {sent}
-                </p>
-              )}
-
-              <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '4px 10px' }}>
-                  <h3 className="rk-h">Preview</h3>
-                  <span style={{ fontSize: 12, color: 'var(--fg3)' }} data-testid="fleet-preview">
-                    {matchText}
-                  </span>
-                </div>
-                {members.length > 0 && (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                    {members.map((m) => (
-                      <span key={m.name} className="rk-chip" data-member={m.name}>
-                        {m.name}
-                        {m.cordoned && <em>cordoned</em>}
-                      </span>
-                    ))}
-                  </div>
-                )}
-                {near.length > 0 && (
-                  <div className="rk-card" style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 8 }} data-testid="fleet-near">
-                    <strong style={{ fontSize: 12.5, fontWeight: 600 }}>Almost in: nodes that miss one requirement</strong>
-                    {near.map(({ n, miss }) => {
-                      const m = miss[0]!
-                      const cmd = fixCommand(n.name, m)
-                      return (
-                        <div key={n.name} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 12px', paddingTop: 8, borderTop: '1px solid var(--line)' }}>
-                          <span className="rk-mono" style={{ fontWeight: 600 }}>
-                            {n.name}
-                          </span>
-                          <span style={{ flex: '1 1 260px', fontSize: 12, color: 'var(--fg2)' }}>
-                            Missing {m.text}
-                            {m.kind === 'l' && m.conflict !== null ? ` (its ${m.key} is ${m.conflict || '""'})` : ''}
-                          </span>
-                          <button className="rk-btn" onClick={() => copy(cmd)} title={`${cmd}\nCopies the command; the console does not change the cluster.`}>
-                            <CopyIcon />
-                            {copied === cmd ? 'Copied' : 'Copy the command'}
-                          </button>
-                        </div>
-                      )
-                    })}
-                  </div>
-                )}
-              </section>
-            </>
-          )}
-        </div>
-        <div style={{ flex: 'none', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '12px calc(20px + var(--fab-space, 0px)) 12px 20px', borderTop: '1px solid var(--line)', background: 'var(--surface)' }}>
-          <button className="rk-btn" data-on="true" onClick={() => void save()} disabled={busy} style={{ height: 34, padding: '0 16px' }} data-testid="fleet-save">
-            {orig ? 'Save changes' : 'Create fleet'}
-          </button>
-          <button className="rk-btn" onClick={onClose} style={{ height: 34 }}>
-            Cancel
-          </button>
-          {saveErr && (
-            <span className="rk-t" data-tone="err" style={{ fontSize: 12 }} data-testid="fleet-error">
-              {saveErr}
-            </span>
-          )}
-          <span style={{ flex: '1 1 auto' }} />
-          {orig && (
-            <button className="rk-btn" onClick={() => void del()} disabled={busy} title="Removes the fleet from this console; nodes keep their labels and taints" style={{ height: 34, color: 'var(--err)' }} data-testid="fleet-delete">
-              {confirmDel ? 'Click again to delete' : 'Delete fleet'}
-            </button>
-          )}
-        </div>
-      </aside>
-    </div>
+        </>
+      )}
+    </FleetDrawer>
   )
 }

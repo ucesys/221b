@@ -4,6 +4,7 @@ import { copyText } from '../lib/clipboard'
 import { has, isList, joinCommands, joinNotes, LABEL_KEY_RE, LABEL_VAL_RE, labelValueOf, leaveCommands, leaveNotes, listText, newId, nextColor, ownLabels, reqText, splitLabel } from '../lib/fleets'
 import { nWord } from '../lib/format'
 import { labelText } from '../lib/nodes'
+import { deployProblem, FleetDrawer, FleetFields } from './FleetDrawer'
 import { CopyIcon } from './Icons'
 import { Select } from './Select'
 import { useWatsonApi } from './Watson'
@@ -43,6 +44,9 @@ export function FleetNodes({ mode, nodes, all, fleets, rows, current, onClose, o
   const [fleetId, setFleetId] = useState(() => (current && choices.some((f) => f.id === current.id) ? current.id : (choices[0]?.id ?? '')))
   const own = ownLabels(nodes, all)
   const [name, setName] = useState('')
+  const [desc, setDesc] = useState('')
+  const [deploy, setDeploy] = useState('')
+  const [color, setColor] = useState(() => nextColor(fleets))
   const [how, setHow] = useState<'list' | 'own' | 'new'>('list')
   const [ownPick, setOwnPick] = useState(own[0] ?? '')
   const [key, setKey] = useState('fleet')
@@ -62,12 +66,9 @@ export function FleetNodes({ mode, nodes, all, fleets, rows, current, onClose, o
   const keyBad = !LABEL_KEY_RE.test(key.trim())
   const valBad = !LABEL_VAL_RE.test(value)
   const label = how === 'own' ? ownPick : `${key.trim()}=${value}`
-  const draft: Fleet | null =
-    mode !== 'new'
-      ? null
-      : how === 'list'
-        ? { id: newId(name.trim(), fleets), name: name.trim(), color: nextColor(fleets), labels: [], taints: [], kind: 'nodes', nodes: names }
-        : { id: newId(name.trim(), fleets), name: name.trim(), color: nextColor(fleets), labels: label ? [label] : [], taints: [] }
+  // The fleet's own fields, as the editor has them (owner-20).
+  const own_ = { id: newId(name.trim(), fleets), name: name.trim(), color, desc: desc.trim(), ...(deploy.trim() ? { deploy: deploy.trim() } : {}) }
+  const draft: Fleet | null = mode !== 'new' ? null : how === 'list' ? { ...own_, labels: [], taints: [], kind: 'nodes', nodes: names } : { ...own_, labels: label ? [label] : [], taints: [] }
   const fleet = mode === 'new' ? (draft ?? undefined) : fleets.find((f) => f.id === fleetId)
   const list = !!fleet && isList(fleet)
 
@@ -89,7 +90,7 @@ export function FleetNodes({ mode, nodes, all, fleets, rows, current, onClose, o
             ? 'The label key is not valid: letters, digits, dashes, dots and underscores, with an optional prefix such as example.com/.'
             : how === 'new' && valBad
               ? 'The label value is not valid: up to 63 letters, digits, dashes, dots and underscores.'
-              : ''
+              : deployProblem(deploy)
       : !fleet
         ? mode === 'add'
           ? 'Every one of these nodes is in every fleet already.'
@@ -154,48 +155,57 @@ export function FleetNodes({ mode, nodes, all, fleets, rows, current, onClose, o
           : 'Copy the commands'
   const fleetOption = (f: Fleet): [string, string] => [f.id, `${f.name} — ${reqText(f)}`]
 
-  return (
-    <div style={{ position: 'fixed', inset: 0, zIndex: 50, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-      <button aria-label="Close" tabIndex={-1} onClick={onClose} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', border: 0, padding: 0, background: 'var(--backdrop)', cursor: 'default' }} />
-      <section
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        className="rk-card"
-        data-testid="fleet-nodes"
-        data-mode={mode}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') {
-            e.stopPropagation()
-            onClose()
-          }
-        }}
-        style={{ position: 'relative', width: 'min(620px, 100%)', maxHeight: '100%', overflow: 'auto', padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: 14, boxShadow: 'var(--shadow)' }}
-      >
-        <h2 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>{title}</h2>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }} data-testid="fleet-nodes-picked">
-          {nodes.map((n) => {
-            const isIn = fleet && mode !== 'new' && has(fleet, n)
-            return (
-              <span key={n.name} className="rk-chip" data-member={n.name}>
-                {n.name}
-                {mode === 'add' && isIn && <em>already in</em>}
-                {mode === 'remove' && !isIn && <em>not in it</em>}
-              </span>
-            )
-          })}
-        </div>
+  const footer = (
+    <>
+      <button className="rk-btn" data-on="true" disabled={!!problem || busy} onClick={() => void go()} style={{ height: 34, padding: '0 16px' }} data-testid="fleet-nodes-go">
+        {goLabel}
+      </button>
+      <button className="rk-btn" onClick={onClose} style={{ height: 34 }}>
+        Cancel
+      </button>
+      {commands.length > 0 && runs && (
+        <button className="rk-btn" onClick={() => void copy()} title="Copy the commands to run them yourself" style={{ height: 34 }}>
+          <CopyIcon />
+          {copied ? 'Copied' : 'Copy'}
+        </button>
+      )}
+      {problem && (
+        <span className="rk-t" data-tone="warn" style={{ fontSize: 12.5 }} data-testid="fleet-nodes-problem">
+          {problem}
+        </span>
+      )}
+      {error && (
+        <span className="rk-t" data-tone="err" style={{ fontSize: 12.5 }}>
+          {error}
+        </span>
+      )}
+    </>
+  )
+  const card = { padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12 } as const
 
-        {mode === 'new' && (
-          <>
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: 'var(--fg3)' }}>
-              Name
-              <span className="rk-field" style={{ width: '100%' }}>
-                <input ref={first} value={name} onChange={(e) => setName(e.target.value)} placeholder="Database nodes" data-testid="fleet-nodes-name" />
-              </span>
-            </label>
-            <fieldset style={{ border: 0, margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <legend style={{ fontSize: 12, color: 'var(--fg3)', marginBottom: 6 }}>The fleet is</legend>
+  return (
+    <FleetDrawer kindLine={title} title={mode === 'new' ? name.trim() || 'New fleet' : (fleet?.name ?? 'No fleet')} label={title} testId="fleet-nodes" mode={mode} closeLabel="Close" zIndex={50} footer={footer} onClose={onClose}>
+      {mode === 'new' && (
+        <>
+          <FleetFields
+            testPrefix="fleet-nodes"
+            name={name}
+            onName={setName}
+            nameRef={first}
+            namePlaceholder="Database nodes"
+            desc={desc}
+            onDesc={setDesc}
+            deploy={deploy}
+            onDeploy={setDeploy}
+            deployUse={how !== 'list' && !keyBad && !valBad && splitLabel(label)[1] ? label : undefined}
+            color={color}
+            onColor={setColor}
+          />
+          <section className="rk-card" style={card}>
+            <fieldset style={{ border: 0, margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>
+              <legend className="rk-h" style={{ marginBottom: 10 }}>
+                The fleet is
+              </legend>
               <label style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '2px 8px', fontSize: 12.5 }}>
                 <input type="radio" name="fleet-how" checked={how === 'list'} onChange={() => setHow('list')} data-testid="fleet-nodes-list" />
                 <span>
@@ -240,10 +250,12 @@ export function FleetNodes({ mode, nodes, all, fleets, rows, current, onClose, o
                 </span>
               </label>
             </fieldset>
-          </>
-        )}
+          </section>
+        </>
+      )}
 
-        {mode !== 'new' && (
+      {mode !== 'new' && (
+        <section className="rk-card" style={card}>
           <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: 'var(--fg3)' }}>
             Fleet
             <Select
@@ -256,70 +268,65 @@ export function FleetNodes({ mode, nodes, all, fleets, rows, current, onClose, o
               testId="fleet-nodes-fleet"
             />
           </label>
-        )}
-        {mode !== 'new' && fleet && (
-          <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg2)' }} data-testid="fleet-nodes-how">
-            {list
-              ? `${fleet.name} is a list kept in 221B: ${mode === 'add' ? `${nWord(outOf.length, 'node goes', 'nodes go')} on it` : `${nWord(inIt.length, 'node comes', 'nodes come')} off it`}, and nothing changes in the cluster.`
-              : `${fleet.name} takes the nodes that have ${reqText(fleet)}. ${mode === 'add' ? 'To bring nodes in, these go on them.' : 'To take nodes out, these come off them.'}`}
-          </p>
-        )}
-
-        {commands.length > 0 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <span style={{ fontSize: 12, color: 'var(--fg3)' }}>{commands.length === 1 ? 'The command' : 'The commands'}</span>
-            <pre
-              className="rk-mono"
-              data-testid="fleet-nodes-commands"
-              style={{ margin: 0, padding: '10px 12px', fontSize: 12, background: 'var(--surface2)', border: '1px solid var(--line)', borderRadius: 8, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
-            >
-              {commands.join('\n')}
-            </pre>
-          </div>
-        )}
-        {mode === 'new' && how === 'own' && !problem && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg2)' }}>No node changes: the fleet is saved in this console and takes these nodes at once.</p>}
-        {notes.length > 0 && (
-          <ul style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, color: 'var(--fg2)' }} data-testid="fleet-nodes-notes">
-            {notes.map((n) => (
-              <li key={n}>{n}</li>
-            ))}
-          </ul>
-        )}
-        {commands.length > 0 && (
-          <p className="rk-fhint" style={{ margin: 0 }}>
-            {runs
-              ? 'Watson makes a card for each command, with what it changes and a dry run. Nothing changes until someone approves it. Fleets of labels and taints follow the nodes’ own, so the change shows here once it runs.'
-              : watson.available
-                ? `Watson changes nothing on this cluster${watson.how ? `: ${watson.how}` : ''}. Run the commands yourself; the button copies them.`
-                : `${watson.off?.text ?? 'Watson is not on for this cluster.'} The button copies the commands to run yourself.`}
-          </p>
-        )}
-        {problem && (
-          <span className="rk-t" data-tone="warn" style={{ fontSize: 12.5 }} data-testid="fleet-nodes-problem">
-            {problem}
-          </span>
-        )}
-        {error && (
-          <span className="rk-t" data-tone="err" style={{ fontSize: 12.5 }}>
-            {error}
-          </span>
-        )}
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', gap: 8 }}>
-          {commands.length > 0 && runs && (
-            <button className="rk-btn" onClick={() => void copy()} title="Copy the commands to run them yourself">
-              <CopyIcon />
-              {copied ? 'Copied' : 'Copy'}
-            </button>
+          {fleet && (
+            <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg2)' }} data-testid="fleet-nodes-how">
+              {list
+                ? `${fleet.name} is a list kept in 221B: ${mode === 'add' ? `${nWord(outOf.length, 'node goes', 'nodes go')} on it` : `${nWord(inIt.length, 'node comes', 'nodes come')} off it`}, and nothing changes in the cluster.`
+                : `${fleet.name} takes the nodes that have ${reqText(fleet)}. ${mode === 'add' ? 'To bring nodes in, these go on them.' : 'To take nodes out, these come off them.'}`}
+            </p>
           )}
-          <span style={{ flex: '1 1 auto' }} />
-          <button className="rk-btn" onClick={onClose}>
-            Cancel
-          </button>
-          <button className="rk-btn" data-on="true" disabled={!!problem || busy} onClick={() => void go()} data-testid="fleet-nodes-go">
-            {goLabel}
-          </button>
+        </section>
+      )}
+
+      <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <h3 className="rk-h">{nodes.length === 1 ? 'The picked node' : `The picked nodes · ${nodes.length}`}</h3>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }} data-testid="fleet-nodes-picked">
+          {nodes.map((n) => {
+            const isIn = fleet && mode !== 'new' && has(fleet, n)
+            return (
+              <span key={n.name} className="rk-chip" data-member={n.name}>
+                {n.name}
+                {mode === 'add' && isIn && <em>already in</em>}
+                {mode === 'remove' && !isIn && <em>not in it</em>}
+              </span>
+            )
+          })}
         </div>
       </section>
-    </div>
+
+      {(commands.length > 0 || notes.length > 0 || (mode === 'new' && how === 'own' && !problem)) && (
+        <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {commands.length > 0 && (
+            <>
+              <h3 className="rk-h">{commands.length === 1 ? 'The command' : 'The commands'}</h3>
+              <pre
+                className="rk-mono"
+                data-testid="fleet-nodes-commands"
+                style={{ margin: 0, padding: '10px 12px', fontSize: 12, background: 'var(--surface2)', border: '1px solid var(--line)', borderRadius: 8, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
+              >
+                {commands.join('\n')}
+              </pre>
+            </>
+          )}
+          {mode === 'new' && how === 'own' && !problem && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg2)' }}>No node changes: the fleet is saved in this console and takes these nodes at once.</p>}
+          {notes.length > 0 && (
+            <ul style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, color: 'var(--fg2)' }} data-testid="fleet-nodes-notes">
+              {notes.map((n) => (
+                <li key={n}>{n}</li>
+              ))}
+            </ul>
+          )}
+          {commands.length > 0 && (
+            <p className="rk-fhint" style={{ margin: 0 }}>
+              {runs
+                ? 'Watson makes a card for each command, with what it changes and a dry run. Nothing changes until someone approves it. Fleets of labels and taints follow the nodes’ own, so the change shows here once it runs.'
+                : watson.available
+                  ? `Watson changes nothing on this cluster${watson.how ? `: ${watson.how}` : ''}. Run the commands yourself; the button copies them.`
+                  : `${watson.off?.text ?? 'Watson is not on for this cluster.'} The button copies the commands to run yourself.`}
+            </p>
+          )}
+        </section>
+      )}
+    </FleetDrawer>
   )
 }
