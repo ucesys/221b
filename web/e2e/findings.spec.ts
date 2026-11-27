@@ -271,8 +271,9 @@ test('a run reads as what it found: Started, Ended and Health in Runs, and the s
   const run = await audit(page)
   await page.goto('/#/aiops/jobs/runs')
   const table = page.getByTestId('runs-table')
-  await expect(table.locator('thead')).toContainText('Ended')
-  await expect(table.locator('thead')).toContainText('Health')
+  // The runs are a DataTable since owner-4: its headings are the grid's.
+  await expect(table.locator('[role="columnheader"]').filter({ hasText: 'Ended' })).toBeVisible()
+  await expect(table.locator('[role="columnheader"]').filter({ hasText: 'Health' })).toBeVisible()
   const row = page.getByTestId('run-row').first()
   await expect(row.getByTestId('run-health-cell')).toBeVisible()
   const health = await row.getByTestId('run-health-cell').getAttribute('data-health')

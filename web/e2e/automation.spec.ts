@@ -2,6 +2,9 @@ import { E2E_ADMIN2, signInAs } from './accounts'
 import { inKind } from './cluster'
 import { expect, test } from './test'
 
+// The Inbox asks for every decision (?limit=, owner-4): a stand-in answers the list with any query.
+const APPROVALS = /\/api\/v1\/admin\/approvals(\?.*)?$/
+
 // The Automation area (AU-01) and a script from its first save to review
 // (AU-02, AU-05).
 test('Automation is an area of its own, and Nodes stays in the area it was opened from', async ({ page }) => {
@@ -596,7 +599,7 @@ test('Approvals lists what waits on top, then what was decided, each opening wit
   }
   // A row opens with who asked; one waiting is reviewed where it lives.
   const at = new Date().toISOString()
-  await page.route('**/api/v1/admin/approvals', (route) => route.fulfill({ json: { items: [{ kind: 'script', state: 'pending', what: `${name} v1`, requestedBy: 'Bea', requestedAt: at, script: name, version: 1 }] } }))
+  await page.route(APPROVALS, (route) => route.fulfill({ json: { items: [{ kind: 'script', state: 'pending', what: `${name} v1`, requestedBy: 'Bea', requestedAt: at, script: name, version: 1 }] } }))
   await page.reload()
   const row = page.locator(`[data-inbox-row="approval:script-${name}-v1"]`)
   await expect(row.getByTestId('inbox-row-status')).toHaveText('Pending')
@@ -606,7 +609,7 @@ test('Approvals lists what waits on top, then what was decided, each opening wit
   await expect(drawer).toContainText('Requested by')
   await expect(drawer).toContainText('Bea')
   await expect(drawer.getByTestId('approval-script-review')).toHaveText('Review')
-  await page.unroute('**/api/v1/admin/approvals')
+  await page.unroute(APPROVALS)
   await page.request.delete(`/api/v1/automation/scripts/${name}`, { headers: SAME })
 })
 
@@ -689,7 +692,7 @@ test('a decided version opens in place in the Inbox, under All', async ({ page }
   await page.keyboard.press('Escape')
   // Someone else rejected it: the list is the server's, with one row made up.
   const decidedAt = new Date().toISOString()
-  await page.route('**/api/v1/admin/approvals', (route) =>
+  await page.route(APPROVALS, (route) =>
     route.fulfill({
       json: {
         items: [{ kind: 'script', state: 'rejected', what: `${name} v1`, requestedBy: 'Ada Admin', requestedAt: decidedAt, approvedBy: 'Bea', approvedAt: decidedAt, script: name, version: 1, comment: 'pin the version', mine: true }],
@@ -710,7 +713,7 @@ test('a decided version opens in place in the Inbox, under All', async ({ page }
   await page.keyboard.press('Escape')
   await expect(drawer).toHaveCount(0)
   await expect(page).toHaveURL(/#\/aiops\/inbox\?show=all$/)
-  await page.unroute('**/api/v1/admin/approvals')
+  await page.unroute(APPROVALS)
   await page.request.delete(`/api/v1/automation/scripts/${name}`, { headers: SAME })
 })
 
@@ -754,7 +757,7 @@ test('a fleet sets how long its rebooted nodes have, and a node its own', async 
 
 test('the bell says what waits for you and opens it in the Inbox; the gear opens Administration (IN-07, CF-80)', async ({ page }) => {
   const at = new Date().toISOString()
-  await page.route('**/api/v1/admin/approvals', (route) => route.fulfill({ json: { items: [{ kind: 'script', state: 'pending', what: 'someone-else v1', requestedBy: 'Bea', requestedAt: at, script: 'someone-else', version: 1 }] } }))
+  await page.route(APPROVALS, (route) => route.fulfill({ json: { items: [{ kind: 'script', state: 'pending', what: 'someone-else v1', requestedBy: 'Bea', requestedAt: at, script: 'someone-else', version: 1 }] } }))
   await page.route('**/api/v1/aiops/proposals**', (route) => route.fulfill({ json: { proposals: [], waiting: 0, mayApprove: true } }))
   await page.goto('/#/scripts')
   // No yellow i: the bell, coloured and with no number, stands for what waits (CF-80).
@@ -774,7 +777,7 @@ test('the bell says what waits for you and opens it in the Inbox; the gear opens
   await expect(bell).toHaveAttribute('data-state', /^(p01|waiting)$/)
   await page.getByTestId('admin-link').click()
   await expect(page).toHaveURL(/#\/(c\/[^/]+\/)?admin\//)
-  await page.unroute('**/api/v1/admin/approvals')
+  await page.unroute(APPROVALS)
   await page.unroute('**/api/v1/aiops/proposals**')
 })
 
