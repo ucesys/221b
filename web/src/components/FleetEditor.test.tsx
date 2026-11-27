@@ -254,4 +254,13 @@ describe("the editor's texts (owner-10, owner-12)", () => {
     expect(hint.textContent).toBe('— the node label that pins Helm applications to this fleet. Use tier=db')
     expect(screen.getByTestId('fleet-deploy').getAttribute('placeholder')).toBe('fleet=edge (optional)')
   })
+
+  it('has no footnote about where fleets are kept, for either kind (owner-12)', () => {
+    open(fleet)
+    expect(screen.getByTestId('fleet-editor').textContent).not.toContain('Fleets are saved in this console')
+    cleanup()
+    open({ id: 'l', name: 'List', color: 0, labels: [], taints: [], kind: 'nodes', nodes: ['n1'] })
+    expect(screen.getByTestId('fleet-editor').textContent).not.toContain('Fleets are saved in this console')
+    expect(screen.getByTestId('fleet-editor').textContent).not.toContain('only through its own labels and taints')
+  })
 })
