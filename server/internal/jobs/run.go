@@ -1338,7 +1338,7 @@ type RunFilter struct {
 
 // StartedBy says a run is one the person started: their Run now or
 // Rebuild now, matched by their sign-in subject; a run from before step
-// 0059 keeps only the label, and is matched by it (owner-5).
+// 0058 keeps only the label, and is matched by it (owner-5).
 func (r Run) StartedBy(p Person) bool {
 	switch {
 	case r.Trigger.By == "":

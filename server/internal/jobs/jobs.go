@@ -205,7 +205,7 @@ type Trigger struct {
 	// SetBy is who set the job's trigger; By who pressed Run now (or
 	// Rebuild now), by the label the records name them by, and BySubject
 	// by their sign-in subject: what Runs' Started by "Me" matches, kept
-	// since step 0059 (owner-5). It is not shown: a run before has only
+	// since step 0058 (owner-5). It is not shown: a run before has only
 	// By.
 	SetBy     string `json:"setBy,omitempty"`
 	By        string `json:"by,omitempty"`
@@ -408,7 +408,7 @@ type Run struct {
 	ModelPickWhy string `json:"modelPickWhy,omitempty"`
 	// ModelPickTier is the tier of that model on its provider then: the
 	// page says "Auto picked the standard model"; "" for none, or a run
-	// from before step 0060 (owner-6).
+	// from before step 0059 (owner-6).
 	ModelPickTier string `json:"modelPickTier,omitempty"`
 }
 

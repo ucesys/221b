@@ -1,4 +1,0 @@
--- Reserved for the knowledge theme's step of the hardening release 0.14.0 (db-cut-6),
--- which another branch writes (the steps are numbered without gaps): it changes nothing.
--- Where that branch is joined, this file and its line in testdata/steps.sum give way
--- to its own 0058.

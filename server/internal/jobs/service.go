@@ -570,7 +570,7 @@ type RunBrief struct {
 	MovedUp *MovedUp `json:"movedUp,omitempty"`
 	// ModelPickWhy is why Auto picked its model (jobs#3), and
 	// ModelPickTier the tier of the model it picked, "" for none or a run
-	// from before step 0060 (owner-6).
+	// from before step 0059 (owner-6).
 	ModelPickWhy  string `json:"modelPickWhy,omitempty"`
 	ModelPickTier string `json:"modelPickTier,omitempty"`
 	// NotRouted says why its findings were not routed into cases (W-8).
