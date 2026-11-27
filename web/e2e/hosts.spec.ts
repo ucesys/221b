@@ -39,6 +39,10 @@ test('a host is added, its key confirmed, paired with a password, a node for Aut
   await expect(page.getByTestId('cluster-state')).toHaveText('Connected')
   await page.getByTestId('host-add').click()
   const dialog = page.getByTestId('host-dialog')
+  // One plain paragraph says how to fill the Hosts field (owner-16).
+  await expect(dialog.getByTestId('host-intro')).toHaveText(
+    'Add hosts that do not belong to any Kubernetes cluster under this console. Ensure that networkPolicy.nodeCIDRs in values.yaml allows the console to reach these hosts. Use IP addresses or DNS names, separated by spaces, tabs, commas or semicolons. A host is named after its address; use name=address to give it another name.',
+  )
   await dialog.getByTestId('host-list').fill(`${name}=127.0.0.1`)
   await dialog.getByTestId('host-port').fill(String(port))
   // A host has no labels (owner-17): it is in a fleet only when the fleet lists it.

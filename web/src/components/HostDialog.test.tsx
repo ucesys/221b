@@ -67,6 +67,23 @@ describe('adding a host', () => {
   })
 })
 
+// owner-16: the details step opens with one plain paragraph, which says how
+// to fill the Hosts field; the field has no hint.
+const INTRO =
+  'Add hosts that do not belong to any Kubernetes cluster under this console. Ensure that networkPolicy.nodeCIDRs in values.yaml allows the console to reach these hosts. Use IP addresses or DNS names, separated by spaces, tabs, commas or semicolons. A host is named after its address; use name=address to give it another name.'
+
+describe('the texts of Add hosts', () => {
+  it('open with one paragraph that says how to fill the Hosts field, which has no hint (owner-16)', () => {
+    render(<HostDialog cluster="local" onClose={() => undefined} />)
+    expect(screen.getByTestId('host-intro').textContent).toBe(INTRO)
+    expect(screen.getByTestId('host-list').closest('label')!.querySelector('.rk-fhint')).toBeNull()
+    const text = screen.getByTestId('host-dialog').textContent
+    expect(text).not.toContain('Machines outside Kubernetes')
+    expect(text).not.toContain('one or many')
+    expect(text).not.toContain('Not the name of a node')
+  })
+})
+
 describe('pairing a host', () => {
   const host = { name: 'backup-1', address: '10.0.0.9', port: 22 }
 

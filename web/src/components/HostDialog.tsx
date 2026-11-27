@@ -455,15 +455,12 @@ export function HostDialog({ cluster, host, start, onClose, onDone }: Props) {
 
         {step === 'details' && (
           <>
-            <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg2)' }}>
-              Machines outside Kubernetes that the console reaches by SSH. Once paired, Automation runs scripts on them as on nodes: in fleets, in runs, with their facts. Their addresses must be ones the console's network policy lets it
-              reach (networkPolicy.nodeCIDRs).
+            {/* One plain paragraph says how to fill the field, which has no hint (owner-16). */}
+            <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg2)' }} data-testid="host-intro">
+              Add hosts that do not belong to any Kubernetes cluster under this console. Ensure that <span className="rk-mono">networkPolicy.nodeCIDRs</span> in values.yaml allows the console to reach these hosts. Use IP addresses or DNS
+              names, separated by spaces, tabs, commas or semicolons. A host is named after its address; use name=address to give it another name.
             </p>
-            <Field
-              label="Hosts"
-              hint="IP addresses or DNS names, one or many, separated by spaces, tabs, commas or semicolons. Each is named after its address, as a node name; write name=address to name one otherwise. Not the name of a node."
-              tall
-            >
+            <Field label="Hosts" tall>
               <textarea
                 className="rk-mono"
                 rows={2}
