@@ -323,6 +323,8 @@ test('the Columns menu and the Export menu are the same on every table', async (
       .first()
       .click()
     const exp = page.getByRole('group', { name: 'Export format' })
+    // The formats alone, with no heading (owner-15).
+    await expect(exp).not.toContainText('The rows and columns on screen')
     await expect(exp.getByRole('button', { name: 'Excel' })).toBeVisible()
     await expect(exp.getByRole('button', { name: 'CSV' })).toBeVisible()
     await expect(exp.getByRole('button', { name: 'JSON' })).toBeVisible()
