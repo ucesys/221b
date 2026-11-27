@@ -10,8 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"k8s.io/client-go/rest"
-
 	"github.com/ucesys/221b/server/internal/acks"
 	"github.com/ucesys/221b/server/internal/ai"
 	"github.com/ucesys/221b/server/internal/ai/auto"
@@ -20,7 +18,6 @@ import (
 	"github.com/ucesys/221b/server/internal/auth"
 	"github.com/ucesys/221b/server/internal/clusters"
 	"github.com/ucesys/221b/server/internal/config"
-	"github.com/ucesys/221b/server/internal/db"
 	"github.com/ucesys/221b/server/internal/investigate"
 	"github.com/ucesys/221b/server/internal/issues"
 	"github.com/ucesys/221b/server/internal/jobs"
@@ -35,18 +32,16 @@ import (
 )
 
 // Jobs (Phase 12, JB-01 to JB-24): the agents on their own. Their jobs,
-// runs and findings live in a ConfigMap of their own (<release>-runs);
-// the issue service's investigator is the report triage job's; the
-// backups to S3 show as a job; the agents read as the reader identity.
+// runs and findings are kept in the database (DB-42); the issue service's
+// investigator is the report triage job's; the backups to S3 show as a
+// job; the agents read as the reader identity.
 
-// jobsWiring is the jobs and the investigator, with the ConfigMap they are
-// kept in, for the metrics.
+// jobsWiring is the jobs and the investigator.
 type jobsWiring struct {
-	svc    *jobs.Service
-	inv    *investigate.Investigator
-	stored *kv.Limited
-	// backend is what the jobs read and write through: their ConfigMap,
-	// with the keys the database keeps routed to it.
+	svc *jobs.Service
+	inv *investigate.Investigator
+	// backend is what the jobs read and write through: their keys, where
+	// the database keeps them.
 	backend kv.Backend
 
 	mu     sync.Mutex
@@ -57,25 +52,13 @@ type jobsWiring struct {
 // whose kind is report triage. The agents and the backups' kind come
 // later, once the console has them.
 //
-// moved keeps the jobs and their runs in the database (Phase 13) and is
-// given the one-time copy's source and nothing else: <release>-runs, the
-// ConfigMap a release before 0.13 kept them in, nil when the flags name
-// none. A caller that gives no moved (a test) keeps them in memory.
-func openJobs(ctx context.Context, cfg config.Config, restCfg *rest.Config, manager *clusters.Manager, auditLog *audit.Log, leads func() bool, moved func(kv.Backend) kv.Backend, log *slog.Logger) (*jobsWiring, error) {
+// moved keeps the jobs and their runs in the database (Phase 13). A
+// caller that gives no moved (a test) keeps them in memory.
+func openJobs(cfg config.Config, manager *clusters.Manager, auditLog *audit.Log, leads func() bool, moved func() kv.Backend, log *slog.Logger) *jobsWiring {
 	w := &jobsWiring{}
-	var backend kv.Backend
-	cm, err := openSource(ctx, restCfg, sourceRef(cfg, objRuns))
-	if err != nil {
-		return nil, fmt.Errorf("the jobs' ConfigMap: %w", err)
-	}
-	if cm != nil {
-		w.stored = limited(cm, objRuns, log.With("component", "storage"))
-		backend = w.stored
-	}
+	var backend kv.Backend = &kv.Memory{}
 	if moved != nil {
-		backend = moved(backend)
-	} else if backend == nil {
-		backend = &kv.Memory{}
+		backend = moved()
 	}
 	w.backend = backend
 	w.svc = jobs.New(jobs.Options{
@@ -120,7 +103,7 @@ func openJobs(ctx context.Context, cfg config.Config, restCfg *rest.Config, mana
 		Logger:    log.With("component", "investigate"),
 	})
 	jobs.Register(w.inv.Kind())
-	return w, nil
+	return w
 }
 
 // investigator is the issue service's investigator: the report triage job.
@@ -417,18 +400,12 @@ func (w *wiring) wireJobs(ctx context.Context) error {
 	// their runs in <release>-runs; the report triage job is the issue
 	// service's investigator.
 	// The jobs and their runs are rows of the database (DB-42).
-	jobsW, err := openJobs(ctx, cfg, w.restCfg, w.manager, w.auditLog, w.elector.IsLeader, func(b kv.Backend) kv.Backend {
+	jobsW := openJobs(cfg, w.manager, w.auditLog, w.elector.IsLeader, func() kv.Backend {
 		w.inDatabase = append(w.inDatabase, "jobs")
-		return w.inTables(ctx, b, func(d *db.DB) map[string]movedDoc {
-			return map[string]movedDoc{jobs.JobsKey: jobs.NewJobsPG(d), jobs.RunsKey: jobs.NewRunsPG(d)}
-		})
+		b := keptIn(map[string]kv.Backend{jobs.JobsKey: jobs.NewJobsPG(w.database), jobs.RunsKey: jobs.NewRunsPG(w.database)})
+		w.seedRuns(ctx, b)
+		return b
 	}, log)
-	if err != nil {
-		return err
-	}
-	if jobsW.stored != nil {
-		w.stored = append(w.stored, jobsW.stored)
-	}
 	w.jobsW = jobsW
 	return nil
 }

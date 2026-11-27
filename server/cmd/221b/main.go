@@ -12,13 +12,11 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"k8s.io/client-go/rest"
 	"k8s.io/klog/v2"
 
@@ -89,15 +87,11 @@ type wiring struct {
 	mode     kube.Mode
 
 	// Sign-in (auth.go).
-	authCfg  auth.Config
-	authFile auth.FileConfig
-	// sessionsLeft empties the session Secrets that were copied into the
-	// database and could not be emptied at the start, and says whether it
-	// is done (DB-66); nil when nothing is left.
-	sessionsLeft func(ctx context.Context) bool
-	twoPerson    *twoperson.Store
-	authSvc      *auth.Service
-	people       *access.Cache
+	authCfg   auth.Config
+	authFile  auth.FileConfig
+	twoPerson *twoperson.Store
+	authSvc   *auth.Service
+	people    *access.Cache
 	// gaugesAt is when the figures the metrics show of what is kept
 	// elsewhere were last asked for, in nanoseconds (metrics.go).
 	gaugesAt atomic.Int64
@@ -118,43 +112,20 @@ type wiring struct {
 	database      *db.DB
 	schemaVersion int
 	inDatabase    []string
-	// notCopied are the keys whose one-time copy from a ConfigMap failed
-	// at this start (noteNotCopied).
-	notCopied map[string]bool
 	// databaseWait is how long a start waits for the database before it
 	// gives up and the console stops (DB-02); 0 is the default (a test
 	// sets it).
 	databaseWait time.Duration
-	// importIDs are the names record sets are copied under, each once;
-	// importClash those named twice (claimImport).
-	importIDs   map[string]bool
-	importClash []string
-	// sources are the ConfigMaps of before the copies read, with the
-	// record sets each holds (readFrom), deleted once those are copied
-	// (removeCopiedSources, DB-72); copying is the copies that run beside
-	// the wiring (the audit log's), which the deletion waits for.
-	sourcesMu sync.Mutex
-	sources   map[string]*sourceUse
-	copying   sync.WaitGroup
-	// moveAgainEvery is how often a copy of the connections that failed
-	// at the start is tried again; 0 is the default (a test sets it).
-	moveAgainEvery time.Duration
-	// later are the one-time copies that failed at the start, tried again
-	// every copyAgainEvery (copyAgain; 0 is the default, a test sets it).
-	laterMu        sync.Mutex
-	later          []*laterCopy
-	copyAgainEvery time.Duration
+	// refused says why the console does not start: the records a release
+	// before 0.13 kept in its ConfigMaps and Secrets are still there, and
+	// were never copied into the database (before.go); empty when it
+	// starts.
+	refused string
 
 	// The settings and what is kept beside them (settings.go): spendBackend
-	// is their store, in the database. settingsSource is the one-time
-	// copies' source, the settings ConfigMap of a release before 0.13 with
-	// the audit log's and the session records' own (nil when none is
-	// named), and stored are the ConfigMaps of before whose sizes the
-	// metrics show until they are gone.
-	shared         *settings.Service
-	spendBackend   kv.Backend
-	settingsSource kv.Backend
-	stored         storedObjects
+	// is their store, in the database.
+	shared       *settings.Service
+	spendBackend kv.Backend
 
 	// Sherlock and the agents (sherlock.go). Sherlock's ask_knowledge reads
 	// the last four once they are opened, further on.
@@ -187,18 +158,13 @@ type wiring struct {
 	jobsW            *jobsWiring
 	issueSvc         *issues.Service
 	issueAPI         *issues.Service
-	issueStored      *kv.Limited
 	mycroftProposals *knowledgeProposer
-	knowledgeStored  *kv.Limited
 	cardStore        *cards.Store
-	cardsStored      *kv.Limited
 	caseSvc          *casework.Service
-	caseStored       *kv.Limited
-	// caseBackend is what the case work reads and writes through: the
-	// casework ConfigMap, with what the database keeps of it routed there.
+	// caseBackend is what the case work reads and writes through: its
+	// keys, each where the database keeps it.
 	caseBackend kv.Backend
-	// cardsBackend is the same for the cards: the proposed changes'
-	// ConfigMap, with what the database keeps of it routed there.
+	// cardsBackend is the same for the cards.
 	cardsBackend kv.Backend
 	// knowledgeBackend is the same for Mycroft's knowledge.
 	knowledgeBackend kv.Backend
@@ -206,6 +172,10 @@ type wiring struct {
 	issueBackend kv.Backend
 	mailSvc      *mail.Service
 	lessonsSvc   *lessons.Service
+
+	// The sample cases (-seed-sample-cases, seed.go), made once.
+	seed     *casework.Seed
+	seedOnce sync.Once
 
 	// The backups and the HTTP API.
 	backups *backup.Scheduler
@@ -295,6 +265,16 @@ func serve(parent context.Context, args []string, h *hooks) error {
 		stop()
 		w.database.Close()
 	}()
+	// A release that still keeps records in the ConfigMaps and Secrets of
+	// before 0.13 does not start (the owner, November 27, 2026: 0.14.0
+	// upgrades only from 0.13.x): it says why, on /readyz too, and waits
+	// to be stopped, having read and changed nothing else.
+	if err := w.checkRecordsOfBefore(ctx); err != nil {
+		return err
+	}
+	if w.refused != "" {
+		return w.serveRefusal(ctx, h)
+	}
 	if err := w.wireAuth(ctx); err != nil {
 		return err
 	}
@@ -321,7 +301,7 @@ func serve(parent context.Context, args []string, h *hooks) error {
 		return err
 	}
 	w.twoPerson.SetBackend(w.spendBackend)
-	auditStore := w.keepAudit(ctx, w.settingsSource, log.With("component", "audit"))
+	auditStore := w.keepAudit(ctx, log.With("component", "audit"))
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -364,20 +344,6 @@ func serve(parent context.Context, args []string, h *hooks) error {
 	if err := w.wireBackups(ctx); err != nil {
 		return err
 	}
-	if len(w.importClash) > 0 {
-		return fmt.Errorf("two record sets would be copied into the database under one name, and the second never would be: %s; give one a name of its own (db.Doc.ImportAs)", strings.Join(w.importClash, ", "))
-	}
-	// The ConfigMaps of before, each deleted once every record set it
-	// held is in the database (DB-72), when every copy has run.
-	go func() {
-		w.copying.Wait()
-		w.waitForHelmThenRemove(ctx)
-		// And those whose copy failed at the start, once it is made
-		// (cards#3).
-		if w.copyAgain(ctx) {
-			w.removeCopiedSources(ctx)
-		}
-	}()
 	if err := w.wireAPI(); err != nil {
 		return err
 	}
@@ -496,42 +462,15 @@ func workWithin(grace time.Duration) time.Duration {
 const auditRetention = 365 * 24 * time.Hour
 
 // keepAudit gives the log its store for Administration › Audit log, the
-// database's audit_events (Phase 13), and returns it to close. from is
-// the copy's source and nothing else: where a release before 0.13 kept
-// the audit log, the settings ConfigMap or the audit log's own; nil when
-// none is named.
-func (w *wiring) keepAudit(ctx context.Context, from kv.Backend, logger *slog.Logger) interface {
+// database's audit_events (Phase 13), and returns it to close.
+func (w *wiring) keepAudit(ctx context.Context, logger *slog.Logger) interface {
 	Close(ctx context.Context) error
 } {
 	l := w.auditLog
 	st := audit.NewPGStore(w.database, logger)
 	l.SetStore(st)
-	w.claimImport(watson.MaskedImportID)
 	w.inDatabase = append(w.inDatabase, "activity")
-	// What a release before Phase 13 kept in the ConfigMap, once, beside
-	// the rest of the start; the ConfigMap is deleted once it is copied.
-	copies := hasSource(from)
-	if copies {
-		w.readFrom(from, audit.StoreKey, audit.StoreKey)
-		w.copying.Add(1)
-	}
 	go func() {
-		if copies {
-			ictx, cancel := context.WithTimeout(ctx, time.Minute)
-			n, err := st.Import(ictx, &audit.KVStore{Backend: from, Key: audit.StoreKey, Logger: logger}, "configmap key "+audit.StoreKey)
-			cancel()
-			switch {
-			case err != nil:
-				logger.Warn("copying the audit log from its ConfigMap failed; the next start tries again", "err", err)
-			case n > 0:
-				logger.Info("copied the audit log from its ConfigMap into the database", "events", n)
-				// What a console from before wrote, after a rollback, names
-				// a command's parameters with their values.
-				w.hideCommandParameters(ctx, logger, true)
-			}
-			w.copying.Done()
-		}
-		w.hideCommandParameters(ctx, logger, false)
 		// Retention, once a day on whichever replica gets the lock.
 		t := time.NewTicker(24 * time.Hour)
 		defer t.Stop()
@@ -551,36 +490,6 @@ func (w *wiring) keepAudit(ctx context.Context, from kv.Backend, logger *slog.Lo
 		}
 	}()
 	return st
-}
-
-// hideCommandParameters hides the values of the commands' parameters in
-// the Watson events of the audit log recorded before DB-74, as they are
-// recorded since: once, under watson.MaskedImportID, and again after a
-// copy from the ConfigMap (again). The stream and the webhook had them as
-// they were; they are not reached.
-func (w *wiring) hideCommandParameters(ctx context.Context, logger *slog.Logger, again bool) {
-	hctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
-	rewrite := func(ctx context.Context, tx pgx.Tx) (int, error) {
-		return audit.Rewrite(ctx, tx, "watson.", watson.MaskedLike, watson.MaskDetail)
-	}
-	n := 0
-	var err error
-	if again {
-		err = w.database.Tx(hctx, func(tx pgx.Tx) (err error) { n, err = rewrite(hctx, tx); return err })
-	} else {
-		_, err = w.database.ImportOnce(hctx, watson.MaskedImportID, "audit_events", func(ctx context.Context, tx pgx.Tx) (int, error) {
-			var err error
-			n, err = rewrite(ctx, tx)
-			return n, err
-		})
-	}
-	switch {
-	case err != nil:
-		logger.Warn("hiding the commands' parameters in the audit log's Watson events failed; the next start tries again", "err", err)
-	case n > 0:
-		logger.Info("hid the values of the commands' parameters in the audit log's Watson events recorded before", "events", n)
-	}
 }
 
 func newLogger(cfg config.Config, out io.Writer) *slog.Logger {

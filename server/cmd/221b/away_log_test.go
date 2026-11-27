@@ -20,7 +20,7 @@ func TestTheLogSaysAnOutageOnce(t *testing.T) {
 		t.Skip("an outage of half a minute")
 	}
 	away, cfg, _, _ := plantedDatabase(t)
-	c := newSimCluster(t, nil)
+	c := newSimCluster(t)
 	con := c.start(t, consoleOptions{database: &cfg})
 	if con.url == "" {
 		t.Fatalf("the console did not start with its database: %v\n%s", con.stopped(time.Second), con.logs.String())

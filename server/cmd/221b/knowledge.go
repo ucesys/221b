@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -34,9 +35,8 @@ import (
 )
 
 // Mycroft's knowledge (Phase 12, ADR-94 to ADR-98): its sources and
-// drafts in the ConfigMap <release>-knowledge, its
-// credentials in the Secret <release>-knowledge, and the wiki's local copy
-// in the chart's emptyDir.
+// drafts in the database, its credentials in the Secret
+// <release>-knowledge, and the wiki's local copy in the chart's emptyDir.
 
 type knowledgeOptions struct {
 	auditLog *audit.Log
@@ -46,8 +46,8 @@ type knowledgeOptions struct {
 	console  knowledge.Console
 	proposer knowledge.Proposer
 	log      *slog.Logger
-	// wrap routes the keys the database keeps to it.
-	wrap func(kv.Backend) kv.Backend
+	// wrap gives the keys the database keeps them under.
+	wrap func() kv.Backend
 	// wiki is the wiki's store in the database (DB-96); nil keeps the wiki
 	// nowhere until a store is chosen (a test).
 	wiki *knowledge.DBStore
@@ -64,73 +64,85 @@ type knowledgeOptions struct {
 
 // copyWiki copies the wiki the temporary ConfigMap store of a release
 // before 0.13 kept in <release>-wiki (CF-57) into the wiki's store in the
-// database, once, recorded as knowledge.WikiImportID; the ConfigMap is
-// then deleted with the other ConfigMaps of before (DB-72, DB-96). A
-// ConfigMap that is there and cannot be read stops the start, as every
-// other copy's source does; a copy that fails is logged, keeps the
-// ConfigMap, and is tried again at the next start.
+// database, once, recorded as knowledge.WikiImportID, and deletes the
+// ConfigMap once the copy is recorded (DB-96). It is the one copy of
+// before 0.13 this release still makes (the owner is asked, November 27,
+// 2026: every other is gone, DB-100). A ConfigMap that is there and
+// cannot be read stops the start; a copy or a deletion that fails is
+// logged, keeps the ConfigMap, and is tried again at the next start.
 func (w *wiring) copyWiki(ctx context.Context, store *knowledge.DBStore) error {
-	w.claimImport(knowledge.WikiImportID)
-	cm, err := openSource(ctx, w.restCfg, sourceRef(w.cfg, objWiki))
-	if err != nil {
-		return fmt.Errorf("the wiki's ConfigMap of before: %w", err)
-	}
-	if cm == nil {
+	if w.cfg.ReleaseNamespace == "" || w.cfg.ReleaseFullname == "" {
 		return nil
 	}
-	w.readFrom(cm, knowledge.WikiImportID, knowledge.WikiKey)
+	cm, err := kube.NewConfigMapStorage(w.restCfg, w.cfg.ReleaseNamespace+"/"+w.cfg.ReleaseFullname+"-wiki")
+	if err != nil {
+		return err
+	}
+	for try := 0; ; try++ {
+		// A key no ConfigMap holds: the version says whether it is there.
+		pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		_, version, lerr := cm.LoadKey(pctx, "-")
+		cancel()
+		if version != "" {
+			break
+		}
+		if errors.Is(lerr, kv.ErrNotFound) {
+			return nil
+		}
+		err = lerr
+		if try == 4 {
+			return fmt.Errorf("the ConfigMap %s, which the temporary wiki store of a release before 0.13 kept the wiki in, cannot be read to copy it into the database: %w", cm.Ref(), err)
+		}
+		select {
+		case <-time.After(2 * time.Second):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	ictx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	n, ran, err := store.Import(ictx, cm, "configmap "+cm.Ref())
 	cancel()
 	log := w.dbLog()
 	switch {
 	case err != nil:
-		w.noteNotCopied(knowledge.WikiKey)
 		log.Warn("copying the wiki from the temporary ConfigMap store into the database failed; the next start tries again", "configmap", cm.Ref(), "err", err)
+		return nil
 	case ran:
 		log.Info("copied the wiki from the temporary ConfigMap store into the database", "configmap", cm.Ref(), "files_and_runs", n)
 	}
+	// Copied now or before: the ConfigMap goes.
+	rctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	if err := cm.Remove(rctx); err != nil {
+		log.Warn("deleting the temporary wiki store's ConfigMap after its copy failed; the next start tries again", "configmap", cm.Ref(), "err", err)
+		return nil
+	}
+	log.Info("deleted the temporary wiki store's ConfigMap: the database keeps the wiki", "configmap", cm.Ref())
 	return nil
 }
 
-// openKnowledge builds the knowledge service. It returns the knowledge
-// ConfigMap of before too, for the metrics of its size.
-func openKnowledge(ctx context.Context, cfg config.Config, restCfg *rest.Config, o knowledgeOptions) (*knowledge.Service, *kv.Limited, error) {
-	// The one-time copy's source and nothing else: <release>-knowledge,
-	// where a release before 0.13 kept the sources, the drafts and the
-	// syncs' state; nil when the flags name none.
-	var backend kv.Backend
-	var stored *kv.Limited
-	cm, err := openSource(ctx, restCfg, sourceRef(cfg, objKnowledge))
-	if err != nil {
-		return nil, nil, fmt.Errorf("the knowledge ConfigMap: %w", err)
-	}
-	if cm != nil {
-		stored = limited(cm, objKnowledge, o.log.With("component", "storage"))
-		backend = stored
-	}
+// openKnowledge builds the knowledge service.
+func openKnowledge(cfg config.Config, restCfg *rest.Config, o knowledgeOptions) (*knowledge.Service, error) {
 	// The sources, the syncs' state and the page changes that wait for
 	// review are kept in the database; a caller that gives no wrap (a
 	// test) keeps them in memory.
+	var backend kv.Backend = &kv.Memory{}
 	if o.wrap != nil {
-		backend = o.wrap(backend)
-	} else if backend == nil {
-		backend = &kv.Memory{}
+		backend = o.wrap()
 	}
 	var secrets knowledge.SecretStore = &knowledge.MemorySecret{}
 	if cfg.ConnectionsSecrets != "" {
 		ns, prefix, _ := strings.Cut(cfg.ConnectionsSecrets, "/")
 		sk, err := kube.NewSecretKey(restCfg, ns, prefix+"-knowledge", map[string]string{"app.kubernetes.io/name": "221b", "app.kubernetes.io/component": "knowledge", "app.kubernetes.io/managed-by": "221b"})
 		if err != nil {
-			return nil, nil, fmt.Errorf("the knowledge Secret: %w", err)
+			return nil, fmt.Errorf("the knowledge Secret: %w", err)
 		}
 		secrets = sk
 	}
 	record := func(e audit.Event) { o.auditLog.Record(e) }
-	l := layout[objKnowledge]
 	svc := knowledge.New(knowledge.Options{
 		Backend: backend, Secrets: secrets, Credentials: o.creds, Dir: cfg.KnowledgeDir, Model: o.model, Console: o.console, Proposer: o.proposer,
-		Limits: knowledge.Limits{SettingsBytes: l[knowledge.SettingsKey].Bytes, DraftsBytes: l[knowledge.DraftsKey].Bytes, StatusBytes: l[knowledge.StatusKey].Bytes},
+		Limits: knowledge.Limits{SettingsBytes: knowledge.DefaultSettingsBytes, DraftsBytes: knowledge.DefaultDraftsBytes, StatusBytes: knowledge.DefaultStatusBytes},
 		Leads:  o.leads, Audit: record, RefreshGit: cfg.KnowledgeRefreshGit, RefreshS3: cfg.KnowledgeRefreshS3,
 		Logger:    o.log.With("component", "knowledge"),
 		WikiStore: o.wiki,
@@ -144,7 +156,7 @@ func openKnowledge(ctx context.Context, cfg config.Config, restCfg *rest.Config,
 		// it is added.
 		ReadNew: true,
 	})
-	return svc, stored, nil
+	return svc, nil
 }
 
 // mycroftModel is how Mycroft is asked: Sherlock's engine, saying what
@@ -816,36 +828,30 @@ func fixRecords(list []fixes.Fix) []knowledge.FixRecord {
 func (w *wiring) wireKnowledge(ctx context.Context) error {
 	cfg, log := w.cfg, w.log
 	mycroftProposals := &knowledgeProposer{}
-	var knowledgeStored *kv.Limited
 	// Knowledge (Phase 12, ADR-94 to ADR-98): Mycroft's sources, the
 	// wiki's local copy and index on every replica.
 	// The wiki's store in the database (DB-96), where the wiki is kept
 	// while Administration › AI › Knowledge names no Git repository or S3
-	// bucket, with what the temporary ConfigMap store of before held.
+	// bucket, with what the temporary ConfigMap store of before 0.13 held.
 	wikiStore := knowledge.NewDBStore(w.database, 0)
 	if err := w.copyWiki(ctx, wikiStore); err != nil {
 		return err
 	}
-	svc, l, err := openKnowledge(ctx, cfg, w.restCfg, knowledgeOptions{wiki: wikiStore, database: w.database, embedder: knowledgeEmbedder{w.aiSvc.Service},
+	svc, err := openKnowledge(cfg, w.restCfg, knowledgeOptions{wiki: wikiStore, database: w.database, embedder: knowledgeEmbedder{w.aiSvc.Service},
 		clusterVersions: w.clusterVersions, volume: volumeBytes(cfg.DatabaseVolume, log), auditLog: w.auditLog, creds: w.creds, leads: w.elector.IsLeader, model: mycroftModel{w.sherlockSvc},
 		console: consoleKnowledge{manager: w.manager, hosts: w.hosts, settings: w.shared, apps: w.appStore, auto: w.autoStore}, proposer: mycroftProposals, log: log,
-		wrap: func(b kv.Backend) kv.Backend {
+		wrap: func() kv.Backend {
 			// Mycroft's sources, the syncs' state and the runs of page
 			// changes are rows (DB-48 to DB-50). The fixes and the
-			// exceptions, Knowledge's too, are routed with the case work.
+			// exceptions, Knowledge's too, are kept with the case work.
 			w.inDatabase = append(w.inDatabase, "knowledge")
-			w.knowledgeBackend = w.inTables(ctx, b, func(d *db.DB) map[string]movedDoc {
-				return map[string]movedDoc{knowledge.SettingsKey: knowledge.NewSettingsPG(d), knowledge.StatusKey: knowledge.NewStatusPG(d), knowledge.DraftsKey: knowledge.NewDraftsPG(d)}
-			})
+			d := w.database
+			w.knowledgeBackend = keptIn(map[string]kv.Backend{knowledge.SettingsKey: knowledge.NewSettingsPG(d), knowledge.StatusKey: knowledge.NewStatusPG(d), knowledge.DraftsKey: knowledge.NewDraftsPG(d)})
 			return w.knowledgeBackend
 		}})
 	if err != nil {
 		return err
 	}
-	if l != nil {
-		w.stored = append(w.stored, l)
-	}
-	knowledgeStored = l
 	w.knowledgeSvc = svc
 	w.creds.Register(svc.Uses)
 	w.wireKnowledgeRepositories(svc) // Administration › Settings › Repositories (0.12.1, RP-03)
@@ -867,6 +873,6 @@ func (w *wiring) wireKnowledge(ctx context.Context) error {
 			svc.Leading()
 		}
 	})
-	w.mycroftProposals, w.knowledgeStored = mycroftProposals, knowledgeStored
+	w.mycroftProposals = mycroftProposals
 	return nil
 }

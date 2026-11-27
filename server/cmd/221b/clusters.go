@@ -90,29 +90,10 @@ func (w *wiring) wireClusters(ctx context.Context) error {
 	return nil
 }
 
-// moveAgainEvery is how often a copy of the connections that failed at
-// the start is tried again while the console runs.
-const moveAgainEvery = 30 * time.Second
-
-// connections is where the cluster connections are kept when the console
-// may keep Secrets: each is a row of clusters (DB-64) and its Secret holds
-// its credential alone. What the Secrets of a release before 0.13 held of
-// the connections ("spec.json") is copied once, and then leaves the
-// Secrets whose connection has a row: no Secret is deleted, no key of a
-// credential is touched, and a Secret whose record could not be copied is
-// left whole.
-//
-// A copy that fails does not stop the start, and the Secrets stay as they
-// were; but the console would then show the local cluster alone until its
-// next start, so the copy is tried again while it runs, and the
-// connections start when it is made (Manager.Run).
-
+// connections is where the cluster connections are kept: each is a row
+// of clusters (DB-64) and its Secret holds its credential alone.
 func (w *wiring) connections(ctx context.Context, secrets *clusters.SecretStore) clusters.Store {
 	log := w.dbLog()
-	const what = "the cluster connections"
-	copy := func(ctx context.Context) (int, error) { return clusters.CopyFromSecrets(ctx, w.database, secrets, log) }
-	drop := func(ctx context.Context) (int, error) { return clusters.DropSpecs(ctx, w.database, secrets, log) }
-	w.moveFromSecrets(ctx, clusters.ImportID, what, copy, drop)
 	connLog := log
 	if w.log != nil {
 		connLog = w.log.With("component", "clusters")
@@ -120,36 +101,6 @@ func (w *wiring) connections(ctx context.Context, secrets *clusters.SecretStore)
 	store := clusters.NewPGStore(w.database, secrets, connLog)
 	cctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	if copied, err := w.database.Imported(cctx, clusters.ImportID); err != nil || !copied {
-		// It failed, the database could not say, or another replica is at
-		// it this moment: this one looks again until the copy is made.
-		every := w.moveAgainEvery
-		if every <= 0 {
-			every = moveAgainEvery
-		}
-		go func() {
-			t := time.NewTicker(every)
-			defer t.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-t.C:
-				}
-				tctx, cancel := context.WithTimeout(ctx, time.Minute)
-				n, err := copy(tctx)
-				copied, _ := w.database.Imported(tctx, clusters.ImportID)
-				cancel()
-				if err != nil || !copied {
-					continue
-				}
-				log.Info("the cluster connections are in the database now; their credentials stay in their Secrets", "copied_here", n)
-				w.removeCopiedFromSecrets(ctx, clusters.ImportID, what, drop)
-				return
-			}
-		}()
-		return store
-	}
 	// The two halves that do not go together, said once at the start: a
 	// database restored to an earlier time, or a write cut short. Nothing
 	// is removed on that guess.
@@ -162,20 +113,11 @@ func (w *wiring) connections(ctx context.Context, secrets *clusters.SecretStore)
 	return store
 }
 
-// applications is where the applications are kept when the console may
-// keep Secrets: their records are rows (DB-62) and only their values,
-// parameters and commands' parameters stay in their Secrets. What the
-// Secrets of a release before 0.13 held of the records is copied once,
-// and the Secrets are then rewritten to hold the secret part alone
-// (DB-63): no Secret is deleted but that of an application with nothing
-// secret and no token, and one whose record could not be copied is left
-// whole.
-
+// applications is where the applications are kept: their records are
+// rows (DB-62) and only their values, parameters and commands' parameters
+// stay in their Secrets.
 func (w *wiring) applications(ctx context.Context, secrets *apps.SecretStore) apps.Store {
 	log := w.dbLog()
-	w.moveFromSecrets(ctx, apps.ImportID, "the applications",
-		func(ctx context.Context) (int, error) { return apps.CopyFromSecrets(ctx, w.database, secrets, log) },
-		func(ctx context.Context) (int, error) { return apps.RewriteSecrets(ctx, w.database, secrets, log) })
 	appLog := log
 	if w.log != nil {
 		appLog = w.log.With("component", "applications")

@@ -3,17 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log/slog"
-
-	"k8s.io/client-go/rest"
 
 	"github.com/ucesys/221b/server/internal/audit"
 	"github.com/ucesys/221b/server/internal/backup"
 	"github.com/ucesys/221b/server/internal/casework"
 	"github.com/ucesys/221b/server/internal/clusters"
-	"github.com/ucesys/221b/server/internal/config"
-	"github.com/ucesys/221b/server/internal/db"
 	"github.com/ucesys/221b/server/internal/fixes"
 	"github.com/ucesys/221b/server/internal/issues"
 	"github.com/ucesys/221b/server/internal/jobs"
@@ -25,7 +20,7 @@ import (
 
 // --- Case work (Phase 12, CW-01 to CW-14, ADR-105 to ADR-107) ---
 //
-// The cases: their ConfigMap (<release>-casework), the case analysis job
+// The cases: their records in the database, the case analysis job
 // over the jobs' service, the cards' store for the changes they propose,
 // and their part of a backup. The jobs' findings (casework.Findings) and
 // the lessons' RCAs (casework.Lessons) are given with SetFindings and
@@ -34,25 +29,13 @@ import (
 // openCasework opens the cases' work: Administration › AI › Cases, the checks seen
 // and the analyses under way where wrap keeps them, the database, with
 // the exceptions and the fixes; and the case analysis job, registered.
-// <release>-casework, when the chart names it, is the one-time copy's
-// source and nothing else: where a release before 0.13 kept them. It is
-// returned too, for the metrics of its size.
-func openCasework(ctx context.Context, cfg config.Config, restCfg *rest.Config, manager *clusters.Manager, js *jobs.Service, iss *issues.Service, auditLog *audit.Log, leads func() bool, log *slog.Logger, wrap func(kv.Backend) kv.Backend) (*casework.Service, *kv.Limited, error) {
+func openCasework(manager *clusters.Manager, js *jobs.Service, iss *issues.Service, auditLog *audit.Log, leads func() bool, log *slog.Logger, wrap func() kv.Backend) *casework.Service {
 	var backend kv.Backend
-	var stored *kv.Limited
-	cm, err := openSource(ctx, restCfg, sourceRef(cfg, objCasework))
-	if err != nil {
-		return nil, nil, fmt.Errorf("the cases' ConfigMap: %w", err)
-	}
-	if cm != nil {
-		stored = limited(cm, objCasework, log.With("component", "storage"))
-		backend = stored
-	}
 	// Everything the service keeps is kept in the database; a caller that
 	// gives no wrap (a test) keeps it in memory.
 	if wrap != nil {
-		backend = wrap(backend)
-	} else if backend == nil {
+		backend = wrap()
+	} else {
 		backend = &kv.Memory{}
 	}
 	svc := casework.New(casework.Options{
@@ -74,7 +57,7 @@ func openCasework(ctx context.Context, cfg config.Config, restCfg *rest.Config, 
 		Logger:    log.With("component", "casework"),
 	})
 	jobs.Register(svc.Kind())
-	return svc, stored, nil
+	return svc
 }
 
 // registerCaseworkBackup adds the cases to every backup (order 260): each
@@ -115,46 +98,35 @@ func registerCaseworkBackup(r *backup.Registry, svc *casework.Service) {
 func (w *wiring) wireCasework(ctx context.Context) error {
 	cfg, log := w.cfg, w.log
 	// Case work (Phase 12, ADR-105 to ADR-107; wave 6): the cases'
-	// settings in <release>-casework, each case in its own ConfigMap; their
-	// analysis is a job, and the changes it proposes are cards. The runs'
-	// findings are routed into cases (jobs.Router), and the exceptions and
-	// RCAs are the lessons'.
-	caseSvc, caseStored, err := openCasework(ctx, cfg, w.restCfg, w.manager, w.jobsW.svc, w.issueSvc, w.auditLog, w.elector.IsLeader, log, func(b kv.Backend) kv.Backend {
+	// settings and each case in the database; their analysis is a job,
+	// and the changes it proposes are cards. The runs' findings are routed
+	// into cases (jobs.Router), and the exceptions and RCAs are the
+	// lessons'.
+	caseSvc := openCasework(w.manager, w.jobsW.svc, w.issueSvc, w.auditLog, w.elector.IsLeader, log, func() kv.Backend {
 		// Administration › AI › Cases, with the counter and the analyses under
 		// way: a scope of the database's settings (Phase 13). So are the
-		// two marks of what ran once, which were the last of the case work
-		// kept in its ConfigMap (DB-69): the clean start's, which says a
+		// two marks of what ran once: the clean start's, which says a
 		// clean start with this token ran (without it the cases would be
 		// deleted again), and the mark of the fixes' one import.
-		w.caseBackend = w.inScopes(ctx, b, map[string]string{casework.SettingsKey: "cases", casework.CleanKey: "clean-start", casework.FixesImportKey: "fixes-import"})
+		keys := w.scopes(map[string]string{casework.SettingsKey: "cases", casework.CleanKey: "clean-start", casework.FixesImportKey: "fixes-import"})
 		// The checks seen on each cluster, the validation rules and what
 		// the runs found are rows (DB-43); so are the accepted exceptions
 		// and the fixes, which the lessons and the fixes keep beside the
-		// cases, in the same ConfigMap (DB-47).
-		w.caseBackend = w.inTables(ctx, w.caseBackend, func(d *db.DB) map[string]movedDoc {
-			return map[string]movedDoc{casework.ChecksKey: casework.NewChecksPG(d), casework.RulesKey: casework.NewRulesPG(d), casework.FoundKey: casework.NewFoundPG(d),
-				lessons.ExceptionsKey: lessons.NewExceptionsPG(d), fixes.Key: fixes.NewPG(d)}
-		})
+		// cases (DB-47).
+		d := w.database
+		keys[casework.ChecksKey], keys[casework.RulesKey], keys[casework.FoundKey] = casework.NewChecksPG(d), casework.NewRulesPG(d), casework.NewFoundPG(d)
+		keys[lessons.ExceptionsKey], keys[fixes.Key] = lessons.NewExceptionsPG(d), fixes.NewPG(d)
+		w.caseBackend = keptIn(keys)
+		w.seedCasework(ctx, w.caseBackend)
 		return w.caseBackend
 	})
-	if err != nil {
-		return err
-	}
-	if caseStored != nil {
-		w.stored = append(w.stored, caseStored)
-	}
 	caseSvc.SetCards(w.cardStore)
 	// Email about cases (EM-01 to EM-10): Settings › Email beside
 	// Administration › AI › Cases, the people's addresses from the cases, the local
 	// accounts and the directory.
 	{
-		// Settings › Email: a scope of the database's settings (Phase 13),
-		// copied once from the casework ConfigMap of a release before.
-		var from kv.Backend
-		if caseStored != nil {
-			from = caseStored
-		}
-		mailBackend := w.inScopes(ctx, from, map[string]string{mail.ConfigKey: "email"})
+		// Settings › Email: a scope of the database's settings (Phase 13).
+		mailBackend := keptIn(w.scopes(map[string]string{mail.ConfigKey: "email"}))
 		w.mailSvc = openMail(cfg, w.restCfg, mailBackend, w.cardStore, w.auditLog, log)
 		caseSvc.SetMail(w.mailSvc, func(id string) string {
 			if w.authSvc == nil {
@@ -216,30 +188,17 @@ func (w *wiring) wireCasework(ctx context.Context) error {
 	// loops start.
 	{
 		// Through the backends the services read, so what the database
-		// keeps is cleaned there, and what a release before 0.13 left in
-		// a ConfigMap under a key of its own is deleted there.
+		// keeps is cleaned there.
 		st := casework.CleanStores{Cases: w.issueSvc.Cases(), CasesInDatabase: true,
 			Issues: w.issueBackend, Casework: w.caseBackend, Runs: w.jobsW.backend, Cards: w.cardsBackend, Knowledge: w.knowledgeBackend}
-		// The clean start goes by its mark (casework.CleanKey), which was
-		// kept in the casework ConfigMap. A start that could not copy the
-		// mark into the database must not take it for missing: it would
-		// delete the cases a second time. It waits for the next start.
-		cleanStart := !w.notCopied[casework.CleanKey]
-		if !cleanStart && cfg.CleanStartToken != "" {
-			log.Error("the clean start is not run at this start: its mark of the last clean start could not be copied from the casework ConfigMap into the database, and without it the cases would be deleted again; the next start tries again")
-		}
 		go func() {
-			if cleanStart {
-				runCleanStart(ctx, cfg, st, w.knowledgeSvc, w.elector.IsLeader, w.auditLog, log)
-			}
+			runCleanStart(ctx, cfg, st, w.knowledgeSvc, w.elector.IsLeader, w.auditLog, log)
 			// The fixes of the cases closed as Fixed before (CF-54), once,
 			// after any clean start.
-			if !w.notCopied[casework.FixesImportKey] {
-				runFixesImport(ctx, caseSvc, w.elector.IsLeader, log)
-			}
+			runFixesImport(ctx, caseSvc, w.elector.IsLeader, log)
 		}()
 	}
 	go caseSvc.Run(ctx)
-	w.caseStored, w.caseSvc, w.lessonsSvc = caseStored, caseSvc, lessonsSvc
+	w.caseSvc, w.lessonsSvc = caseSvc, lessonsSvc
 	return nil
 }

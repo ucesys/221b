@@ -7,7 +7,6 @@ import (
 
 	"github.com/ucesys/221b/server/internal/api"
 	"github.com/ucesys/221b/server/internal/apps"
-	"github.com/ucesys/221b/server/internal/db"
 	"github.com/ucesys/221b/server/internal/kube"
 	"github.com/ucesys/221b/server/internal/nodessh"
 	"github.com/ucesys/221b/server/internal/settings"
@@ -20,28 +19,20 @@ import (
 // wireSettings opens the shared settings and what is kept beside them.
 func (w *wiring) wireSettings(ctx context.Context) error {
 	cfg, log := w.cfg, w.log
-	// The copies' source and nothing else: the settings ConfigMap of a
-	// release before 0.13, with the audit log and the session records in
-	// ConfigMaps of their own when the chart names them (#46). Nil when
-	// the flags name none or none is there (DB-72: deleted once copied).
-	from, stored, err := settingsBackend(ctx, w.restCfg, sourceRef(cfg, objSettings), sourceRef(cfg, objAudit), sourceRef(cfg, objSessions), log.With("component", "storage"))
-	if err != nil {
-		return err
-	}
 	// Getting started's dismissed steps (GS-04) are a scope of the
 	// database's settings (Phase 13).
-	spendBackend := w.inScopes(ctx, from, map[string]string{api.SetupKey: "setup"})
+	keys := w.scopes(map[string]string{api.SetupKey: "setup"})
 	// The requests that wait for a second person, rows of the database's
 	// approval_requests, and the shared settings. Every reader of this
 	// backend, the backup among them, finds both where they are kept.
-	spendBackend = w.inTables(ctx, spendBackend, func(d *db.DB) map[string]movedDoc {
-		return map[string]movedDoc{twoperson.Key: twoperson.NewPG(d), kube.SettingsKey: settings.NewPG(d), apps.RepositoriesKey: apps.NewReposPG(d),
-			// Inventory: the hosts outside Kubernetes and the nodes' pairings.
-			nodessh.HostsKey: nodessh.NewHostsPG(d), nodessh.PairingsKey: nodessh.NewPairingsPG(d),
-			// What the agents spent, for a backup and for the sums the
-			// ConfigMap held: the ledger itself adds rows (DB-41).
-			sherlock.SpendKey: sherlock.NewSpendPG(d, nil)}
-	})
+	d := w.database
+	keys[twoperson.Key], keys[kube.SettingsKey], keys[apps.RepositoriesKey] = twoperson.NewPG(d), settings.NewPG(d), apps.NewReposPG(d)
+	// Inventory: the hosts outside Kubernetes and the nodes' pairings.
+	keys[nodessh.HostsKey], keys[nodessh.PairingsKey] = nodessh.NewHostsPG(d), nodessh.NewPairingsPG(d)
+	// What the agents spent, for a backup: the ledger itself adds rows
+	// (DB-41).
+	keys[sherlock.SpendKey] = sherlock.NewSpendPG(d, nil)
+	spendBackend := keptIn(keys)
 	// The shared settings themselves: three scopes and the acknowledged
 	// alerts' rows, read through the same backend. Every change reaches
 	// every browser through the stores.
@@ -55,7 +46,7 @@ func (w *wiring) wireSettings(ctx context.Context) error {
 	// Read again every few seconds: a change saved through another replica,
 	// or by hand, reaches this one's browsers within seconds (P7-02).
 	go shared.Run(ctx, 3*time.Second)
-	w.spendBackend, w.settingsSource, w.stored, w.shared = spendBackend, from, stored, shared
+	w.spendBackend, w.shared = spendBackend, shared
 	return nil
 }
 

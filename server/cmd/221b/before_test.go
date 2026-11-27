@@ -1,0 +1,229 @@
+package main
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
+
+	"github.com/ucesys/221b/server/internal/db/dbtest"
+)
+
+// The refusal's words, as the owner gave them (November 27, 2026).
+const refusalWords = "this release kept its records in ConfigMaps (before 0.13); upgrade to 0.13.2 first and let it start once, then upgrade to 0.14.0; roll back with helm rollback"
+
+// ofBefore makes, through the API server, a ConfigMap of a release before
+// 0.13, a connection's Secret of before (its whole record, with its
+// token) and a session's Secret of before.
+func ofBefore(t *testing.T, cfg *rest.Config) {
+	t.Helper()
+	ctx := context.Background()
+	// The simulator reads JSON.
+	c := rest.CopyConfig(cfg)
+	c.ContentType = "application/json"
+	cs, err := kubernetes.NewForConfig(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	labels := func(component string) map[string]string {
+		return map[string]string{"app.kubernetes.io/name": "221b", "app.kubernetes.io/instance": simRelease, "app.kubernetes.io/managed-by": "221b", "app.kubernetes.io/component": component}
+	}
+	for _, cm := range []*corev1.ConfigMap{
+		{ObjectMeta: metav1.ObjectMeta{Name: simRelease + "-runs", Namespace: simNamespace}, Data: map[string]string{"jobs.json": `{"jobs":[{"id":"nightly-audit"}]}`}},
+		// Empty, as a tool that renders the chart makes it again.
+		{ObjectMeta: metav1.ObjectMeta{Name: simRelease, Namespace: simNamespace}},
+	} {
+		if _, err := cs.CoreV1().ConfigMaps(simNamespace).Create(ctx, cm, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, sec := range []*corev1.Secret{
+		{ObjectMeta: metav1.ObjectMeta{Name: simRelease + "-cluster-staging", Namespace: simNamespace, Labels: labels("cluster-connection")},
+			Data: map[string][]byte{"spec.json": []byte(`{"id":"staging","name":"Staging","server":"https://127.0.0.1:1","auth":"token"}`), "token": []byte(secretToken)}},
+		{ObjectMeta: metav1.ObjectMeta{Name: simRelease + "-session-" + secretCred, Namespace: simNamespace, Labels: labels("session")},
+			Data: map[string][]byte{"session.json": []byte(`{"user":{"username":"ann"}}`)}},
+	} {
+		if _, err := cs.CoreV1().Secrets(simNamespace).Create(ctx, sec, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// DB-100: a release that kept its records in ConfigMaps and Secrets
+// (before 0.13), none of which the database holds a copy of, does not
+// start: the log, the readiness probe and every request but /healthz say
+// why and what to do, naming where the records are and no value; nothing
+// is written to the cluster; the database holds no record set and no
+// record of a copy; and the console stops when it is told to. Before
+// 0.14.0 the console copied them and started.
+func TestAReleaseThatKeptItsRecordsInConfigMapsDoesNotStartDB100(t *testing.T) {
+	cfg := dbtest.Config(t)
+	c := newSimCluster(t)
+	ofBefore(t, c.cfg)
+	before := c.records(t)
+	c.written()
+	con := c.start(t, consoleOptions{database: &cfg})
+	if con.url == "" {
+		t.Fatalf("the console did not listen: %v\n%s", con.stopped(time.Second), con.logs.String())
+	}
+	for path, want := range map[string]int{"/readyz": http.StatusServiceUnavailable, "/api/v1/me": http.StatusServiceUnavailable, "/": http.StatusServiceUnavailable, "/healthz": http.StatusOK} {
+		code, body, _ := con.get(http.DefaultClient, path)
+		if code != want {
+			t.Errorf("%s answers %d, want %d: %s", path, code, want, body)
+		}
+		if want == http.StatusServiceUnavailable && (!strings.Contains(body, refusalWords) || !strings.Contains(body, "ConfigMap "+simRelease+"-runs (jobs.json)") ||
+			!strings.Contains(body, "Secret "+simRelease+"-cluster-staging (spec.json)") || !strings.Contains(body, "session Secrets")) {
+			t.Errorf("%s does not say why the console does not start: %s", path, body)
+		}
+	}
+	log := con.logs.String()
+	if !strings.Contains(log, "the console does not start: "+refusalWords) || strings.Contains(log, "msg=serving ") {
+		t.Errorf("the log does not say the console does not start:\n%s", log)
+	}
+	if strings.Contains(log, "-session-"+secretCred) {
+		t.Error("the log names a session's Secret, whose name is its key")
+	}
+	noSecretIn(t, con, secretCred)
+	if got := c.written(); len(got) > 0 {
+		t.Errorf("the console wrote to the cluster: %v", got)
+	}
+	if got := changed(before, c.records(t)); len(got) > 0 {
+		t.Errorf("the console changed the records of before: %v", got)
+	}
+	got := counts(tables(t, cfg))
+	for _, table := range []string{"imports", "jobs", "clusters", "auth_sessions", "credentials"} {
+		if got[table] != "0" {
+			t.Errorf("%s holds %s rows", table, got[table])
+		}
+	}
+	if err := con.stop(); err != nil {
+		t.Errorf("stopping: %v", err)
+	}
+}
+
+// DB-100: what a 0.13 console copied and left behind is no reason to
+// refuse: a ConfigMap of before whose record sets the database records a
+// copy of, and one that holds nothing, are said once at Info, as left to
+// be deleted by hand, and neither read into anything nor deleted.
+func TestRecordsOfBeforeThatWereCopiedAreLeftAndSaidDB100(t *testing.T) {
+	cfg := dbtest.Config(t)
+	d := dbtest.OpenConfig(t, cfg)
+	if _, err := d.Migrate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// What 0.13's copies recorded.
+	for _, id := range []string{"jobs.json", "secret/clusters", "secret/auth-sessions"} {
+		if _, err := d.Pool().Exec(t.Context(), "INSERT INTO imports (import_id, source, record_count) VALUES ($1, 'configmap', 1)", id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := newSimCluster(t)
+	ofBefore(t, c.cfg)
+	before := c.records(t)
+	c.written()
+	con := c.start(t, consoleOptions{database: &cfg})
+	if con.url == "" || con.w.refused != "" {
+		t.Fatalf("the console did not start: %q %v\n%s", con.w.refused, con.stopped(time.Second), con.logs.String())
+	}
+	log := con.logs.String()
+	if n := strings.Count(log, "are left in the namespace"); n != 1 || !strings.Contains(log, "[ConfigMap "+simRelease+" ConfigMap "+simRelease+"-runs Secret "+simRelease+"-cluster-staging session Secrets") {
+		t.Errorf("the log does not say once what is left (%d):\n%s", n, log)
+	}
+	if strings.Contains(log, "level=ERROR") && strings.Contains(log, "does not start") {
+		t.Errorf("the console says it does not start:\n%s", log)
+	}
+	for _, w := range c.written() {
+		if w.Method == http.MethodDelete && (strings.Contains(w.Path, "/configmaps/") || strings.Contains(w.Path, "-session-") || strings.Contains(w.Path, "-cluster-staging")) {
+			t.Errorf("the console deleted what was left: %v", w)
+		}
+	}
+	after := c.records(t)
+	for _, name := range []string{"configmap/" + simRelease + "-runs", "configmap/" + simRelease, "secret/" + simRelease + "-cluster-staging"} {
+		if after[name] != before[name] {
+			t.Errorf("%s changed: %q, then %q", name, before[name], after[name])
+		}
+	}
+	if err := con.stop(); err != nil {
+		t.Errorf("stopping: %v", err)
+	}
+}
+
+// What the check finds of before 0.13, by kind: the ConfigMaps by their
+// names and the keys 0.13 copied (a key no release copied, and an empty
+// one, hold no record set), each case's own ConfigMap by its labels, the
+// connections' and the applications' Secrets that still hold spec.json,
+// the credentials' Secret that still holds index, and the session
+// Secrets, counted and not named. Another release's objects are not
+// taken, and an installation that never ran before 0.13 has nothing.
+func TestTheRecordsOfBeforeAreFoundByTheNamesTheCopyUsed(t *testing.T) {
+	ctx := context.Background()
+	if got, err := recordsOfBefore(ctx, fake.NewClientset(), "ns", "r", "rel"); err != nil || len(got) != 0 {
+		t.Fatalf("a namespace with nothing of before: %+v %v", got, err)
+	}
+	cm := func(name string, labels, data map[string]string) *corev1.ConfigMap {
+		return &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "ns", Labels: labels}, Data: data}
+	}
+	sec := func(name, component string, data map[string]string) *corev1.Secret {
+		s := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "ns", Labels: map[string]string{"app.kubernetes.io/component": component}}, Data: map[string][]byte{}}
+		for k, v := range data {
+			s.Data[k] = []byte(v)
+		}
+		return s
+	}
+	cs := fake.NewClientset(
+		cm("r", nil, map[string]string{"settings.json": `{"refreshSeconds":5}`, "unknown.json": `{"x":1}`, "setup.json": "{}"}),
+		cm("r-casework", nil, map[string]string{"issues-reports.json": `{"reports":[1]}`}),
+		cm("r-case-7", map[string]string{"app.kubernetes.io/instance": "rel", "221b.io/case": "7"}, map[string]string{"case.json": `{"number":7}`}),
+		cm("other-case-8", map[string]string{"app.kubernetes.io/instance": "rel", "221b.io/case": "8"}, map[string]string{"case.json": `{"number":8}`}),
+		cm("other", nil, map[string]string{"settings.json": `{"refreshSeconds":5}`}),
+		sec("r-cluster-staging", "cluster-connection", map[string]string{"spec.json": `{"id":"staging"}`, "token": "t0ken"}),
+		sec("r-cluster-prod", "cluster-connection", map[string]string{"token": "t0ken"}),
+		sec("r-app-1", "helm-app", map[string]string{"spec.json": `{"name":"shop"}`}),
+		sec("r-app-2", "helm-app", map[string]string{"set.json": `{"values":"v"}`}),
+		sec("r-credentials", "credentials", map[string]string{"index": `{"credentials":[]}`, "c1": "s3cret"}),
+		sec("r-session-a", "session", map[string]string{"session.json": "{}x"}),
+		sec("r-session-b", "session", map[string]string{"session.json": `{"user":{}}`}),
+		sec("r-session-c", "session", nil),
+		sec("other-session-d", "session", map[string]string{"session.json": `{"user":{}}`}),
+	)
+	got, err := recordsOfBefore(ctx, cs, "ns", "r", "rel")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]string{}
+	for _, h := range got {
+		var keys []string
+		for _, r := range h.records {
+			keys = append(keys, r.key+"="+r.copied)
+		}
+		seen[h.what] = strings.Join(keys, ",")
+		if h.count != 1 {
+			seen[h.what] += " ×" + strings.Repeat("I", h.count)
+		}
+	}
+	want := map[string]string{
+		"ConfigMap r":                       "settings.json=settings.json",
+		"ConfigMap r-casework":              "",
+		"ConfigMap r-case-7":                "the case=cases/objects",
+		"Secret r-cluster-staging":          "spec.json=secret/clusters",
+		"Secret r-app-1":                    "spec.json=secret/applications",
+		"Secret r-credentials":              "index=secret/credentials",
+		"session Secrets r-session-…":       "session.json=secret/auth-sessions ×II",
+		"empty session Secrets r-session-…": "",
+	}
+	for what, keys := range want {
+		if g, ok := seen[what]; !ok || g != keys {
+			t.Errorf("%s: %q (found %v), want %q", what, g, ok, keys)
+		}
+	}
+	if len(seen) != len(want) {
+		t.Errorf("found %v", seen)
+	}
+}

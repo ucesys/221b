@@ -7,12 +7,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/ucesys/221b/server/internal/audit"
 	"github.com/ucesys/221b/server/internal/automation"
-	"github.com/ucesys/221b/server/internal/db"
 	"github.com/ucesys/221b/server/internal/kv"
 	"github.com/ucesys/221b/server/internal/nodessh"
 	"github.com/ucesys/221b/server/internal/toolbox"
@@ -20,15 +18,8 @@ import (
 
 // Automation (Phase 11 part 2, ADR-73).
 
-// wireAutomation copies Automation's records of before into the
-// database, and opens Automation when the chart turns it on.
-//
-// The copy runs whether or not Automation is on (decided by the owner on
-// November 21, 2026): every ConfigMap of before is copied and deleted at
-// the first start with the database, so a release upgraded with
-// automation.enabled false keeps its scripts, runs and facts in the
-// database, shown once Automation is turned on, and is left with no
-// ConfigMap of before.
+// wireAutomation opens Automation's records in the database, and
+// Automation when the chart turns it on.
 func (w *wiring) wireAutomation(ctx context.Context) error {
 	cfg, log := w.cfg, w.log
 	// Automation (Phase 11 part 2, ADR-73): scripts run over SSH to
@@ -37,40 +28,8 @@ func (w *wiring) wireAutomation(ctx context.Context) error {
 	var autoEngine *automation.Engine
 	var autoStore *automation.Store
 	{
-		// The copy's source and nothing else: the ConfigMap a release
-		// before 0.13 kept the scripts in, and the one it kept the runs and
-		// the nodes' facts in when the chart names one; each nil when it
-		// is not there (DB-72: deleted once copied). A ConfigMap that is
-		// there and cannot be read stops the start: a copy must not be
-		// taken for made when its source could not be read.
-		var from kv.Backend
-		cm, err := openSource(ctx, w.restCfg, sourceRef(cfg, objAutomation))
-		if err != nil {
-			return fmt.Errorf("automation's ConfigMap: %w", err)
-		}
-		runs, err := openSource(ctx, w.restCfg, sourceRef(cfg, objAutomationRuns))
-		if err != nil {
-			return fmt.Errorf("automation's runs: %w", err)
-		}
-		var scripts kv.Backend = &kv.Memory{}
-		if cm != nil {
-			l := limited(cm, objAutomation, log.With("component", "storage"))
-			scripts, from, w.stored = l, l, append(w.stored, l)
-		}
-		if runs != nil {
-			rl := limited(runs, objAutomationRuns, log.With("component", "storage"))
-			w.stored = append(w.stored, rl)
-			// The runs and the facts are copied from wherever they were
-			// kept: their own ConfigMap when there is one.
-			routes := map[string]kv.Backend{}
-			for _, k := range automation.RunsKeys {
-				routes[k] = rl
-			}
-			from = &kv.Routed{Default: scripts, Routes: routes}
-		}
 		// Where the sensitive values are kept is said before anything is
-		// copied into the tables: a ConfigMap's variables copied now hide
-		// their sensitive values in the same Secrets as every later save.
+		// read from the tables.
 		sens, err := w.sensitiveStore()
 		if err != nil {
 			return err
@@ -80,18 +39,17 @@ func (w *wiring) wireAutomation(ctx context.Context) error {
 		// scripts with their versions, the script groups, the execution
 		// profiles, the variables, their changes and the runs rows of
 		// their tables.
-		autoStore = automation.NewStore(w.inTables(ctx, from, func(d *db.DB) map[string]movedDoc {
-			return map[string]movedDoc{automation.FactsKey: automation.NewFactsPG(d),
-				automation.GroupsKey: automation.NewGroupsPG(d), automation.ProfilesKey: automation.NewProfilesPG(d),
-				automation.ScriptsKey: automation.NewScriptsPG(d), automation.VariablesKey: automation.NewVariablesPG(d),
-				automation.ChangesKey: automation.NewChangesPG(d), automation.RunsKey: automation.NewRunsPG(d)}
-		}), nil)
+		d := w.database
+		autoStore = automation.NewStore(keptIn(map[string]kv.Backend{automation.FactsKey: automation.NewFactsPG(d),
+			automation.GroupsKey: automation.NewGroupsPG(d), automation.ProfilesKey: automation.NewProfilesPG(d),
+			automation.ScriptsKey: automation.NewScriptsPG(d), automation.VariablesKey: automation.NewVariablesPG(d),
+			automation.ChangesKey: automation.NewChangesPG(d), automation.RunsKey: automation.NewRunsPG(d)}), nil)
 		// The runs and the run requests through their repository (DB-87).
 		autoStore.KeepRunsIn(w.database)
 		w.sensitiveValues(ctx, autoStore, sens)
 		if !cfg.Automation {
-			// Off: the records are copied (above) and kept, and nothing
-			// offers them until Automation is turned on.
+			// Off: the records are kept, and nothing offers them until
+			// Automation is turned on.
 			autoStore = nil
 		}
 	}
@@ -187,10 +145,9 @@ func (w *wiring) sensitiveStore() (automation.SensitiveStore, error) {
 // database of before step 0038, or one restored to an earlier time) are
 // moved out now: a cluster whose Secret cannot be written keeps its values
 // where they were, named in the log by cluster and variable, and the next
-// start tries again.
+// start tries again. Every start looks, and finds nothing to move.
 func (w *wiring) sensitiveValues(ctx context.Context, st *automation.Store, sens automation.SensitiveStore) {
 	log := w.dbLog()
-	w.claimImport(automation.SensitiveImportID)
 	autoLog := log
 	if w.log != nil {
 		autoLog = w.log.With("component", "automation")
@@ -198,13 +155,7 @@ func (w *wiring) sensitiveValues(ctx context.Context, st *automation.Store, sens
 	st.SensitiveInTables(w.database, sens, autoLog)
 	mctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	moved, _, err := automation.MoveSensitive(mctx, w.database, sens, log)
-	if err == nil {
-		// The record that it was done, with how many records the first move
-		// changed; every start still looks, and finds nothing to move.
-		_, err = w.database.ImportOnce(mctx, automation.SensitiveImportID, "tables", func(context.Context, pgx.Tx) (int, error) { return moved, nil })
-	}
-	if err != nil {
+	if _, _, err := automation.MoveSensitive(mctx, w.database, sens, log); err != nil {
 		log.Warn("moving Automation's sensitive values out of the database into their Secrets is not finished; the next start tries again", "err", err)
 	}
 	// The two halves that do not go together, said once at the start: a

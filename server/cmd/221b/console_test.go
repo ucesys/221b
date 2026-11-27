@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -41,8 +40,8 @@ import (
 )
 
 // The whole console under test: serve is run as main runs it, against the
-// simulated API server, which keeps the console's ConfigMaps and Secrets
-// as a cluster does, and a PostgreSQL behind a relay the test can take
+// simulated API server, which keeps the console's Secrets as a cluster
+// does, and a PostgreSQL behind a relay the test can take
 // away (dbtest.Away). The tests of a running console that loses its
 // database use it (away_test.go, text_test.go), and so do the tests here:
 // a console never starts without its database (DB-02).
@@ -72,26 +71,10 @@ type simCluster struct {
 	writes []write
 }
 
-// newSimCluster starts a simulated API server with the chart's ConfigMaps,
-// holding in them what preload gives (ConfigMap name without the release's
-// prefix to its keys).
-func newSimCluster(t *testing.T, preload map[string]map[string]string) *simCluster {
+// newSimCluster starts a simulated API server.
+func newSimCluster(t *testing.T) *simCluster {
 	t.Helper()
-	return newSimClusterWith(t, preload, nil)
-}
-
-// newSimClusterWith is newSimCluster with ConfigMaps of its own beside the
-// chart's.
-func newSimClusterWith(t *testing.T, preload map[string]map[string]string, objects []sim.SeedObject) *simCluster {
-	t.Helper()
-	s := sim.New(sim.Options{Nodes: 3, Pods: 12, SettingsConfigMap: simNamespace + "/" + simRelease,
-		Preload: func(name string) (map[string]map[string]string, []sim.SeedObject) {
-			out := map[string]map[string]string{}
-			for suffix, data := range preload {
-				out[name+suffix] = data
-			}
-			return out, objects
-		}})
+	s := sim.New(sim.Options{Nodes: 3, Pods: 12})
 	c := &simCluster{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
@@ -174,21 +157,27 @@ func changed(before, after map[string]string, but ...string) []string {
 	return out
 }
 
-// beforeTheMove fills the cluster as a console from before Phase 13's
-// second iteration left it, through that console's own stores: a
-// connection, an application, two credentials, each whole in its Secret,
-// and settings in their ConfigMaps (given to newSimCluster).
-func (c *simCluster) beforeTheMove(t *testing.T) {
+// withRecords fills the database at cfg, migrated first, and the cluster
+// with what a console of this release keeps, through its own stores: a
+// connection, whose credential is in its Secret, an application, whose
+// values are in its, two credentials, whose secrets are in theirs, and
+// Getting started's dismissed steps.
+func (c *simCluster) withRecords(t *testing.T, cfg db.Config) {
 	t.Helper()
 	ctx := context.Background()
+	d := dbtest.OpenConfig(t, cfg)
+	if _, err := d.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
 	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 	labels := map[string]string{"app.kubernetes.io/name": "221b", "app.kubernetes.io/instance": simRelease, "app.kubernetes.io/managed-by": "221b"}
-	conns, err := clusters.NewSecretStore(c.cfg, simNamespace, simRelease, labels)
+	quiet := slog.New(slog.DiscardHandler)
+	ss, err := clusters.NewSecretStore(c.cfg, simNamespace, simRelease, labels)
 	if err != nil {
 		t.Fatal(err)
 	}
 	staging := clusters.Spec{ID: "staging", Name: "Staging", Env: "staging", Server: "https://127.0.0.1:1", CA: "system", Auth: "token", Mode: "read", Added: at, Updated: at}
-	if err := conns.Save(ctx, staging, &clusters.Credential{Token: secretToken}); err != nil {
+	if err := clusters.NewPGStore(d, ss, quiet).Save(ctx, staging, &clusters.Credential{Token: secretToken}); err != nil {
 		t.Fatal(err)
 	}
 	as, err := apps.NewSecretStore(c.cfg, simNamespace, simRelease)
@@ -197,30 +186,20 @@ func (c *simCluster) beforeTheMove(t *testing.T) {
 	}
 	shop := apps.Record{Cluster: "local", Namespace: "web", Name: "shop", Source: apps.Source{Repo: "https://github.com/ucesys/shop", Ref: "main", RefKind: apps.RefBranch},
 		Values: "db:\n  password: " + secretValues + "\n", Params: []string{"image.tag=1"}, Created: at, Updated: at}
-	if err := as.Save(ctx, shop, nil); err != nil {
+	if err := apps.NewPGStore(d, as, quiet).Save(ctx, shop, nil); err != nil {
 		t.Fatal(err)
 	}
 	sk, err := kube.NewSecretKey(c.cfg, simNamespace, simRelease+"-credentials", labels)
 	if err != nil {
 		t.Fatal(err)
 	}
-	creds := credentials.New(credentials.Options{Secrets: sk})
+	creds := credentials.New(credentials.Options{Secrets: sk, Repo: credentials.NewPGRepo(d)})
 	for _, name := range []string{"GitHub", "Mirror"} {
 		if _, err := creds.Create(ctx, credentials.Credential{Name: name, Kind: credentials.KindToken, Endpoint: "https://github.com/ucesys"}, credentials.Secret{Token: secretCred + name}, "ann"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// The list as a release before 0.13 kept it: under "index".
-	list, err := creds.List(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, _ := json.Marshal(map[string]any{"credentials": list})
-	_, version, _, err := sk.LoadKey(ctx, "index")
-	if err == nil {
-		err = sk.SaveKeyIf(ctx, "index", b, version)
-	}
-	if err != nil {
+	if _, err := db.NewScopeKV(d, map[string]string{"setup.json": "setup"}).SaveKey(ctx, "setup.json", []byte(`{"dismissed":["backup"]}`), ""); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -546,7 +525,7 @@ func TestAConsoleGivenNoDatabaseDoesNotStart(t *testing.T) {
 // would have no Secrets, and nothing is kept in memory in their place.
 func TestAConsoleNotToldItsReleaseDoesNotStart(t *testing.T) {
 	direct := dbtest.Config(t)
-	c := newSimCluster(t, nil)
+	c := newSimCluster(t)
 	con := c.start(t, consoleOptions{database: &direct, args: []string{"-release-namespace", "", "-release-fullname", ""}})
 	if con.url != "" {
 		t.Fatal("a console with no release listens")
@@ -567,8 +546,7 @@ func TestAConsoleNeverStartsWithoutItsDatabase(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			cfg, direct, _ := awayDatabase(t, hang)
-			c := newSimCluster(t, map[string]map[string]string{"": {"setup.json": `{"dismissed":["backup"]}`}})
-			c.beforeTheMove(t)
+			c := newSimCluster(t)
 			before := c.records(t)
 			c.written()
 			// The console is told where to listen, so that the test can ask
@@ -634,16 +612,15 @@ func TestAConsoleNeverStartsWithoutItsDatabase(t *testing.T) {
 }
 
 // The start that follows one that gave up is a first start (DB-02): once
-// the database answers, the schema's steps, the copies and the removals
-// run, each once; a person signs in with a stored session and finds the
-// records that were copied; and no secret is in the database or the log.
+// the database answers, the schema's steps run, once; a person signs in
+// with a stored session; and no secret is in the database or the log.
+// Nothing is copied from anywhere (DB-100).
 func TestTheStartAfterOneThatGaveUpIsAFirstStart(t *testing.T) {
 	cfg, direct, back := awayDatabase(t, false)
 	if direct == nil {
 		t.Skipf("no PostgreSQL to test against: set %s=host:port", dbtest.Env)
 	}
-	c := newSimCluster(t, map[string]map[string]string{"": {"setup.json": `{"dismissed":["backup"]}`}})
-	c.beforeTheMove(t)
+	c := newSimCluster(t)
 	before := c.records(t)
 	const wait = 2 * time.Second
 	gaveUp(t, c.start(t, consoleOptions{database: &cfg, wait: wait}), wait)
@@ -662,16 +639,8 @@ func TestTheStartAfterOneThatGaveUpIsAFirstStart(t *testing.T) {
 	if !again.w.database.Health().Available {
 		t.Fatal("the start that followed is not a start with the database")
 	}
-	log := again.logs.String()
-	for _, line := range []string{
-		`msg="copied a record set from its Secret into the database; the secrets stay in the Secret" component=database records="the cluster connections" count=1`,
-		`msg="copied a record set from its Secret into the database; the secrets stay in the Secret" component=database records="the applications" count=1`,
-		`msg="copied a record set from its Secret into the database; the secrets stay in the Secret" component=database records="the credentials' list" count=2`,
-		`msg="copied settings from their ConfigMap into the database" component=database keys=[setup.json]`,
-	} {
-		if n := strings.Count(log, line); n != 1 {
-			t.Errorf("the log has %q %d times, want once:\n%s", line, n, log)
-		}
+	if log := again.logs.String(); strings.Contains(log, "copied") {
+		t.Errorf("the first start copied something:\n%s", log)
 	}
 	b := browser()
 	stored := again.signIn(b)
@@ -687,20 +656,14 @@ func TestTheStartAfterOneThatGaveUpIsAFirstStart(t *testing.T) {
 	if code, body, _ := again.get(http.DefaultClient, "/metrics"); code != http.StatusOK || metric(body, "b221_database_up") != "1" || strings.Contains(body, "b221_database_started_without") {
 		t.Errorf("/metrics: %d, b221_database_up %q", code, metric(body, "b221_database_up"))
 	}
-	if code, body, _ := again.get(b, "/api/v1/credentials"); code != http.StatusOK || !strings.Contains(body, "GitHub") || !strings.Contains(body, "Mirror") {
-		t.Errorf("the credentials after the copy: %d %s", code, body)
-	}
-	if code, body, _ := again.get(b, "/api/v1/clusters"); code != http.StatusOK || !strings.Contains(body, `"id":"staging"`) {
-		t.Errorf("the connections after the copy: %d %s", code, body)
-	}
 	settled(t, c, *direct)
 	if err := again.stop(); err != nil {
 		t.Errorf("stopping: %v", err)
 	}
 	noSecretIn(t, again, stored, c.sessionKey(t))
 	got := counts(tables(t, *direct))
-	if got["schema_migrations"] == "0" || got["clusters"] == "0" || got["credentials"] != "2" || got["applications"] != "1" || got["auth_sessions"] != "1" {
-		t.Errorf("the rows after the copies: %v", got)
+	if got["schema_migrations"] == "0" || got["imports"] != "0" || got["credentials"] != "0" || got["auth_sessions"] != "1" {
+		t.Errorf("the rows after the first start: %v", got)
 	}
 	for _, secret := range []string{secretToken, secretValues, secretCred} {
 		if held := holdingText(t, *direct, secret); len(held) > 0 {
@@ -739,20 +702,20 @@ func holdingText(t *testing.T, cfg db.Config, text string) map[string]int {
 }
 
 // unchangedByAStart are tables whose rows a start never changes: the
-// record of what was copied and applied, and the record sets the copies
-// made.
+// record of what 0.13 copied and of the steps applied, and record sets
+// that only people change.
 var unchangedByAStart = []string{"imports", "schema_migrations", "clusters", "credentials", "applications", "application_commands", "settings", "repositories"}
 
 // With a database that already holds the console's records, a start that
 // gives up because it is away changes nothing: every table is as it was,
-// and so is every ConfigMap and Secret. The start that follows, when the
-// database is back, copies nothing again and keeps what was saved.
+// and so is every Secret. The start that follows, when the database is
+// back, keeps what was saved.
 func TestAStartThatGaveUpLeavesTheRecordsAsTheyWere(t *testing.T) {
 	direct := dbtest.Config(t)
 	away, cfg := dbtest.NewAway(t, direct)
-	c := newSimCluster(t, map[string]map[string]string{"": {"setup.json": `{"dismissed":["backup"]}`}})
-	c.beforeTheMove(t)
-	// The first start, with the database: everything is copied.
+	c := newSimCluster(t)
+	c.withRecords(t, direct)
+	// The first start, with the database.
 	first := c.start(t, consoleOptions{database: &cfg})
 	if first.url == "" {
 		t.Fatalf("the console did not start: %v\n%s", first.stopped(time.Second), first.logs.String())
@@ -772,8 +735,8 @@ func TestAStartThatGaveUpLeavesTheRecordsAsTheyWere(t *testing.T) {
 		t.Fatal(err)
 	}
 	held, records := tables(t, direct), c.records(t)
-	if held["credentials"] == "" || strings.HasPrefix(held["credentials"], "0 ") || strings.HasPrefix(held["imports"], "0 ") {
-		t.Fatalf("the first start copied nothing: %v", held)
+	if held["credentials"] == "" || !strings.HasPrefix(held["credentials"], "2 ") || strings.HasPrefix(held["clusters"], "0 ") {
+		t.Fatalf("the first start kept other records: %v", held)
 	}
 
 	// The database goes away, and the console is started: it gives up.
@@ -796,8 +759,8 @@ func TestAStartThatGaveUpLeavesTheRecordsAsTheyWere(t *testing.T) {
 	if got := again.w.shared.Current().Settings.RefreshSeconds; got != 9 {
 		t.Errorf("the saved settings read %d seconds after the restart, want 9", got)
 	}
-	if log := again.logs.String(); strings.Contains(log, "copied a record set") || strings.Contains(log, "copied settings") || strings.Contains(log, "copied records") {
-		t.Errorf("the start that followed copied something again:\n%s", log)
+	if log := again.logs.String(); strings.Contains(log, "copied") {
+		t.Errorf("the start that followed copied something:\n%s", log)
 	}
 	settled(t, c, direct)
 	if err := again.stop(); err != nil {
@@ -826,8 +789,8 @@ func TestAStartThatGaveUpLeavesTheRecordsAsTheyWere(t *testing.T) {
 func TestAReplicaWithItsDatabaseIsUnaffectedByOneThatDoesNotStart(t *testing.T) {
 	direct := dbtest.Config(t)
 	away, relayed := dbtest.NewAway(t, direct)
-	c := newSimCluster(t, nil)
-	c.beforeTheMove(t)
+	c := newSimCluster(t)
+	c.withRecords(t, direct)
 	// The first replica reaches the database directly; the second through
 	// a relay that is cut: the database is away for that one alone.
 	with := c.start(t, consoleOptions{database: &direct})

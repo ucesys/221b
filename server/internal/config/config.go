@@ -37,15 +37,19 @@ type Config struct {
 	// ReleaseNamespace and ReleaseFullname name the Helm release that runs
 	// the console: its namespace (the pod's own, from the downward API)
 	// and the chart's fullname, which every object the chart makes is
-	// named after. The ConfigMaps a release before 0.13 kept its records
-	// in, the one-time copies' source and nothing else (DB-69, DB-72), are
-	// always <namespace>/<fullname>-<what> (<fullname> for the settings,
-	// <fullname>-case-<n> for each case), worked out from these two in one
-	// place (sourceRef in cmd/221b) since November 21, 2026, when the
-	// owner dropped the flags that named each. Both empty: nothing to copy
-	// (a console run by hand).
+	// named after. The ConfigMaps and Secrets a release before 0.13 kept
+	// its records in, which a start looks for and refuses to start beside
+	// when the database holds no copy of them (DB-100), are named after
+	// these two too (<namespace>/<fullname>-<what>, before.go in
+	// cmd/221b): no flag names one (the owner, November 21, 2026).
 	ReleaseNamespace string
 	ReleaseFullname  string
+	// SeedSampleCases fills a database that holds no case with the
+	// simulator's sample cases, runs, known issue and exception
+	// (casework.MakeSeed), for development and the browser tests: what the
+	// simulator's ConfigMaps of before held until 0.14.0. The chart never
+	// sets it.
+	SeedSampleCases bool
 	// Database is the PostgreSQL the console keeps its records in (Phase
 	// 13, DB-01): the chart's bundled one or one the operator runs. It is
 	// the only store (DB-69): a console with no host does not start.
@@ -259,8 +263,9 @@ func Parse(args []string) (Config, error) {
 	fs.DurationVar(&c.Database.Poll, "db-poll-interval", envDuration("DB_POLL_INTERVAL", db.DefaultPoll), "how often a replica looks for changes other replicas made, besides being told")
 	// The release that runs the console, which names every ConfigMap of
 	// before (DB-72): the chart passes its namespace and fullname.
-	fs.StringVar(&c.ReleaseNamespace, "release-namespace", env("POD_NAMESPACE", ""), "namespace of the Helm release that runs the console, its own (the chart passes the pod's); with -release-fullname it names the ConfigMaps a release before 0.13 kept its records in, <namespace>/<fullname>-<what>, copied into the database once and deleted (empty: nothing to copy)")
-	fs.StringVar(&c.ReleaseFullname, "release-fullname", env("RELEASE_FULLNAME", ""), "the chart's fullname of the release that runs the console, which the objects the chart made are named after (empty: nothing to copy)")
+	fs.StringVar(&c.ReleaseNamespace, "release-namespace", env("POD_NAMESPACE", ""), "namespace of the Helm release that runs the console, its own (the chart passes the pod's); with -release-fullname it names the Secrets the console keeps its secrets in, and the ConfigMaps and Secrets a release before 0.13 kept its records in, which it refuses to start beside unless 0.13 copied them")
+	fs.StringVar(&c.ReleaseFullname, "release-fullname", env("RELEASE_FULLNAME", ""), "the chart's fullname of the release that runs the console, which the objects the chart made are named after")
+	fs.BoolVar(&c.SeedSampleCases, "seed-sample-cases", envBool("SEED_SAMPLE_CASES", false), "fill a database that holds no case with sample cases, runs, a known issue and an exception, for development and the browser tests (never in a release)")
 	fs.BoolVar(&c.Automation, "automation", envBool("AUTOMATION", true), "offer Automation: scripts run on paired nodes over SSH (needs the toolbox's SSH on)")
 	fs.StringVar(&c.AgentsDir, "agents-dir", env("AGENTS_DIR", ""), "directory of the chart's baseline house instructions for the AI agents, one <agent>.md each (empty: none)")
 	fs.BoolVar(&c.Issues, "issues", envBool("ISSUES", true), "offer the issue service: the report page at /report and its API at /api/issues/v1/")

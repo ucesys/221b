@@ -42,21 +42,8 @@ func (w *wiring) wireCredentials(ctx context.Context) error {
 }
 
 // credentialsList is where the credentials' list is kept: the database's
-// rows (DB-60), when the secrets are kept in a Secret. What the Secret of
-// a release before 0.13 held under "index" is copied once and then leaves
-// it (DB-61); the secrets stay there, untouched.
-//
-// The secrets are always in their Secret (DB-97).
+// rows (DB-60); the secrets are always in their Secret (DB-97).
 func (w *wiring) credentialsList(ctx context.Context, secrets credentials.SecretStore) credentials.Repo {
-	w.moveFromSecrets(ctx, credentials.ListImportID, "the credentials' list",
-		func(ctx context.Context) (int, error) { return credentials.CopyList(ctx, w.database, secrets) },
-		func(ctx context.Context) (int, error) {
-			removed, err := credentials.RemoveList(ctx, secrets)
-			if removed {
-				return 1, err
-			}
-			return 0, err
-		})
 	list := credentials.NewPGRepo(w.database)
 	// The two halves that do not go together, said once at the start: a
 	// database restored to an earlier time, or a write cut short. Nothing

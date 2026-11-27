@@ -159,9 +159,11 @@ DEV_DB_FLAGS = -db-host $${dbaddr%:*} -db-port $${dbaddr\#\#*:} -db-user postgre
 # The records are in that database; the connections' credentials and the
 # other secrets are Secrets of the simulated cluster, in the namespace
 # 221b (P3-07), named after the release the console is told it is
-# (DB-97). The simulator serves the ConfigMaps of a release before 0.13,
-# empty: the first start copies nothing from them and deletes them.
-SIM_STORE = -release-namespace 221b -release-fullname k8s-console-221b
+# (DB-97). The console writes the sample cases, runs, known issue and
+# exception into a database that holds no case (-seed-sample-cases), for
+# a first look and the browser tests: the simulator serves no ConfigMap of
+# a release before 0.13, which 0.14.0 would refuse to start beside (DB-100).
+SIM_STORE = -release-namespace 221b -release-fullname k8s-console-221b -seed-sample-cases
 
 # Sherlock (Phase 5) talks to the simulator's fake Claude API; an
 # administrator turns it on in Settings with any key of the right shape.

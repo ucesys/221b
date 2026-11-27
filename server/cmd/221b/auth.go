@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/ucesys/221b/server/internal/access"
-	"github.com/ucesys/221b/server/internal/audit"
 	"github.com/ucesys/221b/server/internal/auth"
 	"github.com/ucesys/221b/server/internal/kube"
 	"github.com/ucesys/221b/server/internal/ldap"
@@ -184,20 +183,8 @@ func (w *wiring) wireAuth(ctx context.Context) error {
 	}
 	{
 		ns, prefix, _ := strings.Cut(cfg.ConnectionsSecrets, "/")
-		// The copy's source and nothing else: the session Secrets of a
-		// release before 0.13 are read once more, for the copy, and
-		// emptied; they are not watched, and none is made from here on.
-		// They are copied with sign-in off too (decided by the owner on
-		// November 21, 2026: what a release before kept is copied and
-		// leaves where it was whatever is on), and then nothing reads the
-		// rows until sign-in is turned on.
-		before, err := kube.NewSessionStore(w.restCfg, ns, prefix, map[string]string{"app.kubernetes.io/name": "221b", "app.kubernetes.io/instance": prefix, "app.kubernetes.io/managed-by": "221b"})
-		if err != nil {
-			return err
-		}
-		store := w.sessionsInDatabase(ctx, before)
 		if w.authCfg.Mode != auth.ModeNone {
-			w.authCfg.SessionStore = store
+			w.authCfg.SessionStore = auth.NewPGSessions(w.database, nil)
 			w.inDatabase = append(w.inDatabase, "identity")
 			inDatabase = true
 			// The key that signs a session made while the session store is
@@ -239,163 +226,9 @@ func (w *wiring) wireAuth(ctx context.Context) error {
 	return nil
 }
 
-// sessionSecrets is what is still done with the session Secrets once the
-// sessions are rows: they are read for the copy, and emptied after it.
-type sessionSecrets interface {
-	All(ctx context.Context) (map[string][]byte, error)
-	Empty(ctx context.Context, key string) (bool, error)
-	DeleteEmpty(ctx context.Context) (int, error)
-}
-
-// sessionsInDatabase keeps the sign-in sessions in the database (DB-66),
-// and moves there the ones their Secrets hold: copied once, so whoever is
-// signed in stays signed in across the upgrade, and then taken out of the
-// Secrets, which are left with no keys (no Secret is deleted because a
-// record set moved, DB-61). Emptying is not tidying: a session's Secret
-// left whole would let a console from before the move take up a session
-// that was ended since. Only what the copy took, or what has expired, is
-// emptied (auth.SessionsToEmpty); a copy that fails empties nothing and
-// does not stop the start; an emptying that fails is tried again every
-// minute (startAuth) and at the next start.
-func (w *wiring) sessionsInDatabase(ctx context.Context, secrets sessionSecrets) auth.SharedStore {
-	idle := w.authCfg.SessionIdle
-	if idle <= 0 {
-		idle = 8 * time.Hour
-	}
-	empty := func(ctx context.Context) (int, error) {
-		recs, err := secrets.All(ctx)
-		if err != nil {
-			return 0, err
-		}
-		// First, before anything is emptied: a console without the
-		// database ran since the copy (a rollback, and now the roll
-		// forward) when a Secret holds a session it started; the sessions
-		// from before the rollback are then ended (answer 2 of the owner,
-		// November 20, 2026). An error empties nothing, so the sign is
-		// there at the next try.
-		if err := w.endAfterRollback(ctx, recs); err != nil {
-			return 0, err
-		}
-		keys, err := auth.SessionsToEmpty(ctx, w.database, recs, idle, time.Now())
-		if err != nil {
-			return 0, err
-		}
-		n := 0
-		var first error
-		defer func() {
-			// Then the Secrets left with no data are deleted (answer 1 of the
-			// owner, November 20, 2026): the one exception to DB-61. Only
-			// once the copy is recorded, which is when this runs.
-			gone, err := secrets.DeleteEmpty(ctx)
-			if gone > 0 {
-				w.dbLog().Info("deleted the empty session Secrets the move left: the sessions are rows of the database", "count", gone)
-			}
-			if err != nil {
-				w.dbLog().Warn("deleting the empty session Secrets failed; the next start tries again", "err", err)
-			}
-		}()
-		for _, key := range keys {
-			emptied, err := secrets.Empty(ctx, key)
-			if err != nil {
-				if first == nil {
-					first = err
-				}
-				if ctx.Err() != nil {
-					break
-				}
-				continue
-			}
-			if emptied {
-				n++
-			}
-		}
-		return n, first
-	}
-	const what = "the sign-in sessions"
-	failed := w.moveSessions(ctx, auth.SessionsImportID, what,
-		func(ctx context.Context) (int, error) {
-			return auth.CopySessions(ctx, w.database, secrets.All, idle, time.Now())
-		}, empty)
-	if failed {
-		w.sessionsLeft = func(ctx context.Context) bool {
-			// Failed until the emptying has run and gone through: a try
-			// that never runs it (the database cannot say the copy was
-			// made) is not taken for done, so the retry goes on.
-			failed = true
-			w.removeCopiedFromSecrets(ctx, auth.SessionsImportID, what, func(ctx context.Context) (int, error) {
-				n, err := empty(ctx)
-				failed = err != nil
-				return n, err
-			})
-			return !failed
-		}
-	}
-	return auth.NewPGSessions(w.database, nil)
-}
-
-// moveSessions moves the sessions out of their Secrets (moveFromSecrets)
-// and says whether the emptying is still to be done: the copy is made (or
-// was before) and no emptying has gone through since. A start whose
-// emptying never ran (the database could not say the copy was made) is
-// not taken for done, so the retry is armed (cmd-221b#7); a copy that
-// failed arms none, and the next start tries the copy again.
-func (w *wiring) moveSessions(ctx context.Context, importID, what string, copy, empty func(ctx context.Context) (int, error)) bool {
-	left := false
-	w.moveFromSecrets(ctx, importID, what,
-		func(ctx context.Context) (int, error) {
-			n, err := copy(ctx)
-			left = err == nil
-			return n, err
-		},
-		func(ctx context.Context) (int, error) {
-			n, err := empty(ctx)
-			left = err != nil
-			return n, err
-		})
-	return left
-}
-
-// endAfterRollback ends every stored session when the session Secrets
-// show that a console without the database ran since the copy
-// (auth.EndAfterRollback), says so in one line of the log and one audit
-// event, and does nothing more for the same sign at a later start.
-func (w *wiring) endAfterRollback(ctx context.Context, recs map[string][]byte) error {
-	after, err := auth.EndAfterRollback(ctx, w.database, recs)
-	if err != nil || !after.Done {
-		return err
-	}
-	w.dbLog().Warn("a console without the database ran since the sessions were copied (a rollback): every session kept from before it is ended, and everyone signs in again",
-		"sessions_it_started", after.Signs, "sessions_ended", after.Ended)
-	if w.auditLog != nil {
-		w.auditLog.Record(audit.Event{Action: audit.ActionSessionsEnded, Who: audit.Who{Subject: "221b", Name: "the console"}, Target: "every session",
-			Detail:  fmt.Sprintf("a console without the database ran since the sessions were copied (%d sessions it started are in their Secrets): the %d sessions kept from before are ended, since a sign-out or a password reset made there did not reach them", after.Signs, after.Ended),
-			Outcome: audit.OutcomeOK})
-	}
-	return nil
-}
-
 // startAuth keeps the sessions and accounts shared with the other
 // replicas, and the directory, read.
 func (w *wiring) startAuth(ctx context.Context) {
-	if left := w.sessionsLeft; left != nil {
-		// Session Secrets that were copied and could not be emptied at the
-		// start: until they are, a console from before the move could take
-		// up a session ended since.
-		go func() {
-			t := time.NewTicker(time.Minute)
-			defer t.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-t.C:
-					if left(ctx) {
-						return
-					}
-				}
-			}
-		}()
-	}
 	// Accounts created, changed or removed through another replica take
 	// effect here within seconds.
 	go w.authSvc.RunAccounts(ctx, 5*time.Second)

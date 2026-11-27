@@ -132,7 +132,7 @@ func TestARunningConsoleDoesNotWaitForADatabaseThatIsAway(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			away, cfg, _, needles := plantedDatabase(t)
-			c := newSimCluster(t, nil)
+			c := newSimCluster(t)
 			con := c.start(t, consoleOptions{database: &cfg})
 			if con.url == "" {
 				t.Fatalf("the console did not start with its database: %v\n%s", con.stopped(time.Second), con.logs.String())

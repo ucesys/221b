@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/ucesys/221b/server/internal/ai"
-	"github.com/ucesys/221b/server/internal/db"
 	"github.com/ucesys/221b/server/internal/kube"
 	"github.com/ucesys/221b/server/internal/kv"
 	"github.com/ucesys/221b/server/internal/sherlock"
@@ -70,17 +69,13 @@ func (w *wiring) wireSherlock(ctx context.Context) error {
 		// Every key of the agents is rows of the database (DB-39, DB-40):
 		// the providers, the agents' settings, their instructions, their
 		// test cases and the pilots' answers.
-		moved: func(b kv.Backend) kv.Backend {
-			return w.inTables(ctx, b, func(d *db.DB) map[string]movedDoc {
-				return map[string]movedDoc{ai.ProvidersKey: ai.NewProvidersPG(d), ai.AgentsKey: ai.NewAgentsPG(d), ai.PromptsKey: ai.NewPromptsPG(d),
-					ai.TestsKey: ai.NewTestsPG(d), ai.PilotKey: ai.NewPilotPG(d)}
-			})
+		moved: func() kv.Backend {
+			d := w.database
+			return keptIn(map[string]kv.Backend{ai.ProvidersKey: ai.NewProvidersPG(d), ai.AgentsKey: ai.NewAgentsPG(d), ai.PromptsKey: ai.NewPromptsPG(d),
+				ai.TestsKey: ai.NewTestsPG(d), ai.PilotKey: ai.NewPilotPG(d)})
 		}})
 	if err != nil {
 		return err
-	}
-	if aiSvc.stored != nil {
-		w.stored = append(w.stored, aiSvc.stored)
 	}
 	// Mycroft's knowledge answers ask_knowledge (Phase 12), with the open
 	// known issues it matches (CF-43), the active fixes (CF-52) and, for
