@@ -1,6 +1,7 @@
-import type { ReactNode, Ref, RefObject } from 'react'
+import { useEffect, useState, type ReactNode, type Ref, type RefObject } from 'react'
+import { copyText } from '../lib/clipboard'
 import { COLOR_NAMES, LABEL_KEY_RE, LABEL_VAL_RE, splitLabel } from '../lib/fleets'
-import { CloseIcon } from './Icons'
+import { CheckIcon, CloseIcon, CopyIcon } from './Icons'
 
 /**
  * The drawer of a fleet (owner-20): the fleet editor's, and the picked
@@ -166,5 +167,43 @@ export function FleetFields({
       </div>
       {children}
     </section>
+  )
+}
+
+/**
+ * Commands to run, with a small copy icon in the box's top right corner
+ * (owner-21), as the other code boxes of 221B have it: "Copy the
+ * commands", and "Copied" for a moment after a click.
+ */
+export function CommandBox({ commands, testId }: { commands: string[]; testId: string }) {
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const t = window.setTimeout(() => setCopied(false), 1500)
+    return () => window.clearTimeout(t)
+  }, [copied])
+  const label = copied ? 'Copied' : 'Copy the commands'
+  return (
+    <div style={{ position: 'relative' }}>
+      <pre
+        className="rk-mono"
+        data-testid={testId}
+        style={{ margin: 0, padding: '10px 40px 10px 12px', fontSize: 12, background: 'var(--surface2)', border: '1px solid var(--line)', borderRadius: 8, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
+      >
+        {commands.join('\n')}
+      </pre>
+      <button
+        type="button"
+        className="rk-icon-btn"
+        aria-label={label}
+        title={label}
+        style={{ position: 'absolute', top: 4, right: 4 }}
+        onClick={() => void copyText(commands.join('\n')).then((ok) => ok && setCopied(true))}
+        data-copied={copied || undefined}
+        data-testid={`${testId}-copy`}
+      >
+        {copied ? <CheckIcon /> : <CopyIcon />}
+      </button>
+    </div>
   )
 }

@@ -139,6 +139,7 @@ The objects that are not the chart's (connections, accounts, Sherlock's key, ses
 
 - **The fleet editor can change the fleet's nodes** (owner-11): its *Fleet labels* and *Fleet taints* replace the old requirement sections, and their **Add new** and **Remove from nodes** put a label or taint on every node of the fleet, or take it off, in Kubernetes. Nothing changes until a Watson card is approved, and it runs as the approver, with their Kubernetes rights (patching nodes, which Cordon already needs: the chart's RBAC is unchanged). Picking a label or taint, Enter on one typed, and **Remove from filter** change only the fleet, as before. Nothing is migrated; a rollback to 0.13.2 keeps the fleets as saved.
 - **The picked nodes' fleet drawer looks like the fleet editor** (owner-20): *New fleet…*, *Add to a fleet…* and *Remove from a fleet…* on the bar over picked nodes open a drawer at the right, as the fleet editor does, rather than a dialog in the middle; a new fleet from them also takes a Description, a Colour and a Deploy label there. Nothing is migrated.
+- **Copy in the picked nodes' fleet drawer is an icon** (owner-21): the command box has a small copy icon in its top right corner in place of the footer's *Copy* button, and the note under the commands that Watson makes a card for each is gone. Nothing is migrated.
 
 ## 0.13.2 (2026-11-25)
 

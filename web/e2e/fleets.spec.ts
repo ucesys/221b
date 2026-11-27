@@ -324,6 +324,7 @@ test('picked nodes make a list of nodes, kept in 221B, or a fleet of labels chan
     await dlg.getByTestId('fleet-nodes-name').fill('E2E labelled')
     await dlg.getByTestId('fleet-nodes-own').check()
     await expect(dlg).toContainText('e2e.221b/picked=yes')
+    await expect(dlg).toContainText('Every node gets a new label')
     await dlg.getByTestId('fleet-nodes-go').click()
     const labelled = row(page, 'e2e-labelled')
     await expect(labelled.getByTestId('fleet-count')).toHaveText('2', { timeout: 5_000 })
@@ -335,8 +336,12 @@ test('picked nodes make a list of nodes, kept in 221B, or a fleet of labels chan
     await dlg.getByTestId('fleet-nodes-fleet').selectOption('e2e-labelled')
     const leave = `kubectl label nodes ${b.node} e2e.221b/picked-`
     await expect(dlg.getByTestId('fleet-nodes-commands')).toHaveText(leave)
+    // Copy is a small icon in the command box (owner-21), and the Watson note is gone.
+    await expect(dlg.getByTestId('fleet-nodes-commands-copy')).toHaveAttribute('title', 'Copy the commands')
+    await expect(dlg.getByTestId('fleet-drawer-foot').getByRole('button', { name: 'Copy', exact: true })).toHaveCount(0)
     // Once Watson is on here, the dialog hands it the commands rather than copying them.
     await expect(dlg.getByTestId('fleet-nodes-go')).toHaveText('Send to Watson', { timeout: 15_000 })
+    await expect(dlg).not.toContainText('Watson makes a card for each command')
     await dlg.getByTestId('fleet-nodes-go').click()
     await approve(leave)
     await expect(labelled.getByTestId('fleet-count')).toHaveText('1', { timeout: 30_000 })

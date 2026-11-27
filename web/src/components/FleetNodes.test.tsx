@@ -5,6 +5,8 @@ import { FleetEditor } from './FleetEditor'
 import { FleetNodes, type FleetNodesMode } from './FleetNodes'
 import { WatsonContext, type WatsonApi } from './Watson'
 
+vi.mock('../lib/clipboard', () => ({ copyText: vi.fn(async () => true) }))
+
 const node = (name: string, labels: Record<string, string> = {}) => ({ name, labels, taints: [] }) as unknown as NodeRow
 const [a, b, c] = [node('a', { pool: 'db' }), node('b', { pool: 'db' }), node('c')]
 const gpu: Fleet = { id: 'gpu', name: 'GPU', color: 1, labels: ['pool=gpu'], taints: [] }
@@ -70,5 +72,65 @@ describe('the picked nodes’ drawer looks like the fleet editor (owner-20)', ()
     fireEvent.change(screen.getByTestId('fleet-nodes-deploy'), { target: { value: 'fleet' } })
     expect(screen.getByTestId('fleet-nodes-problem').textContent).toContain('The deploy label is key=value')
     expect((screen.getByTestId('fleet-nodes-go') as HTMLButtonElement).disabled).toBe(true)
+  })
+})
+
+describe('the picked nodes’ choices and commands, tidied (owner-21)', () => {
+  const dbs: Fleet = { id: 'dbs', name: 'DBs', color: 2, labels: ['pool=db'], taints: [] }
+
+  it('put each choice’s title beside its radio, and what more it has under the title', () => {
+    drawer('new')
+    for (const id of ['fleet-nodes-list', 'fleet-nodes-own', 'fleet-nodes-newlabel']) {
+      const label = screen.getByTestId(id).closest('label')!
+      expect(label.style.display, id).toBe('grid')
+      const [radio, title, under] = [...label.children] as HTMLElement[]
+      expect(radio!.getAttribute('data-testid')).toBe(id)
+      expect(title!.textContent).not.toBe('')
+      expect(under!.style.gridColumn, id).toBe('2')
+    }
+    expect(screen.getByTestId('fleet-nodes-list').closest('label')!.children[2]!.textContent).toContain('Nothing changes in the cluster.')
+  })
+
+  it('call the third one “Every node gets a new label”, its key = value on one line', () => {
+    drawer('new')
+    expect(screen.getByTestId('fleet-nodes').textContent).toContain('Every node gets a new label')
+    expect(screen.getByTestId('fleet-nodes').textContent).not.toContain('Every node with a new label, put on these')
+    const row = screen.getByTestId('fleet-nodes-newlabel-row')
+    expect(row.style.flexWrap).toBe('nowrap')
+    expect(row.contains(screen.getByTestId('fleet-nodes-key')) && row.contains(screen.getByTestId('fleet-nodes-value'))).toBe(true)
+    expect(row.textContent).toContain('=')
+  })
+
+  it('have a copy icon in the command box, not a Copy button, in all three modes', async () => {
+    for (const mode of ['new', 'add', 'remove'] as const) {
+      drawer(mode, {}, [dbs, gpu])
+      if (mode === 'new') {
+        fireEvent.change(screen.getByTestId('fleet-nodes-name'), { target: { value: 'Batch' } })
+        fireEvent.click(screen.getByTestId('fleet-nodes-newlabel'))
+      }
+      if (mode === 'add') fireEvent.change(screen.getByTestId('fleet-nodes-fleet'), { target: { value: 'gpu' } })
+      const box = screen.getByTestId('fleet-nodes-commands')
+      const icon = screen.getByTestId('fleet-nodes-commands-copy')
+      expect(box.parentElement!.contains(icon), mode).toBe(true)
+      expect(icon.style.position).toBe('absolute')
+      expect(icon.title).toBe('Copy the commands')
+      fireEvent.click(icon)
+      await waitFor(() => expect(icon.title).toBe('Copied'))
+      expect([...screen.getByTestId('fleet-drawer-foot').querySelectorAll('button')].map((x) => x.textContent)).not.toContain('Copy')
+      cleanup()
+    }
+  })
+
+  it('drop the Watson note where Watson runs, and name the copy icon where it does not', () => {
+    drawer('add')
+    expect(screen.getByTestId('fleet-nodes-commands')).toBeTruthy()
+    expect(screen.getByTestId('fleet-nodes').textContent).not.toContain('Watson makes a card for each command')
+    expect(screen.queryByTestId('fleet-nodes-watson')).toBeNull()
+    cleanup()
+    drawer('add', { readOnly: true, how: 'connect it read-write' })
+    expect(screen.getByTestId('fleet-nodes-watson').textContent).toBe('Watson changes nothing on this cluster: connect it read-write. Run the commands yourself; the copy icon copies them.')
+    cleanup()
+    drawer('add', { available: false })
+    expect(screen.getByTestId('fleet-nodes-watson').textContent).toBe('Watson is not on for this cluster. The copy icon copies the commands to run yourself.')
   })
 })

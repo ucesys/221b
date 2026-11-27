@@ -4,8 +4,7 @@ import { copyText } from '../lib/clipboard'
 import { has, isList, joinCommands, joinNotes, LABEL_KEY_RE, LABEL_VAL_RE, labelValueOf, leaveCommands, leaveNotes, listText, newId, nextColor, ownLabels, reqText, splitLabel } from '../lib/fleets'
 import { nWord } from '../lib/format'
 import { labelText } from '../lib/nodes'
-import { deployProblem, FleetDrawer, FleetFields } from './FleetDrawer'
-import { CopyIcon } from './Icons'
+import { CommandBox, deployProblem, FleetDrawer, FleetFields } from './FleetDrawer'
 import { Select } from './Select'
 import { useWatsonApi } from './Watson'
 
@@ -54,7 +53,6 @@ export function FleetNodes({ mode, nodes, all, fleets, rows, current, onClose, o
   const [valTouched, setValTouched] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [copied, setCopied] = useState(false)
   const first = useRef<HTMLInputElement>(null)
   useEffect(() => {
     first.current?.focus()
@@ -106,12 +104,6 @@ export function FleetNodes({ mode, nodes, all, fleets, rows, current, onClose, o
         ? `Adds ${nodes.length === 1 ? 'this node' : 'these nodes'} to the fleet “${fleet?.name}”.`
         : `Takes ${inIt.length === 1 ? 'this node' : 'these nodes'} out of the fleet “${fleet?.name}”.`
 
-  const copy = async () => {
-    if (await copyText(commands.join('\n'))) {
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    }
-  }
   const go = async () => {
     if (problem || !fleet) return
     setBusy(true)
@@ -163,12 +155,6 @@ export function FleetNodes({ mode, nodes, all, fleets, rows, current, onClose, o
       <button className="rk-btn" onClick={onClose} style={{ height: 34 }}>
         Cancel
       </button>
-      {commands.length > 0 && runs && (
-        <button className="rk-btn" onClick={() => void copy()} title="Copy the commands to run them yourself" style={{ height: 34 }}>
-          <CopyIcon />
-          {copied ? 'Copied' : 'Copy'}
-        </button>
-      )}
       {problem && (
         <span className="rk-t" data-tone="warn" style={{ fontSize: 12.5 }} data-testid="fleet-nodes-problem">
           {problem}
@@ -182,6 +168,11 @@ export function FleetNodes({ mode, nodes, all, fleets, rows, current, onClose, o
     </>
   )
   const card = { padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12 } as const
+  // A choice (owner-21): its radio, the title beside it on the first line, anything more under the title.
+  const choice = { display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr)', columnGap: 8, rowGap: 6, alignItems: 'start', fontSize: 12.5 } as const
+  const radio = { margin: '2px 0 0' }
+  const titleStyle = { lineHeight: 1.4 }
+  const under = { gridColumn: 2 }
 
   return (
     <FleetDrawer kindLine={title} title={mode === 'new' ? name.trim() || 'New fleet' : (fleet?.name ?? 'No fleet')} label={title} testId="fleet-nodes" mode={mode} closeLabel="Close" zIndex={50} footer={footer} onClose={onClose}>
@@ -206,47 +197,49 @@ export function FleetNodes({ mode, nodes, all, fleets, rows, current, onClose, o
               <legend className="rk-h" style={{ marginBottom: 10 }}>
                 The fleet is
               </legend>
-              <label style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '2px 8px', fontSize: 12.5 }}>
-                <input type="radio" name="fleet-how" checked={how === 'list'} onChange={() => setHow('list')} data-testid="fleet-nodes-list" />
-                <span>
-                  A list of {nodes.length === 1 ? 'this node' : 'these nodes'}, kept in 221B
-                  <span className="rk-fhint" style={{ display: 'block' }}>
-                    Nothing changes in the cluster. A node may be on any number of lists; a new node joins only when someone adds it.
-                  </span>
+              <label style={choice}>
+                <input type="radio" name="fleet-how" checked={how === 'list'} onChange={() => setHow('list')} style={radio} data-testid="fleet-nodes-list" />
+                <span style={titleStyle}>A list of {nodes.length === 1 ? 'this node' : 'these nodes'}, kept in 221B</span>
+                <span className="rk-fhint" style={under}>
+                  Nothing changes in the cluster. A node may be on any number of lists; a new node joins only when someone adds it.
                 </span>
               </label>
               {own.length > 0 && (
-                <label style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
-                  <input type="radio" name="fleet-how" checked={how === 'own'} onChange={() => setHow('own')} data-testid="fleet-nodes-own" />
-                  Every node with a label only these have:
-                  {own.length === 1 ? (
-                    <span className="rk-mono">{labelText(...splitLabel(own[0]!))}</span>
-                  ) : (
-                    <Select label="Label" value={ownPick} options={own.map((l): [string, string] => [l, l])} onChange={(v) => setOwnPick(v)} disabled={how !== 'own'} testId="fleet-nodes-own-pick" />
-                  )}
+                <label style={choice}>
+                  <input type="radio" name="fleet-how" checked={how === 'own'} onChange={() => setHow('own')} style={radio} data-testid="fleet-nodes-own" />
+                  <span style={titleStyle}>Every node with a label only these have</span>
+                  <span style={under}>
+                    {own.length === 1 ? (
+                      <span className="rk-mono">{labelText(...splitLabel(own[0]!))}</span>
+                    ) : (
+                      <Select label="Label" value={ownPick} options={own.map((l): [string, string] => [l, l])} onChange={(v) => setOwnPick(v)} disabled={how !== 'own'} testId="fleet-nodes-own-pick" />
+                    )}
+                  </span>
                 </label>
               )}
-              <label style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
-                <input type="radio" name="fleet-how" checked={how === 'new'} onChange={() => setHow('new')} data-testid="fleet-nodes-newlabel" />
-                Every node with a new label, put on these
-                <span className="rk-field" style={{ width: 150 }}>
-                  <span className="rk-sr">Label key</span>
-                  <input className="rk-mono" value={key} onChange={(e) => setKey(e.target.value)} onFocus={() => setHow('new')} aria-invalid={how === 'new' && keyBad} data-testid="fleet-nodes-key" />
-                </span>
-                =
-                <span className="rk-field" style={{ width: 170 }}>
-                  <span className="rk-sr">Label value</span>
-                  <input
-                    className="rk-mono"
-                    value={value}
-                    onChange={(e) => {
-                      setVal(e.target.value)
-                      setValTouched(true)
-                    }}
-                    onFocus={() => setHow('new')}
-                    aria-invalid={how === 'new' && valBad}
-                    data-testid="fleet-nodes-value"
-                  />
+              <label style={choice}>
+                <input type="radio" name="fleet-how" checked={how === 'new'} onChange={() => setHow('new')} style={radio} data-testid="fleet-nodes-newlabel" />
+                <span style={titleStyle}>Every node gets a new label</span>
+                <span style={{ ...under, display: 'flex', flexWrap: 'nowrap', alignItems: 'center', gap: 8, minWidth: 0 }} data-testid="fleet-nodes-newlabel-row">
+                  <span className="rk-field" style={{ flex: '0 1 150px', minWidth: 0 }}>
+                    <span className="rk-sr">Label key</span>
+                    <input className="rk-mono" value={key} onChange={(e) => setKey(e.target.value)} onFocus={() => setHow('new')} aria-invalid={how === 'new' && keyBad} data-testid="fleet-nodes-key" />
+                  </span>
+                  <span aria-hidden="true">=</span>
+                  <span className="rk-field" style={{ flex: '0 1 170px', minWidth: 0 }}>
+                    <span className="rk-sr">Label value</span>
+                    <input
+                      className="rk-mono"
+                      value={value}
+                      onChange={(e) => {
+                        setVal(e.target.value)
+                        setValTouched(true)
+                      }}
+                      onFocus={() => setHow('new')}
+                      aria-invalid={how === 'new' && valBad}
+                      data-testid="fleet-nodes-value"
+                    />
+                  </span>
                 </span>
               </label>
             </fieldset>
@@ -299,13 +292,7 @@ export function FleetNodes({ mode, nodes, all, fleets, rows, current, onClose, o
           {commands.length > 0 && (
             <>
               <h3 className="rk-h">{commands.length === 1 ? 'The command' : 'The commands'}</h3>
-              <pre
-                className="rk-mono"
-                data-testid="fleet-nodes-commands"
-                style={{ margin: 0, padding: '10px 12px', fontSize: 12, background: 'var(--surface2)', border: '1px solid var(--line)', borderRadius: 8, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
-              >
-                {commands.join('\n')}
-              </pre>
+              <CommandBox commands={commands} testId="fleet-nodes-commands" />
             </>
           )}
           {mode === 'new' && how === 'own' && !problem && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg2)' }}>No node changes: the fleet is saved in this console and takes these nodes at once.</p>}
@@ -316,13 +303,11 @@ export function FleetNodes({ mode, nodes, all, fleets, rows, current, onClose, o
               ))}
             </ul>
           )}
-          {commands.length > 0 && (
-            <p className="rk-fhint" style={{ margin: 0 }}>
-              {runs
-                ? 'Watson makes a card for each command, with what it changes and a dry run. Nothing changes until someone approves it. Fleets of labels and taints follow the nodes’ own, so the change shows here once it runs.'
-                : watson.available
-                  ? `Watson changes nothing on this cluster${watson.how ? `: ${watson.how}` : ''}. Run the commands yourself; the button copies them.`
-                  : `${watson.off?.text ?? 'Watson is not on for this cluster.'} The button copies the commands to run yourself.`}
+          {commands.length > 0 && !runs && (
+            <p className="rk-fhint" style={{ margin: 0 }} data-testid="fleet-nodes-watson">
+              {watson.available
+                ? `Watson changes nothing on this cluster${watson.how ? `: ${watson.how}` : ''}. Run the commands yourself; the copy icon copies them.`
+                : `${watson.off?.text ?? 'Watson is not on for this cluster.'} The copy icon copies the commands to run yourself.`}
             </p>
           )}
         </section>
