@@ -59,10 +59,6 @@ const (
 	// FoundKey holds what the runs found under each id: how many
 	// findings, runs and clusters, and for other.<slug> their titles.
 	FoundKey = "cases-rules-found.json"
-	// The most each held in the ConfigMap of before, for what reports on
-	// it until it is copied; FoundKey is bound by count since DB-80.
-	DefaultRulesBytes = 64 << 10
-	DefaultFoundBytes = 128 << 10
 )
 
 // The audit log's actions of the rules.

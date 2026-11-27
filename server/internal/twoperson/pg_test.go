@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/ucesys/221b/server/internal/db/dbtest"
-	"github.com/ucesys/221b/server/internal/kv"
 )
 
 // The store behaves the same over the database as over a ConfigMap: a
@@ -71,35 +70,5 @@ func TestRequestsInTheDatabase(t *testing.T) {
 	next, err := s.Add(ctx, Request{Kind: KindEnvironment, Cluster: "c2", From: "dev", To: "staging", By: bob})
 	if err != nil || next.ID <= super.ID {
 		t.Fatalf("the next number is %d after %d: %v", next.ID, super.ID, err)
-	}
-}
-
-// What the ConfigMap held is copied once, numbers and decisions included.
-func TestRequestsAreCopiedOnce(t *testing.T) {
-	ctx := context.Background()
-	cm := &kv.Memory{}
-	// PostgreSQL keeps a time to the microsecond.
-	old := New(cm, func() time.Time { return time.Date(2026, 11, 18, 9, 30, 0, 0, time.UTC) })
-	ann, bob := Who{Key: "a", Name: "Ann"}, Who{Key: "b", Name: "Bob"}
-	r1, _ := old.Add(ctx, Request{Kind: KindEnvironment, Cluster: "c1", From: "dev", To: "production", By: ann})
-	if _, err := old.Decide(ctx, r1.ID, false, "not now", bob, nil); err != nil {
-		t.Fatal(err)
-	}
-	r2, _ := old.Add(ctx, Request{Kind: KindSuperAdmin, User: "cy", Super: true, By: ann})
-	pg := NewPG(dbtest.Open(t))
-	if copied, err := pg.Import(ctx, cm, "test"); err != nil || !copied {
-		t.Fatalf("first copy: %v %v", copied, err)
-	}
-	if copied, err := pg.Import(ctx, cm, "test"); err != nil || copied {
-		t.Fatalf("second copy: %v %v", copied, err)
-	}
-	want, _ := old.List(ctx)
-	got, err := New(pg, nil).List(ctx)
-	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Fatalf("got  %+v\nwant %+v (%v)", got, want, err)
-	}
-	next, err := New(pg, nil).Add(ctx, Request{Kind: KindEnvironment, Cluster: "c9", From: "dev", To: "staging", By: bob})
-	if err != nil || next.ID <= r2.ID {
-		t.Fatalf("after the copy the next number is %d: %v", next.ID, err)
 	}
 }

@@ -223,10 +223,11 @@ func TestARefusedEditKeepsTheSecret(t *testing.T) {
 }
 
 // credentials#4: a secret is named "without a credential", and may be
-// removed, only once the list of before 0.13 is copied into the database
-// and has left the Secret; and a row with only its id (what an
-// application, a repository or a source names) names its secret too.
-func TestNoSecretIsUnnamedBeforeTheListIsCopied(t *testing.T) {
+// removed, only while the Secret holds no list of before 0.13 under its
+// index (a release with one does not start unless 0.13 copied it,
+// DB-100); and a row with only its id (what an application, a repository
+// or a source names) names its secret too.
+func TestNoSecretIsUnnamedWhileTheListOfBeforeIsInTheSecret(t *testing.T) {
 	d := dbtest.Open(t)
 	now, _ := ticking()
 	mem := &MemorySecret{}
@@ -234,30 +235,23 @@ func TestNoSecretIsUnnamedBeforeTheListIsCopied(t *testing.T) {
 	a := token(t, before, "GitHub", "https://github.com/org", SendAs{}, "fake-tok-a")
 	asBefore(t, before, mem)
 	s := New(Options{Secrets: mem, Repo: NewPGRepo(d), Now: now})
-	// The copy failed: nothing is unnamed, and nothing is removed.
+	// The list of before is in the Secret: nothing is unnamed, and nothing
+	// is removed.
 	if ids, err := s.UnnamedSecrets(ctx); err != nil || len(ids) != 0 {
-		t.Fatalf("before the copy, unnamed: %v %v", ids, err)
+		t.Fatalf("with the list of before, unnamed: %v %v", ids, err)
 	}
 	if noRow, _, err := Unmatched(ctx, s.o.Repo, mem); err != nil || len(noRow) != 0 {
-		t.Fatalf("before the copy, unmatched: %v %v", noRow, err)
+		t.Fatalf("with the list of before, unmatched: %v %v", noRow, err)
 	}
 	if err := s.RemoveUnnamedSecret(ctx, a.ID); !errors.Is(err, ErrInUse) {
-		t.Fatalf("removed before the copy: %v", err)
+		t.Fatalf("removed with the list of before: %v", err)
 	}
 	if _, _, found, _ := mem.LoadKey(ctx, secretKey(a.ID)); !found {
-		t.Fatal("the secret of a credential not copied yet was removed")
+		t.Fatal("the secret of a credential of the list of before was removed")
 	}
-	// Copied, but the list is still in the Secret: still nothing.
-	if _, err := CopyList(ctx, d, mem); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.o.Repo.Remove(ctx, a.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.RemoveUnnamedSecret(ctx, a.ID); !errors.Is(err, ErrInUse) {
-		t.Fatalf("removed while the list is in the Secret: %v", err)
-	}
-	if _, err := RemoveList(ctx, mem); err != nil {
+	// The list of before goes (0.13 took it out after its copy).
+	_, v, _, _ := mem.LoadKey(ctx, indexKey)
+	if err := mem.DeleteKeyIf(ctx, indexKey, v); err != nil {
 		t.Fatal(err)
 	}
 	// A row with only its id names its secret; a secret of no row is
@@ -270,7 +264,7 @@ func TestNoSecretIsUnnamedBeforeTheListIsCopied(t *testing.T) {
 		}
 	}
 	ids, err := s.UnnamedSecrets(ctx)
-	if err != nil || !slices.Contains(ids, "cr-nobody") || slices.Contains(ids, "cr-idonly") {
+	if err != nil || !slices.Contains(ids, "cr-nobody") || slices.Contains(ids, "cr-idonly") || !slices.Contains(ids, a.ID) {
 		t.Fatalf("unnamed: %v %v", ids, err)
 	}
 	if err := s.RemoveUnnamedSecret(ctx, "cr-idonly"); !errors.Is(err, ErrInUse) {
@@ -281,53 +275,12 @@ func TestNoSecretIsUnnamedBeforeTheListIsCopied(t *testing.T) {
 	}
 }
 
-// credentials#5: the copy of the list of before 0.13 goes past a record
-// Postgres refuses: a NUL character is replaced, two names the unique
-// index takes for one are told apart, and a record that still cannot be
-// kept is left out and said, in the note of the upgrade the page shows.
-// A NUL is refused when a credential is saved.
-func TestTheCopyGoesPastARecordPostgresRefuses(t *testing.T) {
+// credentials#5: a NUL is refused when a credential is saved, so Postgres
+// is never asked to keep one.
+func TestANULIsRefusedWhenACredentialIsSaved(t *testing.T) {
 	d := dbtest.Open(t)
 	now, _ := ticking()
-	mem := &MemorySecret{}
-	list := []Credential{
-		{ID: "cr-nul", Name: "nul", Kind: KindToken, Endpoint: "https://a.example", Description: "a\x00b", LastTest: &Test{At: now(), Text: "HTTP/1.1 200 \x00OK"}},
-		{ID: "cr-upper", Name: "İzmir CI", Kind: KindToken, Endpoint: "https://b.example"},
-		{ID: "cr-lower", Name: "izmir ci", Kind: KindToken, Endpoint: "https://c.example"},
-		{ID: "cr-bad\x00id", Name: "bad", Kind: KindToken, Endpoint: "https://d.example"},
-		{ID: "cr-fine", Name: "fine", Kind: KindToken, Endpoint: "https://e.example"},
-	}
-	b, _ := json.Marshal(index{Credentials: list})
-	if err := mem.SaveKeyIf(ctx, indexKey, b, ""); err != nil {
-		t.Fatal(err)
-	}
-	n, err := CopyList(ctx, d, mem)
-	if err != nil || n != 4 {
-		m, _ := New(Options{Repo: NewPGRepo(d)}).Migration(ctx)
-		t.Fatalf("copied %d: %v %q", n, err, m.Notes)
-	}
-	s := New(Options{Secrets: mem, Repo: NewPGRepo(d), Now: now})
-	got, err := s.List(ctx)
-	if err != nil || len(got) != 4 {
-		t.Fatalf("the list: %d %v", len(got), err)
-	}
-	names := map[string]string{}
-	for _, c := range got {
-		names[c.ID] = c.Name
-		if strings.Contains(c.Description, "\x00") || c.LastTest != nil && strings.Contains(c.LastTest.Text, "\x00") {
-			t.Errorf("%s kept a NUL", c.ID)
-		}
-	}
-	if names["cr-upper"] == "" || names["cr-lower"] == "" || !strings.Contains(names["cr-upper"]+names["cr-lower"], "(copied at upgrade") {
-		t.Errorf("the two names: %v", names)
-	}
-	m, err := s.Migration(ctx)
-	if err != nil || len(m.Notes) != 1 || !strings.Contains(m.Notes[0], "bad") || !strings.Contains(m.Notes[0], "left out") {
-		t.Fatalf("the note: %+v %v", m.Notes, err)
-	}
-	if ok, _ := d.Imported(ctx, ListImportID); !ok {
-		t.Fatal("the copy is not recorded")
-	}
+	s := New(Options{Secrets: &MemorySecret{}, Repo: NewPGRepo(d), Now: now})
 	if _, err := s.Create(ctx, Credential{Name: "x", Kind: KindToken, Endpoint: "https://a.example", Description: "a\x00b"}, Secret{Token: "fake-tok"}, "ann"); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("a NUL saved: %v", err)
 	}

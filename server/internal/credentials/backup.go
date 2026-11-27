@@ -115,17 +115,13 @@ func taken(have []Credential, name string) bool {
 	return slices.ContainsFunc(have, func(c Credential) bool { return strings.EqualFold(c.Name, name) })
 }
 
-// What a name taken by another credential becomes, by what brought the
-// credential in: a backup's restore, or the copy of the list out of its
-// Secret at the first start with a database (DB-61).
-const (
-	restoredSuffix = "restored"
-	copiedSuffix   = "copied at upgrade"
-)
+// What a name taken by another credential becomes when a backup's restore
+// brings the credential in.
+const restoredSuffix = "restored"
 
 // suffixedName is a name no credential has, saying what brought it in:
-// "GitHub (restored)", "GitHub (restored 2)", "GitHub (copied at
-// upgrade)", within the 100 characters a name may have.
+// "GitHub (restored)", "GitHub (restored 2)", within the 100 characters a
+// name may have.
 func suffixedName(have []Credential, name, why string) string {
 	for n := 1; ; n++ {
 		suffix := " (" + why + ")"

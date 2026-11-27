@@ -22,14 +22,8 @@ const (
 )
 
 // Defaults of what the runs keep (JB-14): the newest runs, at most so
-// many; the oldest go first. DefaultRunsBytes and DefaultJobsBytes are the
-// limits of the ConfigMap of before, for what reports on it until it is
-// copied: the runs are no longer bound in bytes (DB-80).
-const (
-	DefaultMaxRuns   = 400
-	DefaultRunsBytes = 720 << 10
-	DefaultJobsBytes = 64 << 10
-)
+// many; the oldest go first. The runs are not bound in bytes (DB-80).
+const DefaultMaxRuns = 400
 
 // Claims claims a job's scheduled time, where the jobs are kept in the
 // database (DB-80; JobsPG): through schedule_claims, so that a time runs

@@ -38,12 +38,8 @@ const ChatsKey = "cards-chat.json"
 // MaxChatBytes is the most one proposal's conversation holds: what is
 // sent back to Sherlock with each question, and shown in the drawer. The
 // bound of all the conversations together was the ConfigMap's, and went
-// with it (DB-79); DefaultChatsBytes is the ConfigMap of before's, for
-// what reports on that ConfigMap until it is copied.
-const (
-	DefaultChatsBytes = 192 << 10
-	MaxChatBytes      = 48 << 10
-)
+// with it (DB-79).
+const MaxChatBytes = 48 << 10
 
 // FromPrefix starts what a command run from a proposal says it came from,
 // and the session of its conversation: "proposal:PC-12".

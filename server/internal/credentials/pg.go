@@ -2,16 +2,12 @@ package credentials
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
-	"fmt"
 	"reflect"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/ucesys/221b/server/internal/certpin"
 	"github.com/ucesys/221b/server/internal/db"
@@ -30,10 +26,6 @@ import (
 // points at it: a credential that changes is updated in place, one copied
 // or restored over a row with only its id fills that row, and one removed
 // leaves its row with only its id while anything still points at it.
-
-// ListImportID is the name the one-time copy of the list out of the
-// Secret's "index" key is recorded under.
-const ListImportID = "secret/credentials"
 
 // migrationScope is the settings row with the note of the upgrade to
 // 0.12.1 (CR-12), read whole.
@@ -243,136 +235,6 @@ func removeRow(ctx context.Context, tx pgx.Tx, id string) error {
 	return err
 }
 
-// --- The one-time copy out of the Secret (DB-61) ---
-
-// CopyList copies the list the Secret kept under its "index" key into the
-// database, once, and says how many credentials it copied. A row with
-// only its id is filled; a credential the database already keeps under
-// the same id stays as the database has it, which is the newer; one whose
-// name a credential of the database has is copied as "NAME (copied at
-// upgrade)". A list that cannot be read is an error: nothing is recorded,
-// the key stays, and the next start tries again. The secrets are not
-// read.
-func CopyList(ctx context.Context, d *db.DB, from SecretStore) (int, error) {
-	n := 0
-	_, err := d.ImportOnce(ctx, ListImportID, "secret", func(ctx context.Context, tx pgx.Tx) (int, error) {
-		n = 0
-		b, _, found, err := from.LoadKey(ctx, indexKey)
-		if err != nil {
-			return 0, fmt.Errorf("reading the credentials' Secret: %w", err)
-		}
-		if !found || len(b) == 0 {
-			return 0, nil
-		}
-		var ix index
-		if err := json.Unmarshal(b, &ix); err != nil {
-			// The text of the error may quote the list: it is not passed on.
-			return 0, errors.New("the credentials' list in the Secret cannot be read: it is left there")
-		}
-		if _, _, err := db.LoadScope(ctx, tx, migrationScope); errors.Is(err, db.ErrNotFound) {
-			m, _ := json.Marshal(ix.Migration)
-			if _, err := db.SaveScope(ctx, tx, migrationScope, m, db.AnyVersion, ""); err != nil {
-				return 0, err
-			}
-		} else if err != nil {
-			return 0, err
-		}
-		have, err := listRows(ctx, tx)
-		if err != nil {
-			return 0, err
-		}
-		// One record Postgres refuses does not stop the others
-		// (credentials#5): each is written under a savepoint; a name the
-		// unique index takes for another's (lower(), which folds more
-		// than EqualFold) is told apart, and one that still cannot be
-		// written is left out and said in the note of the upgrade.
-		var left []string
-		for _, c := range ix.Credentials {
-			if c.ID == "" || slices.ContainsFunc(have, func(o Credential) bool { return o.ID == c.ID }) {
-				continue
-			}
-			tried := have
-			if taken(tried, c.Name) {
-				tried = append(tried, Credential{Name: c.Name})
-				c.Name = suffixedName(have, c.Name, copiedSuffix)
-			}
-			err := copyRow(ctx, tx, c)
-			for range 5 {
-				if !db.IsUnique(err) {
-					break
-				}
-				tried = append(tried, Credential{Name: c.Name})
-				c.Name = suffixedName(tried, strings.TrimSpace(strings.Split(c.Name, " ("+copiedSuffix)[0]), copiedSuffix)
-				err = copyRow(ctx, tx, c)
-			}
-			if err != nil {
-				left = append(left, fmt.Sprintf("The credential %q (id %q) of before 0.13 could not be copied into the database, and is left out: %s. Its secret stays in the Secret; make it again in Administration › Credentials.", c.Name, c.ID, pgReason(err)))
-				continue
-			}
-			have = append(have, c)
-			n++
-		}
-		if len(left) > 0 {
-			if err := noteInMigration(ctx, tx, left); err != nil {
-				return 0, err
-			}
-		}
-		return n, nil
-	})
-	if err != nil {
-		n = 0
-	}
-	return n, err
-}
-
-// copyRow writes a credential of the copy under a savepoint: one that
-// fails leaves the copy's transaction as it was.
-func copyRow(ctx context.Context, tx pgx.Tx, c Credential) error {
-	sp, err := tx.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	row := rowOf(c)
-	if _, err := sp.Exec(ctx, upsertSQL, db.Fields(&row)...); err != nil {
-		_ = sp.Rollback(ctx)
-		return err
-	}
-	return sp.Commit(ctx)
-}
-
-// pgReason is why Postgres refused a row, without what it held.
-func pgReason(err error) string {
-	var pe *pgconn.PgError
-	if errors.As(err, &pe) {
-		return pe.Message
-	}
-	return err.Error()
-}
-
-// noteInMigration adds notes to the note of the upgrade, which the page
-// shows until a SuperAdmin dismisses it.
-func noteInMigration(ctx context.Context, tx pgx.Tx, notes []string) error {
-	var m Migration
-	b, _, err := db.LoadScope(ctx, tx, migrationScope)
-	if err != nil && !errors.Is(err, db.ErrNotFound) {
-		return err
-	}
-	if err == nil {
-		if err := json.Unmarshal(b, &m); err != nil {
-			return err
-		}
-	}
-	for _, n := range notes {
-		if !containsString(m.Notes, n) {
-			m.Notes = append(m.Notes, n)
-		}
-	}
-	m.Dismissed = false
-	next, _ := json.Marshal(m)
-	_, err = db.SaveScope(ctx, tx, migrationScope, next, db.AnyVersion, "")
-	return err
-}
-
 // Unmatched compares the two halves at a start: the ids of the secrets in
 // the Secret that no credential of the list has, and of the credentials
 // whose list says a secret part is set and whose secret is not there.
@@ -380,9 +242,9 @@ func noteInMigration(ctx context.Context, tx pgx.Tx, notes []string) error {
 // a credential without its secret says so where it is used. A store that
 // cannot list its keys is not compared.
 //
-// No secret is said to have no credential until the list of before 0.13
-// is copied into the database and has left the Secret (credentials#4):
-// until then every secret-<id> may be a credential not copied yet. A row
+// No secret is said to have no credential while the Secret holds a list
+// of before 0.13 under its index (credentials#4): every secret-<id> may
+// then be a credential of that list. A row
 // with only its id (what an application, a repository or a source names)
 // names its secret too.
 func Unmatched(ctx context.Context, list Repo, secrets SecretStore) (noCredential, noSecret []string, err error) {
@@ -420,10 +282,9 @@ func Unmatched(ctx context.Context, list Repo, secrets SecretStore) (noCredentia
 
 // rowKeeper is a list with rows of its own beside the credentials it
 // keeps: the database's, whose rows with only their id something points
-// at, and whose copy of the list of before 0.13 is recorded.
+// at.
 type rowKeeper interface {
 	rowIDs(ctx context.Context) (map[string]bool, error)
-	listCopied(ctx context.Context) (bool, error)
 }
 
 func (r *PGRepo) rowIDs(ctx context.Context) (map[string]bool, error) {
@@ -441,13 +302,10 @@ func (r *PGRepo) rowIDs(ctx context.Context) (map[string]bool, error) {
 	return out, err
 }
 
-func (r *PGRepo) listCopied(ctx context.Context) (bool, error) {
-	return r.d.Imported(ctx, ListImportID)
-}
-
 // namedSecrets are the ids whose secret a credential names (creds, the
 // list's credentials, and the rows with only their id), and whether the
-// list is settled: copied out of the Secret's index, which is gone. A
+// list is settled: the Secret holds no list of before 0.13 under its
+// index, which a start refuses beside unless 0.13 copied it (DB-100). A
 // list that is not settled may name any secret.
 func namedSecrets(ctx context.Context, list Repo, secrets SecretStore, creds []Credential) (map[string]bool, bool, error) {
 	named := map[string]bool{}
@@ -455,10 +313,6 @@ func namedSecrets(ctx context.Context, list Repo, secrets SecretStore, creds []C
 		named[c.ID] = true
 	}
 	if rk, ok := list.(rowKeeper); ok {
-		copied, err := rk.listCopied(ctx)
-		if err != nil || !copied {
-			return nil, false, err
-		}
 		ids, err := rk.rowIDs(ctx)
 		if err != nil {
 			return nil, false, err
@@ -472,33 +326,4 @@ func namedSecrets(ctx context.Context, list Repo, secrets SecretStore, creds []C
 		return nil, false, err
 	}
 	return named, true, nil
-}
-
-// RemoveList takes the list out of the Secret once the database keeps it:
-// the "index" key alone. The Secret itself and every secret-<id> key stay
-// as they are. It says whether there was a list to remove.
-func RemoveList(ctx context.Context, from SecretStore) (bool, error) {
-	var err error
-	for range 10 {
-		var version string
-		var found bool
-		var b []byte
-		if b, version, found, err = from.LoadKey(ctx, indexKey); err != nil || !found {
-			return false, err
-		}
-		del, canDelete := from.(keyDeleter)
-		if !canDelete && len(b) == 0 {
-			return false, nil
-		}
-		if canDelete {
-			err = del.DeleteKeyIf(ctx, indexKey, version)
-		} else {
-			// A store that cannot remove a key keeps it with nothing in it.
-			err = from.SaveKeyIf(ctx, indexKey, nil, version)
-		}
-		if !conflict(err) {
-			return err == nil, err
-		}
-	}
-	return false, err
 }

@@ -254,10 +254,10 @@ func TestAWriteWhoseCommitFailsPairsNoTokenWithAnotherServer(t *testing.T) {
 
 // Finding 4: after a rollback to a console from before the move and an
 // upgrade again, a connection the older console made again under the same
-// id lost its record from the Secret at the next start, unread, and ran
-// with the database's old server and the older console's new token.
+// id is not paired with the database's old server: its record stays in its
+// Secret, and it does not start until it is edited.
 func TestAConnectionMadeAgainAfterARollbackIsNotPairedWithTheOldServer(t *testing.T) {
-	store, d, cs := clusterstest.PG(t, nil)
+	store, _, cs := clusterstest.PG(t, nil)
 	ctx := context.Background()
 	spec, a := fullSpec("staging"), fullCred("a")
 	spec.Server = "https://a.example:6443"
@@ -269,10 +269,6 @@ func TestAConnectionMadeAgainAfterARollbackIsNotPairedWithTheOldServer(t *testin
 	again.Server = "https://b.example:6443"
 	older := clusterstest.Secrets(cs)
 	must(t, older.Save(ctx, again, &b))
-	// Upgraded again: the copy is not made twice; the records are dropped.
-	if _, err := clusters.DropSpecs(ctx, d, older, nil); err != nil {
-		t.Fatal(err)
-	}
 	got, cred, err := store.Get(ctx, "staging")
 	if err != nil {
 		t.Fatal(err)
@@ -605,8 +601,6 @@ func TestASecretsFailureIsNotADatabaseOutage(t *testing.T) {
 	}
 	check("a save", store.Save(ctx, spec, &next))
 	check("a removal", store.Delete(ctx, "staging"))
-	_, err := clusters.CopyFromSecrets(ctx, d, clusterstest.Secrets(cs), nil)
-	check("the copy", err)
 	if h := d.Health(); !h.Available {
 		t.Errorf("the database is taken for away: %+v", h)
 	}

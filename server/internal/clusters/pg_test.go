@@ -894,149 +894,6 @@ func TestTheDatabaseOrTheSecretsAwayLeaveEveryConnectionRunning(t *testing.T) {
 	}
 }
 
-// The copy at the first start with a database (DB-64): every connection a
-// Secret keeps under "spec.json" becomes a kept row, whatever format it
-// was stored in; a row with only its id is filled where it is, so what
-// points at it still does; a connection the database already keeps stays
-// as the database has it. Then "spec.json" leaves the Secrets whose
-// connection has a row, the credentials staying byte for byte, and the
-// local cluster's Secret is left with no keys. A Secret that cannot be
-// read (a newer console's format, not a connection's record, or another
-// connection's) is not copied and is left whole. No Secret is deleted,
-// and the copy is made once.
-func TestTheConnectionsAreCopiedFromTheirSecretsOnce(t *testing.T) {
-	store, d, cs := clusterstest.PG(t, nil)
-	ctx := context.Background()
-	old := clusterstest.Secrets(cs)
-	// As this console wrote them without a database (format 1).
-	staging, cred := fullSpec("staging"), fullCred("staging")
-	must(t, old.Save(ctx, staging, &cred))
-	local := clusters.Spec{ID: clusters.LocalID, Name: "Lakehouse", Env: "production", Description: "saved", Server: "https://10.0.0.1:6443", CA: "pem", Auth: "incluster", Mode: "read", Local: true, Added: at, Updated: at}
-	must(t, old.Save(ctx, local, nil))
-	keptCred := fullCred("kept")
-	must(t, old.Save(ctx, fullSpec("kept"), &keptCred))
-	byHand := func(id string, data map[string]string) {
-		t.Helper()
-		sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: clusterstest.SecretName(id), Namespace: clusterstest.Namespace, Labels: map[string]string{clusters.LabelComponent: clusters.ComponentValue, clusters.LabelCluster: id}}, Data: map[string][]byte{}}
-		for k, v := range data {
-			sec.Data[k] = []byte(v)
-		}
-		_, err := cs.CoreV1().Secrets(clusterstest.Namespace).Create(ctx, sec, metav1.CreateOptions{})
-		must(t, err)
-	}
-	// From before the format was numbered (format 0).
-	byHand("old", map[string]string{"token": "old-token", "ca.crt": "old-ca",
-		"spec.json": `{"spec":{"id":"old","name":"Old","env":"development","server":"https://10.0.0.9:6443","ca":"pem","caInfo":"CN=old","auth":"token","mode":"read","cred":{"who":"system:serviceaccount:default:old","set":"2025-03-01T10:00:00Z"},"added":"2025-03-01T10:00:00Z","updated":"2025-03-02T10:00:00Z"}}`})
-	// What this console cannot read, or must not take for a connection.
-	byHand("next", map[string]string{"token": "next-token", "spec.json": `{"version":9,"spec":{"id":"next","name":"Next","proxy":{"url":"http://proxy:3128"}}}`})
-	byHand("junk", map[string]string{"token": "junk-token", "spec.json": "not json"})
-	byHand("other", map[string]string{"token": "other-token", "spec.json": `{"version":1,"spec":{"id":"elsewhere","name":"Elsewhere","env":"other","server":"https://10.0.0.8:6443","ca":"system","auth":"token","mode":"read"}}`})
-	byHand("bare", map[string]string{"token": "bare-token"})
-
-	// What the database holds already: a row with only its id that an
-	// application points at, and a connection it keeps, of the server the
-	// Secret's record names (one of another server is the clusters
-	// review's finding 4: TestAConnectionMadeAgainAfterARollbackIsNotPairedWithTheOldServer).
-	app := db.NewID()
-	for _, sql := range []string{
-		"INSERT INTO clusters (cluster_id) VALUES ('old')",
-		"INSERT INTO applications (application_id, cluster_id, namespace, name) VALUES ('" + app + "', 'old', 'web', 'shop')",
-		"INSERT INTO clusters (cluster_id, name, environment, server_url, ca_mode, auth_method, mode, is_kept, version) VALUES ('kept', 'As the database has it', 'production', 'https://10.21.0.10:6443', 'system', 'token', 'read', true, 7)",
-	} {
-		_, err := d.Pool().Exec(ctx, sql)
-		must(t, err)
-	}
-	before := held(t, cs)
-
-	n, err := clusters.CopyFromSecrets(ctx, d, old, nil)
-	if err != nil || n != 3 {
-		t.Fatalf("copied %d: %v", n, err)
-	}
-	if after := held(t, cs); asJSON(after) != asJSON(before) {
-		t.Fatal("the copy changed a Secret")
-	}
-	list, err := store.List(ctx)
-	must(t, err)
-	var ids []string
-	for _, s := range list {
-		ids = append(ids, s.ID)
-	}
-	if !slices.Equal(ids, []string{"local", "kept", "old", "staging"}) {
-		t.Fatalf("the connections after the copy: %v", ids)
-	}
-	if got, gotCred, err := store.Get(ctx, "staging"); err != nil || asJSON(got) != asJSON(staging) || gotCred != cred {
-		t.Fatalf("staging after the copy: %v\n%s\n%s", err, asJSON(got), asJSON(staging))
-	}
-	if got, _, err := store.Get(ctx, clusters.LocalID); err != nil || asJSON(got) != asJSON(local) {
-		t.Fatalf("the local cluster after the copy: %v %s", err, asJSON(got))
-	}
-	got, gotCred, err := store.Get(ctx, "old")
-	if err != nil || got.Name != "Old" || got.Env != "development" || got.Server != "https://10.0.0.9:6443" || got.CA != "pem" || got.CAInfo != "CN=old" || got.Auth != "token" || got.Mode != "read" ||
-		got.Cred.Who != "system:serviceaccount:default:old" || !got.Cred.Set.Equal(time.Date(2025, 3, 1, 10, 0, 0, 0, time.UTC)) || !got.Added.Equal(got.Cred.Set) || !got.Updated.Equal(got.Added.Add(24*time.Hour)) ||
-		gotCred.Token != "old-token" || gotCred.CAPEM != "old-ca" {
-		t.Fatalf("the connection of format 0 after the copy: %v %s", err, asJSON(got))
-	}
-	if got, gotCred, err := store.Get(ctx, "kept"); err != nil || got.Name != "As the database has it" || got.Env != "production" || got.CA != "system" || gotCred != keptCred {
-		t.Fatalf("a connection the database kept was copied over: %v %s", err, asJSON(got))
-	}
-	if _, version, _, _ := row(t, d, "kept"); version != 7 {
-		t.Errorf("a connection the database kept was written: version %d", version)
-	}
-	var apps int
-	must(t, d.Pool().QueryRow(ctx, "SELECT count(*) FROM applications WHERE application_id = $1 AND cluster_id = 'old'", app).Scan(&apps))
-	if apps != 1 {
-		t.Fatal("the application that pointed at a row with only its id is gone")
-	}
-	for _, id := range []string{"next", "junk", "other", "elsewhere", "bare"} {
-		if kept, _, _, found := row(t, d, id); found && kept {
-			t.Errorf("%s was copied", id)
-		}
-	}
-
-	// "spec.json" leaves the Secrets whose connection has a kept row.
-	n, err = clusters.DropSpecs(ctx, d, old, nil)
-	if err != nil || n != 4 {
-		t.Fatalf("took the record out of %d Secrets: %v", n, err)
-	}
-	after := held(t, cs)
-	if len(after) != len(before) {
-		t.Fatalf("%d Secrets after, %d before: one was deleted", len(after), len(before))
-	}
-	for _, id := range []string{"staging", "kept", "old", clusters.LocalID} {
-		name := clusterstest.SecretName(id)
-		want := maps.Clone(before[name])
-		delete(want, "spec.json")
-		if !maps.Equal(after[name], want) {
-			t.Errorf("the Secret of %s after: %v, want its credential as it was: %v", id, keysOf(after[name]), keysOf(want))
-		}
-	}
-	if keys := keysOf(after[clusterstest.SecretName(clusters.LocalID)]); len(keys) != 0 {
-		t.Errorf("the local cluster's Secret holds %v", keys)
-	}
-	for _, id := range []string{"next", "junk", "other", "bare"} {
-		name := clusterstest.SecretName(id)
-		if !maps.Equal(after[name], before[name]) {
-			t.Errorf("the Secret of %s, which was not copied, was changed: %v", id, keysOf(after[name]))
-		}
-	}
-	// Once: a second copy does nothing, and nothing more leaves a Secret.
-	if n, err := clusters.CopyFromSecrets(ctx, d, old, nil); err != nil || n != 0 {
-		t.Fatalf("copied again: %d %v", n, err)
-	}
-	if n, err := clusters.DropSpecs(ctx, d, old, nil); err != nil || n != 0 {
-		t.Fatalf("took records out again: %d %v", n, err)
-	}
-	if noSecret, noRow, err := store.Unmatched(ctx); err != nil || len(noSecret) != 0 ||
-		!slices.Equal(noRow, []string{clusterstest.SecretName("bare"), clusterstest.SecretName("junk"), clusterstest.SecretName("next"), clusterstest.SecretName("other")}) {
-		t.Fatalf("the halves that do not match: %v %v %v", noSecret, noRow, err)
-	}
-	// The connections read the same as before the move.
-	if got, gotCred, err := store.Get(ctx, "staging"); err != nil || asJSON(got) != asJSON(staging) || gotCred != cred {
-		t.Fatalf("staging after its Secret lost the record: %v", err)
-	}
-}
-
-// connected waits for a connection's watches to come up.
 func connected(t *testing.T, m *clusters.Manager, id string) {
 	t.Helper()
 	deadline := time.Now().Add(15 * time.Second)
@@ -1170,8 +1027,8 @@ func (l *lockedBuffer) String() string {
 
 // No secret of a connection is ever in the database or the log (DB-64):
 // with a marker in the token, the kubeconfig, the client certificate's
-// key, the OIDC client's secret and the refresh token, through the copy
-// from the Secrets, a start, connections added, changed, tested, backed
+// key, the OIDC client's secret and the refresh token, through a start,
+// connections added, changed, tested, backed
 // up, removed and restored, connections that cannot start, and replicas
 // that sync, no row of any table and no log line holds the marker. The
 // Secrets do, and the rows do hold what is not secret.
@@ -1188,20 +1045,13 @@ func TestNoCredentialIsEverInTheDatabaseOrTheLog(t *testing.T) {
 	opts := quiet
 	opts.Logger = log
 
-	// Connections of before the move, one of each sign-in method, each
-	// with every part of a credential: copied, and their records taken out.
-	old := clusterstest.Secrets(cs)
+	// Connections kept, one of each sign-in method, each with every part
+	// of a credential.
 	methods := []string{"token", "kubeconfig", "cert", "oidc", "none"}
 	for _, auth := range methods {
 		spec := fullSpec("before-" + auth)
 		spec.Auth, spec.Server, spec.CA, spec.Description = auth, srv.URL, "skip", known
-		must(t, old.Save(ctx, spec, &every))
-	}
-	if n, err := clusters.CopyFromSecrets(ctx, d, old, log); err != nil || n != len(methods) {
-		t.Fatalf("copied %d: %v", n, err)
-	}
-	if n, err := clusters.DropSpecs(ctx, d, old, log); err != nil || n != len(methods) {
-		t.Fatalf("took the record out of %d: %v", n, err)
+		must(t, store.Save(ctx, spec, &every))
 	}
 	// Two replicas start them: some cannot start, and say why.
 	a, b := clusters.New(store, opts), clusters.New(clusters.NewPGStore(d, clusterstest.Secrets(cs), log), opts)

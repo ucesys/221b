@@ -16,7 +16,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
@@ -403,169 +402,6 @@ func TestACommandKeepsItsOwnParameters(t *testing.T) {
 	}
 }
 
-// The move (DB-63). The copy makes a row of each record the Secrets hold
-// and changes no Secret; the rewrite then leaves each Secret with its
-// values, parameters and commands' parameters under set.json, its token
-// and its labels, and no spec.json. What the store reads is the same
-// before, between and after. A Secret whose record cannot be read has no
-// row and is left as it is, byte for byte. No Secret is deleted, and a
-// second run does nothing.
-func TestTheApplicationsLeaveTheirSecrets(t *testing.T) {
-	d := dbtest.Open(t)
-	ctx := context.Background()
-	cs := kubetest.Cluster()
-	old := appstest.Secrets(cs)
-	var logs bytes.Buffer
-	log := slog.New(slog.NewTextHandler(&logs, nil))
-
-	var full apps.Record
-	dbtest.Fill(&full)
-	full.Rev = ""
-	token := "ghp-of-before-0.12.1"
-	must(t, old.Save(ctx, shop("shop"), &token))
-	must(t, old.Save(ctx, shop("blog"), nil))
-	must(t, old.Save(ctx, full, nil))
-	labels := map[string]string{apps.LabelComponent: apps.ComponentValue, apps.LabelCluster: "local"}
-	for name, spec := range map[string]string{"b221-app-newer": `{"version":99,"cluster":"local","namespace":"web","name":"newer","values":"kept: true\n"}`, "b221-app-broken": "not a record"} {
-		_, err := cs.CoreV1().Secrets(appstest.Namespace).Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: appstest.Namespace, Labels: labels},
-			Data: map[string][]byte{"spec.json": []byte(spec), "token": []byte("tok")}}, metav1.CreateOptions{})
-		must(t, err)
-	}
-	before, was := list(t, old), secrets(t, cs)
-	if len(before) != 3 || len(was) != 5 {
-		t.Fatalf("%d records in %d Secrets", len(before), len(was))
-	}
-
-	n, err := apps.CopyFromSecrets(ctx, d, old, log)
-	if err != nil || n != 3 {
-		t.Fatalf("copied %d: %v", n, err)
-	}
-	if now := secrets(t, cs); !reflect.DeepEqual(now, was) {
-		t.Fatal("the copy changed a Secret")
-	}
-	s := apps.NewPGStore(d, old, log)
-	if got := list(t, s); !reflect.DeepEqual(got, before) {
-		t.Fatalf("between the copy and the rewrite:\ngot  %+v\nwant %+v", got, before)
-	}
-
-	n, err = apps.RewriteSecrets(ctx, d, old, log)
-	if err != nil || n != 3 {
-		t.Fatalf("rewrote %d: %v", n, err)
-	}
-	now := secrets(t, cs)
-	if len(now) != len(was) {
-		t.Fatalf("%d Secrets, were %d", len(now), len(was))
-	}
-	for _, r := range before {
-		name := appstest.SecretName(r.Cluster, r.Namespace, r.Name)
-		sec, old := now[name], was[name]
-		want := []string{"set.json"}
-		if r.HasToken {
-			want = append(want, "token")
-		}
-		if !slices.Equal(keysOf(&sec), want) || !bytes.Equal(sec.Data["token"], old.Data["token"]) {
-			t.Errorf("%s holds %v", r.Name, keysOf(&sec))
-		}
-		if sec.Labels[apps.LabelComponent] != apps.ComponentValue || sec.Labels[apps.LabelCluster] != r.Cluster || sec.Labels[apps.LabelAppNamespace] != r.Namespace || sec.Labels[apps.LabelAppName] != r.Name {
-			t.Errorf("%s is labelled %v", r.Name, sec.Labels)
-		}
-	}
-	for _, name := range []string{"b221-app-newer", "b221-app-broken"} {
-		if !reflect.DeepEqual(now[name], was[name]) {
-			t.Errorf("%s, which could not be read, was changed", name)
-		}
-	}
-	if got := list(t, s); !reflect.DeepEqual(got, before) {
-		t.Fatalf("after the rewrite:\ngot  %+v\nwant %+v", got, before)
-	}
-	if _, tok, err := s.Get(ctx, "local", "web", "shop"); err != nil || tok != token {
-		t.Fatalf("the token after the rewrite: %q %v", tok, err)
-	}
-	if !strings.Contains(logs.String(), "b221-app-newer") || !strings.Contains(logs.String(), "b221-app-broken") || strings.Contains(logs.String(), "kept: true") || strings.Contains(logs.String(), "not a record") {
-		t.Fatalf("the log of what was left:\n%s", logs.String())
-	}
-
-	// A second start: nothing to copy, nothing to rewrite, nothing changed.
-	n, err = apps.CopyFromSecrets(ctx, d, old, log)
-	if err != nil || n != 0 {
-		t.Fatalf("a second copy: %d %v", n, err)
-	}
-	n, err = apps.RewriteSecrets(ctx, d, old, log)
-	if err != nil || n != 0 {
-		t.Fatalf("a second rewrite: %d %v", n, err)
-	}
-	if again := secrets(t, cs); !reflect.DeepEqual(again, now) {
-		t.Fatal("a second run changed a Secret")
-	}
-	for _, text := range []string{"hunter2", "image.tag", "replicas=5", token} {
-		if held := dbtest.Holding(t, d, text); len(held) != 0 {
-			t.Fatalf("%q is in the database: %v", text, held)
-		}
-	}
-}
-
-// A rewrite that stops half way loses nothing: the Secrets not rewritten
-// yet are read as they are, and the next run does the rest. A Secret that
-// changes between its read and its write is read again and rewritten over
-// what it holds then.
-func TestARewriteCutShortIsFinishedLater(t *testing.T) {
-	d := dbtest.Open(t)
-	ctx := context.Background()
-	cs := kubetest.Cluster()
-	old := appstest.Secrets(cs)
-	for _, name := range []string{"a", "b", "c"} {
-		must(t, old.Save(ctx, shop(name), nil))
-	}
-	before := list(t, old)
-	_, err := apps.CopyFromSecrets(ctx, d, old, nil)
-	must(t, err)
-	s := apps.NewPGStore(d, old, nil)
-
-	away := true
-	failing(cs, &away, appstest.SecretName("local", "web", "b"), appstest.SecretName("local", "web", "c"))
-	n, err := apps.RewriteSecrets(ctx, d, old, nil)
-	if err == nil || n != 1 {
-		t.Fatalf("a rewrite cut short: %d %v", n, err)
-	}
-	if got := keysOf(secretOf(t, cs, shop("b"))); !slices.Equal(got, []string{"spec.json"}) {
-		t.Fatalf("a Secret whose rewrite failed holds %v", got)
-	}
-	if got := list(t, s); !reflect.DeepEqual(got, before) {
-		t.Fatalf("half way:\ngot  %+v\nwant %+v", got, before)
-	}
-
-	// While c is rewritten, something else writes its Secret: a token.
-	away = false
-	gvr := schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
-	raced := false
-	cs.PrependReactor("update", "secrets", func(a k8stesting.Action) (bool, runtime.Object, error) {
-		sec := a.(k8stesting.UpdateAction).GetObject().(*corev1.Secret)
-		if raced || sec.Name != appstest.SecretName("local", "web", "c") {
-			return false, nil, nil
-		}
-		raced = true
-		cur, err := cs.Tracker().Get(gvr, appstest.Namespace, sec.Name)
-		if err != nil {
-			return true, nil, err
-		}
-		other := cur.(*corev1.Secret).DeepCopy()
-		other.Data["token"], other.ResourceVersion = []byte("written meanwhile"), "100000"
-		return false, nil, cs.Tracker().Update(gvr, other, appstest.Namespace)
-	})
-	n, err = apps.RewriteSecrets(ctx, d, old, nil)
-	if err != nil || n != 2 || !raced {
-		t.Fatalf("the rest: %d %v (raced %v)", n, err, raced)
-	}
-	c := secretOf(t, cs, shop("c"))
-	if !slices.Equal(keysOf(c), []string{"set.json", "token"}) || string(c.Data["token"]) != "written meanwhile" {
-		t.Fatalf("the Secret written meanwhile holds %v", keysOf(c))
-	}
-	before[2].HasToken = true
-	if got := list(t, s); !reflect.DeepEqual(got, before) {
-		t.Fatalf("after:\ngot  %+v\nwant %+v", got, before)
-	}
-}
-
 // A repository given a new name is read under it by the applications that
 // name it, with nothing of theirs written: the row keeps its key to the
 // repository's row, its version and its Secret. A record read before the
@@ -645,8 +481,8 @@ func TestARenamedRepositoryIsFollowed(t *testing.T) {
 }
 
 // No value of an application is in the database, in a log line or in an
-// error: every secret part is filled with a marker, the store and the
-// move are put through everything they do, failures among it, and the
+// error: every secret part is filled with a marker, the store is put
+// through everything it does, failures among it, and the
 // marker is looked for in every row of every table and in everything
 // logged and returned.
 func TestNoValueOfAnApplicationIsEverInTheDatabase(t *testing.T) {
@@ -708,56 +544,27 @@ func TestNoValueOfAnApplicationIsEverInTheDatabase(t *testing.T) {
 	_, _, err = s.Unmatched(ctx)
 	note(err)
 
-	// The move: Secrets of before it, one whose record cannot be read and
-	// one of a newer format, a rewrite that fails and one that goes through.
-	old := appstest.Secrets(cs)
-	must(t, old.Save(ctx, filled("moved"), &token))
-	must(t, old.Save(ctx, filled("moved late"), &token))
-	labels := map[string]string{apps.LabelComponent: apps.ComponentValue}
-	for name, spec := range map[string]string{"b221-app-newer": `{"version":99,"values":"` + marker + `"}`, "b221-app-broken": marker + " is not a record", "b221-app-typed": `{"version":"` + marker + `"}`} {
-		_, err := cs.CoreV1().Secrets(appstest.Namespace).Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: appstest.Namespace, Labels: labels},
-			Data: map[string][]byte{"spec.json": []byte(spec), "token": []byte(token)}}, metav1.CreateOptions{})
-		must(t, err)
-	}
-	n, err := apps.CopyFromSecrets(ctx, d, old, log)
-	if err != nil || n != 2 {
-		t.Fatalf("copied %d: %v", n, err)
-	}
-	away = true
-	_, err = apps.RewriteSecrets(ctx, d, old, log)
-	if err == nil {
-		t.Fatal("a rewrite whose Secrets cannot be written did not fail")
-	}
-	note(err)
-	away = false
-	if n, err := apps.RewriteSecrets(ctx, d, old, log); err != nil || n != 2 {
-		t.Fatalf("rewrote %d: %v", n, err)
-	}
-	if got, tok := read(t, s, filled("moved")); got.Values != filled("moved").Values || tok != token {
-		t.Fatal("the moved application lost its values or its token")
-	}
-
 	if held := dbtest.Holding(t, d, marker); len(held) != 0 {
 		t.Fatalf("the marker is in the database: %v", held)
 	}
 	// The look is not an empty one: what is not secret is found, and the
 	// Secrets do hold the marker.
-	if held := dbtest.Holding(t, d, "KNOWNsubject"); held["applications"] != 5 {
+	if held := dbtest.Holding(t, d, "KNOWNsubject"); held["applications"] != 3 {
 		t.Fatalf("the applications' rows were not looked in: %v", held)
 	}
-	if held := dbtest.Holding(t, d, "KNOWNnote"); held["application_commands"] != 10 {
+	if held := dbtest.Holding(t, d, "KNOWNnote"); held["application_commands"] != 6 {
 		t.Fatalf("the commands' rows were not looked in: %v", held)
 	}
-	if sec := secretOf(t, cs, filled("moved")); !bytes.Contains(sec.Data["set.json"], []byte(marker+"-command")) || !bytes.Contains(sec.Data["set.json"], []byte(marker+"-values")) {
+	if sec := secretOf(t, cs, filled("made")); !bytes.Contains(sec.Data["set.json"], []byte(marker+"-command")) || !bytes.Contains(sec.Data["set.json"], []byte(marker+"-values")) {
 		t.Fatal("the Secret does not hold the secret part")
 	}
-	if len(said) != 4 {
-		t.Fatalf("%d errors, not the four the test makes: %v", len(said), said)
+	if len(said) != 3 {
+		t.Fatalf("%d errors, not the three the test makes: %v", len(said), said)
 	}
 	if text := logs.String() + strings.Join(said, "\n"); strings.Contains(text, marker) {
 		t.Fatalf("the marker was logged or returned:\n%s", text)
 	}
-	if !strings.Contains(logs.String(), "reads with no values") || !strings.Contains(logs.String(), "b221-app-broken") {
+	if !strings.Contains(logs.String(), "reads with no values") {
 		t.Fatalf("the log does not say what the test met:\n%s", logs.String())
 	}
 }

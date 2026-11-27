@@ -42,10 +42,6 @@ import (
 // (is_secret_set false): it reads with nothing secret and is not said, and
 // a Secret that is not there is told apart from one never needed.
 
-// ImportID is the name the one-time copy of the applications out of their
-// Secrets is recorded under.
-const ImportID = "secret/applications"
-
 // PGStore keeps the applications in a database, and their secret part in
 // their Secrets.
 type PGStore struct {
@@ -496,7 +492,7 @@ func (s *PGStore) DropEmptySecrets(ctx context.Context) (int, error) {
 			continue
 		}
 		if _, spec := sec.Data[keySpec]; spec {
-			// Not copied or rewritten yet: RewriteSecrets does it.
+			// A record of before 0.13 is still in it: it is left whole.
 			continue
 		}
 		switch done, err := dropNothing(ctx, s.db, s.secrets, sec, r.Cluster, r.Namespace, r.Name); {
@@ -549,156 +545,3 @@ func dropNothing(ctx context.Context, d *db.DB, secrets *SecretStore, sec *corev
 
 // errChanged rolls back a transaction whose Secret changed meanwhile.
 var errChanged = errors.New("the Secret changed meanwhile")
-
-// --- The one-time copy out of the Secrets, and their rewrite (DB-63) ---
-
-// CopyFromSecrets copies the records the applications' Secrets keep under
-// "spec.json" into the database, once, and says how many it copied: each
-// becomes a row and its commands' rows, without its values, parameters and
-// commands' parameters, which are not read into anything here; the row
-// says whether the application has anything secret, or a token, to keep in
-// its Secret (is_secret_set). An
-// application the database already has stays as the database has it. A
-// Secret whose record cannot be read is skipped, and said: it has no row,
-// so it is never rewritten. Secrets that cannot be listed are an error:
-// nothing is recorded, and the next start tries again.
-func CopyFromSecrets(ctx context.Context, d *db.DB, from *SecretStore, log *slog.Logger) (int, error) {
-	if log == nil {
-		log = slog.Default()
-	}
-	n := 0
-	_, err := d.ImportOnce(ctx, ImportID, "secret", func(ctx context.Context, tx pgx.Tx) (int, error) {
-		n = 0
-		secs, err := from.all(ctx)
-		if err != nil {
-			return 0, err
-		}
-		names := make([]string, 0, len(secs))
-		for name := range secs {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		for _, name := range names {
-			spec, has := secs[name].Data[keySpec]
-			if !has {
-				continue
-			}
-			// The error's text may quote the record: it is not passed on.
-			r, err := unmarshal(spec)
-			if err != nil || from.name(r.Cluster, r.Namespace, r.Name) != name {
-				log.Warn("an application's Secret is not copied into the database: its record cannot be read, or is of another application; the Secret is left as it is", "secret", name)
-				continue
-			}
-			var one int
-			if err := tx.QueryRow(ctx, "SELECT 1 FROM applications a "+oneApp, r.Cluster, r.Namespace, r.Name).Scan(&one); err == nil {
-				continue
-			} else if !errors.Is(err, pgx.ErrNoRows) {
-				return 0, err
-			}
-			// An application with nothing secret and no token has no
-			// Secret: the rewrite deletes it.
-			secretSet := !partOf(r).empty() || len(secs[name].Data[keyToken]) > 0
-			if _, err := writeApp(ctx, tx, r, false, secretSet); err != nil {
-				return 0, err
-			}
-			n++
-		}
-		return n, nil
-	})
-	if err != nil {
-		n = 0
-	}
-	return n, err
-}
-
-// RewriteSecrets takes the records out of the applications' Secrets once
-// the database keeps them: each Secret that still holds "spec.json" and
-// whose application has a row is rewritten once (SecretStore.dropSpec),
-// its values, parameters and commands' parameters kept under "set.json",
-// its token and its labels as they were. It says how many it rewrote. A
-// Secret that holds nothing secret and no token is deleted in place of
-// being rewritten, and the row says the application has no Secret
-// (is_secret_set); no other Secret is deleted. A Secret with no row is
-// left whole, and said: its
-// record could not be read at the copy, or a console from before the move
-// wrote it since. One that fails does not stop the others.
-func RewriteSecrets(ctx context.Context, d *db.DB, from *SecretStore, log *slog.Logger) (int, error) {
-	if log == nil {
-		log = slog.Default()
-	}
-	secs, err := from.all(ctx)
-	if err != nil {
-		return 0, err
-	}
-	var names []string
-	for name, sec := range secs {
-		if _, has := sec.Data[keySpec]; has {
-			names = append(names, name)
-		}
-	}
-	if len(names) == 0 {
-		return 0, nil
-	}
-	sort.Strings(names)
-	rows := map[string]bool{}
-	if err := d.Do(ctx, func(q db.Querier) error {
-		found, err := q.Query(ctx, "SELECT cluster_id, namespace, name FROM applications")
-		if err != nil {
-			return err
-		}
-		var cluster, namespace, name string
-		_, err = pgx.ForEachRow(found, []any{&cluster, &namespace, &name}, func() error {
-			rows[from.name(cluster, namespace, name)] = true
-			return nil
-		})
-		return err
-	}); err != nil {
-		return 0, err
-	}
-	n := 0
-	var failed []string
-	var left []string
-	for _, name := range names {
-		if err := ctx.Err(); err != nil {
-			return n, fmt.Errorf("%d of the applications' Secrets are not rewritten yet: %w", len(names)-n-len(left), err)
-		}
-		if !rows[name] {
-			left = append(left, name)
-			continue
-		}
-		if holdsNothing(secs[name]) {
-			// Nothing secret and no token: the Secret is deleted and the
-			// row says the application has none. One that changed since
-			// it was listed is rewritten over what it holds now.
-			r, err := unmarshal(secs[name].Data[keySpec])
-			if err != nil || from.name(r.Cluster, r.Namespace, r.Name) != name {
-				left = append(left, name)
-				continue
-			}
-			done, err := dropNothing(ctx, d, from, secs[name], r.Cluster, r.Namespace, r.Name)
-			if err != nil {
-				failed = append(failed, err.Error())
-				continue
-			}
-			if done {
-				n++
-				continue
-			}
-		}
-		switch done, err := from.dropSpec(ctx, secs[name]); {
-		case errors.Is(err, errLeftWhole):
-			left = append(left, name)
-		case err != nil:
-			failed = append(failed, err.Error())
-		case done:
-			n++
-		}
-	}
-	if len(left) > 0 {
-		log.Warn("application Secrets that hold a record and are of no application of the database are left as they are, and are not read", "secrets", left)
-	}
-	if len(failed) > 0 {
-		return n, errors.New(strings.Join(failed, "; "))
-	}
-	return n, nil
-}

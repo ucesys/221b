@@ -22,10 +22,6 @@ import (
 // two leaves a value in the Secret that no row names. No statement sent
 // to the database carries a sensitive value.
 
-// SensitiveImportID is the name the move of the sensitive values out of
-// the tables is recorded under.
-const SensitiveImportID = "automation/sensitive-values"
-
 // tableSensitive is where the documents of each database keep the
 // sensitive values.
 var (

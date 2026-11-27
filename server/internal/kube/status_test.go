@@ -2,7 +2,6 @@ package kube_test
 
 import (
 	"context"
-	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -15,7 +14,6 @@ import (
 	"k8s.io/client-go/rest"
 
 	"github.com/ucesys/221b/server/internal/kube"
-	"github.com/ucesys/221b/server/internal/kv"
 	"github.com/ucesys/221b/server/internal/sim"
 )
 
@@ -39,9 +37,6 @@ func TestARefusalKeepsTheAPIServersReason(t *testing.T) {
 		case r.URL.Path == "/api/v1/namespaces/console/configmaps/broken":
 			status(w, 500, "InternalError", `etcdserver: request timed out`)
 			return
-		case r.URL.Path == "/api/v1/namespaces/console/configmaps/full" && r.Method == http.MethodPatch:
-			status(w, 422, "Invalid", `ConfigMap \"full\" is invalid: []: Too long: must have at most 1048576 bytes`)
-			return
 		}
 		s.ServeHTTP(w, r)
 	}))
@@ -63,9 +58,5 @@ func TestARefusalKeepsTheAPIServersReason(t *testing.T) {
 	}
 	if _, _, err := broken.LoadKey(context.Background(), "settings.json"); err == nil || !strings.Contains(err.Error(), "etcdserver: request timed out") {
 		t.Errorf("the ConfigMap read's error: %v", err)
-	}
-	full, _ := kube.NewConfigMapStorage(cfg, "console/full")
-	if _, err := full.SaveKey(context.Background(), "settings.json", []byte("{}"), ""); !errors.Is(err, kv.ErrFull) {
-		t.Errorf("a save past 1 MiB: %v", err)
 	}
 }

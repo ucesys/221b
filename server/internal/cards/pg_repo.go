@@ -21,28 +21,20 @@ import (
 // take turns, so of two people approving one change from two replicas at
 // once one approves it and the other is told it is decided.
 //
-// The changes are still one document for what saves them whole (the
-// one-time copy from the ConfigMap of before, a clean start's filter):
-// CardsPG is that document too (db.Doc), and such a save takes the turn
-// of every write here, which take a shared turn of it (db.ShareDoc).
+// The changes are still one document for what saves them whole (a clean
+// start's filter, a restore): CardsPG is that document too (db.Doc), and
+// such a save takes the turn of every write here, which take a shared
+// turn of it (db.ShareDoc).
 
 // CardsPG keeps the proposed changes in the database: the repository the
-// store uses, and the document the copy and the clean start save.
+// store uses, and the document the clean start saves.
 type CardsPG struct {
 	*db.Doc[record]
 }
 
 // NewCardsPG keeps the proposed changes in d.
-//
-// Its one-time copy from the ConfigMap is recorded under its own key, and
-// ImportAs makes it a copy only into a database that holds no change yet
-// (cards#3): a copy that failed at one start, while the changes proposed
-// meanwhile went to the database, would at the next start write the
-// ConfigMap's PC-1 over the database's, delete every change the ConfigMap
-// lacks and set the counter back, so a case naming PC-2 would name
-// another change, and a change proposed again meanwhile could run twice.
 func NewCardsPG(d *db.DB) *CardsPG {
-	return &CardsPG{&db.Doc[record]{DB: d, Key: CardsKey, ImportAs: CardsKey, Read: readCards, Write: writeCards}}
+	return &CardsPG{&db.Doc[record]{DB: d, Key: CardsKey, Read: readCards, Write: writeCards}}
 }
 
 // openWhere selects the changes that wait for a decision (Open).
@@ -203,17 +195,14 @@ func cloneCard(c Card) Card {
 
 // ChatsPG keeps the waiting changes' conversations with Sherlock in the
 // database: one conversation read and written at a time, each joined to
-// its change's row (DB-57, DB-79). It is also the document the one-time
-// copy saves.
+// its change's row (DB-57, DB-79).
 type ChatsPG struct {
 	*db.Doc[chatsRecord]
 }
 
 // NewChatsPG keeps the waiting changes' conversations with Sherlock in d.
-// As for the changes (NewCardsPG), its one-time copy goes only into a
-// database that holds no conversation of a change yet (cards#3).
 func NewChatsPG(d *db.DB) *ChatsPG {
-	return &ChatsPG{&db.Doc[chatsRecord]{DB: d, Key: ChatsKey, ImportAs: ChatsKey, Read: readChats, Write: writeChats}}
+	return &ChatsPG{&db.Doc[chatsRecord]{DB: d, Key: ChatsKey, Read: readChats, Write: writeChats}}
 }
 
 func (p *ChatsPG) Chat(ctx context.Context, id string) (chatRecord, error) {

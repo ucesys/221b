@@ -89,14 +89,5 @@ func TestExceptionsInTheDatabase(t *testing.T) {
 	if err := d.Pool().QueryRow(ctx, "SELECT count(*) FROM exceptions").Scan(&n); err != nil || n != 0 {
 		t.Fatalf("%d rows left: %v", n, err)
 	}
-	cm := &kv.Memory{}
-	raw, _ = json.Marshal(exceptionsRecord{Next: 3, Items: []Exception{full, plain(1)}})
-	_, _ = cm.SaveKey(ctx, ExceptionsKey, raw, "")
-	fresh := NewExceptionsPG(dbtest.Open(t))
-	if copied, err := fresh.Import(ctx, cm, "test"); err != nil || !copied {
-		t.Fatalf("copy: %v %v", copied, err)
-	}
-	if copied, err := fresh.Import(ctx, cm, "test"); err != nil || copied {
-		t.Fatalf("second copy: %v %v", copied, err)
-	}
+
 }

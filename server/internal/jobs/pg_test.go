@@ -152,29 +152,6 @@ func TestAScheduledTimeIsClaimedInTheDatabase(t *testing.T) {
 	}
 }
 
-// The copy from the ConfigMap of before fills schedule_claims with the
-// times the jobs handled, once.
-func TestTheTimesHandledBeforeAreClaims(t *testing.T) {
-	ctx := context.Background()
-	d := dbtest.Open(t)
-	cm := &kv.Memory{}
-	raw, _ := json.Marshal(jobsRecord{Handled: map[string]time.Time{"audit": day1.Add(2 * time.Hour)}, Jobs: map[string]Job{"audit": {ID: "audit", Kind: "audit", On: true}}})
-	_, _ = cm.SaveKey(ctx, JobsKey, raw, "")
-	doc := NewJobsPG(d)
-	for i, want := range []bool{true, false} {
-		if copied, err := doc.Import(ctx, cm, "test"); err != nil || copied != want {
-			t.Fatalf("copy %d: %v %v", i, copied, err)
-		}
-	}
-	if n := count(t, d, "schedule_claims"); n != 1 {
-		t.Fatalf("the copy made %d claims", n)
-	}
-	var rec jobsRecord
-	if _, err := loadJSON(ctx, doc, JobsKey, &rec); err != nil || !rec.Handled["audit"].Equal(day1.Add(2*time.Hour)) {
-		t.Fatalf("read back: %+v %v", rec.Handled, err)
-	}
-}
-
 // The runs likewise, with their findings, facts and proposals; a run that
 // comes in at the front and one that goes at the end leave the others'
 // rows alone, and any other order is kept too.

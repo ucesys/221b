@@ -24,7 +24,7 @@ import (
 //
 // The store reaches these rows through its repository (pg_runrepo.go,
 // DB-87), one run at a time. This document, which reads every run, stays
-// for the one-time copy from a ConfigMap and the move of sensitive values.
+// for the move of sensitive values and what saves every run at once.
 // The fleets a run's nodes were in when it started are rows of
 // script_run_fleets, each fleet's values then rows of script_run_values,
 // and each node's fleets rows of script_run_host_fleets (DB-38): a run's
@@ -34,10 +34,7 @@ const runsScope = "automation-runs"
 
 // NewRunsPG keeps the runs in d.
 func NewRunsPG(d *db.DB) *db.Doc[runsRecord] {
-	// The jobs' runs are runs.json too, in another ConfigMap: each is copied
-	// under a name of its own (the fifth cluster test, F2). A database
-	// that copied these under the old name holds them, and is left alone.
-	return &db.Doc[runsRecord]{DB: d, Key: RunsKey, ImportAs: "automation/" + RunsKey,
+	return &db.Doc[runsRecord]{DB: d, Key: RunsKey,
 		Read: func(ctx context.Context, q db.Querier) (runsRecord, bool, error) { return readRuns(ctx, q, false) },
 		Write: func(ctx context.Context, tx pgx.Tx, old, next runsRecord) error {
 			return writeRuns(ctx, tx, sensitiveFor(d), old, next)

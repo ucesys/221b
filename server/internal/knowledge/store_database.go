@@ -20,8 +20,9 @@ import (
 // console's database, every file a row of wiki_files and a run's page
 // changes that wait for review rows of wiki_stages and wiki_staged_files
 // (step 0050). It replaces the temporary ConfigMap store (CF-57), whose
-// ConfigMap <release>-wiki the first start copies in once (Import) and the
-// console then deletes with the other ConfigMaps of before (DB-72).
+// ConfigMap <release>-wiki a start copies in once (Import) and the console
+// then deletes: the one copy of before 0.13 this release still makes
+// (DB-100 removed the others; the owner is asked about this one).
 
 // DefaultWikiStoreBytes is the most the database store holds, the approved
 // files and the staged changes together: 256 MiB, room for tens of
@@ -256,6 +257,12 @@ type cmWiki struct {
 	Staged map[string]map[string]string `json:"staged,omitempty"`
 }
 
+// KeyReader reads one key of what a release before 0.13 kept: the
+// temporary wiki store's ConfigMap.
+type KeyReader interface {
+	LoadKey(ctx context.Context, key string) ([]byte, string, error)
+}
+
 // Import copies the wiki the ConfigMap store of a release before 0.13
 // kept under WikiKey into the database, once, recorded as WikiImportID:
 // every file, at the version it had there (so a run staged over it
@@ -263,7 +270,7 @@ type cmWiki struct {
 // staged run. It says how many files and runs it copied, and whether it ran (not
 // when the copy is recorded already). The room is not checked: what the
 // ConfigMap held fits.
-func (s *DBStore) Import(ctx context.Context, from kv.Backend, source string) (int, bool, error) {
+func (s *DBStore) Import(ctx context.Context, from KeyReader, source string) (int, bool, error) {
 	raw, _, err := from.LoadKey(ctx, WikiKey)
 	if errors.Is(err, kv.ErrNotFound) {
 		raw, err = nil, nil

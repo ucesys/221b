@@ -3,7 +3,6 @@ package apps_test
 import (
 	"bytes"
 	"context"
-	"errors"
 	"log/slog"
 	"reflect"
 	"slices"
@@ -18,8 +17,6 @@ import (
 	"github.com/ucesys/221b/server/internal/apps"
 	"github.com/ucesys/221b/server/internal/apps/appstest"
 	"github.com/ucesys/221b/server/internal/db"
-	"github.com/ucesys/221b/server/internal/db/dbtest"
-	"github.com/ucesys/221b/server/internal/kube/kubetest"
 )
 
 // An application has a Secret only when it has something secret: values,
@@ -263,60 +260,5 @@ func TestTheStartDeletesTheSecretsThatHoldNothing(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), "name=empty") {
 		t.Fatalf("said:\n%s", logs.String())
-	}
-}
-
-// The move from 0.12's Secrets: an application copied with nothing secret
-// and no token has a row that says it has no Secret, and the rewrite
-// deletes its Secret in place of writing "{}" into it; one with only a
-// token keeps its Secret, with the token alone beside an empty part.
-func TestTheMoveLeavesNoSecretWhereNothingIsSecret(t *testing.T) {
-	var logs bytes.Buffer
-	log := slog.New(slog.NewTextHandler(&logs, nil))
-	d := dbtest.Open(t)
-	ctx := context.Background()
-	cs := kubetest.Cluster()
-	old := appstest.Secrets(cs)
-	token := "ghp-of-before-0.12.1"
-	must(t, old.Save(ctx, bareApp("bare"), nil))
-	must(t, old.Save(ctx, bareApp("tokened"), &token))
-	must(t, old.Save(ctx, shop("shop"), nil))
-	before := list(t, old)
-
-	n, err := apps.CopyFromSecrets(ctx, d, old, log)
-	if err != nil || n != 3 {
-		t.Fatalf("copied %d: %v", n, err)
-	}
-	if secretSet(t, d, bareApp("bare")) || !secretSet(t, d, bareApp("tokened")) || !secretSet(t, d, shop("shop")) {
-		t.Fatal("the copy's rows do not say which application has a Secret")
-	}
-	s := apps.NewPGStore(d, old, log)
-	if got := list(t, s); !reflect.DeepEqual(got, before) {
-		t.Fatalf("between the copy and the rewrite:\ngot  %+v\nwant %+v", got, before)
-	}
-	n, err = apps.RewriteSecrets(ctx, d, old, log)
-	if err != nil || n != 3 {
-		t.Fatalf("rewrote %d: %v", n, err)
-	}
-	if hasSecret(t, cs, bareApp("bare")) || secretSet(t, d, bareApp("bare")) {
-		t.Fatal("the Secret of an application with nothing secret was kept")
-	}
-	if sec := secretOf(t, cs, bareApp("tokened")); !slices.Equal(keysOf(sec), []string{"set.json", "token"}) || string(sec.Data["token"]) != token || string(sec.Data["set.json"]) != `{"commands":[{"name":"Scale up","params":null},{"name":"Scale down","params":null}]}` {
-		t.Fatalf("the Secret of an application with only a token holds %v: %s", keysOf(sec), sec.Data["set.json"])
-	}
-	if got := list(t, s); !reflect.DeepEqual(got, before) {
-		t.Fatalf("after the rewrite:\ngot  %+v\nwant %+v", got, before)
-	}
-	if noSecret, noRow, err := s.Unmatched(ctx); err != nil || len(noSecret) != 0 || len(noRow) != 0 {
-		t.Fatalf("unmatched: %v %v %v", noSecret, noRow, err)
-	}
-	if strings.Contains(logs.String(), "reads with no values") {
-		t.Fatalf("said:\n%s", logs.String())
-	}
-	if n, err := apps.RewriteSecrets(ctx, d, old, log); err != nil || n != 0 {
-		t.Fatalf("a second rewrite: %d %v", n, err)
-	}
-	if _, _, err := s.Get(ctx, "local", "web", "bare"); errors.Is(err, apps.ErrNotFound) {
-		t.Fatal("the application whose Secret was deleted is gone")
 	}
 }

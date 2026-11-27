@@ -146,16 +146,11 @@ func TestCardsInTheDatabase(t *testing.T) {
 			t.Errorf("%s has %d rows of cards that are gone", table, n)
 		}
 	}
-	// What the ConfigMap held is copied once.
-	cm := &kv.Memory{}
+	// A whole document saved into a database that holds none reads back.
 	raw, _ = json.Marshal(record{Next: 3, Cards: []Card{plainCard(1), fullCard()}})
-	_, _ = cm.SaveKey(ctx, CardsKey, raw, "")
 	fresh := NewCardsPG(dbtest.Open(t))
-	if copied, err := fresh.Import(ctx, cm, "test"); err != nil || !copied {
-		t.Fatalf("copy: %v %v", copied, err)
-	}
-	if copied, err := fresh.Import(ctx, cm, "test"); err != nil || copied {
-		t.Fatalf("second copy: %v %v", copied, err)
+	if _, err := fresh.SaveKey(ctx, CardsKey, raw, ""); err != nil {
+		t.Fatal(err)
 	}
 	got, _, err := fresh.LoadKey(ctx, CardsKey)
 	if err != nil {
@@ -165,7 +160,7 @@ func TestCardsInTheDatabase(t *testing.T) {
 	_ = json.Unmarshal(got, &back)
 	_ = json.Unmarshal(raw, &want)
 	if !reflect.DeepEqual(back, want) {
-		t.Fatalf("copied %+v, want %+v", back, want)
+		t.Fatalf("saved whole %+v, want %+v", back, want)
 	}
 }
 
@@ -356,22 +351,6 @@ func TestAConversationOfAChangeWithNoRowIsNotKept(t *testing.T) {
 	if back = save(); len(back.Chats) != 2 || len(back.Chats["PC-9"].Messages) != 3 || len(back.Chats["PC-9"].Messages[1].Hands) != 1 {
 		t.Fatalf("once the change has a row: %+v", back.Chats["PC-9"])
 	}
-	// What a ConfigMap held is copied whole when the cards are copied first.
-	cm := &kv.Memory{}
-	rawCards, _ := json.Marshal(record{Next: 10, Cards: []Card{plainCard(2), plainCard(9)}})
-	rawChats, _ := json.Marshal(rec)
-	_, _ = cm.SaveKey(ctx, CardsKey, rawCards, "")
-	_, _ = cm.SaveKey(ctx, ChatsKey, rawChats, "")
-	fresh := dbtest.Open(t)
-	if copied, err := NewCardsPG(fresh).Import(ctx, cm, "test"); err != nil || !copied {
-		t.Fatalf("copying the cards: %v %v", copied, err)
-	}
-	if copied, err := NewChatsPG(fresh).Import(ctx, cm, "test"); err != nil || !copied {
-		t.Fatalf("copying the conversations: %v %v", copied, err)
-	}
-	if rowsOf(t, fresh, "chats") != 2 || rowsOf(t, fresh, "chat_messages") != 6 {
-		t.Fatalf("copied %d conversations with %d messages", rowsOf(t, fresh, "chats"), rowsOf(t, fresh, "chat_messages"))
-	}
 }
 
 // worldOn is a test's world with its cards kept in the database d,
@@ -479,52 +458,4 @@ func TestAChangeKeepsItsRowThroughItsLife(t *testing.T) {
 		t.Fatal(err)
 	}
 	same("the other was rejected")
-}
-
-// A copy from the ConfigMap that failed at one start, and is tried again
-// at the next, leaves the changes the database took meanwhile as they are
-// (cards#3): it would have written its own PC-1 over theirs, deleted the
-// rest and set the counter back. Their conversations too.
-func TestARetriedCopyKeepsTheChangesMadeSince(t *testing.T) {
-	ctx := context.Background()
-	d := dbtest.Open(t)
-	w := worldOn(t, d)
-	// The first start's copy failed; proposals went on in the database.
-	first, err := w.st.Propose(ctx, restart("dev-1", "a"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, _ := w.st.Propose(ctx, restart("dev-1", "b"))
-	w.st.Wait()
-	if _, err := w.st.Reject(ctx, second, Person{Key: "pat", Name: "Pat"}, "not now"); err != nil {
-		t.Fatal(err)
-	}
-	chats := NewChatsPG(d)
-	if err := chats.SaveChat(ctx, first, chatRecord{Cluster: "dev-1", Messages: []sherlock.Msg{{ID: 1, Role: "user", Text: "why?"}}, Updated: w.clock.Now()}); err != nil {
-		t.Fatal(err)
-	}
-	// The next start's copy finds the ConfigMap of before.
-	cm := &kv.Memory{}
-	old := plainCard(1)
-	old.Title = "the ConfigMap's PC-1"
-	raw, _ := json.Marshal(record{Next: 20, Cards: []Card{old, plainCard(5)}})
-	_, _ = cm.SaveKey(ctx, CardsKey, raw, "")
-	rawChats, _ := json.Marshal(chatsRecord{Chats: map[string]chatRecord{first: {Cluster: "dev-1", Messages: []sherlock.Msg{{ID: 1, Role: "user", Text: "the ConfigMap's"}}, Updated: w.clock.Now()}}})
-	_, _ = cm.SaveKey(ctx, ChatsKey, rawChats, "")
-	if copied, err := NewCardsPG(d).Import(ctx, cm, "configmap"); err != nil || copied {
-		t.Fatalf("copied over the database's changes: %v %v", copied, err)
-	}
-	if copied, err := chats.Import(ctx, cm, "configmap"); err != nil || copied {
-		t.Fatalf("copied over the database's conversations: %v %v", copied, err)
-	}
-	rec, err := w.st.loadCards(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rec.Cards) != 2 || rec.Next != 2 || rec.Cards[0].Title != "Restart shop/web" || rec.Cards[1].State != Rejected {
-		t.Fatalf("after the copy: next %d, %+v", rec.Next, rec.Cards)
-	}
-	if c, err := chats.Chat(ctx, first); err != nil || len(c.Messages) != 1 || c.Messages[0].Text != "why?" {
-		t.Fatalf("its conversation: %+v %v", c, err)
-	}
 }

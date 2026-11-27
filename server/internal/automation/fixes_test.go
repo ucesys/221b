@@ -426,27 +426,6 @@ func TestTheSameTextAfterARejectionIsANewVersion(t *testing.T) {
 	}
 }
 
-// The runs and facts live in their own storage, and move there from the
-// scripts' on the first save.
-func TestRunsMoveToTheirOwnStorage(t *testing.T) {
-	ctx := context.Background()
-	main, runs := &kv.Memory{}, &kv.Memory{}
-	old := NewStore(main, nil)
-	old.NewRun(ctx, Run{Script: "s", Cluster: "c", State: RunSucceeded})
-	st := NewStore(main, nil)
-	st.SetRunsBackend(runs)
-	if list, _ := st.Runs(ctx); len(list) != 1 {
-		t.Fatalf("the old runs are not read: %d", len(list))
-	}
-	st.NewRun(ctx, Run{Script: "s", Cluster: "c", State: RunSucceeded})
-	if _, _, err := main.LoadKey(ctx, RunsKey); !errors.Is(err, kv.ErrNotFound) {
-		t.Fatalf("the runs stayed with the scripts: %v", err)
-	}
-	if list, _ := st.Runs(ctx); len(list) != 2 {
-		t.Fatalf("%d runs", len(list))
-	}
-}
-
 // What a person may do with a version is worked out once, by the console,
 // for the page to show.
 func TestWhatAPersonMayDoWithAVersion(t *testing.T) {

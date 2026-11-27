@@ -167,8 +167,9 @@ func TestTheConfigMapStoreIsCopiedIntoTheDatabaseOnceDB95(t *testing.T) {
 	if _, ok := files(t, st)["pages/system/late.md"]; ok {
 		t.Fatal("a second copy copied")
 	}
-	if copied, err := d.Imported(ctx, WikiImportID); err != nil || !copied {
-		t.Fatalf("the copy is not recorded: %v", err)
+	var recorded int
+	if err := d.Pool().QueryRow(ctx, "SELECT count(*) FROM imports WHERE import_id = $1", WikiImportID).Scan(&recorded); err != nil || recorded != 1 {
+		t.Fatalf("the copy is not recorded: %d %v", recorded, err)
 	}
 	// An empty ConfigMap is a copy of nothing, recorded all the same.
 	d2 := dbtest.Open(t)

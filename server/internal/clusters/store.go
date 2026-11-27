@@ -539,16 +539,3 @@ func (s *SecretStore) putCredential(ctx context.Context, id, server string, c Cr
 		return fmt.Errorf("reading the connection Secret %s: %w", name, err)
 	}
 }
-
-// dropSpec takes "spec.json" out of a Secret as it was listed, in one
-// update over the version listed: a Secret written meanwhile is refused
-// by the API server and left for the next start. Every other key and the
-// labels stay.
-func (s *SecretStore) dropSpec(ctx context.Context, sec *corev1.Secret) error {
-	next := sec.DeepCopy()
-	delete(next.Data, keySpec)
-	if _, err := s.secrets.Update(ctx, next, metav1.UpdateOptions{}); err != nil {
-		return fmt.Errorf("taking the record out of the connection Secret %s: %w", sec.Name, err)
-	}
-	return nil
-}

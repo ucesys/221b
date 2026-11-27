@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"sort"
 	"strconv"
 
 	"github.com/jackc/pgx/v5"
@@ -26,8 +25,7 @@ import (
 // it is known to be older. Writers of one set take turns.
 type DocSet struct {
 	DB *DB
-	// Name names the set: its counter, its lock, and the one-time copy
-	// of its documents.
+	// Name names the set: its counter and its lock.
 	Name string
 	// Members are the set's documents, by the key the service knows each by.
 	Members map[string]SetMember
@@ -224,57 +222,4 @@ func (s *DocSet) DeleteKey(ctx context.Context, key string) error {
 	}
 	_, err := s.change(ctx, "", func(tx pgx.Tx) error { return m.save(ctx, tx, nil) })
 	return err
-}
-
-// ImportID is the name the one-time copy of the set is recorded under.
-func (s *DocSet) ImportID() string { return "docset/" + s.Name }
-
-// Import copies the documents another backend kept under the set's keys,
-// once and together (DB-17), and says which it copied. Like a Doc with
-// ImportAs, a document the database already holds is left alone.
-func (s *DocSet) Import(ctx context.Context, from kv.Backend, source string) ([]string, error) {
-	keys := make([]string, 0, len(s.Members))
-	for key := range s.Members {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	var copied []string
-	_, err := s.DB.ImportOnce(ctx, s.ImportID(), source, func(ctx context.Context, tx pgx.Tx) (int, error) {
-		copied = nil
-		for _, key := range keys {
-			b, _, err := from.LoadKey(ctx, key)
-			if errors.Is(err, kv.ErrNotFound) {
-				continue
-			}
-			if err != nil {
-				return 0, err
-			}
-			if !json.Valid(b) {
-				// What cannot be read was not readable before either.
-				continue
-			}
-			// What the document keeps of its own: the index's counter, not
-			// its lines, which are the cases' rows and may be there first
-			// (db#7).
-			if held, err := s.Members[key].kept(ctx, tx); err != nil {
-				return 0, err
-			} else if held {
-				continue
-			}
-			if err := s.Members[key].save(ctx, tx, b); err != nil {
-				return 0, err
-			}
-			copied = append(copied, key)
-		}
-		if len(copied) > 0 {
-			if _, err := SaveScope(ctx, tx, s.scope(), []byte("{}"), AnyVersion, ""); err != nil {
-				return 0, err
-			}
-		}
-		return len(copied), nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return copied, nil
 }

@@ -244,23 +244,4 @@ func TestTheAgentsServiceOverTheDatabase(t *testing.T) {
 	if x != y || len(first.View(ctx).Providers) != 3 {
 		t.Fatalf("another replica's providers\n%s\nthis one's\n%s", y, x)
 	}
-	// What the ConfigMap held is copied once, and what was saved since stays.
-	fresh := dbtest.Open(t)
-	p, g := NewProvidersPG(fresh), NewAgentsPG(fresh)
-	for _, doc := range []interface {
-		Import(context.Context, kv.Backend, string) (bool, error)
-	}{p, g} {
-		if copied, err := doc.Import(ctx, mem, "configmap"); err != nil || !copied {
-			t.Fatalf("copying: %v %v", copied, err)
-		}
-		if copied, err := doc.Import(ctx, mem, "configmap"); err != nil || copied {
-			t.Fatalf("copying again: %v %v", copied, err)
-		}
-	}
-	if got, want := kept[Providers](t, p, ProvidersKey), kept[Providers](t, mem, ProvidersKey); got != want {
-		t.Fatalf("the providers copied\n%s\nwant\n%s", got, want)
-	}
-	if got, want := kept[Agents](t, g, AgentsKey), kept[Agents](t, mem, AgentsKey); got != want {
-		t.Fatalf("the agents copied\n%s\nwant\n%s", got, want)
-	}
 }
