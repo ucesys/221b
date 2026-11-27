@@ -42,19 +42,19 @@ import (
 // --- The records of before 0.13 (the owner, November 27, 2026) ---
 //
 // A release before 0.13 kept its records in ConfigMaps and Secrets of its
-// namespace. 0.13 copied them into the database at its first start,
-// recorded each copy in the table imports, and deleted (or emptied) what
-// it copied from. 0.14.0 copies nothing: it upgrades only from 0.13.x. So
-// a start looks for those records, by the names and labels 0.13's copy
-// read, and reads them without changing anything: a record set there
-// whose copy the database does not record is one no 0.13 console ever
-// copied, and the console does not start (DB-100). A 0.12 release upgraded
-// straight to 0.14.0 would otherwise start empty, and its records would
+// namespace, the temporary wiki store's (CF-57) among them. 0.13 copied
+// them into the database at its first start, recorded each copy in the
+// table imports, and deleted (or emptied) what it copied from. 0.14.0
+// copies nothing and writes no row of imports: it upgrades only from
+// 0.13.x. So a start looks for those records, by the names and labels
+// 0.13's copy read, and reads them without changing anything: a record
+// set there whose copy the database does not record is one no 0.13
+// console ever copied, and the console does not start (DB-100). A 0.12
+// release upgraded straight to 0.14.0 would otherwise start empty, and
+// its records would
 // be lost without a word. What a 0.13 console copied and left behind (a
 // deletion that failed, a ConfigMap made again empty by a tool that
 // renders the chart) is said once, at Info: it can be deleted by hand.
-// The temporary wiki store's ConfigMap (<release>-wiki) is not looked at
-// here: its copy is still made (copyWiki).
 
 // refusalText is what the log, the readiness probe and every request say
 // of a release that kept its records in ConfigMaps (before 0.13). It
@@ -85,6 +85,9 @@ var configMapsOfBefore = []struct {
 	// Where the proposed changes were kept before CF-104.
 	{"-cases", map[string]string{cards.StandingKey: cards.StandingKey, cards.NotifyKey: cards.NotifyKey, cards.CardsKey: cards.CardsKey, cards.ChatsKey: cards.ChatsKey}},
 	{"-runs", map[string]string{jobs.JobsKey: jobs.JobsKey, jobs.RunsKey: "jobs/" + jobs.RunsKey}},
+	// The temporary wiki store's (CF-57): every file and the staged runs
+	// under one key.
+	{"-wiki", map[string]string{"wiki.json": "wiki-store"}},
 	{"-casework", map[string]string{casework.SettingsKey: casework.SettingsKey, casework.CleanKey: casework.CleanKey, casework.FixesImportKey: casework.FixesImportKey,
 		casework.ChecksKey: casework.ChecksKey, casework.RulesKey: casework.RulesKey, casework.FoundKey: casework.FoundKey,
 		lessons.ExceptionsKey: lessons.ExceptionsKey, fixes.Key: fixes.Key, mail.ConfigKey: mail.ConfigKey}},

@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/ucesys/221b/server/internal/db/dbtest"
-	"github.com/ucesys/221b/server/internal/kv"
 )
 
 // --- The wiki's store in the database (DB-96) ---
@@ -126,55 +125,6 @@ func TestAFullDatabaseStoreRefusesDB95(t *testing.T) {
 	}
 	if used, err := st.Used(ctx); err != nil || used != 0 {
 		t.Fatalf("used %d, %v", used, err)
-	}
-}
-
-// The temporary ConfigMap store of before (CF-57) is copied in once: every
-// file, and every staged run, which is then published from the database;
-// a second copy does nothing, also when the ConfigMap holds more.
-func TestTheConfigMapStoreIsCopiedIntoTheDatabaseOnceDB95(t *testing.T) {
-	d := dbtest.Open(t)
-	st := NewDBStore(d, 0)
-	cm := &kv.Memory{}
-	if _, err := cm.SaveKey(ctx, WikiKey, []byte(`{"seq":3,"files":{"manifest.json":{"body":"{}","version":"c1"},"pages/system/db.md":{"body":"db <v1>","version":"c2"}},"staged":{"r-7":{"pages/system/web.md":"web v1"}}}`), ""); err != nil {
-		t.Fatal(err)
-	}
-	n, ran, err := st.Import(ctx, cm, "configmap")
-	if err != nil || !ran || n != 3 {
-		t.Fatalf("the copy: %d, %v, %v", n, ran, err)
-	}
-	got := files(t, st)
-	if len(got) != 2 || string(got["pages/system/db.md"].Body) != "db <v1>" || got["pages/system/db.md"].Version != "c2" {
-		t.Fatalf("the files copied, at their versions: %v", got)
-	}
-	// A run staged over a page's version in the ConfigMap publishes as it
-	// would have there.
-	if err := st.Stage(ctx, "r-8", []Change{{Path: "pages/system/db.md", Body: []byte("db v2"), Base: "c2"}}, ""); err != nil {
-		t.Fatal(err)
-	}
-	if conflicts, err := st.Publish(ctx, "r-8", []Change{{Path: "pages/system/db.md", Base: "c2"}}, "approved"); err != nil || len(conflicts) != 0 {
-		t.Fatalf("a run over a copied version: %v, %v", conflicts, err)
-	}
-	if conflicts, err := st.Publish(ctx, "r-7", []Change{{Path: "pages/system/web.md"}}, "approved"); err != nil || len(conflicts) != 0 {
-		t.Fatalf("a staged run copied: %v, %v", conflicts, err)
-	}
-	if _, err := cm.SaveKey(ctx, WikiKey, []byte(`{"files":{"pages/system/late.md":{"body":"late"}}}`), "1"); err != nil {
-		t.Fatal(err)
-	}
-	if _, ran, err := st.Import(ctx, cm, "configmap"); err != nil || ran {
-		t.Fatalf("a second copy ran: %v, %v", ran, err)
-	}
-	if _, ok := files(t, st)["pages/system/late.md"]; ok {
-		t.Fatal("a second copy copied")
-	}
-	var recorded int
-	if err := d.Pool().QueryRow(ctx, "SELECT count(*) FROM imports WHERE import_id = $1", WikiImportID).Scan(&recorded); err != nil || recorded != 1 {
-		t.Fatalf("the copy is not recorded: %d %v", recorded, err)
-	}
-	// An empty ConfigMap is a copy of nothing, recorded all the same.
-	d2 := dbtest.Open(t)
-	if n, ran, err := NewDBStore(d2, 0).Import(ctx, &kv.Memory{}, "configmap"); err != nil || !ran || n != 0 {
-		t.Fatalf("an empty ConfigMap: %d, %v, %v", n, ran, err)
 	}
 }
 

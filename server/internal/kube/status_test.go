@@ -25,17 +25,13 @@ func status(w http.ResponseWriter, code int, reason, message string) {
 }
 
 // A refusal keeps the API server's reason (kube#15): the YAML view says
-// what RBAC said, and the settings ConfigMap's errors say what went wrong,
-// a 1 MiB refusal included.
+// what RBAC said.
 func TestARefusalKeepsTheAPIServersReason(t *testing.T) {
 	s := sim.New(sim.Options{Nodes: 2, Pods: 4})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/api/v1/namespaces/shop/pods/web":
 			status(w, 403, "Forbidden", `pods \"web\" is forbidden: User \"alice\" cannot get resource \"pods\" in the namespace \"shop\"`)
-			return
-		case r.URL.Path == "/api/v1/namespaces/console/configmaps/broken":
-			status(w, 500, "InternalError", `etcdserver: request timed out`)
 			return
 		}
 		s.ServeHTTP(w, r)
@@ -50,13 +46,5 @@ func TestARefusalKeepsTheAPIServersReason(t *testing.T) {
 	_, err = cl.ObjectYAML(context.Background(), kube.Person{}, pods, "shop", "web")
 	if err == nil || !strings.Contains(err.Error(), `User "alice" cannot get resource "pods"`) {
 		t.Errorf("the YAML read's error: %v", err)
-	}
-
-	broken, err := kube.NewConfigMapStorage(cfg, "console/broken")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := broken.LoadKey(context.Background(), "settings.json"); err == nil || !strings.Contains(err.Error(), "etcdserver: request timed out") {
-		t.Errorf("the ConfigMap read's error: %v", err)
 	}
 }

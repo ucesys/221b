@@ -4,8 +4,8 @@
 # stats, from Phase 4 roles, bindings and the policy kinds, and from Phase
 # 8 volumes, storage classes and volume attachments), read the ConfigMaps
 # of its own namespace (those a release before 0.13 kept its records in,
-# and one per case, which a start looks for: DB-100) and delete the
-# temporary wiki store's alone, by its name (DB-96), hold its replicas' Lease (P7-02),
+# the temporary wiki store's among them, and one per case, which a start
+# looks for: DB-100), hold its replicas' Lease (P7-02),
 # manage the Secrets of its own namespace (the connections to other
 # clusters, P3-04), and nothing else
 # (P1-09, X-03, P2-10). Secrets elsewhere are readable only when the chart
@@ -81,15 +81,14 @@ for kind in nodes.metrics.k8s.io pods.metrics.k8s.io; do
   expect no watch "$kind" --all-namespaces
 done
 expect yes get nodes --subresource=proxy
-# The ConfigMaps of before 0.13 (DB-100): read, never written or deleted;
-# the temporary wiki store's of before alone is deleted, by its name, once
-# copied (DB-96), and patched by nothing.
+# The ConfigMaps of before 0.13 (DB-100), the temporary wiki store's too
+# (DB-96): read, never written or deleted.
 expect yes get "configmaps/$NAME" -n "$NS"
 expect no delete "configmaps/$NAME" -n "$NS"
 expect no patch "configmaps/$NAME" -n "$NS"
 expect no update "configmaps/$NAME" -n "$NS"
 expect yes get "configmaps/$NAME-wiki" -n "$NS"
-expect yes delete "configmaps/$NAME-wiki" -n "$NS"
+expect no delete "configmaps/$NAME-wiki" -n "$NS"
 expect no patch "configmaps/$NAME-wiki" -n "$NS"
 # The replicas' election (P7-02): the one Lease, in its own namespace.
 expect yes create leases.coordination.k8s.io -n "$NS"
@@ -185,23 +184,22 @@ for ns in default kube-system "$NS"; do
     extra=$(echo "$extra" | grep -v -x secrets || true)
   fi
   if [ "$ns" = "$NS" ]; then
-    if ! echo "$list" | grep -E "^configmaps +\[\] +\[$NAME-wiki\] +\[delete\]" > /dev/null; then
-      failed "the temporary wiki store's ConfigMap is not listed as delete by name in $ns"
+    if echo "$list" | grep -E "^configmaps +\[\] +\[$NAME-wiki\]" > /dev/null; then
+      failed "the temporary wiki store's ConfigMap is granted by name in $ns"
     fi
     if ! echo "$list" | grep -E "^leases.coordination.k8s.io +\[\] +\[$NAME-leader\] +\[get update\]" > /dev/null; then
       failed "the replicas' Lease is not listed as get and update by name in $ns"
     fi
   fi
   # Every granted verb list is read-only, except, in the console's own
-  # namespace, the deletion of the temporary wiki store's ConfigMap of
-  # before 0.13 by its name (DB-96), the connection Secrets and the
+  # namespace, the connection Secrets and the
   # Lease; the self-reviews every identity may create; and the reviews of
   # people's access, created with sign-in on.
   own_writes="^(selfsubject|subjectaccessreviews.authorization.k8s.io +\[\] +\[\] +\[create\])"
   if [ "$ns" = "$NS" ]; then
     # The Lease: created when none exists (the listing may merge the
     # create with the ClusterRole's reads), then only this one renewed.
-    own_writes="^(configmaps +\[\] +\[$NAME-wiki\] +\[delete\]|selfsubject|subjectaccessreviews.authorization.k8s.io +\[\] +\[\] +\[create\]|leases.coordination.k8s.io +\[\] +\[\] +\[(get list watch )?create\]|leases.coordination.k8s.io +\[\] +\[$NAME-leader\] +\[get update\])"
+    own_writes="^(selfsubject|subjectaccessreviews.authorization.k8s.io +\[\] +\[\] +\[create\]|leases.coordination.k8s.io +\[\] +\[\] +\[(get list watch )?create\]|leases.coordination.k8s.io +\[\] +\[$NAME-leader\] +\[get update\])"
   fi
   if [ "$ns" = "$NS" ] && [ "$connections" = yes ]; then
     # The Role's writes merge with the ClusterRole's reads in the listing:

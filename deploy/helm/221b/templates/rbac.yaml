@@ -241,23 +241,17 @@ metadata:
     {{- include "b221.labels" . | nindent 4 }}
 rules:
   # The ConfigMaps a release before 0.13 kept its records in, named after
-  # the release (<fullname>-<what>), and each case's own, <release>-case-<n>,
+  # the release (<fullname>-<what>, the temporary wiki store's
+  # <fullname>-wiki among them), and each case's own, <release>-case-<n>,
   # labelled app.kubernetes.io/instance and 221b.io/case: read at every
   # start, which refuses to start beside a record set of before that 0.13
   # never copied into the database (DB-100). resourceNames cannot name
   # the cases' ConfigMaps, which are listed by their labels, so this
   # grants get and list on the ConfigMaps of this namespace; the console
-  # creates, patches, updates and deletes none but the one below.
+  # creates, patches, updates and deletes none.
   - apiGroups: [""]
     resources: ["configmaps"]
     verbs: ["get", "list"]
-  # The temporary wiki store's ConfigMap of before 0.13 (CF-57), deleted
-  # once its wiki is copied into the database (DB-96): the one copy of
-  # before 0.13 the console still makes.
-  - apiGroups: [""]
-    resources: ["configmaps"]
-    resourceNames: [{{ printf "%s-wiki" (include "b221.fullname" .) | quote }}]
-    verbs: ["delete"]
   # The election: the chart creates the Lease; a replica creates it again
   # if someone deleted it, and renews or takes over only this one.
   - apiGroups: ["coordination.k8s.io"]

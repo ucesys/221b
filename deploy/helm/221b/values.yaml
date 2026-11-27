@@ -825,9 +825,8 @@ knowledge:
   # bucket, the wiki is kept in the console's database (DB-96), 256 MiB at
   # most (pages, excerpts and the changes waiting for review together); a
   # write past that is refused whole. The temporary ConfigMap store of
-  # before (<release>-wiki, CF-57) is copied in once and deleted, the one
-  # copy of before 0.13 this release still makes, and
-  # knowledge.configMapStore is gone.
+  # before (<release>-wiki, CF-57) is not copied: a start refuses beside
+  # one 0.13 never copied (DB-100), and knowledge.configMapStore is gone.
 
 # --- Helm repositories (Phase 12, wave 5, ADR-123 to ADR-125) ---
 helmRepositories:
@@ -997,8 +996,7 @@ rbac:
   # which name it sends; guard its token), only the groups listed in auth,
   # and create access reviews. A Role in its own namespace: get and list
   # on the ConfigMaps (those of before 0.13 are looked for at every
-  # start, DB-100), delete on the temporary wiki store's ConfigMap alone,
-  # by its name, once copied (DB-96), and its Secrets. It has no right on roles or
+  # start, DB-100), and no other right on them, and its Secrets. It has no right on roles or
   # bindings, and no other writes, except Watson's with sign-in off and
   # localCluster.mode write (see localCluster.writeClusterRole).
   create: true

@@ -19,9 +19,10 @@ import (
 // The refusal's words, as the owner gave them (November 27, 2026).
 const refusalWords = "this release kept its records in ConfigMaps (before 0.13); upgrade to 0.13.2 first and let it start once, then upgrade to 0.14.0; roll back with helm rollback"
 
-// ofBefore makes, through the API server, a ConfigMap of a release before
-// 0.13, a connection's Secret of before (its whole record, with its
-// token) and a session's Secret of before.
+// ofBefore makes, through the API server, ConfigMaps of a release before
+// 0.13 (the temporary wiki store's among them), a connection's Secret of
+// before (its whole record, with its token) and a session's Secret of
+// before.
 func ofBefore(t *testing.T, cfg *rest.Config) {
 	t.Helper()
 	ctx := context.Background()
@@ -37,6 +38,8 @@ func ofBefore(t *testing.T, cfg *rest.Config) {
 	}
 	for _, cm := range []*corev1.ConfigMap{
 		{ObjectMeta: metav1.ObjectMeta{Name: simRelease + "-runs", Namespace: simNamespace}, Data: map[string]string{"jobs.json": `{"jobs":[{"id":"nightly-audit"}]}`}},
+		// The temporary wiki store's, with a page.
+		{ObjectMeta: metav1.ObjectMeta{Name: simRelease + "-wiki", Namespace: simNamespace}, Data: map[string]string{"wiki.json": `{"files":{"pages/system/db.md":{"body":"db","version":"c1"}}}`}},
 		// Empty, as a tool that renders the chart makes it again.
 		{ObjectMeta: metav1.ObjectMeta{Name: simRelease, Namespace: simNamespace}},
 	} {
@@ -78,7 +81,7 @@ func TestAReleaseThatKeptItsRecordsInConfigMapsDoesNotStartDB100(t *testing.T) {
 		if code != want {
 			t.Errorf("%s answers %d, want %d: %s", path, code, want, body)
 		}
-		if want == http.StatusServiceUnavailable && (!strings.Contains(body, refusalWords) || !strings.Contains(body, "ConfigMap "+simRelease+"-runs (jobs.json)") ||
+		if want == http.StatusServiceUnavailable && (!strings.Contains(body, refusalWords) || !strings.Contains(body, "ConfigMap "+simRelease+"-runs (jobs.json)") || !strings.Contains(body, "ConfigMap "+simRelease+"-wiki (wiki.json)") ||
 			!strings.Contains(body, "Secret "+simRelease+"-cluster-staging (spec.json)") || !strings.Contains(body, "session Secrets")) {
 			t.Errorf("%s does not say why the console does not start: %s", path, body)
 		}
@@ -119,7 +122,7 @@ func TestRecordsOfBeforeThatWereCopiedAreLeftAndSaidDB100(t *testing.T) {
 		t.Fatal(err)
 	}
 	// What 0.13's copies recorded.
-	for _, id := range []string{"jobs.json", "secret/clusters", "secret/auth-sessions"} {
+	for _, id := range []string{"jobs.json", "wiki-store", "secret/clusters", "secret/auth-sessions"} {
 		if _, err := d.Pool().Exec(t.Context(), "INSERT INTO imports (import_id, source, record_count) VALUES ($1, 'configmap', 1)", id); err != nil {
 			t.Fatal(err)
 		}
@@ -133,7 +136,7 @@ func TestRecordsOfBeforeThatWereCopiedAreLeftAndSaidDB100(t *testing.T) {
 		t.Fatalf("the console did not start: %q %v\n%s", con.w.refused, con.stopped(time.Second), con.logs.String())
 	}
 	log := con.logs.String()
-	if n := strings.Count(log, "are left in the namespace"); n != 1 || !strings.Contains(log, "[ConfigMap "+simRelease+" ConfigMap "+simRelease+"-runs Secret "+simRelease+"-cluster-staging session Secrets") {
+	if n := strings.Count(log, "are left in the namespace"); n != 1 || !strings.Contains(log, "[ConfigMap "+simRelease+" ConfigMap "+simRelease+"-runs ConfigMap "+simRelease+"-wiki Secret "+simRelease+"-cluster-staging session Secrets") {
 		t.Errorf("the log does not say once what is left (%d):\n%s", n, log)
 	}
 	if strings.Contains(log, "level=ERROR") && strings.Contains(log, "does not start") {
@@ -145,7 +148,7 @@ func TestRecordsOfBeforeThatWereCopiedAreLeftAndSaidDB100(t *testing.T) {
 		}
 	}
 	after := c.records(t)
-	for _, name := range []string{"configmap/" + simRelease + "-runs", "configmap/" + simRelease, "secret/" + simRelease + "-cluster-staging"} {
+	for _, name := range []string{"configmap/" + simRelease + "-runs", "configmap/" + simRelease + "-wiki", "configmap/" + simRelease, "secret/" + simRelease + "-cluster-staging"} {
 		if after[name] != before[name] {
 			t.Errorf("%s changed: %q, then %q", name, before[name], after[name])
 		}
@@ -180,6 +183,7 @@ func TestTheRecordsOfBeforeAreFoundByTheNamesTheCopyUsed(t *testing.T) {
 	cs := fake.NewClientset(
 		cm("r", nil, map[string]string{"settings.json": `{"refreshSeconds":5}`, "unknown.json": `{"x":1}`, "setup.json": "{}"}),
 		cm("r-casework", nil, map[string]string{"issues-reports.json": `{"reports":[1]}`}),
+		cm("r-wiki", nil, map[string]string{"wiki.json": `{"files":{"pages/a.md":{"body":"a"}}}`}),
 		cm("r-case-7", map[string]string{"app.kubernetes.io/instance": "rel", "221b.io/case": "7"}, map[string]string{"case.json": `{"number":7}`}),
 		cm("other-case-8", map[string]string{"app.kubernetes.io/instance": "rel", "221b.io/case": "8"}, map[string]string{"case.json": `{"number":8}`}),
 		cm("other", nil, map[string]string{"settings.json": `{"refreshSeconds":5}`}),
@@ -211,6 +215,7 @@ func TestTheRecordsOfBeforeAreFoundByTheNamesTheCopyUsed(t *testing.T) {
 	want := map[string]string{
 		"ConfigMap r":                       "settings.json=settings.json",
 		"ConfigMap r-casework":              "",
+		"ConfigMap r-wiki":                  "wiki.json=wiki-store",
 		"ConfigMap r-case-7":                "the case=cases/objects",
 		"Secret r-cluster-staging":          "spec.json=secret/clusters",
 		"Secret r-app-1":                    "spec.json=secret/applications",

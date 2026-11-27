@@ -368,15 +368,13 @@ knowledge_values() {
     ! netpol "$WORK/chart-knowledge-reuse.yaml" | has 'port: 7990$'
 }
 # The temporary wiki store of before (CF-57): its ConfigMap is not
-# rendered, named in no env and patched by no rule: the wiki is kept in
-# the database (DB-96), and knowledge.configMapStore is gone. The Role may
-# delete it, by its name alone, once its wiki is copied (the one copy of
-# before 0.13 left).
+# rendered, named in no env and patched or deleted by no rule: the wiki is
+# kept in the database (DB-96), knowledge.configMapStore is gone, and a
+# start only reads it, as every ConfigMap of before (DB-100).
 wiki_configmap() {
   ! configmaps < "$out" | grep -q '^k8s-console-221b-wiki ' &&
     ! grep -q 'name: WIKI_CONFIGMAP' "$out" && ! grep -q 'name: WIKI_CONFIGMAP' "$WORK/chart-knowledge-reuse.yaml" &&
-    ! settings_role | has '"patch"' &&
-    settings_role | grep -A1 'resourceNames: \["k8s-console-221b-wiki"\]' | has 'verbs: \["delete"\]' &&
+    ! settings_role | has '"patch"' && ! settings_role | has 'k8s-console-221b-wiki' &&
     ! grep -q 'configMapStore:' "$CHART/values.yaml" "$CHART"/templates/*
 }
 # Hosts outside Kubernetes (Phase 12) are reached on the same rule: their
@@ -583,8 +581,8 @@ hardened() { grep -q 'runAsNonRoot: true' "$out" && grep -q 'readOnlyRootFilesys
 # The ClusterRole reads the kinds the tabs show (from Phase 8 volumes,
 # storage classes and volume attachments too), pod logs, metrics and the
 # kubelets' stats, and Secrets only when asked to; the Role patches no
-# ConfigMap, reads the ConfigMaps of before 0.13 (DB-100) and deletes the
-# temporary wiki store's alone, by its name (DB-96).
+# ConfigMap, and reads the ConfigMaps of before 0.13 (DB-100), deleting
+# none.
 cluster_role() { sed -n '/^kind: ClusterRole$/,/^---/p' "${1:-$out}"; }
 settings_role() { sed -n '/^kind: Role$/,/^---/p' "$out"; }
 # Every resource the ClusterRole names, as group/resource, sorted.
@@ -640,8 +638,8 @@ sherlock_key() {
     grep -A4 'name: SHERLOCK_API_KEY' "$WORK/chart-sherlock.yaml" | has 'name: "claude"'
 }
 settings_only() {
-  [ "$(settings_role | grep -E 'verbs:' | tr -d ' ' | tr '\n' ' ')" = 'verbs:["get","list"] verbs:["delete"] verbs:["create"] verbs:["get","update"] verbs:["get"] verbs:["get","list","watch","create","update","delete"] ' ] &&
-    [ "$(grep -E 'verbs:' "$out" | grep -c -E 'update|delete|\*')" = 3 ] &&
+  [ "$(settings_role | grep -E 'verbs:' | tr -d ' ' | tr '\n' ' ')" = 'verbs:["get","list"] verbs:["create"] verbs:["get","update"] verbs:["get"] verbs:["get","list","watch","create","update","delete"] ' ] &&
+    [ "$(grep -E 'verbs:' "$out" | grep -c -E 'update|delete|\*')" = 2 ] &&
     ! settings_role | has '"patch"'
 }
 # The connections to other clusters: Secrets in the release namespace,
@@ -1143,7 +1141,7 @@ check "the ClusterRole's verbs are read-only, but for the access reviews" read_o
 check "with sign-in it impersonates people and reviews their access; without, neither" impersonation
 check "pod logs are only read" log_verbs
 check "secrets.read=false grants nothing on Secrets and tells the server" secrets_optional
-check "it patches no ConfigMap, reads the ConfigMaps of before 0.13, deletes the temporary wiki store's alone, and writes the connection Secrets, in its namespace" settings_only
+check "it patches and deletes no ConfigMap, reads the ConfigMaps of before 0.13, and writes the connection Secrets, in its namespace" settings_only
 check "connections are kept in Secrets in the release namespace, always; connections.store: memory is refused with what to do" connections_store
 check "the backups' key Secret is named in the Role and only read" backup_key
 check "a session made while the session store is away lasts auth.outageSession; its key's Secret is the console's to make" outage_session
@@ -1215,7 +1213,7 @@ check "the AI agents keep no ConfigMap of their records, and their baselines com
 check "the issue service keeps no ConfigMap, with its roles and reporter groups; off, the report page is off" issues_values
 check "the report page's address reaches the console from issues.reportURL, and none is set by default" issues_report_url
 check "Mycroft's knowledge keeps no ConfigMap, has its local copy in an emptyDir, and reaches its sources only at knowledge.egressCIDRs" knowledge_values
-check "the temporary wiki store's ConfigMap is not rendered, in no env and patched by no rule, and deleted by its name alone; knowledge.configMapStore is gone" wiki_configmap
+check "the temporary wiki store's ConfigMap is not rendered, in no env, and patched or deleted by no rule; knowledge.configMapStore is gone" wiki_configmap
 check "the jobs keep no ConfigMap; the time zone of new schedules when set" jobs_configmap
 check "the case work keeps no ConfigMap" casework_configmap
 check "the cases' ConfigMaps of before 0.13 are read by the Role without names and deleted by none, labelled with the release's name, with the clean start's values in the env" case_configmaps

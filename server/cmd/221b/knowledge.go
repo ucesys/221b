@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -60,65 +59,6 @@ type knowledgeOptions struct {
 	// database's volume's size (KN-56, KN-58).
 	clusterVersions func(context.Context) []string
 	volume          int64
-}
-
-// copyWiki copies the wiki the temporary ConfigMap store of a release
-// before 0.13 kept in <release>-wiki (CF-57) into the wiki's store in the
-// database, once, recorded as knowledge.WikiImportID, and deletes the
-// ConfigMap once the copy is recorded (DB-96). It is the one copy of
-// before 0.13 this release still makes (the owner is asked, November 27,
-// 2026: every other is gone, DB-100). A ConfigMap that is there and
-// cannot be read stops the start; a copy or a deletion that fails is
-// logged, keeps the ConfigMap, and is tried again at the next start.
-func (w *wiring) copyWiki(ctx context.Context, store *knowledge.DBStore) error {
-	if w.cfg.ReleaseNamespace == "" || w.cfg.ReleaseFullname == "" {
-		return nil
-	}
-	cm, err := kube.NewConfigMapStorage(w.restCfg, w.cfg.ReleaseNamespace+"/"+w.cfg.ReleaseFullname+"-wiki")
-	if err != nil {
-		return err
-	}
-	for try := 0; ; try++ {
-		// A key no ConfigMap holds: the version says whether it is there.
-		pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		_, version, lerr := cm.LoadKey(pctx, "-")
-		cancel()
-		if version != "" {
-			break
-		}
-		if errors.Is(lerr, kv.ErrNotFound) {
-			return nil
-		}
-		err = lerr
-		if try == 4 {
-			return fmt.Errorf("the ConfigMap %s, which the temporary wiki store of a release before 0.13 kept the wiki in, cannot be read to copy it into the database: %w", cm.Ref(), err)
-		}
-		select {
-		case <-time.After(2 * time.Second):
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	ictx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	n, ran, err := store.Import(ictx, cm, "configmap "+cm.Ref())
-	cancel()
-	log := w.dbLog()
-	switch {
-	case err != nil:
-		log.Warn("copying the wiki from the temporary ConfigMap store into the database failed; the next start tries again", "configmap", cm.Ref(), "err", err)
-		return nil
-	case ran:
-		log.Info("copied the wiki from the temporary ConfigMap store into the database", "configmap", cm.Ref(), "files_and_runs", n)
-	}
-	// Copied now or before: the ConfigMap goes.
-	rctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
-	if err := cm.Remove(rctx); err != nil {
-		log.Warn("deleting the temporary wiki store's ConfigMap after its copy failed; the next start tries again", "configmap", cm.Ref(), "err", err)
-		return nil
-	}
-	log.Info("deleted the temporary wiki store's ConfigMap: the database keeps the wiki", "configmap", cm.Ref())
-	return nil
 }
 
 // openKnowledge builds the knowledge service.
@@ -832,11 +772,8 @@ func (w *wiring) wireKnowledge(ctx context.Context) error {
 	// wiki's local copy and index on every replica.
 	// The wiki's store in the database (DB-96), where the wiki is kept
 	// while Administration › AI › Knowledge names no Git repository or S3
-	// bucket, with what the temporary ConfigMap store of before 0.13 held.
+	// bucket.
 	wikiStore := knowledge.NewDBStore(w.database, 0)
-	if err := w.copyWiki(ctx, wikiStore); err != nil {
-		return err
-	}
 	svc, err := openKnowledge(cfg, w.restCfg, knowledgeOptions{wiki: wikiStore, database: w.database, embedder: knowledgeEmbedder{w.aiSvc.Service},
 		clusterVersions: w.clusterVersions, volume: volumeBytes(cfg.DatabaseVolume, log), auditLog: w.auditLog, creds: w.creds, leads: w.elector.IsLeader, model: mycroftModel{w.sherlockSvc},
 		console: consoleKnowledge{manager: w.manager, hosts: w.hosts, settings: w.shared, apps: w.appStore, auto: w.autoStore}, proposer: mycroftProposals, log: log,

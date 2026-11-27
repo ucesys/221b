@@ -331,7 +331,7 @@ What outlives the cases it came from: the fixes that worked, the accepted except
 | `wiki_stages` | The runs whose page changes wait for review in that store. | `wiki_stage_id` PK, `run_key` ≈ `wiki_runs` (the run, by the id the console gives it; unique), `staged_at` |
 | `wiki_staged_files` | A staged run's pages, each until it is published or the run discarded. | `wiki_stage_id` PK FK → `wiki_stages`, `path` PK, `body` (`bytea`) |
 
-The store holds 256 MiB at most, the files and the staged pages together; a write past it is refused whole, and one that makes the store smaller always goes through. A write takes one lock for the store, so a version checked is the one written over. A run is staged by its key, not keyed to `wiki_runs`: a run is staged before its row is saved, and its row may go first. The first start copies the ConfigMap `<release>-wiki` of the temporary store of before (CF-57) in once, recorded as `wiki-store` in `imports`.
+The store holds 256 MiB at most, the files and the staged pages together; a write past it is refused whole, and one that makes the store smaller always goes through. A write takes one lock for the store, so a version checked is the one written over. A run is staged by its key, not keyed to `wiki_runs`: a run is staged before its row is saved, and its row may go first. The ConfigMap `<release>-wiki` of the temporary store of before (CF-57) was copied in once by 0.13, recorded as `wiki-store` in `imports`; 0.14.0 copies nothing (DB-100).
 
 #### The search index
 
@@ -384,7 +384,7 @@ Two tables are the database's own and belong to no domain: the steps applied, an
 | `schema_migrations` | The steps of the schema that were applied. A build whose file for an applied step differs is refused. | `schema_migration_id` PK (the step's number), `name` (the step's file name), `checksum` (of the step's file), `applied_at` |
 | `imports` | The record sets copied into the database from ConfigMaps and Secrets, once each, so that records deleted in the database do not come back. | `import_id` PK (text: the record set's name), `source` (where it was copied from), `record_count`, `imported_at`, `newest_at` (for a record set that only grows: the time of the newest record copied, where the next copy starts) |
 
-`schema_migrations` is the one table with an integer key, the step's number. `imports` was written by 0.13 in the transaction that copied a record set from a ConfigMap or a Secret of before 0.13. **Since 0.14.0 it is kept, with every row 0.13 wrote, and no longer written** (DB-100), but for the temporary wiki store's copy (`wiki-store`, DB-96): a start reads it to tell a record set of before that 0.13 copied, and leaves, from one never copied, beside which it refuses to start; and a 0.13.2 console rolled back onto this schema reads it, finds every copy made, and copies and deletes nothing.
+`schema_migrations` is the one table with an integer key, the step's number. `imports` was written by 0.13 in the transaction that copied a record set from a ConfigMap or a Secret of before 0.13. **Since 0.14.0 it is kept, with every row 0.13 wrote, and no longer written at all** (DB-100): a start reads it to tell a record set of before that 0.13 copied, and leaves, from one never copied, beside which it refuses to start; and a 0.13.2 console rolled back onto this schema reads it, finds every copy made, and copies and deletes nothing.
 
 ## Every foreign key
 
