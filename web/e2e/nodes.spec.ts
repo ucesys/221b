@@ -429,7 +429,7 @@ test.describe('on a phone', () => {
   })
 })
 
-test('the fleets beside the table filter it, and an administrator keeps them there (R2-02, R2-11)', async ({ page, request }) => {
+test('the fleets beside the table filter it, show their descriptions, and an administrator keeps them there (R2-02, R2-11, owner-9)', async ({ page, request }) => {
   const names = nodeRows(await snapshot(request))
     .map((r) => r.name)
     .sort(compareNatural)
@@ -452,9 +452,12 @@ test('the fleets beside the table filter it, and an administrator keeps them the
     await editor.getByTestId('fleet-save').click()
     await expect(editor).toContainText('key=value')
     await editor.getByTestId('fleet-deploy').fill('fleet=edge')
+    await editor.getByTestId('fleet-desc').fill('The one node at the edge')
     await editor.getByTestId('fleet-save').click()
     await expect(editor).toHaveCount(0)
-    await expect(aside).toContainText('deploys to fleet=edge')
+    // Under the name, the description; not the labels, nor the deploy label, which the editor keeps (owner-9).
+    await expect(aside.getByTestId('node-fleet-desc')).toHaveText('The one node at the edge')
+    await expect(aside).not.toContainText('deploys to')
     const saved = (await (await request.get('/api/v1/settings')).json()) as { fleets?: Record<string, { id: string; deploy?: string }[]> }
     expect(saved.fleets?.local?.find((f) => f.id === 'one')?.deploy).toBe('fleet=edge')
     // A new fleet from here.
@@ -463,6 +466,8 @@ test('the fleets beside the table filter it, and an administrator keeps them the
     await page.getByTestId('fleet-editor').locator('[data-label^="kubernetes.io/os="]').first().click()
     await page.getByTestId('fleet-editor').getByTestId('fleet-save').click()
     await expect(aside.getByTestId('node-fleet-count')).toHaveCount(2)
+    // A fleet without a description has no line under its name.
+    await expect(aside.getByTestId('node-fleet-desc')).toHaveCount(1)
   } finally {
     await put([])
   }

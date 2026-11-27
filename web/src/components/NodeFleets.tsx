@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { saveFleets } from '../api/fleets'
 import type { Fleet, FleetRow, Me, NodeRow } from '../api/types'
-import { fleetOf, reqText, reservedGroups, reservedLine } from '../lib/fleets'
+import { fleetOf, reservedGroups, reservedLine } from '../lib/fleets'
 import { href } from '../lib/router'
 import { FleetEditor, type EditorSeed } from './FleetEditor'
 import { PlusIcon } from './Icons'
@@ -14,6 +14,9 @@ function Pencil() {
     </svg>
   )
 }
+
+/** The line under a fleet's name: its description, on one line, the whole of it in the title (owner-9). */
+const DESC_LINE: React.CSSProperties = { display: 'block', fontFamily: 'var(--font)', fontSize: 11.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }
 
 interface Props {
   cluster: string
@@ -93,10 +96,11 @@ export function NodeFleets({ cluster, fleets, defs, nodes, sel, onSel, loaded, m
                     {f.members.length}
                   </span>
                 </span>
-                <span className="rk-fl-def" style={{ fontSize: 11 }}>
-                  {reqText(fleetOf(f))}
-                  {f.deploy ? ` · deploys to ${f.deploy}` : ''}
-                </span>
+                {f.desc?.trim() && (
+                  <span className="rk-fl-def" style={DESC_LINE} title={f.desc} data-testid="node-fleet-desc">
+                    {f.desc}
+                  </span>
+                )}
                 <span className="rk-fl-def" style={{ fontSize: 11 }} data-testid="node-fleet-reserved">
                   {heldBy(f.members)}
                 </span>
