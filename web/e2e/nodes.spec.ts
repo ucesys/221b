@@ -211,9 +211,11 @@ for (const width of [1280, 390]) {
 
     test(`the label-and-taint menu stays inside the window (owner-13)`, async ({ page }) => {
       const button = page.getByRole('button', { name: /^Select nodes by label and taint/ })
-      // The button at the toolbar's right, where a menu from its left edge, 640 px wide (or the window less 32 px), would leave the window.
+      // The button last in the toolbar, at its right, where a menu from its left edge, 640 px wide (or the window less 32 px), would leave the window.
       await button.evaluate((el) => {
-        ;(el.closest('.rk-dd')!.parentElement as HTMLElement).style.marginLeft = 'auto'
+        const picker = el.closest('.rk-dd')!.parentElement as HTMLElement
+        picker.style.order = '99'
+        picker.style.marginLeft = 'auto'
       })
       const b = (await button.boundingBox())!
       expect(b.x + Math.min(640, width - 32)).toBeGreaterThan(width - 16)
