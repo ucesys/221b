@@ -986,6 +986,23 @@ func checkLabel(c *Command) *Refusal {
 		}
 	}
 	types, _ := targets(objs)
+	// The labels Kubernetes manages on a node are its own (owner-25), as in
+	// the fleet editor (managedKey in web/src/lib/fleets.ts). Other kinds
+	// keep theirs, such as a namespace's pod-security.kubernetes.io/ ones.
+	if c.Verb[0] == "label" && slices.Contains(types, "nodes") {
+		for _, p := range c.Positionals {
+			if !isChange(p) {
+				continue
+			}
+			key, _, set := strings.Cut(p, "=")
+			if !set {
+				key = strings.TrimSuffix(p, "-")
+			}
+			if managedLabel(key) {
+				return refuse("managed label", "Watson does not change %s on a node: Kubernetes manages the labels under kubernetes.io/ and k8s.io/ (but node-role.kubernetes.io/).", key)
+			}
+		}
+	}
 	// A Secret's annotations can hold its data: kubectl.kubernetes.io/
 	// last-applied-configuration holds all of it. --list prints them, and
 	// without --overwrite kubectl's refusal quotes the value an annotation
@@ -1021,6 +1038,22 @@ func checkLabel(c *Command) *Refusal {
 		return refuse("usage", "Say what to change: KEY=VALUE to set, KEY- to remove. Usage: %s", c.spec.usage)
 	}
 	return nil
+}
+
+// managedLabel says whether a node's label is one Kubernetes manages: its
+// prefix is kubernetes.io or k8s.io, or ends in one of them.
+// node-role.kubernetes.io/ is a person's to set.
+func managedLabel(key string) bool {
+	prefix, _, ok := strings.Cut(key, "/")
+	if !ok || prefix == "node-role.kubernetes.io" {
+		return false
+	}
+	for _, d := range []string{"kubernetes.io", "k8s.io"} {
+		if prefix == d || strings.HasSuffix(prefix, "."+d) {
+			return true
+		}
+	}
+	return false
 }
 
 // checkTaint holds kubectl taint to nodes, the only kind with taints, and

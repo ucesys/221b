@@ -67,6 +67,42 @@ func TestLabelRefusesAccessRules(t *testing.T) {
 	}
 }
 
+// Watson changes no label Kubernetes manages on a node, set or removed,
+// however the node is named; node roles, other prefixes and other kinds
+// are a person's (owner-25), and so are taints, such as out-of-service,
+// which Kubernetes documents for a failed node.
+func TestLabelRefusesTheLabelsKubernetesManagesOnNodes(t *testing.T) {
+	for _, line := range []string{
+		"kubectl label node n1 kubernetes.io/hostname=n2 --overwrite",
+		"kubectl label nodes n1 n2 team=ml topology.kubernetes.io/zone=a",
+		"kubectl label no/n1 kubernetes.io/os-",
+		"kubectl label nodes -l pool=gpu node.kubernetes.io/instance-type=x",
+		"kubectl label node n1 feature.node.k8s.io/cpu=1",
+		"kubectl label node n1 k8s.io/x=1 --list",
+	} {
+		_, err := Parse(line)
+		var r *Refusal
+		if !errors.As(err, &r) || r.Rule != "managed label" {
+			t.Errorf("%s: %v", line, err)
+		}
+	}
+	for _, line := range []string{
+		"kubectl label node n1 team=ml",
+		"kubectl label node n1 example.com/kubernetes.io=1",
+		"kubectl label node n1 notkubernetes.io/x=1",
+		"kubectl label node n1 node-role.kubernetes.io/worker=true",
+		"kubectl label node n1 node-role.kubernetes.io/worker-",
+		"kubectl label namespace shop pod-security.kubernetes.io/enforce=baseline",
+		"kubectl label deployment web app.kubernetes.io/name=web -n shop",
+		"kubectl annotate node n1 example.kubernetes.io/note=x",
+		"kubectl taint nodes n1 node.kubernetes.io/out-of-service=nodeshutdown:NoExecute",
+	} {
+		if _, err := Parse(line); err != nil {
+			t.Errorf("%s: %v", line, err)
+		}
+	}
+}
+
 // The Storage tab's changes (ST-18): a claim's size, one claim deleted,
 // the default class's annotation; nothing else of the kind.
 func TestStorageChangesAndWhatTheyRefuse(t *testing.T) {
