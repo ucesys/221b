@@ -255,6 +255,8 @@ for (const width of [1280, 390]) {
               .filter((c) => !['0', 'name', '10'].includes(c))
             return { scroll: card.scrollWidth, width: card.clientWidth, cut: [...new Set(cut)] }
           })
+        // WebKit keeps 11 px of the card for its scrollbar, as Chrome and Edge do on Windows;
+        // headless Chromium hides it, so WebKit is the browser that tells.
         const comfortable = await fits()
         expect(comfortable.scroll).toBe(comfortable.width)
         expect(comfortable.cut).toEqual([])

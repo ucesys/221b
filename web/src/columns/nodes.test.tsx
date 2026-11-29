@@ -102,8 +102,8 @@ describe('columns and export', () => {
 
   it('sizes the grid from the columns', () => {
     const { template, minWidth } = gridTemplate(visibleColumns(NODE_COLUMNS, new Set(['role', 'taints', 'zone', 'labels', 'kubelet', 'reserved', 'age', 'memory', 'memAlloc', 'memFree', 'cpu', 'cpuAlloc', 'cpuFree']), false), false)
-    expect(template).toBe('minmax(140px, 1.4fr) 84px 64px')
-    expect(minWidth).toBe(140 + 84 + 64)
+    expect(template).toBe('minmax(128px, 1.4fr) 84px 64px')
+    expect(minWidth).toBe(128 + 84 + 64)
   })
 
   it('exports the rows and columns on screen, in screen order', () => {
