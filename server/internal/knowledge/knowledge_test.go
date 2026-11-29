@@ -158,7 +158,7 @@ func TestASyncReadsOnlyWhatChanged(t *testing.T) {
 	// cluster: with a cluster argument, cards' strict decoding refused
 	// every host.add card Mycroft made (out of scope of the toolbox review).
 	for k := range props[0].Actions[0].Args {
-		if !map[string]bool{"name": true, "address": true, "port": true, "loginUser": true, "labels": true}[k] {
+		if !map[string]bool{"name": true, "address": true, "port": true, "loginUser": true}[k] {
 			t.Errorf("host.add has an argument cards refuse: %q", k)
 		}
 	}

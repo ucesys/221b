@@ -49,12 +49,13 @@ func knownHosts(hosts []ConsoleHost) (byName map[string]ConsoleHost, byAddr map[
 }
 
 // proposeInventory proposes, for each changed document that lists hosts
-// or groups of them the console lacks, adding them: the hosts with the
-// labels the document gives them, and the groups as fleets of those
-// labels (Mycroft's first import, GS-11), in one card per document.
+// or groups the console lacks, adding them: the hosts, without labels
+// (hosts have none: a host is in a fleet that lists it, owner-17 and
+// owner-24), and the groups as fleets of the labels the document gives
+// them (Mycroft's first import, GS-11), in one card per document.
 //
 // A group is checked against the cluster first (KN-30): one whose labels
-// select no node or host, counting the hosts the same card adds, is not
+// select no Kubernetes node is not
 // proposed, nor one that selects the same nodes as a fleet the console
 // has; a proposed fleet says its members now. A host or a group an open
 // known issue or an active exception covers is not proposed either
@@ -96,8 +97,6 @@ func (s *Service) proposeInventory(ctx context.Context, changed []readItem, m *M
 		}
 		var actions []ProposalAction
 		var names, groups []string
-		// added are the labels of the hosts this card adds, by name.
-		added := map[string]map[string]string{}
 		for _, h := range st.Hosts {
 			if _, ok := byName[strings.ToLower(h.Name)]; ok {
 				continue
@@ -115,14 +114,8 @@ func (s *Service) proposeInventory(ctx context.Context, changed []readItem, m *M
 			if h.Address != "" {
 				args["address"] = h.Address
 			}
-			impact := "Adds " + h.Name + " as a pending host"
-			if len(h.Labels) > 0 {
-				args["labels"] = h.Labels
-				impact += ", labeled " + strings.Join(labelList(h.Labels), ", ")
-			}
-			actions = append(actions, ProposalAction{Kind: "host.add", Args: args, Impact: impact + "; it is paired afterwards in the Add host flow, with its own credential and key approval.", Risk: "low"})
+			actions = append(actions, ProposalAction{Kind: "host.add", Args: args, Impact: "Adds " + h.Name + " as a pending host; it is paired afterwards in the Add host flow, with its own credential and key approval.", Risk: "low"})
 			names = append(names, h.Name)
-			added[h.Name] = h.Labels
 		}
 		for _, f := range st.Fleets {
 			if !listsFleets || fleets[strings.ToLower(f.Name)] {
@@ -130,12 +123,12 @@ func (s *Service) proposeInventory(ctx context.Context, changed []readItem, m *M
 			}
 			labels := labelList(f.Labels)
 			where := fmt.Sprintf("“%s” in %s", f.Name, st.Title)
-			members, more := selected(labelled, f.Labels), selected(added, f.Labels)
-			if len(members) == 0 && len(more) == 0 {
+			members := selected(labelled, f.Labels)
+			if len(members) == 0 {
 				left = append(left, where+": "+absentWords(labelled, f.Labels))
 				continue
 			}
-			if o := sameFleet(have, members); o != "" && len(more) == 0 {
+			if o := sameFleet(have, members); o != "" {
 				left = append(left, fmt.Sprintf("%s: same nodes as the fleet %s", where, o))
 				continue
 			}
@@ -144,7 +137,7 @@ func (s *Service) proposeInventory(ctx context.Context, changed []readItem, m *M
 				continue
 			}
 			actions = append(actions, ProposalAction{Kind: "fleet.create", Args: map[string]any{"name": f.Name, "labels": labels, "taints": []string{}},
-				Impact: "Adds the fleet " + f.Name + " of the nodes and hosts labeled " + strings.Join(labels, ", ") + "; " + nowWords(members, more) + "; nothing on them changes.", Risk: "low"})
+				Impact: "Adds the fleet " + f.Name + " of the nodes labeled " + strings.Join(labels, ", ") + "; " + MembersWords(members) + "; nothing on them changes.", Risk: "low"})
 			groups = append(groups, f.Name)
 		}
 		if len(actions) == 0 {
@@ -177,19 +170,14 @@ func (s *Service) proposeInventory(ctx context.Context, changed []readItem, m *M
 
 // ---------- the cluster's members (KN-30) ----------
 
-// labelsOf are the labels of a cluster's nodes and hosts by name: a
-// node's when a host has its name too.
+// labelsOf are the labels of a cluster's Kubernetes nodes by name. A host
+// outside Kubernetes has none, and is in no fleet of labels.
 func labelsOf(hosts []ConsoleHost, cluster string) map[string]map[string]string {
 	out := map[string]map[string]string{}
-	node := map[string]bool{}
 	for _, h := range hosts {
-		if h.Cluster != cluster || node[h.Name] {
-			continue
+		if h.Cluster == cluster && h.Kind == "node" {
+			out[h.Name] = h.Labels
 		}
-		if _, ok := out[h.Name]; ok && h.Kind != "node" {
-			continue
-		}
-		out[h.Name], node[h.Name] = h.Labels, h.Kind == "node"
 	}
 	return out
 }
@@ -215,7 +203,7 @@ func hasAll(labels, want map[string]string) bool {
 	return true
 }
 
-// absentWords says why labels select nothing: the labels no node or host
+// absentWords says why labels select nothing: the labels no node
 // carries, or that none carries them together.
 func absentWords(labelled map[string]map[string]string, want map[string]string) string {
 	var absent []string
@@ -266,26 +254,6 @@ func MembersWords(names []string) string {
 	out := fmt.Sprintf("%d %s now: %s", len(names), plural(len(names), "node", "nodes"), strings.Join(shown, ", "))
 	if len(names) > len(shown) {
 		out += fmt.Sprintf(" +%d more", len(names)-len(shown))
-	}
-	return out
-}
-
-// nowWords is a proposed fleet's members: now, and with the hosts its
-// card adds.
-func nowWords(members, more []string) string {
-	if len(more) == 0 {
-		return MembersWords(members)
-	}
-	all := slices.Concat(members, more)
-	sort.Strings(all)
-	all = slices.Compact(all)
-	shown := all
-	if len(shown) > maxMembers {
-		shown = shown[:maxMembers]
-	}
-	out := fmt.Sprintf("%s; %d with the hosts this card adds: %s", MembersWords(members), len(all), strings.Join(shown, ", "))
-	if len(all) > len(shown) {
-		out += fmt.Sprintf(" +%d more", len(all)-len(shown))
 	}
 	return out
 }
