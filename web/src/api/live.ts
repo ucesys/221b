@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { holdStream, withHeldFleets } from '../lib/heldFleets'
 import { checkSession } from './auth'
 import type { ClusterInfo, Counts, MetaEvent, RefreshEvent, RowsEvent, Settings, Snapshot, Usage } from './types'
 
@@ -143,6 +144,8 @@ export class LiveStore {
   /** A connect is waiting for the page's load event. */
   private awaitingLoad = false
   private views: string[] = []
+  /** The settings as the server last sent them; the state's may hold fleets just saved. */
+  private served: Settings | null = null
 
   constructor(readonly url = '/api/v1/events') {}
 
@@ -158,11 +161,27 @@ export class LiveStore {
     for (const fn of this.listeners) fn()
   }
 
+  /** Takes the settings a message brought, if any. */
+  private withSettings(next: LiveState, sent: Settings | null | undefined): LiveState {
+    if (sent === undefined) return next
+    this.served = sent
+    return { ...next, settings: withHeldFleets(sent) }
+  }
+
   /** Starts the stream once the screens have said what they show; returns a function that stops it. */
   start(): () => void {
     this.open = true
     this.schedule()
+    const leave = holdStream({
+      served: () => this.served,
+      show: (take) => {
+        const settings = withHeldFleets(this.served)
+        if (take) this.served = settings
+        if (settings !== this.state.settings) this.commit({ ...this.state, settings })
+      },
+    })
     return () => {
+      leave()
       this.open = false
       clearTimeout(this.pending)
       clearTimeout(this.reopenTimer)
@@ -254,7 +273,7 @@ export class LiveStore {
     })
     es.addEventListener('snapshot', (e) => {
       const snap = JSON.parse((e as MessageEvent<string>).data) as Snapshot
-      this.commit({ ...applySnapshot(current(), snap), stream: 'open' })
+      this.commit({ ...this.withSettings(applySnapshot(current(), snap), snap.settings ?? null), stream: 'open' })
     })
     es.addEventListener('rows', (e) => {
       const next = applyRows(current(), JSON.parse((e as MessageEvent<string>).data) as RowsEvent)
@@ -262,7 +281,8 @@ export class LiveStore {
       else if (next !== current()) this.commit(next)
     })
     es.addEventListener('meta', (e) => {
-      this.commit(applyMeta(current(), JSON.parse((e as MessageEvent<string>).data) as MetaEvent))
+      const m = JSON.parse((e as MessageEvent<string>).data) as MetaEvent
+      this.commit(this.withSettings(applyMeta(current(), m), m.settings ?? undefined))
     })
     es.addEventListener('access', (e) => {
       const a = JSON.parse((e as MessageEvent<string>).data) as { error?: string }

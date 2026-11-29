@@ -1,5 +1,6 @@
 import { unauthorized } from './auth'
 import type { Fleet } from './types'
+import { savingFleets } from '../lib/heldFleets'
 import { apiPath } from '../lib/router'
 
 /** What a kubelet is configured to keep from pods, as it says now. */
@@ -26,10 +27,11 @@ export async function fetchKubelet(cluster: string, node: string): Promise<Kubel
 
 /**
  * Replaces a cluster's fleets on the server (P4-01), which keeps them with
- * the console's settings; every open console sees the change. Rejects with
- * the server's message.
+ * the console's settings; every open console sees the change, and this one
+ * at once (lib/heldFleets). Rejects with the server's message.
  */
 export async function saveFleets(cluster: string, fleets: Fleet[]): Promise<Fleet[]> {
+  const answered = savingFleets(cluster)
   let res: Response
   try {
     res = await fetch(apiPath('fleets', cluster), {
@@ -51,5 +53,7 @@ export async function saveFleets(cluster: string, fleets: Fleet[]): Promise<Flee
     }
     throw new Error(msg)
   }
-  return ((await res.json()) as { fleets: Fleet[] }).fleets
+  const saved = ((await res.json()) as { fleets: Fleet[] }).fleets
+  answered(saved)
+  return saved
 }
