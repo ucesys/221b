@@ -527,10 +527,15 @@ func (s *Service) Drop(ctx context.Context, id string, by Person, why string) (b
 }
 
 // Preview reads a schedule back as it is edited: in words, and its next
-// three times, or what is wrong with it.
-func (s *Service) Preview(sp schedule.Spec) (string, []string, error) {
+// three times, or what is wrong with it. With no time zone it is read in
+// the zone it will run in: the jobs', or UTC for a job that keeps its
+// schedule elsewhere (id; the backups: check-9).
+func (s *Service) Preview(sp schedule.Spec, id string) (string, []string, error) {
 	if strings.TrimSpace(sp.TimeZone) == "" {
 		sp.TimeZone = s.o.TimeZone
+		if k, ok := s.o.Kinds.Kind(id); ok && k.External != nil {
+			sp.TimeZone = "UTC"
+		}
 	}
 	sc, err := schedule.Parse(sp)
 	if err != nil {

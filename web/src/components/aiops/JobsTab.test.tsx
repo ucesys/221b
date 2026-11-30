@@ -252,7 +252,7 @@ describe('AIOps › Jobs', () => {
     expect((within(box).getByTestId('job-backup-sched-save') as HTMLButtonElement).disabled).toBe(true)
     fireEvent.change(within(box).getByTestId('job-backup-sched-at'), { target: { value: '02:30' } })
     fireEvent.change(within(box).getByTestId('job-backup-sched-tz'), { target: { value: 'America/Los_Angeles' } })
-    await waitFor(() => expect(api.describeJobSchedule).toHaveBeenLastCalledWith({ kind: 'daily', at: '02:30', timeZone: 'America/Los_Angeles' }))
+    await waitFor(() => expect(api.describeJobSchedule).toHaveBeenLastCalledWith({ kind: 'daily', at: '02:30', timeZone: 'America/Los_Angeles' }, 'backup-s3'))
     expect(box.textContent).toContain('Not saved yet.')
     fireEvent.click(within(box).getByTestId('job-backup-sched-save'))
     await waitFor(() => expect(api.updateJob).toHaveBeenCalledWith('backup-s3', { when: { schedule: { kind: 'daily', at: '02:30', timeZone: 'America/Los_Angeles' } } }))

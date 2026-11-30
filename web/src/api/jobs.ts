@@ -428,7 +428,8 @@ export async function removeJob(id: string): Promise<void> {
 export const runJobNow = (id: string) => call<RunBrief>('/api/v1/jobs/' + enc(id) + '/run', post({}))
 export const rebuildJobNow = (id: string) => call<RunBrief>('/api/v1/jobs/' + enc(id) + '/rebuild', post({}))
 export const fetchJobRuns = (id: string, limit = 20, offset = 0) => call<{ runs: RunBrief[]; total: number }>(`/api/v1/jobs/${enc(id)}/runs?limit=${limit}${offset ? `&offset=${offset}` : ''}`)
-export const describeJobSchedule = (s: ScheduleSpec) => call<{ description?: string; next?: string[]; error?: string }>('/api/v1/jobs/schedule', post(s))
+/** A schedule in words and its next times; with no time zone, in the zone the job runs it in. */
+export const describeJobSchedule = (s: ScheduleSpec, job = '') => call<{ description?: string; next?: string[]; error?: string }>(`/api/v1/jobs/schedule${job ? `?job=${encodeURIComponent(job)}` : ''}`, post(s))
 export const fetchJobsSettings = () => call<JobsSettings>('/api/v1/jobs/settings')
 export const saveJobsSettings = (s: JobsSettings) => call<JobsSettings>('/api/v1/jobs/settings', put(s))
 

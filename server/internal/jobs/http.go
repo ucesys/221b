@@ -275,7 +275,7 @@ func (h *handler) preview(w http.ResponseWriter, r *http.Request, c Caller) {
 		return
 	}
 	res := map[string]any{}
-	if desc, next, err := h.s.Preview(sp); err != nil {
+	if desc, next, err := h.s.Preview(sp, r.URL.Query().Get("job")); err != nil {
 		res["error"] = err.Error()
 	} else {
 		res["description"], res["next"] = desc, next
