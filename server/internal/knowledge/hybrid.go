@@ -211,13 +211,13 @@ func (x *PGIndex) fuzzy(ctx context.Context, q IndexQuery, f features) ([]string
 }
 
 // semantic ranks the passages by how close their embeddings are to the
-// query's, by the model that made it. The nearest embeddings of that
-// model and size are found first, by themselves, so that the index of
+// query's, by the model on the provider that made it (check-7). The
+// nearest embeddings of that model and size are found first, by themselves, so that the index of
 // their kind serves the search (db#6, vectorIndex): candidates of them,
 // or four times as many when the search keeps to a kind or to the
 // clusters' versions, and those of the passages it keeps are ranked.
 func (x *PGIndex) semantic(ctx context.Context, q IndexQuery) ([]string, error) {
-	if len(q.Vector) == 0 || q.Model == "" {
+	if len(q.Vector) == 0 || !q.By.on() {
 		return nil, nil
 	}
 	n := len(q.Vector)
@@ -230,11 +230,11 @@ func (x *PGIndex) semantic(ctx context.Context, q IndexQuery) ([]string, error) 
 	vec := fmt.Sprintf("%s(%d)", f.vectorOp("vector"), n)
 	sql := fmt.Sprintf(`SELECT c.id FROM (
 			SELECT e.knowledge_passage_id AS id, (e.embedding::%[1]s) %[5]s $1::real[]::%[1]s AS dist FROM knowledge_embeddings e
-			WHERE e.model = %[2]s AND e.dimensions = %[3]d
+			WHERE e.model = %[2]s AND e.dimensions = %[3]d AND e.provider = %[6]s
 			ORDER BY (e.embedding::%[1]s) %[5]s $1::real[]::%[1]s LIMIT $2) c
 		JOIN knowledge_passages p ON p.knowledge_passage_id = c.id JOIN knowledge_documents d USING (knowledge_document_id)
 		WHERE %[4]s
-		ORDER BY c.dist, c.id LIMIT $3`, vec, sqlLiteral(q.Model), n, where, f.vectorOp("<=>"))
+		ORDER BY c.dist, c.id LIMIT $3`, vec, sqlLiteral(q.By.Model), n, where, f.vectorOp("<=>"), sqlLiteral(q.By.Provider))
 	var out []string
 	err := x.d.Tx(ctx, func(tx pgx.Tx) error {
 		out = out[:0]
@@ -301,16 +301,16 @@ type embedCursor struct {
 }
 
 // unembedded are passages after a cursor without an embedding by a
-// model, in the index's order, with the cursor after them: a pass reads
+// model on its provider (check-7), in the index's order, with the cursor after them: a pass reads
 // each passage once, not every passage at every batch (db#6).
-func (x *PGIndex) unembedded(ctx context.Context, model string, after embedCursor, limit int) ([]unembeddedPassage, embedCursor, error) {
+func (x *PGIndex) unembedded(ctx context.Context, by EmbeddingSettings, after embedCursor, limit int) ([]unembeddedPassage, embedCursor, error) {
 	var out []unembeddedPassage
 	next := after
 	err := x.d.Do(ctx, func(q db.Querier) error {
 		out, next = out[:0], after
 		rows, err := q.Query(ctx, `SELECT p.knowledge_passage_id, d.path, p.position, d.title, d.heading, p.body FROM knowledge_passages p JOIN knowledge_documents d USING (knowledge_document_id)
-				LEFT JOIN knowledge_embeddings e ON e.knowledge_passage_id = p.knowledge_passage_id AND e.model = $1
-			WHERE e.knowledge_passage_id IS NULL AND (d.path, p.position) > ($3, $4) ORDER BY d.path, p.position LIMIT $2`, model, limit, after.path, after.position)
+				LEFT JOIN knowledge_embeddings e ON e.knowledge_passage_id = p.knowledge_passage_id AND e.model = $1 AND e.provider = $5
+			WHERE e.knowledge_passage_id IS NULL AND (d.path, p.position) > ($3, $4) ORDER BY d.path, p.position LIMIT $2`, by.Model, limit, after.path, after.position, by.Provider)
 		if err != nil {
 			return err
 		}
@@ -330,18 +330,19 @@ func (x *PGIndex) unembedded(ctx context.Context, model string, after embedCurso
 	return out, next, err
 }
 
-// storeEmbeddings keeps passages' embeddings by a model, in place of any
-// they had; a passage deleted meanwhile (a Sync runs beside a pass,
+// storeEmbeddings keeps passages' embeddings by a model on its provider,
+// in place of any they had; a passage deleted meanwhile (a Sync runs beside a pass,
 // knowledge#6) is left out.
-func (x *PGIndex) storeEmbeddings(ctx context.Context, model string, ids []string, vecs [][]float32) error {
+func (x *PGIndex) storeEmbeddings(ctx context.Context, by EmbeddingSettings, ids []string, vecs [][]float32) error {
 	store := func() error {
 		return x.d.Tx(ctx, func(tx pgx.Tx) error {
 			b := &pgx.Batch{}
 			for i, id := range ids {
-				b.Queue(`INSERT INTO knowledge_embeddings (knowledge_passage_id, model, dimensions, embedding, embedded_at)
-					SELECT $1, $2, $3, $4, now() WHERE EXISTS (SELECT 1 FROM knowledge_passages WHERE knowledge_passage_id = $1)
-					ON CONFLICT (knowledge_passage_id) DO UPDATE SET model = excluded.model, dimensions = excluded.dimensions, embedding = excluded.embedding, embedded_at = excluded.embedded_at`,
-					id, model, len(vecs[i]), vecs[i])
+				b.Queue(`INSERT INTO knowledge_embeddings (knowledge_passage_id, model, dimensions, embedding, embedded_at, provider)
+					SELECT $1, $2, $3, $4, now(), $5 WHERE EXISTS (SELECT 1 FROM knowledge_passages WHERE knowledge_passage_id = $1)
+					ON CONFLICT (knowledge_passage_id) DO UPDATE SET model = excluded.model, dimensions = excluded.dimensions, embedding = excluded.embedding, embedded_at = excluded.embedded_at,
+						provider = excluded.provider`,
+					id, by.Model, len(vecs[i]), vecs[i], by.Provider)
 			}
 			return tx.SendBatch(ctx, b).Close()
 		})
@@ -355,19 +356,12 @@ func (x *PGIndex) storeEmbeddings(ctx context.Context, model string, ids []strin
 	return err
 }
 
-// forgetEmbeddings deletes a model's embeddings.
-func (x *PGIndex) forgetEmbeddings(ctx context.Context, model string) error {
-	return x.d.Do(ctx, func(q db.Querier) error {
-		_, err := q.Exec(ctx, "DELETE FROM knowledge_embeddings WHERE model = $1", model)
-		return err
-	})
-}
-
-// dimensionsOf is the size of a model's embeddings, 0 when it has none.
-func (x *PGIndex) dimensionsOf(ctx context.Context, model string) (int, error) {
+// dimensionsOf is the size of a model's embeddings on its provider, 0
+// when it has none.
+func (x *PGIndex) dimensionsOf(ctx context.Context, by EmbeddingSettings) (int, error) {
 	n := 0
 	err := x.d.Do(ctx, func(q db.Querier) error {
-		err := q.QueryRow(ctx, "SELECT dimensions FROM knowledge_embeddings WHERE model = $1 LIMIT 1", model).Scan(&n)
+		err := q.QueryRow(ctx, "SELECT dimensions FROM knowledge_embeddings WHERE model = $1 AND provider = $2 LIMIT 1", by.Model, by.Provider).Scan(&n)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -376,11 +370,12 @@ func (x *PGIndex) dimensionsOf(ctx context.Context, model string) (int, error) {
 	return n, err
 }
 
-// embedded is how many passages have an embedding by a model.
-func (x *PGIndex) embedded(ctx context.Context, model string) (int, error) {
+// embedded is how many passages have an embedding by a model on its
+// provider.
+func (x *PGIndex) embedded(ctx context.Context, by EmbeddingSettings) (int, error) {
 	n := 0
 	err := x.d.Do(ctx, func(q db.Querier) error {
-		return q.QueryRow(ctx, "SELECT count(*) FROM knowledge_embeddings WHERE model = $1", model).Scan(&n)
+		return q.QueryRow(ctx, "SELECT count(*) FROM knowledge_embeddings WHERE model = $1 AND provider = $2", by.Model, by.Provider).Scan(&n)
 	})
 	return n, err
 }

@@ -19,7 +19,11 @@ import (
 // none by default, when keyword and fuzzy search answer alone. The
 // leader embeds every passage of the index that has no embedding by the
 // chosen model, in the background after each Sync of the index, so a
-// change of model embeds every passage again; every replica embeds the
+// change of model embeds every passage again. Each embedding is kept with
+// the model and the provider that made it, and answers for those two
+// alone: the same model's name on another provider is another model,
+// whatever was chosen in between (check-7), and the choice made again,
+// after none too, finds its embeddings. Every replica embeds the
 // query it searches for, and searches without it when the endpoint does
 // not answer.
 
@@ -118,14 +122,6 @@ func (s *Service) SetEmbeddings(ctx context.Context, c Caller, e EmbeddingSettin
 	}); err != nil {
 		return err
 	}
-	// The embeddings are kept by the model's name: the same name on
-	// another provider is another model, whose embeddings are made anew
-	// (knowledge-cut-12).
-	if s.pg != nil && was.on() && e.on() && was.Model == e.Model && was.Provider != e.Provider {
-		if err := s.pg.forgetEmbeddings(ctx, e.Model); err != nil {
-			s.o.Logger.Warn("the embeddings of the provider before could not be let go; the passages keep them until they change", "model", e.Model, "err", err)
-		}
-	}
 	words := func(x EmbeddingSettings) string {
 		if !x.on() {
 			return "none"
@@ -162,7 +158,7 @@ func (s *Service) embedAll(ctx context.Context) error {
 	e := set.Embeddings
 	// The embeddings already made by the model have their index too, as
 	// those of a release before it (db#6).
-	if dims, err := s.pg.dimensionsOf(ctx, e.Model); err == nil && dims > 0 {
+	if dims, err := s.pg.dimensionsOf(ctx, e); err == nil && dims > 0 {
 		s.pg.vectorIndex(ctx, e.Model, dims)
 	}
 	total, skipped := 0, 0
@@ -175,7 +171,7 @@ func (s *Service) embedAll(ctx context.Context) error {
 			s.o.Logger.Info("a pass of the knowledge index's embeddings stopped: the embedding model changed, or this console no longer leads", "model", e.Model, "passages", total)
 			break
 		}
-		batch, next, err := s.pg.unembedded(ctx, e.Model, after, embedBatch)
+		batch, next, err := s.pg.unembedded(ctx, e, after, embedBatch)
 		if err != nil {
 			s.embedded.note(err, s.o.Now())
 			return err
@@ -227,12 +223,12 @@ func (s *Service) embedBatch(ctx context.Context, e EmbeddingSettings, batch []u
 		if err != nil {
 			return fmt.Errorf("embedding with %s: %w", e.Model, err)
 		}
-		// Not kept when the model changed while the endpoint answered: the
-		// same name on another provider is another model (knowledge-cut-12).
+		// Not kept when the choice changed while the endpoint answered: it
+		// would take the place of one by the new choice (knowledge-cut-12).
 		if cur, err := s.Settings(ctx); err == nil && cur.Embeddings != e {
 			return errEmbeddingsChanged
 		}
-		if err := s.pg.storeEmbeddings(ctx, e.Model, ids, vecs); err != nil {
+		if err := s.pg.storeEmbeddings(ctx, e, ids, vecs); err != nil {
 			return errStore{err}
 		}
 		// The index the semantic search orders by (db#6).
@@ -276,22 +272,22 @@ type errStore struct{ error }
 
 func (e errStore) Unwrap() error { return e.error }
 
-// queryVector is a query's embedding by the chosen model, or none: no
-// model chosen, no pgvector, or the endpoint not answering in time.
-func (s *Service) queryVector(ctx context.Context, query string) ([]float32, string) {
+// queryVector is a query's embedding and the choice that made it, or
+// none: no model chosen, no pgvector, or the endpoint not answering in time.
+func (s *Service) queryVector(ctx context.Context, query string) ([]float32, EmbeddingSettings) {
 	if s.o.Embedder == nil || s.pg == nil {
-		return nil, ""
+		return nil, EmbeddingSettings{}
 	}
 	set, err := s.Settings(ctx)
 	if err != nil || !set.Embeddings.on() || !s.pg.features(ctx).vector {
-		return nil, ""
+		return nil, EmbeddingSettings{}
 	}
 	ctx, cancel := context.WithTimeout(ctx, queryEmbedTimeout)
 	defer cancel()
 	vecs, err := s.o.Embedder.Embed(ctx, set.Embeddings.Provider, set.Embeddings.Model, []string{query})
 	if err != nil || len(vecs) != 1 {
 		s.o.Logger.Debug("the query could not be embedded; keyword and fuzzy search answer", "err", err)
-		return nil, ""
+		return nil, EmbeddingSettings{}
 	}
-	return vecs[0], set.Embeddings.Model
+	return vecs[0], set.Embeddings
 }

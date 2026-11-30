@@ -320,7 +320,7 @@ func TestAPassageTheEndpointRefusesDoesNotBlockTheOthers(t *testing.T) {
 	}
 	leader.Wait()
 	_ = leader.embedAll(ctx)
-	if n, _ := leader.pg.embedded(ctx, "qwen3-embedding"); n != 40 {
+	if n, _ := leader.pg.embedded(ctx, EmbeddingSettings{Provider: "a5000", Model: "qwen3-embedding"}); n != 40 {
 		t.Fatalf("%d passages embedded of the 40 the endpoint takes", n)
 	}
 	if _, why := leader.embedded.get(); !strings.Contains(why, "1 passages could not be embedded") {
@@ -481,7 +481,7 @@ func (e *twoProviders) Providers(context.Context) []EmbeddingProvider {
 
 // knowledge-cut-12: the same model's name on another provider is another
 // model: moving the embeddings to it embeds every passage again, since
-// the embeddings are kept by the model's name alone.
+// each embedding is its provider's (check-7).
 func TestAnotherProviderOfTheSameModelEmbedsAgain(t *testing.T) {
 	d := dbtest.Open(t)
 	store := NewMemoryStore()

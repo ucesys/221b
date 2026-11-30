@@ -64,7 +64,7 @@ func (s *Service) indexView(ctx context.Context, set Settings) *IndexView {
 		v.Documents, v.Passages = d, p
 	}
 	if set.Embeddings.on() {
-		v.Embedded, _ = s.pg.embedded(ctx, set.Embeddings.Model)
+		v.Embedded, _ = s.pg.embedded(ctx, set.Embeddings)
 		v.EmbeddedAt, v.EmbedError = s.embedded.get()
 	}
 	if s.o.Embedder != nil {

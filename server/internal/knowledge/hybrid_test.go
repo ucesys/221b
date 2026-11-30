@@ -152,7 +152,7 @@ func TestHybridSearch(t *testing.T) {
 	if err := leader.embedAll(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if n, _ := leader.pg.embedded(ctx, "qwen3-embedding"); n != 4 {
+	if n, _ := leader.pg.embedded(ctx, EmbeddingSettings{Provider: "a5000", Model: "qwen3-embedding"}); n != 4 {
 		t.Fatalf("%d passages embedded", n)
 	}
 	// Meaning, without a word in common.

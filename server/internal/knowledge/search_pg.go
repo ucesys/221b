@@ -199,7 +199,7 @@ func (s *Service) searchModes(ctx context.Context, query, kind string, limit int
 	defer cancel()
 	iq := IndexQuery{Text: query, Kind: kind, Limit: limit, Modes: modes}
 	if iq.mode(ModeSemantic) {
-		iq.Vector, iq.Model = s.queryVector(ctx, query)
+		iq.Vector, iq.By = s.queryVector(ctx, query)
 	}
 	// Each source's trust weighs its passages, and an approved page more
 	// (KN-57); a source that follows the clusters keeps to their versions

@@ -338,9 +338,10 @@ type IndexQuery struct {
 	// Modes are the ways of searching (KN-54): ModeKeyword, ModeFuzzy,
 	// ModeSemantic; none is all three.
 	Modes []string
-	// Vector is the query's embedding by Model, for semantic search.
+	// Vector is the query's embedding, for semantic search, and By the
+	// model and the provider that made it.
 	Vector []float32
-	Model  string
+	By     EmbeddingSettings
 	// Follow are the sources kept to the versions in Minors (KN-56): a
 	// passage of theirs of another version is left out; none of a version
 	// is kept.
