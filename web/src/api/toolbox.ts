@@ -37,7 +37,7 @@ export interface SSHInfo {
   principal: string
   caFingerprint?: string
   pairings: Record<string, SSHPairing>
-  /** The chart's networkPolicy.nodeCIDRs, outside which the console opens no SSH connection (owner-1); absent when it lists none, or from a console before 0.14. */
+  /** The chart's networkPolicy.nodeCIDRs, outside which the console opens no SSH connection (owner-1); absent when it lists none, for anyone but an Admin or a SuperAdmin (owner-37), or from a console before 0.14. */
   nodeCIDRs?: string[]
 }
 

@@ -110,7 +110,11 @@ type secretsConfig struct {
 
 // mayEditSecrets says whether the person holds a role that edits Secrets:
 // Admin or SuperAdmin (SE-02).
-func (s *Server) mayEditSecrets(r *http.Request) bool {
+func (s *Server) mayEditSecrets(r *http.Request) bool { return s.holdsAdmin(r) }
+
+// holdsAdmin says whether the person holds Admin, in any namespace, or
+// SuperAdmin; everyone does on a console without sign-in.
+func (s *Server) holdsAdmin(r *http.Request) bool {
 	if s.opts.Auth == nil {
 		return true
 	}

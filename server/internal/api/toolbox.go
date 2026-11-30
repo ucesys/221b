@@ -141,7 +141,8 @@ type sshView struct {
 	Principal   string                 `json:"principal"`
 	Fingerprint string                 `json:"caFingerprint,omitempty"`
 	Pairings    map[string]pairingView `json:"pairings"`
-	// NodeCIDRs are the chart's networkPolicy.nodeCIDRs, outside which the
+	// NodeCIDRs, for an Admin or a SuperAdmin alone (owner-37), are the
+	// chart's networkPolicy.nodeCIDRs, outside which the
 	// console opens no SSH connection: the node and host drawers mark an
 	// address outside them (owner-1). Absent when the chart lists none.
 	NodeCIDRs []string `json:"nodeCIDRs,omitempty"`
@@ -230,7 +231,9 @@ func (s *Server) getToolbox(w http.ResponseWriter, r *http.Request) {
 		sv := &sshView{Enabled: s.opts.SSH != nil, Port: cfg.SSH.Port, LoginUser: cfg.SSH.LoginUser, Pairings: map[string]pairingView{}}
 		if s.opts.SSH != nil {
 			sv.Principal = s.opts.SSH.Principal()
-			if n, ok := s.opts.SSH.(nodeCIDRs); ok {
+			// Every signed-in person reads this answer, but the network's
+			// ranges are for those who can do something about them.
+			if n, ok := s.opts.SSH.(nodeCIDRs); ok && s.holdsAdmin(r) {
 				sv.NodeCIDRs = n.NodeCIDRs()
 			}
 		}

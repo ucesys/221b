@@ -123,7 +123,8 @@ export function useNodeParams(node: string): { list: ResolvedParam[]; fleets: st
 /**
  * Says when the console's network policy keeps SSH from a node or host
  * (owner-1): its address is outside networkPolicy.nodeCIDRs, which the
- * console is told while SSH is on. Nothing with no list (every address),
+ * console is told while SSH is on, and tells an Admin or a SuperAdmin
+ * (owner-37). Nothing with no list (every address, or not theirs to see),
  * for a host given by a name, or while the toolbox cannot be read.
  */
 export function SSHPolicyNote({ address, what }: { address: string; what: 'node' | 'host' }) {
