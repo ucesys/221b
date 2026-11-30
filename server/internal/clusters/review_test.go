@@ -228,13 +228,15 @@ func TestAWriteWhoseCommitFailsPairsNoTokenWithAnotherServer(t *testing.T) {
 		t.Errorf("the connection after the failed save: %s %q", s.State, s.Message)
 	}
 	// Edited with its credential, it is whole again.
+	// Made once: its times change from one second to the next.
+	token := saToken("prod")
 	edit := moved
 	edit.Name, edit.CA = "prod", "system"
-	if _, err := m.Update(mctx, "prod", clusters.Draft{Spec: edit, Credential: clusters.Credential{Token: saToken("prod")}}); err != nil {
+	if _, err := m.Update(mctx, "prod", clusters.Draft{Spec: edit, Credential: clusters.Credential{Token: token}}); err != nil {
 		t.Fatal(err)
 	}
-	if got, cred, _ := store.Get(ctx, "prod"); got.Server != moved.Server || cred.Token != saToken("prod") {
-		t.Fatalf("the edit after it: %s, token given %v", got.Server, cred.Token == saToken("prod"))
+	if got, cred, _ := store.Get(ctx, "prod"); got.Server != moved.Server || cred.Token != token {
+		t.Fatalf("the edit after it: %s, token given %v", got.Server, cred.Token == token)
 	}
 
 	// A removal whose commit fails keeps the credential.

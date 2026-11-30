@@ -327,7 +327,8 @@ const againText = "proposed again "
 // is: the same steps under the same condition, for cases the card names,
 // acting on objects that read as they did when the card was proposed. A step that cannot be read
 // now says nothing against it. A card whose own plan could not be read is
-// never the same: nobody can approve it, and the new proposal replaces it.
+// never the same: nobody can approve it, and the new proposal replaces it,
+// unless both only wait to contact the same address for their impact.
 func sameChange(x, c Card) bool {
 	if len(x.Actions) != len(c.Actions) || len(x.Plans) != len(x.Actions) || len(c.Plans) != len(c.Actions) {
 		return false
@@ -354,6 +355,13 @@ func sameChange(x, c Card) bool {
 		b := c.Actions[i]
 		if a.Kind != b.Kind || !same(a.Args, b.Args) {
 			return false
+		}
+		// Both wait to contact the same address (owner-30): nothing was
+		// read for either, so the card that waits is kept.
+		if at, ok := x.Plans[i].Waits(); ok {
+			if again, ok := c.Plans[i].Waits(); ok && again == at {
+				continue
+			}
 		}
 		was, now := x.Plans[i].Fingerprint, c.Plans[i].Fingerprint
 		if was == "" || (now != "" && now != was) {

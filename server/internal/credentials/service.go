@@ -23,8 +23,9 @@ import (
 // SecretStore keeps the credentials' secrets: one key each of the Secret
 // <release>-credentials, read and written with its version
 // (kube.SecretKey), "secret-<id>" each credential's secret part. The key
-// "index" held the list without secrets before 0.13: it is read only by
-// the one-time copy into the database (CopyList, DB-61).
+// "index" held the list without secrets before 0.13: 0.13
+// copied it into the database, and since 0.14.0 it is only looked for,
+// never read as the list (DB-100).
 type SecretStore interface {
 	LoadKey(ctx context.Context, key string) (b []byte, version string, found bool, err error)
 	SaveKeyIf(ctx context.Context, key string, b []byte, version string) error

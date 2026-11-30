@@ -1,6 +1,7 @@
 package cards
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -16,13 +17,15 @@ type farExec struct {
 	fakeExec
 	contacted int
 	broken    error
+	// at is the address, farAway when empty.
+	at string
 }
 
 const farAway = "https://git.unknown.example/x/y"
 
 func (f *farExec) Describe(ctx context.Context, cluster string, a Action) (Plan, error) {
 	if RequesterFrom(ctx) == nil && AskedFrom(ctx) == AskedByNobody {
-		return Plan{Summary: "far", Targets: []string{"release web/far"}}, fmt.Errorf("Watson could not fetch the chart: %w", apps.Elsewhere{Address: farAway})
+		return Plan{Summary: "far", Targets: []string{"release web/far"}}, fmt.Errorf("Watson could not fetch the chart: %w", apps.Elsewhere{Address: cmp.Or(f.at, farAway)})
 	}
 	f.contacted++
 	if f.broken != nil {
@@ -119,6 +122,37 @@ func TestAnUnknownSourceWaitsForSomeoneWhoMayApprove(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitState(t, w.st, id, Applied)
+}
+
+// A card that waits for its impact is kept when the same change is
+// proposed again and waits for the same address, so it is not announced
+// again each time; one that waits for another address replaces it.
+func TestACardThatWaitsForItsImpactIsKeptWhenProposedAgain(t *testing.T) {
+	w := newWorld(t)
+	w.firing["pod:shop/web-7f9"] = true
+	far := &farExec{fakeExec: fakeExec{print: "v1"}}
+	w.st.Register(KindKubectl, far)
+	ctx := context.Background()
+	id, err := w.st.Propose(ctx, restart("dev-1", "far"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := w.st.Propose(ctx, restart("dev-1", "far")); err != nil || again != id {
+		t.Fatalf("proposed again: %s, not %s (%v)", again, id, err)
+	}
+	c, _ := w.st.Get(ctx, id)
+	if _, address, ok := c.Waits(); !ok || address != farAway || c.State != Queued || far.contacted != 0 {
+		t.Fatalf("the card kept: %+v, contacted %d times", c, far.contacted)
+	}
+	far.at = "https://git.other.example/x/y"
+	next, err := w.st.Propose(ctx, restart("dev-1", "far"))
+	if err != nil || next == id {
+		t.Fatalf("it waits for another address: %s (%v)", next, err)
+	}
+	c, _ = w.st.Get(ctx, next)
+	if _, address, ok := c.Waits(); !ok || address != far.at || far.contacted != 0 {
+		t.Fatalf("the newer card: %+v, contacted %d times", c, far.contacted)
+	}
 }
 
 // Only who may approve the card has its impact worked out, and a card a
