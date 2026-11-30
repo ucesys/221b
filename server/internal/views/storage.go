@@ -437,14 +437,7 @@ func (ix *storageIndex) claimPair(c *corev1.PersistentVolumeClaim) StoragePair {
 		p.ClassMissing = true
 	}
 	p.Owner = claimOwner(ix.src, c)
-	for _, cond := range c.Status.Conditions {
-		if (cond.Type == corev1.PersistentVolumeClaimResizing || cond.Type == corev1.PersistentVolumeClaimFileSystemResizePending) && cond.Status == corev1.ConditionTrue {
-			p.Resizing = true
-		}
-	}
-	if p.Capacity > 0 && p.Requested > p.Capacity && c.Status.Phase == corev1.ClaimBound {
-		p.Resizing = true
-	}
+	p.Resizing = claimResizing(c)
 	pods := ix.mounts[c.Namespace+"/"+c.Name]
 	for _, pod := range pods {
 		p.Pods = append(p.Pods, ix.storagePod(pod, c, cls))
@@ -486,17 +479,39 @@ func (ix *storageIndex) claimPair(c *corev1.PersistentVolumeClaim) StoragePair {
 		p.Tone = "info"
 	}
 	// Usage, while a running pod mounts it (ST-08).
-	if p.State == StateBound && p.VolumeMode != string(corev1.PersistentVolumeBlock) && ix.stats != nil && anyRunning(pods) {
-		if st, ok := ix.stats.VolumeStats(c.Namespace, c.Name); ok && st.CapacityBytes > 0 {
-			u := VolumeUsage{Used: st.UsedBytes, Capacity: st.CapacityBytes, Available: st.AvailableBytes, InodesUsed: st.InodesUsed, Inodes: st.Inodes, Node: st.Node}
-			u.Pct = float64(st.UsedBytes) * 100 / float64(st.CapacityBytes)
-			p.Usage = &u
-			if u.Pct >= NearlyFull {
-				p.Attention = true
-			}
+	if u := claimUsage(ix.stats, c, pods); u != nil {
+		p.Usage = u
+		if u.Pct >= NearlyFull {
+			p.Attention = true
 		}
 	}
 	return p
+}
+
+// claimResizing says whether a claim is being resized: its conditions say
+// so, or it asks for more than it has.
+func claimResizing(c *corev1.PersistentVolumeClaim) bool {
+	for _, cond := range c.Status.Conditions {
+		if (cond.Type == corev1.PersistentVolumeClaimResizing || cond.Type == corev1.PersistentVolumeClaimFileSystemResizePending) && cond.Status == corev1.ConditionTrue {
+			return true
+		}
+	}
+	has, asks := quantity(c.Status.Capacity), quantity(c.Spec.Resources.Requests)
+	return has > 0 && asks > has && c.Status.Phase == corev1.ClaimBound
+}
+
+// claimUsage is what the kubelet reports of a bound filesystem claim while
+// a running pod mounts it; nil otherwise.
+func claimUsage(stats volumeStatser, c *corev1.PersistentVolumeClaim, pods []*corev1.Pod) *VolumeUsage {
+	block := c.Spec.VolumeMode != nil && *c.Spec.VolumeMode == corev1.PersistentVolumeBlock
+	if c.Status.Phase != corev1.ClaimBound || block || stats == nil || !anyRunning(pods) {
+		return nil
+	}
+	st, ok := stats.VolumeStats(c.Namespace, c.Name)
+	if !ok || st.CapacityBytes <= 0 {
+		return nil
+	}
+	return &VolumeUsage{Used: st.UsedBytes, Capacity: st.CapacityBytes, Available: st.AvailableBytes, InodesUsed: st.InodesUsed, Inodes: st.Inodes, Node: st.Node, Pct: float64(st.UsedBytes) * 100 / float64(st.CapacityBytes)}
 }
 
 // volumePair builds the row of a volume no claim holds: Released,

@@ -200,34 +200,6 @@ func BuildObjectDetails(src Source, k kube.Kind, namespace, name string, now tim
 	case *discoveryv1.EndpointSlice:
 		fact("Address type", string(x.AddressType))
 		mono("Service", x.Labels[discoveryv1.LabelServiceName])
-		var addrs []string
-		for _, e := range x.Endpoints {
-			ready := "ready"
-			if e.Conditions.Ready != nil && !*e.Conditions.Ready {
-				ready = "not ready"
-			}
-			target := ""
-			if e.TargetRef != nil {
-				target = " " + e.TargetRef.Kind + " " + e.TargetRef.Name
-			}
-			addrs = append(addrs, strings.Join(e.Addresses, ", ")+" ("+ready+")"+target)
-		}
-		mono("Endpoints", strings.Join(addrs, "\n"))
-		var ports []string
-		for _, p := range x.Ports {
-			if p.Port != nil {
-				name := ""
-				if p.Name != nil && *p.Name != "" {
-					name = *p.Name + " "
-				}
-				proto := "TCP"
-				if p.Protocol != nil {
-					proto = string(*p.Protocol)
-				}
-				ports = append(ports, fmt.Sprintf("%s%d/%s", name, *p.Port, proto))
-			}
-		}
-		mono("Ports", strings.Join(ports, ", "))
 	case *networkingv1.Ingress:
 		if x.Spec.IngressClassName != nil {
 			fact("Class", *x.Spec.IngressClassName)

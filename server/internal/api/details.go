@@ -16,6 +16,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
+	"github.com/ucesys/221b/server/internal/access"
 	"github.com/ucesys/221b/server/internal/clusters"
 	"github.com/ucesys/221b/server/internal/kube"
 	"github.com/ucesys/221b/server/internal/nodes"
@@ -98,6 +99,12 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusNotFound, fmt.Sprintf("no Helm release %s in %s: it may have been uninstalled", name, ns))
 		return
 	}
+	can, err := s.canList(r, cl, d.Needs())
+	if err != nil {
+		jsonError(w, http.StatusBadGateway, "asking Kubernetes what you may see failed: "+err.Error())
+		return
+	}
+	d.Cut(can)
 	id := r.PathValue("cluster")
 	if id == "" {
 		id = clusters.LocalID
@@ -147,6 +154,14 @@ func (s *Server) object(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusNotFound, fmt.Sprintf("no %s %s in %s: it may have been deleted", k.Kind, name, ns))
 		return
 	}
+	// What it shows of other objects is only what the person may list
+	// (owner-47).
+	can, err := s.canList(r, cl, views.RelatedNeeds(cl, k, ns, name))
+	if err != nil {
+		jsonError(w, http.StatusBadGateway, "asking Kubernetes what you may see failed: "+err.Error())
+		return
+	}
+	related := views.BuildRelated(cl, k, ns, name, can, s.opts.Now().UTC())
 	var usage map[string]nodes.Usage
 	for _, p := range d.Pods {
 		if u, ok := cl.PodUsageOf(p.Namespace, p.Name); ok {
@@ -158,13 +173,36 @@ func (s *Server) object(w http.ResponseWriter, r *http.Request) {
 	}
 	b, err := json.Marshal(struct {
 		views.ObjectDetails
-		Usage map[string]nodes.Usage `json:"usage,omitempty"`
-	}{d, usage})
+		Usage   map[string]nodes.Usage `json:"usage,omitempty"`
+		Related *views.Related         `json:"related,omitempty"`
+	}{d, usage, related})
 	if err != nil {
 		jsonError(w, http.StatusInternalServerError, "encoding the object details: "+err.Error())
 		return
 	}
 	writeJSON(w, r, b)
+}
+
+// canList asks Kubernetes what the person may list of the needs, and says
+// so. What was not asked about is no: so is everything when a person's
+// answer is not known.
+func (s *Server) canList(r *http.Request, cl Cluster, needs []views.Need) (views.Can, error) {
+	a := s.access(r, cl)
+	if a == nil {
+		return func(string, string) bool { return true }, nil
+	}
+	pairs := make([]access.Pair, 0, len(needs))
+	for _, n := range needs {
+		pairs = append(pairs, access.Pair{Group: groupOf(n.Resource), Resource: n.Resource, Namespace: n.Namespace})
+	}
+	if len(pairs) > 0 && a.Stale(pairs) {
+		ctx, cancel := context.WithTimeout(r.Context(), prepareTimeout)
+		defer cancel()
+		if _, err := a.Prepare(ctx, pairs, 0); err != nil {
+			return nil, err
+		}
+	}
+	return a.Namespaced, nil
 }
 
 // yaml serves an object as YAML (P2-08): /api/v1/yaml/{kind}/{name} for

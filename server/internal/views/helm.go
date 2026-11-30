@@ -272,6 +272,49 @@ func BuildReleaseDetails(src Source, namespace, name string, now time.Time) (Rel
 	return d, true
 }
 
+// detailed are the kinds whose rows say what their object says (owner-47).
+func detailed(kind string) bool {
+	switch kind {
+	case "EndpointSlice", "Lease":
+		return true
+	}
+	return Links(kind)
+}
+
+// resourceNeed is the right to list one of a release's resources.
+func resourceNeed(r ReleaseResource) (Need, bool) {
+	k, ok := kube.KindOf(r.Kind)
+	if !ok || !detailed(r.Kind) {
+		return Need{}, false
+	}
+	return Need{Resource: k.Resource, Namespace: r.Namespace}, true
+}
+
+// Needs lists what Cut will ask about.
+func (d *ReleaseDetails) Needs() []Need {
+	var out []Need
+	seen := map[Need]bool{}
+	for _, r := range d.Resources {
+		if n, ok := resourceNeed(r); ok && !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// Cut leaves of the resources with details the person may not list their
+// names alone, which Helm's record gives: whoever may read that may not be
+// allowed to list them. Whether they exist goes too.
+func (d *ReleaseDetails) Cut(can Can) {
+	for i := range d.Resources {
+		r := &d.Resources[i]
+		if n, ok := resourceNeed(*r); ok && !can(n.Resource, n.Namespace) {
+			r.Status, r.Tone, r.Details = "—", "muted", ""
+		}
+	}
+}
+
 // valuesYAML renders values as YAML the way helm get values does.
 func valuesYAML(values json.RawMessage) string {
 	if len(values) == 0 {

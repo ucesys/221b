@@ -171,7 +171,8 @@ func Resources(view string) (namespaced, cluster []string) {
 				namespaced = append(namespaced, k.Resource)
 			}
 		}
-		return namespaced, nil
+		// Whether a binding's ClusterRole exists (views.Linked).
+		return namespaced, []string{"clusterroles"}
 	}
 	return nil, nil
 }
@@ -211,7 +212,43 @@ func Redact(view string, row []byte, f Filter) []byte {
 			return redactNetFacts(row, f)
 		}
 	}
+	if strings.HasPrefix(view, NamespacePrefix) {
+		return redactObject(view, row, f)
+	}
 	return row
+}
+
+// redactObject drops from an object's row what it says of objects the
+// filter hides (views.Linked). Only the kinds with such a part are
+// decoded, so a namespace of thousands of leases costs nothing.
+func redactObject(view string, row []byte, f Filter) []byte {
+	rest, ok := bytes.CutPrefix(row, []byte(`{"key":"`))
+	if !ok {
+		return []byte(`{}`)
+	}
+	kind, _, _ := strings.Cut(string(rest[:min(len(rest), 80)]), "/")
+	if !views.Links(kind) {
+		return row
+	}
+	var r views.ObjectRow
+	if err := json.Unmarshal(row, &r); err != nil {
+		return []byte(`{}`)
+	}
+	may := func(resource string, cluster bool) bool {
+		if cluster {
+			return f.AllowCluster(resource)
+		}
+		for _, k := range kube.Kinds {
+			if k.Resource == resource && k.Namespaced {
+				return f.Allow(view, k.Kind+"/")
+			}
+		}
+		return false
+	}
+	if !r.Unlink(may) {
+		return row
+	}
+	return encoded(r, row)
 }
 
 // rowOf says whether a row's key has the prefix, without decoding it:
