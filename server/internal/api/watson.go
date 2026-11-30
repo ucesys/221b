@@ -126,8 +126,8 @@ func (s *Server) connRules(id string, run conn) watson.Cluster {
 	return c
 }
 
-// writeRefusal says why the console's own writes as the person are refused
-// on a cluster through run, "" when they are not, in Watson's words; readOnly says the
+// writeRefusal says why what a page asks for (a Secret's edit, a namespace)
+// is refused on a cluster through run, "" when they are not, in Watson's words; readOnly says the
 // connection is read-only (or an anonymous Viewer makes no change), where
 // the page hides the controls that write rather than disable them (RB-36).
 func (s *Server) writeRefusal(r *http.Request, id string, run conn) (why string, readOnly bool) {
