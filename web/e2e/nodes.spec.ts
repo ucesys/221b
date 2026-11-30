@@ -4,7 +4,7 @@ import type { Locator, Page } from '@playwright/test'
 import { expect, test } from './test'
 import { NODE_COLUMNS, nodeTerms } from '../src/columns/nodes'
 import { compareNatural, fCores, fMem, pct } from '../src/lib/format'
-import { fGB, free, fThreads, toneRank } from '../src/lib/nodes'
+import { fGB, free, fThreads, nodeNameWidth, toneRank } from '../src/lib/nodes'
 import { defaultHidden, exportTable, matchesQuery, queryWords, visibleColumns } from '../src/lib/table'
 import { inKind, kubectl, kubectlYAML, nodeRows, snapshot, stableYAML } from './cluster'
 import { readSheet } from './xlsx'
@@ -232,7 +232,7 @@ for (const width of [1280, 390]) {
     })
 
     if (width === 1280)
-      test('the default columns fit without a sideways scroll, under CPU and Memory, nothing cut (owner-22)', async ({ page }) => {
+      test('CPU and Memory, with their units, head Requested, Allocatable and Free (owner-22, owner-26, owner-27)', async ({ page }) => {
         await expect(page.locator('[data-node]').first()).toBeVisible()
         await expect(page.locator('.rk-ghg .rk-thl')).toHaveText(['CPU (threads)', 'Memory (GB)'])
         for (const [col, text, name] of [
@@ -247,27 +247,68 @@ for (const width of [1280, 390]) {
           await expect(head).toHaveText(text!)
           await expect(head).toHaveAttribute('aria-label', new RegExp(`^${name!.replace(/[()]/g, '\\$&')}: `))
         }
-        const fits = () =>
-          page.evaluate(() => {
+      })
+  })
+}
+
+// owner-22, owner-26 to owner-28: the default columns at a laptop's width and two wider ones, in both densities.
+for (const width of [1280, 1600, 1920]) {
+  test.describe(`${width} px wide`, () => {
+    test.use({ viewport: { width, height: 844 } })
+
+    test('the default columns fit without a sideways scroll, nothing cut, and Node is no wider than its names need', async ({ page }) => {
+      await expect(page.locator('[data-node]').first()).toBeVisible()
+      const names = await shownNames(page)
+      for (const density of ['comfortable', 'compact']) {
+        await page.evaluate((d) => {
+          document.querySelector('.rk')!.setAttribute('data-density', d)
+          // Headless Chromium and Firefox hide the 11 px scrollbars that WebKit shows here, and Chrome and Edge
+          // show on Windows: where the pane has none, it is given its width, so every browser tells.
+          const pane = document.querySelector('main[aria-label="Nodes"]') as HTMLElement
+          pane.style.paddingRight = `${Math.max(0, 11 - (pane.offsetWidth - pane.clientWidth))}px`
+        }, density)
+        // Sorted by each column in turn: a heading must fit with its arrow too. The density changes no width, so once.
+        for (const sorted of density === 'compact' ? ['memory'] : ['cpu', 'cpuAlloc', 'cpuFree', 'memory', 'memAlloc', 'memFree', 'pods', 'reserved', 'age', 'role', 'status']) {
+          await page.locator(`.rk-gh [data-col="${sorted}"]`).click()
+          const fits = await page.evaluate(() => {
             const card = document.querySelector('[aria-label="Node list"] .rk-card') as HTMLElement
             // A heading or a cell cut with an ellipsis is wider inside than out; the name and Reserved may be.
-            const cut = [...card.querySelectorAll<HTMLElement>('.rk-gh .rk-th, [data-node] > span')]
+            const cut = [...card.querySelectorAll<HTMLElement>('.rk-ghg .rk-thl, .rk-gh .rk-th, [data-node] > span')]
               .filter((el) => el.scrollWidth > el.clientWidth + 0.5)
-              .map((el) => el.dataset.col ?? String([...el.parentElement!.children].indexOf(el)))
+              .map((el) => el.dataset.col ?? (el.parentElement!.className === 'rk-ghg' ? el.textContent! : String([...el.parentElement!.children].indexOf(el))))
               .filter((c) => !['0', 'name', '10'].includes(c))
             return { scroll: card.scrollWidth, width: card.clientWidth, cut: [...new Set(cut)] }
           })
-        // WebKit keeps 11 px of the card for its scrollbar, as Chrome and Edge do on Windows;
-        // headless Chromium hides it, so WebKit is the browser that tells.
-        const comfortable = await fits()
-        expect(comfortable.scroll).toBe(comfortable.width)
-        expect(comfortable.cut).toEqual([])
-        // In the compact density likewise.
-        await page.evaluate(() => document.querySelector('.rk')!.setAttribute('data-density', 'compact'))
-        const compact = await fits()
-        expect(compact.scroll).toBe(compact.width)
-        expect(compact.cut).toEqual([])
-      })
+          expect(fits.scroll, `${density}, sorted by ${sorted}`).toBe(fits.width)
+          expect(fits.cut, `${density}, sorted by ${sorted}`).toEqual([])
+        }
+        // Node takes none of a wider window's spare width, whatever the window: no more than its longest name needs.
+        const node = await page.evaluate(() => {
+          const cells = [...document.querySelectorAll<HTMLElement>('[data-node] > span:first-child')]
+          const heads = [...document.querySelectorAll<HTMLElement>('.rk-gh .rk-thc')].map((h) => h.getBoundingClientRect())
+          const card = document.querySelector('[aria-label="Node list"] .rk-card') as HTMLElement
+          return {
+            widths: [...new Set(cells.map((c) => Math.round(c.getBoundingClientRect().width)))],
+            cutNames: cells.filter((c) => {
+              const n = c.querySelector('.rk-pname') as HTMLElement
+              return n.scrollWidth > n.clientWidth + 0.5
+            }).length,
+            titles: cells.map((c) => c.querySelector('.rk-pname')!.getAttribute('title')),
+            spare: Math.abs(heads.at(-1)!.right - (card.getBoundingClientRect().left + card.clientLeft + card.clientWidth)),
+          }
+        })
+        expect(node.widths, density).toHaveLength(1)
+        expect(node.widths[0]!).toBeGreaterThanOrEqual(128)
+        expect(node.widths[0]!).toBeLessThanOrEqual(nodeNameWidth(names.map((name) => ({ name }))))
+        expect([...node.titles].sort()).toEqual([...names].sort())
+        // The other columns take the spare width: none is left at the right.
+        expect(node.spare).toBeLessThan(1)
+        if (width > 1280) {
+          expect(node.widths[0]!).toBe(nodeNameWidth(names.map((name) => ({ name }))))
+          expect(node.cutNames, `${density}: names cut`).toBe(0)
+        }
+      }
+    })
   })
 }
 

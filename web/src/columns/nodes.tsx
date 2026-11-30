@@ -1,6 +1,6 @@
 import type { NodeRow } from '../api/types'
 import { clampPct, fCores, fmtAge, fmtTs, localTimes, minutesSince, pct, round } from '../lib/format'
-import { cpuMeter, fGB, free, fThreads, memoryMeter, ownLabels, problemsCell, reserved, reservedUnits, roleTag, taintId, taintShort, toneRank, type Meter } from '../lib/nodes'
+import { cpuMeter, fGB, free, fThreads, memoryMeter, NODE_NAME_MAX, NODE_NAME_MIN, ownLabels, problemsCell, reserved, reservedUnits, roleTag, taintId, taintShort, toneRank, type Meter } from '../lib/nodes'
 import { href } from '../lib/router'
 import type { ColumnDef, Term } from '../lib/table'
 import { NameCell, Tone } from './cells'
@@ -63,16 +63,31 @@ function kubeOnly(c: ColumnDef<NodeRow>): ColumnDef<NodeRow> {
 
 const KUBE_ONLY = new Set(['cpu', 'cpuAlloc', 'cpuFree', 'memory', 'memAlloc', 'memFree', 'pods', 'reserved', 'kubelet'])
 
-/** The Nodes table's columns, in the prototype's order. */
+/**
+ * A column that takes its share of a wider window's spare width, by its
+ * own width, or by more for a list (owner-28): Node takes none.
+ */
+const grow = (min: number, share = min) => `minmax(${min}px, ${share}fr)`
+
+/**
+ * The columns with Node as wide as the names in the table need
+ * (nodeNameWidth). It takes that width before the others grow, and gives
+ * up what a narrow window lacks, down to its narrowest.
+ */
+export function withNodeWidth(cols: ColumnDef<NodeRow>[], width: number): ColumnDef<NodeRow>[] {
+  return cols.map((c) => (c.id === 'name' ? { ...c, width: `minmax(${c.min}px, ${width}px)`, compactWidth: `minmax(${c.compactMin ?? c.min}px, ${width}px)` } : c))
+}
+
+/** The Nodes table's columns, in the prototype's order. NodesTab sizes Node to the names (withNodeWidth). */
 export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
   [
     {
       id: 'name',
       label: 'Node',
       sortName: 'node name',
-      width: 'minmax(128px, 1.4fr)',
-      compactWidth: 'minmax(120px, 1.3fr)',
-      min: 128,
+      width: `minmax(${NODE_NAME_MIN}px, ${NODE_NAME_MAX}px)`,
+      compactWidth: `minmax(120px, ${NODE_NAME_MAX}px)`,
+      min: NODE_NAME_MIN,
       compactMin: 120,
       sortValue: (r) => r.name,
       // The Tools button beside the name (TB-01); a host has no Kubernetes
@@ -96,7 +111,7 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       id: 'role',
       label: 'Role',
       sortName: 'role (control plane first)',
-      width: '68px',
+      width: grow(68),
       min: 68,
       tight: true,
       sortValue: (r) => (r.role === 'control-plane' ? 0 : r.role === 'host' ? 2 : 1),
@@ -114,7 +129,7 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       id: 'status',
       label: 'Status',
       sortName: 'status (problems first)',
-      width: '84px',
+      width: grow(84),
       min: 84,
       tight: true,
       defaultDir: 'desc',
@@ -129,7 +144,7 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       groupUnit: 'threads',
       sortName: 'CPU requested (% of allocatable)',
       hint: `${BAR_LEGEND}\n\n${THREADS_LEGEND}`,
-      width: '84px',
+      width: grow(84),
       min: 84,
       tight: true,
       defaultDir: 'desc',
@@ -148,8 +163,8 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       groupUnit: 'threads',
       sortName: 'CPU allocatable to pods',
       hint: THREADS_LEGEND,
-      width: '90px',
-      min: 90,
+      width: grow(88),
+      min: 88,
       tight: true,
       right: true,
       wideOnly: true,
@@ -169,8 +184,8 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       groupUnit: 'threads',
       sortName: 'CPU free to schedule',
       hint: `${FREE_LEGEND}\n\n${THREADS_LEGEND}`,
-      width: '56px',
-      min: 56,
+      width: grow(52),
+      min: 52,
       tight: true,
       right: true,
       wideOnly: true,
@@ -186,7 +201,7 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       groupUnit: 'GB',
       sortName: 'memory requested (% of allocatable)',
       hint: `${BAR_LEGEND}\n\n${GB_LEGEND}`,
-      width: '84px',
+      width: grow(84),
       min: 84,
       tight: true,
       defaultDir: 'desc',
@@ -205,8 +220,8 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       groupUnit: 'GB',
       sortName: 'memory allocatable to pods',
       hint: GB_LEGEND,
-      width: '90px',
-      min: 90,
+      width: grow(88),
+      min: 88,
       tight: true,
       right: true,
       wideOnly: true,
@@ -226,8 +241,8 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       groupUnit: 'GB',
       sortName: 'memory free to schedule',
       hint: `${FREE_LEGEND}\n\n${GB_LEGEND}`,
-      width: '60px',
-      min: 60,
+      width: grow(52),
+      min: 52,
       tight: true,
       right: true,
       wideOnly: true,
@@ -242,7 +257,7 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       id: 'pods',
       label: 'Pods',
       sortName: 'pod count',
-      width: '64px',
+      width: grow(64),
       min: 64,
       tight: true,
       right: true,
@@ -263,7 +278,7 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       id: 'taints',
       label: 'Taints',
       sortName: 'taints (tainted nodes first)',
-      width: 'minmax(150px, 1fr)',
+      width: grow(150, 450),
       min: 150,
       wideOnly: true,
       hiddenByDefault: true,
@@ -279,7 +294,7 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       id: 'reserved',
       label: 'Reserved',
       sortName: 'what the kubelet keeps from pods',
-      width: '90px',
+      width: grow(90),
       min: 90,
       tight: true,
       wideOnly: true,
@@ -297,7 +312,7 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
     {
       id: 'zone',
       label: 'Zone',
-      width: '96px',
+      width: grow(96),
       min: 96,
       wideOnly: true,
       hiddenByDefault: true,
@@ -312,7 +327,7 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
     {
       id: 'labels',
       label: 'Labels',
-      width: 'minmax(170px, 1.2fr)',
+      width: grow(170, 510),
       min: 170,
       wideOnly: true,
       hiddenByDefault: true,
@@ -331,7 +346,7 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       id: 'kubelet',
       label: 'Kubelet',
       sortName: 'kubelet version',
-      width: '110px',
+      width: grow(110),
       min: 110,
       wideOnly: true,
       hiddenByDefault: true,
@@ -346,7 +361,7 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
     {
       id: 'age',
       label: 'Age',
-      width: '50px',
+      width: grow(50),
       min: 50,
       tight: true,
       wideOnly: true,

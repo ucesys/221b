@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useLiveMeta, useView } from '../api/live'
 import type { Fleet, FleetRow, Me, NodeRow } from '../api/types'
-import { NODE_COLUMNS, nodeLabel, nodeTerms } from '../columns/nodes'
+import { NODE_COLUMNS, nodeLabel, nodeTerms, withNodeWidth } from '../columns/nodes'
 import { scopeNames } from '../lib/fleets'
-import { facetMatch, facetsActive, type FacetSelection, type RoleFilter } from '../lib/nodes'
+import { facetMatch, facetsActive, nodeNameWidth, type FacetSelection, type RoleFilter } from '../lib/nodes'
 import { listParam, navigate, withParams } from '../lib/router'
 import { useTable } from '../lib/useTable'
 import { ColumnsMenu } from './ColumnsMenu'
@@ -67,6 +67,9 @@ export function NodesTab({ cluster, now, onToast, route, me = null }: TabProps &
   // Nodes with problems first, errors before warnings, until someone sorts
   // (asked at the Phase 6 review).
   const table = useTable<NodeRow>({ id: 'nodes', columns: NODE_COLUMNS, rows: inScope, terms: nodeTerms, now, compact, defaultSort: { col: 'status', dir: 'desc' }, query, onQuery: (q) => set({ q }) })
+  // As wide as the longest name in the table needs, every page of it, so paging does not move the columns (owner-28).
+  const nameWidth = useMemo(() => nodeNameWidth(table.shown), [table.shown])
+  const cols = useMemo(() => withNodeWidth(table.cols, nameWidth), [table.cols, nameWidth])
   const metrics = cluster?.metrics === 'available'
 
   // Picked nodes (asked October 30, 2026): the Fleets tab's bar and dialog,
@@ -215,7 +218,7 @@ export function NodesTab({ cluster, now, onToast, route, me = null }: TabProps &
               <DataTable<NodeRow>
                 label="Nodes"
                 rows={table.shown}
-                cols={table.cols}
+                cols={cols}
                 rowKey={(r) => r.name}
                 rowLabel={nodeLabel}
                 sort={table.sort}

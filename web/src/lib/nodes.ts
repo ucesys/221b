@@ -10,6 +10,29 @@ export type RoleFilter = 'all' | 'control-plane' | 'worker' | 'host'
 
 export const toneRank: Record<Tone, number> = { err: 3, warn: 2, info: 1, muted: 0, ok: 0 }
 
+/** The Node column's narrowest and widest, in px (owner-28). */
+export const NODE_NAME_MIN = 128
+export const NODE_NAME_MAX = 260
+
+/** What the column holds beside the name: its padding (20), the pick box (18), the copy icon (26), the Tools icon (26) and the gaps between them (8). */
+const NODE_NAME_REST = 98
+
+/** A character of a name: monospace at 12.5 px, 7.5 px wide in most browsers and 8 px where widths are rounded (Chromium on Linux). */
+const NODE_NAME_CHAR = 8
+
+/**
+ * The Node column's width for these nodes: the longest name with its box
+ * and icons, within its narrowest and widest (owner-28). Worked out from
+ * the lengths, the names being monospace: each row is a grid of its own,
+ * so max-content would give each its own width, and nothing is measured,
+ * so 15,000 rows cost nothing.
+ */
+export function nodeNameWidth(rows: readonly { name: string }[]): number {
+  let longest = 0
+  for (const r of rows) if (r.name.length > longest) longest = r.name.length
+  return Math.min(NODE_NAME_MAX, Math.max(NODE_NAME_MIN, NODE_NAME_REST + longest * NODE_NAME_CHAR))
+}
+
 /** What the kubelet keeps from pods: capacity less allocatable. */
 export function reserved(res: { allocatable: number; capacity: number }): number {
   return Math.max(0, res.capacity - res.allocatable)

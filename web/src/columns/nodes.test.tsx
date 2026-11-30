@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { fmtTs } from '../lib/format'
 import { controlPlane, row } from '../test/rows'
 import { columnName, columnNameWithUnit, defaultHidden, exportTable, gridTemplate, matchesQuery, queryWords, sortRows, visibleColumns } from '../lib/table'
-import { NODE_COLUMNS, nodeTerms } from './nodes'
+import { nodeNameWidth } from '../lib/nodes'
+import { NODE_COLUMNS, nodeTerms, withNodeWidth } from './nodes'
 
 const GI = 1024 ** 3
 const now = Date.parse('2026-10-12T12:00:00Z')
@@ -102,7 +103,7 @@ describe('columns and export', () => {
 
   it('sizes the grid from the columns', () => {
     const { template, minWidth } = gridTemplate(visibleColumns(NODE_COLUMNS, new Set(['role', 'taints', 'zone', 'labels', 'kubelet', 'reserved', 'age', 'memory', 'memAlloc', 'memFree', 'cpu', 'cpuAlloc', 'cpuFree']), false), false)
-    expect(template).toBe('minmax(128px, 1.4fr) 84px 64px')
+    expect(template).toBe('minmax(128px, 260px) minmax(84px, 84fr) minmax(64px, 64fr)')
     expect(minWidth).toBe(128 + 84 + 64)
   })
 
@@ -178,18 +179,46 @@ describe('the table fits a laptop (owner-22)', () => {
     const shown = visibleColumns(NODE_COLUMNS, defaultHidden(NODE_COLUMNS), false)
     expect(gridTemplate(shown, false).minWidth).toBeLessThanOrEqual(980)
     expect(gridTemplate(shown, true).minWidth).toBeLessThanOrEqual(980)
-    // Every column but the name has a fixed width, so the sum is what the table asks.
-    const fixed = shown.slice(1).map((c) => Number(/^(\d+)px$/.exec(c.width)?.[1]))
-    expect(fixed.every((w) => w > 0)).toBe(true)
+    // Each track starts at the column's least width, so their sum is what the table asks.
+    for (const c of shown) expect(c.width).toMatch(new RegExp(`^minmax\\(${c.min}px, `))
+    // Less two scrollbars of 11 px, the page's and the pane's, as WebKit shows at that size: the Node column keeps room for a name of seven letters.
+    expect(gridTemplate(shown, false).minWidth).toBeLessThanOrEqual(980 - 22 - 24)
   })
 
   it('keeps Reserved narrow, cut with an ellipsis and whole in its title', () => {
-    expect(col('reserved').width).toBe('90px')
+    expect(col('reserved').min).toBe(90)
     const r = row('w', { cpu: { requested: 0, limits: 0, allocatable: 3900, capacity: 4000, used: null }, memory: { requested: 0, limits: 0, allocatable: 15 * GI, capacity: 16 * GI, used: null } })
     const { container } = render(<div>{col('reserved').cell(r, now)}</div>)
     const span = container.querySelector('span')!
     expect(span.title.split('\n')[0]).toBe(span.textContent)
     expect(span.textContent).toBe('0.1 threads · 1 GB')
+  })
+})
+
+describe('the Node column is as wide as the names need (owner-28)', () => {
+  const named = (...names: string[]) => names.map((n) => ({ name: n }))
+
+  it('is the longest name with its box and icons, between 128 and 260 px', () => {
+    expect(nodeNameWidth([])).toBe(128)
+    expect(nodeNameWidth(named('a'))).toBe(128)
+    expect(nodeNameWidth(named('r740b', 'rke2cp1', 'n1'))).toBe(98 + 7 * 8)
+    expect(nodeNameWidth(named('ip-10-0-12-34.eu-central-1.compute.internal', 'n1'))).toBe(260)
+  })
+
+  it('never takes a wide window’s spare width: every other column does, by its own width', () => {
+    const cols = withNodeWidth(visibleColumns(NODE_COLUMNS, new Set(), false), 154)
+    expect(cols[0]!.width).toBe('minmax(128px, 154px)')
+    expect(gridTemplate(cols, true).template).toMatch(/^minmax\(120px, 154px\) /)
+    for (const c of cols.slice(1)) expect(c.width).toMatch(/fr\)$/)
+    // The columns' own definitions are as they were, and everything else of the column is kept.
+    expect(NODE_COLUMNS[0]!.width).toBe('minmax(128px, 260px)')
+    expect({ ...cols[0]!, width: '', compactWidth: '' }).toEqual({ ...NODE_COLUMNS[0]!, width: '', compactWidth: '' })
+    expect(cols.slice(1)).toEqual(NODE_COLUMNS.slice(1))
+  })
+
+  it('has the whole name in its title', () => {
+    const { container } = render(<div>{NODE_COLUMNS[0]!.cell(rows[0]!, now)}</div>)
+    expect(container.querySelector('.rk-pname')!.getAttribute('title')).toBe('cp-1')
   })
 })
 

@@ -13,11 +13,11 @@ export function Tone({ tone, text, tip, weight = 500 }: { tone: ToneKind; text: 
   )
 }
 
-/** An object's name in a table, with a copy icon that shows while the name is hovered. */
+/** An object's name in a table, with a copy icon that shows while the name is hovered; a name cut with an ellipsis is whole in its title. */
 export function NameCell({ name, what = 'name' }: { name: string; what?: string }) {
   return (
     <span className="rk-namecopy">
-      <span className="rk-mono rk-pname" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+      <span className="rk-mono rk-pname" title={name} style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
         {name}
       </span>
       <CopyName text={name} what={what} />
