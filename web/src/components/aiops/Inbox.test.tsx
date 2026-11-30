@@ -34,6 +34,8 @@ vi.mock('../../api/knowledge', async (original) => ({
   fetchPageRequests: vi.fn(),
   approvePageRequest: vi.fn(),
   rejectPageRequest: vi.fn(),
+  fetchFailedPages: vi.fn(),
+  dismissFailedPage: vi.fn(),
 }))
 vi.mock('../../api/rules', async (original) => ({ ...(await original<typeof import('../../api/rules')>()), fetchSuggestions: vi.fn(), fetchRules: vi.fn(), promoteRule: vi.fn() }))
 
@@ -142,6 +144,7 @@ beforeEach(() => {
   vi.mocked(cards.fetchProposal).mockResolvedValue(proposal)
   vi.mocked(knowledge.fetchDrafts).mockResolvedValue({ runs: [] })
   vi.mocked(knowledge.fetchPageRequests).mockResolvedValue({ requests: [] })
+  vi.mocked(knowledge.fetchFailedPages).mockResolvedValue({ failed: [] })
   vi.mocked(rules.fetchSuggestions).mockResolvedValue({ suggestions: [] })
   setIssueMeForTests(op)
 })
@@ -230,6 +233,54 @@ describe('the Inbox as one table (IN-01 to IN-04)', () => {
     await waitFor(() => expect(keys().length).toBeGreaterThan(0))
     expect(rules.fetchSuggestions).not.toHaveBeenCalled()
     expect(keys()).not.toContain('rule:node.etcd-slow')
+  })
+
+  it('lists a page request that failed, with why, a link to ask again and Dismiss, to an Admin too (owner-38)', async () => {
+    const failed: knowledge.FailedPage = {
+      id: 'a-1',
+      source: 'vendor',
+      sourceName: 'Vendor docs',
+      item: '/blog/old page.html',
+      title: 'Old page',
+      by: 'Bob',
+      at: '2026-11-30T10:00:00Z',
+      failed: '2026-11-30T10:04:00Z',
+      why: 'Mycroft’s model did not answer.',
+      mine: false,
+    }
+    vi.mocked(knowledge.fetchFailedPages).mockResolvedValue({ failed: [failed] })
+    // An Admin asks for pages, and does not see the wiki's other rows.
+    setIssueMeForTests({ ...op, admin: false })
+    page('#/aiops/inbox', { ...viewer, roles: ['admin'] })
+    await waitFor(() => expect(keys()).toContain('knowledge:a-1'))
+    expect(knowledge.fetchDrafts).not.toHaveBeenCalled()
+    const row = document.querySelector('[data-inbox-row="knowledge:a-1"]') as HTMLElement
+    expect(row.textContent).toContain('No page written from Old page')
+    expect(row.textContent).toContain('Page request failed')
+    cleanup()
+    forgetSharedForTests()
+    page('#/aiops/inbox/knowledge/a-1')
+    const drawer = await screen.findByTestId('failed-page')
+    expect(within(drawer).getByTestId('failed-page-why').textContent).toContain('Mycroft’s model did not answer.')
+    expect(drawer.textContent).toContain('Vendor docs')
+    expect(screen.getByTestId('knowledge-drawer').textContent).toContain('asked by Bob')
+    const href = within(drawer).getByTestId('failed-page-again').getAttribute('href')!
+    expect(href).toBe('#/aiops/mycroft/sources/vendor/' + encodeURIComponent('/blog/old page.html'))
+    expect(parseHash(href).path).toEqual(['mycroft', 'sources', 'vendor', '/blog/old page.html'])
+    vi.mocked(knowledge.dismissFailedPage).mockRejectedValueOnce(new Error('someone came first'))
+    fireEvent.click(within(drawer).getByTestId('failed-page-dismiss'))
+    expect((await within(drawer).findByRole('alert')).textContent).toBe('someone came first')
+    vi.mocked(knowledge.dismissFailedPage).mockResolvedValue({ dismissed: true })
+    vi.mocked(knowledge.fetchFailedPages).mockResolvedValue({ failed: [] })
+    fireEvent.click(within(drawer).getByTestId('failed-page-dismiss'))
+    await waitFor(() => expect(knowledge.dismissFailedPage).toHaveBeenLastCalledWith('a-1'))
+    await waitFor(() => expect(keys()).not.toContain('knowledge:a-1'))
+  })
+
+  it('asks for no failed page requests for someone who may not ask for pages (owner-38)', async () => {
+    page('#/aiops/inbox', { ...viewer, roles: ['superViewer'] })
+    await waitFor(() => expect(knowledge.fetchDrafts).toHaveBeenCalled())
+    expect(knowledge.fetchFailedPages).not.toHaveBeenCalled()
   })
 
   it('lists a request to retire a wiki page; who asked may not approve it, another person does (KN-24)', async () => {

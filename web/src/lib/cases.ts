@@ -100,6 +100,8 @@ export interface CasesAccess {
   console: boolean
   /** A SuperAdmin: the only one who reads and keeps the validation rules (CF-93). */
   superAdmin: boolean
+  /** An Admin or a SuperAdmin: who asks Mycroft for a page, and sees the requests that failed (owner-38). */
+  asksPages?: boolean
   /** The tabs offered, in order. */
   tabs: AIOpsTab[]
 }
@@ -120,7 +122,7 @@ export function casesAccess(me: Me | null, im: IssueMe | null): CasesAccess {
   if (approver || operator || console || reporter) tabs.push('inbox')
   if (console) tabs.push('jobs')
   if (console || operator || reporter) tabs.push('mycroft')
-  return { show: tabs.length > 0, approver, operator, reporter, console, superAdmin: !!me && me.admin, tabs }
+  return { show: tabs.length > 0, approver, operator, reporter, console, superAdmin: !!me && me.admin, asksPages: !!me && (me.admin || (me.roles ?? []).includes('admin')), tabs }
 }
 
 // ---------- what waits for a person (CS-03, CS-04, IB-01 to IB-03) ----------

@@ -93,6 +93,9 @@ func (s *Service) Handler(caller func(*http.Request) (Caller, bool)) http.Handle
 	route("GET sources", h.getSources)
 	route("GET items", h.getItems)
 	route("GET items/detail", h.getItem)
+	// The failed page requests, for the Inbox (owner-38).
+	route("GET items/page/failed", h.getFailedPages)
+	route("POST items/page/failed/{id}/dismiss", h.postDismissFailedPage)
 	route("POST sources/{id}/exclusions", h.postExclusion)
 	route("DELETE sources/{id}/exclusions", h.deleteExclusion)
 	route("POST rewrite", h.postRewrite)
@@ -237,6 +240,25 @@ func (h *handler) getItemPage(w http.ResponseWriter, r *http.Request, c Caller) 
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+// getFailedPages lists the failed page requests (owner-38).
+func (h *handler) getFailedPages(w http.ResponseWriter, r *http.Request, c Caller) {
+	list, err := h.s.FailedPages(r.Context(), c)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"failed": list})
+}
+
+// postDismissFailedPage takes one off the Inbox (owner-38).
+func (h *handler) postDismissFailedPage(w http.ResponseWriter, r *http.Request, c Caller) {
+	if err := h.s.DismissFailedPage(r.Context(), c, r.PathValue("id")); err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"dismissed": true})
 }
 
 // postEvaluate measures the search with questions (KN-60).

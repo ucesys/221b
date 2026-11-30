@@ -64,7 +64,7 @@ import {
   type TrustLevel,
 } from '../../api/knowledge'
 import { fmtTs, nWord } from '../../lib/format'
-import { aiHref, aiopsHref } from '../../lib/router'
+import { aiHref, aiopsHref, navigate } from '../../lib/router'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { Drawer } from '../Drawer'
 import { Select } from '../Select'
@@ -170,8 +170,8 @@ export function itemsText(s: SourceSummary): { count: string; more: string } {
 }
 
 /** AIOps › Mycroft › Sources: the sources, or the items of the one opened. */
-export function MycroftSources({ open = '', onToast }: { open?: string; onToast?: (msg: string) => void }): JSX.Element {
-  return open ? <SourceItems key={open} source={open} onToast={onToast} /> : <SourceList />
+export function MycroftSources({ open = '', item = '', onToast }: { open?: string; item?: string; onToast?: (msg: string) => void }): JSX.Element {
+  return open ? <SourceItems key={open} source={open} item={item} onToast={onToast} /> : <SourceList />
 }
 
 /** What the page says on top, with the link to change the sources for a SuperAdmin. */
@@ -297,8 +297,12 @@ function SourceList(): JSX.Element {
   )
 }
 
-/** The items of the source opened: paged on the server, with its search and filters. */
-function SourceItems({ source, onToast }: { source: string; onToast?: (msg: string) => void }): JSX.Element {
+/**
+ * The items of the source opened: paged on the server, with its search and
+ * filters. An item the address names (a failed page request's, owner-38)
+ * opens its details, on whatever page of the list it is.
+ */
+function SourceItems({ source, item, onToast }: { source: string; item: string; onToast?: (msg: string) => void }): JSX.Element {
   const [type, setType] = useState('')
   const [state, setState] = useState('')
   const [typed, setTyped] = useState('')
@@ -339,6 +343,20 @@ function SourceItems({ source, onToast }: { source: string; onToast?: (msg: stri
       stop = true
     }
   }, [source, type, state, q, offset, tick])
+  // The item the address names, or that it is not there any more.
+  const [linked, setLinked] = useState<{ id: string; item?: SourceItem; error?: string } | null>(null)
+  useEffect(() => {
+    if (!item) return
+    let stop = false
+    fetchItemDetail(source, item).then(
+      (x) => !stop && setLinked({ id: item, item: x.item }),
+      (e: unknown) => !stop && setLinked({ id: item, error: e instanceof CallError && e.status === 404 ? `“${item}” is not among the items of this source any more.` : errorText(e) }),
+    )
+    return () => {
+      stop = true
+    }
+  }, [source, item])
+  const asked = item && linked?.id === item ? linked : null
   const reload = () => setTick((t) => t + 1)
   const pick = (set: (v: string) => void) => (v: string) => {
     set(v)
@@ -421,6 +439,11 @@ function SourceItems({ source, onToast }: { source: string; onToast?: (msg: stri
       {error && (
         <p className="rk-t" data-tone="err" role="alert" style={{ margin: 0, fontSize: 12.5 }} data-testid="sources-error">
           {error}
+        </p>
+      )}
+      {asked?.error && (
+        <p className="rk-callout" data-tone="warn" role="alert" style={{ margin: 0, fontSize: 12.5, overflowWrap: 'anywhere' }} data-testid="sources-item-gone">
+          {asked.error}
         </p>
       )}
       {notice && (
@@ -521,7 +544,11 @@ function SourceItems({ source, onToast }: { source: string; onToast?: (msg: stri
         </div>
       )}
       {/* Writing a page from an item is an Admin's as a SuperAdmin's (KN-59, WritePage's MayAdd), as removing one is: whoever sees the items (web-api#3). */}
-      {open && <ItemDrawer it={open} mayWrite={!!data?.mayRemove} onClose={() => setOpen(null)} />}
+      {open ? (
+        <ItemDrawer it={open} mayWrite={!!data?.mayRemove} onClose={() => setOpen(null)} />
+      ) : (
+        asked?.item && <ItemDrawer key={asked.id} it={asked.item} mayWrite={!!data?.mayRemove} onClose={() => navigate(aiopsHref('mycroft', ['sources', source]), true)} />
+      )}
       {excluding && (
         <ExcludeDialog
           it={excluding}

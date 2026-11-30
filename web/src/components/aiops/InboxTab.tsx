@@ -140,7 +140,7 @@ export function InboxTab({ route, access, onToast, alerts, clusterName }: { rout
   // The compiler keeps these while the rows and the filters stay the same.
   const rows = inbox.rows
   const counts = pendingByKind(rows, f.who)
-  const total = kinds.reduce((n, k) => n + counts[k], 0)
+  const total = Object.values(counts).reduce((n, v) => n + v, 0)
   const kept = filterRows(rows, f)
   const clusters = clustersOf(rows)
   const froms = fromsOf(rows)
@@ -324,6 +324,7 @@ export function InboxTab({ route, access, onToast, alerts, clusterName }: { rout
           id={openId}
           run={inbox.knowledge?.runs.find((r) => r.id === openId)}
           request={inbox.knowledge?.requests.find((r) => r.id === openId)}
+          failed={inbox.failedPages?.find((r) => r.id === openId)}
           loaded={inbox.loaded}
           onClose={close}
           onChanged={() => reload('knowledge')}

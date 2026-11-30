@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ucesys/221b/server/internal/audit"
+	"github.com/ucesys/221b/server/internal/db"
 )
 
 // Mycroft writes pages for what matters (phase-13.1-ai, part B, KN-59):
@@ -203,8 +204,15 @@ func (s *Service) WritePage(ctx context.Context, c Caller, source, id string) (P
 		}
 		return PageRequestResult{}, ErrBusy
 	}
+	// Kept before anything can fail, so that a failure shows in the Inbox
+	// (owner-38).
+	ask := pageAsk{Key: db.NewID(), Source: source, Item: id, Title: s.askTitle(ctx, st.Title), By: c.ID, ByName: c.label(), At: s.o.Now().UTC()}
+	if err := s.asks.start(ctx, ask); err != nil {
+		s.syncMu.Unlock()
+		return PageRequestResult{}, fmt.Errorf("the request could not be kept: %w", err)
+	}
 	s.syncing.Store(true)
-	r := PageRequestResult{Source: source, ID: id, Title: clip(st.Title, 200), State: PageWriting, Started: s.o.Now().UTC(),
+	r := PageRequestResult{Source: source, ID: id, Title: clip(st.Title, 200), State: PageWriting, Started: ask.At,
 		Text: "Mycroft is writing pages from it. They will wait for review in AIOps › Inbox, as wiki changes; this says when they do."}
 	s.pages.keep(r)
 	// Mycroft's answers, the run and the manifest outlive the request: a
@@ -215,7 +223,8 @@ func (s *Service) WritePage(ctx context.Context, c Caller, source, id string) (P
 	go func() {
 		defer s.bg.Done()
 		defer cancel()
-		out := s.writePage(bctx, c, set, x, r)
+		out, why := s.writePage(bctx, c, set, x, r)
+		s.keepAskEnd(ask.Key, askEnd{why: why, at: out.Finished})
 		s.pages.keep(out)
 		s.syncing.Store(false)
 		s.syncMu.Unlock()
@@ -262,21 +271,25 @@ func pageItem(set Settings, m *Manifest, source, id string) (st *ItemState, held
 }
 
 // writePage is a page request's draft, with the sync's turn held: it
-// says how it ended.
-func (s *Service) writePage(ctx context.Context, c Caller, set Settings, x Source, r PageRequestResult) PageRequestResult {
-	failed := func(why string) PageRequestResult {
+// says how it ended and, when it failed, why as the Inbox says it
+// (owner-38); "" when it did not.
+func (s *Service) writePage(ctx context.Context, c Caller, set Settings, x Source, r PageRequestResult) (PageRequestResult, string) {
+	failed := func(inbox, why string) (PageRequestResult, string) {
 		r.State, r.Finished, r.Text = PageFailed, s.o.Now().UTC(), "Mycroft wrote no page: "+why
 		s.audit(audit.Event{Action: ActionPageRequest, Who: c.who(), Target: itemKey(r.Source, r.ID), Outcome: audit.OutcomeFailed, From: c.From,
 			Detail: fmt.Sprintf("Mycroft asked to write pages from “%s” of %s: %s", clip(r.Title, 200), x.Name, why)})
-		return r
+		if ctx.Err() != nil {
+			inbox = whyTime
+		}
+		return r, inbox
 	}
 	store, _, err := s.currentStore(ctx)
 	if err != nil {
-		return failed(err.Error())
+		return failed(whyWiki, err.Error())
 	}
 	files, err := store.Pull(ctx)
 	if err != nil {
-		return failed("reading the wiki: " + err.Error())
+		return failed(whyWiki, "reading the wiki: "+err.Error())
 	}
 	s.setFiles(ctx, files, true)
 	s.mu.RLock()
@@ -284,7 +297,7 @@ func (s *Service) writePage(ctx context.Context, c Caller, set Settings, x Sourc
 	s.mu.RUnlock()
 	st, held, keys := pageItem(set, m, r.Source, r.ID)
 	if st == nil {
-		return failed(fmt.Sprintf("the wiki no longer holds “%s” of %s", r.Title, x.Name))
+		return failed(whyGone, fmt.Sprintf("the wiki no longer holds “%s” of %s", r.Title, x.Name))
 	}
 	// The source that holds it (web-api-out-1).
 	hx := x
@@ -311,7 +324,7 @@ func (s *Service) writePage(ctx context.Context, c Caller, set Settings, x Sourc
 		items = append(items, readItem{source: hx, item: Item{ID: is.ID, Title: is.Title, Version: is.Version, Modified: is.Modified, URL: is.URL, By: is.By, Type: is.Type, Corrects: corrects}, key: k, text: strings.Join(e.Chunks, "\n\n")})
 	}
 	if len(items) == 0 {
-		return failed(fmt.Sprintf("the wiki keeps no excerpt of “%s” to write a page from: read its source first", st.Title))
+		return failed(whyExcerpt, fmt.Sprintf("the wiki keeps no excerpt of “%s” to write a page from: read its source first", st.Title))
 	}
 	key := keys[0]
 	now := s.o.Now().UTC()
@@ -322,7 +335,8 @@ func (s *Service) writePage(ctx context.Context, c Caller, set Settings, x Sourc
 	if err != nil {
 		res.Errors = append(res.Errors, err.Error())
 	}
-	listed := true
+	draftErr, timedOut := err, ctx.Err() != nil
+	listed, manifest := true, true
 	if run != nil {
 		res.Run, res.Pages = run.ID, len(run.Pages)
 		if err := s.saveRun(ctx, *run); err != nil {
@@ -341,6 +355,7 @@ func (s *Service) writePage(ctx context.Context, c Caller, set Settings, x Sourc
 	drafted(before, m, cur)
 	cur.Updated = now
 	if err := store.Write(ctx, []Change{{Path: ManifestPath, Body: cur.encode()}}, req.By); err != nil {
+		manifest = false
 		res.Errors = append(res.Errors, "the manifest could not be written: "+err.Error())
 	} else if err := s.Refresh(ctx); err != nil {
 		s.o.Logger.Warn("reading the wiki after a page request failed", "err", err)
@@ -369,5 +384,8 @@ func (s *Service) writePage(ctx context.Context, c Caller, set Settings, x Sourc
 			r.Text += " Also: " + strings.Join(res.Errors, "; ")
 		}
 	}
-	return r
+	if r.State == PageFailed {
+		return r, whyFailed(timedOut, listed, draftErr, res, manifest)
+	}
+	return r, ""
 }

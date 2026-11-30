@@ -16,7 +16,7 @@ import type { ApprovalRow } from '../../api/automation'
 import { caseOf, sourceText, stateText, stateTone, type Proposal } from '../../api/cards'
 import { caseShownStatus, caseStatusText, caseStatusTone, caseTypeText, STAGE, type CaseBrief, type CaseStage, type ShownStatus } from '../../api/casework'
 import type { OpKnown } from '../../api/issues'
-import type { DraftRun, PageRequest } from '../../api/knowledge'
+import type { DraftRun, FailedPage, PageRequest } from '../../api/knowledge'
 import type { Suggestion } from '../../api/rules'
 import { INBOX_KINDS, inboxOrderKey, type InboxKind, type Who } from '../../lib/cases'
 import { fmtMinutes, fmtTs, minutesSince } from '../../lib/format'
@@ -358,6 +358,31 @@ export function pageRequestRow(r: PageRequest): InboxRow {
     lastBy: pending ? r.name : (r.decidedName ?? r.name),
     lastAt: pending ? r.at : (r.decided ?? r.at),
     from: r.name || r.by ? { name: r.name || r.by, kind: 'person' } : undefined,
+  }
+}
+
+/**
+ * A page asked of Mycroft that failed (owner-38): pending until it is
+ * dismissed, its item is asked again, or a page is written from it.
+ */
+export function failedPageRow(r: FailedPage): InboxRow {
+  return {
+    key: `knowledge:${r.id}`,
+    kind: 'knowledge',
+    open: ['knowledge', r.id],
+    ref: 'Page request',
+    title: `No page written from ${r.title || r.item}`,
+    status: 'Page request failed',
+    tone: 'err',
+    pending: true,
+    since: r.failed,
+    assignable: false,
+    mine: r.mine,
+    words: ['page request', 'failed', 'Mycroft', r.sourceName, r.item, r.by, r.why],
+    origin: 'people',
+    lastBy: { name: 'Mycroft', kind: 'agent' },
+    lastAt: r.failed,
+    from: r.by ? { name: r.by, kind: 'person' } : undefined,
   }
 }
 

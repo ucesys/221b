@@ -288,6 +288,73 @@ test('the bell stands for what waits in the Inbox, in every area, and opens it; 
   await expect(page).toHaveURL(/#\/alerts/)
 })
 
+test('a page asked of Mycroft that fails is in the Inbox, with a link to ask again, until it is dismissed (owner-38)', async ({ page }) => {
+  test.setTimeout(120_000)
+  await page.goto('/#/aiops/inbox')
+  await expect(page.getByTestId('inbox-bell')).toBeVisible()
+  const api = (path: string, method = 'GET', body?: unknown) =>
+    page.evaluate(
+      async ([p, m, b]) => {
+        const r = await fetch(p as string, { method: m as string, headers: { 'Content-Type': 'application/json' }, body: b === undefined ? undefined : JSON.stringify(b) })
+        return { status: r.status, body: await r.text() }
+      },
+      [path, method, body] as const,
+    )
+  // No key: Mycroft's model cannot answer.
+  await api('/api/v1/sherlock/config', 'PUT', { ...ON, clusters: {} })
+  await api('/api/v1/sherlock/key', 'DELETE')
+  const title = 'E2E okapi restarts'
+  const added = await api('/api/v1/knowledge/add', 'POST', { kind: 'text', title, text: 'The okapi service is restarted on Thursdays.' })
+  expect(added.status, added.body).toBe(202)
+  type Item = { id: string; source: string; title: string }
+  let item: Item | undefined
+  try {
+    await expect
+      .poll(
+        async () => {
+          const list = JSON.parse((await api('/api/v1/knowledge/items?source=added')).body) as { items?: Item[] }
+          item = list.items?.find((x) => x.title === title)
+          if (!item) return 0
+          const d = JSON.parse((await api(`/api/v1/knowledge/items/detail?source=added&id=${encodeURIComponent(item.id)}`)).body) as { excerptCount?: number }
+          return d.excerptCount ?? 0
+        },
+        { timeout: 60_000 },
+      )
+      .toBeGreaterThan(0)
+    await expect.poll(async () => (await api('/api/v1/knowledge/items/page', 'POST', { source: 'added', id: item!.id })).status, { timeout: 60_000 }).toBe(202)
+    const failed = async () => ((JSON.parse((await api('/api/v1/knowledge/items/page/failed')).body) as { failed: { id: string; title: string }[] }).failed ?? []).find((x) => x.title === title)
+    await expect.poll(failed, { timeout: 60_000 }).toBeTruthy()
+    const id = (await failed())!.id
+
+    await page.reload()
+    const row = page.locator(`[data-inbox-row="knowledge:${id}"]`)
+    await expect(row).toContainText(`No page written from ${title}`, { timeout: 20_000 })
+    await row.click()
+    await expect(page).toHaveURL(new RegExp(`#/aiops/inbox/knowledge/${id}`))
+    const drawer = page.getByTestId('failed-page')
+    await expect(drawer.getByTestId('failed-page-why')).toContainText('model did not answer')
+    await expect(drawer).not.toContainText('Thursdays')
+    // Ask again opens the item, where Write a page from it is.
+    await drawer.getByTestId('failed-page-again').click()
+    const source = page.getByTestId('sources-item-drawer')
+    await expect(source).toContainText(title, { timeout: 20_000 })
+    await expect(source.getByTestId('sources-item-write-page')).toBeEnabled()
+    await source
+      .getByRole('button', { name: /^Close/ })
+      .last()
+      .click()
+    await expect(page).toHaveURL(/#\/aiops\/mycroft\/sources\/added$/)
+    // Dismissed, it is gone, and stays gone.
+    await page.goto(`/#/aiops/inbox/knowledge/${id}`)
+    await page.getByTestId('failed-page-dismiss').click()
+    await expect(row).toHaveCount(0)
+    expect(await failed()).toBeUndefined()
+    await expect.poll(async () => (await cluster.auditLog()).some((r) => r.action === 'knowledge.page.dismiss'), { timeout: 15_000 }).toBe(true)
+  } finally {
+    if (item) await api(`/api/v1/knowledge/added/${encodeURIComponent(item.id)}`, 'DELETE')
+  }
+})
+
 test('Sherlock is in the dock over Cases and is told the page and the item open; Open in Watson fills Watson’s box (IB-10 to IB-13)', async ({ page }) => {
   await page.goto('/#/nodes')
   await expect(page.getByTestId('cluster-state')).toHaveText('Connected')

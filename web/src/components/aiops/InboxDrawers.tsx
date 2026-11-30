@@ -4,8 +4,9 @@
 // in ProposalDrawer and a known-issue draft in KnownDrawer, their owners'.
 import { useEffect, useState } from 'react'
 import type { ApprovalRow } from '../../api/automation'
-import { fetchPageRequests, type DraftRun, type PageRequest } from '../../api/knowledge'
+import { dismissFailedPage, fetchPageRequests, type DraftRun, type FailedPage, type PageRequest } from '../../api/knowledge'
 import { fmtTs } from '../../lib/format'
+import { aiopsHref } from '../../lib/router'
 import { Drawer } from '../Drawer'
 import { AdminRequestDetail } from './AdminRequest'
 import { DecidedVersion, linkOf, RequestActions, WaitingRunFacts } from './InboxApprovals'
@@ -138,11 +139,71 @@ export function ApprovalDrawer({ id, row, loaded, onClose, onDecided }: { id: st
   )
 }
 
-/** A knowledge draft (KN-08): a run of Mycroft's wiki changes with every page's diff, or a request to retire a page or make it active again (KN-24). */
+/** A page asked of Mycroft that failed (owner-38): its item, why, who asked and when, with a link to ask again, and Dismiss. */
+function FailedPageDrawer({ r, onClose, onChanged, onToast }: { r: FailedPage; onClose: () => void; onChanged: () => void; onToast?: (msg: string) => void }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const dismiss = () => {
+    setBusy(true)
+    setError('')
+    dismissFailedPage(r.id).then(
+      () => {
+        onToast?.('Dismissed: the failed page request is off the Inbox.')
+        onChanged()
+        onClose()
+      },
+      (e: unknown) => {
+        setBusy(false)
+        setError(e instanceof Error ? e.message : String(e))
+      },
+    )
+  }
+  return (
+    <Drawer label="Failed page request" kicker={`Page request · asked by ${r.by}, ${fmtTs(r.at)}`} title={`No page written from ${r.title || r.item}`} onClose={onClose} width={640} copy={false} testId="knowledge-drawer">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }} data-testid="failed-page">
+        <dl className="rk-kv">
+          <dt>Why it failed</dt>
+          <dd style={{ overflowWrap: 'anywhere' }} data-testid="failed-page-why">
+            {r.why}
+          </dd>
+          <dt>Item</dt>
+          <dd style={{ overflowWrap: 'anywhere' }}>{r.title || r.item}</dd>
+          <dt>Source</dt>
+          <dd>{r.sourceName}</dd>
+          <dt>Asked by</dt>
+          <dd>{r.by}</dd>
+          <dt>Asked</dt>
+          <dd>{fmtTs(r.at)}</dd>
+          <dt>Failed</dt>
+          <dd>{fmtTs(r.failed)}</dd>
+        </dl>
+        <p className="tb-hint" style={{ margin: 0 }}>
+          To ask again, open the item and press Write a page from it. This goes away when the item is asked again or a page is written from it, or when you dismiss it, for everyone. The audit log has the error.
+        </p>
+        {error && (
+          <p className="tb-err" role="alert" style={{ margin: 0 }}>
+            {error}
+          </p>
+        )}
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <a className="rk-btn" data-primary="true" href={aiopsHref('mycroft', ['sources', r.source, r.item])} data-testid="failed-page-again">
+            Ask again…
+          </a>
+          <button className="rk-btn" disabled={busy} onClick={dismiss} data-testid="failed-page-dismiss">
+            Dismiss
+          </button>
+        </div>
+      </div>
+    </Drawer>
+  )
+}
+
+/** A knowledge draft (KN-08): a run of Mycroft's wiki changes with every page's diff, a request to retire a page or make it active again (KN-24), or a page asked of Mycroft that failed (owner-38). */
 export function KnowledgeDrawer({
   id,
   run,
   request: waiting,
+  failed,
   loaded,
   onClose,
   onChanged,
@@ -151,6 +212,7 @@ export function KnowledgeDrawer({
   id: string
   run?: DraftRun
   request?: PageRequest
+  failed?: FailedPage
   loaded: boolean
   onClose: () => void
   onChanged: () => void
@@ -161,7 +223,7 @@ export function KnowledgeDrawer({
   // with who decided it.
   const [decided, setDecided] = useState<PageRequest>()
   useEffect(() => {
-    if (waiting || run || !loaded) return
+    if (waiting || run || failed || !loaded) return
     let live = true
     fetchPageRequests(true).then(
       (r) => live && setDecided((r.requests ?? []).find((x) => x.id === id)),
@@ -170,7 +232,8 @@ export function KnowledgeDrawer({
     return () => {
       live = false
     }
-  }, [id, waiting, run, loaded])
+  }, [id, waiting, run, failed, loaded])
+  if (failed) return <FailedPageDrawer r={failed} onClose={onClose} onChanged={onChanged} onToast={onToast} />
   const request = waiting ?? (decided?.id === id ? decided : undefined)
   if (request && !run) {
     return (

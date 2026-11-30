@@ -310,6 +310,10 @@ type Service struct {
 	// drifts are the differences the drift checks proposed, with what
 	// was decided on each (owner-36).
 	drifts driftBook
+	// asks are the page requests kept for the Inbox, and askEnds how those
+	// ended that could not be kept yet (owner-38).
+	asks    askBook
+	askEnds askEnds
 
 	// pending are uploaded documents read but not yet given to Mycroft.
 	pendingMu sync.Mutex
@@ -388,10 +392,10 @@ func New(o Options) *Service {
 	}
 	s := &Service{o: o, kv: o.Backend, limits: o.Limits.withDefaults(), files: map[string]File{}, manifest: newManifest(), index: NewIndex(nil, nil, 0, o.Now()), pending: map[string]pendingDoc{}}
 	s.dbStore = o.WikiStore
-	s.drifts = &memoryDrifts{}
+	s.drifts, s.asks = &memoryDrifts{}, &memoryAsks{}
 	if o.Database != nil {
 		s.pg = NewPGIndex(o.Database, o.Logger)
-		s.drifts = pgDrifts{o.Database}
+		s.drifts, s.asks = pgDrifts{o.Database}, pgAsks{o.Database}
 	}
 	s.SetFixes(o.Fixes)
 	// Runs are numbered from the clock, so a restart does not reuse one.

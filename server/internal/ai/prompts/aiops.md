@@ -26,6 +26,7 @@ Inbox (#/aiops/inbox):
 - Order: Pending first, then by priority, then the longest waiting. Last change says who changed a case last and when.
 - Selected cases can be assigned, given a priority, type or incident number, analyzed or closed with one outcome together; each is checked as on its own, and the bar says which were done and why the others were refused.
 - A row opens its drawer at #/aiops/inbox/<kind>/<id>, as in #/aiops/inbox/case/12.
+- An Admin or a SuperAdmin also sees the pages asked of Mycroft (Write a page from it, on a source's item) that failed: why, who asked, Ask again… (opens the item) and Dismiss. One goes away when dismissed, when its item is asked again, or when a page is written from it.
 
 A case's drawer:
 - It shows what the case is about, the reporter's words and the conversation, the agent's analysis and suggested fix, the proposed changes and the history. Run in Watson puts the suggested command in Watson's box for the person to run as themselves.

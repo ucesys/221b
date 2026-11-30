@@ -524,6 +524,10 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 			run.Reported = res.Reported
 			if err := s.saveRun(ctx, *run); err != nil {
 				res.Errors = append(res.Errors, "the drafts could not be listed for review: "+err.Error())
+			} else {
+				// The pages asked of Mycroft from these items, which
+				// failed, are written (owner-38).
+				s.pagesWritten(ctx, set, m, run, toDraft)
 			}
 		}
 		s.noteCorrections(ctx, changed, run)

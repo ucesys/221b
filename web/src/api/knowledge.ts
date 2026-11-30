@@ -897,6 +897,25 @@ export const writePage = (source: string, id: string) => call<PageRequestResult>
 /** How the page asked of Mycroft from an item goes (web-api-out-3); 404 when the console that leads knows of none. */
 export const fetchPageRequest = (source: string, id: string) => call<PageRequestResult>(base + 'items/page?source=' + enc(source) + '&id=' + enc(id), {}, true)
 
+/** A failed page request, as AIOps › Inbox lists it (owner-38): which item, why, who asked and when. */
+export interface FailedPage {
+  id: string
+  source: string
+  sourceName: string
+  item: string
+  title: string
+  by: string
+  at: string
+  failed: string
+  /** One of the console's own sentences, never an error's text. */
+  why: string
+  mine: boolean
+}
+/** The failed page requests (owner-38): an Admin's or a SuperAdmin's, who may ask again. */
+export const fetchFailedPages = () => call<{ failed: FailedPage[] }>(base + 'items/page/failed', {}, true)
+/** Takes one off the Inbox, for everyone. */
+export const dismissFailedPage = (id: string) => call<{ dismissed: boolean }>(base + 'items/page/failed/' + enc(id) + '/dismiss', post({}))
+
 export interface ExcludeResult {
   exclusion: Exclusion
   items: number

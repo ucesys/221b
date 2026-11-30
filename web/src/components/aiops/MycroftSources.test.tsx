@@ -271,6 +271,22 @@ describe('AIOps › Mycroft › Sources', () => {
     expect(within(drawer).getByTestId('sources-item-write-page')).toHaveProperty('disabled', false)
   })
 
+  it('opens the item the address names, to ask for its page again, and says when it is gone (owner-38)', async () => {
+    window.history.replaceState(null, '', '/#/aiops/mycroft/sources/vendor/x')
+    stub({ items: () => page({ items: [note], total: 80 }), detail: () => ({ item: site, excerpts: ['First part.'], excerptCount: 1, pages: [], provenance: true }) })
+    render(<MycroftSources open="vendor" item={site.id} />)
+    const drawer = await screen.findByTestId('sources-item-drawer')
+    expect(calls.some((c) => c.url.includes('items/detail?source=vendor&id=' + encodeURIComponent(site.id)))).toBe(true)
+    expect(await within(drawer).findByTestId('sources-item-write-page')).toHaveProperty('disabled', false)
+    fireEvent.click(within(drawer).getByRole('button', { name: /^Close/ }))
+    await waitFor(() => expect(window.location.hash).toBe('#/aiops/mycroft/sources/vendor'))
+    cleanup()
+    stub({ detail: () => new Response(JSON.stringify({ error: 'no item' }), { status: 404 }) })
+    render(<MycroftSources open="vendor" item="/gone.html" />)
+    expect((await screen.findByTestId('sources-item-gone')).textContent).toContain('“/gone.html” is not among the items')
+    expect(screen.queryByTestId('sources-item-drawer')).toBeNull()
+  })
+
   it('says a source that is no longer there is gone, not empty (web-api-cut-9)', async () => {
     stub({ items: () => page({ items: [], total: 0 }) })
     render(<MycroftSources open="old-wiki" />)
