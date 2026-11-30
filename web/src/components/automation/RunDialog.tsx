@@ -346,7 +346,8 @@ export function RunDialog({
               <button className="rk-btn" style={{ marginLeft: 'auto' }} onClick={onClose}>
                 Cancel
               </button>
-              <button className="rk-btn" data-on onClick={() => (dryRun ? void start() : setConfirming(true))} disabled={busy || blocked.length > 0} data-testid="run-start">
+              {/* As wide for every label, which changes once the values are weighed: Cancel beside it stays put (check-20). */}
+              <button className="rk-btn" data-on style={{ minWidth: 136, justifyContent: 'center' }} onClick={() => (dryRun ? void start() : setConfirming(true))} disabled={busy || blocked.length > 0} data-testid="run-start">
                 {busy ? 'Starting…' : dryRun ? 'Start dry run' : shownWeight?.needsApproval ? 'Ask for approval' : `Run v${version?.n ?? ''}`}
               </button>
             </div>

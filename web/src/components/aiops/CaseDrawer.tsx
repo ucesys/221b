@@ -2030,11 +2030,14 @@ function KnownFields({ c, busy, onCancel, act, err, onDone }: FormProps) {
       <span className="rk-h" style={{ fontSize: 12 }}>
         Link an existing one
       </span>
-      {list === null && !loadErr && <span className="tb-hint">Loading…</span>}
-      {loadErr && <span className="tb-err">{loadErr}</span>}
-      {list !== null && others.length === 0 && <span className="tb-hint">No known issue is open.</span>}
+      {/* The list comes after the form: as high as its picker from the start (check-20). */}
+      {others.length === 0 && (
+        <span className={loadErr ? 'tb-err' : 'tb-hint'} style={{ display: 'flex', alignItems: 'center', minHeight: 34 }}>
+          {loadErr || (list === null ? 'Loading…' : 'No known issue is open.')}
+        </span>
+      )}
       {others.length > 0 && (
-        <span style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+        <span style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', minHeight: 34 }}>
           <Select label="Known issue" value={pick} options={[['', 'Choose…'], ...others.map((k): [string, string] => [k.id, `${k.id}: ${k.title}`])]} onChange={setPick} testId="case-known-pick" width={320} />
           <button
             className="rk-btn"

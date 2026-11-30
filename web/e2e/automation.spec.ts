@@ -355,6 +355,54 @@ test('Sherlock is offered on a script, and says so when it is off', async ({ pag
   await expect(page.getByTestId('script-sherlock-error')).toContainText(/Sherlock/)
 })
 
+// check-20: the script's details above the button come with the check's
+// answer, after the drawer opens and after each change of the text. An
+// answer between the press and the release of a click moved the button
+// away, and the click was lost with no message. Here the answer is held
+// back, and let come between the two: the click must work.
+test('a click on Write with Sherlock works while the script’s details come above it', async ({ page }) => {
+  let hold: (() => void) | null = null
+  const params = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `PARAM_${i}`, required: true }))
+  let answer = { header: { describe: 'x', privilege: 'nobody', dryRun: true, params: params(1) }, findings: [] as unknown[] }
+  await page.route('**/api/v1/automation/check', async (r) => {
+    await new Promise<void>((go) => (hold = go))
+    await r.fulfill({ json: answer })
+  })
+  let asks = 0
+  await page.route('**/api/v1/automation/sherlock/draft', (r) => {
+    asks++
+    return r.fulfill({ status: 409, json: { error: 'Sherlock is off here.' } })
+  })
+  await page.goto('/#/scripts')
+  await page.getByTestId('script-new').click()
+  await page.getByTestId('script-sherlock-request').fill('keep chrony running')
+  const button = page.getByTestId('script-sherlock-draft')
+  const details = page.getByTestId('script-header')
+  // The press, the answer, and the release where the press was.
+  const click = async (shown: string) => {
+    await expect.poll(() => hold !== null).toBe(true)
+    const at = (await button.boundingBox())!
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2)
+    await page.mouse.down()
+    hold!()
+    hold = null
+    await expect(details).toContainText(shown)
+    expect((await button.boundingBox())!.y).toBe(at.y)
+    await page.mouse.up()
+  }
+  // As the drawer opens.
+  await click('PARAM_0')
+  await expect(page.getByTestId('script-sherlock-error')).toContainText('Sherlock is off here.')
+  expect(asks).toBe(1)
+  // As the text changes, to one with many more parameters than fit.
+  answer = { ...answer, header: { ...answer.header, params: params(12) } }
+  await page.getByTestId('script-text').fill('#!/bin/sh\necho many\n')
+  await click('PARAM_11')
+  await expect.poll(() => asks).toBe(2)
+  // The details stay within their place, and scroll there.
+  expect(await details.evaluate((e) => [e.scrollHeight > e.clientHeight, e.scrollWidth <= e.clientWidth])).toEqual([true, true])
+})
+
 test('Save says what it needs, and the editor numbers its lines', async ({ page }) => {
   await page.goto('/#/scripts')
   await page.getByTestId('script-new').click()

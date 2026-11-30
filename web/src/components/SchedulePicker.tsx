@@ -174,17 +174,20 @@ export function SchedulePicker({
           ))}
         </div>
       )}
-      {words.error ? (
-        <span className="rk-t" data-tone="err" style={{ fontSize: 12 }} data-testid={`${testId}-error`}>
-          {words.error}
-        </span>
-      ) : (
-        <span className="rk-mono" style={{ fontSize: 12, color: 'var(--fg2)' }} data-testid={`${testId}-words`}>
-          {cronOf(value)}
-          {words.description ? ` · ${words.description}` : ''}
-          {words.next?.length ? ` · next ${words.next.map((t) => fmtTs(t)).join(', ')}` : ''}
-        </span>
-      )}
+      {/* The answer comes after each change: its place is kept, so that Save under it stays put (check-20). */}
+      <div style={{ minHeight: 54, lineHeight: '18px' }}>
+        {words.error ? (
+          <span className="rk-t" data-tone="err" style={{ fontSize: 12 }} data-testid={`${testId}-error`}>
+            {words.error}
+          </span>
+        ) : (
+          <span className="rk-mono" style={{ fontSize: 12, color: 'var(--fg2)' }} data-testid={`${testId}-words`}>
+            {cronOf(value)}
+            {words.description ? ` · ${words.description}` : ''}
+            {words.next?.length ? ` · next ${words.next.map((t) => fmtTs(t)).join(', ')}` : ''}
+          </span>
+        )}
+      </div>
     </div>
   )
 }

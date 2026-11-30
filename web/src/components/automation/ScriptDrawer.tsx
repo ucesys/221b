@@ -42,6 +42,47 @@ import { paramTypeText } from './paramSuggest'
 import { useUnsaved } from '../../lib/unsaved'
 import { Paged } from '../Paged'
 
+/**
+ * The script's details (kind, privilege, dry run, parameters), as the
+ * check reads them from its text. They come after the drawer opens and
+ * after each change of the text, above Sherlock's buttons: a box that grew
+ * with them pushed a button down during a click on it, and the click was
+ * lost with no message (check-20). So the box is there from the start, at
+ * one height; more parameters than fit scroll inside it.
+ */
+function ScriptDetails({ header }: { header?: Header }) {
+  const none = <span style={{ color: 'var(--fg3)' }}>—</span>
+  const params = header?.params ?? []
+  return (
+    <div role="region" aria-label="The script’s details" tabIndex={0} style={{ flex: '0 0 auto', height: 128, overflow: 'auto', fontSize: 12.5 }} data-testid="script-header">
+      <div style={{ display: 'grid', gridTemplateColumns: 'max-content 1fr', gap: '4px 12px' }}>
+        <span style={{ color: 'var(--fg3)' }}>Kind</span>
+        {header ? <span data-testid="script-drawer-kind">{scriptKind(header.target)}</span> : none}
+        <span style={{ color: 'var(--fg3)' }}>Privilege</span>
+        {header ? <span className="rk-mono">{privilegeText(header.privilege)}</span> : none}
+        <span style={{ color: 'var(--fg3)' }}>Dry run</span>
+        {header ? <span>{header.dryRun ? 'honoured: DRY_RUN=1 changes nothing' : 'not supported'}</span> : none}
+        <span style={{ color: 'var(--fg3)' }}>Parameters</span>
+        {header ? (
+          <span>
+            {params.length === 0
+              ? 'none'
+              : params.map((p) => (
+                  <span key={p.name} style={{ display: 'block' }}>
+                    <span className="rk-mono">{p.name}</span>
+                    {/* FU-03: the kind of parameter, as the Run dialog says it. */}
+                    {` · ${paramTypeText(p)}`}
+                  </span>
+                ))}
+          </span>
+        ) : (
+          none
+        )}
+      </div>
+    </div>
+  )
+}
+
 export function ScriptDrawer({
   name,
   linkedVersion,
@@ -425,36 +466,7 @@ export function ScriptDrawer({
                 }}
                 aria-label="Sherlock and checks"
               >
-                {check && (
-                  <div
-                    style={{
-                      fontSize: 12.5,
-                      display: 'grid',
-                      gridTemplateColumns: 'max-content 1fr',
-                      gap: '4px 12px',
-                    }}
-                    data-testid="script-header"
-                  >
-                    <span style={{ color: 'var(--fg3)' }}>Kind</span>
-                    <span data-testid="script-drawer-kind">{scriptKind(check.header.target)}</span>
-                    <span style={{ color: 'var(--fg3)' }}>Privilege</span>
-                    <span className="rk-mono">{privilegeText(check.header.privilege)}</span>
-                    <span style={{ color: 'var(--fg3)' }}>Dry run</span>
-                    <span>{check.header.dryRun ? 'honoured: DRY_RUN=1 changes nothing' : 'not supported'}</span>
-                    <span style={{ color: 'var(--fg3)' }}>Parameters</span>
-                    <span>
-                      {(check.header.params ?? []).length === 0
-                        ? 'none'
-                        : (check.header.params ?? []).map((p) => (
-                            <span key={p.name} style={{ display: 'block' }}>
-                              <span className="rk-mono">{p.name}</span>
-                              {/* FU-03: the kind of parameter, as the Run dialog says it. */}
-                              {` · ${paramTypeText(p)}`}
-                            </span>
-                          ))}
-                    </span>
-                  </div>
-                )}
+                <ScriptDetails header={check?.header} />
                 <section style={{ display: 'flex', flexDirection: 'column', gap: 6 }} data-testid="script-sherlock">
                   <h3 className="rk-h" style={{ margin: 0 }}>
                     Sherlock

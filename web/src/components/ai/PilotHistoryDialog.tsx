@@ -83,7 +83,7 @@ export function PilotHistoryDialog({ agentId, agentName, onClose, onCount }: Pro
           }
           trapTab(e)
         }}
-        style={{ position: 'relative', width: 'min(1100px, 96vw)', maxHeight: '90vh', padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 10, boxShadow: 'var(--shadow)', minHeight: 0, overflowWrap: 'anywhere' }}
+        style={{ position: 'relative', width: 'min(1100px, 96vw)', height: '90vh', padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 10, boxShadow: 'var(--shadow)', minHeight: 0, overflowWrap: 'anywhere' }}
       >
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
           <h2 id="pilot-history-title" style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>

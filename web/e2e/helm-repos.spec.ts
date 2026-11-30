@@ -170,3 +170,58 @@ test('the new application takes a Helm repositoryâ€™s chart or an OCI registryâ€
   await expect.poll(() => sent.length).toBe(2)
   expect(sent[1]).toMatchObject({ source: { kind: 'oci', repo: 'oci://registry.e2e.invalid/org/charts', chart: 'app', ref: '0.3.0' } })
 })
+
+// check-20: a dialog is centred, and grows as what it asks for comes; its
+// buttons move then, and a press on one before and a release after was no
+// click, with no message. A pressed button of a drawer or dialog stays
+// where it was pressed until the click (lib/heldPress). Here leaving the
+// chart's field, as pressing Cancel does, asks for its versions, and the
+// answers come between the press and the release.
+test('a click in a dialog works while what it loads moves the button', async ({ page }) => {
+  await page.goto('/#/helm')
+  await expect(page.getByTestId('cluster-state')).toHaveText('Connected')
+  const answers: (() => void)[] = []
+  const held = () => new Promise<void>((go) => answers.push(go))
+  await page.route('**/api/v1/helm-repositories/versions', async (r) => {
+    await held()
+    await r.fulfill({ json: { versions: ['1.2.3', '1.2.2'], newest: '1.2.3' } })
+  })
+  await page.route('**/apps/inspect', async (r) => {
+    await held()
+    await r.fulfill({ status: 400, json: { error: Array.from({ length: 120 }, (_, i) => `the chart could not be read (${i})`).join(', ') } })
+  })
+  const release = async (n: number) => {
+    await expect.poll(() => answers.length).toBe(n)
+    answers[n - 1]!()
+  }
+  const open = async () => {
+    answers.length = 0
+    await page.getByTestId('apps-new').click()
+    const dlg = page.getByTestId('app-dialog')
+    await dlg.getByTestId('app-kind-oci').click()
+    await dlg.getByTestId('app-oci').fill('oci://registry.e2e.invalid/org/charts/app')
+    const cancel = dlg.getByRole('button', { name: 'Cancel', exact: true }).last()
+    await cancel.scrollIntoViewIfNeeded()
+    const at = (await cancel.boundingBox())!
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2)
+    await page.mouse.down()
+    await release(1)
+    await release(2)
+    await expect(dlg.getByTestId('app-chart-inspect')).toContainText('could not be read (119)')
+    return { dlg, cancel, at }
+  }
+  const one = await open()
+  expect((await one.cancel.boundingBox())!.y).toBeCloseTo(one.at.y, 0)
+  await page.mouse.up()
+  await expect(one.dlg).toHaveCount(0)
+
+  // Released elsewhere, it clicks nothing, and goes where it belongs: away from where it was pressed.
+  const two = await open()
+  await page.mouse.move(5, 5)
+  await page.mouse.up()
+  await expect.poll(async () => two.cancel.evaluate((e) => (e as HTMLElement).style.position)).toBe('')
+  await expect(two.dlg).toBeVisible()
+  expect(Math.abs((await two.cancel.boundingBox())!.y - two.at.y)).toBeGreaterThan(two.at.height)
+  await page.keyboard.press('Escape')
+  await expect(two.dlg).toHaveCount(0)
+})
