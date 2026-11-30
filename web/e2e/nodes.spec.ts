@@ -648,9 +648,9 @@ test("the Node heading picks every node in view, the bar collects their facts, a
   await expect(all).not.toBeChecked()
   await all.check()
   await expect(bar).toContainText(`Picked ${names.length} nodes`)
-  // Collect facts says how it went, whatever this console's Automation allows.
+  // Collect facts asks Watson and says so (owner-45), whatever this console's Automation allows.
   await bar.getByTestId('fleet-nodebar-facts').click()
-  await expect(page.locator('.rk-toast')).toContainText(/Collected facts from \d+ of \d+ nodes|Could not collect facts/, { timeout: 30_000 })
+  await expect(page.locator('.rk-toast')).toContainText(/the card is in Watson|Could not ask for the facts/, { timeout: 30_000 })
   await all.uncheck()
   await expect(bar).toHaveCount(0)
 

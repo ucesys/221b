@@ -3,6 +3,7 @@ import { fetchFacts, fetchFleets, nodeParams, refreshFacts, type NodeFacts, type
 import { fetchKubelet, type KubeletView } from '../api/fleets'
 import { fetchToolbox } from '../api/toolbox'
 import type { NodeRow, Tone } from '../api/types'
+import { cardEnded } from '../api/watson'
 import { outsideCIDRs } from '../lib/cidrs'
 import { clampPct, fmtAge, fmtTs, localTimes, nWord } from '../lib/format'
 import { effectTone, isSystemLabel, resourceSections, roleTag, taintNote, type ResourceSection } from '../lib/nodes'
@@ -12,6 +13,7 @@ import { HostPanel } from './HostPanel'
 import { ToolsButton } from './toolbox/ToolsMenu'
 import { CopyName } from './CopyName'
 import { AskSherlock } from './Sherlock'
+import { useWatsonApi } from './Watson'
 import { YamlView } from './YamlView'
 import { Paged } from './Paged'
 
@@ -157,6 +159,12 @@ export function FactsSection({ node }: { node: string }) {
   const [facts, setFacts] = useState<NodeFacts | null>(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
+  // Refresh asks Watson (owner-45); the facts are read again once its card ends.
+  const watson = useWatsonApi()
+  const [asked, setAsked] = useState('')
+  const card = asked ? watson.card?.(asked) : undefined
+  const ended = card && cardEnded(card) ? card.id : ''
+  const waiting = !!card && !ended
   useEffect(() => {
     let gone = false
     fetchFacts(cluster)
@@ -169,14 +177,17 @@ export function FactsSection({ node }: { node: string }) {
     return () => {
       gone = true
     }
-  }, [cluster, node])
+  }, [cluster, node, ended])
   if (!allowed) return null
   const shown = facts?.node === node ? facts : null
   const refresh = () => {
     setBusy(true)
     setErr('')
     refreshFacts(cluster, [node])
-      .then((f) => setFacts(f.nodes.find((n) => n.node === node) ?? null))
+      .then((it) => {
+        setAsked(it.id)
+        watson.asked?.(it, true)
+      })
       .catch((e: unknown) => setErr(e instanceof Error ? e.message : String(e)))
       .finally(() => setBusy(false))
   }
@@ -186,8 +197,8 @@ export function FactsSection({ node }: { node: string }) {
       wide
       ruled
       aside={
-        <button className="rk-btn" onClick={refresh} disabled={busy} data-testid="node-facts-refresh">
-          {busy ? 'Asking…' : 'Refresh'}
+        <button className="rk-btn" onClick={refresh} disabled={busy || waiting} title="Asks Watson to read them over SSH, once its card is approved" data-testid="node-facts-refresh">
+          {busy ? 'Asking…' : waiting ? 'Waiting in Watson…' : 'Refresh'}
         </button>
       }
     >

@@ -361,6 +361,7 @@ function Shell() {
         })
         .catch((e: unknown) => setToast(e instanceof WatsonError ? e.message : String(e)))
     },
+    card: (id: string) => watson.items.find((x) => x.id === id),
     asked: (it: WatsonItem, over?: boolean) => {
       setToast(askedText(it))
       if (popped) focusPopup()

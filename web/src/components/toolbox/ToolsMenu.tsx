@@ -288,7 +288,7 @@ function ToolsMenu({ tb, target, anchor, onClose, onConfirm }: { tb: ToolboxApi;
         off: none ?? factsOff,
         run: () => {
           onClose()
-          void collectFacts(tb.cluster, nodes).then(onDone)
+          void collectFacts(tb.cluster, nodes, () => tb.showWatson?.()).then(onDone)
         },
       },
     ]

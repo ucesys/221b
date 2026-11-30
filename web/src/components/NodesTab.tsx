@@ -20,6 +20,7 @@ import { NodePanel } from './NodePanel'
 import { AddHostButton } from './HostDialog'
 import { ProblemFilter, problemLevel, showsNode } from './ProblemFilter'
 import { SearchBox } from './SearchBox'
+import { useWatsonApi } from './Watson'
 import type { TabProps } from './tabs'
 
 const ROLES: RoleFilter[] = ['all', 'control-plane', 'worker', 'host']
@@ -81,10 +82,11 @@ export function NodesTab({ cluster, now, onToast, route, me = null }: TabProps &
   const shownNames = useMemo(() => table.shown.map((r) => r.name), [table.shown])
   const setMany = useCallback((names: string[], on: boolean) => setPicks(on ? [...new Set([...picks, ...names])] : picks.filter((n) => !names.includes(n))), [picks, setPicks])
   const picking = useMemo(() => (admin ? { picked: pickSet, toggle: togglePick, shown: shownNames, setMany } : null), [admin, pickSet, togglePick, shownNames, setMany])
+  const watson = useWatsonApi()
   const [collecting, setCollecting] = useState(false)
   const collect = () => {
     setCollecting(true)
-    void collectFacts(route.cluster, picks)
+    void collectFacts(route.cluster, picks, watson.asked)
       .then(onToast)
       .finally(() => setCollecting(false))
   }
@@ -201,8 +203,14 @@ export function NodesTab({ cluster, now, onToast, route, me = null }: TabProps &
                   onCreated={(f) => set({ fleet: f.id })}
                   onToast={onToast}
                 >
-                  <button className="rk-btn" onClick={collect} disabled={collecting} title="Read each picked node's facts over SSH: the nodes paired for SSH and in a fleet" data-testid="fleet-nodebar-facts">
-                    {collecting ? 'Collecting…' : 'Collect facts'}
+                  <button
+                    className="rk-btn"
+                    onClick={collect}
+                    disabled={collecting}
+                    title="Asks Watson to read each picked node's facts over SSH, once its card is approved: the nodes paired for SSH and in a fleet"
+                    data-testid="fleet-nodebar-facts"
+                  >
+                    {collecting ? 'Asking…' : 'Collect facts'}
                   </button>
                   <button
                     className="rk-btn"

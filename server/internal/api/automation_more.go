@@ -155,55 +155,6 @@ func (s *Server) getAutomationFacts(w http.ResponseWriter, r *http.Request) {
 	answerJSON(w, r, map[string]any{"nodes": list, "keys": automation.FactKeys})
 }
 
-// postAutomationFacts asks the fleet's paired nodes, or the ones named.
-func (s *Server) postAutomationFacts(w http.ResponseWriter, r *http.Request) {
-	if !s.automationReady(w, r) {
-		return
-	}
-	if off := s.automationOff(); off != "" {
-		jsonError(w, http.StatusConflict, off)
-		return
-	}
-	var in struct {
-		Nodes []string `json:"nodes"`
-	}
-	if !decodeAutomation(w, r, &in) {
-		return
-	}
-	list, ok := s.automationFleetList(r.Context(), w, r)
-	if !ok {
-		return
-	}
-	var nodes []string
-	seen := map[string]bool{}
-	want := map[string]bool{}
-	for _, n := range in.Nodes {
-		want[n] = true
-	}
-	for _, f := range list.Fleets {
-		for _, n := range f.Nodes {
-			if n.Paired && !seen[n.Name] && (len(want) == 0 || want[n.Name]) {
-				seen[n.Name] = true
-				nodes = append(nodes, n.Name)
-			}
-		}
-	}
-	out, err := s.opts.Automation.CollectFacts(r.Context(), list.Cluster, nodes, s.automationWho(r))
-	if err != nil {
-		s.recordAutomation(r, audit.ActionAutomationRun, list.Cluster, "facts", audit.OutcomeFailed, err.Error())
-		jsonError(w, automationStatus(err), err.Error())
-		return
-	}
-	bad := 0
-	for _, f := range out {
-		if f.Error != "" {
-			bad++
-		}
-	}
-	s.recordAutomation(r, audit.ActionAutomationRun, list.Cluster, "facts", audit.OutcomeOK, fmt.Sprintf("Watson via the facts script: %d nodes asked, %d did not answer", len(out), bad))
-	answerJSON(w, r, map[string]any{"nodes": out})
-}
-
 // ---------- parameter changes ----------
 
 func (s *Server) getVariableChanges(w http.ResponseWriter, r *http.Request) {

@@ -80,6 +80,9 @@ export function watsonShows(sherlockOn: boolean, state: WatsonState): boolean {
   return !!state.status?.available && (sherlockOn || state.items.some((x) => x.action))
 }
 
+/** Whether a card has ended, however it did. */
+export const cardEnded = (it: WatsonItem) => it.status !== 'pending' && it.status !== 'queued' && it.status !== 'running'
+
 /** What a page says once Watson has the change it asked for. */
 export function askedText(it: WatsonItem): string {
   return it.status === 'refused' ? it.reason || 'Watson refused it.' : `${it.command}: the card is in Watson. Read it and approve it there.`

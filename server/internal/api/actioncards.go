@@ -36,6 +36,7 @@ func (s *Server) cardActions() map[string]cardAction {
 	return map[string]cardAction{
 		watson.KindNamespaceCreate: {plan: s.planNamespace, state: s.namespaceState, run: s.runNamespace},
 		watson.KindSecretCreate:    {plan: s.planSecret, state: s.secretState, run: s.runSecret, rights: s.secretRights},
+		watson.KindFactsCollect:    {plan: s.planFacts, state: s.factsState, run: s.runFacts},
 		watson.KindSecretUpdate:    {plan: s.planSecret, state: s.secretState, run: s.runSecret, rights: s.secretRights},
 	}
 }

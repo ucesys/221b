@@ -38,6 +38,8 @@ export interface WatsonApi {
   send: (command: string, o?: Send) => void
   /** Shows the card a page just asked for (owner-45), and says where it is; over, above the drawer or dialog it was asked from. */
   asked?: (it: WatsonItem, over?: boolean) => void
+  /** A card of this cluster as it is now, for the page that asked for it. */
+  card?: (id: string) => WatsonItem | undefined
   /**
    * Watson beside a case in its drawer (CF-48), or a proposed change in
    * its drawer ('proposal', CF-61): Sherlock's commands offer Run in
@@ -398,7 +400,7 @@ function Card({ it, cluster, now, onToast, standing }: CardProps) {
           )}
           {plan.object && (
             <details className="rk-tdry" data-testid="watson-object">
-              <summary>What it creates</summary>
+              <summary>{action?.kind === 'facts.collect' ? 'The script it runs' : 'What it creates'}</summary>
               <pre style={{ maxHeight: 260, overflow: 'auto', whiteSpace: 'pre' }}>{plan.object}</pre>
             </details>
           )}

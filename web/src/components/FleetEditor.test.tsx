@@ -60,13 +60,7 @@ describe("the fleet drawer's Tools", () => {
       body
         ? {
             status: 200,
-            body: {
-              nodes: [
-                { cluster: 'local', node: 'n1', at: '' },
-                { cluster: 'local', node: 'n3', at: '' },
-                { cluster: 'local', node: 'h1', at: '' },
-              ],
-            },
+            body: { id: 'c1', status: 'pending', command: 'read the facts of h1, n1, n3', action: { kind: 'facts.collect', request: { nodes: ['h1', 'n1', 'n3'] } } },
           }
         : { status: 200, body: { nodes: [], keys: [] } },
     )
@@ -75,7 +69,7 @@ describe("the fleet drawer's Tools", () => {
     const collect = screen.getByTestId('tool-facts')
     await waitFor(() => expect(collect.getAttribute('aria-disabled')).toBeNull())
     fireEvent.click(collect)
-    await waitFor(() => expect(onToast).toHaveBeenCalledWith('Collected facts from 3 of 3 nodes.'))
+    await waitFor(() => expect(onToast).toHaveBeenCalledWith('read the facts of h1, n1, n3: the card is in Watson. Read it and approve it there.'))
     expect(facts).toHaveBeenCalledWith({ nodes: ['n1', 'n3', 'h1'] })
   })
 
