@@ -11,12 +11,14 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/rest"
 
 	"github.com/ucesys/221b/server/internal/audit"
 	"github.com/ucesys/221b/server/internal/auth"
 	"github.com/ucesys/221b/server/internal/clusters"
 	"github.com/ucesys/221b/server/internal/live"
 	"github.com/ucesys/221b/server/internal/roles"
+	"github.com/ucesys/221b/server/internal/watson"
 )
 
 const plantedValue = "PLANTED-SECRET-VALUE-9f8e7d6c5b4a"
@@ -29,7 +31,8 @@ func seedSecret(src *source) {
 // secrets.reveal on does one key's value reach the browser, audited; a
 // Viewer may do neither; keys-only views still carry no value.
 func TestSecretValuesAreWrittenBlindAndRevealedOnlyWhenTheChartSaysSo(t *testing.T) {
-	srv, ops, _, aud, src, _ := writeSetup(t, "ops@corp.example", nil)
+	e := cardSetup(t, clusters.EnvOther, nil)
+	srv, ops, src := e.srv, e.ops, e.src
 	seedSecret(src)
 	r, body := send(t, ops, http.MethodGet, srv.URL+"/api/v1/secrets/config", "")
 	if r.StatusCode != 200 || !strings.Contains(body, `"read":true`) || !strings.Contains(body, `"reveal":false`) || !strings.Contains(body, `"edit":true`) {
@@ -40,32 +43,13 @@ func TestSecretValuesAreWrittenBlindAndRevealedOnlyWhenTheChartSaysSo(t *testing
 	if r.StatusCode != http.StatusForbidden || strings.Contains(body, plantedValue) || !strings.Contains(body, "secrets.reveal") {
 		t.Fatalf("reveal off: %d %s", r.StatusCode, body)
 	}
-	// A blind edit: replace one key, add one, remove one; the audit log names keys only.
-	r, body = send(t, ops, http.MethodPut, srv.URL+"/api/v1/secrets/web/db", `{"set":{"password":"new-one","token":"dG9r"},"base64":["token"],"remove":["blob"],"resourceVersion":"7"}`)
-	if r.StatusCode != http.StatusNoContent {
-		t.Fatalf("edit %d %s", r.StatusCode, body)
+	// Edits and new Secrets are cards (TestASecretsEditIsACard); the old
+	// value is on none, and neither is a new one.
+	it := e.ask(t, ops, http.MethodPut, "/secrets/web/db", `{"set":{"password":"new-one"}}`)
+	if b, _ := json.Marshal(it); strings.Contains(string(b), "new-one") || strings.Contains(string(b), plantedValue) {
+		t.Errorf("the card shows a value: %s", b)
 	}
-	got := src.full["web/db"]
-	if string(got.Data["password"]) != "new-one" || string(got.Data["token"]) != "tok" || got.Data["blob"] != nil {
-		t.Errorf("after the edit: %q", got.Data)
-	}
-	if a := aud.String(); !strings.Contains(a, "secret.update") || !strings.Contains(a, "password,token") || !strings.Contains(a, "removed=") || !strings.Contains(a, "blob") || strings.Contains(a, "new-one") || strings.Contains(a, plantedValue) {
-		t.Errorf("audit: %s", a)
-	}
-	// A stale edit is refused, not applied over someone else's.
-	if r, body := send(t, ops, http.MethodPut, srv.URL+"/api/v1/secrets/web/db", `{"set":{"password":"older"},"resourceVersion":"7"}`); r.StatusCode != http.StatusConflict {
-		t.Errorf("stale edit: %d %s", r.StatusCode, body)
-	}
-	// A new Secret.
-	if r, body := send(t, ops, http.MethodPost, srv.URL+"/api/v1/secrets/web", `{"name":"made-here","set":{"a":"1"}}`); r.StatusCode != http.StatusCreated || src.full["web/made-here"] == nil || src.full["web/made-here"].Type != corev1.SecretTypeOpaque {
-		t.Errorf("create: %d %s", r.StatusCode, body)
-	}
-	if r, _ := send(t, ops, http.MethodPost, srv.URL+"/api/v1/secrets/web", `{"name":"made-here","set":{"a":"1"}}`); r.StatusCode != http.StatusConflict {
-		t.Errorf("create twice: %d", r.StatusCode)
-	}
-	if r, body := send(t, ops, http.MethodPost, srv.URL+"/api/v1/secrets/web", `{"name":"Bad Name","set":{"a":"1"}}`); r.StatusCode != http.StatusBadRequest {
-		t.Errorf("bad name: %d %s", r.StatusCode, body)
-	}
+	e.approve(t, ops, it.ID)
 	// The keys-only views still say nothing of the values.
 	for _, path := range []string{"/api/v1/objects/secrets/web/db", "/api/v1/yaml/secrets/web/db", "/api/v1/snapshot?views=namespaces"} {
 		if _, body := send(t, ops, http.MethodGet, srv.URL+path, ""); strings.Contains(body, "new-one") || strings.Contains(body, plantedValue) {
@@ -74,10 +58,22 @@ func TestSecretValuesAreWrittenBlindAndRevealedOnlyWhenTheChartSaysSo(t *testing
 	}
 
 	// A Viewer may neither see nor change.
-	srv2, viewer, _, _, src2, _ := writeSetup(t, "viewer@corp.example", nil)
+	srv2, viewer, _, aud2, src2, _ := writeSetup(t, "viewer@corp.example", nil)
 	seedSecret(src2)
-	if r, _ := send(t, viewer, http.MethodPut, srv2.URL+"/api/v1/secrets/web/db", `{"set":{"password":"x"}}`); r.StatusCode != http.StatusForbidden {
-		t.Errorf("viewer edit: %d", r.StatusCode)
+	for _, w := range []struct{ method, path, action, target string }{
+		{http.MethodPut, "/api/v1/secrets/web/db", ActionSecretUpdate, "web/db"},
+		{http.MethodPost, "/api/v1/secrets/web", ActionSecretCreate, "web"},
+		{http.MethodGet, "/api/v1/secrets/web/db/value?key=password", ActionSecretReveal, "web/db"},
+	} {
+		if r, _ := send(t, viewer, w.method, srv2.URL+w.path, `{"set":{"password":"`+plantedValue+`"}}`); r.StatusCode != http.StatusForbidden {
+			t.Errorf("a Viewer, %s %s: %d", w.method, w.path, r.StatusCode)
+		}
+		// The refusal is audited, and what was sent was never read (owner-46).
+		if !slices.ContainsFunc(auditEvents(t, aud2.String()), func(ev audit.Event) bool {
+			return ev.Action == w.action && ev.Target == w.target && ev.Outcome == audit.OutcomeDenied && ev.Who.Email == "viewer@corp.example"
+		}) || strings.Contains(aud2.String(), plantedValue) {
+			t.Errorf("the record of %s %s: %s", w.method, w.path, aud2.String())
+		}
 	}
 	if r, body := send(t, viewer, http.MethodGet, srv2.URL+"/api/v1/secrets/config", ""); r.StatusCode != 200 || !strings.Contains(body, `"edit":false`) {
 		t.Errorf("viewer config: %d %s", r.StatusCode, body)
@@ -178,6 +174,9 @@ func TestAuditRecordsNameTheClusterAndHowTheAttemptEnded(t *testing.T) {
 	send(t, ops, http.MethodGet, srv.URL+"/api/v1/secrets/kube-system/sys/value?key=k", "")
 	send(t, ops, http.MethodGet, srv.URL+"/api/v1/secrets/web/absent/value?key=k", "")
 	send(t, ops, http.MethodPost, srv.URL+"/api/v1/namespaces", `{"name":"web"}`)
+	send(t, ops, http.MethodPut, srv.URL+"/api/v1/secrets/web/absent", `{"set":{"k":"v"}}`)
+	send(t, ops, http.MethodPut, srv.URL+"/api/v1/secrets/kube-system/sys", `{"set":{"k":"v"}}`)
+	send(t, ops, http.MethodPut, srv.URL+"/api/v1/secrets/web/db", `{"set":{"k":"v"},"resourceVersion":"6"}`)
 
 	srv2, ops2, _, aud2, _, _ := writeSetup(t, "ops@corp.example", nil)
 	send(t, ops2, http.MethodGet, srv2.URL+"/api/v1/secrets/web/db/value?key=password", "")
@@ -200,6 +199,9 @@ func TestAuditRecordsNameTheClusterAndHowTheAttemptEnded(t *testing.T) {
 		{"secret.reveal", "kube-system/sys", audit.OutcomeDenied},
 		{"secret.reveal", "web/absent", audit.OutcomeFailed},
 		{"namespace.create", "web", audit.OutcomeFailed},
+		{"secret.update", "web/absent", audit.OutcomeFailed},
+		{"secret.update", "kube-system/sys", audit.OutcomeDenied},
+		{"secret.update", "web/db", audit.OutcomeFailed},
 		{"secret.reveal", "web/db", audit.OutcomeDenied},
 	}
 	if !slices.Equal(got, want) {
@@ -216,7 +218,7 @@ func TestAuditRecordsNameTheClusterAndHowTheAttemptEnded(t *testing.T) {
 }
 
 // writeSetup is multiSetupWith with the local connection in write mode:
-// the console's direct writes, like Watson's, refuse a read-only one.
+// a Secret's edit, like every change, is refused on a read-only one.
 func writeSetup(t *testing.T, who string, deny map[string]bool, mods ...func(*Options)) (*httptest.Server, *http.Client, *clusters.Manager, *lockedBuffer, *source, *live.Store) {
 	t.Helper()
 	srv, c, m, aud, src, store := multiSetupWith(t, who, deny, mods...)
@@ -227,9 +229,9 @@ func writeSetup(t *testing.T, who string, deny map[string]bool, mods ...func(*Op
 }
 
 // Roles review, finding 14 (the owner, November 23): strict covers every
-// write. The console's own writes (a Secret's edit, a new Secret, a new
-// namespace) refuse, as Watson does, a read-only connection and a cluster
-// whose roles allow more than the shipped ones, with Watson's sentence.
+// write. A Secret's edit, a new Secret and a new namespace are refused as
+// they are asked for, with no card, on a read-only connection and on a
+// cluster whose roles allow more than the shipped ones.
 func TestDirectWritesFollowTheModeAndStrict(t *testing.T) {
 	writes := []struct{ method, path, body string }{
 		{http.MethodPut, "/api/v1/secrets/web/db", `{"set":{"password":"x"}}`},
@@ -237,18 +239,21 @@ func TestDirectWritesFollowTheModeAndStrict(t *testing.T) {
 		{http.MethodPost, "/api/v1/namespaces", `{"name":"made-here"}`},
 	}
 	// A read-only connection: the default local one.
-	srv, ops, _, _, src, _ := multiSetupWith(t, "ops@corp.example", nil)
+	withWatson := func(o *Options) { o.Watson = watson.New(watson.Options{Audit: o.Audit}) }
+	srv, ops, _, _, src, _ := multiSetupWith(t, "ops@corp.example", nil, withWatson)
+	src.restCfg = &rest.Config{Host: "https://10.0.0.1:6443"}
 	seedSecret(src)
 	for _, w := range writes {
 		if r, body := send(t, ops, w.method, srv.URL+w.path, w.body); r.StatusCode != http.StatusConflict || !strings.Contains(body, "read-only") {
 			t.Errorf("%s %s on a read-only connection: %d %s", w.method, w.path, r.StatusCode, body)
 		}
 	}
-	if string(src.full["web/db"].Data["password"]) != plantedValue || src.Object("namespaces", "", "made-here") != nil {
+	if string(src.secret("web", "db").Data["password"]) != plantedValue || src.Object("namespaces", "", "made-here") != nil {
 		t.Fatal("a read-only connection was written")
 	}
 	// strict, with 221b-admin widened.
-	srv, ops, _, _, src, _ = writeSetup(t, "ops@corp.example", nil, func(o *Options) { o.Roles.Enforce = "strict" })
+	srv, ops, _, _, src, _ = writeSetup(t, "ops@corp.example", nil, func(o *Options) { o.Roles.Enforce = "strict" }, withWatson)
+	src.restCfg = &rest.Config{Host: "https://10.0.0.1:6443"}
 	seedSecret(src)
 	for _, id := range roles.All {
 		rules := (roles.Templates{}).For(id, roles.Options{}).Rules
@@ -263,7 +268,7 @@ func TestDirectWritesFollowTheModeAndStrict(t *testing.T) {
 			t.Errorf("%s %s under strict with a widened role: %d %s", w.method, w.path, r.StatusCode, body)
 		}
 	}
-	if string(src.full["web/db"].Data["password"]) != plantedValue {
+	if string(src.secret("web", "db").Data["password"]) != plantedValue {
 		t.Fatal("a Secret was written under strict")
 	}
 }

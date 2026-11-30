@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { askedText, watsonShows, type WatsonAction, type WatsonItem, type WatsonState } from '../api/watson'
 import { NamespaceDialog } from './NamespaceDialog'
+import { SecretDialog } from './SecretDialog'
 import { mergeHistory, WatsonContext, WatsonPane, type WatsonApi } from './Watson'
 
 afterEach(() => {
@@ -109,5 +110,30 @@ describe('New namespace', () => {
     // Nothing is made yet, so nothing says it is.
     expect(onDone).not.toHaveBeenCalled()
     expect(JSON.parse(fetched.mock.calls[1]![1].body as string)).toEqual({ name: 'web-2', labels: { team: 'a' } })
+  })
+})
+
+describe('New Secret', () => {
+  it('asks Watson, closes, and shows the card, which has no value', async () => {
+    const made = card({ kind: 'secret.create', summary: 'create Secret web/new', request: { namespace: 'web', name: 'new', set: ['a'] }, holds: true, minutes: 30 })
+    const fetched = vi.fn().mockResolvedValue({ ok: true, status: 202, json: async () => made })
+    vi.stubGlobal('fetch', fetched)
+    const asked = vi.fn()
+    const onClose = vi.fn()
+    render(
+      <WatsonContext.Provider value={{ available: true, readOnly: false, send: vi.fn(), asked }}>
+        <SecretDialog namespace="web" reveal={false} onClose={onClose} />
+      </WatsonContext.Provider>,
+    )
+    fireEvent.change(screen.getByTestId('secret-new-name'), { target: { value: 'new' } })
+    fireEvent.change(screen.getByTestId('secret-new-key-0'), { target: { value: 'a' } })
+    fireEvent.change(screen.getByTestId('secret-new-value-0'), { target: { value: 'planted-value-1' } })
+    fireEvent.click(screen.getByTestId('secret-create'))
+    await waitFor(() => expect(asked).toHaveBeenCalledExactlyOnceWith(made))
+    expect(onClose).toHaveBeenCalledOnce()
+    expect((screen.getByTestId('secret-new-value-0') as HTMLTextAreaElement).value).toBe('')
+    expect(fetched.mock.calls[0]![0]).toContain('/secrets/web')
+    expect(JSON.parse(fetched.mock.calls[0]![1].body as string)).toEqual({ name: 'new', type: 'Opaque', set: { a: 'planted-value-1' } })
+    expect(JSON.stringify({ ...localStorage, ...sessionStorage })).not.toContain('planted')
   })
 })

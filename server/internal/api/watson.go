@@ -72,7 +72,7 @@ func (s *Server) watsonCluster(w http.ResponseWriter, r *http.Request) (watson.C
 // name and environment, whether the connection takes changes (its mode,
 // and an anonymous Viewer with sign-in off makes none), and the role check
 // under rbac.enforce strict (RB-36). Watson's changes and the console's own
-// writes (writeConn) follow the same rules.
+// cards (cardConn) follow the same rules.
 func (s *Server) changeRules(r *http.Request, id string, run conn) watson.Cluster {
 	c := s.connRules(id, run)
 	// With sign-in off, changes would be made with the console's own
@@ -143,31 +143,6 @@ func (s *Server) writeRefusal(r *http.Request, id string, run conn) (why string,
 		return fmt.Sprintf("%s is connected read-only, so the console changes nothing there. %s", c.Name, how), true
 	}
 	return "", false
-}
-
-// writeConn is the connection one of the console's own writes as the
-// person (a Secret's edit, a new Secret, a new namespace) goes through:
-// its client, its mode and its role verdict from one reading, taken when
-// the write is ready, so a connection changed meanwhile never gets a
-// write by another's rules (owner-35). It answers 409, and audits the
-// refusal, when that connection takes no change from the console, for it
-// is read-only or rbac.enforce strict refuses its roles (RB-36): the
-// writes follow the rules Watson's changes do, in Watson's words.
-func (s *Server) writeConn(w http.ResponseWriter, r *http.Request, action, target string) (conn, bool) {
-	id := clusterID(r)
-	run := s.running(id)
-	if run.cl == nil {
-		jsonError(w, http.StatusServiceUnavailable, "the connection to "+strconv.Quote(id)+" is not running; see its cluster page")
-		return run, false
-	}
-	why, _ := s.writeRefusal(r, id, run)
-	if why == "" {
-		return run, true
-	}
-	msg := "Refused: " + why
-	s.recordOn(r, audit.OutcomeDenied, action, target, msg)
-	jsonError(w, http.StatusConflict, msg)
-	return run, false
 }
 
 // watsonWho is the person acting.

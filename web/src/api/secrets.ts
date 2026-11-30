@@ -1,6 +1,6 @@
 // Secret editing (Phase 10, SE-01 to SE-06): what the person may do with
 // Secrets here, one value shown on request where the chart allows it, and
-// the edits, written as the person.
+// the changes they ask Watson for, approved there (owner-45).
 
 import { useEffect, useState } from 'react'
 import { apiPath } from '../lib/router'
@@ -94,7 +94,8 @@ export function useSecretsConfig(cluster: string): SecretsConfig | null {
 }
 
 export const revealSecretValue = (ns: string, name: string, key: string) => call<SecretValue>('GET', apiPath(`secrets/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/value`) + '?key=' + encodeURIComponent(key))
-export const updateSecret = (ns: string, name: string, edit: SecretEdit) => call<void>('PUT', apiPath(`secrets/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`), edit)
-export const createSecret = (ns: string, edit: SecretEdit) => call<void>('POST', apiPath(`secrets/${encodeURIComponent(ns)}`), edit)
+/** Asks Watson for an edit, or for a new Secret: its card, which names the keys alone. */
+export const updateSecret = (ns: string, name: string, edit: SecretEdit) => call<WatsonItem>('PUT', apiPath(`secrets/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`), edit)
+export const createSecret = (ns: string, edit: SecretEdit) => call<WatsonItem>('POST', apiPath(`secrets/${encodeURIComponent(ns)}`), edit)
 /** Asks Watson for a namespace (Phase 10, NS-01; owner-45): its card, approved there. */
 export const createNamespace = (name: string, labels?: Record<string, string>) => call<WatsonItem>('POST', apiPath('namespaces'), labels && Object.keys(labels).length ? { name, labels } : { name })

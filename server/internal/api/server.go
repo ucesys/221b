@@ -85,8 +85,9 @@ type Cluster interface {
 	CanIName(ctx context.Context, p kube.Person, verb, group, resource, namespace, name string) (bool, error)
 	// Secret editing (Phase 10): live, as the person, never cached.
 	GetSecret(ctx context.Context, p kube.Person, namespace, name string) (*corev1.Secret, error)
-	UpdateSecret(ctx context.Context, p kube.Person, sec *corev1.Secret) (*corev1.Secret, error)
-	CreateSecret(ctx context.Context, p kube.Person, sec *corev1.Secret) (*corev1.Secret, error)
+	// dry has Kubernetes try a write.
+	UpdateSecret(ctx context.Context, p kube.Person, sec *corev1.Secret, dry bool) error
+	CreateSecret(ctx context.Context, p kube.Person, sec *corev1.Secret, dry bool) error
 	// CreateNamespace makes a namespace, as the person (Phase 10), or asks
 	// what Kubernetes would say (dry).
 	CreateNamespace(ctx context.Context, p kube.Person, name string, labels map[string]string, dry bool) error

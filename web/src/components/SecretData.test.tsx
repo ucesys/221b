@@ -8,7 +8,7 @@ import { fetchSecretsConfig, SecretsError, updateSecret } from '../api/secrets'
 vi.mock('../api/secrets', async (original) => ({
   ...(await original<typeof import('../api/secrets')>()),
   fetchSecretsConfig: vi.fn(async () => ({ read: true, reveal: false, edit: true })),
-  updateSecret: vi.fn(async () => undefined),
+  updateSecret: vi.fn(async () => ({ id: 'c1', command: 'edit Secret web/db' })),
 }))
 
 const keys = [
@@ -41,6 +41,25 @@ describe('SecretData', () => {
     expect(screen.queryByTestId('secret-blank-password')).toBeNull()
     fireEvent.click(screen.getByTestId('secret-save'))
     await waitFor(() => expect(updateSecret).toHaveBeenCalledWith('web', 'db', { set: { password: 'new-value' }, remove: [], resourceVersion: '7' }))
+  })
+
+  it('asks Watson, shows its card above the drawer, and keeps nothing of what was typed', async () => {
+    const asked = vi.fn()
+    render(
+      <WatsonContext.Provider value={{ available: true, readOnly: false, send: vi.fn(), asked }}>
+        <SecretData namespace="web" name="db" keys={keys} resourceVersion="7" onToast={vi.fn()} />
+      </WatsonContext.Provider>,
+    )
+    fireEvent.click(await screen.findByTestId('secret-edit'))
+    fireEvent.click(screen.getByTestId('secret-replace-token'))
+    fireEvent.change(screen.getByTestId('secret-draft-token'), { target: { value: 'planted-value-1' } })
+    expect(screen.getByTestId('secret-save').textContent).toBe('Send to Watson')
+    fireEvent.click(screen.getByTestId('secret-save'))
+    await waitFor(() => expect(asked).toHaveBeenCalledExactlyOnceWith({ id: 'c1', command: 'edit Secret web/db' }, true))
+    fireEvent.click(screen.getByTestId('secret-edit'))
+    fireEvent.click(screen.getByTestId('secret-replace-token'))
+    expect((screen.getByTestId('secret-draft-token') as HTMLTextAreaElement).value).toBe('')
+    expect(JSON.stringify({ ...localStorage, ...sessionStorage })).not.toContain('planted')
   })
 
   it('lets Keep as is or Remove settle a blank field', async () => {

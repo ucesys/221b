@@ -1,5 +1,6 @@
 // Secret editing (Phase 10, SE-02 to SE-05): an Admin replaces a key blind
-// and makes a Secret, written as them; with secrets.reveal off (the
+// and makes a Secret, each approved in Watson and written as whoever
+// approves it (owner-45); with secrets.reveal off (the
 // default here) no value comes back, and the planted value stays planted.
 import { approveCard, askedCard } from './cards'
 import { cluster, inKind, PLANTED } from './cluster'
@@ -10,7 +11,7 @@ const SIM = process.env.E2E_SIM_URL ?? 'http://127.0.0.1:7443'
 
 test.describe.configure({ mode: 'serial' })
 
-test('an Admin replaces a value blind and the cluster changes; revealing is off (SE-02, SE-03)', async ({ page, request }) => {
+test('an Admin replaces a value blind and, once its card is approved, the cluster changes; revealing is off (SE-02, SE-03, owner-45)', async ({ page, request }) => {
   test.skip(inKind, 'the simulator keeps the planted Secret')
   const secret = await cluster.plantedSecret()
   const cfg = await (await request.get('/api/v1/secrets/config')).json()
@@ -28,6 +29,21 @@ test('an Admin replaces a value blind and the cluster changes; revealing is off 
   await drawer.getByTestId('secret-save').click()
   await expect(drawer.getByTestId('secret-edit')).toBeVisible({ timeout: 10_000 })
   try {
+    // Nothing is written before its card is approved; the card names the
+    // key, says when the value goes, and never shows it.
+    const summary = `edit Secret ${secret.namespace}/${secret.name}`
+    const card = askedCard(page, summary)
+    await expect(card.getByTestId('watson-approve')).toBeEnabled({ timeout: 30_000 })
+    await expect(card.getByTestId('watson-impact')).toContainText('Changes 1 key: token.')
+    await expect(card.getByTestId('watson-holds')).toContainText('must then be entered again')
+    await expect(card.getByTestId('watson-dryrun')).toContainText('configured (server dry run)')
+    await expect(card.getByTestId('watson-edit')).toHaveCount(0)
+    const before = (await (await request.get(`${SIM}/api/v1/namespaces/${secret.namespace}/secrets/${secret.name}`)).json()) as { data: Record<string, string> }
+    expect(before.data.token).toBe(Buffer.from(PLANTED).toString('base64'))
+    expect(await page.getByTestId('watson').textContent()).not.toContain('changed-by-e2e')
+    expect(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).not.toContain('changed-by-e2e')
+    await approveCard(page, summary)
+    expect(await page.getByTestId('watson').textContent()).not.toContain('changed-by-e2e')
     const live = (await (await request.get(`${SIM}/api/v1/namespaces/${secret.namespace}/secrets/${secret.name}`)).json()) as { data: Record<string, string> }
     expect(live.data.token).toBe(Buffer.from('changed-by-e2e').toString('base64'))
     // No value comes back while revealing is off, and the drawer shows none.
@@ -42,8 +58,10 @@ test('an Admin replaces a value blind and the cluster changes; revealing is off 
     expect(audit).not.toContain('changed-by-e2e')
   } finally {
     // The planted value goes back, for the leak test that follows.
-    const back = await request.put(`/api/v1/secrets/${secret.namespace}/${secret.name}`, { data: { set: { token: PLANTED } }, headers: SAME })
-    expect(back.status()).toBe(204)
+    const live = (await (await request.get(`${SIM}/api/v1/namespaces/${secret.namespace}/secrets/${secret.name}`)).json()) as { data: Record<string, string> }
+    live.data.token = Buffer.from(PLANTED).toString('base64')
+    const back = await request.put(`${SIM}/api/v1/namespaces/${secret.namespace}/secrets/${secret.name}`, { data: live })
+    expect(back.status()).toBe(200)
     await secret.cleanup()
   }
 })
@@ -60,6 +78,10 @@ test('New Secret… makes a Secret with its keys (SE-05)', async ({ page, reques
   await dlg.getByTestId('secret-create').click()
   await expect(dlg).toHaveCount(0)
   try {
+    const card = askedCard(page, 'create Secret default/e2e-made')
+    await expect(card.getByTestId('watson-impact')).toContainText('Adds 1 key: username.', { timeout: 30_000 })
+    expect((await request.get(`${SIM}/api/v1/namespaces/default/secrets/e2e-made`)).status()).toBe(404)
+    await approveCard(page, 'create Secret default/e2e-made')
     const row = page.locator('[data-object="Secret/e2e-made"]')
     await expect(row).toBeVisible({ timeout: 15_000 })
     await expect(row).toContainText('username (3 B)')

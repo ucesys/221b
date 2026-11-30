@@ -261,3 +261,13 @@ func (e *cardEnv) local(mode string, src *source) {
 	store, _, _ := e.m.Lookup(clusters.LocalID)
 	_ = e.m.SetLocal(context.Background(), clusters.Spec{Name: "Here", Env: clusters.EnvOther, Mode: mode, Server: e.sim, Auth: clusters.AuthInCluster, CA: clusters.CAPEM}, src, store)
 }
+
+// itemID is the ID of the card an answer holds.
+func itemID(t *testing.T, body string) string {
+	t.Helper()
+	var it watsonItem
+	if err := json.Unmarshal([]byte(body), &it); err != nil || it.ID == "" {
+		t.Fatalf("no card in %s", body)
+	}
+	return it.ID
+}

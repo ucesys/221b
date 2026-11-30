@@ -80,12 +80,14 @@ export function SecretDelete({ namespace: ns, name, keys, onToast }: { namespace
 
 /**
  * A Secret's keys and sizes (P2-08), and for an Admin or SuperAdmin the
- * edits (SE-02 to SE-04): replace a value, add a key, remove one, each
- * written as them. A value shows only where the chart turned
+ * edits (SE-02 to SE-04): replace a value, add a key, remove one, asked of
+ * Watson and written once its card is approved (owner-45); what was typed
+ * leaves the page as Watson takes it. A value shows only where the chart turned
  * secrets.reveal on, one key at a time, read live and audited (SE-03);
  * otherwise the new values are typed blind.
  */
 export function SecretData({ namespace: ns, name, keys, resourceVersion, onToast }: { namespace: string; name: string; keys: KeySize[]; resourceVersion?: string; onToast: (msg: string) => void }) {
+  const watson = useWatsonApi()
   const [cfg, setCfg] = useState<SecretsConfig | null>(null)
   const [shown, setShown] = useState<Record<string, SecretValue>>({})
   const [busyKey, setBusyKey] = useState('')
@@ -167,10 +169,10 @@ export function SecretData({ namespace: ns, name, keys, resourceVersion, onToast
     setSaving(true)
     setError('')
     updateSecret(ns, name, { set, remove, resourceVersion: editedVersion })
-      .then(() => {
-        onToast(`Secret ${name} changed: ${nWord(Object.keys(set).length + remove.length, 'key', 'keys')}.`)
+      .then((it) => {
         setShown({})
         cancel()
+        watson.asked?.(it, true)
       })
       .catch((e: unknown) => setError(saveProblem(e)))
       .finally(() => setSaving(false))
@@ -238,7 +240,7 @@ export function SecretData({ namespace: ns, name, keys, resourceVersion, onToast
                           <CopyName text={v.value} what={`value of ${k.key}`} />
                         </span>
                       ) : (
-                        <span style={{ color: 'var(--fg3)' }}>{gone ? 'removed on save' : '••••••••'}</span>
+                        <span style={{ color: 'var(--fg3)' }}>{gone ? 'removed once approved' : '••••••••'}</span>
                       )}
                       {blank && (
                         <span id={`${fieldId(k.key)}-blank`} className="rk-t" data-tone="err" data-testid={`secret-blank-${k.key}`}>
@@ -356,8 +358,8 @@ export function SecretData({ namespace: ns, name, keys, resourceVersion, onToast
               <button className="rk-btn" onClick={cancel} disabled={saving}>
                 Cancel
               </button>
-              <button className="rk-btn" data-on="true" onClick={save} disabled={saving} aria-busy={saving} data-testid="secret-save">
-                {saving ? 'Saving…' : 'Save'}
+              <button className="rk-btn" data-on="true" onClick={save} disabled={saving} aria-busy={saving} title="Asks Watson for the change: it is written once its card is approved" data-testid="secret-save">
+                {saving ? 'Sending…' : 'Send to Watson'}
               </button>
             </>
           )}
