@@ -502,8 +502,8 @@ type keyLink struct {
 
 // keyLinks are what keyLinksTo runs, each through an index: a case's
 // making reads no other case (issues#13). A case merged into one made
-// after it is keyed by relinkMerged instead, which only a copy or a
-// restore needs: a merge's target is open, so it has a row already.
+// after it is keyed by RelinkMerged instead, which only a restore
+// needs: a merge's target is open, so it has a row already.
 var keyLinks = []keyLink{
 	{"UPDATE case_links SET linked_case_id = $1 WHERE linked_case_id IS NULL AND linked_case_number = $2", false},
 	// What other domains name it by, as people read it (DB-90).
@@ -514,8 +514,8 @@ var keyLinks = []keyLink{
 }
 
 // keyLinksTo gives the links that name a case by its number the case's
-// key, now that it has a row: a case made after a case that names it, or
-// copied after it (DB-89).
+// key, now that it has a row: a case made after a case that names it
+// (DB-89).
 func keyLinksTo(ctx context.Context, tx pgx.Tx, id, name string) error {
 	n, err := strconv.Atoi(name)
 	if err != nil || strconv.Itoa(n) != name {
@@ -534,7 +534,7 @@ func keyLinksTo(ctx context.Context, tx pgx.Tx, id, name string) error {
 }
 
 // sqlRelinkMerged keys every case merged into a case that has a row now,
-// in one statement: after a copy or a restore made the target after it.
+// in one statement: after a restore made the target after it.
 const sqlRelinkMerged = `UPDATE cases c SET merged_into_case_id = t.case_id FROM cases t
 	WHERE c.merged_into_case_id IS NULL AND c.merged_into_case_number > 0 AND t.object_name = c.merged_into_case_number::text`
 

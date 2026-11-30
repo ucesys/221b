@@ -2,10 +2,13 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -139,6 +142,88 @@ func TestARunRequestRejectedWhileItIsApprovedDoesNotRunRejected(t *testing.T) {
 	}
 }
 
+// heldApproval is a store's backend that, armed, holds an approval once it
+// reads the scripts, between its check and its record.
+type heldApproval struct {
+	kv.Backend
+	armed      atomic.Bool
+	at, resume chan struct{}
+}
+
+func (h *heldApproval) LoadKey(ctx context.Context, key string) ([]byte, string, error) {
+	if key == automation.ScriptsKey && h.armed.CompareAndSwap(true, false) {
+		close(h.at)
+		<-h.resume
+	}
+	return h.Backend.LoadKey(ctx, key)
+}
+
+// The same (finding 5), with the window held open each time: a rejection
+// already past the expiry, when an approval is between its check and its
+// record, waits for that record and then finds the request approved.
+// Without the turn it took the request, and the run started all the same.
+func TestARejectionWaitsForTheApprovalItMetInside(t *testing.T) {
+	h := &heldApproval{Backend: &kv.Memory{}, at: make(chan struct{}), resume: make(chan struct{})}
+	e := autoSetupOver(t, "ops@corp.example", clusters.EnvProduction, h)
+	ctx := context.Background()
+	approved(t, e.store, "reads", valuesScript)
+	if err := e.store.SetVariables(ctx, clusters.LocalID, allNodes, automation.FleetVariables{Values: map[string]string{"MODE": "keep"}, Sensitive: []string{"MODE"}}); err != nil {
+		t.Fatal(err)
+	}
+	other := signIn(t, e.srv, "ops2@corp.example")
+	if code, body := e.do(t, "POST", "/api/v1/automation/runs", runBody(`{"MODE":"wipe"}`)); code != http.StatusAccepted {
+		t.Fatalf("%d %s", code, body)
+	}
+	// The rejection stops before its turn.
+	atReject, reject := make(chan struct{}), make(chan struct{})
+	hold := func(decision string) {
+		if decision == "reject" {
+			close(atReject)
+			<-reject
+		}
+	}
+	beforeDecision.Store(&hold)
+	t.Cleanup(func() { beforeDecision.Store(nil) })
+	wait := func(c <-chan struct{}, what string) {
+		t.Helper()
+		select {
+		case <-c:
+		case <-time.After(30 * time.Second):
+			t.Fatalf("%s did not come", what)
+		}
+	}
+	rejected, decided := make(chan int, 1), make(chan int, 1)
+	go func() {
+		code, _ := e.do(t, "POST", "/api/v1/automation/waiting-runs/1/reject", `{"comment":"withdrawn"}`)
+		rejected <- code
+	}()
+	wait(atReject, "the rejection")
+	// The approval stops inside, and the rejection goes on.
+	h.armed.Store(true)
+	go func() {
+		code, _ := doAs(t, other, e, "POST", "/api/v1/automation/waiting-runs/1/approve", "")
+		decided <- code
+	}()
+	wait(h.at, "the approval's read of the scripts")
+	close(reject)
+	r := 0
+	select {
+	case r = <-rejected:
+		t.Errorf("the rejection answered %d inside the approval", r)
+	case <-time.After(time.Second):
+	}
+	close(h.resume)
+	a := <-decided
+	if r == 0 {
+		r = <-rejected
+	}
+	list, _ := e.store.WaitingRuns(ctx, "")
+	runs, _ := e.engine.Runs(ctx)
+	if len(list) != 1 || list[0].State != automation.ChangeApproved || len(runs) != 1 || a != http.StatusOK || r == http.StatusOK {
+		t.Fatalf("requests %+v with %d runs (approve %d, reject %d)", list, len(runs), a, r)
+	}
+}
+
 // meanwhile is a store's backend that, armed, runs on once when the
 // scripts are read next: what someone else saves while a save is being
 // weighed (Sherlock may take 45 s).
@@ -228,5 +313,70 @@ func TestAWaitingChangeHoldsAKubernetesScript(t *testing.T) {
 	code, body := e.do(t, "POST", "/api/v1/automation/runs", runBody(`{}`))
 	if code != http.StatusConflict || !strings.Contains(body, "suspended") {
 		t.Fatalf("%d %s", code, body)
+	}
+}
+
+// readByRestore is a store's backend that, armed, runs on right after a
+// restore has read the variables it compares, and gives it what it read.
+type readByRestore struct {
+	kv.Backend
+	armed atomic.Bool
+	on    func()
+}
+
+func (b *readByRestore) LoadKey(ctx context.Context, key string) ([]byte, string, error) {
+	v, version, err := b.Backend.LoadKey(ctx, key)
+	if key == automation.VariablesKey && b.armed.Load() {
+		if at := string(debug.Stack()); strings.Contains(at, ".restoreAutomation(") && strings.Contains(at, ".Variables(") && b.armed.CompareAndSwap(true, false) {
+			b.on()
+		}
+	}
+	return v, version, err
+}
+
+// A restore of the variables sets what it changes over what they are then
+// (check-14, as automation finding 6): a value saved since it read them
+// stays, and one it would change that moved is left, and said.
+func TestARestoreDoesNotUndoVariablesSavedMeanwhile(t *testing.T) {
+	for name, tc := range map[string]struct {
+		meanwhile map[string]string
+		want      map[string]string
+		restored  bool
+	}{
+		"another value":  {map[string]string{"MODE": "fast", "NEW": "1"}, map[string]string{"MODE": "safe", "NEW": "1"}, true},
+		"the same value": {map[string]string{"MODE": "newer"}, map[string]string{"MODE": "newer"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := &readByRestore{Backend: &kv.Memory{}}
+			e := autoSetupOver(t, "ops@corp.example", clusters.EnvOther, b)
+			ctx := context.Background()
+			set := func(values map[string]string) {
+				t.Helper()
+				if err := e.store.SetVariables(ctx, clusters.LocalID, allNodes, automation.FleetVariables{Values: values}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			set(map[string]string{"MODE": "safe"})
+			_, body := send(t, e.c, http.MethodGet, e.srv.URL+"/api/v1/admin/backup", "")
+			var f backupFile
+			if err := json.Unmarshal([]byte(unzip(t, body)), &f); err != nil {
+				t.Fatal(err)
+			}
+			set(map[string]string{"MODE": "fast"})
+			b.on = func() { set(tc.meanwhile) }
+			b.armed.Store(true)
+			in, _ := json.Marshal(restoreInput{Backup: f, Parts: map[string]bool{"automation": true}})
+			resp, body := send(t, e.c, http.MethodPost, e.srv.URL+"/api/v1/admin/restore", string(in))
+			if resp.StatusCode != http.StatusOK || b.armed.Load() {
+				t.Fatalf("the restore (held its read: %v): %s %s", !b.armed.Load(), resp.Status, body)
+			}
+			vars, err := e.store.Variables(ctx, clusters.LocalID)
+			if err != nil || !maps.Equal(vars[allNodes].Values, tc.want) {
+				t.Fatalf("after the restore: %v %v, want %v\n%s", vars[allNodes].Values, err, tc.want, body)
+			}
+			if strings.Contains(body, "changed since they were read") == tc.restored {
+				t.Fatalf("the report: %s", body)
+			}
+		})
 	}
 }

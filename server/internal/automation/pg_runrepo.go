@@ -21,9 +21,8 @@ import (
 // with its whole output, a run is saved as it goes and when it ends, a
 // cancel is asked for, a request is made, decided or expired.
 //
-// The two documents stay, for what reads them whole: the one-time copy
-// from a ConfigMap, the move of sensitive values into their Secrets and
-// the liveness of the values a waiting request keeps there (DB-71). An
+// The two documents stay, for what reads them whole: the move of
+// sensitive values into their Secrets and the liveness of the values a waiting request keeps there (DB-71). An
 // operation takes the turn of that document's writers (db.LockDoc), so
 // a whole read and an operation never write over each other: the runs'
 // turn (runsTurn) for a run, the changes' document for a request.

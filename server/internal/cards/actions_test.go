@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/ucesys/221b/server/internal/automation"
 	"github.com/ucesys/221b/server/internal/fleets"
+	"github.com/ucesys/221b/server/internal/kv"
 	"github.com/ucesys/221b/server/internal/nodessh"
 )
 
@@ -87,10 +89,10 @@ func (f *fakeParams) Variables(context.Context, string) (map[string]automation.F
 	return maps.Clone(f.vars), nil
 }
 
-func (f *fakeParams) SetVariablesFor(_ context.Context, _, fleet string, fp automation.FleetVariables, _ []string) error {
+func (f *fakeParams) SetVariablesFrom(_ context.Context, _, fleet string, _, next automation.FleetVariables) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.vars[fleet] = fp
+	f.vars[fleet] = next
 	return nil
 }
 
@@ -341,5 +343,69 @@ func TestADriftDifferenceBecomesACard(t *testing.T) {
 	bad := proposal(Action{Kind: KindRecord, Args: map[string]any{"record": "host", "name": "db-3", "field": "address", "secretly": "x"}})
 	if _, err := w.st.Propose(ctx, bad); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("an argument it does not take: %v", err)
+	}
+}
+
+// readByApply is Automation's store that runs on right after a card that
+// is applied has read the variables.
+type readByApply struct {
+	*automation.Store
+	on func()
+}
+
+func (b *readByApply) Variables(ctx context.Context, cluster string) (map[string]automation.FleetVariables, error) {
+	v, err := b.Store.Variables(ctx, cluster)
+	if b.on != nil && strings.Contains(string(debug.Stack()), "cards.params.Apply(") {
+		on := b.on
+		b.on = nil
+		on()
+	}
+	return v, err
+}
+
+// A card sets what it changes over the variables as they are then
+// (check-14): a value of the fleet, or of another node, saved since the
+// card read them stays, and one it would set that moved fails it.
+func TestAParametersCardDoesNotUndoWhatWasSavedMeanwhile(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	c := withConsole(w)
+	st := automation.NewStore(&kv.Memory{}, nil)
+	set := func(fp automation.FleetVariables) {
+		t.Helper()
+		if err := st.SetVariables(ctx, "dev-1", "db", fp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(automation.FleetVariables{Values: map[string]string{"SWAPPINESS": "60", "ZONE": "a"}})
+	b := &readByApply{Store: st}
+	w.st.RegisterConsole(Console{Hosts: c.hosts, Fleets: c.fleets, Params: b, LoginUser: func() string { return "ops" }, Audit: w.st.opts.Audit})
+	apply := func(value, want string) {
+		t.Helper()
+		id, err := w.st.Propose(ctx, proposal(Action{Kind: KindAutomationParams, Args: map[string]any{"fleet": "db", "values": map[string]any{"SWAPPINESS": value}, "nodes": map[string]any{"db-0": map[string]any{"HUGEPAGES": value}}}}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.st.Approve(ctx, id, admin, ""); err != nil {
+			t.Fatal(err)
+		}
+		waitState(t, w.st, id, want)
+		if b.on != nil {
+			t.Fatal("the card's read was not held")
+		}
+	}
+	b.on = func() {
+		set(automation.FleetVariables{Values: map[string]string{"SWAPPINESS": "60", "ZONE": "b"}, Nodes: map[string]map[string]string{"db-1": {"HUGEPAGES": "7"}}})
+	}
+	apply("10", Applied)
+	vars, err := st.Variables(ctx, "dev-1")
+	got := automation.View(vars, "db", []string{"db-0", "db-1"})
+	if err != nil || got.Values["SWAPPINESS"] != "10" || got.Values["ZONE"] != "b" || got.Nodes["db-0"]["HUGEPAGES"] != "10" || got.Nodes["db-1"]["HUGEPAGES"] != "7" {
+		t.Fatalf("after the card: %+v %v", got, err)
+	}
+	b.on = func() { set(automation.FleetVariables{Values: map[string]string{"SWAPPINESS": "99", "ZONE": "b"}}) }
+	apply("20", Failed)
+	if vars, _ := st.Variables(ctx, "dev-1"); vars["db"].Values["SWAPPINESS"] != "99" {
+		t.Fatalf("after the refused card: %+v", vars["db"])
 	}
 }

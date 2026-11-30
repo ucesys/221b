@@ -605,8 +605,9 @@ func (m *Manager) summarize(inst *Instance) Summary {
 	} else {
 		info := inst.Cluster.Info()
 		s.State, s.Message, s.Since, s.Version, s.Synced = info.State, info.Message, info.Since, info.Version, info.Synced
-		// Synced once the rows are in the store: the cluster says so a
-		// moment before, and a snapshot read then would be empty.
+		// Synced once the nodes, pods and namespaces are in the store: the
+		// cluster says so a moment before, and a snapshot read then would
+		// be empty. Other kinds may still be listed (Store.Complete).
 		if inst.Store != nil {
 			s.Synced = s.Synced && inst.Store.Synced()
 		}

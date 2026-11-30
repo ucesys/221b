@@ -1429,7 +1429,10 @@ func (s *Server) restoreAutomation(r *http.Request, a backupAutomation, env *bac
 				n++
 				continue
 			}
-			if err := st.SetVariablesFor(ctx, cluster, fleet, next, nodes); err != nil {
+			// Over the variables as they are now: one saved since they
+			// were read stays, and one this would change that moved is
+			// left and said (ErrBusy).
+			if err := st.SetVariablesFrom(ctx, cluster, fleet, before, next); err != nil {
 				note("Automation parameters of fleet %s: %v", fleet, err)
 				continue
 			}

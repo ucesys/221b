@@ -99,6 +99,7 @@ The hardening release: fixes from the code reviews of November 24 and 25. So far
 
 ### Fixed
 
+- **A parameters card and a restore no longer undo a variable saved meanwhile** (AU-20, check-14): both saved all of a fleet's variables as they had read them a moment before. They now change only what they set, over the variables as they are then, and refuse a value that moved since: the card fails, and the restore's report names it.
 - **The start-up log no longer says a live Secret can be deleted** (check-1): when a key of before 0.13 was left in the Secret of the credentials, a connection or an application, the log named the whole Secret and said it could be deleted by hand, with the secrets in use, and that the console did not read it, which it does. It now names only the key left and says to keep the Secret whole. A ConfigMap or session Secret that holds another key is kept the same way.
 - **A test case's credential check finds a password in an HTTP Basic header** (AI-49, scrub#1): `Authorization: Basic <base64 of user:password>` passed the check; a Basic value that decodes to `user:password` with a password that is not a placeholder now fails it.
 - **Real passwords no longer count as placeholders in the credential check** (AI-49, scrub#2): a password in an address passed when it started like a placeholder word (`Passw0rd`, `Secret123`, `password2024`) or with `$` or `%` (a percent-encoded `#`). A placeholder is now a variable (`$VAR`, `${VAR}`, `%VAR%`), a format verb, or a placeholder word on its own.

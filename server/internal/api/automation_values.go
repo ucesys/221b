@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ucesys/221b/server/internal/audit"
@@ -236,6 +237,12 @@ func (s *Server) getWaitingRuns(w http.ResponseWriter, r *http.Request) {
 // The run's request name stops a second start in any case.
 var waitingRunMu sync.Mutex
 
+// beforeDecision, when a test sets it, is called with each decision on a
+// run request once the expired ones are let go and before the decision
+// takes its turn (waitingRunMu), so that the test can hold it there. The
+// console never sets it.
+var beforeDecision atomic.Pointer[func(decision string)]
+
 // postWaitingRun approves or rejects a waiting run. Approving starts it as
 // the person who asked for it, with the values they gave and every check
 // made again; when it cannot start, it keeps waiting and the answer says
@@ -260,6 +267,9 @@ func (s *Server) postWaitingRun(w http.ResponseWriter, r *http.Request) {
 	st := s.opts.AutomationStore
 	target := fmt.Sprintf("run request %d", id)
 	s.expireWaitingRuns(r)
+	if hold := beforeDecision.Load(); hold != nil {
+		(*hold)(decision)
+	}
 	// A decision is one critical section: a rejection waits for an
 	// approval that is between its check and its record (the run started),
 	// and then finds the request approved, and the other way round.

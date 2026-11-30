@@ -16,10 +16,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
 	listersv1 "k8s.io/client-go/listers/core/v1"
-	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
-
-	"github.com/ucesys/221b/server/internal/version"
 )
 
 // Labels and key of the session Secrets.
@@ -60,22 +57,9 @@ type SessionStore struct {
 	missed map[string]time.Time
 }
 
-// NewSessionStore makes the store in the namespace with the name prefix
-// (the chart's full name) and labels every Secret carries.
-func NewSessionStore(cfg *rest.Config, namespace, prefix string, labels map[string]string) (*SessionStore, error) {
-	c := rest.CopyConfig(cfg)
-	c.ContentType, c.AcceptContentTypes = "application/json", "application/json"
-	if c.UserAgent == "" {
-		c.UserAgent = "221b/" + version.Version
-	}
-	cs, err := kubernetes.NewForConfig(c)
-	if err != nil {
-		return nil, fmt.Errorf("creating the client for the session Secrets: %w", err)
-	}
-	return NewSessionStoreFor(cs, namespace, prefix, labels), nil
-}
-
-// NewSessionStoreFor makes the store over a client, for tests.
+// NewSessionStoreFor makes the store over a client, for tests, in the
+// namespace with the name prefix (the chart's full name) and labels every
+// Secret carries.
 func NewSessionStoreFor(cs kubernetes.Interface, namespace, prefix string, labels map[string]string) *SessionStore {
 	all := map[string]string{"app.kubernetes.io/component": sessionComponent}
 	for k, v := range labels {

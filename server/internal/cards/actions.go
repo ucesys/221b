@@ -49,7 +49,7 @@ type MemberBook interface {
 // ParamBook keeps Automation's parameters; *automation.Store is one.
 type ParamBook interface {
 	Variables(ctx context.Context, cluster string) (map[string]automation.FleetVariables, error)
-	SetVariablesFor(ctx context.Context, cluster, fleet string, fp automation.FleetVariables, nodes []string) error
+	SetVariablesFrom(ctx context.Context, cluster, fleet string, before, next automation.FleetVariables) error
 }
 
 // Console is what the console actions work on; a nil part leaves its
@@ -758,9 +758,12 @@ func (p params) Apply(ctx context.Context, c Card, i int, by Approver) (Result, 
 	}
 	// A node's own values are the node's, kept once whatever fleets it is
 	// in: the card sets those of the nodes it names, and no other node's.
+	// It sets what it changes over the variables as they are then: what
+	// someone saved since this read stays, and a value it would set that
+	// moved fails the card.
 	cur := automation.View(all, in.Fleet, in.nodes())
 	next := in.next(cur)
-	if err := p.c.Params.SetVariablesFor(automation.SetBy(ctx, automation.Who{Name: by.Name, User: by.Key}), c.Cluster, in.Fleet, next, in.nodes()); err != nil {
+	if err := p.c.Params.SetVariablesFrom(automation.SetBy(ctx, automation.Who{Name: by.Name, User: by.Key}), c.Cluster, in.Fleet, cur, next); err != nil {
 		p.c.record(audit.ActionAutomationParams, c, by, "fleet "+in.Fleet, audit.OutcomeFailed, err.Error())
 		return Result{}, err
 	}
