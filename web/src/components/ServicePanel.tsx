@@ -10,6 +10,7 @@ import { WarnIcon } from './Icons'
 import { ScrollBox, Table, TR } from './Table'
 import { YamlView } from './YamlView'
 import { peekLink } from '../lib/peek'
+import { Paged } from './Paged'
 
 interface Props {
   /** namespace/name. */
@@ -150,17 +151,21 @@ export function ServicePanel({ serviceKey, row, gone, now, onClose, onToast }: P
               />
             </Card>
             <Card title="Ports" pad={false}>
-              <Table label="Ports" template="minmax(90px, 1fr) 80px 90px 100px 90px" cols={[{ label: 'Name' }, { label: 'Port', right: true }, { label: 'Protocol' }, { label: 'Target' }, { label: 'Node port', right: true }]}>
-                {d.portDetails.map((p, i) => (
-                  <TR key={i}>
-                    <span className="rk-mono">{p.name || '—'}</span>
-                    <span className="rk-r rk-num">{p.port}</span>
-                    <span className="rk-mono">{p.protocol}</span>
-                    <span className="rk-mono">{p.targetPort}</span>
-                    <span className="rk-r rk-num">{p.nodePort || '—'}</span>
-                  </TR>
-                ))}
-              </Table>
+              <Paged label="Ports" rows={d.portDetails} pageKeys={null} filters={`${ns}/${d.name}`}>
+                {(ports) => (
+                  <Table label="Ports" template="minmax(90px, 1fr) 80px 90px 100px 90px" cols={[{ label: 'Name' }, { label: 'Port', right: true }, { label: 'Protocol' }, { label: 'Target' }, { label: 'Node port', right: true }]}>
+                    {ports.map((p, i) => (
+                      <TR key={i}>
+                        <span className="rk-mono">{p.name || '—'}</span>
+                        <span className="rk-r rk-num">{p.port}</span>
+                        <span className="rk-mono">{p.protocol}</span>
+                        <span className="rk-mono">{p.targetPort}</span>
+                        <span className="rk-r rk-num">{p.nodePort || '—'}</span>
+                      </TR>
+                    ))}
+                  </Table>
+                )}
+              </Paged>
               {d.ingresses.length > 0 && (
                 <div style={{ padding: '0 16px 12px', display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5 }}>
                   <span className="rk-h">Published by</span>
@@ -178,31 +183,35 @@ export function ServicePanel({ serviceKey, row, gone, now, onClose, onToast }: P
             {d.endpoints.length === 0 ? (
               <p style={{ margin: 0, padding: '0 16px 12px', fontSize: 12.5, color: 'var(--fg3)' }}>{d.selectorText.length ? 'No pod matches the selector, so the Service has no endpoints.' : 'No endpoints.'}</p>
             ) : (
-              <ScrollBox label="Endpoints">
-                <Table label="Endpoints" template="140px 90px minmax(200px, 1.5fr) minmax(130px, 1fr) 140px" minWidth={700} cols={[{ label: 'Address' }, { label: 'Ready' }, { label: 'Pod' }, { label: 'Node' }, { label: 'Pod status' }]}>
-                  {d.endpoints.map((e, i) => (
-                    <TR key={i}>
-                      <span className="rk-mono">{e.address}</span>
-                      <span>
-                        <Tone tone={e.ready ? 'ok' : 'warn'} text={e.ready ? 'ready' : 'not ready'} />
-                      </span>
-                      <span>
-                        {e.pod ? (
-                          <a className="rk-mono rk-cell-link" {...peekLink({ kind: 'pod', namespace: e.namespace ?? ns, name: e.pod })} style={{ fontSize: 12 }} data-testid="endpoint-pod">
-                            {e.pod}
-                          </a>
-                        ) : (
-                          <span style={{ color: 'var(--fg3)' }}>—</span>
-                        )}
-                      </span>
-                      <span className="rk-mono" style={{ fontSize: 12, color: 'var(--fg2)' }}>
-                        {e.node || '—'}
-                      </span>
-                      <span>{e.podStatus ? <Tone tone={e.tone ?? 'muted'} text={e.podStatus} /> : <span style={{ color: 'var(--fg3)' }}>—</span>}</span>
-                    </TR>
-                  ))}
-                </Table>
-              </ScrollBox>
+              <Paged label="Endpoints" rows={d.endpoints} pageKeys={null} filters={`${ns}/${d.name}`}>
+                {(endpoints) => (
+                  <ScrollBox label="Endpoints">
+                    <Table label="Endpoints" template="140px 90px minmax(200px, 1.5fr) minmax(130px, 1fr) 140px" minWidth={700} cols={[{ label: 'Address' }, { label: 'Ready' }, { label: 'Pod' }, { label: 'Node' }, { label: 'Pod status' }]}>
+                      {endpoints.map((e, i) => (
+                        <TR key={i}>
+                          <span className="rk-mono">{e.address}</span>
+                          <span>
+                            <Tone tone={e.ready ? 'ok' : 'warn'} text={e.ready ? 'ready' : 'not ready'} />
+                          </span>
+                          <span>
+                            {e.pod ? (
+                              <a className="rk-mono rk-cell-link" {...peekLink({ kind: 'pod', namespace: e.namespace ?? ns, name: e.pod })} style={{ fontSize: 12 }} data-testid="endpoint-pod">
+                                {e.pod}
+                              </a>
+                            ) : (
+                              <span style={{ color: 'var(--fg3)' }}>—</span>
+                            )}
+                          </span>
+                          <span className="rk-mono" style={{ fontSize: 12, color: 'var(--fg2)' }}>
+                            {e.node || '—'}
+                          </span>
+                          <span>{e.podStatus ? <Tone tone={e.tone ?? 'muted'} text={e.podStatus} /> : <span style={{ color: 'var(--fg3)' }}>—</span>}</span>
+                        </TR>
+                      ))}
+                    </Table>
+                  </ScrollBox>
+                )}
+              </Paged>
             )}
             {d.endpoints.some((e) => e.pod) && (
               <p style={{ margin: 0, padding: '0 16px 12px', fontSize: 12.5 }}>

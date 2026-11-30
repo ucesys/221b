@@ -37,6 +37,9 @@ import { RunDetail } from './RunDetail'
 import { SaidCell, saidText, setupEffort, setupEffortRank, setupModel } from './modelEffort'
 import { runSummary, StatusPill } from './RunsTab'
 import { useUnsaved } from '../../lib/unsaved'
+import { keepPage, usePagedRows } from '../../lib/usePager'
+import { PagedFoot } from '../Paged'
+import { readAllPages } from '../../api/paging'
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -171,6 +174,8 @@ export function JobsTab({ route, onToast }: { route: Route; onToast?: (msg: stri
   const admin = !!view?.admin
   const columns = useMemo(() => jobColumns(costs, names, new Map(rows.map((j, i) => [j.id, i])), admin), [costs, names, rows, admin])
   const table = useTable<Job>({ id: 'aiops-jobs', columns, rows, terms: jobTerms, now, defaultSort: { col: 'job', dir: 'asc' } })
+  // A page at a time; opening a job and closing it keep the page (owner-31).
+  const paged = usePagedRows(table.shown, { filters: `${table.sort.col}:${table.sort.dir}`, selected: open || null, rowKey: (j) => j.id })
   const job = view?.jobs.find((j) => j.id === open)
   return (
     <section className="rk-card" style={{ padding: '20px 24px 24px', display: 'flex', flexDirection: 'column', gap: 16 }} aria-labelledby="jobs-h" data-testid="jobs-tab">
@@ -210,8 +215,8 @@ export function JobsTab({ route, onToast }: { route: Route; onToast?: (msg: stri
                 </tr>
               </thead>
               <tbody>
-                {table.shown.map((j) => (
-                  <tr key={j.id} style={{ background: j.id === open ? 'var(--accent-weak)' : undefined, cursor: 'pointer' }} onClick={() => navigate(jobHref(j.id))} data-testid="job-row" data-job={j.id}>
+                {paged.rows.map((j) => (
+                  <tr key={j.id} style={{ background: j.id === open ? 'var(--accent-weak)' : undefined, cursor: 'pointer' }} onClick={() => navigate(keepPage(jobHref(j.id)))} data-testid="job-row" data-job={j.id}>
                     {table.cols.map((c) => (
                       <td key={c.id} style={td}>
                         {c.cell(j, now)}
@@ -222,6 +227,7 @@ export function JobsTab({ route, onToast }: { route: Route; onToast?: (msg: stri
               </tbody>
             </table>
           </div>
+          <PagedFoot label="Jobs" list={paged} />
         </>
       )}
       {open && view && (
@@ -231,7 +237,7 @@ export function JobsTab({ route, onToast }: { route: Route; onToast?: (msg: stri
           title={job?.label ?? open}
           facts={job ? <span data-testid="job-drawer-state">{stateLine(job)}</span> : undefined}
           footer={job && view.mayEdit ? <JobActions key={job.id} job={job} onSaved={saved} onToast={onToast} /> : undefined}
-          onClose={() => navigate(scheduleHref)}
+          onClose={() => navigate(keepPage(scheduleHref))}
           width={820}
           copy={false}
           testId="job-drawer"
@@ -939,11 +945,16 @@ function JobHistory({ job, onToast }: { job: Job; onToast?: (msg: string) => voi
   const [error, setError] = useState('')
   const [open, setOpen] = useState('')
   useEffect(() => {
-    fetchJobRuns(job.id, 30).then(
-      (r) => setRuns(r.runs ?? []),
+    // Every run kept, in the server's pages, not the newest 30 (owner-31).
+    readAllPages(
+      (offset) => fetchJobRuns(job.id, 500, offset),
+      (r) => r.runs,
+    ).then(
+      (r) => setRuns(r.rows),
       (e: unknown) => setError(errorText(e)),
     )
   }, [job.id, job.last?.id])
+  const paged = usePagedRows(runs ?? [], { pageKeys: null, filters: job.id })
   if (error)
     return (
       <p className="rk-t" data-tone="err">
@@ -959,7 +970,7 @@ function JobHistory({ job, onToast }: { job: Job; onToast?: (msg: string) => voi
     )
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }} data-testid="job-history">
-      {runs.map((r) => (
+      {paged.rows.map((r) => (
         <div key={r.id} style={{ borderBottom: '1px solid var(--line)', paddingBottom: 6 }}>
           <button
             className="rk-btn"
@@ -985,6 +996,7 @@ function JobHistory({ job, onToast }: { job: Job; onToast?: (msg: string) => voi
           )}
         </div>
       ))}
+      <PagedFoot label="Runs of the job" list={paged} />
     </div>
   )
 }

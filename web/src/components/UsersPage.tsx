@@ -16,6 +16,7 @@ import { ExportMenu } from './ExportMenu'
 import { PlusIcon } from './Icons'
 import { SearchBox } from './SearchBox'
 import { Select } from './Select'
+import { keepPage } from '../lib/usePager'
 
 type SourceFilter = 'all' | 'ldap' | 'local' | 'oidc'
 
@@ -48,9 +49,9 @@ export function UsersPage({ route, now, cluster, onToast }: AdminProps) {
 
   const open = (id: string) => {
     const u = all.find((x) => x.id === id)
-    if (u) navigate(authHref('users', selected?.id === id ? [] : [u.username]), true)
+    if (u) navigate(keepPage(authHref('users', selected?.id === id ? [] : [u.username])), true)
   }
-  const close = () => navigate(authHref('users'), true)
+  const close = () => navigate(keepPage(authHref('users')), true)
   const done = (m: string) => {
     setCreating(false)
     setAdding(null)

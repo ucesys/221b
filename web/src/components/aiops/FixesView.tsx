@@ -21,6 +21,8 @@ import { ConfirmDialog } from '../ConfirmDialog'
 import { Drawer } from '../Drawer'
 import { errText, Tag } from './parts'
 import { EmptyRow, MycroftPage, MycroftTable } from './MycroftPage'
+import { keepPage, usePagedRows } from '../../lib/usePager'
+import { PagedFoot } from '../Paged'
 
 /** The list's address, where a closed drawer goes back to. */
 const LIST = '#/aiops/mycroft/fixes'
@@ -62,7 +64,7 @@ export const FIX_SORT: SortCol<Fix>[] = [
 /** A fix's id as a link to it, without opening the row's own drawer twice. */
 function FixLink({ id }: { id: string }) {
   return (
-    <a className="rk-link rk-mono" href={fixHref(id)} onClick={(e) => e.stopPropagation()}>
+    <a className="rk-link rk-mono" href={keepPage(fixHref(id))} onClick={(e) => e.stopPropagation()}>
       {id}
     </a>
   )
@@ -117,13 +119,15 @@ export function FixesView({ open, onToast, onCount }: { open: string; onToast?: 
   const rows = fixesShown(list ?? [], show)
   const { sort, onSort, shown } = useSorted('mycroft-fixes', FIX_SORT, rows, { col: 'updated', dir: 'desc' }, now)
   const th = (col: string, label: string) => <SortTh col={col} label={label} sort={sort} onSort={onSort} />
+  // A page at a time; opening a fix and closing it keep the page (owner-31).
+  const paged = usePagedRows(shown, { filters: `${sort.col}:${sort.dir}\n${show}`, selected: open || null, rowKey: (f) => f.id })
   const openOne = list?.find((f) => f.id === open)
   const count = (s: Show) => fixesShown(list ?? [], s).length
   // A change in the drawer: the list takes the fix as the server answered.
   const changed = (f: Fix | null, gone?: string) => {
     if (gone) {
       setList((l) => (l ? l.filter((x) => x.id !== gone) : l))
-      navigate(LIST)
+      navigate(keepPage(LIST))
     } else if (f) setList((l) => (l ? l.map((x) => (x.id === f.id ? f : x)) : l))
     load()
   }
@@ -154,7 +158,7 @@ export function FixesView({ open, onToast, onCount }: { open: string; onToast?: 
         </p>
       )}
       {list && (
-        <MycroftTable label="Fixes" testId="fixes-table">
+        <MycroftTable label="Fixes" testId="fixes-table" foot={<PagedFoot label="Fixes" list={paged} />}>
           <thead>
             <tr>
               {th('id', 'Fix')}
@@ -177,8 +181,8 @@ export function FixesView({ open, onToast, onCount }: { open: string; onToast?: 
                       : 'No active fixes.'}
               </EmptyRow>
             )}
-            {shown.map((f) => (
-              <tr key={f.id} className="cs-row" aria-selected={f.id === open} onClick={() => navigate(fixHref(f.id))} data-testid="fix-row" data-id={f.id}>
+            {paged.rows.map((f) => (
+              <tr key={f.id} className="cs-row" aria-selected={f.id === open} onClick={() => navigate(keepPage(fixHref(f.id)))} data-testid="fix-row" data-id={f.id}>
                 <td>
                   <FixLink id={f.id} />
                 </td>
@@ -194,7 +198,7 @@ export function FixesView({ open, onToast, onCount }: { open: string; onToast?: 
           </tbody>
         </MycroftTable>
       )}
-      {openOne && <FixDrawer key={openOne.id + openOne.updated} f={openOne} may={may} onClose={() => navigate(LIST)} onChanged={changed} onToast={onToast} />}
+      {openOne && <FixDrawer key={openOne.id + openOne.updated} f={openOne} may={may} onClose={() => navigate(keepPage(LIST))} onChanged={changed} onToast={onToast} />}
     </MycroftPage>
   )
 }

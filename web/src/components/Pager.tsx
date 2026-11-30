@@ -1,9 +1,10 @@
+import type { Ref } from 'react'
 import { PAGE_SIZES, parseSize, rangeText } from '../lib/pager'
 import type { Pager as PagerState } from '../lib/usePager'
 import { Select } from './Select'
 
 /** The pager under a table (owner-4): "1–50 of 1,234", first, previous, next and last, and the rows a page holds. */
-export function Pager({ label, total, pager }: { label: string; total: number; pager: PagerState }) {
+export function Pager({ label, total, pager, navRef }: { label: string; total: number; pager: PagerState; navRef?: Ref<HTMLElement> }) {
   const { page, pages, size, setPage, setSize } = pager
   const atStart = page <= 1
   const atEnd = page >= pages
@@ -13,7 +14,7 @@ export function Pager({ label, total, pager }: { label: string; total: number; p
     </button>
   )
   return (
-    <nav className="rk-pager" aria-label={`${label}: pages`} data-testid="pager">
+    <nav ref={navRef} className="rk-pager" aria-label={`${label}: pages`} data-testid="pager">
       <span className="rk-pager-range" aria-live="polite" data-testid="pager-range">
         {rangeText(page, total, size)}
       </span>

@@ -5,6 +5,7 @@ import { Mono } from '../columns/cells'
 import { fmtAge, fmtTs, minutesSince, nWord } from '../lib/format'
 import { listText } from '../lib/rbac'
 import { navigate, withParams } from '../lib/router'
+import { SECOND_PAGE_KEYS } from '../lib/pager'
 import type { ColumnDef, Term } from '../lib/table'
 import { useTable } from '../lib/useTable'
 import { DataTable } from './DataTable'
@@ -349,7 +350,7 @@ export function NetworksTab({ cluster, now, onToast, route }: TabProps) {
           </span>
         </div>
         <DataTable<NodeNetRow>
-          pageKeys={{ page: 'nodepage', size: 'nodesize' }}
+          pageKeys={SECOND_PAGE_KEYS.nodes}
           label="Node addresses"
           rows={nt.shown}
           cols={nt.cols}

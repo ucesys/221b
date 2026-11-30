@@ -10,6 +10,7 @@ import { CopyName } from './CopyName'
 import { HostDialog, type HostStep } from './HostDialog'
 import { CloseIcon } from './Icons'
 import { FactsSection, Section, SSHPolicyNote, useNodeParams } from './NodePanel'
+import { Paged } from './Paged'
 
 interface Props {
   r: NodeRow
@@ -190,24 +191,28 @@ export function HostPanel({ r, now, onClose, onToast }: Props) {
                 {params.fleets.length ? `In ${nWord(params.fleets.length, 'fleet', 'fleets')}: ${params.fleets.join(', ')}` : 'In no fleet: only All nodes reaches it'}
               </p>
               {params.list.length > 0 && (
-                <table className="tb-table" data-testid="node-params">
-                  <thead>
-                    <tr>
-                      <th>Variable</th>
-                      <th>Value</th>
-                      <th>From</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {params.list.map((p) => (
-                      <tr key={p.name}>
-                        <td className="rk-mono">{p.name}</td>
-                        <td className="rk-mono">{p.conflict ? <span style={{ color: 'var(--err)' }}>conflict</span> : p.value}</td>
-                        <td>{p.conflict ? p.conflict.join(' and ') : p.source === 'node' ? 'this host' : p.from}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <Paged label="Variables" rows={params.list} pageKeys={null} filters={r.name}>
+                  {(list) => (
+                    <table className="tb-table" data-testid="node-params">
+                      <thead>
+                        <tr>
+                          <th>Variable</th>
+                          <th>Value</th>
+                          <th>From</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {list.map((p) => (
+                          <tr key={p.name}>
+                            <td className="rk-mono">{p.name}</td>
+                            <td className="rk-mono">{p.conflict ? <span style={{ color: 'var(--err)' }}>conflict</span> : p.value}</td>
+                            <td>{p.conflict ? p.conflict.join(' and ') : p.source === 'node' ? 'this host' : p.from}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </Paged>
               )}
             </Section>
           )}

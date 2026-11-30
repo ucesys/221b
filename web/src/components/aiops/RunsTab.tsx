@@ -15,6 +15,7 @@ import { pathId, runHref, runsHref, scheduleHref } from './jobsRoute'
 import { refLink, RunDetail } from './RunDetail'
 import { runEffort, runEffortRank, runModel, SaidCell, saidText } from './modelEffort'
 import { useRunNames, type RunNames } from './runNames'
+import { keepPage } from '../../lib/usePager'
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -93,7 +94,7 @@ export function runSummary(r: RunBrief): string {
 export function RunsTab({ route, onToast }: { route: Route; onToast?: (msg: string) => void }) {
   const open = pathId(route.path, 'runs')
   const [status, setStatus] = useState('')
-  // Started by is in the address, as the Inbox's filters are (owner-5); the run opened and closed keeps it.
+  // Started by is in the address, as the Inbox's filters are (owner-5); the run opened and closed keeps it, and the page (owner-31).
   const startedBy = STARTED_BY.some(([v]) => v && v === route.params.get('by')) ? (route.params.get('by') ?? '') : ''
   const keep = startedBy ? `?by=${startedBy}` : ''
   const [runs, setRuns] = useState<RunBrief[] | null>(null)
@@ -175,7 +176,7 @@ export function RunsTab({ route, onToast }: { route: Route; onToast?: (msg: stri
               sort={table.sort}
               onSort={table.onSort}
               selected={open}
-              onOpen={(id) => navigate(runHref(id) + keep)}
+              onOpen={(id) => navigate(keepPage(runHref(id) + keep))}
               now={now}
               empty="No run matches."
               rowAttr="run"
@@ -192,7 +193,7 @@ export function RunsTab({ route, onToast }: { route: Route; onToast?: (msg: stri
         </>
       )}
       {open && (
-        <Drawer label="Run" kicker="Run" title={runs?.find((r) => r.id === open)?.label ?? open} facts={open} onClose={() => navigate(runsHref + keep)} width={860} copy={false} testId="run-drawer">
+        <Drawer label="Run" kicker="Run" title={runs?.find((r) => r.id === open)?.label ?? open} facts={open} onClose={() => navigate(keepPage(runsHref + keep))} width={860} copy={false} testId="run-drawer">
           <RunDetail id={open} onToast={onToast} />
         </Drawer>
       )}

@@ -13,6 +13,7 @@ import { ToolsButton } from './toolbox/ToolsMenu'
 import { CopyName } from './CopyName'
 import { AskSherlock } from './Sherlock'
 import { YamlView } from './YamlView'
+import { Paged } from './Paged'
 
 interface Props {
   r: NodeRow
@@ -439,24 +440,28 @@ function KubeNodePanel({ r, metrics, metricsNote, uptimeNote, now, onClose, onTo
               {params.list.length === 0 ? (
                 <p style={{ margin: 0, fontSize: 12, color: 'var(--fg3)' }}>No variables reach this node yet.</p>
               ) : (
-                <table className="tb-table" data-testid="node-params">
-                  <thead>
-                    <tr>
-                      <th>Variable</th>
-                      <th>Value</th>
-                      <th>From</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {params.list.map((p) => (
-                      <tr key={p.name}>
-                        <td className="rk-mono">{p.name}</td>
-                        <td className="rk-mono">{p.conflict ? <span style={{ color: 'var(--err)' }}>conflict</span> : p.value}</td>
-                        <td>{p.conflict ? p.conflict.join(' and ') : p.source === 'node' ? 'this node' : p.from}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <Paged label="Variables" rows={params.list} pageKeys={null} filters={r.name}>
+                  {(list) => (
+                    <table className="tb-table" data-testid="node-params">
+                      <thead>
+                        <tr>
+                          <th>Variable</th>
+                          <th>Value</th>
+                          <th>From</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {list.map((p) => (
+                          <tr key={p.name}>
+                            <td className="rk-mono">{p.name}</td>
+                            <td className="rk-mono">{p.conflict ? <span style={{ color: 'var(--err)' }}>conflict</span> : p.value}</td>
+                            <td>{p.conflict ? p.conflict.join(' and ') : p.source === 'node' ? 'this node' : p.from}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </Paged>
               )}
             </Section>
           )}

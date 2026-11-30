@@ -17,6 +17,7 @@ import { SearchBox } from './SearchBox'
 import { SecretData, SecretDelete } from './SecretData'
 import { ScrollBox, Table, TR } from './Table'
 import { YamlView } from './YamlView'
+import { Paged } from './Paged'
 
 interface Props {
   /** The kind as the rows carry it: "Deployment". */
@@ -194,18 +195,22 @@ export function ObjectPanel({ kind, namespace: ns, name, row, gone, cluster, now
               ) : d.keys.length === 0 ? (
                 <p style={{ margin: 0, padding: '0 16px 12px', fontSize: 12.5, color: 'var(--fg3)' }}>No data.</p>
               ) : (
-                <ScrollBox label="Keys">
-                  <Table label="Keys" template="minmax(200px, 1fr) 110px" minWidth={310} cols={[{ label: 'Key' }, { label: 'Size', right: true }]}>
-                    {d.keys.map((k) => (
-                      <TR key={k.key}>
-                        <span className="rk-mono" style={{ fontSize: 12 }}>
-                          {k.key}
-                        </span>
-                        <span className="rk-r rk-num">{fBytes(k.bytes)}</span>
-                      </TR>
-                    ))}
-                  </Table>
-                </ScrollBox>
+                <Paged label="Keys" rows={d.keys} pageKeys={null} filters={`${kind}/${ns}/${name}`}>
+                  {(keys) => (
+                    <ScrollBox label="Keys">
+                      <Table label="Keys" template="minmax(200px, 1fr) 110px" minWidth={310} cols={[{ label: 'Key' }, { label: 'Size', right: true }]}>
+                        {keys.map((k) => (
+                          <TR key={k.key}>
+                            <span className="rk-mono" style={{ fontSize: 12 }}>
+                              {k.key}
+                            </span>
+                            <span className="rk-r rk-num">{fBytes(k.bytes)}</span>
+                          </TR>
+                        ))}
+                      </Table>
+                    </ScrollBox>
+                  )}
+                </Paged>
               )}
               {kind !== 'Secret' && (
                 <p style={{ margin: 0, padding: '0 16px 12px', fontSize: 11.5, color: 'var(--fg3)' }} data-testid="keys-note">

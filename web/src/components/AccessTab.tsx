@@ -35,6 +35,7 @@ import {
   type ReviewItem,
 } from '../lib/rbac'
 import { href, navigate, withParams } from '../lib/router'
+import { SECOND_PAGE_KEYS } from '../lib/pager'
 import { useTable } from '../lib/useTable'
 import { DataTable } from './DataTable'
 import { ExportMenu } from './ExportMenu'
@@ -423,6 +424,7 @@ function WhoCanCard({
           now={now}
           empty=""
           rowAttr="who"
+          pageKeys={SECOND_PAGE_KEYS.who}
         />
       )}
     </section>

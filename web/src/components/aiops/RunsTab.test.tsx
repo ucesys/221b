@@ -121,6 +121,11 @@ describe('AIOps › Runs', () => {
       fireEvent.change(screen.getByTestId('runs-status'), { target: { value: 'failed' } })
       await waitFor(() => expect(screen.getByTestId('pager-range').textContent).toBe('1–50 of 120'))
       expect(window.location.hash).toBe('#/aiops/jobs/runs')
+      // Opening a run keeps the page (owner-31).
+      fireEvent.click(screen.getByTestId('pager-next'))
+      expect(window.location.hash).toBe('#/aiops/jobs/runs?page=2')
+      fireEvent.click(screen.getAllByTestId('run-row')[0]!)
+      expect(window.location.hash).toBe('#/aiops/jobs/runs/run-50?page=2')
     } finally {
       window.history.replaceState(null, '', '#/')
       setRouteForTests('#/')

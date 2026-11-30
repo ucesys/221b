@@ -27,6 +27,8 @@ import { fmtTs } from '../lib/format'
 import { CertificateResult, PinnedCertNote } from './CertificateTrust'
 import { ConfirmDialog } from './ConfirmDialog'
 import { Drawer } from './Drawer'
+import { usePagedRows } from '../lib/usePager'
+import { PagedFoot } from './Paged'
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -64,6 +66,7 @@ export function CredentialsSettings({ onToast }: { onToast?: (msg: string) => vo
   }, [])
   useEffect(() => load(), [load])
   const list = view?.credentials ?? []
+  const paged = usePagedRows(list) // owner-31
   const soon = expiringSoon(list)
   const mayEdit = !!view?.mayEdit
   const retest = async (c: Credential) => {
@@ -135,7 +138,7 @@ export function CredentialsSettings({ onToast }: { onToast?: (msg: string) => vo
               </tr>
             </thead>
             <tbody>
-              {list.map((c) => {
+              {paged.rows.map((c) => {
                 const exp = expiryText(c.expires)
                 return (
                   <tr key={c.id} data-testid="credential-row" data-credential={c.name}>
@@ -195,6 +198,7 @@ export function CredentialsSettings({ onToast }: { onToast?: (msg: string) => vo
           </table>
         </div>
       )}
+      <PagedFoot label="Credentials" list={paged} />
       {mayEdit && (
         <button className="rk-btn" data-primary="true" style={{ alignSelf: 'flex-start' }} onClick={() => setEditing({})} data-testid="credential-add">
           Add credential

@@ -337,6 +337,20 @@ describe('AIOps › Jobs', () => {
     expect((await screen.findByTestId('run-report')).textContent).toContain('All fine.')
     expect(screen.getByTestId('run-cost').textContent).toBe('$0.42')
   })
+
+  it('lists every run kept of a job, 50 a page, read in the server’s pages (owner-31)', async () => {
+    const all = Array.from({ length: 620 }, (_, i): api.RunBrief => ({ ...audit.last!, id: `run-${i}` }))
+    vi.mocked(api.fetchJobRuns).mockImplementation((_id, limit = 20, offset = 0) => Promise.resolve({ runs: all.slice(offset, offset + limit), total: all.length }))
+    render(<JobsTab route={route('nightly-audit')} />)
+    fireEvent.click(await screen.findByTestId('job-tab-history'))
+    expect(await screen.findAllByTestId('job-history-row')).toHaveLength(50)
+    expect(vi.mocked(api.fetchJobRuns).mock.calls).toEqual([
+      ['nightly-audit', 500, 0],
+      ['nightly-audit', 500, 500],
+    ])
+    fireEvent.click(screen.getByTestId('pager-last'))
+    expect(screen.getAllByTestId('job-history-row')).toHaveLength(20)
+  })
 })
 
 // --- Owner's feedback on Cases (Phase 12, wave 6c) ---

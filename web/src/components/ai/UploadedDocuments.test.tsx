@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { UploadItem, UploadsView } from '../../api/knowledge'
-import { UPLOAD_ROWS, UploadedDocuments, uploadsShown } from './UploadedDocuments'
+import { UploadedDocuments, uploadsShown } from './UploadedDocuments'
 
 // Administration › AI › Knowledge › Uploaded documents (0.12.1): notes and documents
 // from both built-in sources of uploads, in two tabs.
@@ -63,16 +63,16 @@ describe('Administration › AI › Knowledge › Uploaded documents', () => {
     expect(within(docs[0]!).getByTestId('uploads-state').textContent).toBe('Error: it is not a Word document')
   })
 
-  it('filters by title or who added it, and shows 25 rows until Show more', async () => {
-    const many = Array.from({ length: 30 }, (_, i) => item({ id: `note n${i}.md`, title: `Note ${i}`, by: i % 2 ? 'Ann' : 'Bob', at: `2026-11-01T00:00:${String(i).padStart(2, '0')}Z` }))
+  it('filters by title or who added it, and shows 50 rows a page (owner-31)', async () => {
+    const many = Array.from({ length: 60 }, (_, i) => item({ id: `note n${i}.md`, title: `Note ${i}`, by: i % 2 ? 'Ann' : 'Bob', at: `2026-11-01T00:00:${String(i).padStart(2, '0')}Z` }))
     stub({ uploads: () => view({ items: many }) })
     render(<UploadedDocuments />)
-    expect(await screen.findAllByTestId('uploads-row')).toHaveLength(UPLOAD_ROWS)
-    fireEvent.click(screen.getByTestId('uploads-more'))
-    expect(screen.getAllByTestId('uploads-row')).toHaveLength(30)
-    expect(screen.queryByTestId('uploads-more')).toBeNull()
+    expect(await screen.findAllByTestId('uploads-row')).toHaveLength(50)
+    fireEvent.click(screen.getByTestId('pager-next'))
+    expect(screen.getAllByTestId('uploads-row')).toHaveLength(10)
     fireEvent.change(screen.getByTestId('uploads-filter'), { target: { value: 'ann' } })
-    expect(screen.getAllByTestId('uploads-row')).toHaveLength(15)
+    expect(screen.getAllByTestId('uploads-row')).toHaveLength(30)
+    expect(screen.queryByTestId('pager')).toBeNull()
     fireEvent.change(screen.getByTestId('uploads-filter'), { target: { value: 'note 29' } })
     expect(screen.getAllByTestId('uploads-row').map((r) => r.dataset.id)).toEqual(['note n29.md'])
     fireEvent.change(screen.getByTestId('uploads-filter'), { target: { value: 'nothing' } })

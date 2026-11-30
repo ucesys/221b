@@ -13,6 +13,7 @@ import { YamlView } from './YamlView'
 import { ToolsButton } from './toolbox/ToolsMenu'
 import { objectLink, peekLink } from '../lib/peek'
 import { podQuestion } from '../lib/sherlock'
+import { Paged } from './Paged'
 
 interface Props {
   podKey: string
@@ -456,55 +457,59 @@ export function PodPanel({ podKey, row, gone, cluster, now, onClose, onToast }: 
               {c.env.length === 0 && c.envFrom.length === 0 ? (
                 <p style={{ margin: 0, padding: '0 16px 12px', fontSize: 12.5, color: 'var(--fg3)' }}>No environment variables set by the pod.</p>
               ) : (
-                <ScrollBox label={`Environment of ${c.name}`}>
-                  <Table label={`Environment of ${c.name}`} template="minmax(180px, 1fr) minmax(260px, 2fr)" minWidth={440} cols={[{ label: 'Name' }, { label: 'Value' }]}>
-                    {c.env.map((e) => (
-                      <TR key={e.name}>
-                        <span className="rk-mono" style={{ fontSize: 12 }}>
-                          {e.name}
-                        </span>
-                        <span>
-                          {e.source === 'Secret' ? (
-                            <span className="rk-chip" title="Taken from a Secret; 221B never shows Secret values (X-01)">
-                              from Secret <em>{e.from}</em> key <em>{e.key}</em>
-                              {e.optional ? ' (optional)' : ''}
-                            </span>
-                          ) : e.source === 'ConfigMap' ? (
-                            <span className="rk-chip">
-                              from ConfigMap <em>{e.from}</em> key <em>{e.key}</em>
-                              {e.optional ? ' (optional)' : ''}
-                            </span>
-                          ) : e.source === 'field' ? (
-                            <span className="rk-chip">
-                              field <em>{e.from}</em>
-                            </span>
-                          ) : e.source === 'resource' ? (
-                            <span className="rk-chip">
-                              resource <em>{e.from}</em>
-                            </span>
-                          ) : (
+                <Paged label={`Environment of ${c.name}`} rows={c.env} pageKeys={null} filters={c.name}>
+                  {(env) => (
+                    <ScrollBox label={`Environment of ${c.name}`}>
+                      <Table label={`Environment of ${c.name}`} template="minmax(180px, 1fr) minmax(260px, 2fr)" minWidth={440} cols={[{ label: 'Name' }, { label: 'Value' }]}>
+                        {env.map((e) => (
+                          <TR key={e.name}>
                             <span className="rk-mono" style={{ fontSize: 12 }}>
-                              {e.value ?? ''}
+                              {e.name}
                             </span>
-                          )}
-                        </span>
-                      </TR>
-                    ))}
-                    {c.envFrom.map((f, i) => (
-                      <TR key={'from' + i}>
-                        <span className="rk-mono" style={{ fontSize: 12, color: 'var(--fg3)' }}>
-                          {f.prefix ? f.prefix + '*' : 'every key'}
-                        </span>
-                        <span>
-                          <span className="rk-chip" title={f.source === 'Secret' ? 'Every key of the Secret becomes a variable; values are never shown' : 'Every key of the ConfigMap becomes a variable'}>
-                            all keys of {f.source} <em>{f.name}</em>
-                            {f.optional ? ' (optional)' : ''}
-                          </span>
-                        </span>
-                      </TR>
-                    ))}
-                  </Table>
-                </ScrollBox>
+                            <span>
+                              {e.source === 'Secret' ? (
+                                <span className="rk-chip" title="Taken from a Secret; 221B never shows Secret values (X-01)">
+                                  from Secret <em>{e.from}</em> key <em>{e.key}</em>
+                                  {e.optional ? ' (optional)' : ''}
+                                </span>
+                              ) : e.source === 'ConfigMap' ? (
+                                <span className="rk-chip">
+                                  from ConfigMap <em>{e.from}</em> key <em>{e.key}</em>
+                                  {e.optional ? ' (optional)' : ''}
+                                </span>
+                              ) : e.source === 'field' ? (
+                                <span className="rk-chip">
+                                  field <em>{e.from}</em>
+                                </span>
+                              ) : e.source === 'resource' ? (
+                                <span className="rk-chip">
+                                  resource <em>{e.from}</em>
+                                </span>
+                              ) : (
+                                <span className="rk-mono" style={{ fontSize: 12 }}>
+                                  {e.value ?? ''}
+                                </span>
+                              )}
+                            </span>
+                          </TR>
+                        ))}
+                        {c.envFrom.map((f, i) => (
+                          <TR key={'from' + i}>
+                            <span className="rk-mono" style={{ fontSize: 12, color: 'var(--fg3)' }}>
+                              {f.prefix ? f.prefix + '*' : 'every key'}
+                            </span>
+                            <span>
+                              <span className="rk-chip" title={f.source === 'Secret' ? 'Every key of the Secret becomes a variable; values are never shown' : 'Every key of the ConfigMap becomes a variable'}>
+                                all keys of {f.source} <em>{f.name}</em>
+                                {f.optional ? ' (optional)' : ''}
+                              </span>
+                            </span>
+                          </TR>
+                        ))}
+                      </Table>
+                    </ScrollBox>
+                  )}
+                </Paged>
               )}
             </Card>
           ))}

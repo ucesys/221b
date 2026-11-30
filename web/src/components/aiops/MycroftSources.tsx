@@ -55,6 +55,7 @@ import {
   sourceHref,
   type ItemDetail,
   type ItemsPage,
+  type ItemsQuery,
   type ItemStateName,
   type PageBrief,
   type PageRequestResult,
@@ -64,18 +65,32 @@ import {
   type TrustLevel,
 } from '../../api/knowledge'
 import { fmtTs, nWord } from '../../lib/format'
-import { aiHref, aiopsHref, navigate } from '../../lib/router'
+import { aiHref, aiopsHref, navigate, useRoute } from '../../lib/router'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { Drawer } from '../Drawer'
 import { Select } from '../Select'
 import { RemoveUploadDialog } from '../ai/UploadedDocuments'
 import { EmptyRow, MycroftPage, MycroftTable } from './MycroftPage'
 import { PageLinks, SourceImpact } from './SourceImpact'
+import { readAllPages } from '../../api/paging'
+import { DEFAULT_PAGE_KEYS, type PageSize } from '../../lib/pager'
+import { filterSignature, keepPage, usePagedRows, usePager } from '../../lib/usePager'
+import { PagedFoot } from '../Paged'
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
-/** How many items a page of the list holds. */
-export const ITEMS_PAGE = 50
+/** The most items one read of the list answers (the server's MaxItemsLimit). */
+const ITEMS_READ = 200
+
+/** A page of a source's items, or with All every item, read in the server's pages. */
+async function readItems(q: ItemsQuery, start: number, size: PageSize): Promise<ItemsPage> {
+  if (size !== 'all') return fetchItems({ ...q, offset: start, limit: size })
+  const { first, rows } = await readAllPages(
+    (offset) => fetchItems({ ...q, offset, limit: ITEMS_READ }),
+    (p) => p.items,
+  )
+  return { ...first, items: rows }
+}
 
 /** The states the filter offers, in order. */
 const STATES: ItemStateName[] = ['read', 'reading', 'error', 'skipped', 'excluded', 'live']
@@ -218,6 +233,10 @@ function SourceList(): JSX.Element {
       stop = true
     }
   }, [])
+  const words = typed.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const all = data?.sources ?? []
+  const rows = all.filter((x) => words.every((w) => `${x.name} ${sourceKindText(x.kind)}`.toLowerCase().includes(w)))
+  const paged = usePagedRows(rows, { filters: typed })
   const lead = <Lead text={LIST_LEAD} settings={!!data?.mayExclude} />
   if (denied)
     return (
@@ -227,9 +246,6 @@ function SourceList(): JSX.Element {
         </p>
       </MycroftPage>
     )
-  const words = typed.trim().toLowerCase().split(/\s+/).filter(Boolean)
-  const all = data?.sources ?? []
-  const rows = all.filter((x) => words.every((w) => `${x.name} ${sourceKindText(x.kind)}`.toLowerCase().includes(w)))
   return (
     <MycroftPage
       testId="mycroft-sources"
@@ -247,7 +263,7 @@ function SourceList(): JSX.Element {
           {error}
         </p>
       )}
-      <MycroftTable label="Sources" testId="sources-table">
+      <MycroftTable label="Sources" testId="sources-table" foot={<PagedFoot label="Sources" list={paged} />}>
         <thead>
           <tr>
             <th>Source</th>
@@ -264,7 +280,7 @@ function SourceList(): JSX.Element {
               {all.length > 0 ? 'No source matches these words.' : 'No sources yet.'}
             </EmptyRow>
           )}
-          {rows.map((x) => {
+          {paged.rows.map((x) => {
             const items = itemsText(x)
             return (
               <tr key={x.id} data-testid="sources-row" data-id={x.id}>
@@ -299,7 +315,7 @@ function SourceList(): JSX.Element {
 
 /**
  * The items of the source opened: paged on the server, with its search and
- * filters. An item the address names (a failed page request's, owner-38)
+ * filters, by the shared pager (owner-31). An item the address names (a failed page request's, owner-38)
  * opens its details, on whatever page of the list it is.
  */
 function SourceItems({ source, item, onToast }: { source: string; item: string; onToast?: (msg: string) => void }): JSX.Element {
@@ -307,7 +323,6 @@ function SourceItems({ source, item, onToast }: { source: string; item: string; 
   const [state, setState] = useState('')
   const [typed, setTyped] = useState('')
   const [q, setQ] = useState('')
-  const [offset, setOffset] = useState(0)
   const [data, setData] = useState<ItemsPage | null>(null)
   const [error, setError] = useState('')
   const [denied, setDenied] = useState(false)
@@ -319,15 +334,17 @@ function SourceItems({ source, item, onToast }: { source: string; item: string; 
   const [notice, setNotice] = useState('')
   // The words are sent once typing pauses.
   useEffect(() => {
-    const t = setTimeout(() => {
-      setQ(typed.trim())
-      setOffset(0)
-    }, 300)
+    const t = setTimeout(() => setQ(typed.trim()), 300)
     return () => clearTimeout(t)
   }, [typed])
+  // Until the first answer how many there are is not known: the page the address asks for is the one read.
+  const route = useRoute()
+  const pager = usePager(data?.total ?? Infinity, DEFAULT_PAGE_KEYS, `${filterSignature(route.params, DEFAULT_PAGE_KEYS, null)}\n${type}\n${state}\n${q}`)
+  const { size } = pager
+  const start = pager.range[0]
   useEffect(() => {
     let stop = false
-    fetchItems({ source, type, state, q, offset, limit: ITEMS_PAGE }).then(
+    readItems({ source, type, state, q }, start, size).then(
       (r) => {
         if (stop) return
         setData(r)
@@ -342,7 +359,7 @@ function SourceItems({ source, item, onToast }: { source: string; item: string; 
     return () => {
       stop = true
     }
-  }, [source, type, state, q, offset, tick])
+  }, [source, type, state, q, start, size, tick])
   // The item the address names, or that it is not there any more.
   const [linked, setLinked] = useState<{ id: string; item?: SourceItem; error?: string } | null>(null)
   useEffect(() => {
@@ -358,10 +375,6 @@ function SourceItems({ source, item, onToast }: { source: string; item: string; 
   }, [source, item])
   const asked = item && linked?.id === item ? linked : null
   const reload = () => setTick((t) => t + 1)
-  const pick = (set: (v: string) => void) => (v: string) => {
-    set(v)
-    setOffset(0)
-  }
   const include = async (it: SourceItem) => {
     const ex = it.exclusion
     if (!ex) return
@@ -425,8 +438,8 @@ function SourceItems({ source, item, onToast }: { source: string; item: string; 
       lead={lead}
       filter={
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <Select label="Type" value={type} options={[['', 'Every type'], ...(Object.entries(ITEM_TYPE_LABEL) as [string, string][])]} onChange={pick(setType)} testId="sources-filter-type" />
-          <Select label="State" value={state} options={[['', 'Every state'], ...STATES.map((s): [string, string] => [s, s === 'live' ? 'Live' : ITEM_STATE_LABEL[s]])]} onChange={pick(setState)} testId="sources-filter-state" />
+          <Select label="Type" value={type} options={[['', 'Every type'], ...(Object.entries(ITEM_TYPE_LABEL) as [string, string][])]} onChange={setType} testId="sources-filter-type" />
+          <Select label="State" value={state} options={[['', 'Every state'], ...STATES.map((s): [string, string] => [s, s === 'live' ? 'Live' : ITEM_STATE_LABEL[s]])]} onChange={setState} testId="sources-filter-state" />
         </div>
       }
       tools={
@@ -457,7 +470,7 @@ function SourceItems({ source, item, onToast }: { source: string; item: string; 
           Excluded items are not read by any sync, and the web crawler does not follow links found only on them. Include again takes effect at the next sync of the source, or its Run now in AIOps › Jobs.
         </p>
       )}
-      <MycroftTable label="Items" testId="sources-items-table">
+      <MycroftTable label="Items" testId="sources-items-table" foot={data && <PagedFoot label="Items" list={{ pager, total }} />}>
         <thead>
           <tr>
             <th>Title</th>
@@ -529,25 +542,16 @@ function SourceItems({ source, item, onToast }: { source: string; item: string; 
           ))}
         </tbody>
       </MycroftTable>
-      {data && total > 0 && (
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }} data-testid="sources-paging">
-          <span className="rk-fhint" data-testid="sources-count">
-            {offset + 1}–{offset + items.length} of {total}
-          </span>
-          <span className="cs-grow" />
-          <button className="rk-btn" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - ITEMS_PAGE))} data-testid="sources-prev">
-            Previous
-          </button>
-          <button className="rk-btn" disabled={offset + items.length >= total} onClick={() => setOffset(offset + ITEMS_PAGE)} data-testid="sources-next">
-            Next
-          </button>
-        </div>
+      {data && size === 'all' && items.length < total && (
+        <p className="rk-fhint" style={{ margin: 0 }} data-testid="sources-first">
+          The first {items.length} of {total} items: search, or choose fewer a page to reach the others.
+        </p>
       )}
       {/* Writing a page from an item is an Admin's as a SuperAdmin's (KN-59, WritePage's MayAdd), as removing one is: whoever sees the items (web-api#3). */}
       {open ? (
         <ItemDrawer it={open} mayWrite={!!data?.mayRemove} onClose={() => setOpen(null)} />
       ) : (
-        asked?.item && <ItemDrawer key={asked.id} it={asked.item} mayWrite={!!data?.mayRemove} onClose={() => navigate(aiopsHref('mycroft', ['sources', source]), true)} />
+        asked?.item && <ItemDrawer key={asked.id} it={asked.item} mayWrite={!!data?.mayRemove} onClose={() => navigate(keepPage(aiopsHref('mycroft', ['sources', source])), true)} />
       )}
       {excluding && (
         <ExcludeDialog

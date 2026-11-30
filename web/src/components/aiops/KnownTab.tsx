@@ -22,6 +22,8 @@ import { useAllKnown } from './count'
 import { errText, firstLine, KNOWN_STATUS, knownTone, Tag, who } from './parts'
 import { SERVICES } from './parts'
 import { EmptyRow, MycroftPage, MycroftTable } from './MycroftPage'
+import { keepPage, usePagedRows } from '../../lib/usePager'
+import { PagedFoot } from '../Paged'
 
 type Show = 'open' | 'resolved' | 'drafts' | 'inactive' | 'all'
 
@@ -49,8 +51,10 @@ export function KnownTab({ route, access, onToast }: { route: Route; access: Cas
   const show: Show = p === 'resolved' || p === 'drafts' || p === 'inactive' || p === 'all' ? p : 'open'
   const id = route.path[1] ?? ''
   const [now] = useState(() => Date.now())
-  const { sort, onSort, shown: rows } = useSorted('mycroft-known', KNOWN_SORT, knownShown(known.value ?? [], show), { col: 'updated', dir: 'desc' }, now)
+  const { sort, onSort, shown } = useSorted('mycroft-known', KNOWN_SORT, knownShown(known.value ?? [], show), { col: 'updated', dir: 'desc' }, now)
   const th = (col: string, label: string) => <SortTh col={col} label={label} sort={sort} onSort={onSort} />
+  // Show is in the address; opening one and closing it keep the page (owner-31).
+  const list = usePagedRows(shown, { filters: `${sort.col}:${sort.dir}`, selected: id || null, rowKey: (k) => k.id })
   const svc = (s: string) => services.value?.find((x) => x.id === s)?.name ?? s
   const from = Number(route.params.get('from') ?? '') || 0
   return (
@@ -75,7 +79,7 @@ export function KnownTab({ route, access, onToast }: { route: Route; access: Cas
       }
     >
       {known.error && <p className="tb-err">{known.error}</p>}
-      <MycroftTable label="Known issues" testId="known-table">
+      <MycroftTable label="Known issues" testId="known-table" foot={<PagedFoot label="Known issues" list={list} />}>
         <thead>
           <tr>
             {th('id', 'Known issue')}
@@ -90,15 +94,15 @@ export function KnownTab({ route, access, onToast }: { route: Route; access: Cas
           </tr>
         </thead>
         <tbody>
-          {known.value !== null && rows.length === 0 && (
+          {known.value !== null && shown.length === 0 && (
             <EmptyRow cols={9}>
               {show === 'drafts' ? 'No proposed known issue waits.' : show === 'resolved' ? 'Nothing resolved yet.' : show === 'inactive' ? 'No inactive known issue.' : show === 'all' ? 'No known issues yet.' : 'No known issue is open.'}
             </EmptyRow>
           )}
-          {rows.map((k) => (
-            <tr key={k.id} className="cs-row" aria-selected={id === k.id} onClick={() => navigate(aiopsHref('known', [k.id], show === 'open' ? {} : { show }))} data-testid={`known-row-${k.id}`}>
+          {list.rows.map((k) => (
+            <tr key={k.id} className="cs-row" aria-selected={id === k.id} onClick={() => navigate(keepPage(aiopsHref('known', [k.id], show === 'open' ? {} : { show })))} data-testid={`known-row-${k.id}`}>
               <td className="rk-mono">
-                <a href={aiopsHref('known', [k.id])} onClick={(e) => e.stopPropagation()}>
+                <a href={keepPage(aiopsHref('known', [k.id], show === 'open' ? {} : { show }))} onClick={(e) => e.stopPropagation()}>
                   {k.id}
                 </a>
               </td>
@@ -142,7 +146,7 @@ export function KnownTab({ route, access, onToast }: { route: Route; access: Cas
           id={id}
           from={from}
           operator={access.operator}
-          onClose={() => navigate(aiopsHref('known', [], show === 'open' ? {} : { show }))}
+          onClose={() => navigate(keepPage(aiopsHref('known', [], show === 'open' ? {} : { show })))}
           onSaved={(k, created) => {
             known.reload()
             if (created) navigate(aiopsHref('known', [k.id]), true)

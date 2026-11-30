@@ -4,6 +4,8 @@ import { fMem, fmtTs } from '../lib/format'
 import type { AdminProps } from './AdminPage'
 import { jobHref } from './aiops/jobsRoute'
 import { Select } from './Select'
+import { usePagedRows } from '../lib/usePager'
+import { PagedFoot } from './Paged'
 
 /** The Backup to S3 job in AIOps › Jobs, where the schedule is set since 0.14.0 (owner-2). */
 export const BACKUP_JOB_HREF = jobHref('backup-s3')
@@ -87,6 +89,7 @@ export function AdminBackupS3({ onToast, onRestore }: Pick<AdminProps, 'onToast'
   const [steps, setSteps] = useState<S3Step[] | null>(null)
   const [list, setList] = useState<S3Backup[] | null>(null)
   const [listErr, setListErr] = useState('')
+  const listed = usePagedRows(list ?? []) // owner-31
 
   const load = async () => {
     try {
@@ -393,7 +396,7 @@ export function AdminBackupS3({ onToast, onRestore }: Pick<AdminProps, 'onToast'
               </tr>
             </thead>
             <tbody>
-              {list.map((b) => (
+              {listed.rows.map((b) => (
                 <tr key={b.key} style={{ borderTop: '1px solid var(--line)' }}>
                   <td style={{ padding: '4px 8px' }}>{fmtTs(b.taken)}</td>
                   <td style={{ padding: '4px 8px' }} className="rk-mono">
@@ -411,6 +414,7 @@ export function AdminBackupS3({ onToast, onRestore }: Pick<AdminProps, 'onToast'
             </tbody>
           </table>
         )}
+        <PagedFoot label="Backups in the bucket" list={listed} />
       </Row>
 
       {err && (

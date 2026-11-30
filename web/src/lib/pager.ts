@@ -21,6 +21,25 @@ export interface PageKeys {
 
 export const DEFAULT_PAGE_KEYS: PageKeys = { page: 'page', size: 'size' }
 
+/**
+ * The keys of a page's second table, by what it lists. A page with two
+ * tables gives the second one's here, so paging one is not taken for a
+ * filter of the other (filterSignature).
+ */
+export const SECOND_PAGE_KEYS = {
+  /** Networks' nodes, under its routes. */
+  nodes: { page: 'nodepage', size: 'nodesize' },
+  /** Administration › Sessions' open sessions, over its history. */
+  live: { page: 'livepage', size: 'livesize' },
+  /** Access' Who can, over its bindings and roles. */
+  who: { page: 'whopage', size: 'whosize' },
+  /** The second of two Policies tables on one page. */
+  policies: { page: 'nextpage', size: 'nextsize' },
+} satisfies Record<string, PageKeys>
+
+/** Every address key a pager may hold, but those of a page that names its own because it uses `page` for something else. */
+export const PAGER_KEYS: ReadonlySet<string> = new Set([DEFAULT_PAGE_KEYS, ...Object.values(SECOND_PAGE_KEYS)].flatMap((k) => [k.page, k.size]))
+
 /** A size from the address: one of the sizes, else the default. */
 export function parseSize(v: string | null | undefined): PageSize {
   if (v === 'all') return 'all'

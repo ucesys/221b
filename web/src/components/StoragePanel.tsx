@@ -13,6 +13,7 @@ import { useSherlockApi } from './Sherlock'
 import { ToolsButton } from './toolbox/ToolsMenu'
 import { useWatsonApi } from './Watson'
 import { YamlView } from './YamlView'
+import { Paged } from './Paged'
 
 export type StorageTarget = { kind: 'claim'; namespace: string; name: string } | { kind: 'volume'; name: string }
 
@@ -125,35 +126,39 @@ export function EventsTable({ events, now }: { events: StorageEvent[]; now: numb
   if (!events.length) return <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>No events: Kubernetes keeps them for an hour.</p>
   return (
     <div style={{ overflowX: 'auto' }}>
-      <table className="rk-st-ev" aria-label="Events about this claim and its pods" data-testid="storage-events">
-        <thead>
-          <tr>
-            <th>Reason</th>
-            <th>Message</th>
-            <th className="rk-r">Count</th>
-            <th className="rk-r">First seen</th>
-            <th className="rk-r">Last seen</th>
-            <th>Reported by</th>
-          </tr>
-        </thead>
-        <tbody>
-          {events.map((e, i) => (
-            <tr key={i} data-reason={e.reason}>
-              <td>
-                <span className="rk-st-rsn" data-tone={e.tone === 'warn' ? undefined : e.tone}>
-                  {e.reason}
-                </span>
-                {e.pod && <span className="rk-dim"> pod {e.pod}</span>}
-              </td>
-              <td>{e.message}</td>
-              <td className="rk-r rk-num">×{e.count}</td>
-              <td className="rk-r rk-num">{agoText(e.first, now)}</td>
-              <td className="rk-r rk-num">{agoText(e.last, now)}</td>
-              <td className="rk-mono">{e.reportedBy}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <Paged label="Events about this claim and its pods" rows={events} pageKeys={null}>
+        {(shown) => (
+          <table className="rk-st-ev" aria-label="Events about this claim and its pods" data-testid="storage-events">
+            <thead>
+              <tr>
+                <th>Reason</th>
+                <th>Message</th>
+                <th className="rk-r">Count</th>
+                <th className="rk-r">First seen</th>
+                <th className="rk-r">Last seen</th>
+                <th>Reported by</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((e, i) => (
+                <tr key={i} data-reason={e.reason}>
+                  <td>
+                    <span className="rk-st-rsn" data-tone={e.tone === 'warn' ? undefined : e.tone}>
+                      {e.reason}
+                    </span>
+                    {e.pod && <span className="rk-dim"> pod {e.pod}</span>}
+                  </td>
+                  <td>{e.message}</td>
+                  <td className="rk-r rk-num">×{e.count}</td>
+                  <td className="rk-r rk-num">{agoText(e.first, now)}</td>
+                  <td className="rk-r rk-num">{agoText(e.last, now)}</td>
+                  <td className="rk-mono">{e.reportedBy}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Paged>
     </div>
   )
 }
@@ -482,56 +487,60 @@ export function StoragePanel({ target, clusterId, now, onClose, onToast }: Props
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {pods.length === 0 && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>No pod mounts this claim.</p>}
           {pods.length > 0 && (
-            <table className="rk-st-ev" aria-label="Pods that mount the claim" data-testid="storage-pods">
-              <thead>
-                <tr>
-                  <th>Pod</th>
-                  <th>Mount</th>
-                  <th>Status</th>
-                  <th>Node</th>
-                </tr>
-              </thead>
-              <tbody>
-                {pods.map((x) => (
-                  <tr key={x.name}>
-                    <td>
-                      <a className="rk-mono rk-st-a" {...peekLink({ kind: 'pod', namespace: ns, name: x.name })}>
-                        {x.name}
-                      </a>
-                    </td>
-                    <td>
-                      {x.mountPath && <span className="rk-mono">{x.mountPath}</span>}
-                      {x.mountPath && ' · '}
-                      {x.readOnly ? 'read-only' : 'read-write'}
-                      {x.subPath && (
-                        <>
-                          {' '}
-                          · subPath <span className="rk-mono">{x.subPath}</span>
-                        </>
-                      )}
-                      {x.container && (
-                        <>
-                          {' '}
-                          · container <span className="rk-mono">{x.container}</span>
-                        </>
-                      )}
-                      {x.note && (
-                        <span className="rk-st-reason" data-tone="warn">
-                          {x.note}
-                        </span>
-                      )}
-                    </td>
-                    <td>
-                      <span className="rk-pill" data-tone={x.tone}>
-                        <span className="rk-dot" />
-                        {x.status}
-                      </span>
-                    </td>
-                    <td className="rk-mono">{x.node ?? '—'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <Paged label="Pods that mount the claim" rows={pods} pageKeys={null} filters={`${ns}/${p.claim ?? p.volume}`}>
+              {(shown) => (
+                <table className="rk-st-ev" aria-label="Pods that mount the claim" data-testid="storage-pods">
+                  <thead>
+                    <tr>
+                      <th>Pod</th>
+                      <th>Mount</th>
+                      <th>Status</th>
+                      <th>Node</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shown.map((x) => (
+                      <tr key={x.name}>
+                        <td>
+                          <a className="rk-mono rk-st-a" {...peekLink({ kind: 'pod', namespace: ns, name: x.name })}>
+                            {x.name}
+                          </a>
+                        </td>
+                        <td>
+                          {x.mountPath && <span className="rk-mono">{x.mountPath}</span>}
+                          {x.mountPath && ' · '}
+                          {x.readOnly ? 'read-only' : 'read-write'}
+                          {x.subPath && (
+                            <>
+                              {' '}
+                              · subPath <span className="rk-mono">{x.subPath}</span>
+                            </>
+                          )}
+                          {x.container && (
+                            <>
+                              {' '}
+                              · container <span className="rk-mono">{x.container}</span>
+                            </>
+                          )}
+                          {x.note && (
+                            <span className="rk-st-reason" data-tone="warn">
+                              {x.note}
+                            </span>
+                          )}
+                        </td>
+                        <td>
+                          <span className="rk-pill" data-tone={x.tone}>
+                            <span className="rk-dot" />
+                            {x.status}
+                          </span>
+                        </td>
+                        <td className="rk-mono">{x.node ?? '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </Paged>
           )}
         </div>
       )}

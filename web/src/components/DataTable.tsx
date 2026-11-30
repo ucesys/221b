@@ -3,7 +3,8 @@ import { columnNameWithUnit, gridTemplate, type ColumnDef, type SortState } from
 import { DEFAULT_PAGE_KEYS, pageOf, type PageKeys } from '../lib/pager'
 import { useRoute } from '../lib/router'
 import { currentHighlight, onHighlight, queryOfRows, tableOfRows } from '../lib/tables'
-import { filterSignature, usePager } from '../lib/usePager'
+import { scrollParent, usePageTop } from '../lib/scroll'
+import { filterSignature, useOpenedRow, usePager } from '../lib/usePager'
 import { Pager } from './Pager'
 
 interface Props<R> {
@@ -52,20 +53,6 @@ const MIN_WINDOW = 40
 
 /** Tables up to this many rows are rendered whole; longer ones are windowed. */
 const WINDOW_FROM = 100
-
-/**
- * Finds the element that scrolls the table: a pane, or the window. The
- * table's own card scrolls sideways only, so the search starts above it.
- */
-function scrollParent(el: HTMLElement | null): HTMLElement | Window {
-  let p = el?.closest('.rk-card')?.parentElement ?? el?.parentElement ?? null
-  while (p && p !== document.body) {
-    const o = getComputedStyle(p).overflowY
-    if (o === 'auto' || o === 'scroll') return p
-    p = p.parentElement
-  }
-  return window
-}
 
 /**
  * Renders only the rows in view plus a margin, so a table of 15,000 pods
@@ -364,37 +351,8 @@ export function DataTable<R>({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hlSeq])
 
-  // A new page starts at its top: a person who paged from the pager under a
-  // long page sees its first rows, not its last.
-  const shownPage = pager.page
-  const firstPage = useRef(shownPage)
-  useEffect(() => {
-    if (firstPage.current === shownPage) return
-    firstPage.current = shownPage
-    const card = container.current?.closest('.rk-card')
-    if (!card) return
-    const sp = scrollParent(container.current)
-    const viewTop = sp === window ? 0 : (sp as HTMLElement).getBoundingClientRect().top
-    const top = card.getBoundingClientRect().top - viewTop
-    if (top < 0) sp.scrollBy({ top: top - 8 })
-  }, [shownPage])
-
-  // A row opened from outside the table (a link, the address, a search
-  // elsewhere): its page is shown, once, when the rows that hold it are in.
-  // Paging by hand afterwards is left alone.
-  const opening = useRef<string | null>(selected)
-  useEffect(() => {
-    opening.current = selected
-  }, [selected])
-  useEffect(() => {
-    const want = opening.current
-    if (want === null || rows.length === 0) return
-    opening.current = null
-    if (pager.size === 'all') return
-    const i = rows.findIndex((r) => rowKey(r) === want)
-    if (i < 0 || (i >= start && i < end)) return
-    pager.setPage(pageOf(i, pager.size))
-  })
+  usePageTop(pager.page, () => container.current?.closest('.rk-card'))
+  useOpenedRow(rows, rowKey, selected, pager)
 
   return (
     <div className="rk-card" style={{ overflowX: 'auto' }}>

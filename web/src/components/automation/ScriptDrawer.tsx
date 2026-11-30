@@ -40,6 +40,7 @@ import { DiffIcon, NoDiffIcon, PlusIcon } from '../Icons'
 import { errText, Pill, Field, Findings } from './parts'
 import { paramTypeText } from './paramSuggest'
 import { useUnsaved } from '../../lib/unsaved'
+import { Paged } from '../Paged'
 
 export function ScriptDrawer({
   name,
@@ -573,40 +574,44 @@ export function ScriptDrawer({
                 gap: 8,
               }}
             >
-              <table className="tb-table" data-testid="script-versions">
-                <thead>
-                  <tr>
-                    <th>Version</th>
-                    <th>Author</th>
-                    <th>Approvals</th>
-                    <th aria-label="Diff" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {[...script.versions].reverse().map((v) => (
-                    <VersionRow
-                      key={v.n}
-                      v={v}
-                      me={me}
-                      busy={busy}
-                      shown={shownVersion.n}
-                      latest={latest?.n ?? v.n}
-                      against={against}
-                      onView={() => {
-                        setViewing(v.n)
-                        setAgainst(null)
-                      }}
-                      onDiff={() => {
-                        setViewing(latest?.n ?? v.n)
-                        setAgainst(v.n)
-                      }}
-                      onRevoke={() => setConfirmRevoke(v.n)}
-                      onApprove={() => setDeciding({ n: v.n, how: 'approve' })}
-                      onReject={() => setDeciding({ n: v.n, how: 'reject' })}
-                    />
-                  ))}
-                </tbody>
-              </table>
+              <Paged label="Versions" rows={[...script.versions].reverse()} pageKeys={null} filters={script.name} selected={String(shownVersion.n)} rowKey={(v) => String(v.n)}>
+                {(versions) => (
+                  <table className="tb-table" data-testid="script-versions">
+                    <thead>
+                      <tr>
+                        <th>Version</th>
+                        <th>Author</th>
+                        <th>Approvals</th>
+                        <th aria-label="Diff" />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {versions.map((v) => (
+                        <VersionRow
+                          key={v.n}
+                          v={v}
+                          me={me}
+                          busy={busy}
+                          shown={shownVersion.n}
+                          latest={latest?.n ?? v.n}
+                          against={against}
+                          onView={() => {
+                            setViewing(v.n)
+                            setAgainst(null)
+                          }}
+                          onDiff={() => {
+                            setViewing(latest?.n ?? v.n)
+                            setAgainst(v.n)
+                          }}
+                          onRevoke={() => setConfirmRevoke(v.n)}
+                          onApprove={() => setDeciding({ n: v.n, how: 'approve' })}
+                          onReject={() => setDeciding({ n: v.n, how: 'reject' })}
+                        />
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </Paged>
               {actErr && <p className="tb-err">{actErr}</p>}
             </div>
             <VersionPane key={shownVersion.n} script={script} v={shownVersion} against={against} onAgainst={setAgainst} onReviewed={(s) => setScript(s)} />

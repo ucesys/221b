@@ -812,3 +812,35 @@ test('Run history lists the run requests with the runs, filtered by state, a rej
     await page.unroute('**/api/v1/automation/history')
   }
 })
+
+// --- owner-31: the tables that are not a DataTable page by the shared pager ---
+test('Run history is paged, with the page in the address, from the first for each state', async ({ page }) => {
+  const entries = Array.from({ length: 120 }, (_, i) => {
+    const at = new Date(Date.now() - (i + 1) * 60_000).toISOString()
+    return {
+      kind: 'run',
+      state: i % 2 ? 'failed' : 'succeeded',
+      at,
+      run: { id: 900 - i, script: 'paged-script', version: 1, cluster: 'local', fleet: 'all', dryRun: true, by: { name: 'Pager', subject: 'pager' }, state: i % 2 ? 'failed' : 'succeeded', nodes: [], started: at, ended: at },
+    }
+  })
+  await page.route('**/api/v1/automation/history*', (r) => r.fulfill({ json: { entries, total: entries.length } }))
+  await page.goto('/#/run-history?page=3')
+  const rows = page.getByTestId('run-row')
+  await expect(rows).toHaveCount(20)
+  await expect(page.getByTestId('pager-range')).toHaveText('101–120 of 120')
+  await page.getByTestId('pager-first').click()
+  await expect(rows).toHaveCount(50)
+  await expect(page).toHaveURL(/#\/run-history$/)
+  // The next page starts at its top, from the pager under this one.
+  await page.getByTestId('pager-next').click()
+  await expect(page).toHaveURL(/#\/run-history\?page=2$/)
+  await expect(rows.first()).toBeInViewport()
+  await page.getByTestId('runs-state').selectOption('failed')
+  await expect(page.getByTestId('pager-range')).toHaveText('1–50 of 60')
+  await expect(page).toHaveURL(/#\/run-history$/)
+  await page.getByTestId('pager-size').selectOption('all')
+  await expect(rows).toHaveCount(60)
+  await page.reload()
+  await expect(rows).toHaveCount(120)
+})

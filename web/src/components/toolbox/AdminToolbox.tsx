@@ -19,6 +19,9 @@ import {
 import { fmtTs } from '../../lib/format'
 import type { AdminProps } from '../AdminPage'
 import { ConfirmDialog } from '../ConfirmDialog'
+import { SECOND_PAGE_KEYS } from '../../lib/pager'
+import { usePagedRows } from '../../lib/usePager'
+import { PagedFoot } from '../Paged'
 
 function minutesBetween(a?: string, b?: string): string {
   if (!a || !b) return '—'
@@ -68,6 +71,9 @@ export function AdminSessions({ route, cluster, onToast }: AdminProps) {
   }, [c, tick])
   const match = (s: { summary: string; owner: string; approver?: string; reason?: string }) => !q || [s.summary, s.owner, s.approver ?? '', s.reason ?? ''].join(' ').toLowerCase().includes(q.toLowerCase())
   const rows = useMemo(() => (history ?? []).filter(match), [history, q]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Two tables on one page: the open sessions keep their page under keys of their own (owner-31).
+  const livePaged = usePagedRows((live ?? []).filter(match), { pageKeys: SECOND_PAGE_KEYS.live, filters: q })
+  const historyPaged = usePagedRows(rows, { filters: q })
   return (
     <section className="rk-card" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 14 }} data-testid="admin-sessions">
       {ending && (
@@ -114,7 +120,7 @@ export function AdminSessions({ route, cluster, onToast }: AdminProps) {
             </tr>
           </thead>
           <tbody>
-            {live.filter(match).map((s) => (
+            {livePaged.rows.map((s) => (
               <tr key={s.id}>
                 <td>
                   <span className="rk-mono">{tabLabel(s)}</span>
@@ -137,6 +143,7 @@ export function AdminSessions({ route, cluster, onToast }: AdminProps) {
           </tbody>
         </table>
       )}
+      <PagedFoot label="Open sessions" list={livePaged} />
       <h3 className="rk-h" style={{ margin: 0 }}>
         History
       </h3>
@@ -161,7 +168,7 @@ export function AdminSessions({ route, cluster, onToast }: AdminProps) {
             </tr>
           </thead>
           <tbody>
-            {rows.map((r) => (
+            {historyPaged.rows.map((r) => (
               <tr key={r.id}>
                 <td style={{ whiteSpace: 'nowrap' }}>{fmtTs(r.ended)}</td>
                 <td>
@@ -191,6 +198,7 @@ export function AdminSessions({ route, cluster, onToast }: AdminProps) {
           </tbody>
         </table>
       )}
+      <PagedFoot label="Ended sessions" list={historyPaged} />
     </section>
   )
 }

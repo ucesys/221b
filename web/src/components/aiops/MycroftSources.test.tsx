@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { itemsUrl, type ItemsPage, type SourceItem, type SourcesView } from '../../api/knowledge'
 import { fmtTs } from '../../lib/format'
+import { setRouteForTests } from '../../lib/router'
 import { lastSyncedText, MycroftSources, PAGE_POLL_MS } from './MycroftSources'
 import { MYCROFT_TABLE_MIN } from './mycroftTable'
 
@@ -166,7 +167,8 @@ describe('AIOps › Mycroft › Sources', () => {
     expect(within(rows[2]!).queryByTestId('sources-item-exclude')).toBeNull()
     expect(within(rows[1]!).queryByTestId('sources-item-exclude')).toBeNull()
     expect(within(rows[1]!).getByTestId('sources-item-remove')).toBeTruthy()
-    expect(screen.getByTestId('sources-count').textContent).toBe('1–3 of 3')
+    // They fit on one page, as any table's: no pager.
+    expect(screen.queryByTestId('pager')).toBeNull()
     expect(screen.getByTestId('sources-settings-link').getAttribute('href')).toBe('#/admin/ai/knowledge')
   })
 
@@ -183,9 +185,50 @@ describe('AIOps › Mycroft › Sources', () => {
     await waitFor(() => expect(itemCalls().at(-1)).toBe('/api/v1/knowledge/items?source=vendor&type=webPage&state=read&limit=50'))
     fireEvent.change(screen.getByTestId('sources-search'), { target: { value: 'old' } })
     await waitFor(() => expect(itemCalls().at(-1)).toBe('/api/v1/knowledge/items?source=vendor&type=webPage&state=read&q=old&limit=50'))
-    fireEvent.click(screen.getByTestId('sources-next'))
+    fireEvent.click(screen.getByTestId('pager-next'))
     await waitFor(() => expect(itemCalls().at(-1)).toBe('/api/v1/knowledge/items?source=vendor&type=webPage&state=read&q=old&offset=50&limit=50'))
-    expect(screen.getByTestId('sources-prev')).toHaveProperty('disabled', false)
+    expect(screen.getByTestId('pager-prev')).toHaveProperty('disabled', false)
+    expect(screen.getByTestId('pager-range').textContent).toBe('51–100 of 120')
+    // A filter goes back to page 1; the page and its size are the server's too (owner-31).
+    fireEvent.change(screen.getByTestId('sources-filter-state'), { target: { value: '' } })
+    await waitFor(() => expect(itemCalls().at(-1)).toBe('/api/v1/knowledge/items?source=vendor&type=webPage&q=old&limit=50'))
+    fireEvent.change(screen.getByTestId('pager-size'), { target: { value: '100' } })
+    await waitFor(() => expect(itemCalls().at(-1)).toBe('/api/v1/knowledge/items?source=vendor&type=webPage&q=old&limit=100'))
+  })
+
+  it('reads the page the address names, the last for one past the end, and with All every item in the server’s pages (owner-31)', async () => {
+    const at = (hash: string) => {
+      window.history.replaceState(null, '', hash)
+      setRouteForTests(hash)
+    }
+    const all = Array.from({ length: 320 }, (_, i): SourceItem => ({ ...note, id: `n${i}`, title: `Note ${i}` }))
+    stub({
+      items: (u) => {
+        const p = new URL(u, 'http://x').searchParams
+        const [offset, limit] = [Number(p.get('offset') ?? 0), Number(p.get('limit'))]
+        return page({ items: all.slice(offset, offset + limit), total: all.length, offset, limit })
+      },
+    })
+    try {
+      at('#/aiops/mycroft/sources/vendor?page=3')
+      render(<MycroftSources open="vendor" />)
+      expect((await screen.findAllByTestId('sources-item'))[0]!.dataset.id).toBe('n100')
+      expect(itemCalls()).toEqual(['/api/v1/knowledge/items?source=vendor&offset=100&limit=50'])
+      cleanup()
+      at('#/aiops/mycroft/sources/vendor?page=99')
+      render(<MycroftSources open="vendor" />)
+      await waitFor(() => expect(screen.getAllByTestId('sources-item').map((r) => r.dataset.id)).toHaveLength(20))
+      expect(itemCalls().at(-1)).toBe('/api/v1/knowledge/items?source=vendor&offset=300&limit=50')
+      cleanup()
+      calls = []
+      at('#/aiops/mycroft/sources/vendor?size=all')
+      render(<MycroftSources open="vendor" />)
+      await waitFor(() => expect(screen.getAllByTestId('sources-item')).toHaveLength(320))
+      expect(itemCalls()).toEqual(['/api/v1/knowledge/items?source=vendor&limit=200', '/api/v1/knowledge/items?source=vendor&offset=200&limit=200'])
+      expect(screen.queryByTestId('sources-first')).toBeNull()
+    } finally {
+      at('#/')
+    }
   })
 
   it('opens an item: its first excerpts, the pages that drew on it, and the original', async () => {

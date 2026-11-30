@@ -26,6 +26,7 @@ import { fmtAge, nWord } from '../lib/format'
 import { appNamespaces, enforced, findings, flagOf, modelOf, openNamespaces, qtyNice, SECTIONS, sectionOf, sectionSub, countsText, type PolicyFinding, type PolicyModel, type Section } from '../lib/policies'
 import { listText, SEV_TEXT, SEV_TONE } from '../lib/rbac'
 import { apiPath, href, navigate, withParams } from '../lib/router'
+import { SECOND_PAGE_KEYS } from '../lib/pager'
 import type { ColumnDef, Term } from '../lib/table'
 import { useTable } from '../lib/useTable'
 import { DataTable } from './DataTable'
@@ -208,6 +209,7 @@ function Table<R>({
   onToast,
   empty = 'Nothing to show.',
   note,
+  second = false,
 }: {
   title: string
   sub?: string
@@ -225,6 +227,8 @@ function Table<R>({
   onToast: (m: string) => void
   empty?: string
   note?: ReactNode
+  /** Under another table of the page: it keeps its page under keys of its own. */
+  second?: boolean
 }) {
   const t = useTable<R>({ id, columns, rows, terms, now, defaultSort: sort })
   return (
@@ -236,7 +240,20 @@ function Table<R>({
           <ExportMenu onExport={(f) => t.exportRows(f, cluster, id, onToast)} disabled={!t.shown.length} what="this table" />
         </span>
       </div>
-      <DataTable<R> label={title} rows={t.shown} cols={t.cols} rowKey={rowKey} rowLabel={(r) => rowLabel(r)} sort={t.sort} onSort={t.onSort} onOpen={onOpen} now={now} empty={empty} rowAttr={rowAttr} />
+      <DataTable<R>
+        label={title}
+        rows={t.shown}
+        cols={t.cols}
+        rowKey={rowKey}
+        rowLabel={(r) => rowLabel(r)}
+        sort={t.sort}
+        onSort={t.onSort}
+        onOpen={onOpen}
+        now={now}
+        empty={empty}
+        rowAttr={rowAttr}
+        pageKeys={second ? SECOND_PAGE_KEYS.policies : undefined}
+      />
       {note && <p style={{ margin: 0, padding: '10px 16px', fontSize: 12, color: 'var(--fg3)', borderTop: '1px solid var(--line)' }}>{note}</p>}
     </section>
   )
@@ -326,6 +343,7 @@ function NetPolicies(p: SecProps) {
       <Table
         title="NetworkPolicies"
         id="policy-netpols"
+        second
         columns={NETPOL_COLUMNS}
         rows={m.netpols}
         terms={netpolTerms}
@@ -521,6 +539,7 @@ function Budgets(p: SecProps) {
       <Table
         title="PodDisruptionBudgets"
         id="policy-pdbs"
+        second
         columns={PDB_COLUMNS}
         rows={m.pdbs}
         terms={pdbTerms}
@@ -609,6 +628,7 @@ function Quotas(p: SecProps) {
       <Table
         title="LimitRanges"
         id="policy-limits"
+        second
         columns={LIMITS_COLUMNS}
         rows={m.limits}
         terms={limitsTerms}

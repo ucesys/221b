@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { deleteProfile, fetchProfiles, ceilingText, fetchFleets, saveProfile, type AutomationFleets, type RunProfile } from '../../api/automation'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { Drawer } from '../Drawer'
+import { Paged } from '../Paged'
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -77,70 +78,74 @@ export function RunProfilesSection({ cluster, onToast }: { cluster: string; onTo
         </button>
       </div>
       {profiles && (
-        <table className="tb-table" data-testid="profiles-table">
-          <thead>
-            <tr>
-              <th>Run profile</th>
-              <th>Kind</th>
-              <th>Privilege</th>
-              <th>Fleets</th>
-              <th>Runs, 7 days</th>
-              <th aria-label="Actions" />
-            </tr>
-          </thead>
-          <tbody>
-            {profiles.map((c) => (
-              <tr key={c.id} data-testid="config-row" data-id={c.id}>
-                <td>
-                  <span className="rk-mono">{c.name}</span>
-                  {c.desc && <div style={{ color: 'var(--fg3)', fontSize: 12 }}>{c.desc}</div>}
-                </td>
-                <td className="rk-mono" data-testid="config-kind">
-                  {c.kind === 'kubernetes' ? 'k8s' : 'ssh'}
-                </td>
-                <td>
-                  {c.kind === 'kubernetes' ? (
-                    <>
-                      Kubernetes RBAC of{' '}
-                      {c.serviceAccount ? (
-                        <span className="rk-mono">
-                          {c.namespace}/{c.serviceAccount}
-                        </span>
+        <Paged label="Run profiles" rows={profiles}>
+          {(rows) => (
+            <table className="tb-table" data-testid="profiles-table">
+              <thead>
+                <tr>
+                  <th>Run profile</th>
+                  <th>Kind</th>
+                  <th>Privilege</th>
+                  <th>Fleets</th>
+                  <th>Runs, 7 days</th>
+                  <th aria-label="Actions" />
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((c) => (
+                  <tr key={c.id} data-testid="config-row" data-id={c.id}>
+                    <td>
+                      <span className="rk-mono">{c.name}</span>
+                      {c.desc && <div style={{ color: 'var(--fg3)', fontSize: 12 }}>{c.desc}</div>}
+                    </td>
+                    <td className="rk-mono" data-testid="config-kind">
+                      {c.kind === 'kubernetes' ? 'k8s' : 'ssh'}
+                    </td>
+                    <td>
+                      {c.kind === 'kubernetes' ? (
+                        <>
+                          Kubernetes RBAC of{' '}
+                          {c.serviceAccount ? (
+                            <span className="rk-mono">
+                              {c.namespace}/{c.serviceAccount}
+                            </span>
+                          ) : (
+                            'the person'
+                          )}
+                        </>
+                      ) : c.privilege === 'none' ? (
+                        'nobody: read-only'
                       ) : (
-                        'the person'
+                        'elevated'
                       )}
-                    </>
-                  ) : c.privilege === 'none' ? (
-                    'nobody: read-only'
-                  ) : (
-                    'elevated'
-                  )}
-                </td>
-                <td>{c.fleets?.length ? c.fleets.join(', ') : 'all'}</td>
-                <td>{c.runs ?? 0}</td>
-                <td style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>
-                  {!c.builtin && (
-                    <>
-                      <button
-                        className="rk-btn"
-                        onClick={() => {
-                          setEditing(c)
-                          setIsNew(false)
-                        }}
-                        data-testid="config-edit"
-                      >
-                        Edit
-                      </button>{' '}
-                      <button className="rk-btn" data-danger="true" onClick={() => setRemoving(c)} data-testid="config-delete">
-                        Delete
-                      </button>
-                    </>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                    </td>
+                    <td>{c.fleets?.length ? c.fleets.join(', ') : 'all'}</td>
+                    <td>{c.runs ?? 0}</td>
+                    <td style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>
+                      {!c.builtin && (
+                        <>
+                          <button
+                            className="rk-btn"
+                            onClick={() => {
+                              setEditing(c)
+                              setIsNew(false)
+                            }}
+                            data-testid="config-edit"
+                          >
+                            Edit
+                          </button>{' '}
+                          <button className="rk-btn" data-danger="true" onClick={() => setRemoving(c)} data-testid="config-delete">
+                            Delete
+                          </button>
+                        </>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </Paged>
       )}
       {editing && (
         <ProfileDrawer

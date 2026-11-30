@@ -5,6 +5,7 @@ import { isHidden, nameProblems, scriptsUsing, shownValue, type Override, type V
 import { ConfirmDialog } from '../ConfirmDialog'
 import { Drawer } from '../Drawer'
 import { TrashIcon } from '../Icons'
+import { Paged } from '../Paged'
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -167,46 +168,50 @@ export function VariableDrawer({
             <h3 className="rk-h" style={{ margin: '0 0 6px' }}>
               Overwritten on {row.over.length} {row.over.length === 1 ? 'node' : 'nodes'}
             </h3>
-            <table className="tb-table">
-              <thead>
-                <tr>
-                  <th>Node</th>
-                  <th>Value</th>
-                  <th>From</th>
-                  <th aria-label="Actions" />
-                </tr>
-              </thead>
-              <tbody>
-                {row.over.map((o) => (
-                  <tr key={o.node} data-testid="param-override">
-                    <td className="rk-mono">
-                      <button className="rk-link" onClick={() => onShowNode(o.node)}>
-                        {o.node}
-                      </button>
-                    </td>
-                    <td className="rk-mono" style={{ overflowWrap: 'anywhere' }}>
-                      {o.conflict ? <span style={{ color: 'var(--err)' }}>conflict</span> : shownValue(o.value, row.sensitive)}
-                    </td>
-                    <td>{o.conflict ? o.conflict.join(' and ') : o.from}</td>
-                    <td style={{ textAlign: 'right' }}>
-                      {o.own && (
-                        <button
-                          className="rk-icon-btn"
-                          style={{ margin: '-6px 0' }}
-                          aria-label={`Remove the value of ${o.node}`}
-                          title={`Remove the value of ${o.node}, so it inherits again`}
-                          disabled={busy}
-                          onClick={() => setDropping(o)}
-                          data-testid="param-override-delete"
-                        >
-                          <TrashIcon />
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <Paged label="Nodes that overwrite it" rows={row.over} pageKeys={null}>
+              {(over) => (
+                <table className="tb-table" data-testid="param-overrides-table">
+                  <thead>
+                    <tr>
+                      <th>Node</th>
+                      <th>Value</th>
+                      <th>From</th>
+                      <th aria-label="Actions" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {over.map((o) => (
+                      <tr key={o.node} data-testid="param-override">
+                        <td className="rk-mono">
+                          <button className="rk-link" onClick={() => onShowNode(o.node)}>
+                            {o.node}
+                          </button>
+                        </td>
+                        <td className="rk-mono" style={{ overflowWrap: 'anywhere' }}>
+                          {o.conflict ? <span style={{ color: 'var(--err)' }}>conflict</span> : shownValue(o.value, row.sensitive)}
+                        </td>
+                        <td>{o.conflict ? o.conflict.join(' and ') : o.from}</td>
+                        <td style={{ textAlign: 'right' }}>
+                          {o.own && (
+                            <button
+                              className="rk-icon-btn"
+                              style={{ margin: '-6px 0' }}
+                              aria-label={`Remove the value of ${o.node}`}
+                              title={`Remove the value of ${o.node}, so it inherits again`}
+                              disabled={busy}
+                              onClick={() => setDropping(o)}
+                              data-testid="param-override-delete"
+                            >
+                              <TrashIcon />
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </Paged>
           </section>
         )}
         <section data-testid="param-scripts">
@@ -218,21 +223,25 @@ export function VariableDrawer({
               No script reads {name || 'this variable'}.
             </p>
           ) : (
-            <table className="tb-table">
-              <tbody>
-                {readers.map((r) => (
-                  <tr key={r.script} data-testid="param-script">
-                    <td className="rk-mono">
-                      <a className="rk-link" href={href('scripts', [], { script: r.script })}>
-                        {r.script}
-                      </a>
-                    </td>
-                    <td>{r.param.required ? 'Required' : 'Optional'}</td>
-                    <td>{r.param.desc}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <Paged label="Scripts that use it" rows={readers} pageKeys={null}>
+              {(shown) => (
+                <table className="tb-table">
+                  <tbody>
+                    {shown.map((r) => (
+                      <tr key={r.script} data-testid="param-script">
+                        <td className="rk-mono">
+                          <a className="rk-link" href={href('scripts', [], { script: r.script })}>
+                            {r.script}
+                          </a>
+                        </td>
+                        <td>{r.param.required ? 'Required' : 'Optional'}</td>
+                        <td>{r.param.desc}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </Paged>
           )}
           {leftBehind.length > 0 && (
             <p className="tb-err" style={{ margin: '6px 0 0' }} data-testid="param-rename-warning">

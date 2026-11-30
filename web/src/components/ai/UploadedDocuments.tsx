@@ -19,6 +19,8 @@ import { fmtTs } from '../../lib/format'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { Select } from '../Select'
 import { PageLinks, SourceImpact } from '../aiops/SourceImpact'
+import { usePagedRows } from '../../lib/usePager'
+import { PagedFoot } from '../Paged'
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -29,9 +31,6 @@ const extOf = (name: string) => {
   const i = name.lastIndexOf('.')
   return i < 0 ? '' : name.slice(i).toLowerCase()
 }
-
-/** How many rows a tab shows before Show more. */
-export const UPLOAD_ROWS = 25
 
 export type UploadTab = 'note' | 'document'
 
@@ -117,7 +116,6 @@ export function UploadedDocuments({ onToast, focus = false, fallback, after }: {
   const [tick, setTick] = useState(0)
   const [tab, setTab] = useState<UploadTab>('note')
   const [filter, setFilter] = useState('')
-  const [rows, setRows] = useState(UPLOAD_ROWS)
   const [removing, setRemoving] = useState<UploadItem | null>(null)
   const [removed, setRemoved] = useState<{ title: string; pages: PageBrief[] } | null>(null)
   const refresh = useCallback(() => setTick((t) => t + 1), [])
@@ -156,6 +154,8 @@ export function UploadedDocuments({ onToast, focus = false, fallback, after }: {
     if (focus && loaded) card.current?.scrollIntoView?.({ block: 'start' })
   }, [focus, loaded])
   const shown = useMemo(() => uploadsShown(v?.items ?? [], tab, filter), [v, tab, filter])
+  // The shared pager, in place of Show more (owner-31).
+  const paged = usePagedRows(shown, { filters: `${tab}\n${filter}` })
   if (fallback && (denied || (v && !v.mayAdd))) return <>{fallback}</>
   const count = (t: UploadTab) => (v?.items ?? []).filter((it) => it.type === t).length
   const why = !v ? '' : !v.store ? 'No wiki is kept yet: a SuperAdmin chooses where in Administration › AI › Knowledge.' : !v.mayAdd ? 'Admins and SuperAdmins add notes and documents.' : ''
@@ -201,31 +201,14 @@ export function UploadedDocuments({ onToast, focus = false, fallback, after }: {
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <div className="rk-seg" role="group" aria-label="Notes or documents">
                 {(['note', 'document'] as const).map((t) => (
-                  <button
-                    key={t}
-                    aria-pressed={tab === t}
-                    onClick={() => {
-                      setTab(t)
-                      setRows(UPLOAD_ROWS)
-                    }}
-                    data-testid={`uploads-tab-${t === 'note' ? 'notes' : 'documents'}`}
-                  >
+                  <button key={t} aria-pressed={tab === t} onClick={() => setTab(t)} data-testid={`uploads-tab-${t === 'note' ? 'notes' : 'documents'}`}>
                     {t === 'note' ? 'Notes' : 'Documents'} <span className="rk-cnt">{count(t)}</span>
                   </button>
                 ))}
               </div>
               <label className="rk-field" style={{ flex: '0 1 260px' }}>
                 <span className="rk-sr">Filter by title or who added it</span>
-                <input
-                  type="search"
-                  placeholder="Filter by title or who added it"
-                  value={filter}
-                  onChange={(e) => {
-                    setFilter(e.target.value)
-                    setRows(UPLOAD_ROWS)
-                  }}
-                  data-testid="uploads-filter"
-                />
+                <input type="search" placeholder="Filter by title or who added it" value={filter} onChange={(e) => setFilter(e.target.value)} data-testid="uploads-filter" />
               </label>
             </div>
             {tab === 'note' ? <AddNote v={v} disabled={!!why} onAdded={added} onToast={onToast} /> : <Upload v={v} disabled={!!why} onAdded={added} onToast={onToast} />}
@@ -251,7 +234,7 @@ export function UploadedDocuments({ onToast, focus = false, fallback, after }: {
                       </td>
                     </tr>
                   )}
-                  {shown.slice(0, rows).map((it) => (
+                  {paged.rows.map((it) => (
                     <tr key={it.source + '/' + it.id} data-testid="uploads-row" data-source={it.source} data-id={it.id}>
                       <td style={{ overflowWrap: 'anywhere' }}>
                         <strong>{it.title}</strong>
@@ -279,11 +262,7 @@ export function UploadedDocuments({ onToast, focus = false, fallback, after }: {
                 </tbody>
               </table>
             </div>
-            {shown.length > rows && (
-              <button className="rk-btn" style={{ alignSelf: 'flex-start' }} onClick={() => setRows((r) => r + UPLOAD_ROWS)} data-testid="uploads-more">
-                Show more ({shown.length - rows} left)
-              </button>
-            )}
+            <PagedFoot label={tab === 'note' ? 'Notes' : 'Documents'} list={paged} />
           </>
         )}
       </section>

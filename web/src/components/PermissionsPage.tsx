@@ -13,6 +13,7 @@ import { Card, Drawer } from './Drawer'
 import { ExportMenu } from './ExportMenu'
 import { SearchBox } from './SearchBox'
 import { YamlView } from './YamlView'
+import { keepPage } from '../lib/usePager'
 
 type Show = 'all' | 'read' | 'write'
 
@@ -136,8 +137,8 @@ export function PermissionsPage({ route, me, now, cluster, onToast }: AdminProps
   const columns = useMemo(() => (role ? MATRIX_COLUMNS.filter((c) => !c.id.startsWith('role-') || c.id === `role-${role}`) : MATRIX_COLUMNS), [role])
   const table = useTable<MatrixRow>({ id: 'admin-permissions', columns, rows, terms: matrixTerms, now, defaultSort: { col: 'resource', dir: 'asc' } })
   const opened = data?.roles.find((r) => r.id === route.path[2]) ?? null
-  const open = (id: RoleId) => navigate(authHref('permissions', route.path[2] === id ? [] : [id], name), true)
-  const close = () => navigate(authHref('permissions', [], name), true)
+  const open = (id: RoleId) => navigate(keepPage(authHref('permissions', route.path[2] === id ? [] : [id], name)), true)
+  const close = () => navigate(keepPage(authHref('permissions', [], name)), true)
 
   if (loaded.error && !data) {
     return (

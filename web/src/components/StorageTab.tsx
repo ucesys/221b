@@ -10,6 +10,7 @@ import { href, listParam, navigate, withParams } from '../lib/router'
 import { csvText, exportFileName, exportTable, type ExportFormat } from '../lib/table'
 import { useMenuFit } from '../lib/menu'
 import { currentHighlight, onHighlight } from '../lib/tables'
+import { usePagedRows } from '../lib/usePager'
 import { useTable } from '../lib/useTable'
 import {
   accessShort,
@@ -43,6 +44,7 @@ import { download, xlsxBytes } from '../lib/xlsx'
 import { ColumnsMenu } from './ColumnsMenu'
 import { ExportMenu } from './ExportMenu'
 import { Chevron, CloseIcon, FilterIcon } from './Icons'
+import { PagedFoot } from './Paged'
 import { SearchBox } from './SearchBox'
 import type { TabProps } from './tabs'
 
@@ -285,11 +287,20 @@ export function StorageTab({ cluster, now, onToast, route }: TabProps) {
   const hl = useSyncExternalStore(onHighlight, currentHighlight, () => null)
   const hlKey = hl && hl.table === 'storage' && shown.includes(hl.row as StoragePair) ? pairKey(hl.row as StoragePair) : null
   const hlSeq = hlKey ? hl!.seq : 0
+  // A page at a time, as a DataTable (owner-31): the rows are of one or two
+  // lines, and a claim's pods open under it, so the table stays its own.
+  // Its other filters are in the address. The row highlighted or open is
+  // on the page shown.
+  const list = usePagedRows(shown, { filters: `${table.sort.col}:${table.sort.dir}`, selected: selected || null, rowKey: pairKey })
+  // Scrolled to once, when its page is drawn.
+  const scrolled = useRef(0)
   useEffect(() => {
-    if (!hlSeq || !hlKey) return
-    document.querySelector(`[data-testid="storage-row"][data-row="${CSS.escape(hlKey)}"]`)?.scrollIntoView?.({ block: 'center' })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hlSeq])
+    if (!hlSeq || !hlKey || scrolled.current === hlSeq) return
+    const row = document.querySelector(`[data-testid="storage-row"][data-row="${CSS.escape(hlKey)}"]`)
+    if (!row) return
+    scrolled.current = hlSeq
+    row.scrollIntoView?.({ block: 'center' })
+  })
   const [podsOpen, setPodsOpen] = useState<Record<string, boolean>>({})
   const podOpen = (x: StoragePair) => podsOpen[pairKey(x)] ?? podsOpenByDefault(x)
   const namesOnlyNodes = nodesView.loaded && nodesView.rows.length === 0 && nodeList.some((e) => e.mono)
@@ -643,7 +654,7 @@ export function StorageTab({ cluster, now, onToast, route }: TabProps) {
               </tr>
             </thead>
             <tbody>
-              {shown.flatMap(pairRows)}
+              {list.rows.flatMap(pairRows)}
               {empty && (
                 <tr>
                   <td colSpan={ncol} style={{ padding: '18px 16px', color: 'var(--fg3)', whiteSpace: 'normal' }} data-testid="storage-empty">
@@ -653,6 +664,7 @@ export function StorageTab({ cluster, now, onToast, route }: TabProps) {
               )}
             </tbody>
           </table>
+          <PagedFoot label={clusterWide ? 'Volumes and claims' : 'Claims'} list={list} />
         </div>
 
         {!clusterWide && scope && (

@@ -11,6 +11,8 @@ import { FleetEdit } from './FleetEdit'
 import { VariableDrawer } from './VariableDrawer'
 import { Seg } from './Seg'
 import { RebootTimeout } from './RebootTimeout'
+import { PagedFoot } from '../Paged'
+import { usePagedRows } from '../../lib/usePager'
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -116,6 +118,8 @@ export function VariablesSection({
   const others = (fleets?.fleets ?? []).filter((f) => f.id !== ALL_NODES)
   const scope = useMemo(() => ({ fleet: fleetId, node }), [fleetId, node])
   const rows = useMemo(() => (fleets && fleet ? scopeRows(fleets.fleets, scope) : []), [fleets, fleet, scope])
+  // A page at a time, from the first for each fleet and node picked (owner-31).
+  const list = usePagedRows(rows, { filters: `${fleet?.id ?? ''}\n${node ?? ''}` })
   const place = node ?? fleet?.name ?? ''
   const clashes = (fleets?.conflicts ?? []).filter((c) => (node ? c.node === node : c.fleets.includes(fleet?.name ?? '')))
   const fullScripts = scripts.filter((s) => s.privilege === 'full').map((s) => s.name)
@@ -441,7 +445,7 @@ export function VariablesSection({
                     </tr>
                   </thead>
                   <tbody>
-                    {rows.map((r) => {
+                    {list.rows.map((r) => {
                       const red = r.over.length > 0 || !!r.conflict
                       return (
                         <tr key={r.name} data-testid="param-row" data-name={r.name} data-red={red} style={{ color: red ? 'var(--err)' : undefined }}>
@@ -471,6 +475,7 @@ export function VariablesSection({
                   </tbody>
                 </table>
               )}
+              <PagedFoot label="Variables" list={list} />
             </section>
           )}
           {lastChange && lastChange.state !== 'waiting' && lastChange.impact.length > 0 && (

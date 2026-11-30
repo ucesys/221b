@@ -14,6 +14,7 @@ import { Card, Drawer } from './Drawer'
 import { ExportMenu } from './ExportMenu'
 import { InfoIcon } from './Icons'
 import { SearchBox } from './SearchBox'
+import { Paged } from './Paged'
 
 /** "LDAP group", "Local group · 2 members", "User, bound by hand", "Service account". */
 export function subjectKind(s: Subject): string {
@@ -53,76 +54,80 @@ function SubjectsTable({ role, cluster, canAdd, onAdd }: { role: RoleRow; cluste
   const td = { padding: '8px 10px', borderBottom: '1px solid var(--line)', verticalAlign: 'top' as const, fontSize: 12.5 }
   return (
     <div style={{ overflowX: 'auto' }}>
-      <table style={{ width: '100%', borderCollapse: 'collapse' }} data-testid="role-subjects">
-        <thead>
-          <tr>
-            <th scope="col" style={th}>
-              Subject
-            </th>
-            <th scope="col" style={th}>
-              Namespaces
-            </th>
-            <th scope="col" style={th}>
-              Set by
-            </th>
-            <th scope="col" style={th}>
-              <span className="rk-sr">Action</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {role.subjects.map((s) => (
-            <tr key={`${s.kind}:${s.source}:${s.accountNamespace ?? ''}:${s.name}`} data-subject={s.name}>
-              <td style={td}>
-                <div className="rk-mono" style={{ fontWeight: 600 }}>
-                  {s.name}
-                </div>
-                <div style={{ fontSize: 11.5, color: 'var(--fg3)' }}>
-                  {subjectKind(s)}
-                  {s.accountNamespace ? ` in ${s.accountNamespace}` : ''}
-                </div>
-              </td>
-              <td style={td}>
-                {/* A cluster-wide binding beside namespaced ones comes first: it is the role everywhere (RB-42). */}
-                {(s.clusterWide || !s.namespaces.length) && (
-                  <span style={{ color: 'var(--fg3)' }} data-testid="every-namespace">
-                    Every namespace
-                  </span>
-                )}
-                {s.namespaces.length > 0 && (
-                  <span className="rk-mono" style={{ fontSize: 12 }}>
-                    {s.clusterWide ? ' (also bound in ' + s.namespaces.join(', ') + ')' : s.namespaces.join(', ')}
-                  </span>
-                )}
-                {s.orphaned && (
-                  <div>
-                    <span className="rk-tag" data-tone="warn">
-                      Orphaned: no such user
+      <Paged label={`People and groups with ${role.name}`} rows={role.subjects} pageKeys={null} filters={role.id}>
+        {(shown) => (
+          <table style={{ width: '100%', borderCollapse: 'collapse' }} data-testid="role-subjects">
+            <thead>
+              <tr>
+                <th scope="col" style={th}>
+                  Subject
+                </th>
+                <th scope="col" style={th}>
+                  Namespaces
+                </th>
+                <th scope="col" style={th}>
+                  Set by
+                </th>
+                <th scope="col" style={th}>
+                  <span className="rk-sr">Action</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((s) => (
+                <tr key={`${s.kind}:${s.source}:${s.accountNamespace ?? ''}:${s.name}`} data-subject={s.name}>
+                  <td style={td}>
+                    <div className="rk-mono" style={{ fontWeight: 600 }}>
+                      {s.name}
+                    </div>
+                    <div style={{ fontSize: 11.5, color: 'var(--fg3)' }}>
+                      {subjectKind(s)}
+                      {s.accountNamespace ? ` in ${s.accountNamespace}` : ''}
+                    </div>
+                  </td>
+                  <td style={td}>
+                    {/* A cluster-wide binding beside namespaced ones comes first: it is the role everywhere (RB-42). */}
+                    {(s.clusterWide || !s.namespaces.length) && (
+                      <span style={{ color: 'var(--fg3)' }} data-testid="every-namespace">
+                        Every namespace
+                      </span>
+                    )}
+                    {s.namespaces.length > 0 && (
+                      <span className="rk-mono" style={{ fontSize: 12 }}>
+                        {s.clusterWide ? ' (also bound in ' + s.namespaces.join(', ') + ')' : s.namespaces.join(', ')}
+                      </span>
+                    )}
+                    {s.orphaned && (
+                      <div>
+                        <span className="rk-tag" data-tone="warn">
+                          Orphaned: no such user
+                        </span>
+                      </div>
+                    )}
+                  </td>
+                  <td style={td}>
+                    <span className="rk-tag" data-tone={s.managed ? 'info' : 'warn'}>
+                      {s.managed ? 'Helm' : 'Not managed by 221B'}
                     </span>
-                  </div>
-                )}
-              </td>
-              <td style={td}>
-                <span className="rk-tag" data-tone={s.managed ? 'info' : 'warn'}>
-                  {s.managed ? 'Helm' : 'Not managed by 221B'}
-                </span>
-              </td>
-              <td style={td}>
-                {s.managed && s.source === 'local' && s.kind === 'Group' && canAdd && (
-                  <button className="rk-btn" aria-label={`Add a member to ${s.name}`} onClick={() => onAdd(s.name)}>
-                    Add member
-                  </button>
-                )}
-                {!s.managed && (
-                  <a className="rk-link" href={clusterHref(cluster, 'access', [], { q: s.name })}>
-                    Open in Access
-                  </a>
-                )}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+                  </td>
+                  <td style={td}>
+                    {s.managed && s.source === 'local' && s.kind === 'Group' && canAdd && (
+                      <button className="rk-btn" aria-label={`Add a member to ${s.name}`} onClick={() => onAdd(s.name)}>
+                        Add member
+                      </button>
+                    )}
+                    {!s.managed && (
+                      <a className="rk-link" href={clusterHref(cluster, 'access', [], { q: s.name })}>
+                        Open in Access
+                      </a>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Paged>
     </div>
   )
 }

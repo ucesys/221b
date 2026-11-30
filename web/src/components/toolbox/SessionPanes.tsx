@@ -5,6 +5,8 @@ import { fmtClock, fmtTs } from '../../lib/format'
 import { CopyIcon, DownloadIcon } from '../Icons'
 import { Terminal } from './Terminal'
 import { ConfirmDialog } from '../ConfirmDialog'
+import { usePagedRows } from '../../lib/usePager'
+import { PagedFoot } from '../Paged'
 
 /** An administrator ends someone else's session with a reason they see (TB-12). */
 function EndOther({ cluster, s, onDone, onToast }: { cluster: string; s: SessionView; onDone: () => void; onToast: (m: string) => void }) {
@@ -381,6 +383,8 @@ interface ListProps {
 export function SessionsPane({ sessions, admin, controls, onOpen, onToast, cluster }: ListProps) {
   const now = useTick()
   const live = sessions.filter((s) => s.state !== 'ended')
+  // Over any page, so it keeps its page to itself (owner-31).
+  const paged = usePagedRows(sessions, { pageKeys: null })
   const [ending, setEnding] = useState<SessionView | null>(null)
   return (
     <div className="tb-pane" data-testid="sessions-pane">
@@ -411,7 +415,7 @@ export function SessionsPane({ sessions, admin, controls, onOpen, onToast, clust
               </tr>
             </thead>
             <tbody>
-              {sessions.map((s) => {
+              {paged.rows.map((s) => {
                 const st = tabState(s, now)
                 const { idle, limit } = remaining(s, now)
                 return (
@@ -464,6 +468,7 @@ export function SessionsPane({ sessions, admin, controls, onOpen, onToast, clust
             </tbody>
           </table>
         )}
+        <PagedFoot label="Sessions" list={paged} />
       </div>
     </div>
   )
