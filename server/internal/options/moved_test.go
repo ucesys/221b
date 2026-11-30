@@ -96,6 +96,9 @@ func TestEveryDeclarationIsWhole(t *testing.T) {
 			}
 		}
 	}
+	if s, _ := backup.OptionGroup.Set("backup.schedule"); s.Link != "#/aiops/jobs/"+jobs.KindBackup {
+		t.Errorf("the backup schedule's own page is %s, which is not its job's", s.Link)
+	}
 	if len(ids) < 80 {
 		t.Errorf("only %s options are declared", fmt.Sprint(len(ids)))
 	}

@@ -38,7 +38,7 @@ var OptionGroup = &options.Group{ID: "backup", Name: "Backups to S3", Scope: set
 			Choices: []options.ChoiceOf{{Value: "", Label: "The bucket's default"}, {Value: s3.SSES3, Label: "SSE-S3"}, {Value: s3.SSEKMS, Label: "SSE-KMS"}}, Description: "The encryption asked of the bucket."},
 		{ID: "backup.kms_key_id", Name: "KMS key", Kind: options.Text, Default: "", Path: "kmsKeyId", Description: "For SSE-KMS: the key's id; none is the account's default key."},
 	}},
-	{ID: "backup.schedule", Name: "Backup schedule", Page: "AIOps › Jobs › Backup to S3", Link: "#/aiops/jobs/backup", Options: []options.Option{
+	{ID: "backup.schedule", Name: "Backup schedule", Page: "AIOps › Jobs › Backup to S3", Link: "#/aiops/jobs/backup-s3", Options: []options.Option{
 		{ID: "backup.schedule_kind", Name: "Runs", Kind: options.Choice, Default: DefaultSettings().Schedule.Kind, Path: "schedule.kind", Choices: scheduleKinds, Description: "How the schedule is given."},
 		{ID: "backup.schedule_at", Name: "At", Kind: options.Text, Default: DefaultSettings().Schedule.At, Path: "schedule.at", Unset: "", Description: "The time of day, HH:MM."},
 		{ID: "backup.schedule_days", Name: "Days", Kind: options.Choices, Default: []string{}, Path: "schedule.days", Choices: scheduleDays, Description: "For weekly: the days."},
