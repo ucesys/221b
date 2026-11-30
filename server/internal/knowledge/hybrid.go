@@ -69,10 +69,6 @@ type featureCache struct {
 	mu   sync.Mutex
 	at   time.Time
 	have features
-	// made says the trigram indexes were made; vectors which indexes of
-	// the embeddings were made or tried, by model and size (db#6).
-	made    bool
-	vectors map[string]bool
 }
 
 const featureTTL = 2 * time.Minute
@@ -132,24 +128,12 @@ func (x *PGIndex) ensureExtensions(ctx context.Context) features {
 		x.feat.mu.Unlock()
 		f = x.features(ctx)
 	}
-	x.feat.mu.Lock()
-	made := x.feat.made
-	x.feat.mu.Unlock()
-	if f.trgm && !made {
-		err := x.d.Do(ctx, func(q db.Querier) error {
-			for _, col := range []string{"body", "squashed"} {
-				if _, err := q.Exec(ctx, fmt.Sprintf("CREATE INDEX CONCURRENTLY IF NOT EXISTS knowledge_passages_%s_trgm_idx ON knowledge_passages USING gin (%s %s)", col, col, f.trgmOp("gin_trgm_ops"))); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			x.log.Warn("the knowledge search's trigram indexes could not be made; fuzzy search reads every passage", "err", err)
-		} else {
-			x.feat.mu.Lock()
-			x.feat.made = true
-			x.feat.mu.Unlock()
+	if f.trgm {
+		for _, col := range []string{"body", "squashed"} {
+			name := "knowledge_passages_" + col + "_trgm_idx"
+			x.makeIndex(ctx, "knowledge_passages", name,
+				fmt.Sprintf("CREATE INDEX CONCURRENTLY IF NOT EXISTS %s ON knowledge_passages USING gin (%s %s)", name, col, f.trgmOp("gin_trgm_ops")),
+				"fuzzy search reads every passage")
 		}
 	}
 	return f
@@ -281,37 +265,28 @@ func sqlLiteral(s string) string {
 const maxIndexedDims = 2000
 
 // vectorIndex, on the leader, makes the HNSW index of a model's
-// embeddings of a size, once a process: the expression the semantic
-// search orders by, for that model and size alone (db#6). It is made
-// concurrently, so the embeddings are written meanwhile. One that cannot
-// be made (no HNSW in an old pgvector, more than 2,000 dimensions) is
-// logged once, and the search reads every embedding of the model.
+// embeddings of a size: the expression the semantic search orders by, for
+// that model and size alone (db#6). It is made concurrently, so the
+// embeddings are written meanwhile. Without it (no HNSW in an old
+// pgvector, more than 2,000 dimensions) the search reads every embedding
+// of the model.
 func (x *PGIndex) vectorIndex(ctx context.Context, model string, dims int) {
-	key := fmt.Sprintf("%s\x00%d", model, dims)
-	x.feat.mu.Lock()
-	if x.feat.vectors == nil {
-		x.feat.vectors = map[string]bool{}
-	}
-	done := x.feat.vectors[key]
-	x.feat.vectors[key] = true
-	x.feat.mu.Unlock()
-	if done || dims <= 0 {
+	if dims <= 0 {
 		return
 	}
+	name := "knowledge_embeddings_" + hashOf([]byte(fmt.Sprintf("%s\x00%d", model, dims)))[:16] + "_hnsw_idx"
 	if dims > maxIndexedDims {
-		x.log.Info("the knowledge search's embeddings have more dimensions than an index takes; semantic search reads every embedding", "model", model, "dimensions", dims)
+		if x.tries.due(name, time.Now()) {
+			x.tries.ended(name, nil, time.Now())
+			x.log.Info("the knowledge search's embeddings have more dimensions than an index takes; semantic search reads every embedding", "model", model, "dimensions", dims)
+		}
 		return
 	}
-	name := "knowledge_embeddings_" + hashOf([]byte(key))[:16] + "_hnsw_idx"
 	f := x.features(ctx)
-	sql := fmt.Sprintf("CREATE INDEX CONCURRENTLY IF NOT EXISTS %s ON knowledge_embeddings USING hnsw ((embedding::%s(%d)) %s) WHERE model = %s AND dimensions = %d",
-		name, f.vectorOp("vector"), dims, f.vectorOp("vector_cosine_ops"), sqlLiteral(model), dims)
-	if err := x.d.Do(ctx, func(q db.Querier) error {
-		_, err := q.Exec(ctx, sql)
-		return err
-	}); err != nil {
-		x.log.Warn("the index of the knowledge search's embeddings could not be made; semantic search reads every embedding", "model", model, "dimensions", dims, "err", err)
-	}
+	x.makeIndex(ctx, "knowledge_embeddings", name,
+		fmt.Sprintf("CREATE INDEX CONCURRENTLY IF NOT EXISTS %s ON knowledge_embeddings USING hnsw ((embedding::%s(%d)) %s) WHERE model = %s AND dimensions = %d",
+			name, f.vectorOp("vector"), dims, f.vectorOp("vector_cosine_ops"), sqlLiteral(model), dims),
+		fmt.Sprintf("semantic search reads every embedding of %s (%d dimensions)", model, dims))
 }
 
 // unembeddedPassage is a passage to embed: its id and the text to embed,

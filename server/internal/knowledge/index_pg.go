@@ -41,6 +41,8 @@ type PGIndex struct {
 	syncMu sync.Mutex
 	// feat is what extensions the database has (KN-54).
 	feat featureCache
+	// tries are the attempts at the indexes made beside the tables.
+	tries indexTries
 	// pages is how many approved pages it holds, as last counted
 	// (pagesFresh), for the search to know it lacks some (knowledge#4).
 	pagesMu sync.Mutex
