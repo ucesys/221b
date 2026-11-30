@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
 )
 
 // Text scrubbed again stays as it is: a case's shared draft is scrubbed
@@ -581,15 +580,21 @@ func TestAuthorizationSettingsStayAndSecretsGo(t *testing.T) {
 	}
 }
 
-// Text with many objects that never end is read in time, and each goes
-// to its line's end.
+// Text may hold many objects that never end. What is read in vain looking
+// for their ends is bounded, not by time: once that is spent each goes to
+// its line's end, and so does one that does end, unread.
 func TestScrubReadsNoObjectFurtherThanItsBound(t *testing.T) {
-	start := time.Now()
-	out := scrubSettings(strings.Repeat("authorization:{F4keSecret0\n", 1<<16))
-	if d := time.Since(start); d > 10*time.Second {
-		t.Errorf("took %s", d)
+	const settings = "authorization: {mode: Webhook}\n"
+	open := func(n int) string { return strings.Repeat("authorization:{F4keSecret0\n", n) }
+	if out := scrubSettings(open(1) + settings); strings.Contains(out, "F4keSecret") || !strings.Contains(out, settings) {
+		t.Errorf("after one such object: %q", out)
 	}
-	if strings.Contains(out, "F4keSecret") {
-		t.Error("a secret stayed")
+	out := scrubSettings(open(1000) + settings)
+	if strings.Contains(out, "F4keSecret") || strings.Contains(out, "Webhook") || strings.Count(out, Redacted) != 1001 {
+		t.Errorf("after many, %d redactions, and the end is %q", strings.Count(out, Redacted), out[max(0, len(out)-60):])
+	}
+	// One object is read no further than maxObject.
+	if out := scrubSettings("authorization: {mode: Webhook" + strings.Repeat(" ", maxObject) + "}\n"); strings.Contains(out, "Webhook") {
+		t.Error("an object longer than the bound was read")
 	}
 }
