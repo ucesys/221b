@@ -1,0 +1,72 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"sync/atomic"
+	"time"
+
+	"github.com/ucesys/221b/server/internal/auth"
+	"github.com/ucesys/221b/server/internal/backup"
+	"github.com/ucesys/221b/server/internal/options"
+)
+
+// The console's options (owner-39): every group of them, each with the
+// save path of its service, for All options, the backups and the
+// restores. A service's group is added where the service is opened.
+
+// options is the registry, made once the database is open.
+func (w *wiring) options() *options.Registry {
+	if w.optionsRegistry == nil {
+		w.optionsRegistry = options.NewRegistry(w.database, w.auditLog)
+	}
+	return w.optionsRegistry
+}
+
+// syncTimeout adds the sign-in's options, and gives the time limit of a
+// directory sync as it stands: read from the database at each sync, so
+// every replica takes a change without a restart. One that cannot be read
+// is the last one read here, or the default.
+func (w *wiring) syncTimeout() func(ctx context.Context) time.Duration {
+	reg := w.options()
+	reg.Add(auth.Options, nil)
+	var last atomic.Int64
+	last.Store(auth.DefaultSyncMinutes)
+	return func(ctx context.Context) time.Duration {
+		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		n, err := reg.Int(rctx, auth.SyncTimeoutOption)
+		if err != nil {
+			w.dbLog().Warn("the time limit of the directory sync cannot be read; the last one read is used", "minutes", last.Load(), "err", err)
+			return time.Duration(last.Load()) * time.Minute
+		}
+		last.Store(int64(n))
+		return time.Duration(n) * time.Minute
+	}
+}
+
+// registerOptionsBackup adds the options to every backup (order 300, after
+// the records an option may name): each that has a value of its own, by
+// its id. A restore changes them as All options does: through the save
+// path of each, as the person who restores.
+func registerOptionsBackup(r *backup.Registry, reg *options.Registry) {
+	r.Register(backup.Part{Name: "options", Label: "Options", Order: 300,
+		How: "replace the current ones, with the checks of the pages: options saved together are restored together, or left as they are and named when refused; an option the backup has no value of stays as it is",
+		Export: func(ctx context.Context, env *backup.Env) (any, error) {
+			out, err := reg.Export(ctx)
+			if err != nil || out == nil {
+				return nil, err
+			}
+			return out, nil
+		},
+		Restore: func(ctx context.Context, raw json.RawMessage, env *backup.Env) (int, error) {
+			var in map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &in); err != nil {
+				env.Note("options: %v", err)
+				return 0, backup.ErrNotApplied
+			}
+			by, _ := options.AuthorOf(ctx)
+			return reg.Import(ctx, by, in, env.Note), nil
+		},
+	})
+}

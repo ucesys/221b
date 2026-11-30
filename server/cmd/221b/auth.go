@@ -213,6 +213,7 @@ func (w *wiring) wireAuth(ctx context.Context) error {
 	// settings once their storage is open.
 	twoPerson := twoperson.New(nil, nil)
 	w.authCfg.TwoPerson = twoPerson
+	w.authCfg.SyncTimeout = w.syncTimeout()
 	authSvc, err := auth.New(w.authCfg, log.With("component", "auth"), w.auditLog, nil)
 	if err != nil {
 		return err

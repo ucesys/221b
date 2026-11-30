@@ -53,6 +53,7 @@ import (
 	"github.com/ucesys/221b/server/internal/mail"
 	"github.com/ucesys/221b/server/internal/nodes"
 	"github.com/ucesys/221b/server/internal/nodessh"
+	"github.com/ucesys/221b/server/internal/options"
 	"github.com/ucesys/221b/server/internal/roles"
 	"github.com/ucesys/221b/server/internal/sessions"
 	"github.com/ucesys/221b/server/internal/settings"
@@ -842,7 +843,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if s.forwardToLeader(w, r, forwarded) {
 		return
 	}
-	s.mux.ServeHTTP(w, r)
+	// An option changed in the request says who changed it, and is refused
+	// when they may not (options.Group).
+	s.mux.ServeHTTP(w, r.WithContext(options.WithAuthor(r.Context(), s.author(r))))
+}
+
+// author is who a request is from, for the options it changes.
+func (s *Server) author(r *http.Request) options.Author {
+	who := whoOf(r)
+	return options.Author{Subject: who.Subject, Email: who.Email, Name: who.Name, From: fromAddr(r), SuperAdmin: s.isSuperAdmin(r)}
 }
 
 // securityHeaders go on every answer.

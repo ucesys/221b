@@ -634,7 +634,7 @@ func (s *Service) SyncDirectoryAsync() {
 // syncDirectory reads the members of the listed groups and merges them into
 // the list the Users page shows (RB-24). A failure keeps the old list.
 func (s *Service) syncDirectory(ctx context.Context) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, s.syncTimeout(ctx))
 	defer cancel()
 	next := s.now().Add(s.cfg.SyncInterval)
 	// Every group that lets a person in: the role lists, and the admin

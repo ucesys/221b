@@ -351,6 +351,7 @@ func (w *wiring) wireBackups(ctx context.Context) error {
 	registerCredentialsBackup(backup.Default, w.creds)   // Administration › Credentials (0.12.1)
 	// Case work (Phase 12): the cases in every backup.
 	registerCaseworkBackup(backup.Default, w.caseSvc)
+	registerOptionsBackup(backup.Default, w.options()) // The console's options (0.14.0, owner-39)
 	w.backups = backups
 	return nil
 }

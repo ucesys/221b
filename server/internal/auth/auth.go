@@ -94,6 +94,9 @@ type Config struct {
 	Directory Directory
 	// SyncInterval is how often the directory's groups are read again.
 	SyncInterval time.Duration
+	// SyncTimeout is how long one sync may take, as it stands now
+	// (owner-39, SyncTimeoutOption); nil is the default.
+	SyncTimeout func(ctx context.Context) time.Duration
 	// AccessTTL is how long a person's groups stand before the directory is
 	// asked again (RB-23).
 	AccessTTL time.Duration

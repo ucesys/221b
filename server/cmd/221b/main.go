@@ -43,6 +43,7 @@ import (
 	"github.com/ucesys/221b/server/internal/live"
 	"github.com/ucesys/221b/server/internal/mail"
 	"github.com/ucesys/221b/server/internal/nodessh"
+	"github.com/ucesys/221b/server/internal/options"
 	"github.com/ucesys/221b/server/internal/sessions"
 	"github.com/ucesys/221b/server/internal/settings"
 	"github.com/ucesys/221b/server/internal/sherlock"
@@ -112,6 +113,8 @@ type wiring struct {
 	database      *db.DB
 	schemaVersion int
 	inDatabase    []string
+	// optionsRegistry is every option of the console (options.go).
+	optionsRegistry *options.Registry
 	// databaseWait is how long a start waits for the database before it
 	// gives up and the console stops (DB-02); 0 is the default (a test
 	// sets it).
