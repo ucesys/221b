@@ -1,6 +1,8 @@
 # 221B
 
-A console for Kubernetes clusters with two assistants built in:
+If this saves you time, please star the repo. It helps others find it.
+
+[![GitHub stars](https://img.shields.io/github/stars/OWNER/REPO?style=social)](https://github.com/OWNER/REPO) A console for Kubernetes clusters with two assistants built in:
 
 - **Sherlock** answers questions about the cluster: why a pod is pending, what blocks a drain, who can read Secrets.
 - **Watson** runs `kubectl` and `helm` commands, and only after you approve each change. It shows their output the way a terminal would.
