@@ -237,6 +237,9 @@ func (cs *clients) targetsOf(ctx context.Context, c *Command, fixedType string, 
 		if err != nil {
 			return out, sets, fmt.Errorf("the server doesn't have a resource type %q", p.typ)
 		}
+		if err := checkBuiltin(p.typ, gvr.GroupResource()); err != nil {
+			return out, sets, err
+		}
 		res := cs.dyn.Resource(gvr)
 		var ri dynamic.ResourceInterface = res
 		tns := ""
@@ -627,15 +630,13 @@ func cardFor(ctx context.Context, cs *clients, c *Command, t Target) (targets []
 			impact = append(impact, claimExpandImpact(ctx, cs, c, toTyped[corev1.PersistentVolumeClaim](t.obj))...)
 		}
 	case "kubectl label", "kubectl annotate":
-		var pos, changes []string
+		var changes []string
 		for _, p := range c.Positionals {
 			if isChange(p) {
 				changes = append(changes, p)
-			} else {
-				pos = append(pos, p)
 			}
 		}
-		ts, sets, err := cs.targetsOf(ctx, c, "", pos)
+		ts, sets, err := cs.targetsOf(ctx, c, "", c.objects())
 		guards = append(guards, sets...)
 		if err != nil {
 			add("%v", err)

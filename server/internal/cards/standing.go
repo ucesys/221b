@@ -201,38 +201,6 @@ func (s *Store) recordStanding(st Standing, by Person, outcome, detail string) {
 	s.opts.Audit.Record(audit.Event{Time: s.now(), Action: audit.ActionCardStanding, Who: audit.Who{Subject: by.Key, Name: by.Name}, Target: "standing approval " + st.Name, Outcome: outcome, Detail: detail})
 }
 
-// clusterWide are the commands and kinds outside every namespace: what a
-// standing approval limited to namespaces never covers (cards#1).
-var (
-	clusterWideVerbs = map[string]bool{"cordon": true, "uncordon": true, "drain": true, "taint": true}
-	clusterWideKinds = map[string]bool{"namespace": true, "namespaces": true, "ns": true, "node": true, "nodes": true, "no": true,
-		"persistentvolume": true, "persistentvolumes": true, "pv": true, "clusterrole": true, "clusterroles": true,
-		"clusterrolebinding": true, "clusterrolebindings": true, "storageclass": true, "storageclasses": true, "sc": true,
-		"customresourcedefinition": true, "customresourcedefinitions": true, "crd": true, "crds": true,
-		"priorityclass": true, "priorityclasses": true, "pc": true, "ingressclass": true, "ingressclasses": true,
-		"runtimeclass": true, "runtimeclasses": true, "mutatingwebhookconfiguration": true, "mutatingwebhookconfigurations": true,
-		"validatingwebhookconfiguration": true, "validatingwebhookconfigurations": true, "apiservice": true, "apiservices": true,
-		"csidriver": true, "csidrivers": true, "csinode": true, "csinodes": true, "volumeattachment": true, "volumeattachments": true}
-)
-
-// clusterWide says whether a command acts outside every namespace: on
-// nodes, or on a kind that has no namespace (its first argument, TYPE or
-// TYPE/NAME, its group left out).
-func clusterWide(c *watson.Command) bool {
-	if c.Tool != KindKubectl {
-		return false
-	}
-	if len(c.Verb) > 0 && clusterWideVerbs[c.Verb[0]] {
-		return true
-	}
-	if len(c.Positionals) == 0 {
-		return false
-	}
-	kind, _, _ := strings.Cut(strings.ToLower(c.Positionals[0]), "/")
-	kind, _, _ = strings.Cut(kind, ".")
-	return clusterWideKinds[kind]
-}
-
 // Matches says whether a standing approval covers a card, and why not.
 func (st Standing) Matches(c Card, info ClusterInfo) (bool, string) {
 	switch {
@@ -276,7 +244,9 @@ func (st Standing) covers(a Action) bool {
 		if ns == "" {
 			ns = "default"
 		}
-		if cmd.Has("all-namespaces") || clusterWide(cmd) || !slices.Contains(st.Namespaces, ns) {
+		// Every object a kubectl command names must be of a kind known to
+		// be in a namespace; any other waits for a person (check-3).
+		if cmd.Has("all-namespaces") || cmd.Tool == KindKubectl && !cmd.InNamespace() || !slices.Contains(st.Namespaces, ns) {
 			return false
 		}
 	}

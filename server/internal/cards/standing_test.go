@@ -135,6 +135,66 @@ func TestWhatAStandingApprovalCovers(t *testing.T) {
 			t.Errorf("%s: %v", line, got)
 		}
 	}
+	// Every target is checked, and only kinds known to be in a namespace
+	// are covered, however kubectl lets them be spelled (check-3).
+	wide.Actions = append(wide.Actions, "kubectl annotate", "kubectl taint", "kubectl cordon", "kubectl patch")
+	for line, want := range map[string]bool{
+		"kubectl label pod/a pod/b x=1 -n shop":                      true,
+		"kubectl label pod/a namespace/b x=1 -n shop":                false,
+		"kubectl annotate pod/a node/b x=1 -n shop":                  false,
+		"kubectl annotate pod/a widget/b x=1 -n shop":                false,
+		"kubectl label pods,services a x=1 -n shop":                  true,
+		"kubectl label pods,nodes a x=1 -n shop":                     false,
+		"kubectl label pods,nodes -l app=a x=1 -n shop":              false,
+		"kubectl annotate po,ns shop x=1 -n shop":                    false,
+		"kubectl annotate pods,widgets a x=1 -n shop":                false,
+		"kubectl label pods, a x=1 -n shop":                          false,
+		"kubectl label pod/a b x=1 -n shop":                          false,
+		"kubectl label pod namespace/b x=1 -n shop":                  false,
+		"kubectl label pods,nodes/a x=1 -n shop":                     false,
+		"kubectl label x=1 pod/a namespace/b -n shop":                false,
+		"kubectl delete pod/a namespace/b -n shop":                   false,
+		"kubectl label all -l app=a x=1 -n shop":                     false,
+		"kubectl label cm web x=1 -n shop":                           true,
+		"kubectl label HPA web x=1 -n shop":                          true,
+		"kubectl label deployments.apps web x=1 -n shop":             true,
+		"kubectl label deploy.apps/web x=1 -n shop":                  true,
+		"kubectl label Deployment.v1.apps web x=1 -n shop":           true,
+		"kubectl label ingresses.v1.networking.k8s.io/w x=1 -n shop": true,
+		"kubectl label hpa.v2.autoscaling web x=1 -n shop":           true,
+		"kubectl label pods.v1. a x=1 -n shop":                       true,
+		"kubectl label secrets. a x=1 -n shop":                       true,
+		"kubectl annotate events.events.k8s.io a x=1 -n shop":        true,
+		// A custom kind is not known to be in a namespace, whatever its
+		// name, nor is one that only another group or version has.
+		"kubectl label widgets.example.com a x=1 -n shop":                                                        false,
+		"kubectl label pods.example.com a x=1 -n shop":                                                           false,
+		"kubectl label deployments.apps.example.com/web x=1 -n shop":                                             false,
+		"kubectl label deployments.v1.apps.example.com/web x=1 -n shop":                                          false,
+		"kubectl label pods.v1alpha1. a x=1 -n shop":                                                             false,
+		"kubectl label deployments.v1. web x=1 -n shop":                                                          false,
+		"kubectl label deployments.v1 web x=1 -n shop":                                                           false,
+		"kubectl label pods.apps a x=1 -n shop":                                                                  false,
+		"kubectl label deployments.app web x=1 -n shop":                                                          false,
+		"kubectl delete pods.v1alpha1. a -n shop":                                                                false,
+		"kubectl label csr a x=1 -n shop":                                                                        false,
+		"kubectl label validatingadmissionpolicies a x=1 -n shop":                                                false,
+		"kubectl label flowschemas.flowcontrol.apiserver.k8s.io a x=1 -n shop":                                   false,
+		"kubectl taint nodes node-3 a=b:NoSchedule -n shop":                                                      false,
+		"kubectl cordon pod -n shop":                                                                             false,
+		"kubectl label prioritylevelconfigurations,configmaps a x=1 -n shop":                                     false,
+		`kubectl label 'pod/a' "namespace"/b x=1 -n shop`:                                                        false,
+		`kubectl patch pvc data -n shop --type merge -p '{"spec":{"resources":{"requests":{"storage":"2Gi"}}}}'`: true,
+	} {
+		if got := wide.covers(Action{Kind: KindKubectl, Args: map[string]any{"command": line}}); got != want {
+			t.Errorf("%s: %v", line, got)
+		}
+	}
+	// With no namespaces set, it covers any kind of its class.
+	wide.Namespaces = nil
+	if !wide.covers(Action{Kind: KindKubectl, Args: map[string]any{"command": "kubectl label pod/a widget/b node/c x=1 -n shop"}}) {
+		t.Error("without namespaces, a custom kind is not covered")
+	}
 	if ok, _ := st.Matches(Card{Proposal: Proposal{Agent: "auditor", Cluster: "dev-1", Condition: Condition{Kind: ConditionAlert}}}, ClusterInfo{}); ok {
 		t.Error("covered another agent")
 	}

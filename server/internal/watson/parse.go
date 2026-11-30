@@ -724,23 +724,30 @@ func isChange(p string) bool {
 	return (strings.Contains(p, "=") && p[0] != '=') || (strings.HasSuffix(p, "-") && p != "-")
 }
 
-// targets reads TYPE NAME... or TYPE/NAME... into the types they name.
+// targets reads TYPE NAME... or TYPE/NAME... into the types they name,
+// as resourceOf names them.
 func targets(pos []string) (types []string, names []string) {
+	types, names = typedTargets(pos)
+	for i, t := range types {
+		types[i] = resourceOf(t)
+	}
+	return types, names
+}
+
+// typedTargets is targets with the types as they were typed.
+func typedTargets(pos []string) (types []string, names []string) {
 	if len(pos) == 0 {
 		return nil, nil
 	}
 	if strings.Contains(pos[0], "/") {
 		for _, p := range pos {
 			t, n, _ := strings.Cut(p, "/")
-			types = append(types, resourceOf(t))
+			types = append(types, t)
 			names = append(names, n)
 		}
 		return types, names
 	}
-	for _, t := range strings.Split(pos[0], ",") {
-		types = append(types, resourceOf(t))
-	}
-	return types, pos[1:]
+	return strings.Split(pos[0], ","), pos[1:]
 }
 
 // checkOutput keeps -o to what prints from memory: the other formats
@@ -979,13 +986,7 @@ func only(v any, keys ...string) any {
 }
 
 func checkLabel(c *Command) *Refusal {
-	var objs []string
-	for _, p := range c.Positionals {
-		if !isChange(p) {
-			objs = append(objs, p)
-		}
-	}
-	types, _ := targets(objs)
+	types, _ := targets(c.objects())
 	// The labels Kubernetes manages on a node are its own (owner-25), as in
 	// the fleet editor (managedKey in web/src/lib/fleets.ts). Other kinds
 	// keep theirs, such as a namespace's pod-security.kubernetes.io/ ones.
