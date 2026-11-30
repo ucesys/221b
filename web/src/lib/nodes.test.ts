@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { controlPlane, row } from '../test/rows'
-import { facetMatch, facetText, memoryMeter, taintNote, quantity, nodeFacets, ownLabels, problemsCell, reserved, reservedText, resourceSections, roleTag, taintShort, usedPct } from './nodes'
+import { facetMatch, facetText, memoryMeter, taintNote, quantity, nodeFacets, ownLabels, problemsCell, reserved, reservedText, reservedUnits, fGB, fThreads, resourceSections, roleTag, taintShort, usedPct } from './nodes'
 
 const GI = 1024 ** 3
 
@@ -112,10 +112,10 @@ describe('resource sections', () => {
     const cfg = { systemReserved: { cpu: '2', memory: '12Gi' }, kubeReserved: { cpu: '500m', memory: '4Gi' }, evictionHard: { 'memory.available': '1Gi', 'nodefs.available': '5%' } }
     const [cpu, memory] = resourceSections(r, true, '', cfg)
     expect(cpu!.lines.slice(0, 4).map((l) => [l.k, l.v])).toEqual([
-      ['Total on the node', '16 cores'],
+      ['Total on the node', '16 threads'],
       ['Reserved for the system', '2'],
       ['Reserved for Kubernetes', '0.5'],
-      ['Allocatable', '13.5 cores'],
+      ['Allocatable', '13.5 threads'],
     ])
     expect(memory!.lines.slice(0, 5).map((l) => [l.k, l.v])).toEqual([
       ['Total on the node', '64Gi'],
@@ -126,9 +126,9 @@ describe('resource sections', () => {
     ])
     const unread = resourceSections(r, true, '')[0]!
     expect(unread.lines.slice(0, 3).map((l) => [l.k, l.v])).toEqual([
-      ['Total on the node', '16 cores'],
+      ['Total on the node', '16 threads'],
       ['Reserved', '2.5'],
-      ['Allocatable', '13.5 cores'],
+      ['Allocatable', '13.5 threads'],
     ])
     expect(quantity('500m', 'cpu')).toBe(500)
     expect(quantity('5%', 'memory')).toBe(0)
@@ -139,13 +139,26 @@ describe('resource sections', () => {
     expect(reservedText(one(0, 0))).toBe('none')
     expect(reservedText(one(2000, 16 * GI))).toBe('2 cores · 16Gi')
     expect(reservedText(one(0, 16 * GI))).toBe('16Gi')
+    // The Nodes table's, in the units of its other columns (owner-26, owner-27).
+    expect(reservedUnits(one(0, 0))).toBe('none')
+    expect(reservedUnits(one(2000, 16 * GI))).toBe('2 threads · 16 GB')
+    expect(reservedUnits(one(1000, 0))).toBe('1 thread')
+    expect(reservedUnits(one(0, 0.1 * GI))).toBe('0.1 GB')
+  })
+
+  it('shows memory as a number of GB of 1024³ bytes, whatever its size', () => {
+    expect([0, 1024 ** 2, 512 * 1024 ** 2, 9.256 * GI, 64 * GI, 376.84 * GI, 999.9 * GI, 1536 * GI, 12288.4 * GI].map(fGB)).toEqual(['0', '<0.01', '0.5', '9.26', '64', '376.8', '999.9', '1536', '12288'])
+  })
+
+  it('counts CPU in threads', () => {
+    expect([0, 500, 1000, 88000].map(fThreads)).toEqual(['0 threads', '0.5 threads', '1 thread', '88 threads'])
   })
 
   it('lists allocatable, requested, free, in use and limits', () => {
     const [cpu, memory, pods] = resourceSections(rows[1]!, true, '')
     expect(cpu!.lines.map((l) => [l.k, l.v, l.sub])).toEqual([
-      ['Total on the node', '16 cores', undefined],
-      ['Allocatable', '16 cores', 'pods may have this'],
+      ['Total on the node', '16 threads', undefined],
+      ['Allocatable', '16 threads', 'pods may have this'],
       ['Requested', '12', '75%'],
       ['Free to schedule', '4', '25%'],
       ['In use', '9', '56% of the machine'],

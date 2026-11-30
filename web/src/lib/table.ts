@@ -36,6 +36,8 @@ export interface ColumnDef<R> {
   defaultDir?: SortDir
   /** Columns sharing a group get one heading above theirs (Services' External). */
   group?: string
+  /** What the group's numbers count in, after its heading: "Memory (GB)". The column's name (columnName), its place in the Columns menu and its sort stay without it. */
+  groupUnit?: string
   /** Its heading and cells padded 6 px a side, not 10: for a table that must fit a laptop's width (the Nodes table, owner-22). */
   tight?: boolean
   /** The first column: always shown, and the row's accessible name. */
@@ -61,6 +63,11 @@ export function columnName<R>(c: Pick<ColumnDef<R>, 'label' | 'group'>): string 
   if (!c.group) return c.label
   const l = c.label
   return `${c.group} ${/^[A-Z][a-z]/.test(l) ? l[0]!.toLowerCase() + l.slice(1) : l}`
+}
+
+/** A column's name with what its numbers count in: "Memory requested (GB)" (owner-26, owner-27). */
+export function columnNameWithUnit<R>(c: Pick<ColumnDef<R>, 'label' | 'group' | 'groupUnit'>): string {
+  return c.groupUnit ? `${columnName(c)} (${c.groupUnit})` : columnName(c)
 }
 
 /** The columns on screen: the first always, then the user's choice, less the wide-only ones while a panel is open. */

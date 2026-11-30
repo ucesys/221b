@@ -1,6 +1,6 @@
 import type { NodeRow } from '../api/types'
-import { clampPct, fCores, fMem, fmtAge, fmtTs, localTimes, minutesSince, pct, round } from '../lib/format'
-import { cpuMeter, free, memoryMeter, ownLabels, problemsCell, reserved, reservedText, roleTag, taintId, taintShort, toneRank, type Meter } from '../lib/nodes'
+import { clampPct, fCores, fmtAge, fmtTs, localTimes, minutesSince, pct, round } from '../lib/format'
+import { cpuMeter, fGB, free, fThreads, memoryMeter, ownLabels, problemsCell, reserved, reservedUnits, roleTag, taintId, taintShort, toneRank, type Meter } from '../lib/nodes'
 import { href } from '../lib/router'
 import type { ColumnDef, Term } from '../lib/table'
 import { NameCell, Tone } from './cells'
@@ -10,22 +10,26 @@ import { HeadPickBox, RowPickBox } from '../components/NodePicks'
 const GIB = 1024 * 1024 * 1024
 
 /** How to read the bars, on hover (asked at the Phase 6 review, in place of a legend under the table). */
-export const BAR_LEGEND = 'Light bar: requested, of what is allocatable. Solid bar: in use, of the whole machine. The percentage is what is requested.'
+export const BAR_LEGEND = 'Light bar: requested, of what is allocatable. Solid bar: in use, of the whole machine. The number is the amount requested; its share of what is allocatable is in each bar’s tooltip, and the column sorts by it.'
 const FREE_LEGEND = 'Free = allocatable − requested.'
 
+/** What the groups' numbers count in, in their headings' tooltips (owner-26, owner-27). */
+const THREADS_LEGEND = 'Threads: CPUs as the operating system counts them and Kubernetes schedules them, one per hardware thread, or a vCPU on a virtual machine.'
+const GB_LEGEND = '1 GB is 1024³ bytes: Gi in manifests.'
+
 /**
- * A requested share: the bar and the percentage. The amount requested is in
- * the tooltip and the export; beside Allocatable and Free it is their
- * difference, and leaving it out lets the table fit a laptop (owner-22).
+ * What is requested: the bar and the amount, in the unit the group's
+ * heading names (owner-26, owner-27). Its percentage is in the tooltip and
+ * the export, so the table fits a laptop (owner-22).
  */
 function MeterCell({ m }: { m: Meter }) {
   return (
-    <span className="rk-meter" title={`${m.tip}\n\n${BAR_LEGEND}`}>
-      <span className="rk-bar" style={{ width: 32 }}>
+    <span className="rk-meter" style={{ gap: 4 }} title={`${m.tip}\n\n${BAR_LEGEND}`}>
+      <span className="rk-bar" style={{ width: 28 }}>
         <span className="rk-req" style={{ width: `${clampPct(m.reqPct).toFixed(1)}%` }} />
         <span className="rk-use" style={{ width: `${clampPct(m.usePct).toFixed(1)}%` }} />
       </span>
-      <span className="rk-num" style={{ minWidth: 30, textAlign: 'right' }}>
+      <span className="rk-num" style={{ minWidth: 40, textAlign: 'right' }}>
         {m.text}
       </span>
     </span>
@@ -122,8 +126,9 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       id: 'cpu',
       label: 'Requested',
       group: 'CPU',
+      groupUnit: 'threads',
       sortName: 'CPU requested (% of allocatable)',
-      hint: BAR_LEGEND,
+      hint: `${BAR_LEGEND}\n\n${THREADS_LEGEND}`,
       width: '84px',
       min: 84,
       tight: true,
@@ -131,16 +136,18 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       sortValue: (r) => pct(r.cpu.requested, r.cpu.allocatable),
       cell: (r) => <MeterCell m={cpuMeter(r)} />,
       export: (r) => [
-        { head: 'CPU requested (cores)', cell: round(r.cpu.requested / 1000, 3) },
+        { head: 'CPU requested (threads)', cell: round(r.cpu.requested / 1000, 3) },
         { head: 'CPU requested %', cell: round(pct(r.cpu.requested, r.cpu.allocatable), 1) },
-        { head: 'CPU in use (cores)', cell: r.cpu.used == null ? null : round(r.cpu.used / 1000, 3) },
+        { head: 'CPU in use (threads)', cell: r.cpu.used == null ? null : round(r.cpu.used / 1000, 3) },
       ],
     },
     {
       id: 'cpuAlloc',
       label: 'Allocatable',
       group: 'CPU',
+      groupUnit: 'threads',
       sortName: 'CPU allocatable to pods',
+      hint: THREADS_LEGEND,
       width: '90px',
       min: 90,
       tight: true,
@@ -149,18 +156,19 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       defaultDir: 'desc',
       sortValue: (r) => r.cpu.allocatable,
       cell: (r) => (
-        <span className="rk-num" style={{ color: 'var(--fg2)' }} title={`${fCores(r.cpu.allocatable)} cores allocatable to pods, of ${fCores(r.cpu.capacity)} on the machine`}>
+        <span className="rk-num" style={{ color: 'var(--fg2)' }} title={`${fThreads(r.cpu.allocatable)} allocatable to pods, of ${fCores(r.cpu.capacity)} on the machine`}>
           {fCores(r.cpu.allocatable)}
         </span>
       ),
-      export: (r) => [{ head: 'CPU allocatable (cores)', cell: round(r.cpu.allocatable / 1000, 3) }],
+      export: (r) => [{ head: 'CPU allocatable (threads)', cell: round(r.cpu.allocatable / 1000, 3) }],
     },
     {
       id: 'cpuFree',
       label: 'Free',
       group: 'CPU',
+      groupUnit: 'threads',
       sortName: 'CPU free to schedule',
-      hint: FREE_LEGEND,
+      hint: `${FREE_LEGEND}\n\n${THREADS_LEGEND}`,
       width: '56px',
       min: 56,
       tight: true,
@@ -168,15 +176,16 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       wideOnly: true,
       defaultDir: 'desc',
       sortValue: (r) => free(r.cpu),
-      cell: (r) => <FreeCell amount={fCores(free(r.cpu))} share={100 - (r.cpu.allocatable ? (r.cpu.requested / r.cpu.allocatable) * 100 : 100)} title={`${fCores(free(r.cpu))} of ${fCores(r.cpu.allocatable)} cores free to schedule`} />,
-      export: (r) => [{ head: 'CPU free (cores)', cell: round(free(r.cpu) / 1000, 3) }],
+      cell: (r) => <FreeCell amount={fCores(free(r.cpu))} share={100 - (r.cpu.allocatable ? (r.cpu.requested / r.cpu.allocatable) * 100 : 100)} title={`${fCores(free(r.cpu))} of ${fThreads(r.cpu.allocatable)} free to schedule`} />,
+      export: (r) => [{ head: 'CPU free (threads)', cell: round(free(r.cpu) / 1000, 3) }],
     },
     {
       id: 'memory',
       label: 'Requested',
       group: 'Memory',
+      groupUnit: 'GB',
       sortName: 'memory requested (% of allocatable)',
-      hint: BAR_LEGEND,
+      hint: `${BAR_LEGEND}\n\n${GB_LEGEND}`,
       width: '84px',
       min: 84,
       tight: true,
@@ -184,16 +193,18 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       sortValue: (r) => pct(r.memory.requested, r.memory.allocatable),
       cell: (r) => <MeterCell m={memoryMeter(r)} />,
       export: (r) => [
-        { head: 'Memory requested (GiB)', cell: round(r.memory.requested / GIB, 2) },
+        { head: 'Memory requested (GB)', cell: round(r.memory.requested / GIB, 2) },
         { head: 'Memory requested %', cell: round(pct(r.memory.requested, r.memory.allocatable), 1) },
-        { head: 'Memory in use (GiB)', cell: r.memory.used == null ? null : round(r.memory.used / GIB, 2) },
+        { head: 'Memory in use (GB)', cell: r.memory.used == null ? null : round(r.memory.used / GIB, 2) },
       ],
     },
     {
       id: 'memAlloc',
       label: 'Allocatable',
       group: 'Memory',
+      groupUnit: 'GB',
       sortName: 'memory allocatable to pods',
+      hint: GB_LEGEND,
       width: '90px',
       min: 90,
       tight: true,
@@ -202,18 +213,19 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       defaultDir: 'desc',
       sortValue: (r) => r.memory.allocatable,
       cell: (r) => (
-        <span className="rk-num" style={{ color: 'var(--fg2)' }} title={`${fMem(r.memory.allocatable)} allocatable to pods, of ${fMem(r.memory.capacity)} on the machine`}>
-          {fMem(r.memory.allocatable)}
+        <span className="rk-num" style={{ color: 'var(--fg2)' }} title={`${fGB(r.memory.allocatable)} GB allocatable to pods, of ${fGB(r.memory.capacity)} GB on the machine`}>
+          {fGB(r.memory.allocatable)}
         </span>
       ),
-      export: (r) => [{ head: 'Memory allocatable (GiB)', cell: round(r.memory.allocatable / GIB, 2) }],
+      export: (r) => [{ head: 'Memory allocatable (GB)', cell: round(r.memory.allocatable / GIB, 2) }],
     },
     {
       id: 'memFree',
       label: 'Free',
       group: 'Memory',
+      groupUnit: 'GB',
       sortName: 'memory free to schedule',
-      hint: FREE_LEGEND,
+      hint: `${FREE_LEGEND}\n\n${GB_LEGEND}`,
       width: '60px',
       min: 60,
       tight: true,
@@ -222,9 +234,9 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       defaultDir: 'desc',
       sortValue: (r) => free(r.memory),
       cell: (r) => (
-        <FreeCell amount={fMem(free(r.memory))} share={100 - (r.memory.allocatable ? (r.memory.requested / r.memory.allocatable) * 100 : 100)} title={`${fMem(free(r.memory))} of ${fMem(r.memory.allocatable)} free to schedule`} />
+        <FreeCell amount={fGB(free(r.memory))} share={100 - (r.memory.allocatable ? (r.memory.requested / r.memory.allocatable) * 100 : 100)} title={`${fGB(free(r.memory))} of ${fGB(r.memory.allocatable)} GB free to schedule`} />
       ),
-      export: (r) => [{ head: 'Memory free (GiB)', cell: round(free(r.memory) / GIB, 2) }],
+      export: (r) => [{ head: 'Memory free (GB)', cell: round(free(r.memory) / GIB, 2) }],
     },
     {
       id: 'pods',
@@ -273,13 +285,13 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       wideOnly: true,
       sortValue: (r) => reserved(r.memory),
       cell: (r) => (
-        <span style={{ fontSize: 12, color: 'var(--fg2)' }} title={`${reservedText(r)}\n\nCapacity less allocatable: what the kubelet keeps from pods, for software beside Kubernetes and the agent itself`}>
-          {reservedText(r)}
+        <span style={{ fontSize: 12, color: 'var(--fg2)' }} title={`${reservedUnits(r)}\n\nCapacity less allocatable: what the kubelet keeps from pods, for software beside Kubernetes and the agent itself`}>
+          {reservedUnits(r)}
         </span>
       ),
       export: (r) => [
-        { head: 'CPU reserved (cores)', cell: round(reserved(r.cpu) / 1000, 3) },
-        { head: 'Memory reserved (GiB)', cell: round(reserved(r.memory) / 1024 ** 3, 2) },
+        { head: 'CPU reserved (threads)', cell: round(reserved(r.cpu) / 1000, 3) },
+        { head: 'Memory reserved (GB)', cell: round(reserved(r.memory) / GIB, 2) },
       ],
     },
     {

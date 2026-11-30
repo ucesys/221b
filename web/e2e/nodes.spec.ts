@@ -4,7 +4,7 @@ import type { Locator, Page } from '@playwright/test'
 import { expect, test } from './test'
 import { NODE_COLUMNS, nodeTerms } from '../src/columns/nodes'
 import { compareNatural, fCores, fMem, pct } from '../src/lib/format'
-import { free, toneRank } from '../src/lib/nodes'
+import { fGB, free, fThreads, toneRank } from '../src/lib/nodes'
 import { defaultHidden, exportTable, matchesQuery, queryWords, visibleColumns } from '../src/lib/table'
 import { inKind, kubectl, kubectlYAML, nodeRows, snapshot, stableYAML } from './cluster'
 import { readSheet } from './xlsx'
@@ -48,13 +48,15 @@ test('shows the role, allocatable and free resources of every node', async ({ pa
     const cells = page.locator(`[data-node="${r.name}"] > span`)
     await expect(cells.nth(1)).toHaveText(r.role === 'control-plane' ? 'master' : 'worker')
     // Name, role, status, then the resources (Problems left the table at the Phase 10.1 review).
-    // The requested amounts are in the bars' tooltips (owner-22).
-    expect(await cells.nth(3).locator('.rk-meter').getAttribute('title')).toContain(`CPU requested ${fCores(r.cpu.requested)} of`)
+    // The amounts are in threads and GB, as the headings say, the requested ones with their bar and their percentage in its tooltip (owner-26, owner-27).
+    await expect(cells.nth(3)).toHaveText(fCores(r.cpu.requested))
+    expect(await cells.nth(3).locator('.rk-meter').getAttribute('title')).toContain(`CPU requested ${fCores(r.cpu.requested)} of ${fThreads(r.cpu.allocatable)} (`)
     await expect(cells.nth(4)).toHaveText(fCores(r.cpu.allocatable))
     await expect(cells.nth(5)).toHaveText(fCores(free(r.cpu)))
-    expect(await cells.nth(6).locator('.rk-meter').getAttribute('title')).toContain(`Memory requested ${fMem(r.memory.requested)} of`)
-    await expect(cells.nth(7)).toHaveText(fMem(r.memory.allocatable))
-    await expect(cells.nth(8)).toHaveText(fMem(free(r.memory)))
+    await expect(cells.nth(6)).toHaveText(fGB(r.memory.requested))
+    expect(await cells.nth(6).locator('.rk-meter').getAttribute('title')).toContain(`Memory requested ${fGB(r.memory.requested)} of ${fGB(r.memory.allocatable)} GB (`)
+    await expect(cells.nth(7)).toHaveText(fGB(r.memory.allocatable))
+    await expect(cells.nth(8)).toHaveText(fGB(free(r.memory)))
     // Pods come and go on a real cluster: the figure is the one the server has now.
     await expect
       .poll(async () => {
@@ -232,18 +234,18 @@ for (const width of [1280, 390]) {
     if (width === 1280)
       test('the default columns fit without a sideways scroll, under CPU and Memory, nothing cut (owner-22)', async ({ page }) => {
         await expect(page.locator('[data-node]').first()).toBeVisible()
-        await expect(page.locator('.rk-ghg .rk-thl')).toHaveText(['CPU', 'Memory'])
+        await expect(page.locator('.rk-ghg .rk-thl')).toHaveText(['CPU (threads)', 'Memory (GB)'])
         for (const [col, text, name] of [
-          ['cpu', 'Requested', 'CPU requested'],
-          ['cpuAlloc', 'Allocatable', 'CPU allocatable'],
-          ['cpuFree', 'Free', 'CPU free'],
-          ['memory', 'Requested', 'Memory requested'],
-          ['memAlloc', 'Allocatable', 'Memory allocatable'],
-          ['memFree', 'Free', 'Memory free'],
+          ['cpu', 'Requested', 'CPU requested (threads)'],
+          ['cpuAlloc', 'Allocatable', 'CPU allocatable (threads)'],
+          ['cpuFree', 'Free', 'CPU free (threads)'],
+          ['memory', 'Requested', 'Memory requested (GB)'],
+          ['memAlloc', 'Allocatable', 'Memory allocatable (GB)'],
+          ['memFree', 'Free', 'Memory free (GB)'],
         ]) {
           const head = page.locator(`.rk-gh [data-col="${col}"]`)
           await expect(head).toHaveText(text!)
-          await expect(head).toHaveAttribute('aria-label', new RegExp(`^${name}: `))
+          await expect(head).toHaveAttribute('aria-label', new RegExp(`^${name!.replace(/[()]/g, '\\$&')}: `))
         }
         const fits = () =>
           page.evaluate(() => {
@@ -373,7 +375,7 @@ test('exports what is on screen as CSV, with the columns shown', async ({ page }
   expect(text.startsWith('\uFEFF')).toBe(true)
   const lines = text.slice(1).split('\r\n').filter(Boolean)
   expect(lines[0]).toBe(
-    'Node,Role,Status,CPU requested (cores),CPU requested %,CPU in use (cores),CPU allocatable (cores),CPU free (cores),Memory requested (GiB),Memory requested %,Memory in use (GiB),Memory allocatable (GiB),Memory free (GiB),Pods,Pod capacity,CPU reserved (cores),Memory reserved (GiB),Zone,Joined',
+    'Node,Role,Status,CPU requested (threads),CPU requested %,CPU in use (threads),CPU allocatable (threads),CPU free (threads),Memory requested (GB),Memory requested %,Memory in use (GB),Memory allocatable (GB),Memory free (GB),Pods,Pod capacity,CPU reserved (threads),Memory reserved (GB),Zone,Joined',
   )
   expect(lines.length - 1).toBe(names.length)
   expect(lines.slice(1).map((l) => l.split(',')[0])).toEqual(names)

@@ -2,7 +2,7 @@ import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { fmtTs } from '../lib/format'
 import { controlPlane, row } from '../test/rows'
-import { columnName, defaultHidden, exportTable, gridTemplate, matchesQuery, queryWords, sortRows, visibleColumns } from '../lib/table'
+import { columnName, columnNameWithUnit, defaultHidden, exportTable, gridTemplate, matchesQuery, queryWords, sortRows, visibleColumns } from '../lib/table'
 import { NODE_COLUMNS, nodeTerms } from './nodes'
 
 const GI = 1024 ** 3
@@ -71,7 +71,7 @@ describe('sorting', () => {
   it('sorts roles, free resources and labels', () => {
     expect(names('role', 'asc')[0]).toBe('cp-1')
     expect(names('role', 'desc')[3]).toBe('cp-1')
-    // Free CPU: cp-1 3, worker-10 4, worker-2 12, worker-3 14 cores.
+    // Free CPU: cp-1 3, worker-10 4, worker-2 12, worker-3 14 threads.
     expect(names('cpuFree', 'desc')).toEqual(['worker-3', 'worker-2', 'worker-10', 'cp-1'])
     expect(names('cpuAlloc', 'asc')[0]).toBe('cp-1')
     expect(names('memFree', 'asc')[0]).toBe('cp-1')
@@ -114,16 +114,16 @@ describe('columns and export', () => {
       'Node',
       'Role',
       'Status',
-      'CPU requested (cores)',
+      'CPU requested (threads)',
       'CPU requested %',
-      'CPU in use (cores)',
-      'CPU allocatable (cores)',
-      'CPU free (cores)',
-      'Memory requested (GiB)',
+      'CPU in use (threads)',
+      'CPU allocatable (threads)',
+      'CPU free (threads)',
+      'Memory requested (GB)',
       'Memory requested %',
-      'Memory in use (GiB)',
-      'Memory allocatable (GiB)',
-      'Memory free (GiB)',
+      'Memory in use (GB)',
+      'Memory allocatable (GB)',
+      'Memory free (GB)',
       'Pods',
       'Pod capacity',
       'Zone',
@@ -189,14 +189,62 @@ describe('the table fits a laptop (owner-22)', () => {
     const { container } = render(<div>{col('reserved').cell(r, now)}</div>)
     const span = container.querySelector('span')!
     expect(span.title.split('\n')[0]).toBe(span.textContent)
-    expect(span.textContent).toBe('0.1 cores · 1Gi')
+    expect(span.textContent).toBe('0.1 threads · 1 GB')
+  })
+})
+
+describe('the amounts are in GB and threads (owner-26, owner-27)', () => {
+  const col = (id: string) => NODE_COLUMNS.find((c) => c.id === id)!
+  // r740b's: 88 threads (2 sockets × 22 cores × 2) and 376.8 GB of 1024³ bytes.
+  const big = row('big', {
+    cpu: { requested: 66500, limits: 0, allocatable: 84000, capacity: 88000, used: 9000 },
+    memory: { requested: 240.25 * GI, limits: 0, allocatable: 360.8 * GI, capacity: 376.8 * GI, used: 100 * GI },
+  })
+  const text = (id: string, r = big) => {
+    const { container, unmount } = render(<div>{col(id).cell(r, now)}</div>)
+    const out = { text: container.textContent, tip: container.querySelector('[title]')!.getAttribute('title')! }
+    unmount()
+    return out
+  }
+
+  it('names the units in the group headings, so the cells hold numbers only', () => {
+    for (const id of ['cpu', 'cpuAlloc', 'cpuFree']) expect(columnNameWithUnit(col(id))).toMatch(/^CPU .* \(threads\)$/)
+    for (const id of ['memory', 'memAlloc', 'memFree']) expect(columnNameWithUnit(col(id))).toMatch(/^Memory .* \(GB\)$/)
+    expect(['cpu', 'cpuAlloc', 'cpuFree', 'memory', 'memAlloc', 'memFree'].map((id) => text(id).text)).toEqual(['66.5', '84', '17.5', '240.3', '360.8', '120.6'])
+    // Sherlock's table commands and the sort keep the names without them.
+    expect(columnName(col('memory'))).toBe('Memory requested')
   })
 
-  it('shows a requested share as its bar and percentage, the amount in the tooltip', () => {
-    const r = rows.find((x) => x.name === 'worker-10')!
-    const { container } = render(<div>{col('cpu').cell(r, now)}</div>)
-    expect(container.textContent).toBe('75%')
-    expect(container.querySelector('.rk-meter')!.getAttribute('title')).toContain('CPU requested 12 of 16 cores')
+  it('shows Requested as its bar and amount, the percentage in the tooltip', () => {
+    expect(text('cpu').tip).toContain('CPU requested 66.5 of 84 threads (79%); 17.5 free to schedule; in use 9 (10%)')
+    expect(text('memory').tip).toContain('Memory requested 240.3 of 360.8 GB (67%); 120.6 GB free to schedule; in use 100 GB (27%)')
+    const { container } = render(<div>{col('cpu').cell(big, now)}</div>)
+    expect((container.querySelector('.rk-req') as HTMLElement).style.width).toBe('79.2%')
+    expect(text('cpuAlloc').tip).toBe('84 threads allocatable to pods, of 88 on the machine')
+    expect(text('memAlloc').tip).toBe('360.8 GB allocatable to pods, of 376.8 GB on the machine')
+  })
+
+  it('says nowhere on the table or in its exports cores or GiB, and keeps the exported numbers', () => {
+    const all = NODE_COLUMNS.map((c) => [c.label, c.group, c.groupUnit, c.sortName, c.hint].join(' ')).join(' ')
+    const cells = NODE_COLUMNS.map((c) => {
+      const { container, unmount } = render(<div>{c.cell(big, now)}</div>)
+      const html = container.innerHTML
+      unmount()
+      return html
+    }).join(' ')
+    const sheet = exportTable([big], NODE_COLUMNS, now)
+    for (const s of [all, cells, sheet.head.join(' ')]) expect(s).not.toMatch(/\bcores?\b|GiB|\dGi\b/)
+    const at = (head: string) => sheet.rows[0]![sheet.head.indexOf(head)]
+    expect(at('CPU requested (threads)')).toBe(66.5)
+    expect(at('CPU reserved (threads)')).toBe(4)
+    // 1024³ bytes, as before: r740b's 376.8, not the 404.6 of decimal GB.
+    expect(at('Memory requested (GB)')).toBe(240.25)
+    expect(at('Memory reserved (GB)')).toBe(16)
+  })
+
+  it('sorts Requested by its share of what is allocatable, not by the amount', () => {
+    const small = row('small', { cpu: { requested: 3900, limits: 0, allocatable: 4000, capacity: 4000, used: null } })
+    expect(sortRows([big, small], NODE_COLUMNS, { col: 'cpu', dir: 'desc' }, now).map((r) => r.name)).toEqual(['small', 'big'])
   })
 })
 
@@ -225,7 +273,7 @@ describe('a host outside Kubernetes', () => {
     const at = (head: string) => t.rows[0]![t.head.indexOf(head)]
     expect(at('Role')).toBe('Host')
     expect(at('Pods')).toBe(null)
-    expect(at('CPU requested (cores)')).toBe(null)
+    expect(at('CPU requested (threads)')).toBe(null)
   })
 
   it('sorts after the workers by role', () => {

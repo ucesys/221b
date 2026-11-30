@@ -3,7 +3,7 @@
 // not nested in a button (WCAG 4.1.2, checked by axe in the browser tests).
 import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ColumnDef } from '../lib/table'
+import { columnName, type ColumnDef } from '../lib/table'
 import { setRouteForTests } from '../lib/router'
 import { DataTable } from './DataTable'
 
@@ -117,6 +117,14 @@ describe('the grid', () => {
 })
 
 describe('grouped and tight columns (owner-22)', () => {
+  it('says what a group’s numbers count in, in its heading and in the column headings’ names, not in the columns’ names (owner-26, owner-27)', () => {
+    const grouped: ColumnDef<R>[] = [cols[0]!, { ...cols[1]!, id: 'req', label: 'Requested', group: 'Memory', groupUnit: 'GB' }, { ...cols[1]!, id: 'free', label: 'Free', group: 'Memory', groupUnit: 'GB' }]
+    const { container } = render(<DataTable<R> label="Things" rows={rows} cols={grouped} rowKey={(r) => r.name} rowLabel={(r) => r.name} sort={{ col: 'name', dir: 'asc' }} onSort={() => {}} now={0} empty="None" rowAttr="thing" />)
+    expect([...container.querySelectorAll('.rk-ghg .rk-thl')].map((g) => g.textContent)).toEqual(['Memory (GB)'])
+    expect(container.querySelector('.rk-gh [data-col="req"]')!.getAttribute('aria-label')).toBe('Memory requested (GB): sort')
+    expect(columnName(grouped[1]!)).toBe('Memory requested')
+  })
+
   it('pads a tight column 6 px a side, under its group, and names it in full for screen readers', () => {
     const grouped: ColumnDef<R>[] = [cols[0]!, { ...cols[1]!, id: 'req', label: 'Requested', group: 'Memory', tight: true }, { ...cols[1]!, id: 'free', label: 'Free', group: 'Memory', tight: true }]
     const { container } = render(<DataTable<R> label="Things" rows={rows} cols={grouped} rowKey={(r) => r.name} rowLabel={(r) => r.name} sort={{ col: 'name', dir: 'asc' }} onSort={() => {}} now={0} empty="None" rowAttr="thing" />)

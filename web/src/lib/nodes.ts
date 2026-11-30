@@ -3,7 +3,7 @@
 // the prototype's nodesView. The columns are in columns/nodes.tsx.
 
 import type { NodeRow, Taint, Tone } from '../api/types'
-import { fCores, fMem, nWord, pct, pctTxt } from './format'
+import { fCores, fMem, nWord, pct, pctTxt, trimNum } from './format'
 import { dict } from './dict'
 
 export type RoleFilter = 'all' | 'control-plane' | 'worker' | 'host'
@@ -24,7 +24,40 @@ export function usedPct(res: { allocatable: number; capacity: number; used?: num
   return pct(res.used ?? 0, res.capacity || res.allocatable)
 }
 
-/** A node's reservation in words: "4 cores · 16 GiB", or "none". */
+/**
+ * Millicores as threads: "0.5 threads", "1 thread", "88 threads" (owner-27).
+ * Kubernetes counts CPUs as the operating system does, one per hardware
+ * thread (a vCPU on a virtual machine), and does not say how many threads a
+ * core has, so "cores" would double the count where each has two.
+ */
+export function fThreads(milli: number): string {
+  const n = fCores(milli)
+  return `${n} ${n === '1' ? 'thread' : 'threads'}`
+}
+
+const GB = 1024 ** 3
+
+/**
+ * Bytes as a number of GB, without the unit: the Nodes table says it in the
+ * group's heading (owner-26). 1 GB is 1024³ bytes, Kubernetes' Gi and how
+ * memory is sold, so the numbers match the manifests. An amount too small
+ * to show says so instead of 0.
+ */
+export function fGB(bytes: number): string {
+  const gb = bytes / GB
+  if (gb > 0 && gb < 0.005) return '<0.01'
+  return trimNum(gb, gb < 10 ? 2 : gb < 1000 ? 1 : 0)
+}
+
+/** A node's reservation as the Nodes table says it, in the units of its other columns: "4 threads · 16 GB", or "none" (owner-26, owner-27). */
+export function reservedUnits(r: { cpu: { allocatable: number; capacity: number }; memory: { allocatable: number; capacity: number } }): string {
+  const cpu = reserved(r.cpu)
+  const memory = reserved(r.memory)
+  if (!cpu && !memory) return 'none'
+  return [cpu ? fThreads(cpu) : '', memory ? `${fGB(memory)} GB` : ''].filter(Boolean).join(' · ')
+}
+
+/** A node's reservation as the Fleets pages say it: "4 cores · 16Gi", or "none". */
 export function reservedText(r: { cpu: { allocatable: number; capacity: number }; memory: { allocatable: number; capacity: number } }): string {
   const cpu = reserved(r.cpu)
   const memory = reserved(r.memory)
@@ -159,11 +192,11 @@ export function roleTag(r: NodeRow): { text: string; title: string } {
   return { text: 'worker', title: r.roles.length ? `Worker (${r.roles.join(', ')})` : 'Worker' }
 }
 
+/** A requested amount with its bar: `text` is the amount, in the unit of the column's group; the percentages are in `tip` (owner-26, owner-27). */
 export interface Meter {
   reqPct: number
   usePct: number
   text: string
-  sub: string
   tip: string
 }
 
@@ -173,10 +206,8 @@ export function cpuMeter(r: NodeRow): Meter {
   return {
     reqPct: req,
     usePct: use ?? 0,
-    text: pctTxt(req),
-    sub: fCores(r.cpu.requested),
-    tip:
-      `CPU requested ${fCores(r.cpu.requested)} of ${fCores(r.cpu.allocatable)} cores (${pctTxt(req)}); ${fCores(free(r.cpu))} free to schedule` + (use == null ? '; in use unknown' : `; in use ${fCores(r.cpu.used ?? 0)} (${pctTxt(use)})`),
+    text: fCores(r.cpu.requested),
+    tip: `CPU requested ${fCores(r.cpu.requested)} of ${fThreads(r.cpu.allocatable)} (${pctTxt(req)}); ${fCores(free(r.cpu))} free to schedule` + (use == null ? '; in use unknown' : `; in use ${fCores(r.cpu.used ?? 0)} (${pctTxt(use)})`),
   }
 }
 
@@ -186,9 +217,10 @@ export function memoryMeter(r: NodeRow): Meter {
   return {
     reqPct: req,
     usePct: use ?? 0,
-    text: pctTxt(req),
-    sub: fMem(r.memory.requested),
-    tip: `Memory requested ${fMem(r.memory.requested)} of ${fMem(r.memory.allocatable)} (${pctTxt(req)}); ${fMem(free(r.memory))} free to schedule` + (use == null ? '; in use unknown' : `; in use ${fMem(r.memory.used)} (${pctTxt(use)})`),
+    text: fGB(r.memory.requested),
+    tip:
+      `Memory requested ${fGB(r.memory.requested)} of ${fGB(r.memory.allocatable)} GB (${pctTxt(req)}); ${fGB(free(r.memory))} GB free to schedule` +
+      (use == null ? '; in use unknown' : `; in use ${fGB(r.memory.used ?? 0)} GB (${pctTxt(use)})`),
   }
 }
 
@@ -282,9 +314,9 @@ export function resourceSections(r: NodeRow, metrics: boolean, metricsNote: stri
       usePct: cU,
       useTone: cU > 85 ? 'err' : 'ok',
       lines: [
-        { k: 'Total on the node', v: `${fCores(r.cpu.capacity)} cores` },
+        { k: 'Total on the node', v: fThreads(r.cpu.capacity) },
         ...reservedLines('cpu', r.cpu, kubelet, fCores),
-        { k: 'Allocatable', v: `${fCores(r.cpu.allocatable)} cores`, sub: 'pods may have this' },
+        { k: 'Allocatable', v: fThreads(r.cpu.allocatable), sub: 'pods may have this' },
         { k: 'Requested', v: fCores(r.cpu.requested), sub: pctTxt(cR) },
         { k: 'Free to schedule', v: fCores(free(r.cpu)), sub: pctTxt(100 - Math.min(100, cR)) },
         { k: 'In use', v: usage ? fCores(r.cpu.used ?? 0) : '—', sub: usage ? `${pctTxt(cU)} of the machine` : '', tone: cU > 85 ? 'err' : undefined },

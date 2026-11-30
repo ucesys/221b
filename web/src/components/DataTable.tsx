@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { columnName, gridTemplate, type ColumnDef, type SortState } from '../lib/table'
+import { columnNameWithUnit, gridTemplate, type ColumnDef, type SortState } from '../lib/table'
 import { DEFAULT_PAGE_KEYS, pageOf, type PageKeys } from '../lib/pager'
 import { useRoute } from '../lib/router'
 import { currentHighlight, onHighlight, queryOfRows, tableOfRows } from '../lib/tables'
@@ -266,7 +266,26 @@ const Row = memo(function Row<R>({
  * paged (owner-4): the rows are sorted and filtered first, and a page is a
  * slice of them. Only the rows in view are rendered.
  */
-export function DataTable<R>({ label, rows, cols, rowKey, rowLabel, sort, onSort, selected = null, onOpen, compact = false, now, empty, rowAttr, rowTestId, rowHeight = 37, footer, pageKeys = DEFAULT_PAGE_KEYS, filters: own = '' }: Props<R>) {
+export function DataTable<R>({
+  label,
+  rows,
+  cols,
+  rowKey,
+  rowLabel,
+  sort,
+  onSort,
+  selected = null,
+  onOpen,
+  compact = false,
+  now,
+  empty,
+  rowAttr,
+  rowTestId,
+  rowHeight = 37,
+  footer,
+  pageKeys = DEFAULT_PAGE_KEYS,
+  filters: own = '',
+}: Props<R>) {
   const container = useRef<HTMLDivElement>(null)
   const { template, minWidth } = useMemo(() => gridTemplate(cols, compact), [cols, compact])
   const route = useRoute()
@@ -281,12 +300,12 @@ export function DataTable<R>({ label, rows, cols, rowKey, rowLabel, sort, onSort
   const [winFirst, winLast] = useWindow(windowed ? paged.length : 0, rowHeight, container)
   const [first, last] = windowed ? [winFirst, winLast] : [0, paged.length]
   const groups = useMemo(() => {
-    const out: { label: string; start: number; end: number; tight: boolean }[] = []
+    const out: { label: string; unit?: string; start: number; end: number; tight: boolean }[] = []
     cols.forEach((c, i) => {
       if (!c.group) return
       const g = out[out.length - 1]
       if (g && g.label === c.group && g.end === i - 1) g.end = i
-      else out.push({ label: c.group, start: i, end: i, tight: !!c.tight })
+      else out.push({ label: c.group, unit: c.groupUnit, start: i, end: i, tight: !!c.tight })
     })
     return out
   }, [cols])
@@ -398,7 +417,7 @@ export function DataTable<R>({ label, rows, cols, rowKey, rowLabel, sort, onSort
                   padding: '0 0 4px',
                 }}
               >
-                {g.label}
+                {g.unit ? `${g.label} (${g.unit})` : g.label}
               </span>
             ))}
           </div>
@@ -416,7 +435,7 @@ export function DataTable<R>({ label, rows, cols, rowKey, rowLabel, sort, onSort
                   data-active={on}
                   data-col={c.id}
                   title={(on ? 'Sorted by ' : 'Sort by ') + name + (c.hint ? '\n\n' + c.hint : '')}
-                  aria-label={`${columnName(c)}: ${on ? `sorted ${sort.dir === 'asc' ? 'ascending' : 'descending'}` : 'sort'}`}
+                  aria-label={`${columnNameWithUnit(c)}: ${on ? `sorted ${sort.dir === 'asc' ? 'ascending' : 'descending'}` : 'sort'}`}
                   onClick={() => onSort(c.id)}
                 >
                   {c.label}
