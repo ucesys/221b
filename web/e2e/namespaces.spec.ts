@@ -222,3 +222,42 @@ test('events show their type, and warnings can be shown alone (owner-49)', async
   await row.click()
   await expect(page.getByTestId('object-panel').getByTestId('object-status')).toHaveText('Warning')
 })
+
+// owner-47: each kind's own columns and drawer, at a laptop's width.
+const KIND_DETAILS: { kind: string; name: string; cols: string[]; section: string }[] = [
+  { kind: 'Endpoints', name: 'endpoints', cols: ['name', 'status', 'ips', 'ports', 'service', 'age'], section: 'Addresses' },
+  { kind: 'EndpointSlice', name: 'endpointslices', cols: ['name', 'status', 'ips', 'ports', 'service', 'age'], section: 'Addresses' },
+  { kind: 'NetworkPolicy', name: 'networkpolicies', cols: ['name', 'selector', 'pods', 'directions', 'rules', 'blocks', 'age'], section: 'Pods it applies to now' },
+  { kind: 'PersistentVolumeClaim', name: 'persistentvolumeclaims', cols: ['name', 'status', 'size', 'used', 'class', 'modes', 'pods', 'age'], section: 'Pods that use it' },
+  { kind: 'Role', name: 'roles', cols: ['name', 'rules', 'grants', 'bindings', 'age'], section: 'Granted by' },
+  { kind: 'RoleBinding', name: 'rolebindings', cols: ['name', 'role', 'subjects', 'age'], section: 'Subjects' },
+  { kind: 'PodDisruptionBudget', name: 'poddisruptionbudgets', cols: ['name', 'rule', 'status', 'healthy', 'pods', 'age'], section: 'Disruption budget' },
+  { kind: 'Lease', name: 'leases', cols: ['name', 'status', 'holder', 'age'], section: 'Lease' },
+]
+
+for (const k of KIND_DETAILS) {
+  test(`${k.kind}: its own columns and drawer fit at 1280 px (owner-47)`, async ({ page, request }) => {
+    const namespaces = (await snapshot(request, ['namespaces'])).views.namespaces!.rows as NamespaceRow[]
+    const ns = namespaces.find((n) => (n.counts[k.name] ?? 0) > 0)
+    expect(inKind || ns, `the simulator has no ${k.kind}`).toBeTruthy()
+    test.skip(!ns, `no ${k.kind} in the cluster`)
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await open(page, `#/namespaces/${ns!.name}?kinds=${k.kind}`)
+    const card = page.locator(`section[data-kind="${k.kind}"]`)
+    await expect(card.locator('[data-object]').first()).toBeVisible()
+    expect(await card.locator('.rk-gh [data-col]').evaluateAll((els) => els.map((e) => e.getAttribute('data-col')))).toEqual(k.cols)
+    // Nothing scrolls sideways: not the page, not the table.
+    const overflow = () =>
+      page.evaluate(() => {
+        const wide = (e: Element) => e.scrollWidth > e.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(e).overflowX)
+        return [document.documentElement, ...document.querySelectorAll('section[data-kind] *, [data-testid="object-panel"] *')]
+          .filter((e) => wide(e) || (e === document.documentElement && e.scrollWidth > e.clientWidth + 1))
+          .map((e) => `${e.tagName}.${e.className} ${e.scrollWidth}>${e.clientWidth}`)
+      })
+    expect(await overflow()).toEqual([])
+    await card.locator('[data-object]').first().click()
+    const panel = page.getByTestId('object-panel')
+    await expect(panel.getByRole('region', { name: k.section, exact: true })).toBeVisible()
+    expect(await overflow()).toEqual([])
+  })
+}

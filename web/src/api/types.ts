@@ -177,6 +177,45 @@ export interface ObjectRow {
   order: number
   /** An Event's type, as Kubernetes gives it, and its reason (owner-49). */
   event?: { type: string; reason: string }
+  /** The kind's own columns (owner-47), each set for its kind alone: what the object itself says. */
+  endpoints?: { ips: string[]; more?: number; ports: string[]; ready: number; total: number; service?: string }
+  netpol?: { selector: string; ingress?: boolean; egress?: boolean; rules: number; blocksIn?: boolean; blocksOut?: boolean }
+  claim?: { capacity?: number; requested?: number; usage?: { used: number; capacity: number; pct: number }; class?: string; modes: string[]; resizing?: boolean }
+  role?: { rules: number; summary: string }
+  binding?: { roleKind: string; roleName: string; subjects: RBACSubject[]; more?: number }
+  budget?: { rule: string; allowed: number; healthy: number; wanted: number; expected: number; stale?: boolean }
+  lease?: { holder?: string; state: string }
+  /** What it says of other objects; absent for someone who may not list them. */
+  linked?: { pods?: number; podNames?: string[]; service?: string; bindings?: number; roleExists?: boolean }
+}
+
+/** A pod beside an object, in its drawer. */
+export interface RelatedPod {
+  name: string
+  node?: string
+  status: string
+  tone: Tone
+}
+
+/** A binding's subject; open says this person may open its ServiceAccount. */
+export interface RelatedSubject extends RBACSubject {
+  open?: boolean
+}
+
+/** What an object's drawer shows of it and of the objects around it, as far as this person may list them (owner-47). */
+export interface Related {
+  /** The kinds it would show and this person may not list. */
+  hidden?: string[]
+  endpoints?: {
+    addresses: { ip: string; ports: string[]; state: string; kind?: string; namespace?: string; name?: string; node?: string; open?: boolean; nodeOpen?: boolean }[]
+    truncated?: boolean
+    service?: string
+  }
+  netpol?: { in: string[]; out: string[]; pods?: RelatedPod[] }
+  claim?: { volume?: { name: string; phase: string; reclaim: string }; pods?: RelatedPod[] }
+  rbac?: { rules?: RBACRule[]; subjects?: RelatedSubject[]; bindings?: { name: string; subjects: RelatedSubject[] }[]; roleExists?: boolean; roleOpen?: boolean }
+  budget?: { selector: string; drain: string; pods?: RelatedPod[]; overlap?: string[] }
+  lease?: { holder?: string; holderNode?: boolean; seconds?: number; acquired?: string; renewed?: string; transitions: number }
 }
 
 /** One line of an object's details. */
@@ -208,6 +247,7 @@ export interface ObjectDetails extends ObjectRow {
   resourceVersion?: string
   /** The Helm release the object belongs to, by Helm's labels or the release manifest. */
   release?: string
+  related?: Related
   usage?: Record<string, Usage>
 }
 

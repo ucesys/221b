@@ -15,6 +15,7 @@ import { ExportMenu } from './ExportMenu'
 import { WarnIcon } from './Icons'
 import { SearchBox } from './SearchBox'
 import { SecretData, SecretDelete } from './SecretData'
+import { ObjectSections } from './ObjectSections'
 import { ScrollBox, Table, TR } from './Table'
 import { YamlView } from './YamlView'
 import { Paged } from './Paged'
@@ -188,6 +189,7 @@ export function ObjectPanel({ kind, namespace: ns, name, row, gone, cluster, now
               </Card>
             )}
           </div>
+          <ObjectSections d={d} now={now} />
           {d.keys && (
             <Card title={`Keys · ${nWord(d.keys.length, 'key', 'keys')}`} pad={false} label="Keys">
               {kind === 'Secret' ? (
