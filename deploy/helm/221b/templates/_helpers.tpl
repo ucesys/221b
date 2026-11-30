@@ -416,7 +416,7 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | 
 {{- range $t := (dig "spec" "volumeClaimTemplates" list $sts) -}}
 {{- $made := dig "spec" "resources" "requests" "storage" "" $t -}}
 {{- if and (eq (dig "metadata" "name" "" $t) "data") $made (ne (toString $made) (toString $b.storage.size)) -}}
-{{- fail (printf "database.bundled.storage.size is %s, but the database's StatefulSet was made with %s, and Kubernetes does not let a StatefulSet's claim size change: set database.bundled.storage.size back to %s. To give the database more room, expand its claims (Storage > Expand, or kubectl patch pvc data-%s-0), and the 80 %% warning follows the claim's capacity at the next upgrade; database.bundled.storage.volumeSize names the size by hand" (toString $b.storage.size) (toString $made) (toString $made) (include "b221.dbName" $)) -}}
+{{- fail (printf "database.bundled.storage.size is %s, but the database's StatefulSet was made with %s, and Kubernetes does not let a StatefulSet's claim size change: set database.bundled.storage.size back to %s. To give the database more room, expand its claims (Storage > Expand, or kubectl patch pvc data-%s-0), and the 80 %% warning follows the claim's capacity from the console's next start, unless database.bundled.storage.volumeSize names the size by hand" (toString $b.storage.size) (toString $made) (toString $made) (include "b221.dbName" $)) -}}
 {{- end -}}
 {{- end -}}
 {{- if not (has $b.synchronous (list "quorum" "off")) -}}

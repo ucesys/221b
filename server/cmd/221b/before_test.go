@@ -377,7 +377,9 @@ func TestARefusedStartAppliesNoSchemaStep(t *testing.T) {
 			ofBefore(t, c.cfg)
 			errs := make(chan error, 2)
 			for range 2 {
-				go func() { errs <- refusedStart(t.Context(), c.cfg, cfg) }()
+				// With one copy recorded, a 0.13 console ran here and the
+				// others failed: starting it again is not enough (check-12).
+				go func() { errs <- refusedStart(t.Context(), c.cfg, cfg, last == schemaOf0132) }()
 			}
 			for range 2 {
 				if err := <-errs; err != nil {
@@ -392,8 +394,9 @@ func TestARefusedStartAppliesNoSchemaStep(t *testing.T) {
 }
 
 // refusedStart takes a replica's start up to the refusal, and says when
-// it does not refuse.
-func refusedStart(ctx context.Context, rc *rest.Config, cfg db.Config) error {
+// it does not refuse, or does not say (only) when ran, that the copy
+// failed.
+func refusedStart(ctx context.Context, rc *rest.Config, cfg db.Config, ran bool) error {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	w := startingWiring(rc, cfg)
@@ -406,6 +409,9 @@ func refusedStart(ctx context.Context, rc *rest.Config, cfg db.Config) error {
 	}
 	if !strings.Contains(w.refused, refusalWords) {
 		return fmt.Errorf("the start is not refused: %q", w.refused)
+	}
+	if strings.Contains(w.refused, "its copy of these failed") != ran {
+		return fmt.Errorf("a 0.13 console ran here: %v, and the refusal says %q", ran, w.refused)
 	}
 	return nil
 }

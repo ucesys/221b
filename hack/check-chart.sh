@@ -1076,6 +1076,7 @@ bundled_volume() {
     [ "$(size --set-json "$sts10" --set-json "$claim50")" = 50Gi ] || return 1
   msg=$(helm template k8s-console "$c" --namespace consoles --set clusterName=ci --set-json "$sts10" --set database.bundled.storage.size=50Gi 2>&1 || true)
   has 'database.bundled.storage.size is 50Gi, but the database.s StatefulSet was made with 10Gi' <<<"$msg" && has 'set database.bundled.storage.size back to 10Gi' <<<"$msg" &&
+    has "follows the claim's capacity from the console's next start, unless database.bundled.storage.volumeSize" <<<"$msg" &&
     ! helm template k8s-console "$c" --namespace consoles --set clusterName=ci --set database.bundled.storage.volumeSize=100 > /dev/null 2>&1 &&
     # External: volumeSize as given, never a claim's.
     [ "$(size --set-json "$claim50" --set database.mode=external --set database.external.host=h --set database.external.volumeSize=70Gi)" = 70Gi ] &&

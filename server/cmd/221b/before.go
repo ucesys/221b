@@ -63,6 +63,14 @@ import (
 // names no value, only where the records are.
 const refusalText = "this release kept its records in ConfigMaps (before 0.13); upgrade to 0.13.2 first and let it start once, then upgrade to 0.14.0; roll back with helm rollback"
 
+// failedCopyText is added where a 0.13 console already ran on this
+// database (imports records a copy of it, and each start records every
+// copy that succeeded, one of nothing too): what is missing was not
+// skipped but failed, as one credential the database refuses makes the
+// whole list's copy fail in 0.13.2, and starting 0.13.2 again does the
+// same until what its log names is corrected (check-12).
+const failedCopyText = "A 0.13 console already ran on this database, so its copy of these failed, and only starting 0.13.2 again will not help: its log says why (\"into the database failed\"); correct that, then start 0.13.2 again (docs/upgrading.md)"
+
 // configMapsOfBefore are the ConfigMaps a release before 0.13 kept record
 // sets in (<fullname><suffix>), and, by key, the name 0.13 recorded each
 // record set's copy under in imports. A key not named here was copied by
@@ -181,7 +189,12 @@ func (w *wiring) checkRecordsOfBefore(ctx context.Context) error {
 	}
 	if len(notCopied) > 0 {
 		w.refused = refusalText + ". Never copied into the database: " + strings.Join(notCopied, "; ")
-		log.Error("the console does not start: "+refusalText, "not_copied", notCopied)
+		said := refusalText
+		if len(copied) > 0 {
+			w.refused += ". " + failedCopyText
+			said += ". " + failedCopyText
+		}
+		log.Error("the console does not start: "+said, "not_copied", notCopied)
 	}
 	return nil
 }
