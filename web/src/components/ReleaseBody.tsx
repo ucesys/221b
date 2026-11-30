@@ -271,6 +271,7 @@ export function ReleaseBody({ cluster, now, onToast, route, current, d, error, s
             now={now}
             empty="No pods belong to this release."
             rowAttr="pod"
+            filters={podStatus}
           />
         </>
       )}

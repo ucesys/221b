@@ -36,6 +36,12 @@ interface Props<R> {
    * others; null keeps them in the table, for a table in a drawer.
    */
   pageKeys?: PageKeys | null
+  /**
+   * The page's own filters that are not in the address (a Select's or a
+   * switch's state), as one string: the table goes back to its first page
+   * when it changes, as it does for those in the address (check-10).
+   */
+  filters?: string
 }
 
 /** Rows above and below the visible range that are rendered anyway. */
@@ -260,13 +266,13 @@ const Row = memo(function Row<R>({
  * paged (owner-4): the rows are sorted and filtered first, and a page is a
  * slice of them. Only the rows in view are rendered.
  */
-export function DataTable<R>({ label, rows, cols, rowKey, rowLabel, sort, onSort, selected = null, onOpen, compact = false, now, empty, rowAttr, rowTestId, rowHeight = 37, footer, pageKeys = DEFAULT_PAGE_KEYS }: Props<R>) {
+export function DataTable<R>({ label, rows, cols, rowKey, rowLabel, sort, onSort, selected = null, onOpen, compact = false, now, empty, rowAttr, rowTestId, rowHeight = 37, footer, pageKeys = DEFAULT_PAGE_KEYS, filters: own = '' }: Props<R>) {
   const container = useRef<HTMLDivElement>(null)
   const { template, minWidth } = useMemo(() => gridTemplate(cols, compact), [cols, compact])
   const route = useRoute()
-  // The sort, the search and the page's own filters in the address: when
-  // one changes, the table goes back to its first page.
-  const filters = `${sort.col}:${sort.dir}\n${queryOfRows.get(rows as object) ?? ''}\n${filterSignature(route.params, pageKeys, selected)}`
+  // The sort, the search and the page's own filters, in the address or not:
+  // when one changes, the table goes back to its first page.
+  const filters = `${sort.col}:${sort.dir}\n${queryOfRows.get(rows as object) ?? ''}\n${filterSignature(route.params, pageKeys, selected)}\n${own}`
   const pager = usePager(rows.length, pageKeys, filters)
   const [start, end] = pager.range
   const all = rows

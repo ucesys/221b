@@ -147,6 +147,7 @@ export function UsersPage({ route, now, cluster, onToast }: AdminProps) {
           empty={loaded.loading ? 'Loading the users…' : 'No one matches.'}
           rowAttr="user"
           rowHeight={52}
+          filters={source}
         />
       </section>
       {selected && data && <UserDrawer user={selected} groups={data.groups} lastSuperAdmin={isLastSuperAdmin(selected, data.users)} now={now} onClose={close} onChanged={done} onAdd={() => setAdding(selected.username)} />}

@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '../../api/jobs'
 import { setShowCosts } from '../../lib/costs'
-import type { Route } from '../../lib/router'
+import { setRouteForTests, type Route } from '../../lib/router'
 import { findingTitles } from './RunDetail'
 import { exportTable } from '../../lib/table'
 import { runColumns, RunsTab, runSummary } from './RunsTab'
@@ -107,6 +107,24 @@ describe('AIOps › Runs', () => {
     render(<RunsTab route={at('jobs-i-set')} />)
     await waitFor(() => expect(api.fetchRuns).toHaveBeenLastCalledWith({ status: '', limit: 500, offset: 0 }, false))
     expect((screen.getByTestId('runs-started-by') as HTMLSelectElement).value).toBe('')
+  })
+
+  // --- The pager (owner-4) and the Status box, which is not in the address (check-10) ---
+  it('goes back to page 1 when Status changes', async () => {
+    const many = Array.from({ length: 120 }, (_, i): api.RunBrief => ({ ...brief, id: `run-${i}`, started: new Date(Date.parse(brief.started) - i * 60_000).toISOString() }))
+    vi.mocked(api.fetchRuns).mockResolvedValue({ runs: many, total: many.length })
+    window.history.replaceState(null, '', '#/aiops/jobs/runs?page=3')
+    setRouteForTests('#/aiops/jobs/runs?page=3')
+    try {
+      render(<RunsTab route={{ cluster: 'local', view: 'aiops', tab: 'alerts', path: ['jobs', 'runs'], params: new URLSearchParams('page=3') }} />)
+      await waitFor(() => expect(screen.getByTestId('pager-range').textContent).toBe('101–120 of 120'))
+      fireEvent.change(screen.getByTestId('runs-status'), { target: { value: 'failed' } })
+      await waitFor(() => expect(screen.getByTestId('pager-range').textContent).toBe('1–50 of 120'))
+      expect(window.location.hash).toBe('#/aiops/jobs/runs')
+    } finally {
+      window.history.replaceState(null, '', '#/')
+      setRouteForTests('#/')
+    }
   })
 
   // --- Model and Effort columns (the owner, November 23; AI-48) ---

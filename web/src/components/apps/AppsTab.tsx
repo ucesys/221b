@@ -259,6 +259,7 @@ export function AppsTab({ cluster, now, onToast, route }: TabProps) {
             now={now}
             empty={loaded ? 'No Helm release here yet. New application installs one from git, a Helm repository or an OCI registry.' : 'Loading…'}
             rowAttr="release"
+            filters={`${addons} ${filter}`}
           />
         </section>
       )}

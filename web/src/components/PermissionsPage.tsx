@@ -253,6 +253,7 @@ export function PermissionsPage({ route, me, now, cluster, onToast }: AdminProps
           empty={loaded.loading ? 'Loading the permissions…' : 'Nothing matches.'}
           rowAttr="perm"
           rowHeight={52}
+          filters={`${role ?? ''} ${show} ${sensitive}`}
         />
       </section>
       {opened && <RoleDrawer perm={opened} row={described.data?.roles.find((r) => r.id === opened.id)} differences={differencesOf(opened.id)} onClose={close} onToast={onToast} />}

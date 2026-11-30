@@ -181,6 +181,7 @@ export function RunsTab({ route, onToast }: { route: Route; onToast?: (msg: stri
               rowAttr="run"
               rowTestId="run-row"
               rowHeight={54}
+              filters={status}
             />
             {total > runs.length && (
               <p className="rk-fhint">

@@ -152,6 +152,24 @@ describe('the pager (owner-4)', () => {
     expect(hashParams().has('page')).toBe(false)
   })
 
+  it('goes back to page 1 when a filter of the page’s own that is not in the address changes (check-10)', () => {
+    go('#/pods?page=2')
+    const inAddress = render(grid(many(120), { filters: 'any' }))
+    expect(range()).toBe('51–100 of 120')
+    inAddress.rerender(grid(many(120), { filters: 'any' }))
+    expect(range()).toBe('51–100 of 120')
+    inAddress.rerender(grid(many(120), { filters: 'failed' }))
+    expect(range()).toBe('1–50 of 120')
+    expect(hashParams().has('page')).toBe(false)
+    inAddress.unmount()
+    // A table in a drawer, which keeps its page to itself.
+    const own = render(grid(many(120), { filters: 'any', pageKeys: null }))
+    fireEvent.click(screen.getByTestId('pager-next'))
+    expect(range()).toBe('51–100 of 120')
+    own.rerender(grid(many(120), { filters: 'failed', pageKeys: null }))
+    expect(range()).toBe('1–50 of 120')
+  })
+
   it('shows the page of a row opened from outside the table', () => {
     go('#/pods?open=r130')
     render(grid(many(200), { selected: 'r130' }))
