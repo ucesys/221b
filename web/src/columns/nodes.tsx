@@ -28,7 +28,7 @@ function MeterCell({ m }: { m: Meter }) {
         <span className="rk-req" style={{ width: `${clampPct(m.reqPct).toFixed(1)}%` }} />
         <span className="rk-use" style={{ width: `${clampPct(m.usePct).toFixed(1)}%` }} />
       </span>
-      <span className="rk-num" style={{ minWidth: 40, textAlign: 'right' }}>
+      <span className="rk-num" style={{ minWidth: 36, textAlign: 'right' }}>
         {m.text}
       </span>
     </span>
@@ -60,11 +60,26 @@ function kubeOnly(c: ColumnDef<NodeRow>): ColumnDef<NodeRow> {
   }
 }
 
+/**
+ * What the columns of the vCPU and Memory groups share (owner-43): no more
+ * width than they need, however wide the window, and 30 px around the
+ * group at the least, where 10 px part its columns. The group is never
+ * narrower than its heading.
+ */
+const GROUPED = { groupGap: 30, groupMin: 92, right: true } as const
+
+/** The widths of Requested, Allocatable and Free: what each needs, with 10 px after it (the arrow's place). */
+const REQUESTED = { width: '78px', min: 78 }
+const ALLOCATABLE = { width: '76px', min: 76 }
+const FREE = { width: '47px', min: 47 }
+
 const KUBE_ONLY = new Set(['cpu', 'cpuAlloc', 'cpuFree', 'memory', 'memAlloc', 'memFree', 'pods', 'reserved', 'kubelet'])
 
 /**
  * A column that takes its share of a wider window's spare width, by its
- * own width, or by more for a list (owner-28): Node takes none.
+ * own width, or by more for a list (owner-28): Node takes none, and the
+ * vCPU and Memory groups' columns neither; the gaps around them do
+ * (owner-43).
  */
 const grow = (min: number, share = min) => `minmax(${min}px, ${share}fr)`
 
@@ -142,9 +157,8 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       group: 'vCPU',
       sortName: 'vCPU requested (% of allocatable)',
       hint: `${BAR_LEGEND}\n\n${VCPU_LEGEND}`,
-      width: grow(84),
-      min: 84,
-      tight: true,
+      ...GROUPED,
+      ...REQUESTED,
       defaultDir: 'desc',
       sortValue: (r) => pct(r.cpu.requested, r.cpu.allocatable),
       cell: (r) => <MeterCell m={cpuMeter(r)} />,
@@ -160,10 +174,8 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       group: 'vCPU',
       sortName: 'vCPU allocatable to pods',
       hint: VCPU_LEGEND,
-      width: grow(88),
-      min: 88,
-      tight: true,
-      right: true,
+      ...GROUPED,
+      ...ALLOCATABLE,
       wideOnly: true,
       defaultDir: 'desc',
       sortValue: (r) => r.cpu.allocatable,
@@ -180,10 +192,8 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       group: 'vCPU',
       sortName: 'vCPU free to schedule',
       hint: `${FREE_LEGEND}\n\n${VCPU_LEGEND}`,
-      width: grow(52),
-      min: 52,
-      tight: true,
-      right: true,
+      ...GROUPED,
+      ...FREE,
       wideOnly: true,
       defaultDir: 'desc',
       sortValue: (r) => free(r.cpu),
@@ -199,9 +209,8 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       groupUnit: 'GB',
       sortName: 'memory requested (% of allocatable)',
       hint: `${BAR_LEGEND}\n\n${GB_LEGEND}`,
-      width: grow(84),
-      min: 84,
-      tight: true,
+      ...GROUPED,
+      ...REQUESTED,
       defaultDir: 'desc',
       sortValue: (r) => pct(r.memory.requested, r.memory.allocatable),
       cell: (r) => <MeterCell m={memoryMeter(r)} />,
@@ -218,10 +227,8 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       groupUnit: 'GB',
       sortName: 'memory allocatable to pods',
       hint: GB_LEGEND,
-      width: grow(88),
-      min: 88,
-      tight: true,
-      right: true,
+      ...GROUPED,
+      ...ALLOCATABLE,
       wideOnly: true,
       defaultDir: 'desc',
       sortValue: (r) => r.memory.allocatable,
@@ -239,10 +246,8 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       groupUnit: 'GB',
       sortName: 'memory free to schedule',
       hint: `${FREE_LEGEND}\n\n${GB_LEGEND}`,
-      width: grow(52),
-      min: 52,
-      tight: true,
-      right: true,
+      ...GROUPED,
+      ...FREE,
       wideOnly: true,
       defaultDir: 'desc',
       sortValue: (r) => free(r.memory),
@@ -292,13 +297,16 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       id: 'reserved',
       label: 'Reserved',
       sortName: 'what the kubelet keeps from pods',
-      width: grow(90),
-      min: 90,
+      width: grow(78),
+      min: 78,
       tight: true,
       wideOnly: true,
       sortValue: (r) => reserved(r.memory),
       cell: (r) => (
-        <span style={{ fontSize: 12, color: 'var(--fg2)' }} title={`${reservedUnits(r)}\n\nCapacity less allocatable: what the kubelet keeps from pods, for software beside Kubernetes and the agent itself`}>
+        <span
+          style={{ fontSize: 12, color: 'var(--fg2)', overflow: 'hidden', textOverflow: 'ellipsis' }}
+          title={`${reservedUnits(r)}\n\nCapacity less allocatable: what the kubelet keeps from pods, for software beside Kubernetes and the agent itself`}
+        >
           {reservedUnits(r)}
         </span>
       ),

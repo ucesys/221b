@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { columnNameWithUnit, gridTemplate, type ColumnDef, type SortState } from '../lib/table'
+import { columnNameWithUnit, columnPads, gridTemplate, type ColumnDef, type SortState } from '../lib/table'
 import { DEFAULT_PAGE_KEYS, pageOf, type PageKeys } from '../lib/pager'
 import { useRoute } from '../lib/router'
 import { currentHighlight, onHighlight, queryOfRows, tableOfRows } from '../lib/tables'
@@ -123,12 +123,26 @@ function neighbour(row: HTMLElement, dir: 1 | -1): HTMLElement | null {
   return el instanceof HTMLElement && el.classList.contains('rk-gr') ? el : null
 }
 
-/** The padding of a tight column's heading and cells (owner-22). */
-const TIGHT: React.CSSProperties = { paddingLeft: 6, paddingRight: 6 }
+/** A cell's padding where it is not the usual (a tight column, owner-22; a group with a gap, owner-43), and its grid column where the table has gaps. */
+function cellStyle<R>(c: ColumnDef<R>, at?: number): React.CSSProperties | undefined {
+  if (!c.tight && !c.groupGap && !at) return undefined
+  const [left, right] = columnPads(c)
+  return { ...(c.tight || c.groupGap ? { paddingLeft: left, paddingRight: right } : {}), gridColumn: at }
+}
+
+/** The arrow's place, as wide as it is in every browser (9.6 px, or 10 where widths are rounded), so sorting moves no heading. */
+const ARROW: React.CSSProperties = { minWidth: 10 }
+
+/** A heading's padding. In a group with a gap the sorted heading's arrow (ARROW px wide) is the padding at its right. */
+function headStyle<R>(c: ColumnDef<R>): React.CSSProperties | undefined {
+  const pad = c.groupGap ? { paddingLeft: 0, paddingRight: 0, gap: 0 } : cellStyle(c)
+  return c.head ? { ...pad, paddingLeft: 4 } : pad
+}
 
 const Row = memo(function Row<R>({
   r,
   cols,
+  cellStyles,
   rowKey,
   index,
   label,
@@ -144,6 +158,7 @@ const Row = memo(function Row<R>({
   highlighted?: boolean
   r: R
   cols: ColumnDef<R>[]
+  cellStyles: (React.CSSProperties | undefined)[]
   rowKey: string
   index: number
   label: string
@@ -225,7 +240,7 @@ const Row = memo(function Row<R>({
       {...attrs}
     >
       {cols.map((c, i) => (
-        <span key={c.id} role={i === 0 ? 'rowheader' : 'gridcell'} aria-colindex={i + 1} className={c.right ? 'rk-r rk-cell' : 'rk-cell'} style={c.tight ? TIGHT : undefined}>
+        <span key={c.id} role={i === 0 ? 'rowheader' : 'gridcell'} aria-colindex={i + 1} className={c.right ? 'rk-r rk-cell' : 'rk-cell'} style={cellStyles[i]}>
           {c.cell(r, now)}
         </span>
       ))}
@@ -234,6 +249,7 @@ const Row = memo(function Row<R>({
 }) as <R>(props: {
   r: R
   cols: ColumnDef<R>[]
+  cellStyles: (React.CSSProperties | undefined)[]
   rowKey: string
   index: number
   label: string
@@ -275,7 +291,8 @@ export function DataTable<R>({
   filters: own = '',
 }: Props<R>) {
   const container = useRef<HTMLDivElement>(null)
-  const { template, minWidth } = useMemo(() => gridTemplate(cols, compact), [cols, compact])
+  const { template, minWidth, place } = useMemo(() => gridTemplate(cols, compact), [cols, compact])
+  const cellStyles = useMemo(() => cols.map((c, i) => cellStyle(c, place?.[i])), [cols, place])
   const route = useRoute()
   // The sort, the search and the page's own filters, in the address or not:
   // when one changes, the table goes back to its first page.
@@ -288,12 +305,12 @@ export function DataTable<R>({
   const [winFirst, winLast] = useWindow(windowed ? paged.length : 0, rowHeight, container)
   const [first, last] = windowed ? [winFirst, winLast] : [0, paged.length]
   const groups = useMemo(() => {
-    const out: { label: string; unit?: string; start: number; end: number; tight: boolean }[] = []
+    const out: { label: string; unit?: string; start: number; end: number; first: ColumnDef<R> }[] = []
     cols.forEach((c, i) => {
       if (!c.group) return
       const g = out[out.length - 1]
       if (g && g.label === c.group && g.end === i - 1) g.end = i
-      else out.push({ label: c.group, unit: c.groupUnit, start: i, end: i, tight: !!c.tight })
+      else out.push({ label: c.group, unit: c.groupUnit, start: i, end: i, first: c })
     })
     return out
   }, [cols])
@@ -365,14 +382,15 @@ export function DataTable<R>({
                 key={g.label}
                 className="rk-thl"
                 style={{
-                  gridColumn: `${g.start + 1} / ${g.end + 2}`,
+                  gridColumn: `${place?.[g.start] ?? g.start + 1} / ${(place?.[g.end] ?? g.end + 1) + 1}`,
                   fontSize: 11,
                   fontWeight: 600,
                   letterSpacing: '.05em',
                   textTransform: 'uppercase',
                   color: 'var(--fg3)',
                   borderBottom: '1px solid var(--line2)',
-                  margin: g.tight ? '6px 6px 0' : '6px 10px 0',
+                  // Its line starts and ends with its columns' contents.
+                  margin: `6px ${columnPads(g.first)[1]}px 0 ${columnPads(g.first)[0]}px`,
                   padding: '0 0 4px',
                 }}
               >
@@ -386,11 +404,11 @@ export function DataTable<R>({
             const on = c.id === sort.col
             const name = c.sortName ?? c.label.toLowerCase()
             return (
-              <div key={c.id} role="columnheader" aria-colindex={i + 1} aria-sort={on ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'} className="rk-thc">
+              <div key={c.id} role="columnheader" aria-colindex={i + 1} aria-sort={on ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'} className="rk-thc" style={place && { gridColumn: place[i] }}>
                 {c.head?.()}
                 <button
                   className={c.right ? 'rk-th rk-r' : 'rk-th'}
-                  style={c.head ? { ...(c.tight ? TIGHT : {}), paddingLeft: 4 } : c.tight ? TIGHT : undefined}
+                  style={headStyle(c)}
                   data-active={on}
                   data-col={c.id}
                   title={(on ? 'Sorted by ' : 'Sort by ') + name + (c.hint ? '\n\n' + c.hint : '')}
@@ -398,7 +416,7 @@ export function DataTable<R>({
                   onClick={() => onSort(c.id)}
                 >
                   {c.label}
-                  <span className="rk-arrow" aria-hidden="true">
+                  <span className="rk-arrow" aria-hidden="true" style={c.groupGap ? ARROW : undefined}>
                     {on ? (sort.dir === 'asc' ? '↑' : '↓') : ''}
                   </span>
                 </button>
@@ -415,6 +433,7 @@ export function DataTable<R>({
                 key={k}
                 r={r}
                 cols={cols}
+                cellStyles={cellStyles}
                 rowKey={k}
                 index={start + first + i}
                 label={rowLabel(r, selected === k)}

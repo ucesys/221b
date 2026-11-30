@@ -180,17 +180,19 @@ describe('the table fits a laptop (owner-22)', () => {
     expect(gridTemplate(shown, false).minWidth).toBeLessThanOrEqual(980)
     expect(gridTemplate(shown, true).minWidth).toBeLessThanOrEqual(980)
     // Each track starts at the column's least width, so their sum is what the table asks.
-    for (const c of shown) expect(c.width).toMatch(new RegExp(`^minmax\\(${c.min}px, `))
+    for (const c of shown) expect(c.width).toMatch(new RegExp(c.group ? `^${c.min}px$` : `^minmax\\(${c.min}px, `))
     // Less two scrollbars of 11 px, the page's and the pane's, as WebKit shows at that size: the Node column keeps room for a name of seven letters.
     expect(gridTemplate(shown, false).minWidth).toBeLessThanOrEqual(980 - 22 - 24)
   })
 
   it('keeps Reserved narrow, cut with an ellipsis and whole in its title', () => {
-    expect(col('reserved').min).toBe(90)
+    expect(col('reserved').min).toBe(78)
     const r = row('w', { cpu: { requested: 0, limits: 0, allocatable: 3900, capacity: 4000, used: null }, memory: { requested: 0, limits: 0, allocatable: 15 * GI, capacity: 16 * GI, used: null } })
     const { container } = render(<div>{col('reserved').cell(r, now)}</div>)
     const span = container.querySelector('span')!
     expect(span.title.split('\n')[0]).toBe(span.textContent)
+    // The cell is a flex box, which draws no ellipsis itself.
+    expect([span.style.overflow, span.style.textOverflow]).toEqual(['hidden', 'ellipsis'])
     expect(span.textContent).toBe('0.1 vCPU · 1 GB')
   })
 })
@@ -205,11 +207,12 @@ describe('the Node column is as wide as the names need (owner-28)', () => {
     expect(nodeNameWidth(named('ip-10-0-12-34.eu-central-1.compute.internal', 'n1'))).toBe(260)
   })
 
-  it('never takes a wide window’s spare width: every other column does, by its own width', () => {
+  it('never takes a wide window’s spare width: the other columns and the gaps around the groups do, the grouped columns not (owner-43)', () => {
     const cols = withNodeWidth(visibleColumns(NODE_COLUMNS, new Set(), false), 154)
     expect(cols[0]!.width).toBe('minmax(128px, 154px)')
     expect(gridTemplate(cols, true).template).toMatch(/^minmax\(120px, 154px\) /)
-    for (const c of cols.slice(1)) expect(c.width).toMatch(/fr\)$/)
+    for (const c of cols.slice(1)) expect(c.width).toMatch(c.group ? /^\d+px$/ : /fr\)$/)
+    expect(gridTemplate(cols, false).template.match(/minmax\(\d+px, 60fr\)/g)).toHaveLength(3)
     // The columns' own definitions are as they were, and everything else of the column is kept.
     expect(NODE_COLUMNS[0]!.width).toBe('minmax(128px, 260px)')
     expect({ ...cols[0]!, width: '', compactWidth: '' }).toEqual({ ...NODE_COLUMNS[0]!, width: '', compactWidth: '' })
@@ -274,6 +277,33 @@ describe('the amounts are in GB and vCPU (owner-26, owner-42)', () => {
   it('sorts Requested by its share of what is allocatable, not by the amount', () => {
     const small = row('small', { cpu: { requested: 3900, limits: 0, allocatable: 4000, capacity: 4000, used: null } })
     expect(sortRows([big, small], NODE_COLUMNS, { col: 'cpu', dir: 'desc' }, now).map((r) => r.name)).toEqual(['small', 'big'])
+  })
+})
+
+describe('two clear groups (owner-43)', () => {
+  const shown = (hidden: string[]) => visibleColumns(NODE_COLUMNS, new Set([...defaultHidden(NODE_COLUMNS), ...hidden]), false)
+
+  it('keeps the grouped columns at the width they need, with a gap around each group, 30 px between contents at the least', () => {
+    const { template, place } = gridTemplate(shown([]), false)
+    // Node, Role, Status, gap, vCPU ×3, gap, Memory ×3, gap, Pods, Reserved, Age: less the 10 px after a grouped column, and the 6 px beside another.
+    expect(template).toBe('minmax(128px, 260px) minmax(68px, 68fr) minmax(84px, 84fr) minmax(24px, 60fr) 78px 76px 47px minmax(20px, 60fr) 78px 76px 47px minmax(14px, 60fr) minmax(64px, 64fr) minmax(78px, 78fr) minmax(50px, 50fr)')
+    expect(place).toEqual([1, 2, 3, 5, 6, 7, 9, 10, 11, 13, 14, 15])
+  })
+
+  it('lines every number up under its heading at the right', () => {
+    for (const id of ['cpu', 'cpuAlloc', 'cpuFree', 'memory', 'memAlloc', 'memFree']) expect(NODE_COLUMNS.find((c) => c.id === id)!.right).toBe(true)
+  })
+
+  it('keeps the gaps when columns are hidden, and fits the heading over one column', () => {
+    // Only Free of each group: its heading, Memory (GB), needs more than the numbers.
+    const one = gridTemplate(shown(['cpu', 'cpuAlloc', 'memory', 'memAlloc']), false)
+    expect(one.template).toContain('minmax(24px, 60fr) 92px minmax(20px, 60fr) 92px minmax(14px, 60fr)')
+    expect(one.minWidth).toBe(128 + 68 + 84 + 24 + 92 + 20 + 92 + 14 + 64 + 78 + 50)
+    // Without one group the other keeps its gaps; with all of both hidden there are none.
+    expect(gridTemplate(shown(['cpu', 'cpuAlloc', 'cpuFree']), false).template.match(/60fr/g)).toHaveLength(2)
+    expect(gridTemplate(shown(['cpu', 'cpuAlloc', 'cpuFree', 'memory', 'memAlloc', 'memFree']), false)).toMatchObject({ place: undefined })
+    // A group at the table's end has a gap after it too, so it does not move to the edge.
+    expect(gridTemplate(shown(['pods', 'reserved', 'age']), false).template).toMatch(/47px minmax\(0px, 60fr\)$/)
   })
 })
 

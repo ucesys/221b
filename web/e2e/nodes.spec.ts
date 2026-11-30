@@ -312,6 +312,100 @@ for (const width of [1280, 1600, 1920]) {
   })
 }
 
+/** What the Nodes table shows of its columns, in px from the left of the page (owner-43). */
+async function columnContents(page: Page) {
+  return page.evaluate(() => {
+    const box = (n: Node) => {
+      const r = document.createRange()
+      r.selectNodeContents(n)
+      const b = r.getBoundingClientRect()
+      return { left: b.left, right: b.right }
+    }
+    const heads = [...document.querySelectorAll<HTMLElement>('.rk-gh .rk-th')]
+    const rows = [...document.querySelectorAll<HTMLElement>('[data-node]')]
+    const cols = heads.map((h, i) => {
+      // The heading's text alone: the arrow's place beside it is empty until the column is sorted.
+      const head = box(h.firstChild!)
+      const cells = rows.map((r) => r.children[i] as HTMLElement).filter((c) => c.scrollWidth <= c.clientWidth)
+      const at = cells.map((c) => box(c))
+      const numbers = cells.map((c) => c.querySelector('.rk-meter > .rk-num') ?? c.querySelector('.rk-num') ?? c).map((n) => box(n).right)
+      return { id: h.dataset.col!, left: Math.min(head.left, ...at.map((b) => b.left)), right: Math.max(head.right, ...at.map((b) => b.right)), head: head.right, numbers: Math.max(...numbers) }
+    })
+    const lines = [...document.querySelectorAll<HTMLElement>('.rk-ghg .rk-thl')].map((g) => {
+      const b = g.getBoundingClientRect()
+      return { text: g.textContent!, shown: g.innerText, left: b.left, right: b.right, cut: g.scrollWidth > g.clientWidth + 0.5 }
+    })
+    const card = document.querySelector('[aria-label="Node list"] .rk-card') as HTMLElement
+    return { cols, lines, scroll: card.scrollWidth - card.clientWidth }
+  })
+}
+
+const GROUP_COLS: Record<string, string[]> = { vCPU: ['cpu', 'cpuAlloc', 'cpuFree'], 'Memory (GB)': ['memory', 'memAlloc', 'memFree'] }
+
+// owner-43: each group's columns together, and the groups clearly apart.
+for (const width of [1280, 1600, 1920]) {
+  test.describe(`${width} px wide`, () => {
+    test.use({ viewport: { width, height: 844 } })
+
+    test('the vCPU and Memory groups stand apart, their columns together and their numbers under the headings (owner-43)', async ({ page }) => {
+      await expect(page.locator('[data-node]').first()).toBeVisible()
+      for (const density of ['comfortable', 'compact']) {
+        await page.evaluate((d) => {
+          document.querySelector('.rk')!.setAttribute('data-density', d)
+          // As above: every browser gets an 11 px scrollbar.
+          const pane = document.querySelector('main[aria-label="Nodes"]') as HTMLElement
+          pane.style.paddingRight = `${Math.max(0, 11 - (pane.offsetWidth - pane.clientWidth))}px`
+        }, density)
+        for (const sorted of density === 'compact' ? ['cpuFree'] : ['cpu', 'cpuAlloc', 'cpuFree', 'memory', 'memAlloc', 'memFree', 'pods']) {
+          await page.locator(`.rk-gh [data-col="${sorted}"]`).click()
+          const { cols, lines, scroll } = await columnContents(page)
+          const what = `${density}, sorted by ${sorted}`
+          expect(scroll, what).toBe(0)
+          const groupOf = (id: string) => Object.entries(GROUP_COLS).find(([, ids]) => ids.includes(id))?.[0]
+          const inside: number[] = []
+          const around: number[] = []
+          for (let i = 1; i < cols.length; i++) {
+            const [a, b] = [groupOf(cols[i - 1]!.id), groupOf(cols[i]!.id)]
+            if (!a && !b) continue
+            ;(a === b ? inside : around).push(cols[i]!.left - cols[i - 1]!.right)
+          }
+          expect([inside.length, around.length], what).toEqual([4, 3])
+          // At 1280 px with room to spare for nothing; from 1600 px the gaps take most of the spare width.
+          expect(Math.min(...around), what).toBeGreaterThanOrEqual(Math.max(...inside) + 8)
+          if (width > 1280) expect(Math.min(...around), what).toBeGreaterThanOrEqual(2.5 * Math.max(...inside))
+          // Numbers end where their heading's text does, and a group's line starts and ends with its columns.
+          for (const c of cols.filter((x) => groupOf(x.id))) expect(Math.abs(c.head - c.numbers), `${what}: ${c.id}`).toBeLessThanOrEqual(1)
+          for (const l of lines) {
+            const own = cols.filter((c) => groupOf(c.id) === l.text)
+            expect(Math.abs(l.left - own[0]!.left), `${what}: ${l.text}'s line starts`).toBeLessThanOrEqual(1)
+            expect(Math.abs(l.right - own.at(-1)!.right), `${what}: ${l.text}'s line ends`).toBeLessThanOrEqual(1)
+          }
+          // Shown in capitals, but vCPU as it is written.
+          expect(lines.map((l) => l.shown)).toEqual(['vCPU', 'MEMORY (GB)'])
+        }
+      }
+
+      // With one column of each group: the gaps stay, and the heading fits.
+      await page.getByRole('button', { name: /^Columns/ }).click()
+      for (const name of ['vCPU: Requested', 'vCPU: Allocatable', 'Memory: Requested', 'Memory: Allocatable']) await page.getByRole('checkbox', { name }).uncheck()
+      await page.keyboard.press('Escape')
+      await expect(page.locator('.rk-gh [data-col="cpu"]')).toHaveCount(0)
+      const one = await columnContents(page)
+      expect(one.scroll).toBe(0)
+      expect(one.lines.map((l) => [l.text, l.cut])).toEqual([
+        ['vCPU', false],
+        ['Memory (GB)', false],
+      ])
+      const i = one.cols.findIndex((c) => c.id === 'cpuFree')
+      expect(one.cols.slice(i, i + 2).map((c) => c.id)).toEqual(['cpuFree', 'memFree'])
+      for (const l of one.lines) expect(l.right - Math.max(...one.cols.filter((c) => GROUP_COLS[l.text]!.includes(c.id)).map((c) => c.right))).toBeLessThanOrEqual(1)
+      expect(one.lines[1]!.left - one.lines[0]!.right).toBeGreaterThanOrEqual(29)
+      expect(one.lines[0]!.left - one.cols[i - 1]!.right).toBeGreaterThanOrEqual(29)
+      expect(one.cols[i + 2]!.left - one.lines[1]!.right).toBeGreaterThanOrEqual(29)
+    })
+  })
+}
+
 test('hides taints, zone, labels and kubelet until picked, and remembers the choice', async ({ page }) => {
   for (const col of DEFAULT_HIDDEN) await expect(page.locator(`.rk-gh [data-col="${col}"]`)).toHaveCount(0)
   const menuButton = page.getByRole('button', { name: /^Columns/ })
