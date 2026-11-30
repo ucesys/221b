@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { useDetails } from '../api/details'
 import type { ClusterInfo, ContainerDetail, ContainerRun, PodDetails, PodView, Tone as ToneKind } from '../api/types'
 import { Tone } from '../columns/cells'
-import { fCores, fMem, fmtAge, fmtTs, nWord } from '../lib/format'
+import { fMem, fmtAge, fmtTs, fVCPU, nWord } from '../lib/format'
 import { apiPath, href } from '../lib/router'
 import { Card, Chips, Drawer, Facts } from './Drawer'
 import { EventsTable } from './EventsTable'
@@ -29,9 +29,8 @@ interface Props {
 
 type DrawerTabId = 'overview' | 'containers' | 'environment' | 'volumes' | 'events' | 'logs' | 'yaml'
 
-function cores(milli: number): string {
-  return milli ? (milli < 1000 ? milli + 'm' : fCores(milli)) : '—'
-}
+/** As Kubernetes writes a small amount: "250m", "1.5", and "—" for none. */
+const vcpu = (milli: number, unit = false) => fVCPU(milli, { small: true, unit })
 
 function runText(s: ContainerRun | null, now: number): { text: string; tone: ToneKind; sub: string } {
   if (!s) return { text: 'not started', tone: 'muted', sub: '' }
@@ -61,8 +60,8 @@ function ContainerCard({ c, now, usage }: { c: ContainerDetail; now: number; usa
     ...(c.imageID ? ([['Image ID', c.imageID]] as [string, ReactNode][]) : []),
     ...(c.pullPolicy ? ([['Pull policy', c.pullPolicy]] as [string, ReactNode][]) : []),
     ['Ports', c.ports.length ? c.ports.map((p) => `${p.name ? p.name + ' ' : ''}${p.port}/${p.protocol}${p.hostPort ? ` (host ${p.hostPort})` : ''}`).join(', ') : 'none'],
-    ['Requests', `CPU ${cores(c.requests.cpu)} · memory ${c.requests.memory ? fMem(c.requests.memory) : '—'}`],
-    ['Limits', `CPU ${cores(c.limits.cpu)} · memory ${c.limits.memory ? fMem(c.limits.memory) : '—'}`],
+    ['Requests', `vCPU ${vcpu(c.requests.cpu)} · memory ${c.requests.memory ? fMem(c.requests.memory) : '—'}`],
+    ['Limits', `vCPU ${vcpu(c.limits.cpu)} · memory ${c.limits.memory ? fMem(c.limits.memory) : '—'}`],
     ['Probes', c.probes.length ? c.probes.join('\n') : 'none'],
     ['Security', c.securityContext.length ? c.securityContext.join(', ') : 'defaults'],
     ['Restarts', String(c.restarts)],
@@ -153,7 +152,7 @@ export function PodPanel({ podKey, row, gone, cluster, now, onClose, onToast }: 
     { id: 'yaml', label: 'YAML' },
   ]
 
-  const usageLine = d?.usage ? `${cores(d.usage.cpuMilli)} CPU · ${fMem(d.usage.memoryBytes)} memory in use` : metrics ? 'no reading from metrics-server' : (cluster?.metricsMessage ?? 'usage not available')
+  const usageLine = d?.usage ? `${vcpu(d.usage.cpuMilli, true)} · ${fMem(d.usage.memoryBytes)} memory in use` : metrics ? 'no reading from metrics-server' : (cluster?.metricsMessage ?? 'usage not available')
 
   return (
     <Drawer
@@ -382,7 +381,7 @@ export function PodPanel({ podKey, row, gone, cluster, now, onClose, onToast }: 
                 label="Resources per container"
                 template="minmax(190px, 1.6fr) 90px 90px 100px 100px"
                 minWidth={570}
-                cols={[{ label: 'Container' }, { label: 'CPU req', right: true }, { label: 'CPU limit', right: true }, { label: 'Mem req', right: true }, { label: 'Mem limit', right: true }]}
+                cols={[{ label: 'Container' }, { label: 'vCPU req', right: true }, { label: 'vCPU limit', right: true }, { label: 'Mem req', right: true }, { label: 'Mem limit', right: true }]}
               >
                 {d.containers.map((c) => (
                   <TR key={c.name}>
@@ -392,8 +391,8 @@ export function PodPanel({ podKey, row, gone, cluster, now, onClose, onToast }: 
                         {c.init && <span className="rk-tag">{c.sidecar ? 'sidecar' : 'init'}</span>}
                       </span>
                     </span>
-                    <span className="rk-r rk-num">{cores(c.requests.cpu)}</span>
-                    <span className="rk-r rk-num">{cores(c.limits.cpu)}</span>
+                    <span className="rk-r rk-num">{vcpu(c.requests.cpu)}</span>
+                    <span className="rk-r rk-num">{vcpu(c.limits.cpu)}</span>
                     <span className="rk-r rk-num">{c.requests.memory ? fMem(c.requests.memory) : '—'}</span>
                     <span className="rk-r rk-num">{c.limits.memory ? fMem(c.limits.memory) : '—'}</span>
                   </TR>

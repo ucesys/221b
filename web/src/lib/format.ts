@@ -10,9 +10,22 @@ export function trimNum(n: number, dp: number): string {
   return s
 }
 
-/** Millicores as cores: 6900 → "6.9", 15800 → "15.8". */
-export function fCores(milli: number): string {
-  return trimNum(milli / 1000, milli < 10000 ? 2 : 1)
+/** What 1 vCPU is, for the tooltips of what shows it (owner-42): one text, everywhere. */
+export const VCPU_LEGEND = '1 vCPU is one CPU as Kubernetes counts it: a hardware thread on a physical machine.'
+
+/**
+ * Thousandths of a vCPU (Kubernetes' millicores) as vCPU, the one way 221B
+ * writes processing capacity (owner-42): 6900 → "6.9", 15800 → "15.8".
+ * - `unit` says the unit, which has no plural: "1 vCPU", "88 vCPU". Without
+ *   it, the heading says it.
+ * - `small` writes less than one as Kubernetes does, "250m", and 0, which
+ *   means none set, as "—".
+ * - `dp` is how many decimals it keeps at most: 2 below 10 vCPU and 1 from
+ *   there on, unless given.
+ */
+export function fVCPU(milli: number, opts: { unit?: boolean; small?: boolean; dp?: number } = {}): string {
+  const n = opts.small && !milli ? '—' : opts.small && milli < 1000 ? `${milli}m` : trimNum(milli / 1000, opts.dp ?? (milli < 10000 ? 2 : 1))
+  return opts.unit ? `${n} vCPU` : n
 }
 
 /** Bytes as Mi, Gi or Ti, the way kubectl users read memory; below 1 MiB as Ki, and below 1 KiB as bytes, so a certificate's size is not "0Mi" (web-lib#15). */

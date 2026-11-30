@@ -129,7 +129,7 @@ func nsName(in map[string]any) string {
 // tools is the toolset. Every entry reads.
 var tools = []tool{
 	{
-		def:   sherlock.ToolDef{Name: "cluster_overview", Description: "A summary of the cluster: its version, nodes ready and not, CPU and memory requested and in use, pods, namespaces and the alerts on now. Start here for broad questions.", InputSchema: toolSchema(nil, map[string]string{})},
+		def:   sherlock.ToolDef{Name: "cluster_overview", Description: "A summary of the cluster: its version, nodes ready and not, vCPU and memory requested and in use, pods, namespaces and the alerts on now. Start here for broad questions.", InputSchema: toolSchema(nil, map[string]string{})},
 		label: func(map[string]any) string { return "Read the cluster overview" },
 		run:   (*Toolbox).overview,
 	},
@@ -141,7 +141,7 @@ var tools = []tool{
 		run:   (*Toolbox).alerts,
 	},
 	{
-		def: sherlock.ToolDef{Name: "list_nodes", Description: "Nodes with role, status, problems, taints, zone, kubelet version, pods, and CPU and memory requested, allocatable and in use (millicores and bytes).", InputSchema: toolSchema(nil, map[string]string{
+		def: sherlock.ToolDef{Name: "list_nodes", Description: "Nodes with role, status, problems, taints, zone, kubelet version, pods, and vCPU and memory requested, allocatable and in use (thousandths of a vCPU and bytes).", InputSchema: toolSchema(nil, map[string]string{
 			"query": "string|Only nodes whose row contains this text (a name, label, taint or status).", "with_labels": "boolean|Include each node's labels.", "limit": "integer|At most this many (default 60).",
 		})},
 		label: func(in map[string]any) string { return "List nodes" + suffixIf(" matching ", str(in, "query")) },
@@ -153,7 +153,7 @@ var tools = []tool{
 		run:   (*Toolbox).node,
 	},
 	{
-		def: sherlock.ToolDef{Name: "list_pods", Description: "Pods with status, readiness, restarts, last termination reason, node, owner, age, and CPU and memory in use (from metrics-server).", InputSchema: toolSchema(nil, map[string]string{
+		def: sherlock.ToolDef{Name: "list_pods", Description: "Pods with status, readiness, restarts, last termination reason, node, owner, age, and vCPU and memory in use (from metrics-server).", InputSchema: toolSchema(nil, map[string]string{
 			"namespace": "string|Only this namespace.", "node": "string|Only pods on this node.", "status": "string|Only pods whose status contains this (Running, Pending, CrashLoopBackOff, …).", "query": "string|Only pods whose row contains this text.", "limit": "integer|At most this many (default 60).",
 		})},
 		label: func(in map[string]any) string {
@@ -228,7 +228,7 @@ var tools = []tool{
 		run:   (*Toolbox).release,
 	},
 	{
-		def:   sherlock.ToolDef{Name: "top", Description: "The pods or nodes using the most CPU or memory now, from metrics-server.", InputSchema: toolSchema([]string{"of", "by"}, map[string]string{"of": "enum:pods,nodes|Pods or nodes.", "by": "enum:cpu,memory|Sort by CPU or memory.", "namespace": "string|Only pods in this namespace.", "limit": "integer|How many (default 15)."})},
+		def:   sherlock.ToolDef{Name: "top", Description: "The pods or nodes using the most vCPU or memory now, from metrics-server.", InputSchema: toolSchema([]string{"of", "by"}, map[string]string{"of": "enum:pods,nodes|Pods or nodes.", "by": "enum:cpu,memory|Sort by vCPU or memory.", "namespace": "string|Only pods in this namespace.", "limit": "integer|How many (default 15)."})},
 		label: func(in map[string]any) string { return "Rank " + str(in, "of") + " by " + str(in, "by") + " in use" },
 		run:   (*Toolbox).top,
 	},
@@ -295,7 +295,7 @@ var tools = []tool{
 	{
 		// Phase 12, for the Host doctor and the Automation author: what the
 		// console collected from each paired node, as Automation shows it.
-		def: sherlock.ToolDef{Name: "node_facts", Description: "Facts the console collected from paired nodes over SSH: operating system, family and version, kernel, package manager, init system, CPU, memory, disks, when collected. Only for a SuperAdmin, as Automation is.", InputSchema: toolSchema(nil, map[string]string{"node": "string|Only this node."})},
+		def: sherlock.ToolDef{Name: "node_facts", Description: "Facts the console collected from paired nodes over SSH: operating system, family and version, kernel, package manager, init system, vCPU (cpu.cores), processor model, memory, disks, when collected. Only for a SuperAdmin, as Automation is.", InputSchema: toolSchema(nil, map[string]string{"node": "string|Only this node."})},
 		label: func(in map[string]any) string {
 			return "Read the facts of " + firstOf(str(in, "node"), "the nodes")
 		},

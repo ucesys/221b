@@ -151,7 +151,7 @@ test("a node's details show what its Kubernetes agent keeps from pods, read-only
   const memory = page.getByTestId('resource-memory')
   for (const k of ['Total on the node', 'Reserved for the system', 'Reserved for Kubernetes', 'Eviction threshold', 'Allocatable', 'Requested', 'Free to schedule']) await expect(memory.locator('dt', { hasText: k })).toBeVisible()
   await expect(page.getByTestId('node-agent')).toContainText('Read-only')
-  await expect(page.getByTestId('resource-cpu').locator('input, select, textarea, button')).toHaveCount(0)
+  await expect(page.getByTestId('resource-vcpu').locator('input, select, textarea, button')).toHaveCount(0)
 })
 
 test('Run profiles lists who a script runs as, and a new one can be made and removed', async ({ page }) => {

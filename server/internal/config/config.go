@@ -242,7 +242,7 @@ func Parse(args []string) (Config, error) {
 	fs.StringVar(&c.Kubeconfig, "kubeconfig", env("KUBECONFIG_PATH", ""), "path to a kubeconfig file (outside a cluster only)")
 	fs.StringVar(&c.Context, "context", env("KUBE_CONTEXT", ""), "kubeconfig context to use (outside a cluster only)")
 	fs.StringVar(&c.APIServer, "api-server", env("API_SERVER", ""), "connect to this API server URL without credentials (simulator and tests)")
-	fs.DurationVar(&c.Refresh, "refresh", envDuration("REFRESH", 3*time.Second), "how often to update browsers and read CPU and memory in use, until changed in Settings")
+	fs.DurationVar(&c.Refresh, "refresh", envDuration("REFRESH", 3*time.Second), "how often to update browsers and read vCPU and memory in use, until changed in Settings")
 	// --- The database (Phase 13) ---
 	fs.StringVar(&c.Database.Host, "db-host", env("DB_HOST", ""), "host of the PostgreSQL the console keeps its records in, its read-write endpoint; required: the console does not start without its database (DB-69)")
 	fs.IntVar(&c.Database.Port, "db-port", envInt("DB_PORT", 5432), "port of the database")

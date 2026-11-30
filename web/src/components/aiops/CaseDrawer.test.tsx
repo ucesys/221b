@@ -592,14 +592,14 @@ describe('one drawer for every case (CU-09, CU-10)', () => {
         related: [{ id: 'C-3', number: 3, title: 'Shop is slow' }],
         previous: { case: 'C-11', outcome: 'noAction', explanation: 'A one-off during the upgrade.', by: 'olivia', at: '2026-11-01T09:00:00Z' },
         suggestException: true,
-        ruleMeaning: 'a container has no CPU or memory limits',
+        ruleMeaning: 'a container has no vCPU or memory limits',
       }),
     )
     render(<CaseDrawer id="20" onClose={() => undefined} />)
     expect(txt(await screen.findByTestId('case-key'))).toContain('pod.no-limits')
     // The key's check is the validation rule, with what it means (build 14).
     expect(txt(screen.getByTestId('case-key').previousElementSibling!)).toBe('Validation rule')
-    expect(txt(screen.getByTestId('case-rule-meaning'))).toBe('a container has no CPU or memory limits')
+    expect(txt(screen.getByTestId('case-rule-meaning'))).toBe('a container has no vCPU or memory limits')
     expect(txt(screen.getByTestId('case-key'))).toContain('on shop/Deployment/web')
     expect(txt(screen.getByTestId('case-seen'))).toContain('×3')
     expect(txt(screen.getByTestId('case-seen-tag'))).toBe('seen ×3')

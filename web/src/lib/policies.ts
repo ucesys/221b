@@ -2,7 +2,7 @@
 // sorted by kind, and what to review across them.
 
 import type { CNIRow, DrainRow, HookRow, LimitsRow, NetPolRow, NoClassRow, PDBRow, PolicyNSRow, PolicyRow, PriorityRow, QuotaRow, RolloutRow, FindingSeverity } from '../api/types'
-import { nWord } from './format'
+import { fVCPU, nWord } from './format'
 import type { Tab } from './router'
 import { listText } from './rbac'
 import { dict } from './dict'
@@ -315,12 +315,13 @@ export const VERDICT: Record<DrainRow['verdict'], { text: string; tone: string }
 
 /** "minAvailable 1" etc. */
 export function qtyNice(resource: string, q: string): string {
-  return resource.endsWith('cpu') ? cpuText(q) : q
+  return resource.endsWith('cpu') ? vcpuText(q) : q
 }
 
-function cpuText(q: string): string {
+/** "500m" → "0.5 vCPU", "40" → "40 vCPU", with two decimals at most, whatever its size. */
+function vcpuText(q: string): string {
   const m = /^(\d+(?:\.\d+)?)(m?)$/.exec(q)
   if (!m) return q
-  const cores = m[2] === 'm' ? Number(m[1]) / 1000 : Number(m[1])
-  return `${Math.round(cores * 100) / 100} ${cores === 1 ? 'core' : 'cores'}`
+  const n = m[2] === 'm' ? Number(m[1]) / 1000 : Number(m[1])
+  return fVCPU(Math.round(n * 100) * 10, { unit: true, dp: 2 })
 }

@@ -1,5 +1,5 @@
 import type { PodView } from '../api/types'
-import { fCores, fMem, fmtAge, fmtTs, minutesSince, round } from '../lib/format'
+import { fMem, fmtAge, fmtTs, fVCPU, minutesSince, round, VCPU_LEGEND } from '../lib/format'
 import { toneRank } from '../lib/nodes'
 import { href } from '../lib/router'
 import type { ColumnDef, Term } from '../lib/table'
@@ -8,9 +8,8 @@ import { NameWithTools } from '../components/toolbox/ToolsMenu'
 
 const GIB = 1024 * 1024 * 1024
 
-function cores(milli: number): string {
-  return milli ? (milli < 1000 ? milli + 'm' : fCores(milli)) : '—'
-}
+/** As Kubernetes writes a small amount: "250m", "1.5", and "—" for none. */
+const vcpu = (milli: number) => fVCPU(milli, { small: true })
 
 /** The Pods table's columns. Usage comes with the row as PodView. */
 export const POD_COLUMNS: ColumnDef<PodView>[] = [
@@ -97,23 +96,25 @@ export const POD_COLUMNS: ColumnDef<PodView>[] = [
   },
   {
     id: 'cpuReq',
-    label: 'CPU req',
-    sortName: 'CPU requested',
-    width: '70px',
-    min: 70,
+    label: 'vCPU req',
+    sortName: 'vCPU requested',
+    hint: VCPU_LEGEND,
+    width: '84px',
+    min: 84,
     right: true,
     defaultDir: 'desc',
     sortValue: (r) => r.cpuRequest || null,
-    cell: (r) => <Mono text={cores(r.cpuRequest)} tip={r.cpuLimit ? `Requests ${cores(r.cpuRequest)}, limit ${cores(r.cpuLimit)}` : `Requests ${cores(r.cpuRequest)}, no limit`} />,
+    cell: (r) => <Mono text={vcpu(r.cpuRequest)} tip={r.cpuLimit ? `Requests ${vcpu(r.cpuRequest)}, limit ${vcpu(r.cpuLimit)}` : `Requests ${vcpu(r.cpuRequest)}, no limit`} />,
     export: (r) => [
-      { head: 'CPU requested (cores)', cell: round(r.cpuRequest / 1000, 3) },
-      { head: 'CPU limit (cores)', cell: r.cpuLimit ? round(r.cpuLimit / 1000, 3) : null },
+      { head: 'vCPU requested', cell: round(r.cpuRequest / 1000, 3) },
+      { head: 'vCPU limit', cell: r.cpuLimit ? round(r.cpuLimit / 1000, 3) : null },
     ],
   },
   {
     id: 'cpuUse',
-    label: 'CPU used',
-    sortName: 'CPU in use',
+    label: 'vCPU used',
+    sortName: 'vCPU in use',
+    hint: VCPU_LEGEND,
     width: '108px',
     min: 108,
     defaultDir: 'desc',
@@ -123,11 +124,11 @@ export const POD_COLUMNS: ColumnDef<PodView>[] = [
         used={r.usage?.cpuMilli ?? null}
         request={r.cpuRequest}
         limit={r.cpuLimit}
-        text={r.usage ? cores(r.usage.cpuMilli) : '—'}
-        tip={r.usage ? `${cores(r.usage.cpuMilli)} in use, ${r.cpuRequest ? `${cores(r.cpuRequest)} requested` : 'no request'}${r.cpuLimit ? `, limit ${cores(r.cpuLimit)}` : ', no limit'}` : 'No reading from metrics-server'}
+        text={r.usage ? vcpu(r.usage.cpuMilli) : '—'}
+        tip={r.usage ? `${vcpu(r.usage.cpuMilli)} in use, ${r.cpuRequest ? `${vcpu(r.cpuRequest)} requested` : 'no request'}${r.cpuLimit ? `, limit ${vcpu(r.cpuLimit)}` : ', no limit'}` : 'No reading from metrics-server'}
       />
     ),
-    export: (r) => [{ head: 'CPU in use (cores)', cell: r.usage ? round(r.usage.cpuMilli / 1000, 3) : null }],
+    export: (r) => [{ head: 'vCPU in use', cell: r.usage ? round(r.usage.cpuMilli / 1000, 3) : null }],
   },
   {
     id: 'memReq',

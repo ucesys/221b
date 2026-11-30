@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { HookRow, PolicyNSRow, RolloutRow } from '../api/types'
-import { findings, flagOf, modelOf, sectionOf, sectionSub } from './policies'
+import { findings, flagOf, modelOf, qtyNice, sectionOf, sectionSub } from './policies'
 
 const psa = { level: 'baseline', version: 'latest', fail: [], warnings: [] }
 const ns = (name: string, o: Partial<PolicyNSRow> = {}): PolicyNSRow => ({
@@ -21,6 +21,11 @@ const ns = (name: string, o: Partial<PolicyNSRow> = {}): PolicyNSRow => ({
 })
 
 describe('policies', () => {
+  it('writes a CPU quantity in vCPU, its digits as before, and another as it is (owner-42)', () => {
+    expect(['500m', '1', '1000m', '40', '12340m', '1145m', 'x'].map((q) => qtyNice('requests.cpu', q))).toEqual(['0.5 vCPU', '1 vCPU', '1 vCPU', '40 vCPU', '12.34 vCPU', '1.15 vCPU', 'x'])
+    expect(qtyNice('requests.memory', '1Gi')).toBe('1Gi')
+  })
+
   it('finds open namespaces, stalled rollouts and unreachable webhooks', () => {
     const rollout: RolloutRow = {
       key: 'rollout:shop/api',

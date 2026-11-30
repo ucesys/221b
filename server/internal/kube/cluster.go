@@ -1204,15 +1204,15 @@ func (c *Cluster) readMetrics(ctx context.Context) {
 		state = MetricsUnavailable
 		switch {
 		case apierrors.IsNotFound(err):
-			msg = "metrics-server is not installed, so CPU and memory in use are not shown."
+			msg = "metrics-server is not installed, so vCPU and memory in use are not shown."
 		case apierrors.IsServiceUnavailable(err):
-			msg = "metrics-server is not responding, so CPU and memory in use are not shown."
+			msg = "metrics-server is not responding, so vCPU and memory in use are not shown."
 		case apierrors.IsForbidden(err):
-			msg = "Not allowed to read node metrics, so CPU and memory in use are not shown."
+			msg = "Not allowed to read node metrics, so vCPU and memory in use are not shown."
 		case errors.Is(err, context.DeadlineExceeded) || apierrors.IsTimeout(err):
-			msg = "metrics-server did not answer in time, so CPU and memory in use are not shown."
+			msg = "metrics-server did not answer in time, so vCPU and memory in use are not shown."
 		default:
-			msg = "CPU and memory in use are not available: " + shortError(err)
+			msg = "vCPU and memory in use are not available: " + shortError(err)
 		}
 		usage = map[string]nodes.Usage{}
 	}
@@ -1228,9 +1228,9 @@ func (c *Cluster) readMetrics(ctx context.Context) {
 	c.mu.Unlock()
 	if prevState != state {
 		if state == MetricsAvailable {
-			c.log.Info("reading CPU and memory in use from metrics-server")
+			c.log.Info("reading vCPU and memory in use from metrics-server")
 		} else {
-			c.log.Info("CPU and memory in use unavailable", "reason", msg)
+			c.log.Info("vCPU and memory in use unavailable", "reason", msg)
 		}
 	}
 	if changed {
@@ -1261,7 +1261,7 @@ func (c *Cluster) readPodMetrics(ctx context.Context) {
 		}
 		c.mu.Unlock()
 		if stale {
-			c.log.Info("pod CPU and memory in use cleared: metrics-server has not answered in time for several refreshes")
+			c.log.Info("pod vCPU and memory in use cleared: metrics-server has not answered in time for several refreshes")
 			c.emit(Change{Views: map[string][]string{"pods": {UsageOnly}}})
 		}
 		return

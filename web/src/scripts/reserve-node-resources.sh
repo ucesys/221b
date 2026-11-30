@@ -1,8 +1,8 @@
 #!/bin/sh
-# 221b:describe Keep CPU and memory away from Kubernetes on RKE2 or k3s nodes, for software that runs beside it such as MinIO, and restart the agent so the kubelet takes the change
-# 221b:param SYSTEM_RESERVED_CPU required CPU kept for everything outside Kubernetes, such as 4 or 500m; 0 keeps none
+# 221b:describe Keep vCPU and memory away from Kubernetes on RKE2 or k3s nodes, for software that runs beside it such as MinIO, and restart the agent so the kubelet takes the change
+# 221b:param SYSTEM_RESERVED_CPU required vCPU kept for everything outside Kubernetes, such as 4 or 500m; 0 keeps none
 # 221b:param SYSTEM_RESERVED_MEMORY required Memory kept for everything outside Kubernetes, such as 16Gi or 512Mi; 0 keeps none
-# 221b:param KUBE_RESERVED_CPU optional CPU kept for the agent itself, such as 500m
+# 221b:param KUBE_RESERVED_CPU optional vCPU kept for the agent itself, such as 500m
 # 221b:param KUBE_RESERVED_MEMORY optional Memory kept for the agent itself, such as 1Gi
 # 221b:privilege elevated
 # 221b:dry-run yes
@@ -34,9 +34,9 @@ file=$dir/50-221b-reserved.yaml
 
 cpu_ok() { printf '%s' "$1" | grep -Eq '^([0-9]+(\.[0-9]+)?|[0-9]+m)$'; }
 memory_ok() { printf '%s' "$1" | grep -Eq '^[0-9]+(Ki|Mi|Gi|Ti)?$'; }
-cpu_ok "$SYSTEM_RESERVED_CPU" || fail "SYSTEM_RESERVED_CPU is not a CPU amount: use 4, 0.5 or 500m"
+cpu_ok "$SYSTEM_RESERVED_CPU" || fail "SYSTEM_RESERVED_CPU is not a vCPU amount: use 4, 0.5 or 500m"
 memory_ok "$SYSTEM_RESERVED_MEMORY" || fail "SYSTEM_RESERVED_MEMORY is not a memory amount: use 16Gi, 512Mi or 0"
-[ -z "$KUBE_RESERVED_CPU" ] || cpu_ok "$KUBE_RESERVED_CPU" || fail "KUBE_RESERVED_CPU is not a CPU amount: use 4, 0.5 or 500m"
+[ -z "$KUBE_RESERVED_CPU" ] || cpu_ok "$KUBE_RESERVED_CPU" || fail "KUBE_RESERVED_CPU is not a vCPU amount: use 4, 0.5 or 500m"
 [ -z "$KUBE_RESERVED_MEMORY" ] || memory_ok "$KUBE_RESERVED_MEMORY" || fail "KUBE_RESERVED_MEMORY is not a memory amount: use 16Gi, 512Mi or 0"
 
 millicores() {
@@ -62,7 +62,7 @@ cpu_held=$(($(millicores "$SYSTEM_RESERVED_CPU") + $(millicores "$KUBE_RESERVED_
 memory_held=$(($(bytes "$SYSTEM_RESERVED_MEMORY") + $(bytes "$KUBE_RESERVED_MEMORY")))
 cpu_here=$(($(nproc) * 1000))
 memory_here=$(awk '/^MemTotal:/ { printf "%.0f", $2 * 1024 }' /proc/meminfo)
-[ "$cpu_held" -lt "$cpu_here" ] || fail "reserving ${cpu_held}m leaves pods no CPU: $NODE has ${cpu_here}m"
+[ "$cpu_held" -lt "$cpu_here" ] || fail "reserving ${cpu_held}m leaves pods no vCPU: $NODE has ${cpu_here}m"
 [ "$memory_held" -lt "$memory_here" ] || fail "reserving $memory_held bytes leaves pods no memory: $NODE has $memory_here"
 
 kube=

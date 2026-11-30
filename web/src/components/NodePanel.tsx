@@ -11,6 +11,7 @@ import { outsideCIDRs } from '../lib/cidrs'
 import { clampPct, fmtAge, fmtTs, localTimes, nWord } from '../lib/format'
 import { effectTone, isSystemLabel, resourceSections, roleTag, taintNote, type ResourceSection } from '../lib/nodes'
 import { href, useRoute } from '../lib/router'
+import { Caps } from './Caps'
 import { FactsNote, type FactsReading } from './FactsNote'
 import { CloseIcon } from './Icons'
 import { HostPanel } from './HostPanel'
@@ -69,7 +70,9 @@ export function Section({ title, count, aside, children, label, wide, ruled }: {
       aria-label={label ?? title}
     >
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-        <h3 className="rk-h">{title}</h3>
+        <h3 className="rk-h">
+          <Caps text={title} />
+        </h3>
         {count !== undefined && <span style={{ fontSize: 11.5, color: 'var(--fg3)' }}>{count}</span>}
         {aside && <span style={{ flex: '1 1 auto' }} />}
         {aside}
@@ -287,7 +290,7 @@ function KubeNodePanel({ r, metrics, metricsNote, uptimeNote, now, onClose, onTo
     ['Kernel', r.kernel || '—'],
     ['Kubelet', r.kubelet || '—'],
     ['Runtime', r.runtime || '—'],
-    ...(kubelet?.config?.reservedSystemCPUs ? [['Reserved CPUs', kubelet.config.reservedSystemCPUs] as [string, string]] : []),
+    ...(kubelet?.config?.reservedSystemCPUs ? [['Reserved vCPU IDs', kubelet.config.reservedSystemCPUs] as [string, string]] : []),
     ...(kubelet?.config ? [['Limits enforced on', kubelet.config.enforceNodeAllocatable?.join(', ') || 'none'] as [string, string]] : []),
     ['Architecture', r.arch || '—'],
     ['Joined', `${fmtTs(r.created)} · ${fmtAge(r.created, now)} ago`],

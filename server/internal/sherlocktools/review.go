@@ -119,7 +119,7 @@ func (tb *Toolbox) review(ctx context.Context, in map[string]any) sherlock.ToolR
 	failing := finding{Area: "reliability", Severity: "high", Title: "Pods failing now", Advice: "Open each on the Alerts tab and use Troubleshoot."}
 	restarting := finding{Area: "reliability", Severity: "medium", Title: "Pods that restarted five times or more", Advice: "Read the previous run's log; set memory limits and probes that match what the application needs."}
 	pending := finding{Area: "reliability", Severity: "medium", Title: "Pods waiting to be scheduled", Advice: "Check the scheduler's reason: room on nodes, taints, affinity or volume claims."}
-	noReq := finding{Area: "resources", Severity: "medium", Title: "Pods without CPU or memory requests", Advice: "Set requests, so the scheduler places pods where they fit and they are not the first evicted under pressure."}
+	noReq := finding{Area: "resources", Severity: "medium", Title: "Pods without vCPU or memory requests", Advice: "Set requests, so the scheduler places pods where they fit and they are not the first evicted under pressure."}
 	noLim := finding{Area: "resources", Severity: "low", Title: "Pods without a memory limit", Advice: "Set a memory limit, so one leaking container cannot starve its node."}
 	for _, p := range pods {
 		ns := sget(p, "namespace")

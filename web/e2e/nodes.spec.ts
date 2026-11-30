@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs'
 import type { Locator, Page } from '@playwright/test'
 import { expect, test } from './test'
 import { NODE_COLUMNS, nodeTerms } from '../src/columns/nodes'
-import { compareNatural, fCores, fMem, pct } from '../src/lib/format'
-import { fGB, free, fThreads, nodeNameWidth, toneRank } from '../src/lib/nodes'
+import { compareNatural, fMem, fVCPU, pct } from '../src/lib/format'
+import { fGB, free, nodeNameWidth, toneRank } from '../src/lib/nodes'
 import { defaultHidden, exportTable, matchesQuery, queryWords, visibleColumns } from '../src/lib/table'
 import { inKind, kubectl, kubectlYAML, nodeRows, snapshot, stableYAML } from './cluster'
 import { readSheet } from './xlsx'
@@ -48,11 +48,11 @@ test('shows the role, allocatable and free resources of every node', async ({ pa
     const cells = page.locator(`[data-node="${r.name}"] > span`)
     await expect(cells.nth(1)).toHaveText(r.role === 'control-plane' ? 'master' : 'worker')
     // Name, role, status, then the resources (Problems left the table at the Phase 10.1 review).
-    // The amounts are in threads and GB, as the headings say, the requested ones with their bar and their percentage in its tooltip (owner-26, owner-27).
-    await expect(cells.nth(3)).toHaveText(fCores(r.cpu.requested))
-    expect(await cells.nth(3).locator('.rk-meter').getAttribute('title')).toContain(`CPU requested ${fCores(r.cpu.requested)} of ${fThreads(r.cpu.allocatable)} (`)
-    await expect(cells.nth(4)).toHaveText(fCores(r.cpu.allocatable))
-    await expect(cells.nth(5)).toHaveText(fCores(free(r.cpu)))
+    // The amounts are in vCPU and GB, as the headings say, the requested ones with their bar and their percentage in its tooltip (owner-26, owner-42).
+    await expect(cells.nth(3)).toHaveText(fVCPU(r.cpu.requested))
+    expect(await cells.nth(3).locator('.rk-meter').getAttribute('title')).toContain(`vCPU requested ${fVCPU(r.cpu.requested)} of ${fVCPU(r.cpu.allocatable, { unit: true })} (`)
+    await expect(cells.nth(4)).toHaveText(fVCPU(r.cpu.allocatable))
+    await expect(cells.nth(5)).toHaveText(fVCPU(free(r.cpu)))
     await expect(cells.nth(6)).toHaveText(fGB(r.memory.requested))
     expect(await cells.nth(6).locator('.rk-meter').getAttribute('title')).toContain(`Memory requested ${fGB(r.memory.requested)} of ${fGB(r.memory.allocatable)} GB (`)
     await expect(cells.nth(7)).toHaveText(fGB(r.memory.allocatable))
@@ -232,13 +232,13 @@ for (const width of [1280, 390]) {
     })
 
     if (width === 1280)
-      test('CPU and Memory, with their units, head Requested, Allocatable and Free (owner-22, owner-26, owner-27)', async ({ page }) => {
+      test('vCPU and Memory (GB) head Requested, Allocatable and Free (owner-22, owner-26, owner-42)', async ({ page }) => {
         await expect(page.locator('[data-node]').first()).toBeVisible()
-        await expect(page.locator('.rk-ghg .rk-thl')).toHaveText(['CPU (threads)', 'Memory (GB)'])
+        await expect(page.locator('.rk-ghg .rk-thl')).toHaveText(['vCPU', 'Memory (GB)'])
         for (const [col, text, name] of [
-          ['cpu', 'Requested', 'CPU requested (threads)'],
-          ['cpuAlloc', 'Allocatable', 'CPU allocatable (threads)'],
-          ['cpuFree', 'Free', 'CPU free (threads)'],
+          ['cpu', 'Requested', 'vCPU requested'],
+          ['cpuAlloc', 'Allocatable', 'vCPU allocatable'],
+          ['cpuFree', 'Free', 'vCPU free'],
           ['memory', 'Requested', 'Memory requested (GB)'],
           ['memAlloc', 'Allocatable', 'Memory allocatable (GB)'],
           ['memFree', 'Free', 'Memory free (GB)'],
@@ -416,7 +416,7 @@ test('exports what is on screen as CSV, with the columns shown', async ({ page }
   expect(text.startsWith('\uFEFF')).toBe(true)
   const lines = text.slice(1).split('\r\n').filter(Boolean)
   expect(lines[0]).toBe(
-    'Node,Role,Status,CPU requested (threads),CPU requested %,CPU in use (threads),CPU allocatable (threads),CPU free (threads),Memory requested (GB),Memory requested %,Memory in use (GB),Memory allocatable (GB),Memory free (GB),Pods,Pod capacity,CPU reserved (threads),Memory reserved (GB),Zone,Joined',
+    'Node,Role,Status,vCPU requested,vCPU requested %,vCPU in use,vCPU allocatable,vCPU free,Memory requested (GB),Memory requested %,Memory in use (GB),Memory allocatable (GB),Memory free (GB),Pods,Pod capacity,vCPU reserved,Memory reserved (GB),Zone,Joined',
   )
   expect(lines.length - 1).toBe(names.length)
   expect(lines.slice(1).map((l) => l.split(',')[0])).toEqual(names)
@@ -437,7 +437,7 @@ test('opens node details with Enter and closes them with Escape', async ({ page,
 
   // Status first, then taints and labels, the resources, then the system (the Actions section went on October 30, 2026: the Tools menu has cordon and drain).
   // Facts and Variables come once the console has answered for them.
-  await expect.poll(async () => (await panel.locator('h3').allTextContents()).filter((h) => h !== 'Problems')).toEqual(['Status', 'CPU', 'Memory', 'Pods', 'Taints', 'Labels', 'System', 'Facts', 'Variables'])
+  await expect.poll(async () => (await panel.locator('h3').allTextContents()).filter((h) => h !== 'Problems')).toEqual(['Status', 'vCPU', 'Memory', 'Pods', 'Taints', 'Labels', 'System', 'Facts', 'Variables'])
   await expect(panel.getByTestId('node-status')).toContainText(target.status)
   await expect(panel.getByTestId('node-status')).toContainText('worker')
   await expect(panel.getByRole('region', { name: 'Taints' })).toBeVisible()
@@ -447,9 +447,9 @@ test('opens node details with Enter and closes them with Escape', async ({ page,
   await expect(panel.locator('dt', { hasText: /^Internal IP$/ }).locator('+ dd')).toHaveText(target.internalIP)
   await expect(panel).toContainText(target.kubelet)
   // Resources as plain sections, not tiles.
-  const cpu = panel.getByTestId('resource-cpu')
+  const cpu = panel.getByTestId('resource-vcpu')
   await expect(cpu.locator('dt')).toHaveText(['Total on the node', 'Reserved for the system', 'Reserved for Kubernetes', 'Allocatable', 'Requested', 'Free to schedule', 'In use', 'Limits'])
-  await expect(cpu.locator('dt', { hasText: 'Free to schedule' }).locator('+ dd')).toContainText(fCores(free(target.cpu)))
+  await expect(cpu.locator('dt', { hasText: 'Free to schedule' }).locator('+ dd')).toContainText(fVCPU(free(target.cpu)))
   await expect(panel.getByTestId('resource-memory').locator('dt', { hasText: 'Allocatable' }).locator('+ dd')).toContainText(fMem(target.memory.allocatable))
   await expect(panel.getByTestId('resource-pods').locator('dt', { hasText: 'Capacity' }).locator('+ dd')).toContainText(String(target.pods.capacity))
   await expect(panel.locator('.rk-card')).toHaveCount(0)

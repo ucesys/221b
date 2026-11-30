@@ -6,7 +6,7 @@
 
 import type { Fleet, FleetRow, FleetStats, NodeRow } from '../api/types'
 import { effectTone, labelText, reservedText, taintId } from './nodes'
-import { fCores, fMem, nWord, pct, pctTxt } from './format'
+import { fMem, fVCPU, nWord, pct, pctTxt } from './format'
 
 export { labelText, taintId }
 
@@ -127,17 +127,17 @@ export function problemsText(s: FleetStats): { text: string; tone: string } {
   return { text: '', tone: 'muted' }
 }
 
-/** "96 cores · 376.8Gi · 74% of CPU and 64% of memory requested · 20 pods". */
+/** "96 vCPU · 376.8Gi · 74% of vCPU and 64% of memory requested · 20 pods". */
 export function metaText(s: FleetStats): string {
   if (!s.nodes) return 'no node has all of these labels and taints yet'
-  return `${fCores(s.cpu)} cores · ${fMem(s.memory)} · ${pctTxt(pct(s.cpuReq, s.cpu))} of CPU and ${pctTxt(pct(s.memoryReq, s.memory))} of memory requested · ${nWord(s.pods, 'pod', 'pods')}`
+  return `${fVCPU(s.cpu, { unit: true })} · ${fMem(s.memory)} · ${pctTxt(pct(s.cpuReq, s.cpu))} of vCPU and ${pctTxt(pct(s.memoryReq, s.memory))} of memory requested · ${nWord(s.pods, 'pod', 'pods')}`
 }
 
 /** The aside's capacity line. */
 export function capText(s: FleetStats): { text: string; tip: string; pct: number } {
   if (!s.nodes) return { text: 'no nodes yet', tip: 'No nodes', pct: 0 }
   const p = pct(s.cpuReq, s.cpu)
-  return { text: `${fCores(s.cpu)} cores · ${pctTxt(p)} CPU requested`, tip: `${fCores(s.cpuReq)} of ${fCores(s.cpu)} cores requested`, pct: Math.min(100, p) }
+  return { text: `${fVCPU(s.cpu, { unit: true })} · ${pctTxt(p)} requested`, tip: `${fVCPU(s.cpuReq)} of ${fVCPU(s.cpu, { unit: true })} requested`, pct: Math.min(100, p) }
 }
 
 /** Nodes that keep the same from pods. */

@@ -98,7 +98,7 @@ function ClusterCard({ c, onEdit }: { c: HomeCluster; onEdit?: () => void }) {
             <Stat label="Claims bound" value={`${c.storage.bound}/${c.storage.claims}`} tip="Persistent volume claims bound to a volume, of all of them" tone={storageTone(c)} href={at('storage')} testid="home-storage" />
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }} aria-label="Resources">
-            <Bar line={resourceLine('CPU', c.cpu, metrics)} testid="home-cpu" note={noUsage} />
+            <Bar line={resourceLine('vCPU', c.cpu, metrics)} testid="home-cpu" note={noUsage} />
             <Bar line={resourceLine('Memory', c.memory, metrics)} testid="home-memory" note={noUsage} />
             <Bar line={podLine(c)} testid="home-podroom" />
           </div>
@@ -150,7 +150,7 @@ function ClusterCard({ c, onEdit }: { c: HomeCluster; onEdit?: () => void }) {
 /**
  * The home page and landing page (asked at the Phase 4 review): every
  * cluster the console is set up for, with its health and what its nodes'
- * CPU, memory and pod room hold, as the person may see them.
+ * vCPU, memory and pod room hold, as the person may see them.
  */
 export function HomePage({ me, onAdd, onEdit }: Props) {
   const { clusters, loaded, error } = useHome()

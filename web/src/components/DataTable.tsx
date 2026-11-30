@@ -5,6 +5,7 @@ import { useRoute } from '../lib/router'
 import { currentHighlight, onHighlight, queryOfRows, tableOfRows } from '../lib/tables'
 import { scrollParent, usePageTop } from '../lib/scroll'
 import { filterSignature, useOpenedRow, usePager } from '../lib/usePager'
+import { Caps } from './Caps'
 import { Pager } from './Pager'
 
 interface Props<R> {
@@ -375,7 +376,7 @@ export function DataTable<R>({
                   padding: '0 0 4px',
                 }}
               >
-                {g.unit ? `${g.label} (${g.unit})` : g.label}
+                <Caps text={g.unit ? `${g.label} (${g.unit})` : g.label} />
               </span>
             ))}
           </div>

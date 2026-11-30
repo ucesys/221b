@@ -272,7 +272,7 @@ func TestMetricsUnavailable(t *testing.T) {
 		t.Fatalf("metrics state before the first poll: %q", cl.Info().Metrics)
 	}
 	pollUntil(t, cl, "metrics state", func() bool { return cl.Info().Metrics == kube.MetricsUnavailable })
-	if !strings.Contains(cl.Info().MetricsMessage, "metrics-server is not installed") {
+	if !strings.Contains(cl.Info().MetricsMessage, "metrics-server is not installed, so vCPU and memory in use are not shown") {
 		t.Fatalf("message %q", cl.Info().MetricsMessage)
 	}
 	if _, ok := cl.Usage("cp-1"); ok {

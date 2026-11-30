@@ -1,6 +1,6 @@
 ## cluster_overview
 
-A summary of the cluster: its version, nodes ready and not, CPU and memory requested and in use, pods, namespaces and the alerts on now. Start here for broad questions.
+A summary of the cluster: its version, nodes ready and not, vCPU and memory requested and in use, pods, namespaces and the alerts on now. Start here for broad questions.
 
 {"additionalProperties":false,"properties":{},"required":[],"type":"object"}
 
@@ -12,7 +12,7 @@ What needs attention: pods failing to start or pending (with the scheduler's rea
 
 ## list_nodes
 
-Nodes with role, status, problems, taints, zone, kubelet version, pods, and CPU and memory requested, allocatable and in use (millicores and bytes).
+Nodes with role, status, problems, taints, zone, kubelet version, pods, and vCPU and memory requested, allocatable and in use (thousandths of a vCPU and bytes).
 
 {"additionalProperties":false,"properties":{"limit":{"description":"At most this many (default 60).","type":"integer"},"query":{"description":"Only nodes whose row contains this text (a name, label, taint or status).","type":"string"},"with_labels":{"description":"Include each node's labels.","type":"boolean"}},"required":[],"type":"object"}
 
@@ -24,7 +24,7 @@ One node in full: conditions, problems, taints, labels, capacity and allocatable
 
 ## list_pods
 
-Pods with status, readiness, restarts, last termination reason, node, owner, age, and CPU and memory in use (from metrics-server).
+Pods with status, readiness, restarts, last termination reason, node, owner, age, and vCPU and memory in use (from metrics-server).
 
 {"additionalProperties":false,"properties":{"limit":{"description":"At most this many (default 60).","type":"integer"},"namespace":{"description":"Only this namespace.","type":"string"},"node":{"description":"Only pods on this node.","type":"string"},"query":{"description":"Only pods whose row contains this text.","type":"string"},"status":{"description":"Only pods whose status contains this (Running, Pending, CrashLoopBackOff, …).","type":"string"}},"required":[],"type":"object"}
 
@@ -90,9 +90,9 @@ One Helm release: its history with each revision's status and description (a fai
 
 ## top
 
-The pods or nodes using the most CPU or memory now, from metrics-server.
+The pods or nodes using the most vCPU or memory now, from metrics-server.
 
-{"additionalProperties":false,"properties":{"by":{"description":"Sort by CPU or memory.","enum":["cpu","memory"],"type":"string"},"limit":{"description":"How many (default 15).","type":"integer"},"namespace":{"description":"Only pods in this namespace.","type":"string"},"of":{"description":"Pods or nodes.","enum":["pods","nodes"],"type":"string"}},"required":["of","by"],"type":"object"}
+{"additionalProperties":false,"properties":{"by":{"description":"Sort by vCPU or memory.","enum":["cpu","memory"],"type":"string"},"limit":{"description":"How many (default 15).","type":"integer"},"namespace":{"description":"Only pods in this namespace.","type":"string"},"of":{"description":"Pods or nodes.","enum":["pods","nodes"],"type":"string"}},"required":["of","by"],"type":"object"}
 
 ## list_fleets
 
@@ -150,7 +150,7 @@ A review of how the cluster is set up, as counted findings with examples and adv
 
 ## node_facts
 
-Facts the console collected from paired nodes over SSH: operating system, family and version, kernel, package manager, init system, CPU, memory, disks, when collected. Only for a SuperAdmin, as Automation is.
+Facts the console collected from paired nodes over SSH: operating system, family and version, kernel, package manager, init system, vCPU (cpu.cores), processor model, memory, disks, when collected. Only for a SuperAdmin, as Automation is.
 
 {"additionalProperties":false,"properties":{"node":{"description":"Only this node.","type":"string"}},"required":[],"type":"object"}
 

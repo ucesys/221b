@@ -3,7 +3,7 @@
 // the prototype's nodesView. The columns are in columns/nodes.tsx.
 
 import type { NodeRow, Taint, Tone } from '../api/types'
-import { fCores, fMem, nWord, pct, pctTxt, trimNum } from './format'
+import { fMem, fVCPU, nWord, pct, pctTxt, trimNum } from './format'
 import { dict } from './dict'
 
 export type RoleFilter = 'all' | 'control-plane' | 'worker' | 'host'
@@ -47,17 +47,6 @@ export function usedPct(res: { allocatable: number; capacity: number; used?: num
   return pct(res.used ?? 0, res.capacity || res.allocatable)
 }
 
-/**
- * Millicores as threads: "0.5 threads", "1 thread", "88 threads" (owner-27).
- * Kubernetes counts CPUs as the operating system does, one per hardware
- * thread (a vCPU on a virtual machine), and does not say how many threads a
- * core has, so "cores" would double the count where each has two.
- */
-export function fThreads(milli: number): string {
-  const n = fCores(milli)
-  return `${n} ${n === '1' ? 'thread' : 'threads'}`
-}
-
 const GB = 1024 ** 3
 
 /**
@@ -72,20 +61,20 @@ export function fGB(bytes: number): string {
   return trimNum(gb, gb < 10 ? 2 : gb < 1000 ? 1 : 0)
 }
 
-/** A node's reservation as the Nodes table says it, in the units of its other columns: "4 threads · 16 GB", or "none" (owner-26, owner-27). */
+/** A node's reservation as the Nodes table says it, in the units of its other columns: "4 vCPU · 16 GB", or "none" (owner-26, owner-42). */
 export function reservedUnits(r: { cpu: { allocatable: number; capacity: number }; memory: { allocatable: number; capacity: number } }): string {
   const cpu = reserved(r.cpu)
   const memory = reserved(r.memory)
   if (!cpu && !memory) return 'none'
-  return [cpu ? fThreads(cpu) : '', memory ? `${fGB(memory)} GB` : ''].filter(Boolean).join(' · ')
+  return [cpu ? fVCPU(cpu, { unit: true }) : '', memory ? `${fGB(memory)} GB` : ''].filter(Boolean).join(' · ')
 }
 
-/** A node's reservation as the Fleets pages say it: "4 cores · 16Gi", or "none". */
+/** A node's reservation as the Fleets pages say it: "4 vCPU · 16Gi", or "none". */
 export function reservedText(r: { cpu: { allocatable: number; capacity: number }; memory: { allocatable: number; capacity: number } }): string {
   const cpu = reserved(r.cpu)
   const memory = reserved(r.memory)
   if (!cpu && !memory) return 'none'
-  return [cpu ? `${fCores(cpu)} cores` : '', memory ? fMem(memory) : ''].filter(Boolean).join(' · ')
+  return [cpu ? fVCPU(cpu, { unit: true }) : '', memory ? fMem(memory) : ''].filter(Boolean).join(' · ')
 }
 
 /** Allocatable less requested: what the scheduler can still place. */
@@ -229,8 +218,10 @@ export function cpuMeter(r: NodeRow): Meter {
   return {
     reqPct: req,
     usePct: use ?? 0,
-    text: fCores(r.cpu.requested),
-    tip: `CPU requested ${fCores(r.cpu.requested)} of ${fThreads(r.cpu.allocatable)} (${pctTxt(req)}); ${fCores(free(r.cpu))} free to schedule` + (use == null ? '; in use unknown' : `; in use ${fCores(r.cpu.used ?? 0)} (${pctTxt(use)})`),
+    text: fVCPU(r.cpu.requested),
+    tip:
+      `vCPU requested ${fVCPU(r.cpu.requested)} of ${fVCPU(r.cpu.allocatable, { unit: true })} (${pctTxt(req)}); ${fVCPU(free(r.cpu))} free to schedule` +
+      (use == null ? '; in use unknown' : `; in use ${fVCPU(r.cpu.used ?? 0)} (${pctTxt(use)})`),
   }
 }
 
@@ -315,10 +306,10 @@ function reservedLines(kind: 'cpu' | 'memory', res: { allocatable: number; capac
   return lines
 }
 
-/** The CPU, Memory and Pods sections of the node details. */
+/** The vCPU, Memory and Pods sections of the node details. */
 export function resourceSections(r: NodeRow, metrics: boolean, metricsNote: string, kubelet?: KubeletReserve): ResourceSection[] {
   const usage = metrics && r.cpu.used != null && r.memory.used != null
-  const noUsage = metrics && !usage ? 'metrics-server has no reading for this node.' : metricsNote || 'CPU and memory in use are not available.'
+  const noUsage = metrics && !usage ? 'metrics-server has no reading for this node.' : metricsNote || 'vCPU and memory in use are not available.'
   const cR = pct(r.cpu.requested, r.cpu.allocatable)
   const cU = usage ? usedPct(r.cpu) : 0
   const cL = pct(r.cpu.limits, r.cpu.allocatable)
@@ -332,21 +323,21 @@ export function resourceSections(r: NodeRow, metrics: boolean, metricsNote: stri
   if (p.unready) notReady.push(`${p.unready} failing readiness checks`)
   return [
     {
-      label: 'CPU',
+      label: 'vCPU',
       reqPct: cR,
       usePct: cU,
       useTone: cU > 85 ? 'err' : 'ok',
       lines: [
-        { k: 'Total on the node', v: fThreads(r.cpu.capacity) },
-        ...reservedLines('cpu', r.cpu, kubelet, fCores),
-        { k: 'Allocatable', v: fThreads(r.cpu.allocatable), sub: 'pods may have this' },
-        { k: 'Requested', v: fCores(r.cpu.requested), sub: pctTxt(cR) },
-        { k: 'Free to schedule', v: fCores(free(r.cpu)), sub: pctTxt(100 - Math.min(100, cR)) },
-        { k: 'In use', v: usage ? fCores(r.cpu.used ?? 0) : '—', sub: usage ? `${pctTxt(cU)} of the machine` : '', tone: cU > 85 ? 'err' : undefined },
-        { k: 'Limits', v: fCores(r.cpu.limits), sub: pctTxt(cL), tone: cL > 100 ? 'warn' : undefined },
+        { k: 'Total on the node', v: fVCPU(r.cpu.capacity, { unit: true }) },
+        ...reservedLines('cpu', r.cpu, kubelet, fVCPU),
+        { k: 'Allocatable', v: fVCPU(r.cpu.allocatable, { unit: true }), sub: 'pods may have this' },
+        { k: 'Requested', v: fVCPU(r.cpu.requested), sub: pctTxt(cR) },
+        { k: 'Free to schedule', v: fVCPU(free(r.cpu)), sub: pctTxt(100 - Math.min(100, cR)) },
+        { k: 'In use', v: usage ? fVCPU(r.cpu.used ?? 0) : '—', sub: usage ? `${pctTxt(cU)} of the machine` : '', tone: cU > 85 ? 'err' : undefined },
+        { k: 'Limits', v: fVCPU(r.cpu.limits), sub: pctTxt(cL), tone: cL > 100 ? 'warn' : undefined },
       ],
       // Limits come from the pods, not from metrics: their note shows without metrics too (web-lib-cut-21).
-      note: cL > 100 ? `CPU limits are overcommitted (${pctTxt(cL)} of allocatable) — expect throttling under load.${!usage ? ' ' + noUsage : ''}` : !usage ? noUsage : '',
+      note: cL > 100 ? `vCPU limits are overcommitted (${pctTxt(cL)} of allocatable) — expect throttling under load.${!usage ? ' ' + noUsage : ''}` : !usage ? noUsage : '',
       noteTone: cL > 100 ? 'warn' : 'muted',
     },
     {

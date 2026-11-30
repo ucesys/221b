@@ -61,7 +61,7 @@ allowedHosts: []
 # nodes.
 replicaCount: 1
 # What the replicas do with the clusters (ADR-70). Only the leader reads
-# them: it lists and watches every cluster, reads CPU and memory in use
+# them: it lists and watches every cluster, reads vCPU and memory in use
 # from metrics-server and the kubelets, checks each connection and the
 # deployed roles, and answers every data request. The other replicas sign
 # people in and pass everything else to it, so Kubernetes sees one reader
@@ -74,7 +74,7 @@ replicaCount: 1
 replicas:
   warmStandby: true
 
-# How often every open console is updated: the server reads CPU and memory
+# How often every open console is updated: the server reads vCPU and memory
 # in use from metrics-server, rebuilds the rows that changed and sends every
 # browser the same update at the same moment. Nodes and pods are watched,
 # so the rate adds no load there. This is the starting value; the Settings

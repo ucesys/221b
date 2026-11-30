@@ -294,7 +294,7 @@ test('searches with suggestions, and exports the pods on screen as CSV', async (
   const got = JSON.parse(readFileSync(await json.path(), 'utf8')) as Record<string, unknown>[]
   expect(got.length).toBe(running.length)
   expect(got[0]).toHaveProperty('Pod')
-  expect(got[0]).toHaveProperty('CPU requested (cores)')
+  expect(got[0]).toHaveProperty('vCPU requested')
 })
 
 test('the Columns menu and the Export menu are the same on every table', async ({ page }) => {

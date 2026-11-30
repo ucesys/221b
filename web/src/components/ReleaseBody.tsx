@@ -2,11 +2,12 @@ import { useMemo, useState, type ReactNode } from 'react'
 import type { ClusterInfo, PodView, ReleaseDetails, ReleaseResource, ReleaseRow, Revision } from '../api/types'
 import { RESOURCE_COLUMNS, REVISION_COLUMNS, resourceLabel, resourceTerms, revisionTerms } from '../columns/objects'
 import { POD_COLUMNS, podLabel, podStatusesShown, podStatusGroup, podStatusZero, podTerms, type PodStatusFilter } from '../columns/pods'
-import { fCores, fMem, nWord, pct, pctTxt } from '../lib/format'
+import { fMem, fVCPU, nWord, pct, pctTxt } from '../lib/format'
 import { isWatchedKind, pluralKind } from '../lib/kinds'
 import { peekHref } from '../lib/peek'
 import { href, navigate, withParams, type Route } from '../lib/router'
 import { useTable } from '../lib/useTable'
+import { Caps } from './Caps'
 import { ColumnsMenu } from './ColumnsMenu'
 import { DataTable } from './DataTable'
 import { Card, Drawer } from './Drawer'
@@ -64,7 +65,7 @@ interface Props {
 
 /**
  * What a release shows, on the Helm tab (P2-06, HA-14): its
- * failed and not-ready callouts, the CPU, memory, pod and storage cards,
+ * failed and not-ready callouts, the vCPU, memory, pod and storage cards,
  * and its sections: pods, the objects by kind, values, notes and history,
  * each object opening its drawer in place (?open=Kind/namespace/name).
  */
@@ -170,15 +171,15 @@ export function ReleaseBody({ cluster, now, onToast, route, current, d, error, s
       )}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }} data-testid="release-cards">
         <StatCard
-          title="CPU"
-          head={`requests ${sums.cpuReq ? fCores(sums.cpuReq) + ' cores' : '—'}`}
-          big={sums.usageN ? fCores(sums.cpuUse) : '—'}
-          unit="cores in use"
+          title="vCPU"
+          head={`requests ${sums.cpuReq ? fVCPU(sums.cpuReq, { unit: true }) : '—'}`}
+          big={sums.usageN ? fVCPU(sums.cpuUse) : '—'}
+          unit="vCPU in use"
           pctUse={pct(sums.cpuUse, sums.cpuReq)}
           lines={[
-            ['Requested', sums.cpuReq ? fCores(sums.cpuReq) : '—'],
-            ['Used', sums.usageN ? `${fCores(sums.cpuUse)} ${sums.cpuReq ? pctTxt(pct(sums.cpuUse, sums.cpuReq)) : ''}` : '—'],
-            ['Limits', sums.cpuLim ? fCores(sums.cpuLim) : 'none'],
+            ['Requested', sums.cpuReq ? fVCPU(sums.cpuReq) : '—'],
+            ['Used', sums.usageN ? `${fVCPU(sums.cpuUse)} ${sums.cpuReq ? pctTxt(pct(sums.cpuUse, sums.cpuReq)) : ''}` : '—'],
+            ['Limits', sums.cpuLim ? fVCPU(sums.cpuLim) : 'none'],
           ]}
         />
         <StatCard
@@ -404,7 +405,9 @@ export function StatCard({ title, head, big, unit, pctUse, tone = 'ok', lines }:
   return (
     <div className="rk-card" style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 6 }}>
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
-        <h3 className="rk-h">{title}</h3>
+        <h3 className="rk-h">
+          <Caps text={title} />
+        </h3>
         <span style={{ fontSize: 11.5, color: 'var(--fg3)' }}>{head}</span>
       </div>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>

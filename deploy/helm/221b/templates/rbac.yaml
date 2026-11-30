@@ -81,7 +81,7 @@ rules:
   - apiGroups: ["coordination.k8s.io"]
     resources: ["leases"]
     verbs: ["get", "list", "watch"]
-  # CPU and memory in use, per node and per pod, from metrics-server.
+  # vCPU and memory in use, per node and per pod, from metrics-server.
   - apiGroups: ["metrics.k8s.io"]
     resources: ["nodes", "pods"]
     verbs: ["get", "list"]

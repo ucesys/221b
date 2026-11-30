@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  capText,
   fixCommand,
   fleetOf,
   has,
@@ -10,6 +11,7 @@ import {
   leaveNotes,
   managedKey,
   matching,
+  metaText,
   missing,
   mxColumns,
   mxHas,
@@ -294,5 +296,14 @@ describe('fleets', () => {
     expect(matching(ls, 'host', []).map((s) => s.id)).toEqual(['kubernetes.io/hostname=a', 'kubernetes.io/hostname=b'])
     expect(matching(ls, 'pool', ['pool=gpu'])).toEqual([])
     expect(suggestions('t', ns)).toEqual([{ id: 'd:NoExecute', text: 'd', effect: 'NoExecute', nodes: ['a'] }])
+  })
+})
+
+describe('capacity (owner-42)', () => {
+  const stats = { nodes: 3, cpu: 96000, memory: 376.8 * 1024 ** 3, cpuReq: 71000, memoryReq: 241 * 1024 ** 3, pods: 20, cordoned: 0, errors: 0, warnings: 0 }
+
+  it('is in vCPU', () => {
+    expect(metaText(stats)).toBe('96 vCPU · 376.8Gi · 74% of vCPU and 64% of memory requested · 20 pods')
+    expect(capText(stats)).toMatchObject({ text: '96 vCPU · 74% requested', tip: '71 of 96 vCPU requested' })
   })
 })

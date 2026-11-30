@@ -1,6 +1,6 @@
 import type { NodeRow } from '../api/types'
-import { clampPct, fCores, fmtAge, fmtTs, localTimes, minutesSince, pct, round } from '../lib/format'
-import { cpuMeter, fGB, free, fThreads, memoryMeter, NODE_NAME_MAX, NODE_NAME_MIN, ownLabels, problemsCell, reserved, reservedUnits, roleTag, taintId, taintShort, toneRank, type Meter } from '../lib/nodes'
+import { clampPct, fmtAge, fmtTs, fVCPU, localTimes, minutesSince, pct, round, VCPU_LEGEND } from '../lib/format'
+import { cpuMeter, fGB, free, memoryMeter, NODE_NAME_MAX, NODE_NAME_MIN, ownLabels, problemsCell, reserved, reservedUnits, roleTag, taintId, taintShort, toneRank, type Meter } from '../lib/nodes'
 import { href } from '../lib/router'
 import type { ColumnDef, Term } from '../lib/table'
 import { NameCell, Tone } from './cells'
@@ -13,13 +13,12 @@ const GIB = 1024 * 1024 * 1024
 export const BAR_LEGEND = 'Light bar: requested, of what is allocatable. Solid bar: in use, of the whole machine. The number is the amount requested; its share of what is allocatable is in each bar’s tooltip, and the column sorts by it.'
 const FREE_LEGEND = 'Free = allocatable − requested.'
 
-/** What the groups' numbers count in, in their headings' tooltips (owner-26, owner-27). */
-const THREADS_LEGEND = 'Threads: CPUs as the operating system counts them and Kubernetes schedules them, one per hardware thread, or a vCPU on a virtual machine.'
+/** What the Memory group's numbers count in, in its headings' tooltips (owner-26); VCPU_LEGEND is the vCPU group's. */
 const GB_LEGEND = '1 GB is 1024³ bytes: Gi in manifests.'
 
 /**
  * What is requested: the bar and the amount, in the unit the group's
- * heading names (owner-26, owner-27). Its percentage is in the tooltip and
+ * heading names (owner-26, owner-42). Its percentage is in the tooltip and
  * the export, so the table fits a laptop (owner-22).
  */
 function MeterCell({ m }: { m: Meter }) {
@@ -140,10 +139,9 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
     {
       id: 'cpu',
       label: 'Requested',
-      group: 'CPU',
-      groupUnit: 'threads',
-      sortName: 'CPU requested (% of allocatable)',
-      hint: `${BAR_LEGEND}\n\n${THREADS_LEGEND}`,
+      group: 'vCPU',
+      sortName: 'vCPU requested (% of allocatable)',
+      hint: `${BAR_LEGEND}\n\n${VCPU_LEGEND}`,
       width: grow(84),
       min: 84,
       tight: true,
@@ -151,18 +149,17 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       sortValue: (r) => pct(r.cpu.requested, r.cpu.allocatable),
       cell: (r) => <MeterCell m={cpuMeter(r)} />,
       export: (r) => [
-        { head: 'CPU requested (threads)', cell: round(r.cpu.requested / 1000, 3) },
-        { head: 'CPU requested %', cell: round(pct(r.cpu.requested, r.cpu.allocatable), 1) },
-        { head: 'CPU in use (threads)', cell: r.cpu.used == null ? null : round(r.cpu.used / 1000, 3) },
+        { head: 'vCPU requested', cell: round(r.cpu.requested / 1000, 3) },
+        { head: 'vCPU requested %', cell: round(pct(r.cpu.requested, r.cpu.allocatable), 1) },
+        { head: 'vCPU in use', cell: r.cpu.used == null ? null : round(r.cpu.used / 1000, 3) },
       ],
     },
     {
       id: 'cpuAlloc',
       label: 'Allocatable',
-      group: 'CPU',
-      groupUnit: 'threads',
-      sortName: 'CPU allocatable to pods',
-      hint: THREADS_LEGEND,
+      group: 'vCPU',
+      sortName: 'vCPU allocatable to pods',
+      hint: VCPU_LEGEND,
       width: grow(88),
       min: 88,
       tight: true,
@@ -171,19 +168,18 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       defaultDir: 'desc',
       sortValue: (r) => r.cpu.allocatable,
       cell: (r) => (
-        <span className="rk-num" style={{ color: 'var(--fg2)' }} title={`${fThreads(r.cpu.allocatable)} allocatable to pods, of ${fCores(r.cpu.capacity)} on the machine`}>
-          {fCores(r.cpu.allocatable)}
+        <span className="rk-num" style={{ color: 'var(--fg2)' }} title={`${fVCPU(r.cpu.allocatable, { unit: true })} allocatable to pods, of ${fVCPU(r.cpu.capacity)} on the machine`}>
+          {fVCPU(r.cpu.allocatable)}
         </span>
       ),
-      export: (r) => [{ head: 'CPU allocatable (threads)', cell: round(r.cpu.allocatable / 1000, 3) }],
+      export: (r) => [{ head: 'vCPU allocatable', cell: round(r.cpu.allocatable / 1000, 3) }],
     },
     {
       id: 'cpuFree',
       label: 'Free',
-      group: 'CPU',
-      groupUnit: 'threads',
-      sortName: 'CPU free to schedule',
-      hint: `${FREE_LEGEND}\n\n${THREADS_LEGEND}`,
+      group: 'vCPU',
+      sortName: 'vCPU free to schedule',
+      hint: `${FREE_LEGEND}\n\n${VCPU_LEGEND}`,
       width: grow(52),
       min: 52,
       tight: true,
@@ -191,8 +187,10 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       wideOnly: true,
       defaultDir: 'desc',
       sortValue: (r) => free(r.cpu),
-      cell: (r) => <FreeCell amount={fCores(free(r.cpu))} share={100 - (r.cpu.allocatable ? (r.cpu.requested / r.cpu.allocatable) * 100 : 100)} title={`${fCores(free(r.cpu))} of ${fThreads(r.cpu.allocatable)} free to schedule`} />,
-      export: (r) => [{ head: 'CPU free (threads)', cell: round(free(r.cpu) / 1000, 3) }],
+      cell: (r) => (
+        <FreeCell amount={fVCPU(free(r.cpu))} share={100 - (r.cpu.allocatable ? (r.cpu.requested / r.cpu.allocatable) * 100 : 100)} title={`${fVCPU(free(r.cpu))} of ${fVCPU(r.cpu.allocatable, { unit: true })} free to schedule`} />
+      ),
+      export: (r) => [{ head: 'vCPU free', cell: round(free(r.cpu) / 1000, 3) }],
     },
     {
       id: 'memory',
@@ -305,7 +303,7 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
         </span>
       ),
       export: (r) => [
-        { head: 'CPU reserved (threads)', cell: round(reserved(r.cpu) / 1000, 3) },
+        { head: 'vCPU reserved', cell: round(reserved(r.cpu) / 1000, 3) },
         { head: 'Memory reserved (GB)', cell: round(reserved(r.memory) / GIB, 2) },
       ],
     },

@@ -74,7 +74,7 @@ export const TOOL_LABELS: Record<string, string> = {
   get_service: 'Service details',
   list_helm_releases: 'Helm releases',
   get_helm_release: 'Helm release history',
-  top: 'Top (CPU and memory in use)',
+  top: 'Top (vCPU and memory in use)',
   list_fleets: 'Fleets',
   list_storage_classes: 'Storage classes',
   list_volumes: 'Volumes and claims',
