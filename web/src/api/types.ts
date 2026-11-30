@@ -180,13 +180,20 @@ export interface ObjectRow {
   /** The kind's own columns (owner-47), each set for its kind alone: what the object itself says. */
   endpoints?: { ips: string[]; more?: number; ports: string[]; ready: number; total: number; service?: string }
   netpol?: { selector: string; ingress?: boolean; egress?: boolean; rules: number; blocksIn?: boolean; blocksOut?: boolean }
-  claim?: { capacity?: number; requested?: number; usage?: { used: number; capacity: number; pct: number }; class?: string; modes: string[]; resizing?: boolean }
+  claim?: { capacity?: number; requested?: number; class?: string; modes: string[]; resizing?: boolean }
   role?: { rules: number; summary: string }
   binding?: { roleKind: string; roleName: string; subjects: RBACSubject[]; more?: number }
   budget?: { rule: string; allowed: number; healthy: number; wanted: number; expected: number; stale?: boolean }
   lease?: { holder?: string; state: string }
   /** What it says of other objects; absent for someone who may not list them. */
-  linked?: { pods?: number; podNames?: string[]; service?: string; bindings?: number; roleExists?: boolean }
+  linked?: { pods?: number; podNames?: string[]; usage?: ClaimUsage; service?: string; bindings?: number; roleExists?: boolean }
+}
+
+/** The space used of a claim: known only while a running pod mounts it, so only for someone who may list pods. */
+export interface ClaimUsage {
+  used: number
+  capacity: number
+  pct: number
 }
 
 /** A pod beside an object, in its drawer. */
@@ -208,11 +215,13 @@ export interface Related {
   hidden?: string[]
   endpoints?: {
     addresses: { ip: string; ports: string[]; state: string; kind?: string; namespace?: string; name?: string; node?: string; open?: boolean; nodeOpen?: boolean }[]
+    /** The addresses could not be read now: they are not none. */
+    error?: string
     truncated?: boolean
     service?: string
   }
   netpol?: { in: string[]; out: string[]; pods?: RelatedPod[] }
-  claim?: { volume?: { name: string; phase: string; reclaim: string }; pods?: RelatedPod[] }
+  claim?: { volume?: { name: string; phase: string; reclaim: string }; usage?: ClaimUsage; pods?: RelatedPod[] }
   rbac?: { rules?: RBACRule[]; subjects?: RelatedSubject[]; bindings?: { name: string; subjects: RelatedSubject[] }[]; roleExists?: boolean; roleOpen?: boolean }
   budget?: { selector: string; drain: string; pods?: RelatedPod[]; overlap?: string[] }
   lease?: { holder?: string; holderNode?: boolean; seconds?: number; acquired?: string; renewed?: string; transitions: number }

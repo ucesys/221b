@@ -7,13 +7,14 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 
 	"github.com/ucesys/221b/server/internal/kube"
 )
 
 // listed is how many addresses, ports or names a row lists; the rest are
 // counted.
-const listed = 3
+const listed = kube.EndpointsListed
 
 // EndpointsInfo is the columns of Endpoints and EndpointSlices.
 type EndpointsInfo struct {
@@ -31,6 +32,8 @@ type EndpointsInfo struct {
 // EndpointsDetails is every address of one, for its drawer.
 type EndpointsDetails struct {
 	Addresses []EndpointRow `json:"addresses"`
+	// Error says the addresses could not be read now; they are not none.
+	Error string `json:"error,omitempty"`
 	// Truncated says Kubernetes left out addresses past 1,000.
 	Truncated bool `json:"truncated,omitempty"`
 	// Service is the Service behind it, if the person may list Services.
@@ -74,22 +77,29 @@ func endpointPort(name string, port *int32, protocol string) string {
 func endpointRows(o any) (rows []EndpointRow, ok bool) {
 	rows = []EndpointRow{}
 	switch e := o.(type) {
-	case *kube.EndpointsSummary:
+	case *corev1.Endpoints:
 		for _, s := range e.Subsets {
 			ports := []string{}
 			for _, p := range s.Ports {
-				ports = append(ports, endpointPort(p.Name, &p.Port, p.Protocol))
+				ports = append(ports, endpointPort(p.Name, &p.Port, string(p.Protocol)))
 			}
-			for _, a := range s.Addresses {
-				r := EndpointRow{IP: a.IP, Ports: ports, State: "not ready", Kind: a.Kind, Namespace: a.Namespace, Name: a.Name, Node: a.Node}
-				if a.Ready {
-					r.State = "ready"
+			add := func(as []corev1.EndpointAddress, state string) {
+				for _, a := range as {
+					r := EndpointRow{IP: a.IP, Ports: ports, State: state}
+					if t := a.TargetRef; t != nil {
+						r.Kind, r.Namespace, r.Name = t.Kind, t.Namespace, t.Name
+						if r.Namespace == "" {
+							r.Namespace = e.Namespace
+						}
+					}
+					if a.NodeName != nil {
+						r.Node = *a.NodeName
+					}
+					rows = append(rows, r)
 				}
-				if r.Name != "" && r.Namespace == "" {
-					r.Namespace = e.Namespace
-				}
-				rows = append(rows, r)
 			}
+			add(s.Addresses, "ready")
+			add(s.NotReadyAddresses, "not ready")
 		}
 		return rows, true
 	case *discoveryv1.EndpointSlice:
@@ -129,6 +139,13 @@ func endpointRows(o any) (rows []EndpointRow, ok bool) {
 }
 
 func endpointsInfo(o any) *EndpointsInfo {
+	if e, ok := o.(*kube.EndpointsSummary); ok {
+		info := &EndpointsInfo{IPs: append([]string{}, e.IPs...), More: e.Total - len(e.IPs), Ports: []string{}, Ready: e.Ready, Total: e.Total}
+		for _, p := range e.Ports {
+			info.Ports = append(info.Ports, endpointPort(p.Name, &p.Port, p.Protocol))
+		}
+		return info
+	}
 	rows, _ := endpointRows(o)
 	info := &EndpointsInfo{IPs: []string{}, Ports: []string{}, Total: len(rows)}
 	if s, ok := o.(*discoveryv1.EndpointSlice); ok {
@@ -205,8 +222,8 @@ func endpointsDetails(src Source, o any, namespace, name string, can Can) *Endpo
 	}
 	d := &EndpointsDetails{Addresses: rows}
 	switch e := o.(type) {
-	case *kube.EndpointsSummary:
-		d.Truncated = e.Truncated
+	case *corev1.Endpoints:
+		d.Truncated = e.Annotations[corev1.EndpointsOverCapacity] == "truncated"
 		if can("services", namespace) {
 			d.Service = serviceNamed(src, namespace, name)
 		}
@@ -227,4 +244,26 @@ func serviceNamed(src Source, namespace, name string) string {
 		return ""
 	}
 	return name
+}
+
+// Reads says whether a drawer needs the whole object, which the cache does
+// not keep, and WithObject gives it.
+func Reads(k kube.Kind) bool { return k.Name == "endpoints" }
+
+// WithObject is a source with one object read whole.
+func WithObject(src Source, k kube.Kind, o runtime.Object, namespace, name string) Source {
+	return withObject{Source: src, kind: k.Name, namespace: namespace, name: name, object: o}
+}
+
+type withObject struct {
+	Source
+	kind, namespace, name string
+	object                runtime.Object
+}
+
+func (w withObject) Object(kind, namespace, name string) runtime.Object {
+	if kind == w.kind && namespace == w.namespace && name == w.name {
+		return w.object
+	}
+	return w.Source.Object(kind, namespace, name)
 }

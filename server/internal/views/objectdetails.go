@@ -11,6 +11,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 
@@ -276,6 +277,11 @@ func BuildObjectDetails(src Source, k kube.Kind, namespace, name string, now tim
 		d.Conditions = conditionsOf(len(x.Status.Conditions), func(i int) Condition {
 			c := x.Status.Conditions[i]
 			return Condition{Type: string(c.Type), Status: string(c.Status), Reason: c.Reason, Message: c.Message, Since: timePtr(&c.LastTransitionTime)}
+		})
+	case *policyv1.PodDisruptionBudget:
+		d.Conditions = conditionsOf(len(x.Status.Conditions), func(i int) Condition {
+			c := x.Status.Conditions[i]
+			return Condition{Type: c.Type, Status: string(c.Status), Reason: c.Reason, Message: c.Message, Since: timePtr(&c.LastTransitionTime)}
 		})
 	case *kube.ConfigMapSummary:
 		d.Keys = x.Keys

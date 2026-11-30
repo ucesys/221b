@@ -155,13 +155,27 @@ func (s *Server) object(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// What it shows of other objects is only what the person may list
-	// (owner-47).
-	can, err := s.canList(r, cl, views.RelatedNeeds(cl, k, ns, name))
+	// (owner-47). The cache keeps only what the list shows of Endpoints:
+	// the person, who may list them, reads this one.
+	src, readErr := views.Source(cl), error(nil)
+	if views.Reads(k) {
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		e, err := cl.Endpoints(ctx, s.person(r), ns, name)
+		cancel()
+		if err == nil {
+			src = views.WithObject(cl, k, e, ns, name)
+		}
+		readErr = err
+	}
+	can, err := s.canList(r, cl, views.RelatedNeeds(src, k, ns, name))
 	if err != nil {
 		jsonError(w, http.StatusBadGateway, "asking Kubernetes what you may see failed: "+err.Error())
 		return
 	}
-	related := views.BuildRelated(cl, k, ns, name, can, s.opts.Now().UTC())
+	related := views.BuildRelated(src, k, ns, name, can, s.opts.Now().UTC())
+	if readErr != nil && related != nil && related.Endpoints != nil {
+		related.Endpoints.Error = "The addresses could not be read: " + readErr.Error()
+	}
 	var usage map[string]nodes.Usage
 	for _, p := range d.Pods {
 		if u, ok := cl.PodUsageOf(p.Namespace, p.Name); ok {

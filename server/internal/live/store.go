@@ -936,8 +936,10 @@ func (s *Store) build(d viewDef, all bool, keys []string, usage bool, now time.T
 // whether anything did. s.mu must be held.
 func (s *Store) applyLocked(v *view, r rebuilt, now time.Time) bool {
 	ev := Rows{View: v.def.name}
-	// The keys of the upserts, in order, for the filters.
+	// The keys of the upserts and the rows they replace (nil for a new
+	// one), in order, for the filters.
 	var upsertKeys []string
+	var replaced [][]byte
 	for _, b := range r.rows {
 		old, had := v.rows[b.key]
 		switch {
@@ -948,6 +950,7 @@ func (s *Store) applyLocked(v *view, r rebuilt, now time.Time) bool {
 			v.rows[b.key] = b.row
 			ev.Upserts = append(ev.Upserts, json.RawMessage(b.row))
 			upsertKeys = append(upsertKeys, b.key)
+			replaced = append(replaced, old)
 		}
 	}
 	if r.all {
@@ -1010,7 +1013,7 @@ func (s *Store) applyLocked(v *view, r rebuilt, now time.Time) bool {
 		}
 		fm, ok := filtered[sub.filter]
 		if !ok {
-			fm = filterRows(ev, upsertKeys, sub.filter)
+			fm = filterRows(ev, upsertKeys, replaced, sub.filter)
 			filtered[sub.filter] = fm
 		}
 		if fm != nil {
@@ -1024,8 +1027,16 @@ func (s *Store) applyLocked(v *view, r rebuilt, now time.Time) bool {
 // when nothing of it may be sent. Removes are filtered too: a key names
 // its namespace and object, which a person who may not see them must not
 // learn from its going (P3-02).
-func filterRows(ev Rows, upsertKeys []string, f Filter) []byte {
+//
+// Of a namespace's objects, a row that changed only in what the filter
+// takes out of it is left out: its coming would tell of the change (the
+// space used of a claim changes only while a pod mounts it, owner-47).
+// The change still goes out then, with its version alone, so the browser
+// sees no gap.
+func filterRows(ev Rows, upsertKeys []string, replaced [][]byte, f Filter) []byte {
 	out := Rows{View: ev.View, Version: ev.Version, At: ev.At}
+	_, objects := NamespaceOf(ev.View)
+	same := false
 	for _, key := range ev.Removes {
 		if f.Allow(ev.View, key) {
 			out.Removes = append(out.Removes, key)
@@ -1038,7 +1049,12 @@ func filterRows(ev Rows, upsertKeys []string, f Filter) []byte {
 	}
 	for i, key := range upsertKeys {
 		if f.Allow(ev.View, key) {
-			out.Upserts = append(out.Upserts, Redact(ev.View, ev.Upserts[i], f))
+			row := Redact(ev.View, ev.Upserts[i], f)
+			if objects && replaced[i] != nil && bytes.Equal(row, Redact(ev.View, replaced[i], f)) {
+				same = true
+				continue
+			}
+			out.Upserts = append(out.Upserts, row)
 		}
 	}
 	for key, u := range ev.Usage {
@@ -1049,7 +1065,7 @@ func filterRows(ev Rows, upsertKeys []string, f Filter) []byte {
 			out.Usage[key] = u
 		}
 	}
-	if len(out.Upserts) == 0 && len(out.Removes) == 0 && len(out.Usage) == 0 && len(out.UsageRemoves) == 0 {
+	if !same && len(out.Upserts) == 0 && len(out.Removes) == 0 && len(out.Usage) == 0 && len(out.UsageRemoves) == 0 {
 		return nil
 	}
 	b, err := json.Marshal(out)

@@ -80,6 +80,8 @@ type Cluster interface {
 	views.Source
 	PodUsageOf(namespace, name string) (nodes.Usage, bool)
 	ObjectYAML(ctx context.Context, p kube.Person, k kube.Kind, namespace, name string) (string, error)
+	// Endpoints reads one Endpoints object whole, live, as the person.
+	Endpoints(ctx context.Context, p kube.Person, namespace, name string) (*corev1.Endpoints, error)
 	Logs(ctx context.Context, p kube.Person, namespace, name string, o kube.LogOptions) (io.ReadCloser, error)
 	CanI(ctx context.Context, p kube.Person, verb, group, resource, namespace string) (bool, error)
 	CanIName(ctx context.Context, p kube.Person, verb, group, resource, namespace, name string) (bool, error)

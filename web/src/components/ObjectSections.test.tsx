@@ -49,7 +49,7 @@ describe('the columns of each kind', () => {
     const slice = row('EndpointSlice', { endpoints: { ips: ['10.0.0.1', '10.0.0.2'], more: 4, ports: ['http 8080/TCP'], ready: 1, total: 6, service: 'front' } })
     expect(exported(slice)).toMatchObject({ IPs: '10.0.0.1, 10.0.0.2 +4', Ports: 'http 8080/TCP', Service: 'front' })
     expect(exported(row('Endpoints', { endpoints: { ips: [], ports: [], ready: 0, total: 0 }, linked: { service: 'back' } }))).toMatchObject({ IPs: '', Service: 'back' })
-    const claim = (pct: number | undefined, name: string) => row('PersistentVolumeClaim', { name, claim: { capacity: 10, modes: ['ReadWriteOnce'], usage: pct === undefined ? undefined : { used: pct, capacity: 100, pct } } })
+    const claim = (pct: number | undefined, name: string) => row('PersistentVolumeClaim', { name, claim: { capacity: 10, modes: ['ReadWriteOnce'] }, linked: pct === undefined ? undefined : { usage: { used: pct, capacity: 100, pct } } })
     expect(exported(claim(50, 'a'))).toMatchObject({ 'Used (bytes)': 50, 'Used (%)': 50, Access: 'RWO' })
     const sorted = sortRows([claim(undefined, 'unknown'), claim(5, 'low'), claim(90, 'high')], columnsFor('PersistentVolumeClaim'), { col: 'used', dir: 'desc' }, now)
     expect(sorted.map((r) => r.name)).toEqual(['high', 'low', 'unknown'])
@@ -97,7 +97,6 @@ describe('the drawer', () => {
     const budget = { rule: 'min available 1', allowed: 0, healthy: 1, wanted: 1, expected: 1 }
     for (const [r, related, title] of [
       [row('NetworkPolicy', { netpol }), { hidden: ['pods'], netpol: { in: ['x'], out: [] } }, 'Pods it applies to now'],
-      [row('PersistentVolumeClaim', { claim: { modes: [] } }), { hidden: ['pods', 'volumes'], claim: {} }, 'Pods that use it'],
       [row('PodDisruptionBudget', { budget }), { hidden: ['pods'], budget: { selector: 'app=x', drain: 'text' } }, 'Pods it covers'],
     ] as [ObjectRow, Related, string][]) {
       show(r, related)
@@ -105,6 +104,35 @@ describe('the drawer', () => {
       expect(card(title).queryByText(/No (running )?pod|covers no/)).toBeNull()
       cleanup()
     }
+  })
+
+  it('shows a claim’s used space as used of capacity, and a dash for it and its pods without the right to list pods', () => {
+    const claim = row('PersistentVolumeClaim', { claim: { modes: [] } })
+    const used = () => card('Storage').getByText('Used').nextElementSibling?.textContent
+    show(claim, { claim: { usage: { used: 5 * 2 ** 30, capacity: 10 * 2 ** 30, pct: 50 }, pods: [] } })
+    expect(used()).toBe('5 Gi of 10 Gi (50%)'.replaceAll(' Gi', 'Gi'))
+    expect(card('Pods that use it').getByText('No pod uses it now.')).toBeTruthy()
+    cleanup()
+    // Not known, with the right; then without it: the same words.
+    show(claim, { claim: { pods: [] } })
+    const unknown = used()
+    cleanup()
+    show(claim, { hidden: ['pods'], claim: {} })
+    expect(unknown).toBe('—')
+    expect(used()).toBe(unknown)
+    expect(card('Pods that use it').getByText('—')).toBeTruthy()
+    expect(screen.queryByText(/No pod/)).toBeNull()
+    // The list's column says the same, in the export too.
+    const cells = (r: ObjectRow) => [exported(r)['Used (bytes)'], exported(r)['Used (%)']]
+    expect(cells(claim)).toEqual([null, null])
+    expect(cells({ ...claim, linked: { pods: 0 } })).toEqual([null, null])
+    expect(objectTerms(claim)).toEqual(objectTerms({ ...claim, linked: undefined }))
+  })
+
+  it('says addresses could not be read, not that there are none', () => {
+    show(row('Endpoints'), { endpoints: { addresses: [], error: 'The addresses could not be read: no' } })
+    expect(screen.getByTestId('addresses-error').textContent).toContain('could not be read')
+    expect(screen.queryByText('It has no addresses.')).toBeNull()
   })
 
   it('says the same of bindings and roles', () => {

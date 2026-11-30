@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -15,8 +16,11 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 
+	"github.com/ucesys/221b/server/internal/auth"
+	"github.com/ucesys/221b/server/internal/clusters"
 	"github.com/ucesys/221b/server/internal/kube"
 	"github.com/ucesys/221b/server/internal/live"
+	"github.com/ucesys/221b/server/internal/roles"
 	"github.com/ucesys/221b/server/internal/views"
 )
 
@@ -34,6 +38,7 @@ func putObjects(s *source, st *live.Store) {
 	one := intstr.FromInt32(1)
 	s.Put(&policyv1.PodDisruptionBudget{ObjectMeta: meta("budget"), Spec: policyv1.PodDisruptionBudgetSpec{MinAvailable: &one, Selector: &metav1.LabelSelector{MatchLabels: db}}})
 	s.Put(&corev1.PersistentVolumeClaim{ObjectMeta: meta("data"), Spec: corev1.PersistentVolumeClaimSpec{VolumeName: "vol"}, Status: corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimBound}})
+	s.SetVolumeStats("web", "data", kube.VolumeStats{UsedBytes: 5, CapacityBytes: 10})
 	s.Put(&corev1.PersistentVolume{ObjectMeta: metav1.ObjectMeta{Name: "vol"}, Spec: corev1.PersistentVolumeSpec{PersistentVolumeReclaimPolicy: corev1.PersistentVolumeReclaimRetain}, Status: corev1.PersistentVolumeStatus{Phase: corev1.VolumeBound}})
 	s.Put(&rbacv1.Role{ObjectMeta: meta("reader"), Rules: []rbacv1.PolicyRule{{Verbs: []string{"hush-role-verb"}, Resources: []string{"configmaps"}}}})
 	s.Put(&rbacv1.RoleBinding{ObjectMeta: meta("hush-binding"), RoleRef: rbacv1.RoleRef{Kind: "Role", Name: "reader"}, Subjects: []rbacv1.Subject{{Kind: "ServiceAccount", Namespace: "kube-system", Name: "bot"}, {Kind: "User", Name: "hush-user"}}})
@@ -98,6 +103,12 @@ func asPerson(t *testing.T, deny map[string]bool) (rows map[string]views.ObjectR
 // that with it the same thing is there, so nothing is hidden by accident.
 func TestRelatedObjectsAreCutToWhatThePersonMayList(t *testing.T) {
 	all, allText, openAll := asPerson(t, nil)
+	if l := all["PersistentVolumeClaim/data"].Linked; l == nil || l.Usage == nil || l.Usage.Used != 5 {
+		t.Fatalf("with every right, the claim's space used: %+v", l)
+	}
+	if d, _ := openAll("persistentvolumeclaims", "data"); d.Related.Claim.Usage == nil {
+		t.Fatal("with every right, its drawer does not say what is used")
+	}
 	if l := all["NetworkPolicy/np"].Linked; l == nil || l.Pods == nil || *l.Pods != 1 || !strings.Contains(allText, "hush-pod") {
 		t.Fatalf("with every right: %+v", l)
 	}
@@ -131,8 +142,13 @@ func TestRelatedObjectsAreCutToWhatThePersonMayList(t *testing.T) {
 					t.Errorf("%s: Details %q, with every right %q", key, row.Details, all[key].Details)
 				}
 			}
-			if c.right == "pods/web" && strings.Contains(text, "hush-pod") {
-				t.Error("the rows name a hidden pod")
+			if c.right == "pods/web" {
+				if strings.Contains(text, "hush-pod") || strings.Contains(text, `"used"`) {
+					t.Error("the rows tell of a hidden pod")
+				}
+				if _, body := open("persistentvolumeclaims", "data"); strings.Contains(body, `"used"`) {
+					t.Errorf("the drawer says what is used, which only a pod's mounting tells: %s", body)
+				}
 			}
 			for _, d := range c.drawers {
 				_, whole := openAll(d[0], d[1])
@@ -226,6 +242,63 @@ func TestAReleaseSaysNoMoreOfAResourceThanThePersonMayList(t *testing.T) {
 		}
 		if other := "Role"; res[0] != other && got[other].Details != all[other].Details {
 			t.Errorf("without %s, %s lost its details: %+v", k.Resource, other, got[other])
+		}
+	}
+}
+
+// Endpoints are read whole, as the person, when the drawer opens: a read
+// that fails says so, and is not "no addresses".
+func TestEndpointsThatCannotBeReadAreNotEmpty(t *testing.T) {
+	_, _, openAll := asPerson(t, nil)
+	if d, _ := openAll("endpoints", "front"); d.Related.Endpoints.Error != "" || len(d.Related.Endpoints.Addresses) != 1 {
+		t.Fatalf("with every right: %+v", d.Related.Endpoints)
+	}
+	rows, _, open := asPerson(t, map[string]bool{"get endpoints/web": true})
+	if rows["Endpoints/front"].Endpoints == nil || rows["Endpoints/front"].Endpoints.Total != 1 {
+		t.Errorf("the list: %+v", rows["Endpoints/front"])
+	}
+	d, body := open("endpoints", "front")
+	if e := d.Related.Endpoints; !strings.Contains(e.Error, "could not be read") || len(e.Addresses) != 0 || strings.Contains(body, "ep-pod") {
+		t.Errorf("a refused read: %s", body)
+	}
+}
+
+// Sherlock's tools read the same rows and drawers as the person asking, so
+// they say no more than the page does (owner-47).
+func TestSherlockSaysNoMoreThanThePersonMayList(t *testing.T) {
+	ask := func(deny map[string]bool, tool string, in map[string]any) string {
+		t.Helper()
+		var opts Options
+		_, _, _, _, local, store := multiSetupWith(t, "viewer@corp.example", deny, func(o *Options) { opts = *o })
+		putObjects(local, store)
+		sess := auth.Session{ID: "v", User: auth.User{Username: "vera", Name: "Vera", KubeName: "221b-local:vera"}, Roles: []roles.ID{roles.Viewer}}
+		raw, _ := json.Marshal(in)
+		r := New(opts).newToolbox(clusters.LocalID, local, sess, true).Run(context.Background(), tool, raw)
+		if r.Error {
+			t.Fatalf("%s: %s", tool, r.Text)
+		}
+		return r.Text
+	}
+	list := map[string]any{"namespace": "web", "kind": "PersistentVolumeClaim"}
+	claim := map[string]any{"kind": "PersistentVolumeClaim", "namespace": "web", "name": "data"}
+	role := map[string]any{"kind": "Role", "namespace": "web", "name": "reader"}
+	for _, c := range []struct {
+		right, tool string
+		in          map[string]any
+		hidden      []string
+	}{
+		{"pods/web", "list_objects", list, []string{"hush-pod", `"used"`}},
+		{"pods/web", "get_object", claim, []string{"hush-pod", `"used"`}},
+		{"rolebindings/web", "get_object", role, []string{"hush-binding", "hush-user"}},
+	} {
+		whole, cut := ask(map[string]bool{}, c.tool, c.in), ask(map[string]bool{c.right: true}, c.tool, c.in)
+		for _, h := range c.hidden {
+			if !strings.Contains(whole, h) {
+				t.Errorf("%s with every right has no %s, so this checks nothing: %s", c.tool, h, whole)
+			}
+			if strings.Contains(cut, h) {
+				t.Errorf("%s without %s says %s: %s", c.tool, c.right, h, cut)
+			}
 		}
 	}
 }

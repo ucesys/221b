@@ -141,20 +141,13 @@ type EventInfo struct {
 // the prototype shows kinds, then by name.
 func BuildObjectRows(src Source, namespace string, now time.Time) []ObjectRow {
 	var out []ObjectRow
-	var users map[string][]*corev1.Pod
-	claimUsers := func(c *corev1.PersistentVolumeClaim) []*corev1.Pod {
-		if users == nil {
-			users = claimPods(src, namespace)
-		}
-		return users[c.Name]
-	}
 	for _, k := range src.Kinds() {
 		if !k.Namespaced {
 			continue
 		}
 		objs := src.Objects(k.Name, namespace)
 		for _, o := range objs {
-			if row, ok := objectRowWith(src, k, o, now, claimUsers); ok {
+			if row, ok := objectRow(src, k, o, now); ok {
 				out = append(out, row)
 			}
 		}
@@ -183,12 +176,6 @@ func jobCondition(j *batchv1.Job, t batchv1.JobConditionType) bool {
 func ObjectKey(kind, name string) string { return kind + "/" + name }
 
 func objectRow(src Source, k kube.Kind, o runtime.Object, now time.Time) (ObjectRow, bool) {
-	return objectRowWith(src, k, o, now, func(c *corev1.PersistentVolumeClaim) []*corev1.Pod { return claimPods(src, c.Namespace)[c.Name] })
-}
-
-// objectRowWith is objectRow with the pods that use a claim at hand, for
-// lists of many claims.
-func objectRowWith(src Source, k kube.Kind, o runtime.Object, now time.Time, claimUsers func(*corev1.PersistentVolumeClaim) []*corev1.Pod) (ObjectRow, bool) {
 	m, ok := o.(metav1.Object)
 	if !ok {
 		return ObjectRow{}, false
@@ -344,9 +331,7 @@ func objectRowWith(src Source, k kube.Kind, o runtime.Object, now time.Time, cla
 		default:
 			r.Tone = "err"
 		}
-		// The pods say whether the space used is known; they are named only
-		// in the row's Linked.
-		r.Claim = claimInfo(src, x, claimUsers(x))
+		r.Claim = claimInfo(x)
 		r.Details = r.Claim.line()
 	case *kube.ConfigMapSummary:
 		r.Status, r.Tone = fmt.Sprintf("%d keys", len(x.Keys)), "muted"

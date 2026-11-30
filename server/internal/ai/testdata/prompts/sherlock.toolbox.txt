@@ -48,13 +48,13 @@ Kubernetes events, newest first, with count, first and last seen.
 
 ## list_objects
 
-Everything a namespace holds, by kind (Deployments, StatefulSets, Jobs, ConfigMaps, Secrets by key name only, PVCs, Ingresses, NetworkPolicies, Roles, …), each with its status.
+Everything a namespace holds, by kind (Deployments, StatefulSets, Jobs, ConfigMaps, Secrets by key name only, PVCs, Ingresses, NetworkPolicies, Roles, …), each with its status and one line of details; Endpoints, EndpointSlices, NetworkPolicies, PVCs, Roles, RoleBindings, disruption budgets, Leases and Events also have their own fields, and linked has what is around them that the person may list (pods, space used, bindings, whether a role exists). What is absent there is not known or not theirs to see, never none or zero.
 
 {"additionalProperties":false,"properties":{"kind":{"description":"Only this kind.","type":"string"},"limit":{"description":"At most this many (default 80).","type":"integer"},"namespace":{"description":"The namespace.","type":"string"},"query":{"description":"Only objects whose row contains this text.","type":"string"}},"required":["namespace"],"type":"object"}
 
 ## get_object
 
-One object in full by kind: replicas and rollout, schedule, rules, capacity, keys and sizes (never values), conditions, labels, annotations, owner chain, events, its Helm release, and the pods it controls.
+One object in full by kind: replicas and rollout, schedule, rules, capacity, keys and sizes (never values), conditions, labels, annotations, owner chain, events, its Helm release, and the pods it controls. related has the rest for some kinds, as far as the person may list it: every address of Endpoints and EndpointSlices, a NetworkPolicy's rules in words and its pods, a PVC's volume, space used and pods, a Role's or RoleBinding's rules, subjects and bindings, what a disruption budget means for a drain now, and a Lease's renewal; related.hidden names the kinds they may not list, which are not none.
 
 {"additionalProperties":false,"properties":{"kind":{"description":"The kind, such as Deployment or PersistentVolumeClaim.","type":"string"},"name":{"description":"Its name.","type":"string"},"namespace":{"description":"Its namespace.","type":"string"}},"required":["kind","namespace","name"],"type":"object"}
 
@@ -84,7 +84,7 @@ Helm releases with status, chart, app version, revision and when last updated.
 
 ## get_helm_release
 
-One Helm release: its history with each revision's status and description (a failed upgrade says why), and its resources with their state. Values and notes are not shown.
+One Helm release: its history with each revision's status and description (a failed upgrade says why), and its resources with their state, where the person may list them. Values and notes are not shown.
 
 {"additionalProperties":false,"properties":{"name":{"description":"The release's name.","type":"string"},"namespace":{"description":"Its namespace.","type":"string"}},"required":["namespace","name"],"type":"object"}
 

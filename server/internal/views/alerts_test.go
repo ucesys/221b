@@ -150,6 +150,10 @@ func TestNodeAndVolumeAlerts(t *testing.T) {
 	var reasons []string
 	for _, e := range n.Events {
 		reasons = append(reasons, e.Source+":"+e.Reason)
+		// An event has its type; a condition or a state has none (owner-49).
+		if want := map[string]string{"event": "Warning"}[e.Source]; e.Type != want {
+			t.Errorf("%s %s: type %q, want %q", e.Source, e.Reason, e.Type, want)
+		}
 	}
 	sort.Strings(reasons)
 	if strings.Join(reasons, ",") != "condition:KubeletHasDiskPressure,event:ImageGCFailed,state:Unschedulable" {

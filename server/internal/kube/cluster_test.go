@@ -193,7 +193,7 @@ func TestTransformsKeepTheCacheSmall(t *testing.T) {
 		}
 	}
 	for _, o := range cl.Objects("endpoints", "") {
-		if e, ok := o.(*kube.EndpointsSummary); !ok || e.ManagedFields != nil || len(e.Subsets) == 0 {
+		if e, ok := o.(*kube.EndpointsSummary); !ok || e.ManagedFields != nil || e.Total == 0 || len(e.IPs) == 0 {
 			t.Fatalf("Endpoints cached as %T %+v", o, o)
 		}
 	}

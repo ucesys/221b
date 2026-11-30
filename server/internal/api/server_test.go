@@ -228,6 +228,17 @@ func (s *source) CreateNamespace(_ context.Context, p kube.Person, name string, 
 	return nil
 }
 
+func (s *source) Endpoints(_ context.Context, p kube.Person, namespace, name string) (*corev1.Endpoints, error) {
+	s.readBy(p)
+	if !p.Nobody() && s.denied("get endpoints", namespace) {
+		return nil, apierrors.NewForbidden(schema.GroupResource{Resource: "endpoints"}, name, errors.New("RBAC: no"))
+	}
+	if e := s.WholeEndpoints(namespace, name); e != nil {
+		return e, nil
+	}
+	return nil, apierrors.NewNotFound(schema.GroupResource{Resource: "endpoints"}, name)
+}
+
 func (s *source) ObjectYAML(ctx context.Context, p kube.Person, k kube.Kind, namespace, name string) (string, error) {
 	s.readBy(p)
 	if s.denied(k.Resource, namespace) && !p.Nobody() {

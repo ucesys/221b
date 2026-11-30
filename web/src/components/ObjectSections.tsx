@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import type { ObjectDetails, RelatedPod, RelatedSubject } from '../api/types'
 import { Tone } from '../columns/cells'
-import { blocks } from '../columns/objects'
+import { blocks, usedText } from '../columns/objects'
 import { fmtAge, fmtTs, nWord } from '../lib/format'
 import { objectLink, peekLink } from '../lib/peek'
 import { ruleText, subjectKey, subjectText } from '../lib/rbac'
@@ -91,8 +91,12 @@ export function ObjectSections({ d, now }: { d: ObjectDetails; now: number }) {
     return (
       <>
         {e.truncated && <Callout>Kubernetes keeps at most 1,000 addresses here and left out the rest. Its EndpointSlices have them all.</Callout>}
-        <Card title={`Addresses · ${e.addresses.length}`} label="Addresses" pad={false}>
-          {e.addresses.length === 0 ? (
+        <Card title={e.error ? 'Addresses' : `Addresses · ${e.addresses.length}`} label="Addresses" pad={false}>
+          {e.error ? (
+            <p className="rk-t" data-tone="warn" style={{ margin: 0, padding: '0 16px 14px', fontSize: 12.5, overflowWrap: 'anywhere' }} data-testid="addresses-error">
+              {e.error}
+            </p>
+          ) : e.addresses.length === 0 ? (
             <p style={{ ...dim, padding: '0 16px 14px' }}>It has no addresses.</p>
           ) : (
             <Paged label="Addresses" rows={e.addresses} pageKeys={null}>
@@ -166,17 +170,11 @@ export function ObjectSections({ d, now }: { d: ObjectDetails; now: number }) {
 
   if (r.claim && d.claim) {
     const v = r.claim.volume
-    const u = d.claim.usage
     return (
       <>
         {d.claim.resizing && <Callout>It is being resized.</Callout>}
         <Card title="Storage">
-          <Facts
-            items={[
-              ['Used', u ? `${Math.round(u.pct)}% of its space` : '— (known while a running pod mounts a filesystem volume)'],
-              ...(hides('volumes') ? ([['Reclaim policy', 'your role does not list volumes']] as [string, string][]) : []),
-            ]}
-          />
+          <Facts items={[['Used', usedText(r.claim.usage)], ...(hides('volumes') ? ([['Reclaim policy', 'your role does not list volumes']] as [string, string][]) : [])]} />
           {v && (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px', fontSize: 12.5 }}>
               <Name text={v.name} link={peekLink({ kind: 'volume', name: v.name })} />
@@ -189,7 +187,13 @@ export function ObjectSections({ d, now }: { d: ObjectDetails; now: number }) {
             Open in Storage
           </a>
         </Card>
-        <Pods title="Pods that use it" pods={r.claim.pods} hidden={hides('pods')} namespace={ns} empty="No pod uses it now." />
+        {hides('pods') ? (
+          <Card title="Pods that use it">
+            <p style={dim}>—</p>
+          </Card>
+        ) : (
+          <Pods title="Pods that use it" pods={r.claim.pods} hidden={false} namespace={ns} empty="No pod uses it now." />
+        )}
       </>
     )
   }

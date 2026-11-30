@@ -30,6 +30,9 @@ type Linked struct {
 	// that use a claim; PodNames are the first few of those (pods).
 	Pods     *int     `json:"pods,omitempty"`
 	PodNames []string `json:"podNames,omitempty"`
+	// Usage is the space used of a claim (pods: it is known only while a
+	// running pod mounts it).
+	Usage *ClaimUsage `json:"usage,omitempty"`
 	// Service is the Service that Endpoints are named after (services).
 	Service string `json:"service,omitempty"`
 	// Bindings counts the RoleBindings that grant a Role (rolebindings).
@@ -108,6 +111,9 @@ func linkRows(src Source, namespace string, rows []ObjectRow) {
 			for _, p := range used[:min(n, listed)] {
 				r.Linked.PodNames = append(r.Linked.PodNames, p.Name)
 			}
+			if c, _ := src.Object("persistentvolumeclaims", namespace, r.Name).(*corev1.PersistentVolumeClaim); c != nil {
+				r.Linked.Usage = claimSpace(src, c, used)
+			}
 		case "Role":
 			role, _ := src.Object("roles", namespace, r.Name).(*rbacv1.Role)
 			if role != nil {
@@ -183,7 +189,7 @@ func RelatedNeeds(src Source, k kube.Kind, namespace, name string) []Need {
 	switch o := src.Object(k.Name, namespace, name).(type) {
 	case *kube.LeaseSummary:
 		return leaseNeeds(o)
-	case *kube.EndpointsSummary:
+	case *corev1.Endpoints:
 		return endpointsNeeds(o, namespace)
 	case *discoveryv1.EndpointSlice:
 		return endpointsNeeds(o, namespace)
@@ -204,8 +210,11 @@ func BuildRelated(src Source, k kube.Kind, namespace, name string, can Can, now 
 	switch o := src.Object(k.Name, namespace, name).(type) {
 	case *kube.LeaseSummary:
 		return &Related{Lease: leaseDetails(src, o, can)}
-	case *kube.EndpointsSummary:
+	case *corev1.Endpoints:
 		return &Related{Endpoints: endpointsDetails(src, o, namespace, name, can)}
+	case *kube.EndpointsSummary:
+		// Not read whole: none of it is known here.
+		return &Related{Endpoints: &EndpointsDetails{Addresses: []EndpointRow{}, Error: "The addresses could not be read."}}
 	case *discoveryv1.EndpointSlice:
 		return &Related{Endpoints: endpointsDetails(src, o, namespace, name, can)}
 	case *networkingv1.NetworkPolicy:
@@ -219,7 +228,8 @@ func BuildRelated(src Source, k kube.Kind, namespace, name string, can Can, now 
 	case *corev1.PersistentVolumeClaim:
 		out := &Related{Claim: &ClaimRelated{}}
 		if can("pods", namespace) {
-			out.Claim.Pods = relatedPods(claimPods(src, namespace)[name], now)
+			pods := claimPods(src, namespace)[name]
+			out.Claim.Pods, out.Claim.Usage = relatedPods(pods, now), claimSpace(src, o, pods)
 		} else {
 			out.Hidden = append(out.Hidden, "pods")
 		}

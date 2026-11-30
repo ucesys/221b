@@ -126,29 +126,25 @@ func largeEndpoints(i, n int) *corev1.Endpoints {
 }
 
 func TestEndpointsAreSummarized(t *testing.T) {
-	e := largeEndpoints(1, 3)
-	e.Annotations[corev1.EndpointsOverCapacity] = "truncated"
-	e.Subsets[0].NotReadyAddresses = []corev1.EndpointAddress{{IP: "10.9.9.9", TargetRef: &corev1.ObjectReference{Kind: "VM", Namespace: "vms", Name: "db"}}, {IP: "fd00::1"}}
+	e := largeEndpoints(1, 1000)
+	e.Subsets[0].NotReadyAddresses = []corev1.EndpointAddress{{IP: "10.9.9.9"}}
+	e.Subsets = append(e.Subsets, corev1.EndpointSubset{NotReadyAddresses: []corev1.EndpointAddress{{IP: "fd00::1"}}, Ports: []corev1.EndpointPort{{Name: "http", Port: 8080, Protocol: corev1.ProtocolTCP}, {Port: 53, Protocol: corev1.ProtocolUDP}}})
 	out, err := SummarizeEndpoints(e)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := out.(*EndpointsSummary)
-	as := s.Subsets[0].Addresses
-	if !s.Truncated || s.Annotations != nil || s.ManagedFields != nil || len(as) != 5 {
+	if s.Ready != 1000 || s.Total != 1002 || s.Annotations != nil || s.ManagedFields != nil {
 		t.Fatalf("%+v", s)
 	}
-	if want := (EndpointsAddress{IP: "10.1.0.0", Kind: "Pod", Name: "service-0001-7c9f8d6b5-00000", Node: "worker-00000.example.internal", Ready: true}); as[0] != want {
-		t.Errorf("%+v", as[0])
+	if want := []string{"10.1.0.0", "10.1.0.1", "10.1.0.2"}; !reflect.DeepEqual(s.IPs, want) {
+		t.Errorf("IPs %v", s.IPs)
 	}
-	if want := (EndpointsAddress{IP: "10.9.9.9", Kind: "VM", Namespace: "vms", Name: "db"}); as[3] != want {
-		t.Errorf("%+v", as[3])
+	if want := []EndpointsPort{{Name: "http", Port: 8080, Protocol: "TCP"}, {Port: 53, Protocol: "UDP"}}; !reflect.DeepEqual(s.Ports, want) {
+		t.Errorf("ports %+v", s.Ports)
 	}
-	if want := (EndpointsAddress{IP: "fd00::1"}); as[4] != want {
-		t.Errorf("%+v", as[4])
-	}
-	if out, _ := SummarizeEndpoints(&corev1.Endpoints{}); len(out.(*EndpointsSummary).Subsets) != 0 {
-		t.Error("empty Endpoints have subsets")
+	if out, _ := SummarizeEndpoints(&corev1.Endpoints{}); out.(*EndpointsSummary).Total != 0 {
+		t.Error("empty Endpoints have addresses")
 	}
 
 	// Annotations alone (the time of the last change, an election's
@@ -182,7 +178,7 @@ func encodedOf(tb testing.TB, o wire) []byte {
 
 // measure decodes every object as the watch does, transforms it and keeps
 // it, and reports the time it took and the memory they keep.
-func measure(t *testing.T, what string, data [][]byte, decode func([]byte) any) {
+func measure(t *testing.T, what string, data [][]byte, decode func([]byte) any, also ...any) {
 	t.Helper()
 	heap := func() uint64 {
 		runtime.GC()
@@ -201,6 +197,7 @@ func measure(t *testing.T, what string, data [][]byte, decode func([]byte) any) 
 	used := int64(heap()) - int64(base)
 	t.Logf("MEASURE %-34s %6d objects %8.1f KB on the wire %8.1f KB kept %9s", what, len(kept), float64(total(data))/1024, float64(used)/1024, took.Round(10*time.Microsecond))
 	runtime.KeepAlive(kept)
+	runtime.KeepAlive(also)
 }
 
 func total(data [][]byte) (n int) {
@@ -244,7 +241,7 @@ func TestMeasureTheWatches(t *testing.T) {
 		oldLeases, newLeases = append(oldLeases, encodedOf(t, partial(l.ObjectMeta))), append(newLeases, encodedOf(t, l))
 	}
 	measure(t, "15,000 leases, before (metadata)", oldLeases, asPartial)
-	measure(t, "15,000 leases, after (and renewals)", newLeases, asLease)
+	measure(t, "15,000 leases, after (and renewals)", newLeases, asLease, c)
 
 	asEndpoints := func(b []byte) any {
 		e := &corev1.Endpoints{}

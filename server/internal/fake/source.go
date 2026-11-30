@@ -30,6 +30,7 @@ type Source struct {
 	boots    map[string]time.Time
 	volumes  map[string]kube.VolumeStats
 	renewals map[string]time.Time
+	whole    map[string]*corev1.Endpoints
 	secrets  bool
 	polls    int
 	wantPods bool
@@ -47,6 +48,7 @@ func New(nodeNames ...string) *Source {
 		boots:    map[string]time.Time{},
 		volumes:  map[string]kube.VolumeStats{},
 		renewals: map[string]time.Time{},
+		whole:    map[string]*corev1.Endpoints{},
 		secrets:  true,
 	}
 	for _, n := range nodeNames {
@@ -74,6 +76,11 @@ func (s *Source) Put(obj runtime.Object) {
 	k, ok := kindOf(obj)
 	if !ok {
 		panic("fake: no kind for " + obj.GetObjectKind().GroupVersionKind().String())
+	}
+	if e, ok := obj.(*corev1.Endpoints); ok {
+		s.mu.Lock()
+		s.whole[e.Namespace+"/"+e.Name] = e.DeepCopy()
+		s.mu.Unlock()
 	}
 	if l, ok := obj.(*coordinationv1.Lease); ok && l.Spec.RenewTime != nil {
 		s.mu.Lock()
@@ -375,6 +382,13 @@ func metaOf(o runtime.Object) metav1.Object {
 		return &metav1.ObjectMeta{}
 	}
 	return m
+}
+
+// WholeEndpoints are Endpoints as they were put here, or nil.
+func (s *Source) WholeEndpoints(namespace, name string) *corev1.Endpoints {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.whole[namespace+"/"+name]
 }
 
 // LeaseRenewed is when a lease put here was last renewed.

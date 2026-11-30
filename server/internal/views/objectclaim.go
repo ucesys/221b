@@ -6,18 +6,17 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
-// ClaimInfo is a volume claim's columns. The pods that use it are in the
-// row's Linked.
+// ClaimInfo is a volume claim's columns. The pods that use it and the
+// space used are in the row's Linked: that is known only while a running
+// pod mounts it, so it would say that one does.
 type ClaimInfo struct {
 	// Capacity is what it has, 0 until it is bound; Requested what it asks
 	// for.
-	Capacity  int64 `json:"capacity,omitempty"`
-	Requested int64 `json:"requested,omitempty"`
-	// Usage is what the Storage page shows; nil where it is not known.
-	Usage    *ClaimUsage `json:"usage,omitempty"`
-	Class    string      `json:"class,omitempty"`
-	Modes    []string    `json:"modes"`
-	Resizing bool        `json:"resizing,omitempty"`
+	Capacity  int64    `json:"capacity,omitempty"`
+	Requested int64    `json:"requested,omitempty"`
+	Class     string   `json:"class,omitempty"`
+	Modes     []string `json:"modes"`
+	Resizing  bool     `json:"resizing,omitempty"`
 }
 
 // ClaimUsage is the space used of a claim, without the node that said so.
@@ -28,9 +27,11 @@ type ClaimUsage struct {
 }
 
 // ClaimRelated is the volume of a claim, for someone who may list volumes,
-// and the pods that use it, for someone who may list those.
+// and the pods that use it with the space used, for someone who may list
+// pods.
 type ClaimRelated struct {
 	Volume *ClaimVolume `json:"volume,omitempty"`
+	Usage  *ClaimUsage  `json:"usage,omitempty"`
 	Pods   []RelatedPod `json:"pods,omitempty"`
 }
 
@@ -41,7 +42,7 @@ type ClaimVolume struct {
 	Reclaim string `json:"reclaim"`
 }
 
-func claimInfo(src Source, c *corev1.PersistentVolumeClaim, pods []*corev1.Pod) *ClaimInfo {
+func claimInfo(c *corev1.PersistentVolumeClaim) *ClaimInfo {
 	info := &ClaimInfo{Capacity: quantity(c.Status.Capacity), Requested: quantity(c.Spec.Resources.Requests), Modes: accessModes(c.Spec.AccessModes), Resizing: claimResizing(c)}
 	if len(c.Status.AccessModes) > 0 {
 		info.Modes = accessModes(c.Status.AccessModes)
@@ -49,14 +50,19 @@ func claimInfo(src Source, c *corev1.PersistentVolumeClaim, pods []*corev1.Pod) 
 	if c.Spec.StorageClassName != nil {
 		info.Class = *c.Spec.StorageClassName
 	}
-	if pass, ok := src.(*Pass); ok {
-		src = pass.Source
-	}
-	stats, _ := src.(volumeStatser)
-	if u := claimUsage(stats, c, pods); u != nil {
-		info.Usage = &ClaimUsage{Used: u.Used, Capacity: u.Capacity, Pct: u.Pct}
-	}
 	return info
+}
+
+// claimSpace is the space used of a claim that these pods use, as the
+// Storage page knows it; nil where it is not known. It is only for someone
+// who may list the pods.
+func claimSpace(src Source, c *corev1.PersistentVolumeClaim, pods []*corev1.Pod) *ClaimUsage {
+	stats, _ := src.(volumeStatser)
+	u := claimUsage(stats, c, pods)
+	if u == nil {
+		return nil
+	}
+	return &ClaimUsage{Used: u.Used, Capacity: u.Capacity, Pct: u.Pct}
 }
 
 // line is the one-line Details: "10Gi · longhorn · RWO".

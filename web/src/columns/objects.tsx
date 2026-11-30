@@ -1,4 +1,4 @@
-import type { ObjectRow, ReleaseResource, Revision } from '../api/types'
+import type { ClaimUsage, ObjectRow, ReleaseResource, Revision } from '../api/types'
 import { fmtAge, fmtTs, minutesSince } from '../lib/format'
 import { dict } from '../lib/dict'
 import { toneRank } from '../lib/nodes'
@@ -131,7 +131,8 @@ export function blocks(p: NonNullable<ObjectRow['netpol']>): string {
   return dirs.length ? `blocks everything ${dirs.join(' and ')}` : ''
 }
 
-const usedText = (u: NonNullable<ObjectRow['claim']>['usage']) => (u ? `${bytes(u.used)} of ${bytes(u.capacity)} (${Math.round(u.pct)}%)` : '—')
+/** "5Gi of 10Gi (50%)"; a dash where it is not known, or not this person's to see. */
+export const usedText = (u?: ClaimUsage) => (u ? `${bytes(u.used)} of ${bytes(u.capacity)} (${Math.round(u.pct)}%)` : '—')
 
 /** The pods that use a claim; undefined for someone who may not list them. */
 function claimPods(r: ObjectRow): string | undefined {
@@ -162,12 +163,12 @@ const OWN_COLUMNS = dict<ColumnDef<ObjectRow>[]>({
     status('Phase', '96px', 96),
     { ...count('size', 'Size', (r) => r.claim?.capacity || r.claim?.requested), cell: (r) => <span className="rk-num">{bytes(r.claim?.capacity || r.claim?.requested || null)}</span> },
     {
-      ...text('used', 'Used', 150, 'minmax(150px, .8fr)', (r) => usedText(r.claim?.usage)),
+      ...text('used', 'Used', 150, 'minmax(150px, .8fr)', (r) => usedText(r.linked?.usage)),
       defaultDir: 'desc',
-      sortValue: (r) => r.claim?.usage?.pct ?? null,
+      sortValue: (r) => r.linked?.usage?.pct ?? null,
       export: (r) => [
-        { head: 'Used (bytes)', cell: r.claim?.usage?.used ?? null },
-        { head: 'Used (%)', cell: r.claim?.usage ? Math.round(r.claim.usage.pct) : null },
+        { head: 'Used (bytes)', cell: r.linked?.usage?.used ?? null },
+        { head: 'Used (%)', cell: r.linked?.usage ? Math.round(r.linked.usage.pct) : null },
       ],
     },
     text('class', 'Class', 100, 'minmax(100px, .6fr)', (r) => r.claim?.class),

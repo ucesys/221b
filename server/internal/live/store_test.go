@@ -918,3 +918,66 @@ func TestAWriteMadeHereGoesOutAtOnce(t *testing.T) {
 		t.Fatalf("rows %+v", rows[0])
 	}
 }
+
+// rightsTo is a filter for someone who may list in web what it names.
+type rightsTo struct{ kinds map[string]bool }
+
+func (f *rightsTo) Allow(view, key string) bool {
+	resource, ns, cluster := Scope(view, key)
+	return !cluster && ns == "web" && f.kinds[resource]
+}
+func (f *rightsTo) AllowNamespace(string) bool { return f.kinds["pods"] }
+func (f *rightsTo) AllowCluster(string) bool   { return false }
+
+// owner-47: the space used of a claim changes only while a pod mounts it,
+// so to someone who may not list pods it is not sent, and neither is the
+// row when only that changed. The version still comes, so there is no gap.
+func TestAChangeOfWhatIsHiddenNamesNoRow(t *testing.T) {
+	src := fake.New("a")
+	src.Put(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "web"}})
+	user := pod("web", "db-0", "a")
+	user.Status.Phase = corev1.PodRunning
+	user.Spec.Volumes = []corev1.Volume{{Name: "d", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "data"}}}}
+	src.Put(user)
+	claim := func(class string) *corev1.PersistentVolumeClaim {
+		return &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Namespace: "web", Name: "data"}, Spec: corev1.PersistentVolumeClaimSpec{StorageClassName: &class}, Status: corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimBound}}
+	}
+	src.Put(claim("one"))
+	used := func(n int64) {
+		src.SetVolumeStats("web", "data", kube.VolumeStats{UsedBytes: n, CapacityBytes: 100})
+	}
+	used(10)
+	s := New(src, Options{})
+	s.Notify(listed())
+	s.Process()
+	const view = "ns:web"
+	whole, startWhole, _ := s.Subscribe([]string{view}, &rightsTo{map[string]bool{"persistentvolumeclaims": true, "pods": true}})
+	defer s.Unsubscribe(whole)
+	cut, startCut, _ := s.Subscribe([]string{view}, &rightsTo{map[string]bool{"persistentvolumeclaims": true}})
+	defer s.Unsubscribe(cut)
+	if !strings.Contains(string(startWhole), `"usage":{"used":10`) || strings.Contains(string(startCut), `"used"`) || strings.Contains(string(startCut), "db-0") {
+		t.Fatalf("snapshots:\n%s\n%s", startWhole, startCut)
+	}
+	change := func() (w, c []Rows) {
+		ch := kube.Change{}
+		ch.Mark(view, kube.AllRows)
+		s.Notify(ch)
+		s.Process()
+		return take(t, whole).rows, take(t, cut).rows
+	}
+	used(20)
+	w, c := change()
+	if len(w) != 1 || len(w[0].Upserts) != 1 {
+		t.Fatalf("with the right: %+v", w)
+	}
+	if len(c) != 1 || len(c[0].Upserts) != 0 || len(c[0].Removes) != 0 || c[0].Version != w[0].Version {
+		t.Fatalf("without it: %+v", c)
+	}
+	// What they may see still comes, with the next version.
+	src.Put(claim("two"))
+	used(30)
+	w, c = change()
+	if len(c) != 1 || len(c[0].Upserts) != 1 || c[0].Version != w[0].Version || !strings.Contains(string(c[0].Upserts[0]), `"class":"two"`) || strings.Contains(string(c[0].Upserts[0]), `"used"`) {
+		t.Fatalf("a change they may see: %+v", c)
+	}
+}

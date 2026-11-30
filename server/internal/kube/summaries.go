@@ -1,12 +1,14 @@
 package kube
 
 import (
+	"context"
 	"slices"
 	"time"
 
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 )
@@ -65,34 +67,26 @@ func SummarizeLease(obj any) (any, error) {
 	return out, nil
 }
 
-// EndpointsSummary is the addresses of an Endpoints object.
+// EndpointsListed is how many addresses of Endpoints are kept.
+const EndpointsListed = 3
+
+// EndpointsSummary is what a list shows of Endpoints: the first few
+// addresses, the ports, and how many addresses are ready. The drawer reads
+// the rest from the one object (Cluster.Endpoints): a cluster's Endpoints
+// can have hundreds of thousands of addresses.
 type EndpointsSummary struct {
 	metav1.TypeMeta
 	metav1.ObjectMeta
-	// Truncated says Kubernetes left out addresses past the 1,000 an
-	// Endpoints object may have; its EndpointSlices have them all.
-	Truncated bool
-	Subsets   []EndpointsSubset
+	IPs          []string
+	Ports        []EndpointsPort
+	Ready, Total int
 }
 
-// EndpointsSubset is addresses that share their ports.
-type EndpointsSubset struct {
-	Ports     []EndpointsPort
-	Addresses []EndpointsAddress
-}
-
-// EndpointsPort is a port of a subset.
+// EndpointsPort is a port of Endpoints.
 type EndpointsPort struct {
 	Name     string
 	Protocol string
 	Port     int32
-}
-
-// EndpointsAddress is one address and what is behind it. Namespace is the
-// target's when it is not the object's own.
-type EndpointsAddress struct {
-	IP, Kind, Namespace, Name, Node string
-	Ready                           bool
 }
 
 // DeepCopyObject implements runtime.Object.
@@ -102,11 +96,7 @@ func (e *EndpointsSummary) DeepCopyObject() runtime.Object {
 	}
 	out := *e
 	out.ObjectMeta = *e.ObjectMeta.DeepCopy()
-	out.Subsets = slices.Clone(e.Subsets)
-	for i := range out.Subsets {
-		out.Subsets[i].Ports = slices.Clone(out.Subsets[i].Ports)
-		out.Subsets[i].Addresses = slices.Clone(out.Subsets[i].Addresses)
-	}
+	out.IPs, out.Ports = slices.Clone(e.IPs), slices.Clone(e.Ports)
 	return &out
 }
 
@@ -118,45 +108,41 @@ func SummarizeEndpoints(obj any) (any, error) {
 	if !ok {
 		return obj, nil
 	}
-	out := &EndpointsSummary{TypeMeta: e.TypeMeta, ObjectMeta: e.ObjectMeta, Truncated: e.Annotations[corev1.EndpointsOverCapacity] == "truncated"}
+	out := &EndpointsSummary{TypeMeta: e.TypeMeta, ObjectMeta: e.ObjectMeta}
 	out.ManagedFields, out.Annotations = nil, nil
-	// Many addresses are on the same few nodes: each name is kept once.
-	seen := map[string]string{}
-	once := func(s string) string {
-		if kept, ok := seen[s]; ok {
-			return kept
-		}
-		seen[s] = s
-		return s
-	}
-	if len(e.Subsets) > 0 {
-		out.Subsets = make([]EndpointsSubset, 0, len(e.Subsets))
-	}
 	for _, s := range e.Subsets {
-		sub := EndpointsSubset{Addresses: make([]EndpointsAddress, 0, len(s.Addresses)+len(s.NotReadyAddresses))}
 		for _, p := range s.Ports {
-			sub.Ports = append(sub.Ports, EndpointsPort{Name: p.Name, Port: p.Port, Protocol: string(p.Protocol)})
-		}
-		add := func(as []corev1.EndpointAddress, ready bool) {
-			for _, a := range as {
-				to := EndpointsAddress{IP: a.IP, Ready: ready}
-				if a.NodeName != nil {
-					to.Node = once(*a.NodeName)
-				}
-				if t := a.TargetRef; t != nil {
-					to.Kind, to.Name = once(t.Kind), t.Name
-					if t.Namespace != e.Namespace {
-						to.Namespace = once(t.Namespace)
-					}
-				}
-				sub.Addresses = append(sub.Addresses, to)
+			port := EndpointsPort{Name: p.Name, Port: p.Port, Protocol: string(p.Protocol)}
+			if !slices.Contains(out.Ports, port) {
+				out.Ports = append(out.Ports, port)
 			}
 		}
-		add(s.Addresses, true)
-		add(s.NotReadyAddresses, false)
-		out.Subsets = append(out.Subsets, sub)
+		out.Ready += len(s.Addresses)
+		out.Total += len(s.Addresses) + len(s.NotReadyAddresses)
+		for _, as := range [][]corev1.EndpointAddress{s.Addresses, s.NotReadyAddresses} {
+			for _, a := range as[:min(len(as), EndpointsListed-len(out.IPs))] {
+				out.IPs = append(out.IPs, a.IP)
+			}
+		}
 	}
 	return out, nil
+}
+
+// Endpoints reads one Endpoints object live, as the person.
+func (c *Cluster) Endpoints(ctx context.Context, p Person, namespace, name string) (*corev1.Endpoints, error) {
+	if err := CheckPathNames(namespace, name); err != nil {
+		return nil, err
+	}
+	if namespace == "" {
+		return nil, apierrors.NewBadRequest("Endpoints are in a namespace: name it")
+	}
+	cs, err := c.as(p)
+	if err != nil {
+		return nil, err
+	}
+	out := &corev1.Endpoints{}
+	err = cs.CoreV1().RESTClient().Get().Namespace(namespace).Resource("endpoints").Name(name).Do(ctx).Into(out)
+	return out, err
 }
 
 // renewal is when a lease was last renewed, and the time before that.
@@ -210,9 +196,7 @@ func (c *Cluster) onlyRenewed(old, obj any) bool {
 		return r.before.IsZero() || !r.at.IsZero() && !r.at.After(r.before.Add(time.Duration(n.Seconds)*time.Second))
 	case *EndpointsSummary:
 		n, ok := obj.(*EndpointsSummary)
-		return ok && o.Truncated == n.Truncated && sameMeta(&o.ObjectMeta, &n.ObjectMeta) && slices.EqualFunc(o.Subsets, n.Subsets, func(a, b EndpointsSubset) bool {
-			return slices.Equal(a.Ports, b.Ports) && slices.Equal(a.Addresses, b.Addresses)
-		})
+		return ok && o.Ready == n.Ready && o.Total == n.Total && sameMeta(&o.ObjectMeta, &n.ObjectMeta) && slices.Equal(o.IPs, n.IPs) && slices.Equal(o.Ports, n.Ports)
 	}
 	return false
 }

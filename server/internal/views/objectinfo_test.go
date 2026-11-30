@@ -46,7 +46,11 @@ func relatedTo(t *testing.T, src *fake.Source, kind, name string) *views.Related
 	if !ok {
 		t.Fatalf("no kind %s", kind)
 	}
-	r := views.BuildRelated(src, k, "shop", name, everything, now)
+	var from views.Source = src
+	if views.Reads(k) {
+		from = views.WithObject(src, k, src.WholeEndpoints("shop", name), "shop", name)
+	}
+	r := views.BuildRelated(from, k, "shop", name, everything, now)
 	if r == nil {
 		t.Fatalf("nothing related to %s/%s", kind, name)
 	}
@@ -94,6 +98,10 @@ func TestEndpointsSayTheirAddressesAndPorts(t *testing.T) {
 	mixed := relatedTo(t, src, "endpoints", "mixed").Endpoints.Addresses
 	if !reflect.DeepEqual(mixed[0].Ports, []string{"80/TCP"}) || !reflect.DeepEqual(mixed[1].Ports, []string{"81/TCP"}) || mixed[1].State != "not ready" {
 		t.Errorf("mixed: %+v", mixed)
+	}
+	ek, _ := kube.KindByName("endpoints")
+	if unread := views.BuildRelated(src, ek, "shop", "large", everything, now); unread.Endpoints.Error == "" {
+		t.Error("Endpoints that were not read say they have no addresses")
 	}
 	var states []string
 	for _, a := range relatedTo(t, src, "endpointslices", "unusual").Endpoints.Addresses {
@@ -183,14 +191,14 @@ func TestAClaimSaysItsSpaceAndWhoUsesIt(t *testing.T) {
 		rows[r.Name] = r
 	}
 	data := rows["data"]
-	if data.Details != "10Gi · longhorn · RWO · resizing" || data.Claim.Usage == nil || data.Claim.Usage.Pct != 50 || !reflect.DeepEqual(data.Linked.PodNames, []string{"user"}) {
+	if data.Details != "10Gi · longhorn · RWO · resizing" || data.Linked.Usage == nil || data.Linked.Usage.Pct != 50 || !reflect.DeepEqual(data.Linked.PodNames, []string{"user"}) {
 		t.Errorf("data: %q %+v %+v", data.Details, data.Claim, data.Linked)
 	}
 	// Space used is known as on the Storage page: while a running pod
 	// mounts it, and not for a block volume.
 	for _, name := range []string{"idle", "pending", "block", "bare"} {
-		if rows[name].Claim.Usage != nil {
-			t.Errorf("%s says what is used: %+v", name, rows[name].Claim.Usage)
+		if rows[name].Linked.Usage != nil {
+			t.Errorf("%s says what is used: %+v", name, rows[name].Linked.Usage)
 		}
 	}
 	if got := rows["pending"].Details; got != "2Gi requested · longhorn · RWO" {
@@ -199,8 +207,11 @@ func TestAClaimSaysItsSpaceAndWhoUsesIt(t *testing.T) {
 	if got := rows["bare"]; got.Details != "" || *got.Linked.Pods != 0 {
 		t.Errorf("bare: %q %+v", got.Details, got.Linked)
 	}
+	if r := relatedTo(t, src, "persistentvolumeclaims", "data").Claim; r.Usage == nil || r.Usage.Used != 5<<30 || r.Usage.Capacity != 10<<30 {
+		t.Errorf("the drawer's space used: %+v", r)
+	}
 	// Both pages say the same.
-	if pair, ok := views.StorageClaim(src, "shop", "data", now); !ok || !pair.Resizing || pair.Usage == nil || pair.Usage.Used != data.Claim.Usage.Used {
+	if pair, ok := views.StorageClaim(src, "shop", "data", now); !ok || !pair.Resizing || pair.Usage == nil || pair.Usage.Used != data.Linked.Usage.Used {
 		t.Errorf("the Storage page says otherwise: %+v", pair)
 	}
 }
@@ -290,7 +301,16 @@ func TestABudgetSaysWhatADrainMayDo(t *testing.T) {
 			t.Errorf("%s: %q %q %q %q, want %+v", name, r.Status, r.Tone, r.Details, drain, want)
 		}
 	}
-	// Five budgets select the pod, so the eviction API refuses it.
+	// The drawer has its conditions (spec (f)).
+	withCondition := budget("conditioned", policyv1.PodDisruptionBudgetSpec{MinAvailable: &two}, status(0, 1, 2, 3))
+	withCondition.Status.Conditions = []metav1.Condition{{Type: policyv1.DisruptionAllowedCondition, Status: metav1.ConditionFalse, Reason: policyv1.InsufficientPodsReason, Message: "too few", LastTransitionTime: ts(time.Minute)}}
+	src.Put(withCondition)
+	k, _ := kube.KindByName("poddisruptionbudgets")
+	if d, ok := views.BuildObjectDetails(src, k, "shop", "conditioned", now); !ok || len(d.Conditions) != 1 || d.Conditions[0].Type != "DisruptionAllowed" || d.Conditions[0].Status != "False" || d.Conditions[0].Reason != "InsufficientPods" || d.Conditions[0].Since == nil {
+		t.Errorf("conditions: %+v", d.Conditions)
+	}
+	src.Delete("poddisruptionbudgets", "shop", "conditioned")
+	// Several budgets select the pod, so the eviction API refuses it.
 	if b := relatedTo(t, src, "poddisruptionbudgets", "some").Budget; len(b.Pods) != 1 || !reflect.DeepEqual(b.Overlap, []string{"web-1"}) {
 		t.Errorf("%+v", b)
 	}

@@ -189,7 +189,7 @@ var tools = []tool{
 		run: (*Toolbox).events,
 	},
 	{
-		def: sherlock.ToolDef{Name: "list_objects", Description: "Everything a namespace holds, by kind (Deployments, StatefulSets, Jobs, ConfigMaps, Secrets by key name only, PVCs, Ingresses, NetworkPolicies, Roles, …), each with its status.", InputSchema: toolSchema([]string{"namespace"}, map[string]string{
+		def: sherlock.ToolDef{Name: "list_objects", Description: "Everything a namespace holds, by kind (Deployments, StatefulSets, Jobs, ConfigMaps, Secrets by key name only, PVCs, Ingresses, NetworkPolicies, Roles, …), each with its status and one line of details; Endpoints, EndpointSlices, NetworkPolicies, PVCs, Roles, RoleBindings, disruption budgets, Leases and Events also have their own fields, and linked has what is around them that the person may list (pods, space used, bindings, whether a role exists). What is absent there is not known or not theirs to see, never none or zero.", InputSchema: toolSchema([]string{"namespace"}, map[string]string{
 			"namespace": "string|The namespace.", "kind": "string|Only this kind.", "query": "string|Only objects whose row contains this text.", "limit": "integer|At most this many (default 80).",
 		})},
 		label: func(in map[string]any) string {
@@ -198,7 +198,7 @@ var tools = []tool{
 		run: (*Toolbox).objects,
 	},
 	{
-		def:   sherlock.ToolDef{Name: "get_object", Description: "One object in full by kind: replicas and rollout, schedule, rules, capacity, keys and sizes (never values), conditions, labels, annotations, owner chain, events, its Helm release, and the pods it controls.", InputSchema: toolSchema([]string{"kind", "namespace", "name"}, map[string]string{"kind": "string|The kind, such as Deployment or PersistentVolumeClaim.", "namespace": "string|Its namespace.", "name": "string|Its name."})},
+		def:   sherlock.ToolDef{Name: "get_object", Description: "One object in full by kind: replicas and rollout, schedule, rules, capacity, keys and sizes (never values), conditions, labels, annotations, owner chain, events, its Helm release, and the pods it controls. related has the rest for some kinds, as far as the person may list it: every address of Endpoints and EndpointSlices, a NetworkPolicy's rules in words and its pods, a PVC's volume, space used and pods, a Role's or RoleBinding's rules, subjects and bindings, what a disruption budget means for a drain now, and a Lease's renewal; related.hidden names the kinds they may not list, which are not none.", InputSchema: toolSchema([]string{"kind", "namespace", "name"}, map[string]string{"kind": "string|The kind, such as Deployment or PersistentVolumeClaim.", "namespace": "string|Its namespace.", "name": "string|Its name."})},
 		label: func(in map[string]any) string { return "Read " + str(in, "kind") + " " + nsName(in) },
 		run:   (*Toolbox).object,
 	},
@@ -223,7 +223,7 @@ var tools = []tool{
 		run:   (*Toolbox).releases,
 	},
 	{
-		def:   sherlock.ToolDef{Name: "get_helm_release", Description: "One Helm release: its history with each revision's status and description (a failed upgrade says why), and its resources with their state. Values and notes are not shown.", InputSchema: toolSchema([]string{"namespace", "name"}, map[string]string{"namespace": "string|Its namespace.", "name": "string|The release's name."})},
+		def:   sherlock.ToolDef{Name: "get_helm_release", Description: "One Helm release: its history with each revision's status and description (a failed upgrade says why), and its resources with their state, where the person may list them. Values and notes are not shown.", InputSchema: toolSchema([]string{"namespace", "name"}, map[string]string{"namespace": "string|Its namespace.", "name": "string|The release's name."})},
 		label: func(in map[string]any) string { return "Read Helm release " + nsName(in) },
 		run:   (*Toolbox).release,
 	},
