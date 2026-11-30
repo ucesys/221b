@@ -280,7 +280,7 @@ export function ObjectSections({ d, now }: { d: ObjectDetails; now: number }) {
   if (r.lease) {
     const l = r.lease
     return (
-      <Card title="Lease">
+      <Card title="Holder and renewal">
         {l.holder && (
           <div style={{ display: 'flex', gap: 8, fontSize: 12.5 }}>
             <span style={{ color: 'var(--fg3)' }}>Held by</span>

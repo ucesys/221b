@@ -154,11 +154,31 @@ describe('the drawer', () => {
     const lease = { holder: 'n1', seconds: 40, renewed: '2026-11-30T11:59:50Z', transitions: 2 }
     show(row('Lease', { status: 'held' }), { lease: { ...lease, holderNode: true } })
     expect(screen.getByText('n1').closest('a')).not.toBeNull()
-    expect(screen.getByRole('region', { name: 'Lease' }).textContent).toContain('40 seconds after a renewal')
-    expect(screen.getByRole('region', { name: 'Lease' }).textContent).toContain('2 times')
+    expect(screen.getByRole('region', { name: 'Holder and renewal' }).textContent).toContain('40 seconds after a renewal')
+    expect(screen.getByRole('region', { name: 'Holder and renewal' }).textContent).toContain('2 times')
     cleanup()
     show(row('Lease'), { lease: { transitions: 0 } })
-    expect(screen.getByRole('region', { name: 'Lease' }).textContent).toContain('no duration set')
+    expect(screen.getByRole('region', { name: 'Holder and renewal' }).textContent).toContain('no duration set')
+  })
+
+  it('has no section named after its kind, which the card of facts is', () => {
+    const budget = { rule: 'min available 1', allowed: 0, healthy: 1, wanted: 1, expected: 1 }
+    for (const [r, related] of [
+      [row('Endpoints'), { endpoints: { addresses: [], service: 's' } }],
+      [row('EndpointSlice'), { endpoints: { addresses: [] } }],
+      [row('NetworkPolicy', { netpol: { selector: 'x', ingress: true, egress: true, rules: 0 } }), { netpol: { in: [], out: [] } }],
+      [row('PersistentVolumeClaim', { claim: { modes: [] } }), { claim: {} }],
+      [row('Role', { role: { rules: 0, summary: '' } }), { rbac: {} }],
+      [row('RoleBinding', { binding: { roleKind: 'Role', roleName: 'r', subjects: [] } }), { rbac: {} }],
+      [row('PodDisruptionBudget', { budget }), { budget: { selector: 'x', drain: 'y' } }],
+      [row('Lease'), { lease: { transitions: 0 } }],
+    ] as [ObjectRow, Related][]) {
+      show(r, related)
+      const names = screen.getAllByRole('region').map((e) => e.getAttribute('aria-label'))
+      expect(names, r.kind).not.toContain(r.kind)
+      expect(new Set(names).size, r.kind).toBe(names.length)
+      cleanup()
+    }
   })
 
   it('shows nothing for a kind with nothing more', () => {

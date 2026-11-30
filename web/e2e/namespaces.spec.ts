@@ -232,7 +232,7 @@ const KIND_DETAILS: { kind: string; name: string; cols: string[]; section: strin
   { kind: 'Role', name: 'roles', cols: ['name', 'rules', 'grants', 'bindings', 'age'], section: 'Granted by' },
   { kind: 'RoleBinding', name: 'rolebindings', cols: ['name', 'role', 'subjects', 'age'], section: 'Subjects' },
   { kind: 'PodDisruptionBudget', name: 'poddisruptionbudgets', cols: ['name', 'rule', 'status', 'healthy', 'pods', 'age'], section: 'Disruption budget' },
-  { kind: 'Lease', name: 'leases', cols: ['name', 'status', 'holder', 'age'], section: 'Lease' },
+  { kind: 'Lease', name: 'leases', cols: ['name', 'status', 'holder', 'age'], section: 'Holder and renewal' },
 ]
 
 for (const k of KIND_DETAILS) {
