@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react'
 import { BACKGROUND, unauthorized } from './auth'
 import { subscribeAssistant } from './assistants'
 import type { WatsonItem } from './watson'
+import { fmtTs } from '../lib/format'
 import { apiPath } from '../lib/router'
 
 export type ToolName = 'shell' | 'command' | 'forward' | 'debug-container' | 'debug-pod' | 'node-shell' | 'node-command' | 'ssh' | 'ssh-pair' | 'ssh-unpair'
@@ -167,6 +168,9 @@ export interface SessionView {
   token?: string
   watchers?: string[]
   recorded: boolean
+  /** Since when the session goes on without its transcript, and why (owner-29); with recorded, what was recorded until then is kept, incomplete. */
+  unrecorded?: string
+  unrecordedWhy?: string
   interactive: boolean
   /** Extend can still move the hard limit (TB-22): below the console's maximum, and no second person fixed the duration. */
   canExtend?: boolean
@@ -194,9 +198,18 @@ export interface SessionRecord {
   endNote?: string
   exit?: number
   recorded?: boolean
+  /** As a session's (owner-29). */
+  unrecorded?: string
+  unrecordedWhy?: string
   bytes?: number
   connections?: number
   watchers?: string[]
+}
+
+/** Whether and since when a session is not recorded, in a few words (owner-29); '' for one that is recorded throughout, or never is. */
+export function unrecordedWords(s: { recorded?: boolean; unrecorded?: string }): string {
+  if (!s.unrecorded) return ''
+  return s.recorded ? `not recorded since ${fmtTs(s.unrecorded)}; its transcript is incomplete` : 'not recorded'
 }
 
 export class ToolboxError extends Error {

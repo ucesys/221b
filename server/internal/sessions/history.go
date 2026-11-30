@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -41,15 +40,20 @@ type Record struct {
 	EndNote  string    `json:"endNote,omitempty"`
 	Exit     *int      `json:"exit,omitempty"`
 	Recorded bool      `json:"recorded,omitempty"`
-	Bytes    int64     `json:"bytes,omitempty"`
-	Conns    int       `json:"connections,omitempty"`
-	Watchers []string  `json:"watchers,omitempty"`
+	// Unrecorded is since when it went on without its transcript, and
+	// UnrecordedWhy why (owner-29); with Recorded, what was recorded until
+	// then is kept, incomplete.
+	Unrecorded    time.Time `json:"unrecorded,omitzero"`
+	UnrecordedWhy string    `json:"unrecordedWhy,omitempty"`
+	Bytes         int64     `json:"bytes,omitempty"`
+	Conns         int       `json:"connections,omitempty"`
+	Watchers      []string  `json:"watchers,omitempty"`
 }
 
 func recordOf(s *Session) Record {
 	r := Record{ID: s.ID, Cluster: s.Cluster, Tool: s.Req.Tool, Summary: s.Req.Summary(), Namespace: s.Req.Namespace, Pod: s.Req.Pod, Container: s.Container, Node: s.Req.Node,
 		Owner: s.Owner.Name, OwnerUser: s.Owner.User, Approver: s.Approver, Card: s.Card, Reason: s.Req.Reason, Created: s.Created, Started: s.Started, Ends: s.Ends, Ended: s.Ended,
-		EndedBy: s.EndedBy, EndNote: s.EndNote, Exit: s.Exit, Recorded: s.Recorded, Conns: s.Forward.Total, Watchers: append([]string(nil), s.Watchers...)}
+		EndedBy: s.EndedBy, EndNote: s.EndNote, Exit: s.Exit, Recorded: s.Recorded, Unrecorded: s.Unrecorded, UnrecordedWhy: s.UnrecordedWhy, Conns: s.Forward.Total, Watchers: append([]string(nil), s.Watchers...)}
 	if s.Req.Tool == "forward" {
 		r.Bytes = s.Forward.BytesIn + s.Forward.BytesOut
 	} else {
@@ -205,82 +209,6 @@ func (h *KVHistory) List() []Record {
 }
 
 // ---------- transcripts ----------
-
-// transcript writes a terminal session as asciicast v2 (TB-54): a header,
-// then one line per output, input or resize, with the seconds since the
-// start.
-type transcript struct {
-	mu    sync.Mutex
-	f     *os.File
-	start time.Time
-	enc   *json.Encoder
-	// onFail is told once of the first write that fails (a full or
-	// vanished volume): the session ends rather than run unrecorded.
-	onFail   func(error)
-	failOnce sync.Once
-}
-
-// failed tells onFail, once and outside the transcript's lock.
-func (t *transcript) failed(err error) {
-	if err == nil || t.onFail == nil {
-		return
-	}
-	t.failOnce.Do(func() { go t.onFail(err) })
-}
-
-// TranscriptPath is where a session's transcript is kept.
-func TranscriptPath(dir, cluster, id string) string {
-	return filepath.Join(dir, filepath.Base(cluster), filepath.Base(id)+".cast")
-}
-
-func newTranscript(dir string, s *Session, now time.Time) (*transcript, error) {
-	p := TranscriptPath(dir, s.Cluster, s.ID)
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		return nil, err
-	}
-	f, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	t := &transcript{f: f, start: now, enc: json.NewEncoder(f)}
-	header := map[string]any{"version": 2, "width": 120, "height": 30, "timestamp": now.Unix(), "title": s.Req.Summary(),
-		"env": map[string]string{"SESSION": s.ID, "USER": s.Owner.Name, "APPROVER": s.Approver}}
-	if err := t.enc.Encode(header); err != nil {
-		f.Close()
-		return nil, err
-	}
-	return t, nil
-}
-
-func (t *transcript) event(kind string, b []byte) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.f == nil {
-		return
-	}
-	t.failed(t.enc.Encode([]any{time.Since(t.start).Seconds(), kind, string(b)}))
-}
-
-func (t *transcript) resize(sz Size) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.f == nil {
-		return
-	}
-	t.failed(t.enc.Encode([]any{time.Since(t.start).Seconds(), "r", jsonSize(sz)}))
-}
-
-// jsonSize is asciicast's resize data: COLSxROWS.
-func jsonSize(sz Size) string { return fmt.Sprintf("%dx%d", sz.Cols, sz.Rows) }
-
-func (t *transcript) close() {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.f != nil {
-		t.f.Close()
-		t.f = nil
-	}
-}
 
 // PruneTranscripts removes transcripts older than the retention.
 func PruneTranscripts(dir string, keep time.Duration, now time.Time) {

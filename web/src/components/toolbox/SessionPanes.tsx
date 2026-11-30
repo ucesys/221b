@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { clock, endedWords, endSession, extendSession, fBytes, HOST_TOOLS, keepSession, sessionOutputHref, tabLabel, toolLabel, transcriptHref, ToolboxError, type SessionView } from '../../api/toolbox'
+import { clock, endedWords, endSession, extendSession, fBytes, HOST_TOOLS, keepSession, sessionOutputHref, tabLabel, toolLabel, transcriptHref, ToolboxError, unrecordedWords, type SessionView } from '../../api/toolbox'
 import { copyText } from '../../lib/clipboard'
 import { fmtClock, fmtTs } from '../../lib/format'
 import { CopyIcon, DownloadIcon } from '../Icons'
@@ -130,7 +130,12 @@ export function SessionPane({ cluster, session: s, admin, dark, controls, onToas
           Ends {fmtClock(s.ends)} · {Math.max(0, Math.round(limit / 60))} min
         </span>
       )}
-      {s.recorded && <span className="rk-pill">Recorded</span>}
+      {s.recorded && !s.unrecorded && <span className="rk-pill">Recorded</span>}
+      {s.unrecorded && (
+        <span className="rk-pill" data-tone="err" title={s.unrecordedWhy} data-testid="session-unrecorded">
+          Not recorded
+        </span>
+      )}
       {(s.watchers?.length ?? 0) > 0 && (
         <span className="rk-pill" data-tone="warn">
           Watched by {s.watchers!.join(', ')}
@@ -139,7 +144,7 @@ export function SessionPane({ cluster, session: s, admin, dark, controls, onToas
       {s.recorded && (s.mine || admin) && (
         <a className="rk-btn" href={transcriptHref(cluster, s.id)} download>
           <DownloadIcon />
-          Transcript
+          {s.unrecorded ? 'Transcript (incomplete)' : 'Transcript'}
         </a>
       )}
       {live && s.mine && s.canExtend && limit < 15 * 60 && (
@@ -158,6 +163,15 @@ export function SessionPane({ cluster, session: s, admin, dark, controls, onToas
         </button>
       )}
       {controls}
+    </div>
+  )
+  const unrecorded = s.unrecorded && (
+    <div className="rk-callout" data-tone="warn" role="alert" style={{ margin: '6px 14px', fontSize: 12 }} data-testid="session-unrecorded-why">
+      <span>
+        {s.recorded ? `This session is not recorded since ${fmtTs(s.unrecorded)}. ` : 'This session is not recorded. '}
+        {s.unrecordedWhy}
+        {s.recorded ? ' What was recorded before is kept, incomplete.' : ''}
+      </span>
     </div>
   )
   const notes = (s.notes?.length ?? 0) > 0 && (
@@ -188,6 +202,7 @@ export function SessionPane({ cluster, session: s, admin, dark, controls, onToas
     <div className="tb-pane" data-testid="session-pane">
       {asking && <EndOther cluster={cluster} s={s} onDone={() => setAsking(false)} onToast={onToast} />}
       {header}
+      {unrecorded}
       {notes}
       {body}
       {showIdle && (
@@ -415,6 +430,11 @@ export function SessionsPane({ sessions, admin, controls, onOpen, onToast, clust
                       <span className="rk-t" data-tone={st === 'ended' ? 'muted' : st === 'live' ? 'ok' : 'warn'}>
                         {st === 'ended' ? endedWords(s) : st === 'idle' ? `idle · ends in ${clock(idle)}` : st}
                       </span>
+                      {s.unrecorded && (
+                        <span className="tb-sub" data-testid="sessions-unrecorded" title={s.unrecordedWhy}>
+                          {unrecordedWords(s)}
+                        </span>
+                      )}
                     </td>
                     <td>{s.started ? fmtClock(s.started) : '—'}</td>
                     <td>{s.state === 'ended' ? (s.ended ? fmtClock(s.ended) : '—') : s.ends ? `${fmtClock(s.ends)} · ${Math.round(limit / 60)} min` : '—'}</td>

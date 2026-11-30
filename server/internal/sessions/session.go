@@ -61,6 +61,9 @@ const (
 	ActionExtend   = "session.extend"
 	// ActionTranscript is a transcript downloaded.
 	ActionTranscript = "session.transcript"
+	// ActionUnrecorded is a session that goes on without its transcript,
+	// which could not be started or written (owner-29).
+	ActionUnrecorded = "session.unrecorded"
 )
 
 // Who is a person, as sessions need them.
@@ -152,9 +155,15 @@ type Session struct {
 	Notes     []string
 	Forward   ForwardStats
 	Watchers  []string
-	// Recorded says a transcript is kept.
+	// Recorded says a transcript is kept, of a part of the session when
+	// Unrecorded is set.
 	Recorded bool
-	Rev      int
+	// Unrecorded is since when the session goes on without its
+	// transcript, which could not be started or written, and
+	// UnrecordedWhy why, as everyone who may see it reads it (owner-29).
+	Unrecorded    time.Time
+	UnrecordedWhy string
+	Rev           int
 
 	token   string
 	limit   time.Duration
@@ -185,6 +194,8 @@ type Manager struct {
 	mu   sync.Mutex
 	all  map[string]*Session
 	subs map[*Sub]struct{}
+	// rec is how the transcripts are kept.
+	rec recording
 }
 
 // Options configure the manager.
@@ -258,7 +269,7 @@ func New(o Options) *Manager {
 	if o.PodCheck <= 0 {
 		o.PodCheck = 5 * time.Second
 	}
-	return &Manager{opts: o, all: map[string]*Session{}, subs: map[*Sub]struct{}{}}
+	return &Manager{opts: o, all: map[string]*Session{}, subs: map[*Sub]struct{}{}, rec: newRecording(o.Now)}
 }
 
 // Config is the toolbox values the manager runs with.
@@ -658,35 +669,41 @@ func (m *Manager) deadline(limit time.Duration, approver string) time.Duration {
 }
 
 // live marks a session started: its hard limit counts from now. Where
-// transcripts are kept, a terminal opens only with one: one that cannot
-// be made fails the session, and one that can no longer be written ends
-// it, rather than run unrecorded while it says Recorded (the toolbox
-// review, finding 14).
+// transcripts are kept, a terminal is recorded; one whose transcript
+// cannot be made, or can no longer be written, opens or goes on all the
+// same, unrecorded, and says so (owner-29), never Recorded.
 func (m *Manager) live(s *Session) bool {
 	now := m.opts.Now()
 	var cast *transcript
+	var failed error
 	if m.opts.Config.Transcripts == toolbox.TranscriptsPVC && Interactive(s.Req.Tool) {
-		// Made outside the lock: a stalled volume must not freeze every
-		// session's terminal.
-		t, err := newTranscript(m.opts.Config.TranscriptDir, s, now)
-		if err != nil {
-			m.opts.Logger.Warn("transcript not kept: the session is not opened", "session", s.ID, "err", err)
-			m.end(s, EndFailed, fmt.Sprintf("The transcript could not be kept (%v), and this console records every terminal: the session was not opened unrecorded.", err), Who{})
-			return false
-		}
-		t.onFail = func(err error) {
-			m.opts.Logger.Warn("the transcript could not be written: the session ends", "session", s.ID, "err", err)
-			m.end(s, EndFailed, fmt.Sprintf("The transcript could not be written (%v): the session ended, so that nothing runs unrecorded.", err), Who{})
-		}
-		cast = t
+		// Made outside the lock, and within openWithin: a stalled volume
+		// must freeze no terminal.
+		cast, failed = m.rec.open(m.opts.Config.TranscriptDir, s, now)
+		now = m.opts.Now()
 	}
+	if !m.started(s, cast, failed, now) {
+		return false
+	}
+	switch {
+	case failed != nil:
+		m.sayUnrecorded(s, WhyNotStarted, failed)
+	case cast != nil:
+		cast.onFailure(func(err error, at time.Time) { m.unrecorded(s, WhyNotWritten, at, err) })
+	}
+	return true
+}
+
+// started marks a session live, recorded by cast or, with a transcript
+// that failed, unrecorded from the start; false when it ended meanwhile.
+func (m *Manager) started(s *Session, cast *transcript, failed error, now time.Time) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if s.State != StateStarting {
 		if cast != nil {
 			// Ended meanwhile: the empty transcript goes, off the lock.
 			go func() {
-				cast.close()
+				_, _ = cast.close()
 				_ = os.Remove(TranscriptPath(m.opts.Config.TranscriptDir, s.Cluster, s.ID))
 			}()
 		}
@@ -700,6 +717,9 @@ func (m *Manager) live(s *Session) bool {
 	s.cast, s.Recorded = cast, cast != nil
 	m.changedLocked(s)
 	m.record(ActionOpen, s, s.Owner, audit.OutcomeOK, fmt.Sprintf("approved_by=%q pod=%s/%s container=%s limit=%s", s.Approver, s.Ns, s.Pod, s.Container, s.limit))
+	if failed != nil {
+		m.unrecordedLocked(s, WhyNotStarted, now)
+	}
 	return true
 }
 
@@ -909,7 +929,11 @@ func (m *Manager) end(s *Session, by, note string, who Who) {
 		fwd.Close()
 	}
 	if cast != nil {
-		cast.close()
+		// What was still to be written may have failed: the record says so
+		// too.
+		if at, err := cast.close(); err != nil {
+			m.unrecorded(s, WhyNotWritten, at, err)
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), removeWithin)
 	defer cancel()
@@ -940,6 +964,9 @@ func (m *Manager) end(s *Session, by, note string, who Who) {
 	m.mu.Lock()
 	exit, out, forward, rec := s.Exit, s.ring.String(), s.Forward, recordOf(s)
 	m.mu.Unlock()
+	if !rec.Unrecorded.IsZero() {
+		detail += " unrecorded_since=" + rec.Unrecorded.UTC().Format(time.RFC3339)
+	}
 	if exit != nil {
 		detail += fmt.Sprintf(" exit=%d", *exit)
 	}
@@ -1005,6 +1032,12 @@ func (w *termWriter) Write(p []byte) (int, error) {
 	if cast != nil {
 		cast.event("o", b)
 	}
+	m.deliver(s, viewers, b)
+	return len(p), nil
+}
+
+// deliver sends what a terminal shows to those attached to it.
+func (m *Manager) deliver(s *Session, viewers []*Viewer, b []byte) {
 	for _, v := range viewers {
 		select {
 		case v.Out <- b:
@@ -1024,7 +1057,6 @@ func (w *termWriter) Write(p []byte) (int, error) {
 			m.drop(s, v)
 		}
 	}
-	return len(p), nil
 }
 
 // drop lets a viewer go that cannot keep up: it is told so, and reconnects.
@@ -1489,6 +1521,20 @@ func (m *Manager) Recorded(cluster, id string, who Who) (recorded, visible bool)
 		}
 	}
 	return true, who.Admin
+}
+
+// Incomplete says whether a session's transcript is known to hold only a
+// part of it (owner-29), from the session or its record.
+func (m *Manager) Incomplete(cluster, id string) bool {
+	if s, ok := m.Get(id); ok {
+		return s.Cluster == cluster && s.Incomplete()
+	}
+	for _, r := range m.opts.History.List() {
+		if r.ID == id && r.Cluster == cluster {
+			return r.Recorded && !r.Unrecorded.IsZero()
+		}
+	}
+	return false
 }
 
 // Token checks a port forward's token, in constant time.

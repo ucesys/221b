@@ -1,5 +1,21 @@
 import { useEffect, useMemo, useState } from 'react'
-import { endedWords, endSession, fBytes, fetchSessionHistory, fetchSessions, fetchToolbox, NODE_TOOLS, POD_TOOLS, tabLabel, toolLabel, transcriptHref, type SessionRecord, type SessionView, type ToolboxInfo } from '../../api/toolbox'
+import {
+  endedWords,
+  endSession,
+  fBytes,
+  fetchSessionHistory,
+  fetchSessions,
+  fetchToolbox,
+  NODE_TOOLS,
+  POD_TOOLS,
+  tabLabel,
+  toolLabel,
+  transcriptHref,
+  unrecordedWords,
+  type SessionRecord,
+  type SessionView,
+  type ToolboxInfo,
+} from '../../api/toolbox'
 import { fmtTs } from '../../lib/format'
 import type { AdminProps } from '../AdminPage'
 import { ConfirmDialog } from '../ConfirmDialog'
@@ -8,6 +24,16 @@ function minutesBetween(a?: string, b?: string): string {
   if (!a || !b) return '—'
   const m = Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / 60_000))
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`
+}
+
+/** Says that a session is not recorded, since when and why (owner-29). */
+function Unrecorded({ s }: { s: { recorded?: boolean; unrecorded?: string; unrecordedWhy?: string } }) {
+  if (!s.unrecorded) return null
+  return (
+    <span className="tb-sub rk-t" data-tone="err" data-testid="admin-session-unrecorded">
+      {unrecordedWords(s)}. {s.unrecordedWhy}
+    </span>
+  )
 }
 
 /**
@@ -94,6 +120,7 @@ export function AdminSessions({ route, cluster, onToast }: AdminProps) {
                   <span className="rk-mono">{tabLabel(s)}</span>
                   <span className="tb-sub">{s.summary}</span>
                   {s.request.reason && <span className="tb-sub">“{s.request.reason}”</span>}
+                  <Unrecorded s={s} />
                 </td>
                 <td>{s.owner}</td>
                 <td>{s.approver || '—'}</td>
@@ -141,6 +168,7 @@ export function AdminSessions({ route, cluster, onToast }: AdminProps) {
                   {toolLabel(r.tool)}
                   <span className="tb-sub rk-mono">{r.node ? `node ${r.node}` : `${r.namespace}/${r.pod}${r.container ? ' · ' + r.container : ''}`}</span>
                   {r.reason && <span className="tb-sub">“{r.reason}”</span>}
+                  <Unrecorded s={r} />
                 </td>
                 <td>{r.owner}</td>
                 <td>{r.approver || '—'}</td>
@@ -154,7 +182,7 @@ export function AdminSessions({ route, cluster, onToast }: AdminProps) {
                 <td>
                   {r.recorded && (
                     <a className="rk-btn" href={transcriptHref(c, r.id)} download>
-                      Transcript
+                      {r.unrecorded ? 'Transcript (incomplete)' : 'Transcript'}
                     </a>
                   )}
                 </td>

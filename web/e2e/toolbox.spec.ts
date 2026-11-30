@@ -68,6 +68,26 @@ test('a shell opens from its dialog and runs in the dock', async ({ page }) => {
   await expect(page.getByTestId('session-pane')).toContainText(/Ended by its owner|ended/i, { timeout: 10_000 })
 })
 
+test('a session that went on without its transcript says so in Administration › Sessions (owner-29)', async ({ page }) => {
+  // The simulator keeps no transcripts: the page is given two sessions' records.
+  const record = { cluster: 'local', tool: 'shell', summary: 'shell', namespace: 'shop', pod: 'web-1', owner: 'Ada', created: '2026-11-30T10:00:00Z', ended: '2026-11-30T11:00:00Z', endedBy: 'owner', recorded: true }
+  await page.route(/\/api\/v1\/sessions\?history=/, (r) =>
+    r.fulfill({
+      json: [
+        { ...record, id: 'part', unrecorded: '2026-11-30T10:42:00Z', unrecordedWhy: 'Its transcript could not be written.' },
+        { ...record, id: 'whole' },
+      ],
+    }),
+  )
+  await page.goto('/#/admin/sessions')
+  const history = page.getByTestId('admin-sessions-history')
+  await expect(history).toBeVisible({ timeout: 20_000 })
+  await expect(history.getByTestId('admin-session-unrecorded')).toHaveCount(1)
+  await expect(history.getByTestId('admin-session-unrecorded')).toContainText('its transcript is incomplete. Its transcript could not be written.')
+  await expect(history.getByRole('link', { name: 'Transcript (incomplete)' })).toHaveCount(1)
+  await expect(history.getByRole('link', { name: 'Transcript', exact: true })).toHaveCount(1)
+})
+
 test('the pod menu: tools, a port forward with the pod’s ports, and Delete', async ({ page }) => {
   await page.goto('/#/pods', { waitUntil: 'domcontentloaded' })
   const btn = page.locator('[data-testid^="tools-pod-"]').first()
