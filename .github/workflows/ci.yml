@@ -520,9 +520,10 @@ jobs:
           hack/annotate.sh "Scale" "$RUNNER_TEMP/ci.log" 4000
 
   # helm upgrade from each of the two newest releases before this commit,
-  # then a rollback and an upgrade again, keeping everything the console
-  # stored (P7-03). The releases' images are pulled from the registry; their
-  # charts come from their tags.
+  # then a second upgrade to the same build, keeping everything the console
+  # stored (P7-03). No rollback: none is supported (owner-32). The
+  # releases' images are pulled from the registry; their charts come from
+  # their tags.
   upgrade:
     name: Upgrade from earlier releases
     needs: image
@@ -581,7 +582,7 @@ jobs:
       - name: Load the images
         if: steps.from.outputs.tags != ''
         run: gunzip -c bin/image.tar.gz | docker load
-      - name: Upgrade, roll back and upgrade again in kind
+      - name: Upgrade, and upgrade again, in kind
         if: steps.from.outputs.tags != ''
         env:
           TAGS: ${{ steps.from.outputs.tags }}

@@ -3,7 +3,8 @@
 # nothing kept in the cluster is lost (P7-03): the chart and image of an
 # earlier release are installed, given a local user, settings, a fleet, an
 # acknowledged alert, a cluster connection and a Sherlock key through its
-# own API, then upgraded to this build, rolled back and upgraded again.
+# own API, then upgraded to this build. Going back to an earlier release
+# is not supported from 0.14.0 on (owner-32), so no rollback is tried.
 #
 # This build keeps its records in the bundled database (DB-69) and
 # upgrades only from 0.13.x (DB-100; the owner, November 27, 2026): a
@@ -23,9 +24,7 @@
 #
 # A release of 0.13 or later keeps its records in its own bundled database
 # already (FROM_DB): its database image (ghcr.io/ucesys/221b-postgres of
-# the same version) is pulled too, nothing is copied at the upgrade, and the
-# rollback finds every record still in the database, since a build runs
-# against a newer schema, which only added (server/internal/db/migrate.go).
+# the same version) is pulled too, and nothing is copied at the upgrade.
 set -euo pipefail
 # shellcheck source=hack/lib.sh
 source "$(dirname "$0")/lib.sh"
@@ -88,7 +87,7 @@ open_console() {
   curl -fsS "$URL/readyz"
 }
 
-# What must come through every upgrade and rollback, as JSON with sorted
+# What must come through every upgrade, as JSON with sorted
 # keys: the refresh rate, the fleets and the acknowledged alerts. A time is
 # kept to the microsecond in the database (timestamptz), to the nanosecond
 # before it: times are compared to the microsecond.
@@ -367,19 +366,7 @@ echo "users.json: version $v"
 [ "$v" -ge 1 ]
 endstep
 
-if [ -n "$FROM_DB" ]; then
-  step "helm rollback to $FROM_TAG: its database keeps every record, and it runs on the newer schema"
-  helm rollback "$RELEASE" 1 -n "$NS" --wait --timeout "$HELM_TIMEOUT"
-  kubectl -n "$NS" rollout status "statefulset/$DBNAME" --timeout=300s
-  open_console
-  [ "$(kubectl -n "$NS" get deployment "$FULLNAME" -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$FROM_IMAGE" ]
-  check_kept "the rollback"
-  api "$URL/api/v1/admin/users" | has 'Una Upgraded'
-  echo "the rollback to $FROM_TAG kept every record"
-  endstep
-fi
-
-step "helm upgrade again: the database has everything, what the earlier release did not know too"
+step "helm upgrade again to this build: the database has everything, what the earlier release did not know too"
 upgrade
 check_kept "the second upgrade"
 check_database "$URL" api
@@ -387,7 +374,7 @@ api "$URL/api/v1/settings" | python3 -c '
 import json, sys
 s = json.load(sys.stdin)
 assert s.get("timeFormat") == {"date": "eu", "clock": "24h"}, s.get("timeFormat")
-print("the time format, unknown to the earlier release, is still in the database after its rollback")'
+print("the time format, unknown to the earlier release, is still in the database after the second upgrade")'
 api "$URL/api/v1/admin/users" | has 'Una Upgraded'
-notice "Upgrade from $FROM_TAG" "Upgrade, rollback and upgrade again kept every setting, user, connection and key."
+notice "Upgrade from $FROM_TAG" "The upgrade, and a second one to the same build, kept every setting, user, connection and key."
 endstep

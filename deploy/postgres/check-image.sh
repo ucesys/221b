@@ -11,10 +11,8 @@
 #   deploy/postgres/check-image.sh ghcr.io/ucesys/221b-postgres:dev
 #
 # SCRIPTS=deploy/postgres mounts that folder's scripts over the image's, to
-# try a change of them before a rebuild. ROLLBACK_IMAGE adds the check of
-# going back to an image without contrib (the last case below). DOCKER is
-# the docker command (sudo docker where the user is not in the docker
-# group).
+# try a change of them before a rebuild. DOCKER is the docker command
+# (sudo docker where the user is not in the docker group).
 set -euo pipefail
 image=${1:?usage: check-image.sh IMAGE}
 read -r -a docker <<<"${DOCKER:-docker}"
@@ -144,57 +142,5 @@ start_db || exit 1
 /usr/local/bin/post-bootstrap.sh || exit 1
 [ "$(exts)" = "pg_trgm vector" ] && /usr/local/bin/extensions.sh on_start primary 221b-db
 '
-
-# The deploy review, finding 12: a rollback to 0.13.0, whose
-# image has no contrib, leaves the trigram indexes 0.13.2 and later make on
-# the knowledge index, and VACUUM, REINDEX and autovacuum of that table
-# then fail; docs/upgrading.md (Going back) says to drop the two indexes
-# first. With ROLLBACK_IMAGE naming such an image
-# (ghcr.io/ucesys/221b-postgres:0.13.0), this makes the indexes on this
-# image, as the console does, opens the data with that one, and checks
-# both: VACUUM fails without the drop and passes after it. The scripts
-# are not involved, so SCRIPTS is not mounted here.
-if [ -n "${ROLLBACK_IMAGE:-}" ]; then
-  rollback() {
-    local drop=$1 vol out rc=0
-    vol=check-image-rollback-$$-$drop
-    "${docker[@]}" volume create "$vol" > /dev/null
-    local saved=("${mounts[@]}")
-    mounts=()
-    out=$(in_image "$image" "" '
-start_db || exit 1
-q "CREATE DATABASE \"221b\"" postgres && q "CREATE EXTENSION pg_trgm" || exit 1
-q "CREATE TABLE knowledge_passages (id int PRIMARY KEY, body text, squashed text)" &&
-  q "CREATE INDEX knowledge_passages_body_trgm_idx ON knowledge_passages USING gin (body gin_trgm_ops)" &&
-  q "CREATE INDEX knowledge_passages_squashed_trgm_idx ON knowledge_passages USING gin (squashed gin_trgm_ops)" &&
-  q "INSERT INTO knowledge_passages SELECT i, '"'passage '"' || i, '"'p'"' || i FROM generate_series(1, 2000) i" &&
-  q "DELETE FROM knowledge_passages WHERE id % 2 = 0" || exit 1
-if [ "$DROP" = yes ]; then
-  psql -X -d 221b -c "DROP INDEX IF EXISTS knowledge_passages_body_trgm_idx" -c "DROP INDEX IF EXISTS knowledge_passages_squashed_trgm_idx" || exit 1
-fi
-pg_ctl -D "$PGDATA" -w stop > /dev/null
-' -v "$vol:/tmp/pg" -e DROP="$drop") || rc=1
-    if [ "$rc" = 0 ]; then
-      out=$(in_image "$ROLLBACK_IMAGE" "" '
-pg_ctl -D "$PGDATA" -w -l /tmp/pg/log -o "-c listen_addresses= -c unix_socket_directories=/var/run/postgresql" start > /dev/null || { cat /tmp/pg/log; exit 1; }
-q "VACUUM knowledge_passages" 2>&1
-' -v "$vol:/tmp/pg") || rc=1
-    fi
-    mounts=("${saved[@]}")
-    "${docker[@]}" volume rm "$vol" > /dev/null
-    echo "$out"
-    return "$rc"
-  }
-  name="after a rollback to $ROLLBACK_IMAGE, VACUUM of the knowledge index fails until the trigram indexes are dropped"
-  if without=$(rollback no); then
-    echo "FAIL: $name"; echo "    VACUUM passed without the drop"; fail=1
-  elif ! grep -q 'could not access file "pg_trgm"' <<<"$without"; then
-    echo "FAIL: $name"; sed 's/^/    /' <<<"$without"; fail=1
-  elif ! with=$(rollback yes); then
-    echo "FAIL: $name"; sed 's/^/    /' <<<"$with"; fail=1
-  else
-    echo "ok: $name"
-  fi
-fi
 
 exit "$fail"
