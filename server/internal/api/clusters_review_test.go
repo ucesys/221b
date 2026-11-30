@@ -10,12 +10,15 @@ import (
 	"testing"
 	"time"
 
+	"k8s.io/client-go/rest"
+
 	"github.com/ucesys/221b/server/internal/clusters"
 	"github.com/ucesys/221b/server/internal/fake"
 	"github.com/ucesys/221b/server/internal/kube"
 	"github.com/ucesys/221b/server/internal/live"
 	"github.com/ucesys/221b/server/internal/roles"
 	"github.com/ucesys/221b/server/internal/twoperson"
+	"github.com/ucesys/221b/server/internal/watson"
 )
 
 // repointed is a connection "prod" re-pointed from cluster A to cluster B
@@ -186,8 +189,10 @@ func (c *changing) Summary(string) (clusters.Summary, bool) {
 // Creating a namespace, and creating or editing a Secret, took the client
 // and the verdict at different times: a connection changed in between
 // sent the write to the cluster before, by the rules of the one after
-// (owner-35). Whenever it changes, what is written is the cluster that
-// takes changes, and a refusal is the other's.
+// (owner-35). They are cards now (owner-45): whenever the connection
+// changes, as one is asked for, worked out, approved or run, what is
+// written is a cluster that takes changes, the one the card was worked out
+// on, and once; or nothing is, and the answer or the card says so.
 func TestAWriteGoesWhereItsRulesWereRead(t *testing.T) {
 	writes := []struct{ method, path, body string }{
 		{http.MethodPut, "/api/v1/clusters/prod/secrets/web/db", `{"set":{"password":"fake-new"}}`},
@@ -205,7 +210,7 @@ func TestAWriteGoesWhereItsRulesWereRead(t *testing.T) {
 		{"that takes changes", clusters.ModeWrite, true, true},
 	}
 	connect := func(k int, fp string) (clusters.Conn, *source) {
-		src := &source{Source: fake.New("n1"), logs: map[string][]string{}}
+		src := &source{Source: fake.New("n1"), logs: map[string][]string{}, restCfg: &rest.Config{Host: "https://" + fp + ".invalid"}}
 		seedSecret(src)
 		if kinds[k].shipped {
 			for _, id := range roles.All {
@@ -215,34 +220,68 @@ func TestAWriteGoesWhereItsRulesWereRead(t *testing.T) {
 		}
 		return clusters.Conn{Spec: clusters.Spec{ID: "prod", Name: fp, Mode: kinds[k].mode}, Store: live.New(src, live.Options{Cluster: "prod"}), Cluster: src, Fingerprint: fp}, src
 	}
-	written := func(src *source) bool {
-		return string(src.full["web/db"].Data["password"]) != plantedValue || src.full["web/made-here"] != nil || src.Object("namespaces", "", "made-here") != nil
-	}
+	done := map[bool]int{}
 	for _, w := range writes {
 		for from := range kinds {
 			for to := range kinds {
-				for after := range 7 {
+				for after := range 24 {
 					connA, a := connect(from, "a")
 					connB, b := connect(to, "b")
-					s := New(Options{Clusters: &changing{after: after, a: connA, b: connB}, Logger: quietLog(), Roles: RolesOptions{Enforce: "strict"}})
-					req := httptest.NewRequest(w.method, "http://localhost"+w.path, strings.NewReader(w.body))
-					req.Header.Set("Content-Type", "application/json")
-					rec := httptest.NewRecorder()
-					s.ServeHTTP(rec, req)
-					what := fmt.Sprintf("%s %s, from a connection %s to one %s after %d looks: %d %s", w.method, w.path, kinds[from].name, kinds[to].name, after, rec.Code, strings.TrimSpace(rec.Body.String()))
-					wroteA, wroteB := written(a), written(b)
+					svc := watson.New(watson.Options{Logger: quietLog()})
+					s := New(Options{Clusters: &changing{after: after, a: connA, b: connB}, Logger: quietLog(), Roles: RolesOptions{Enforce: "strict"}, Watson: svc})
+					ask := func(method, path, body string) (int, string) {
+						req := httptest.NewRequest(method, "http://localhost"+path, strings.NewReader(body))
+						req.Header.Set("Content-Type", "application/json")
+						rec := httptest.NewRecorder()
+						s.ServeHTTP(rec, req)
+						return rec.Code, rec.Body.String()
+					}
+					code, body := ask(w.method, w.path, w.body)
+					what := fmt.Sprintf("%s %s, from a connection %s to one %s after %d looks: %d %s", w.method, w.path, kinds[from].name, kinds[to].name, after, code, strings.TrimSpace(body))
+					if n := len(a.writes()) + len(b.writes()); n != 0 {
+						t.Fatalf("written with no approval: %s", what)
+					}
+					var of, status, reason string
+					if code == http.StatusAccepted {
+						id := itemID(t, body)
+						until := func(ok func(watson.Item) bool) watson.Item {
+							for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(100 * time.Microsecond) {
+								it, _, _ := svc.Snapshot(id, 0)
+								if ok(it) {
+									return it
+								}
+								if time.Now().After(deadline) {
+									t.Fatalf("the card is %s: %s", it.Status, what)
+								}
+							}
+						}
+						of = until(func(it watson.Item) bool { return it.Status != watson.StatusPending || it.Plan.Ready }).Of()
+						approve, said := ask(http.MethodPost, "/api/v1/clusters/prod/watson/commands/"+id+"/approve", "")
+						it := until(func(it watson.Item) bool { return it.Status != watson.StatusRunning })
+						status, reason = it.Status, it.Reason
+						what += fmt.Sprintf("; approved: %d %s; it is %s: %s", approve, strings.TrimSpace(said), status, reason)
+					}
+					wroteA, wroteB := len(a.writes()), len(b.writes())
+					done[wroteA+wroteB > 0]++
 					switch {
-					case wroteA && !kinds[from].may || wroteB && !kinds[to].may:
+					case wroteA > 0 && !kinds[from].may || wroteB > 0 && !kinds[to].may:
 						t.Errorf("wrote to a cluster that takes no change: %s", what)
-					case wroteA && wroteB || (wroteA || wroteB) != (rec.Code < 300):
-						t.Errorf("wrote to A %v, to B %v: %s", wroteA, wroteB, what)
-					case rec.Code >= 300 && rec.Code != http.StatusConflict:
+					case wroteA > 0 && !strings.Contains(of, "a.invalid") || wroteB > 0 && !strings.Contains(of, "b.invalid"):
+						t.Errorf("wrote to a cluster its card was not worked out on (%q): %s", of, what)
+					case wroteA+wroteB > 1 || (wroteA+wroteB == 1) != (status == watson.StatusDone):
+						t.Errorf("wrote to A %d times, to B %d: %s", wroteA, wroteB, what)
+					case code != http.StatusAccepted && code != http.StatusConflict:
 						t.Errorf("not a refusal: %s", what)
-					case rec.Code == http.StatusConflict && kinds[from].may && kinds[to].may:
+					case code == http.StatusConflict && kinds[from].may && kinds[to].may:
 						t.Errorf("refused: %s", what)
 					}
+					svc.DropValues("the test is done with it")
 				}
 			}
 		}
+	}
+	// Both came about, so the changes reached the write.
+	if done[true] < 50 || done[false] < 50 {
+		t.Errorf("%d were written and %d were not", done[true], done[false])
 	}
 }

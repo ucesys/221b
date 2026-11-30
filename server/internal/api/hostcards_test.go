@@ -274,7 +274,10 @@ func TestAHostsCredentialIsNowhere(t *testing.T) {
 					e.url = fsrv.URL + "/api/v1"
 				}
 				e.spy.failing(c.fail)
-				window := signIn(t, e.srv, "ops@corp.example")
+				window := e.ops
+				if c.name == "signed out" {
+					window = signIn(t, e.srv, "ops@corp.example")
+				}
 				stream := e.watchAll(t, window, direct)
 				r, answer := send(t, e.ops, http.MethodPost, e.url+"/hosts/pair", `{"hosts":["backup-1"],`+credential+`}`)
 				if r.StatusCode != http.StatusAccepted {

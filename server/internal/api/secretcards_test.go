@@ -400,8 +400,11 @@ func TestASecretsValuesAreNowhere(t *testing.T) {
 					e.url = fsrv.URL + "/api/v1"
 				}
 				e.src.onSecret(c.says)
-				// Another window of the person's, which signing out ends not.
-				window := signIn(t, e.srv, "ops@corp.example")
+				// Once the person signs out, another session of theirs looks.
+				window := e.ops
+				if c.name == "signed out" {
+					window = signIn(t, e.srv, "ops@corp.example")
+				}
 				stream := e.watchAll(t, window, direct)
 				r, answer := send(t, e.ops, http.MethodPut, e.url+"/secrets/web/db", `{"set":{"password":"`+sentOne+`","token":"`+base64.StdEncoding.EncodeToString([]byte(sentTwo))+`"},"base64":["token"],"resourceVersion":"7"}`)
 				if r.StatusCode != http.StatusAccepted {

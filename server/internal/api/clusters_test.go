@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -57,6 +58,13 @@ func multiSetup(t *testing.T, who string) (*httptest.Server, *http.Client, *clus
 	return srv, c, m, out
 }
 
+// testHash is the test users' password, hashed once: it takes seconds
+// under the race detector, and each of hundreds of set-ups needs it.
+var testHash = sync.OnceValue(func() string {
+	hash, _ := auth.HashPassword("correct horse battery staple")
+	return hash
+})
+
 // multiSetupWith is multiSetup with the fake authorizer refusing some
 // "resource/namespace" pairs to every person (P3-02).
 func multiSetupWith(t *testing.T, who string, deny map[string]bool, mods ...func(*Options)) (*httptest.Server, *http.Client, *clusters.Manager, *lockedBuffer, *source, *live.Store) {
@@ -87,7 +95,7 @@ func multiSetupWith(t *testing.T, who string, deny map[string]bool, mods ...func
 	// The audit log is written from the requests' goroutines and those
 	// they start, while the tests read it: a buffer with a lock.
 	var auditOut lockedBuffer
-	hash, _ := auth.HashPassword("correct horse battery staple")
+	hash := testHash()
 	svc, err := auth.New(auth.Config{
 		Mode: auth.ModeLocal,
 		Local: []auth.LocalUser{
