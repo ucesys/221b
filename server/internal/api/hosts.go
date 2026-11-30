@@ -1,12 +1,10 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -23,8 +21,10 @@ type HostsService interface {
 	AddHost(ctx context.Context, h nodessh.Host, by string) (nodessh.Host, error)
 	ScanHost(ctx context.Context, cluster, name string) (nodessh.KeyOffer, error)
 	TrustHost(ctx context.Context, cluster, name, fingerprint, by string) (nodessh.Host, bool, error)
-	PairHost(ctx context.Context, cluster, name string, cred *nodessh.Credential, by string) (nodessh.Host, []string, error)
-	CheckHost(ctx context.Context, cluster, name, by string) (nodessh.Host, error)
+	// PairHost and CheckHost pair a host as its card was approved, and
+	// are called by that card's run alone (owner-45).
+	PairHost(ctx context.Context, cluster string, t nodessh.Target, cred *nodessh.Credential, by string) (nodessh.Host, []string, error)
+	CheckHost(ctx context.Context, cluster string, t nodessh.Target, by string) (nodessh.Host, error)
 	SetupCommand(ctx context.Context, cluster, name string) (string, error)
 	CleanupCommand(ctx context.Context, cluster, name string) (string, error)
 	RemoveHost(ctx context.Context, cluster, name string) (nodessh.Host, string, error)
@@ -49,6 +49,7 @@ func (s *Server) hostsRoutes() {
 		s.handle("DELETE "+base+"hosts/{name}", "host-remove", s.deleteHost)
 		s.handle("POST "+base+"hosts/{name}/scan", "host-scan", s.postHostScan)
 		s.handle("POST "+base+"hosts/{name}/trust", "host-trust", s.postHostTrust)
+		s.handle("POST "+base+"hosts/pair", "hosts-pair", s.postHostsPair)
 		s.handle("POST "+base+"hosts/{name}/pair", "host-pair", s.postHostPair)
 		s.handle("GET "+base+"hosts/{name}/setup", "host-setup", s.getHostSetup)
 		s.handle("GET "+base+"hosts/{name}/cleanup", "host-cleanup", s.getHostCleanup)
@@ -80,7 +81,8 @@ func viewOfHost(h nodessh.Host) hostView {
 }
 
 // hostsReady lets a SuperAdmin through to the hosts of a console that
-// reaches machines by SSH, and names the cluster.
+// reaches machines by SSH, and names the cluster. Anyone else's attempt to
+// change one, or to have one contacted, is recorded (owner-46).
 func (s *Server) hostsReady(w http.ResponseWriter, r *http.Request) (string, bool) {
 	if !s.automationReady(w, r) {
 		return "", false
@@ -142,6 +144,12 @@ func (s *Server) recordHost(r *http.Request, action, cluster, name, outcome, det
 	s.recordAutomation(r, action, cluster, "host "+name, outcome, detail)
 }
 
+// hostFailed records and answers a host's action that failed.
+func (s *Server) hostFailed(w http.ResponseWriter, r *http.Request, action, cluster, name, doing string, err error) {
+	s.recordHost(r, action, cluster, name, audit.OutcomeFailed, fmt.Sprintf("%s host %s failed: %v", doing, name, err))
+	hostError(w, err)
+}
+
 func (s *Server) getHosts(w http.ResponseWriter, r *http.Request) {
 	cluster, ok := s.hostsReady(w, r)
 	if !ok {
@@ -188,7 +196,12 @@ func (s *Server) postHost(w http.ResponseWriter, r *http.Request) {
 	who := s.watsonWho(r)
 	h, err := s.opts.Hosts.AddHost(r.Context(), nodessh.Host{Cluster: cluster, Name: in.Name, Address: in.Address, Port: in.Port, LoginUser: in.LoginUser}, who.Name)
 	if err != nil {
-		hostError(w, err)
+		// A name that is not one is not repeated.
+		name := "(not a name)"
+		if !errors.Is(err, nodessh.ErrInvalid) {
+			name = strings.TrimSpace(in.Name)
+		}
+		s.hostFailed(w, r, audit.ActionHostAdd, cluster, name, "adding", err)
 		return
 	}
 	s.recordHost(r, audit.ActionHostAdd, cluster, h.Name, audit.OutcomeOK, fmt.Sprintf("host %s added at %s port %d, login user %s; pending until paired", h.Name, h.Address, h.Port, h.LoginUser))
@@ -201,9 +214,11 @@ func (s *Server) deleteHost(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Removing forgets the host and its pairing: it never contacts it, so
+	// it needs no card (owner-45).
 	h, cleanup, err := s.opts.Hosts.RemoveHost(r.Context(), cluster, r.PathValue("name"))
 	if err != nil {
-		hostError(w, err)
+		s.hostFailed(w, r, audit.ActionHostRemove, cluster, r.PathValue("name"), "removing", err)
 		return
 	}
 	s.recordHost(r, audit.ActionHostRemove, cluster, h.Name, audit.OutcomeOK, fmt.Sprintf("host %s removed, with its pinned key and pairing (was %s)", h.Name, h.State))
@@ -219,11 +234,13 @@ func (s *Server) postHostScan(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), hostScanTime)
 	defer cancel()
-	offer, err := s.opts.Hosts.ScanHost(ctx, cluster, r.PathValue("name"))
+	name := r.PathValue("name")
+	offer, err := s.opts.Hosts.ScanHost(ctx, cluster, name)
 	if err != nil {
-		hostError(w, err)
+		s.hostFailed(w, r, audit.ActionHostScan, cluster, name, "reading the key of", err)
 		return
 	}
+	s.recordHost(r, audit.ActionHostScan, cluster, name, audit.OutcomeOK, fmt.Sprintf("read the key host %s shows, with no sign-in: %s", name, offer.Fingerprint))
 	answerJSON(w, r, offer)
 }
 
@@ -242,84 +259,18 @@ func (s *Server) postHostTrust(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	h, again, err := s.opts.Hosts.TrustHost(r.Context(), cluster, name, in.Fingerprint, who.Name)
 	if err != nil {
-		hostError(w, err)
+		s.hostFailed(w, r, audit.ActionHostTrust, cluster, name, "trusting the key of", err)
 		return
 	}
 	what := "trusted"
 	if again {
 		what = "trusted again"
 	}
+	if h.State != nodessh.HostPaired {
+		what += ", to be paired"
+	}
 	s.recordHost(r, audit.ActionHostTrust, cluster, h.Name, audit.OutcomeOK, fmt.Sprintf("host %s %s: host key %s pinned", h.Name, what, h.Fingerprint))
 	answerJSON(w, r, viewOfHost(h))
-}
-
-// postHostPair pairs a host with a credential given once. The body is read
-// here, so no decoder's error can quote it, and cleared once read; the
-// credential goes to the pairing alone, which wipes it, and only its user
-// name reaches the record.
-func (s *Server) postHostPair(w http.ResponseWriter, r *http.Request) {
-	cluster, ok := s.hostsReady(w, r)
-	if !ok {
-		return
-	}
-	if ct, _, _ := strings.Cut(r.Header.Get("Content-Type"), ";"); strings.TrimSpace(strings.ToLower(ct)) != "application/json" {
-		jsonError(w, http.StatusUnsupportedMediaType, "send it as application/json")
-		return
-	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxCredentialBody))
-	var cred nodessh.Credential
-	if err == nil {
-		dec := json.NewDecoder(bytes.NewReader(body))
-		dec.DisallowUnknownFields()
-		err = dec.Decode(&cred)
-	}
-	clear(body)
-	if err != nil {
-		cred.Wipe()
-		jsonError(w, http.StatusBadRequest, "The request is not valid: send {user, password or privateKey, passphrase, sudoPassword} as JSON, at most 32 KiB.")
-		return
-	}
-	who := s.watsonWho(r)
-	name := r.PathValue("name")
-	user := cred.User
-	ctx, cancel := context.WithTimeout(r.Context(), hostPairTime)
-	defer cancel()
-	h, steps, err := s.opts.Hosts.PairHost(ctx, cluster, name, &cred, who.Name)
-	cred.Wipe()
-	if err != nil {
-		if !errors.Is(err, nodessh.ErrInvalid) && !errors.Is(err, nodessh.ErrNoHost) {
-			s.recordHost(r, audit.ActionHostPair, cluster, name, audit.OutcomeFailed, fmt.Sprintf("pairing host %s with the account %s failed: %v", name, user, err))
-		}
-		if db.Refuse(w, err) {
-			return
-		}
-		code := hostStatus(err)
-		msg := err.Error()
-		for _, p := range []error{nodessh.ErrInvalid, nodessh.ErrNoHost} {
-			msg = strings.TrimPrefix(msg, p.Error()+": ")
-		}
-		b, _ := json.Marshal(map[string]any{"error": upperFirst(msg) + ".", "steps": nonNilSteps(steps)})
-		writeJSONStatus(w, r, code, b)
-		return
-	}
-	s.recordHost(r, audit.ActionHostPair, cluster, name, audit.OutcomeOK, fmt.Sprintf("host %s paired with the account %s; the console logs in as %s with its certificate", name, user, h.LoginUser))
-	s.recordRenamed(r, cluster, name, h)
-	answerJSON(w, r, map[string]any{"host": viewOfHost(h), "steps": nonNilSteps(steps)})
-}
-
-// recordRenamed records that a host added under its address took its
-// hostname as it was paired.
-func (s *Server) recordRenamed(r *http.Request, cluster, was string, h nodessh.Host) {
-	if h.Name != was {
-		s.recordHost(r, audit.ActionHostRename, cluster, h.Name, audit.OutcomeOK, fmt.Sprintf("host %s, added under its address, takes its hostname %s; its pairing and the lists of nodes that named it follow", was, h.Name))
-	}
-}
-
-func nonNilSteps(s []string) []string {
-	if s == nil {
-		return []string{}
-	}
-	return s
 }
 
 func (s *Server) getHostSetup(w http.ResponseWriter, r *http.Request) {
@@ -348,27 +299,4 @@ func (s *Server) getHostCleanup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	answerJSON(w, r, map[string]string{"command": cmd})
-}
-
-// postHostCheck checks the login of a host whose setup someone ran.
-func (s *Server) postHostCheck(w http.ResponseWriter, r *http.Request) {
-	cluster, ok := s.hostsReady(w, r)
-	if !ok {
-		return
-	}
-	who := s.watsonWho(r)
-	name := r.PathValue("name")
-	ctx, cancel := context.WithTimeout(r.Context(), hostCheckTime)
-	defer cancel()
-	h, err := s.opts.Hosts.CheckHost(ctx, cluster, name, who.Name)
-	if err != nil {
-		if !errors.Is(err, nodessh.ErrInvalid) && !errors.Is(err, nodessh.ErrNoHost) {
-			s.recordHost(r, audit.ActionHostPair, cluster, name, audit.OutcomeFailed, fmt.Sprintf("checking host %s failed: %v", name, err))
-		}
-		hostError(w, err)
-		return
-	}
-	s.recordHost(r, audit.ActionHostPair, cluster, name, audit.OutcomeOK, fmt.Sprintf("host %s paired by its setup command, run on it by hand; the console logs in as %s with its certificate", name, h.LoginUser))
-	s.recordRenamed(r, cluster, name, h)
-	answerJSON(w, r, viewOfHost(h))
 }

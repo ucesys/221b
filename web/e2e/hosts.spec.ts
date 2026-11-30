@@ -1,12 +1,12 @@
 // Hosts outside Kubernetes (Phase 12, docs/automation.md): added from the
 // Nodes tab, their key's fingerprint confirmed before any credential is
-// sent, paired with a password through sudo, then nodes for Automation,
-// and removed. The host is the simulator's fake SSH host, started here.
+// sent, paired with a password through sudo once its card in Watson is
+// approved (owner-45), then nodes for Automation, their facts read once
+// another is, and removed. The host is the simulator's fake SSH host, started here.
 import { spawn, type ChildProcess } from 'node:child_process'
 import { expect, test } from './test'
+import { approveCard, askedCard } from './cards'
 import { inKind } from './cluster'
-
-const SAME = { 'Sec-Fetch-Site': 'same-origin' }
 
 test.skip(inKind, 'the fake host runs beside the simulator, which the kind cluster cannot reach')
 
@@ -50,7 +50,7 @@ test('a host is added, its key confirmed, paired with a password, a node for Aut
   // The account to pair with comes with the host; it is sent once the key is trusted (owner-18's texts).
   await expect(dialog).toContainText('No action will be taken until the next step.')
   await expect(dialog.getByTestId('host-cred-intro')).toHaveText(
-    'Provide an account with sudo or root. The console will sign in once, run the pairing as root and then log in with its own certificate. The credentials are not kept, logged or shown anywhere.',
+    'Provide an account with sudo or root. Once the pairing is approved in Watson, the console will sign in once, run the pairing as root and then log in with its own certificate. Until then the credentials are kept in the server’s memory alone. They are not stored, logged or shown anywhere.',
   )
   await dialog.getByTestId('host-cred-user').fill('admin')
   await dialog.getByTestId('host-cred-password').fill('not-the-password')
@@ -62,37 +62,71 @@ test('a host is added, its key confirmed, paired with a password, a node for Aut
   await expect(dialog.getByTestId('host-fingerprint')).toHaveText(/^SHA256:[A-Za-z0-9+/]{43}$/)
   await expect(dialog.getByTestId('host-keygen')).toContainText('ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub')
   await expect(dialog).not.toContainText('AAAA')
-  await expect(dialog.getByTestId('host-trust')).toHaveText('Trust this key and pair')
+  const fingerprint = (await dialog.getByTestId('host-fingerprint').textContent())!
+  await expect(dialog.getByTestId('host-trust')).toHaveText('Trust this key and send to Watson')
   await dialog.getByTestId('host-trust').click()
-  await expect(dialog).toHaveAttribute('data-step', 'pair')
+  await expect(dialog).toHaveCount(0)
 
-  // A wrong password is refused, and the field is emptied.
-  await expect(dialog.getByTestId('host-error')).toContainText("refused admin's password")
-  await expect(dialog.getByTestId('host-cred-password')).toHaveValue('')
+  // Its card has the host, its pinned key and the account, and not its
+  // password; nothing is sent to the host before it is approved. A wrong
+  // password is refused then.
+  const summary = `pair host ${name}`
+  const card = askedCard(page, summary)
+  await expect(card.getByTestId('watson-impact')).toContainText(`${name} at 127.0.0.1, port ${port}: host key ${fingerprint}`, { timeout: 15_000 })
+  await expect(card.getByTestId('watson-impact')).toContainText('once as admin, with a password')
+  await expect(card.getByTestId('watson-holds')).toContainText('must then be entered again')
+  await expect(card.getByTestId('watson-edit')).toHaveCount(0)
+  await expect(card.getByTestId('watson-dryrun')).toHaveCount(0)
+  expect(await page.content()).not.toContain('not-the-password')
+  expect((await (await request.get('/api/v1/hosts')).json()).hosts).toContainEqual(expect.objectContaining({ name, state: 'pending' }))
+  const failed = await approveCard(page, summary, 'failed')
+  await expect(failed).toContainText("refused admin's password")
+
+  // Again, from its row, with the right one. The panel came up over the
+  // page: a reload docks it again.
+  await page.goto('/#/nodes?role=host')
+  await page.reload()
+  await page.locator(`[data-node="${name}"]`).click()
+  await page.getByTestId('host-next-step').click()
+  await expect(dialog).toHaveAttribute('data-step', 'pair')
+  await dialog.getByTestId('host-cred-user').fill('admin')
   await dialog.getByTestId('host-cred-password').fill('host-password')
   await dialog.getByTestId('host-pair').click()
-  await expect(dialog.getByTestId('host-done')).toHaveText(`${name} is paired. Automation reaches it as a node, as root.`)
-  await dialog.getByTestId('host-close').click()
   await expect(dialog).toHaveCount(0)
+  const paired = await approveCard(page, summary)
+  await expect(paired).toContainText(`${name}: paired; the console logs in as root`)
+  expect(await page.content()).not.toContain('host-password')
 
   // On the Nodes tab, tagged a host, with Hosts among the roles.
   await page.goto('/#/nodes?role=host')
+  await page.reload()
   const row = page.locator(`[data-node="${name}"]`)
   await expect(row).toBeVisible()
   await expect(row.locator('.rk-role')).toHaveText('host')
   await expect(page.getByRole('group', { name: 'Show nodes by role' }).getByRole('button', { name: /Hosts/ })).toHaveAttribute('aria-pressed', 'true')
 
-  // Automation sees it paired, and its facts are read over SSH.
+  // Automation sees it paired.
   const fleets = await (await request.get('/api/v1/automation/fleets')).json()
   const all = fleets.fleets.at(-1)
   expect(all.nodes).toContainEqual(expect.objectContaining({ name, host: true, paired: true, loginUser: 'root' }))
-  const facts = await request.post('/api/v1/automation/facts', { data: { nodes: [name] }, headers: SAME })
-  expect(facts.status()).toBe(200)
-  expect((await facts.json()).nodes[0].facts['os.family']).toBe('debian')
+
+  // Its facts are read over SSH once their card, which shows the script,
+  // is approved.
+  await row.click()
+  await expect(page.getByTestId('node-facts')).not.toContainText('debian')
+  await page.getByTestId('node-facts-refresh').click()
+  const facts = askedCard(page, `read the facts of ${name}`)
+  await expect(facts.getByTestId('watson-object')).toContainText('The script it runs', { timeout: 15_000 })
+  await expect(page.getByTestId('node-facts-refresh')).toHaveText('Waiting in Watson…')
+  await approveCard(page, `read the facts of ${name}`)
+  await expect(page.getByTestId('node-facts')).toContainText('debian')
+  await expect(page.getByTestId('node-facts-refresh')).toHaveText('Refresh')
+  await page.goto('/#/nodes?role=host')
+  await page.reload()
 
   // Its details, then Remove, with the cleanup command shown first.
-  await row.click()
   const panel = page.getByTestId('node-panel')
+  await row.click()
   await expect(panel).toHaveAttribute('data-host', 'true')
   await expect(panel.getByTestId('node-status')).toContainText('Paired')
   await expect(panel.getByTestId('host-connection')).toContainText(`127.0.0.1:${port}`)

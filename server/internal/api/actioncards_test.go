@@ -34,6 +34,7 @@ type cardEnv struct {
 	watson *watson.Service
 	url    string
 	sim    string
+	opts   *Options
 }
 
 func cardSetup(t *testing.T, env string, deny map[string]bool, mods ...func(*Options)) *cardEnv {
@@ -51,7 +52,8 @@ func cardSetup(t *testing.T, env string, deny map[string]bool, mods ...func(*Opt
 			ApproveAllMax: func(c watson.Cluster) time.Duration {
 				return time.Duration(o.Settings.Current().WatsonOrDefault().ApproveAllMinutes) * time.Minute
 			}})
-		o.Watson = e.watson
+		o.Watson, o.ProxyToken = e.watson, "s3cret"
+		e.opts = o
 	}}, mods...)...)
 	e.srv, e.ops, e.m, e.audit, e.src, e.url = srv, ops, m, aud, src, srv.URL+"/api/v1"
 	local = src

@@ -1,27 +1,23 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
-
-	"k8s.io/client-go/rest"
 
 	"github.com/ucesys/221b/server/internal/automation"
 	"github.com/ucesys/221b/server/internal/clusters"
 	"github.com/ucesys/221b/server/internal/kv"
 	"github.com/ucesys/221b/server/internal/nodessh"
 	"github.com/ucesys/221b/server/internal/sessions"
-	"github.com/ucesys/221b/server/internal/sim"
 	tb "github.com/ucesys/221b/server/internal/toolbox"
-	"github.com/ucesys/221b/server/internal/watson"
 )
 
 const (
@@ -29,54 +25,105 @@ const (
 	apiSudoPassword = "Sudo-Pw-0815-hosts"
 )
 
-// pairSpy is the console's SSH service, but for the pairing session: it
-// keeps what credential arrived and fails as a host whose sudo refused.
+// pairSpy is the console's SSH service, but for what contacts a host: it
+// keeps each call, and answers it as fail says, or as paired.
 type pairSpy struct {
 	*nodessh.Service
-	got  nodessh.Credential
+	mu    sync.Mutex
+	calls []string
+	// got is the last credential's values as they came, and held the
+	// credential itself, to see it cleared.
+	got  []string
 	held *nodessh.Credential
+	fail func(ctx context.Context, name string, cred *nodessh.Credential) error
 }
 
-func (p *pairSpy) PairHost(_ context.Context, _, _ string, cred *nodessh.Credential, _ string) (nodessh.Host, []string, error) {
-	p.got, p.held = *cred, cred
-	cred.Wipe()
-	return nodessh.Host{}, []string{"read ••••••"}, errors.New("sudo refused the password: check the sudo password, or run the setup command yourself")
+func (p *pairSpy) called(what string, cred *nodessh.Credential) func(context.Context, string, *nodessh.Credential) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.calls = append(p.calls, what)
+	if cred != nil {
+		p.got, p.held = []string{cred.User, string([]byte(cred.Password)), string([]byte(cred.SudoPassword)), string([]byte(cred.PrivateKey))}, cred
+	}
+	return p.fail
+}
+
+func (p *pairSpy) all() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.calls)
+}
+
+func (p *pairSpy) failing(f func(ctx context.Context, name string, cred *nodessh.Credential) error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.fail, p.calls = f, nil
+}
+
+func (p *pairSpy) PairHost(ctx context.Context, _ string, t nodessh.Target, cred *nodessh.Credential, by string) (nodessh.Host, []string, error) {
+	if fail := p.called(fmt.Sprintf("pair %s %s:%d %s %s by %s", t.Name, t.Address, t.Port, t.LoginUser, t.Fingerprint, by), cred); fail != nil {
+		if err := fail(ctx, t.Name, cred); err != nil {
+			return nodessh.Host{}, []string{"read ••••••"}, err
+		}
+	}
+	return nodessh.Host{Name: t.Name, LoginUser: t.LoginUser, State: nodessh.HostPaired}, []string{"paired"}, nil
+}
+
+func (p *pairSpy) CheckHost(ctx context.Context, _ string, t nodessh.Target, by string) (nodessh.Host, error) {
+	if fail := p.called(fmt.Sprintf("check %s %s:%d by %s", t.Name, t.Address, t.Port, by), nil); fail != nil {
+		if err := fail(ctx, t.Name, nil); err != nil {
+			return nodessh.Host{}, err
+		}
+	}
+	return nodessh.Host{Name: t.Name + "-own-name", LoginUser: t.LoginUser, State: nodessh.HostPaired}, nil
 }
 
 type hostsEnv struct {
-	srv   *httptest.Server
-	c     *http.Client
-	spy   *pairSpy
-	audit *lockedBuffer
-	log   *bytes.Buffer
+	*cardEnv
+	c   *http.Client
+	spy *pairSpy
+	kv  *kv.Memory
 }
 
-func hostsSetup(t *testing.T, who string) hostsEnv {
+func hostsSetup(t *testing.T, who string, env ...string) hostsEnv {
 	t.Helper()
-	s := sim.New(sim.Options{Nodes: 6, Pods: 60, Seed: 7})
-	simSrv := httptest.NewServer(s)
-	t.Cleanup(simSrv.Close)
 	cfg := tb.Default()
 	cfg.SSH.Enabled = true
 	b := &kv.Memory{}
 	svc := nodessh.New(nodessh.Options{CA: nodessh.NewCA(nil), Pairings: nodessh.NewPairings(b), Hosts: nodessh.NewHosts(b), IsNode: func(_, name string) bool { return name == "n1" || name == "n2" }})
 	spy := &pairSpy{Service: svc}
 	st := automation.NewStore(&kv.Memory{}, nil)
-	var log bytes.Buffer
-	srv, c, m, auditOut, local, store := multiSetupWith(t, who, nil, func(o *Options) {
-		o.Logger = slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug}))
-		o.Watson = watson.New(watson.Options{Audit: o.Audit, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	in := clusters.EnvOther
+	if len(env) > 0 {
+		in = env[0]
+	}
+	e := cardSetup(t, in, nil, func(o *Options) {
 		o.Automation, o.AutomationStore = automation.NewEngine(automation.Options{Store: st, Exec: noExec{}}), st
 		o.Sessions = sessions.New(sessions.Options{Config: cfg, Audit: o.Audit, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 		o.SSH, o.Hosts = svc, spy
 		// The hosts' storage, for a backup.
 		o.KV = b
 	})
-	local.restCfg = &rest.Config{Host: simSrv.URL}
-	if err := m.SetLocal(context.Background(), clusters.Spec{Name: "Here", Env: clusters.EnvOther, Mode: clusters.ModeWrite}, local, store); err != nil {
-		t.Fatal(err)
+	c := e.ops
+	if who != "ops@corp.example" {
+		c = signIn(t, e.srv, who)
 	}
-	return hostsEnv{srv: srv, c: c, spy: spy, audit: auditOut, log: &log}
+	return hostsEnv{cardEnv: e, c: c, spy: spy, kv: b}
+}
+
+// trusted restores a host whose key is pinned, as one read and trusted.
+func (e hostsEnv) trusted(t *testing.T, names ...string) string {
+	t.Helper()
+	key := hostKeyLine(t)
+	fp := ""
+	for i, name := range names {
+		h, err := e.spy.RestoreHost(context.Background(), nodessh.Host{Cluster: clusters.LocalID, Name: name, Address: fmt.Sprintf("10.0.0.%d", 9+i), Port: 22, LoginUser: "root", HostKey: key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fp = h.Fingerprint
+	}
+	return fp
 }
 
 func (e hostsEnv) do(t *testing.T, method, path, body string) (int, string) {
@@ -94,6 +141,7 @@ func TestHostsAreASuperAdminsAlone(t *testing.T) {
 		{"POST", "/api/v1/hosts/backup-1/scan", "{}"},
 		{"POST", "/api/v1/hosts/backup-1/trust", `{"fingerprint":"SHA256:x"}`},
 		{"POST", "/api/v1/hosts/backup-1/pair", `{"user":"admin","password":"` + apiBootPassword + `"}`},
+		{"POST", "/api/v1/hosts/pair", `{"hosts":["backup-1"],"user":"admin","password":"` + apiBootPassword + `"}`},
 		{"POST", "/api/v1/hosts/backup-1/check", "{}"},
 		{"GET", "/api/v1/hosts/backup-1/setup", ""},
 		{"GET", "/api/v1/hosts/backup-1/cleanup", ""},
@@ -103,8 +151,8 @@ func TestHostsAreASuperAdminsAlone(t *testing.T) {
 			t.Errorf("%s %s answered %d for someone who is not a SuperAdmin", c.method, c.path, code)
 		}
 	}
-	if e.spy.got.User != "" {
-		t.Fatal("a credential reached the pairing")
+	if len(e.spy.all()) != 0 || e.watson.Held() != 0 {
+		t.Fatal("a credential went further")
 	}
 }
 
@@ -157,53 +205,6 @@ func TestAHostIsAddedAndAutomationSeesIt(t *testing.T) {
 	}
 	if code, body = e.do(t, "GET", "/api/v1/hosts", ""); !strings.Contains(body, `"hosts":[]`) {
 		t.Fatalf("still listed: %d %s", code, body)
-	}
-}
-
-// The bootstrap credential goes to the pairing as given, and nowhere
-// else: not into the answer, the audit log or the server's log, not even
-// when the request is not valid.
-func TestTheBootstrapCredentialGoesToThePairingAlone(t *testing.T) {
-	e := hostsSetup(t, "ops@corp.example")
-	if code, body := e.do(t, "POST", "/api/v1/hosts", `{"name":"backup-1","address":"10.0.0.9"}`); code != http.StatusCreated {
-		t.Fatalf("added: %d %s", code, body)
-	}
-	var answers []string
-	for _, bad := range []string{
-		`{"user":"admin","password":"` + apiBootPassword + `"`,
-		`{"user":"admin","pasword":"` + apiBootPassword + `"}`,
-		`{"user":"admin","password":` + apiBootPassword + `}`,
-		`["` + apiBootPassword + `"]`,
-	} {
-		code, body := e.do(t, "POST", "/api/v1/hosts/backup-1/pair", bad)
-		if code != http.StatusBadRequest {
-			t.Fatalf("%s: %d %s", bad, code, body)
-		}
-		answers = append(answers, body)
-	}
-	if e.spy.got.User != "" {
-		t.Fatal("a request that is not valid reached the pairing")
-	}
-	code, body := e.do(t, "POST", "/api/v1/hosts/backup-1/pair", `{"user":"admin","password":"`+apiBootPassword+`","sudoPassword":"`+apiSudoPassword+`"}`)
-	answers = append(answers, body)
-	if code != http.StatusBadGateway || !strings.Contains(body, "Sudo refused the password") || !strings.Contains(body, `"steps":["read ••••••"]`) {
-		t.Fatalf("the pairing: %d %s", code, body)
-	}
-	if e.spy.got.User != "admin" || e.spy.got.Password != apiBootPassword || e.spy.got.SudoPassword != apiSudoPassword {
-		t.Fatalf("the pairing got %q", e.spy.got.User)
-	}
-	if e.spy.held.Password != "" || e.spy.held.SudoPassword != "" {
-		t.Fatal("the credential was not wiped")
-	}
-	if !strings.Contains(e.audit.String(), `"action":"host.pair"`) || !strings.Contains(e.audit.String(), "with the account admin") {
-		t.Fatalf("the audit: %s", e.audit.String())
-	}
-	for _, s := range append(answers, e.audit.String(), e.log.String()) {
-		for _, v := range []string{apiBootPassword, apiSudoPassword} {
-			if strings.Contains(s, v) {
-				t.Fatalf("%q shows the credential: %s", v, s)
-			}
-		}
 	}
 }
 

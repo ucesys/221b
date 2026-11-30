@@ -81,10 +81,11 @@ const (
 	ActionAutomationRun     = "automation.run"
 	ActionAutomationCommand = "automation.command"
 	ActionAutomationConfig  = "automation.config"
-	// Hosts outside Kubernetes (Phase 12): added, their key trusted or
-	// trusted again, paired, removed. The bootstrap account is named; its
+	// Hosts outside Kubernetes (Phase 12): added, their key read, trusted
+	// or trusted again, paired, removed. The bootstrap account is named; its
 	// credential never is.
 	ActionHostAdd    = "host.add"
+	ActionHostScan   = "host.scan"
 	ActionHostTrust  = "host.trust"
 	ActionHostPair   = "host.pair"
 	ActionHostRemove = "host.remove"

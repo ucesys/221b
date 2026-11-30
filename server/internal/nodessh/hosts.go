@@ -68,6 +68,19 @@ type Host struct {
 	AutoName bool `json:"autoName,omitempty"`
 }
 
+// Target is a host as a pairing was asked for and approved: its address,
+// its login and the fingerprint of its pinned key. Nothing is sent to a
+// host that is not all of that any more (owner-45).
+type Target struct {
+	Name, Address, LoginUser, Fingerprint string
+	Port                                  int
+}
+
+// Target is the host as it is now.
+func (x Host) Target() Target {
+	return Target{Name: x.Name, Address: x.Address, Port: x.Port, LoginUser: x.LoginUser, Fingerprint: x.Fingerprint}
+}
+
 // Hosts keeps the hosts in the key-value storage, with the last list read
 // at hand for what cannot wait on a read: the view of the nodes, and the
 // engine asking what a target is.

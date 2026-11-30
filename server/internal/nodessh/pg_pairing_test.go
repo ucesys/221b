@@ -120,7 +120,7 @@ func TestAHostTakesAHostnameThatHasARowWithItsPairing(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(e.host.bin, "uname"), []byte("#!/bin/sh\necho db-primary\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	h, err = e.svc.CheckHost(ctx, "local", "127.0.0.1", "Pat")
+	h, err = e.svc.CheckHost(ctx, "local", e.target("127.0.0.1"), "Pat")
 	if err != nil || h.Name != "db-primary" || h.State != HostPaired {
 		t.Fatalf("after the check: %+v %v", h, err)
 	}

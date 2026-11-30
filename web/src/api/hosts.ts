@@ -1,11 +1,14 @@
 import { unauthorized } from './auth'
+import type { WatsonItem } from './watson'
 import { apiPath } from '../lib/router'
 
 /**
  * Hosts outside Kubernetes (Phase 12, docs/automation.md): machines the
  * console reaches by SSH and Automation treats as nodes once paired. Every
  * call is a SuperAdmin's. The server never answers a host key, only its
- * fingerprint, and never keeps the credential a pairing is given.
+ * fingerprint. Pairing is asked of Watson and waits for its approval
+ * (owner-45): the credential it is given waits with its card, in the
+ * server's memory alone.
  */
 
 export interface Host {
@@ -47,15 +50,6 @@ export interface Credential {
   sudoPassword?: string
 }
 
-/** A failure that carries the setup's own lines. */
-export class PairError extends Error {
-  steps: string[]
-  constructor(msg: string, steps: string[]) {
-    super(msg)
-    this.steps = steps
-  }
-}
-
 async function call<T>(url: string, init: RequestInit = {}): Promise<T> {
   let res: Response
   const headers: Record<string, string> = { Accept: 'application/json' }
@@ -68,15 +62,13 @@ async function call<T>(url: string, init: RequestInit = {}): Promise<T> {
   if (!res.ok) {
     if (unauthorized(res)) throw new Error('Your session has ended; sign in again.')
     let msg = `The server answered ${res.status}.`
-    let steps: string[] = []
     try {
-      const body = (await res.json()) as { error?: string; steps?: string[] }
+      const body = (await res.json()) as { error?: string }
       if (body.error) msg = body.error
-      steps = body.steps ?? []
     } catch {
       // Not JSON: keep the status.
     }
-    throw new PairError(msg, steps)
+    throw new Error(msg)
   }
   return (await res.json()) as T
 }
@@ -89,10 +81,15 @@ export const fetchHosts = (cluster: string) => call<HostList>(apiPath('hosts', c
 export const addHost = (cluster: string, h: { name: string; address: string; port: number; loginUser: string }) => call<Host>(apiPath('hosts', cluster), post(h))
 export const scanHost = (cluster: string, name: string) => call<KeyOffer>(hostPath(cluster, name, '/scan'), post({}))
 export const trustHost = (cluster: string, name: string, fingerprint: string) => call<Host>(hostPath(cluster, name, '/trust'), post({ fingerprint }))
-export const pairHost = (cluster: string, name: string, cred: Credential) => call<{ host: Host; steps: string[] }>(hostPath(cluster, name, '/pair'), post(cred))
+/**
+ * Asks Watson to pair hosts whose keys are trusted, with one credential
+ * used once on each, or with none once their setup command was run on them
+ * by hand: one card for them all. Nothing is sent to a host before it is
+ * approved, and each host's result is on it.
+ */
+export const pairHosts = (cluster: string, hosts: string[], cred: Credential | null) => call<WatsonItem>(apiPath('hosts/pair', cluster), post(cred ? { hosts, ...cred } : { hosts, setup: true }))
 export const setupCommand = (cluster: string, name: string) => call<{ command: string }>(hostPath(cluster, name, '/setup'))
 export const cleanupCommand = (cluster: string, name: string) => call<{ command: string }>(hostPath(cluster, name, '/cleanup'))
-export const checkHost = (cluster: string, name: string) => call<Host>(hostPath(cluster, name, '/check'), post({}))
 export const removeHost = (cluster: string, name: string) => call<{ cleanup: string }>(hostPath(cluster, name), { method: 'DELETE' })
 
 // A host's name is a node's: as nodessh's hostNameRE.

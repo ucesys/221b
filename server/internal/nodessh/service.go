@@ -167,7 +167,7 @@ func (s *Service) Dial(ctx context.Context, cluster, node string, owner sessions
 	if who == "" {
 		who = "console"
 	}
-	c, p, hostPort, err := s.connect(ctx, cluster, node, who+" via 221B session "+session)
+	c, p, hostPort, err := s.connect(ctx, cluster, node, who+" via 221B session "+session, false)
 	if err != nil {
 		return nil, "", err
 	}
@@ -179,8 +179,10 @@ func (s *Service) Dial(ctx context.Context, cluster, node string, owner sessions
 // connect opens an SSH connection to a paired node with a certificate
 // whose key ID is keyID: the pairing's login user and port, the pinned
 // host keys. A host is reached at its own address, and not at all while
-// it shows another key than the pinned one.
-func (s *Service) connect(ctx context.Context, cluster, node, keyID string) (*ssh.Client, Pairing, string, error) {
+// it shows another key than the pinned one, nor, but for pairing itself,
+// while its pairing is not approved: one whose key changed and was trusted
+// again is paired again first (owner-45).
+func (s *Service) connect(ctx context.Context, cluster, node, keyID string, pairing bool) (*ssh.Client, Pairing, string, error) {
 	p, ok, err := s.opts.Pairings.Get(ctx, cluster, node)
 	if err != nil {
 		return nil, p, "", fmt.Errorf("reading the pairings: %w", err)
@@ -197,6 +199,9 @@ func (s *Service) connect(ctx context.Context, cluster, node, keyID string) (*ss
 	}
 	if isHost && host.Mismatch != "" {
 		return nil, p, "", hostKeyChanged(node)
+	}
+	if isHost && host.State != HostPaired && !pairing {
+		return nil, p, "", fmt.Errorf("host %s is not paired for SSH, or another key was trusted for it since: pair it from the Nodes tab", node)
 	}
 	// Reading the key, never making one: a new authority cannot make a
 	// pairing work, and once made it keeps the backup's key from being put
@@ -329,7 +334,12 @@ var ErrUnreachable = errors.New("unreachable")
 // connect wraps ErrUnreachable; a connection lost while the command runs
 // is an error with exit -1.
 func (s *Service) Exec(ctx context.Context, cluster, node, keyID, command string, asNobody bool, stdin io.Reader, out io.Writer) (int, error) {
-	c, p, _, err := s.connect(ctx, cluster, node, keyID)
+	return s.exec(ctx, cluster, node, keyID, command, asNobody, stdin, out, false)
+}
+
+// exec is Exec; pairing is the login that checks a pairing being made.
+func (s *Service) exec(ctx context.Context, cluster, node, keyID, command string, asNobody bool, stdin io.Reader, out io.Writer, pairing bool) (int, error) {
+	c, p, _, err := s.connect(ctx, cluster, node, keyID, pairing)
 	if err != nil {
 		return -1, fmt.Errorf("%w: %w", ErrUnreachable, err)
 	}

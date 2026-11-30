@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { addHost, checkHost, fetchHosts, PairError, pairHost, parseHosts, scanHost, setupCommand, trustHost, type Credential, type KeyOffer } from '../api/hosts'
+import { addHost, fetchHosts, pairHosts, parseHosts, scanHost, setupCommand, trustHost, type Credential, type KeyOffer } from '../api/hosts'
 import { copyText } from '../lib/clipboard'
 import { trapTab } from '../lib/focus'
 import { layer } from '../lib/layer'
 import { CopyIcon } from './Icons'
+import { useWatsonApi } from './Watson'
 
-export type HostStep = 'details' | 'key' | 'pair' | 'done'
+export type HostStep = 'details' | 'key' | 'pair'
 
 interface Props {
   cluster: string
@@ -76,7 +77,7 @@ function Command({ text, testId }: { text: string; testId: string }) {
   )
 }
 
-/** One host of the dialog, and how it fares: its key read and trusted, then paired. */
+/** One host of the dialog, and how it fares: its key read and trusted. */
 interface Row {
   name: string
   address: string
@@ -86,12 +87,7 @@ interface Row {
   /** Its key is to be trusted: the SuperAdmin compared it. */
   tick?: boolean
   trusted?: boolean
-  /** The login user, once paired. */
-  paired?: string
-  /** The name it was added under, its address, when it took its hostname on pairing. */
-  was?: string
   error?: string
-  steps?: string[]
 }
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -100,12 +96,15 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
  * Adds hosts outside Kubernetes (Phase 12), one or many at once (asked
  * November 5, 2026), or takes one further: their details, then each
  * host's key, read with no sign-in and trusted only once the SuperAdmin
- * compared the fingerprint on the host, then the pairing, with one
- * credential used once per host or with a setup command run by hand on
- * each. A credential leaves the page with the requests and its fields
- * are emptied at once, whatever the answers.
+ * compared the fingerprint on the host, then the pairing, asked of Watson
+ * (owner-45): one card for them all, with one credential used once per
+ * host or with a setup command run by hand on each. A credential leaves
+ * the page with the request and its fields are emptied at once, whatever
+ * the answer; the dialog closes once the card is in Watson, which shows
+ * how each host fared.
  */
 export function HostDialog({ cluster, host, start, onClose, onDone }: Props) {
+  const watson = useWatsonApi()
   const first: HostStep = start ?? (host ? 'key' : 'details')
   const [step, setStep] = useState<HostStep>(first)
   const [list, setList] = useState('')
@@ -116,7 +115,6 @@ export function HostDialog({ cluster, host, start, onClose, onDone }: Props) {
   const [off, setOff] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [steps, setSteps] = useState<string[]>([])
   const [mode, setMode] = useState<'credential' | 'command'>('credential')
   const [user, setUser] = useState('')
   const [how, setHow] = useState<'password' | 'key'>('password')
@@ -125,7 +123,6 @@ export function HostDialog({ cluster, host, start, onClose, onDone }: Props) {
   const [passphrase, setPassphrase] = useState('')
   const [sudoPassword, setSudoPassword] = useState('')
   const [command, setCommand] = useState('')
-  const [done, setDone] = useState('')
   const box = useRef<HTMLElement>(null)
   const one = rows.length === 1
   const patch = (name: string, p: Partial<Row>) => setRows((rs) => rs.map((r) => (r.name === name ? { ...r, ...p } : r)))
@@ -144,13 +141,9 @@ export function HostDialog({ cluster, host, start, onClose, onDone }: Props) {
     box.current?.querySelector<HTMLElement>('input, textarea, button[data-first]')?.focus()
   }, [step])
 
-  const fail = (e: unknown) => {
-    setError(errText(e))
-    setSteps(e instanceof PairError ? e.steps : [])
-  }
+  const fail = (e: unknown) => setError(errText(e))
   const go = (next: HostStep) => {
     setError('')
-    setSteps([])
     setStep(next)
   }
 
@@ -229,8 +222,9 @@ export function HostDialog({ cluster, host, start, onClose, onDone }: Props) {
     go('key')
   }
   const ticked = rows.filter((r) => r.offer && !r.trusted && (one || r.tick))
-  // Hosts added here pair as soon as their keys are trusted, with the
-  // credential given with them; one opened from its row pairs on the next step.
+  // For hosts added here the pairing is asked for as soon as their keys are
+  // trusted, with the credential given with them; for one opened from its
+  // row, on the next step.
   const upFront = !host && mode === 'credential'
   const trust = async () => {
     if (!ticked.length) return
@@ -250,45 +244,29 @@ export function HostDialog({ cluster, host, start, onClose, onDone }: Props) {
     setBusy(false)
     if (!now.length) return
     go('pair')
-    if (upFront && !credProblem) pairWith(now, [...ready, ...now])
+    if (upFront && !credProblem) pairWith([...ready, ...now])
   }
 
-  const finish = (paired: Row[], as: string) => {
-    const left = rows.length - paired.length
-    setDone(
-      one
-        ? `${paired[0]!.name} is paired${paired[0]!.was ? `, named after its hostname (added as ${paired[0]!.was})` : ''}. Automation reaches it as a node, as ${as}.`
-        : `${paired.length} of ${rows.length} hosts are paired. Automation reaches them as nodes, as ${as}.${left ? ` ${left} wait${left === 1 ? 's' : ''} in ${left === 1 ? 'its row' : 'their rows'} on the Nodes tab, to take further from there.` : ''}`,
-    )
-    go('done')
-  }
-  // Pairs, or checks, each host trusted and not paired yet; a failure
-  // stays in its row, to try again.
-  const each = async (todo: Row[], total: Row[], act: (r: Row) => Promise<{ name: string; loginUser: string; steps?: string[] }>) => {
+  // Asks Watson to pair the hosts whose keys are trusted, and leaves the
+  // rest to its card.
+  const ask = (todo: Row[], cred: Credential | null) => {
     setBusy(true)
     setError('')
-    setSteps([])
-    let all = total.filter((r) => r.paired)
-    let as = all[0]?.paired ?? ''
-    for (const r of todo) {
-      try {
-        const res = await act(r)
-        // A host added under its address takes its hostname as it pairs.
-        const was = res.name !== r.name ? r.name : undefined
-        patch(r.name, { name: res.name, was, paired: res.loginUser, steps: res.steps, error: undefined })
-        all = [...all, { ...r, name: res.name, was, paired: res.loginUser }]
-        as = res.loginUser
-      } catch (e) {
-        patch(r.name, { error: errText(e), steps: e instanceof PairError ? e.steps : [] })
-        if (one) fail(e)
-      }
-    }
-    setBusy(false)
-    if (all.length === total.length) finish(all, as)
+    pairHosts(
+      cluster,
+      todo.map((r) => r.name),
+      cred,
+    )
+      .then((it) => {
+        const left = rows.length - todo.length
+        onClose()
+        watson.asked?.(it, true)
+        if (left) onDone?.(`The card is in Watson. ${left} of ${rows.length} hosts ${left === 1 ? 'waits for its key to be trusted, in its row' : 'wait for their keys to be trusted, in their rows'} on the Nodes tab.`)
+      })
+      .catch(fail)
+      .finally(() => setBusy(false))
   }
-  const unpaired = ready.filter((r) => !r.paired)
-  // Pairs todo, of the trusted hosts total, with the credential in the fields.
-  const pairWith = (todo: Row[], total: Row[]) => {
+  const pairWith = (todo: Row[]) => {
     if (credProblem) return
     const cred: Credential = { user: user.trim() }
     if (how === 'password') cred.password = password
@@ -297,27 +275,14 @@ export function HostDialog({ cluster, host, start, onClose, onDone }: Props) {
       if (passphrase) cred.passphrase = passphrase
     }
     if (sudoPassword) cred.sudoPassword = sudoPassword
-    // Out of the page at once: the requests carry it, nothing else.
+    // Out of the page at once: the request carries it, nothing else.
     setPassword('')
     setPrivateKey('')
     setPassphrase('')
     setSudoPassword('')
-    void each(todo, total, async (r) => {
-      const res = await pairHost(cluster, r.name, { ...cred })
-      return { name: res.host.name, loginUser: res.host.loginUser, steps: res.steps }
-    })
+    ask(todo, cred)
   }
-  const pair = () => pairWith(unpaired, ready)
-  const check = () =>
-    void each(unpaired, ready, async (r) => {
-      const h = await checkHost(cluster, r.name)
-      return { name: h.name, loginUser: h.loginUser }
-    })
-  const close = () => {
-    if (step === 'done') onDone?.(done)
-    else if (rows.some((r) => r.paired)) onDone?.(`${rows.filter((r) => r.paired).length} of ${rows.length} hosts are paired; the others wait in their rows on the Nodes tab.`)
-    onClose()
-  }
+  const close = onClose
 
   // How to pair, and the credential's fields: with the details for hosts
   // added here, on the pair step for one from its row or to try again.
@@ -336,8 +301,8 @@ export function HostDialog({ cluster, host, start, onClose, onDone }: Props) {
   const credFields = (
     <>
       <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg2)' }} data-testid="host-cred-intro">
-        Provide an account with sudo or root.{single ? '' : ' It must work on every host.'} The console will sign in once{single ? '' : ' on each host'}, run the pairing as root and then log in with its own certificate. The credentials are
-        not kept, logged or shown anywhere.
+        Provide an account with sudo or root.{single ? '' : ' It must work on every host.'} Once the pairing is approved in Watson, the console will sign in once{single ? '' : ' on each host'}, run the pairing as root and then log in with
+        its own certificate. Until then the credentials are kept in the server’s memory alone. They are not stored, logged or shown anywhere.
       </p>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 12 }}>
         <Field label="Account">
@@ -410,13 +375,6 @@ export function HostDialog({ cluster, host, start, onClose, onDone }: Props) {
     r.error && (
       <span className="rk-t" data-tone="err" style={{ flexBasis: '100%' }} data-testid="host-row-error">
         {r.error}
-        {r.steps && r.steps.length > 0 && (
-          <ul style={{ margin: '4px 0 0', paddingLeft: 18, fontSize: 11.5, color: 'var(--fg2)' }} aria-label={`What the setup said on ${r.name}`}>
-            {r.steps.map((s, i) => (
-              <li key={i}>{s}</li>
-            ))}
-          </ul>
-        )}
       </span>
     )
   return createPortal(
@@ -440,15 +398,13 @@ export function HostDialog({ cluster, host, start, onClose, onDone }: Props) {
         style={{ position: 'relative', width: 'min(620px, 100%)', maxHeight: '100%', overflow: 'auto', padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: 14, boxShadow: 'var(--shadow)', overflowWrap: 'anywhere' }}
       >
         <h2 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>{title}</h2>
-        {step !== 'done' && (
-          <ol aria-label="Steps" style={{ display: 'flex', gap: 14, margin: 0, padding: 0, listStyle: 'none', fontSize: 12 }}>
-            {STEPS.map(([id, label], i) => (
-              <li key={id} aria-current={step === id ? 'step' : undefined} style={{ color: step === id ? 'var(--fg)' : 'var(--fg3)', fontWeight: step === id ? 600 : 400 }}>
-                {i + 1}. {label}
-              </li>
-            ))}
-          </ol>
-        )}
+        <ol aria-label="Steps" style={{ display: 'flex', gap: 14, margin: 0, padding: 0, listStyle: 'none', fontSize: 12 }}>
+          {STEPS.map(([id, label], i) => (
+            <li key={id} aria-current={step === id ? 'step' : undefined} style={{ color: step === id ? 'var(--fg)' : 'var(--fg3)', fontWeight: step === id ? 600 : 400 }}>
+              {i + 1}. {label}
+            </li>
+          ))}
+        </ol>
         {off && (
           <p className="rk-t" data-tone="err" role="alert" style={{ margin: 0, fontSize: 12.5 }} data-testid="host-off">
             {off}
@@ -514,7 +470,7 @@ export function HostDialog({ cluster, host, start, onClose, onDone }: Props) {
                 <>The console read the host key of each host, without signing in. Untick any you do not expect.</>
               )}{' '}
               Trusting {one ? 'it pins it' : 'them pins them'}: from then on a host that shows another key is refused until a SuperAdmin trusts it again. Nothing is sent to a host before
-              {upFront ? ', and then the account you gave pairs each in turn' : ''}.
+              {upFront ? ', nor before the pairing, which is then asked of Watson, is approved there' : ', nor before its pairing is approved in Watson'}.
             </p>
             {keyCommand && (
               <details style={{ fontSize: 12, color: 'var(--fg2)' }} data-testid="host-compare">
@@ -557,12 +513,14 @@ export function HostDialog({ cluster, host, start, onClose, onDone }: Props) {
           <>
             {!one && (
               <>
-                <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg2)' }}>Each host whose key you trusted is paired in turn; one that fails keeps its reason in its row, to try again with another account.</p>
+                <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg2)' }}>
+                  Each host whose key you trusted is on one card in Watson, and is paired in turn once it is approved. The card shows how each fared; one that fails can be paired again from its row.
+                </p>
                 {rowList((r) => (
                   <>
                     {who(r)}
-                    <span className="rk-t" data-tone={r.paired ? 'ok' : undefined} style={{ fontSize: 12, color: r.paired ? undefined : 'var(--fg3)' }} data-testid="host-row-state">
-                      {r.paired ? `paired, as ${r.paired}${r.was ? `; named after its hostname, added as ${r.was}` : ''}` : r.trusted ? 'to pair' : 'key not trusted: left pending'}
+                    <span style={{ fontSize: 12, color: 'var(--fg3)' }} data-testid="host-row-state">
+                      {r.trusted ? 'to pair' : 'key not trusted: left pending'}
                     </span>
                     {rowError(r)}
                   </>
@@ -571,33 +529,16 @@ export function HostDialog({ cluster, host, start, onClose, onDone }: Props) {
             )}
             {modeSwitch}
             {mode === 'credential' ? (
-              (host || (unpaired.length > 0 && !busy)) && credFields
+              credFields
             ) : (
               <>
                 <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg2)' }}>
                   Run this on {one ? 'the host' : 'each host'} as root, or as an account that may use sudo. It makes the login user if missing, writes the console's public key to /etc/ssh/221b, sets TrustedUserCAKeys and
-                  AuthorizedPrincipalsFile, and reloads sshd. Then check the connection.
+                  AuthorizedPrincipalsFile, and reloads sshd. Then ask Watson to test the connection: once approved there, the console logs in with its certificate, and {one ? 'the host' : 'each host'} is paired.
                 </p>
                 {command ? <Command text={command} testId="host-setup-command" /> : <span style={{ fontSize: 12, color: 'var(--fg3)' }}>Making the command…</span>}
               </>
             )}
-          </>
-        )}
-
-        {step === 'done' && (
-          <>
-            <p className="rk-t" data-tone="ok" style={{ margin: 0, fontSize: 13 }} data-testid="host-done">
-              {done}
-            </p>
-            {!one &&
-              rowList((r) => (
-                <>
-                  {who(r)}
-                  <span style={{ fontSize: 12, color: 'var(--fg3)' }} data-testid="host-row-state">
-                    {r.paired ? `paired, as ${r.paired}${r.was ? `; named after its hostname, added as ${r.was}` : ''}` : 'pending'}
-                  </span>
-                </>
-              ))}
           </>
         )}
 
@@ -606,14 +547,6 @@ export function HostDialog({ cluster, host, start, onClose, onDone }: Props) {
             {error}
           </p>
         )}
-        {steps.length > 0 && (
-          <ul style={{ margin: 0, paddingLeft: 18, fontSize: 11.5, color: 'var(--fg2)' }} aria-label="What the setup said" data-testid="host-steps">
-            {steps.map((s, i) => (
-              <li key={i}>{s}</li>
-            ))}
-          </ul>
-        )}
-
         <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           {step === 'details' && detailsProblem && list.trim() && (
             <span style={{ fontSize: 12, color: 'var(--fg3)', marginRight: 'auto' }} data-testid="host-problem">
@@ -621,7 +554,7 @@ export function HostDialog({ cluster, host, start, onClose, onDone }: Props) {
             </span>
           )}
           <button className="rk-btn" onClick={close} disabled={busy} data-testid="host-close">
-            {step === 'done' ? 'Close' : 'Cancel'}
+            Cancel
           </button>
           {step === 'details' && (
             <button className="rk-btn" data-on="true" onClick={() => void register()} disabled={busy || !!off || !!detailsProblem} aria-busy={busy} data-testid="host-next">
@@ -634,18 +567,26 @@ export function HostDialog({ cluster, host, start, onClose, onDone }: Props) {
                 Read again
               </button>
               <button className="rk-btn" data-on="true" onClick={() => void trust()} disabled={busy || reading || !ticked.length} aria-busy={busy} data-testid="host-trust">
-                {`Trust ${one ? 'this key' : `${ticked.length} key${ticked.length === 1 ? '' : 's'}`}${upFront ? ' and pair' : ''}`}
+                {`Trust ${one ? 'this key' : `${ticked.length} key${ticked.length === 1 ? '' : 's'}`}${upFront ? ' and send to Watson' : ''}`}
               </button>
             </>
           )}
-          {step === 'pair' && mode === 'credential' && (host || unpaired.length > 0) && (
-            <button className="rk-btn" data-on="true" onClick={pair} disabled={busy || !!credProblem || !unpaired.length} title={credProblem || undefined} aria-busy={busy} data-testid="host-pair">
-              {busy ? 'Pairing…' : one || unpaired.length === 1 ? 'Pair' : `Pair ${unpaired.length} hosts`}
+          {step === 'pair' && mode === 'credential' && (
+            <button className="rk-btn" data-on="true" onClick={() => pairWith(ready)} disabled={busy || !!credProblem || !ready.length} title={credProblem || undefined} aria-busy={busy} data-testid="host-pair">
+              {busy ? 'Sending…' : 'Send to Watson'}
             </button>
           )}
           {step === 'pair' && mode === 'command' && (
-            <button className="rk-btn" data-on="true" onClick={check} disabled={busy || !command || !unpaired.length} aria-busy={busy} data-testid="host-check">
-              {busy ? 'Testing…' : 'Test connection'}
+            <button
+              className="rk-btn"
+              data-on="true"
+              onClick={() => ask(ready, null)}
+              disabled={busy || !command || !ready.length}
+              aria-busy={busy}
+              title="Asks Watson to test the connection, and to pair once it works"
+              data-testid="host-check"
+            >
+              {busy ? 'Sending…' : 'Send to Watson'}
             </button>
           )}
         </div>
