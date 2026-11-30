@@ -4,22 +4,20 @@
 [![Latest release](https://img.shields.io/github/v/tag/ucesys/221b?sort=semver&label=release)](https://github.com/ucesys/221b/releases)
 [![License](https://img.shields.io/github/license/ucesys/221b)](LICENSE)
 
-If this saves you time, please star the repo. It helps others find it.
-
 A console for Kubernetes clusters with two assistants built in:
 
 - **Sherlock** answers questions about the cluster: why a pod is pending, what blocks a drain, who can read Secrets.
 - **Watson** runs `kubectl` and `helm` commands, and only after you approve each change. It shows their output the way a terminal would.
 
 <p align="center"><img src="docs/screenshots/home.png" alt="The 221B home page: every cluster's health and use at a glance" width="900"></p>
-
+<p align="center">⭐ If 221B saves you time, please <a href="https://github.com/ucesys/221b">star the repo</a>. It helps other Kubernetes teams find it.</p>
 ## Screenshots
 
 From the simulated cluster (`make screenshots`; the Screenshots workflow retakes them on a branch). Click one to see it full size.
 
 | | | |
 |---|---|---|
-| [![Home](docs/screenshots/home.png)](docs/screenshots/home.png)<br>**Home**: every cluster at a glance | [![Nodes](docs/screenshots/nodes.png)](docs/screenshots/nodes.png)<br>**Nodes**, live | [![Pod details](docs/screenshots/pod-details.png)](docs/screenshots/pod-details.png)<br>**Pod details** with events and logs |
+| [![Home](docs/screenshots/home.png)](docs/screenshots/home.png)<br>**Home**: every cluster at a glance  | [![Nodes](docs/screenshots/nodes.png)](docs/screenshots/nodes.png)<br>**Nodes**, live | [![Pod details](docs/screenshots/pod-details.png)](docs/screenshots/pod-details.png)<br>**Pod details** with events and logs |
 | [![Alerts](docs/screenshots/alerts.png)](docs/screenshots/alerts.png)<br>**Alerts**: active, acknowledged, resolved | [![Fleets](docs/screenshots/fleets.png)](docs/screenshots/fleets.png)<br>**Fleets** by labels and taints | [![Networks](docs/screenshots/networks.png)](docs/screenshots/networks.png)<br>**Networks**: a route traced to the pod |
 | [![Access](docs/screenshots/access.png)](docs/screenshots/access.png)<br>**Access**: who can do what | [![Policies](docs/screenshots/policies.png)](docs/screenshots/policies.png)<br>**Policies** and drainability | [![Helm](docs/screenshots/helm.png)](docs/screenshots/helm.png)<br>**Helm** releases |
 | [![Sherlock](docs/screenshots/sherlock.png)](docs/screenshots/sherlock.png)<br>**Sherlock** answers from live state | [![Watson](docs/screenshots/watson-approval.png)](docs/screenshots/watson-approval.png)<br>**Watson**: a change waits on its approval card | [![Add a cluster](docs/screenshots/add-cluster.png)](docs/screenshots/add-cluster.png)<br>**Add a cluster**, with the RBAC it needs |
@@ -412,6 +410,8 @@ The prototype's sample cluster, `lakehouse-prod`, runs Dremio, Nessie, MinIO, Su
 ## Releases and contributing
 
 Releases follow semantic versions; what each one changed is in [CHANGELOG.md](CHANGELOG.md), and [docs/releasing.md](docs/releasing.md) says how one is cut. To contribute, read [CONTRIBUTING.md](CONTRIBUTING.md); report security problems as [SECURITY.md](SECURITY.md) says, never in a public issue.
+
+Using 221B? A ⭐ on GitHub helps more teams find it.
 
 ## License
 
