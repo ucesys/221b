@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { useDetails } from '../api/details'
 import { detailsPath, useStorageScope, type Seg, type StorageDetails, type StorageEvent, type StorageHop } from '../api/storage'
 import type { ClusterInfo } from '../api/types'
+import { EventType } from '../columns/cells'
 import { agoText } from '../lib/alerts'
 import { fmtAge, fmtMinutes, minutesSince, nWord } from '../lib/format'
 import { peekLink } from '../lib/peek'
@@ -131,6 +132,7 @@ export function EventsTable({ events, now }: { events: StorageEvent[]; now: numb
           <table className="rk-st-ev" aria-label="Events about this claim and its pods" data-testid="storage-events">
             <thead>
               <tr>
+                <th>Type</th>
                 <th>Reason</th>
                 <th>Message</th>
                 <th className="rk-r">Count</th>
@@ -142,6 +144,9 @@ export function EventsTable({ events, now }: { events: StorageEvent[]; now: numb
             <tbody>
               {shown.map((e, i) => (
                 <tr key={i} data-reason={e.reason}>
+                  <td>
+                    <EventType type={e.type} />
+                  </td>
                   <td>
                     <span className="rk-st-rsn" data-tone={e.tone === 'warn' ? undefined : e.tone}>
                       {e.reason}

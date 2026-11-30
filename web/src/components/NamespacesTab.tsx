@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import { useView } from '../api/live'
 import type { NamespaceRow, ObjectRow, ReleaseRow } from '../api/types'
-import { OBJECT_COLUMNS, objectLabel, objectTerms } from '../columns/objects'
+import { columnsFor, objectLabel, objectTerms, tableFor } from '../columns/objects'
 import { RELEASE_COLUMNS } from '../columns/releases'
 import { fmtAge, fmtTs, nWord } from '../lib/format'
 import { pluralKind } from '../lib/kinds'
@@ -100,9 +100,6 @@ function KindTable({
   selected,
   onOpen,
   onToast,
-  hidden,
-  setHidden,
-  defaults,
   search,
   extra,
 }: {
@@ -114,16 +111,24 @@ function KindTable({
   selected: string | null
   onOpen: (key: string) => void
   onToast: (msg: string) => void
-  hidden: Set<string>
-  setHidden: (h: Set<string>) => void
-  defaults: Set<string>
   search: ReactNode
   extra?: ReactNode
 }) {
   const [sort, setSort] = useState<SortState>({ col: 'name', dir: 'asc' })
   const plural = pluralKind(kind)
-  const sorted = useMemo(() => sortRows(rows, OBJECT_COLUMNS, sort, now), [rows, sort, now])
-  const cols = useMemo(() => OBJECT_COLUMNS.filter((c, i) => i === 0 || !hidden.has(c.id)), [hidden])
+  // The kind's own columns (owner-47, owner-49).
+  const all = columnsFor(kind)
+  // Events by type: the ones there, Warning first; a type Kubernetes adds later has a button too.
+  const [type, setType] = useState<string | null>(null)
+  const types = useMemo(() => {
+    const n = new Map<string, number>()
+    for (const r of rows) if (r.event) n.set(r.event.type, (n.get(r.event.type) ?? 0) + 1)
+    return [...n].sort(([a], [b]) => Number(b === 'Warning') - Number(a === 'Warning') || a.localeCompare(b))
+  }, [rows])
+  const wanted = type !== null && types.some(([t]) => t === type) ? type : null
+  const sorted = useMemo(() => sortRows(wanted === null ? rows : rows.filter((r) => r.event?.type === wanted), all, sort, now), [rows, wanted, all, sort, now])
+  // The Columns choice, kept with the shared table state: KindTable is mounted afresh for each kind.
+  const { hidden, setHidden, defaults, cols } = useTable<ObjectRow>({ id: tableFor(kind), columns: all, rows, terms: objectTerms, now, defaultSort: { col: 'name', dir: 'asc' }, drives: ['columns'] })
   const exportRows = (format: ExportFormat) => {
     const file = exportFileName(cluster, pluralKind(kind).toLowerCase(), format)
     try {
@@ -139,9 +144,21 @@ function KindTable({
   return (
     <section aria-label={plural} style={{ display: 'flex', flexDirection: 'column', gap: 12 }} data-kind={kind}>
       <TabBar apiVersion={apiVersion} search={search}>
+        {kind === 'Event' && types.length > 0 && (
+          <div className="rk-seg" role="group" aria-label="Event type" data-testid="event-types">
+            <button aria-pressed={wanted === null} onClick={() => setType(null)}>
+              All
+            </button>
+            {types.map(([t, n]) => (
+              <button key={t} aria-pressed={wanted === t} onClick={() => setType(t)}>
+                {t || 'No type'} {n}
+              </button>
+            ))}
+          </div>
+        )}
         {extra}
-        <ColumnsMenu cols={OBJECT_COLUMNS} hidden={hidden} defaults={defaults} onChange={setHidden} compact={false} />
-        <ExportMenu onExport={exportRows} disabled={!rows.length} what={`these ${plural}`} />
+        <ColumnsMenu cols={all} hidden={hidden} defaults={defaults} onChange={setHidden} compact={false} />
+        <ExportMenu onExport={exportRows} disabled={!sorted.length} what={`these ${plural}`} />
       </TabBar>
       <DataTable<ObjectRow>
         label={plural}
@@ -150,7 +167,7 @@ function KindTable({
         rowKey={(r) => r.key}
         rowLabel={objectLabel}
         sort={sort}
-        onSort={(c) => setSort((s) => nextSort(OBJECT_COLUMNS, s, c))}
+        onSort={(c) => setSort((s) => nextSort(all, s, c))}
         selected={selected}
         onOpen={onOpen}
         now={now}
@@ -224,8 +241,6 @@ export function NamespacesTab({ cluster, now, onToast, route }: TabProps) {
     for (const r of filtered) m.set(r.kind, [...(m.get(r.kind) ?? []), r])
     return m
   }, [filtered])
-  // One Columns choice for every kind table, kept with the shared table state.
-  const table = useTable<ObjectRow>({ id: 'namespace-objects', columns: OBJECT_COLUMNS, rows: filtered, terms: objectTerms, now, defaultSort: { col: 'name', dir: 'asc' }, drives: ['columns'] })
   // A tab per kind, Pods first as on the Helm tab, Helm releases last; each
   // counts what the search leaves.
   const tabs = useMemo(() => {
@@ -355,9 +370,6 @@ export function NamespacesTab({ cluster, now, onToast, route }: TabProps) {
                 selected={selected}
                 onOpen={(key) => set({ open: selected === key ? undefined : key })}
                 onToast={onToast}
-                hidden={table.hidden}
-                setHidden={table.setHidden}
-                defaults={table.defaults}
                 search={search}
                 extra={
                   tab.id === 'Secret' && writes.show ? (

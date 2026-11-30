@@ -48,7 +48,10 @@ const RecoveredWindow = time.Hour
 // state of a node.
 type AlertEntry struct {
 	// Source is "event", "condition" or "state".
-	Source  string     `json:"source"`
+	Source string `json:"source"`
+	// Type is an event's type, as Kubernetes gives it; empty for a
+	// condition or a state, which have none (owner-49).
+	Type    string     `json:"type,omitempty"`
 	Reason  string     `json:"reason"`
 	Message string     `json:"message"`
 	Tone    string     `json:"tone"`
@@ -260,7 +263,7 @@ func warnings(src Source, uids ...string) []AlertEntry {
 
 func eventEntry(e *corev1.Event) AlertEntry {
 	ev := eventOf(e)
-	return AlertEntry{Source: "event", Reason: ev.Reason, Message: ev.Message, Tone: "warn", Count: ev.Count, First: ev.First, Last: ev.Last, ReportedBy: ev.Source}
+	return AlertEntry{Source: "event", Type: ev.Type, Reason: ev.Reason, Message: ev.Message, Tone: "warn", Count: ev.Count, First: ev.First, Last: ev.Last, ReportedBy: ev.Source}
 }
 
 // sortEntries orders entries newest first.

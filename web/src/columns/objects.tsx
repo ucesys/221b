@@ -1,8 +1,9 @@
 import type { ObjectRow, ReleaseResource, Revision } from '../api/types'
 import { fmtAge, fmtTs, minutesSince } from '../lib/format'
+import { dict } from '../lib/dict'
 import { toneRank } from '../lib/nodes'
 import type { ColumnDef, Term } from '../lib/table'
-import { Mono, NameCell, Tone } from './cells'
+import { EventType, Mono, NameCell, Tone } from './cells'
 import { RevisionTools } from '../components/apps/revisionActions'
 
 /** The columns of a kind's table in the Namespaces tab: Name, Status, Details, Age. */
@@ -51,13 +52,50 @@ export const OBJECT_COLUMNS: ColumnDef<ObjectRow>[] = [
   },
 ]
 
+const col = (id: string) => OBJECT_COLUMNS.find((c) => c.id === id)!
+
+/** An event's columns (owner-49): its type first after the name, warnings first when sorted by it, and its reason. */
+const EVENT_COLUMNS: ColumnDef<ObjectRow>[] = [
+  col('name'),
+  {
+    id: 'type',
+    label: 'Type',
+    sortName: 'type (warnings first)',
+    width: '100px',
+    min: 100,
+    defaultDir: 'desc',
+    sortValue: (r) => (r.event?.type === 'Warning' ? '1 ' : '0 ') + (r.event?.type ?? ''),
+    cell: (r) => <EventType type={r.event?.type} />,
+    export: (r) => [{ head: 'Type', cell: r.event?.type ?? '' }],
+  },
+  {
+    id: 'reason',
+    label: 'Reason',
+    width: 'minmax(140px, .8fr)',
+    min: 140,
+    sortValue: (r) => r.event?.reason ?? '',
+    cell: (r) => <Mono text={r.event?.reason ?? ''} size={12} tip={r.event?.reason} />,
+    export: (r) => [{ head: 'Reason', cell: r.event?.reason ?? '' }],
+  },
+  col('details'),
+  col('age'),
+]
+
+/** The kinds with columns of their own. */
+const OWN_COLUMNS = dict<ColumnDef<ObjectRow>[]>({ Event: EVENT_COLUMNS })
+
+/** The columns of a kind's table: its own where it has them, or Status and Details. */
+export function columnsFor(kind: string): ColumnDef<ObjectRow>[] {
+  return OWN_COLUMNS[kind] ?? OBJECT_COLUMNS
+}
+
+/** The table a kind's column choice is kept under: one for the kinds with the same columns, one for each kind with its own. */
+export function tableFor(kind: string): string {
+  return OWN_COLUMNS[kind] ? `namespace-objects-${kind.toLowerCase()}` : 'namespace-objects'
+}
+
 export function objectTerms(r: ObjectRow): Term[] {
-  return [
-    { kind: 'name', text: r.name },
-    { kind: 'kind', text: r.kind },
-    { kind: 'status', text: r.status },
-    { kind: 'detail', text: r.details },
-  ]
+  return [...(r.event ? [{ kind: 'reason', text: r.event.reason }] : []), { kind: 'name', text: r.name }, { kind: 'kind', text: r.kind }, { kind: 'status', text: r.status }, { kind: 'detail', text: r.details }]
 }
 
 export function objectLabel(r: ObjectRow, open: boolean): string {

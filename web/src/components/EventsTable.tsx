@@ -1,5 +1,5 @@
 import type { Event } from '../api/types'
-import { Tone } from '../columns/cells'
+import { EventType } from '../columns/cells'
 import { fmtAge, fmtTs } from '../lib/format'
 import { ScrollBox, Table, TR } from './Table'
 import { Paged } from './Paged'
@@ -20,7 +20,7 @@ export function EventsTable({ events, now, label = 'Events' }: { events: Event[]
             {shown.map((e, i) => (
               <TR key={i} top style={{ minHeight: 34 }}>
                 <span>
-                  <Tone tone={e.type === 'Warning' ? 'warn' : 'muted'} text={e.type} />
+                  <EventType type={e.type} />
                 </span>
                 <span className="rk-mono" style={{ fontSize: 12 }}>
                   {e.reason}

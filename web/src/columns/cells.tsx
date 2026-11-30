@@ -13,6 +13,11 @@ export function Tone({ tone, text, tip, weight = 500 }: { tone: ToneKind; text: 
   )
 }
 
+/** An event's type as Kubernetes gives it, in words and colour (owner-49): amber for Warning alone; a type it may add later is shown as it is. */
+export function EventType({ type }: { type?: string }) {
+  return type ? <Tone tone={type === 'Warning' ? 'warn' : 'muted'} text={type} tip={type} /> : <span style={{ color: 'var(--fg3)' }}>—</span>
+}
+
 /** An object's name in a table, with a copy icon that shows while the name is hovered; a name cut with an ellipsis is whole in its title. */
 export function NameCell({ name, what = 'name' }: { name: string; what?: string }) {
   return (

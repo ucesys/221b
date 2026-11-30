@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useView } from '../api/live'
 import type { AlertEntry, AlertRow, NodeRow } from '../api/types'
+import { EventType } from '../columns/cells'
 import { agoText, byNode, contextOf, countText, isActive, kindLabel, metaText, minutesOf, openLabel, searchText, sectionsOf, sevLabel, tilesOf, type AlertKind, type NodeGroup } from '../lib/alerts'
 import { fileStamp, fmtTs, nWord } from '../lib/format'
 import { href, navigate, withParams } from '../lib/router'
@@ -22,7 +23,7 @@ const KINDS: [AlertKind, string][] = [
   ['volumes', 'Volumes'],
 ]
 
-type SortCol = 'i' | 'reason' | 'msg' | 'count' | 'first' | 'last' | 'src'
+type SortCol = 'i' | 'type' | 'reason' | 'msg' | 'count' | 'first' | 'last' | 'src'
 interface Sort {
   col: SortCol
   dir: 'asc' | 'desc'
@@ -30,6 +31,7 @@ interface Sort {
 
 const SORT_LABEL: Record<SortCol, string> = {
   i: 'time order',
+  type: 'type',
   reason: 'reason',
   msg: 'message',
   count: 'count (most first)',
@@ -38,12 +40,14 @@ const SORT_LABEL: Record<SortCol, string> = {
   src: 'reporter',
 }
 
-const EVENT_HEAD = ['Section', 'Severity', 'Kind', 'Object', 'Where', 'Reason', 'Message', 'Count', 'First seen', 'Last seen', 'Reported by']
+const EVENT_HEAD = ['Section', 'Severity', 'Kind', 'Object', 'Where', 'Type', 'Reason', 'Message', 'Count', 'First seen', 'Last seen', 'Reported by']
 
 function sortEvents(events: AlertEntry[], s: Sort, now: number): AlertEntry[] {
   if (s.col === 'i') return s.dir === 'asc' ? events : [...events].reverse()
   const val = (e: AlertEntry): number | string => {
     switch (s.col) {
+      case 'type':
+        return e.type ?? ''
       case 'reason':
         return e.reason
       case 'msg':
@@ -76,7 +80,7 @@ function sectionName(r: AlertRow): string {
 function eventCells(r: AlertRow): Cell[][] {
   const sev = sevLabel(r).label + (r.ack ? ' (acknowledged)' : '')
   const where = r.kind === 'node' ? metaText(r) : (r.namespace ?? '')
-  return r.events.map((e) => [sectionName(r), sev, kindLabel(r), r.name, where, e.reason, e.message, e.count, e.first ? fmtTs(e.first) : '', e.last ? fmtTs(e.last) : '', e.reportedBy ?? ''])
+  return r.events.map((e) => [sectionName(r), sev, kindLabel(r), r.name, where, e.type ?? '', e.reason, e.message, e.count, e.first ? fmtTs(e.first) : '', e.last ? fmtTs(e.last) : '', e.reportedBy ?? ''])
 }
 
 function exportEvents(rows: AlertRow[], format: ExportFormat, cluster: string | undefined, what: string, onToast: (m: string) => void) {
@@ -208,8 +212,9 @@ function AlertCard({
       )}
       {events.length > 0 && (
         <div style={{ overflowX: 'auto' }}>
-          <div className="rk-grid" role="table" aria-label={`Events about ${r.name}`} style={{ ['--cols' as string]: '150px minmax(300px, 3fr) 72px 110px 110px 180px', minWidth: 940 }}>
+          <div className="rk-grid" role="table" aria-label={`Events about ${r.name}`} style={{ ['--cols' as string]: '90px 150px minmax(260px, 3fr) 72px 110px 110px 160px', minWidth: 952 }}>
             <div className="rk-gh" role="row" style={{ background: 'transparent' }}>
+              {th('type', 'Type')}
               {th('reason', 'Reason')}
               {th('msg', 'Message')}
               {th('count', 'Count', true)}
@@ -219,6 +224,9 @@ function AlertCard({
             </div>
             {events.map((e, i) => (
               <div key={i} className="rk-gr rk-top" role="row" data-testid="alert-event" data-reason={e.reason}>
+                <span role="cell">
+                  <EventType type={e.type} />
+                </span>
                 <span role="cell">
                   <span className="rk-t" data-tone={e.tone} style={{ fontWeight: 600 }}>
                     {e.reason}

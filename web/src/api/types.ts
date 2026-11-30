@@ -175,6 +175,8 @@ export interface ObjectRow {
   details: string
   created: string
   order: number
+  /** An Event's type, as Kubernetes gives it, and its reason (owner-49). */
+  event?: { type: string; reason: string }
 }
 
 /** One line of an object's details. */
@@ -580,6 +582,8 @@ export interface Me {
 /** One row of an alert's table: an event, or a node's condition or state (P4-07). */
 export interface AlertEntry {
   source: 'event' | 'condition' | 'state'
+  /** An event's type, as Kubernetes gives it; a condition or a state has none (owner-49). */
+  type?: string
   reason: string
   message: string
   tone: string

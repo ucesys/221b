@@ -112,6 +112,16 @@ type ObjectRow struct {
 	Created    time.Time `json:"created"`
 	// Order is the kind's place in the list.
 	Order int `json:"order"`
+	// Event is set for an Event.
+	Event *EventInfo `json:"event,omitempty"`
+}
+
+// EventInfo is what the list of events shows in columns of its own
+// (owner-49). Type is Kubernetes' own, Normal or Warning, or whatever a
+// later release adds: 221B makes none up.
+type EventInfo struct {
+	Type   string `json:"type"`
+	Reason string `json:"reason"`
 }
 
 // BuildObjectRows lists every object of a namespace, by kind in the order
@@ -325,10 +335,15 @@ func objectRow(src Source, k kube.Kind, o runtime.Object, now time.Time) (Object
 			r.Details = "of " + owner.Kind + " " + owner.Name
 		}
 	case *corev1.Event:
-		r.Status, r.Tone = x.Reason, "muted"
+		// The type is the status, as the API gives it; the reason has a
+		// column of its own (owner-49).
+		if x.Type != "" {
+			r.Status = x.Type
+		}
 		if x.Type == corev1.EventTypeWarning {
 			r.Tone = "warn"
 		}
+		r.Event = &EventInfo{Type: x.Type, Reason: x.Reason}
 		r.Details = x.InvolvedObject.Kind + " " + x.InvolvedObject.Name + ": " + x.Message
 	}
 	return r, true

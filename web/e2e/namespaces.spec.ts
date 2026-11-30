@@ -192,3 +192,33 @@ test('a namespace’s Helm releases are a tab like its other kinds (asked at the
   await row.click()
   await expect(page).toHaveURL(new RegExp(`#/helm/${r.namespace}/${r.name}$`))
 })
+
+test('events show their type, and warnings can be shown alone (owner-49)', async ({ page, request }) => {
+  const namespaces = (await snapshot(request, ['namespaces'])).views.namespaces!.rows as NamespaceRow[]
+  let ns = ''
+  let warning: ObjectRow | undefined
+  for (const n of namespaces.filter((n) => (n.counts.events ?? 0) > 0)) {
+    const rows = (await snapshot(request, [`ns:${n.name}`])).views[`ns:${n.name}`]!.rows as ObjectRow[]
+    warning = rows.find((r) => r.event?.type === 'Warning')
+    if (warning) {
+      ns = n.name
+      break
+    }
+  }
+  test.skip(!warning, 'no warning in the cluster')
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await open(page, `#/namespaces/${ns}?kinds=Event`)
+  const card = page.locator('section[data-kind="Event"]')
+  await expect(card.locator('.rk-gh [data-col]').nth(1)).toHaveAttribute('data-col', 'type')
+  await expect(card.locator('.rk-gh [data-col]').nth(2)).toHaveAttribute('data-col', 'reason')
+  await card
+    .getByTestId('event-types')
+    .getByRole('button', { name: /^Warning \d+$/ })
+    .click()
+  const row = card.locator(`[data-object="${warning!.key}"]`)
+  await expect(row).toContainText('Warning')
+  await expect(row).toContainText(warning!.event!.reason)
+  await expect(card.locator('[data-object]').filter({ hasNotText: 'Warning' })).toHaveCount(0)
+  await row.click()
+  await expect(page.getByTestId('object-panel').getByTestId('object-status')).toHaveText('Warning')
+})
