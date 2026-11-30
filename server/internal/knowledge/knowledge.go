@@ -307,6 +307,9 @@ type Service struct {
 	// covers are the known issues and the exceptions that keep a
 	// difference from being proposed, once SetCovers gives them (KN-31).
 	covers atomic.Pointer[Covers]
+	// drifts are the differences the drift checks proposed, with what
+	// was decided on each (owner-36).
+	drifts driftBook
 
 	// pending are uploaded documents read but not yet given to Mycroft.
 	pendingMu sync.Mutex
@@ -385,8 +388,10 @@ func New(o Options) *Service {
 	}
 	s := &Service{o: o, kv: o.Backend, limits: o.Limits.withDefaults(), files: map[string]File{}, manifest: newManifest(), index: NewIndex(nil, nil, 0, o.Now()), pending: map[string]pendingDoc{}}
 	s.dbStore = o.WikiStore
+	s.drifts = &memoryDrifts{}
 	if o.Database != nil {
 		s.pg = NewPGIndex(o.Database, o.Logger)
+		s.drifts = pgDrifts{o.Database}
 	}
 	s.SetFixes(o.Fixes)
 	// Runs are numbered from the clock, so a restart does not reuse one.

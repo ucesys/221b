@@ -153,6 +153,8 @@ func (w *wiring) wireCards(ctx context.Context) error {
 	w.jobsW.svc.SetProposer(jobsProposer{cardsProposer{cardStore}})
 	w.mycroftProposals.cards.Store(&cardsProposer{cardStore})
 	registerKnowledgeJobs(ctx, w.knowledgeSvc, w.jobsW.svc)
+	// The cases hear of the changes too, once they are open (casework.go).
+	cardStore.OnChange(cardChanged(w.knowledgeSvc, log, nil))
 	w.cardStore = cardStore
 	return nil
 }

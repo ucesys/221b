@@ -140,7 +140,7 @@ func (w *wiring) wireCasework(ctx context.Context) error {
 	// cases it resolves; the cases' leader tick catches up with what this
 	// hook misses. The cases check what a run's proposals name
 	// (jobs.Resolver, the router set below).
-	w.cardStore.OnChange(caseSvc.CardChanged)
+	w.cardStore.OnChange(cardChanged(w.knowledgeSvc, log, caseSvc.CardChanged))
 	// Findings, exceptions and RCAs (Phase 12, ADR-108 to ADR-110):
 	// the accepted exceptions the runs leave out, and the cases' RCAs, in
 	// the casework ConfigMap beside the cases; written to the wiki too when

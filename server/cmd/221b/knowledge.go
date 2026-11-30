@@ -685,6 +685,13 @@ func (k knowledgeCovers) Matched(ctx context.Context, hits map[string]int) {
 }
 
 func (c consoleKnowledge) Hosts(ctx context.Context) ([]knowledge.ConsoleHost, error) {
+	// Read now: a list not read yet, or not since the database was away,
+	// would say that a host is gone (owner-36).
+	if c.hosts != nil {
+		if _, err := c.hosts.Load(ctx); err != nil {
+			return nil, fmt.Errorf("the hosts could not be read: %w", err)
+		}
+	}
 	var out []knowledge.ConsoleHost
 	for _, sum := range c.manager.List() {
 		if _, client, ok := c.manager.Lookup(sum.ID); ok && client != nil {
