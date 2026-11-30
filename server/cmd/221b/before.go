@@ -54,7 +54,9 @@ import (
 // its records would
 // be lost without a word. What a 0.13 console copied and left behind (a
 // deletion that failed, a ConfigMap made again empty by a tool that
-// renders the chart) is said once, at Info: it can be deleted by hand.
+// renders the chart) is said once, at Info: it can be deleted by hand
+// when it holds nothing else, and is to be kept when it holds, or may
+// hold, anything the console or its operator still needs (sortHeld).
 
 // refusalText is what the log, the readiness probe and every request say
 // of a release that kept its records in ConfigMaps (before 0.13). It
@@ -104,15 +106,21 @@ const (
 	sessionsCopied    = "secret/auth-sessions"
 )
 
+// caseKey is the key each case's own ConfigMap held the case under.
+const caseKey = "case.json"
+
 // heldBefore is a ConfigMap or a Secret of before, as the check found it:
 // its kind and name, and each record set it holds, by its key there and
 // the name its copy is recorded under (none: it holds nothing). count
 // says how many objects it stands for (the session Secrets, which are not
-// named: a session's name is its key).
+// named: a session's name is its key). keep says it is not to be deleted:
+// a Secret the console keeps its secrets in, or an object with a key no
+// release copied.
 type heldBefore struct {
 	what    string
 	records []recordOfBefore
 	count   int
+	keep    bool
 }
 
 // recordOfBefore is a record set of before: its key, and the name 0.13
@@ -157,33 +165,48 @@ func (w *wiring) checkRecordsOfBefore(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("reading which records of before 0.13 the database holds copies of: %w", err)
 	}
-	var notCopied, left []string
-	for _, h := range held {
-		name := h.what
-		if h.count > 1 {
-			name = fmt.Sprintf("%d %s", h.count, h.what)
-		}
-		var missing []string
-		for _, r := range h.records {
-			if !copied[r.copied] {
-				missing = append(missing, r.key)
-			}
-		}
-		if len(missing) > 0 {
-			notCopied = append(notCopied, name+" ("+strings.Join(dedupe(missing), ", ")+")")
-			continue
-		}
-		left = append(left, name)
-	}
+	notCopied, deletable, kept := sortHeld(held, copied)
 	log := w.dbLog()
-	if len(left) > 0 {
-		log.Info("ConfigMaps or Secrets of a release before 0.13 are left in the namespace: the database holds a copy of every record set they hold, or they hold none, and this console neither reads nor deletes them; they can be deleted by hand (docs/upgrading.md)", "left", left)
+	if len(deletable) > 0 {
+		log.Info("ConfigMaps or session Secrets of a release before 0.13 are left in the namespace: the database holds a copy of every record set they hold, or they hold none, and they hold nothing else. The console reads them only for this check at its start, and never deletes them; they can be deleted by hand (docs/upgrading.md)", "left", deletable)
+	}
+	if len(kept) > 0 {
+		log.Info("keys of a release before 0.13 remain in Secrets or ConfigMaps that are still needed, or hold other keys: keep each of them whole, with the key named. The database holds a copy of the record set under each key, but a connection's, an application's and the credentials' Secret hold secrets this console uses, and it may still read the key too (docs/upgrading.md)", "keep", kept)
 	}
 	if len(notCopied) > 0 {
 		w.refused = refusalText + ". Never copied into the database: " + strings.Join(notCopied, "; ")
 		log.Error("the console does not start: "+refusalText, "not_copied", notCopied)
 	}
 	return nil
+}
+
+// sortHeld sorts what the check found: what holds a record set that was
+// never copied, with its keys; what can be deleted by hand, since all it
+// holds was copied; and, of what must be kept, only the keys left there.
+// What must be kept and holds no key of before is nothing to speak of.
+func sortHeld(held []heldBefore, copied map[string]bool) (notCopied, deletable, kept []string) {
+	for _, h := range held {
+		name := h.what
+		if h.count > 1 {
+			name = fmt.Sprintf("%d %s", h.count, h.what)
+		}
+		var keys, missing []string
+		for _, r := range h.records {
+			keys = append(keys, r.key)
+			if !copied[r.copied] {
+				missing = append(missing, r.key)
+			}
+		}
+		switch {
+		case len(missing) > 0:
+			notCopied = append(notCopied, name+" ("+strings.Join(dedupe(missing), ", ")+")")
+		case !h.keep:
+			deletable = append(deletable, name)
+		case len(keys) > 0:
+			kept = append(kept, "key "+strings.Join(dedupe(keys), ", ")+" of "+name)
+		}
+	}
+	return notCopied, deletable, kept
 }
 
 // copiesRecorded are the names of the copies the table imports records,
@@ -238,7 +261,13 @@ func recordsOfBefore(ctx context.Context, cs kubernetes.Interface, namespace, fu
 			}
 		}
 		sort.Slice(records, func(i, j int) bool { return records[i].key < records[j].key })
-		out = append(out, heldBefore{what: "ConfigMap " + name, records: records, count: 1})
+		keep := len(cm.BinaryData) > 0
+		for key := range cm.Data {
+			if _, known := src.keys[key]; !known {
+				keep = true
+			}
+		}
+		out = append(out, heldBefore{what: "ConfigMap " + name, records: records, count: 1, keep: keep})
 	}
 	// Each case's own ConfigMap, <fullname>-case-<n>.
 	cases, err := cs.CoreV1().ConfigMaps(namespace).List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/instance=" + instance + ",221b.io/case"})
@@ -249,17 +278,22 @@ func recordsOfBefore(ctx context.Context, cs kubernetes.Interface, namespace, fu
 		if !strings.HasPrefix(cm.Name, fullname+"-case-") {
 			continue
 		}
-		h := heldBefore{what: "ConfigMap " + cm.Name, count: 1}
-		for _, v := range cm.Data {
-			if holdsRecords(v) {
-				h.records = []recordOfBefore{{"the case", casesCopied}}
-				break
+		h := heldBefore{what: "ConfigMap " + cm.Name, count: 1, keep: len(cm.BinaryData) > 0}
+		for key, v := range cm.Data {
+			if key != caseKey {
+				h.keep = true
+			}
+			// The case's own key is named before any other.
+			if holdsRecords(v) && (len(h.records) == 0 || key == caseKey) {
+				h.records = []recordOfBefore{{key, casesCopied}}
 			}
 		}
 		out = append(out, h)
 	}
 	// The connections' and the applications' Secrets held their whole
 	// record under spec.json; 0.13 left them with the secret part alone.
+	// These Secrets are always kept: they hold the secrets in use, and an
+	// application without set.json still has its values in spec.json.
 	for _, s := range []struct{ component, prefix, id string }{
 		{"cluster-connection", fullname + "-cluster-", connectionsCopied},
 		{"helm-app", fullname + "-app-", appsCopied},
@@ -270,18 +304,19 @@ func recordsOfBefore(ctx context.Context, cs kubernetes.Interface, namespace, fu
 		}
 		for _, sec := range secs {
 			if len(sec.Data["spec.json"]) > 0 {
-				out = append(out, heldBefore{what: "Secret " + sec.Name, records: []recordOfBefore{{"spec.json", s.id}}, count: 1})
+				out = append(out, heldBefore{what: "Secret " + sec.Name, records: []recordOfBefore{{"spec.json", s.id}}, count: 1, keep: true})
 			}
 		}
 	}
-	// The credentials' list, under "index" of their Secret.
+	// The credentials' list, under "index" of their Secret, which holds
+	// every credential's secret and is always kept.
 	sec, err := cs.CoreV1().Secrets(namespace).Get(ctx, fullname+"-credentials", metav1.GetOptions{})
 	switch {
 	case apierrors.IsNotFound(err):
 	case err != nil:
 		return nil, err
 	case len(sec.Data["index"]) > 0:
-		out = append(out, heldBefore{what: "Secret " + sec.Name, records: []recordOfBefore{{"index", credentialsCopied}}, count: 1})
+		out = append(out, heldBefore{what: "Secret " + sec.Name, records: []recordOfBefore{{"index", credentialsCopied}}, count: 1, keep: true})
 	}
 	// The sign-in sessions, one Secret each, under session.json; counted,
 	// not named, since a session's name is its key.
@@ -289,16 +324,26 @@ func recordsOfBefore(ctx context.Context, cs kubernetes.Interface, namespace, fu
 	if err != nil {
 		return nil, err
 	}
-	held, empty := 0, 0
+	held, mixed, empty := 0, 0, 0
 	for _, sec := range secs {
-		if len(sec.Data["session.json"]) > 0 {
-			held++
-		} else {
+		_, has := sec.Data["session.json"]
+		switch {
+		case len(sec.Data["session.json"]) == 0 && (len(sec.Data) == 0 || has && len(sec.Data) == 1):
 			empty++
+		case len(sec.Data["session.json"]) == 0:
+			// Nothing of a session, and something else: not one of before.
+		case len(sec.Data) > 1:
+			mixed++
+		default:
+			held++
 		}
 	}
+	records := []recordOfBefore{{"session.json", sessionsCopied}}
 	if held > 0 {
-		out = append(out, heldBefore{what: "session Secrets " + fullname + "-session-…", records: []recordOfBefore{{"session.json", sessionsCopied}}, count: held})
+		out = append(out, heldBefore{what: "session Secrets " + fullname + "-session-…", records: records, count: held})
+	}
+	if mixed > 0 {
+		out = append(out, heldBefore{what: "session Secrets with other keys " + fullname + "-session-…", records: records, count: mixed, keep: true})
 	}
 	if empty > 0 {
 		out = append(out, heldBefore{what: "empty session Secrets " + fullname + "-session-…", count: empty})

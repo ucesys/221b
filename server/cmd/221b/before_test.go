@@ -9,6 +9,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/rest"
@@ -114,7 +115,8 @@ func TestAReleaseThatKeptItsRecordsInConfigMapsDoesNotStartDB100(t *testing.T) {
 // DB-100: what a 0.13 console copied and left behind is no reason to
 // refuse: a ConfigMap of before whose record sets the database records a
 // copy of, and one that holds nothing, are said once at Info, as left to
-// be deleted by hand, and neither read into anything nor deleted.
+// be deleted by hand, and the console deletes none of them. Of a Secret
+// that holds secrets only the key left is named, to be kept.
 func TestRecordsOfBeforeThatWereCopiedAreLeftAndSaidDB100(t *testing.T) {
 	cfg := dbtest.Config(t)
 	d := dbtest.OpenConfig(t, cfg)
@@ -136,8 +138,21 @@ func TestRecordsOfBeforeThatWereCopiedAreLeftAndSaidDB100(t *testing.T) {
 		t.Fatalf("the console did not start: %q %v\n%s", con.w.refused, con.stopped(time.Second), con.logs.String())
 	}
 	log := con.logs.String()
-	if n := strings.Count(log, "are left in the namespace"); n != 1 || !strings.Contains(log, "[ConfigMap "+simRelease+" ConfigMap "+simRelease+"-runs ConfigMap "+simRelease+"-wiki Secret "+simRelease+"-cluster-staging session Secrets") {
+	if n := strings.Count(log, "are left in the namespace"); n != 1 || !strings.Contains(log, "[ConfigMap "+simRelease+" ConfigMap "+simRelease+"-runs ConfigMap "+simRelease+"-wiki session Secrets") {
 		t.Errorf("the log does not say once what is left (%d):\n%s", n, log)
+	}
+	// The connection's Secret holds its token: the log names only the key
+	// left in it, and says to keep the Secret (check-1).
+	if !strings.Contains(log, "key spec.json of Secret "+simRelease+"-cluster-staging") {
+		t.Errorf("the log does not name the key left in the connection's Secret:\n%s", log)
+	}
+	for _, line := range strings.Split(log, "\n") {
+		if !strings.Contains(line, "Secret "+simRelease+"-cluster-staging") {
+			continue
+		}
+		if strings.Contains(line, "deleted by hand") || strings.Contains(line, "neither reads") || !strings.Contains(line, "keep each of them whole") {
+			t.Errorf("the log does not say to keep the connection's Secret: %s", line)
+		}
 	}
 	if strings.Contains(log, "level=ERROR") && strings.Contains(log, "does not start") {
 		t.Errorf("the console says it does not start:\n%s", log)
@@ -216,7 +231,7 @@ func TestTheRecordsOfBeforeAreFoundByTheNamesTheCopyUsed(t *testing.T) {
 		"ConfigMap r":                       "settings.json=settings.json",
 		"ConfigMap r-casework":              "",
 		"ConfigMap r-wiki":                  "wiki.json=wiki-store",
-		"ConfigMap r-case-7":                "the case=cases/objects",
+		"ConfigMap r-case-7":                "case.json=cases/objects",
 		"Secret r-cluster-staging":          "spec.json=secret/clusters",
 		"Secret r-app-1":                    "spec.json=secret/applications",
 		"Secret r-credentials":              "index=secret/credentials",
@@ -230,5 +245,73 @@ func TestTheRecordsOfBeforeAreFoundByTheNamesTheCopyUsed(t *testing.T) {
 	}
 	if len(seen) != len(want) {
 		t.Errorf("found %v", seen)
+	}
+}
+
+// What is left of before 0.13 can be deleted by hand only when it holds
+// nothing else. The Secrets of the credentials, the connections and the
+// applications never can, nor can a ConfigMap or a session Secret with a
+// key no release copied: of those only the key left is named. A copy that
+// is missing is a reason to refuse, whatever else the object holds.
+func TestOnlyWhatHoldsNothingElseIsSaidToBeDeletable(t *testing.T) {
+	cm := func(name string, labels map[string]string, keys ...string) *corev1.ConfigMap {
+		c := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "ns", Labels: labels}, Data: map[string]string{}}
+		for _, k := range keys {
+			c.Data[k] = `{"x":1}`
+		}
+		return c
+	}
+	sec := func(name, component string, keys ...string) *corev1.Secret {
+		s := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "ns", Labels: map[string]string{"app.kubernetes.io/component": component}}, Data: map[string][]byte{}}
+		for _, k := range keys {
+			s.Data[k] = []byte(`{"x":1}`)
+		}
+		return s
+	}
+	aCase := map[string]string{"app.kubernetes.io/instance": "rel", "221b.io/case": "7"}
+	binary := cm("r-audit", nil, "audit-log.json")
+	binary.BinaryData = map[string][]byte{"mine": {1}}
+	for _, tc := range []struct {
+		name            string
+		obj             runtime.Object
+		deletable, kept string
+	}{
+		{"an empty ConfigMap", cm("r", nil), "ConfigMap r", ""},
+		{"a copied ConfigMap", cm("r-runs", nil, "jobs.json"), "ConfigMap r-runs", ""},
+		{"a ConfigMap with only another key", cm("r-ai", nil, "mine.json"), "", ""},
+		{"a copied ConfigMap with another key", cm("r-wiki", nil, "wiki.json", "mine.json"), "", "key wiki.json of ConfigMap r-wiki"},
+		{"a copied ConfigMap with binary data", binary, "", "key audit-log.json of ConfigMap r-audit"},
+		{"a copied case", cm("r-case-7", aCase, "case.json"), "ConfigMap r-case-7", ""},
+		{"a copied case with another key", cm("r-case-8", aCase, "case.json", "a-mine"), "", "key case.json of ConfigMap r-case-8"},
+		{"the credentials", sec("r-credentials", "credentials", "index", "secret-c1"), "", "key index of Secret r-credentials"},
+		{"a connection", sec("r-cluster-a", "cluster-connection", "spec.json", "token"), "", "key spec.json of Secret r-cluster-a"},
+		{"a connection with the key alone", sec("r-cluster-b", "cluster-connection", "spec.json"), "", "key spec.json of Secret r-cluster-b"},
+		{"an application", sec("r-app-a", "helm-app", "spec.json", "set.json"), "", "key spec.json of Secret r-app-a"},
+		{"an application with the key alone", sec("r-app-b", "helm-app", "spec.json"), "", "key spec.json of Secret r-app-b"},
+		{"a session", sec("r-session-a", "session", "session.json"), "session Secrets r-session-…", ""},
+		{"a session with another key", sec("r-session-b", "session", "session.json", "mine"), "", "key session.json of session Secrets with other keys r-session-…"},
+		{"an empty session Secret", sec("r-session-c", "session"), "empty session Secrets r-session-…", ""},
+		{"a session Secret with only another key", sec("r-session-d", "session", "mine"), "", ""},
+	} {
+		held, err := recordsOfBefore(context.Background(), fake.NewClientset(tc.obj), "ns", "r", "rel")
+		if err != nil {
+			t.Fatal(err)
+		}
+		copied := map[string]bool{}
+		for _, h := range held {
+			for _, r := range h.records {
+				copied[r.copied] = true
+			}
+		}
+		notCopied, deletable, kept := sortHeld(held, copied)
+		if len(notCopied) > 0 || strings.Join(deletable, "; ") != tc.deletable || strings.Join(kept, "; ") != tc.kept {
+			t.Errorf("%s: not copied %q, deletable %q, kept %q; want deletable %q, kept %q", tc.name, notCopied, deletable, kept, tc.deletable, tc.kept)
+		}
+		if len(copied) == 0 {
+			continue
+		}
+		if notCopied, deletable, kept := sortHeld(held, nil); len(notCopied) != 1 || len(deletable)+len(kept) > 0 {
+			t.Errorf("%s, never copied: not copied %q, deletable %q, kept %q", tc.name, notCopied, deletable, kept)
+		}
 	}
 }
