@@ -259,7 +259,7 @@ describe('fleets', () => {
     const ns = [
       { name: 'w1', labels: { 'topology.kubernetes.io/zone': 'a' }, taints: [] },
       { name: 'w2', labels: {}, taints: [] },
-    ]
+    ] as unknown as NodeRow[]
     const zone = 'Changing topology.kubernetes.io/zone can change where new pods run, and volumes tied to a zone may stop matching their node.'
     const add = nodeChange('add', 'l', 'topology.kubernetes.io/zone=b', 'f', ns, [])
     expect(add.refused).toBeUndefined()
