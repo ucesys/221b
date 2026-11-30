@@ -397,16 +397,21 @@ func (s *Service) Update(ctx context.Context, id string, in Credential, sec *Sec
 	// the row never says one kind while the secret holds another's
 	// (credentials-unver-7).
 	var (
-		have  Secret
-		wrote bool
-		name  string
+		have, put Secret // the secret before the edit, and the one it writes
+		wrote     bool   // whether put may have been written
+		edited    Credential
 	)
 	saved, err := s.o.Repo.Update(ctx, id, func(cur *Credential) error {
-		wrote, name = false, cur.Name
 		old, c := *cur, in
-		var err error
-		if have, err = s.secret(ctx, id); err != nil {
+		now, err := s.secret(ctx, id)
+		if err != nil {
 			return err
+		}
+		// Run again after a deadlock, it finds the secret its first run
+		// wrote: have is still the one from before, which the edit goes by
+		// and a refusal puts back (check-11). Another edit's is not it.
+		if !wrote || now != put {
+			have, wrote = now, false
 		}
 		next := have
 		if sec != nil {
@@ -439,21 +444,24 @@ func (s *Service) Update(ctx context.Context, id string, in Credential, sec *Sec
 		if !resetTest {
 			c.LastTest = old.LastTest
 		}
-		if next != have {
+		edited = c
+		edited.Name = old.Name
+		if next != now {
+			// A save that fails may have been written all the same.
+			put, wrote = next, true
 			if err := s.saveSecret(ctx, id, next); err != nil {
 				return err
 			}
-			wrote = true
 		}
 		*cur = c
 		return nil
 	})
 	if err != nil && wrote {
 		// The edit is refused after its secret was written (a name taken
-		// meanwhile, a database error): the secret goes back to what it
-		// was (credentials#3).
-		if rerr := s.saveSecret(ctx, id, have); rerr != nil {
-			s.o.Logger.Error("a refused edit's secret could not be put back: give the credential's secret again", "credential", name, "err", rerr)
+		// meanwhile, a database error, a request cancelled): the secret
+		// goes back to what it was (credentials#3).
+		if rerr := s.putBack(ctx, id, edited, have, put); rerr != nil {
+			s.o.Logger.Error("a refused edit's secret could not be put back: give the credential's secret again", "credential", edited.Name, "err", rerr)
 		}
 	}
 	s.forget(id)
@@ -461,6 +469,30 @@ func (s *Service) Update(ctx context.Context, id string, in Credential, sec *Sec
 		return Credential{}, err
 	}
 	return saved, nil
+}
+
+// putBackWithin is how long a refused edit has to put the secret back.
+const putBackWithin = 15 * time.Second
+
+// putBack puts a refused edit's secret back to what it was, also when the
+// request was cancelled, which is often why it was refused (check-11). It
+// leaves the secret of another edit, saved since, and the new one when the
+// row was saved after all: a commit whose answer did not come back.
+func (s *Service) putBack(ctx context.Context, id string, edited Credential, have, put Secret) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), putBackWithin)
+	defer cancel()
+	now, err := s.secret(ctx, id)
+	if err != nil || now != put {
+		return err
+	}
+	if list, err := s.o.Repo.List(ctx); err == nil {
+		for _, c := range list {
+			if c.ID == id && c.ChangedBy == edited.ChangedBy && c.Changed.Truncate(time.Microsecond).Equal(edited.Changed.Truncate(time.Microsecond)) {
+				return nil
+			}
+		}
+	}
+	return s.saveSecret(ctx, id, have)
 }
 
 // sameEndpointHost says whether two endpoints are on one host and port,

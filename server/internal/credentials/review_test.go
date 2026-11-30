@@ -222,6 +222,157 @@ func TestARefusedEditKeepsTheSecret(t *testing.T) {
 	}
 }
 
+// rerunRepo runs an edit as the database does: run stands for what
+// happens to each run of it (true: it is run again, as after a deadlock),
+// and after for what its commit answers.
+type rerunRepo struct {
+	Repo
+	run   func(n int) bool
+	after func() error
+	// commits says whether the last run is saved before after answers.
+	commits bool
+}
+
+func (r *rerunRepo) Update(ctx context.Context, id string, change func(*Credential) error) (Credential, error) {
+	for n := 1; r.run != nil && r.run(n); n++ {
+		// Run, and rolled back: nothing it did to the row is kept.
+		undone := errors.New("a deadlock")
+		if _, err := r.Repo.Update(ctx, id, func(c *Credential) error {
+			if err := change(c); err != nil {
+				return err
+			}
+			return undone
+		}); !errors.Is(err, undone) {
+			return Credential{}, err
+		}
+	}
+	if !r.commits {
+		if _, err := r.Repo.Update(ctx, id, func(c *Credential) error {
+			if err := change(c); err != nil {
+				return err
+			}
+			return r.after()
+		}); err != nil {
+			return Credential{}, err
+		}
+	}
+	saved, err := r.Repo.Update(ctx, id, change)
+	if r.after != nil && err == nil {
+		err = r.after()
+	}
+	return saved, err
+}
+
+// cancellable is a Secret whose calls fail once their request is
+// cancelled, as the API server's do; lost is a write whose answer does
+// not come back.
+type cancellable struct {
+	*MemorySecret
+	lost bool
+}
+
+func (c *cancellable) LoadKey(ctx context.Context, key string) ([]byte, string, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, "", false, err
+	}
+	return c.MemorySecret.LoadKey(ctx, key)
+}
+
+func (c *cancellable) SaveKeyIf(ctx context.Context, key string, b []byte, version string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	err := c.MemorySecret.SaveKeyIf(ctx, key, b, version)
+	if c.lost && err == nil {
+		c.lost = false
+		return errors.New("the API server's answer did not come back")
+	}
+	return err
+}
+
+func (c *cancellable) DeleteKeyIf(ctx context.Context, key, version string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return c.MemorySecret.DeleteKeyIf(ctx, key, version)
+}
+
+// check-11: a refused edit puts the secret back when the request that
+// made it was cancelled too, and when the database ran it twice, where
+// the second run took the first's secret for the one from before. A
+// secret whose row was saved, and another edit's, stay.
+func TestARefusedEditPutsTheSecretBackWhateverHappens(t *testing.T) {
+	edit := Credential{Name: "GitHub", Kind: KindToken, Endpoint: "https://github.com/org"}
+	for name, c := range map[string]struct {
+		setup func(r *rerunRepo, s *Service, sec *cancellable, cancel func(), id string)
+		want  string
+	}{
+		"cancelled": {want: "fake-tok-1", setup: func(r *rerunRepo, _ *Service, _ *cancellable, cancel func(), _ string) {
+			r.after = func() error { cancel(); return context.Canceled }
+		}},
+		"run twice, then refused": {want: "fake-tok-1", setup: func(r *rerunRepo, _ *Service, _ *cancellable, _ func(), _ string) {
+			r.run = func(n int) bool { return n < 2 }
+			r.after = func() error { return errors.New("a name taken meanwhile") }
+		}},
+		"run three times, then cancelled": {want: "fake-tok-1", setup: func(r *rerunRepo, _ *Service, _ *cancellable, cancel func(), _ string) {
+			r.run = func(n int) bool { return n < 3 }
+			r.after = func() error { cancel(); return context.Canceled }
+		}},
+		"saved, but its answer was lost": {want: "fake-tok-2", setup: func(r *rerunRepo, _ *Service, _ *cancellable, cancel func(), _ string) {
+			r.commits = true
+			r.after = func() error { cancel(); return context.Canceled }
+		}},
+		"the secret's own write was lost": {want: "fake-tok-1", setup: func(r *rerunRepo, _ *Service, sec *cancellable, _ func(), _ string) {
+			r.commits, sec.lost = true, true
+		}},
+		"another edit's secret was saved since": {want: "fake-tok-3", setup: func(r *rerunRepo, s *Service, _ *cancellable, _ func(), id string) {
+			r.after = func() error {
+				if err := s.saveSecret(context.Background(), id, Secret{Token: "fake-tok-3"}); err != nil {
+					return err
+				}
+				return errors.New("the database is away")
+			}
+		}},
+		"another edit's secret was saved between two runs": {want: "fake-tok-3", setup: func(r *rerunRepo, s *Service, _ *cancellable, _ func(), id string) {
+			r.run = func(n int) bool {
+				if n == 2 {
+					_ = s.saveSecret(context.Background(), id, Secret{Token: "fake-tok-3"})
+				}
+				return n < 2
+			}
+			r.after = func() error { return errors.New("the database is away") }
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sec := &cancellable{MemorySecret: &MemorySecret{}}
+			now, _ := ticking()
+			s := New(Options{Secrets: sec, Now: now})
+			gh := token(t, s, "GitHub", "https://github.com/org", SendAs{}, "fake-tok-1")
+			reqCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			repo := &rerunRepo{Repo: s.o.Repo}
+			c.setup(repo, s, sec, cancel, gh.ID)
+			s.o.Repo = repo
+			if _, err := s.Update(reqCtx, gh.ID, edit, &Secret{Token: "fake-tok-2"}, "bob"); err == nil {
+				t.Fatal("saved")
+			}
+			if got, err := s.secret(ctx, gh.ID); err != nil || got.Token != c.want {
+				t.Errorf("the secret is %q, not %q (%v)", got.Token, c.want, err)
+			}
+		})
+	}
+	// Run twice and saved: the new secret stays.
+	s, _ := newService(t, nil)
+	gh := token(t, s, "GitHub", "https://github.com/org", SendAs{}, "fake-tok-1")
+	s.o.Repo = &rerunRepo{Repo: s.o.Repo, commits: true, run: func(n int) bool { return n < 2 }}
+	if _, err := s.Update(ctx, gh.ID, edit, &Secret{Token: "fake-tok-2"}, "bob"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.secret(ctx, gh.ID); got.Token != "fake-tok-2" {
+		t.Errorf("run twice and saved: %q", got.Token)
+	}
+}
+
 // credentials#4: a secret is named "without a credential", and may be
 // removed, only while the Secret holds no list of before 0.13 under its
 // index (a release with one does not start unless 0.13 copied it,
