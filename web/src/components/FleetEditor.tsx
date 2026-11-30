@@ -40,7 +40,7 @@ interface Pending {
   change?: NodeChange
 }
 
-const evicts = (note: string) => note.includes(' evicts ')
+const evicts = (note: string) => note.includes(' evicts ') || note.includes('volumes tied to')
 
 function XIcon() {
   return (

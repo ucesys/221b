@@ -195,6 +195,16 @@ describe("the fleet's labels and taints, and changing its nodes (owner-11)", () 
     expect(screen.getByTestId('fleet-preview').textContent).toBe('No node has all of these yet')
   })
 
+  it('take a zone, and warn what changing it can do (owner-34)', () => {
+    open({ ...fleet, labels: ['tier=db'] })
+    fireEvent.change(screen.getByTestId('fleet-labels-input'), { target: { value: 'topology.kubernetes.io/zone=a' } })
+    fireEvent.click(screen.getByTestId('fleet-labels-addnew'))
+    const box = screen.getByTestId('fleet-confirm')
+    expect(box.textContent).toContain('can change where new pods run, and volumes tied to a zone may stop matching their node')
+    expect(screen.getByTestId('fleet-confirm-commands').textContent).toContain('topology.kubernetes.io/zone=a')
+    expect(screen.getByTestId('fleet-confirm-go')).toBeTruthy()
+  })
+
   it('refuse the labels Kubernetes manages, and keys and values it would not take', () => {
     open({ ...fleet, labels: ['tier=db', 'kubernetes.io/os=linux'] })
     fireEvent.click(document.querySelector('[data-req="kubernetes.io/os=linux"] [data-testid=fleet-req]')!)

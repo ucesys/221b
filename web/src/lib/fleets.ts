@@ -414,6 +414,14 @@ export function leaveCommands(f: Pick<Fleet, 'labels' | 'taints'>, nodes: Pick<N
   return out
 }
 
+/** The labels that say where a node is, which some clusters set by hand and a person may change (owner-34). */
+export const TOPOLOGY_LABELS = ['topology.kubernetes.io/zone', 'topology.kubernetes.io/region']
+
+/** What changing a node's zone or region can do, for each of these labels that is one. */
+export function topologyNotes(labels: string[]): string[] {
+  return [...new Set(labels.map((l) => splitLabel(l)[0]))].filter((k) => TOPOLOGY_LABELS.includes(k)).map((k) => `Changing ${k} can change where new pods run, and volumes tied to a ${k.split('/')[1]} may stop matching their node.`)
+}
+
 /** What a change to nodes' labels and taints means beyond the fleet: other fleets they leave, taints that keep pods off or evict them. */
 export function joinNotes(f: Pick<Fleet, 'id' | 'labels' | 'taints'>, nodes: Pick<NodeRow, 'name' | 'labels' | 'taints'>[], rows: FleetRow[]): string[] {
   const out: string[] = []
@@ -426,6 +434,7 @@ export function joinNotes(f: Pick<Fleet, 'id' | 'labels' | 'taints'>, nodes: Pic
       out.push(`${n.name}: ${k} changes from ${n.labels[k] || '""'} to ${v || '""'}${leaving.length ? `, so it leaves ${listText(leaving)}` : ''}.`)
     }
   }
+  out.push(...topologyNotes(f.labels.filter((l) => nodes.some((n) => n.labels[splitLabel(l)[0]] !== splitLabel(l)[1]))))
   for (const t of f.taints) {
     const s = splitTaint(t)
     if (!nodes.some((n) => !n.taints.some((x) => taintId(x) === t))) continue
@@ -451,6 +460,7 @@ export function leaveNotes(f: Pick<Fleet, 'id' | 'labels' | 'taints'>, nodes: Pi
     out.push(
       `${listText(sys)} ${sys.length === 1 ? 'is a label' : 'are labels'} Kubernetes or the kubelet may set; the kubelet can put ${sys.length === 1 ? 'it' : 'them'} back, and workloads may select on ${sys.length === 1 ? 'it' : 'them'}.`,
     )
+  out.push(...topologyNotes(f.labels))
   if (f.labels.length) out.push('Pods already running stay; new pods that select these labels no longer land on these nodes.')
   return out
 }
@@ -484,11 +494,13 @@ export function labelValueOf(name: string): string {
  * Why 221B will not put a label or taint key on nodes, or take it off:
  * kubernetes.io/hostname names the node, and Kubernetes and its kubelet
  * manage the kubernetes.io/ and k8s.io/ prefixes (node-role.kubernetes.io/
- * is the person's to set). "" when it may.
+ * is the person's to set, and so are the labels of TOPOLOGY_LABELS). ""
+ * when it may. Watson's rule for labels (managedLabel in
+ * server/internal/watson/parse.go) is the same one (owner-34).
  */
 export function managedKey(key: string, what: 'label' | 'taint' = 'label'): string {
   if (key === 'kubernetes.io/hostname') return 'kubernetes.io/hostname names the node: Kubernetes sets it, and 221B never changes it.'
-  if (key.startsWith('node-role.kubernetes.io/')) return ''
+  if (key.startsWith('node-role.kubernetes.io/') || (what === 'label' && TOPOLOGY_LABELS.includes(key))) return ''
   if (/^([^/]*\.)?(kubernetes\.io|k8s\.io)\//.test(key)) return `${key} is a ${what} Kubernetes manages (the kubernetes.io/ and k8s.io/ prefixes): 221B does not change it on nodes.`
   return ''
 }

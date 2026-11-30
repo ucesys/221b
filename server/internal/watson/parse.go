@@ -1000,7 +1000,7 @@ func checkLabel(c *Command) *Refusal {
 				key = strings.TrimSuffix(p, "-")
 			}
 			if managedLabel(key) {
-				return refuse("managed label", "Watson does not change %s on a node: Kubernetes manages the labels under kubernetes.io/ and k8s.io/ (but node-role.kubernetes.io/).", key)
+				return refuse("managed label", "Watson does not change %s on a node: Kubernetes manages the labels under kubernetes.io/ and k8s.io/ (but node-role.kubernetes.io/, topology.kubernetes.io/zone and topology.kubernetes.io/region).", key)
 			}
 		}
 	}
@@ -1043,10 +1043,12 @@ func checkLabel(c *Command) *Refusal {
 
 // managedLabel says whether a node's label is one Kubernetes manages: its
 // prefix is kubernetes.io or k8s.io, or ends in one of them.
-// node-role.kubernetes.io/ is a person's to set.
+// node-role.kubernetes.io/ is a person's to set, and so are the zone and
+// the region, which some clusters set by hand (owner-34). The fleet
+// editor's rule (managedKey in web/src/lib/fleets.ts) is the same one.
 func managedLabel(key string) bool {
 	prefix, _, ok := strings.Cut(key, "/")
-	if !ok || prefix == "node-role.kubernetes.io" {
+	if !ok || prefix == "node-role.kubernetes.io" || key == "topology.kubernetes.io/zone" || key == "topology.kubernetes.io/region" {
 		return false
 	}
 	for _, d := range []string{"kubernetes.io", "k8s.io"} {

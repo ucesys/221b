@@ -3,9 +3,6 @@ import {
   fixCommand,
   fleetOf,
   has,
-  mxColumns,
-  mxHas,
-  selectorText,
   joinCommands,
   joinNotes,
   labelValueOf,
@@ -14,17 +11,22 @@ import {
   managedKey,
   matching,
   missing,
-  NODES_PER_LINE,
-  nodeChange,
+  mxColumns,
+  mxHas,
   newId,
   nextColor,
+  nodeChange,
+  NODES_PER_LINE,
   ownLabels,
   parseReq,
+  reqText,
   reservedGroups,
   reservedLine,
-  reqText,
   rowsOf,
+  selectorText,
   suggestions,
+  TOPOLOGY_LABELS,
+  topologyNotes,
   withLabel,
 } from './fleets'
 import type { Fleet, FleetRow, NodeRow } from '../api/types'
@@ -226,9 +228,51 @@ describe('fleets', () => {
     }
     // A host row known by its role alone is left out too (owner-17).
     expect(nodeChange('add', 'l', 'pool=gpu', 'f', [{ name: 'h2', role: 'host', labels: {}, taints: [] }] as unknown as NodeRow[], [])).toMatchObject({ hosts: ['h2'], commands: [] })
-    expect(managedKey('node-role.kubernetes.io/worker')).toBe('')
-    expect(managedKey('example.com/kubernetes.io')).toBe('')
     expect(managedKey('kubernetes.io/arch')).toContain('Kubernetes manages')
+  })
+
+  it('refuses the keys Watson refuses: the table of TestManagedLabelIsTheFleetEditorsRule (owner-34)', () => {
+    const managed: Record<string, boolean> = {
+      team: false,
+      'example.com/kubernetes.io': false,
+      'notkubernetes.io/x': false,
+      'node-role.kubernetes.io/worker': false,
+      'topology.kubernetes.io/zone': false,
+      'topology.kubernetes.io/region': false,
+      'topology.kubernetes.io/zones': true,
+      'topology.kubernetes.io/rack': true,
+      'topology.k8s.io/zone': true,
+      'x.topology.kubernetes.io/zone': true,
+      'failure-domain.beta.kubernetes.io/zone': true,
+      'failure-domain.beta.kubernetes.io/region': true,
+      'kubernetes.io/hostname': true,
+      'kubernetes.io/arch': true,
+      'node.kubernetes.io/instance-type': true,
+      'k8s.io/x': true,
+    }
+    for (const [key, want] of Object.entries(managed)) expect(!!managedKey(key), key).toBe(want)
+    // Their taints are still refused.
+    for (const key of TOPOLOGY_LABELS) expect(managedKey(key, 'taint'), key).toContain('a taint Kubernetes manages')
+  })
+
+  it('sets, changes and removes a zone or region, and warns what that can do (owner-34)', () => {
+    const ns = [
+      { name: 'w1', labels: { 'topology.kubernetes.io/zone': 'a' }, taints: [] },
+      { name: 'w2', labels: {}, taints: [] },
+    ]
+    const zone = 'Changing topology.kubernetes.io/zone can change where new pods run, and volumes tied to a zone may stop matching their node.'
+    const add = nodeChange('add', 'l', 'topology.kubernetes.io/zone=b', 'f', ns, [])
+    expect(add.refused).toBeUndefined()
+    expect(add.nodes).toEqual(['w1', 'w2'])
+    expect(add.notes).toContain(zone)
+    const off = nodeChange('remove', 'l', 'topology.kubernetes.io/zone=a', 'f', ns, [])
+    expect(off.commands).toEqual(['kubectl label nodes w1 topology.kubernetes.io/zone-'])
+    expect(off.notes).toContain(zone)
+    expect(nodeChange('add', 'l', 'topology.kubernetes.io/region=r', 'f', ns, []).notes).toContain(zone.replace('/zone', '/region').replace('a zone', 'a region'))
+    // Nothing changes, or another label: no warning.
+    expect(nodeChange('add', 'l', 'topology.kubernetes.io/zone=a', 'f', [ns[0]!], []).notes).toEqual([])
+    expect(topologyNotes(['zone=a', 'x.topology.kubernetes.io/zone=a'])).toEqual([])
+    expect(nodeChange('add', 't', 'topology.kubernetes.io/zone=a:NoSchedule', 'f', ns, []).refused).toBeTruthy()
   })
 
   it('names at most 50 nodes a line, more lines after (owner-11)', () => {
