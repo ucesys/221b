@@ -158,7 +158,7 @@ test('an object opens its details, with Secret data replaced by key names and si
     const keys = drawer.getByRole('table', { name: 'Keys' })
     await expect(keys).toContainText('token')
     await expect(keys).toContainText(`${PLANTED.length} B`)
-    await expect(drawer.getByTestId('keys-note')).toContainText('never their values')
+    await expect(drawer).not.toContainText('never their values')
     await drawer.locator('[data-dtab="yaml"]').click()
     await expect(drawer.getByTestId('yaml')).toContainText('kind: Secret')
     await expect(drawer.getByTestId('yaml')).toContainText(`token: <${PLANTED.length} bytes, hidden by 221B>`)

@@ -1,5 +1,5 @@
 // Replacing a value (SE-02) and the stale-edit refusal (SE-04).
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { deleteSecretCommand, saveProblem, SecretData, SecretDelete } from './SecretData'
 import { WatsonContext } from './Watson'
@@ -161,7 +161,6 @@ describe('SecretData on a cluster that takes no change', () => {
     expect(screen.queryByTestId('secret-add-key')).toBeNull()
     expect(screen.queryByTestId('secret-remove-password')).toBeNull()
     expect(screen.getByTestId('secret-key-password')).toBeTruthy()
-    expect(screen.getByTestId('keys-note').textContent).not.toContain('Edits are written as you')
   })
 
   it('turns Edit off with the reason where strict refuses the cluster', async () => {
@@ -188,5 +187,40 @@ describe('SecretData on a cluster that takes no change', () => {
   it('words the server’s refusal as it is, not as a Secret changed since', () => {
     const msg = `Refused: ${readOnly}`
     expect(saveProblem(new SecretsError(msg, 409))).toBe(msg)
+  })
+})
+
+// owner-48: the note under the keys is gone; only why there is no Reveal stays.
+describe('the note under the keys', () => {
+  afterEach(cleanup)
+  const off = 'Revealing is off here (secrets.reveal in the chart).'
+  const note = async (cfg: Awaited<ReturnType<typeof fetchSecretsConfig>>, settled: string) => {
+    vi.mocked(fetchSecretsConfig).mockResolvedValueOnce(cfg)
+    render(<SecretData namespace="web" name="db" keys={keys} resourceVersion="7" onToast={vi.fn()} />)
+    await screen.findByTestId(settled)
+    return screen.queryByTestId('keys-note')?.textContent ?? null
+  }
+
+  it('says only that revealing is off, to someone who edits', async () => {
+    expect(await note({ read: true, reveal: false, edit: true }, 'secret-edit')).toBe(off)
+  })
+
+  it('says the same on a read-only connection', async () => {
+    expect(await note({ read: true, reveal: false, edit: true, readOnly: true, refused: 'read-only' }, 'secret-edit-off')).toBe(off)
+  })
+
+  it('is absent where revealing is on', async () => {
+    expect(await note({ read: true, reveal: true, edit: true }, 'secret-reveal-password')).toBeNull()
+  })
+
+  it('is absent for someone who may not edit, whom revealing is never offered', async () => {
+    const answer = Promise.resolve({ read: true, reveal: false, edit: false })
+    vi.mocked(fetchSecretsConfig).mockReturnValueOnce(answer)
+    const { container } = render(<SecretData namespace="web" name="db" keys={keys} resourceVersion="7" onToast={vi.fn()} />)
+    await act(async () => void (await answer))
+    expect(screen.getByText('password')).toBeTruthy()
+    expect(screen.queryByTestId('keys-note')).toBeNull()
+    expect(screen.queryByTestId('secret-reveal-password')).toBeNull()
+    expect(container.textContent).not.toContain('never their values')
   })
 })

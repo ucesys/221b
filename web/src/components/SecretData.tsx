@@ -370,18 +370,11 @@ export function SecretData({ namespace: ns, name, keys, resourceVersion, onToast
           )}
         </div>
       )}
-      <p style={{ margin: 0, padding: '0 16px 12px', fontSize: 11.5, color: 'var(--fg3)' }} data-testid="keys-note">
-        221B shows a Secret’s keys and their sizes, never their values (X-01); the YAML tab hides them too.
-        {cfg?.edit
-          ? !writes.show
-            ? cfg.reveal
-              ? ' Reveal reads one value live, as you, and the audit log records it.'
-              : ' Revealing is off here (secrets.reveal in the chart).'
-            : cfg.reveal
-              ? ' Reveal reads one value live, as you, and the audit log records it. Edits are written as you; Kubernetes decides.'
-              : ' Edits are written as you, without showing the old values; Kubernetes decides. Revealing is off here (secrets.reveal in the chart).'
-          : ''}
-      </p>
+      {cfg?.edit && !cfg.reveal && (
+        <p style={{ margin: 0, padding: '0 16px 12px', fontSize: 11.5, color: 'var(--fg3)' }} data-testid="keys-note">
+          Revealing is off here (secrets.reveal in the chart).
+        </p>
+      )}
     </>
   )
 }
