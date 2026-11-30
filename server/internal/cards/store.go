@@ -1793,7 +1793,17 @@ func (s *Store) Import(ctx context.Context, b Backup, open func(inFile, name, wh
 		if next == nil {
 			next = map[string]string{}
 		}
-		set := NotifySettings{Link: b.Notify.Link}
+		link, err := checkedLink(b.Notify.Link)
+		if err != nil {
+			// What the page refuses, a file does not bring back.
+			cur, _, lerr := loadJSON[NotifySettings](ctx, s.opts.Backend, NotifyKey)
+			if lerr != nil {
+				return n, notes, lerr
+			}
+			link = cur.Link
+			notes = append(notes, "notifications: the console's address in the backup was not restored: "+err.Error())
+		}
+		set := NotifySettings{Link: link}
 		for _, ch := range b.Notify.Channels {
 			set.Channels = append(set.Channels, ch.Channel)
 			if ch.URL == "" || urls[ch.ID] != "" {

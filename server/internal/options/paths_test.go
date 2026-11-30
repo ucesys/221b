@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -150,6 +151,14 @@ func TestTheChecksOfASaveAreTheServices(t *testing.T) {
 	if err != nil || len(st.SherlockOrDefault().Clusters) != 1 || !st.SherlockOrDefault().Clusters["local"] {
 		t.Errorf("Sherlock is on at %v: %v", st.SherlockOrDefault().Clusters, err)
 	}
+	// A save of something else turns Sherlock off nowhere, not even where
+	// the connection is not there now (a restore brings them back later).
+	if _, err := svc.Update(ctx, settings.Settings{RefreshSeconds: 5, Sherlock: &settings.Sherlock{Model: "claude-opus-5-5", DailyUSD: 1, MonthlyUSD: 9, Clusters: map[string]bool{"local": true, "later": true}}}); err != nil {
+		t.Fatal(err)
+	}
+	if st, err = svc.EditSherlock(ctx, func(s *settings.Sherlock) error { s.DailyUSD = 2; return nil }); err != nil || !st.SherlockOrDefault().Clusters["later"] || st.SherlockOrDefault().DailyUSD != 2 {
+		t.Errorf("after a change of the limit alone: %+v, %v", st.SherlockOrDefault(), err)
+	}
 	sh := st.SherlockOrDefault()
 	sh.Provider = &sherlock.Provider{Kind: sherlock.KindAnthropic, Endpoint: "https://elsewhere.example.com"}
 	if _, err := svc.UpdateSherlock(ctx, sh); !errors.Is(err, settings.ErrProviderLocked) {
@@ -244,6 +253,28 @@ func TestAnEditGoesThroughTheServicesSave(t *testing.T) {
 	err = reg.Save(ctx, sam, options.Edit{Set: "backup.destination", Values: map[string]json.RawMessage{"backup.bucket": json.RawMessage(`"others"`)}, Versions: old})
 	if set, _, _ := backups.Settings(ctx); !errors.Is(err, options.ErrChanged) || set.Bucket != "backups" || set.Region != "eu-west-1" {
 		t.Errorf("an edit over an older version: %v, the bucket is %q", err, set.Bucket)
+	}
+	// A restore leaves backups that are on going where they go.
+	on, _, _ := backups.Settings(ctx)
+	on.Enabled = true
+	if _, _, err := backups.Save(ctx, on, backup.KeysChange{}, "Sam"); err != nil {
+		t.Fatal(err)
+	}
+	var notes []string
+	file := map[string]json.RawMessage{"backup.enabled": json.RawMessage("false"), "backup.bucket": json.RawMessage(`"elsewhere"`), "backup.credentials": json.RawMessage(`"identity"`),
+		"backup.retention_count": json.RawMessage("1"), "backup.optional": json.RawMessage("true")}
+	n := reg.Import(ctx, sam, file, func(f string, a ...any) { notes = append(notes, fmt.Sprintf(f, a...)) })
+	if set, _, _ := backups.Settings(ctx); n != 1 || len(notes) != 3 || !set.Enabled || set.Bucket != "backups" || set.Retention.Count != 14 || !set.Optional {
+		t.Errorf("a restore over backups that are on: %d restored, noted %q, %+v", n, notes, set)
+	}
+	if err := backups.SetEnabled(ctx, false, "Sam"); err != nil {
+		t.Fatal(err)
+	}
+	if n := reg.Import(ctx, sam, file, func(string, ...any) {}); n != 4 {
+		t.Errorf("a restore over paused backups restored %d options, want the 4 it may", n)
+	}
+	if set, _, _ := backups.Settings(ctx); set.Enabled || set.Bucket != "elsewhere" || set.Retention.Count != 1 {
+		t.Errorf("after a restore over paused backups: %+v", set)
 	}
 	// Reset together: nothing is left of the destination while backups are
 	// off, the bucket's default encryption not either.

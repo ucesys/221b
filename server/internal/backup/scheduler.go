@@ -184,7 +184,14 @@ func (s *Scheduler) Save(ctx context.Context, in S3Settings, kc KeysChange, by s
 func (s *Scheduler) SaveOptions(ctx context.Context, by options.Author, e options.Edit) error {
 	// Backups not set up stay so, unless the edit names a bucket.
 	_, named := e.Values["backup.bucket"]
-	_, _, err := s.edit(ctx, KeysChange{}, by.Label(), !named, func(before S3Settings, _ bool) (S3Settings, error) { return options.Patch(OptionGroup, before, e) })
+	_, _, err := s.edit(ctx, KeysChange{}, by.Label(), !named, func(before S3Settings, _ bool) (S3Settings, error) {
+		// A restore (it has no versions) never points backups that are on
+		// at another bucket, nor deletes more there.
+		if e.Versions == nil && before.Enabled && (e.Set == "backup.destination" || e.Set == "backup.retention") {
+			return before, options.Refuse(errors.New("the scheduled backups are on here, so where they go and which are kept stay as they are; pause them to restore these"))
+		}
+		return options.Patch(OptionGroup, before, e)
+	})
 	return err
 }
 

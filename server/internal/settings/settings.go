@@ -613,11 +613,15 @@ func (s *Service) UpdateSherlock(ctx context.Context, sh Sherlock) (State, error
 func (s *Service) EditSherlock(ctx context.Context, edit func(*Sherlock) error) (State, error) {
 	return s.change(ctx, func(cur *Settings) error {
 		sh := cur.SherlockOrDefault()
+		before := maps.Clone(sh.Clusters)
 		sh.Clusters = maps.Clone(sh.Clusters)
 		if err := edit(&sh); err != nil {
 			return err
 		}
-		if has := s.Rules().HasCluster; has != nil {
+		// A save of something else keeps them as they are: a cluster whose
+		// connection is not back yet after a restore is not turned off by a
+		// new limit.
+		if has := s.Rules().HasCluster; has != nil && !maps.Equal(before, sh.Clusters) {
 			on := map[string]bool{}
 			for id, v := range sh.Clusters {
 				if v && has(id) {
