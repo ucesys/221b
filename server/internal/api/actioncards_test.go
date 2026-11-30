@@ -17,7 +17,9 @@ import (
 	"github.com/ucesys/221b/server/internal/clusters"
 	"github.com/ucesys/221b/server/internal/fake"
 	"github.com/ucesys/221b/server/internal/kube"
+	"github.com/ucesys/221b/server/internal/sessions"
 	"github.com/ucesys/221b/server/internal/sim"
+	tb "github.com/ucesys/221b/server/internal/toolbox"
 	"github.com/ucesys/221b/server/internal/watson"
 )
 
@@ -272,4 +274,83 @@ func itemID(t *testing.T, body string) string {
 		t.Fatalf("no card in %s", body)
 	}
 	return it.ID
+}
+
+// What waited for approval before owner-45 still does: pairing a
+// Kubernetes node, pairing it again and unpairing it are session cards,
+// and deleting a Secret or a namespace is a command's. No endpoint deletes
+// one.
+func TestNodePairingAndDeletionsStayCards(t *testing.T) {
+	cfg := tb.Default()
+	cfg.SSH.Enabled = true
+	ssh := &pairedSSH{}
+	var mgr *sessions.Manager
+	var srv *Server
+	e := cardSetup(t, clusters.EnvOther, nil, func(o *Options) {
+		mgr = sessions.New(sessions.Options{Config: cfg, Audit: o.Audit, Logger: slog.New(slog.DiscardHandler)})
+		o.Sessions, o.SSH = mgr, ssh
+		srv = New(*o)
+	})
+	viewer := signIn(t, e.srv, "viewer@corp.example")
+	pairing := []string{
+		`{"tool":"ssh-pair","node":"worker-001","loginUser":"root","port":22}`,
+		`{"tool":"ssh-unpair","node":"worker-001"}`,
+	}
+	for _, paired := range []bool{false, true} {
+		if paired {
+			ssh.pair("worker-001")
+		}
+		for _, body := range pairing {
+			r, b := send(t, e.ops, http.MethodPost, e.url+"/watson/sessions", body)
+			var it watsonItem
+			if r.StatusCode != http.StatusAccepted || json.Unmarshal([]byte(b), &it) != nil || it.Session == nil || it.Status != watson.StatusPending {
+				t.Errorf("paired %v, %s: %d %s", paired, body, r.StatusCode, b)
+			}
+			if r, _ := send(t, viewer, http.MethodPost, e.url+"/watson/sessions", body); r.StatusCode != http.StatusForbidden {
+				t.Errorf("a Viewer, %s: %d", body, r.StatusCode)
+			}
+		}
+	}
+	if list := mgr.List(clusters.LocalID, sessions.Who{Admin: true}); len(list) != 0 {
+		t.Errorf("%d sessions opened with no approval", len(list))
+	}
+	for _, line := range []string{"kubectl delete secret db -n web", "kubectl delete namespace web"} {
+		r, b := send(t, e.ops, http.MethodPost, e.url+"/watson/commands", `{"command":"`+line+`","run":true}`)
+		var items []watsonItem
+		if r.StatusCode != http.StatusAccepted || json.Unmarshal([]byte(b), &items) != nil || len(items) != 1 || items[0].Kind != "change" || items[0].Status != watson.StatusPending {
+			t.Errorf("%s: %d %s", line, r.StatusCode, b)
+		}
+	}
+	for _, p := range srv.Patterns() {
+		if strings.HasPrefix(p, "DELETE ") && (strings.Contains(p, "/secrets/") || strings.Contains(p, "/namespaces")) {
+			t.Errorf("%s deletes one with no card", p)
+		}
+	}
+}
+
+// A card of Watson's own kinds is in the Inbox of those who may approve
+// it; whoever asked sees who decides it.
+func TestTheInboxSaysWhoDecidesACard(t *testing.T) {
+	e, _, _ := factsSetup(t, clusters.EnvProduction)
+	e.secondPerson(t, "")
+	seedSecret(e.src)
+	ops2 := signIn(t, e.srv, "ops2@corp.example")
+	for _, c := range []struct{ method, path, body, what, waits string }{
+		{http.MethodPost, "/automation/facts", `{}`, "read the facts of n1, n2", waitsSuperAdmin},
+		{http.MethodPut, "/secrets/web/db", `{"set":{"password":"` + sentOne + `"}}`, "edit Secret web/db", waitsSecond},
+		{http.MethodPost, "/namespaces", `{"name":"more"}`, "create namespace more", waitsSecond},
+	} {
+		it := e.ask(t, e.ops, c.method, c.path, c.body)
+		for who, waits := range map[*http.Client]string{e.ops: c.waits, ops2: ""} {
+			_, b := send(t, who, http.MethodGet, e.url+"/admin/approvals", "")
+			var got struct{ Items []approvalRow }
+			if err := json.Unmarshal([]byte(b), &got); err != nil {
+				t.Fatal(err)
+			}
+			i := slices.IndexFunc(got.Items, func(r approvalRow) bool { return r.ID == it.ID })
+			if i < 0 || got.Items[i].What != c.what || got.Items[i].WaitingFor != waits || got.Items[i].State != approvalPending || strings.Contains(b, sentOne) {
+				t.Errorf("%s: %s", c.what, b)
+			}
+		}
+	}
 }

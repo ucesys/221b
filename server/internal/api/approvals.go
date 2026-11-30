@@ -291,9 +291,10 @@ func (s *Server) getApprovals(w http.ResponseWriter, r *http.Request) {
 					row.State, row.Own = approvalPending, mine
 					if mine && s.opts.Watson.NeedsTwo(c, it) {
 						// A session card is a SuperAdmin's to approve
-						// (TB-07); any other change anyone else's.
+						// (TB-07), and so is one of Watson's own kinds
+						// that says so; any other change anyone else's.
 						row.WaitingFor = waitsSecond
-						if it.Session != nil {
+						if it.Session != nil || it.Action != nil && it.Action.Needs == watson.NeedsSuperAdmin {
 							row.WaitingFor = waitsSuperAdmin
 						}
 					}
