@@ -21,8 +21,7 @@ const enabledKeep = "whether the scheduled backups are on stays as it is here: t
 // schedule counts from and who set it stay in the document; the keys and
 // the passphrase are in the Secret.
 var OptionGroup = &options.Group{ID: "backup", Name: "Backups to S3", Scope: settingsScope, State: []string{"since", "by"}, Sets: []options.Set{
-	// Until owner-33 a job's editors pause the backups in their job.
-	{ID: "backup.enabled", Page: backupPage, Link: backupLink, Needs: needsKeys, Keep: enabledKeep, Editors: true, Options: []options.Option{{
+	{ID: "backup.enabled", Page: backupPage, Link: backupLink, Needs: needsKeys, Keep: enabledKeep, Options: []options.Option{{
 		ID: "backup.enabled", Name: "Scheduled backups", Kind: options.Bool, Default: false, Path: "enabled",
 		Description: "Whether the backups run on their schedule (Pause and Resume of the job Backup to S3)."}}},
 	{ID: "backup.destination", Name: "Where backups go", Page: backupPage, Link: backupLink, Needs: needsKeys, Options: []options.Option{

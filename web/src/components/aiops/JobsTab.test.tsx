@@ -259,14 +259,21 @@ describe('AIOps › Jobs', () => {
     await waitFor(() => expect(screen.getByTestId('job-external-when').textContent).toBe('Every day at 02:30, America/Los_Angeles'))
     expect(screen.getByTestId('job-backup-schedule').textContent).toContain('No changes.')
     cleanup()
-    // A job editor who is not a SuperAdmin runs and pauses it, and reads the schedule.
+    // A job editor who is not a SuperAdmin runs it and reads the schedule; its Pause is off, and says why (owner-33).
     vi.mocked(api.fetchJobs).mockResolvedValue({ ...view(), admin: false })
     render(<JobsTab route={route('backup-s3')} />)
     const read = await screen.findByTestId('job-backup-schedule')
     expect((within(read).getByTestId('job-backup-sched-at') as HTMLInputElement).disabled).toBe(true)
     expect(within(read).queryByTestId('job-backup-sched-save')).toBeNull()
     expect(within(read).getByTestId('job-backup-sched-readonly').textContent).toBe('Only a SuperAdmin sets the backups’ schedule.')
-    expect(screen.getByTestId('job-toggle')).toBeTruthy()
+    expect((screen.getByTestId('job-toggle') as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByTestId('job-toggle-why').textContent).toBe('Only a SuperAdmin pauses and resumes it.')
+    expect((screen.getByTestId('job-run-now') as HTMLButtonElement).disabled).toBe(false)
+    cleanup()
+    // Their other jobs' is on.
+    render(<JobsTab route={route('nightly-audit')} />)
+    expect(((await screen.findByTestId('job-toggle')) as HTMLButtonElement).disabled).toBe(false)
+    expect(screen.queryByTestId('job-toggle-why')).toBeNull()
     cleanup()
     // Not set up yet: no schedule to set, and the way there.
     vi.mocked(api.fetchJobs).mockResolvedValue({ ...view(), jobs: [{ ...backup, external: { ready: false, on: false, when: 'Not set up: save a bucket in Administration › Backup' } }] })

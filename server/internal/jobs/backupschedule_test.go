@@ -17,8 +17,8 @@ import (
 // owner-2: the backups' schedule is set from the Backup to S3 job's drawer,
 // by a SuperAdmin as on Administration › Backup before, and kept where it
 // was, in the backups' settings (ADR-81), so the schedule there carries
-// over and a rollback keeps it. Job editors still run and pause it; its
-// bucket, budget and the rest are not set here.
+// over. Job editors still run it, and only a SuperAdmin pauses and
+// resumes it (owner-33); its bucket, budget and the rest are not set here.
 func TestTheBackupScheduleIsSetFromItsJobOwner2(t *testing.T) {
 	w := setup(t)
 	ctx := context.Background()
@@ -72,8 +72,8 @@ func TestTheBackupScheduleIsSetFromItsJobOwner2(t *testing.T) {
 			t.Errorf("%s: %d %v", body, code, out)
 		}
 	}
-	// A job editor who is not a SuperAdmin pauses and runs it, as before,
-	// and is refused its schedule.
+	// A job editor who is not a SuperAdmin runs it, as before, and is
+	// refused its schedule.
 	if code, _ := put("/api/v1/jobs/settings", `{"editors": ["superViewer"]}`); code != http.StatusOK {
 		t.Fatal("settings", code)
 	}
@@ -81,8 +81,22 @@ func TestTheBackupScheduleIsSetFromItsJobOwner2(t *testing.T) {
 	if code, out := put("/api/v1/jobs/"+KindBackup, `{"when": {"schedule": {"kind": "daily", "at": "05:00"}}}`); code != http.StatusForbidden || !strings.Contains(out["error"].(string), "Only a SuperAdmin") {
 		t.Fatalf("an editor sets the schedule: %d %v", code, out)
 	}
+	// Pausing and resuming is a SuperAdmin's too (owner-33).
+	for _, on := range []string{"false", "true"} {
+		if code, out := put("/api/v1/jobs/"+KindBackup, `{"on": `+on+`}`); code != http.StatusForbidden || !strings.Contains(out["error"].(string), "Only a SuperAdmin pauses and resumes Backup to S3") {
+			t.Fatalf("an editor sets it on %s: %d %v", on, code, out)
+		}
+	}
+	if got, _, _ := b.Settings(ctx); !got.Enabled || got.Schedule.At != "02:30" {
+		t.Fatalf("after what was refused: %+v", got)
+	}
+	// They still pause another job.
+	if code, out := put("/api/v1/jobs/test", `{"on": false}`); code != http.StatusOK || out["on"] != false {
+		t.Fatalf("an editor pauses another job: %d %v", code, out)
+	}
+	caller = admin
 	if code, out := put("/api/v1/jobs/"+KindBackup, `{"on": false}`); code != http.StatusOK || out["on"] != false {
-		t.Fatalf("an editor pauses it: %d %v", code, out)
+		t.Fatalf("a SuperAdmin pauses it: %d %v", code, out)
 	}
 	if got, _, _ := b.Settings(ctx); got.Enabled || got.Schedule.At != "02:30" {
 		t.Fatalf("after the pause: %+v", got)

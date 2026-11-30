@@ -141,7 +141,7 @@ func (g *Group) save(ctx context.Context, tx pgx.Tx, rows map[string]Row, next m
 			default:
 				value = raw
 			}
-			if person && !by.SuperAdmin && !set.Editors {
+			if person && !by.SuperAdmin {
 				return nil, errDenied(set)
 			}
 			if value != nil {

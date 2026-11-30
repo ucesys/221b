@@ -236,7 +236,7 @@ export function JobsTab({ route, onToast }: { route: Route; onToast?: (msg: stri
           kicker={job ? `${job.agentName ?? 'No agent'} · job` : 'Job'}
           title={job?.label ?? open}
           facts={job ? <span data-testid="job-drawer-state">{stateLine(job)}</span> : undefined}
-          footer={job && view.mayEdit ? <JobActions key={job.id} job={job} onSaved={saved} onToast={onToast} /> : undefined}
+          footer={job && view.mayEdit ? <JobActions key={job.id} job={job} admin={view.admin} onSaved={saved} onToast={onToast} /> : undefined}
           onClose={() => navigate(keepPage(scheduleHref))}
           width={820}
           copy={false}
@@ -476,7 +476,7 @@ function stateLine(j: Job): string {
  * person starts by hand on the right, Run now and, for a Wiki sync,
  * Rebuild now… (KN-29). Always in view while the settings or runs scroll.
  */
-function JobActions({ job, onSaved, onToast }: { job: Job; onSaved: (j: Job) => void; onToast?: (msg: string) => void }) {
+function JobActions({ job, admin, onSaved, onToast }: { job: Job; admin: boolean; onSaved: (j: Job) => void; onToast?: (msg: string) => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [rebuilding, setRebuilding] = useState(false)
@@ -511,9 +511,20 @@ function JobActions({ job, onSaved, onToast }: { job: Job; onSaved: (j: Job) => 
     })
   return (
     <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, width: '100%' }} data-testid="job-actions">
-      <button className="rk-btn" disabled={busy || (!!job.external && !job.external.ready)} onClick={() => void setOn(!job.on)} data-testid="job-toggle">
+      <button
+        className="rk-btn"
+        disabled={busy || (!!job.external && (!admin || !job.external.ready))}
+        title={job.external && !admin ? `Only a SuperAdmin pauses and resumes ${job.label}.` : undefined}
+        onClick={() => void setOn(!job.on)}
+        data-testid="job-toggle"
+      >
         {job.on ? 'Pause' : job.external ? 'Resume' : 'Turn on'}
       </button>
+      {job.external && !admin && (
+        <span className="rk-fhint" data-testid="job-toggle-why">
+          Only a SuperAdmin pauses and resumes it.
+        </span>
+      )}
       {error && (
         <span className="rk-t" data-tone="err" style={{ fontSize: 12.5 }} data-testid="job-action-error">
           {error}

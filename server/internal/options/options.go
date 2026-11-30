@@ -118,10 +118,7 @@ type Set struct {
 	Warn string
 	// Keep says why a restore leaves the set as it is here; "" when it
 	// restores it.
-	Keep string
-	// Editors says people besides the SuperAdmins may change it on its own
-	// page (the page's save says who); without it only a SuperAdmin may.
-	Editors bool
+	Keep    string
 	Options []Option
 }
 

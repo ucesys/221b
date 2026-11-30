@@ -223,9 +223,15 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request, c Caller) {
 	}
 	// The backups' schedule is set from their job's drawer since owner-2,
 	// by those who set it in Administration › Backup before: SuperAdmins.
-	if in.When != nil && !c.Admin {
+	// So is pausing and resuming them (owner-33): paused, they stop until
+	// somebody notices. The options' rows are held to it too.
+	if (in.When != nil || in.On != nil) && !c.Admin {
 		if v, err := h.s.Get(r.Context(), r.PathValue("id")); err == nil && v.Where != "" {
-			fail(w, http.StatusForbidden, "Only a SuperAdmin sets "+v.Label+"'s schedule.")
+			if in.When != nil {
+				fail(w, http.StatusForbidden, "Only a SuperAdmin sets "+v.Label+"'s schedule.")
+			} else {
+				fail(w, http.StatusForbidden, "Only a SuperAdmin pauses and resumes "+v.Label+".")
+			}
 			return
 		}
 	}
