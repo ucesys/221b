@@ -115,6 +115,7 @@ type wiring struct {
 	inDatabase    []string
 	// optionsRegistry is every option of the console (options.go).
 	optionsRegistry *options.Registry
+	generalOptions  *options.Group
 	// databaseWait is how long a start waits for the database before it
 	// gives up and the console stops (DB-02); 0 is the default (a test
 	// sets it).

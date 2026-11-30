@@ -12,6 +12,7 @@ import (
 	"github.com/ucesys/221b/server/internal/issues"
 	"github.com/ucesys/221b/server/internal/jobs"
 	"github.com/ucesys/221b/server/internal/lessons"
+	"github.com/ucesys/221b/server/internal/options"
 )
 
 // --- What a person does to a case (CF-01 to CF-04, CF-12) ---
@@ -1238,12 +1239,11 @@ func (s *Service) SaveSLA(ctx context.Context, targets map[string]issues.Target,
 	if !c.Admin {
 		return nil, fmt.Errorf("%w: only a SuperAdmin sets the SLA", ErrDenied)
 	}
-	set, err := s.o.Issues.Settings(ctx)
-	if err != nil {
-		return nil, err
-	}
-	set.Targets = targets
-	out, err := s.o.Issues.SaveSettings(ctx, c.issue(), set)
+	// The targets alone, of the settings as they are.
+	out, err := s.o.Issues.EditSettings(ctx, c.issue(), func(set issues.Settings) (issues.Settings, error) {
+		set.Targets = targets
+		return set, nil
+	})
 	if err != nil {
 		return nil, s.fromIssues(err)
 	}
@@ -1265,16 +1265,31 @@ func (s *Service) Settings(ctx context.Context) (Settings, error) {
 
 // SaveSettings changes Administration › AI › Cases; a SuperAdmin's.
 func (s *Service) SaveSettings(ctx context.Context, in Settings, c Caller) (Settings, error) {
+	return s.editSettings(ctx, c, func(Settings) (Settings, error) { return in, nil })
+}
+
+// SaveOptions saves them as All options and a restore do (owner-41).
+func (s *Service) SaveOptions(ctx context.Context, by options.Author, e options.Edit) error {
+	c := Caller{Person: Person{Subject: by.Subject, Email: by.Email, Name: by.Name, From: by.From}, Admin: by.SuperAdmin}
+	_, err := s.editSettings(ctx, c, func(cur Settings) (Settings, error) { return options.Patch(OptionGroup, cur, e) })
+	return err
+}
+
+// editSettings is the one way they are saved: what change makes of them.
+func (s *Service) editSettings(ctx context.Context, c Caller, change func(Settings) (Settings, error)) (Settings, error) {
 	if !c.Admin {
 		return Settings{}, fmt.Errorf("%w: only a SuperAdmin changes Administration › AI › Cases", ErrDenied)
 	}
-	in.DuplicatesOfAgentCases = 0
-	if err := in.Validate(); err != nil {
-		return Settings{}, err
-	}
-	var before Settings
-	err := s.updateRecord(ctx, func(rec *record) error {
+	var before, in Settings
+	err := s.updateRecord(ctx, func(rec *record) (err error) {
 		before = rec.Settings
+		if in, err = change(before); err != nil {
+			return err
+		}
+		in.DuplicatesOfAgentCases = 0
+		if err := in.Validate(); err != nil {
+			return err
+		}
 		// Settings sent without the safety net's minutes keep them (CF-78).
 		if in.CriticalAlertMinutes == nil {
 			in.CriticalAlertMinutes = before.CriticalAlertMinutes

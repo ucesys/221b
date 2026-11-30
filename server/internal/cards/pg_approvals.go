@@ -2,8 +2,6 @@ package cards
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -119,25 +117,25 @@ func pgTime(t time.Time) *time.Time {
 // besides their channels: the link the messages carry.
 const notifyScope = "notifications"
 
+// notifyKept is the link, a row of options (owner-40), as its copy in the
+// scope has it.
+type notifyKept struct {
+	Link string `json:"link"`
+}
+
 // NewNotifyPG keeps the notification channels in d.
 func NewNotifyPG(d *db.DB) *db.Doc[NotifySettings] {
-	return &db.Doc[NotifySettings]{DB: d, Key: NotifyKey, Read: readNotify, Write: writeNotify}
+	return &db.Doc[NotifySettings]{DB: d, Key: NotifyKey, Read: readNotify, Write: writeNotify, Lock: OptionGroup.Lock}
 }
 
 func readNotify(ctx context.Context, q db.Querier) (NotifySettings, bool, error) {
 	var set NotifySettings
-	b, _, err := db.LoadScope(ctx, q, notifyScope)
-	found := err == nil
-	if err != nil && !errors.Is(err, db.ErrNotFound) {
+	var kept notifyKept
+	found, err := OptionGroup.Read(ctx, q, &kept)
+	if err != nil {
 		return set, false, err
 	}
-	if found {
-		var s struct {
-			Link string `json:"link"`
-		}
-		_ = json.Unmarshal(b, &s)
-		set.Link = s.Link
-	}
+	set.Link = kept.Link
 	rows, err := q.Query(ctx, "SELECT notification_channel_id, kind, name, is_enabled FROM notification_channels ORDER BY position, notification_channel_id")
 	if err != nil {
 		return set, false, err
@@ -151,9 +149,8 @@ func readNotify(ctx context.Context, q db.Querier) (NotifySettings, bool, error)
 }
 
 func writeNotify(ctx context.Context, tx pgx.Tx, old, next NotifySettings) error {
-	if next.Link != old.Link || (old.Channels == nil && old.Link == "") {
-		b, _ := json.Marshal(map[string]string{"link": next.Link})
-		if _, err := db.SaveScope(ctx, tx, notifyScope, b, db.AnyVersion, ""); err != nil {
+	if next.Link != old.Link || (old.Channels == nil && old.Link == "") || OptionGroup.Editing(ctx) {
+		if err := OptionGroup.Write(ctx, tx, notifyKept{Link: next.Link}); err != nil {
 			return err
 		}
 	}

@@ -51,16 +51,15 @@ func (s *Server) putUISettings(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusBadRequest, "say whether to show costs: {\"showCosts\": true}")
 		return
 	}
-	before := s.opts.Settings.Current().ShowsCosts()
+	before := s.opts.Settings.Current().Settings
 	st, err := set.UpdateCosts(r.Context(), *in.ShowCosts)
 	if err != nil {
 		s.opts.Logger.Warn("show costs not saved", "err", err)
 		jsonError(w, settingsStatus(err, http.StatusInternalServerError), "The setting was not saved: "+err.Error())
 		return
 	}
-	words := map[bool]string{true: "shown", false: "hidden"}
-	if before != st.ShowsCosts() {
-		s.writeAudit(r, "", audit.OutcomeOK, audit.ActionSettingsUI, "settings", "costs "+words[before]+" → "+words[st.ShowsCosts()])
+	if before.ShowsCosts() != st.ShowsCosts() {
+		s.writeAudit(r, "", audit.OutcomeOK, audit.ActionSettingsUI, "settings", costsChange(before, st.Settings))
 	}
 	writeValue(w, r, uiSettings{ShowCosts: st.ShowsCosts()})
 }

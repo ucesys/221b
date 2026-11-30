@@ -18,6 +18,7 @@ import (
 	"github.com/ucesys/221b/server/internal/audit"
 	"github.com/ucesys/221b/server/internal/db"
 	"github.com/ucesys/221b/server/internal/kv"
+	"github.com/ucesys/221b/server/internal/options"
 	"github.com/ucesys/221b/server/internal/schedule"
 )
 
@@ -878,6 +879,19 @@ func (s *Service) Settings(ctx context.Context) (Settings, error) {
 // SaveSettings changes who may edit jobs and what agents on their own
 // read with, and says what changed.
 func (s *Service) SaveSettings(ctx context.Context, in Settings, by Person) (Settings, error) {
+	return s.editSettings(ctx, by, func(Settings) (Settings, error) { return in, nil })
+}
+
+// SaveOptions saves them as All options and a restore do (owner-41).
+func (s *Service) SaveOptions(ctx context.Context, by options.Author, e options.Edit) error {
+	_, err := s.editSettings(ctx, Person{Subject: by.Subject, Email: by.Email, Name: by.Name, From: by.From},
+		func(cur Settings) (Settings, error) { return options.Patch(OptionGroup, cur, e) })
+	return err
+}
+
+// checked is the settings as they are kept, or what is wrong with them: a
+// page's, All options' and a restore's alike.
+func (in Settings) checked() (Settings, error) {
 	var editors []string
 	for _, e := range in.Editors {
 		switch e {
@@ -902,11 +916,24 @@ func (s *Service) SaveSettings(ctx context.Context, in Settings, by Person) (Set
 	if role == ReaderSuperViewer {
 		group = ""
 	}
+	in.Editors, in.ReaderRole, in.ReaderGroup = editors, role, group
+	return in, nil
+}
+
+// editSettings is the one way they are saved: what change makes of them.
+func (s *Service) editSettings(ctx context.Context, by Person, change func(Settings) (Settings, error)) (Settings, error) {
 	var before, saved Settings
 	err := s.updateJobs(ctx, func(rec *jobsRecord) error {
 		before = rec.Settings
-		rec.Settings = Settings{Editors: editors, ReaderRole: role, ReaderGroup: group, SetBy: by.Label(), SetAt: s.o.Now().UTC()}
-		saved = rec.Settings
+		in, err := change(before)
+		if err != nil {
+			return err
+		}
+		if saved, err = in.checked(); err != nil {
+			return err
+		}
+		saved.SetBy, saved.SetAt = by.Label(), s.o.Now().UTC()
+		rec.Settings = saved
 		return nil
 	})
 	if err != nil {

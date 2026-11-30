@@ -981,6 +981,7 @@ func (s *Server) restorable(in settings.Settings) error {
 	if err := in.Validate(); err != nil {
 		return err
 	}
+	// Said of the backup here, and refused by the settings as any save is.
 	if in.Sherlock != nil && s.opts.SherlockProviderLocked && !reflect.DeepEqual(s.sherlockSettings().Provider, in.Sherlock.Provider) {
 		return errors.New("the chart fixes Sherlock's provider (sherlock.lockProvider), and the backup's differs; change it there")
 	}

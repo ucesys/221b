@@ -103,17 +103,18 @@ func (w *wiring) wireCasework(ctx context.Context) error {
 	// into cases (jobs.Router), and the exceptions and RCAs are the
 	// lessons'.
 	caseSvc := openCasework(w.manager, w.jobsW.svc, w.issueSvc, w.auditLog, w.elector.IsLeader, log, func() kv.Backend {
-		// Administration › AI › Cases, with the counter and the analyses under
-		// way: a scope of the database's settings (Phase 13). So are the
+		// Administration › AI › Cases is rows of options, its counter and the
+		// analyses under way a scope of the settings (owner-40). So are the
 		// two marks of what ran once: the clean start's, which says a
 		// clean start with this token ran (without it the cases would be
 		// deleted again), and the mark of the fixes' one import.
-		keys := w.scopes(map[string]string{casework.SettingsKey: "cases", casework.CleanKey: "clean-start", casework.FixesImportKey: "fixes-import"})
+		keys := w.scopes(map[string]string{casework.CleanKey: "clean-start", casework.FixesImportKey: "fixes-import"})
 		// The checks seen on each cluster, the validation rules and what
 		// the runs found are rows (DB-43); so are the accepted exceptions
 		// and the fixes, which the lessons and the fixes keep beside the
 		// cases (DB-47).
 		d := w.database
+		keys[casework.SettingsKey] = casework.NewSettingsPG(d)
 		keys[casework.ChecksKey], keys[casework.RulesKey], keys[casework.FoundKey] = casework.NewChecksPG(d), casework.NewRulesPG(d), casework.NewFoundPG(d)
 		keys[lessons.ExceptionsKey], keys[fixes.Key] = lessons.NewExceptionsPG(d), fixes.NewPG(d)
 		w.caseBackend = keptIn(keys)
@@ -125,8 +126,9 @@ func (w *wiring) wireCasework(ctx context.Context) error {
 	// Administration › AI › Cases, the people's addresses from the cases, the local
 	// accounts and the directory.
 	{
-		// Settings › Email: a scope of the database's settings (Phase 13).
-		mailBackend := keptIn(w.scopes(map[string]string{mail.ConfigKey: "email"}))
+		// Settings › Email: rows of options, and a scope of the settings
+		// (owner-40).
+		mailBackend := keptIn(map[string]kv.Backend{mail.ConfigKey: mail.NewPG(w.database)})
 		w.mailSvc = openMail(cfg, w.restCfg, mailBackend, w.cardStore, w.auditLog, log)
 		caseSvc.SetMail(w.mailSvc, func(id string) string {
 			if w.authSvc == nil {

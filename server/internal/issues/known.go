@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ucesys/221b/server/internal/fixes"
+	"github.com/ucesys/221b/server/internal/options"
 	"github.com/ucesys/221b/server/internal/scrub"
 )
 
@@ -606,16 +607,33 @@ func (s *Service) Settings(ctx context.Context) (Settings, error) {
 
 // SaveSettings replaces the settings (IS-29), for an administrator.
 func (s *Service) SaveSettings(ctx context.Context, c Caller, set Settings) (Settings, error) {
+	return s.EditSettings(ctx, c, func(Settings) (Settings, error) { return set, nil })
+}
+
+// SaveOptions saves them as All options and a restore do (owner-41).
+func (s *Service) SaveOptions(ctx context.Context, by options.Author, e options.Edit) error {
+	c := Caller{Person: Person{ID: by.Subject, Name: by.Label(), Email: by.Email}, Admin: by.SuperAdmin, From: by.From}
+	_, err := s.EditSettings(ctx, c, func(cur Settings) (Settings, error) { return options.Patch(OptionGroup, cur, e) })
+	return err
+}
+
+// EditSettings is the one way they are saved: what edit makes of them as
+// they are, so a save of some leaves another's of the others.
+func (s *Service) EditSettings(ctx context.Context, c Caller, edit func(Settings) (Settings, error)) (Settings, error) {
 	if !c.Admin {
 		return Settings{}, fmt.Errorf("%w: only a SuperAdmin changes the issue settings", ErrDenied)
 	}
-	set.Company, set.Webhook.URL = strings.TrimSpace(set.Company), strings.TrimSpace(set.Webhook.URL)
-	if err := set.Validate(); err != nil {
-		return Settings{}, err
-	}
-	set = set.shown()
-	err := s.update(ctx, func(st *state, ch *change) (int, error) {
+	var set Settings
+	err := s.update(ctx, func(st *state, ch *change) (_ int, err error) {
 		before := st.settings()
+		if set, err = edit(before); err != nil {
+			return 0, err
+		}
+		set.Company, set.Webhook.URL = strings.TrimSpace(set.Company), strings.TrimSpace(set.Webhook.URL)
+		if err := set.Validate(); err != nil {
+			return 0, err
+		}
+		set = set.shown()
 		// What was saved before 0.12.1 is kept as it is.
 		kept := set
 		kept.ReportURL, kept.StatusPage = before.ReportURL, before.StatusPage

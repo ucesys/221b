@@ -75,6 +75,8 @@ func (w *wiring) wireAPI() error {
 		Store:                   w.store,
 		Cluster:                 w.cluster,
 		Settings:                w.shared,
+		Options:                 w.options(),
+		GeneralOptions:          w.generalOptions,
 		Clusters:                w.manager,
 		Auth:                    w.authSvc,
 		Audit:                   w.auditLog,

@@ -128,6 +128,9 @@ func (s *Service) Import(ctx context.Context, raw json.RawMessage, open Open) (i
 	if err := in.Settings.Store.Validate(); err != nil {
 		return 0, nil, err
 	}
+	if d := in.Settings.StaleDays; d < 0 || d > maxStaleDays {
+		return 0, nil, invalid("a page is marked stale after 1 to 365 days")
+	}
 	var notes []string
 	if _, err := s.editSettings(ctx, func(v *Settings) error { *v = in.Settings.withDefaults(); return nil }); err != nil {
 		return 0, nil, err

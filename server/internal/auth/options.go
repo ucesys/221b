@@ -20,8 +20,8 @@ const (
 	MaxSyncMinutes     = 30
 )
 
-// Options are the sign-in's options. They have no page but All options.
-var Options = &options.Group{ID: "ldap", Name: "Directory (LDAP)", Sets: []options.Set{{
+// OptionGroup is the sign-in's options. They have no page but All options.
+var OptionGroup = &options.Group{ID: "ldap", Name: "Directory (LDAP)", Sets: []options.Set{{
 	ID: SyncTimeoutOption,
 	Options: []options.Option{{
 		ID: SyncTimeoutOption, Name: "Time limit of a directory sync", Kind: options.Int, Default: DefaultSyncMinutes,

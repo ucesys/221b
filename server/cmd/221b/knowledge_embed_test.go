@@ -30,7 +30,11 @@ func (f *embedSettings) Current() settings.State {
 	return settings.State{Settings: settings.Settings{Sherlock: &sh}}
 }
 
-func (f *embedSettings) UpdateSherlock(_ context.Context, sh settings.Sherlock) (settings.State, error) {
+func (f *embedSettings) EditSherlock(_ context.Context, edit func(*settings.Sherlock) error) (settings.State, error) {
+	sh := f.Current().SherlockOrDefault()
+	if err := edit(&sh); err != nil {
+		return settings.State{}, err
+	}
 	f.mu.Lock()
 	f.sh = sh
 	f.mu.Unlock()

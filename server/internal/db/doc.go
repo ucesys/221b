@@ -32,6 +32,11 @@ type Doc[T any] struct {
 	Read func(ctx context.Context, q Querier) (T, bool, error)
 	// Write changes the rows from old to new, inside tx.
 	Write func(ctx context.Context, tx pgx.Tx, old, new T) error
+	// Lock, when given, is run in a save's transaction before Read: it
+	// locks the rows against a writer that does not take the turn below (a
+	// replica of the release before), so what Read finds is what is saved
+	// over.
+	Lock func(ctx context.Context, tx pgx.Tx) error
 }
 
 // notSaved is the version of a document nothing is kept of.
@@ -78,6 +83,11 @@ func (d *Doc[T]) SaveKey(ctx context.Context, _ string, b []byte, version string
 	err := d.DB.Tx(ctx, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", lockKey("doc/"+d.Key)); err != nil {
 			return err
+		}
+		if d.Lock != nil {
+			if err := d.Lock(ctx, tx); err != nil {
+				return err
+			}
 		}
 		old, found, err := d.Read(ctx, tx)
 		if err != nil {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strconv"
 	"testing"
 
 	"github.com/ucesys/221b/server/internal/db/dbtest"
@@ -131,6 +132,11 @@ func TestIssueDocumentsInTheDatabase(t *testing.T) {
 	dbtest.Fill(&known)
 	var config configDoc
 	dbtest.Fill(&config)
+	// The targets are of P0 to P4 (Settings.Validate), each an option.
+	config.Settings.Targets = map[string]Target{}
+	for p := MinPriority; p <= MaxPriority; p++ {
+		config.Settings.Targets[strconv.Itoa(p)] = Target{ResponseMinutes: 100 + p, ResolveMinutes: 200 + p}
+	}
 	index := indexDoc{Next: 14, Archived: map[string]int{"2026-10": 3, "2026-11": 1}}
 	version := "0"
 	save := func(key string, doc any) {

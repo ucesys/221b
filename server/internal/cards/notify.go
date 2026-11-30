@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/ucesys/221b/server/internal/audit"
+	"github.com/ucesys/221b/server/internal/options"
 )
 
 // Notifications (ADR-102): a new card is announced on the channels a
@@ -195,16 +196,50 @@ func newChannelID() string {
 	return "n" + hex.EncodeToString(b)
 }
 
+// checkedLink is the console's address as it is kept, or what is wrong
+// with it: the page's, All options' and a restore's alike.
+func checkedLink(link string) (string, error) {
+	link = strings.TrimRight(strings.TrimSpace(link), "/")
+	if link != "" {
+		if u, err := url.Parse(link); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			return "", fmt.Errorf("%w: the console's address is its URL, such as https://221b.example.com", ErrInvalid)
+		}
+	}
+	return link, nil
+}
+
+// SaveOptions saves the console's address, and no channel, as All options
+// and a restore do (owner-41).
+func (s *Store) SaveOptions(ctx context.Context, by options.Author, e options.Edit) error {
+	s.mu.Lock()
+	var was, link string
+	err := changeJSON(ctx, s.opts.Backend, NotifyKey, func(x *NotifySettings) error {
+		next, err := options.Patch(OptionGroup, notifyKept{Link: x.Link}, e)
+		if err != nil {
+			return err
+		}
+		was = x.Link
+		link, err = checkedLink(next.Link)
+		x.Link = link
+		return err
+	})
+	s.mu.Unlock()
+	if err == nil && s.opts.Audit != nil {
+		s.opts.Audit.Record(audit.Event{Time: s.now(), Action: audit.ActionCardNotify, Who: audit.Who{Subject: by.Subject, Email: by.Email, Name: by.Name}, From: by.From,
+			Target: "notifications", Outcome: audit.OutcomeOK, Detail: fmt.Sprintf("the console's address %q → %q", was, link)})
+	}
+	return err
+}
+
 // SaveNotifications saves the channels: an address given replaces the
 // one kept, ClearURL removes it, and a channel left out is removed with
 // its address. Only whether an address was set reaches the audit log.
 func (s *Store) SaveNotifications(ctx context.Context, in NotifyInput, by Person) (NotifyView, error) {
-	in.Link = strings.TrimRight(strings.TrimSpace(in.Link), "/")
-	if in.Link != "" {
-		if u, err := url.Parse(in.Link); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-			return NotifyView{}, fmt.Errorf("%w: the console's address is its URL, such as https://221b.example.com", ErrInvalid)
-		}
+	link, err := checkedLink(in.Link)
+	if err != nil {
+		return NotifyView{}, err
 	}
+	in.Link = link
 	if len(in.Channels) > MaxChannels {
 		return NotifyView{}, fmt.Errorf("%w: at most %d channels", ErrInvalid, MaxChannels)
 	}

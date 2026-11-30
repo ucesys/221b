@@ -464,6 +464,7 @@ type Service struct {
 
 	mu      sync.Mutex
 	current State
+	rules   Rules
 	// loaded and version are what storage last held, to notice changes
 	// made elsewhere cheaply; newer says it was a newer 221B's format.
 	loaded  []byte
@@ -567,12 +568,26 @@ func (s *Service) RenameNode(ctx context.Context, cluster, from, to string) (Sta
 	})
 }
 
+// InvalidError is a refusal of what would be saved; it says what Validate
+// says.
+type InvalidError struct{ Err error }
+
+func (e *InvalidError) Error() string { return e.Err.Error() }
+func (e *InvalidError) Unwrap() error { return e.Err }
+
+// Edit is the one way the settings are changed but by a restore: edit
+// changes them as they are, so a save of some leaves another's of the
+// others. It may be called more than once.
+func (s *Service) Edit(ctx context.Context, edit func(*Settings) error) (State, error) {
+	return s.change(ctx, edit)
+}
+
 // UpdateWatson replaces the Watson settings.
 func (s *Service) UpdateWatson(ctx context.Context, w Watson) (State, error) {
-	if err := w.Validate(); err != nil {
-		return State{}, err
-	}
 	return s.change(ctx, func(cur *Settings) error {
+		if err := w.Validate(); err != nil {
+			return &InvalidError{err}
+		}
 		cur.Watson = &w
 		return nil
 	})
@@ -588,13 +603,63 @@ func (s *Service) UpdateCosts(ctx context.Context, show bool) (State, error) {
 
 // UpdateSherlock replaces the Sherlock settings.
 func (s *Service) UpdateSherlock(ctx context.Context, sh Sherlock) (State, error) {
-	if err := sh.Validate(); err != nil {
-		return State{}, err
-	}
+	return s.EditSherlock(ctx, func(cur *Sherlock) error { *cur = sh; return nil })
+}
+
+// EditSherlock is the one way Sherlock's settings are changed but by a
+// restore: edit changes them as they are, so that the limits, the default
+// provider and where Sherlock is on, saved at once, are all kept. Sherlock
+// is on only on clusters there are (Rules).
+func (s *Service) EditSherlock(ctx context.Context, edit func(*Sherlock) error) (State, error) {
 	return s.change(ctx, func(cur *Settings) error {
+		sh := cur.SherlockOrDefault()
+		sh.Clusters = maps.Clone(sh.Clusters)
+		if err := edit(&sh); err != nil {
+			return err
+		}
+		if has := s.Rules().HasCluster; has != nil {
+			on := map[string]bool{}
+			for id, v := range sh.Clusters {
+				if v && has(id) {
+					on[id] = true
+				}
+			}
+			sh.Clusters = on
+		}
+		if err := sh.Validate(); err != nil {
+			return &InvalidError{err}
+		}
 		cur.Sherlock = &sh
 		return nil
 	})
+}
+
+// Rules are the checks of a save that depend on the console it runs in.
+type Rules struct {
+	// ProviderLocked says the chart fixed the default provider
+	// (sherlock.lockProvider): no save changes it, a restore's neither.
+	ProviderLocked bool
+	// HasCluster says whether there is a cluster of that id; nil takes any.
+	// A restore's clusters are not held to it: their connections are
+	// restored after the settings.
+	HasCluster func(id string) bool
+}
+
+// ErrProviderLocked refuses a change of a provider the chart fixes.
+var ErrProviderLocked = errors.New("the chart fixes Sherlock's provider (sherlock.lockProvider); change it there")
+
+// SetRules gives the service its rules.
+func (s *Service) SetRules(r Rules) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rules = r
+}
+
+// Rules are the rules in force.
+func (s *Service) Rules() Rules {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.rules
 }
 
 // UpdateAcks changes one cluster's acknowledged alerts: change gets the
@@ -683,11 +748,15 @@ func (s *Service) change(ctx context.Context, edit func(*Settings) error) (State
 		} else {
 			in = s.defaults
 		}
+		provider := in.SherlockOrDefault().Provider
 		if err := edit(&in); err != nil {
 			return State{}, err
 		}
+		if s.Rules().ProviderLocked && !reflect.DeepEqual(provider, in.SherlockOrDefault().Provider) {
+			return State{}, ErrProviderLocked
+		}
 		if err := in.Validate(); err != nil {
-			return State{}, err
+			return State{}, &InvalidError{err}
 		}
 		out := encode(in, extra)
 		next, err := s.storage.Save(ctx, out, version)

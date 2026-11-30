@@ -27,7 +27,8 @@ const (
 	runsScope = "job-runs"
 )
 
-// jobsKept is what the scope "jobs" holds.
+// jobsKept is the jobs' own settings, rows of options (owner-40), with
+// what the scope "jobs" holds.
 type jobsKept struct {
 	Settings Settings `json:"settings"`
 	Next     int      `json:"next,omitempty"`
@@ -98,7 +99,7 @@ type JobsPG struct {
 
 // NewJobsPG keeps the jobs in d.
 func NewJobsPG(d *db.DB) *JobsPG {
-	return &JobsPG{&db.Doc[jobsRecord]{DB: d, Key: JobsKey, Read: readJobs, Write: writeJobs}}
+	return &JobsPG{&db.Doc[jobsRecord]{DB: d, Key: JobsKey, Read: readJobs, Write: writeJobs, Lock: OptionGroup.Lock}}
 }
 
 // keptClaims is how long a job's claims are kept before the newest it
@@ -136,7 +137,7 @@ func (p *JobsPG) ClaimSlot(ctx context.Context, job string, slot time.Time, by s
 func readJobs(ctx context.Context, q db.Querier) (jobsRecord, bool, error) {
 	var rec jobsRecord
 	var kept jobsKept
-	found, err := loadScope(ctx, q, jobsScope, &kept)
+	found, err := OptionGroup.Read(ctx, q, &kept)
 	if err != nil {
 		return rec, false, err
 	}
@@ -225,8 +226,8 @@ func jobRowOf(rec jobsRecord, id string) jobRow {
 }
 
 func writeJobs(ctx context.Context, tx pgx.Tx, old, next jobsRecord) error {
-	if !same(old.Settings, next.Settings) || old.Next != next.Next {
-		if err := saveScope(ctx, tx, jobsScope, jobsKept{Settings: next.Settings, Next: next.Next}); err != nil {
+	if !same(old.Settings, next.Settings) || old.Next != next.Next || OptionGroup.Editing(ctx) {
+		if err := OptionGroup.Write(ctx, tx, jobsKept{Settings: next.Settings, Next: next.Next}); err != nil {
 			return err
 		}
 	}

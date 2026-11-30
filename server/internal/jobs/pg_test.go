@@ -85,7 +85,8 @@ func TestJobsInTheDatabase(t *testing.T) {
 	delete(rec.Jobs, "added-1")
 	delete(rec.Handled, "backup")
 	rec.Spend["report"] = daySpend{Day: "2026-11-04"}
-	rec.Settings, rec.Next = Settings{}, 2
+	// What agents on their own read as is its default, said (owner-40).
+	rec.Settings, rec.Next = Settings{ReaderRole: ReaderViewer}, 2
 	saved(t, doc, other, JobsKey, rec)
 	if n, c := count(t, d, "jobs"), count(t, d, "schedule_claims"); n != 2 || c != 1 {
 		t.Fatalf("jobs has %d rows, schedule_claims %d", n, c)

@@ -4,6 +4,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -169,6 +170,11 @@ type Options struct {
 	Cluster Cluster
 	// Settings serves /api/v1/settings; nil leaves the path unserved.
 	Settings Settings
+	// Options is every option of the console; nil leaves All options out.
+	// GeneralOptions is the group of the general ones, its defaults those
+	// the console started with; nil is settings.GeneralOptions.
+	Options        *options.Registry
+	GeneralOptions *options.Group
 	// Sherlock answers questions (Phase 5); nil leaves it out.
 	Sherlock *sherlock.Service
 	// SherlockKeys holds the Claude API key.
@@ -459,6 +465,8 @@ func New(o Options) *Server {
 		o.ProxyWatch = auth.NewProxyWatch(o.Logger, o.Now)
 	}
 	s := &Server{opts: o, mux: http.NewServeMux(), reqs: map[reqKey]uint64{}, allowedHosts: map[string]bool{}, leaderChecks: leaderChecks, roleCheck: make(chan struct{}, 1)}
+	s.useRules()
+	s.addSharedOptions(cmp.Or(o.GeneralOptions, settings.GeneralOptions))
 	if s.backups = o.Backup; s.backups == nil {
 		s.backups = backup.NewRegistry()
 	}
@@ -1252,16 +1260,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.opts.Logger.Info("settings changed from a browser", "refresh", st.Refresh(), "from", r.RemoteAddr, "user", sess.User.Username)
-	detail := fmt.Sprintf("refresh %s", st.Refresh())
-	if f := st.TimeFormat; f != nil {
-		detail += fmt.Sprintf(", time format %s %s", f.Date, f.Clock)
-	}
-	if b := st.AlertBanners; b != nil && *b {
-		detail += ", alert banners shown"
-	}
-	if !st.ChecksImages() {
-		detail += ", newer images not checked"
-	}
+	detail := generalDetail(st)
 	detail += changedByCluster("fleets", before.Fleets, st.Fleets) + changedByCluster("acknowledged alerts", before.Acks, st.Acks)
 	s.record(r, audit.ActionSettings, "settings", detail)
 	b, _ := json.Marshal(st)

@@ -91,10 +91,13 @@ type Option struct {
 	// LeftOut is what a document that leaves the option out says, when it
 	// is not the default: a text left out when it is empty.
 	LeftOut any
+	// Sparse says the document leaves the option out where it is the
+	// default (a pointer that is nil); the others are always in it.
+	Sparse bool
 }
 
 // DefaultMaxLen bounds a text, a list or a map that says nothing else.
-const DefaultMaxLen = 2048
+const DefaultMaxLen = 8 << 10
 
 // Set is options saved and reset together, all or none.
 type Set struct {
@@ -135,6 +138,14 @@ type Group struct {
 	// ID is the group's: "ldap". Name is its heading in All options.
 	ID, Name string
 	Sets     []Set
+	// Scope is the document of the table settings that holds what else the
+	// service keeps with its options (Read, Write); "" for options read by
+	// their ids. Prefix goes before each option's Path in it: "settings.".
+	// State are the dotted paths of what else this console keeps there;
+	// what it does not know stays as it is.
+	Scope  string
+	Prefix string
+	State  []string
 }
 
 // Options are the group's options, in order.

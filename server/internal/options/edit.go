@@ -3,6 +3,7 @@ package options
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 )
@@ -134,4 +135,20 @@ func (e Edit) check(s Set) error {
 		}
 	}
 	return nil
+}
+
+// refusal is a service's own refusal of a value: it says what the service
+// said, and is ErrInvalid.
+type refusal struct{ error }
+
+func (r refusal) Unwrap() error        { return r.error }
+func (r refusal) Is(target error) bool { return target == ErrInvalid }
+
+// Refuse marks err as the refusal of a value, as a service that checks it
+// says it to its own page.
+func Refuse(err error) error {
+	if err == nil || errors.Is(err, ErrInvalid) {
+		return err
+	}
+	return refusal{err}
 }

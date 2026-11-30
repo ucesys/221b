@@ -33,6 +33,7 @@ import (
 
 	"github.com/ucesys/221b/server/internal/audit"
 	"github.com/ucesys/221b/server/internal/kv"
+	"github.com/ucesys/221b/server/internal/options"
 	"github.com/ucesys/221b/server/internal/scrub"
 )
 
@@ -523,8 +524,31 @@ func Validate(in Input, password string) (Config, error) {
 // turns email off until a test passes again (EM-02). Only whether the
 // password changed reaches the audit log.
 func (s *Service) Save(ctx context.Context, in Input, by Person) (View, error) {
+	return s.save(ctx, by, func(Config) (Input, error) { return in, nil })
+}
+
+// SaveOptions saves them as All options and a restore do (owner-41): the
+// password stays as it is, or goes with the server.
+func (s *Service) SaveOptions(ctx context.Context, by options.Author, e options.Edit) error {
+	_, err := s.save(ctx, Person{Subject: by.Subject, Email: by.Email, Name: by.Name, From: by.From}, func(cur Config) (Input, error) {
+		next, err := options.Patch(OptionGroup, cur, e)
+		return Input{Host: next.Host, Port: next.Port, Security: next.Security, Username: next.Username, From: next.From}, err
+	})
+	return err
+}
+
+// save is the one way they are saved: what change makes of them.
+func (s *Service) save(ctx context.Context, by Person, change func(Config) (Input, error)) (View, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	was, _, err := s.load(ctx)
+	if err != nil {
+		return View{}, err
+	}
+	in, err := change(was)
+	if err != nil {
+		return View{}, err
+	}
 	pw, version, err := s.password(ctx)
 	if err != nil {
 		return View{}, err
@@ -542,10 +566,6 @@ func (s *Service) Save(ctx context.Context, in Input, by Person) (View, error) {
 	}
 	if c.Host != "" && pw != "" && next == pw && in.Password == "" {
 		// The kept password goes only to the server it was typed for.
-		was, _, err := s.load(ctx)
-		if err != nil {
-			return View{}, err
-		}
 		wasSec := was.Security
 		if wasSec == "" {
 			wasSec = SecurityStartTLS
@@ -559,17 +579,16 @@ func (s *Service) Save(ctx context.Context, in Input, by Person) (View, error) {
 		next = ""
 	}
 	pwChanged := next != pw
-	if pwChanged {
-		var b []byte
-		if next != "" {
-			b = []byte(next)
-		}
-		if err := s.secrets().SaveKeyIf(ctx, PasswordKey, b, version); err != nil {
+	// A new password is there before the settings that use it. One taken
+	// out goes after them, so a save refused keeps it.
+	if pwChanged && next != "" {
+		if err := s.secrets().SaveKeyIf(ctx, PasswordKey, []byte(next), version); err != nil {
 			return View{}, fmt.Errorf("the email password was not saved: %w", err)
 		}
 	}
 	var said []string
 	saved, err := s.change(ctx, func(x *Config) error {
+		said = nil
 		for _, f := range []struct {
 			name     string
 			was, now string
@@ -590,6 +609,11 @@ func (s *Service) Save(ctx context.Context, in Input, by Person) (View, error) {
 	})
 	if err != nil {
 		return View{}, err
+	}
+	if pwChanged && next == "" {
+		if err := s.secrets().SaveKeyIf(ctx, PasswordKey, nil, version); err != nil {
+			return View{}, fmt.Errorf("the settings were saved, but the email password was not removed: %w", err)
+		}
 	}
 	if len(said) > 0 {
 		detail := "Administration › Settings › General › Email: " + strings.Join(said, ", ")

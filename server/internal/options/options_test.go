@@ -23,7 +23,7 @@ var sam = options.Author{Subject: "sam", Name: "Sam", SuperAdmin: true}
 func open(d *db.DB) (*options.Registry, *bytes.Buffer) {
 	var out bytes.Buffer
 	reg := options.NewRegistry(d, audit.New(audit.Options{Out: &out}))
-	reg.Add(auth.Options, nil)
+	reg.Add(auth.OptionGroup, nil)
 	return reg, &out
 }
 

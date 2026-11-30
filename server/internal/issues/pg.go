@@ -1221,7 +1221,8 @@ func writeKnown(ctx context.Context, tx pgx.Tx, old, next knownDoc) error {
 
 // ---------- the settings and the services ----------
 
-// issuesKept is what the scope "issues" holds. The intake's API tokens
+// issuesKept is the issue service's options, rows of options (owner-40),
+// with what the scope "issues" holds. The intake's API tokens
 // from before 0.12.1, which nothing reads, are not kept in the database.
 type issuesKept struct {
 	Settings *Settings `json:"settings,omitempty"`
@@ -1230,7 +1231,7 @@ type issuesKept struct {
 func readConfig(ctx context.Context, q db.Querier) (configDoc, bool, error) {
 	var doc configDoc
 	var kept issuesKept
-	found, err := pgLoadScope(ctx, q, issuesScope, &kept)
+	found, err := OptionGroup.Read(ctx, q, &kept)
 	if err != nil {
 		return doc, false, err
 	}
@@ -1267,8 +1268,8 @@ func readConfig(ctx context.Context, q db.Querier) (configDoc, bool, error) {
 }
 
 func writeConfig(ctx context.Context, tx pgx.Tx, old, next configDoc) error {
-	if !pgSame(old.Settings, next.Settings) {
-		if err := pgSaveScope(ctx, tx, issuesScope, issuesKept{next.Settings}); err != nil {
+	if next.Settings != nil && (!pgSame(old.Settings, next.Settings) || OptionGroup.Editing(ctx)) {
+		if err := OptionGroup.Write(ctx, tx, issuesKept{next.Settings}); err != nil {
 			return err
 		}
 	}

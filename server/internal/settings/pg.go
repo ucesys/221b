@@ -13,11 +13,13 @@ import (
 	"github.com/ucesys/221b/server/internal/db"
 	"github.com/ucesys/221b/server/internal/fleets"
 	"github.com/ucesys/221b/server/internal/inventory"
+	"github.com/ucesys/221b/server/internal/options"
 )
 
 // The shared settings in the database (Phase 13, DB-26). What was one
-// document is kept by what it is: the general settings, Sherlock's and
-// Watson's as three scopes of the settings table, each read whole; and the
+// document is kept by what it is: each option of the general settings,
+// Sherlock's and Watson's a row of options (owner-40), what else they
+// hold in three scopes of the settings table; and the
 // acknowledged alerts as rows of alert_acks, a row an alert. The service
 // above is unchanged and reads and writes them through NewPG (db.Doc), an
 // interim step until it has a repository whose operations are its own
@@ -36,39 +38,61 @@ const (
 // package kube names the same.
 const SettingsKey = "settings.json"
 
-// NewPG keeps the shared settings in d.
-func NewPG(d *db.DB) *db.Doc[Settings] {
-	return &db.Doc[Settings]{DB: d, Key: SettingsKey, Read: readSettings, Write: writeSettings}
+// General is the group of the general options of a console started with
+// defaults: its refresh rate is the option's default.
+func General(defaults Settings) *options.Group {
+	if r := defaults.Refresh(); r < MinRefresh || r > MaxRefresh {
+		return GeneralOptions
+	}
+	return GeneralOptions.WithDefault("general.refresh_seconds", defaults.RefreshSeconds)
 }
 
-// loadPart reads a scope into v and says whether it was there.
-func loadPart(ctx context.Context, q db.Querier, scope string, v any) (bool, error) {
-	b, _, err := db.LoadScope(ctx, q, scope)
-	if errors.Is(err, db.ErrNotFound) {
-		return false, nil
+// NewPG keeps the shared settings in d: the options as rows of options, and
+// what else there is in the scopes. general is the group of the general
+// options (General); none is GeneralOptions.
+func NewPG(d *db.DB, general ...*options.Group) *db.Doc[Settings] {
+	g := GeneralOptions
+	if len(general) > 0 {
+		g = general[0]
 	}
-	if err != nil {
-		return false, err
-	}
-	return true, json.Unmarshal(b, v)
+	return &db.Doc[Settings]{DB: d, Key: SettingsKey,
+		Read: func(ctx context.Context, q db.Querier) (Settings, bool, error) { return readSettings(ctx, q, g) },
+		Write: func(ctx context.Context, tx pgx.Tx, old, next Settings) error {
+			return writeSettings(ctx, tx, g, old, next)
+		},
+		Lock: func(ctx context.Context, tx pgx.Tx) error {
+			for _, x := range []*options.Group{g, SherlockOptions, WatsonOptions} {
+				if err := x.Lock(ctx, tx); err != nil {
+					return err
+				}
+			}
+			return nil
+		}}
 }
 
-func readSettings(ctx context.Context, q db.Querier) (Settings, bool, error) {
+func readSettings(ctx context.Context, q db.Querier, general *options.Group) (Settings, bool, error) {
 	var s Settings
-	found, err := loadPart(ctx, q, scopeGeneral, &s)
+	found, err := general.Read(ctx, q, &s)
 	if err != nil {
 		return s, false, err
 	}
+	if !found {
+		// Only the others were saved, or nothing: the options' defaults.
+		o, _, _ := general.Option("general.refresh_seconds")
+		if err := json.Unmarshal(o.DefaultValue(), &s.RefreshSeconds); err != nil {
+			return s, false, err
+		}
+	}
 	// What the general scope does not hold, whatever an older row said.
 	s.Sherlock, s.Watson, s.Fleets, s.Acks = nil, nil, nil, nil
-	var sh Sherlock
-	if ok, err := loadPart(ctx, q, scopeSherlock, &sh); err != nil {
+	sh := DefaultSherlock
+	if ok, err := SherlockOptions.Read(ctx, q, &sh); err != nil {
 		return s, false, err
 	} else if ok {
 		s.Sherlock, found = &sh, true
 	}
 	var wa Watson
-	if ok, err := loadPart(ctx, q, scopeWatson, &wa); err != nil {
+	if ok, err := WatsonOptions.Read(ctx, q, &wa); err != nil {
 		return s, false, err
 	} else if ok {
 		s.Watson, found = &wa, true
@@ -99,39 +123,31 @@ func readSettings(ctx context.Context, q db.Querier) (Settings, bool, error) {
 	return s, found, err
 }
 
-// savePart writes a scope, or removes it when there is nothing to keep.
-func savePart(ctx context.Context, tx pgx.Tx, scope string, v any, keep bool) error {
-	if !keep {
-		_, err := tx.Exec(ctx, "DELETE FROM settings WHERE scope = $1", scope)
-		return err
-	}
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	_, err = db.SaveScope(ctx, tx, scope, b, db.AnyVersion, "")
-	return err
-}
-
-func writeSettings(ctx context.Context, tx pgx.Tx, old, next Settings) error {
+func writeSettings(ctx context.Context, tx pgx.Tx, g *options.Group, old, next Settings) error {
 	general := func(s Settings) Settings {
 		s.Sherlock, s.Watson, s.Fleets, s.Acks = nil, nil, nil, nil
 		return s
 	}
 	// The general scope is written the first time whatever it holds: it is
 	// what says the settings were saved at all.
-	if g := general(next); !reflect.DeepEqual(general(old), g) || reflect.DeepEqual(old, Settings{}) {
-		if err := savePart(ctx, tx, scopeGeneral, g, true); err != nil {
+	first := false
+	if _, _, err := db.LoadScope(ctx, tx, scopeGeneral); errors.Is(err, db.ErrNotFound) {
+		first = true
+	} else if err != nil {
+		return err
+	}
+	if now := general(next); first || g.Editing(ctx) || !reflect.DeepEqual(general(old), now) {
+		if err := g.Write(ctx, tx, now); err != nil {
 			return err
 		}
 	}
-	if !reflect.DeepEqual(old.Sherlock, next.Sherlock) {
-		if err := savePart(ctx, tx, scopeSherlock, next.Sherlock, next.Sherlock != nil); err != nil {
+	if next.Sherlock != nil && (SherlockOptions.Editing(ctx) || !reflect.DeepEqual(old.Sherlock, next.Sherlock)) {
+		if err := SherlockOptions.Write(ctx, tx, next.Sherlock); err != nil {
 			return err
 		}
 	}
-	if !reflect.DeepEqual(old.Watson, next.Watson) {
-		if err := savePart(ctx, tx, scopeWatson, next.Watson, next.Watson != nil); err != nil {
+	if next.Watson != nil && (WatsonOptions.Editing(ctx) || !reflect.DeepEqual(old.Watson, next.Watson)) {
+		if err := WatsonOptions.Write(ctx, tx, next.Watson); err != nil {
 			return err
 		}
 	}

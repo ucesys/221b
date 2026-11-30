@@ -86,7 +86,8 @@ func TestKnowledgeSettingsInTheDatabase(t *testing.T) {
 	// One changes, the order changes, one goes.
 	full.Off, full.PinnedCert, full.Excluded = false, nil, full.Excluded[:1]
 	set.Sources = []Source{full, set.Sources[0]}
-	set.StaleDays = 0
+	// No days is the default, said (owner-40).
+	set.StaleDays = DefaultStaleDays
 	keptAs(t, b, SettingsKey, set)
 	set.Sources = nil
 	keptAs(t, b, SettingsKey, set)

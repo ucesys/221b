@@ -8,6 +8,12 @@ import (
 
 	"github.com/ucesys/221b/server/internal/auth"
 	"github.com/ucesys/221b/server/internal/backup"
+	"github.com/ucesys/221b/server/internal/cards"
+	"github.com/ucesys/221b/server/internal/casework"
+	"github.com/ucesys/221b/server/internal/issues"
+	"github.com/ucesys/221b/server/internal/jobs"
+	"github.com/ucesys/221b/server/internal/knowledge"
+	"github.com/ucesys/221b/server/internal/mail"
 	"github.com/ucesys/221b/server/internal/options"
 )
 
@@ -29,7 +35,7 @@ func (w *wiring) options() *options.Registry {
 // is the last one read here, or the default.
 func (w *wiring) syncTimeout() func(ctx context.Context) time.Duration {
 	reg := w.options()
-	reg.Add(auth.Options, nil)
+	reg.Add(auth.OptionGroup, nil)
 	var last atomic.Int64
 	last.Store(auth.DefaultSyncMinutes)
 	return func(ctx context.Context) time.Duration {
@@ -42,6 +48,31 @@ func (w *wiring) syncTimeout() func(ctx context.Context) time.Duration {
 		}
 		last.Store(int64(n))
 		return time.Duration(n) * time.Minute
+	}
+}
+
+// addOptions adds the options of each service this console has, with its
+// save path. The shared settings' are added by the API, which audits them.
+func (w *wiring) addOptions(backups *backup.Scheduler) {
+	reg := w.options()
+	if w.mailSvc != nil {
+		reg.Add(mail.OptionGroup, w.mailSvc.SaveOptions, mail.ErrInvalid)
+	}
+	reg.Add(backup.OptionGroup, backups.SaveOptions)
+	if w.cardStore != nil {
+		reg.Add(cards.OptionGroup, w.cardStore.SaveOptions, cards.ErrInvalid)
+	}
+	if w.knowledgeSvc != nil {
+		reg.Add(knowledge.OptionGroup, w.knowledgeSvc.SaveOptions, knowledge.ErrInvalid)
+	}
+	if w.issueSvc != nil {
+		reg.Add(issues.OptionGroup, w.issueSvc.SaveOptions, issues.ErrInvalid)
+	}
+	if w.caseSvc != nil {
+		reg.Add(casework.OptionGroup, w.caseSvc.SaveOptions, casework.ErrInvalid)
+	}
+	if w.jobsW.svc != nil {
+		reg.Add(jobs.OptionGroup, w.jobsW.svc.SaveOptions, jobs.ErrInvalid)
 	}
 }
 

@@ -37,8 +37,9 @@ type Registry struct {
 }
 
 type bound struct {
-	g    *Group
-	save Saver
+	g        *Group
+	save     Saver
+	refusals []error
 }
 
 // NewRegistry is an empty registry over d.
@@ -47,14 +48,15 @@ func NewRegistry(d *db.DB, log *audit.Log) *Registry {
 }
 
 // Add adds a group with its save path; nil is the registry's own, for
-// options that stand alone and that a service reads by their id.
-func (r *Registry) Add(g *Group, save Saver) {
+// options that stand alone and that a service reads by their id. refusals
+// are the errors the service refuses a value with.
+func (r *Registry) Add(g *Group, save Saver, refusals ...error) {
 	if save == nil {
 		save = func(ctx context.Context, by Author, e Edit) error { return r.savePlain(ctx, g, by, e) }
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.groups = append(r.groups, bound{g, save})
+	r.groups = append(r.groups, bound{g, save, refusals})
 }
 
 // SetItems says what the options of From name choose from.
@@ -144,7 +146,13 @@ func (r *Registry) Save(ctx context.Context, by Author, e Edit) error {
 		return err
 	}
 	ctx = e.With(WithAuthor(ctx, by), b.g)
-	return b.save(ctx, by, e)
+	err := b.save(ctx, by, e)
+	for _, refused := range b.refusals {
+		if errors.Is(err, refused) {
+			return Refuse(err)
+		}
+	}
+	return err
 }
 
 // savePlain saves options that stand alone, and records it.

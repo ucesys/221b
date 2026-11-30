@@ -372,7 +372,7 @@ func (st StoreSettings) Validate() error {
 	if err := checkCA(st.CAPEM); err != nil {
 		return err
 	}
-	if st.RefreshMinutes < 0 || st.RefreshMinutes > 24*60 {
+	if st.RefreshMinutes < 0 || st.RefreshMinutes > maxRefreshMinutes {
 		return invalid("the refresh is between 1 minute and a day")
 	}
 	switch st.Kind {
@@ -803,7 +803,7 @@ func (s *Service) SetStaleDays(ctx context.Context, c Caller, days int) error {
 	if !c.SuperAdmin {
 		return wrapf(ErrDenied, "only a SuperAdmin changes the knowledge settings")
 	}
-	if days < 1 || days > 365 {
+	if days < 1 || days > maxStaleDays {
 		return invalid("a page is marked stale after 1 to 365 days")
 	}
 	_, err := s.editSettings(ctx, func(set *Settings) error { set.StaleDays = days; return nil })

@@ -593,20 +593,6 @@ func (s *Server) putSherlockConfig(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusBadRequest, "the settings are not valid: "+err.Error())
 		return
 	}
-	// Only clusters that exist are kept, and only those turned on.
-	on := map[string]bool{}
-	for id, v := range in.Clusters {
-		if !v {
-			continue
-		}
-		if s.opts.Clusters != nil {
-			if _, ok := s.opts.Clusters.Summary(id); !ok {
-				continue
-			}
-		}
-		on[id] = true
-	}
-	in.Clusters = on
 	if err := in.Validate(); err != nil {
 		jsonError(w, http.StatusBadRequest, err.Error())
 		return
@@ -643,6 +629,8 @@ func (s *Server) putSherlockConfig(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, settingsStatus(err, http.StatusInternalServerError), "The settings were not saved: "+err.Error())
 		return
 	}
+	// Where it is on as saved: only clusters there are (settings.Rules).
+	in.Clusters = s.sherlockSettings().Clusters
 	s.record(r, audit.ActionSherlockSettings, "sherlock", sherlockChange(before, in))
 	s.getSherlockConfig(w, r)
 }

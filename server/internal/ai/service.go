@@ -27,7 +27,8 @@ import (
 // may change the view, and the default provider, model and prices.
 type SettingsStore interface {
 	Current() settings.State
-	UpdateSherlock(ctx context.Context, sh settings.Sherlock) (settings.State, error)
+	// EditSherlock changes them as they are.
+	EditSherlock(ctx context.Context, edit func(*settings.Sherlock) error) (settings.State, error)
 }
 
 // Options configure the service.
@@ -1101,6 +1102,9 @@ var (
 	ErrSameProvider = errors.New("the Script reviewer is on the same provider as the Automation author: an independent second opinion needs another provider. Pick another, or confirm this console has only one")
 )
 
+// Forget drops what was read, after a change made elsewhere.
+func (s *Service) Forget() { s.forget() }
+
 // SaveProvider adds or changes a provider. The default provider's
 // settings are Sherlock's, as before Phase 12.
 func (s *Service) SaveProvider(ctx context.Context, p Provider, adding bool) error {
@@ -1140,7 +1144,10 @@ func (s *Service) SaveProvider(ctx context.Context, p Provider, adding bool) err
 		if err := sh.Validate(); err != nil {
 			return fmt.Errorf("%w: %v", ErrInvalid, err)
 		}
-		if _, err := s.opts.Settings.UpdateSherlock(ctx, sh); err != nil {
+		if _, err := s.opts.Settings.EditSherlock(ctx, func(cur *settings.Sherlock) error {
+			cur.Model, cur.PriceIn, cur.PriceOut, cur.Provider = sh.Model, sh.PriceIn, sh.PriceOut, sh.Provider
+			return nil
+		}); err != nil {
 			return err
 		}
 		name := strings.TrimSpace(p.Name)
@@ -1393,18 +1400,19 @@ func (s *Service) ChangeAgent(ctx context.Context, id string, in AgentChange) (w
 	if id == Sherlock {
 		// Sherlock is on where its clusters say, as before Phase 12.
 		set.On = nil
-		sh := s.sherlockSettings()
-		if in.SherlockClusters != nil {
-			on := map[string]bool{}
-			for _, c := range in.SherlockClusters {
-				on[c] = true
+		if _, err := s.opts.Settings.EditSherlock(ctx, func(sh *settings.Sherlock) error {
+			if in.SherlockClusters != nil {
+				on := map[string]bool{}
+				for _, c := range in.SherlockClusters {
+					on[c] = true
+				}
+				sh.Clusters = on
 			}
-			sh.Clusters = on
-		}
-		if in.ViewControl != nil {
-			sh.ViewControl = in.ViewControl
-		}
-		if _, err := s.opts.Settings.UpdateSherlock(ctx, sh); err != nil {
+			if in.ViewControl != nil {
+				sh.ViewControl = in.ViewControl
+			}
+			return nil
+		}); err != nil {
 			return was, err
 		}
 	}
@@ -1513,7 +1521,10 @@ func (s *Service) SetLimits(ctx context.Context, in Limits) error {
 			return err
 		}
 	}
-	_, err := s.opts.Settings.UpdateSherlock(ctx, sh)
+	_, err := s.opts.Settings.EditSherlock(ctx, func(cur *settings.Sherlock) error {
+		cur.DailyUSD, cur.MonthlyUSD = in.DailyUSD, in.MonthlyUSD
+		return nil
+	})
 	return err
 }
 

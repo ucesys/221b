@@ -19,6 +19,7 @@ import (
 	"github.com/ucesys/221b/server/internal/audit"
 	"github.com/ucesys/221b/server/internal/awsv4"
 	"github.com/ucesys/221b/server/internal/kv"
+	"github.com/ucesys/221b/server/internal/options"
 	"github.com/ucesys/221b/server/internal/s3"
 	"github.com/ucesys/221b/server/internal/schedule"
 )
@@ -176,37 +177,81 @@ func (s *Scheduler) Keys(ctx context.Context) (KeysState, error) {
 // what it saved and what it changed, for the audit log. A changed schedule
 // counts from now: a time already past is not made up.
 func (s *Scheduler) Save(ctx context.Context, in S3Settings, kc KeysChange, by string) (S3Settings, string, error) {
-	in = in.Normalize()
-	if err := in.Validate(); err != nil {
-		return in, "", err
-	}
-	keys, kversion, err := loadKeys(ctx, s.o.Secrets)
-	if err != nil {
-		return in, "", err
-	}
-	next := kc.apply(keys)
-	if err := check(in, next); err != nil {
-		return in, "", err
-	}
-	before, saved, err := s.Settings(ctx)
-	if err != nil {
-		return in, "", err
-	}
-	in.Since, in.By = before.Since, before.By
-	if !saved || !in.Enabled || !before.Enabled || fmt.Sprint(in.Schedule) != fmt.Sprint(before.Schedule) {
-		in.Since = s.o.Now().UTC()
-	}
-	in.By = by
-	if next != keys {
-		b, _ := json.Marshal(next)
-		if err := s.o.Secrets.SaveKeyIf(ctx, SecretKey, b, kversion); err != nil {
-			return in, "", fmt.Errorf("saving the backup's Secret: %w", err)
+	return s.edit(ctx, kc, by, false, func(S3Settings, bool) (S3Settings, error) { return in, nil })
+}
+
+// SaveOptions saves them as All options and a restore do (owner-41).
+func (s *Scheduler) SaveOptions(ctx context.Context, by options.Author, e options.Edit) error {
+	// Backups not set up stay so, unless the edit names a bucket.
+	_, named := e.Values["backup.bucket"]
+	_, _, err := s.edit(ctx, KeysChange{}, by.Label(), !named, func(before S3Settings, _ bool) (S3Settings, error) { return options.Patch(OptionGroup, before, e) })
+	return err
+}
+
+// SetSchedule sets the schedule of backups that are set up, and SetEnabled
+// turns them on or off: what their job sets, the rest as it is.
+func (s *Scheduler) SetSchedule(ctx context.Context, sp schedule.Spec, by string) error {
+	return s.setUp(ctx, by, func(set *S3Settings) { set.Schedule = sp })
+}
+
+// SetEnabled is SetSchedule's other half.
+func (s *Scheduler) SetEnabled(ctx context.Context, on bool, by string) error {
+	return s.setUp(ctx, by, func(set *S3Settings) { set.Enabled = on })
+}
+
+func (s *Scheduler) setUp(ctx context.Context, by string, change func(*S3Settings)) error {
+	_, _, err := s.edit(ctx, KeysChange{}, by, false, func(before S3Settings, saved bool) (S3Settings, error) {
+		if !saved || before.Bucket == "" {
+			return before, errors.New("the backups to S3 are not set up: save a bucket in Administration › Backup first")
 		}
+		change(&before)
+		return before, nil
+	})
+	return err
+}
+
+// edit is the one way the settings are saved: what change makes of what
+// is there, checked with the keys.
+func (s *Scheduler) edit(ctx context.Context, kc KeysChange, by string, notSetUp bool, change func(before S3Settings, saved bool) (S3Settings, error)) (S3Settings, string, error) {
+	var out S3Settings
+	said := ""
+	err := s.o.Repo.EditSettings(ctx, func(before S3Settings, saved bool) (S3Settings, error) {
+		in, err := change(before, saved)
+		if err != nil {
+			return in, err
+		}
+		in = in.Normalize()
+		if err := in.validate(notSetUp); err != nil {
+			return in, options.Refuse(err)
+		}
+		keys, kversion, err := loadKeys(ctx, s.o.Secrets)
+		if err != nil {
+			return in, err
+		}
+		next := kc.apply(keys)
+		if err := check(in, next); err != nil {
+			return in, options.Refuse(err)
+		}
+		in.Since, in.By = before.Since, by
+		if !saved || !in.Enabled || !before.Enabled || fmt.Sprint(in.Schedule) != fmt.Sprint(before.Schedule) {
+			in.Since = s.o.Now().UTC()
+		}
+		if next != keys {
+			b, _ := json.Marshal(next)
+			if err := s.o.Secrets.SaveKeyIf(ctx, SecretKey, b, kversion); err != nil {
+				return in, fmt.Errorf("saving the backup's Secret: %w", err)
+			}
+		}
+		out, said = in, describeChange(before, in, saved, kc)
+		return in, nil
+	})
+	// Whichever page, All options or restore it is from, a person's save is
+	// in the audit log.
+	if who, person := options.AuthorOf(ctx); err == nil && person && s.o.Audit != nil {
+		s.o.Audit.Record(audit.Event{Time: s.o.Now().UTC(), Action: ActionS3Settings, Who: audit.Who{Subject: who.Subject, Email: who.Email, Name: who.Name},
+			From: who.From, Target: "backup", Outcome: audit.OutcomeOK, Detail: said})
 	}
-	if err := s.o.Repo.SaveSettings(ctx, in); err != nil {
-		return in, "", err
-	}
-	return in, describeChange(before, in, saved, kc), nil
+	return out, said, err
 }
 
 // describeChange is a settings change in words, for the audit log.
@@ -507,7 +552,7 @@ func (s *Scheduler) List(ctx context.Context) ([]Listed, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !saved {
+	if !saved || set.Bucket == "" {
 		return nil, ErrOff
 	}
 	keys, _, err := loadKeys(ctx, s.o.Secrets)

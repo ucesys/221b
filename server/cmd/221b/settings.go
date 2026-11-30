@@ -27,7 +27,9 @@ func (w *wiring) wireSettings(ctx context.Context) error {
 	// approval_requests, and the shared settings. Every reader of this
 	// backend, the backup among them, finds both where they are kept.
 	d := w.database
-	keys[twoperson.Key], keys[kube.SettingsKey], keys[apps.RepositoriesKey] = twoperson.NewPG(d), settings.NewPG(d), apps.NewReposPG(d)
+	defaults := settings.Settings{RefreshSeconds: int(cfg.Refresh / time.Second)}
+	w.generalOptions = settings.General(defaults)
+	keys[twoperson.Key], keys[kube.SettingsKey], keys[apps.RepositoriesKey] = twoperson.NewPG(d), settings.NewPG(d, w.generalOptions), apps.NewReposPG(d)
 	// Inventory: the hosts outside Kubernetes and the nodes' pairings.
 	keys[nodessh.HostsKey], keys[nodessh.PairingsKey] = nodessh.NewHostsPG(d), nodessh.NewPairingsPG(d)
 	// What the agents spent, for a backup: the ledger itself adds rows
@@ -39,7 +41,6 @@ func (w *wiring) wireSettings(ctx context.Context) error {
 	// every browser through the stores.
 	w.inDatabase = append(w.inDatabase, "platform", "approvals", "inventory")
 	storage := databaseSettings{kube.KeyStorage{Backend: spendBackend, Key: kube.SettingsKey}}
-	defaults := settings.Settings{RefreshSeconds: int(cfg.Refresh / time.Second)}
 	shared := settings.NewService(ctx, storage, defaults, log.With("component", "settings"), func(st settings.State) {
 		b, _ := json.Marshal(st)
 		w.manager.SetSettings(st.Refresh(), b)

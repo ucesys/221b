@@ -61,7 +61,13 @@ func (s *Service) Import(ctx context.Context, raw json.RawMessage, by string) (i
 	if _, err := (Settings{}).validRole(in.Settings); err != nil {
 		return 0, err
 	}
-	err := s.updateJobs(ctx, func(rec *jobsRecord) error {
+	// What the page refuses, a file does not bring back.
+	set, err := in.Settings.checked()
+	if err != nil {
+		return 0, err
+	}
+	in.Settings = set
+	err = s.updateJobs(ctx, func(rec *jobsRecord) error {
 		rec.Jobs, rec.Settings, rec.Next = in.Jobs, in.Settings, max(rec.Next, in.Next)
 		rec.Handled = map[string]time.Time{}
 		return nil

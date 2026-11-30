@@ -16,12 +16,16 @@ import (
 // Repo keeps what the replicas share of the backups to S3: the settings
 // and the runs (ADR-162). The scheduler knows nothing of where: KVRepo
 // keeps them as two JSON documents beside the settings, as every release
-// before Phase 13 did; PGRepo keeps the settings as the scope "backup" of
-// the database's settings and each run as a row of backup_runs.
+// before Phase 13 did; PGRepo keeps each option as a row of options
+// (owner-40), with since when and by whom in the scope "backup" of the
+// settings, and each run as a row of backup_runs.
 type Repo interface {
 	// Settings are the saved settings, or the defaults and false.
 	Settings(ctx context.Context) (S3Settings, bool, error)
-	SaveSettings(ctx context.Context, set S3Settings) error
+	// EditSettings saves what edit makes of the settings (and whether they
+	// were ever saved): over what is there, so of two saves at once
+	// neither is lost. edit may be called more than once.
+	EditSettings(ctx context.Context, edit func(before S3Settings, saved bool) (S3Settings, error)) error
 	// Status is the newest scheduled time handled, the newest runs and
 	// the newest that worked.
 	Status(ctx context.Context) (Status, error)
@@ -62,10 +66,28 @@ func decodeSettings(b []byte) (S3Settings, bool, error) {
 	return set, true, nil
 }
 
-func (r *KVRepo) SaveSettings(ctx context.Context, set S3Settings) error {
-	b, _ := json.Marshal(set)
-	_, err := r.b.SaveKey(ctx, SettingsKey, b, "")
-	return err
+func (r *KVRepo) EditSettings(ctx context.Context, edit func(before S3Settings, saved bool) (S3Settings, error)) error {
+	for try := 0; try < 8; try++ {
+		before, saved := DefaultSettings(), false
+		b, version, err := r.b.LoadKey(ctx, SettingsKey)
+		if err == nil {
+			if before, saved, err = decodeSettings(b); err != nil {
+				return err
+			}
+		} else if !errors.Is(err, kv.ErrNotFound) {
+			return err
+		}
+		next, err := edit(before, saved)
+		if err != nil {
+			return err
+		}
+		out, _ := json.Marshal(next)
+		if _, err = r.b.SaveKey(ctx, SettingsKey, out, version); errors.Is(err, kv.ErrConflict) {
+			continue
+		}
+		return err
+	}
+	return errors.New("the settings of the backups to S3 kept changing")
 }
 
 func (r *KVRepo) Status(ctx context.Context) (Status, error) {
@@ -143,26 +165,40 @@ type PGRepo struct{ d *db.DB }
 // NewPGRepo keeps the backups' records in d.
 func NewPGRepo(d *db.DB) *PGRepo { return &PGRepo{d: d} }
 
-func (r *PGRepo) Settings(ctx context.Context) (S3Settings, bool, error) {
-	var b []byte
-	err := r.d.Do(ctx, func(q db.Querier) (err error) {
-		b, _, err = db.LoadScope(ctx, q, settingsScope)
+func readS3(ctx context.Context, q db.Querier) (S3Settings, bool, error) {
+	set := DefaultSettings()
+	saved, err := OptionGroup.Read(ctx, q, &set)
+	if err != nil || !saved {
+		return DefaultSettings(), false, err
+	}
+	return set, true, nil
+}
+
+func (r *PGRepo) Settings(ctx context.Context) (set S3Settings, saved bool, err error) {
+	err = r.d.Snapshot(ctx, func(q db.Querier) error {
+		set, saved, err = readS3(ctx, q)
 		return err
 	})
-	if errors.Is(err, db.ErrNotFound) {
-		return DefaultSettings(), false, nil
-	}
 	if err != nil {
 		return DefaultSettings(), false, err
 	}
-	return decodeSettings(b)
+	return set, saved, nil
 }
 
-func (r *PGRepo) SaveSettings(ctx context.Context, set S3Settings) error {
-	b, _ := json.Marshal(set)
-	return r.d.Do(ctx, func(q db.Querier) error {
-		_, err := db.SaveScope(ctx, q, settingsScope, b, db.AnyVersion, set.By)
-		return err
+func (r *PGRepo) EditSettings(ctx context.Context, edit func(before S3Settings, saved bool) (S3Settings, error)) error {
+	return r.d.Tx(ctx, func(tx pgx.Tx) error {
+		if err := OptionGroup.Lock(ctx, tx); err != nil {
+			return err
+		}
+		before, saved, err := readS3(ctx, tx)
+		if err != nil {
+			return err
+		}
+		next, err := edit(before, saved)
+		if err != nil {
+			return err
+		}
+		return OptionGroup.Write(ctx, tx, next)
 	})
 }
 

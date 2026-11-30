@@ -95,12 +95,11 @@ func (s *Server) putBackupS3(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusBadRequest, "the settings are not valid JSON: "+err.Error())
 		return
 	}
-	_, change, err := s.opts.BackupS3.Save(r.Context(), in.Settings, in.Keys, backupBy(r))
+	_, _, err := s.opts.BackupS3.Save(r.Context(), in.Settings, in.Keys, backupBy(r))
 	if err != nil {
 		jsonError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.record(r, backup.ActionS3Settings, "backup", change)
 	s.getBackupS3(w, r)
 }
 

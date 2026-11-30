@@ -31,11 +31,11 @@ func TestRepoSettings(t *testing.T) {
 			}
 			in := DefaultSettings()
 			in.Enabled, in.Bucket, in.Prefix, in.Since, in.By = true, "backups", "221b/", at(9, 0), "ada@corp.example"
-			if err := r.SaveSettings(ctx, in); err != nil {
+			if err := saveS3(r, in); err != nil {
 				t.Fatal(err)
 			}
 			in.Bucket = "backups-2"
-			if err := r.SaveSettings(ctx, in); err != nil {
+			if err := saveS3(r, in); err != nil {
 				t.Fatal(err)
 			}
 			if set, saved, err := r.Settings(ctx); err != nil || !saved || !reflect.DeepEqual(set, in) {
@@ -45,7 +45,7 @@ func TestRepoSettings(t *testing.T) {
 			// once saved: it is not read back as SSE-S3 (the owner,
 			// 2026-11-23: a MinIO without KMS refused SSE-S3 after saving).
 			in.SSE = ""
-			if err := r.SaveSettings(ctx, in); err != nil {
+			if err := saveS3(r, in); err != nil {
 				t.Fatal(err)
 			}
 			if set, _, err := r.Settings(ctx); err != nil || set.SSE != "" {
@@ -110,4 +110,9 @@ func TestRepoRuns(t *testing.T) {
 			}
 		})
 	}
+}
+
+// saveS3 saves in whatever was there.
+func saveS3(r Repo, in S3Settings) error {
+	return r.EditSettings(context.Background(), func(S3Settings, bool) (S3Settings, error) { return in, nil })
 }

@@ -2,7 +2,6 @@ package jobs
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -83,28 +82,8 @@ func BackupKind(b *backup.Scheduler) Kind {
 				return nil
 			},
 			SetSchedule: func(ctx context.Context, sp schedule.Spec, by Person) error {
-				set, saved, err := b.Settings(ctx)
-				if err != nil {
-					return err
-				}
-				if !saved || set.Bucket == "" {
-					return errors.New("the backups to S3 are not set up: save a bucket in Administration › Backup first")
-				}
-				set.Schedule = sp
-				_, _, err = b.Save(ctx, set, backup.KeysChange{}, by.Label())
-				return err
+				return b.SetSchedule(ctx, sp, by.Label())
 			},
-			SetOn: func(ctx context.Context, on bool, by Person) error {
-				set, saved, err := b.Settings(ctx)
-				if err != nil {
-					return err
-				}
-				if !saved || set.Bucket == "" {
-					return errors.New("the backups to S3 are not set up: save a bucket in Administration › Backup first")
-				}
-				set.Enabled = on
-				_, _, err = b.Save(ctx, set, backup.KeysChange{}, by.Label())
-				return err
-			},
+			SetOn: func(ctx context.Context, on bool, by Person) error { return b.SetEnabled(ctx, on, by.Label()) },
 		}}
 }
