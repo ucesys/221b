@@ -114,10 +114,13 @@ func (s *Server) watsonClusters() []watson.Cluster {
 	}
 	var out []watson.Cluster
 	for _, sum := range s.opts.Clusters.List() {
-		// The configuration and the role verdict of one connection, read
-		// once (RB-36).
+		// The configuration, the mode and the role verdict of one
+		// connection, read once (RB-36, owner-35).
 		run := s.running(sum.ID)
-		c := watson.Cluster{ID: sum.ID, Name: sum.Name, Env: sum.Env, ReadOnly: sum.Mode != clusters.ModeWrite, Locked: s.refusalOf(sum.ID, run), Config: run.cfg}
+		if !run.ok {
+			continue
+		}
+		c := watson.Cluster{ID: sum.ID, Name: run.spec.Name, Env: run.spec.Env, ReadOnly: run.spec.Mode != clusters.ModeWrite, Locked: s.refusalOf(sum.ID, run), Config: run.cfg}
 		out = append(out, c)
 	}
 	return out

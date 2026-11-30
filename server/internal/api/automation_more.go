@@ -796,16 +796,14 @@ func (k automationKube) RunLine(ctx context.Context, cluster string, p automatio
 		return 1, errors.New("Watson is not part of this console")
 	}
 	c := watson.Cluster{ID: cluster, Name: cluster}
-	if s.opts.Clusters != nil {
-		if sum, ok := s.opts.Clusters.Summary(cluster); ok {
-			c.Name, c.Env, c.ReadOnly = sum.Name, sum.Env, sum.Mode != clusters.ModeWrite
-		}
-	}
-	// The configuration the line runs with and the role verdict of that
-	// same connection, read once (RB-36).
+	// The configuration the line runs with, and that same connection's
+	// mode and role verdict, read once (RB-36, owner-35).
 	run := s.running(cluster)
 	if s.opts.Clusters == nil {
 		run = conn{}
+	}
+	if run.ok {
+		c.Name, c.Env, c.ReadOnly = run.spec.Name, run.spec.Env, run.spec.Mode != clusters.ModeWrite
 	}
 	c.Config = run.cfg
 	if c.Config == nil {

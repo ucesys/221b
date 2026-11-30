@@ -19,7 +19,6 @@ import (
 
 	"github.com/ucesys/221b/server/internal/audit"
 	"github.com/ucesys/221b/server/internal/auth"
-	"github.com/ucesys/221b/server/internal/clusters"
 	"github.com/ucesys/221b/server/internal/roles"
 )
 
@@ -54,8 +53,7 @@ const ActionNamespaceCreate = "namespace.create"
 // postNamespace makes a namespace, as the person (Phase 10, NS-01):
 // Kubernetes decides who may.
 func (s *Server) postNamespace(w http.ResponseWriter, r *http.Request) {
-	_, cl, ok := s.lookup(w, r)
-	if !ok {
+	if _, _, ok := s.lookup(w, r); !ok {
 		return
 	}
 	var in struct {
@@ -78,16 +76,17 @@ func (s *Server) postNamespace(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if s.writeRefused(w, r, ActionNamespaceCreate, in.Name) {
+	run, ok := s.writeConn(w, r, ActionNamespaceCreate, in.Name)
+	if !ok {
 		return
 	}
-	if err := cl.CreateNamespace(r.Context(), s.person(r), in.Name, in.Labels); err != nil {
+	if err := run.cl.CreateNamespace(r.Context(), s.person(r), in.Name, in.Labels); err != nil {
 		s.recordOn(r, refusedOr(err), ActionNamespaceCreate, in.Name, "")
 		jsonError(w, kubeStatus(err), err.Error())
 		return
 	}
 	s.recordOn(r, audit.OutcomeOK, ActionNamespaceCreate, in.Name, "labels="+strconv.Itoa(len(in.Labels)))
-	s.expectWrite(r)
+	run.expectWrite()
 	w.WriteHeader(http.StatusCreated)
 }
 
@@ -146,7 +145,7 @@ func (s *Server) getSecretsConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg := secretsConfig{Read: cl.SecretsRead(), Reveal: cl.SecretsRead() && s.opts.SecretsReveal, Edit: s.mayEditSecrets(r)}
 	if cfg.Edit {
-		cfg.Refused, cfg.ReadOnly = s.writeRefusal(r, clusterID(r))
+		cfg.Refused, cfg.ReadOnly = s.writeRefusal(r, clusterID(r), s.running(clusterID(r)))
 	}
 	// Given a namespace, Reveal says what holds there.
 	if ns := r.URL.Query().Get("namespace"); ns != "" && cfg.Reveal {
@@ -294,8 +293,7 @@ func decodeSet(in secretEdit) (map[string][]byte, error) {
 // add keys, the keys removed go; everything else stays as it was.
 func (s *Server) putSecret(w http.ResponseWriter, r *http.Request) {
 	ns, name := r.PathValue("namespace"), r.PathValue("name")
-	cl, ok := s.secretReady(w, r, ns, name)
-	if !ok {
+	if _, ok := s.secretReady(w, r, ns, name); !ok {
 		return
 	}
 	in, ok := readSecretEdit(w, r)
@@ -311,11 +309,12 @@ func (s *Server) putSecret(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusBadRequest, "nothing to change")
 		return
 	}
-	if s.writeRefused(w, r, ActionSecretUpdate, ns+"/"+name) {
+	run, ok := s.writeConn(w, r, ActionSecretUpdate, ns+"/"+name)
+	if !ok {
 		return
 	}
 	p := s.person(r)
-	sec, err := cl.GetSecret(r.Context(), p, ns, name)
+	sec, err := run.cl.GetSecret(r.Context(), p, ns, name)
 	if err != nil {
 		jsonError(w, kubeStatus(err), err.Error())
 		return
@@ -339,21 +338,20 @@ func (s *Server) putSecret(w http.ResponseWriter, r *http.Request) {
 	}
 	sec.StringData = nil
 	detail := editDetail(set, in.Remove)
-	if _, err := cl.UpdateSecret(r.Context(), p, sec); err != nil {
+	if _, err := run.cl.UpdateSecret(r.Context(), p, sec); err != nil {
 		s.recordOn(r, refusedOr(err), ActionSecretUpdate, ns+"/"+name, detail)
 		jsonError(w, kubeStatus(err), err.Error())
 		return
 	}
 	s.recordOn(r, audit.OutcomeOK, ActionSecretUpdate, ns+"/"+name, detail)
-	s.expectWrite(r)
+	run.expectWrite()
 	w.WriteHeader(http.StatusNoContent)
 }
 
 // postSecret makes a Secret (SE-05): Opaque unless a type is given.
 func (s *Server) postSecret(w http.ResponseWriter, r *http.Request) {
 	ns := r.PathValue("namespace")
-	cl, ok := s.secretReady(w, r, ns, "")
-	if !ok {
+	if _, ok := s.secretReady(w, r, ns, ""); !ok {
 		return
 	}
 	in, ok := readSecretEdit(w, r)
@@ -375,16 +373,17 @@ func (s *Server) postSecret(w http.ResponseWriter, r *http.Request) {
 	}
 	sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: in.Name, Namespace: ns}, Type: typ, Data: set}
 	detail := "type=" + strconv.Quote(string(typ)) + " " + editDetail(set, nil)
-	if s.writeRefused(w, r, ActionSecretCreate, ns+"/"+in.Name) {
+	run, ok := s.writeConn(w, r, ActionSecretCreate, ns+"/"+in.Name)
+	if !ok {
 		return
 	}
-	if _, err := cl.CreateSecret(r.Context(), s.person(r), sec); err != nil {
+	if _, err := run.cl.CreateSecret(r.Context(), s.person(r), sec); err != nil {
 		s.recordOn(r, refusedOr(err), ActionSecretCreate, ns+"/"+in.Name, detail)
 		jsonError(w, kubeStatus(err), err.Error())
 		return
 	}
 	s.recordOn(r, audit.OutcomeOK, ActionSecretCreate, ns+"/"+in.Name, detail)
-	s.expectWrite(r)
+	run.expectWrite()
 	w.WriteHeader(http.StatusCreated)
 }
 
@@ -416,22 +415,10 @@ func kubeStatus(err error) int {
 	return http.StatusBadGateway
 }
 
-// expectWrite tells the request's cluster store that the console just
+// expectWrite tells the connection's store that the console just
 // wrote there, so the change shows as soon as the watch reports it.
-func (s *Server) expectWrite(r *http.Request) {
-	var st Store = s.opts.Store
-	if s.opts.Clusters != nil {
-		id := r.PathValue("cluster")
-		if id == "" {
-			id = clusters.LocalID
-		}
-		ls, _, ok := s.opts.Clusters.Lookup(id)
-		if !ok || ls == nil {
-			return
-		}
-		st = ls
-	}
-	if e, ok := st.(interface{ ExpectWrite() }); ok {
+func (c conn) expectWrite() {
+	if e, ok := c.store.(interface{ ExpectWrite() }); ok {
 		e.ExpectWrite()
 	}
 }

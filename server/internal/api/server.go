@@ -126,6 +126,9 @@ type SSHInfo interface {
 // P3-08); *clusters.Manager implements it.
 type Clusters interface {
 	Lookup(id string) (*live.Store, clusters.Client, bool)
+	// Conn is a connection as one read, for what may change its cluster:
+	// its client, mode and fingerprint go together (owner-35).
+	Conn(id string) (clusters.Conn, bool)
 	List() []clusters.Summary
 	Summary(id string) (clusters.Summary, bool)
 	Add(ctx context.Context, d clusters.Draft) (clusters.Summary, error)

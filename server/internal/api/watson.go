@@ -53,26 +53,28 @@ func (s *Server) watsonCluster(w http.ResponseWriter, r *http.Request) (watson.C
 		return watson.Cluster{}, false
 	}
 	id := clusterID(r)
-	c := s.changeRules(r, id)
-	// The configuration the change runs with, and the role verdict of
-	// that same connection (RB-36): read once, so a re-point between the
-	// two never pairs one cluster's verdict with another's API server.
+	// The configuration the change runs with, and that same connection's
+	// mode and role verdict (RB-36, owner-35): read once, so a connection
+	// changed in between never pairs one cluster's rules with another's
+	// API server.
 	run := s.running(id)
+	c := s.changeRules(r, id, run)
 	if run.cfg == nil {
 		jsonError(w, http.StatusServiceUnavailable, "the connection to "+id+" is not running; see its cluster page")
 		return c, false
 	}
-	c.Config, c.Locked = run.cfg, s.refusalOf(id, run)
+	c.Config = run.cfg
 	return c, true
 }
 
-// changeRules is what decides whether a change may run on a cluster: its
+// changeRules is what decides whether a change may run on a cluster
+// through run, its connection as the change uses it (owner-35): its
 // name and environment, whether the connection takes changes (its mode,
 // and an anonymous Viewer with sign-in off makes none), and the role check
 // under rbac.enforce strict (RB-36). Watson's changes and the console's own
-// writes (writeRefused) follow the same rules.
-func (s *Server) changeRules(r *http.Request, id string) watson.Cluster {
-	c := s.connRules(id)
+// writes (writeConn) follow the same rules.
+func (s *Server) changeRules(r *http.Request, id string, run conn) watson.Cluster {
+	c := s.connRules(id, run)
 	// With sign-in off, changes would be made with the console's own
 	// account; an anonymous Viewer makes none.
 	if sess, ok := auth.SessionFrom(r.Context()); ok && sess.Method == "none" && !slices.Contains(sess.Roles, roles.Admin) {
@@ -88,27 +90,27 @@ func (s *Server) changeRules(r *http.Request, id string) watson.Cluster {
 // its connection; the requester's own part (an anonymous Viewer) was read
 // with their request.
 func (s *Server) watsonRules(id string) (watson.Cluster, bool) {
-	c := s.connRules(id)
+	run := s.running(id)
+	c := s.connRules(id, run)
 	if s.opts.Clusters != nil {
-		if _, ok := s.opts.Clusters.Summary(id); !ok {
+		if !run.ok {
 			return c, false
 		}
-		if run := s.running(id); run.cfg != nil {
-			c.Config, c.Locked = run.cfg, s.refusalOf(id, run)
-		}
+		c.Config = run.cfg
 	}
 	return c, true
 }
 
 // connRules is changeRules without the request: the connection's name,
 // environment and mode, and the role check.
-func (s *Server) connRules(id string) watson.Cluster {
+func (s *Server) connRules(id string, run conn) watson.Cluster {
 	c := watson.Cluster{ID: id, Name: id, Env: clusters.EnvOther}
 	if s.opts.Clusters != nil {
-		if sum, ok := s.opts.Clusters.Summary(id); ok {
-			c.Name, c.Env = sum.Name, sum.Env
-			c.ReadOnly = sum.Mode != clusters.ModeWrite
-			if sum.Local {
+		// A connection that is gone takes no change.
+		c.ReadOnly = run.spec.Mode != clusters.ModeWrite
+		if run.ok {
+			c.Name, c.Env = run.spec.Name, run.spec.Env
+			if run.spec.Local {
 				c.ReadOnlyHow = "To allow changes there, install the chart with localCluster.mode=write."
 			} else {
 				c.ReadOnlyHow = "An administrator can allow changes in the connection's settings (Read and change)."
@@ -118,18 +120,18 @@ func (s *Server) connRules(id string) watson.Cluster {
 		c.ReadOnly = !s.opts.WatsonLocalWrite
 	}
 	// With rbac.enforce strict, a cluster whose roles have not been compared
-	// refuses changes (RB-36); RoleRefusal compares a connection just made
+	// refuses changes (RB-36); refusalOf compares a connection just made
 	// or re-pointed now, from the cache, rather than at the next round.
-	c.Locked = s.RoleRefusal(id)
+	c.Locked = s.refusalOf(id, run)
 	return c
 }
 
 // writeRefusal says why the console's own writes as the person are refused
-// on a cluster, "" when they are not, in Watson's words; readOnly says the
+// on a cluster through run, "" when they are not, in Watson's words; readOnly says the
 // connection is read-only (or an anonymous Viewer makes no change), where
 // the page hides the controls that write rather than disable them (RB-36).
-func (s *Server) writeRefusal(r *http.Request, id string) (why string, readOnly bool) {
-	c := s.changeRules(r, id)
+func (s *Server) writeRefusal(r *http.Request, id string, run conn) (why string, readOnly bool) {
+	c := s.changeRules(r, id, run)
 	switch {
 	case c.Locked != "":
 		return c.Locked, c.ReadOnly
@@ -143,20 +145,29 @@ func (s *Server) writeRefusal(r *http.Request, id string) (why string, readOnly 
 	return "", false
 }
 
-// writeRefused answers 409, and audits the refusal, when the request's
-// cluster takes no change from the console: its connection is read-only,
-// or rbac.enforce strict refuses its roles (RB-36). The console's own
-// writes as the person (a Secret's edit, a new Secret, a new namespace)
-// follow the rules Watson's changes do, in Watson's words.
-func (s *Server) writeRefused(w http.ResponseWriter, r *http.Request, action, target string) bool {
-	why, _ := s.writeRefusal(r, clusterID(r))
+// writeConn is the connection one of the console's own writes as the
+// person (a Secret's edit, a new Secret, a new namespace) goes through:
+// its client, its mode and its role verdict from one reading, taken when
+// the write is ready, so a connection changed meanwhile never gets a
+// write by another's rules (owner-35). It answers 409, and audits the
+// refusal, when that connection takes no change from the console, for it
+// is read-only or rbac.enforce strict refuses its roles (RB-36): the
+// writes follow the rules Watson's changes do, in Watson's words.
+func (s *Server) writeConn(w http.ResponseWriter, r *http.Request, action, target string) (conn, bool) {
+	id := clusterID(r)
+	run := s.running(id)
+	if run.cl == nil {
+		jsonError(w, http.StatusServiceUnavailable, "the connection to "+strconv.Quote(id)+" is not running; see its cluster page")
+		return run, false
+	}
+	why, _ := s.writeRefusal(r, id, run)
 	if why == "" {
-		return false
+		return run, true
 	}
 	msg := "Refused: " + why
 	s.recordOn(r, audit.OutcomeDenied, action, target, msg)
 	jsonError(w, http.StatusConflict, msg)
-	return true
+	return run, false
 }
 
 // watsonWho is the person acting.

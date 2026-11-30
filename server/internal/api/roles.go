@@ -16,7 +16,6 @@ import (
 	"github.com/ucesys/221b/server/internal/auth"
 	"github.com/ucesys/221b/server/internal/clusters"
 	"github.com/ucesys/221b/server/internal/kube"
-	"github.com/ucesys/221b/server/internal/live"
 	"github.com/ucesys/221b/server/internal/roles"
 	"github.com/ucesys/221b/server/internal/views"
 )
@@ -190,44 +189,45 @@ func (s *Server) checkRoles(id, of string, src views.Source) (roles.Drift, map[r
 	return d, dep, nodes, true
 }
 
-// conn is a cluster's running connection as one read: its client, the
-// configuration it connects with, and its fingerprint (what it connects
-// to and with, *clusters.Manager's Conn). A role verdict is kept with the
-// fingerprint of the client it was read through, and a change is decided
-// by the fingerprint of the configuration it runs with, so a connection
-// re-pointed between two reads never pairs one cluster's verdict with
-// another's API server (RB-36). The fingerprint is "" without one.
+// conn is a cluster's connection as one read: its client, the
+// configuration it connects with, its fingerprint (what it connects to
+// and with), its store, and the spec it runs with, the mode among it
+// (clusters.Conn). A role verdict is kept with the fingerprint of the
+// client it was read through, and a change is decided by the mode of the
+// connection it runs with and the verdict under its fingerprint, so a
+// connection changed between two reads never pairs one cluster's rules
+// with another's API server (RB-36, owner-35). The fingerprint is ""
+// without one. ok says the connection exists; its client is nil when it
+// could not start, and so are its configuration and its store.
 type conn struct {
-	cl  Cluster
-	cfg *rest.Config
-	of  string
+	cl    Cluster
+	cfg   *rest.Config
+	of    string
+	store Store
+	spec  clusters.Spec
+	ok    bool
 }
 
 func (s *Server) running(id string) conn {
 	var c conn
 	if s.opts.Clusters == nil {
 		if id == clusters.LocalID && s.opts.Cluster != nil {
-			c.cl = s.opts.Cluster
+			c.cl, c.store, c.ok = s.opts.Cluster, s.opts.Store, true
 			if rc, ok := s.opts.Cluster.(interface{ RestConfig() *rest.Config }); ok {
 				c.cfg = rc.RestConfig()
 			}
 		}
 		return c
 	}
-	var client clusters.Client
-	var ok bool
-	if cn, has := s.opts.Clusters.(interface {
-		Conn(string) (*live.Store, clusters.Client, string, bool)
-	}); has {
-		_, client, c.of, ok = cn.Conn(id)
-	} else {
-		_, client, ok = s.opts.Clusters.Lookup(id)
+	run, ok := s.opts.Clusters.Conn(id)
+	if c.spec, c.ok = run.Spec, ok; run.Cluster == nil {
+		return c
 	}
-	if !ok || client == nil {
-		return conn{}
+	c.cl, _ = run.Cluster.(Cluster)
+	c.cfg, c.of = run.Cluster.RestConfig(), run.Fingerprint
+	if run.Store != nil {
+		c.store = run.Store
 	}
-	c.cl, _ = client.(Cluster)
-	c.cfg = client.RestConfig()
 	return c
 }
 

@@ -1222,20 +1222,28 @@ func (m *Manager) Fingerprint(id string) string {
 	return ""
 }
 
-// Conn returns a connection's store and cluster with the fingerprint of
-// the connection they belong to (Fingerprint), all three from one
-// instance under one lock: a verdict read through the cluster is kept
-// with that fingerprint, and a change is decided by it, so neither pairs
-// with a connection re-pointed in between (RB-36). nil ones when the
-// connection could not start.
-func (m *Manager) Conn(id string) (*live.Store, Client, string, bool) {
+// Conn is a connection as one read: its store and cluster (nil ones when
+// it could not start), the spec they run with, its name, environment and
+// mode among it, and the fingerprint of what they connect with.
+type Conn struct {
+	Spec        Spec
+	Store       *live.Store
+	Cluster     Client
+	Fingerprint string
+}
+
+// Conn returns a connection, all of it from one instance under one lock:
+// a verdict read through the cluster is kept with its fingerprint, and a
+// change is decided by it and by the mode, so none of them pairs with a
+// connection re-pointed in between (RB-36, owner-35).
+func (m *Manager) Conn(id string) (Conn, bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	inst, ok := m.instances[id]
 	if !ok {
-		return nil, nil, "", false
+		return Conn{}, false
 	}
-	return inst.Store, inst.Cluster, inst.conn, true
+	return Conn{Spec: inst.Spec, Store: inst.Store, Cluster: inst.Cluster, Fingerprint: inst.conn}, true
 }
 
 // Lookup returns a connection's store and cluster for the API; nil ones

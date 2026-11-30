@@ -2,7 +2,9 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -45,9 +47,9 @@ func (r *repointed) Lookup(string) (*live.Store, clusters.Client, bool) {
 // Fingerprint is the connection it runs now: B's.
 func (r *repointed) Fingerprint(string) string { return "fp-b" }
 
-func (r *repointed) Conn(string) (*live.Store, clusters.Client, string, bool) {
+func (r *repointed) Conn(string) (clusters.Conn, bool) {
 	c, of := r.next()
-	return nil, c, of, true
+	return clusters.Conn{Cluster: c, Fingerprint: of}, true
 }
 
 func (r *repointed) List() []clusters.Summary {
@@ -149,5 +151,98 @@ func TestRolesThatCanNoLongerBeReadAreNotComparedAgain(t *testing.T) {
 	s.checkChangedRoles()
 	if d, _ := s.monitor().Get(clusters.LocalID); time.Since(d.CheckedAt) < time.Minute {
 		t.Error("a check stamped roles it could not read as fresh")
+	}
+}
+
+// changing is a connection changed after a number of looks at it: first
+// cluster A with one mode, then cluster B with the other.
+type changing struct {
+	Clusters
+	mu           sync.Mutex
+	looks, after int
+	a, b         clusters.Conn
+}
+
+func (c *changing) look() clusters.Conn {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.looks++; c.looks <= c.after {
+		return c.a
+	}
+	return c.b
+}
+
+func (c *changing) Lookup(string) (*live.Store, clusters.Client, bool) {
+	n := c.look()
+	return n.Store, n.Cluster, true
+}
+
+func (c *changing) Conn(string) (clusters.Conn, bool) { return c.look(), true }
+
+func (c *changing) Summary(string) (clusters.Summary, bool) {
+	return clusters.Summary{Spec: c.look().Spec}, true
+}
+
+// Creating a namespace, and creating or editing a Secret, took the client
+// and the verdict at different times: a connection changed in between
+// sent the write to the cluster before, by the rules of the one after
+// (owner-35). Whenever it changes, what is written is the cluster that
+// takes changes, and a refusal is the other's.
+func TestAWriteGoesWhereItsRulesWereRead(t *testing.T) {
+	writes := []struct{ method, path, body string }{
+		{http.MethodPut, "/api/v1/clusters/prod/secrets/web/db", `{"set":{"password":"fake-new"}}`},
+		{http.MethodPost, "/api/v1/clusters/prod/secrets/web", `{"name":"made-here","set":{"a":"1"}}`},
+		{http.MethodPost, "/api/v1/clusters/prod/namespaces", `{"name":"made-here"}`},
+	}
+	// What each kind of connection is like, and whether it takes changes.
+	kinds := []struct {
+		name         string
+		mode         string
+		shipped, may bool
+	}{
+		{"read-only", clusters.ModeRead, true, false},
+		{"with unread roles", clusters.ModeWrite, false, false},
+		{"that takes changes", clusters.ModeWrite, true, true},
+	}
+	connect := func(k int, fp string) (clusters.Conn, *source) {
+		src := &source{Source: fake.New("n1"), logs: map[string][]string{}}
+		seedSecret(src)
+		if kinds[k].shipped {
+			for _, id := range roles.All {
+				src.Put(clusterRoleOf(id.ClusterRole(), (roles.Templates{}).For(id, roles.Options{}).Rules))
+			}
+			src.Put(clusterRoleOf(roles.NodesClusterRole, roles.Nodes().Rules))
+		}
+		return clusters.Conn{Spec: clusters.Spec{ID: "prod", Name: fp, Mode: kinds[k].mode}, Store: live.New(src, live.Options{Cluster: "prod"}), Cluster: src, Fingerprint: fp}, src
+	}
+	written := func(src *source) bool {
+		return string(src.full["web/db"].Data["password"]) != plantedValue || src.full["web/made-here"] != nil || src.Object("namespaces", "", "made-here") != nil
+	}
+	for _, w := range writes {
+		for from := range kinds {
+			for to := range kinds {
+				for after := range 7 {
+					connA, a := connect(from, "a")
+					connB, b := connect(to, "b")
+					s := New(Options{Clusters: &changing{after: after, a: connA, b: connB}, Logger: quietLog(), Roles: RolesOptions{Enforce: "strict"}})
+					req := httptest.NewRequest(w.method, "http://localhost"+w.path, strings.NewReader(w.body))
+					req.Header.Set("Content-Type", "application/json")
+					rec := httptest.NewRecorder()
+					s.ServeHTTP(rec, req)
+					what := fmt.Sprintf("%s %s, from a connection %s to one %s after %d looks: %d %s", w.method, w.path, kinds[from].name, kinds[to].name, after, rec.Code, strings.TrimSpace(rec.Body.String()))
+					wroteA, wroteB := written(a), written(b)
+					switch {
+					case wroteA && !kinds[from].may || wroteB && !kinds[to].may:
+						t.Errorf("wrote to a cluster that takes no change: %s", what)
+					case wroteA && wroteB || (wroteA || wroteB) != (rec.Code < 300):
+						t.Errorf("wrote to A %v, to B %v: %s", wroteA, wroteB, what)
+					case rec.Code >= 300 && rec.Code != http.StatusConflict:
+						t.Errorf("not a refusal: %s", what)
+					case rec.Code == http.StatusConflict && kinds[from].may && kinds[to].may:
+						t.Errorf("refused: %s", what)
+					}
+				}
+			}
+		}
 	}
 }
