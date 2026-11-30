@@ -8,6 +8,8 @@ import { expect, test } from './test'
 import { approveCard, askedCard } from './cards'
 import { inKind } from './cluster'
 
+const SAME = { 'Sec-Fetch-Site': 'same-origin' }
+
 test.skip(inKind, 'the fake host runs beside the simulator, which the kind cluster cannot reach')
 
 let host: ChildProcess | undefined

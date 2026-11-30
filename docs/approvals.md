@@ -68,6 +68,7 @@ Where Sherlock is off, Watson's panel shows only while there is a card a page as
 | Action | Endpoint | Rights it uses | Audit record |
 |---|---|---|---|
 | Turn one on, pause it or change it; *Run now*, *Rebuild now*; cancel a run | `PUT jobs/{id}`, `POST jobs/{id}/run`, `POST jobs/{id}/rebuild`, `POST runs/{id}/cancel` | Reads, as the job's reader identity | `job.update`, `job.run` (each run, with what started it), `job.cancel` |
+| What **Node facts** does (JB-27; off until a SuperAdmin turns it on): the one fixed, read-only facts script, as `nobody`, on each paired node and host of its clusters. Turning it on, also after a pause, its schedule, its clusters and *Run now* are a SuperAdmin's, whoever else may edit jobs | The same | SSH, with a certificate that names the job and its run | `automation.run`, target *facts*, for each cluster: the nodes asked, and those that did not answer |
 
 ### No card, and why
 

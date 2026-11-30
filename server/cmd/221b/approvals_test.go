@@ -450,6 +450,7 @@ var doers = []string{
 	"internal/nodessh.Service.ScanHost", "internal/nodessh.Service.PairHost", "internal/nodessh.Service.CheckHost",
 	"internal/sessions.Manager.Start", "internal/sessions.NewKubeBackend",
 	"internal/api.automationKube.RunLine",
+	"internal/apps.Install", "internal/apps.Upgrade",
 	"internal/automation.Engine.Start", "internal/automation.Engine.CollectFacts", "internal/automation.Engine.askFacts",
 	"internal/watson.Exec", "internal/watson.runKubectl", "internal/watson.runHelm", "internal/watson.Service.Submit", "internal/watson.Service.SubmitSession",
 	"internal/watson.Service.SubmitCard", "internal/watson.Service.RunLine", "internal/watson.Service.RunApproved", "internal/watson.Service.SetActionHooks", "internal/watson.Service.SetSessionHooks",
