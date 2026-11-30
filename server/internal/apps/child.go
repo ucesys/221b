@@ -68,8 +68,8 @@ type ReleaseOptions struct {
 	Previous map[string]any
 	// HideSecret leaves Secret objects out of the manifest.
 	HideSecret bool
-	// Alone renders nothing (Elsewhere) when checking the values would
-	// read a schema from outside the chart (owner-30).
+	// Alone renders nothing (Elsewhere) when the chart or a subchart, one
+	// that is off too, names a schema outside it (owner-30).
 	Alone bool
 }
 

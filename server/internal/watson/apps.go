@@ -625,7 +625,7 @@ func helmApp(ctx context.Context, c *Command, t Target, out io.Writer, ns string
 		// upgrade follows what the release used ("auto").
 		i.ServerSideApply = false
 		i.Description = desc
-		r, err := i.RunWithContext(ctx, ch, vals)
+		r, err := apps.Install(ctx, i, ch, vals)
 		if err != nil {
 			return err
 		}
@@ -639,7 +639,7 @@ func helmApp(ctx context.Context, c *Command, t Target, out io.Writer, ns string
 		u.WaitOptions = append(u.WaitOptions, kube.WithStatusComputeWorkers(4))
 		u.DisableOpenAPIValidation = true
 		u.MaxHistory, u.Description = 10, desc
-		r, err := u.RunWithContext(ctx, name, ch, vals)
+		r, err := apps.Upgrade(ctx, cfg, u, name, ch, vals)
 		if err != nil {
 			return err
 		}

@@ -136,10 +136,10 @@ func hostPort(u *url.URL) string {
 	return strings.ToLower(strings.TrimSuffix(u.Hostname(), ".")) + ":" + portOf(u)
 }
 
-// remoteSchema is the first address, outside the chart, that Helm would
-// read to check a chart's or a subchart's values against its
-// values.schema.json ($ref, $schema), or "". It compiles the schemas as
-// Helm does, with nothing read.
+// remoteSchema is the first address, outside the chart, that a chart's or
+// a subchart's values.schema.json names ($ref, $schema), or "", also of a
+// subchart that is off. No schema is read from there for anyone
+// (schema.go); for an agent's proposal this is said before the rest.
 func remoteSchema(ch *chart.Chart) string {
 	if len(ch.Schema) > 0 {
 		if addr := schemaReads(ch.Schema); addr != "" {
@@ -180,11 +180,7 @@ type noteLoader struct{ first string }
 
 func (l *noteLoader) Load(address string) (any, error) {
 	if l.first == "" && !strings.HasPrefix(address, "urn:") {
-		l.first = address
-		if u, err := url.Parse(address); err == nil {
-			u.User, u.RawQuery, u.Fragment = nil, "", ""
-			l.first = u.String()
-		}
+		l.first = bareAddress(address)
 	}
 	return true, nil
 }

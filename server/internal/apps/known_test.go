@@ -203,9 +203,9 @@ func TestAKnownSourceSendsNoFetchElsewhere(t *testing.T) {
 	}
 }
 
-// Helm reads a values schema's remote references as it renders, whatever
-// host they name. A render that must contact nothing finds them first, in
-// subcharts too, and renders charts without any (owner-30).
+// A render for an agent's proposal finds a values schema's references to
+// outside the chart first, in subcharts too, says their address, and
+// renders charts without any (owner-30).
 func TestARenderAloneReadsNoRemoteSchema(t *testing.T) {
 	var read atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

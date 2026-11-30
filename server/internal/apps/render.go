@@ -203,7 +203,7 @@ func renderHere(ctx context.Context, ch *chart.Chart, vals map[string]any, o Rel
 		u.Namespace = o.Namespace
 		u.DryRunStrategy, u.HideSecret = action.DryRunClient, o.HideSecret
 		u.DisableOpenAPIValidation = true
-		rel, err = u.RunWithContext(ctx, o.Name, ch, vals)
+		rel, err = Upgrade(ctx, cfg, u, o.Name, ch, vals)
 	} else {
 		i := action.NewInstall(cfg)
 		i.DryRunStrategy, i.HideSecret = action.DryRunClient, o.HideSecret
@@ -212,7 +212,11 @@ func renderHere(ctx context.Context, ch *chart.Chart, vals map[string]any, o Rel
 		// An install on the console starts from Helm's capabilities and
 		// takes the cluster's from these.
 		i.KubeVersion, i.APIVersions = &caps.KubeVersion, caps.APIVersions
-		rel, err = i.RunWithContext(ctx, ch, vals)
+		rel, err = Install(ctx, i, ch, vals)
+	}
+	var outside schemaOutside
+	if o.Alone && errors.As(err, &outside) {
+		return Rendered{}, Elsewhere{Address: outside.address}
 	}
 	if err != nil {
 		return Rendered{}, fmt.Errorf("rendering the chart: %w", err)
