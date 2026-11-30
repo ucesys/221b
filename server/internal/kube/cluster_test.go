@@ -139,7 +139,8 @@ func firstPod(t *testing.T, cl *kube.Cluster, node string) string {
 }
 
 func TestTransformsKeepTheCacheSmall(t *testing.T) {
-	cl, _, _ := start(t, sim.Options{Nodes: 4, Pods: 20})
+	// Large enough for the simulator to have Endpoints.
+	cl, _, _ := start(t, sim.Options{Nodes: 8, Pods: 120})
 	for _, n := range cl.NodeNames() {
 		for _, p := range cl.PodsOn(n) {
 			if p.ManagedFields != nil || p.Spec.Containers[0].LivenessProbe == nil || p.Spec.Containers[0].Image == "" {
@@ -172,9 +173,28 @@ func TestTransformsKeepTheCacheSmall(t *testing.T) {
 	}
 	// The long tail is metadata only; what the analysis tabs read is kept
 	// whole, without managed fields.
-	for _, o := range cl.Objects("leases", "") {
+	waitFor(t, "the autoscalers, leases and Endpoints", func() bool {
+		return cl.Count("horizontalpodautoscalers", "") > 0 && cl.Count("leases", "kube-node-lease") > 0 && cl.Count("endpoints", "") > 0
+	})
+	for _, o := range cl.Objects("horizontalpodautoscalers", "") {
 		if _, ok := o.(*metav1.PartialObjectMetadata); !ok {
-			t.Fatalf("lease cached as %T", o)
+			t.Fatalf("autoscaler cached as %T", o)
+		}
+	}
+	// Leases and Endpoints are summaries: what is shown of them, with a
+	// lease's renewal beside the cache (owner-47).
+	for _, o := range cl.Objects("leases", "kube-node-lease") {
+		l, ok := o.(*kube.LeaseSummary)
+		if !ok || l.Holder != l.Name || l.Seconds != 40 || l.ManagedFields != nil {
+			t.Fatalf("lease cached as %T %+v", o, o)
+		}
+		if at, ok := cl.LeaseRenewed(l.Namespace, l.Name); !ok || at.IsZero() {
+			t.Fatalf("the renewal of %s is not known", l.Name)
+		}
+	}
+	for _, o := range cl.Objects("endpoints", "") {
+		if e, ok := o.(*kube.EndpointsSummary); !ok || e.ManagedFields != nil || len(e.Subsets) == 0 {
+			t.Fatalf("Endpoints cached as %T %+v", o, o)
 		}
 	}
 	for _, o := range cl.Objects("roles", "") {

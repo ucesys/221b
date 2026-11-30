@@ -165,6 +165,11 @@ type Cluster struct {
 	volumesAt   time.Time
 	volumesFrom string
 	watchErrs   map[string]watchErr
+	// renewals are when the leases were renewed, by "namespace/name",
+	// beside the cache (noteRenewal); renewMu guards them alone, since
+	// every renewal of every node takes it.
+	renewMu     sync.Mutex
+	renewals    map[string]renewal
 	notify      func(Change)
 	events      map[string]uint64
 	healthFails int
@@ -226,6 +231,7 @@ func New(cfg *rest.Config, o Options) (*Cluster, error) {
 		cs:             cs,
 		mc:             mc,
 		informers:      map[string]cache.SharedIndexInformer{},
+		renewals:       map[string]renewal{},
 		healthInterval: o.HealthInterval,
 		kubeletStats:   o.KubeletStats,
 		secretsRead:    o.SecretsRead,
@@ -326,8 +332,15 @@ func (c *Cluster) newInformer(k Kind) (cache.SharedIndexInformer, error) {
 		indexers[name] = f
 	}
 	inf := cache.NewSharedIndexInformerWithOptions(c.patient(lw), k.New(), cache.SharedIndexInformerOptions{ObjectDescription: k.Name, Indexers: indexers})
-	if k.Transform != nil {
-		if err := inf.SetTransform(k.Transform); err != nil {
+	transform := k.Transform
+	if k.Name == "leases" {
+		transform = func(obj any) (any, error) {
+			c.noteRenewal(obj)
+			return k.Transform(obj)
+		}
+	}
+	if transform != nil {
+		if err := inf.SetTransform(transform); err != nil {
 			return nil, err
 		}
 	}
@@ -368,6 +381,8 @@ func (c *Cluster) clientFor(k Kind) (rest.Interface, error) {
 		return c.cs.AdmissionregistrationV1().RESTClient(), nil
 	case "storage.k8s.io":
 		return c.cs.StorageV1().RESTClient(), nil
+	case "coordination.k8s.io":
+		return c.cs.CoordinationV1().RESTClient(), nil
 	}
 	return nil, fmt.Errorf("no client for API group %q", k.Group)
 }
@@ -799,6 +814,9 @@ func (c *Cluster) changed(k Kind, old, obj any) {
 	c.events[k.Name]++
 	delete(c.watchErrs, k.Name)
 	c.mu.Unlock()
+	if old != nil && obj != nil && c.onlyRenewed(old, obj) {
+		return
+	}
 	ch := Change{}
 	oldMeta, newMeta := asMeta(old), asMeta(obj)
 	ns := ""
@@ -808,6 +826,11 @@ func (c *Cluster) changed(k Kind, old, obj any) {
 		ns = oldMeta.GetNamespace()
 	}
 	added, removed := oldMeta == nil, newMeta == nil
+	if removed && k.Name == "leases" && oldMeta != nil && c.Object("leases", ns, oldMeta.GetName()) == nil {
+		c.renewMu.Lock()
+		delete(c.renewals, ns+"/"+oldMeta.GetName())
+		c.renewMu.Unlock()
+	}
 	switch k.Name {
 	case "nodes":
 		for _, m := range []metav1.Object{oldMeta, newMeta} {

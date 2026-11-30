@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -28,6 +29,7 @@ type Source struct {
 	podUsage map[string]nodes.Usage
 	boots    map[string]time.Time
 	volumes  map[string]kube.VolumeStats
+	renewals map[string]time.Time
 	secrets  bool
 	polls    int
 	wantPods bool
@@ -44,6 +46,7 @@ func New(nodeNames ...string) *Source {
 		podUsage: map[string]nodes.Usage{},
 		boots:    map[string]time.Time{},
 		volumes:  map[string]kube.VolumeStats{},
+		renewals: map[string]time.Time{},
 		secrets:  true,
 	}
 	for _, n := range nodeNames {
@@ -71,6 +74,11 @@ func (s *Source) Put(obj runtime.Object) {
 	k, ok := kindOf(obj)
 	if !ok {
 		panic("fake: no kind for " + obj.GetObjectKind().GroupVersionKind().String())
+	}
+	if l, ok := obj.(*coordinationv1.Lease); ok && l.Spec.RenewTime != nil {
+		s.mu.Lock()
+		s.renewals[l.Namespace+"/"+l.Name] = l.Spec.RenewTime.UTC()
+		s.mu.Unlock()
 	}
 	if k.Transform != nil {
 		t, err := k.Transform(obj)
@@ -367,6 +375,14 @@ func metaOf(o runtime.Object) metav1.Object {
 		return &metav1.ObjectMeta{}
 	}
 	return m
+}
+
+// LeaseRenewed is when a lease put here was last renewed.
+func (s *Source) LeaseRenewed(namespace, name string) (time.Time, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	at, ok := s.renewals[namespace+"/"+name]
+	return at, ok
 }
 
 // SetVolumeStats sets what the kubelets report about a mounted claim.

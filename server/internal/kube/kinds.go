@@ -6,6 +6,7 @@ import (
 	admissionv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
+	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -116,7 +117,7 @@ var Kinds = []Kind{
 	metadataOnly("controllerrevisions", "ControllerRevision", "apps", "v1", "controllerrevisions", "ControllerRevisions", 7),
 	{Name: "services", Kind: "Service", Version: "v1", Resource: "services", Plural: "Services", Namespaced: true, New: typed[corev1.Service](), Transform: stripService, Order: 8},
 	{Name: "endpointslices", Kind: "EndpointSlice", Group: "discovery.k8s.io", Version: "v1", Resource: "endpointslices", Plural: "EndpointSlices", Namespaced: true, New: typed[discoveryv1.EndpointSlice](), Transform: stripEndpointSlice, Indexers: cache.Indexers{IndexSliceService: sliceServiceName}, Order: 9},
-	metadataOnly("endpoints", "Endpoints", "", "v1", "endpoints", "Endpoints", 10),
+	{Name: "endpoints", Kind: "Endpoints", Version: "v1", Resource: "endpoints", Plural: "Endpoints", Namespaced: true, New: typed[corev1.Endpoints](), Transform: SummarizeEndpoints, Order: 10},
 	{Name: "ingresses", Kind: "Ingress", Group: "networking.k8s.io", Version: "v1", Resource: "ingresses", Plural: "Ingresses", Namespaced: true, New: typed[networkingv1.Ingress](), Transform: stripIngress, Order: 11},
 	{Name: "networkpolicies", Kind: "NetworkPolicy", Group: "networking.k8s.io", Version: "v1", Resource: "networkpolicies", Plural: "NetworkPolicies", Namespaced: true, New: typed[networkingv1.NetworkPolicy](), Transform: stripObject, Order: 12},
 	{Name: "persistentvolumeclaims", Kind: "PersistentVolumeClaim", Version: "v1", Resource: "persistentvolumeclaims", Plural: "PersistentVolumeClaims", Namespaced: true, New: typed[corev1.PersistentVolumeClaim](), Transform: stripPVC, Order: 13},
@@ -129,7 +130,7 @@ var Kinds = []Kind{
 	metadataOnly("horizontalpodautoscalers", "HorizontalPodAutoscaler", "autoscaling", "v2", "horizontalpodautoscalers", "HorizontalPodAutoscalers", 20),
 	{Name: "resourcequotas", Kind: "ResourceQuota", Version: "v1", Resource: "resourcequotas", Plural: "ResourceQuotas", Namespaced: true, New: typed[corev1.ResourceQuota](), Transform: stripObject, Order: 21},
 	{Name: "limitranges", Kind: "LimitRange", Version: "v1", Resource: "limitranges", Plural: "LimitRanges", Namespaced: true, New: typed[corev1.LimitRange](), Transform: stripObject, Order: 22},
-	metadataOnly("leases", "Lease", "coordination.k8s.io", "v1", "leases", "Leases", 23),
+	{Name: "leases", Kind: "Lease", Group: "coordination.k8s.io", Version: "v1", Resource: "leases", Plural: "Leases", Namespaced: true, New: typed[coordinationv1.Lease](), Transform: SummarizeLease, Order: 23},
 	{Name: "events", Kind: "Event", Version: "v1", Resource: "events", Plural: "Events", Namespaced: true, New: typed[corev1.Event](), Transform: stripEvent, Indexers: cache.Indexers{IndexEventObject: eventObjectUID}, Order: 24},
 	{Name: "namespaces", Kind: "Namespace", Version: "v1", Resource: "namespaces", Plural: "Namespaces", New: typed[corev1.Namespace](), Transform: stripNamespace, Order: -1},
 	// Cluster-scoped kinds the analysis tabs read (Phase 4): who may do
