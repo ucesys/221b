@@ -457,7 +457,12 @@ test('Administration › AI › Knowledge reads an S3 bucket of documents throug
   test.skip(inKind, 'the fake S3 bucket is the simulator’s')
   test.setTimeout(180_000)
   const SECRET = 'sim-secret-key'
-  const ID = 'e2e-docs-bucket'
+  // A source of its own for each attempt: what Mycroft read of a source
+  // is kept when it is removed, and so are its runs, so one added again
+  // under the same id has nothing new to read.
+  const TAG = Date.now().toString(36)
+  const NAME = `E2E docs bucket ${TAG}`
+  const ID = `e2e-docs-bucket-${TAG}`
   const JOB = `wiki-sync-${ID}`
   const api = (path: string, method = 'GET', body?: unknown) =>
     page.evaluate(
@@ -469,11 +474,20 @@ test('Administration › AI › Knowledge reads an S3 bucket of documents throug
     )
   type Brief = { id: string; status: string; trigger: { what: string } }
   const runs = async () => (JSON.parse((await api(`/api/v1/jobs/${JOB}/runs`)).body) as { runs?: Brief[] }).runs ?? []
+  const sources = async () => (JSON.parse((await api('/api/v1/knowledge/settings')).body) as { settings: { sources: { id: string }[] } }).settings.sources.map((x) => x.id)
   // Mycroft writes the pages with the fake model, as the other specs give it.
   const SHERLOCK = { clusters: { local: true }, model: 'claude-opus-5-5', dailyUSD: 20, monthlyUSD: 200 }
   await page.goto('/#/nodes')
   expect((await api('/api/v1/sherlock/key', 'PUT', { key: 'sk-ant-e2e-fake-key-0123456789' })).status).toBe(200)
   expect((await api('/api/v1/sherlock/config', 'PUT', SHERLOCK)).status).toBe(200)
+  // An attempt before this one may have stopped before its clean-up: the
+  // source and the credential it left go. The audit log keeps its records
+  // of the same items, so only what is new counts.
+  for (const id of await sources()) if (id.startsWith('e2e-docs-bucket')) expect((await api(`/api/v1/knowledge/sources/${id}`, 'DELETE')).status).toBeLessThan(300)
+  const kept = JSON.parse((await api('/api/v1/credentials')).body) as { credentials: { id: string; name: string }[] }
+  for (const c of kept.credentials) if (c.name === 'E2E sim bucket key') expect((await api(`/api/v1/credentials/${c.id}`, 'DELETE')).status).toBeLessThan(300)
+  const itemAudits = async () => (await cluster.auditLog()).filter((r) => JSON.stringify(r).includes('docs/backup-windows.csv')).length
+  const itemAuditsBefore = await itemAudits()
   await page.goto('/#/admin/ai/knowledge')
   const section = page.getByTestId('knowledge-section')
   await expect(section).toBeVisible({ timeout: 20_000 })
@@ -486,7 +500,7 @@ test('Administration › AI › Knowledge reads an S3 bucket of documents throug
   await drawer.getByTestId('knowledge-source-kind').selectOption('s3')
   await expect(drawer.getByTestId('knowledge-source-token')).toHaveCount(0)
   await expect(drawer.getByTestId('knowledge-source-secret')).toHaveCount(0)
-  await drawer.getByTestId('knowledge-source-name').fill('E2E docs bucket')
+  await drawer.getByTestId('knowledge-source-name').fill(NAME)
   await drawer.getByTestId('knowledge-source-bucket').fill('sim-docs')
   await drawer.getByTestId('knowledge-source-prefix').fill('docs/')
   await drawer.getByTestId('knowledge-source-region').fill('us-east-1')
@@ -510,7 +524,8 @@ test('Administration › AI › Knowledge reads an S3 bucket of documents throug
   await expect(result).toHaveAttribute('data-state', 'error')
   await drawer.getByTestId('knowledge-source-endpoint').fill(SIM)
   await expect(drawer.getByTestId('knowledge-source-credential-select')).toHaveValue(credId)
-  expect((await api('/api/v1/knowledge/settings')).body).not.toContain(ID)
+  // Test saved no source.
+  expect(await sources()).not.toContain(ID)
   // Mycroft writes pages by itself only from a source of high trust
   // (KN-59), and the dialog has no trust: a source's is set apart, on its
   // row (KN-56, KN-57), after its first read. The API takes one with a
@@ -551,7 +566,7 @@ test('Administration › AI › Knowledge reads an S3 bucket of documents throug
     // Its job, in AIOps › Jobs › Schedule: Mycroft's, every night.
     await page.goto('/#/aiops/jobs')
     const job = page.locator(`[data-testid=job-row][data-job=${JOB}]`)
-    await expect(job).toContainText('Wiki sync: E2E docs bucket', { timeout: 20_000 })
+    await expect(job).toContainText(`Wiki sync: ${NAME}`, { timeout: 20_000 })
     // Its agent beside its name (I-5).
     await expect(job.getByTestId('job-agent')).toContainText('Mycroft')
     await expect(job).toContainText('Every day at 01:00')
@@ -562,7 +577,7 @@ test('Administration › AI › Knowledge reads an S3 bucket of documents throug
     const fact = (label: string) => detail.locator(`[data-testid=run-fact][data-label="${label}"]`)
     await expect(fact('Items read')).toHaveText('2 changed items', { timeout: 20_000 })
     await expect(fact('Skipped')).toContainText('1 item: 1 not a kind Mycroft reads (.png)')
-    await expect(fact('Source')).toHaveText('E2E docs bucket (S3 bucket)')
+    await expect(fact('Source')).toHaveText(`${NAME} (S3 bucket)`)
     await expect(fact('Pages drafted').locator('a')).toHaveAttribute('href', /^#\/aiops\/inbox\/knowledge\/r-/)
     await expect(fact('Mycroft’s batches')).toContainText('1 cut and split in two')
     await expect(detail.getByTestId('run-report')).toContainText('split in two and asked again: its answer was cut at the most Mycroft may write')
@@ -602,20 +617,20 @@ test('Administration › AI › Knowledge reads an S3 bucket of documents throug
     await expect(source.getByTestId('sources-row-synced')).toContainText(' · nothing changed')
     await source.getByTestId('sources-row-open').click()
     await expect(page).toHaveURL(new RegExp(`#/aiops/mycroft/sources/${ID}$`))
-    await expect(page.getByTestId('sources-open-name')).toHaveText('E2E docs bucket')
+    await expect(page.getByTestId('sources-open-name')).toHaveText(NAME)
     const item = (key: string) => page.locator(`[data-testid=sources-item][data-id="${key}"]`)
     await expect(item('docs/backup-windows.csv')).toBeVisible({ timeout: 20_000 })
     await expect(item('docs/runbooks/restart-the-wombat-cache.md')).toBeVisible()
     await expect(page.locator('[data-testid=sources-item][data-source]:not([data-source="' + ID + '"])')).toHaveCount(0)
     await expect(item('docs/backup-windows.csv')).toContainText('S3 object')
     // Shown relative to the prefix docs/, the source's name leading (KN-49).
-    await expect(item('docs/backup-windows.csv').getByTestId('sources-item-path')).toHaveText('E2E docs bucket › backup-windows.csv')
-    await expect(item('docs/runbooks/restart-the-wombat-cache.md').getByTestId('sources-item-path')).toHaveText('E2E docs bucket › runbooks/restart-the-wombat-cache.md')
+    await expect(item('docs/backup-windows.csv').getByTestId('sources-item-path')).toHaveText(`${NAME} › backup-windows.csv`)
+    await expect(item('docs/runbooks/restart-the-wombat-cache.md').getByTestId('sources-item-path')).toHaveText(`${NAME} › runbooks/restart-the-wombat-cache.md`)
 
     // Excluded by a SuperAdmin, with a reason: its excerpts are emptied at once; listed under Excluded.
     // Directly under the prefix, nothing under it is offered: that is the whole source.
     await item('docs/backup-windows.csv').getByTestId('sources-item-exclude').click()
-    await expect(page.getByTestId('sources-exclude-dialog')).toContainText('E2E docs bucket › backup-windows.csv')
+    await expect(page.getByTestId('sources-exclude-dialog')).toContainText(`${NAME} › backup-windows.csv`)
     await expect(page.getByTestId('sources-exclude-under')).toHaveCount(0)
     await page.getByTestId('sources-exclude-this').check()
     await page.getByTestId('sources-exclude-reason').fill('e2e: not needed')
@@ -632,7 +647,7 @@ test('Administration › AI › Knowledge reads an S3 bucket of documents throug
     await item('docs/backup-windows.csv').getByTestId('sources-item-include').click()
     await expect(page.getByTestId('sources-notice')).toContainText('next sync')
     await expect(item('docs/backup-windows.csv')).toHaveCount(0)
-    await expect.poll(async () => (await cluster.auditLog()).filter((r) => JSON.stringify(r).includes('docs/backup-windows.csv')).length, { timeout: 15_000 }).toBeGreaterThanOrEqual(2)
+    await expect.poll(itemAudits, { timeout: 15_000 }).toBeGreaterThanOrEqual(itemAuditsBefore + 2)
 
     // The search quotes it, by its s3:// address.
     await page.getByTestId('mycroft-sub-wiki').click()
