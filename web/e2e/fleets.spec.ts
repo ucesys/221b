@@ -401,6 +401,18 @@ test("the editor's Add new and Remove from nodes change the fleet's nodes throug
     await expect(editor.getByTestId('fleet-taints')).toBeVisible()
     await expect(editor).not.toContainText('Labels and taints in the cluster')
 
+    // A zone is offered, with a warning of what changing it can do, and another topology key is not (owner-34).
+    await editor.getByTestId('fleet-labels-input').fill('topology.kubernetes.io/zone=e2e-zone')
+    await editor.getByTestId('fleet-labels-addnew').click()
+    await expect(editor.getByTestId('fleet-confirm')).toContainText('can change where new pods run, and volumes tied to a zone may stop matching their node')
+    await expect(editor.getByTestId('fleet-confirm-commands')).toHaveText(/^kubectl label nodes .* topology\.kubernetes\.io\/zone=e2e-zone/)
+    await editor.getByTestId('fleet-confirm-cancel').click()
+    await editor.getByTestId('fleet-labels-input').fill('topology.kubernetes.io/rack=r1')
+    await editor.getByTestId('fleet-labels-addnew').click()
+    await expect(editor.getByTestId('fleet-confirm')).toContainText('a label Kubernetes manages')
+    await expect(editor.getByTestId('fleet-confirm-go')).toHaveCount(0)
+    await editor.getByTestId('fleet-confirm-cancel').click()
+
     // Add new: confirmed with the nodes and the command, then a card in Watson.
     const add = `kubectl label nodes ${n.node} e2e.221b/extra=yes`
     await editor.getByTestId('fleet-labels-input').fill('e2e.221b/extra=yes')
