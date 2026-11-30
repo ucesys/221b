@@ -268,12 +268,16 @@ func serve(parent context.Context, args []string, h *hooks) error {
 	// A release that still keeps records in the ConfigMaps and Secrets of
 	// before 0.13 does not start (the owner, November 27, 2026: 0.14.0
 	// upgrades only from 0.13.x): it says why, on /readyz too, and waits
-	// to be stopped, having read and changed nothing else.
+	// to be stopped, having read and changed nothing else. So this comes
+	// before the first step of the schema (owner-32).
 	if err := w.checkRecordsOfBefore(ctx); err != nil {
 		return err
 	}
 	if w.refused != "" {
 		return w.serveRefusal(ctx, h)
+	}
+	if err := w.migrateDatabase(ctx); err != nil {
+		return err
 	}
 	if err := w.wireAuth(ctx); err != nil {
 		return err

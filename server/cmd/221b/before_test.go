@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
@@ -14,6 +16,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/rest"
 
+	"github.com/ucesys/221b/server/internal/db"
 	"github.com/ucesys/221b/server/internal/db/dbtest"
 )
 
@@ -64,8 +67,8 @@ func ofBefore(t *testing.T, cfg *rest.Config) {
 // (before 0.13), none of which the database holds a copy of, does not
 // start: the log, the readiness probe and every request but /healthz say
 // why and what to do, naming where the records are and no value; nothing
-// is written to the cluster; the database holds no record set and no
-// record of a copy; and the console stops when it is told to. Before
+// is written to the cluster; the empty database stays empty, with no
+// schema step applied (owner-32); and the console stops when it is told to. Before
 // 0.14.0 the console copied them and started.
 func TestAReleaseThatKeptItsRecordsInConfigMapsDoesNotStartDB100(t *testing.T) {
 	cfg := dbtest.Config(t)
@@ -101,11 +104,9 @@ func TestAReleaseThatKeptItsRecordsInConfigMapsDoesNotStartDB100(t *testing.T) {
 	if got := changed(before, c.records(t)); len(got) > 0 {
 		t.Errorf("the console changed the records of before: %v", got)
 	}
-	got := counts(tables(t, cfg))
-	for _, table := range []string{"imports", "jobs", "clusters", "auth_sessions", "credentials"} {
-		if got[table] != "0" {
-			t.Errorf("%s holds %s rows", table, got[table])
-		}
+	// Not one schema step ran: not even the list of them is made.
+	if got := tables(t, cfg); len(got) > 0 {
+		t.Errorf("the refused start changed the empty database: %v", got)
 	}
 	if err := con.stop(); err != nil {
 		t.Errorf("stopping: %v", err)
@@ -313,5 +314,163 @@ func TestOnlyWhatHoldsNothingElseIsSaidToBeDeletable(t *testing.T) {
 		if notCopied, deletable, kept := sortHeld(held, nil); len(notCopied) != 1 || len(deletable)+len(kept) > 0 {
 			t.Errorf("%s, never copied: not copied %q, deletable %q, kept %q", tc.name, notCopied, deletable, kept)
 		}
+	}
+}
+
+// schemaOf0132 is the newest schema step of 0.13.2.
+const schemaOf0132 = 55
+
+// migrateTo brings an empty database to the schema step given, as an
+// earlier release left it.
+func migrateTo(t *testing.T, d *db.DB, last int) {
+	t.Helper()
+	steps, err := db.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := d.Pool().Exec(t.Context(), sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(`CREATE TABLE schema_migrations (schema_migration_id integer PRIMARY KEY, name text NOT NULL, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())`)
+	for _, m := range steps {
+		if m.ID > last {
+			break
+		}
+		run(m.SQL)
+		run("INSERT INTO schema_migrations (schema_migration_id, name, checksum) VALUES ($1, $2, $3)", m.ID, m.Name, m.Checksum)
+	}
+}
+
+// owner-32: a start that refuses changes nothing in a database an earlier
+// release made, so stopping the upgrade is all there is to undo. Replicas
+// that start together all refuse, and do so while another session holds
+// the lock the schema's steps run behind: the check does not wait for it.
+func TestARefusedStartAppliesNoSchemaStep(t *testing.T) {
+	for name, last := range map[string]int{"0.13.2's schema": schemaOf0132, "a schema from before imports": 13} {
+		t.Run(name, func(t *testing.T) {
+			cfg := dbtest.Config(t)
+			d := dbtest.OpenConfig(t, cfg)
+			migrateTo(t, d, last)
+			if last == schemaOf0132 {
+				// One record set was copied, and the others never were.
+				if _, err := d.Pool().Exec(t.Context(), "INSERT INTO imports (import_id, source, record_count) VALUES ('jobs.json', 'configmap', 1)"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := tables(t, cfg)
+			lock, err := d.Pool().Acquire(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lock.Release()
+			// db.migrationLock.
+			if _, err := lock.Exec(t.Context(), "SELECT pg_advisory_lock($1)", int64(0x32323142_5343484d)); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				_, _ = lock.Exec(context.Background(), "SELECT pg_advisory_unlock($1)", int64(0x32323142_5343484d))
+			}()
+			c := newSimCluster(t)
+			ofBefore(t, c.cfg)
+			errs := make(chan error, 2)
+			for range 2 {
+				go func() { errs <- refusedStart(t.Context(), c.cfg, cfg) }()
+			}
+			for range 2 {
+				if err := <-errs; err != nil {
+					t.Error(err)
+				}
+			}
+			if got := differ(before, tables(t, cfg)); len(got) > 0 {
+				t.Errorf("a refused start changed the database: %v", got)
+			}
+		})
+	}
+}
+
+// refusedStart takes a replica's start up to the refusal, and says when
+// it does not refuse.
+func refusedStart(ctx context.Context, rc *rest.Config, cfg db.Config) error {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	w := startingWiring(rc, cfg)
+	if err := w.wireDatabase(ctx); err != nil {
+		return fmt.Errorf("opening the database: %w", err)
+	}
+	defer w.database.Close()
+	if err := w.checkRecordsOfBefore(ctx); err != nil {
+		return fmt.Errorf("the check: %w", err)
+	}
+	if !strings.Contains(w.refused, refusalWords) {
+		return fmt.Errorf("the start is not refused: %q", w.refused)
+	}
+	return nil
+}
+
+// startingWiring is a replica's wiring before it opens its database.
+func startingWiring(rc *rest.Config, cfg db.Config) *wiring {
+	w := &wiring{log: slog.New(slog.DiscardHandler)}
+	w.restCfg = rest.CopyConfig(rc)
+	w.restCfg.ContentType = "application/json"
+	w.cfg.Database = cfg
+	w.cfg.ReleaseNamespace, w.cfg.ReleaseFullname = simNamespace, simRelease
+	return w
+}
+
+// owner-32: replicas that start together with nothing to refuse all pass
+// the check and migrate, whoever applies the steps: on a new, empty
+// database, and on one of 0.13.2 that recorded its copies.
+func TestReplicasThatStartTogetherPassTheCheckAndMigrate(t *testing.T) {
+	for name, last := range map[string]int{"a new database": 0, "0.13.2's": schemaOf0132} {
+		t.Run(name, func(t *testing.T) {
+			cfg := dbtest.Config(t)
+			c := newSimCluster(t)
+			if last > 0 {
+				d := dbtest.OpenConfig(t, cfg)
+				migrateTo(t, d, last)
+				for _, id := range []string{"jobs.json", "wiki-store", "secret/clusters", "secret/auth-sessions"} {
+					if _, err := d.Pool().Exec(t.Context(), "INSERT INTO imports (import_id, source, record_count) VALUES ($1, 'configmap', 1)", id); err != nil {
+						t.Fatal(err)
+					}
+				}
+				ofBefore(t, c.cfg)
+			}
+			steps, err := db.Migrations()
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			errs := make(chan error, 3)
+			for range 3 {
+				go func() {
+					w := startingWiring(c.cfg, cfg)
+					if err := w.wireDatabase(ctx); err != nil {
+						errs <- err
+						return
+					}
+					defer w.database.Close()
+					err := w.checkRecordsOfBefore(ctx)
+					if err == nil && w.refused != "" {
+						err = fmt.Errorf("refused: %s", w.refused)
+					}
+					if err == nil {
+						err = w.migrateDatabase(ctx)
+					}
+					if err == nil && w.schemaVersion != len(steps) {
+						err = fmt.Errorf("the schema is at %d, want %d", w.schemaVersion, len(steps))
+					}
+					errs <- err
+				}()
+			}
+			for range 3 {
+				if err := <-errs; err != nil {
+					t.Error(err)
+				}
+			}
+		})
 	}
 }

@@ -132,6 +132,12 @@ type recordOfBefore struct{ key, copied string }
 // a Secret that cannot be read is tried for a while and then stops the
 // start: a release is not taken for one with nothing of before when that
 // could not be read.
+//
+// It runs before the schema's steps and changes nothing (owner-32). It
+// does not take the lock the steps run behind: only 0.13 writes imports,
+// so another replica of this release that is applying them changes
+// nothing the check reads, and the API server's answers are not waited
+// for while that lock is held.
 func (w *wiring) checkRecordsOfBefore(ctx context.Context) error {
 	ns, fullname := w.cfg.ReleaseNamespace, w.cfg.ReleaseFullname
 	if ns == "" || fullname == "" || w.restCfg == nil {
@@ -210,12 +216,18 @@ func sortHeld(held []heldBefore, copied map[string]bool) (notCopied, deletable, 
 }
 
 // copiesRecorded are the names of the copies the table imports records,
-// which 0.13 wrote and this release only reads.
+// which 0.13 wrote and this release only reads. A database without the
+// table (a new one, whose schema has no step yet, or one older than the
+// table) records none.
 func (w *wiring) copiesRecorded(ctx context.Context) (map[string]bool, error) {
 	out := map[string]bool{}
 	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	err := w.database.Do(rctx, func(q db.Querier) error {
+		var there bool
+		if err := q.QueryRow(rctx, "SELECT to_regclass('imports') IS NOT NULL").Scan(&there); err != nil || !there {
+			return err
+		}
 		rows, err := q.Query(rctx, "SELECT import_id FROM imports")
 		if err != nil {
 			return err

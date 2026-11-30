@@ -50,9 +50,9 @@ func earlier(a, b time.Time) time.Time {
 	return b
 }
 
-// wireDatabase opens the database, brings its schema to this build's, and
-// starts hearing the other replicas. A console that is given none does
-// not start.
+// wireDatabase opens the database and changes nothing in it: the check
+// for the records of before 0.13 comes before its schema's steps
+// (migrateDatabase). A console that is given none does not start.
 func (w *wiring) wireDatabase(ctx context.Context) error {
 	cfg, log := w.cfg.Database, w.log.With("component", "database")
 	if !cfg.Enabled() {
@@ -102,16 +102,25 @@ func (w *wiring) wireDatabase(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("the database (-db-host, database.* in the chart) did not answer in %s of trying, so the console stops here and is started again: a console does not start without its database: %w", wait, err)
 	}
+	w.database = d
+	return nil
+}
+
+// migrateDatabase brings the open database's schema to this build's, and
+// starts hearing the other replicas. It comes after the check for the
+// records of before 0.13 (checkRecordsOfBefore): no release supports going
+// back to an earlier one once a step is applied, so a start that refuses
+// must have applied none (owner-32).
+func (w *wiring) migrateDatabase(ctx context.Context) error {
+	cfg, log, d := w.cfg.Database, w.log.With("component", "database"), w.database
 	mctx, cancel := context.WithTimeout(ctx, databaseMigrate)
 	defer cancel()
 	n, err := d.Migrate(mctx)
 	if err != nil {
-		d.Close()
 		return fmt.Errorf("bringing the database's schema up to date: %w", err)
 	}
 	version, err := d.SchemaVersion(mctx)
 	if err != nil {
-		d.Close()
 		return fmt.Errorf("reading the database's schema version: %w", err)
 	}
 	log.Info("the database is open", "host", cfg.Host, "database", cfg.Name, "schema", version, "steps_applied", n)
@@ -123,7 +132,7 @@ func (w *wiring) wireDatabase(ctx context.Context) error {
 	}
 	go d.Listen(ctx)
 	go d.Watch(ctx, 10*time.Second)
-	w.database, w.schemaVersion = d, version
+	w.schemaVersion = version
 	return nil
 }
 

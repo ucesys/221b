@@ -149,6 +149,13 @@ func TestTheDatabaseIsOpenedBeforeTheStoresAreMade(t *testing.T) {
 	if opened < 0 {
 		t.Fatal("run does not open the database")
 	}
+	// The check for the records of before 0.13 is before the schema's
+	// first step (owner-32).
+	check, migrated := strings.Index(body, "w.checkRecordsOfBefore(ctx)"), strings.Index(body, "w.migrateDatabase(ctx)")
+	if check < opened || migrated < check {
+		t.Errorf("the database is opened at %d, checked at %d and its schema brought up to date at %d, not in that order", opened, check, migrated)
+	}
+	opened = migrated
 	for _, later := range []string{"w.wireAuth(ctx)", "w.wireLocalCluster()", "w.startAuth(ctx)", "w.wireLeader(ctx)", "w.wireClusters(ctx)", "w.wireSettings(ctx)", "w.wireCredentials(", "w.manager.Start(ctx)"} {
 		if i := strings.Index(body, later); i < 0 || i < opened {
 			t.Errorf("%s is not after the database is opened (at %d, the database at %d)", later, i, opened)
