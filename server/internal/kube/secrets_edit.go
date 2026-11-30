@@ -16,8 +16,12 @@ import (
 // nothing of them enters the cache, a log or an export. The server hands
 // a value to a browser only where the chart turned revealing on.
 
+// unsaid marks a request whose warnings are not logged (quietWarnings).
+type unsaid struct{}
+
 // GetSecret reads a Secret with its values, as the person.
 func (c *Cluster) GetSecret(ctx context.Context, p Person, namespace, name string) (*corev1.Secret, error) {
+	ctx = context.WithValue(ctx, unsaid{}, true)
 	cs, err := c.as(p)
 	if err != nil {
 		return nil, err
@@ -37,6 +41,7 @@ func (c *Cluster) UpdateSecret(ctx context.Context, p Person, sec *corev1.Secret
 	if sec.ResourceVersion == "" {
 		return errors.New("writing the Secret: it carries no version")
 	}
+	ctx = context.WithValue(ctx, unsaid{}, true)
 	cs, err := c.as(p)
 	if err != nil {
 		return err
@@ -51,6 +56,7 @@ func (c *Cluster) UpdateSecret(ctx context.Context, p Person, sec *corev1.Secret
 
 // CreateSecret makes a Secret, as the person, as UpdateSecret writes one.
 func (c *Cluster) CreateSecret(ctx context.Context, p Person, sec *corev1.Secret, dry bool) error {
+	ctx = context.WithValue(ctx, unsaid{}, true)
 	cs, err := c.as(p)
 	if err != nil {
 		return err

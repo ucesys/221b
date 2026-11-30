@@ -265,13 +265,15 @@ func New(cfg *rest.Config, o Options) (*Cluster, error) {
 // quietWarnings passes the API server's warnings on, but for the
 // deprecation of v1 Endpoints, which the console watches on purpose (a
 // Service's endpoints as kubectl shows them): logged at every watch, it
-// says nothing anyone can act on (kube-cut-6).
+// says nothing anyone can act on (kube-cut-6), and for every warning on a
+// request that carries a Secret's values: an admission webhook writes its
+// own, and could quote one, which would be logged (owner-45).
 type quietWarnings struct {
 	next rest.WarningHandlerWithContext
 }
 
 func (q quietWarnings) HandleWarningHeaderWithContext(ctx context.Context, code int, agent, text string) {
-	if strings.Contains(text, "v1 Endpoints is deprecated") {
+	if strings.Contains(text, "v1 Endpoints is deprecated") || ctx.Value(unsaid{}) != nil {
 		return
 	}
 	q.next.HandleWarningHeaderWithContext(ctx, code, agent, text)
