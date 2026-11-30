@@ -26,6 +26,7 @@ type IssueRoles struct {
 
 func (s *Server) issuesRoutes() {
 	h := s.opts.Issues.Handler(s.issueCaller)
+	s.served("issues", h)
 	// One pattern per method: "GET /api/" answers unknown paths, and a
 	// pattern without a method would overlap it.
 	for _, m := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {

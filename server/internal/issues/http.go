@@ -29,6 +29,7 @@ func (s *Service) Handler(caller func(*http.Request) (Caller, bool)) http.Handle
 	h := &handler{s: s, caller: caller, mux: http.NewServeMux()}
 	route := func(pattern string, fn func(w http.ResponseWriter, r *http.Request, c Caller)) {
 		method, path, _ := strings.Cut(pattern, " ")
+		h.patterns = append(h.patterns, method+" "+Prefix+path)
 		h.mux.HandleFunc(method+" "+Prefix+path, func(w http.ResponseWriter, r *http.Request) {
 			c, ok := h.caller(r)
 			if !ok {
@@ -72,14 +73,22 @@ func (s *Service) Handler(caller func(*http.Request) (Caller, bool)) http.Handle
 	h.mux.HandleFunc(Prefix, func(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, "no such path in the issue API")
 	})
-	return h.mux
+	return h
 }
 
 type handler struct {
 	s      *Service
 	caller func(*http.Request) (Caller, bool)
 	mux    *http.ServeMux
+	// patterns are the routes, as the mux has them.
+	patterns []string
 }
+
+func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) { h.mux.ServeHTTP(w, r) }
+
+// Patterns are the routes the handler serves, for the test that each one
+// has its kind of approval (docs/approvals.md).
+func (h *handler) Patterns() []string { return h.patterns }
 
 func from(r *http.Request) string {
 	host := r.RemoteAddr

@@ -593,8 +593,12 @@ func (s *Server) sherlockWrote(r *http.Request, cluster, command string) bool {
 }
 
 // watsonAnswer turns the service's answer into a response.
-func (s *Server) watsonAnswer(w http.ResponseWriter, c watson.Cluster, who watson.Who, it *watson.Item, err error) {
+func (s *Server) watsonAnswer(w http.ResponseWriter, r *http.Request, c watson.Cluster, who watson.Who, it *watson.Item, err error) {
 	var ref *watson.Refusal
+	if errors.As(err, &ref) {
+		// Watson recorded its refusal, with its rule.
+		recorded(r)
+	}
 	switch {
 	case errors.Is(err, watson.ErrNotFound):
 		jsonError(w, http.StatusNotFound, "There is no such command, or it is not yours to see.")
@@ -627,7 +631,7 @@ func (s *Server) getWatsonCommand(w http.ResponseWriter, r *http.Request) {
 	}
 	snap, lines, ok := s.opts.Watson.Snapshot(r.PathValue("id"), 0)
 	if !ok || snap.Cluster != c.ID || !s.opts.Watson.Visible(&snap, who, c) {
-		s.watsonAnswer(w, c, who, nil, watson.ErrNotFound)
+		s.watsonAnswer(w, r, c, who, nil, watson.ErrNotFound)
 		return
 	}
 	b, _ := json.Marshal(s.watsonView(snap, who, c, lines, 0))
@@ -685,13 +689,13 @@ func (s *Server) postWatsonApprove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.ofCluster(c, r.PathValue("id")) {
-		s.watsonAnswer(w, c, who, nil, watson.ErrNotFound)
+		s.watsonAnswer(w, r, c, who, nil, watson.ErrNotFound)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	it, err := s.opts.Watson.Approve(ctx, c, who, r.PathValue("id"))
-	s.watsonAnswer(w, c, who, it, err)
+	s.watsonAnswer(w, r, c, who, it, err)
 }
 
 func (s *Server) postWatsonDiscard(w http.ResponseWriter, r *http.Request) {
@@ -700,11 +704,11 @@ func (s *Server) postWatsonDiscard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.ofCluster(c, r.PathValue("id")) {
-		s.watsonAnswer(w, c, who, nil, watson.ErrNotFound)
+		s.watsonAnswer(w, r, c, who, nil, watson.ErrNotFound)
 		return
 	}
 	it, err := s.opts.Watson.Discard(c, who, r.PathValue("id"))
-	s.watsonAnswer(w, c, who, it, err)
+	s.watsonAnswer(w, r, c, who, it, err)
 }
 
 func (s *Server) postWatsonStop(w http.ResponseWriter, r *http.Request) {
@@ -713,11 +717,11 @@ func (s *Server) postWatsonStop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.ofCluster(c, r.PathValue("id")) {
-		s.watsonAnswer(w, c, who, nil, watson.ErrNotFound)
+		s.watsonAnswer(w, r, c, who, nil, watson.ErrNotFound)
 		return
 	}
 	it, err := s.opts.Watson.Stop(c, who, r.PathValue("id"))
-	s.watsonAnswer(w, c, who, it, err)
+	s.watsonAnswer(w, r, c, who, it, err)
 }
 
 func (s *Server) putWatsonCommand(w http.ResponseWriter, r *http.Request) {
@@ -726,7 +730,7 @@ func (s *Server) putWatsonCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.ofCluster(c, r.PathValue("id")) {
-		s.watsonAnswer(w, c, who, nil, watson.ErrNotFound)
+		s.watsonAnswer(w, r, c, who, nil, watson.ErrNotFound)
 		return
 	}
 	var in struct {
@@ -740,7 +744,7 @@ func (s *Server) putWatsonCommand(w http.ResponseWriter, r *http.Request) {
 	}
 	items, err := s.opts.Watson.Edit(r.Context(), c, who, r.PathValue("id"), in.Command)
 	if err != nil {
-		s.watsonAnswer(w, c, who, nil, err)
+		s.watsonAnswer(w, r, c, who, nil, err)
 		return
 	}
 	out := make([]watsonItem, 0, len(items))

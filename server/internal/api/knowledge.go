@@ -18,6 +18,7 @@ import (
 
 func (s *Server) knowledgeRoutes() {
 	h := s.opts.Knowledge.Handler(s.knowledgeCaller)
+	s.served("knowledge", h)
 	for _, m := range []string{"GET", "POST", "PUT", "DELETE"} {
 		s.handle(m+" "+knowledge.Prefix, "knowledge", h.ServeHTTP)
 	}

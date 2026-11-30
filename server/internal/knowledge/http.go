@@ -34,7 +34,13 @@ type handler struct {
 	s      *Service
 	caller func(*http.Request) (Caller, bool)
 	mux    *http.ServeMux
+	// patterns are the routes, as the mux has them.
+	patterns []string
 }
+
+// Patterns are the routes the handler serves, for the test that each one
+// has its kind of approval (docs/approvals.md).
+func (h *handler) Patterns() []string { return h.patterns }
 
 // Handler serves the API; caller says who a request is from, false when
 // nobody is signed in.
@@ -42,6 +48,7 @@ func (s *Service) Handler(caller func(*http.Request) (Caller, bool)) http.Handle
 	h := &handler{s: s, caller: caller, mux: http.NewServeMux()}
 	route := func(pattern string, fn func(w http.ResponseWriter, r *http.Request, c Caller)) {
 		method, path, _ := strings.Cut(pattern, " ")
+		h.patterns = append(h.patterns, method+" "+Prefix+path)
 		h.mux.HandleFunc(method+" "+Prefix+path, func(w http.ResponseWriter, r *http.Request) {
 			c, ok := h.caller(r)
 			if !ok {
@@ -111,6 +118,7 @@ func (s *Service) Handler(caller func(*http.Request) (Caller, bool)) http.Handle
 	route("POST drafts/{id}/approve", h.postApprove)
 	route("POST drafts/{id}/reject", h.postReject)
 	// The webhook: a token, not a session.
+	h.patterns = append(h.patterns, "POST "+Prefix+"hook/{target}")
 	h.mux.HandleFunc("POST "+Prefix+"hook/{target}", h.postHook)
 	return h
 }

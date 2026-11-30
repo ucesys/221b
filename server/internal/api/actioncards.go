@@ -129,6 +129,7 @@ func (s *Server) askCard(w http.ResponseWriter, r *http.Request, card watson.Act
 		return
 	}
 	it := s.opts.Watson.SubmitCard(c, who, card, v, from)
+	recorded(r)
 	snap, lines, _ := s.opts.Watson.Snapshot(it.ID, 0)
 	if snap.Status == watson.StatusRefused && snap.Plan == nil {
 		// Refused by a rule as it came; one refused by its dry run says so

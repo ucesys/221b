@@ -628,8 +628,8 @@ func (m *Manager) made(ctx context.Context, s *Session, c Created, err error) bo
 }
 
 // remove deletes what a session made, as the person who made it (TB-29,
-// TB-31).
-func (m *Manager) remove(ctx context.Context, s *Session, o Created) {
+// TB-31), and says what came of it, for the session's record.
+func (m *Manager) remove(ctx context.Context, s *Session, o Created) string {
 	var err error
 	switch o.Kind {
 	case "Job":
@@ -639,14 +639,17 @@ func (m *Manager) remove(ctx context.Context, s *Session, o Created) {
 	}
 	if err != nil {
 		m.opts.Logger.Warn("could not remove what a session made; its deadline will", "session", s.ID, "kind", o.Kind, "name", o.Namespace+"/"+o.Name, "err", err)
+		return fmt.Sprintf(" not_removed=%q", o.Kind+" "+o.Namespace+"/"+o.Name)
 	}
+	return fmt.Sprintf(" removed=%q", o.Kind+" "+o.Namespace+"/"+o.Name)
 }
 
 // removeLate removes what appeared after the session's end took its list.
 func (m *Manager) removeLate(s *Session, o Created) {
 	ctx, cancel := context.WithTimeout(context.Background(), removeWithin)
 	defer cancel()
-	m.remove(ctx, s, o)
+	// The record of its end was written before this was there.
+	m.record(ActionEnd, s, s.Owner, audit.OutcomeOK, "after its end:"+m.remove(ctx, s, o))
 }
 
 func (m *Manager) note(s *Session, n string) {
@@ -937,15 +940,18 @@ func (m *Manager) end(s *Session, by, note string, who Who) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), removeWithin)
 	defer cancel()
+	cleaned := ""
 	if debug != "" {
 		// An ephemeral container cannot be removed: its main process
 		// stops at this mark, and the container with it.
+		cleaned = fmt.Sprintf(" stopped=%q", "debug container "+s.Req.Namespace+"/"+s.Req.Pod+"/"+debug)
 		if err := s.backend.Exec(ctx, s.Req.Namespace, s.Req.Pod, debug, StopDebug(s.ID), false, nil, io.Discard, io.Discard, nil); err != nil {
 			m.opts.Logger.Warn("could not stop the debug container; its deadline will", "session", s.ID, "container", s.Req.Namespace+"/"+s.Req.Pod+"/"+debug, "err", err)
+			cleaned = " not_" + strings.TrimSpace(cleaned)
 		}
 	}
 	for _, o := range objects {
-		m.remove(ctx, s, o)
+		cleaned += m.remove(ctx, s, o)
 	}
 	actor := s.Owner
 	if who.Name != "" {
@@ -978,7 +984,7 @@ func (m *Manager) end(s *Session, by, note string, who Who) {
 	if s.Req.Tool == toolbox.ToolForward {
 		detail += fmt.Sprintf(" connections=%d bytes_in=%d bytes_out=%d", forward.Total, forward.BytesIn, forward.BytesOut)
 	}
-	m.record(ActionEnd, s, actor, outcome, detail)
+	m.record(ActionEnd, s, actor, outcome, detail+cleaned)
 	m.opts.History.Add(rec)
 }
 

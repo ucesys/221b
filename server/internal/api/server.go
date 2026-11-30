@@ -404,7 +404,8 @@ type Server struct {
 	leaderChecks time.Duration
 	// patterns are the mux's, for the test that every route is either
 	// forwarded or listed as local (ADR-70).
-	patterns []string
+	patterns  []string
+	endpoints []Endpoint
 	// roleCheck asks RunRoleChecks for a check now.
 	roleCheck chan struct{}
 
@@ -655,8 +656,26 @@ func New(o Options) *Server {
 // the tests that ask every route something.
 func (s *Server) Patterns() []string { return slices.Clone(s.patterns) }
 
+// Endpoint is a route with the name it is registered under.
+type Endpoint struct{ Pattern, Name string }
+
+// Endpoints are all the routes, those a service registers under its own
+// prefix among them: for the test that each one that changes something has
+// its kind of approval (docs/approvals.md).
+func (s *Server) Endpoints() []Endpoint { return slices.Clone(s.endpoints) }
+
+// served adds the routes a service registers in its own handler.
+func (s *Server) served(name string, h http.Handler) {
+	if p, ok := h.(interface{ Patterns() []string }); ok {
+		for _, pattern := range p.Patterns() {
+			s.endpoints = append(s.endpoints, Endpoint{pattern, name})
+		}
+	}
+}
+
 func (s *Server) handle(pattern, route string, h http.HandlerFunc) {
 	s.patterns = append(s.patterns, pattern)
+	s.endpoints = append(s.endpoints, Endpoint{pattern, route})
 	s.mux.Handle(pattern, s.observe(route, h))
 }
 
@@ -979,12 +998,14 @@ func (s *Server) observe(route string, h http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sw := &statusWriter{ResponseWriter: w}
 		start := time.Now()
+		r = watchAttempt(r)
 		h(sw, r)
 		sw.sendHeld()
 		code := sw.code
 		if code == 0 {
 			code = http.StatusOK
 		}
+		s.recordAttempt(r, route, code)
 		s.reqMu.Lock()
 		s.reqs[reqKey{route, code}]++
 		s.reqMu.Unlock()
@@ -1320,6 +1341,7 @@ func (s *Server) writeAudit(r *http.Request, cluster, outcome, action, target, d
 	if s.opts.Audit == nil {
 		return
 	}
+	recorded(r)
 	sess, _ := auth.SessionFrom(r.Context())
 	s.opts.Audit.Record(audit.Event{Action: action, Who: audit.Who{Subject: sess.User.Subject, Email: sess.User.Email, Name: sess.User.Name}, Cluster: cluster, Target: target, Detail: detail, Outcome: outcome, From: fromAddr(r)})
 }

@@ -94,6 +94,7 @@ func (s *Server) recordAutomation(r *http.Request, action, cluster, target, outc
 	if s.opts.Audit == nil {
 		return
 	}
+	recorded(r)
 	w := s.watsonWho(r)
 	s.opts.Audit.Record(audit.Event{Action: action, Who: w.Audit, Cluster: cluster, Target: target, Outcome: outcome, Detail: detail, From: fromAddr(r)})
 }
@@ -1230,7 +1231,11 @@ func (s *Server) postAutomationCancel(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.recordAutomation(r, audit.ActionAutomationRun, "", strconv.Itoa(id), audit.OutcomeStopped, fmt.Sprintf("run %d cancelled", id))
+	cluster, script := "", strconv.Itoa(id)
+	if run, _, found, err := s.opts.Automation.Get(r.Context(), id); err == nil && found {
+		cluster, script = run.Cluster, run.Script
+	}
+	s.recordAutomation(r, audit.ActionAutomationRun, cluster, script, audit.OutcomeStopped, fmt.Sprintf("run %d cancelled", id))
 	answerJSON(w, r, map[string]bool{"cancelled": true})
 }
 
