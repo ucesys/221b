@@ -544,8 +544,8 @@ func credentialKey(name string) bool {
 const MaskedValue = "•••••• (hidden by 221B)"
 
 // MaskValues returns a copy of Helm values with every string or number
-// under a credential-looking key replaced, in lists and maps under it too,
-// and with the value of a {name, value} entry whose name looks like one,
+// under a credential-looking key replaced, in lists and maps under it too
+// (but for the settings maskUnder keeps), and with the value of a {name, value} entry whose name looks like one,
 // the form Helm charts take environment variables in. A string that holds
 // a credential under any key, a URL with a password say, goes as well. It
 // lists the keys it masked (P2-07). Keys are paths like "auth.password".
@@ -626,7 +626,7 @@ func (m *masker) mask(v any, path string) any {
 			}
 			switch {
 			case credentialKey(k) && (m.refs == nil || !m.refs(k, val)):
-				out[k] = m.maskAll(val, p)
+				out[k] = m.maskUnder(k, val, p)
 			case k == "value" && credentialKey(name):
 				out[k] = m.maskAll(val, strings.TrimPrefix(path+"."+name, "."))
 			default:
@@ -654,6 +654,48 @@ func (m *masker) mask(v any, path string) any {
 	default:
 		return v
 	}
+}
+
+// maskUnder masks the value under a credential-looking key: all of it, but
+// for the settings of an object under one that may hold Kubernetes'
+// authorization or authentication settings (authorization: {mode:
+// Webhook}; check-2).
+func (m *masker) maskUnder(key string, v any, path string) any {
+	if _, ok := v.(map[string]any); ok && scrub.HoldsSettings(key) && !helmCredential.MatchString(key) {
+		return m.maskSettings("", v, path)
+	}
+	return m.maskAll(v, path)
+}
+
+// maskSettings masks what is found under field in such an object. A
+// setting's value is masked by the ordinary rules, everything else whole.
+func (m *masker) maskSettings(field string, v any, path string) any {
+	switch x := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, val := range x {
+			p := path + "." + k
+			switch {
+			case m.refs != nil && m.refs(k, val):
+				out[k] = m.mask(val, p)
+			case credentialKey(k):
+				out[k] = m.maskUnder(k, val, p)
+			default:
+				out[k] = m.maskSettings(k, val, p)
+			}
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, val := range x {
+			out[i] = m.maskSettings(field, val, fmt.Sprintf("%s[%d]", path, i))
+		}
+		return out
+	}
+	if scrub.Setting(field) {
+		return m.mask(v, path)
+	}
+	return m.maskAll(v, path)
 }
 
 // maskAll replaces every string and number in a value under a

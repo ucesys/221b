@@ -116,3 +116,21 @@ spec:
 		}
 	}
 }
+
+// A diff shows no value under a name with auth in it, and shows a
+// kubelet's authorization settings (check-2).
+func TestADiffHidesAuthNamesAndShowsAuthorizationSettings(t *testing.T) {
+	obj := func(key, mode string) string {
+		return "apiVersion: v1\nkind: Kubelet\nmetadata: {name: kubelet, namespace: web}\nspec:\n  TS_AUTHKEY: " + key +
+			"\n  authorization: " + key + "\n  env:\n  - {name: Authorization, value: " + key + "}\n  kubelet:\n    authorization: {mode: " + mode + ", header: " + key + "}\n"
+	}
+	d := apps.Compare(obj("fake-auth-1", "AlwaysAllow"), obj("fake-auth-2", "Webhook"), "deployed", "source", nil)
+	if strings.Contains(d.Text, "fake-auth") {
+		t.Errorf("the diff shows a secret:\n%s", d.Text)
+	}
+	for _, shown := range []string{"mode: AlwaysAllow", "mode: Webhook"} {
+		if !strings.Contains(d.Text, shown) {
+			t.Errorf("the diff lacks %q:\n%s", shown, d.Text)
+		}
+	}
+}

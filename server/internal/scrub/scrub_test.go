@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Text scrubbed again stays as it is: a case's shared draft is scrubbed
@@ -82,6 +83,25 @@ var credentialForms = map[string]struct{ in, gone, kept string }{
 	"cut-5 AUTH_KEY":              {"AUTH_KEY=F4keSecret0 next=1", "F4keSecret0", "next=1"},
 	"cut-5 an authorization pair": {`{"authorization":"F4keSecret0","n":1}`, "F4keSecret0", `"n":1`},
 	"cut-5 one in a JSON string":  {`{"msg":"{\"Authorization\":\"F4keSecret0\"}","n":1}`, "F4keSecret0", `"n":1`},
+	// check-2: what 0.13.2 hid for an "auth" anywhere in its name.
+	"check-2 TS_AUTHKEY":           {"TS_AUTHKEY=F4keSecret0 next=1", "F4keSecret0", "next=1"},
+	"check-2 authkey":              {"authkey: F4keSecret0\nnext: 1", "F4keSecret0", "next: 1"},
+	"check-2 --authkey":            {"tailscale up --authkey F4keSecret0 --ssh", "F4keSecret0", "--ssh"},
+	"check-2 X_AUTHORIZATION":      {"X_AUTHORIZATION=F4keSecret0 next=1", "F4keSecret0", "next=1"},
+	"check-2 authorizationHeader":  {`{"authorizationHeader":"F4keSecret0","n":1}`, "F4keSecret0", `"n":1`},
+	"check-2 --authorization":      {"run --authorization F4keSecret0 --mode x", "F4keSecret0", "--mode x"},
+	"check-2 a pair":               {"- name: Authorization\n  value: F4keSecret0\n- name: MODE\n  value: prod", "F4keSecret0", "value: prod"},
+	"check-2 a pair, JSON":         {`{"name":"Authorization","value":"F4keSecret0"},{"n":1}`, "F4keSecret0", `{"n":1}`},
+	"check-2 a pair of an object":  {"name: Authorization, value: {F4keSecret0}", "F4keSecret0", "name: Authorization"},
+	"check-2 a block":              {"authkey: |\n  F4keSecret0\nnext: 1\n", "F4keSecret0", "next: 1"},
+	"check-2 the line below":       {"authorization:\n  F4keSecret0\nnext: 1\n", "F4keSecret0", "next: 1"},
+	"check-2 a scheme below":       {"Authorization:\n  Custom F4keSecret0\nnext: 1\n", "F4keSecret0", "next: 1"},
+	"check-2 not only settings":    {"authorization: {mode: Webhook, header: F4keSecret0}\nnext: 1", "F4keSecret0", "next: 1"},
+	"check-2 no settings":          {"Authorization: {F4keSecret0}\nnext: 1", "F4keSecret0", "next: 1"},
+	"check-2 an object, cut short": {`{"n":1,"authorization":{"header":"F4keSecret0`, "F4keSecret0", `"n":1`},
+	"check-2 after a setting":      {`--authorization-mode=password=F4keSecret0 next=1`, "F4keSecret0", "next=1"},
+	"check-2 in an author's value": {`{"author": "x password=F4keSecret0", "n": 1}`, "F4keSecret0", `"n": 1`},
+	"check-2 after the settings":   {`{"authorization":{"mode":"Webhook"},"password":"F4keSecret0","n":1}`, "F4keSecret0", `"n":1`},
 }
 
 // Each credential form leaves the text, and what stands beside it stays.
@@ -109,6 +129,16 @@ func TestScrubLeavesOrdinaryTextAlone(t *testing.T) {
 		"pod payments-sk-worker-7f9c8d6b5-x2v7q restarted",                                 // scrub-cut-2
 		"kube-apiserver --authorization-mode=Node,RBAC --authorization-webhook-version v1", // scrub-cut-5
 		"authorization:\n  mode: Webhook\nauthor: alice\nauthority: ca.example.com",
+		// check-2: settings, not secrets, whatever their form.
+		"authorization: {mode: Webhook}\nnext: 1",
+		`{"authorization":{"mode":"Webhook","webhook":{"cacheAuthorizedTTL":"5m0s"}},"kind":"KubeletConfiguration"}`,
+		"{\n  \"authorization\": {\n    \"mode\": \"Webhook\"\n  },\n  \"n\": 1\n}",
+		`{"msg":"{\"authorization\":{\"mode\":\"Webhook\"},\"n\":1}","level":"info"}`,
+		`{"authentication":{"x509":{"clientCAFile":"/etc/kubernetes/ca.crt"},"webhook":{"enabled":true,"cacheTTL":"2m0s"},"anonymous":{"enabled":false}}}`,
+		"kube-scheduler --authorization-kubeconfig=/etc/kubernetes/scheduler.conf --authentication-skip-lookup true",
+		"AUTHORIZATION_MODE=RBAC authorizationMode: RBAC --set authorization.mode=Webhook",
+		"pull failed: unauthorized: authentication required",
+		"clusterroles.rbac.authorization.k8s.io: forbidden",
 		"image: registry.example.com/risk.sk-scorer-v20240101-abc",
 		"client-certificate-data: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUNmYWtlRkFLRWZha2UwMTIzCi0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0K", // scrub#14
 		"GET https://example.com/a?b=c 200",
@@ -125,7 +155,7 @@ func TestSecretNameTakesPassOnlyAsAWord(t *testing.T) {
 		"pass": true, "PASS": true, "DB_PASS": true, "smtp.pass": true, "smtpPass": true, "db_pass_file": true,
 		"pwd": true, "passwd": true, "password": true, "passphrase": true, "dsn": true, "connectionString": true, "connection_string": true,
 		"auth": true, "AUTH": true, "basicAuth": true, "BASIC_AUTH": true, "authKey": true, "auth_token": true, "AUTH2": true, // scrub-cut-5
-		"authorization-mode": false, "authorization": false, "AUTHORIZATION_MODE": false, "author": false, "authority": false, "authenticated": false,
+		"authorization-mode": false, "AUTHORIZATION_MODE": false, "author": false, "authority": false, "authenticated": false,
 		"passed": false, "passive": false, "PASSED": false, "name": false, "value": false, "url": false, "mode": false,
 	} {
 		if SecretName(name) != want {
@@ -491,5 +521,75 @@ func TestScrubTakesEveryTokenShape(t *testing.T) {
 		if !found {
 			t.Errorf("tokenShapes[%d] (%s) is not among the scrubbers", i, re)
 		}
+	}
+}
+
+// "auth" anywhere in a name names a secret, as it did in 0.13.2, but for
+// the names known to hold none (check-2). The list was compared name by
+// name with 0.13.2's rule, which hid all of these but key-data's.
+func TestSecretNameKnowsTheNamesWithAuthThatHoldNoSecret(t *testing.T) {
+	for want, names := range map[bool]string{
+		true: `TS_AUTHKEY AUTHKEY authkey tsAuthkey authn AUTHZ authinfo AUTHSTR authcode AUTHHEADER oauth oauthkey
+			authorization Authorization AUTHORIZATION aUTHORIZATION Proxy-Authorization X_AUTHORIZATION xAuthorization
+			authorizationHeader AUTHORIZATION_HEADER authorization-code authorizationKey authorizationmode
+			authorization-webhook-key authorization-webhook authorization-mode-token authorization-mode-auth
+			authentication authenticationKey authentication-token-webhook authenticate authenticator authorizer
+			authorized_keys authorizedKeys rbac.authorization.k8s.io/auth-key authorkey key-data`,
+		false: `authorization-mode --authorization-mode AUTHORIZATION_MODE authorizationMode KUBE_AUTHORIZATION_MODE authorization.mode
+			authorization-config authorization-kubeconfig authorization-policy-file authorization-webhook-version
+			authorization-webhook-config-file authorization-webhook-cache-authorized-ttl
+			authorization-webhook-cache-unauthorized-ttl authorization-always-allow-paths authorizationPolicy
+			cacheAuthorizedTTL cacheUnauthorizedTTL authenticationMode authenticationRef authentication-config
+			authentication-kubeconfig authentication-skip-lookup authentication-tolerate-lookup-failure
+			authentication.kubernetes.io/pod-name rbac.authorization.k8s.io rbac.authorization.kubernetes.io/autoupdate
+			rbac.authorization.k8s.io/aggregate-to-admin authorized unauthorized isAuthenticated unauthenticated
+			author authors AUTHOR authorName AUTHOR_EMAIL git.author.email co-authored-by authority authorities
+			certificate-authority-data sshAuthority`,
+	} {
+		for _, name := range strings.Fields(names) {
+			if got := SecretName(name); got != want {
+				t.Errorf("SecretName(%q) = %v", name, got)
+			}
+		}
+	}
+}
+
+// A tool result is scrubbed as JSON, then as text. A kubelet's settings
+// stay through both, and what else an object beside them holds goes
+// (check-2).
+func TestAuthorizationSettingsStayAndSecretsGo(t *testing.T) {
+	in := `{"authorization":{"mode":"Webhook","webhook":{"cacheAuthorizedTTL":"5m0s","url":"F4keSecret1"},"modes":["Node","RBAC"],"header":"F4keSecret2"},` +
+		`"authentication":{"anonymous":{"enabled":false},"x509":{"clientCAFile":"/etc/ca.crt"},"basic":["F4keSecret3"]},` +
+		`"tokenAuthentication":{"mode":"F4keSecret4"},"auth":{"authorization":{"mode":"F4keSecret5"}},` +
+		`"list":{"authorization":["F4keSecret6"]},"args":["--authorization-mode","RBAC","--authkey","F4keSecret7"],` +
+		`"env":[{"name":"Authorization","value":"F4keSecret8"},{"name":"AUTHORIZATION_MODE","value":"RBAC,Node"}],"last":1}`
+	for way, out := range map[string]string{"JSON": Text(string(JSON([]byte(in)))), "YAML": Text(string(YAML([]byte(in))))} {
+		if strings.Contains(out, "F4keSecret") {
+			t.Errorf("%s: a secret stayed: %s", way, out)
+		}
+		for _, keep := range []string{"Webhook", "5m0s", "Node", "/etc/ca.crt", "RBAC", "RBAC,Node", "last"} {
+			if !strings.Contains(out, keep) {
+				t.Errorf("%s: lost %s: %s", way, keep, out)
+			}
+		}
+		if way == "JSON" && !json.Valid([]byte(out)) {
+			t.Errorf("no JSON: %s", out)
+		}
+		if again := Text(out); again != out {
+			t.Errorf("%s: scrubbed again, %s became %s", way, out, again)
+		}
+	}
+}
+
+// Text with many objects that never end is read in time, and each goes
+// to its line's end.
+func TestScrubReadsNoObjectFurtherThanItsBound(t *testing.T) {
+	start := time.Now()
+	out := scrubSettings(strings.Repeat("authorization:{F4keSecret0\n", 1<<16))
+	if d := time.Since(start); d > 10*time.Second {
+		t.Errorf("took %s", d)
+	}
+	if strings.Contains(out, "F4keSecret") {
+		t.Error("a secret stayed")
 	}
 }

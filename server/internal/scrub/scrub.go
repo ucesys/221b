@@ -22,11 +22,12 @@ const secretWords = `password|passwd|passphrase|passcode|pwd|secret|token|api[_-
 
 const (
 	nameChars = `[A-Za-z0-9_.-]*`
-	// secretKey is a name that holds a secret, in text. "pass" and "auth"
-	// count only as words of their own (db_pass, smtpPass, DB_PASS,
-	// basicAuth, AUTH_KEY), so that passed, passive, authorization-mode
-	// and author do not.
-	secretKey = `(?:(?i:` + nameChars + `(?:` + secretWords + `)` + nameChars + `)|` + nameChars + `(?:[Pp]ass(?:[_.A-Z-]` + nameChars + `)?|PASS(?:[_.-]` + nameChars + `)?|[Aa]uth(?:[_.A-Z0-9-]` + nameChars + `)?|AUTH(?:[_.0-9-]` + nameChars + `)?))`
+	// secretKey is a name that may hold a secret, in text. "pass" counts
+	// only as a word of its own (db_pass, smtpPass, DB_PASS), so that
+	// passed and passive do not. "auth" counts anywhere, and what matches
+	// is asked of SecretName, which knows the names with "auth" in them
+	// that hold none (authName).
+	secretKey = `(?:(?i:` + nameChars + `(?:` + secretWords + `|auth)` + nameChars + `)|` + nameChars + `(?:[Pp]ass(?:[_.A-Z-]` + nameChars + `)?|PASS(?:[_.-]` + nameChars + `)?))`
 	// secretValue is a value after such a name: quoted, quoted inside a
 	// JSON string, or up to the next separator.
 	secretValue = `(?:\\+".*?\\+"(?:\s*[,}\]]|\s*$)|"[^"]*"|'[^']*'|[^\s,;&}\]]+)`
@@ -338,7 +339,9 @@ var scrubbers = append([]scrubber{
 	{re: reBase64PEM, check: base64PrivateKey},
 	// Authorization and cookie headers, and bearer tokens.
 	// Also as a JSON pair, and with the value on the header's line.
-	{re: regexp.MustCompile(`(?i)(\\*["']?\b(?:authorization|proxy-authorization|cookie|set-cookie)\\*["']?[ \t]*[:=][ \t]*)(?:\\*"[^"\n]*?\\*"|'[^'\n]*'|[^\r\n]+)`), keep: 1},
+	{re: regexp.MustCompile(`(?i)(\\*["']?\b((?:proxy-)?authorization|(?:set-)?cookie)\\*["']?[ \t]*[:=][ \t]*)(?:\\*"[^"\n]*?\\*"|'[^'\n]*'|[^\r\n]+)`), keep: 1, name: 2, objects: true},
+	// Or on the line below it, when that is no field of its own.
+	{re: regexp.MustCompile(`(?i)(\\*["']?\b((?:proxy-)?authorization|(?:set-)?cookie)\\*["']?[ \t]*[:=][ \t]*\r?\n[ \t]+)[^\s#{\[][^\r\n]*`), keep: 1, name: 2, notField: true},
 	{re: regexp.MustCompile(`(?i)(\b(?:bearer|basic|token)\s+)[A-Za-z0-9\-._~+/]{8,}=*`), keep: 1},
 	// JSON Web Tokens, wherever they are.
 	{re: reJWT},
@@ -347,9 +350,9 @@ var scrubbers = append([]scrubber{
 	// user may hold @ too (an e-mail address as an SMTP login).
 	{re: regexp.MustCompile(`(\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/]*:)[^\s"'<>]*(@)`), keep: -1},
 	// An environment variable's name and value, as text: JSON or YAML.
-	{re: regexp.MustCompile(`(?m)(\\*["']?\bname\\*["']?\s*[:=]\s*\\*["']?` + secretKey + `\\*["']?\s*,?\s*(?:-\s+)?\\*["']?value\\*["']?\s*[:=]\s*)` + secretValue), keep: 1},
+	{re: regexp.MustCompile(`(?m)(\\*["']?\bname\\*["']?\s*[:=]\s*\\*["']?(` + secretKey + `)\\*["']?\s*,?\s*(?:-\s+)?\\*["']?value\\*["']?\s*[:=]\s*)` + secretValue), keep: 1, name: 2},
 	// A command-line flag followed by its value.
-	{re: regexp.MustCompile(`(?m)((?:^|[\s"'\[,])-{1,2}` + secretKey + `["']?(?:\s*,\s*|\s+))` + secretValue), keep: 1},
+	{re: regexp.MustCompile(`(?m)((?:^|[\s"'\[,])-{1,2}(` + secretKey + `)["']?(?:\s*,\s*|\s+))` + secretValue), keep: 1, name: 2},
 	// A MySQL client's password, joined to its -p.
 	{re: regexp.MustCompile(`(?m)(\b(?:mysql|mysqldump|mysqladmin|mysqlsh|mariadb|mariadb-dump)\b[^\n]*?\s-p)(?:"[^"]*"|'[^']*'|[^\s"'-]\S*)`), keep: 1},
 	// A Secret's literal value, whatever its key is called.
@@ -361,9 +364,9 @@ var scrubbers = append([]scrubber{
 	// no key of its own: under a secret-named parent (auth: in a chart's
 	// values, {"auth": {"password": …}}) the child pairs are matched on
 	// their own. A list of plain values is taken whole.
-	{re: regexp.MustCompile(`(?m)((?:\\*["'])?` + secretKey + `(?:\\*["'])?[ \t]*[:=][ \t]*)` + pairValue), keep: 1, exempt: true},
+	{re: regexp.MustCompile(`(?m)((?:\\*["'])?(` + secretKey + `)(?:\\*["'])?[ \t]*[:=][ \t]*)` + pairValue), keep: 1, name: 2, objects: true, exempt: true},
 	// A YAML plain value on the line below its key.
-	{re: regexp.MustCompile(`(?m)((?:\\*["'])?` + secretKey + `(?:\\*["'])?[ \t]*:[ \t]*\r?\n[ \t]+)(?:"[^"\n]*"|'[^'\n]*'|[^\s:#,;&}\]{\["'][^\s:,;&}\]]*)[ \t]*\r?$`), keep: 1},
+	{re: regexp.MustCompile(`(?m)((?:\\*["'])?(` + secretKey + `)(?:\\*["'])?[ \t]*:[ \t]*\r?\n[ \t]+)(?:"[^"\n]*"|'[^'\n]*'|[^\s:#,;&}\]{\["'][^\s:,;&}\]]*)[ \t]*\r?$`), keep: 1, name: 2},
 }, tokenScrubbers()...)
 
 // scrubber is one of scrubbers.
@@ -374,6 +377,58 @@ type scrubber struct {
 	// exempt: a JSON pair of notSecretFields whose value is of the kind
 	// that field holds stays (exemptPair), as JSON left it.
 	exempt bool
+	// name: the submatch that is the name the value stands under, 0 for
+	// none. A name that SecretName does not take keeps its value, and the
+	// search goes on from there.
+	name int
+	// objects: an object or a JSON list under a name that HoldsSettings
+	// stays, as scrubSettings left it.
+	objects bool
+	// notField: a value that is a field or an item of a list stays.
+	notField bool
+}
+
+// field is a line that is a YAML field or an item of a list.
+var field = regexp.MustCompile(`^(?:-(?:\s|$)|["']?[A-Za-z0-9_./-]+["']?:(?:\s|$))`)
+
+// keeps says whether a match keeps its value: name is what the value
+// stands under, v the value.
+func (sc scrubber) keeps(name, v string) bool {
+	return !SecretName(name) || sc.notField && field.MatchString(v) || sc.objects && HoldsSettings(name) && objectStart.MatchString(v)
+}
+
+// replace redacts the values of sc's matches behind the submatch it keeps.
+func (sc scrubber) replace(s string) string {
+	var b strings.Builder
+	last := 0
+	for pos := 0; pos < len(s); {
+		m := sc.re.FindStringSubmatchIndex(s[pos:])
+		if m == nil {
+			break
+		}
+		start, value, end := pos+m[2*sc.keep], pos+m[2*sc.keep+1], pos+m[1]
+		key, v := s[start:value], s[value:end]
+		if sc.name > 0 && sc.keeps(s[pos+m[2*sc.name]:pos+m[2*sc.name+1]], v) {
+			// The value may be another name, or hold one.
+			pos = value
+			continue
+		}
+		pos = end
+		// A value that is itself already redacted stays as it is, so
+		// scrubbing again changes nothing; one that holds a redaction and
+		// more (a DSN whose URL password went first) is redacted whole.
+		if onlyRedacted(v) || sc.exempt && exemptPair(key, v) {
+			continue
+		}
+		b.WriteString(s[last:value])
+		b.WriteString(redactValue(key, v))
+		last = end
+	}
+	if last == 0 {
+		return s
+	}
+	b.WriteString(s[last:])
+	return b.String()
 }
 
 // tokenScrubbers are the well-known token shapes, each, keeping what
@@ -388,7 +443,7 @@ func tokenScrubbers() []scrubber {
 
 // blockKey is a YAML key that names a secret and whose value is the block
 // on the lines below it.
-var blockKey = regexp.MustCompile(`(?m)^([ \t]*(?:-[ \t]+)?["']?` + secretKey + `["']?[ \t]*:)[ \t]*[|>][-+0-9]*[ \t]*\r?$`)
+var blockKey = regexp.MustCompile(`(?m)^([ \t]*(?:-[ \t]+)?["']?(` + secretKey + `)["']?[ \t]*:)[ \t]*[|>][-+0-9]*[ \t]*\r?$`)
 
 // scrubBlocks removes the blocks of such keys: every line under the key
 // that is indented further, and the blank ones between them.
@@ -396,7 +451,7 @@ func scrubBlocks(s string) string {
 	var b strings.Builder
 	last := 0
 	for _, m := range blockKey.FindAllStringSubmatchIndex(s, -1) {
-		if m[0] < last {
+		if m[0] < last || !SecretName(s[m[4]:m[5]]) {
 			continue
 		}
 		line := s[m[0]:m[1]]
@@ -427,7 +482,7 @@ func Text(s string) string {
 	}
 	// PEM and PGP private keys go first, whole: a block key's scrub stops at
 	// a line indented less than the key, which a key's body may be.
-	s = scrubBlocks(rePEM.ReplaceAllString(s, Redacted))
+	s = scrubSettings(scrubBlocks(rePEM.ReplaceAllString(s, Redacted)))
 	for _, sc := range scrubbers {
 		switch {
 		case sc.keep == 0 && sc.check != nil:
@@ -442,21 +497,7 @@ func Text(s string) string {
 		case sc.keep == -1:
 			s = sc.re.ReplaceAllString(s, "${1}"+Redacted+"${2}")
 		default:
-			s = sc.re.ReplaceAllStringFunc(s, func(m string) string {
-				sub := sc.re.FindStringSubmatch(m)
-				if len(sub) <= sc.keep {
-					return Redacted
-				}
-				// A value that is itself already redacted stays as it is, so
-				// scrubbing again changes nothing; one that holds a
-				// redaction and more (a DSN whose URL password went first)
-				// is redacted whole.
-				key, v := sub[sc.keep], m[len(sub[sc.keep]):]
-				if onlyRedacted(v) || sc.exempt && exemptPair(key, v) {
-					return m
-				}
-				return key + redactValue(key, v)
-			})
+			s = sc.replace(s)
 		}
 	}
 	return s
@@ -532,12 +573,13 @@ func Known(s string, known []string) string {
 	return Text(s)
 }
 
-// secretName matches names that look like they hold a secret.
-var secretName = regexp.MustCompile(`(?i:` + secretWords + `)|[Pp]ass(?:$|[^a-z])|PASS(?:$|[^A-Z])|[Aa]uth(?:$|[^a-z])|AUTH(?:$|[^A-Z])`)
+// secretName matches names that look like they hold a secret, but for
+// those with "auth" in them (authName).
+var secretName = regexp.MustCompile(`(?i:` + secretWords + `)|[Pp]ass(?:$|[^a-z])|PASS(?:$|[^A-Z])`)
 
 // SecretName says whether a name looks like it holds a secret: an
 // environment variable's, a field's, a Helm value's.
-func SecretName(name string) bool { return secretName.MatchString(name) }
+func SecretName(name string) bool { return secretName.MatchString(name) || authName(name) }
 
 // secretFlag is a command-line argument that names a secret and leaves its
 // value to the next argument.
@@ -566,8 +608,8 @@ var refFields = map[string]bool{"name": true, "namespace": true, "key": true, "p
 
 // JSON scrubs a JSON document value by value: every string is
 // scrubbed as text, a string field whose name looks secret is redacted, so
-// is every string of an object or list under one (but for refFields),
-// and so is the value of a {"name": …, "value": …} pair (an environment
+// is every string of an object or list under one (but for refFields, and
+// the settings under one that HoldsSettings), and so is the value of a {"name": …, "value": …} pair (an environment
 // variable) whose name does, and the argument after a flag that does. A
 // string that is itself JSON, such as a last-applied annotation, is
 // scrubbed the same way. Invalid JSON is scrubbed as text.
@@ -576,7 +618,7 @@ func JSON(b []byte) []byte {
 	if err := jsonUnmarshal(b, &v); err != nil {
 		return []byte(Text(string(b)))
 	}
-	v = scrubValue(v, "", false)
+	v = scrubValue(v, "", inNone)
 	out, err := jsonMarshal(v)
 	if err != nil {
 		return []byte(Text(string(b)))
@@ -599,21 +641,27 @@ func YAML(b []byte) []byte {
 	return out
 }
 
-// scrubValue scrubs a value found under field. under says that an object
-// above it is under a secret-named field, so that every string goes but
-// those of refFields.
-func scrubValue(v any, field string, under bool) any {
+// What an object above a value says of it.
+const (
+	inNone     = iota
+	inSettings // one is under a name that HoldsSettings: every string goes but those of refFields and Setting
+	inSecret   // one is under another secret's name: every string goes but those of refFields
+)
+
+// scrubValue scrubs a value found under field, with what the objects
+// above it say of it.
+func scrubValue(v any, field string, in int) any {
 	secret := field != "" && SecretName(field) && !notSecretFields[field]
 	switch x := v.(type) {
 	case string:
-		if x != "" && (secret || under && !refFields[field] || authHeader(field)) {
+		if x != "" && (secret || in == inSecret && !refFields[field] || in == inSettings && !refFields[field] && !Setting(field)) {
 			return Redacted
 		}
 		return scrubString(x)
 	case []any:
 		scrubArgs(x)
 		for i := range x {
-			x[i] = scrubValue(x[i], field, under)
+			x[i] = scrubValue(x[i], field, in)
 		}
 		return x
 	case map[string]any:
@@ -622,19 +670,18 @@ func scrubValue(v any, field string, under bool) any {
 				x["value"] = Redacted
 			}
 		}
+		switch {
+		case secret && HoldsSettings(field):
+			in = max(in, inSettings)
+		case secret:
+			in = inSecret
+		}
 		for k, e := range x {
-			x[k] = scrubValue(e, k, under || secret)
+			x[k] = scrubValue(e, k, in)
 		}
 		return x
 	}
 	return v
-}
-
-// authHeader says whether a field is an Authorization header, whose
-// value is a credential: not a secret's name (SecretName), since the
-// kubelet's authorization settings are none.
-func authHeader(field string) bool {
-	return strings.EqualFold(field, "authorization") || strings.EqualFold(field, "proxy-authorization")
 }
 
 // scrubString scrubs a string, value by value when it is itself JSON.
@@ -642,7 +689,7 @@ func scrubString(s string) string {
 	if t := strings.TrimSpace(s); len(t) > 1 && (t[0] == '{' || t[0] == '[') && json.Valid([]byte(t)) {
 		var v any
 		if jsonUnmarshal([]byte(t), &v) == nil {
-			if out, err := jsonMarshal(scrubValue(v, "", false)); err == nil {
+			if out, err := jsonMarshal(scrubValue(v, "", inNone)); err == nil {
 				return string(out)
 			}
 		}
@@ -674,7 +721,7 @@ func scrubArgs(list []any) {
 			continue
 		}
 		switch {
-		case secretFlag.MatchString(s):
+		case secretFlag.MatchString(s) && SecretName(s):
 			list[i+1] = Redacted
 		case userFlag.MatchString(s):
 			if u, _, ok := strings.Cut(next, ":"); ok {
