@@ -81,6 +81,10 @@
       "item": false,
       "search": false
     },
+    "options": {
+      "item": false,
+      "search": false
+    },
     "issues": {
       "item": false,
       "search": false

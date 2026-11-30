@@ -866,6 +866,8 @@ export const ADMIN_VIEW_PAGES: Record<string, AdminViewPage> = {
   // --- Administration › Settings › Repositories (0.12.1, RP-01): applications is its old name.
   repositories: { label: 'Administration › Settings › Repositories', area: 'settings', access: 'super', hash: settings('repositories') },
   applications: { label: 'Administration › Settings › Repositories', area: 'settings', access: 'super', hash: settings('repositories') },
+  // --- Administration › Settings › All options (0.14.0, owner-41) ---
+  options: { label: 'Administration › Settings › All options', area: 'settings', access: 'super', hash: settings('options') },
   sla: { label: 'Administration › AI › SLA', area: 'ai', access: 'super', hash: ai('sla') },
   issues: { label: 'Administration › AI › Issues', area: 'ai', access: 'super', hash: ai('issues') },
   'case-settings': { label: 'Administration › AI › Cases', area: 'ai', access: 'super', hash: ai('cases') },

@@ -5,6 +5,7 @@ import { DEFAULT_TIME_FORMAT, fmtClock, fmtTs, setTimeFormat, type TimeFormat } 
 import { adminHref, aiHref, navigate, settingsHref, type AIPage, type Route, type SettingsPage } from '../lib/router'
 import { followUp } from '../lib/uiControl'
 import { fetchIssueSettings, saveIssueSettings } from '../api/issues'
+import { AllOptions } from './AllOptions' // Every option (0.14.0, owner-41)
 import { IssueSettings } from './IssueSettings'
 import { SLASettings } from './SLASettings'
 import { CasesSettings } from './CasesSettings' // One flow for findings and cases (Phase 12, wave 6)
@@ -87,6 +88,8 @@ const AREAS: Record<Area, { nav: string; groups: { label?: string; sections: Sec
           // --- Repositories (0.12.1, RP-01): Settings › Applications before;
           // its old address leads here.
           { id: 'repositories', label: 'Repositories', hint: 'Git, Helm and OCI repositories applications and sources come from' },
+          // --- Every option of the console (0.14.0, owner-41): last, after their own pages.
+          { id: 'options', label: 'All options', hint: 'Every option, its default, who changed it' },
         ],
       },
     ],
@@ -126,7 +129,7 @@ interface Props {
  * SuperAdmins: AI has the agents' Providers, Agents, Limits and Knowledge
  * and AIOps' SLA, Issues, Cases and Jobs; Credentials is one page;
  * Settings has Getting started, General (the refresh rate, kept on the
- * server, times, alerts, email), Watson and Repositories. Each page has
+ * server, times, alerts, email), Watson, Repositories and All options. Each page has
  * one Save, and leaving one with changes asks first. The theme is
  * personal and lives in the account menu. The frame, with Back and
  * Escape, is the Administration area's.
@@ -229,6 +232,7 @@ export function SettingsPanel({ route, settings, refreshedAt, onToast }: Props) 
           {section === 'knowledge' && <KnowledgeSection onToast={onToast} focus={route.path[2]} />}
           {section === 'watson' && <WatsonSettings open />}
           {section === 'repositories' && <HelmReposSettings onToast={onToast} />}
+          {section === 'options' && <AllOptions />}
           {section === 'issues' && <IssueSettings open />}
           {section === 'jobs' && <JobsSettings />}
           {section === 'sla' && <SLASettings />}

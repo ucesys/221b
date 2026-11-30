@@ -55,6 +55,13 @@ func (w *wiring) syncTimeout() func(ctx context.Context) time.Duration {
 // save path. The shared settings' are added by the API, which audits them.
 func (w *wiring) addOptions(backups *backup.Scheduler) {
 	reg := w.options()
+	reg.SetItems("clusters", func(context.Context) []options.ChoiceOf {
+		var out []options.ChoiceOf
+		for _, c := range w.manager.List() {
+			out = append(out, options.ChoiceOf{Value: c.ID, Label: c.Name})
+		}
+		return out
+	})
 	if w.mailSvc != nil {
 		reg.Add(mail.OptionGroup, w.mailSvc.SaveOptions, mail.ErrInvalid)
 	}
@@ -63,6 +70,13 @@ func (w *wiring) addOptions(backups *backup.Scheduler) {
 		reg.Add(cards.OptionGroup, w.cardStore.SaveOptions, cards.ErrInvalid)
 	}
 	if w.knowledgeSvc != nil {
+		reg.SetItems("embeddingProviders", func(ctx context.Context) []options.ChoiceOf {
+			out := []options.ChoiceOf{{Value: "", Label: "None"}}
+			for _, p := range w.knowledgeSvc.EmbeddingProviders(ctx) {
+				out = append(out, options.ChoiceOf{Value: p.ID, Label: p.Name})
+			}
+			return out
+		})
 		reg.Add(knowledge.OptionGroup, w.knowledgeSvc.SaveOptions, knowledge.ErrInvalid)
 	}
 	if w.issueSvc != nil {

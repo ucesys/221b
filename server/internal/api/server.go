@@ -515,6 +515,9 @@ func New(o Options) *Server {
 		s.handle("GET /api/v1/settings", "settings", s.getSettings)
 		s.handle("PUT /api/v1/settings", "settings-update", s.putSettings)
 		// --- Show costs (Phase 12, wave 6c, CF-40).
+		if s.opts.Options != nil {
+			s.optionsRoutes()
+		}
 		s.handle("GET /api/v1/settings/ui", "settings-ui", s.getUISettings)
 		s.handle("PUT /api/v1/settings/ui", "settings-ui-update", s.putUISettings)
 		s.handle("PUT /api/v1/fleets", "fleets-update", s.putFleets)

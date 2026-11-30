@@ -375,9 +375,9 @@ export type AIPage = 'providers' | 'agents' | 'limits' | 'knowledge' | 'sla' | '
 export const AI_PAGES: AIPage[] = ['providers', 'agents', 'limits', 'knowledge', 'sla', 'issues', 'cases', 'jobs']
 
 /** Administration › Settings' pages, in order. */
-export type SettingsPage = 'start' | 'general' | 'watson' | 'repositories'
+export type SettingsPage = 'start' | 'general' | 'watson' | 'repositories' | 'options'
 
-export const SETTINGS_PAGES: SettingsPage[] = ['start', 'general', 'watson', 'repositories']
+export const SETTINGS_PAGES: SettingsPage[] = ['start', 'general', 'watson', 'repositories', 'options']
 
 /**
  * An Administration address's path as it is now (CU-19): the addresses of

@@ -74,6 +74,10 @@ The hardening release: fixes from the code reviews of November 24 and 25 across 
 - **The ConfigMaps' sizes**: the metric `b221_configmap_bytes`, the limits kept for each key of the ConfigMaps of before, and the stores that read them (`kv.Routed`, `kv.Limited`, the cases' ConfigMap objects).
 - **The simulator's ConfigMaps of before**: `221b-sim` no longer serves the ConfigMaps of a release before 0.13 or its sample cases in them (`-settings-configmap`, `-seed-cases`). For development and the browser tests the console writes the sample cases into a database that holds none when given the new flag `-seed-sample-cases` (`SEED_SAMPLE_CASES`), which the Makefile's `dev-sim`, `e2e-sim` and `screenshots` pass and the chart never sets.
 
+### Added
+
+- **All options, a page of every option** (DB-103, owner-41): Administration › Settings › *All options*, for SuperAdmins, lists every option with its value, its default and who last changed it, with a search and *Changed only*. Each can be changed there and reset to its default, with the checks, the audit record and the effects of its own page. Options that depend on each other are saved and reset together. A save over somebody else's is refused and offers Reload. Passwords, keys and Helm values are not options.
+
 ### Changed
 
 - **No release from 0.14.0 on supports going back to an earlier one** (owner-32). The check for records from before 0.13 now runs before the first schema step, so a start that refuses has changed nothing in the database, and stopping that upgrade with `helm rollback` is safe. The rollback steps are gone from the docs, the upgrade test and the database image's check.

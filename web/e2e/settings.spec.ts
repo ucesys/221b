@@ -78,7 +78,7 @@ test('Administration has seven tabs, AI has the agents’ and AIOps’ pages, an
   await expect(page.locator('[data-testid=settings-section]')).toHaveCount(8)
   await expect(page.locator('[data-testid=settings-section][data-section=providers]')).toHaveAttribute('aria-current', 'page')
   await page.locator('[data-admin-page=settings]').click()
-  await expect(page.locator('[data-testid=settings-section]')).toHaveCount(4)
+  await expect(page.locator('[data-testid=settings-section]')).toHaveCount(5)
   for (const [old, now] of <[string, string][]>[
     ['#/admin/roles', '#/admin/auth/roles'],
     ['#/admin/users', '#/admin/auth/users'],

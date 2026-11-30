@@ -43,7 +43,7 @@ describe('Settings (0.12.1)', () => {
 
   it('lists Settings’ own pages, and no Email, Credentials or AI page among them (CU-18)', () => {
     render(<SettingsPanel route={parseHash('#/admin/settings')} settings={settings} refreshedAt={null} />)
-    expect(screen.getAllByTestId('settings-section').map((a) => a.getAttribute('data-section'))).toEqual(['start', 'general', 'watson', 'repositories'])
+    expect(screen.getAllByTestId('settings-section').map((a) => a.getAttribute('data-section'))).toEqual(['start', 'general', 'watson', 'repositories', 'options'])
     expect(screen.getByRole('navigation', { name: 'Settings pages' })).toBeTruthy()
   })
 

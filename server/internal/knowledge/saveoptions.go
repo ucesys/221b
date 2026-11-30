@@ -33,3 +33,12 @@ func (s *Service) SaveOptions(ctx context.Context, by options.Author, e options.
 	}
 	return err
 }
+
+// EmbeddingProviders are the providers an embedding model may be on; none
+// when this console has none to choose.
+func (s *Service) EmbeddingProviders(ctx context.Context) []EmbeddingProvider {
+	if s.o.Embedder == nil {
+		return nil
+	}
+	return s.o.Embedder.Providers(ctx)
+}

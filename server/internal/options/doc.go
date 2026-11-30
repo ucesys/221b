@@ -284,6 +284,16 @@ func Patch[T any](g *Group, cur T, e Edit) (T, error) {
 			return next, err
 		}
 	}
+	// The others of its set that the document leaves out where they are the
+	// default: a clock chosen has its date too.
+	s, _ := g.Set(e.Set)
+	for _, o := range s.Options {
+		if _, ok := get(t, strings.Split(o.Path, ".")); !ok && o.Sparse {
+			if err := put(o.ID, o.DefaultValue()); err != nil {
+				return next, err
+			}
+		}
+	}
 	b, err := json.Marshal(t)
 	if err != nil {
 		return next, err
