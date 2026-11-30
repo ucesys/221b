@@ -37,7 +37,7 @@ type Standing struct {
 	// Clusters are the clusters it covers, never a production one.
 	Clusters []string `json:"clusters"`
 	// Actions are what each of a card's actions must be: a console
-	// action's kind ("host.label"), or the start of a kubectl or helm
+	// action's kind ("fleet.update"), or the start of a kubectl or helm
 	// command of at least two words ("kubectl rollout restart").
 	Actions []string `json:"actions"`
 	// Namespaces limits kubectl and helm commands to these; empty is any.
