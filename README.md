@@ -3,6 +3,7 @@
 [![GitHub stars](https://img.shields.io/github/stars/ucesys/221b?style=social)](https://github.com/ucesys/221b/stargazers)
 [![Latest release](https://img.shields.io/github/v/tag/ucesys/221b?sort=semver&label=release)](https://github.com/ucesys/221b/releases)
 [![License](https://img.shields.io/github/license/ucesys/221b)](LICENSE)
+
 If this saves you time, please star the repo. It helps others find it.
 
 A console for Kubernetes clusters with two assistants built in:
