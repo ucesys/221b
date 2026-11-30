@@ -352,12 +352,15 @@ type watsonItem struct {
 	Rev       int           `json:"rev"`
 	// Session is a toolbox card's request and, once open, its session.
 	Session *watson.SessionCard `json:"session,omitempty"`
+	// Action is a card of Watson's own kinds (owner-45): what is asked for,
+	// never a value it holds.
+	Action *watson.ActionCard `json:"action,omitempty"`
 }
 
 func (s *Server) watsonView(it watson.Item, who watson.Who, c watson.Cluster, lines []watson.Line, start int) watsonItem {
 	v := watsonItem{ID: it.ID, Command: it.Line, Kind: map[bool]string{true: "change", false: "read"}[it.Change], From: it.From, Why: it.Why, Status: it.Status,
 		By: it.Requester.Name, Mine: it.Requester.Session == who.Session || (who.User != "" && it.Requester.User == who.User),
-		Created: it.Created, Plan: it.Plan, Exit: it.Exit, Reason: it.Reason, Rule: it.Rule, Lines: lines, LineStart: start, Rev: it.Rev, Session: it.Session}
+		Created: it.Created, Plan: it.Plan, Exit: it.Exit, Reason: it.Reason, Rule: it.Rule, Lines: lines, LineStart: start, Rev: it.Rev, Session: it.Session, Action: it.Action}
 	if !it.Expires.IsZero() {
 		e := it.Expires
 		v.Expires = &e
@@ -381,6 +384,8 @@ func (s *Server) watsonView(it watson.Item, who watson.Who, c watson.Cluster, li
 				// A session opens as the requester, so its second person
 				// is a SuperAdmin (TB-07, TB-37).
 				v.Waiting = "Waiting for another SuperAdmin: a session on " + c.Name + " needs one to approve it."
+			} else if it.Action != nil && it.Action.Needs == watson.NeedsSuperAdmin {
+				v.Waiting = "Waiting for another SuperAdmin: changes to " + c.Name + " need someone else's approval, and only a SuperAdmin gives this one."
 			} else {
 				v.Waiting = "Waiting for a second person: changes to " + c.Name + " need someone else's approval."
 			}

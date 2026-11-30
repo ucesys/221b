@@ -131,6 +131,8 @@ type Plan struct {
 	guards  []guard
 	// pin is what an install or upgrade card showed, which its run holds to.
 	pin *appPin
+	// what, state and of are ActionPlan's, of a card of Watson's own kinds.
+	what, state, of string
 }
 
 // SessionCard is what a toolbox session's card carries (TB-36): the tool,
@@ -183,7 +185,10 @@ type Item struct {
 	Rev int
 	// Session is set on a toolbox session's card (Phase 9).
 	Session *SessionCard
-	cancel  context.CancelFunc
+	// Action is set on a card of Watson's own kinds (owner-45). The values
+	// such a card may hold are never on it (Service.held).
+	Action *ActionCard
+	cancel context.CancelFunc
 	// stoppedBy is who pressed Stop on it; nil when the console stopped it.
 	stoppedBy *Who
 	// ended says the end hook heard of it (Phase 12).
@@ -247,6 +252,12 @@ type Options struct {
 	// approved under a standing approval. Nil keeps the cluster as the
 	// request saw it.
 	Rules func(id string) (Cluster, bool)
+	// Leads says whether this replica leads: only then does a card hold
+	// values. Nil always does.
+	Leads func() bool
+	// CardMinutes is how long a card that holds values is good for
+	// (CardMinutesOption); nil is the default.
+	CardMinutes func() int
 }
 
 // Service keeps the commands.
@@ -259,6 +270,10 @@ type Service struct {
 	items  map[string]*Item
 	queues map[string]*runQueue
 	subs   map[*Sub]struct{}
+	// held is what the cards that wait hold, by card: in memory alone, and
+	// in nothing that is copied, streamed, answered or saved.
+	held    map[string]*heldValues
+	actions ActionHooks
 	// draining says the console is stopping: nothing more starts. workers
 	// counts the goroutines that run the queues.
 	draining bool
@@ -312,7 +327,7 @@ func New(o Options) *Service {
 	if o.Run == nil {
 		o.Run = Exec
 	}
-	return &Service{opts: o, items: map[string]*Item{}, queues: map[string]*runQueue{}, subs: map[*Sub]struct{}{}}
+	return &Service{opts: o, items: map[string]*Item{}, queues: map[string]*runQueue{}, subs: map[*Sub]struct{}{}, held: map[string]*heldValues{}}
 }
 
 // Exec runs a parsed command against a target: kubectl or helm.
@@ -356,6 +371,10 @@ func (s *Service) changedLocked(it *Item) {
 	it.Rev++
 	if !it.ended && finished(it.Status) {
 		it.ended = true
+		if s.dropLocked(it.ID) {
+			// Whatever ended it, it runs no more: what it held is cleared.
+			it.Reason = strings.TrimSpace(it.Reason + " " + valuesGone)
+		}
 		s.endedLocked(it)
 	}
 	for sub := range s.subs {
@@ -391,8 +410,11 @@ func (s *Service) record(action string, it *Item, who Who, outcome, detail strin
 func quote(s string) string { return fmt.Sprintf("%q", s) }
 
 func (it *Item) cmdName() string {
-	if it.cmd != nil {
+	switch {
+	case it.cmd != nil:
 		return it.cmd.Name()
+	case it.Action != nil:
+		return it.Action.Kind
 	}
 	return "watson"
 }
@@ -479,50 +501,6 @@ func (s *Service) submitOne(ctx context.Context, cl Cluster, who Who, line, from
 		s.enqueueLocked(cl, it, who)
 		s.mu.Unlock()
 	}
-	return it
-}
-
-// SubmitAction runs a fixed change a person chose from a Tools menu:
-// cordon, uncordon, drain, delete a pod (TB-03). The menu wrote the line,
-// not a model, so the person's click is the approval and the card runs at
-// once, as them; where the two-person rule applies it waits for a second
-// person like any other change.
-func (s *Service) SubmitAction(cl Cluster, who Who, line, from string) *Item {
-	now := s.opts.Now()
-	it := &Item{ID: newID(), Cluster: cl.ID, Line: strings.TrimSpace(line), From: from, Requester: who, Created: now, Exit: -1}
-	c, err := Parse(line)
-	if err != nil || !c.Change {
-		it.Status, it.Reason, it.Rule = StatusRefused, "not a change the Tools menu makes", "invalid"
-		if err != nil {
-			it.Reason = err.Error()
-		}
-		s.add(it)
-		s.record(ActionRefuse, it, who, audit.OutcomeDenied, "rule="+quote(it.Rule)+" reason="+quote(it.Reason))
-		return it
-	}
-	it.cmd, it.Line, it.Change = c, c.Line, true
-	s.record(ActionCommand, it, who, audit.OutcomeOK, "kind=change from="+quote(from))
-	if r := s.refusalFor(cl, who, nil, false, false); r != nil {
-		it.Status, it.Reason, it.Rule = StatusRefused, r.Message, r.Rule
-		s.add(it)
-		s.record(ActionRefuse, it, who, audit.OutcomeDenied, "rule="+quote(r.Rule)+" reason="+quote(r.Message))
-		return it
-	}
-	it.Status = StatusPending
-	it.Expires = now.Add(s.opts.Lapse)
-	if s.opts.TwoPerson(cl) {
-		it.Plan = &Plan{}
-		s.add(it)
-		go s.plan(cl, it.ID)
-		return it
-	}
-	s.add(it)
-	s.mu.Lock()
-	w := who
-	it.Approver, it.Approved = &w, now
-	s.record(ActionApprove, it, who, audit.OutcomeOK, "requested_by="+quote(who.Name)+" approval=\"the person's own, from the Tools menu\"")
-	s.enqueueLocked(cl, it, who)
-	s.mu.Unlock()
 	return it
 }
 
@@ -950,6 +928,10 @@ func (s *Service) startSession(cl Cluster, it *Item, approver Who) {
 func (s *Service) add(it *Item) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.addLocked(it)
+}
+
+func (s *Service) addLocked(it *Item) {
 	if finished(it.Status) && it.Finished.IsZero() {
 		// Refused as it came: it ended then, and is kept as long as others.
 		it.Finished = it.Created
@@ -1082,7 +1064,8 @@ func (s *Service) itemLocked(id string) (*Item, error) {
 // Visible says whether a person sees a command on a cluster: their own,
 // and, where two people are needed, everyone's changes waiting for
 // approval; a session card waiting for its second person is shown to
-// SuperAdmins, the only people who may approve it (TB-07). A command is
+// SuperAdmins, the only people who may approve it (TB-07), and a card of
+// Watson's own kinds to those with the role to. A command is
 // only ever seen, approved, stopped or discarded on the cluster it was
 // planned for, so a card checked on one cluster never runs on another.
 func (s *Service) Visible(it *Item, who Who, cl Cluster) bool {
@@ -1098,7 +1081,7 @@ func (s *Service) Visible(it *Item, who Who, cl Cluster) bool {
 	if it.Approver != nil && it.Approver.Session == who.Session {
 		return true
 	}
-	return it.Change && it.Status == StatusPending && who.User != "" && s.needsTwo(cl, it) && (it.Session == nil || who.Admin)
+	return it.Change && it.Status == StatusPending && who.User != "" && s.needsTwo(cl, it) && (it.Session == nil || who.Admin) && roleRefusal(it.Action, who) == nil
 }
 
 // Approve approves a change (or runs a read): it checks the card still
@@ -1131,7 +1114,7 @@ func (s *Service) Approve(ctx context.Context, cl Cluster, who Who, id string) (
 		s.mu.Unlock()
 		return it, fmt.Errorf("%w: Watson is still working out what it changes", ErrState)
 	}
-	if r := s.refusalFor(cl, it.Requester, &who, it.Session != nil, it.Session != nil && it.Session.NeedsTwo); r != nil {
+	if r := s.refusalOf(cl, it, &who); r != nil {
 		s.mu.Unlock()
 		s.record(ActionRefuse, it, who, audit.OutcomeDenied, "rule="+quote(r.Rule)+" reason="+quote(r.Message))
 		return it, r
@@ -1146,6 +1129,11 @@ func (s *Service) Approve(ctx context.Context, cl Cluster, who Who, id string) (
 		s.lapseLocked(it, lapsedText(it))
 		s.mu.Unlock()
 		return it, fmt.Errorf("%w: %s", ErrState, it.Reason)
+	}
+	if it.Action != nil {
+		cp := *it
+		s.mu.Unlock()
+		return s.approveCard(ctx, cl, who, it, cp)
 	}
 	guards := it.Plan.guards
 	s.mu.Unlock()
@@ -1193,6 +1181,9 @@ func decidedText(it *Item) string {
 // lapsedText says a card's time is up, with how long it was good for: a
 // card waiting for a second person is good for longer (TB-38).
 func lapsedText(it *Item) string {
+	if it.Action != nil {
+		return fmt.Sprintf("The approval lapsed: this card was good for %s. Ask for it again for a fresh card.", minutes(it.Expires.Sub(it.Created)))
+	}
 	return fmt.Sprintf("The approval lapsed: this card was good for %s. Send the command again for a fresh card.", minutes(it.Expires.Sub(it.Created)))
 }
 
@@ -1251,6 +1242,8 @@ func (s *Service) Discard(cl Cluster, who Who, id string) (*Item, error) {
 func (s *Service) Edit(ctx context.Context, cl Cluster, who Who, id, line string) ([]*Item, error) {
 	if cur := s.Get(id); cur != nil && cur.Session != nil {
 		return nil, fmt.Errorf("%w: a session's card is changed in its dialog, not as text", ErrState)
+	} else if cur != nil && cur.Action != nil {
+		return nil, fmt.Errorf("%w: this card cannot be edited: discard it, and ask for the change again where you asked for it", ErrState)
 	}
 	it, err := s.Discard(cl, who, id)
 	if err != nil {
@@ -1420,6 +1413,9 @@ func (s *Service) stopQueuedLocked(it *Item) {
 func (s *Service) Drain(ctx context.Context, settle time.Duration) {
 	s.mu.Lock()
 	s.draining = true
+	s.mu.Unlock()
+	s.DropValues("The console stopped, so this card is gone.")
+	s.mu.Lock()
 	var queued []*Item
 	for _, it := range s.items {
 		if it.Status == StatusQueued {
@@ -1745,8 +1741,11 @@ func (s *Service) Watch(ctx context.Context, clusterOf func(id string) (Cluster,
 		type check struct {
 			it     *Item
 			guards []guard
+			// card is a copy of a card of Watson's own kinds.
+			card *Item
 		}
 		var checks []check
+		s.sweepLocked()
 		for _, it := range s.items {
 			if it.Status != StatusPending || !it.Change {
 				continue
@@ -1755,17 +1754,34 @@ func (s *Service) Watch(ctx context.Context, clusterOf func(id string) (Cluster,
 				s.lapseLocked(it, lapsedText(it))
 				continue
 			}
-			if it.Plan != nil && it.Plan.Ready && len(it.Plan.guards) > 0 {
-				checks = append(checks, check{it, it.Plan.guards})
+			switch {
+			case it.Action != nil:
+				cp := *it
+				if cp.Plan != nil && !cp.Plan.Ready {
+					// Worked out still: the person is looked at all the same.
+					cp.Plan = nil
+				}
+				checks = append(checks, check{it: it, card: &cp})
+			case it.Plan != nil && it.Plan.Ready && len(it.Plan.guards) > 0:
+				checks = append(checks, check{it: it, guards: it.Plan.guards})
 			}
 		}
 		s.mu.Unlock()
 		for _, c := range checks {
 			cl, ok := clusterOf(c.it.Cluster)
-			if !ok {
+			if !ok && c.card == nil {
 				continue
 			}
+			if !ok {
+				// Who asked is looked at wherever the cluster went.
+				cl = Cluster{ID: c.it.Cluster}
+			}
 			cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			if c.card != nil {
+				s.watchCard(cctx, cl, c.it, *c.card)
+				cancel()
+				continue
+			}
 			why, changed := checkGuards(cctx, s.consoleClients(cctx, cl), c.guards)
 			cancel()
 			if changed {

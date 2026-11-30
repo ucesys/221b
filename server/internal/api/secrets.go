@@ -20,6 +20,7 @@ import (
 	"github.com/ucesys/221b/server/internal/audit"
 	"github.com/ucesys/221b/server/internal/auth"
 	"github.com/ucesys/221b/server/internal/roles"
+	"github.com/ucesys/221b/server/internal/watson"
 )
 
 // Secret editing (Phase 10, SE-01 to SE-06). An Admin or a SuperAdmin may
@@ -50,10 +51,12 @@ func (s *Server) secretsRoutes() {
 // ActionNamespaceCreate records a namespace made from the console.
 const ActionNamespaceCreate = "namespace.create"
 
-// postNamespace makes a namespace, as the person (Phase 10, NS-01):
-// Kubernetes decides who may.
+// postNamespace asks Watson for a namespace (Phase 10, NS-01; a card since
+// 0.14.0, owner-45): it is made once its card is approved, as the person
+// who approves it, and Kubernetes decides.
 func (s *Server) postNamespace(w http.ResponseWriter, r *http.Request) {
-	if _, _, ok := s.lookup(w, r); !ok {
+	_, cl, ok := s.lookup(w, r)
+	if !ok {
 		return
 	}
 	var in struct {
@@ -76,18 +79,13 @@ func (s *Server) postNamespace(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	run, ok := s.writeConn(w, r, ActionNamespaceCreate, in.Name)
-	if !ok {
+	if cl.Object("namespaces", "", in.Name) != nil {
+		s.recordOn(r, audit.OutcomeFailed, ActionNamespaceCreate, in.Name, "reason=\"it is there already\"")
+		jsonError(w, http.StatusConflict, "there is a namespace "+in.Name+" already")
 		return
 	}
-	if err := run.cl.CreateNamespace(r.Context(), s.person(r), in.Name, in.Labels); err != nil {
-		s.recordOn(r, refusedOr(err), ActionNamespaceCreate, in.Name, "")
-		jsonError(w, kubeStatus(err), err.Error())
-		return
-	}
-	s.recordOn(r, audit.OutcomeOK, ActionNamespaceCreate, in.Name, "labels="+strconv.Itoa(len(in.Labels)))
-	run.expectWrite()
-	w.WriteHeader(http.StatusCreated)
+	s.askCard(w, r, watson.ActionCard{Kind: watson.KindNamespaceCreate, Summary: "create namespace " + in.Name,
+		Request: watson.NamespaceRequest{Name: in.Name, Labels: in.Labels}}, nil, "Namespaces")
 }
 
 // secretsConfig says what the person may do with Secrets here.

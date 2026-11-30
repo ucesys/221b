@@ -15,6 +15,7 @@ import (
 	"github.com/ucesys/221b/server/internal/knowledge"
 	"github.com/ucesys/221b/server/internal/mail"
 	"github.com/ucesys/221b/server/internal/options"
+	"github.com/ucesys/221b/server/internal/watson"
 )
 
 // The console's options (owner-39): every group of them, each with the
@@ -48,6 +49,27 @@ func (w *wiring) syncTimeout() func(ctx context.Context) time.Duration {
 		}
 		last.Store(int64(n))
 		return time.Duration(n) * time.Minute
+	}
+}
+
+// cardMinutes adds the options of Watson's cards, and gives how long one
+// that holds values is good for, read from the database as each is made.
+// One that cannot be read is the last one read here, or the default.
+func (w *wiring) cardMinutes(ctx context.Context) func() int {
+	reg := w.options()
+	reg.Add(watson.OptionGroup, nil)
+	var last atomic.Int64
+	last.Store(watson.DefaultCardMinutes)
+	return func() int {
+		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		n, err := reg.Int(rctx, watson.CardMinutesOption)
+		if err != nil {
+			w.dbLog().Warn("how long a card that holds values is good for cannot be read; the last one read is used", "minutes", last.Load(), "err", err)
+			return int(last.Load())
+		}
+		last.Store(int64(n))
+		return n
 	}
 }
 

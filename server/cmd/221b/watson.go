@@ -29,6 +29,16 @@ func (w *wiring) wireWatson(ctx context.Context) {
 		ApproveAllMax: func(c watson.Cluster) time.Duration {
 			return time.Duration(w.shared.Current().WatsonOrDefault().ApproveAllMinutes) * time.Minute
 		},
+		// Cards that hold a Secret's values or a host's credential
+		// (owner-45): in the leader's memory alone, for as long as the
+		// option says.
+		Leads:       w.elector.IsLeader,
+		CardMinutes: w.cardMinutes(ctx),
+	})
+	w.activity.OnChange(func(active bool) {
+		if !active {
+			watsonSvc.StandDown("This replica stopped leading, so this card is gone.")
+		}
 	})
 	go watsonSvc.Watch(ctx, func(id string) (watson.Cluster, bool) {
 		sum, ok := w.manager.Summary(id)

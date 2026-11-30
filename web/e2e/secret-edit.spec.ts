@@ -1,6 +1,7 @@
 // Secret editing (Phase 10, SE-02 to SE-05): an Admin replaces a key blind
 // and makes a Secret, written as them; with secrets.reveal off (the
 // default here) no value comes back, and the planted value stays planted.
+import { approveCard, askedCard } from './cards'
 import { cluster, inKind, PLANTED } from './cluster'
 import { expect, test } from './test'
 
@@ -67,7 +68,7 @@ test('New Secret… makes a Secret with its keys (SE-05)', async ({ page, reques
   }
 })
 
-test('New namespace… makes a namespace and opens it (NS-01)', async ({ page, request }) => {
+test('New namespace… asks Watson, which makes it once its card is approved (NS-01, owner-45)', async ({ page, request }) => {
   test.skip(inKind, 'the simulator serves namespace writes')
   await page.goto('/#/namespaces')
   await expect(page.getByTestId('cluster-state')).toHaveText('Connected')
@@ -78,7 +79,14 @@ test('New namespace… makes a namespace and opens it (NS-01)', async ({ page, r
   await dlg.getByTestId('namespace-create').click()
   await expect(dlg).toHaveCount(0)
   try {
-    await expect(page).toHaveURL(/#\/namespaces\/e2e-made-ns/)
+    // Sherlock may be off here: the card shows in Watson all the same, and
+    // nothing is made before it is approved.
+    const card = askedCard(page, 'create namespace e2e-made-ns')
+    await expect(card.getByTestId('watson-approve')).toBeEnabled({ timeout: 30_000 })
+    await expect(card.getByTestId('watson-dryrun')).toContainText('created (server dry run)')
+    await expect(card.getByTestId('watson-edit')).toHaveCount(0)
+    expect((await request.get(`${SIM}/api/v1/namespaces/e2e-made-ns`)).status()).toBe(404)
+    await approveCard(page, 'create namespace e2e-made-ns')
     // The simulator pushes no watch event for this write; the object is there.
     const made = await request.get(`${SIM}/api/v1/namespaces/e2e-made-ns`)
     expect(made.status()).toBe(200)
@@ -93,7 +101,7 @@ test('New namespace… makes a namespace and opens it (NS-01)', async ({ page, r
 test('Delete namespace… hands the deletion to Watson, approved there (NS-02)', async ({ page, request }) => {
   test.skip(inKind, 'the simulator serves namespace writes')
   await page.request.put('/api/v1/sherlock/config', { data: { clusters: { local: true }, model: 'claude-opus-5-5', dailyUSD: 20, monthlyUSD: 200 }, headers: SAME })
-  const made = await request.post('/api/v1/namespaces', { data: { name: 'e2e-doomed' }, headers: SAME })
+  const made = await request.post(`${SIM}/api/v1/namespaces`, { data: { apiVersion: 'v1', kind: 'Namespace', metadata: { name: 'e2e-doomed' } } })
   expect([201, 409]).toContain(made.status())
   try {
     await page.goto('/#/namespaces/e2e-doomed')

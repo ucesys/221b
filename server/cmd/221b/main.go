@@ -417,6 +417,9 @@ func serve(parent context.Context, args []string, h *hooks) error {
 		stop()
 	}
 	log.Info("shutting down")
+	// What cards hold in memory goes first, not once the requests under way
+	// are done (owner-45).
+	w.watsonSvc.DropValues("The console stopped, so this card is gone.")
 	workCtx, cancelWork := context.WithTimeout(context.Background(), workWithin(cfg.TerminationGrace))
 	defer cancelWork()
 	shutdownCtx, cancel := context.WithTimeout(workCtx, 10*time.Second)

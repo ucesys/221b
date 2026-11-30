@@ -3,9 +3,11 @@ import { createPortal } from 'react-dom'
 import { createNamespace } from '../api/secrets'
 import { trapTab } from '../lib/focus'
 import { layer } from '../lib/layer'
+import { useWatsonApi } from './Watson'
 
-/** Makes a namespace (Phase 10, NS-01): a name and optional labels, written as the person. */
-export function NamespaceDialog({ onClose, onDone }: { onClose: () => void; onDone: (name: string) => void }) {
+/** Asks Watson for a namespace (Phase 10, NS-01; owner-45): a name and optional labels. It is made once its card is approved. */
+export function NamespaceDialog({ onClose }: { onClose: () => void; onDone?: (name: string) => void }) {
+  const watson = useWatsonApi()
   const [name, setName] = useState('')
   const [labels, setLabels] = useState('')
   const [busy, setBusy] = useState(false)
@@ -29,9 +31,10 @@ export function NamespaceDialog({ onClose, onDone }: { onClose: () => void; onDo
     setBusy(true)
     setError('')
     createNamespace(name.trim(), map)
-      .then(() => {
+      .then((it) => {
         setBusy(false)
-        onDone(name.trim())
+        onClose()
+        watson.asked?.(it)
       })
       .catch((e: unknown) => {
         setBusy(false)
@@ -87,14 +90,14 @@ export function NamespaceDialog({ onClose, onDone }: { onClose: () => void; onDo
           </p>
         )}
         <p className="rk-hint" style={{ margin: 0 }}>
-          Written as you: Kubernetes decides whether you may create namespaces.
+          This asks Watson. The card there shows the namespace and a server dry run; it is created once someone approves the card, as that person, and Kubernetes decides.
         </p>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
           <button className="rk-btn" onClick={onClose} disabled={busy}>
             Cancel
           </button>
           <button className="rk-btn" data-on="true" onClick={submit} disabled={busy || !name.trim()} aria-busy={busy} data-testid="namespace-create">
-            {busy ? 'Creating…' : 'Create'}
+            {busy ? 'Sending…' : 'Send to Watson'}
           </button>
         </div>
       </div>

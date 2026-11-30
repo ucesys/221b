@@ -87,8 +87,9 @@ type Cluster interface {
 	GetSecret(ctx context.Context, p kube.Person, namespace, name string) (*corev1.Secret, error)
 	UpdateSecret(ctx context.Context, p kube.Person, sec *corev1.Secret) (*corev1.Secret, error)
 	CreateSecret(ctx context.Context, p kube.Person, sec *corev1.Secret) (*corev1.Secret, error)
-	// CreateNamespace makes a namespace, as the person (Phase 10).
-	CreateNamespace(ctx context.Context, p kube.Person, name string, labels map[string]string) error
+	// CreateNamespace makes a namespace, as the person (Phase 10), or asks
+	// what Kubernetes would say (dry).
+	CreateNamespace(ctx context.Context, p kube.Person, name string, labels map[string]string, dry bool) error
 }
 
 // Settings reads and changes the shared settings; *settings.Service
@@ -580,6 +581,7 @@ func New(o Options) *Server {
 		o.Watson.SetReread(s.rereadWho)
 		o.Watson.SetAppAccess(s.watsonAppAccess)
 		o.Watson.SetRules(s.watsonRules)
+		o.Watson.SetActionHooks(s.actionHooks())
 	}
 	if o.Automation != nil && o.AutomationStore != nil {
 		s.automationRoutes()

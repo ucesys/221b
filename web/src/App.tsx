@@ -32,7 +32,7 @@ import { accessBadge } from './lib/rbac'
 import { findings as policyFindings, flagOf as policyFlag, modelOf as policyModel } from './lib/policies'
 import { apiPath, clusterHref, clusterPageHref, currentRoute, FIRST_TAB, HOME, href, LOCAL, navigate, TABS, isAutomationTab, useRoute, withParams, aiHref } from './lib/router'
 import { askSherlock, useSherlock } from './api/sherlock'
-import { sendToWatson, useWatson, WatsonError, type Send } from './api/watson'
+import { askedText, sendToWatson, useWatson, WatsonError, watsonShows, type Send, type WatsonItem } from './api/watson'
 import { canPopOut, clusterTroubleshootQuestion, focusPopup, onPop, opensHere, popOut, post, reviewQuestion, usePopped, WINDOW_VIEWS, type Pane } from './lib/sherlock'
 import { openTarget, SherlockContext, SherlockPane } from './components/Sherlock'
 import { Dock, PoppedOutFab, type DockMode } from './components/Dock'
@@ -254,7 +254,8 @@ function Shell() {
   const watsonOn = sherlockOn && !!watson.status?.available
   // Both leave the main window together, for one window of their own.
   const sherlockDocked = sherlockOn && !popped
-  const watsonDocked = watsonOn && !popped
+  // But for the cards the pages ask for, which are approved nowhere else.
+  const watsonDocked = watsonShows(sherlockOn, watson) && !popped
   // The Toolbox's sessions (Phase 9) are tabs in the dock: those of the
   // person, and others' they open from the list (TB-08, TB-09).
   const [dockTab, setDockTab] = useState('assistants')
@@ -359,6 +360,14 @@ function Shell() {
           if (away) focusPopup()
         })
         .catch((e: unknown) => setToast(e instanceof WatsonError ? e.message : String(e)))
+    },
+    asked: (it: WatsonItem, over?: boolean) => {
+      setToast(askedText(it))
+      if (popped) focusPopup()
+      else {
+        setDockTab('assistants')
+        setDock({ ...dock, mode: over ? 'max' : dock.mode === 'min' ? 'open' : dock.mode, pane: 'watson' })
+      }
     },
   }
   // --- Sherlock and Watson in Cases (Phase 12, IB-11 to IB-13) ---

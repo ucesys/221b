@@ -13,11 +13,12 @@ import {
   WatsonError,
   watsonSupports,
   type Send,
+  type WatsonAction,
   type WatsonItem,
   type WatsonLine,
   type WatsonState,
 } from '../api/watson'
-import { fmtClock } from '../lib/format'
+import { fmtClock, nWord } from '../lib/format'
 import { readJSON, writeJSON } from '../lib/storage'
 import { CopyIcon, WatsonIcon } from './Icons'
 import { CardAlert } from './WatsonAlert'
@@ -35,6 +36,8 @@ export interface WatsonApi {
   off?: WatsonOff
   /** Hands commands to Watson: changes get an approval card, reads run. */
   send: (command: string, o?: Send) => void
+  /** Shows the card a page just asked for (owner-45), and says where it is; over, above the drawer or dialog it was asked from. */
+  asked?: (it: WatsonItem, over?: boolean) => void
   /**
    * Watson beside a case in its drawer (CF-48), or a proposed change in
    * its drawer ('proposal', CF-61): Sherlock's commands offer Run in
@@ -167,10 +170,11 @@ function readTyped(): Typed[] {
  * of the person's in the pane (a Redeploy, an application's command, a
  * Sherlock suggestion approved; asked October 30, 2026), in the order
  * they were sent, each once, newest last, fifty at most. Toolbox cards
- * are sessions, not lines to type again.
+ * are sessions, and a page's own cards are no commands: not lines to type
+ * again.
  */
-export function mergeHistory(typed: Typed[], cards: { command: string; created: string; mine: boolean; session?: unknown }[]): string[] {
-  const all: Typed[] = [...typed, ...cards.filter((x) => x.mine && !x.session && x.command.trim()).map((x) => ({ cmd: x.command, at: x.created }))]
+export function mergeHistory(typed: Typed[], cards: { command: string; created: string; mine: boolean; session?: unknown; action?: unknown }[]): string[] {
+  const all: Typed[] = [...typed, ...cards.filter((x) => x.mine && !x.session && !x.action && x.command.trim()).map((x) => ({ cmd: x.command, at: x.created }))]
   all.sort((a, b) => a.at.localeCompare(b.at))
   const out: string[] = []
   for (const t of all) {
@@ -277,6 +281,18 @@ export function ApproveAll({ max, busy, give }: { max: number; busy: boolean; gi
   )
 }
 
+/** Whether Kubernetes tries such a card out first: SSH has no dry run. */
+const dryRuns = (a: WatsonAction) => a.kind !== 'facts.collect' && a.kind !== 'host.pair'
+
+/** What a card of Watson's own kinds does, in its tag (owner-45). */
+const ACTION_TAGS: Record<WatsonAction['kind'], string> = {
+  'namespace.create': 'Changes the cluster',
+  'secret.create': 'Changes the cluster',
+  'secret.update': 'Changes the cluster',
+  'facts.collect': 'Reads the nodes',
+  'host.pair': 'Pairs hosts',
+}
+
 /** An approval card (P6-04), or the Run card of a read that waits. */
 function Card({ it, cluster, now, onToast, standing }: CardProps) {
   const [editing, setEditing] = useState(false)
@@ -290,6 +306,8 @@ function Card({ it, cluster, now, onToast, standing }: CardProps) {
   const plan = it.plan
   // A Toolbox card (TB-36): it opens a session rather than running a line.
   const session = it.session
+  // A card a page asked for (owner-45): it is changed there, not here.
+  const action = it.action
   const ready = !change || (!!plan?.ready && !plan.dryRunning)
   const left = it.expires ? Date.parse(it.expires) - now : 0
   const act = async (f: () => Promise<unknown>) => {
@@ -312,13 +330,17 @@ function Card({ it, cluster, now, onToast, standing }: CardProps) {
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 8px' }}>
         <strong style={{ fontSize: 12, fontWeight: 600, color: change ? 'var(--term-warn)' : 'var(--term-fg)' }}>{change ? (it.mine ? 'Waiting for your approval' : `${it.by} asks for approval`) : 'Ready to run'}</strong>
         <span className="rk-ttag" data-k={session ? 'session' : change ? 'change' : 'read'}>
-          {session ? 'Opens a session' : change ? 'Changes the cluster' : 'Read-only'}
+          {session ? 'Opens a session' : action ? ACTION_TAGS[action.kind] : change ? 'Changes the cluster' : 'Read-only'}
         </span>
         <span style={{ fontSize: 11.5, color: 'var(--term-dim)' }}>From {it.from}</span>
         {change && it.expires && (
           <span
             style={{ fontSize: 11.5, color: left < 60_000 ? 'var(--term-warn)' : 'var(--term-dim)', marginLeft: 'auto' }}
-            title="An approval card is good for 10 minutes, and lapses sooner if the objects it acts on change."
+            title={
+              action?.holds
+                ? `A card that holds values is good for ${nWord(action.minutes ?? 30, 'minute', 'minutes')}, and lapses sooner if what it acts on changes, or if whoever asked signs out or may no longer ask.`
+                : 'An approval card is good for 10 minutes, 30 where a second person must approve, and lapses sooner if the objects it acts on change.'
+            }
             data-testid="watson-expiry"
           >
             lapses in {remaining(left)}
@@ -349,6 +371,11 @@ function Card({ it, cluster, now, onToast, standing }: CardProps) {
         <pre data-testid="watson-card-command">{it.command}</pre>
       )}
       {it.why && <p>{it.why}</p>}
+      {action?.holds && it.expires && (
+        <p style={{ marginTop: 6, color: 'var(--term-dim)' }} data-testid="watson-holds">
+          The values entered wait in the server’s memory alone, and nobody can see them. At {fmtClock(it.expires)} the card lapses and they are gone: they must then be entered again.
+        </p>
+      )}
       {change && plan && (
         <>
           {(plan.targets?.length ?? 0) > 0 && (
@@ -375,7 +402,7 @@ function Card({ it, cluster, now, onToast, standing }: CardProps) {
               <pre style={{ maxHeight: 260, overflow: 'auto', whiteSpace: 'pre' }}>{plan.object}</pre>
             </details>
           )}
-          {(plan.ready || plan.dryRunning) && (
+          {(plan.ready || plan.dryRunning) && !(action && !dryRuns(action) && !plan.dryRun?.length) && (
             <details className="rk-tdry" open={plan.dryRunExit !== 0 || (plan.dryRun?.length ?? 0) <= 6} data-testid="watson-dryrun">
               <summary>
                 {session && !plan.object ? 'Access review' : 'Server dry run'}
@@ -437,7 +464,7 @@ function Card({ it, cluster, now, onToast, standing }: CardProps) {
               ))}
             {it.mine && (
               <>
-                {!session && (
+                {!session && !action && (
                   <button className="rk-tbtn" onClick={() => setEditing(true)} disabled={busy} data-testid="watson-edit">
                     Edit
                   </button>
@@ -478,7 +505,7 @@ function Ran({ it, prompt, cluster, now, onToast, onAgain }: { it: WatsonItem; p
         <div className="rk-tstat" data-k="stop">
           <b>{it.status === 'refused' ? '✗' : '⏱'}</b>
           <span>{it.status === 'refused' ? `refused${it.rule ? ` · ${it.rule}` : ''} · nothing ran` : 'lapsed · nothing ran'}</span>
-          {it.status === 'lapsed' && it.mine && !it.session && (
+          {it.status === 'lapsed' && it.mine && !it.session && !it.action && (
             <button className="rk-tbtn" onClick={() => onAgain(it.command)} style={{ height: 22, padding: '0 8px', fontSize: 11.5 }} data-testid="watson-again">
               New card
             </button>

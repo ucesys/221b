@@ -61,8 +61,10 @@ type source struct {
 	deny     map[string]bool
 	// asked counts the access reviews made.
 	asked atomic.Int64
-	// readAs records who the live reads were made as.
+	// readAs records who the live reads were made as, and wrote who wrote
+	// what: no dry run is there.
 	readAs []kube.Person
+	wrote  []string
 	// restCfg is the cluster Watson talks to, when a test gives one.
 	restCfg *rest.Config
 }
@@ -83,6 +85,18 @@ func (s *source) readBy(p kube.Person) {
 	s.accessMu.Lock()
 	defer s.accessMu.Unlock()
 	s.readAs = append(s.readAs, p)
+}
+
+func (s *source) wroteAs(p kube.Person, what string) {
+	s.accessMu.Lock()
+	defer s.accessMu.Unlock()
+	s.wrote = append(s.wrote, p.User+": "+what)
+}
+
+func (s *source) writes() []string {
+	s.accessMu.Lock()
+	defer s.accessMu.Unlock()
+	return append([]string(nil), s.wrote...)
 }
 
 func (s *source) readers() []kube.Person {
@@ -163,13 +177,17 @@ func (s *source) CreateSecret(_ context.Context, p kube.Person, sec *corev1.Secr
 	return next.DeepCopy(), nil
 }
 
-func (s *source) CreateNamespace(_ context.Context, p kube.Person, name string, labels map[string]string) error {
+func (s *source) CreateNamespace(_ context.Context, p kube.Person, name string, labels map[string]string, dry bool) error {
 	if s.denied("namespaces", "") && !p.Nobody() {
 		return apierrors.NewForbidden(schema.GroupResource{Resource: "namespaces"}, name, errors.New("RBAC: no"))
 	}
 	if s.Object("namespaces", "", name) != nil {
 		return apierrors.NewAlreadyExists(schema.GroupResource{Resource: "namespaces"}, name)
 	}
+	if dry {
+		return nil
+	}
+	s.wroteAs(p, "namespace "+name)
 	s.Put(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels}})
 	return nil
 }
