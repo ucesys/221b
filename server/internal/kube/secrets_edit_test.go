@@ -1,11 +1,9 @@
 package kube
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,7 +13,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/rest"
-	"k8s.io/klog/v2"
 )
 
 // owner-45: a Secret is written as the person, over the version it carries
@@ -46,11 +43,9 @@ func TestASecretsWriteSaysNothingOfItsValues(t *testing.T) {
 		_, _ = w.Write(body)
 	}))
 	defer srv.Close()
-	var log bytes.Buffer
-	was := klog.Background()
-	klog.SetSlogLogger(slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	defer klog.SetLogger(was)
-	c, err := New(&rest.Config{Host: srv.URL}, Options{Name: "test"})
+	// In place of client-go's handler, which logs each warning.
+	log := &recorded{}
+	c, err := New(&rest.Config{Host: srv.URL, WarningHandlerWithContext: log}, Options{Name: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,8 +83,8 @@ func TestASecretsWriteSaysNothingOfItsValues(t *testing.T) {
 		}
 		mu.Unlock()
 	}
-	if strings.Contains(log.String(), value) {
-		t.Fatalf("the log has a value: %s", log.String())
+	if len(log.got) != 0 {
+		t.Fatalf("a Secret's warnings would be logged: %q", log.got)
 	}
 	mu.Lock()
 	asked, code = nil, http.StatusOK
@@ -102,7 +97,7 @@ func TestASecretsWriteSaysNothingOfItsValues(t *testing.T) {
 	if got := strings.Join(asked, "\n"); got != "POST /api/v1/namespaces All by ann\nPOST /api/v1/namespaces by ann" {
 		t.Errorf("a namespace: %s", got)
 	}
-	if !strings.Contains(log.String(), "a webhook saw") {
-		t.Fatalf("a warning on another request is not logged, so this test proves nothing: %q", log.String())
+	if len(log.got) != 2 || !strings.Contains(log.got[0], "a webhook saw") {
+		t.Fatalf("the warnings on other requests are not logged, so this test proves nothing: %q", log.got)
 	}
 }
