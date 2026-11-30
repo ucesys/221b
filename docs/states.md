@@ -118,7 +118,7 @@ it.
 stateDiagram-v2
     direction LR
     [*] --> Queued: an agent proposes it (a run, a case analysis, report triage)
-    Queued --> Queued: Check again re-plans it; one of two approvals given (production); an agent proposes the same change again (CF-110)
+    Queued --> Queued: Check again re-plans it; Work out the impact, when that waits for an address that is not set up (SEC-12); one of two approvals given (production); an agent proposes the same change again (CF-110)
     Queued --> Approved: Run in Watson, then the card's approval in Watson; on production, the second person's (CF-62)
     Approved --> Applied: Watson ran every action, each finished done
     Approved --> Failed: an action failed ("action 2 of 3 failed")

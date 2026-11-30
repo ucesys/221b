@@ -101,6 +101,7 @@ const (
 	ActionCardApprove    = "cards.approve"
 	ActionCardReject     = "cards.reject"
 	ActionCardRecheck    = "cards.recheck"
+	ActionCardImpact     = "cards.impact"
 	ActionCardExpire     = "cards.expire"
 	ActionCardApply      = "cards.apply"
 	ActionCardStanding   = "cards.standing"

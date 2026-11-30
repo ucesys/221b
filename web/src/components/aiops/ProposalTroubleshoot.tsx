@@ -10,7 +10,7 @@
 // card itself, approved there with the proposal's one approval (two people
 // on production), then run as the approver, here, from the proposal.
 import { useEffect, useRef, useState } from 'react'
-import { commandOf, inWords, secondText, stateText, type Proposal } from '../../api/cards'
+import { commandOf, impactWaits, inWords, secondText, stateText, type Proposal } from '../../api/cards'
 import type { CaseCommand } from '../../api/casework'
 import { askProposalSherlock, proposalFrom, proposalSherlockBase, stopProposalSherlock, useProposalSherlock } from '../../api/proposalSherlock'
 import { sendToWatson, useWatson, WatsonError } from '../../api/watson'
@@ -171,6 +171,7 @@ function ProposalCard({ p, onApprove, busy, error }: { p: Proposal; onApprove: (
   const waiting = p.state === 'queued'
   const got = p.approvals?.length ?? 0
   const completes = got + 1 >= p.needed
+  const waits = impactWaits(p)
   const second = secondText(p)
   const head = !waiting ? stateText(p) : p.canApprove ? 'Waiting for your approval' : second || 'Waiting for approval'
   return (
@@ -209,6 +210,11 @@ function ProposalCard({ p, onApprove, busy, error }: { p: Proposal; onApprove: (
           {second}: on production a change needs two people, and {p.approvals?.[0]?.by.name ?? 'someone'} approved it.
         </p>
       )}
+      {waits && (
+        <p style={{ marginTop: 6, color: 'var(--term-warn)' }} data-testid="proposal-card-waits">
+          {waits}
+        </p>
+      )}
       {waiting && !p.canApprove && p.cannot && (
         <p style={{ marginTop: 6, color: 'var(--term-warn)' }} data-testid="watson-waiting">
           {p.cannot}
@@ -225,8 +231,10 @@ function ProposalCard({ p, onApprove, busy, error }: { p: Proposal; onApprove: (
             className="rk-tbtn"
             data-primary="true"
             onClick={onApprove}
-            disabled={busy || !p.canApprove}
-            title={p.canApprove ? (completes ? 'Approves the proposed change: Watson checks it again, then runs it as you, here' : 'Approves the proposed change: it then waits for a second person') : p.cannot}
+            disabled={busy || !p.canApprove || !!waits}
+            title={
+              waits && p.canApprove ? waits : p.canApprove ? (completes ? 'Approves the proposed change: Watson checks it again, then runs it as you, here' : 'Approves the proposed change: it then waits for a second person') : p.cannot
+            }
             data-testid="proposal-approve"
           >
             {completes ? 'Approve and run' : 'Approve'}

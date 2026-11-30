@@ -298,7 +298,7 @@ func TestAFleetPlanSaysItsMembersKN30(t *testing.T) {
 	m.mu.Lock()
 	m.nodes = m.nodes[:3]
 	m.mu.Unlock()
-	card, err = w.st.Recheck(ctx, id, Person{Key: "pat", Name: "Pat"})
+	card, err = w.st.Recheck(ctx, id, Approver{Person: Person{Key: "pat", Name: "Pat"}}, true)
 	if err != nil || !card.Recheck.OK || len(card.Recheck.Warnings) != 1 || card.Recheck.Warnings[0] != "Action 2 (Create fleet Web): No node or host has its labels now: the fleet would be empty." {
 		t.Fatalf("the recheck: %+v %v", card.Recheck, err)
 	}

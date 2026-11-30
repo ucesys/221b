@@ -328,7 +328,7 @@ func TestApprovalRechecksTheConditionAndTheTarget(t *testing.T) {
 		t.Fatalf("a resolved alert: %v %+v", err, c.Recheck)
 	}
 	w.fire("pod:shop/web-7f9", true)
-	if c, err = w.st.Recheck(ctx, id, Person{Key: "pat", Name: "Pat"}); err != nil || !c.Recheck.OK || len(c.Recheck.Checked) != 2 {
+	if c, err = w.st.Recheck(ctx, id, Approver{Person: Person{Key: "pat", Name: "Pat"}}, true); err != nil || !c.Recheck.OK || len(c.Recheck.Checked) != 2 {
 		t.Fatalf("recheck: %v %+v", err, c.Recheck)
 	}
 	if _, err := w.st.Approve(ctx, id, person("pat"), "looks right"); err != nil {
@@ -654,7 +654,7 @@ func TestACardThisConsoleCannotRunIsRefusedCleanly(t *testing.T) {
 	w.st.Wait()
 	// The console restarts without that kind of action.
 	st := New(Options{Backend: w.backend, Now: w.clock.Now, Condition: func(context.Context, string, Condition) (bool, string, error) { return true, "", nil }})
-	c, err := st.Recheck(ctx, id, Person{Key: "sam", Name: "Sam"})
+	c, err := st.Recheck(ctx, id, Approver{Person: Person{Key: "sam", Name: "Sam"}}, true)
 	if err != nil || c.Recheck == nil || c.Recheck.OK || !strings.Contains(c.Recheck.Why, `does not run "kubectl"`) {
 		t.Fatalf("Check again: %v %+v", err, c.Recheck)
 	}

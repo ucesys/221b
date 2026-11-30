@@ -62,6 +62,8 @@ apps:
 
 With `apps.allowedHosts` set, a git source, a Helm repository or an OCI registry on any other host is refused when it is saved (an application's source, Administration › Settings › Repositories, a restored backup) and again when the console connects, each redirect included. An entry is a host name, or `*.domain` for any name under that domain (not the domain itself); either may end in `:port` to allow that port only.
 
+For an agent's proposal, a chart is fetched only from a source that is set up (owner-30): the application's saved source, or a repository of Administration › Settings › Repositories, by its whole address, and on no other host than the source's own and those `apps.allowedHosts` lists. Otherwise nothing is contacted: the proposal shows the address, and waits until someone who may approve it presses *Work out the impact*. A change a person asks for is fetched at once, as below.
+
 Fetching a chart takes the rights of managing applications. In Watson, `helm install` and `helm upgrade` with `--git` or a repository's chart, a dry run included, are for an Admin or SuperAdmin whom Kubernetes lets manage applications in the namespace, asked before anything is fetched.
 
 When a fetch fails on the way to the repository (the host refuses the connection or does not answer, its name does not resolve, TLS fails, or it answers an unexpected HTTP status), the person is told only that the repository could not be fetched; the cause is in the console's log (`a repository could not be fetched`). A refused token or credentials, and a repository that is not there, are said as such, so the source can be fixed.

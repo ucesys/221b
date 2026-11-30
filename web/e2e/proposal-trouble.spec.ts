@@ -158,3 +158,52 @@ test('a proposed change is troubleshot in its drawer, and approved in its Watson
     await expect.poll(async () => ((await api(page, 'GET', `/api/v1/aiops/cases/${id}`)).json as { fixCommands: string[] }).fixCommands, { timeout: 15_000 }).toEqual([command])
   }
 })
+
+test('an agent’s chart from an address that is not set up waits until its impact is worked out (owner-30)', async ({ page }) => {
+  const address = 'https://git.unknown.example/x/y'
+  const id = 'PC-990030'
+  const proposal = (plan: object, extra: object = {}) => ({
+    id,
+    agent: 'troubleshooter',
+    agentName: 'Troubleshooter',
+    source: { kind: 'alert', label: 'An alert' },
+    cluster: 'local',
+    clusterName: 'local',
+    title: 'Install shop',
+    actions: [{ kind: 'helm', args: { command: `helm install shop --git ${address} --ref main -n web` } }],
+    condition: { kind: 'none' },
+    expires: '2099-11-09T02:00:00Z',
+    state: 'queued',
+    created: '2026-11-30T02:00:00Z',
+    updated: '2026-11-30T02:00:00Z',
+    needed: 1,
+    plans: [{ summary: 'helm install shop', targets: ['release web/shop'], ...plan }],
+    canApprove: true,
+    ...extra,
+  })
+  let asked = 0
+  let worked = false
+  await page.route(`**/api/v1/aiops/proposals/${id}`, (route) =>
+    route.fulfill({ json: worked ? proposal({ impact: ['Installs chart shop 1.0.0.'], fingerprint: 'f1' }) : proposal({ unfetched: address, unread: 'its impact is not worked out yet' }) }),
+  )
+  await page.route(`**/api/v1/aiops/proposals/${id}/impact`, (route) => {
+    asked++
+    if (asked === 1) return route.fulfill({ status: 409, json: { error: 'The impact of action 1 could not be worked out: Watson could not fetch the chart.' } })
+    worked = true
+    return route.fulfill({ json: proposal({ impact: ['Installs chart shop 1.0.0.'], fingerprint: 'f1' }) })
+  })
+  await page.goto(`/#/aiops/inbox/proposal/${id}`)
+  const drawer = page.getByTestId('proposal-drawer')
+  await expect(drawer.getByTestId('proposal-unfetched')).toContainText(`that would contact ${address}, which is not set up in 221B`)
+  await expect(drawer.getByTestId('proposal-run-watson')).toBeDisabled()
+  // No chart: it says so, and waits on.
+  await drawer.getByTestId('proposal-work-out').click()
+  await expect(drawer.getByTestId('proposal-error')).toContainText('could not be worked out')
+  await expect(drawer.getByTestId('proposal-run-watson')).toBeDisabled()
+  // Worked out, it is approved as any other.
+  await drawer.getByTestId('proposal-work-out').click()
+  await expect(drawer.getByTestId('proposal-impact-waits')).toHaveCount(0)
+  await expect(drawer.getByTestId('proposal-unfetched')).toHaveCount(0)
+  await expect(drawer.getByTestId('proposal-run-watson')).toBeEnabled()
+  expect(asked).toBe(2)
+})

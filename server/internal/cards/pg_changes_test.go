@@ -434,7 +434,7 @@ func TestAChangeKeepsItsRowThroughItsLife(t *testing.T) {
 		t.Fatal(err)
 	}
 	talks("a command was logged")
-	if c, err := w.st.Recheck(ctx, id, pat); err != nil || c.Recheck == nil {
+	if c, err := w.st.Recheck(ctx, id, Approver{Person: pat}, true); err != nil || c.Recheck == nil {
 		t.Fatalf("recheck: %+v %v", c, err)
 	}
 	talks("a recheck")

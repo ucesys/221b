@@ -281,6 +281,10 @@ type Plan struct {
 	Fingerprint string   `json:"fingerprint,omitempty"`
 	// Unread says why Watson could not read the target then.
 	Unread string `json:"unread,omitempty"`
+	// Unfetched is the address that working out an agent's action would
+	// contact, when it is not set up in 221B, so it was not (owner-30):
+	// kept in Unread, and set for the page (Plan.Waits).
+	Unfetched string `json:"unfetched,omitempty"`
 	// Warning is what approving it would do that is likely not meant,
 	// though allowed: a fleet with no node now (KN-30). Check again says
 	// it too.

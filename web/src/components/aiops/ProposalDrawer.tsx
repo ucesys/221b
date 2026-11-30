@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { approveProposal, caseOf, fetchProposal, inWords, ProposalConflict, recheckProposal, rejectProposal, secondText, startedBy, stateText, stateTone, type Proposal } from '../../api/cards'
+import { approveProposal, caseOf, fetchProposal, impactWaits, inWords, ProposalConflict, recheckProposal, rejectProposal, secondText, startedBy, stateText, stateTone, workOutImpact, type Proposal } from '../../api/cards'
 import { actorFull, actorText } from '../../api/actor'
 import { useAIOpsItem } from '../../lib/aiopsItem'
 import { fmtTs } from '../../lib/format'
@@ -145,6 +145,22 @@ export function ProposalDrawer({ id, initial, onClose, onDecided, onToast }: { i
       setBusy(false)
     }
   }
+  const workOut = async () => {
+    setBusy(true)
+    setErr('')
+    try {
+      setP(await workOutImpact(p.id))
+    } catch (e) {
+      setErr(errText(e))
+      if (e instanceof ProposalConflict) {
+        // Someone decided it, or worked it out, first.
+        setP(e.proposal)
+        onDecided?.(e.proposal)
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
   const reject = async (reason: string) => {
     setBusy(true)
     setRejectErr('')
@@ -164,6 +180,7 @@ export function ProposalDrawer({ id, initial, onClose, onDecided, onToast }: { i
     }
   }
   const open = p.state === 'queued'
+  const waits = impactWaits(p)
   const second = secondText(p)
   const cond = conditionText(p)
   const evidence = p.evidence ?? []
@@ -221,8 +238,8 @@ export function ProposalDrawer({ id, initial, onClose, onDecided, onToast }: { i
             {/* Approve, renamed (CF-62): its commands go to the drawer's Watson, which asks for the approval. */}
             <RunInWatson
               onClick={() => setBring((n) => n + 1)}
-              disabled={busy || !p.canApprove}
-              title={p.canApprove ? 'Brings its commands to Watson beside it as one card. Watson asks for your approval there; that approval is the proposed change’s.' : p.cannot}
+              disabled={busy || !p.canApprove || !!waits}
+              title={waits && p.canApprove ? waits : p.canApprove ? 'Brings its commands to Watson beside it as one card. Watson asks for your approval there; that approval is the proposed change’s.' : p.cannot}
               testId="proposal-run-watson"
             />
           </div>
@@ -290,6 +307,23 @@ export function ProposalDrawer({ id, initial, onClose, onDecided, onToast }: { i
         </dl>
         {/* One line per step, under the heading its kind of step takes (CF-92). */}
         <ProposalSteps actions={p.actions} plans={p.plans} cluster={p.cluster} open={open} />
+        {waits && (
+          <div className="rk-callout" data-tone="warn" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 8 }} data-testid="proposal-impact-waits">
+            <strong>Its impact is not worked out yet</strong>
+            <span style={{ color: 'var(--fg2)', fontSize: 12.5 }}>
+              The agent named an address that is not set up in 221B. Nobody can approve the change before its impact is worked out, which contacts that address. Check that it is one you trust first.
+            </span>
+            <button
+              className="rk-btn"
+              onClick={() => void workOut()}
+              disabled={busy || !p.canApprove}
+              title={p.canApprove ? 'Contacts the address under the step, and works out what the change would do' : p.cannot}
+              data-testid="proposal-work-out"
+            >
+              {busy ? 'Working…' : 'Work out the impact'}
+            </button>
+          </div>
+        )}
         {open && (
           <div className="rk-callout" style={{ flexDirection: 'column', gap: 4, background: 'var(--surface2)' }} data-testid="proposal-checks">
             <strong>Checked again when you approve it in Watson</strong>

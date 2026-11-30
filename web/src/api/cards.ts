@@ -41,6 +41,9 @@ export interface CardPlan {
   impact?: string[]
   fingerprint?: string
   unread?: string
+  // unfetched is the address that working out its impact would contact,
+  // when it is not set up in 221B, so it was not (owner-30).
+  unfetched?: string
   // warning is what approving would do that is likely not meant: a fleet
   // with no node now (KN-30).
   warning?: string
@@ -229,6 +232,16 @@ export function conflictText(p: Proposal, server = ''): string {
   }
   return server ? localTimes(server) : 'It cannot be decided now.'
 }
+
+/**
+ * Why a waiting card cannot be approved yet, or "": its impact is not
+ * worked out, for that would contact an address that is not set up
+ * (owner-30).
+ */
+export const impactWaits = (p: Pick<Proposal, 'state' | 'plans'>): string => (p.state === 'queued' && p.plans.some((x) => x.unfetched) ? 'Its impact is not worked out yet: work it out before you approve it.' : '')
+
+/** Has the card's impact worked out, which contacts those addresses. */
+export const workOutImpact = (id: string) => deciding(call<Proposal>(`${base}proposals/${enc(id)}/impact`, { method: 'POST' }))
 
 export const recheckProposal = (id: string) => call<Proposal>(`${base}proposals/${enc(id)}/recheck`, { method: 'POST' })
 

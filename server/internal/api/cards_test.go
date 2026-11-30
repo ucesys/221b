@@ -401,7 +401,7 @@ func TestACardsAlertConditionFollowsTheAlertsTab(t *testing.T) {
 	if c, _ := st.Get(ctx, id); c.State != cards.Queued || c.Condition.Args["key"] != "pod:web/shop" {
 		t.Fatalf("while it fires: %+v", c)
 	}
-	if c, err := st.Recheck(ctx, id, cards.Person{Key: "ops", Name: "Ops"}); err != nil || !c.Recheck.OK {
+	if c, err := st.Recheck(ctx, id, cards.Approver{Person: cards.Person{Key: "ops", Name: "Ops"}}, true); err != nil || !c.Recheck.OK {
 		t.Fatalf("recheck: %v %+v", err, c.Recheck)
 	}
 	set(corev1.ContainerState{Running: &corev1.ContainerStateRunning{}})

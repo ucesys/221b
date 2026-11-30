@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ucesys/221b/server/internal/apps"
 	"github.com/ucesys/221b/server/internal/audit"
 	"github.com/ucesys/221b/server/internal/cardid"
 	"github.com/ucesys/221b/server/internal/db"
@@ -53,7 +54,9 @@ type Executor interface {
 	// Describe reads what the action would do now: what it does in words,
 	// its targets, impact and their fingerprint. RequesterFrom(ctx) is the
 	// person who asked for the card in a chat, nil for an agent's own: what
-	// the card shows of the cluster is read as them.
+	// the card shows of the cluster is read as them. For an agent's own,
+	// AskedFrom(ctx) says what it may contact: an apps.Elsewhere is what it
+	// may not (owner-30).
 	Describe(ctx context.Context, cluster string, a Action) (Plan, error)
 	// Apply carries out action i of an approved card, as by.
 	Apply(ctx context.Context, c Card, i int, by Approver) (Result, error)
@@ -775,7 +778,7 @@ func (s *Store) propose(ctx context.Context, p Proposal, requester *Person, wats
 	for i, a := range p.Actions {
 		pl, err := s.executor(a.Kind).Describe(withRequester(ctx, requester), p.Cluster, a)
 		if err != nil {
-			pl.Fingerprint, pl.Unread = "", clean(err.Error(), MaxText)
+			pl.unread(err)
 		}
 		if pl.Summary == "" {
 			pl.Summary = a.Kind
@@ -1057,7 +1060,16 @@ func (s *Store) approve(ctx context.Context, id string, by Approver, comment, st
 		return c, err
 	}
 	need := needed(info, c.Requester)
-	rc := s.recheck(ctx, c)
+	if i, address, ok := c.Waits(); ok {
+		why := waitsText(i, address)
+		s.record(audit.ActionCardRecheck, c, by.Person, audit.OutcomeDenied, "not approved: "+why)
+		return c, fmt.Errorf("%w: %s", ErrStale, why)
+	}
+	asked := AskedByApprover
+	if standing != "" {
+		asked = AskedByNobody
+	}
+	rc := s.recheck(withAsked(ctx, asked), c)
 	c, err = s.edit(ctx, id, func(x *Card) error {
 		x.Recheck = &rc
 		return nil
@@ -1250,14 +1262,20 @@ func (s *Store) Reject(ctx context.Context, id string, by Person, reason string)
 	return c, nil
 }
 
-// Recheck checks a card again on a person's request, and keeps the result.
-func (s *Store) Recheck(ctx context.Context, id string, by Person) (Card, error) {
+// Recheck checks a card again on a person's request, and keeps the
+// result. mayApprove says they hold the approval permission: only for
+// someone who may approve this card is an address that is not set up in
+// 221B contacted, and only once its impact is worked out (owner-30).
+func (s *Store) Recheck(ctx context.Context, id string, by Approver, mayApprove bool) (Card, error) {
 	c, err := s.Get(ctx, id)
 	if err != nil {
 		return c, err
 	}
 	if c.State != Queued {
 		return c, fmt.Errorf("%w: it is %s", ErrState, c.State)
+	}
+	if _, err := s.may(c, by, ""); mayApprove && err == nil {
+		ctx = withAsked(ctx, AskedByApprover)
 	}
 	rc := s.recheck(ctx, c)
 	c, err = s.edit(ctx, id, func(x *Card) error {
@@ -1271,7 +1289,7 @@ func (s *Store) Recheck(ctx context.Context, id string, by Person) (Card, error)
 	if !rc.OK {
 		outcome, detail = audit.OutcomeDenied, rc.Why
 	}
-	s.record(audit.ActionCardRecheck, c, by, outcome, detail)
+	s.record(audit.ActionCardRecheck, c, by.Person, outcome, detail)
 	return c, nil
 }
 
@@ -1308,6 +1326,9 @@ func (s *Store) recheckOf(ctx context.Context, c Card) Recheck {
 	fail := func(format string, a ...any) Recheck {
 		rc.OK, rc.Why = false, fmt.Sprintf(format, a...)
 		return rc
+	}
+	if i, address, ok := c.Waits(); ok {
+		return fail("%s.", waitsText(i, address))
 	}
 	switch c.Condition.Kind {
 	case ConditionAlert, ConditionVersion:
@@ -1351,6 +1372,10 @@ func (s *Store) recheckOf(ctx context.Context, c Card) Recheck {
 		dctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		now, err := e.Describe(withRequester(dctx, c.Requester), c.Cluster, a)
 		cancel()
+		var elsewhere apps.Elsewhere
+		if errors.As(err, &elsewhere) {
+			return fail("Checking action %d would contact %s, which is not set up in 221B: that is done only for someone who may approve this change.", i+1, elsewhere.Address)
+		}
 		if err != nil {
 			return fail("Watson could not read what action %d acts on now: %v. Try again in a moment.", i+1, err)
 		}

@@ -170,6 +170,11 @@ func renderHere(ctx context.Context, ch *chart.Chart, vals map[string]any, o Rel
 			out, err = Rendered{}, fmt.Errorf("%w: it loops or repeats too much", ErrRenderLimit)
 		}
 	}()
+	if o.Alone {
+		if addr := remoteSchema(ch); addr != "" {
+			return Rendered{}, Elsewhere{Address: addr}
+		}
+	}
 	cfg := action.NewConfiguration()
 	cfg.Releases = storage.Init(driver.NewMemory())
 	cfg.KubeClient = &kubefake.PrintingKubeClient{Out: io.Discard}

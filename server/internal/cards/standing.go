@@ -217,6 +217,9 @@ func (st Standing) Matches(c Card, info ClusterInfo) (bool, string) {
 	case c.Requester != nil:
 		return false, "a person asked for it"
 	}
+	if _, _, ok := c.Waits(); ok {
+		return false, "its impact is not worked out yet"
+	}
 	for i, a := range c.Actions {
 		if !st.covers(a) {
 			return false, fmt.Sprintf("it does not cover action %d (%s)", i+1, a.Kind)

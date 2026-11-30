@@ -128,10 +128,15 @@ func isAddr(s string) bool { _, err := netip.ParseAddr(s); return err == nil }
 // host on port.
 func hostAllowed(host, port string) bool {
 	allowedMu.RLock()
+	none := len(allowedHosts) == 0
+	allowedMu.RUnlock()
+	return none || hostListed(host, port)
+}
+
+// hostListed says whether apps.allowedHosts names host, on port.
+func hostListed(host, port string) bool {
+	allowedMu.RLock()
 	defer allowedMu.RUnlock()
-	if len(allowedHosts) == 0 {
-		return true
-	}
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	for _, p := range allowedHosts {
 		if p.port != "" && p.port != port {
@@ -150,22 +155,30 @@ func checkAllowed(u *url.URL) error {
 	if u == nil || u.Hostname() == "" {
 		return nil
 	}
-	port := u.Port()
-	if port == "" {
-		port = map[bool]string{true: "80", false: "443"}[strings.EqualFold(u.Scheme, "http")]
-	}
-	if !hostAllowed(u.Hostname(), port) {
+	if !hostAllowed(u.Hostname(), portOf(u)) {
 		return errHostNotAllowed
 	}
 	return nil
 }
 
+// portOf is an address's port, its scheme's when it names none.
+func portOf(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	return map[bool]string{true: "80", false: "443"}[strings.EqualFold(u.Scheme, "http")]
+}
+
 // allowedTransport refuses every request, each redirect's included, to a
-// host apps.allowedHosts does not list.
+// host apps.allowedHosts does not list, or outside its fetch's limit
+// (LimitFetch).
 type allowedTransport struct{ http.RoundTripper }
 
 func (t allowedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	if err := checkAllowed(r.URL); err != nil {
+		return nil, err
+	}
+	if err := checkLimit(r.Context(), r.URL); err != nil {
 		return nil, err
 	}
 	return t.RoundTripper.RoundTrip(r)

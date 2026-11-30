@@ -84,6 +84,41 @@ type appPin struct {
 	// removed counts the values the release has now that the deploy
 	// would remove (asked November 17, 2026).
 	removed int
+	// err is why the card could not work out what it would deploy.
+	err error
+}
+
+// fetchRule says where a card's chart may be fetched from (owner-30).
+type fetchRule int
+
+const (
+	// fetchAny is a person's command, or a change that was approved.
+	fetchAny fetchRule = iota
+	// fetchKnown is an agent's card nobody who may approve it has asked
+	// about: only a source that is set up, and no other place it sends
+	// the console to, is contacted.
+	fetchKnown
+	// fetchMust is such a card that someone who may approve it asked
+	// about: any source, which must give its chart.
+	fetchMust
+)
+
+// known says whether the chart's source is set up, the application's own
+// or a repository of the list, and the source as it is fetched. It
+// contacts nothing.
+func (a *appChart) known(ctx context.Context, t Target, ns, name string) (apps.Source, bool, error) {
+	var saved *apps.Source
+	if a.rec != nil {
+		saved = &a.rec.Source
+	} else if t.Apps != nil {
+		switch rec, _, err := t.Apps.Get(ctx, t.Cluster, ns, name); {
+		case err == nil:
+			saved = &rec.Source
+		case !errors.Is(err, apps.ErrNotFound):
+			return a.src, false, err
+		}
+	}
+	return t.Repos.Known(ctx, a.src, saved)
 }
 
 // valuesDigest sums up the values a deploy uses, and whether the chart's
@@ -227,6 +262,19 @@ func loadAppChart(ctx context.Context, c *Command, t Target, ns, name string) (*
 	if a.src.Repo == "" {
 		return nil, errors.New("name the chart: --git URL with --ref BRANCH|TAG for a chart in git, or REPO/CHART or oci://REGISTRY/PATH/CHART with --version")
 	}
+	// Before the credential too: getting one can ask its service.
+	refused := func() string { return "" }
+	fetchCtx := ctx
+	if t.fetch == fetchKnown {
+		from, known, err := a.known(ctx, t, ns, name)
+		if err != nil {
+			return nil, err
+		}
+		if !known {
+			return nil, apps.Elsewhere{Address: from.Address()}
+		}
+		fetchCtx, refused = apps.LimitFetch(ctx, from.Repo)
+	}
 	if !a.src.FromRepository() {
 		if token, err = a.gitAuth(ctx, c, t, ns, name, legacy); err != nil {
 			return nil, err
@@ -254,7 +302,10 @@ func loadAppChart(ctx context.Context, c *Command, t Target, ns, name string) (*
 		if err != nil {
 			return nil, fmt.Errorf("%s %s, which this card shows, cannot be fetched: %w. Send the command again for a fresh card", commitWord(t.pin.commit), short(t.pin.commit), err)
 		}
-	} else if a.co, err = t.Repos.Fetch(ctx, a.src, token); err != nil {
+	} else if a.co, err = t.Repos.Fetch(fetchCtx, a.src, token); err != nil {
+		if addr := refused(); addr != "" {
+			return nil, apps.Elsewhere{Address: addr}
+		}
 		return nil, err
 	}
 	if a.src.FromRepository() {
@@ -698,18 +749,28 @@ func appImpact(ctx context.Context, cs *clients, c *Command, t Target) (targets 
 		return targets, guards, impact
 	}
 
+	failed := func(what string, err error) ([]string, []guard, []string) {
+		err = fmt.Errorf("Watson could not %s the chart: %w", what, err)
+		if t.pin != nil {
+			t.pin.err = err
+		}
+		return targets, guards, append(impact, err.Error())
+	}
+	render := func(ch *chart.Chart, vals map[string]any) (apps.Rendered, error) {
+		return apps.RenderRelease(ctx, ch, vals, apps.ReleaseOptions{Name: name, Namespace: ns, Alone: t.fetch == fetchKnown})
+	}
 	a, err := loadAppChart(ctx, c, t, ns, name)
 	if err != nil {
-		return targets, guards, append(impact, "Watson could not fetch the chart: "+err.Error())
+		return failed("fetch", err)
 	}
 	ch, err := a.load()
 	if err != nil {
-		return targets, guards, append(impact, "Watson could not load the chart: "+err.Error())
+		return failed("load", err)
 	}
 	a.pinTo(t.pin)
-	r, err := apps.Render(ctx, ch, a.vals, name, ns, "")
+	r, err := render(ch, a.vals)
 	if err != nil {
-		return targets, guards, append(impact, "Watson could not render the chart: "+err.Error())
+		return failed("render", err)
 	}
 	when := ""
 	if !a.co.CommitDate.IsZero() {
@@ -749,7 +810,7 @@ func appImpact(ctx context.Context, cs *clients, c *Command, t Target) (targets 
 			// reuseValues): the card renders with them and removes none.
 			vals = base.Config
 			if again, err := a.load(); err == nil {
-				if rr, err := apps.Render(ctx, again, vals, name, ns, ""); err == nil {
+				if rr, err := render(again, vals); err == nil {
 					r = rr
 				}
 			}
