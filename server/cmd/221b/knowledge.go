@@ -434,7 +434,7 @@ func (c consoleKnowledge) Items(ctx context.Context) ([]knowledge.ConsoleItem, e
 					for _, k := range keys {
 						fmt.Fprintf(&b, "- %s=%s\n", k, n.Labels[k])
 					}
-					if f, ok := facts[name]; ok {
+					if f, ok := facts[name]; ok && len(f.Facts) > 0 {
 						b.WriteString("Facts, as read on " + f.At.UTC().Format("2006-01-02") + ":\n" + factLines(f))
 					}
 					if !add(knowledge.ConsoleItem{ID: "node/" + sum.ID + "/" + name, Title: "Node " + name + " (" + sum.Name + ")", Text: b.String(), URL: "#/c/" + sum.ID + "/nodes/" + name}) {
@@ -447,7 +447,7 @@ func (c consoleKnowledge) Items(ctx context.Context) ([]knowledge.ConsoleItem, e
 			for _, h := range c.hosts.Cached(sum.ID) {
 				var b strings.Builder
 				fmt.Fprintf(&b, "Host %s outside Kubernetes, in the cluster %s. Address %s, port %d. State: %s.\n", h.Name, sum.Name, h.Address, h.Port, h.State)
-				if f, ok := facts[h.Name]; ok {
+				if f, ok := facts[h.Name]; ok && len(f.Facts) > 0 {
 					b.WriteString("Facts, as read on " + f.At.UTC().Format("2006-01-02") + ":\n" + factLines(f))
 				}
 				if !add(knowledge.ConsoleItem{ID: "host/" + sum.ID + "/" + h.Name, Title: "Host " + h.Name + " (" + sum.Name + ")", Text: b.String(), URL: "#/c/" + sum.ID + "/nodes/" + h.Name}) {

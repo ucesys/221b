@@ -505,14 +505,13 @@ func (s *Server) automationFleetList(ctx context.Context, w http.ResponseWriter,
 		}
 	}
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].Name < nodes[j].Name })
-	paired := map[string]string{}
-	stale := map[string]bool{}
+	paired := map[string]*nodessh.Pairing{}
+	authority := ""
 	if s.opts.SSH != nil && out.Off == "" {
-		fp := s.opts.SSH.Fingerprint()
+		authority = s.opts.SSH.Fingerprint()
 		if list, err := s.opts.SSH.List(ctx, c.ID); err == nil {
-			for _, p := range list {
-				paired[p.Node] = p.LoginUser
-				stale[p.Node] = p.CAFinger != "" && fp != "" && p.CAFinger != fp
+			for i := range list {
+				paired[list[i].Node] = &list[i]
 			}
 		} else {
 			jsonError(w, http.StatusServiceUnavailable, "the SSH pairings could not be read: "+err.Error())
@@ -526,20 +525,12 @@ func (s *Server) automationFleetList(ctx context.Context, w http.ResponseWriter,
 	}
 	member := func(n fleets.Node) automationNode {
 		an := automationNode{Name: n.Name}
-		user, ok := paired[n.Name]
-		h, isHost := hosts[n.Name]
-		an.Host = isHost
-		switch {
-		case isHost && h.Mismatch != "":
-			an.Why = "its host key changed: check it and trust it again from the Nodes tab"
-		case isHost && (!ok || h.State != nodessh.HostPaired):
-			an.Why = "a host not paired yet: pair it from the Nodes tab"
-		case !ok:
-			an.Why = "not paired for SSH: pair it from its Tools menu"
-		case stale[n.Name]:
-			an.Why = "paired with another authority: pair it again"
-		default:
-			an.Paired, an.LoginUser = true, user
+		var host *nodessh.Host
+		if h, ok := hosts[n.Name]; ok {
+			an.Host, host = true, &h
+		}
+		if an.Why = nodessh.WhyNot(host, paired[n.Name], authority); an.Why == "" {
+			an.Paired, an.LoginUser = true, paired[n.Name].LoginUser
 		}
 		return an
 	}

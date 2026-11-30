@@ -439,7 +439,7 @@ export const deleteProfile = (id: string) =>
 
 // ---------- facts ----------
 
-export { collectFacts, fetchFacts, refreshFacts, type NodeFacts } from './facts'
+export { collectFacts, fetchFacts, refreshFacts, type FactsAnswer, type NodeFacts } from './facts'
 
 // ---------- parameter changes ----------
 

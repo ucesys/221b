@@ -932,7 +932,9 @@ func (e *Engine) node(ctx context.Context, a *activeRun, node string, ro Rollout
 		if len(header.Facts) > 0 {
 			f := e.askFacts(ctx, r.Cluster, node, KeyID(r))
 			if ctx.Err() == nil || f.Error == "" {
-				_ = e.opts.Store.saveFacts(context.WithoutCancel(ctx), []NodeFacts{f})
+				// What is kept of a read that failed are the older facts; the
+				// script gets only what the node said now.
+				_, _ = e.opts.Store.saveFacts(context.WithoutCancel(ctx), []NodeFacts{f})
 			}
 			e.command(r, node, "facts", outcomeOf(f.Error != ""))
 			for _, k := range header.Facts {

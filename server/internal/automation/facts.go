@@ -88,13 +88,50 @@ func KnownFact(k string) bool {
 	return false
 }
 
-// NodeFacts are what a node said when it was last asked.
+// NodeFacts are what a node said when it was last read, and the read
+// after that when it failed (owner-44).
 type NodeFacts struct {
-	Cluster string            `json:"cluster"`
-	Node    string            `json:"node"`
-	At      time.Time         `json:"at"`
-	Facts   map[string]string `json:"facts,omitempty"`
-	Error   string            `json:"error,omitempty"`
+	Cluster string `json:"cluster"`
+	Node    string `json:"node"`
+	// At is when the facts were read; zero with none.
+	At    time.Time         `json:"at,omitzero"`
+	Facts map[string]string `json:"facts,omitempty"`
+	// Error says why the last read failed, and FailedAt when: the facts
+	// read before it are kept beside them. Both are empty once a read
+	// works.
+	Error    string    `json:"error,omitempty"`
+	FailedAt time.Time `json:"failedAt,omitzero"`
+}
+
+// last is when the node was last asked, whether it answered or not.
+func (f NodeFacts) last() time.Time {
+	if f.FailedAt.After(f.At) {
+		return f.FailedAt
+	}
+	return f.At
+}
+
+// with is what is kept of a node after another read of it, n (owner-44):
+// one that worked replaces the facts, and one that failed leaves them,
+// with why and when it failed beside them. Reads of one node may overlap
+// (Refresh, a script's run, the job), and each is kept when its batch
+// ends: one older than what is kept never takes its place.
+func (f NodeFacts) with(n NodeFacts) NodeFacts {
+	f.Cluster, f.Node = n.Cluster, n.Node
+	if n.Error != "" {
+		if !n.FailedAt.Before(f.last()) {
+			f.Error, f.FailedAt = n.Error, n.FailedAt
+		}
+		return f
+	}
+	if n.At.Before(f.At) {
+		return f
+	}
+	f.At, f.Facts = n.At, n.Facts
+	if !f.FailedAt.After(n.At) {
+		f.Error, f.FailedAt = "", time.Time{}
+	}
+	return f
 }
 
 var factLineRE = regexp.MustCompile(`^([a-z][a-z0-9.]*)=(.*)$`)
@@ -142,21 +179,26 @@ func (st *Store) Facts(ctx context.Context, cluster string) ([]NodeFacts, error)
 	return out, nil
 }
 
-// saveFacts keeps what nodes said; when the record is full, the oldest go.
-func (st *Store) saveFacts(ctx context.Context, list []NodeFacts) error {
+// saveFacts keeps what nodes said, or that they did not answer, and
+// returns what is kept of each: after a read that failed, the facts read
+// before. When the record is full, the oldest go.
+func (st *Store) saveFacts(ctx context.Context, list []NodeFacts) ([]NodeFacts, error) {
 	rows := st.inRows(FactsKey)
-	return change(ctx, st, FactsKey, maxFactsBytes, func(rec *map[string]NodeFacts) error {
+	kept := make([]NodeFacts, len(list))
+	err := change(ctx, st, FactsKey, maxFactsBytes, func(rec *map[string]NodeFacts) error {
 		if *rec == nil {
 			*rec = map[string]NodeFacts{}
 		}
-		for _, f := range list {
-			(*rec)[factKey(f.Cluster, f.Node)] = f
+		for i, f := range list {
+			k := factKey(f.Cluster, f.Node)
+			kept[i] = (*rec)[k].with(f)
+			(*rec)[k] = kept[i]
 		}
 		// A ConfigMap's limit: rows of host_facts are kept, one a node.
 		for size := approximate(*rec); !rows && size > maxFactsBytes*9/10 && len(*rec) > 1; size = approximate(*rec) {
 			oldest := ""
 			for k, f := range *rec {
-				if oldest == "" || f.At.Before((*rec)[oldest].At) {
+				if oldest == "" || f.last().Before((*rec)[oldest].last()) {
 					oldest = k
 				}
 			}
@@ -164,12 +206,16 @@ func (st *Store) saveFacts(ctx context.Context, list []NodeFacts) error {
 		}
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return kept, nil
 }
 
 func approximate(m map[string]NodeFacts) int {
 	n := 0
 	for _, f := range m {
-		n += len(f.Node) + len(f.Cluster) + 80
+		n += len(f.Node) + len(f.Cluster) + len(f.Error) + 120
 		for k, v := range f.Facts {
 			n += len(k) + len(v) + 6
 		}
@@ -183,7 +229,7 @@ func (e *Engine) askFacts(ctx context.Context, cluster, node, keyID string) Node
 	defer cancel()
 	var out strings.Builder
 	exit, err := e.opts.Exec.Exec(ctx, cluster, node, keyID, "sh -s", true, strings.NewReader(FactsScript), limited{&out, 16 << 10})
-	f := NodeFacts{Cluster: cluster, Node: node, At: e.opts.Now().UTC()}
+	f, now := NodeFacts{Cluster: cluster, Node: node}, e.opts.Now().UTC()
 	switch {
 	case err != nil:
 		f.Error = err.Error()
@@ -192,8 +238,13 @@ func (e *Engine) askFacts(ctx context.Context, cluster, node, keyID string) Node
 	default:
 		f.Facts = ParseFacts(out.String())
 		if len(f.Facts) == 0 {
-			f.Error = "the node said nothing"
+			f.Facts, f.Error = nil, "the node said nothing"
 		}
+	}
+	if f.Error != "" {
+		f.FailedAt = now
+	} else {
+		f.At = now
 	}
 	return f
 }
@@ -211,8 +262,10 @@ func (l limited) Write(p []byte) (int, error) {
 	return l.w.Write(p)
 }
 
-// CollectFacts asks each node and keeps the answers, an error included: a
-// node that stopped answering shows that, and keeps nothing old as if new.
+// CollectFacts asks each node and keeps the answers. A node that did not
+// answer keeps the facts it gave before, with why and when it failed
+// beside them (owner-44). It returns what is kept of each node: Error is
+// set on those that did not answer now.
 func (e *Engine) CollectFacts(ctx context.Context, cluster string, nodes []string, who Who) ([]NodeFacts, error) {
 	if len(nodes) == 0 {
 		return nil, fmt.Errorf("%w: no paired node to ask", ErrInvalid)
@@ -245,8 +298,21 @@ func (e *Engine) CollectFacts(ctx context.Context, cluster string, nodes []strin
 	if len(keep) == 0 {
 		return out, ctx.Err()
 	}
-	if err := e.opts.Store.saveFacts(context.WithoutCancel(ctx), keep); err != nil {
+	kept, err := e.opts.Store.saveFacts(context.WithoutCancel(ctx), keep)
+	if err != nil {
 		return out, errors.Join(errors.New("the facts could not be kept"), err)
+	}
+	// A cancelled request's answers are not all kept: those are as read.
+	by := make(map[string]NodeFacts, len(kept))
+	for _, f := range kept {
+		by[f.Node] = f
+	}
+	for i, f := range out {
+		if k, ok := by[f.Node]; ok {
+			// How this read went, whatever a read beside it kept since.
+			k.Error, k.FailedAt = f.Error, f.FailedAt
+			out[i] = k
+		}
 	}
 	return out, nil
 }

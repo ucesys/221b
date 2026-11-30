@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { fetchFacts, fetchFleets, nodeParams, refreshFacts, type NodeFacts, type ResolvedParam } from '../api/automation'
+import { fetchMe } from '../api/auth'
+import { CallError } from '../api/call'
 import { fetchKubelet, type KubeletView } from '../api/fleets'
 import { fetchToolbox } from '../api/toolbox'
 import type { NodeRow, Tone } from '../api/types'
 import { cardEnded } from '../api/watson'
+import { isSuperAdmin } from '../lib/adminAccess'
 import { outsideCIDRs } from '../lib/cidrs'
 import { clampPct, fmtAge, fmtTs, localTimes, nWord } from '../lib/format'
 import { effectTone, isSystemLabel, resourceSections, roleTag, taintNote, type ResourceSection } from '../lib/nodes'
 import { href, useRoute } from '../lib/router'
+import { FactsNote, type FactsReading } from './FactsNote'
 import { CloseIcon } from './Icons'
 import { HostPanel } from './HostPanel'
 import { ToolsButton } from './toolbox/ToolsMenu'
@@ -152,40 +156,54 @@ export function SSHPolicyNote({ address, what }: { address: string; what: 'node'
   )
 }
 
-/** What the node said about itself when Automation last asked, for a SuperAdmin. */
+/** What the node said about itself when it was last read (Refresh, the job Node facts, a script that asks), for a SuperAdmin. */
 export function FactsSection({ node }: { node: string }) {
   const { cluster } = useRoute()
   const [allowed, setAllowed] = useState(false)
   const [facts, setFacts] = useState<NodeFacts | null>(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
-  // Refresh asks Watson (owner-45); the facts are read again once its card ends.
+  // How this node stands for reading them, when that was read, or why the
+  // facts could not be loaded (owner-44): never the node's shown before it.
+  const key = `${cluster}/${node}`
+  const [read, setRead] = useState<{ key: string; reading: FactsReading; now: number; error?: string } | null>(null)
+  // Refresh asks Watson (owner-45), for this node; the facts are read again once its card ends.
   const watson = useWatsonApi()
-  const [asked, setAsked] = useState('')
-  const card = asked ? watson.card?.(asked) : undefined
+  const [asked, setAsked] = useState<{ key: string; id: string } | null>(null)
+  const card = asked?.key === key ? watson.card?.(asked.id) : undefined
   const ended = card && cardEnded(card) ? card.id : ''
   const waiting = !!card && !ended
   useEffect(() => {
     let gone = false
-    fetchFacts(cluster)
+    fetchFacts(cluster, node)
       .then((f) => {
         if (gone) return
         setAllowed(true)
+        setRead({ key, reading: { ssh: f.ssh, job: f.job }, now: Date.now() })
         setFacts(f.nodes.find((n) => n.node === node) ?? null)
       })
-      .catch(() => {})
+      .catch(async (e: unknown) => {
+        // Refused (not a SuperAdmin) or no Automation here: no facts to show. Any other failure is said to whoever may see them.
+        if (e instanceof CallError && (e.status === 403 || e.status === 404)) return
+        const me = await fetchMe()
+        if (gone || (me && !isSuperAdmin(me))) return
+        setAllowed(true)
+        setFacts(null)
+        setRead({ key, reading: {}, now: Date.now(), error: e instanceof Error ? e.message : String(e) })
+      })
     return () => {
       gone = true
     }
-  }, [cluster, node, ended])
+  }, [cluster, key, node, ended])
   if (!allowed) return null
+  const loaded = read?.key === key ? read : null
   const shown = facts?.node === node ? facts : null
   const refresh = () => {
     setBusy(true)
     setErr('')
     refreshFacts(cluster, [node])
       .then((it) => {
-        setAsked(it.id)
+        setAsked({ key, id: it.id })
         watson.asked?.(it, true)
       })
       .catch((e: unknown) => setErr(e instanceof Error ? e.message : String(e)))
@@ -202,6 +220,17 @@ export function FactsSection({ node }: { node: string }) {
         </button>
       }
     >
+      {loaded?.error && (
+        <p className="rk-t" data-tone="err" role="alert" style={{ margin: 0, fontSize: 12 }} data-testid="node-facts-load-error">
+          The facts could not be loaded: {loaded.error}
+        </p>
+      )}
+      {err && (
+        <p className="rk-t" data-tone="err" role="alert" style={{ margin: 0, fontSize: 12 }} data-testid="node-facts-error">
+          {err}
+        </p>
+      )}
+      {loaded && (!loaded.error || shown) && <FactsNote facts={shown} reading={loaded.reading} now={loaded.now} />}
       <dl className="rk-kv" data-testid="node-facts">
         {Object.entries(shown?.facts ?? {})
           .sort(([a], [b]) => a.localeCompare(b))
@@ -212,9 +241,6 @@ export function FactsSection({ node }: { node: string }) {
             </div>
           ))}
       </dl>
-      <p style={{ margin: 0, fontSize: 11.5, color: 'var(--fg3)' }} data-testid="node-facts-note">
-        {err || (shown?.error ? `The node did not answer: ${shown.error}` : shown ? `Read from the node ${fmtTs(shown.at)}, over SSH as nobody.` : 'Not collected yet. A node must be paired for SSH.')}
-      </p>
     </Section>
   )
 }

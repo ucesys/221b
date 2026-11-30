@@ -509,11 +509,13 @@ function JobActions({ job, admin, onSaved, onToast }: { job: Job; admin: boolean
       setRebuilding(false)
       if (r.id) onSaved({ ...job, running: true, last: r })
     })
+  // What starts such a job is a SuperAdmin's; the server checks it too (owner-44).
+  const mayStart = !job.superAdmin || admin
   return (
     <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, width: '100%' }} data-testid="job-actions">
       <button
         className="rk-btn"
-        disabled={busy || (!!job.external && (!admin || !job.external.ready))}
+        disabled={busy || (!!job.external && (!admin || !job.external.ready)) || (!job.on && !mayStart)}
         title={job.external && !admin ? `Only a SuperAdmin pauses and resumes ${job.label}.` : undefined}
         onClick={() => void setOn(!job.on)}
         data-testid="job-toggle"
@@ -525,6 +527,11 @@ function JobActions({ job, admin, onSaved, onToast }: { job: Job; admin: boolean
           Only a SuperAdmin pauses and resumes it.
         </span>
       )}
+      {!mayStart && (
+        <span className="rk-fhint" data-testid="job-start-why">
+          Only a SuperAdmin turns it on or runs it; you may pause it.
+        </span>
+      )}
       {error && (
         <span className="rk-t" data-tone="err" style={{ fontSize: 12.5 }} data-testid="job-action-error">
           {error}
@@ -532,14 +539,14 @@ function JobActions({ job, admin, onSaved, onToast }: { job: Job; admin: boolean
       )}
       <span style={{ flex: '1 1 auto' }} />
       {job.manual && (
-        <button className="rk-btn" disabled={busy || job.running} onClick={() => void runNow()} data-testid="job-run-now">
+        <button className="rk-btn" disabled={busy || job.running || !mayStart} onClick={() => void runNow()} data-testid="job-run-now">
           Run now
         </button>
       )}
       {job.manual && job.rebuild && (
         <button
           className="rk-btn"
-          disabled={busy || job.running}
+          disabled={busy || job.running || !mayStart}
           onClick={() => {
             setError('')
             setRebuilding(true)
@@ -571,6 +578,8 @@ function JobPanel({ job, view, onSaved, onRemoved, onAdded, onToast }: { job: Jo
   const [draft, setDraft] = useState<Draft>(() => draftOf(job, zone))
   const costs = useShowCosts()
   const may = view.mayEdit
+  // When and on what it runs: a SuperAdmin's, for a job like Node facts (owner-44).
+  const maySet = may && (!job.superAdmin || view.admin)
   const changed = JSON.stringify(draft) !== JSON.stringify(draftOf(job, zone))
   useUnsaved(changed, 'the job drawer')
   const act = async (what: string, f: () => Promise<unknown>) => {
@@ -675,14 +684,19 @@ function JobPanel({ job, view, onSaved, onRemoved, onAdded, onToast }: { job: Jo
               <input value={draft.name} onChange={(e) => set({ name: e.target.value })} maxLength={80} placeholder={kind?.label ?? job.label} data-testid="job-name" />
             </span>
           </label>
+          {may && !maySet && (
+            <span className="rk-fhint" data-testid="job-set-why">
+              Only a SuperAdmin sets when {job.label} runs and on which clusters.
+            </span>
+          )}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <span style={label}>Starts</span>
             {job.schedulable && (
               <>
                 <label className="rk-tcheck" style={{ color: 'var(--fg)' }}>
-                  <input type="checkbox" checked={draft.scheduled} onChange={(e) => set({ scheduled: e.target.checked })} data-testid="job-scheduled" /> On a schedule
+                  <input type="checkbox" checked={draft.scheduled} disabled={!maySet} onChange={(e) => set({ scheduled: e.target.checked })} data-testid="job-scheduled" /> On a schedule
                 </label>
-                {draft.scheduled && <SchedulePicker value={draft.schedule} onChange={(s) => set({ schedule: s })} describe={describeJobSchedule} defaultZone={zone} disabled={!may} testId="job-sched" />}
+                {draft.scheduled && <SchedulePicker value={draft.schedule} onChange={(s) => set({ schedule: s })} describe={describeJobSchedule} defaultZone={zone} disabled={!maySet} testId="job-sched" />}
               </>
             )}
             {(job.events ?? []).map((e) => (
@@ -710,10 +724,10 @@ function JobPanel({ job, view, onSaved, onRemoved, onAdded, onToast }: { job: Jo
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               <span style={label}>Clusters</span>
               <label className="rk-tcheck" style={{ color: 'var(--fg)' }}>
-                <input type="radio" name="job-clusters" checked={draft.allClusters} onChange={() => set({ allClusters: true })} data-testid="job-all-clusters" /> All clusters
+                <input type="radio" name="job-clusters" checked={draft.allClusters} disabled={!maySet} onChange={() => set({ allClusters: true })} data-testid="job-all-clusters" /> All clusters
               </label>
               <label className="rk-tcheck" style={{ color: 'var(--fg)' }}>
-                <input type="radio" name="job-clusters" checked={!draft.allClusters} onChange={() => set({ allClusters: false })} data-testid="job-some-clusters" /> These clusters:
+                <input type="radio" name="job-clusters" checked={!draft.allClusters} disabled={!maySet} onChange={() => set({ allClusters: false })} data-testid="job-some-clusters" /> These clusters:
               </label>
               {!draft.allClusters && (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, paddingLeft: 22, fontSize: 12.5 }}>
@@ -722,6 +736,7 @@ function JobPanel({ job, view, onSaved, onRemoved, onAdded, onToast }: { job: Jo
                       <input
                         type="checkbox"
                         checked={draft.clusters.includes(c.id)}
+                        disabled={!maySet}
                         onChange={(e) => set({ clusters: e.target.checked ? [...draft.clusters, c.id] : draft.clusters.filter((x) => x !== c.id) })}
                         data-testid={`job-cluster-${c.id}`}
                       />
@@ -732,25 +747,30 @@ function JobPanel({ job, view, onSaved, onRemoved, onAdded, onToast }: { job: Jo
               )}
             </div>
           )}
-          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-            {(
-              [
-                ['runUSD', 'Budget per run (US$)'],
-                ['dayUSD', 'Budget per day (US$)'],
-              ] as const
-            ).map(([k, l]) => (
-              <label key={k} style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--fg2)' }}>
-                {l}
-                <span className="rk-field" style={{ width: 150 }}>
-                  <input type="number" min={0} step={0.5} placeholder="None" value={draft[k]} onChange={(e) => set({ [k]: e.target.value } as Partial<Draft>)} data-testid={`job-${k}`} />
-                </span>
-              </label>
-            ))}
-          </div>
-          <span className="rk-fhint">
-            A job stops when either is spent, and says so.{costs ? ` Today it has spent ${usd(job.spentToday)}.` : ''} The agent's own caps and the total and provider limits in Administration › AI › Limits hold too.
-          </span>
-          {draft.minPriority !== null && (
+          {/* A job no agent does spends nothing and makes no findings: no budget, no lowest priority (owner-44). */}
+          {!job.noAI && (
+            <>
+              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                {(
+                  [
+                    ['runUSD', 'Budget per run (US$)'],
+                    ['dayUSD', 'Budget per day (US$)'],
+                  ] as const
+                ).map(([k, l]) => (
+                  <label key={k} style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--fg2)' }}>
+                    {l}
+                    <span className="rk-field" style={{ width: 150 }}>
+                      <input type="number" min={0} step={0.5} placeholder="None" value={draft[k]} onChange={(e) => set({ [k]: e.target.value } as Partial<Draft>)} data-testid={`job-${k}`} />
+                    </span>
+                  </label>
+                ))}
+              </div>
+              <span className="rk-fhint">
+                A job stops when either is spent, and says so.{costs ? ` Today it has spent ${usd(job.spentToday)}.` : ''} The agent's own caps and the total and provider limits in Administration › AI › Limits hold too.
+              </span>
+            </>
+          )}
+          {draft.minPriority !== null && !job.noAI && (
             // --- A job's lowest priority (Phase 12, wave 6c, CF-33) ---
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--fg2)' }} data-testid="job-min-priority-field">
               Lowest priority
@@ -767,11 +787,11 @@ function JobPanel({ job, view, onSaved, onRemoved, onAdded, onToast }: { job: Jo
             </div>
           )}
           <label className="rk-tcheck" style={{ color: 'var(--fg)' }}>
-            <input type="checkbox" checked={draft.skipOverlap} onChange={(e) => set({ skipOverlap: e.target.checked })} data-testid="job-skip" /> Skip a run while the last one is still going
+            <input type="checkbox" checked={draft.skipOverlap} disabled={!maySet} onChange={(e) => set({ skipOverlap: e.target.checked })} data-testid="job-skip" /> Skip a run while the last one is still going
           </label>
           {job.schedulable && (
             <label className="rk-tcheck" style={{ color: 'var(--fg)' }}>
-              <input type="checkbox" checked={draft.catchUp} onChange={(e) => set({ catchUp: e.target.checked })} data-testid="job-catch-up" /> Run once after a restart if missed within the last hour
+              <input type="checkbox" checked={draft.catchUp} disabled={!maySet} onChange={(e) => set({ catchUp: e.target.checked })} data-testid="job-catch-up" /> Run once after a restart if missed within the last hour
             </label>
           )}
           {may && (
@@ -838,7 +858,7 @@ function Definition({ job, draft, set, may }: { job: Job; draft: Draft; set: (p:
           </>
         )}
       </dl>
-      {builtin === undefined ? (
+      {job.noAI ? null : builtin === undefined ? (
         <span className="rk-fhint">It sends no instructions of its own to change.</span>
       ) : (
         <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--fg2)' }}>

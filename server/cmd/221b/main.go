@@ -349,6 +349,7 @@ func serve(parent context.Context, args []string, h *hooks) error {
 		return err
 	}
 	w.wireSessions(ctx)
+	w.wireFactsJob()
 	if err := w.wireBackups(ctx); err != nil {
 		return err
 	}

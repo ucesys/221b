@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -632,6 +633,10 @@ type Person struct {
 	Email   string
 	Name    string
 	From    string
+	// SuperAdmin says they are one, as the API found them: what a kind
+	// leaves to SuperAdmins (Kind.SuperAdmin) is refused to anyone else,
+	// the console itself included.
+	SuperAdmin bool
 }
 
 // Label is how the records name the person.
@@ -704,10 +709,27 @@ type Kind struct {
 	// then, and the job's row says this in place of AgentOff and
 	// Unusable. Rebuild now, which is all Mycroft's, still is.
 	WithoutAgent string
+	// SuperAdmin says what starts its runs is a SuperAdmin's (owner-44):
+	// turning it on, also after a pause, its schedule, its clusters and
+	// Run now, whoever else may edit jobs. Its runs do what only
+	// SuperAdmins may (Node facts reads nodes over SSH), and a job editor
+	// may be a Viewer (JB-04). Pausing it, and cancelling a run, stay a
+	// job editor's.
+	SuperAdmin bool
 	// ForReporters says what its agent answers reaches reporters (the
 	// report triage's summary and reply): ask_knowledge gives it no
 	// accepted exception (KN-32).
 	ForReporters bool
+}
+
+// mayStart refuses what Kind.SuperAdmin leaves to SuperAdmins, said as
+// what it is, with the kind's label ("turns %s on"); nil for another
+// kind, or a SuperAdmin.
+func (k Kind) mayStart(by Person, what string) error {
+	if !k.SuperAdmin || by.SuperAdmin {
+		return nil
+	}
+	return saidError{msg: fmt.Sprintf("Only a SuperAdmin "+what+". Those who may edit jobs may pause it.", k.Label), is: ErrDenied}
 }
 
 // AddMore says whether another job of the kind may be added beside its

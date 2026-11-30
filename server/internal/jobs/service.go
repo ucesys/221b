@@ -625,6 +625,11 @@ type View struct {
 	Manual      bool `json:"manual"`
 	// Rebuild says Rebuild now is offered beside Run now (KN-29).
 	Rebuild bool `json:"rebuild,omitempty"`
+	// SuperAdmin says turning it on, its schedule, its clusters and Run
+	// now are a SuperAdmin's (Kind.SuperAdmin); NoAI that no agent does
+	// it, so it spends no budget and makes no findings.
+	SuperAdmin bool `json:"superAdmin,omitempty"`
+	NoAI       bool `json:"noAI,omitempty"`
 	// WhenText is what starts it, in plain words (JB-05).
 	WhenText string    `json:"whenText"`
 	Next     time.Time `json:"next,omitzero"`
@@ -698,7 +703,8 @@ var nextEvent = map[string]string{EventAlert: "On the next alert", EventReport: 
 // view builds a job's row.
 func (s *Service) view(ctx context.Context, rec jobsRecord, runs []Run, j Job, k Kind) View {
 	v := View{Job: j, Label: k.Label, Agent: k.Agent, AgentName: k.AgentName, Does: k.Does, Events: k.Events, Schedulable: k.Schedulable, Manual: k.Schedulable || k.Run != nil && slices.Contains(k.Events, EventAlert),
-		BuiltinTask: k.Task, Reads: k.Reads, Proposes: k.Proposes, Rebuild: k.Rebuild && k.Run != nil}
+		BuiltinTask: k.Task, Reads: k.Reads, Proposes: k.Proposes, Rebuild: k.Rebuild && k.Run != nil,
+		SuperAdmin: k.SuperAdmin, NoAI: k.Agent == "" && k.NoFindings && k.External == nil}
 	if j.Name != "" {
 		v.Label = j.Name
 	}

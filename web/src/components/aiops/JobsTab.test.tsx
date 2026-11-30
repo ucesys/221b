@@ -436,6 +436,66 @@ describe("a job's schedule beside the browser's time (R2-16)", () => {
 })
 
 // --- A job whose agent is off (JB-25, the owner, November 23) ---
+describe('AIOps › Jobs: a job whose start is a SuperAdmin’s (owner-44)', () => {
+  const facts: api.Job = {
+    ...audit,
+    id: 'node-facts',
+    kind: 'node-facts',
+    when: { schedule: { kind: 'daily', at: '04:00', timeZone: 'UTC' } },
+    budget: {},
+    minPriority: 3,
+    on: false,
+    label: 'Node facts',
+    agent: undefined,
+    agentName: undefined,
+    builtinTask: undefined,
+    superAdmin: true,
+    noAI: true,
+    last: undefined,
+    spentToday: 0,
+  }
+  const show = async (job: api.Job, admin: boolean) => {
+    vi.mocked(api.fetchJobs).mockResolvedValue({ ...view(), jobs: [job], admin })
+    vi.mocked(api.describeJobSchedule).mockResolvedValue({ description: 'Every day at 04:00, UTC', next: [] })
+    render(<JobsTab route={route(job.id)} />)
+    return screen.findByTestId('job-panel')
+  }
+  const disabled = (id: string) => (screen.getByTestId(id) as HTMLButtonElement | HTMLInputElement).disabled
+  const starts = ['job-scheduled', 'job-all-clusters', 'job-some-clusters', 'job-skip', 'job-catch-up']
+  beforeAll(() => {
+    Element.prototype.scrollTo = () => {}
+  })
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+  })
+
+  it('lets a job editor pause it and name it, not turn it on, run it or set when and on what it runs', async () => {
+    await show(facts, false)
+    for (const id of ['job-toggle', 'job-run-now', ...starts]) expect(disabled(id), id).toBe(true)
+    expect(screen.getByTestId('job-toggle').textContent).toBe('Turn on')
+    expect(screen.getByTestId('job-start-why').textContent).toBe('Only a SuperAdmin turns it on or runs it; you may pause it.')
+    expect(screen.getByTestId('job-set-why').textContent).toBe('Only a SuperAdmin sets when Node facts runs and on which clusters.')
+    expect(disabled('job-name')).toBe(false)
+    cleanup()
+    vi.mocked(api.updateJob).mockResolvedValue({ ...facts, on: false })
+    await show({ ...facts, on: true }, false)
+    expect(disabled('job-run-now')).toBe(true)
+    expect(disabled('job-toggle')).toBe(false)
+    fireEvent.click(screen.getByTestId('job-toggle'))
+    await waitFor(() => expect(vi.mocked(api.updateJob)).toHaveBeenCalledWith('node-facts', { on: false }))
+    await waitFor(() => expect(disabled('job-toggle')).toBe(true))
+  })
+
+  it('lets a SuperAdmin turn it on, run it and set it, with no budget, priority or instructions, as it has no agent', async () => {
+    const panel = await show(facts, true)
+    for (const id of ['job-toggle', 'job-run-now', ...starts]) expect(disabled(id), id).toBe(false)
+    for (const id of ['job-start-why', 'job-set-why', 'job-runUSD', 'job-dayUSD', 'job-min-priority-field', 'job-task']) expect(screen.queryByTestId(id), id).toBeNull()
+    expect(panel.textContent).not.toContain('instructions of its own')
+    expect(panel.textContent).not.toContain('A job stops when either is spent')
+  })
+})
+
 describe('AIOps › Jobs: a job whose agent is off, and a failed last run', () => {
   const digest: api.Job = {
     ...audit,

@@ -105,6 +105,16 @@ test('a host is added, its key confirmed, paired with a password, a node for Aut
   await expect(row.locator('.rk-role')).toHaveText('host')
   await expect(page.getByRole('group', { name: 'Show nodes by role' }).getByRole('button', { name: /Hosts/ })).toHaveAttribute('aria-pressed', 'true')
 
+  // Pairing read nothing, and its drawer says so (owner-44): it is paired,
+  // Refresh asks for approval, and the job Node facts is off.
+  const details = page.getByTestId('node-panel')
+  await row.click()
+  await expect(details.getByTestId('node-facts-note')).toHaveText(
+    'Not read yet.It is paired for SSH, which reads nothing by itself. Refresh asks for approval to read its facts now, and the job Node facts reads them on its schedule once it is turned on (it is off).',
+  )
+  await page.keyboard.press('Escape')
+  await expect(details).toHaveCount(0)
+
   // Automation sees it paired.
   const fleets = await (await request.get('/api/v1/automation/fleets')).json()
   const all = fleets.fleets.at(-1)
@@ -123,6 +133,20 @@ test('a host is added, its key confirmed, paired with a password, a node for Aut
   await expect(page.getByTestId('node-facts-refresh')).toHaveText('Refresh')
   await page.goto('/#/nodes?role=host')
   await page.reload()
+
+  // The job's run reads them too, with no card, and names it in its
+  // report; the drawer says when they were read (owner-44).
+  const started = await request.post('/api/v1/jobs/node-facts/run', { headers: SAME })
+  expect(started.status(), await started.text()).toBe(202)
+  const run = `/api/v1/runs/${(await started.json()).id}`
+  await expect.poll(async () => (await (await request.get(run)).json()).status, { timeout: 60_000 }).toBe('ok')
+  expect((await (await request.get(run)).json()).report).toMatch(new RegExp(`\\*\\*Read:\\*\\* .*${name}`))
+  await row.click()
+  await expect(details.getByTestId('node-facts')).toContainText('os.familydebian')
+  await expect(details.getByTestId('node-facts-note')).toContainText('over SSH as nobody.')
+  await expect(details.getByTestId('node-facts-age')).toHaveAttribute('data-tone', 'muted')
+  await page.keyboard.press('Escape')
+  await expect(details).toHaveCount(0)
 
   // Its details, then Remove, with the cleanup command shown first.
   const panel = page.getByTestId('node-panel')

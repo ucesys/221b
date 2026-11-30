@@ -121,6 +121,8 @@ func (h *handler) wrap(f func(w http.ResponseWriter, r *http.Request, c Caller),
 			fail(w, http.StatusUnauthorized, "sign in first")
 			return
 		}
+		// The service checks what a kind leaves to SuperAdmins itself.
+		c.Person.SuperAdmin = c.Admin
 		may := h.mayEdit(r.Context(), c)
 		switch {
 		case change && !may:

@@ -334,6 +334,10 @@ export interface Job {
   manual: boolean
   /** Rebuild now is offered beside Run now: a Wiki sync gives Mycroft every item again (KN-29). */
   rebuild?: boolean
+  /** Turning it on, its schedule, its clusters and Run now are a SuperAdmin's; those who may edit jobs may pause it (Node facts, owner-44). */
+  superAdmin?: boolean
+  /** No agent does it: it spends no budget and makes no findings. */
+  noAI?: boolean
   whenText: string
   next?: string
   nextText?: string

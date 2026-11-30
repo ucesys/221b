@@ -152,7 +152,15 @@ func (s *Server) getAutomationFacts(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	answerJSON(w, r, map[string]any{"nodes": list, "keys": automation.FactKeys})
+	out := factsAnswer{Nodes: list, Keys: automation.FactKeys, Job: s.factsJob(r)}
+	// For the drawer of one node: whether the console may read it now.
+	if node := r.URL.Query().Get("node"); node != "" {
+		if out.SSH, err = s.factsSSH(r, node); err != nil {
+			jsonError(w, http.StatusServiceUnavailable, err.Error())
+			return
+		}
+	}
+	answerJSON(w, r, out)
 }
 
 // ---------- parameter changes ----------

@@ -930,7 +930,7 @@ func (s *Service) Exception(ctx context.Context, id string, in ExceptionInput, c
 		return View{}, fmt.Errorf("%w: %s has no key to except", ErrInvalid, caseID(n))
 	}
 	e, err := s.o.Lessons.AddException(ctx, lessons.NewException{Cluster: k.Cluster, Resource: k.Object, Check: k.Check, Title: v.Case.Title, Detail: v.Text,
-		Finding: v.Case.Finding, Run: v.Case.Run, Job: v.Case.Job, Reason: reason, Expires: until, Case: caseID(n)}, lessons.Person(c.Person))
+		Finding: v.Case.Finding, Run: v.Case.Run, Job: v.Case.Job, Reason: reason, Expires: until, Case: caseID(n)}, lessonsPerson(c.Person))
 	if err != nil {
 		if errors.Is(err, lessons.ErrInvalid) {
 			return View{}, fmt.Errorf("%w: %s", ErrInvalid, strings.TrimPrefix(err.Error(), lessons.ErrInvalid.Error()+": "))
@@ -947,7 +947,7 @@ func (s *Service) Exception(ctx context.Context, id string, in ExceptionInput, c
 		return nil
 	})
 	if err != nil {
-		_, _ = s.o.Lessons.RemoveException(ctx, e.ID, lessons.Person(c.Person))
+		_, _ = s.o.Lessons.RemoveException(ctx, e.ID, lessonsPerson(c.Person))
 		return View{}, err
 	}
 	until2 := "permanent"
@@ -1000,7 +1000,7 @@ func (s *Service) Reopen(ctx context.Context, id, reason string, c Caller) (View
 		return View{}, err
 	}
 	if ex != "" {
-		if _, err := s.o.Lessons.RemoveException(ctx, ex, lessons.Person(c.Person)); err != nil && !errors.Is(err, lessons.ErrInvalid) {
+		if _, err := s.o.Lessons.RemoveException(ctx, ex, lessonsPerson(c.Person)); err != nil && !errors.Is(err, lessons.ErrInvalid) {
 			s.o.Logger.Warn("the exception of a reopened case could not be removed", "case", caseID(n), "exception", ex, "err", err)
 		}
 	}
@@ -1083,7 +1083,7 @@ func (s *Service) Offer(ctx context.Context, id string, in issues.Offer, c Calle
 		if !c.Approve {
 			return View{}, fmt.Errorf("%w: only those who may approve proposed changes remove an exception", ErrDenied)
 		}
-		if _, err := s.o.Lessons.RemoveException(ctx, offer.Exception, lessons.Person(c.Person)); err != nil && !errors.Is(err, lessons.ErrInvalid) {
+		if _, err := s.o.Lessons.RemoveException(ctx, offer.Exception, lessonsPerson(c.Person)); err != nil && !errors.Is(err, lessons.ErrInvalid) {
 			return View{}, err
 		}
 		what = fmt.Sprintf("The exception %s of %s removed; this case stays open", offer.Exception, caseID(end))
@@ -1335,4 +1335,9 @@ func bracketed(s string) string {
 		return ""
 	}
 	return " (" + s + ")"
+}
+
+// lessonsPerson is who does something, as the lessons name them.
+func lessonsPerson(p jobs.Person) lessons.Person {
+	return lessons.Person{Subject: p.Subject, Email: p.Email, Name: p.Name, From: p.From}
 }
