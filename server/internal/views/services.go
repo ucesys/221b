@@ -182,6 +182,9 @@ type ServiceDetails struct {
 	Labels          map[string]string `json:"labels"`
 	Annotations     map[string]string `json:"annotations"`
 	Events          []Event           `json:"events"`
+	// Hidden are the kinds the drawer would show something of and the
+	// person may not list (check-21).
+	Hidden []string `json:"hidden,omitempty"`
 }
 
 // ServicePort is one port of a Service.
@@ -212,8 +215,12 @@ type IngressRef struct {
 	TLS  bool   `json:"tls"`
 }
 
-// BuildServiceDetails computes the drawer's data for a Service.
-func BuildServiceDetails(src Source, s *corev1.Service, now time.Time) ServiceDetails {
+// BuildServiceDetails computes the drawer's data for a Service, for someone
+// who may list it; what it shows of other objects beyond its row is what
+// can says they may list. An endpoint names its pod; the pod's state is
+// the pod's.
+func BuildServiceDetails(src Source, s *corev1.Service, can Can, now time.Time) ServiceDetails {
+	seen := Readable(src, can)
 	d := ServiceDetails{
 		ServiceRow:      BuildServiceRow(src, s, now),
 		DNSName:         fmt.Sprintf("%s.%s.svc.cluster.local", s.Name, s.Namespace),
@@ -238,7 +245,7 @@ func BuildServiceDetails(src Source, s *corev1.Service, now time.Time) ServiceDe
 	for _, p := range s.Spec.Ports {
 		d.PortDetails = append(d.PortDetails, ServicePort{Name: p.Name, Port: p.Port, Protocol: string(p.Protocol), TargetPort: p.TargetPort.String(), NodePort: p.NodePort})
 	}
-	for _, o := range src.ByIndex("endpointslices", kube.IndexSliceService, s.Namespace+"/"+s.Name) {
+	for _, o := range seen.ByIndex("endpointslices", kube.IndexSliceService, s.Namespace+"/"+s.Name) {
 		slice, ok := o.(*discoveryv1.EndpointSlice)
 		if !ok {
 			continue
@@ -259,7 +266,7 @@ func BuildServiceDetails(src Source, s *corev1.Service, now time.Time) ServiceDe
 			}
 			if e.TargetRef != nil && e.TargetRef.Kind == "Pod" {
 				ep.Pod, ep.Namespace = e.TargetRef.Name, e.TargetRef.Namespace
-				if p, ok := src.Object("pods", e.TargetRef.Namespace, e.TargetRef.Name).(*corev1.Pod); ok {
+				if p, ok := seen.Object("pods", e.TargetRef.Namespace, e.TargetRef.Name).(*corev1.Pod); ok {
 					ep.PodStatus, _, _ = podStatus(p, now)
 					if ep.Node == "" {
 						ep.Node = p.Spec.NodeName
@@ -270,7 +277,7 @@ func BuildServiceDetails(src Source, s *corev1.Service, now time.Time) ServiceDe
 		}
 	}
 	sort.Slice(d.Endpoints, func(i, j int) bool { return d.Endpoints[i].Address < d.Endpoints[j].Address })
-	for _, o := range src.Objects("ingresses", s.Namespace) {
+	for _, o := range seen.Objects("ingresses", s.Namespace) {
 		ing, ok := o.(*networkingv1.Ingress)
 		if !ok {
 			continue
@@ -292,7 +299,12 @@ func BuildServiceDetails(src Source, s *corev1.Service, now time.Time) ServiceDe
 			}
 		}
 	}
-	d.Events = eventsFor(src, string(s.UID))
+	d.Events = eventsFor(seen, string(s.UID))
+	for _, kind := range []string{"endpointslices", "pods", "ingresses", "events"} {
+		if k, ok := kube.KindByName(kind); ok && !can(k.Resource, s.Namespace) {
+			d.Hidden = append(d.Hidden, kindsText(k))
+		}
+	}
 	return d
 }
 

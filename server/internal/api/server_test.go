@@ -60,6 +60,8 @@ type source struct {
 	// it and readAs, which the handlers' goroutines touch.
 	accessMu sync.Mutex
 	deny     map[string]bool
+	// canI, when set, may fail the question about a resource.
+	canI func(resource string) error
 	// asked counts the access reviews made.
 	asked atomic.Int64
 	// readAs records who the live reads were made as, and wrote who wrote
@@ -113,6 +115,11 @@ func (s *source) CanI(_ context.Context, p kube.Person, verb, _, resource, names
 	s.asked.Add(1)
 	if p.Nobody() {
 		return true, nil
+	}
+	if s.canI != nil {
+		if err := s.canI(resource); err != nil {
+			return false, err
+		}
 	}
 	return !s.denied(resource, namespace) && !s.denied(verb+" "+resource, namespace), nil
 }

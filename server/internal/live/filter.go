@@ -161,7 +161,7 @@ func Resources(view string) (namespaced, cluster []string) {
 	case ViewNetworks:
 		return []string{"ingresses"}, []string{"nodes"}
 	case ViewStorage:
-		return []string{"persistentvolumeclaims", "resourcequotas"}, []string{"storageclasses", "persistentvolumes"}
+		return []string{"persistentvolumeclaims", "resourcequotas"}, []string{"storageclasses", "persistentvolumes", "volumeattachments"}
 	case ViewPolicies:
 		return []string{"pods", "networkpolicies", "poddisruptionbudgets", "resourcequotas", "deployments", "limitranges"}, []string{"pods", "validatingwebhookconfigurations", "mutatingwebhookconfigurations", "priorityclasses"}
 	}
@@ -182,11 +182,13 @@ func NamespaceOf(view string) (string, bool) {
 	return strings.CutPrefix(view, NamespacePrefix)
 }
 
-// Redact removes from a row what names objects the filter hides: a row
-// that stands for a cluster-scoped object can name the pods, workloads and
-// Services behind it, which someone who may not list their namespace must
-// not see. The counts stay, as totals do. Other rows name nothing outside
-// their own namespace and pass unchanged.
+// Redact leaves of a row what a person may see who may see the row: what
+// it says of other objects needs the right to list those (P3-02,
+// owner-47, check-21). It is nil when the row is not theirs to see after
+// all: what it says, and that it is there, comes from what they may not
+// list. A row that stands for a cluster-scoped object can name the pods,
+// workloads and Services behind it, each of which needs its namespace;
+// those counts stay, as totals do (RB-09).
 func Redact(view string, row []byte, f Filter) []byte {
 	if f == nil {
 		return row
@@ -196,17 +198,22 @@ func Redact(view string, row []byte, f Filter) []byte {
 		return redactNode(row, f)
 	case ViewStorage:
 		return redactStorage(row, f)
+	case ViewHelm:
+		ns, _, _ := strings.Cut(rowKey(row), "/")
+		return cutPods(row, f, ns, &views.ReleaseRow{})
+	case ViewAccess:
+		if prefix, _, ns, _, ok := views.SplitAccessKey(rowKey(row)); ok && prefix == views.AccessSA {
+			return cutPods(row, f, ns, &views.SARow{})
+		}
 	case ViewAlerts:
 		if rowOf(row, views.AlertNode) {
 			return redactNodeAlert(row, f)
 		}
+		if rowOf(row, views.AlertPVC) {
+			return redactClaimAlert(row, f)
+		}
 	case ViewPolicies:
-		if rowOf(row, views.PolHook) {
-			return redactHook(row, f)
-		}
-		if rowOf(row, views.PolPriority) {
-			return redactPriority(row, f)
-		}
+		return redactPolicy(row, f)
 	case ViewNetworks:
 		if rowOf(row, views.NetFacts) {
 			return redactNetFacts(row, f)
@@ -221,21 +228,85 @@ func Redact(view string, row []byte, f Filter) []byte {
 	return row
 }
 
+// cutPods takes out of a row what it says of a namespace's pods, when the
+// filter hides them; r is an empty row of its kind.
+func cutPods(row []byte, f Filter, namespace string, r interface{ CutPods() }) []byte {
+	if f.AllowNamespace(namespace) {
+		return row
+	}
+	if err := json.Unmarshal(row, r); err != nil {
+		return nil
+	}
+	r.CutPods()
+	return encoded(r)
+}
+
+// redactPolicy cuts a row of Policies. What each needs is asked about for
+// the view already.
+func redactPolicy(row []byte, f Filter) []byte {
+	prefix, rest, _ := views.SplitPolicyKey(rowKey(row))
+	ns, _, _ := strings.Cut(rest, "/")
+	may := func(prefix string) bool { return f.Allow(ViewPolicies, prefix+":"+ns+"/") }
+	switch prefix {
+	case views.PolHook:
+		return redactHook(row, f)
+	case views.PolPriority:
+		return redactPriority(row, f)
+	case views.PolNetPol:
+		return cutPods(row, f, ns, &views.NetPolRow{})
+	case views.PolPDB:
+		return cutPods(row, f, ns, &views.PDBRow{})
+	case views.PolLimits:
+		return cutPods(row, f, ns, &views.LimitsRow{})
+	case views.PolRollout:
+		// A Deployment has a row only where there is a quota, and it says
+		// what that leaves.
+		if !may(views.PolQuota) {
+			return nil
+		}
+	case views.PolNamespace:
+		needs := map[string]string{"networkpolicies": views.PolNetPol, "poddisruptionbudgets": views.PolPDB, "resourcequotas": views.PolQuota, "limitranges": views.PolLimits}
+		if may(views.PolNetPol) && may(views.PolPDB) && may(views.PolQuota) && may(views.PolLimits) {
+			return row
+		}
+		var r views.PolicyNSRow
+		if err := json.Unmarshal(row, &r); err != nil {
+			return nil
+		}
+		r.Cut(func(resource string) bool { return may(needs[resource]) })
+		return encoded(r)
+	}
+	return row
+}
+
+// redactClaimAlert cuts a claim's alert to what the claim says itself for
+// someone who may not list its pods. One that only they make is hidden.
+func redactClaimAlert(row []byte, f Filter) []byte {
+	_, ns, _, ok := views.SplitAlertKey(rowKey(row))
+	if ok && f.AllowNamespace(ns) {
+		return row
+	}
+	var r views.AlertRow
+	if err := json.Unmarshal(row, &r); err != nil || !r.CutPods() {
+		return nil
+	}
+	return encoded(r)
+}
+
 // redactObject drops from an object's row what it says of objects the
 // filter hides (views.Linked). Only the kinds with such a part are
 // decoded, so a namespace of thousands of leases costs nothing.
 func redactObject(view string, row []byte, f Filter) []byte {
-	rest, ok := bytes.CutPrefix(row, []byte(`{"key":"`))
+	kind, _, ok := strings.Cut(rowKey(row), "/")
 	if !ok {
-		return []byte(`{}`)
+		return nil
 	}
-	kind, _, _ := strings.Cut(string(rest[:min(len(rest), 80)]), "/")
 	if !views.Links(kind) {
 		return row
 	}
 	var r views.ObjectRow
 	if err := json.Unmarshal(row, &r); err != nil {
-		return []byte(`{}`)
+		return nil
 	}
 	may := func(resource string, cluster bool) bool {
 		if cluster {
@@ -251,7 +322,7 @@ func redactObject(view string, row []byte, f Filter) []byte {
 	if !r.Unlink(may) {
 		return row
 	}
-	return encoded(r, row)
+	return encoded(r)
 }
 
 // rowOf says whether a row's key has the prefix, without decoding it:
@@ -260,10 +331,21 @@ func rowOf(row []byte, prefix string) bool {
 	return bytes.HasPrefix(row, []byte(`{"key":"`+prefix+`:`))
 }
 
+// rowKey reads a row's key as rowOf does; names of Kubernetes objects need
+// no escaping.
+func rowKey(row []byte) string {
+	rest, ok := bytes.CutPrefix(row, []byte(`{"key":"`))
+	if !ok {
+		return ""
+	}
+	key, _, _ := bytes.Cut(rest, []byte{'"'})
+	return string(key)
+}
+
 func redactNode(row []byte, f Filter) []byte {
 	var r nodes.Row
 	if err := json.Unmarshal(row, &r); err != nil {
-		return row
+		return nil
 	}
 	changed := false
 	for i := range r.Problems {
@@ -283,18 +365,14 @@ func redactNode(row []byte, f Filter) []byte {
 	if !changed {
 		return row
 	}
-	out, err := json.Marshal(r)
-	if err != nil {
-		return row
-	}
-	return out
+	return encoded(r)
 }
 
 // redactNodeAlert drops a node's events that name a pod the filter hides.
 func redactNodeAlert(row []byte, f Filter) []byte {
 	var r views.AlertRow
 	if err := json.Unmarshal(row, &r); err != nil {
-		return row
+		return nil
 	}
 	kept := make([]views.AlertEntry, 0, len(r.Events))
 	for _, e := range r.Events {
@@ -310,18 +388,21 @@ func redactNodeAlert(row []byte, f Filter) []byte {
 		return row
 	}
 	r.Events = kept
-	return encoded(r, row)
+	return encoded(r)
 }
 
 // redactHook drops a webhook's backend pods when the filter hides their
 // namespace. The webhook's own object names its Service, so that stays.
 func redactHook(row []byte, f Filter) []byte {
 	var r views.HookRow
-	if err := json.Unmarshal(row, &r); err != nil || len(r.Reach.Pods) == 0 || f.AllowNamespace(r.ServiceNamespace) {
+	if err := json.Unmarshal(row, &r); err != nil {
+		return nil
+	}
+	if len(r.Reach.Pods) == 0 || f.AllowNamespace(r.ServiceNamespace) {
 		return row
 	}
 	r.Reach.Pods = []views.HookPod{}
-	return encoded(r, row)
+	return encoded(r)
 }
 
 // redactPriority keeps a class's workloads to the namespaces the filter
@@ -329,7 +410,7 @@ func redactHook(row []byte, f Filter) []byte {
 func redactPriority(row []byte, f Filter) []byte {
 	var r views.PriorityRow
 	if err := json.Unmarshal(row, &r); err != nil {
-		return row
+		return nil
 	}
 	kept := make([]string, 0, len(r.Workloads))
 	for _, w := range r.Workloads {
@@ -341,7 +422,7 @@ func redactPriority(row []byte, f Filter) []byte {
 		return row
 	}
 	r.Workloads = kept
-	return encoded(r, row)
+	return encoded(r)
 }
 
 // redactRoute gives someone who may not see nodes a route's steps with no
@@ -353,12 +434,12 @@ func redactRoute(row []byte, f Filter) []byte {
 	}
 	var r views.TraceRow
 	if err := json.Unmarshal(row, &r); err != nil {
-		return []byte(`{}`)
+		return nil
 	}
 	if !views.PlainTrace(&r) {
 		return row
 	}
-	return encoded(r, row)
+	return encoded(r)
 }
 
 // redactNetFacts keeps the Services and namespaces the row lists to those
@@ -366,7 +447,7 @@ func redactRoute(row []byte, f Filter) []byte {
 func redactNetFacts(row []byte, f Filter) []byte {
 	var r views.NetFactsRow
 	if err := json.Unmarshal(row, &r); err != nil {
-		return row
+		return nil
 	}
 	services := make([]string, 0, len(r.PendingLBs))
 	for _, s := range r.PendingLBs {
@@ -384,38 +465,36 @@ func redactNetFacts(row []byte, f Filter) []byte {
 		return row
 	}
 	r.PendingLBs, r.PolicyNS = services, namespaces
-	return encoded(r, row)
+	return encoded(r)
 }
 
 // encoded is a redacted row as JSON. Nothing the views build fails to
 // encode; if a row did, nothing is better than the row unredacted.
-func encoded(r any, row []byte) []byte {
+func encoded(r any) []byte {
 	out, err := json.Marshal(r)
 	if err != nil {
-		return []byte(`{}`)
+		return nil
 	}
 	return out
 }
 
-// redactStorage keeps a claim's row to what the claim itself says for
-// someone who may not read volumes (ST-11, ST-20): the volume's name and
-// the class's name come from the claim's spec; its reclaim policy, source,
-// labels and attachments come from the volume and go.
+// redactStorage cuts a claim's or a volume's row (StoragePair.Cut).
 func redactStorage(row []byte, f Filter) []byte {
-	if f.AllowCluster("persistentvolumes") {
+	kind, ns, _, ok := views.SplitStorageKey(rowKey(row))
+	if ok && kind != views.StClaim && kind != views.StVolume {
+		return row
+	}
+	pods := kind == views.StVolume || f.AllowNamespace(ns)
+	volumes, attachments := f.AllowCluster("persistentvolumes"), f.AllowCluster("volumeattachments")
+	if ok && pods && volumes && attachments && !bytes.Contains(row, []byte(`"cuts":[`)) {
 		return row
 	}
 	var r views.StorageRow
 	if err := json.Unmarshal(row, &r); err != nil || r.Pair == nil {
-		return row
+		return nil
 	}
-	p := r.Pair
-	p.Reclaim, p.Source, p.VolumeLabels, p.Attached, p.WasClaim = "", nil, nil, nil, ""
-	out, err := json.Marshal(r)
-	if err != nil {
-		return row
-	}
-	return out
+	r.Pair.Cut(pods, volumes, attachments)
+	return encoded(r)
 }
 
 // podNamespace reads the namespace of a problem entry's "pod ns/name".

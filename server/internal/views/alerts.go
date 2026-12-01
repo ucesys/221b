@@ -73,6 +73,34 @@ type AlertProblem struct {
 	Summary  string `json:"summary"`
 }
 
+// CutPods takes out of a claim's alert what its pods say, for someone who
+// may not list them: the pods, their nodes and their events, and what
+// those make of it (check-21). It says whether there is still an alert. An
+// acknowledgement of the alert as the pods make it goes with them.
+func (a *AlertRow) CutPods() bool {
+	a.Users, a.Hidden = nil, []string{"pods"}
+	a.Events = slices.DeleteFunc(slices.Clone(a.Events), func(e AlertEntry) bool { return e.Pod != "" })
+	lost := a.Severity == SevError
+	if len(a.Events) == 0 && !lost {
+		return false
+	}
+	if before := a.Severity; !lost {
+		a.Severity = claimSeverity(a.StatusTone, false)
+		if a.Severity != before {
+			a.Ack = nil
+		}
+	}
+	return true
+}
+
+// claimSeverity is how bad the alert of a claim that is not lost is.
+func claimSeverity(tone string, usersUnwell bool) string {
+	if tone == "ok" && !usersUnwell {
+		return SevRecovered
+	}
+	return SevWarning
+}
+
 // AlertUser is a pod that mounts a volume.
 type AlertUser struct {
 	Pod    string `json:"pod"`
@@ -131,6 +159,9 @@ type AlertRow struct {
 	Users        []AlertUser `json:"users,omitempty"`
 
 	Events []AlertEntry `json:"events"`
+	// Hidden says "pods" of a claim's alert to someone who may not list
+	// them.
+	Hidden []string `json:"hidden,omitempty"`
 
 	// Ack says who acknowledged the alert as it is now, if anyone did.
 	Ack *AlertAck `json:"ack,omitempty"`
@@ -634,12 +665,9 @@ func claimAlert(src Source, c *corev1.PersistentVolumeClaim, now time.Time) (Ale
 	}
 	sortEntries(events)
 	a.Events = events
-	a.Severity = SevWarning
-	switch {
-	case c.Status.Phase == corev1.ClaimLost:
+	a.Severity = claimSeverity(a.StatusTone, usersUnwell)
+	if c.Status.Phase == corev1.ClaimLost {
 		a.Severity = SevError
-	case a.StatusTone == "ok" && !usersUnwell:
-		a.Severity = SevRecovered
 	}
 	return a, true
 }

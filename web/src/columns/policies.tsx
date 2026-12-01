@@ -1,5 +1,6 @@
 import type { DrainRow, HookRow, LimitsRow, NetPolRow, PDBRow, PolicyNSRow, PriorityRow, RolloutRow } from '../api/types'
 import { fmtAge, fmtTs, minutesSince } from '../lib/format'
+import { HIDDEN, hiddenText, hides, type Cut } from '../lib/hidden'
 import { listText } from '../lib/rbac'
 import { nextLevel, PSA_RANK, PSA_TONE, qtyNice, shortReasons, VERDICT } from '../lib/policies'
 import { href } from '../lib/router'
@@ -28,6 +29,19 @@ function Small({ text, tip, tone }: { text: string; tip?: string; tone?: string 
   )
 }
 
+/**
+ * A column of what other objects say of a row: for a row that leaves them
+ * out, nothing is shown, exported or sorted by (check-21).
+ */
+function told<R extends Cut>(kinds: string, col: ColumnDef<R>): ColumnDef<R> {
+  return {
+    ...col,
+    sortValue: (r, now) => (hides(r, kinds) ? null : col.sortValue(r, now)),
+    cell: (r, now) => (hides(r, kinds) ? <Small text="—" tip={hiddenText(kinds)} /> : col.cell(r, now)),
+    export: (r, now) => col.export(r, now).map((c) => (hides(r, kinds) ? { head: c.head, cell: HIDDEN, json: null } : c)),
+  }
+}
+
 function Meter({ n, of, tone }: { n: number; of: number; tone: string }) {
   const pct = of ? Math.round((n / of) * 100) : 0
   return (
@@ -48,7 +62,7 @@ const nsLink = (ns: string) => <CellLink href={href('namespaces', [ns])} text={n
 
 export const ISOLATION_COLUMNS: ColumnDef<PolicyNSRow>[] = [
   { id: 'ns', label: 'Namespace', width: 'minmax(150px, 1fr)', min: 150, sortValue: (r) => r.name, cell: (r) => <Mono text={r.name} dim={false} />, export: (r) => [{ head: 'Namespace', cell: r.name }] },
-  {
+  told('network policies', {
     id: 'pols',
     label: 'Policies',
     sortName: 'policies (most first)',
@@ -59,8 +73,8 @@ export const ISOLATION_COLUMNS: ColumnDef<PolicyNSRow>[] = [
     sortValue: (r) => r.policies,
     cell: (r) => <span className="rk-num">{r.policies}</span>,
     export: (r) => [{ head: 'Policies', cell: r.policies }],
-  },
-  {
+  }),
+  told('network policies', {
     id: 'iso',
     label: 'Isolated pods',
     sortName: 'isolation (least first)',
@@ -73,8 +87,8 @@ export const ISOLATION_COLUMNS: ColumnDef<PolicyNSRow>[] = [
       return <Meter n={r.isolatedIn} of={net} tone={r.isolatedIn === net ? 'ok' : r.isolatedIn ? 'warn' : 'muted'} />
     },
     export: (r) => [{ head: 'Isolated pods', cell: `${r.isolatedIn} of ${r.pods - r.hostNetwork}` }],
-  },
-  {
+  }),
+  told('network policies', {
     id: 'deny',
     label: 'Default deny',
     width: '120px',
@@ -82,8 +96,8 @@ export const ISOLATION_COLUMNS: ColumnDef<PolicyNSRow>[] = [
     sortValue: (r) => (r.denyIn ? 0 : 1) + (r.denyOut ? 0 : 2),
     cell: (r) => <Small text={r.denyIn && r.denyOut ? 'in and out' : r.denyIn ? 'incoming' : r.denyOut ? 'outgoing' : 'no'} tone={r.denyIn || r.denyOut ? 'ok' : undefined} />,
     export: (r) => [{ head: 'Default deny', cell: r.denyIn && r.denyOut ? 'in and out' : r.denyIn ? 'incoming' : r.denyOut ? 'outgoing' : 'no' }],
-  },
-  {
+  }),
+  told('network policies', {
     id: 'egress',
     label: 'Egress limited',
     sortName: 'pods whose egress is limited (most first)',
@@ -94,7 +108,7 @@ export const ISOLATION_COLUMNS: ColumnDef<PolicyNSRow>[] = [
     sortValue: (r) => r.isolatedOut,
     cell: (r) => <span className="rk-num">{r.isolatedOut}</span>,
     export: (r) => [{ head: 'Egress limited', cell: r.isolatedOut }],
-  },
+  }),
   {
     id: 'hn',
     label: 'Host-network pods',
@@ -107,7 +121,7 @@ export const ISOLATION_COLUMNS: ColumnDef<PolicyNSRow>[] = [
     cell: (r) => <span className="rk-num">{r.hostNetwork}</span>,
     export: (r) => [{ head: 'Host-network pods', cell: r.hostNetwork }],
   },
-  {
+  told('network policies', {
     id: 'open',
     label: 'Open to every pod',
     sortName: 'workloads any pod can reach',
@@ -116,7 +130,7 @@ export const ISOLATION_COLUMNS: ColumnDef<PolicyNSRow>[] = [
     sortValue: (r) => r.open.length,
     cell: (r) => <Mono text={r.open.join(', ') || '—'} tip={r.open.join(', ')} size={12} />,
     export: (r) => [{ head: 'Open to every pod', cell: r.open.join(', ') }],
-  },
+  }),
 ]
 
 export const nsTerms = (r: PolicyNSRow): Term[] => [{ kind: 'name', text: r.name }]
@@ -134,7 +148,7 @@ export const NETPOL_COLUMNS: ColumnDef<NetPolRow>[] = [
     cell: (r) => <Small text={[r.ingress && 'incoming', r.egress && 'outgoing'].filter(Boolean).join(' and ')} />,
     export: (r) => [{ head: 'Restricts', cell: [r.ingress && 'Ingress', r.egress && 'Egress'].filter(Boolean).join(', ') }],
   },
-  {
+  told('pods', {
     id: 'pods',
     label: 'Pods',
     sortName: 'pods selected (most first)',
@@ -145,7 +159,7 @@ export const NETPOL_COLUMNS: ColumnDef<NetPolRow>[] = [
     sortValue: (r) => r.pods.length,
     cell: (r) => <span className="rk-num">{r.pods.length}</span>,
     export: (r) => [{ head: 'Pods', cell: r.pods.length }],
-  },
+  }),
   {
     id: 'allows',
     label: 'Allows',
@@ -336,7 +350,7 @@ export const LIMITS_COLUMNS: ColumnDef<LimitsRow>[] = [
     cell: (r) => <Mono text={rlText(r.items.find((i) => i.type === 'Container')?.max)} size={12} />,
     export: (r) => [{ head: 'Maximum', cell: rlText(r.items.find((i) => i.type === 'Container')?.max) }],
   },
-  {
+  told('pods', {
     id: 'at',
     label: 'Containers at the defaults',
     width: 'minmax(220px, 1.5fr)',
@@ -344,7 +358,7 @@ export const LIMITS_COLUMNS: ColumnDef<LimitsRow>[] = [
     sortValue: (r) => r.atDefaults.length,
     cell: (r) => <Small text={r.atDefaults.join(', ')} />,
     export: (r) => [{ head: 'Containers at the defaults', cell: r.atDefaults.join(', ') }],
-  },
+  }),
   age<LimitsRow>(),
 ]
 
@@ -620,7 +634,7 @@ export const priorityTerms = (r: PriorityRow): Term[] => [{ kind: 'name', text: 
 
 export const COVERAGE_COLUMNS: ColumnDef<PolicyNSRow>[] = [
   { id: 'ns', label: 'Namespace', width: 'minmax(150px, 1fr)', min: 150, sortValue: (r) => r.name, cell: (r) => nsLink(r.name), export: (r) => [{ head: 'Namespace', cell: r.name }] },
-  {
+  told('network policies', {
     id: 'np',
     label: 'Network policies',
     width: 'minmax(180px, 1.2fr)',
@@ -633,9 +647,18 @@ export const COVERAGE_COLUMNS: ColumnDef<PolicyNSRow>[] = [
       return <Small text={`${r.isolatedIn} of ${net} pods isolated${r.policies ? ` · ${r.policies}` : ''}`} tone={tone} />
     },
     export: (r) => [{ head: 'Network policies', cell: `${r.isolatedIn} of ${r.pods - r.hostNetwork} pods isolated` }],
-  },
-  { id: 'budgets', label: 'Budgets', width: '80px', min: 80, right: true, sortValue: (r) => r.budgets, cell: (r) => <span className="rk-num">{r.budgets}</span>, export: (r) => [{ head: 'Budgets', cell: r.budgets }] },
-  {
+  }),
+  told('pod disruption budgets', {
+    id: 'budgets',
+    label: 'Budgets',
+    width: '80px',
+    min: 80,
+    right: true,
+    sortValue: (r) => r.budgets,
+    cell: (r) => <span className="rk-num">{r.budgets}</span>,
+    export: (r) => [{ head: 'Budgets', cell: r.budgets }],
+  }),
+  told('resource quotas', {
     id: 'quota',
     label: 'Quota',
     width: 'minmax(120px, .8fr)',
@@ -643,8 +666,8 @@ export const COVERAGE_COLUMNS: ColumnDef<PolicyNSRow>[] = [
     sortValue: (r) => r.quotas.join(', '),
     cell: (r) => <Mono text={r.quotas.join(', ') || '—'} size={12} />,
     export: (r) => [{ head: 'Quota', cell: r.quotas.join(', ') }],
-  },
-  {
+  }),
+  told('limit ranges', {
     id: 'limits',
     label: 'Limit range',
     width: 'minmax(120px, .8fr)',
@@ -652,7 +675,7 @@ export const COVERAGE_COLUMNS: ColumnDef<PolicyNSRow>[] = [
     sortValue: (r) => r.limitRanges.join(', '),
     cell: (r) => <Mono text={r.limitRanges.join(', ') || '—'} size={12} />,
     export: (r) => [{ head: 'Limit range', cell: r.limitRanges.join(', ') }],
-  },
+  }),
   {
     id: 'psa',
     label: 'Pod Security',

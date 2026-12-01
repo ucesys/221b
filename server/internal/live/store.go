@@ -76,7 +76,8 @@ const (
 
 // Rows is one change to a view, sent to the browsers showing it. Versions
 // increase by one per change of a view; a browser that sees a gap
-// reconnects and gets a new snapshot.
+// reconnects and gets a new snapshot. Browsers with a filter count only
+// the changes they were sent (view.told).
 type Rows struct {
 	View    string            `json:"view"`
 	Version uint64            `json:"version"`
@@ -175,6 +176,20 @@ type view struct {
 	// complete says the rows were last built whole after the cluster had
 	// listed every kind (kube#7).
 	complete bool
+	// told are the versions as the browsers of each filter count them,
+	// while one shows the view: how many changes had something for it. The
+	// version itself counts everyone's, so it would tell of the changes of
+	// what they may not see, and a browser that missed one would open its
+	// stream again (check-21).
+	told map[Filter]uint64
+}
+
+// versionFor is the view's version as a filter's browsers count it.
+func (v *view) versionFor(f Filter) uint64 {
+	if f == nil {
+		return v.version
+	}
+	return v.told[f]
 }
 
 // Store holds the current rows and the browsers subscribed to changes.
@@ -704,7 +719,7 @@ func (s *Store) Refresh(ctx context.Context) {
 		versions := make(map[string]uint64, len(sub.views))
 		for _, name := range sub.views {
 			if v := s.views[name]; v != nil {
-				versions[name] = v.version
+				versions[name] = v.versionFor(sub.filter)
 			}
 		}
 		if msg, err := json.Marshal(Refresh{At: now, Versions: versions}); err == nil {
@@ -932,36 +947,44 @@ func (s *Store) build(d viewDef, all bool, keys []string, usage bool, now time.T
 	return r
 }
 
+// replaced is a row a change replaced or removed: its key and what it was,
+// nil for a new one.
+type replaced struct {
+	key string
+	row []byte
+}
+
 // applyLocked stores rebuilt rows and publishes what differs, reporting
 // whether anything did. s.mu must be held.
 func (s *Store) applyLocked(v *view, r rebuilt, now time.Time) bool {
 	ev := Rows{View: v.def.name}
-	// The keys of the upserts and the rows they replace (nil for a new
-	// one), in order, for the filters.
-	var upsertKeys []string
-	var replaced [][]byte
+	// What the upserts replace, in order, and what is removed, for the
+	// filters.
+	var upserted, removed []replaced
 	for _, b := range r.rows {
 		old, had := v.rows[b.key]
 		switch {
 		case b.row == nil && had:
 			delete(v.rows, b.key)
-			ev.Removes = append(ev.Removes, b.key)
+			removed = append(removed, replaced{b.key, old})
 		case b.row != nil && !bytes.Equal(old, b.row):
 			v.rows[b.key] = b.row
 			ev.Upserts = append(ev.Upserts, json.RawMessage(b.row))
-			upsertKeys = append(upsertKeys, b.key)
-			replaced = append(replaced, old)
+			upserted = append(upserted, replaced{b.key, old})
 		}
 	}
 	if r.all {
 		v.complete = r.complete
-		for key := range v.rows {
+		for key, old := range v.rows {
 			if _, ok := r.present[key]; !ok {
 				delete(v.rows, key)
-				ev.Removes = append(ev.Removes, key)
+				removed = append(removed, replaced{key, old})
 			}
 		}
-		sort.Strings(ev.Removes)
+		sort.Slice(removed, func(i, j int) bool { return removed[i].key < removed[j].key })
+	}
+	for _, r := range removed {
+		ev.Removes = append(ev.Removes, r.key)
 	}
 	if r.usage != nil {
 		for key, u := range r.usage {
@@ -1001,7 +1024,7 @@ func (s *Store) applyLocked(v *view, r rebuilt, now time.Time) bool {
 		return false
 	}
 	// A browser with a filter gets the change with only the rows it may
-	// see; browsers sharing a filter share the encoding.
+	// see, and a version of its own; browsers sharing a filter share both.
 	filtered := map[Filter][]byte{}
 	for sub := range s.subs {
 		if !sub.has[v.def.name] {
@@ -1013,8 +1036,11 @@ func (s *Store) applyLocked(v *view, r rebuilt, now time.Time) bool {
 		}
 		fm, ok := filtered[sub.filter]
 		if !ok {
-			fm = filterRows(ev, upsertKeys, replaced, sub.filter)
+			fm = filterRows(ev, v.told[sub.filter]+1, upserted, removed, sub.filter)
 			filtered[sub.filter] = fm
+			if fm != nil {
+				v.told[sub.filter]++
+			}
 		}
 		if fm != nil {
 			sub.push("rows", fm)
@@ -1023,38 +1049,40 @@ func (s *Store) applyLocked(v *view, r rebuilt, now time.Time) bool {
 	return true
 }
 
-// filterRows encodes a change with only the rows a filter allows; nil
-// when nothing of it may be sent. Removes are filtered too: a key names
+// shown is a row as a filter's browsers have it: nil when they do not.
+func shown(view, key string, row []byte, f Filter) []byte {
+	if row == nil || !f.Allow(view, key) {
+		return nil
+	}
+	return Redact(view, row, f)
+}
+
+// filterRows encodes a change with only what differs for a filter's
+// browsers; nil when nothing does. Removes are filtered too: a key names
 // its namespace and object, which a person who may not see them must not
-// learn from its going (P3-02).
-//
-// Of a namespace's objects, a row that changed only in what the filter
-// takes out of it is left out: its coming would tell of the change (the
-// space used of a claim changes only while a pod mounts it, owner-47).
-// The change still goes out then, with its version alone, so the browser
-// sees no gap.
-func filterRows(ev Rows, upsertKeys []string, replaced [][]byte, f Filter) []byte {
-	out := Rows{View: ev.View, Version: ev.Version, At: ev.At}
-	_, objects := NamespaceOf(ev.View)
-	same := false
-	for _, key := range ev.Removes {
-		if f.Allow(ev.View, key) {
-			out.Removes = append(out.Removes, key)
+// learn from its going (P3-02). A row that changed only in what the filter
+// takes out of it is left out, for its coming would tell of the change:
+// the space used of a claim changes only while a pod mounts it (owner-47).
+// One of hidden things alone neither comes nor goes (check-21).
+func filterRows(ev Rows, version uint64, upserted, removed []replaced, f Filter) []byte {
+	out := Rows{View: ev.View, Version: version, At: ev.At}
+	for _, r := range removed {
+		if shown(ev.View, r.key, r.row, f) != nil {
+			out.Removes = append(out.Removes, r.key)
+		}
+	}
+	for i, r := range upserted {
+		row, old := shown(ev.View, r.key, ev.Upserts[i], f), shown(ev.View, r.key, r.row, f)
+		switch {
+		case row != nil && !bytes.Equal(row, old):
+			out.Upserts = append(out.Upserts, row)
+		case row == nil && old != nil:
+			out.Removes = append(out.Removes, r.key)
 		}
 	}
 	for _, key := range ev.UsageRemoves {
 		if f.Allow(ev.View, key) {
 			out.UsageRemoves = append(out.UsageRemoves, key)
-		}
-	}
-	for i, key := range upsertKeys {
-		if f.Allow(ev.View, key) {
-			row := Redact(ev.View, ev.Upserts[i], f)
-			if objects && replaced[i] != nil && bytes.Equal(row, Redact(ev.View, replaced[i], f)) {
-				same = true
-				continue
-			}
-			out.Upserts = append(out.Upserts, row)
 		}
 	}
 	for key, u := range ev.Usage {
@@ -1065,7 +1093,7 @@ func filterRows(ev Rows, upsertKeys []string, replaced [][]byte, f Filter) []byt
 			out.Usage[key] = u
 		}
 	}
-	if !same && len(out.Upserts) == 0 && len(out.Removes) == 0 && len(out.Usage) == 0 && len(out.UsageRemoves) == 0 {
+	if len(out.Upserts) == 0 && len(out.Removes) == 0 && len(out.Usage) == 0 && len(out.UsageRemoves) == 0 {
 		return nil
 	}
 	b, err := json.Marshal(out)
@@ -1093,27 +1121,66 @@ func (s *Store) publishMetaLocked(m Meta) {
 		return
 	}
 	// Totals and settings are what each browser may see: a filtered browser
-	// gets its own.
-	filtered := map[Filter][]byte{}
+	// gets its own, and nothing when they did not change for it.
+	type own struct {
+		totals string
+		// all is the message, and rest the one without the totals, nil
+		// when there is nothing else in it.
+		all, rest []byte
+	}
+	filtered := map[Filter]own{}
 	for sub := range s.subs {
-		if sub.filter == nil || (m.Counts == nil && m.Settings == nil) {
+		if sub.filter == nil {
 			sub.push("meta", msg)
 			continue
 		}
-		fm, ok := filtered[sub.filter]
+		o, ok := filtered[sub.filter]
 		if !ok {
-			own := m
-			if m.Counts != nil {
-				own.Counts = s.countsForLocked(sub.filter)
-			}
+			fm := m
 			if m.Settings != nil {
-				own.Settings = s.settingsForLocked(sub.filter)
+				fm.Settings = s.settingsForLocked(sub.filter)
 			}
-			fm, _ = json.Marshal(own)
-			filtered[sub.filter] = fm
+			fm.Counts, fm.Unscheduled = nil, nil
+			if fm.Cluster != nil || fm.Settings != nil {
+				o.rest, _ = json.Marshal(fm)
+			}
+			if s.countsJSON != nil {
+				waiting := s.unscheduledForLocked(sub.filter)
+				fm.Counts, fm.Unscheduled = s.countsForLocked(sub.filter), &waiting
+				o.all, _ = json.Marshal(fm)
+				o.totals = totalsText(fm.Counts, waiting)
+			}
+			filtered[sub.filter] = o
 		}
-		sub.push("meta", fm)
+		switch {
+		case o.all != nil && o.totals != sub.totals:
+			sub.totals = o.totals
+			sub.push("meta", o.all)
+		case o.rest != nil:
+			sub.push("meta", o.rest)
+		}
 	}
+}
+
+// totalsText is what a browser was last sent of its totals.
+func totalsText(counts map[string]int, unscheduled int) string {
+	b, _ := json.Marshal(counts)
+	return fmt.Sprintf("%s %d", b, unscheduled)
+}
+
+// unscheduledForLocked is how many pods wait for a node, in the namespaces
+// that are the filter's. s.mu must be held.
+func (s *Store) unscheduledForLocked(f Filter) int {
+	if f == nil {
+		return s.unscheduled
+	}
+	n := 0
+	for _, p := range s.src.PodsOn("") {
+		if p.Status.Phase != corev1.PodSucceeded && p.Status.Phase != corev1.PodFailed && f.AllowNamespace(p.Namespace) {
+			n++
+		}
+	}
+	return n
 }
 
 // countsForLocked are the tab totals as a filter sees them: nodes when
@@ -1182,7 +1249,7 @@ func (s *Store) snapshotLocked(names []string, f Filter) []byte {
 	} else {
 		b.Write(own)
 	}
-	fmt.Fprintf(&b, `,"unscheduled":%d,"counts":`, s.unscheduled)
+	fmt.Fprintf(&b, `,"unscheduled":%d,"counts":`, s.unscheduledForLocked(f))
 	switch {
 	case s.countsJSON == nil:
 		b.WriteString("{}")
@@ -1205,7 +1272,7 @@ func (s *Store) snapshotLocked(names []string, f Filter) []byte {
 			b.WriteString(`{"version":0,"rows":[]}`)
 			continue
 		}
-		fmt.Fprintf(&b, `{"version":%d,"rows":[`, v.version)
+		fmt.Fprintf(&b, `{"version":%d,"rows":[`, v.versionFor(f))
 		keys := make([]string, 0, len(v.rows))
 		for k := range v.rows {
 			if f == nil || f.Allow(name, k) {
@@ -1213,11 +1280,17 @@ func (s *Store) snapshotLocked(names []string, f Filter) []byte {
 			}
 		}
 		sort.Strings(keys)
-		for i, k := range keys {
-			if i > 0 {
+		first := true
+		for _, k := range keys {
+			row := Redact(name, v.rows[k], f)
+			if row == nil {
+				continue
+			}
+			if !first {
 				b.WriteByte(',')
 			}
-			b.Write(Redact(name, v.rows[k], f))
+			first = false
+			b.Write(row)
 		}
 		b.WriteByte(']')
 		if v.def.usage != nil {
@@ -1382,12 +1455,42 @@ func (s *Store) Subscribe(names []string, f Filter) (*Sub, []byte, error) {
 	for _, name := range names {
 		if !sub.has[name] {
 			sub.has[name] = true
-			s.views[name].subs++
+			v := s.views[name]
+			v.subs++
+			if f != nil && v.told[f] == 0 {
+				if v.told == nil {
+					v.told = map[Filter]uint64{}
+				}
+				v.told[f] = 1
+			}
 		}
 	}
 	s.subs[sub] = struct{}{}
 	s.wantUsageLocked()
-	return sub, s.snapshotLocked(names, f), nil
+	return sub, s.startLocked(sub), nil
+}
+
+// Restart returns a snapshot for a browser to start from again, in place
+// of what it has: its events were dropped (Take's resync).
+func (s *Store) Restart(sub *Sub) []byte {
+	s.buildMu.Lock()
+	defer s.buildMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ensureViewsLocked(sub.views)
+	// What came since is in the snapshot: an event of it would put an
+	// older total back.
+	sub.mu.Lock()
+	sub.pending, sub.resync = nil, false
+	sub.mu.Unlock()
+	return s.startLocked(sub)
+}
+
+func (s *Store) startLocked(sub *Sub) []byte {
+	if sub.filter != nil && s.countsJSON != nil {
+		sub.totals = totalsText(s.countsForLocked(sub.filter), s.unscheduledForLocked(sub.filter))
+	}
+	return s.snapshotLocked(sub.views, sub.filter)
 }
 
 // Unsubscribe removes a browser. Views it alone showed are kept a while,
@@ -1406,9 +1509,23 @@ func (s *Store) Unsubscribe(sub *Sub) {
 			if v.subs == 0 {
 				v.idle = now
 			}
+			if !s.showsLocked(name, sub.filter) {
+				delete(v.told, sub.filter)
+			}
 		}
 	}
 	s.wantUsageLocked()
+}
+
+// showsLocked says whether a filter's browser shows a view. s.mu must be
+// held.
+func (s *Store) showsLocked(view string, f Filter) bool {
+	for sub := range s.subs {
+		if sub.filter == f && sub.has[view] {
+			return true
+		}
+	}
+	return false
 }
 
 // wantUsageLocked tells the source whether anyone shows pods: the Pods
@@ -1451,6 +1568,9 @@ type Sub struct {
 	views  []string
 	has    map[string]bool
 	filter Filter
+	// totals are what a filtered browser was last sent of its totals,
+	// under the store's lock.
+	totals string
 
 	mu      sync.Mutex
 	pending []Event

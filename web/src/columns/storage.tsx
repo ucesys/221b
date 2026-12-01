@@ -2,6 +2,7 @@ import type { StoragePair } from '../api/storage'
 import { fmtTs, minutesSince } from '../lib/format'
 import { accessShort, bindingText, bytes, nodeText, pairLabels } from '../lib/volumes'
 import type { ColumnDef } from '../lib/table'
+import { HIDDEN, hides } from '../lib/hidden'
 
 // The Storage tab's columns (ST-06, ST-11). The tab draws its own rows, a
 // tree of groups and pods; these say what each column is called, how wide
@@ -58,7 +59,7 @@ export function storageColumns(binding: BindingOf): ColumnDef<StoragePair>[] {
       defaultDir: 'desc',
       sortValue: (p) => p.usage?.pct ?? null,
       export: (p) => [
-        { head: 'Used', cell: p.usage ? bytes(p.usage.used) : null, json: p.usage ? p.usage.used : null },
+        { head: 'Used', cell: hides(p, 'pods') ? HIDDEN : p.usage ? bytes(p.usage.used) : null, json: p.usage ? p.usage.used : null },
         { head: 'Used %', cell: p.usage ? Math.round(p.usage.pct) : null },
       ],
     }),
@@ -76,7 +77,11 @@ export function storageColumns(binding: BindingOf): ColumnDef<StoragePair>[] {
       width: '124px',
       sortValue: (p) => ((p.pods ?? []).length === 1 ? p.pods![0]!.name : (p.pods ?? []).length ? `${(p.pods ?? []).length} pods` : null),
       export: (p) => [
-        { head: 'Mounted by', cell: (p.pods ?? []).map((x) => x.name).join('\n') || null, json: (p.pods ?? []).map((x) => ({ pod: x.name, node: x.node ?? null, mountPath: x.mountPath ?? null, readOnly: !!x.readOnly, status: x.status })) },
+        {
+          head: 'Mounted by',
+          cell: hides(p, 'pods') ? HIDDEN : (p.pods ?? []).map((x) => x.name).join('\n') || null,
+          json: hides(p, 'pods') ? null : (p.pods ?? []).map((x) => ({ pod: x.name, node: x.node ?? null, mountPath: x.mountPath ?? null, readOnly: !!x.readOnly, status: x.status })),
+        },
       ],
     }),
     col({ id: 'node', label: 'Node', width: '104px', sortValue: (p) => nodeText(p) || null, export: (p) => [{ head: 'Node', cell: (p.nodes?.length ? p.nodes : p.source?.node ? [p.source.node] : []).join('\n') || null }] }),

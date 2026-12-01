@@ -30,7 +30,7 @@ Pods with status, readiness, restarts, last termination reason, node, owner, age
 
 ## get_pod
 
-One pod in full: containers and their states, last termination, environment (references, never Secret values), volumes, conditions, scheduling, owner chain, usage and recent events.
+One pod in full: containers and their states, last termination, environment (references, never Secret values), volumes, conditions, scheduling, owner chain, usage and recent events; hidden names the kinds the person may not list, which are not none.
 
 {"additionalProperties":false,"properties":{"name":{"description":"The pod's name.","type":"string"},"namespace":{"description":"The pod's namespace.","type":"string"}},"required":["namespace","name"],"type":"object"}
 
@@ -54,7 +54,7 @@ Everything a namespace holds, by kind (Deployments, StatefulSets, Jobs, ConfigMa
 
 ## get_object
 
-One object in full by kind: replicas and rollout, schedule, rules, capacity, keys and sizes (never values), conditions, labels, annotations, owner chain, events, its Helm release, and the pods it controls. related has the rest for some kinds, as far as the person may list it: every address of Endpoints and EndpointSlices, a NetworkPolicy's rules in words and its pods, a PVC's volume, space used and pods, a Role's or RoleBinding's rules, subjects and bindings, what a disruption budget means for a drain now, and a Lease's renewal; related.hidden names the kinds they may not list, which are not none.
+One object in full by kind: replicas and rollout, schedule, rules, capacity, keys and sizes (never values), conditions, labels, annotations, owner chain, events, its Helm release, and the pods it controls. related has the rest for some kinds, as far as the person may list it: every address of Endpoints and EndpointSlices, a NetworkPolicy's rules in words and its pods, a PVC's volume, space used and pods, a Role's or RoleBinding's rules, subjects and bindings, what a disruption budget means for a drain now, and a Lease's renewal; hidden, here and in related, names the kinds they may not list, which are not none.
 
 {"additionalProperties":false,"properties":{"kind":{"description":"The kind, such as Deployment or PersistentVolumeClaim.","type":"string"},"name":{"description":"Its name.","type":"string"},"namespace":{"description":"Its namespace.","type":"string"}},"required":["kind","namespace","name"],"type":"object"}
 
@@ -72,7 +72,7 @@ Services with type, cluster IP, external addresses (or why a LoadBalancer is pen
 
 ## get_service
 
-One Service in full: ports, endpoints with the pods and nodes behind them, Ingresses that publish it, events, and why a LoadBalancer has no address.
+One Service in full: ports, endpoints with the pods and nodes behind them, Ingresses that publish it, events, and why a LoadBalancer has no address; hidden names the kinds the person may not list, which are not none.
 
 {"additionalProperties":false,"properties":{"name":{"description":"Its name.","type":"string"},"namespace":{"description":"Its namespace.","type":"string"}},"required":["namespace","name"],"type":"object"}
 
@@ -84,7 +84,7 @@ Helm releases with status, chart, app version, revision and when last updated.
 
 ## get_helm_release
 
-One Helm release: its history with each revision's status and description (a failed upgrade says why), and its resources with their state, where the person may list them. Values and notes are not shown.
+One Helm release: its history with each revision's status and description (a failed upgrade says why), its resources with their state and its pods, where the person may list them (hidden otherwise, which is not none). Values and notes are not shown.
 
 {"additionalProperties":false,"properties":{"name":{"description":"The release's name.","type":"string"},"namespace":{"description":"Its namespace.","type":"string"}},"required":["namespace","name"],"type":"object"}
 
@@ -108,7 +108,7 @@ The storage classes: provisioner, reclaim policy, binding mode, whether they all
 
 ## list_volumes
 
-Persistent volumes and the claims that hold them, as pairs: status and, when not healthy, why (provisioning failed and the provisioner's message, no such class, waits for a pod, no volume matches, Released, Lost, resizing), capacity or the size requested, usage from the kubelets, access modes, class, reclaim policy, the Helm release, and the pods that mount each with their state and node.
+Persistent volumes and the claims that hold them, as pairs: status and, when not healthy, why (provisioning failed and the provisioner's message, no such class, waits for a pod, no volume matches, Released, Lost, resizing), capacity or the size requested, usage from the kubelets, access modes, class, reclaim policy, the Helm release, and the pods that mount each with their state and node; a pair's hidden says pods when the person may not list them, so none shown is not none.
 
 {"additionalProperties":false,"properties":{"class":{"description":"Only this storage class (an empty string: volumes made by hand).","type":"string"},"limit":{"description":"How many (default 60).","type":"integer"},"namespace":{"description":"Only claims in this namespace.","type":"string"},"needs_attention":{"description":"Only what needs attention: claims pending with a warning or naming a class that does not exist, lost claims, Released or Failed volumes, volumes 85% full or more.","type":"boolean"},"query":{"description":"Only rows whose text contains this.","type":"string"}},"required":[],"type":"object"}
 
@@ -126,7 +126,7 @@ Whether the NetworkPolicies let a pod connect to another pod (or to the pods beh
 
 ## list_policies
 
-Policies by section: netpol (NetworkPolicies and the plugin), pdb (disruption budgets and how many pods each lets go), drain (whether each node can be drained now and what blocks it), quota (quotas used against hard and rollouts they would stall), limits (LimitRanges), psa (Pod Security levels per namespace and the pods a stricter level rejects), webhooks (admission webhooks: failure policy, timeout, reachability), priority (priority classes).
+Policies by section: netpol (NetworkPolicies and the plugin), pdb (disruption budgets and how many pods each lets go), drain (whether each node can be drained now and what blocks it), quota (quotas used against hard and rollouts they would stall), limits (LimitRanges), psa (Pod Security levels per namespace and the pods a stricter level rejects), webhooks (admission webhooks: failure policy, timeout, reachability), priority (priority classes). A row's hidden names what the person may not list: that part is left out, so its 0 or empty list is not none.
 
 {"additionalProperties":false,"properties":{"namespace":{"description":"Only this namespace.","type":"string"},"query":{"description":"Only rows containing this text (a node, a name).","type":"string"},"section":{"description":"Which section.","enum":["netpol","pdb","drain","quota","limits","psa","webhooks","priority"],"type":"string"}},"required":["section"],"type":"object"}
 

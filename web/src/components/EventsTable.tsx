@@ -1,11 +1,13 @@
 import type { Event } from '../api/types'
 import { EventType } from '../columns/cells'
 import { fmtAge, fmtTs } from '../lib/format'
+import { hiddenText } from '../lib/hidden'
 import { ScrollBox, Table, TR } from './Table'
 import { Paged } from './Paged'
 
 /** The events about one object, as every details drawer lists them. */
-export function EventsTable({ events, now, label = 'Events' }: { events: Event[]; now: number; label?: string }) {
+export function EventsTable({ events, now, label = 'Events', hidden = false }: { events: Event[]; now: number; label?: string; hidden?: boolean }) {
+  if (hidden && !events.length) return <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>{hiddenText('events')}</p>
   if (!events.length) return <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>No events in the last hour. Kubernetes keeps events for about an hour.</p>
   return (
     <ScrollBox label={label} className="rk-card">

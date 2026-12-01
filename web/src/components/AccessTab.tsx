@@ -47,6 +47,7 @@ import type { TabProps } from './tabs'
 import { objectLink } from '../lib/peek'
 import { copyText } from '../lib/clipboard'
 import { dict } from '../lib/dict'
+import { hiddenText, hides } from '../lib/hidden'
 
 type KindFilter = 'all' | 'users' | 'groups' | 'sas'
 const KIND_OF: Record<KindFilter, string | null> = { all: null, users: 'User', groups: 'Group', sas: 'ServiceAccount' }
@@ -675,6 +676,11 @@ function IdentityPage({
           </span>
         </div>
       ))}
+      {hides(id.sa, 'pods') && (
+        <p style={{ margin: 0, fontSize: 12, color: 'var(--fg3)' }} data-testid="identity-pods">
+          {hiddenText('the pods that use it')}
+        </p>
+      )}
       {id.sa && id.sa.pods.length > 0 && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }} data-testid="identity-pods">
           <span style={{ fontSize: 12, color: 'var(--fg3)' }}>Pods using it</span>

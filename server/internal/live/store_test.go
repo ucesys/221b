@@ -648,10 +648,6 @@ func TestFilteredSubscribersSeeTheirNamespacesOnly(t *testing.T) {
 	if snap.Counts[ViewPods] != 1 || snap.Counts[ViewNamespaces] != 1 || snap.Counts[ViewNodes] != 0 {
 		t.Fatalf("filtered counts: %+v", snap.Counts)
 	}
-	if snap.Views[ViewPods].Version != full.Views[ViewPods].Version {
-		t.Fatal("versions differ by filter")
-	}
-
 	// A change in kube-system reaches the unfiltered browser only; one in
 	// web reaches both. Usage follows the rows.
 	src.Put(pod("kube-system", "proxy", "a"))
@@ -677,7 +673,7 @@ func TestFilteredSubscribersSeeTheirNamespacesOnly(t *testing.T) {
 	if podsAll == nil || len(podsAll.Upserts) != 2 || len(podsAll.Usage) != 2 {
 		t.Fatalf("unfiltered change: %+v", podsAll)
 	}
-	if podsSome == nil || len(podsSome.Upserts) != 1 || rowName(t, podsSome.Upserts[0]) != "cart" || len(podsSome.Usage) != 1 || podsSome.Version != podsAll.Version {
+	if podsSome == nil || len(podsSome.Upserts) != 1 || rowName(t, podsSome.Upserts[0]) != "cart" || len(podsSome.Usage) != 1 || podsSome.Version != snap.Views[ViewPods].Version+1 {
 		t.Fatalf("filtered change: %+v", podsSome)
 	}
 	for _, m := range gotSome.meta {
@@ -944,7 +940,7 @@ func TestARouteNamesASleepingNodeOnlyToThoseWhoMaySeeNodes(t *testing.T) {
 	// A row with no such step is not decoded, and one that cannot be is
 	// not sent.
 	f := &onlyNamespaces{in: map[string]bool{"web": true}}
-	for row, want := range map[string]string{`{"key":"route:a",  "t":1}`: `{"key":"route:a",  "t":1}`, `{"key":"route:a","hops":[{"plain":{]}`: `{}`} {
+	for row, want := range map[string]string{`{"key":"route:a",  "t":1}`: `{"key":"route:a",  "t":1}`, `{"key":"route:a","hops":[{"plain":{]}`: ""} {
 		if got := string(Redact(ViewNetworks, []byte(row), f)); got != want {
 			t.Errorf("%s became %s", row, got)
 		}
@@ -994,8 +990,8 @@ func (f *rightsTo) AllowNamespace(string) bool { return f.kinds["pods"] }
 func (f *rightsTo) AllowCluster(string) bool   { return false }
 
 // owner-47: the space used of a claim changes only while a pod mounts it,
-// so to someone who may not list pods it is not sent, and neither is the
-// row when only that changed. The version still comes, so there is no gap.
+// so to someone who may not list pods it is not sent, and nothing is when
+// only that changed. Their versions follow on, so there is no gap.
 func TestAChangeOfWhatIsHiddenNamesNoRow(t *testing.T) {
 	src := fake.New("a")
 	src.Put(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "web"}})
@@ -1034,14 +1030,14 @@ func TestAChangeOfWhatIsHiddenNamesNoRow(t *testing.T) {
 	if len(w) != 1 || len(w[0].Upserts) != 1 {
 		t.Fatalf("with the right: %+v", w)
 	}
-	if len(c) != 1 || len(c[0].Upserts) != 0 || len(c[0].Removes) != 0 || c[0].Version != w[0].Version {
+	if len(c) != 0 {
 		t.Fatalf("without it: %+v", c)
 	}
 	// What they may see still comes, with the next version.
 	src.Put(claim("two"))
 	used(30)
 	w, c = change()
-	if len(c) != 1 || len(c[0].Upserts) != 1 || c[0].Version != w[0].Version || !strings.Contains(string(c[0].Upserts[0]), `"class":"two"`) || strings.Contains(string(c[0].Upserts[0]), `"used"`) {
+	if len(c) != 1 || len(c[0].Upserts) != 1 || c[0].Version != decodeSnapshot(t, startCut).Views[view].Version+1 || len(w) != 1 || !strings.Contains(string(c[0].Upserts[0]), `"class":"two"`) || strings.Contains(string(c[0].Upserts[0]), `"used"`) {
 		t.Fatalf("a change they may see: %+v", c)
 	}
 }

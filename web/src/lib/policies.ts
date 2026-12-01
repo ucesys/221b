@@ -6,6 +6,7 @@ import { fVCPU, nWord } from './format'
 import type { Tab } from './router'
 import { listText } from './rbac'
 import { dict } from './dict'
+import { hides } from './hidden'
 
 export interface PolicyModel {
   cni?: CNIRow
@@ -104,13 +105,18 @@ export function appNamespaces(m: PolicyModel): PolicyNSRow[] {
   return m.namespaces.filter((n) => !n.system)
 }
 
+/** App namespaces with pods a policy could isolate, and policies the person may list: others are neither open nor isolated (check-21). */
+function policedNamespaces(m: PolicyModel): PolicyNSRow[] {
+  return appNamespaces(m).filter((n) => n.pods - n.hostNetwork > 0 && !hides(n, 'network policies'))
+}
+
 /** App namespaces with pods any pod can reach: none of their pods is isolated for ingress. */
 export function openNamespaces(m: PolicyModel): PolicyNSRow[] {
-  return appNamespaces(m).filter((n) => n.pods - n.hostNetwork > 0 && n.isolatedIn === 0)
+  return policedNamespaces(m).filter((n) => n.isolatedIn === 0)
 }
 
 export function isolatedNamespaces(m: PolicyModel): PolicyNSRow[] {
-  return appNamespaces(m).filter((n) => n.pods - n.hostNetwork > 0 && n.isolatedIn > 0)
+  return policedNamespaces(m).filter((n) => n.isolatedIn > 0)
 }
 
 export function enforced(n: PolicyNSRow): boolean {
@@ -273,8 +279,7 @@ export function sectionSub(s: Section, m: PolicyModel, fs: PolicyFinding[]): str
     case 'overview':
       return countsText(fs)
     case 'netpol': {
-      const app = appNamespaces(m).filter((n) => n.pods - n.hostNetwork > 0)
-      return `${nWord(m.netpols.length, 'policy', 'policies')} · ${isolatedNamespaces(m).length} of ${app.length} app namespaces isolated`
+      return `${nWord(m.netpols.length, 'policy', 'policies')} · ${isolatedNamespaces(m).length} of ${policedNamespaces(m).length} app namespaces isolated`
     }
     case 'pdb': {
       const blocked = m.drains.filter((d) => d.verdict === 'blocked').length

@@ -162,7 +162,7 @@ var tools = []tool{
 		run: (*Toolbox).pods,
 	},
 	{
-		def:   sherlock.ToolDef{Name: "get_pod", Description: "One pod in full: containers and their states, last termination, environment (references, never Secret values), volumes, conditions, scheduling, owner chain, usage and recent events.", InputSchema: toolSchema([]string{"namespace", "name"}, map[string]string{"namespace": "string|The pod's namespace.", "name": "string|The pod's name."})},
+		def:   sherlock.ToolDef{Name: "get_pod", Description: "One pod in full: containers and their states, last termination, environment (references, never Secret values), volumes, conditions, scheduling, owner chain, usage and recent events; hidden names the kinds the person may not list, which are not none.", InputSchema: toolSchema([]string{"namespace", "name"}, map[string]string{"namespace": "string|The pod's namespace.", "name": "string|The pod's name."})},
 		label: func(in map[string]any) string { return "Read pod " + nsName(in) },
 		run:   (*Toolbox).pod,
 	},
@@ -198,7 +198,7 @@ var tools = []tool{
 		run: (*Toolbox).objects,
 	},
 	{
-		def:   sherlock.ToolDef{Name: "get_object", Description: "One object in full by kind: replicas and rollout, schedule, rules, capacity, keys and sizes (never values), conditions, labels, annotations, owner chain, events, its Helm release, and the pods it controls. related has the rest for some kinds, as far as the person may list it: every address of Endpoints and EndpointSlices, a NetworkPolicy's rules in words and its pods, a PVC's volume, space used and pods, a Role's or RoleBinding's rules, subjects and bindings, what a disruption budget means for a drain now, and a Lease's renewal; related.hidden names the kinds they may not list, which are not none.", InputSchema: toolSchema([]string{"kind", "namespace", "name"}, map[string]string{"kind": "string|The kind, such as Deployment or PersistentVolumeClaim.", "namespace": "string|Its namespace.", "name": "string|Its name."})},
+		def:   sherlock.ToolDef{Name: "get_object", Description: "One object in full by kind: replicas and rollout, schedule, rules, capacity, keys and sizes (never values), conditions, labels, annotations, owner chain, events, its Helm release, and the pods it controls. related has the rest for some kinds, as far as the person may list it: every address of Endpoints and EndpointSlices, a NetworkPolicy's rules in words and its pods, a PVC's volume, space used and pods, a Role's or RoleBinding's rules, subjects and bindings, what a disruption budget means for a drain now, and a Lease's renewal; hidden, here and in related, names the kinds they may not list, which are not none.", InputSchema: toolSchema([]string{"kind", "namespace", "name"}, map[string]string{"kind": "string|The kind, such as Deployment or PersistentVolumeClaim.", "namespace": "string|Its namespace.", "name": "string|Its name."})},
 		label: func(in map[string]any) string { return "Read " + str(in, "kind") + " " + nsName(in) },
 		run:   (*Toolbox).object,
 	},
@@ -213,7 +213,7 @@ var tools = []tool{
 		run:   (*Toolbox).services,
 	},
 	{
-		def:   sherlock.ToolDef{Name: "get_service", Description: "One Service in full: ports, endpoints with the pods and nodes behind them, Ingresses that publish it, events, and why a LoadBalancer has no address.", InputSchema: toolSchema([]string{"namespace", "name"}, map[string]string{"namespace": "string|Its namespace.", "name": "string|Its name."})},
+		def:   sherlock.ToolDef{Name: "get_service", Description: "One Service in full: ports, endpoints with the pods and nodes behind them, Ingresses that publish it, events, and why a LoadBalancer has no address; hidden names the kinds the person may not list, which are not none.", InputSchema: toolSchema([]string{"namespace", "name"}, map[string]string{"namespace": "string|Its namespace.", "name": "string|Its name."})},
 		label: func(in map[string]any) string { return "Read Service " + nsName(in) },
 		run:   (*Toolbox).service,
 	},
@@ -223,7 +223,7 @@ var tools = []tool{
 		run:   (*Toolbox).releases,
 	},
 	{
-		def:   sherlock.ToolDef{Name: "get_helm_release", Description: "One Helm release: its history with each revision's status and description (a failed upgrade says why), and its resources with their state, where the person may list them. Values and notes are not shown.", InputSchema: toolSchema([]string{"namespace", "name"}, map[string]string{"namespace": "string|Its namespace.", "name": "string|The release's name."})},
+		def:   sherlock.ToolDef{Name: "get_helm_release", Description: "One Helm release: its history with each revision's status and description (a failed upgrade says why), its resources with their state and its pods, where the person may list them (hidden otherwise, which is not none). Values and notes are not shown.", InputSchema: toolSchema([]string{"namespace", "name"}, map[string]string{"namespace": "string|Its namespace.", "name": "string|The release's name."})},
 		label: func(in map[string]any) string { return "Read Helm release " + nsName(in) },
 		run:   (*Toolbox).release,
 	},
@@ -245,7 +245,7 @@ var tools = []tool{
 	},
 	{
 		// ST-22: the Storage tab's rows, with the diagnosis of ST-14.
-		def: sherlock.ToolDef{Name: "list_volumes", Description: "Persistent volumes and the claims that hold them, as pairs: status and, when not healthy, why (provisioning failed and the provisioner's message, no such class, waits for a pod, no volume matches, Released, Lost, resizing), capacity or the size requested, usage from the kubelets, access modes, class, reclaim policy, the Helm release, and the pods that mount each with their state and node.",
+		def: sherlock.ToolDef{Name: "list_volumes", Description: "Persistent volumes and the claims that hold them, as pairs: status and, when not healthy, why (provisioning failed and the provisioner's message, no such class, waits for a pod, no volume matches, Released, Lost, resizing), capacity or the size requested, usage from the kubelets, access modes, class, reclaim policy, the Helm release, and the pods that mount each with their state and node; a pair's hidden says pods when the person may not list them, so none shown is not none.",
 			InputSchema: toolSchema(nil, map[string]string{"namespace": "string|Only claims in this namespace.", "class": "string|Only this storage class (an empty string: volumes made by hand).", "needs_attention": "boolean|Only what needs attention: claims pending with a warning or naming a class that does not exist, lost claims, Released or Failed volumes, volumes 85% full or more.", "query": "string|Only rows whose text contains this.", "limit": "integer|How many (default 60)."})},
 		label: func(in map[string]any) string {
 			return "List volumes and claims" + suffixIf(" in ", str(in, "namespace"))
@@ -265,7 +265,7 @@ var tools = []tool{
 		run: (*Toolbox).netcheck,
 	},
 	{
-		def: sherlock.ToolDef{Name: "list_policies", Description: "Policies by section: netpol (NetworkPolicies and the plugin), pdb (disruption budgets and how many pods each lets go), drain (whether each node can be drained now and what blocks it), quota (quotas used against hard and rollouts they would stall), limits (LimitRanges), psa (Pod Security levels per namespace and the pods a stricter level rejects), webhooks (admission webhooks: failure policy, timeout, reachability), priority (priority classes).", InputSchema: toolSchema([]string{"section"}, map[string]string{"section": "enum:netpol,pdb,drain,quota,limits,psa,webhooks,priority|Which section.", "namespace": "string|Only this namespace.", "query": "string|Only rows containing this text (a node, a name)."})},
+		def: sherlock.ToolDef{Name: "list_policies", Description: "Policies by section: netpol (NetworkPolicies and the plugin), pdb (disruption budgets and how many pods each lets go), drain (whether each node can be drained now and what blocks it), quota (quotas used against hard and rollouts they would stall), limits (LimitRanges), psa (Pod Security levels per namespace and the pods a stricter level rejects), webhooks (admission webhooks: failure policy, timeout, reachability), priority (priority classes). A row's hidden names what the person may not list: that part is left out, so its 0 or empty list is not none.", InputSchema: toolSchema([]string{"section"}, map[string]string{"section": "enum:netpol,pdb,drain,quota,limits,psa,webhooks,priority|Which section.", "namespace": "string|Only this namespace.", "query": "string|Only rows containing this text (a node, a name)."})},
 		label: func(in map[string]any) string {
 			return "Read the policies: " + str(in, "section") + suffixIf(" in ", str(in, "namespace"))
 		},

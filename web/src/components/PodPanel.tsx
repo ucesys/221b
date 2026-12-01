@@ -3,6 +3,7 @@ import { useDetails } from '../api/details'
 import { Loading } from './Loading'
 import type { ClusterInfo, ContainerDetail, ContainerRun, PodDetails, PodView, Tone as ToneKind } from '../api/types'
 import { Tone } from '../columns/cells'
+import { hiddenText, hides } from '../lib/hidden'
 import { fMem, fmtAge, fmtTs, fVCPU, nWord } from '../lib/format'
 import { apiPath, href } from '../lib/router'
 import { Card, Chips, Drawer, Facts } from './Drawer'
@@ -142,13 +143,17 @@ export function PodPanel({ podKey, row, gone, cluster, now, onClose, onToast }: 
   const head = d ?? row
   const status = head ? { tone: head.tone, text: head.status, tip: head.statusTip } : null
   const metrics = cluster?.metrics === 'available'
+  const eventsHidden = hides(d, 'events')
+  const claimsHidden = hides(d, 'persistent volume claims')
+  // What the last owner is of, which only its kind says.
+  const ownersHidden = d?.hidden?.filter((k) => !['events', 'services', 'secrets', 'persistent volume claims'].includes(k)) ?? []
 
   const tabs = [
     { id: 'overview', label: 'Overview' },
     { id: 'containers', label: 'Containers', count: d?.containers.length },
     { id: 'environment', label: 'Environment', count: envCount },
     { id: 'volumes', label: 'Volumes', count: d?.volumes.length },
-    { id: 'events', label: 'Events', count: d?.events.length },
+    { id: 'events', label: 'Events', count: eventsHidden ? undefined : d?.events.length },
     { id: 'logs', label: 'Logs' },
     { id: 'yaml', label: 'YAML' },
   ]
@@ -229,6 +234,7 @@ export function PodPanel({ podKey, row, gone, cluster, now, onClose, onToast }: 
                 </a>
               </span>
             )}
+            {hides(d, 'services') && <span>{hiddenText('Services')}</span>}
             {d && d.services.length > 0 && (
               <span>
                 {nWord(d.services.length, 'Service', 'Services')}{' '}
@@ -310,8 +316,8 @@ export function PodPanel({ podKey, row, gone, cluster, now, onClose, onToast }: 
                   ['QoS class', d.qos || '—'],
                   ['Priority', `${d.priority}${d.priorityClass ? ` (${d.priorityClass})` : ''}`],
                   ['Service account', d.serviceAccount || 'default'],
-                  ['Controlled by', d.owners.length ? d.owners.map((o) => `${o.kind}/${o.name}`).join(' → ') : 'nothing: a bare pod'],
-                  ['Helm release', d.release || '—'],
+                  ['Controlled by', d.owners.length ? d.owners.map((o) => `${o.kind}/${o.name}`).join(' → ') + (ownersHidden.length ? ` · ${hiddenText(ownersHidden.join(', '))}` : '') : 'nothing: a bare pod'],
+                  ['Helm release', d.release || (hides(d, 'secrets') ? hiddenText('Secrets') : '—')],
                   ['Restart policy', d.restartPolicy],
                   ['Host network', d.hostNetwork ? 'yes' : 'no'],
                   ['In use', usageLine],
@@ -517,6 +523,7 @@ export function PodPanel({ podKey, row, gone, cluster, now, onClose, onToast }: 
       )}
       {d && tab === 'volumes' && (
         <>
+          {claimsHidden && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>{hiddenText('volume claims')}</p>}
           {d.volumes.length === 0 && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>No volumes.</p>}
           {d.volumes.map((v) => (
             <Card key={v.name} label={`Volume ${v.name}`}>
@@ -562,7 +569,7 @@ export function PodPanel({ podKey, row, gone, cluster, now, onClose, onToast }: 
           ))}
         </>
       )}
-      {d && tab === 'events' && <EventsTable events={d.events} now={now} />}
+      {d && tab === 'events' && <EventsTable events={d.events} now={now} hidden={eventsHidden} />}
       {d && tab === 'logs' && <PodLogs namespace={ns} name={name} containers={d.containers} gone={deleted} onToast={onToast} />}
       {tab === 'yaml' && !deleted && <YamlView kind="pods" namespace={ns} name={name} onToast={onToast} />}
       {tab === 'yaml' && deleted && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>The pod is gone, so there is no YAML to read.</p>}

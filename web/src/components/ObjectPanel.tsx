@@ -5,6 +5,7 @@ import type { ClusterInfo, ObjectDetails, ObjectRow, PodView } from '../api/type
 import { Tone } from '../columns/cells'
 import { POD_COLUMNS, podLabel, podTerms } from '../columns/pods'
 import { fMem, fmtAge, fmtTs, localTimes, nWord } from '../lib/format'
+import { hiddenText, hides } from '../lib/hidden'
 import { kindNameOf, WORKLOAD_KINDS } from '../lib/kinds'
 import { apiPath, href, navigate } from '../lib/router'
 import { useTable } from '../lib/useTable'
@@ -62,15 +63,26 @@ export function ObjectPanel({ kind, namespace: ns, name, row, gone, cluster, now
   const podTable = useTable<PodView>({ id: 'object-pods', columns: POD_COLUMNS, rows: pods, terms: podTerms, now, defaultSort: { col: 'name', dir: 'asc' } })
   const ready = pods.filter((p) => p.tone === 'ok' && !p.done).length
   const failing = pods.filter((p) => p.tone === 'err').length
+  const podsHidden = hides(d, 'pods')
+  const eventsHidden = hides(d, 'events')
+  // What the last owner is of, which only its kind says.
+  const ownersHidden = d?.hidden?.filter((k) => k !== 'pods' && k !== 'events' && k !== 'secrets') ?? []
 
-  const tabs = [{ id: 'details', label: 'Details' }, ...(workload ? [{ id: 'pods', label: 'Pods', count: d?.pods.length }] : []), { id: 'events', label: 'Events', count: d?.events.length }, { id: 'yaml', label: 'YAML' }]
+  const tabs = [
+    { id: 'details', label: 'Details' },
+    ...(workload ? [{ id: 'pods', label: 'Pods', count: podsHidden ? undefined : d?.pods.length }] : []),
+    { id: 'events', label: 'Events', count: eventsHidden ? undefined : d?.events.length },
+    { id: 'yaml', label: 'YAML' },
+  ]
 
   const facts: [string, string][] = [
     ...(d?.facts ?? []).map((f) => [f.label, localTimes(f.value)] as [string, string]),
     ['Namespace', ns],
     ...(head ? ([['Created', `${fmtTs(head.created)} · ${fmtAge(head.created, now)} ago`]] as [string, string][]) : []),
-    ...(d ? ([['Controlled by', d.owners.length ? d.owners.map((o) => `${o.kind}/${o.name}`).join(' → ') : 'nothing: created directly']] as [string, string][]) : []),
-    ...(d && !d.facts.some((f) => f.label === 'Helm release') ? ([['Helm release', d.release || '—']] as [string, string][]) : []),
+    ...(d
+      ? ([['Controlled by', d.owners.length ? d.owners.map((o) => `${o.kind}/${o.name}`).join(' → ') + (ownersHidden.length ? ` · ${hiddenText(ownersHidden.join(', '))}` : '') : 'nothing: created directly']] as [string, string][])
+      : []),
+    ...(d && !d.facts.some((f) => f.label === 'Helm release') ? ([['Helm release', d.release || (hides(d, 'secrets') ? hiddenText('Secrets') : '—')]] as [string, string][]) : []),
     ...(head ? ([['API version', head.apiVersion]] as [string, string][]) : []),
   ]
 
@@ -123,7 +135,7 @@ export function ObjectPanel({ kind, namespace: ns, name, row, gone, cluster, now
                 </a>
               </span>
             )}
-            {workload && d && (
+            {workload && d && !podsHidden && (
               <span>
                 Pods{' '}
                 <span className="rk-t rk-num" data-tone={failing ? 'err' : pods.length && ready < pods.length ? 'warn' : pods.length ? 'ok' : 'muted'} style={{ fontWeight: 500 }}>
@@ -249,7 +261,8 @@ export function ObjectPanel({ kind, namespace: ns, name, row, gone, cluster, now
           </div>
         </>
       )}
-      {d && tab === 'pods' && (
+      {d && tab === 'pods' && podsHidden && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>{hiddenText('pods')}</p>}
+      {d && tab === 'pods' && !podsHidden && (
         <>
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px 12px' }}>
             <span style={{ fontSize: 12, color: 'var(--fg3)' }}>
@@ -279,7 +292,7 @@ export function ObjectPanel({ kind, namespace: ns, name, row, gone, cluster, now
           <p style={{ margin: 0, fontSize: 11.5, color: 'var(--fg3)' }}>Pods whose owners lead to this {kind}, through its ReplicaSets or Jobs. Click a pod for its containers, events and logs.</p>
         </>
       )}
-      {d && tab === 'events' && <EventsTable events={d.events} now={now} />}
+      {d && tab === 'events' && <EventsTable events={d.events} now={now} hidden={eventsHidden} />}
       {tab === 'yaml' && !deleted && <YamlView kind={kindName} namespace={ns} name={name} onToast={onToast} />}
       {tab === 'yaml' && deleted && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>The {kind} is gone, so there is no YAML to read.</p>}
     </Drawer>

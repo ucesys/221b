@@ -3,6 +3,7 @@ import { fmtAge, fmtTs, minutesSince } from '../lib/format'
 import { toneRank } from '../lib/nodes'
 import type { ColumnDef } from '../lib/table'
 import { Mono, NameCell, Tone } from './cells'
+import { HIDDEN, hiddenText, hides } from '../lib/hidden'
 
 /** A namespace's Helm releases, as its other kinds are listed: Name, Status, Chart, App version, Revision, Pods, Updated. */
 export const RELEASE_COLUMNS: ColumnDef<ReleaseRow>[] = [
@@ -62,8 +63,8 @@ export const RELEASE_COLUMNS: ColumnDef<ReleaseRow>[] = [
     width: '100px',
     min: 100,
     sortValue: (r) => (r.pods ? r.podsReady / r.pods : 2),
-    cell: (r) => (r.pods ? <Tone tone={r.podsFailed ? 'err' : r.podsReady < r.pods ? 'warn' : 'ok'} text={`${r.podsReady}/${r.pods} ready`} /> : <Mono text="—" />),
-    export: (r) => [{ head: 'Pods ready', cell: r.pods ? `${r.podsReady}/${r.pods}` : '' }],
+    cell: (r) => (r.pods ? <Tone tone={r.podsFailed ? 'err' : r.podsReady < r.pods ? 'warn' : 'ok'} text={`${r.podsReady}/${r.pods} ready`} /> : <Mono text="—" tip={hides(r, 'pods') ? hiddenText('pods') : undefined} />),
+    export: (r) => [{ head: 'Pods ready', cell: hides(r, 'pods') ? HIDDEN : r.pods ? `${r.podsReady}/${r.pods}` : '' }],
   },
   {
     id: 'updated',

@@ -16,7 +16,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
-	"github.com/ucesys/221b/server/internal/access"
 	"github.com/ucesys/221b/server/internal/clusters"
 	"github.com/ucesys/221b/server/internal/kube"
 	"github.com/ucesys/221b/server/internal/nodes"
@@ -47,7 +46,12 @@ func (s *Server) pod(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusNotFound, fmt.Sprintf("no pod %s/%s: it may have been deleted", ns, name))
 		return
 	}
-	d := podDetails{PodDetails: views.BuildPodDetails(cl, p, s.opts.Now().UTC())}
+	q := s.asking(r, cl, needsIn(ns, "events", "services", "persistentvolumeclaims", "replicasets", "secrets")...)
+	defer q.done()
+	d := podDetails{PodDetails: views.BuildPodDetails(cl, p, q.can, s.opts.Now().UTC())}
+	if q.failed(w) {
+		return
+	}
 	if u, ok := cl.PodUsageOf(ns, name); ok {
 		d.Usage = &u
 	}
@@ -73,7 +77,13 @@ func (s *Server) service(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusNotFound, fmt.Sprintf("no service %s/%s: it may have been deleted", ns, name))
 		return
 	}
-	b, err := json.Marshal(views.BuildServiceDetails(cl, svc, s.opts.Now().UTC()))
+	q := s.asking(r, cl, needsIn(ns, "endpointslices", "pods", "ingresses", "events")...)
+	defer q.done()
+	d := views.BuildServiceDetails(cl, svc, q.can, s.opts.Now().UTC())
+	if q.failed(w) {
+		return
+	}
+	b, err := json.Marshal(d)
 	if err != nil {
 		jsonError(w, http.StatusInternalServerError, "encoding the service details: "+err.Error())
 		return
@@ -99,12 +109,12 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusNotFound, fmt.Sprintf("no Helm release %s in %s: it may have been uninstalled", name, ns))
 		return
 	}
-	can, err := s.canList(r, cl, d.Needs())
-	if err != nil {
-		jsonError(w, http.StatusBadGateway, "asking Kubernetes what you may see failed: "+err.Error())
+	q := s.asking(r, cl, d.Needs()...)
+	defer q.done()
+	d.Cut(q.can)
+	if q.failed(w) {
 		return
 	}
-	d.Cut(can)
 	if s.showsHelm(r.Context()) {
 		d.ShowPeople()
 	}
@@ -152,14 +162,20 @@ func (s *Server) object(w http.ResponseWriter, r *http.Request) {
 	if !s.mayListScope(w, r, cl, k.Resource, ns, !k.Namespaced) {
 		return
 	}
-	d, ok := views.BuildObjectDetails(cl, k, ns, name, s.opts.Now().UTC())
+	// What it shows of other objects is only what the person may list
+	// (owner-47, check-21).
+	q := s.asking(r, cl, objectNeeds(cl, k, ns, name)...)
+	defer q.done()
+	d, ok := views.BuildObjectDetails(cl, k, ns, name, q.can, s.opts.Now().UTC())
+	if q.failed(w) {
+		return
+	}
 	if !ok {
 		jsonError(w, http.StatusNotFound, fmt.Sprintf("no %s %s in %s: it may have been deleted", k.Kind, name, ns))
 		return
 	}
-	// What it shows of other objects is only what the person may list
-	// (owner-47). The cache keeps only what the list shows of Endpoints:
-	// the person, who may list them, reads this one.
+	// The cache keeps only what the list shows of Endpoints: the person,
+	// who may list them, reads this one.
 	src, readErr := views.Source(cl), error(nil)
 	if views.Reads(k) {
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
@@ -170,12 +186,11 @@ func (s *Server) object(w http.ResponseWriter, r *http.Request) {
 		}
 		readErr = err
 	}
-	can, err := s.canList(r, cl, views.RelatedNeeds(src, k, ns, name))
-	if err != nil {
-		jsonError(w, http.StatusBadGateway, "asking Kubernetes what you may see failed: "+err.Error())
+	q.ask(views.RelatedNeeds(src, k, ns, name))
+	related := views.BuildRelated(src, k, ns, name, q.can, s.opts.Now().UTC())
+	if q.failed(w) {
 		return
 	}
-	related := views.BuildRelated(src, k, ns, name, can, s.opts.Now().UTC())
 	if readErr != nil && related != nil && related.Endpoints != nil {
 		related.Endpoints.Error = "The addresses could not be read: " + readErr.Error()
 	}
@@ -200,26 +215,22 @@ func (s *Server) object(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, r, b)
 }
 
-// canList asks Kubernetes what the person may list of the needs, and says
-// so. What was not asked about is no: so is everything when a person's
-// answer is not known.
-func (s *Server) canList(r *http.Request, cl Cluster, needs []views.Need) (views.Can, error) {
-	a := s.access(r, cl)
-	if a == nil {
-		return func(string, string) bool { return true }, nil
+// objectNeeds are what an object's drawer is sure to ask about.
+func objectNeeds(cl Cluster, k kube.Kind, namespace, name string) []views.Need {
+	needs := views.RelatedNeeds(cl, k, namespace, name)
+	if k.Namespaced {
+		needs = append(needs, needsIn(namespace, "events", "secrets")...)
 	}
-	pairs := make([]access.Pair, 0, len(needs))
-	for _, n := range needs {
-		pairs = append(pairs, access.Pair{Group: groupOf(n.Resource), Resource: n.Resource, Namespace: n.Namespace})
+	return needs
+}
+
+// needsIn are rights to list resources in a namespace.
+func needsIn(namespace string, resources ...string) []views.Need {
+	out := make([]views.Need, 0, len(resources))
+	for _, r := range resources {
+		out = append(out, views.Need{Resource: r, Namespace: namespace})
 	}
-	if len(pairs) > 0 && a.Stale(pairs) {
-		ctx, cancel := context.WithTimeout(r.Context(), prepareTimeout)
-		defer cancel()
-		if _, err := a.Prepare(ctx, pairs, 0); err != nil {
-			return nil, err
-		}
-	}
-	return a.Namespaced, nil
+	return out
 }
 
 // yaml serves an object as YAML (P2-08): /api/v1/yaml/{kind}/{name} for

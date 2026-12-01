@@ -86,6 +86,9 @@ type StorageDetails struct {
 	Attachment *Attachment `json:"attachment,omitempty"`
 	// Expansion is whether the class lets the claim grow (ST-18).
 	Expansion bool `json:"expansion,omitempty"`
+	// Hidden says "events" to someone who may not list some of them
+	// (check-21); the pair says it of the pods.
+	Hidden []string `json:"hidden,omitempty"`
 }
 
 // Attachment is a volume's VolumeAttachment.
@@ -96,10 +99,10 @@ type Attachment struct {
 }
 
 // StorageCan says what the person may read beyond the claim itself (ST-11,
-// ST-20): volumes, classes, VolumeAttachments and the pods of the claim's
-// namespace.
+// ST-20): volumes, classes, VolumeAttachments, the pods and events of the
+// claim's namespace, and the events of volumes, which are in default.
 type StorageCan struct {
-	Volumes, Classes, Attachments, Pods bool
+	Volumes, Classes, Attachments, Pods, Events, VolumeEvents bool
 }
 
 // NoSnapshots is why Snapshot is disabled until snapshots are in scope.
@@ -123,12 +126,8 @@ func ClaimDetails(src Source, namespace, name string, can StorageCan, now time.T
 	var pv *corev1.PersistentVolume
 	if can.Volumes {
 		pv = ix.volumes[c.Spec.VolumeName]
-	} else {
-		redactPair(&p)
 	}
-	if !can.Pods {
-		p.Pods, p.Nodes = nil, nil
-	}
+	p.Cut(can.Pods, can.Volumes, can.Attachments)
 	var cls *storagev1.StorageClass
 	if can.Classes {
 		cls = ix.classes[p.Class]
@@ -139,14 +138,17 @@ func ClaimDetails(src Source, namespace, name string, can StorageCan, now time.T
 		d.Class = &info
 		d.Expansion = info.Expansion
 	}
-	if a, ok := BuildAlert(src, AlertKey(AlertPVC, namespace, name), now, 0); ok && a.Severity != SevRecovered {
+	if a, ok := BuildAlert(src, AlertKey(AlertPVC, namespace, name), now, 0); ok && (can.Pods || a.CutPods()) && a.Severity != SevRecovered {
 		d.Alert = true
 	}
 	var pods []*corev1.Pod
 	if can.Pods {
 		pods = ix.mounts[namespace+"/"+name]
 	}
-	d.Events = claimEvents(src, c, pv, pods, can, now)
+	d.Events = claimEvents(src, c, pv, pods, can)
+	if !can.Events || pv != nil && !can.VolumeEvents {
+		d.Hidden = append(d.Hidden, "events")
+	}
 	if can.Attachments && pv != nil {
 		d.Attachment = attachmentOf(src, pv.Name)
 	}
@@ -198,6 +200,7 @@ func VolumeDetails(src Source, name string, can StorageCan, now time.Time) (Stor
 	}
 	ix := newStorageIndex(src, now)
 	p := ix.volumePair(v)
+	p.Cut(true, true, can.Attachments)
 	var cls *storagev1.StorageClass
 	if can.Classes {
 		cls = ix.classes[p.Class]
@@ -207,23 +210,19 @@ func VolumeDetails(src Source, name string, can StorageCan, now time.Time) (Stor
 		info := classInfo(cls)
 		d.Class = &info
 	}
-	for _, e := range eventsFor(src, string(v.UID)) {
-		d.Events = append(d.Events, storageEvent(e, ""))
-	}
-	sortStorageEvents(d.Events)
-	if d.Events == nil {
-		d.Events = []StorageEvent{}
+	d.Events = []StorageEvent{}
+	if can.VolumeEvents {
+		for _, e := range eventsFor(src, string(v.UID)) {
+			d.Events = append(d.Events, storageEvent(e, ""))
+		}
+		sortStorageEvents(d.Events)
+	} else {
+		d.Hidden = append(d.Hidden, "events")
 	}
 	d.volumeChain(v, cls, ix, now)
 	d.lifecycle(v, cls)
 	d.recent(v.CreationTimestamp.Time, now)
 	return d, true
-}
-
-// redactPair drops what only the volume says, for someone who may not
-// read volumes.
-func redactPair(p *StoragePair) {
-	p.Reclaim, p.Source, p.VolumeLabels, p.Attached, p.WasClaim = "", nil, nil, nil, ""
 }
 
 func attachmentOf(src Source, pv string) *Attachment {
@@ -469,7 +468,7 @@ func (d *StorageDetails) build(c *corev1.PersistentVolumeClaim, pv *corev1.Persi
 	switch {
 	case !can.Pods:
 		h4.Value = []Seg{segT("—")}
-		h4.Desc = []Seg{segT("your role does not list the pods of " + ns)}
+		h4.Desc = []Seg{segT(podsHidden(ns))}
 		h4.Tone, h4.State = "muted", "—"
 	case len(p.Pods) == 0:
 		h4.Value = []Seg{segT("no pod")}
@@ -504,6 +503,9 @@ func (d *StorageDetails) build(c *corev1.PersistentVolumeClaim, pv *corev1.Persi
 	// 5. The node.
 	h5 := StorageHop{N: 5, Key: "node", Label: "Attached to", Tone: "ok"}
 	switch {
+	case pending && h2.Tone == "info" && !can.Pods:
+		h5.Label, h5.Value = "Node", []Seg{segT("—")}
+		h5.Desc, h5.Tone, h5.State = []Seg{segT(podsHidden(ns))}, "muted", "—"
 	case pending && h2.Tone == "info":
 		h5.Label, h5.Value = "Node", []Seg{segT("not chosen yet")}
 		h5.Desc = []Seg{segT("the scheduler picks a node for the pod first, and the volume follows")}
@@ -513,16 +515,21 @@ func (d *StorageDetails) build(c *corev1.PersistentVolumeClaim, pv *corev1.Persi
 		h5.Desc = []Seg{segT("the scheduler holds the pod until the claim is bound; no node is involved yet")}
 		h5.Tone, h5.State = "muted", "—"
 	default:
-		h5.Value, h5.Desc, h5.Tone, h5.State = d.nodeHop(p, pv, now)
+		h5.Value, h5.Desc, h5.Tone, h5.State = d.nodeHop(p, pv, can, now)
 	}
 
 	d.Hops = []StorageHop{h1, h2, h3, h4, h5}
 	// 6. Usage, once there is a volume.
 	if p.State == StateBound {
-		d.Hops = append(d.Hops, usageHop(p, pods, ix))
+		d.Hops = append(d.Hops, usageHop(p, pods, ix, can))
 	}
 	d.markBroken(broken)
-	d.intro(broken, p, cls, failure)
+	d.intro(broken, p, can, failure)
+}
+
+// podsHidden says why a step that the pods decide says nothing.
+func podsHidden(namespace string) string {
+	return "your role does not list the pods of " + namespace
 }
 
 // volumeOrigin says who made a volume and what happens to it when its
@@ -617,7 +624,7 @@ func shortSchedulerMessage(msg string) string {
 }
 
 // nodeHop says where a bound volume is attached or mounted.
-func (d *StorageDetails) nodeHop(p StoragePair, pv *corev1.PersistentVolume, now time.Time) ([]Seg, []Seg, string, string) {
+func (d *StorageDetails) nodeHop(p StoragePair, pv *corev1.PersistentVolume, can StorageCan, now time.Time) ([]Seg, []Seg, string, string) {
 	if a := d.Attachment; a != nil {
 		desc := []Seg{segT("VolumeAttachment "), segM(a.Name), segT(" · attached " + dur(now.Sub(a.At)) + " ago")}
 		for _, sp := range p.Pods {
@@ -634,6 +641,9 @@ func (d *StorageDetails) nodeHop(p StoragePair, pv *corev1.PersistentVolume, now
 	if p.Source != nil && p.Source.Node != "" {
 		return []Seg{segL(p.Source.Node, Link{Kind: "node", Name: p.Source.Node})}, []Seg{segT("a disk of this node: the pods that mount the claim run here only")}, "ok", "on the node"
 	}
+	if !can.Pods {
+		return []Seg{segT("—")}, []Seg{segT(podsHidden(p.Namespace))}, "muted", "—"
+	}
 	switch len(p.Nodes) {
 	case 0:
 		return []Seg{segT("none")}, []Seg{segT("no running pod mounts it, so it is on no node")}, "muted", "—"
@@ -649,7 +659,7 @@ func (d *StorageDetails) nodeHop(p StoragePair, pv *corev1.PersistentVolume, now
 }
 
 // usageHop is what the kubelet says about the volume (ST-08).
-func usageHop(p StoragePair, pods []*corev1.Pod, ix *storageIndex) StorageHop {
+func usageHop(p StoragePair, pods []*corev1.Pod, ix *storageIndex, can StorageCan) StorageHop {
 	h := StorageHop{N: 6, Key: "usage", Label: "Usage", Tone: "ok", State: "room to grow"}
 	u := p.Usage
 	if u == nil {
@@ -657,6 +667,8 @@ func usageHop(p StoragePair, pods []*corev1.Pod, ix *storageIndex) StorageHop {
 		switch {
 		case p.VolumeMode == string(corev1.PersistentVolumeBlock):
 			h.Desc = []Seg{segT("a block device has no filesystem the kubelet can measure")}
+		case !can.Pods:
+			h.Desc = []Seg{segT(podsHidden(p.Namespace) + ", and it is known only while one mounts it")}
 		case !anyRunning(pods):
 			h.Desc = []Seg{segT("no running pod mounts it, so no kubelet reports it")}
 		case ix.stats == nil:
@@ -726,7 +738,7 @@ func (d *StorageDetails) markBroken(broken string) {
 }
 
 // intro is the sentence above the chain.
-func (d *StorageDetails) intro(broken string, p StoragePair, cls *storagev1.StorageClass, failure *StorageEvent) {
+func (d *StorageDetails) intro(broken string, p StoragePair, can StorageCan, failure *StorageEvent) {
 	pod := ""
 	if len(p.Pods) > 0 {
 		pod = p.Pods[0].Name
@@ -740,6 +752,8 @@ func (d *StorageDetails) intro(broken string, p StoragePair, cls *storagev1.Stor
 		d.Intro = []Seg{segT("The chain breaks at the volume: "), segB(orNone(p.Volume)), segT(" is gone, and the claim with it. Nothing below it can work again.")}
 	case broken == "volume":
 		d.Intro = []Seg{segT("The chain breaks at the volume: "), segB("no volume"), segT(" matches the claim. Nothing below it can move until one does.")}
+	case p.State == StatePending && len(d.Hops) > 1 && d.Hops[1].Tone == "info" && !can.Pods:
+		d.Intro = []Seg{segT("The claim has no volume yet: the class binds on first use, so it is chosen when a pod that mounts the claim is scheduled.")}
 	case p.State == StatePending && len(d.Hops) > 1 && d.Hops[1].Tone == "info":
 		d.Intro = []Seg{segT("Nothing is wrong: the class binds on first use, so the volume is chosen when ")}
 		if pod != "" {
@@ -817,15 +831,19 @@ func (d *StorageDetails) volumeChain(v *corev1.PersistentVolume, cls *storagev1.
 // claimEvents gathers the claim's events, the volume's, what the kubelet
 // and the attach-detach controller reported for its pods about attaching
 // and mounting it, and why its waiting pods are not scheduled (ST-15).
-func claimEvents(src Source, c *corev1.PersistentVolumeClaim, pv *corev1.PersistentVolume, pods []*corev1.Pod, can StorageCan, now time.Time) []StorageEvent {
+func claimEvents(src Source, c *corev1.PersistentVolumeClaim, pv *corev1.PersistentVolume, pods []*corev1.Pod, can StorageCan) []StorageEvent {
 	out := []StorageEvent{}
-	for _, e := range eventsFor(src, string(c.UID)) {
-		out = append(out, storageEvent(e, ""))
-	}
-	if pv != nil {
+	if pv != nil && can.VolumeEvents {
 		for _, e := range eventsFor(src, string(pv.UID)) {
 			out = append(out, storageEvent(e, ""))
 		}
+	}
+	if !can.Events {
+		sortStorageEvents(out)
+		return out
+	}
+	for _, e := range eventsFor(src, string(c.UID)) {
+		out = append(out, storageEvent(e, ""))
 	}
 	for _, p := range pods {
 		for _, e := range eventsFor(src, string(p.UID)) {
@@ -899,8 +917,12 @@ func (d *StorageDetails) lifecycle(pv *corev1.PersistentVolume, cls *storagev1.S
 	d.Lifecycle = append(d.Lifecycle, []Seg{segB("Snapshots"), segT(" — no VolumeSnapshotClass on this cluster.")})
 }
 
-// recent says how long the pair has had no warning.
+// recent says how long the pair has had no warning, when all its events
+// are shown.
 func (d *StorageDetails) recent(created, now time.Time) {
+	if len(d.Hidden) > 0 {
+		return
+	}
 	for _, e := range d.Events {
 		if e.Type == corev1.EventTypeWarning {
 			return

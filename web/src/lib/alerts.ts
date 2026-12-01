@@ -6,6 +6,7 @@
 import type { AlertEntry, AlertRow } from '../api/types'
 import { fmtAge, fMem, minutesSince, nWord } from './format'
 import { dict } from './dict'
+import { hiddenText, hides } from './hidden'
 
 export type AlertKind = 'all' | 'pods' | 'nodes' | 'volumes'
 
@@ -79,7 +80,7 @@ export function contextOf(r: AlertRow, now: number): { text: string; mono: boole
     if (r.storageClass) parts.push(r.storageClass)
     if (r.capacity) parts.push(fMem(r.capacity) + (r.resizing && r.requested ? ` (expansion to ${fMem(r.requested)} requested)` : ''))
     if (r.accessModes?.length) parts.push(r.accessModes.join(', '))
-    return { text: parts.join(' · ') + (users ? '\nUsed by ' + users : '\nNo pod uses it.'), mono: true }
+    return { text: parts.join(' · ') + (users ? '\nUsed by ' + users : '\n' + (hides(r, 'pods') ? hiddenText('the pods that use it') : 'No pod uses it.')), mono: true }
   }
   return { text: (r.problems ?? []).map((p) => `${p.title}. ${p.summary}`).join('\n\n'), mono: false }
 }

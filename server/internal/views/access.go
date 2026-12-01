@@ -260,7 +260,14 @@ type SARow struct {
 	Created   *time.Time `json:"created,omitempty"`
 	Pods      []SAPod    `json:"pods"`
 	Tokens    []SAToken  `json:"tokens"`
+	// Hidden are the kinds the row would say something of and the person
+	// may not list (check-21).
+	Hidden []string `json:"hidden,omitempty"`
 }
+
+// CutPods takes out the pods that run as it, for someone who may not list
+// them.
+func (r *SARow) CutPods() { r.Pods, r.Hidden = []SAPod{}, []string{"pods"} }
 
 // SAPod is a pod that runs as a ServiceAccount.
 type SAPod struct {

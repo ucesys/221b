@@ -7,6 +7,8 @@ import type { ColumnDef, Term } from '../lib/table'
 import { accessShort, bytes } from '../lib/volumes'
 import { EventType, Mono, NameCell, Tone } from './cells'
 import { RevisionTools } from '../components/apps/revisionActions'
+import { HIDDEN, hiddenText } from '../lib/hidden'
+import { pluralKind } from '../lib/kinds'
 
 /** The columns of a kind's table in the Namespaces tab: Name, Status, Details, Age. */
 export const OBJECT_COLUMNS: ColumnDef<ObjectRow>[] = [
@@ -263,9 +265,10 @@ export const RESOURCE_COLUMNS: ColumnDef<ReleaseResource>[] = [
     width: 'minmax(130px, .8fr)',
     min: 130,
     defaultDir: 'desc',
-    sortValue: (r) => (r.watched ? toneRank[r.tone ?? 'muted'] * 1000 : null),
-    cell: (r) => (r.watched ? <Tone tone={r.tone ?? 'muted'} text={r.status ?? ''} /> : <Mono text="not watched" tip="221B does not watch this kind, so its state is not known" />),
-    export: (r) => [{ head: 'Status', cell: r.watched ? (r.status ?? '') : 'not watched' }],
+    sortValue: (r) => (r.watched && !r.hidden ? toneRank[r.tone ?? 'muted'] * 1000 : null),
+    cell: (r) =>
+      r.hidden ? <Mono text="—" tip={hiddenText(pluralKind(r.kind))} /> : r.watched ? <Tone tone={r.tone ?? 'muted'} text={r.status ?? ''} /> : <Mono text="not watched" tip="221B does not watch this kind, so its state is not known" />,
+    export: (r) => [{ head: 'Status', cell: r.hidden ? HIDDEN : r.watched ? (r.status ?? '') : 'not watched' }],
   },
   {
     id: 'details',

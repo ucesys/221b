@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 
@@ -253,7 +254,7 @@ func (tb *Toolbox) review(ctx context.Context, in map[string]any) sherlock.ToolR
 		if !keepNS(name) || f64(r, "pods") == 0 {
 			continue
 		}
-		if f64(r, "policies") == 0 && enforces {
+		if f64(r, "policies") == 0 && enforces && !slices.Contains(listOf(r, "hidden"), any("network policies")) {
 			noNP.Count++
 			noNP.Examples = append(noNP.Examples, name)
 		}

@@ -175,7 +175,7 @@ func TestPodDetailsNameSecretsWithoutTheirValues(t *testing.T) {
 		{Name: "TOKEN", ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "api-credentials"}, Key: "token"}}},
 	}
 	p.Spec.Containers[0].EnvFrom = []corev1.EnvFromSource{{SecretRef: &corev1.SecretEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: "api-credentials"}}}}
-	d := views.BuildPodDetails(src, p, now)
+	d := views.BuildPodDetails(src, p, everything, now)
 	if len(d.Containers) != 1 || len(d.Containers[0].Env) != 2 {
 		t.Fatalf("containers: %+v", d.Containers)
 	}
@@ -228,7 +228,7 @@ func TestServiceRowsCarryEndpointsAndTheExternalColumns(t *testing.T) {
 	if !cache.Headless || cache.ClusterIP != "" || cache.Status != "no endpoints" || cache.Tone != "warn" {
 		t.Errorf("headless: %+v", cache)
 	}
-	d := views.BuildServiceDetails(src, objectOf[*corev1.Service](t, src, "services", "shop", "web"), now)
+	d := views.BuildServiceDetails(src, objectOf[*corev1.Service](t, src, "services", "shop", "web"), everything, now)
 	if d.DNSName != "web.shop.svc.cluster.local" || len(d.Endpoints) != 2 || d.Endpoints[0].Pod != "web-abc-1" || d.Endpoints[0].Node != "worker-1" || !d.Endpoints[0].Ready || d.Endpoints[1].Ready {
 		t.Errorf("details: %+v", d)
 	}
@@ -345,7 +345,7 @@ func TestObjectDetailsForEveryKind(t *testing.T) {
 		}
 		return k
 	}
-	d, ok := views.BuildObjectDetails(src, kind("Deployment"), "shop", "web", now)
+	d, ok := views.BuildObjectDetails(src, kind("Deployment"), "shop", "web", everything, now)
 	if !ok || !d.Workload || d.Status != "1/2 ready" {
 		t.Fatalf("deployment: %+v", d)
 	}
@@ -359,7 +359,7 @@ func TestObjectDetailsForEveryKind(t *testing.T) {
 	if facts["Replicas"] != "2 desired · 1 ready · 0 available" || !strings.Contains(facts["Images"], "registry.example/web:1.0") {
 		t.Errorf("facts: %v", facts)
 	}
-	sts, ok := views.BuildObjectDetails(src, kind("statefulsets"), "shop", "cache", now)
+	sts, ok := views.BuildObjectDetails(src, kind("statefulsets"), "shop", "cache", everything, now)
 	if !ok || len(sts.Pods) != 1 || sts.Pods[0].Name != "cache-0" {
 		t.Errorf("statefulset: %+v", sts)
 	}
@@ -371,21 +371,21 @@ func TestObjectDetailsForEveryKind(t *testing.T) {
 	if d.Release != "shop" {
 		t.Errorf("deployment in the shop release's manifest: %q", d.Release)
 	}
-	if cm, ok := views.BuildObjectDetails(src, kind("ConfigMap"), "shop", "web-config", now); !ok || cm.Release != "" {
+	if cm, ok := views.BuildObjectDetails(src, kind("ConfigMap"), "shop", "web-config", everything, now); !ok || cm.Release != "" {
 		t.Errorf("configmap outside any release: %+v", cm)
 	}
-	secret, ok := views.BuildObjectDetails(src, kind("Secret"), "shop", "api-credentials", now)
+	secret, ok := views.BuildObjectDetails(src, kind("Secret"), "shop", "api-credentials", everything, now)
 	if !ok || len(secret.Keys) != 2 || secret.Keys[0].Key != "token" || secret.Keys[0].Bytes != 19 || secret.Workload {
 		t.Errorf("secret: %+v", secret)
 	}
 	if text := fmt.Sprintf("%+v", secret); strings.Contains(text, "PLANTED") {
 		t.Errorf("a Secret value reached the details: %s", text)
 	}
-	svc, ok := views.BuildObjectDetails(src, kind("Service"), "shop", "web", now)
+	svc, ok := views.BuildObjectDetails(src, kind("Service"), "shop", "web", everything, now)
 	if !ok || len(svc.Events) != 1 || svc.Events[0].Reason != "SyncLoadBalancerFailed" || svc.Release != "shop" {
 		t.Errorf("service events and release: %+v %q", svc.Events, svc.Release)
 	}
-	if _, ok := views.BuildObjectDetails(src, kind("Deployment"), "shop", "missing", now); ok {
+	if _, ok := views.BuildObjectDetails(src, kind("Deployment"), "shop", "missing", everything, now); ok {
 		t.Error("a missing object has details")
 	}
 	if _, ok := views.ObjectKindOf("Gizmo"); ok {

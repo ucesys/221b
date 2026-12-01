@@ -5,6 +5,7 @@
 
 import type { PairState, StorageClassInfo, StoragePair, StorageQuota, StorageRow } from '../api/storage'
 import { compareNatural, minutesSince, nWord } from './format'
+import { hides } from './hidden'
 import type { Term } from './table'
 import { dict } from './dict'
 
@@ -164,6 +165,8 @@ export function totals(pairs: StoragePair[]): Totals {
 export const NO_CLAIM = '(no-claim)'
 /** The entry for the rows with no node: pending claims, unmounted and unbound volumes. */
 export const NO_NODE = '(no-node)'
+/** The entry for the claims whose pods are hidden: which node they are on is not known (check-21). */
+export const HIDDEN_NODE = '(hidden-node)'
 /** The entry for hand-made volumes and claims with storageClassName "". */
 export const NO_CLASS = '(no-class)'
 
@@ -180,7 +183,8 @@ export function nsKeyOf(p: StoragePair): string {
  */
 export function nodeKeysOf(p: StoragePair): string[] {
   const out = new Set([...(p.nodes ?? []), ...(p.attached ?? []), ...(p.source?.node ? [p.source.node] : [])])
-  return out.size ? [...out] : [NO_NODE]
+  if (out.size) return [...out]
+  return [hides(p, 'pods') ? HIDDEN_NODE : NO_NODE]
 }
 
 /** The class a row is filtered under: the name it carries, or (no-class). */
@@ -263,6 +267,7 @@ export function nodeEntries(pairs: StoragePair[], nodes: NodeInfo[]): SideEntry[
   const used = new Set(pairs.flatMap(nodeKeysOf))
   const out: SideEntry[] = []
   if (used.delete(NO_NODE)) out.push({ key: NO_NODE, label: 'Not on a node', sub: 'pending claims, unmounted and unbound volumes', mono: false })
+  if (used.delete(HIDDEN_NODE)) out.push({ key: HIDDEN_NODE, label: 'Not known', sub: 'your role does not list the pods of these claims', mono: false })
   const known = new Map(nodes.map((n) => [n.name, n]))
   const names = [...used].sort((a, b) => {
     const ra = known.get(a)?.role === 'control-plane' ? 0 : 1

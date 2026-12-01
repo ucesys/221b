@@ -69,6 +69,7 @@ type Store interface {
 	Snapshot(views []string, f live.Filter) []byte
 	Row(view, key string) ([]byte, bool)
 	Subscribe(views []string, f live.Filter) (*live.Sub, []byte, error)
+	Restart(*live.Sub) []byte
 	Unsubscribe(*live.Sub)
 	Stats() (views []live.ViewStats, subscribers int, recomputes uint64)
 	Delays() live.Histogram
@@ -755,6 +756,14 @@ func (s *Server) access(r *http.Request, cl Cluster) *access.Access {
 		return nil
 	}
 	return s.opts.Access.For(clusterID(r), cl, p)
+}
+
+// rightsVersion counts the changes to what a person may see.
+func rightsVersion(a *access.Access) uint64 {
+	if a == nil {
+		return 0
+	}
+	return a.Version()
 }
 
 // prepareTimeout bounds the reviews before a snapshot or a stream.
@@ -1469,6 +1478,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		return flush()
 	}
 
+	rights := rightsVersion(a)
 	sub, snap, err := st.Subscribe(names, filterOf(a))
 	if err != nil {
 		jsonError(w, http.StatusBadRequest, err.Error())
@@ -1543,7 +1553,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case <-recheck:
-			changed, err := s.prepare(r.Context(), a, cl, names)
+			_, err := s.prepare(r.Context(), a, cl, names)
 			if (err == nil) != (prepareErr == nil) {
 				// Kubernetes can be asked again, or no longer: the browser hears.
 				if werr := accessEvent(err); werr != nil {
@@ -1559,13 +1569,16 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 				s.opts.Logger.Warn("asking what a person may see failed", "cluster", clusterID(r), "user", a.Person().User, "err", err)
 			}
 			prepareErr = err
-			if changed {
+			// What changed may have been asked by another tab, or a drawer,
+			// of the same person (check-21).
+			if now := rightsVersion(a); now != rights {
+				rights = now
 				sub.Resync()
 			}
 		case <-sub.Wake():
 			events, resync := sub.Take()
 			if resync {
-				if err := write("snapshot", st.Snapshot(names, filterOf(a))); err != nil {
+				if err := write("snapshot", st.Restart(sub)); err != nil {
 					return
 				}
 				continue

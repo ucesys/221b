@@ -48,6 +48,7 @@ import { Chevron, CloseIcon, FilterIcon } from './Icons'
 import { PagedFoot } from './Paged'
 import { SearchBox } from './SearchBox'
 import type { TabProps } from './tabs'
+import { hiddenText, hides } from '../lib/hidden'
 
 /** A selection in the URL, as on the Pods tab: absent means everything, "-" means nothing. */
 function readSelection(params: URLSearchParams, key: string): Selection {
@@ -330,6 +331,11 @@ export function StorageTab({ cluster, now, onToast, route }: TabProps) {
   const scopeLine = [scopeText(sels.ns, nsList, 'namespace', 'namespaces'), scopeText(sels.node, nodeList, 'node', 'nodes'), scopeText(sels.cls, classList, 'class', 'classes')].join(' · ')
 
   const cell = (id: string, x: StoragePair): ReactNode => {
+    const unknown = (
+      <span className="rk-dim" title={hides(x, 'pods') ? hiddenText('pods') : undefined}>
+        —
+      </span>
+    )
     switch (id) {
       case 'volume': {
         if (x.state === 'pending' || !x.volume)
@@ -415,7 +421,7 @@ export function StorageTab({ cluster, now, onToast, route }: TabProps) {
         )
       case 'used': {
         const u = x.usage
-        if (!u) return <span className="rk-dim">—</span>
+        if (!u) return unknown
         const tone = usageTone(u.pct)
         return (
           <span className="rk-st-used" data-tone={tone === 'ok' ? undefined : tone} title={`${bytes(u.used)} of ${bytes(u.capacity)} used${u.node ? `, reported by the kubelet on ${u.node}` : ''}`}>
@@ -436,7 +442,7 @@ export function StorageTab({ cluster, now, onToast, route }: TabProps) {
         return x.state === 'pending' || !x.reclaim ? <span className="rk-dim">—</span> : x.reclaim
       case 'mounted': {
         const pods = x.pods ?? []
-        if (!pods.length) return <span className="rk-dim">—</span>
+        if (!pods.length) return unknown
         if (pods.length === 1) {
           const one = pods[0]!
           return (
@@ -464,7 +470,7 @@ export function StorageTab({ cluster, now, onToast, route }: TabProps) {
       }
       case 'node': {
         const t = nodeText(x)
-        if (!t) return <span className="rk-dim">—</span>
+        if (!t) return unknown
         return t.endsWith(' nodes') ? t : <span className="rk-mono">{t}</span>
       }
       case 'age':

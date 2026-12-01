@@ -92,6 +92,7 @@ The hardening release: fixes from the code reviews of November 24 and 25 across 
 - **If the console's address in the notification settings had a user or a password in it, change that password** (check-18): notifications, emails and backups had it. See [docs/upgrading.md](docs/upgrading.md#0140-unreleased).
 - **Adding a Mycroft source under a removed one's id reads all of it again** (check-17): see [docs/upgrading.md](docs/upgrading.md#0140-unreleased).
 - **New option `toolbox.refuse_unrecorded`**, off (check-26): turn it on in All options if every terminal must be recorded. See [docs/upgrading.md](docs/upgrading.md#0140-unreleased).
+- **Pages say of other objects only what each person may list** (check-21): the four roles the chart installs see almost what they saw. Someone with a role of your own that lists, for example, claims, network policies or Secrets but not pods or events sees less. See [docs/upgrading.md](docs/upgrading.md#0140-unreleased).
 
 ### Removed
 
@@ -539,6 +540,13 @@ The hardening release: fixes from the code reviews of November 24 and 25 across 
 - **Saving the company name no longer undoes someone else's issue settings** (CU-16, check-18). *General* read the issue settings, changed the name and sent all of them back, so a change saved in between was lost. It now sends the name alone, with the new `PATCH /api/issues/v1/settings`, which changes only the settings it is given.
 - **The console's address in notifications takes no user or password** (WC-15, check-18). `https://user:password@…` was accepted, then sent in every notification and email and shown in All options and in backups. It is now refused wherever the address is set. One that is there is used, shown and exported without them, and is taken out of the database at the start; the rest of the address stays.
 - **A Mycroft source added again under the same id is read as new** (KN-03, check-17). What was read of the removed source counted for the new one. An item with the same id and version was never read, even if it was another document; a Confluence space's first read of the changes listed only pages edited since the removed source's last read; and the removed source's excerpts were searched again at once, even if the new source could not be read. The first read is now a full one that reads every item, and nothing of the removed source is searched before it.
+- **Pages no longer say more of other objects than the person may list** (check-21, P3-02). A row or a drawer was shown to whoever may list its own object, with what it says of others:
+  - **Policies** named the pods of network policies and budgets, and a limit range's containers, without the right to list pods; a namespace's isolation, quotas, limit ranges and budgets, and a rollout's room in a quota, needed only pods or Deployments.
+  - **Storage** named a claim's pods and their nodes, and showed the space used, which is known only while a pod mounts the claim. Its reason and *Needs attention* told of a pod too, in the drawer as well, and what only the volume says stayed for someone who may not list volumes.
+  - **The object, pod and Service drawers** showed events, owners, pods, endpoints, Ingresses, claims and the release Helm's record names; **a release's drawer** showed every object's state and all its pods with only the right to list Secrets. **Helm, Alerts and Access** did so of pods in their lists.
+  - Each part now needs the right to list what it tells of. What is left out is said to be hidden, never that there is none, in tables, drawers, exports and Sherlock's tools.
+- **Live updates no longer tell of what a person may not see** (check-21, P3-02). Only the Namespaces tab's lists left out a row whose hidden part alone had changed. Each refresh also told the version of every view, which counts everyone's changes, so **the browser of someone who may not see all of a page opened its stream again, with every row, after each change elsewhere in the cluster**. Versions and totals are now counted for each person.
+- **A changed right reaches a page that is open** (check-21, P3-02): when a drawer or another tab asked about it first, the page kept the rows of a right that was taken away, and lacked those of a new one, until it was opened again.
 
 ### Security
 

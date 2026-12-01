@@ -293,7 +293,7 @@ func tones(hs []views.StorageHop) string {
 	return strings.Join(out, " ")
 }
 
-var all = views.StorageCan{Volumes: true, Classes: true, Attachments: true, Pods: true}
+var all = views.StorageCan{Volumes: true, Classes: true, Attachments: true, Pods: true, Events: true, VolumeEvents: true}
 
 // ST-14: the chain of a claim the provisioner cannot satisfy breaks at the
 // volume, the claim and its pod wait, the node cannot be reached yet; the
@@ -367,7 +367,7 @@ func TestStorageChainOfABoundClaim(t *testing.T) {
 		t.Errorf("lifecycle %v", d.Lifecycle)
 	}
 	// Without the volume and class reads, the drawer says what the claim says.
-	d, _ = views.ClaimDetails(src, "storage", "data-postgres-0", views.StorageCan{Pods: true}, now)
+	d, _ = views.ClaimDetails(src, "storage", "data-postgres-0", views.StorageCan{Pods: true, Events: true}, now)
 	if d.Pair.Reclaim != "" || d.Pair.Source != nil || d.Class != nil || d.Attachment != nil || d.Hops[1].Value[0].L != nil {
 		t.Errorf("redacted drawer %+v", d.Pair)
 	}

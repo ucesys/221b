@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { fmtAge, fmtTs, nWord } from '../lib/format'
+import { hiddenText, hides } from '../lib/hidden'
 import { shortReasons, type PolicyModel } from '../lib/policies'
 import { objectLink } from '../lib/peek'
 import { href } from '../lib/router'
@@ -68,7 +69,7 @@ export function PolicyPanel({ keyOf, m, now, onClose, onToast }: Props) {
       facts = (
         <span className="rk-pill" data-tone="ok">
           <span className="rk-dot" />
-          {nWord(r.pods.length, 'pod selected', 'pods selected')}
+          {hides(r, 'pods') ? 'pods hidden' : nWord(r.pods.length, 'pod selected', 'pods selected')}
         </span>
       )
       body = (
@@ -84,7 +85,7 @@ export function PolicyPanel({ keyOf, m, now, onClose, onToast }: Props) {
             />
           </Card>
           <Card title="Pods it selects">
-            <List items={r.pods.map((p) => ({ main: p, link: objectLink('pods', [], { open: `${r.namespace}/${p}` }) }))} empty="No running pod has these labels." />
+            <List items={r.pods.map((p) => ({ main: p, link: objectLink('pods', [], { open: `${r.namespace}/${p}` }) }))} empty={hides(r, 'pods') ? hiddenText('pods') : 'No running pod has these labels.'} />
           </Card>
         </>
       )
@@ -129,7 +130,7 @@ export function PolicyPanel({ keyOf, m, now, onClose, onToast }: Props) {
           <Card title="Pods it selects">
             <List
               items={r.pods.map((p) => ({ main: p.name, sub: p.node ?? 'no node', status: p.ready ? 'ready' : 'not ready', tone: p.ready ? 'ok' : 'warn', link: objectLink('pods', [], { open: `${r.namespace}/${p.name}` }) }))}
-              empty="It selects no running pod."
+              empty={hides(r, 'pods') ? hiddenText('pods') : 'It selects no running pod.'}
             />
           </Card>
         </>
@@ -200,7 +201,7 @@ export function PolicyPanel({ keyOf, m, now, onClose, onToast }: Props) {
             </Card>
           ))}
           <Card title="Containers at the defaults">
-            <List items={r.atDefaults.map((x) => ({ main: x }))} empty="No running container has exactly these requests and limits." />
+            <List items={r.atDefaults.map((x) => ({ main: x }))} empty={hides(r, 'pods') ? hiddenText('pods') : 'No running container has exactly these requests and limits.'} />
           </Card>
         </>
       )

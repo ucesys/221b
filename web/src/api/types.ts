@@ -245,6 +245,8 @@ export interface KeySize {
 
 /** The drawer of any namespaced object: GET /api/v1/objects/{kind}/{ns}/{name}. */
 export interface ObjectDetails extends ObjectRow {
+  /** The kinds it would say something of and the person may not list (check-21). */
+  hidden?: string[]
   facts: Fact[]
   labels: Record<string, string>
   annotations: Record<string, string>
@@ -287,6 +289,8 @@ export interface ServiceRow {
 }
 
 export interface ReleaseRow {
+  /** The kinds it would say something of and the person may not list (check-21). */
+  hidden?: string[]
   key: string
   name: string
   namespace: string
@@ -424,6 +428,8 @@ export interface PodCondition {
 }
 
 export interface PodDetails extends PodRow {
+  /** The kinds it would say something of and the person may not list (check-21). */
+  hidden?: string[]
   podIP: string
   hostIP: string
   priority: number
@@ -473,6 +479,8 @@ export interface IngressRef {
 }
 
 export interface ServiceDetails extends ServiceRow {
+  /** The kinds it would say something of and the person may not list (check-21). */
+  hidden?: string[]
   dnsName: string
   selectorText: string[]
   sessionAffinity: string
@@ -497,6 +505,8 @@ export interface Revision {
 }
 
 export interface ReleaseResource {
+  /** The person may not list its kind there: nothing but its name is said. */
+  hidden?: boolean
   kind: string
   name: string
   namespace: string
@@ -659,6 +669,8 @@ export interface AlertProblem {
 
 /** An object with alerts: a pod, a node or a volume claim (P4-07). */
 export interface AlertRow {
+  /** The kinds it would say something of and the person may not list (check-21). */
+  hidden?: string[]
   key: string
   kind: 'pod' | 'node' | 'pvc'
   severity: 'failed' | 'pending' | 'recovered' | 'error' | 'warning'
@@ -821,6 +833,8 @@ export interface BindingRow {
 
 /** A ServiceAccount, in the access view (key "sa:ns/name"). */
 export interface SARow {
+  /** The kinds it would say something of and the person may not list (check-21). */
+  hidden?: string[]
   key: string
   namespace: string
   name: string
@@ -861,6 +875,8 @@ export interface PSAResult {
 }
 
 export interface PolicyNSRow {
+  /** The kinds it would say something of and the person may not list (check-21). */
+  hidden?: string[]
   key: string
   name: string
   system?: boolean
@@ -886,6 +902,8 @@ export interface PolicyNSRow {
 }
 
 export interface NetPolRow {
+  /** The kinds it would say something of and the person may not list (check-21). */
+  hidden?: string[]
   key: string
   namespace: string
   name: string
@@ -899,6 +917,8 @@ export interface NetPolRow {
 }
 
 export interface PDBRow {
+  /** The kinds it would say something of and the person may not list (check-21). */
+  hidden?: string[]
   key: string
   namespace: string
   name: string
@@ -973,6 +993,8 @@ export interface RolloutRow {
 }
 
 export interface LimitsRow {
+  /** The kinds it would say something of and the person may not list (check-21). */
+  hidden?: string[]
   key: string
   namespace: string
   name: string

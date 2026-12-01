@@ -4,6 +4,7 @@ import { Loading } from './Loading'
 import type { ServiceDetails, ServiceRow } from '../api/types'
 import { Tone } from '../columns/cells'
 import { fmtAge, fmtTs } from '../lib/format'
+import { hiddenText, hides } from '../lib/hidden'
 import { apiPath, href } from '../lib/router'
 import { Card, Chips, Drawer, Facts } from './Drawer'
 import { EventsTable } from './EventsTable'
@@ -167,6 +168,7 @@ export function ServicePanel({ serviceKey, row, gone, now, onClose, onToast }: P
                   </Table>
                 )}
               </Paged>
+              {hides(d, 'ingresses') && <p style={{ margin: 0, padding: '0 16px 12px', fontSize: 12.5, color: 'var(--fg3)' }}>{hiddenText('Ingresses')}</p>}
               {d.ingresses.length > 0 && (
                 <div style={{ padding: '0 16px 12px', display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5 }}>
                   <span className="rk-h">Published by</span>
@@ -181,7 +183,9 @@ export function ServicePanel({ serviceKey, row, gone, now, onClose, onToast }: P
             </Card>
           </div>
           <Card title={`Endpoints · ${d.ready} of ${d.total} ready`} pad={false} label="Endpoints">
-            {d.endpoints.length === 0 ? (
+            {hides(d, 'endpoint slices') ? (
+              <p style={{ margin: 0, padding: '0 16px 12px', fontSize: 12.5, color: 'var(--fg3)' }}>{hiddenText('endpoint slices')}</p>
+            ) : d.endpoints.length === 0 ? (
               <p style={{ margin: 0, padding: '0 16px 12px', fontSize: 12.5, color: 'var(--fg3)' }}>{d.selectorText.length ? 'No pod matches the selector, so the Service has no endpoints.' : 'No endpoints.'}</p>
             ) : (
               <Paged label="Endpoints" rows={d.endpoints} pageKeys={null} filters={`${ns}/${d.name}`}>
@@ -206,7 +210,15 @@ export function ServicePanel({ serviceKey, row, gone, now, onClose, onToast }: P
                           <span className="rk-mono" style={{ fontSize: 12, color: 'var(--fg2)' }}>
                             {e.node || '—'}
                           </span>
-                          <span>{e.podStatus ? <Tone tone={e.tone ?? 'muted'} text={e.podStatus} /> : <span style={{ color: 'var(--fg3)' }}>—</span>}</span>
+                          <span>
+                            {e.podStatus ? (
+                              <Tone tone={e.tone ?? 'muted'} text={e.podStatus} />
+                            ) : (
+                              <span style={{ color: 'var(--fg3)' }} title={hides(d, 'pods') ? hiddenText('pods') : undefined}>
+                                —
+                              </span>
+                            )}
+                          </span>
                         </TR>
                       ))}
                     </Table>
@@ -230,9 +242,9 @@ export function ServicePanel({ serviceKey, row, gone, now, onClose, onToast }: P
               <Chips map={d.annotations} />
             </Card>
           </div>
-          {d.events.length > 0 && (
-            <Card title="Events" pad={false}>
-              <EventsTable events={d.events} now={now} />
+          {(d.events.length > 0 || hides(d, 'events')) && (
+            <Card title="Events" pad={d.events.length === 0}>
+              <EventsTable events={d.events} now={now} hidden={hides(d, 'events')} />
             </Card>
           )}
         </>

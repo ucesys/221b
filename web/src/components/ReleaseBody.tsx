@@ -4,6 +4,7 @@ import { Loading } from './Loading'
 import { RESOURCE_COLUMNS, REVISION_COLUMNS, resourceLabel, resourceTerms, revisionTerms } from '../columns/objects'
 import { POD_COLUMNS, podLabel, podStatusesShown, podStatusGroup, podStatusZero, podTerms, type PodStatusFilter } from '../columns/pods'
 import { fMem, fVCPU, nWord, pct, pctTxt } from '../lib/format'
+import { HIDDEN, hiddenText, hides } from '../lib/hidden'
 import { isWatchedKind, pluralKind } from '../lib/kinds'
 import { peekHref } from '../lib/peek'
 import { href, navigate, withParams, type Route } from '../lib/router'
@@ -97,6 +98,8 @@ export function ReleaseBody({ cluster, now, onToast, route, current, d, error, s
     }
     return { cpuReq, cpuUse, memReq, memUse, cpuLim, memLim, usageN }
   }, [live])
+  const podsHidden = hides(d ?? current, 'pods')
+  const claimsHidden = !!d?.resources.some((r) => r.kind === 'PersistentVolumeClaim' && r.hidden)
   const claims = d ? d.resources.filter((r) => r.kind === 'PersistentVolumeClaim') : []
   const [podStatus, setPodStatus] = useState<PodStatusFilter>('all')
   const podCounts = useMemo(() => {
@@ -128,7 +131,7 @@ export function ReleaseBody({ cluster, now, onToast, route, current, d, error, s
   const openResKey = open && open.kind !== 'Pod' ? `${open.kind}/${open.namespace}/${open.name}` : null
   const openRes = openResKey ? (d?.resources.find((r) => `${r.kind}/${r.namespace}/${r.name}` === openResKey) ?? null) : null
   const close = () => navigate(withParams(route, { open: undefined }), true)
-  const counts: Partial<Record<string, number>> = { pods: pods.length, history: history.length }
+  const counts: Partial<Record<string, number>> = { pods: podsHidden ? undefined : pods.length, history: history.length }
   for (const r of d?.resources ?? []) counts[group(r)] = (counts[group(r)] ?? 0) + 1
   for (const t of [...before, ...after]) if (t.count !== undefined) counts[t.id] = t.count
   const subtabs: [string, string][] = [
@@ -181,7 +184,7 @@ export function ReleaseBody({ cluster, now, onToast, route, current, d, error, s
           lines={[
             ['Requested', sums.cpuReq ? fVCPU(sums.cpuReq) : '—'],
             ['Used', sums.usageN ? `${fVCPU(sums.cpuUse)} ${sums.cpuReq ? pctTxt(pct(sums.cpuUse, sums.cpuReq)) : ''}` : '—'],
-            ['Limits', sums.cpuLim ? fVCPU(sums.cpuLim) : 'none'],
+            ['Limits', sums.cpuLim ? fVCPU(sums.cpuLim) : podsHidden ? '—' : 'none'],
           ]}
         />
         <StatCard
@@ -193,20 +196,20 @@ export function ReleaseBody({ cluster, now, onToast, route, current, d, error, s
           lines={[
             ['Requested', sums.memReq ? fMem(sums.memReq) : '—'],
             ['Used', sums.usageN ? `${fMem(sums.memUse)} ${sums.memReq ? pctTxt(pct(sums.memUse, sums.memReq)) : ''}` : '—'],
-            ['Limits', sums.memLim ? fMem(sums.memLim) : 'none'],
+            ['Limits', sums.memLim ? fMem(sums.memLim) : podsHidden ? '—' : 'none'],
           ]}
         />
         <StatCard
           title="Pods"
-          head={`${live.length} expected`}
-          big={`${live.length - notReady.length}/${live.length}`}
-          unit="ready"
+          head={podsHidden ? HIDDEN : `${live.length} expected`}
+          big={podsHidden ? '—' : `${live.length - notReady.length}/${live.length}`}
+          unit={podsHidden ? hiddenText('pods') : 'ready'}
           pctUse={pct(live.length - notReady.length, live.length)}
           tone={notReady.some((r) => r.tone === 'err') ? 'err' : notReady.length ? 'warn' : 'ok'}
           lines={[
-            ['Ready', String(live.length - notReady.length)],
-            ['Pending', String(notReady.filter((r) => r.tone !== 'err').length)],
-            ['Failing', String(notReady.filter((r) => r.tone === 'err').length)],
+            ['Ready', podsHidden ? '—' : String(live.length - notReady.length)],
+            ['Pending', podsHidden ? '—' : String(notReady.filter((r) => r.tone !== 'err').length)],
+            ['Failing', podsHidden ? '—' : String(notReady.filter((r) => r.tone === 'err').length)],
           ]}
         />
         <StatCard
@@ -216,8 +219,8 @@ export function ReleaseBody({ cluster, now, onToast, route, current, d, error, s
           unit={claims.length === 1 ? 'volume claim' : 'volume claims'}
           pctUse={0}
           lines={[
-            ['Bound', String(claims.filter((c) => c.status === 'Bound').length)],
-            ['Pending', String(claims.filter((c) => c.status === 'Pending').length)],
+            ['Bound', claimsHidden ? '—' : String(claims.filter((c) => c.status === 'Bound').length)],
+            ['Pending', claimsHidden ? '—' : String(claims.filter((c) => c.status === 'Pending').length)],
             ['Not watched', String(claims.filter((c) => !c.watched).length)],
           ]}
         />
@@ -238,7 +241,8 @@ export function ReleaseBody({ cluster, now, onToast, route, current, d, error, s
         </p>
       )}
       {above[sub as SubTab]}
-      {d && sub === 'pods' && (
+      {d && sub === 'pods' && podsHidden && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>{hiddenText('pods')}</p>}
+      {d && sub === 'pods' && !podsHidden && (
         <>
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px 12px' }}>
             <h3 className="rk-h" style={{ fontSize: 12 }}>

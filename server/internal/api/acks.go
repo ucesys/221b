@@ -67,11 +67,23 @@ func (s *Server) postAck(w http.ResponseWriter, r *http.Request) {
 		complete = c.Complete()
 	}
 	row, exists := views.BuildAlert(cl, in.Key, now, grace)
+	// A claim's alert is what its claim says to someone who may not list
+	// the pods, and may not be one (check-21).
+	mine := row
+	if kind, _, _, _ := views.SplitAlertKey(in.Key); exists && kind == views.AlertPVC {
+		q := s.asking(r, cl)
+		defer q.done()
+		pods := q.can("pods", ns)
+		if q.failed(w) {
+			return
+		}
+		exists = pods || mine.CutPods()
+	}
 	if in.Acknowledge && !exists && !complete {
 		jsonError(w, http.StatusConflict, "the console is still reading this cluster: acknowledge the alert again in a moment")
 		return
 	}
-	if in.Acknowledge && (!exists || row.Severity == views.SevRecovered) {
+	if in.Acknowledge && (!exists || mine.Severity == views.SevRecovered) {
 		jsonError(w, http.StatusConflict, "this alert has cleared: there is nothing to acknowledge")
 		return
 	}

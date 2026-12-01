@@ -238,6 +238,33 @@ type PolicyNSRow struct {
 	Quotas      []string  `json:"quotas"`
 	LimitRanges []string  `json:"limitRanges"`
 	Budgets     int       `json:"budgets"`
+	// Hidden are the kinds the row would say something of and the person
+	// may not list (check-21).
+	Hidden []string `json:"hidden,omitempty"`
+}
+
+// Cut leaves of a namespace's row what someone may see who may list its
+// pods, and of the rest what may says: the numbers that are left out are
+// 0, and Hidden says so. Whether a pod is isolated is what the network
+// policies say.
+func (r *PolicyNSRow) Cut(may func(resource string) bool) (changed bool) {
+	for _, part := range []struct {
+		resource, words string
+		cut             func()
+	}{
+		{"networkpolicies", "network policies", func() {
+			r.Policies, r.IsolatedIn, r.IsolatedOut, r.DenyIn, r.DenyOut, r.Open = 0, 0, 0, false, false, []string{}
+		}},
+		{"poddisruptionbudgets", "pod disruption budgets", func() { r.Budgets = 0 }},
+		{"resourcequotas", "resource quotas", func() { r.Quotas = []string{} }},
+		{"limitranges", "limit ranges", func() { r.LimitRanges = []string{} }},
+	} {
+		if !may(part.resource) {
+			part.cut()
+			r.Hidden, changed = append(r.Hidden, part.words), true
+		}
+	}
+	return changed
 }
 
 var k8sNamespaces = map[string]bool{"default": true, "kube-node-lease": true, "kube-public": true, "kube-system": true}
@@ -322,7 +349,14 @@ type NetPolRow struct {
 	AllowsOut string     `json:"allowsOut,omitempty"`
 	Pods      []string   `json:"pods"`
 	Created   *time.Time `json:"created,omitempty"`
+	// Hidden are the kinds the row would say something of and the person
+	// may not list (check-21).
+	Hidden []string `json:"hidden,omitempty"`
 }
+
+// CutPods takes out the pods it selects, for someone who may not list
+// them; the selector is its own.
+func (r *NetPolRow) CutPods() { r.Pods, r.Hidden = []string{}, []string{"pods"} }
 
 func netPolRow(src Source, p *networkingv1.NetworkPolicy, now time.Time) NetPolRow {
 	in, eg := netpol.Types(p)

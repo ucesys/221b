@@ -306,7 +306,7 @@ func TestABudgetSaysWhatADrainMayDo(t *testing.T) {
 	withCondition.Status.Conditions = []metav1.Condition{{Type: policyv1.DisruptionAllowedCondition, Status: metav1.ConditionFalse, Reason: policyv1.InsufficientPodsReason, Message: "too few", LastTransitionTime: ts(time.Minute)}}
 	src.Put(withCondition)
 	k, _ := kube.KindByName("poddisruptionbudgets")
-	if d, ok := views.BuildObjectDetails(src, k, "shop", "conditioned", now); !ok || len(d.Conditions) != 1 || d.Conditions[0].Type != "DisruptionAllowed" || d.Conditions[0].Status != "False" || d.Conditions[0].Reason != "InsufficientPods" || d.Conditions[0].Since == nil {
+	if d, ok := views.BuildObjectDetails(src, k, "shop", "conditioned", everything, now); !ok || len(d.Conditions) != 1 || d.Conditions[0].Type != "DisruptionAllowed" || d.Conditions[0].Status != "False" || d.Conditions[0].Reason != "InsufficientPods" || d.Conditions[0].Since == nil {
 		t.Errorf("conditions: %+v", d.Conditions)
 	}
 	src.Delete("poddisruptionbudgets", "shop", "conditioned")

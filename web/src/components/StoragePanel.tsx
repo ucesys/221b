@@ -16,6 +16,7 @@ import { ToolsButton } from './toolbox/ToolsMenu'
 import { useWatsonApi } from './Watson'
 import { YamlView } from './YamlView'
 import { Paged } from './Paged'
+import { hiddenText, hides } from '../lib/hidden'
 
 export type StorageTarget = { kind: 'claim'; namespace: string; name: string } | { kind: 'volume'; name: string }
 
@@ -222,11 +223,14 @@ export function StoragePanel({ target, clusterId, now, onClose, onToast }: Props
   const ns = p.namespace ?? ''
   const warnings = data.events.filter((e) => e.type === 'Warning').length
   const pods = p.pods ?? []
+  const podsHidden = hides(p, 'pods')
+  const eventsHidden = hides(data, 'events')
+  const eventsNote = eventsHidden && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>Your role does not list all of its events{data.events.length ? '; these are the ones it lists' : ''}.</p>
   const volumeYaml = !!p.volume && p.state !== 'pending' && (scope?.volumes ?? true)
   const tabs = [
     { id: 'overview', label: 'Overview' },
-    ...(isClaim ? [{ id: 'pods', label: 'Pods', count: pods.length }] : []),
-    { id: 'events', label: 'Events', count: data.events.length },
+    ...(isClaim ? [{ id: 'pods', label: 'Pods', count: podsHidden ? undefined : pods.length }] : []),
+    { id: 'events', label: 'Events', count: eventsHidden ? undefined : data.events.length },
     ...(isClaim ? [{ id: 'claim-yaml', label: 'Claim YAML' }] : []),
     ...(volumeYaml ? [{ id: 'volume-yaml', label: 'Volume YAML' }] : []),
   ]
@@ -443,10 +447,11 @@ export function StoragePanel({ target, clusterId, now, onClose, onToast }: Props
                 <h3>
                   Events{' '}
                   <span className="rk-cnt" data-tone={warnings ? 'warn' : undefined}>
-                    {data.events.length}
+                    {eventsHidden ? '—' : data.events.length}
                   </span>
                 </h3>
-                <EventsTable events={data.events} now={now} />
+                {eventsNote}
+                {(!eventsHidden || data.events.length > 0) && <EventsTable events={data.events} now={now} />}
               </section>
               {sherlock.available && (
                 <div className="rk-st-chips" data-testid="storage-questions">
@@ -471,8 +476,9 @@ export function StoragePanel({ target, clusterId, now, onClose, onToast }: Props
               </section>
               <section className="rk-card rk-st-card" aria-label="Recent events">
                 <h3>
-                  Recent events <span className="rk-cnt">{data.events.length}</span>
+                  Recent events <span className="rk-cnt">{eventsHidden ? '—' : data.events.length}</span>
                 </h3>
+                {eventsNote}
                 <div className="rk-steps">
                   {data.events.slice(0, 2).map((e, i) => (
                     <span key={i} data-status={e.type === 'Warning' ? 'now' : 'done'}>
@@ -491,7 +497,7 @@ export function StoragePanel({ target, clusterId, now, onClose, onToast }: Props
       )}
       {tab === 'pods' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {pods.length === 0 && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>No pod mounts this claim.</p>}
+          {pods.length === 0 && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>{podsHidden ? hiddenText('pods') : 'No pod mounts this claim.'}</p>}
           {pods.length > 0 && (
             <Paged label="Pods that mount the claim" rows={pods} pageKeys={null} filters={`${ns}/${p.claim ?? p.volume}`}>
               {(shown) => (
@@ -550,7 +556,8 @@ export function StoragePanel({ target, clusterId, now, onClose, onToast }: Props
           )}
         </div>
       )}
-      {tab === 'events' && <EventsTable events={data.events} now={now} />}
+      {tab === 'events' && eventsNote}
+      {tab === 'events' && (!eventsHidden || data.events.length > 0) && <EventsTable events={data.events} now={now} />}
       {tab === 'claim-yaml' && isClaim && <YamlView kind="persistentvolumeclaims" namespace={ns} name={p.claim!} onToast={onToast} />}
       {tab === 'volume-yaml' && p.volume && <YamlView kind="persistentvolumes" name={p.volume} onToast={onToast} />}
       {asking && isClaim && (
@@ -570,7 +577,7 @@ export function StoragePanel({ target, clusterId, now, onClose, onToast }: Props
               : reclaim === 'Retain'
                 ? `Reclaim policy Retain: the volume ${p.volume ?? ''} and its data stay, Released, until someone reuses or deletes it.`
                 : 'The claim has no volume yet: nothing else is deleted.'}
-            {pods.some((x) => x.status === 'Running') ? ' A pod that mounts it keeps it until the pod goes: the claim is deleted when no pod uses it.' : ''}
+            {podsHidden || pods.some((x) => x.status === 'Running') ? ' A pod that mounts it keeps it until the pod goes: the claim is deleted when no pod uses it.' : ''}
           </p>
           {fromSet && (
             <p style={{ margin: 0 }}>

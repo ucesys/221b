@@ -74,6 +74,8 @@ export interface VolumeUsage {
 
 /** A volume and its claim, one row of the tree (ST-05). */
 export interface StoragePair {
+  /** The kinds it would say something of and the person may not list (check-21). */
+  hidden?: string[]
   state: PairState
   namespace?: string
   claim?: string
@@ -166,6 +168,8 @@ export interface StorageEvent {
 }
 
 export interface StorageDetails {
+  /** The kinds it would say something of and the person may not list (check-21). */
+  hidden?: string[]
   pair: StoragePair
   class?: StorageClassInfo
   intro: Seg[]

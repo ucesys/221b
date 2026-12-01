@@ -338,7 +338,14 @@ type LimitsRow struct {
 	Items      []LimitItem `json:"items"`
 	AtDefaults []string    `json:"atDefaults"`
 	Created    *time.Time  `json:"created,omitempty"`
+	// Hidden are the kinds the row would say something of and the person
+	// may not list (check-21).
+	Hidden []string `json:"hidden,omitempty"`
 }
+
+// CutPods takes out the containers it names, for someone who may not list
+// the pods.
+func (r *LimitsRow) CutPods() { r.AtDefaults, r.Hidden = []string{}, []string{"pods"} }
 
 func rl(l corev1.ResourceList) map[string]string {
 	if len(l) == 0 {

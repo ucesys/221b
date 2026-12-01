@@ -33,6 +33,16 @@ type ReleaseRow struct {
 	PodsReady  int    `json:"podsReady"`
 	PodsFailed int    `json:"podsFailed"`
 	Group      string `json:"group"`
+	// Hidden says "pods" to someone who may not list them, whose counts
+	// are then 0 (CutPods).
+	Hidden []string `json:"hidden,omitempty"`
+}
+
+// CutPods takes a release's pods out of its row, for someone who may not
+// list them: whoever may read Helm's record may not be allowed to
+// (check-21).
+func (r *ReleaseRow) CutPods() {
+	r.Pods, r.PodsReady, r.PodsFailed, r.Hidden = 0, 0, 0, []string{"pods"}
 }
 
 // addOnCharts are charts that run cluster add-ons rather than
@@ -242,9 +252,12 @@ type ReleaseResource struct {
 	Tone      string `json:"tone,omitempty"`
 	Details   string `json:"details,omitempty"`
 	Watched   bool   `json:"watched"`
+	// Hidden says the person may not list its kind there.
+	Hidden bool `json:"hidden,omitempty"`
 }
 
-// BuildReleaseDetails computes the Helm tab's data for a release.
+// BuildReleaseDetails computes the Helm tab's data for a release, whole:
+// Cut leaves of it what a person may see.
 func BuildReleaseDetails(src Source, namespace, name string, now time.Time) (ReleaseDetails, bool) {
 	row, ok := BuildReleaseRow(src, namespace, name, now)
 	if !ok {
@@ -295,28 +308,25 @@ func BuildReleaseDetails(src Source, namespace, name string, now time.Time) (Rel
 	return d, true
 }
 
-// detailed are the kinds whose rows say what their object says (owner-47).
-func detailed(kind string) bool {
-	switch kind {
-	case "EndpointSlice", "Lease":
-		return true
-	}
-	return Links(kind)
-}
-
-// resourceNeed is the right to list one of a release's resources.
-func resourceNeed(r ReleaseResource) (Need, bool) {
+// resourceNeed is the right to list one of a release's resources, where
+// its kind lives: a manifest may give a cluster-scoped object a namespace.
+// ok is false for a kind the console does not watch, of which it says
+// nothing.
+func resourceNeed(r ReleaseResource) (n Need, ok bool) {
 	k, ok := kube.KindOf(r.Kind)
-	if !ok || !detailed(r.Kind) {
+	if !ok {
 		return Need{}, false
+	}
+	if !k.Namespaced {
+		return Need{Resource: k.Resource}, true
 	}
 	return Need{Resource: k.Resource, Namespace: r.Namespace}, true
 }
 
 // Needs lists what Cut will ask about.
 func (d *ReleaseDetails) Needs() []Need {
-	var out []Need
-	seen := map[Need]bool{}
+	out := []Need{{Resource: "pods", Namespace: d.Namespace}}
+	seen := map[Need]bool{out[0]: true}
 	for _, r := range d.Resources {
 		if n, ok := resourceNeed(r); ok && !seen[n] {
 			seen[n] = true
@@ -326,14 +336,20 @@ func (d *ReleaseDetails) Needs() []Need {
 	return out
 }
 
-// Cut leaves of the resources with details the person may not list their
-// names alone, which Helm's record gives: whoever may read that may not be
-// allowed to list them. Whether they exist goes too.
+// Cut leaves of the release what someone may see who may list the Secrets
+// of its namespace, where Helm keeps its record (check-21). That names its
+// resources; of one whose kind they may not list, only its name stays, and
+// whether it exists goes too. The pods and their counts need the right to
+// list pods; a pod's owner and release are the release's own.
 func (d *ReleaseDetails) Cut(can Can) {
+	if !can("pods", d.Namespace) {
+		d.PodRows = []PodRow{}
+		d.CutPods()
+	}
 	for i := range d.Resources {
 		r := &d.Resources[i]
 		if n, ok := resourceNeed(*r); ok && !can(n.Resource, n.Namespace) {
-			r.Status, r.Tone, r.Details = "—", "muted", ""
+			r.Status, r.Tone, r.Details, r.Hidden = "—", "muted", "", true
 		}
 	}
 }
