@@ -372,7 +372,7 @@ func TestABackupHoldsTheHostsAndARestoreBringsBackThoseMissing(t *testing.T) {
 		t.Fatalf("the restore: %d %s", code, out)
 	}
 	notes := strings.Join(rep.Notes, "\n")
-	if rep.Restored["sshHosts"] != 1 || !strings.Contains(notes, "local/db1 is not restored") || !strings.Contains(notes, "local/n1 is not restored") || !strings.Contains(notes, "local/odd is not restored") {
+	if rep.Restored["sshHosts"] != 1 || !strings.Contains(notes, "local/db1 is not restored") || !strings.Contains(notes, "local/n1 is not restored") || !strings.Contains(notes, "local/odd is not restored") || !strings.Contains(notes, "nothing connects to db2 until you trust its key again") {
 		t.Fatalf("restored %+v, notes:\n%s", rep.Restored, notes)
 	}
 	_, list := e.do(t, "GET", "/api/v1/hosts", "")

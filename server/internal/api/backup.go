@@ -502,7 +502,7 @@ func (s *Server) registerBackupParts() {
 			return 1, nil
 		}})
 	r.Register(backup.Part{Name: "sshHosts", Label: "Hosts outside Kubernetes", Order: 90,
-		How:    "missing here are added with their pinned host keys; a host or node of the same name here keeps its place",
+		How:    "missing here are added with their pinned host keys, and nothing connects to one until its key is trusted again, with an approval; a host or node of the same name here keeps its place",
 		Export: func(ctx context.Context, env *backup.Env) (any, error) { return s.rawKV(ctx, nodessh.HostsKey) },
 		Restore: func(ctx context.Context, raw json.RawMessage, env *backup.Env) (int, error) {
 			return helper(env, "sshHosts", func(rep *restoreReport) { s.restoreHosts(requestOf(ctx), raw, rep) })
@@ -858,14 +858,23 @@ func (s *Server) restoreHosts(r *http.Request, raw json.RawMessage, rep *restore
 	}
 	sort.Strings(keys)
 	n := 0
+	var wait []string
 	for _, k := range keys {
 		h, err := s.opts.Hosts.RestoreHost(r.Context(), list[k])
 		if err != nil {
 			note("host %s is not restored: %v", k, err)
 			continue
 		}
-		s.recordHost(r, audit.ActionHostAdd, h.Cluster, h.Name, audit.OutcomeOK, fmt.Sprintf("restored: host %s at %s port %d, login user %s, %s", h.Name, h.Address, h.Port, h.LoginUser, h.State))
+		state := h.State
+		if h.KeyRestored() {
+			state += ", its key to be approved"
+			wait = append(wait, h.Name)
+		}
+		s.recordHost(r, audit.ActionHostAdd, h.Cluster, h.Name, audit.OutcomeOK, fmt.Sprintf("restored: host %s at %s port %d, login user %s, %s", h.Name, h.Address, h.Port, h.LoginUser, state))
 		n++
+	}
+	if len(wait) > 0 {
+		note("nothing connects to %s until you trust its key again, from its details on the Nodes tab, and that is approved in Watson: approvals are never restored", someOf(wait, "hosts"))
 	}
 	rep.Restored["sshHosts"] = n
 }

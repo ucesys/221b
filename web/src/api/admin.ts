@@ -396,7 +396,11 @@ export const RESTORE_PARTS: PartLabel[] = [
   { id: 'apps', label: 'Helm applications', how: 'are added or replaced: source, values, parameters, commands; a repository token is pasted again. One this console would refuse is left out and named' },
   { id: 'toolboxSessions', label: 'Toolbox session records', how: 'are merged with those here' },
   { id: 'sherlockSpend', label: "Sherlock's spend", how: 'replaces the ledger here' },
-  { id: 'sshHosts', label: 'Hosts outside Kubernetes', how: 'missing here are added with their pinned host keys; a host or node of the same name here keeps its place' },
+  {
+    id: 'sshHosts',
+    label: 'Hosts outside Kubernetes',
+    how: 'missing here are added with their pinned host keys, and nothing connects to one until its key is trusted again, with an approval; a host or node of the same name here keeps its place',
+  },
   { id: 'sshPairings', label: 'SSH pairings', how: 'are added to those here, each checked first; they work with the same SSH authority Secret' },
   { id: 'audit', label: 'Audit log', how: 'is merged with the events here, each marked as restored' },
   { id: 'automation', label: 'Automation', how: 'scripts come back as drafts to submit for review again; run profiles and groups are added; fleet parameters apply, or on production wait for another SuperAdmin' },
