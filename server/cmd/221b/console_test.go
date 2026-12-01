@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/pbkdf2"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -223,12 +226,22 @@ type consoleOptions struct {
 	args []string
 }
 
-// localUsers writes the chart's local accounts: one SuperAdmin.
+// localUsers writes the chart's local accounts: one SuperAdmin. Her
+// password's hash is as cheap as the console takes: the 600,000 iterations
+// of a real one are 1.7 seconds of a sign-in under the race detector, and
+// twice that on a busy machine (away_test.go), so a sign-in's time would
+// be that and not what the console waits for.
 func localUsers(t *testing.T) string {
 	t.Helper()
-	hash, err := auth.HashPassword(adminPassword)
+	const iterations = 1000
+	salt := []byte("a salt for tests")
+	key, err := pbkdf2.Key(sha256.New, adminPassword, salt, iterations, 32)
 	if err != nil {
 		t.Fatal(err)
+	}
+	hash := fmt.Sprintf("pbkdf2-sha256$%d$%s$%s", iterations, base64.RawURLEncoding.EncodeToString(salt), base64.RawURLEncoding.EncodeToString(key))
+	if !auth.CheckPassword(hash, adminPassword) {
+		t.Fatal("the console does not take the hash of the tests' account")
 	}
 	file := filepath.Join(t.TempDir(), "users.json")
 	if err := os.WriteFile(file, []byte(`[{"email":"`+adminLogin+`","name":"Ann","roles":["superAdmin"],"passwordHash":"`+hash+`"}]`), 0o600); err != nil {
