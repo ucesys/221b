@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { saveFleets } from '../api/fleets'
 import type { Fleet, FleetRow, Me, NodeRow } from '../api/types'
 import { fleetOf, reservedGroups, reservedLine } from '../lib/fleets'
@@ -40,14 +40,19 @@ interface Props {
  * changes and deletes them here with the same editor as the Fleets tab.
  */
 export function NodeFleets({ cluster, fleets, defs, nodes, sel, onSel, loaded, me, now, fleetsPage, onToast }: Props) {
-  const byName = new Map(nodes.map((n) => [n.name, n]))
-  const heldBy = (members: string[]) => reservedLine(reservedGroups(members, byName))
   const admin = me?.admin ?? true
   const [editor, setEditor] = useState<EditorSeed | null>(null)
   // The fleet being copied, with the cluster it is of, whatever cluster is opened meanwhile.
   const [copying, setCopying] = useState<{ fleet: Fleet; from: string } | null>(null)
   const none = fleets.find((r) => r.kind === 'none')
-  const list = fleets.filter((r) => r.kind === 'fleet').sort((a, b) => a.order - b.order)
+  const list = useMemo(() => fleets.filter((r) => r.kind === 'fleet').sort((a, b) => a.order - b.order), [fleets])
+  // What all the nodes keep from pods, and each fleet's: read from them
+  // again only when they change, not at each refresh (check-23).
+  const held = useMemo(() => {
+    const byName = new Map(nodes.map((n) => [n.name, n]))
+    const of = (members: string[]) => reservedLine(reservedGroups(members, byName))
+    return { all: of([...byName.keys()]), fleets: new Map(list.map((f) => [f.key, of(f.members)])) }
+  }, [nodes, list])
   const pick = (f: FleetRow, checked: boolean) => onSel(checked ? sel.filter((s) => s !== f.id) : [...sel.filter((s) => s !== 'none'), f.id!])
   return (
     <aside
@@ -77,7 +82,7 @@ export function NodeFleets({ cluster, fleets, defs, nodes, sel, onSel, loaded, m
             <span className="rk-cnt">{nodes.length}</span>
           </span>
           <span className="rk-fl-def" style={{ fontSize: 11 }} data-testid="node-fleet-reserved">
-            {heldBy(nodes.map((n) => n.name))}
+            {held.all}
           </span>
         </button>
         {list.map((f) => {
@@ -108,7 +113,7 @@ export function NodeFleets({ cluster, fleets, defs, nodes, sel, onSel, loaded, m
                   </span>
                 )}
                 <span className="rk-fl-def" style={{ fontSize: 11 }} data-testid="node-fleet-reserved">
-                  {heldBy(f.members)}
+                  {held.fleets.get(f.key)}
                 </span>
               </button>
               {admin && (

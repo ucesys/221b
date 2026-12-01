@@ -46,4 +46,30 @@ describe('the Fleets pane beside the Nodes table (owner-9)', () => {
     expect(row.querySelector('[data-testid="node-fleet-check"]')).not.toBeNull()
     expect(screen.getByRole('button', { name: 'Edit fleet db' })).toBeTruthy()
   })
+
+  it('reads what the nodes keep from pods when they change, and not at each refresh (check-23)', () => {
+    let reads = 0
+    const held = (cpu: number) => {
+      const n = { ...nodes[0]! }
+      Object.defineProperty(n, 'cpu', {
+        get: () => {
+          reads++
+          return { allocatable: 1000, capacity: 1000 + cpu }
+        },
+      })
+      return [n] as NodeRow[]
+    }
+    const fleets = [fleet('db')]
+    const at = (nodes: NodeRow[], now: number) => <NodeFleets cluster="local" fleets={fleets} defs={[]} nodes={nodes} sel={[]} onSel={() => undefined} loaded me={null} now={now} fleetsPage onToast={() => undefined} />
+    const lines = () => screen.getAllByTestId('node-fleet-reserved').map((e) => e.textContent)
+    const one = held(1000)
+    const { rerender } = render(at(one, 0))
+    expect(lines()).toEqual(['Reserved 1 vCPU per node', 'Reserved 1 vCPU per node'])
+    expect(reads).toBeGreaterThan(0)
+    reads = 0
+    rerender(at(one, 60_000))
+    expect(reads).toBe(0)
+    rerender(at(held(2000), 60_000))
+    expect(lines()).toEqual(['Reserved 2 vCPU per node', 'Reserved 2 vCPU per node'])
+  })
 })
