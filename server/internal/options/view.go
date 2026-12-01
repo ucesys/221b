@@ -111,7 +111,7 @@ func (r *Registry) view(ctx context.Context, o Option, row Row) OptionView {
 		v.UpdatedAt = &at
 	}
 	if row.Value != nil {
-		if err := o.Check(row.Value); err != nil {
+		if err := o.Check(o.clean(row.Value)); err != nil {
 			v.Problem = err.Error()
 		}
 	}

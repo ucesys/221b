@@ -223,6 +223,63 @@ func (o Option) words(raw json.RawMessage) string {
 	return string(canon(raw)) + unitOf(o.Unit)
 }
 
+// Tidy saves again, through its set's own save path, each option that was
+// saved with a user or a password in it (Option.Clean), without them.
+func (r *Registry) Tidy(ctx context.Context) error {
+	by := Author{Name: "221B"}
+	for _, b := range r.all() {
+		for _, set := range b.g.Sets {
+			for _, o := range set.Options {
+				if o.Clean == nil {
+					continue
+				}
+				var rows map[string]Row
+				if err := r.d.Do(ctx, func(q db.Querier) (err error) {
+					rows, err = loadRows(ctx, q, []string{o.ID}, false)
+					return err
+				}); err != nil {
+					return err
+				}
+				row := rows[o.ID]
+				clean := o.clean(row.Value)
+				if row.Value == nil || same(clean, row.Value) {
+					continue
+				}
+				versions := map[string]int{}
+				if err := r.d.Do(ctx, func(q db.Querier) error {
+					all, err := loadRows(ctx, q, setIDs(set), false)
+					for _, o := range set.Options {
+						versions[o.ID] = all[o.ID].Version
+					}
+					return err
+				}); err != nil {
+					return err
+				}
+				if versions[o.ID] != row.Version {
+					// Someone saved it meanwhile, which takes none.
+					continue
+				}
+				e := Edit{Set: set.ID, Values: map[string]json.RawMessage{o.ID: clean}, Versions: versions}
+				if err := b.save(e.With(ctx, b.g), by, e); err != nil && !errors.Is(err, ErrChanged) {
+					return err
+				} else if err == nil && r.audit != nil {
+					r.audit.Record(audit.Event{Time: time.Now().UTC(), Action: ActionOptions, Who: audit.Who{Name: by.Name}, Target: set.ID, Outcome: audit.OutcomeOK,
+						Detail: o.Name + " (" + o.ID + "): saved without the user or password it had"})
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func setIDs(s Set) []string {
+	ids := make([]string, len(s.Options))
+	for i, o := range s.Options {
+		ids[i] = o.ID
+	}
+	return ids
+}
+
 // ---------- backups and restores ----------
 
 // Export is every option that has a value of its own, by its id, for a
@@ -242,7 +299,8 @@ func (r *Registry) Export(ctx context.Context) (map[string]json.RawMessage, erro
 	out := map[string]json.RawMessage{}
 	for id, row := range rows {
 		if row.Value != nil {
-			out[id] = row.Value
+			o, _ := r.option(id)
+			out[id] = o.clean(row.Value)
 		}
 	}
 	if len(out) == 0 {

@@ -155,7 +155,7 @@ func (s *Store) urls(ctx context.Context) (map[string]string, string, error) {
 
 // Notifications are the settings as the page sees them.
 func (s *Store) Notifications(ctx context.Context) (NotifyView, error) {
-	set, _, err := loadJSON[NotifySettings](ctx, s.opts.Backend, NotifyKey)
+	set, err := s.notifySettings(ctx)
 	if err != nil {
 		return NotifyView{}, err
 	}
@@ -201,11 +201,42 @@ func newChannelID() string {
 func checkedLink(link string) (string, error) {
 	link = strings.TrimRight(strings.TrimSpace(link), "/")
 	if link != "" {
-		if u, err := url.Parse(link); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		u, err := url.Parse(link)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
 			return "", fmt.Errorf("%w: the console's address is its URL, such as https://221b.example.com", ErrInvalid)
+		}
+		if u.User != nil {
+			return "", fmt.Errorf("%w: the console's address is sent in every notification, so it has no user or password in it: give it as https://221b.example.com", ErrInvalid)
 		}
 	}
 	return link, nil
+}
+
+// plainLink is an address without the user and password it was saved with
+// before checkedLink refused them (check-18). One that still may hold them
+// is none.
+func plainLink(link string) string {
+	if scheme, rest, ok := strings.Cut(link, "://"); ok {
+		host := rest
+		if i := strings.IndexAny(rest, "/?#\\"); i >= 0 {
+			host = rest[:i]
+		}
+		link = scheme + "://" + rest[strings.LastIndex(host, "@")+1:]
+	}
+	if strings.Contains(link, "@") {
+		if _, err := checkedLink(link); err != nil {
+			return ""
+		}
+	}
+	return link
+}
+
+// notifySettings are the settings as they are kept, but for a user and a
+// password in the console's address.
+func (s *Store) notifySettings(ctx context.Context) (NotifySettings, error) {
+	set, _, err := loadJSON[NotifySettings](ctx, s.opts.Backend, NotifyKey)
+	set.Link = plainLink(set.Link)
+	return set, err
 }
 
 // SaveOptions saves the console's address, and no channel, as All options
@@ -214,11 +245,11 @@ func (s *Store) SaveOptions(ctx context.Context, by options.Author, e options.Ed
 	s.mu.Lock()
 	var was, link string
 	err := changeJSON(ctx, s.opts.Backend, NotifyKey, func(x *NotifySettings) error {
-		next, err := options.Patch(OptionGroup, notifyKept{Link: x.Link}, e)
+		next, err := options.Patch(OptionGroup, notifyKept{Link: plainLink(x.Link)}, e)
 		if err != nil {
 			return err
 		}
-		was = x.Link
+		was = plainLink(x.Link)
 		link, err = checkedLink(next.Link)
 		x.Link = link
 		return err
@@ -473,7 +504,7 @@ func (s *Store) send(ctx context.Context, addr string, body []byte) error {
 
 // notify announces a new card on every channel that is on.
 func (s *Store) notify(ctx context.Context, c Card) {
-	set, _, err := loadJSON[NotifySettings](ctx, s.opts.Backend, NotifyKey)
+	set, err := s.notifySettings(ctx)
 	if err != nil || !slices.ContainsFunc(set.Channels, func(ch Channel) bool { return ch.On }) {
 		return
 	}
@@ -510,7 +541,7 @@ func (s *Store) deliver(ctx context.Context, ch Channel, addr string, body []byt
 
 // TestChannel sends a test message to a channel.
 func (s *Store) TestChannel(ctx context.Context, id string, by Person) error {
-	set, _, err := loadJSON[NotifySettings](ctx, s.opts.Backend, NotifyKey)
+	set, err := s.notifySettings(ctx)
 	if err != nil {
 		return err
 	}

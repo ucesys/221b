@@ -352,6 +352,7 @@ func (w *wiring) wireBackups(ctx context.Context) error {
 	// Case work (Phase 12): the cases in every backup.
 	registerCaseworkBackup(backup.Default, w.caseSvc)
 	w.addOptions(backups)
+	go w.tidyOptions(ctx)
 	registerOptionsBackup(backup.Default, w.options()) // The console's options (0.14.0, owner-39)
 	w.backups = backups
 	return nil

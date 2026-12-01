@@ -161,6 +161,24 @@ func (w *wiring) addOptions(backups *backup.Scheduler) {
 	}
 }
 
+// tidyOptions takes the user and the password out of the options saved
+// with them (check-18), once the database answers. No replica reads them
+// until then either.
+func (w *wiring) tidyOptions(ctx context.Context) {
+	for {
+		err := w.options().Tidy(ctx)
+		if err == nil || ctx.Err() != nil {
+			return
+		}
+		w.dbLog().Warn("a user or a password saved in an option could not be taken out; it is not used, and this is tried again", "err", err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Minute):
+		}
+	}
+}
+
 // registerOptionsBackup adds the options to every backup (order 300, after
 // the records an option may name): each that has a value of its own, by
 // its id. A restore changes them as All options does: through the save

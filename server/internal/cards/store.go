@@ -1679,7 +1679,7 @@ func (s *Store) Export(ctx context.Context, seal func(string) string) (Backup, e
 	if err != nil {
 		return Backup{}, err
 	}
-	n, _, err := loadJSON[NotifySettings](ctx, s.opts.Backend, NotifyKey)
+	n, err := s.notifySettings(ctx)
 	if err != nil {
 		return Backup{}, err
 	}
@@ -1804,7 +1804,7 @@ func (s *Store) Import(ctx context.Context, b Backup, open func(inFile, name, wh
 		link, err := checkedLink(b.Notify.Link)
 		if err != nil {
 			// What the page refuses, a file does not bring back.
-			cur, _, lerr := loadJSON[NotifySettings](ctx, s.opts.Backend, NotifyKey)
+			cur, lerr := s.notifySettings(ctx)
 			if lerr != nil {
 				return n, notes, lerr
 			}

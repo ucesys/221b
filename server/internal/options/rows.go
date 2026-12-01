@@ -84,6 +84,7 @@ func (o Option) value(row Row) (v json.RawMessage, set bool) {
 	if row.Value == nil {
 		return o.DefaultValue(), false
 	}
+	row.Value = o.clean(row.Value)
 	if err := o.Check(row.Value); err != nil {
 		type seen struct {
 			id      string
@@ -147,6 +148,9 @@ func (g *Group) save(ctx context.Context, tx pgx.Tx, rows map[string]Row, next m
 			if value != nil {
 				if err := o.Check(value); err != nil {
 					return nil, err
+				}
+				if !same(o.clean(value), value) {
+					return nil, invalid("%s may not have a user or a password in it", o.Name)
 				}
 			}
 			if err := putRow(ctx, tx, o.ID, value, row.Version, by.Label()); err != nil {

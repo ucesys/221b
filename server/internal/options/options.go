@@ -91,6 +91,10 @@ type Option struct {
 	// LeftOut is what a document that leaves the option out says, when it
 	// is not the default: a text left out when it is empty.
 	LeftOut any
+	// Clean takes the user and password out of a saved text: they are
+	// never read, shown or exported, and a text with them is refused where
+	// it is saved. Nil for an option that can hold none (check-18).
+	Clean func(string) string
 	// Sparse says the document leaves the option out where it is the
 	// default (a pointer that is nil); the others are always in it.
 	Sparse bool
@@ -229,6 +233,18 @@ func rawOf(v any) json.RawMessage {
 
 // Default is the option's default as JSON.
 func (o Option) DefaultValue() json.RawMessage { return rawOf(o.Default) }
+
+// clean is a value without what Clean takes out of it.
+func (o Option) clean(raw json.RawMessage) json.RawMessage {
+	var was string
+	if o.Clean == nil || raw == nil || json.Unmarshal(raw, &was) != nil {
+		return raw
+	}
+	if now := o.Clean(was); now != was {
+		return rawOf(now)
+	}
+	return raw
+}
 
 func (o Option) maxLen() int {
 	if o.MaxLen > 0 {
