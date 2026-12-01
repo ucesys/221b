@@ -147,7 +147,9 @@ export function EventsTable({ events, now }: { events: StorageEvent[]; now: numb
               {shown.map((e, i) => (
                 <tr key={i} data-reason={e.reason}>
                   <td>
-                    <EventType type={e.type} />
+                    <span className="rk-st-type">
+                      <EventType type={e.type} />
+                    </span>
                   </td>
                   <td>
                     <span className="rk-st-rsn" data-tone={e.tone === 'warn' ? undefined : e.tone}>

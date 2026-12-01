@@ -3836,6 +3836,14 @@ button.rk-gr:hover .rk-pname {
   text-align: right;
   white-space: nowrap;
 }
+/* A long reason or message takes the room of the columns beside it: the type keeps its line, and a long one is cut, whole in its tip (check-23). */
+.rk-st-type {
+  display: block;
+  min-width: 64px;
+  max-width: 110px;
+  overflow: hidden;
+  white-space: nowrap;
+}
 .rk-st-rsn {
   font-weight: 600;
   color: var(--warn);

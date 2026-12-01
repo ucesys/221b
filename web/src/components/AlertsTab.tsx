@@ -231,7 +231,7 @@ function AlertCard({
                   <EventType type={e.type} />
                 </span>
                 <span role="cell">
-                  <span className="rk-t" data-tone={e.tone} style={{ fontWeight: 600 }}>
+                  <span className="rk-t" data-tone={e.tone} style={{ fontWeight: 600 }} title={e.reason}>
                     {e.reason}
                   </span>
                 </span>

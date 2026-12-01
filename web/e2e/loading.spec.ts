@@ -3,6 +3,7 @@
 // covers no button and takes no click; and nothing is said of the data,
 // that there is none least of all, before it is there.
 import type { Page } from '@playwright/test'
+import { setDock, sherlockOff } from './dock'
 import { expect, test } from './test'
 
 const WIDTHS = [1280, 390]
@@ -91,28 +92,8 @@ function controls(page: Page): Promise<{ shown: string; without: string; covered
 }
 
 const SAME = { 'Sec-Fetch-Site': 'same-origin' }
-const SHERLOCK = { clusters: {}, model: 'claude-opus-5-5', dailyUSD: 20, monthlyUSD: 200 }
 
-/** With Sherlock on, its dock is open, as it is for a person who never closed it; else it is put away, whatever ran before. */
-async function setDock(page: Page, open: boolean) {
-  const config = await page.request.put('/api/v1/sherlock/config', { headers: SAME, data: open ? { ...SHERLOCK, clusters: { local: true } } : SHERLOCK })
-  expect(config.status()).toBe(200)
-  if (open) {
-    const key = await page.request.put('/api/v1/sherlock/key', { headers: SAME, data: { key: 'sk-ant-e2e-fake-key-0123456789' } })
-    expect(key.status()).toBe(200)
-  }
-  await page.addInitScript(
-    (mode) => {
-      if (window.location.protocol.startsWith('http')) localStorage.setItem('221b.dock', JSON.stringify({ mode, h: 300 }))
-    },
-    open ? 'open' : 'min',
-  )
-}
-
-test.afterAll(async ({ request }) => {
-  // Sherlock off, as the other specs expect.
-  await request.put('/api/v1/sherlock/config', { headers: SAME, data: SHERLOCK })
-})
+test.afterAll(({ request }) => sherlockOff(request))
 
 for (const width of WIDTHS) {
   test.describe(`at ${width} px`, () => {
