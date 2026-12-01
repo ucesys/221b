@@ -109,6 +109,51 @@ describe('a pressed button of a drawer or dialog stays where it was pressed (che
     expect(clicks).toBe(0)
   })
 
+  // Both went round without end, and the page froze: a change of its own
+  // style told the observer, which moved it again. After 50 rounds it is
+  // taken out, which ends them, so that this fails rather than hangs.
+  const counted = (el: HTMLElement, rect: () => DOMRect) => {
+    const n = { reads: 0 }
+    el.getBoundingClientRect = () => {
+      if (++n.reads > 50) el.remove()
+      return rect()
+    }
+    return n
+  }
+
+  it('leaves one alone that its click hides, and lets it go (Run in Watson)', async () => {
+    button.style.left = ''
+    let hidden = false
+    const n = counted(button, () => (hidden ? new DOMRect(0, 0, 0, 0) : new DOMRect(100, 330, 100, 30)))
+    send(button, 'pointerdown')
+    send(button, 'pointerup')
+    send(button, 'click')
+    // display: none, with the button still there: it has no place, at 0, 0.
+    hidden = true
+    await change()
+    for (let i = 0; i < 200; i++) await Promise.resolve()
+    expect(button.getAttribute('style')).toBeFalsy()
+    expect(n.reads).toBeLessThan(10)
+    vi.advanceTimersByTime(1)
+    expect(button.isConnected).toBe(true)
+    expect(button.getAttribute('style')).toBeFalsy()
+  })
+
+  it('moves it once for each change of the page, though its place does not settle', async () => {
+    button.style.left = ''
+    let top = 330
+    const n = counted(button, () => new DOMRect(100, top, 100, 30))
+    send(button, 'pointerdown')
+    top = 500
+    const before = n.reads
+    await change()
+    for (let i = 0; i < 200; i++) await Promise.resolve()
+    expect(n.reads - before).toBeLessThan(4)
+    expect(button.isConnected).toBe(true)
+    send(button, 'pointercancel')
+    expect(button.getAttribute('style')).toBeFalsy()
+  })
+
   it('holds nothing outside a drawer or dialog, nor another mouse button’s press', async () => {
     const page = document.getElementById('page')!
     for (const [el, over] of [

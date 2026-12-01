@@ -38,6 +38,8 @@ export function holdPresses(doc: Document = document): () => void {
     const keep = () => {
       if (!el.isConnected) return
       const now = el.getBoundingClientRect()
+      // Hidden, by its click as a rule (Run in Watson), it has no place to keep.
+      if (!now.width && !now.height) return
       // Where it would be, were it not held.
       const left = now.left - dx
       const top = now.top - dy
@@ -56,6 +58,10 @@ export function holdPresses(doc: Document = document): () => void {
       }
       // Over what moved to where it was pressed.
       el.style.setProperty('z-index', '1')
+      // Its own changes are not the page's: told of them, the observer
+      // would call this again at once, and without end where its place does
+      // not settle, which froze the page.
+      changed.takeRecords()
     }
     // At once on a change of the page, before the release can be read, and
     // on each frame for a move without one (a scroll put back, a font).
