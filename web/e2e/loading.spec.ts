@@ -78,7 +78,7 @@ for (const width of WIDTHS) {
     test.use({ viewport: { width, height: 800 } })
 
     test('a page that loads for over a second says so, over nothing, until its data is there', async ({ page }) => {
-      for (const tab of ['access', 'policies', 'services', 'storage']) {
+      for (const tab of ['access', 'policies', 'services', 'storage', 'networks']) {
         await page.goto('about:blank')
         const go = await hold(page, STREAM)
         const opened = Date.now()
@@ -127,6 +127,16 @@ for (const width of WIDTHS) {
       await page.waitForTimeout(1500)
       await expectHidden(page)
       go()
+    })
+
+    test('run profiles say they load, until they are there', async ({ page }) => {
+      const go = await hold(page, /\/api\/v1\/automation\/run-profiles(\?|$)/)
+      await page.goto('/#/admin/auth/run-profiles')
+      await expectShown(page)
+      await expect(page.getByTestId('config-new')).toBeVisible()
+      go()
+      await expect(page.locator('.rk-main [data-loading]')).toHaveCount(0)
+      await expectHidden(page)
     })
 
     test('a load that fails ends the message and says its error as before', async ({ page }) => {

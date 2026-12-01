@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { deleteProfile, everyFleet, fetchProfiles, saveProfile, type FleetRef, type ProfileCluster, type RunProfile } from '../../api/automation'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { Drawer } from '../Drawer'
+import { Loading } from '../Loading'
 import { Paged } from '../Paged'
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -89,6 +90,7 @@ export function RunProfilesSection({ onToast }: { onToast: (msg: string) => void
         </p>
       </div>
       {err && <p className="tb-err">{err}</p>}
+      {!profiles && !err && <Loading />}
       <div>
         <button
           className="rk-btn"
