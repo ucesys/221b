@@ -14,18 +14,16 @@ const SHERLOCK_ON = { clusters: { local: true }, model: 'claude-opus-5-5', daily
 const REPO = 'e2e-221b'
 const EXAMPLES = 'e2e-helm-examples'
 const CHART = 'deploy/helm/221b'
-// What REPO is: with the simulator a small repository this machine
-// serves (gitrepo.ts), so no test there reads github.com. In kind the
-// console's pod reads the public one, as the install from git below does.
-let repoUrl = 'https://github.com/ucesys/221b'
+// What REPO is: a small repository this machine serves (gitrepo.ts), to a
+// console's pod in kind too, so no test of it reads github.com (check-19).
+// In kind the install below reads helm/examples there, a small public one.
 let local: LocalRepo | undefined
+let repoUrl = ''
 
 // The tools need Watson, which runs where Sherlock is on.
 test.beforeAll(async ({ browser }) => {
-  if (!inKind) {
-    local = await serveRepo('221b', CHART)
-    repoUrl = local.url
-  }
+  local = await serveRepo('221b', CHART)
+  repoUrl = local.url
   const page = await browser.newPage()
   await page.goto('/#/helm', { waitUntil: 'domcontentloaded' })
   const on = await page.request.put('/api/v1/sherlock/config', { data: SHERLOCK_ON, headers: SAME })
@@ -37,11 +35,9 @@ test.beforeAll(async ({ browser }) => {
     const listed = await page.request.put(`/api/v1/helm-repositories/${name}`, { data: { kind: 'git', url }, headers: SAME })
     expect(listed.status(), await listed.text()).toBe(200)
   }
-  if (local) {
-    // Its certificate is no CA's: trusted as a person does it, by the fingerprint (CR-16).
-    const trusted = await page.request.post(`/api/v1/helm-repositories/${REPO}/trust`, { data: { sha256: local.fingerprint }, headers: SAME })
-    expect(trusted.status(), await trusted.text()).toBe(200)
-  }
+  // Its certificate is no CA's: trusted as a person does it, by the fingerprint (CR-16).
+  const trusted = await page.request.post(`/api/v1/helm-repositories/${REPO}/trust`, { data: { sha256: local.fingerprint }, headers: SAME })
+  expect(trusted.status(), await trusted.text()).toBe(200)
   await page.close()
 })
 
@@ -164,7 +160,7 @@ test('a source is set in place from a listed git repository, one added that is n
   await expect(panel.getByTestId('app-src-create-ns')).toHaveCount(0)
   await panel.getByTestId('app-src-repository-select').selectOption(REPO)
   await expect(panel.getByTestId('app-src-repository-hint')).toContainText('Public: no credential')
-  // A save reads the repository, once per save in a row: slow at times in kind, where it is GitHub's.
+  // A save reads the repository, once per save in a row.
   await expect(panel.getByTestId('app-source-state')).toHaveText('Saved', { timeout: 30_000 })
   await expect(panel.getByTestId('app-source-line')).toContainText(`${repoUrl.replace('https://', '')}/${CHART} @ main`)
   try {
@@ -291,7 +287,7 @@ test('every dialog and drawer closes with Cancel, its cross and Escape', async (
   await panel.getByTestId('app-src-ref').fill('main')
   await panel.getByTestId('app-src-ref').blur()
   await panel.getByTestId('app-src-repository-select').selectOption(REPO)
-  // A save reads the repository, once per save in a row: slow at times in kind, where it is GitHub's.
+  // A save reads the repository, once per save in a row.
   await expect(panel.getByTestId('app-source-state')).toHaveText('Saved', { timeout: 30_000 })
   try {
     // The release was not deployed from that source: behind it (M-05).

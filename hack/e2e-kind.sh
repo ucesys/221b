@@ -103,7 +103,7 @@ kind create cluster --name "$CLUSTER" --image "${KIND_NODE_IMAGE[$MINOR]}" --con
 load_images "$CLUSTER"
 kubectl version
 GATEWAY=$(docker network inspect kind -f '{{range .IPAM.Config}}{{.Gateway}} {{end}}' | tr ' ' '\n' | grep -E '^[0-9]+([.][0-9]+){3}$' | head -1)
-echo "the fake Claude API is at http://$GATEWAY:7445/claude for the cluster"
+echo "the fake Claude API is at http://$GATEWAY:7445/claude for the cluster, and the browser tests' git repository at https://$GATEWAY:7446"
 docker exec "$CLUSTER-control-plane" curl -fsS -o /dev/null "http://$GATEWAY:7445/claude/requests"
 endstep
 
@@ -132,7 +132,7 @@ helm install "$RELEASE" "$ROOT/deploy/helm/221b" -n "$NS" \
   --set "auth.admins[0]=$E2E_USER" \
   --set auth.kubernetes.accessTTL=10s \
   --set localCluster.mode=write --set toolbox.ssh.enabled=true \
-  --set sherlock.apiURL="http://$GATEWAY:7445/claude" --set 'networkPolicy.outboundPorts={443,7445}' \
+  --set sherlock.apiURL="http://$GATEWAY:7445/claude" --set 'networkPolicy.outboundPorts={443,7445,7446}' \
   "${DB_VALUES[@]}" \
   --wait --timeout "$HELM_TIMEOUT"
 # helm waits for both. The database's member is Ready once Patroni has made
@@ -258,7 +258,7 @@ read -r -a e2e_args <<< "${E2E_ARGS:-}"
   E2E_MODE=kind E2E_BASE_URL=$BASE_URL E2E_NAMESPACE=$NS E2E_IMAGE=$IMAGE \
     E2E_CONTROL_PLANE=$CLUSTER-control-plane E2E_METRICS_MANIFEST=$METRICS_MANIFEST \
     E2E_USER=$E2E_USER E2E_VIEWER=$E2E_VIEWER E2E_DEV=$E2E_DEV E2E_DEV_KUBE=$E2E_DEV_KUBE E2E_VIEWER_KUBE=$E2E_VIEWER_KUBE E2E_PASSWORD=$E2E_PASSWORD \
-    E2E_CLAUDE_URL=http://127.0.0.1:7445/claude \
+    E2E_CLAUDE_URL=http://127.0.0.1:7445/claude E2E_GIT_ADDRESS=$GATEWAY:7446 \
     npx playwright test "${e2e_args[@]}" 2>&1 | tee "$WORK/playwright.log"
 )
 endstep

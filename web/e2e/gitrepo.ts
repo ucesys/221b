@@ -6,7 +6,10 @@
 // The console is asked for nothing special. It reads no repository on the
 // loopback and none over plain HTTP, so git's own server program
 // (git http-backend) is behind HTTPS at an address of this machine that is
-// not the loopback. Its certificate and key are made for the run in a
+// not the loopback. In kind that address is where the cluster's pods reach
+// this machine, the gateway of kind's Docker network, and the port is one
+// the chart lets the console's pod out to (E2E_GIT_ADDRESS, which
+// hack/e2e-kind.sh sets). Its certificate and key are made for the run in a
 // folder that is deleted at the end, and the test has the console trust
 // the certificate with the repository (CR-16), as a person would.
 import { execFileSync, spawn } from 'node:child_process'
@@ -32,11 +35,20 @@ function ownAddress(): string {
   throw new Error('this machine has no IPv4 address but the loopback, where the console reads no repository')
 }
 
+/** Where the server listens: E2E_GIT_ADDRESS (address:port), or a free port of this machine's own address. */
+function listenAt(): { host: string; port: number } {
+  const given = process.env.E2E_GIT_ADDRESS
+  if (!given) return { host: ownAddress(), port: 0 }
+  const parts = /^(\d+(?:\.\d+){3}):(\d+)$/.exec(given)
+  if (!parts) throw new Error(`E2E_GIT_ADDRESS is ${given}, not an IPv4 address and a port`)
+  return { host: parts[1]!, port: Number(parts[2]) }
+}
+
 /** Serves a repository named name with a small chart at chartPath, on the branch main, until close. */
 export async function serveRepo(name: string, chartPath: string): Promise<LocalRepo> {
   const dir = mkdtempSync(join(tmpdir(), 'e2e-git-'))
   try {
-    const host = ownAddress()
+    const { host, port } = listenAt()
     // Nothing of the person's own git settings is read, hooks and signing among them.
     const env = { PATH: process.env.PATH ?? '', HOME: dir, GIT_CONFIG_NOSYSTEM: '1' }
     const work = join(dir, 'work')
@@ -103,7 +115,7 @@ export async function serveRepo(name: string, chartPath: string): Promise<LocalR
     })
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject)
-      server.listen(0, host, resolve)
+      server.listen(port, host, resolve)
     })
     return {
       url: `https://${host}:${(server.address() as AddressInfo).port}/${name}`,
