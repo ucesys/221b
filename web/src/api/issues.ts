@@ -29,6 +29,9 @@ const base = '/api/issues/v1/'
 
 export const fetchIssueSettings = () => call<IssueSettings>(base + 'settings')
 
+/** Changes the settings given, and leaves the others as they are then (check-18). */
+export const patchIssueSettings = (s: Partial<IssueSettings>) => call<IssueSettings>(base + 'settings', { method: 'PATCH', body: JSON.stringify(s) })
+
 export const saveIssueSettings = (s: IssueSettings) => call<IssueSettings>(base + 'settings', { method: 'PUT', body: JSON.stringify(s) })
 
 // --- Cases (Phase 12, CS-07 to CS-14) ---

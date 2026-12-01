@@ -8,7 +8,7 @@ import { parseHash, setRouteForTests } from '../lib/router'
 import { runRequest, setAnswering, setUIMe } from '../lib/uiControl'
 import { sectionOf, SettingsPanel } from './SettingsPage'
 
-vi.mock('../api/issues', async (original) => ({ ...(await original<typeof import('../api/issues')>()), fetchIssueSettings: vi.fn(), saveIssueSettings: vi.fn() }))
+vi.mock('../api/issues', async (original) => ({ ...(await original<typeof import('../api/issues')>()), fetchIssueSettings: vi.fn(), saveIssueSettings: vi.fn(), patchIssueSettings: vi.fn() }))
 vi.mock('../api/settings', async (original) => ({ ...(await original<typeof import('../api/settings')>()), saveSettings: vi.fn() }))
 vi.mock('../api/setup', async (original) => ({ ...(await original<typeof import('../api/setup')>()), useSetup: () => ({ view: null, error: '', reload: () => undefined, set: () => undefined }) }))
 vi.mock('../api/mail', async (original) => ({ ...(await original<typeof import('../api/mail')>()), fetchMail: vi.fn(), saveMail: vi.fn(), testMail: vi.fn() }))
@@ -99,15 +99,17 @@ describe('Settings (0.12.1)', () => {
     expect(screen.getAllByTestId('settings-section').map((a) => a.getAttribute('data-section'))).not.toContain('apps')
   })
 
-  it('sets the company or IT name in General, kept in the issue settings with their other values', async () => {
+  // check-18: it sends the name alone, so it cannot undo someone else's change of the others.
+  it('sets the company or IT name in General, and sends none of the other issue settings', async () => {
     vi.mocked(settingsApi.saveSettings).mockResolvedValue(settings)
-    vi.mocked(issues.saveIssueSettings).mockImplementation(async (s) => s)
+    vi.mocked(issues.patchIssueSettings).mockImplementation(async (s) => ({ ...issueSettings, ...s }))
     render(<SettingsPanel route={parseHash('#/admin/settings')} settings={settings} refreshedAt={null} />)
     const field = await screen.findByTestId('settings-company')
     expect((field as HTMLInputElement).value).toBe('Example IT')
     fireEvent.change(field, { target: { value: ' Acme IT ' } })
     fireEvent.click(screen.getByTestId('settings-save'))
-    await waitFor(() => expect(issues.saveIssueSettings).toHaveBeenCalledWith({ ...issueSettings, company: 'Acme IT' }))
+    await waitFor(() => expect(issues.patchIssueSettings).toHaveBeenCalledWith({ company: 'Acme IT' }))
+    expect(issues.saveIssueSettings).not.toHaveBeenCalled()
   })
 
   // CU-21 (0.14.0, the owner): every SuperAdmin is asked in a banner, each
@@ -133,14 +135,14 @@ describe('Settings (0.12.1)', () => {
   })
 
   it('has one Save for the page, saving only what changed, the email with the rest (CU-16)', async () => {
-    vi.mocked(issues.saveIssueSettings).mockImplementation(async (s) => s)
+    vi.mocked(issues.patchIssueSettings).mockImplementation(async (s) => ({ ...issueSettings, ...s }))
     vi.mocked(mailApi.saveMail).mockImplementation(async (m) => ({ ...mail, ...m, state: 'notTested', on: false }))
     render(<SettingsPanel route={parseHash('#/admin/settings')} settings={settings} refreshedAt={null} />)
     fireEvent.change(await screen.findByTestId('settings-company'), { target: { value: 'Acme IT' } })
     expect(screen.getAllByTestId('save-bar')).toHaveLength(1)
     expect(screen.queryByTestId('email-save')).toBeNull()
     fireEvent.click(screen.getByTestId('settings-save'))
-    await waitFor(() => expect(issues.saveIssueSettings).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(issues.patchIssueSettings).toHaveBeenCalledTimes(1))
     expect(settingsApi.saveSettings).not.toHaveBeenCalled()
     expect(mailApi.saveMail).not.toHaveBeenCalled()
     // The email alone: its password goes only when one is typed.
@@ -150,7 +152,7 @@ describe('Settings (0.12.1)', () => {
     fireEvent.click(screen.getByTestId('settings-save'))
     await waitFor(() => expect(mailApi.saveMail).toHaveBeenCalledTimes(1))
     expect(vi.mocked(mailApi.saveMail).mock.calls[0]![0]).not.toHaveProperty('password')
-    expect(issues.saveIssueSettings).toHaveBeenCalledTimes(1)
+    expect(issues.patchIssueSettings).toHaveBeenCalledTimes(1)
     expect(await screen.findByText('Saved. Send a test email to turn email on.')).toBeTruthy()
   })
 
@@ -182,7 +184,7 @@ describe('Settings (0.12.1)', () => {
   })
 
   it('asks Save or discard? on leaving the page with changes (CU-16)', async () => {
-    vi.mocked(issues.saveIssueSettings).mockImplementation(async (s) => s)
+    vi.mocked(issues.patchIssueSettings).mockImplementation(async (s) => ({ ...issueSettings, ...s }))
     render(<SettingsPanel route={parseHash('#/admin/settings')} settings={settings} refreshedAt={null} />)
     fireEvent.change(await screen.findByTestId('settings-company'), { target: { value: 'Acme IT' } })
     const sla = () => screen.getAllByTestId('settings-section').find((a) => a.getAttribute('data-section') === 'watson')!
@@ -197,7 +199,7 @@ describe('Settings (0.12.1)', () => {
     fireEvent.click(sla())
     fireEvent.click(await screen.findByTestId('leave-save'))
     await waitFor(() => expect(window.location.hash).toBe('#/admin/settings/watson'))
-    expect(issues.saveIssueSettings).toHaveBeenCalledTimes(1)
+    expect(issues.patchIssueSettings).toHaveBeenCalledTimes(1)
   })
 
   it('leaves without asking when nothing changed, and Discard leaves the changes behind', async () => {
@@ -211,6 +213,6 @@ describe('Settings (0.12.1)', () => {
     fireEvent.click(to('watson'))
     fireEvent.click(await screen.findByTestId('confirm-ok'))
     expect(window.location.hash).toBe('#/admin/settings/watson')
-    expect(issues.saveIssueSettings).not.toHaveBeenCalled()
+    expect(issues.patchIssueSettings).not.toHaveBeenCalled()
   })
 })

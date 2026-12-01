@@ -69,6 +69,7 @@ func (s *Service) Handler(caller func(*http.Request) (Caller, bool)) http.Handle
 	route("POST match", h.match)
 	route("GET settings", h.getSettings)
 	route("PUT settings", h.putSettings)
+	route("PATCH settings", h.patchSettings)
 	route("GET updates", h.updates)
 	h.mux.HandleFunc(Prefix, func(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, "no such path in the issue API")
@@ -580,6 +581,21 @@ func (h *handler) putSettings(w http.ResponseWriter, r *http.Request, c Caller) 
 		return
 	}
 	out, err := h.s.SaveSettings(r.Context(), c, set)
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	answer(w, http.StatusOK, out)
+}
+
+// patchSettings changes the settings that are given, each whole, and
+// leaves the others as they are then (check-18).
+func (h *handler) patchSettings(w http.ResponseWriter, r *http.Request, c Caller) {
+	var given map[string]json.RawMessage
+	if !decode(w, r, &given) {
+		return
+	}
+	out, err := h.s.EditSettings(r.Context(), c, func(cur Settings) (Settings, error) { return cur.with(given) })
 	if err != nil {
 		failErr(w, err)
 		return

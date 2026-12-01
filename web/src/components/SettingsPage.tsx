@@ -6,7 +6,7 @@ import type { Settings } from '../api/types'
 import { DEFAULT_TIME_FORMAT, fmtClock, fmtTs, setTimeFormat, type TimeFormat } from '../lib/format'
 import { adminHref, aiHref, navigate, settingsHref, type AIPage, type Route, type SettingsPage } from '../lib/router'
 import { followUp } from '../lib/uiControl'
-import { fetchIssueSettings, saveIssueSettings } from '../api/issues'
+import { fetchIssueSettings, patchIssueSettings } from '../api/issues'
 import { AllOptions } from './AllOptions' // Every option (0.14.0, owner-41)
 import { IssueSettings } from './IssueSettings'
 import { SLASettings } from './SLASettings'
@@ -362,9 +362,8 @@ function General({ settings, refreshedAt }: Omit<Props, 'route'>) {
     }
     if (companyChanged) {
       try {
-        // Read again just before, so Administration › AI › Issues' other values stay as they are now.
-        const current = await fetchIssueSettings()
-        const s = await saveIssueSettings({ ...current, company: companyDraft.trim() })
+        // The name alone, so a change of Administration › AI › Issues or its SLA made meanwhile stays (check-18).
+        const s = await patchIssueSettings({ company: companyDraft.trim() })
         setCompany(s.company)
         setCompanyDraft(undefined)
       } catch (err) {
