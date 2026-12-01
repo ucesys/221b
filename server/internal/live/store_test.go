@@ -9,6 +9,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -885,6 +886,69 @@ func TestRowsNameNothingInHiddenNamespaces(t *testing.T) {
 	check("a webhook of an allowed namespace", ViewPolicies, views.HookRow{Key: "hook:Validating/c/w", ServiceNamespace: "web", Reach: views.Reach{Pods: []views.HookPod{{Name: "web-pod"}}}}, "web-pod")
 	check("a priority class", ViewPolicies, views.PriorityRow{Key: views.PolPriority + ":high", Name: "high", Pods: 3, Workloads: []string{"other-ns/job", "web/shop"}}, "web/shop", `"pods":3`)
 	check("the network facts", ViewNetworks, views.NetFactsRow{Key: "facts:cluster", Policies: 2, PendingLBs: []string{"other-ns/lb", "web/lb"}, PolicyNS: []string{"other-ns", "web"}}, "web/lb", `"policies":2`)
+}
+
+// owner-55: a route names a sleeping node and its mark only to someone who
+// may see nodes; for anyone else its verdict is the same.
+func TestARouteNamesASleepingNodeOnlyToThoseWhoMaySeeNodes(t *testing.T) {
+	src := fake.New("awake")
+	n := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "sleepy-node", Annotations: map[string]string{"nodepower/status": "asleep"}}}
+	n.Status.Addresses = []corev1.NodeAddress{{Type: corev1.NodeInternalIP, Address: "10.9.0.7"}}
+	n.Status.Conditions = []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionUnknown}}
+	src.Put(n)
+	ing := &networkingv1.Ingress{ObjectMeta: metav1.ObjectMeta{Namespace: "web", Name: "shop"}, Spec: networkingv1.IngressSpec{DefaultBackend: &networkingv1.IngressBackend{Service: &networkingv1.IngressServiceBackend{Name: "shop"}}}}
+	ing.Status.LoadBalancer.Ingress = []networkingv1.IngressLoadBalancerIngress{{IP: "10.9.0.7"}}
+	src.Put(ing)
+	s := New(src, Options{Cluster: "local"})
+	s.Notify(listed())
+	s.Process()
+	verdicts := map[string]bool{}
+	for name, c := range map[string]struct {
+		f    Filter
+		sees bool
+	}{
+		"the console itself":         {nil, true},
+		"someone who may see nodes":  {&someNodes{onlyNamespaces{in: map[string]bool{"web": true}}}, true},
+		"someone with the namespace": {&onlyNamespaces{in: map[string]bool{"web": true}}, false},
+	} {
+		sub, start, _ := s.Subscribe([]string{ViewNetworks}, c.f)
+		s.Unsubscribe(sub)
+		found := false
+		for _, raw := range decodeSnapshot(t, start).Views[ViewNetworks].Rows {
+			var r views.TraceRow
+			if !strings.HasPrefix(string(raw), `{"key":"route:`) || json.Unmarshal(raw, &r) != nil {
+				continue
+			}
+			found = true
+			verdicts[r.Verdict+r.Tone] = true
+			addr := r.Hops[0]
+			if addr.Tone != "warn" || !strings.HasPrefix(addr.S, "1 address, 1 ") {
+				t.Errorf("%s: the address: %+v", name, addr)
+			}
+			for _, mark := range []string{"sleepy-node", "nodepower", "asleep", "sleeping"} {
+				if strings.Contains(string(raw), mark) != c.sees {
+					t.Errorf("%s, %q: %s", name, mark, raw)
+				}
+			}
+			if !c.sees && strings.Contains(string(raw), `"plain"`) {
+				t.Errorf("%s gets both: %s", name, raw)
+			}
+		}
+		if !found {
+			t.Errorf("%s sees no route", name)
+		}
+	}
+	if len(verdicts) != 1 {
+		t.Errorf("the verdicts differ: %v", verdicts)
+	}
+	// A row with no such step is not decoded, and one that cannot be is
+	// not sent.
+	f := &onlyNamespaces{in: map[string]bool{"web": true}}
+	for row, want := range map[string]string{`{"key":"route:a",  "t":1}`: `{"key":"route:a",  "t":1}`, `{"key":"route:a","hops":[{"plain":{]}`: `{}`} {
+		if got := string(Redact(ViewNetworks, []byte(row), f)); got != want {
+			t.Errorf("%s became %s", row, got)
+		}
+	}
 }
 
 // A write made through the console goes out as soon as the watch reports

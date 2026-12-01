@@ -260,6 +260,61 @@ test.describe('tracing a request', () => {
     if (inKind) expect(await realConnection(true), 'the controller is let through').toBe(true)
   })
 
+  // owner-55: a controller pod on a node that is asleep is not missing; on
+  // one that is down and not marked so it is.
+  test('a sleeping node does not degrade the route, and one that is down does', async ({ request, page }) => {
+    test.skip(inKind, 'kind has no sleeping node')
+    const NODE = 'e2e-net-sleepy'
+    const node = (asleep: boolean): KubeObject => ({
+      apiVersion: 'v1',
+      kind: 'Node',
+      metadata: { name: NODE, labels: { e2e: 'networks' }, ...(asleep ? { annotations: { 'nodepower/status': 'asleep' } } : {}) },
+      spec: {},
+      status: { conditions: [{ type: 'Ready', status: 'Unknown', reason: 'NodeStatusUnknown' }], addresses: [{ type: 'InternalIP', address: '10.9.9.9' }] },
+    })
+    const away = pod(C, 'controller-away', CTL_LABELS, {})
+    ;(away.spec as Record<string, unknown>).nodeName = NODE
+    ;(away.status as { conditions: { status: string }[] }).conditions[0]!.status = 'False'
+    const cleanup = await put(node(true), away)
+    try {
+      const row = await expectHop(request, 'Ingress controller', /(\d+) of \1 ready, 1 on a sleeping node/, 'Works')
+      expect(row.hops.find((h) => h.k === 'Ingress controller')).toMatchObject({ tone: 'ok', d: expect.stringContaining(`controller-away on ${NODE}, asleep (nodepower/status: asleep)`) })
+
+      // The step's state is whole beside its details, at each width.
+      await page.goto(`/#/networks?route=${encodeURIComponent(KEY)}`)
+      const hop = page.locator('[data-hop="Ingress controller"]')
+      await expect(hop.getByTestId('hop-s')).toContainText('1 on a sleeping node')
+      await expect(page.getByTestId('trace-verdict')).toHaveText('Works')
+      for (const width of [1600, 1280, 1000, 820, 390]) {
+        await page.setViewportSize({ width, height: 900 })
+        expect(
+          await hop.evaluate((el) => {
+            const box = el.getBoundingClientRect()
+            const parts = [...el.children].map((c) => c.getBoundingClientRect())
+            return parts.every((p) => p.left >= box.left - 1 && p.right <= box.right + 1) && document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1
+          }),
+          `${width}px wide`,
+        ).toBe(true)
+      }
+
+      // An address that is the sleeping node's is a warning of its own.
+      const ing = ingress(BACKEND)
+      ing.status = { loadBalancer: { ingress: [{ ip: ADDRESS }, { ip: '10.9.9.9' }] } }
+      await put(ing)
+      const addr = await expectHop(request, 'Address', '2 addresses, 1 on a sleeping node', 'Works, degraded')
+      expect(addr.text).toContain(`10.9.9.9 on ${NODE}`)
+      await setAddress(true)
+      await expectHop(request, 'Address', '1 address', 'Works')
+
+      // Down and not marked: the pod is missing.
+      await put(node(false))
+      await expectHop(request, 'Ingress controller', /\d+ of \d+ ready/, 'Works, degraded')
+    } finally {
+      await cleanup()
+    }
+    await expectHop(request, 'Ingress controller', /(\d+) of \1 ready/, 'Works')
+  })
+
   test('a controller that is not ready', async ({ request }) => {
     test.skip(!inKind, 'the simulated cluster runs its own ingress-nginx pods, so one more not-ready pod only degrades the route')
     await kubectl('-n', C, 'exec', 'controller', '--', 'rm', '/tmp/ready')

@@ -211,6 +211,9 @@ func Redact(view string, row []byte, f Filter) []byte {
 		if rowOf(row, views.NetFacts) {
 			return redactNetFacts(row, f)
 		}
+		if rowOf(row, views.NetRoute) {
+			return redactRoute(row, f)
+		}
 	}
 	if strings.HasPrefix(view, NamespacePrefix) {
 		return redactObject(view, row, f)
@@ -338,6 +341,23 @@ func redactPriority(row []byte, f Filter) []byte {
 		return row
 	}
 	r.Workloads = kept
+	return encoded(r, row)
+}
+
+// redactRoute gives someone who may not see nodes a route's steps with no
+// sleeping node or its mark named (owner-55); the verdict is the same.
+// Only a row with such a step is decoded.
+func redactRoute(row []byte, f Filter) []byte {
+	if !bytes.Contains(row, []byte(`"plain":{`)) || f.AllowCluster("nodes") {
+		return row
+	}
+	var r views.TraceRow
+	if err := json.Unmarshal(row, &r); err != nil {
+		return []byte(`{}`)
+	}
+	if !views.PlainTrace(&r) {
+		return row
+	}
 	return encoded(r, row)
 }
 

@@ -1292,6 +1292,9 @@ func (tb *Toolbox) trace(ctx context.Context, in map[string]any) sherlock.ToolRe
 		if hops, ok := r["hops"].([]any); ok {
 			for _, h := range hops {
 				if hm, ok := h.(map[string]any); ok {
+					// The step as someone who may not see nodes reads it:
+					// to this person it is only the same step again.
+					delete(hm, "plain")
 					if l, ok := hm["link"].(map[string]any); ok {
 						if k := sget(l, "kind"); k != "" {
 							refs = append(refs, ref(k, sget(l, "namespace"), sget(l, "name")))
