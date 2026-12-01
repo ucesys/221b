@@ -1,12 +1,18 @@
 package kube
 
 import (
+	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/rest"
 )
 
 // A place tells apart keys that the listed paths do not (a dot, a slash,
@@ -95,5 +101,49 @@ func TestTheNewestRecordIsTheHighestRevision(t *testing.T) {
 	}
 	if NewestRecord(items[2:]) != nil {
 		t.Error("a Secret that is no record was taken")
+	}
+}
+
+// The newest record is listed live, as the person, for that release
+// alone, with no warning logged; Kubernetes' refusal, and a release that
+// is not there, are said as such.
+func TestTheNewestReleaseIsReadAsThePerson(t *testing.T) {
+	var asked []string
+	code, items := http.StatusOK, `{"metadata":{"name":"v1","labels":{"version":"1"}},"type":"helm.sh/release.v1","data":{"release":"b25l"}},
+		{"metadata":{"name":"v2","labels":{"version":"2"}},"type":"helm.sh/release.v1","data":{"release":"dHdv"}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.Method+" "+r.URL.Path+" "+r.URL.Query().Get("labelSelector")+" by "+r.Header.Get("Impersonate-User"))
+		w.Header().Add("Warning", `299 - "a webhook saw fake-value"`)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
+		if code != http.StatusOK {
+			_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Forbidden","code":403,"message":"no"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"kind":"SecretList","apiVersion":"v1","items":[` + items + `]}`))
+	}))
+	defer srv.Close()
+	log := &recorded{}
+	c, err := New(&rest.Config{Host: srv.URL, WarningHandlerWithContext: log}, Options{Name: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sec, err := c.NewestRelease(context.Background(), Person{User: "ann"}, "web", "shop")
+	if err != nil || sec.Name != "v2" || string(sec.Data["release"]) != "two" {
+		t.Fatalf("%+v %v", sec, err)
+	}
+	if want := []string{"GET /api/v1/namespaces/web/secrets name=shop,owner=helm by ann"}; !slices.Equal(asked, want) {
+		t.Errorf("asked %q, want %q", asked, want)
+	}
+	items = ""
+	if _, err := c.NewestRelease(context.Background(), Person{User: "ann"}, "web", "shop"); !apierrors.IsNotFound(err) {
+		t.Errorf("no release: %v", err)
+	}
+	code = http.StatusForbidden
+	if _, err := c.NewestRelease(context.Background(), Person{User: "ann"}, "web", "shop"); !apierrors.IsForbidden(err) {
+		t.Errorf("a refusal: %v", err)
+	}
+	if len(log.got) > 0 {
+		t.Errorf("a warning was logged: %v", log.got)
 	}
 }
