@@ -137,7 +137,7 @@ func (s *Server) runFacts(ctx context.Context, cl watson.Cluster, it watson.Item
 	if off := s.automationOff(); off != "" {
 		return fail(audit.OutcomeDenied, watson.Changed(off))
 	}
-	if _, err := s.cardConn(cl, it.Of()); err != nil {
+	if _, err := s.cardConn(cl, it); err != nil {
 		return fail(cardOutcome(err), err)
 	}
 	out, err := s.opts.Automation.CollectFacts(ctx, cl.ID, req.Nodes, automation.Who{Name: by.Name, User: by.User})

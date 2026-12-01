@@ -12,7 +12,7 @@ vi.mock('../api/hosts', async (orig) => {
     fetchHosts: vi.fn(async () => ({ hosts: [], loginUser: 'root', port: 22 })),
     addHost: vi.fn(async (_c: string, h: { name: string; address: string; port: number; loginUser: string }) => ({ ...h, state: 'pending', addedAt: '2026-11-04T12:00:00Z' })),
     scanHost: vi.fn(async () => ({ fingerprint: 'SHA256:abc123', keyType: 'ssh-ed25519', command: 'ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub' })),
-    trustHost: vi.fn(async () => ({ name: 'backup-1', state: 'pending' })),
+    trustHost: vi.fn(async () => ({ id: 'c3', command: 'trust the key of host backup-1' })),
     pairHosts: vi.fn(async () => ({ id: 'c1', command: 'pair host backup-1' })),
     setupCommand: vi.fn(async () => ({ command: "sudo sh <<'221B-SETUP'\nset -e\n221B-SETUP\n" })),
   }
@@ -29,8 +29,15 @@ afterEach(() => {
 const type = (id: string, value: string) => fireEvent.change(screen.getByTestId(id), { target: { value } })
 
 describe('adding a host', () => {
-  it('registers it, reads its key with no credential, and trusts only the fingerprint it showed', async () => {
-    render(<HostDialog cluster="local" onClose={() => undefined} />)
+  it('registers it, reads its key with no credential, and asks to trust the fingerprint it showed with its pairing', async () => {
+    const card = { id: 'c1', command: 'pair host backup-1' } as WatsonItem
+    vi.mocked(pairHosts).mockResolvedValueOnce(card)
+    const asked = vi.fn()
+    render(
+      <WatsonContext.Provider value={{ available: true, readOnly: false, send: vi.fn(), asked }}>
+        <HostDialog cluster="local" onClose={() => undefined} />
+      </WatsonContext.Provider>,
+    )
     expect(screen.getByTestId('host-dialog').dataset.step).toBe('details')
     type('host-list', 'backup-1=10.0.0.9')
     // The setup command by hand: no credential to give.
@@ -42,11 +49,18 @@ describe('adding a host', () => {
     expect(scanHost).toHaveBeenCalledWith('local', 'backup-1')
     expect(screen.getByTestId('host-keygen').textContent).toContain('ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub')
     expect(screen.queryByTestId('host-cred-password')).toBeNull()
-    expect(screen.getByTestId('host-trust').textContent).toBe('Trust this key')
+    expect(screen.getByTestId('host-dialog').textContent).toContain('Nothing is trusted here: that is approved in Watson. The key is read again then, and pinned only if it is the one shown here')
+    expect(screen.queryByTestId('host-trust-alone')).toBeNull()
+    expect(screen.getByTestId('host-trust').textContent).toBe('Pair with this key…')
     fireEvent.click(screen.getByTestId('host-trust'))
     await waitFor(() => expect(screen.getByTestId('host-dialog').dataset.step).toBe('pair'))
-    expect(trustHost).toHaveBeenCalledWith('local', 'backup-1', 'SHA256:abc123')
+    expect(screen.getByTestId('host-key-with').textContent).toBe('Its key is trusted with the same card: SHA256:abc123.')
+    await waitFor(() => expect(screen.getByTestId('host-setup-command')).toBeTruthy())
     expect(pairHosts).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByTestId('host-check'))
+    await waitFor(() => expect(asked).toHaveBeenCalledWith(card, true))
+    expect(pairHosts).toHaveBeenCalledExactlyOnceWith('local', ['backup-1'], null, { 'backup-1': 'SHA256:abc123' })
+    expect(trustHost).not.toHaveBeenCalled()
   })
 
   it('says what is missing before it registers', () => {
@@ -147,7 +161,7 @@ describe('pairing a host (owner-45)', () => {
     type('host-cred-sudo', SUDO)
     expect(screen.getByTestId('host-pair').textContent).toBe('Send to Watson')
     fireEvent.click(screen.getByTestId('host-pair'))
-    expect(pairHosts).toHaveBeenCalledExactlyOnceWith('local', ['backup-1'], { user: 'admin', password: PASSWORD, sudoPassword: SUDO })
+    expect(pairHosts).toHaveBeenCalledExactlyOnceWith('local', ['backup-1'], { user: 'admin', password: PASSWORD, sudoPassword: SUDO }, {})
     expect((screen.getByTestId('host-cred-password') as HTMLInputElement).value).toBe('')
     expect((screen.getByTestId('host-cred-sudo') as HTMLInputElement).value).toBe('')
     await waitFor(() => expect(screen.getByTestId('host-error').textContent).toContain('wait already'))
@@ -166,7 +180,7 @@ describe('pairing a host (owner-45)', () => {
     type('host-cred-key', '-----BEGIN OPENSSH PRIVATE KEY-----\nxyz\n-----END OPENSSH PRIVATE KEY-----')
     type('host-cred-passphrase', 'pp')
     fireEvent.click(screen.getByTestId('host-pair'))
-    expect(pairHosts).toHaveBeenCalledWith('local', ['backup-1'], { user: 'admin', privateKey: '-----BEGIN OPENSSH PRIVATE KEY-----\nxyz\n-----END OPENSSH PRIVATE KEY-----', passphrase: 'pp' })
+    expect(pairHosts).toHaveBeenCalledWith('local', ['backup-1'], { user: 'admin', privateKey: '-----BEGIN OPENSSH PRIVATE KEY-----\nxyz\n-----END OPENSSH PRIVATE KEY-----', passphrase: 'pp' }, {})
     await waitFor(() => expect(asked).toHaveBeenCalledExactlyOnceWith(card, true))
     expect(onClose).toHaveBeenCalledOnce()
   })
@@ -180,7 +194,7 @@ describe('pairing a host (owner-45)', () => {
     expect(pairHosts).not.toHaveBeenCalled()
     fireEvent.click(screen.getByTestId('host-check'))
     await waitFor(() => expect(asked).toHaveBeenCalledWith(card, true))
-    expect(pairHosts).toHaveBeenCalledExactlyOnceWith('local', ['backup-1'], null)
+    expect(pairHosts).toHaveBeenCalledExactlyOnceWith('local', ['backup-1'], null, {})
   })
 
   it('reads the key again for a host whose key changed', async () => {
@@ -188,6 +202,57 @@ describe('pairing a host (owner-45)', () => {
     await waitFor(() => expect(screen.getByTestId('host-fingerprint')).toBeTruthy())
     fireEvent.click(screen.getByTestId('host-rescan'))
     await waitFor(() => expect(scanHost).toHaveBeenCalledTimes(2))
+  })
+})
+
+// owner-50: trusting a key is asked of Watson; nothing is trusted by the page.
+describe('the key of a host opened from its row', () => {
+  const card = { id: 'c3', command: 'trust the key of host backup-1' } as WatsonItem
+  const open = (over: { paired?: boolean; fingerprint?: string }) => {
+    const asked = vi.fn()
+    const onClose = vi.fn()
+    render(
+      <WatsonContext.Provider value={{ available: true, readOnly: false, send: vi.fn(), asked }}>
+        <HostDialog cluster="local" host={{ name: 'backup-1', address: '10.0.0.9', port: 22, ...over }} start="key" onClose={onClose} />
+      </WatsonContext.Provider>,
+    )
+    return { asked, onClose }
+  }
+
+  it('is trusted alone with a card of its own, which the dialog leaves to Watson', async () => {
+    vi.mocked(trustHost).mockResolvedValueOnce(card)
+    const { asked, onClose } = open({ paired: true, fingerprint: 'SHA256:abc123' })
+    expect((await screen.findByTestId('host-key-alone')).textContent).toBe('This is the key it was paired with: once it is trusted again, the host is paired as it was.')
+    expect(screen.getByTestId('host-trust-alone').textContent).toBe('Trust it again: send to Watson')
+    expect(screen.getByTestId('host-trust-alone').dataset.on).toBe('true')
+    fireEvent.click(screen.getByTestId('host-trust-alone'))
+    await waitFor(() => expect(asked).toHaveBeenCalledExactlyOnceWith(card, true))
+    expect(trustHost).toHaveBeenCalledExactlyOnceWith('local', 'backup-1', 'SHA256:abc123')
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(pairHosts).not.toHaveBeenCalled()
+  })
+
+  it('says why it was refused, and stays open', async () => {
+    vi.mocked(trustHost).mockRejectedValueOnce(new Error('Refused: Here is connected read-only.'))
+    const { asked, onClose } = open({})
+    expect((await screen.findByTestId('host-key-alone')).textContent).toBe('One card can trust the key and pair the host.')
+    fireEvent.click(screen.getByTestId('host-trust-alone'))
+    await waitFor(() => expect(screen.getByTestId('host-error').textContent).toContain('read-only'))
+    expect(asked).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('is trusted with its pairing, on one card, when it changed', async () => {
+    vi.mocked(pairHosts).mockResolvedValueOnce({ id: 'c1', command: 'pair host backup-1' } as WatsonItem)
+    const { asked } = open({ paired: true, fingerprint: 'SHA256:old' })
+    expect((await screen.findByTestId('host-key-alone')).textContent).toBe('This is not the key it was paired with: once it is trusted, the host must be paired again. One card can do both.')
+    fireEvent.click(screen.getByTestId('host-trust'))
+    type('host-cred-user', 'admin')
+    type('host-cred-password', PASSWORD)
+    fireEvent.click(screen.getByTestId('host-pair'))
+    await waitFor(() => expect(asked).toHaveBeenCalledOnce())
+    expect(pairHosts).toHaveBeenCalledExactlyOnceWith('local', ['backup-1'], { user: 'admin', password: PASSWORD }, { 'backup-1': 'SHA256:abc123' })
+    expect(trustHost).not.toHaveBeenCalled()
   })
 })
 
@@ -206,7 +271,7 @@ describe('adding several hosts at once', () => {
     expect(parseHosts('=10.0.0.1')).toContain('neither an address nor name=address')
   })
 
-  it('adds each, reads each key, trusts the ticked ones, and asks to pair them with one card; what is refused can be tried again', async () => {
+  it('adds each, reads each key, and asks to trust the ticked ones and pair them with one card; what is refused can be tried again', async () => {
     vi.mocked(addHost).mockImplementation(async (_c, h) => {
       if (h.name === 'db3') throw new Error('db3 is the name of a Kubernetes node of this cluster')
       return { ...h, state: 'pending', addedAt: '2026-11-05T12:00:00Z' }
@@ -241,23 +306,21 @@ describe('adding several hosts at once', () => {
     expect(screen.getByTestId('host-trust').textContent).toBe('Trust 2 keys and send to Watson')
     fireEvent.click(screen.getByTestId('host-trust'))
     await waitFor(() => expect(screen.getByTestId('host-dialog').dataset.step).toBe('pair'))
-    expect(vi.mocked(trustHost).mock.calls.map((c) => [c[1], c[2]])).toEqual([
-      ['db1', 'SHA256:db1'],
-      ['db2', 'SHA256:db2'],
-    ])
+    expect(trustHost).not.toHaveBeenCalled()
     await waitFor(() => expect(screen.getByTestId('host-error').textContent).toContain('has a passphrase'))
     expect((screen.getByTestId('host-cred-password') as HTMLInputElement).value).toBe('')
-    expect(screen.getAllByTestId('host-row-state').map((s) => s.textContent)).toEqual(['to pair', 'to pair', 'key not trusted: left pending'])
+    expect(screen.getAllByTestId('host-row-state').map((s) => s.textContent)).toEqual(['to trust and pair', 'to trust and pair', 'key not checked: left pending'])
     expect(onClose).not.toHaveBeenCalled()
     type('host-cred-password', PASSWORD)
     fireEvent.click(screen.getByTestId('host-pair'))
     await waitFor(() => expect(asked).toHaveBeenCalledExactlyOnceWith(card, true))
-    expect(vi.mocked(pairHosts).mock.calls.map((c) => c[1])).toEqual([
-      ['db1', 'db2'],
-      ['db1', 'db2'],
+    const keys = { db1: 'SHA256:db1', db2: 'SHA256:db2' }
+    expect(vi.mocked(pairHosts).mock.calls.map((c) => [c[1], c[3]])).toEqual([
+      [['db1', 'db2'], keys],
+      [['db1', 'db2'], keys],
     ])
     expect(document.body.textContent).not.toContain(PASSWORD)
     expect(onClose).toHaveBeenCalledOnce()
-    expect(onDone).toHaveBeenCalledWith('The card is in Watson. 1 of 3 hosts waits for its key to be trusted, in its row on the Nodes tab.')
+    expect(onDone).toHaveBeenCalledWith('The card is in Watson. 1 of 3 hosts waits for its key to be checked, in its row on the Nodes tab.')
   })
 })

@@ -33,6 +33,8 @@ const (
 	KindSecretUpdate    = "secret.update"
 	KindFactsCollect    = "facts.collect"
 	KindHostPair        = "host.pair"
+	KindHostTrust       = "host.trust"
+	KindHostRemove      = "host.remove"
 )
 
 // Who may ask for a card and approve it, beside Kubernetes, which decides
@@ -92,22 +94,26 @@ const (
 	PairSetup = "setup command"
 )
 
-// HostsRequest pairs hosts outside Kubernetes.
+// HostsRequest pairs hosts outside Kubernetes, trusts the key of one, or
+// removes one.
 type HostsRequest struct {
 	Hosts []HostTarget `json:"hosts"`
-	// Method is how, and User the account signed in with.
-	Method string `json:"method"`
+	// Method is how they are paired, and User the account signed in with.
+	Method string `json:"method,omitempty"`
 	User   string `json:"user,omitempty"`
 }
 
-// HostTarget is a host as its card was made: it is paired only while all
-// of it still holds.
+// HostTarget is a host as its card was made: the card does something to
+// it only while all of it still holds.
 type HostTarget struct {
 	Name        string `json:"name"`
 	Address     string `json:"address"`
 	Port        int    `json:"port"`
 	LoginUser   string `json:"loginUser"`
 	Fingerprint string `json:"fingerprint"`
+	// Trust says Fingerprint is of a key to be trusted with this card,
+	// which the host showed; otherwise it is the pinned key's.
+	Trust bool `json:"trust,omitempty"`
 }
 
 // Values are what a card holds. Clear overwrites them.
@@ -211,10 +217,21 @@ func (it Item) Of() string {
 	return it.Plan.of
 }
 
-// ConnRefusal says why a cluster takes no change (read-only, or locked by
-// the role check), or nil, for a card's run to ask of the connection it
-// writes through.
-func ConnRefusal(cl Cluster) *Refusal { return connRefusal(cl) }
+// readOnlyKinds are the kinds of cards a read-only connection takes too,
+// for they change nothing there; they still need their approval, and the
+// role check (rbac.enforce strict) still refuses them. Removing a host
+// changes 221B's own records alone, and contacts nothing (owner-50).
+var readOnlyKinds = []string{KindHostRemove}
+
+// CardRefusal says why a cluster takes no card of a kind (read-only, or
+// locked by the role check), or nil, for a card's run to ask of the
+// connection it acts through.
+func CardRefusal(kind string, cl Cluster) *Refusal {
+	if slices.Contains(readOnlyKinds, kind) {
+		cl.ReadOnly = false
+	}
+	return connRefusal(cl)
+}
 
 // SetActionHooks sets the API's part of the cards: the API sets it once it
 // is built, before any request.
@@ -373,7 +390,14 @@ func roleRefusal(a *ActionCard, who Who) *Refusal {
 
 // refusalOf is refusalFor of a card, its role included.
 func (s *Service) refusalOf(cl Cluster, it *Item, approver *Who) *Refusal {
-	if r := s.refusalFor(cl, it.Requester, approver, it.Session != nil, it.Session != nil && it.Session.NeedsTwo); r != nil {
+	rules := cl
+	if it.Action != nil {
+		if r := CardRefusal(it.Action.Kind, cl); r != nil {
+			return r
+		}
+		rules.ReadOnly = false
+	}
+	if r := s.refusalFor(rules, it.Requester, approver, it.Session != nil, it.Session != nil && it.Session.NeedsTwo); r != nil {
 		return r
 	}
 	who := it.Requester
@@ -633,7 +657,7 @@ func (s *Service) doRun(ctx context.Context, hooks ActionHooks, cl Cluster, it I
 			err = errors.New("Watson failed running this. Check what it changed before you ask again.")
 		}
 	}()
-	if r := connRefusal(cl); r != nil {
+	if r := CardRefusal(it.Action.Kind, cl); r != nil {
 		return r
 	}
 	return hooks.Run(ctx, cl, it, approver, v, say)

@@ -12,7 +12,7 @@ export type HostStep = 'details' | 'key' | 'pair'
 interface Props {
   cluster: string
   /** A host already registered, to confirm its key or pair it; none adds one. */
-  host?: { name: string; address: string; port: number }
+  host?: { name: string; address: string; port: number; paired?: boolean; fingerprint?: string }
   start?: HostStep
   onClose: () => void
   onDone?: (message: string) => void
@@ -77,16 +77,19 @@ function Command({ text, testId }: { text: string; testId: string }) {
   )
 }
 
-/** One host of the dialog, and how it fares: its key read and trusted. */
+/** One host of the dialog, and how it fares: its key read and checked. */
 interface Row {
   name: string
   address: string
   port: number
   offer?: KeyOffer
   reading?: boolean
-  /** Its key is to be trusted: the SuperAdmin compared it. */
+  /** Its key is one to trust: the SuperAdmin compared it. */
   tick?: boolean
-  trusted?: boolean
+  /** Its key is to be trusted with the pairing's card. */
+  checked?: boolean
+  /** A key is pinned for it already. */
+  pinned?: boolean
   error?: string
 }
 
@@ -95,10 +98,12 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 /**
  * Adds hosts outside Kubernetes (Phase 12), one or many at once (asked
  * November 5, 2026), or takes one further: their details, then each
- * host's key, read with no sign-in and trusted only once the SuperAdmin
- * compared the fingerprint on the host, then the pairing, asked of Watson
- * (owner-45): one card for them all, with one credential used once per
- * host or with a setup command run by hand on each. A credential leaves
+ * host's key, read with no sign-in for the SuperAdmin to compare the
+ * fingerprint on the host, then the pairing. Both are asked of Watson
+ * (owner-45, owner-50): one card for them all, which trusts the keys and
+ * pairs the hosts, with one credential used once per host or with a setup
+ * command run by hand on each. For a host opened from its row, its key
+ * can be trusted alone. Nothing is trusted here. A credential leaves
  * the page with the request and its fields are emptied at once, whatever
  * the answer; the dialog closes once the card is in Watson, which shows
  * how each host fared.
@@ -108,7 +113,7 @@ export function HostDialog({ cluster, host, start, onClose, onDone }: Props) {
   const first: HostStep = start ?? (host ? 'key' : 'details')
   const [step, setStep] = useState<HostStep>(first)
   const [list, setList] = useState('')
-  const [rows, setRows] = useState<Row[]>(host ? [{ ...host, reading: first === 'key', trusted: first === 'pair' }] : [])
+  const [rows, setRows] = useState<Row[]>(host ? [{ name: host.name, address: host.address, port: host.port, reading: first === 'key', pinned: first === 'pair' }] : [])
   const [refused, setRefused] = useState<string[]>([])
   const [port, setPort] = useState('')
   const [defaults, setDefaults] = useState({ loginUser: 'root', port: 22 })
@@ -147,8 +152,7 @@ export function HostDialog({ cluster, host, start, onClose, onDone }: Props) {
     setStep(next)
   }
 
-  // The keys are read as the step opens, and again on asking: each host
-  // whose key is not trusted yet.
+  // The keys are read as the step opens, and again on asking.
   const [reads, setReads] = useState(0)
   const names = rows.map((r) => r.name).join(' ')
   const unread = rows
@@ -176,10 +180,10 @@ export function HostDialog({ cluster, host, start, onClose, onDone }: Props) {
   }, [step, reads, cluster, unread, names])
   const scan = () => {
     setError('')
-    setRows((rs) => rs.map((r) => (r.trusted ? r : { ...r, offer: undefined, error: undefined, tick: false, reading: true })))
+    setRows((rs) => rs.map((r) => ({ ...r, offer: undefined, error: undefined, tick: false, reading: true })))
     setReads((n) => n + 1)
   }
-  const ready = rows.filter((r) => r.trusted)
+  const ready = rows.filter((r) => r.checked || r.pinned)
   const firstReady = ready[0]?.name ?? ''
   useEffect(() => {
     if (step !== 'pair' || mode !== 'command' || command || !firstReady) return
@@ -221,34 +225,37 @@ export function HostDialog({ cluster, host, start, onClose, onDone }: Props) {
     setRows(added)
     go('key')
   }
-  const ticked = rows.filter((r) => r.offer && !r.trusted && (one || r.tick))
-  // For hosts added here the pairing is asked for as soon as their keys are
-  // trusted, with the credential given with them; for one opened from its
-  // row, on the next step.
+  const ticked = rows.filter((r) => r.offer && (one || r.tick))
+  // For hosts added here, trusting their keys and pairing them is asked for
+  // as soon as their keys are checked, with the credential given with them;
+  // for one opened from its row, on the next step.
   const upFront = !host && mode === 'credential'
-  const trust = async () => {
+  const keysChecked = () => {
     if (!ticked.length) return
+    const now = ticked.map((r) => ({ ...r, checked: true }))
+    setRows((rs) => rs.map((r) => now.find((x) => x.name === r.name) ?? r))
+    go('pair')
+    if (upFront && !credProblem) pairWith(now)
+  }
+  // The key of a host that stays paired: the one it was paired with.
+  const samePaired = !!host?.paired && !!rows[0]?.offer && rows[0].offer.fingerprint === host.fingerprint
+  // Asks Watson to trust the key of the host opened from its row, alone.
+  const trustAlone = () => {
+    const r = rows[0]
+    if (!r?.offer) return
     setBusy(true)
     setError('')
-    const now: Row[] = []
-    for (const r of ticked) {
-      try {
-        await trustHost(cluster, r.name, r.offer!.fingerprint)
-        patch(r.name, { trusted: true, error: undefined })
-        now.push({ ...r, trusted: true })
-      } catch (e) {
-        patch(r.name, { error: errText(e) })
-        if (one) fail(e)
-      }
-    }
-    setBusy(false)
-    if (!now.length) return
-    go('pair')
-    if (upFront && !credProblem) pairWith([...ready, ...now])
+    trustHost(cluster, r.name, r.offer.fingerprint)
+      .then((it) => {
+        onClose()
+        watson.asked?.(it, true)
+      })
+      .catch(fail)
+      .finally(() => setBusy(false))
   }
 
-  // Asks Watson to pair the hosts whose keys are trusted, and leaves the
-  // rest to its card.
+  // Asks Watson to pair the hosts, and to trust the keys checked here, and
+  // leaves the rest to its card.
   const ask = (todo: Row[], cred: Credential | null) => {
     setBusy(true)
     setError('')
@@ -256,12 +263,13 @@ export function HostDialog({ cluster, host, start, onClose, onDone }: Props) {
       cluster,
       todo.map((r) => r.name),
       cred,
+      Object.fromEntries(todo.filter((r) => r.checked && r.offer).map((r) => [r.name, r.offer!.fingerprint])),
     )
       .then((it) => {
         const left = rows.length - todo.length
         onClose()
         watson.asked?.(it, true)
-        if (left) onDone?.(`The card is in Watson. ${left} of ${rows.length} hosts ${left === 1 ? 'waits for its key to be trusted, in its row' : 'wait for their keys to be trusted, in their rows'} on the Nodes tab.`)
+        if (left) onDone?.(`The card is in Watson. ${left} of ${rows.length} hosts ${left === 1 ? 'waits for its key to be checked, in its row' : 'wait for their keys to be checked, in their rows'} on the Nodes tab.`)
       })
       .catch(fail)
       .finally(() => setBusy(false))
@@ -448,7 +456,7 @@ export function HostDialog({ cluster, host, start, onClose, onDone }: Props) {
                 {credFields}
               </>
             ) : (
-              <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg2)' }}>Once the keys are trusted, the next step shows the command to run on each host as root.</p>
+              <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg2)' }}>Once the keys are checked, the next step shows the command to run on each host as root.</p>
             )}
           </>
         )}
@@ -469,9 +477,18 @@ export function HostDialog({ cluster, host, start, onClose, onDone }: Props) {
               ) : (
                 <>The console read the host key of each host, without signing in. Untick any you do not expect.</>
               )}{' '}
-              Trusting {one ? 'it pins it' : 'them pins them'}: from then on a host that shows another key is refused until a SuperAdmin trusts it again. Nothing is sent to a host before
-              {upFront ? ', nor before the pairing, which is then asked of Watson, is approved there' : ', nor before its pairing is approved in Watson'}.
+              Nothing is trusted here: that is approved in Watson{upFront ? ', with the pairing, on one card' : ''}. {one ? 'The key is' : 'Each key is'} read again then, and pinned only if it is the one shown here; from then on a host that
+              shows another key is refused until a SuperAdmin trusts it again. Nothing is sent to a host before its pairing is approved.
             </p>
+            {host && rows[0]?.offer && (
+              <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg2)' }} data-testid="host-key-alone">
+                {samePaired
+                  ? 'This is the key it was paired with: once it is trusted again, the host is paired as it was.'
+                  : host.paired
+                    ? 'This is not the key it was paired with: once it is trusted, the host must be paired again. One card can do both.'
+                    : 'One card can trust the key and pair the host.'}
+              </p>
+            )}
             {keyCommand && (
               <details style={{ fontSize: 12, color: 'var(--fg2)' }} data-testid="host-compare">
                 <summary style={{ cursor: 'pointer' }}>Compare a key on its host first (optional)</summary>
@@ -481,24 +498,14 @@ export function HostDialog({ cluster, host, start, onClose, onDone }: Props) {
             )}
             {rowList((r) => (
               <>
-                {!one && (
-                  <input
-                    type="checkbox"
-                    checked={!!r.tick && !r.trusted}
-                    disabled={!r.offer || r.trusted}
-                    onChange={() => patch(r.name, { tick: !r.tick })}
-                    aria-label={`Trust the key of ${r.name}`}
-                    data-testid="host-tick"
-                    style={{ alignSelf: 'center' }}
-                  />
-                )}
+                {!one && <input type="checkbox" checked={!!r.tick} disabled={!r.offer} onChange={() => patch(r.name, { tick: !r.tick })} aria-label={`Trust the key of ${r.name}`} data-testid="host-tick" style={{ alignSelf: 'center' }} />}
                 {who(r)}
                 {r.offer ? (
                   <span style={{ display: 'flex', alignItems: 'baseline', gap: 6, flexWrap: 'wrap' }}>
                     <code className="rk-mono" style={{ fontSize: 13, fontWeight: 600 }} data-testid="host-fingerprint">
                       {r.offer.fingerprint}
                     </code>
-                    <span style={{ fontSize: 12, color: 'var(--fg3)' }}>{r.trusted ? `${r.offer.keyType}, trusted` : r.offer.keyType}</span>
+                    <span style={{ fontSize: 12, color: 'var(--fg3)' }}>{r.offer.keyType}</span>
                   </span>
                 ) : (
                   <span style={{ fontSize: 12, color: 'var(--fg3)' }}>{r.reading ? 'Reading the host key…' : 'No key read.'}</span>
@@ -514,18 +521,23 @@ export function HostDialog({ cluster, host, start, onClose, onDone }: Props) {
             {!one && (
               <>
                 <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg2)' }}>
-                  Each host whose key you trusted is on one card in Watson, and is paired in turn once it is approved. The card shows how each fared; one that fails can be paired again from its row.
+                  Each host whose key you checked is on one card in Watson. Once it is approved, each key is trusted and its host paired, in turn. The card shows how each fared; one that fails can be paired again from its row.
                 </p>
                 {rowList((r) => (
                   <>
                     {who(r)}
                     <span style={{ fontSize: 12, color: 'var(--fg3)' }} data-testid="host-row-state">
-                      {r.trusted ? 'to pair' : 'key not trusted: left pending'}
+                      {r.checked ? 'to trust and pair' : 'key not checked: left pending'}
                     </span>
                     {rowError(r)}
                   </>
                 ))}
               </>
+            )}
+            {one && rows[0]?.checked && rows[0].offer && (
+              <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg2)' }} data-testid="host-key-with">
+                Its key is trusted with the same card: <code className="rk-mono">{rows[0].offer.fingerprint}</code>.
+              </p>
             )}
             {modeSwitch}
             {mode === 'credential' ? (
@@ -566,8 +578,21 @@ export function HostDialog({ cluster, host, start, onClose, onDone }: Props) {
               <button className="rk-btn" onClick={scan} disabled={busy || reading} data-testid="host-rescan">
                 Read again
               </button>
-              <button className="rk-btn" data-on="true" onClick={() => void trust()} disabled={busy || reading || !ticked.length} aria-busy={busy} data-testid="host-trust">
-                {`Trust ${one ? 'this key' : `${ticked.length} key${ticked.length === 1 ? '' : 's'}`}${upFront ? ' and send to Watson' : ''}`}
+              {host && (
+                <button
+                  className="rk-btn"
+                  data-on={samePaired || undefined}
+                  onClick={trustAlone}
+                  disabled={busy || reading || !ticked.length}
+                  aria-busy={busy}
+                  title="Asks Watson to trust the key, and nothing else"
+                  data-testid="host-trust-alone"
+                >
+                  {samePaired ? 'Trust it again: send to Watson' : 'Trust it alone: send to Watson'}
+                </button>
+              )}
+              <button className="rk-btn" data-on={!samePaired || undefined} onClick={keysChecked} disabled={busy || reading || !ticked.length} aria-busy={busy} data-testid="host-trust">
+                {upFront ? `Trust ${one ? 'this key' : `${ticked.length} key${ticked.length === 1 ? '' : 's'}`} and send to Watson` : `Pair with ${ticked.length > 1 ? 'these keys' : 'this key'}…`}
               </button>
             </>
           )}

@@ -35,7 +35,7 @@ own	DELETE /api/v1/credentials/{id}
 own	DELETE /api/v1/credentials/{id}/trust
 own	DELETE /api/v1/helm-repositories/{name}
 own	DELETE /api/v1/helm-repositories/{name}/trust
-own	DELETE /api/v1/hosts/{name}
+card	DELETE /api/v1/hosts/{name}
 own	DELETE /api/v1/jobs/{id}
 own	DELETE /api/v1/knowledge/added/{name}
 own	DELETE /api/v1/knowledge/sources/{id}
@@ -163,7 +163,7 @@ card	POST /api/v1/hosts/pair
 card	POST /api/v1/hosts/{name}/check
 card	POST /api/v1/hosts/{name}/pair
 contact	POST /api/v1/hosts/{name}/scan
-own	POST /api/v1/hosts/{name}/trust
+card	POST /api/v1/hosts/{name}/trust
 own	POST /api/v1/jobs
 reads	POST /api/v1/jobs/schedule
 job	POST /api/v1/jobs/{id}/rebuild

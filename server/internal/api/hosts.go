@@ -20,9 +20,14 @@ type HostsService interface {
 	Hosts(ctx context.Context, cluster string) ([]nodessh.Host, error)
 	AddHost(ctx context.Context, h nodessh.Host, by string) (nodessh.Host, error)
 	ScanHost(ctx context.Context, cluster, name string) (nodessh.KeyOffer, error)
-	TrustHost(ctx context.Context, cluster, name, fingerprint, by string) (nodessh.Host, bool, error)
-	// PairHost and CheckHost pair a host as its card was approved, and
-	// are called by that card's run alone (owner-45).
+	// HoldHost and CheckKey are for a card that is to trust a key: as it
+	// is made, and before any of its hosts is touched (owner-50).
+	HoldHost(ctx context.Context, cluster string, t nodessh.Target) error
+	CheckKey(ctx context.Context, cluster string, t nodessh.Target) error
+	// TrustHost, PairHost, CheckHost and RemoveHost act on a host as its
+	// card was approved, and are called by that card's run alone
+	// (owner-45, owner-50).
+	TrustHost(ctx context.Context, cluster string, t nodessh.Target, by string) (nodessh.Host, bool, error)
 	PairHost(ctx context.Context, cluster string, t nodessh.Target, cred *nodessh.Credential, by string) (nodessh.Host, []string, error)
 	CheckHost(ctx context.Context, cluster string, t nodessh.Target, by string) (nodessh.Host, error)
 	SetupCommand(ctx context.Context, cluster, name string) (string, error)
@@ -67,6 +72,7 @@ type hostView struct {
 	State       string     `json:"state"`
 	Fingerprint string     `json:"fingerprint,omitempty"`
 	KeyChanged  bool       `json:"keyChanged,omitempty"`
+	KeyRestored bool       `json:"keyRestored,omitempty"`
 	AddedBy     string     `json:"addedBy,omitempty"`
 	AddedAt     time.Time  `json:"addedAt"`
 	TrustedBy   string     `json:"trustedBy,omitempty"`
@@ -76,7 +82,7 @@ type hostView struct {
 }
 
 func viewOfHost(h nodessh.Host) hostView {
-	return hostView{Name: h.Name, Address: h.Address, Port: h.Port, LoginUser: h.LoginUser, State: h.State, Fingerprint: h.Fingerprint, KeyChanged: h.Mismatch != "",
+	return hostView{Name: h.Name, Address: h.Address, Port: h.Port, LoginUser: h.LoginUser, State: h.State, Fingerprint: h.Fingerprint, KeyChanged: h.Mismatch != "", KeyRestored: h.KeyRestored(),
 		AddedBy: h.AddedBy, AddedAt: h.AddedAt, TrustedBy: h.TrustedBy, TrustedAt: h.TrustedAt, PairedBy: h.PairedBy, PairedAt: h.PairedAt}
 }
 
@@ -123,10 +129,7 @@ func hostError(w http.ResponseWriter, err error) {
 	if db.Refuse(w, err) {
 		return
 	}
-	msg := err.Error()
-	for _, p := range []error{nodessh.ErrInvalid, nodessh.ErrConflict, nodessh.ErrNoHost} {
-		msg = strings.TrimPrefix(msg, p.Error()+": ")
-	}
+	msg := hostWhy(err)
 	if errors.Is(err, nodessh.ErrNoHost) {
 		msg = "no host " + msg + " here"
 	}
@@ -209,22 +212,6 @@ func (s *Server) postHost(w http.ResponseWriter, r *http.Request) {
 	writeJSONStatus(w, r, http.StatusCreated, b)
 }
 
-func (s *Server) deleteHost(w http.ResponseWriter, r *http.Request) {
-	cluster, ok := s.hostsReady(w, r)
-	if !ok {
-		return
-	}
-	// Removing forgets the host and its pairing: it never contacts it, so
-	// it needs no card (owner-45).
-	h, cleanup, err := s.opts.Hosts.RemoveHost(r.Context(), cluster, r.PathValue("name"))
-	if err != nil {
-		s.hostFailed(w, r, audit.ActionHostRemove, cluster, r.PathValue("name"), "removing", err)
-		return
-	}
-	s.recordHost(r, audit.ActionHostRemove, cluster, h.Name, audit.OutcomeOK, fmt.Sprintf("host %s removed, with its pinned key and pairing (was %s)", h.Name, h.State))
-	answerJSON(w, r, map[string]string{"cleanup": cleanup})
-}
-
 // postHostScan reads the host's key with no credential and answers its
 // fingerprint, which the SuperAdmin compares on the host.
 func (s *Server) postHostScan(w http.ResponseWriter, r *http.Request) {
@@ -242,35 +229,6 @@ func (s *Server) postHostScan(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordHost(r, audit.ActionHostScan, cluster, name, audit.OutcomeOK, fmt.Sprintf("read the key host %s shows, with no sign-in: %s", name, offer.Fingerprint))
 	answerJSON(w, r, offer)
-}
-
-func (s *Server) postHostTrust(w http.ResponseWriter, r *http.Request) {
-	cluster, ok := s.hostsReady(w, r)
-	if !ok {
-		return
-	}
-	var in struct {
-		Fingerprint string `json:"fingerprint"`
-	}
-	if !decodeAutomation(w, r, &in) {
-		return
-	}
-	who := s.watsonWho(r)
-	name := r.PathValue("name")
-	h, again, err := s.opts.Hosts.TrustHost(r.Context(), cluster, name, in.Fingerprint, who.Name)
-	if err != nil {
-		s.hostFailed(w, r, audit.ActionHostTrust, cluster, name, "trusting the key of", err)
-		return
-	}
-	what := "trusted"
-	if again {
-		what = "trusted again"
-	}
-	if h.State != nodessh.HostPaired {
-		what += ", to be paired"
-	}
-	s.recordHost(r, audit.ActionHostTrust, cluster, h.Name, audit.OutcomeOK, fmt.Sprintf("host %s %s: host key %s pinned", h.Name, what, h.Fingerprint))
-	answerJSON(w, r, viewOfHost(h))
 }
 
 func (s *Server) getHostSetup(w http.ResponseWriter, r *http.Request) {

@@ -263,7 +263,7 @@ func (s *Server) runSecret(ctx context.Context, cl watson.Cluster, it watson.Ite
 		s.recordCard(it, by, outcome, action, secretName(req), detail+fmt.Sprintf(" reason=%q", err.Error()))
 		return err
 	}
-	run, err := s.cardConn(cl, it.Of())
+	run, err := s.cardConn(cl, it)
 	if err != nil {
 		return fail(cardOutcome(err), err)
 	}

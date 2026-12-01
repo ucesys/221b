@@ -261,9 +261,11 @@ func TestACardHoldsToItsConnection(t *testing.T) {
 }
 
 // local changes the local connection.
-func (e *cardEnv) local(mode string, src *source) {
+func (e *cardEnv) local(mode string, src *source) { e.localIn(clusters.EnvOther, mode, src) }
+
+func (e *cardEnv) localIn(env, mode string, src *source) {
 	store, _, _ := e.m.Lookup(clusters.LocalID)
-	_ = e.m.SetLocal(context.Background(), clusters.Spec{Name: "Here", Env: clusters.EnvOther, Mode: mode, Server: e.sim, Auth: clusters.AuthInCluster, CA: clusters.CAPEM}, src, store)
+	_ = e.m.SetLocal(context.Background(), clusters.Spec{Name: "Here", Env: env, Mode: mode, Server: e.sim, Auth: clusters.AuthInCluster, CA: clusters.CAPEM}, src, store)
 }
 
 // itemID is the ID of the card an answer holds.

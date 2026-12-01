@@ -202,7 +202,11 @@ func TestWaitingValuesAreInMemoryAlone(t *testing.T) {
 	if err := json.Unmarshal([]byte(must(http.MethodPost, "/api/v1/hosts/fake-host/scan", `{}`, http.StatusOK)), &offer); err != nil || offer.Fingerprint != host.Fingerprint() {
 		t.Fatalf("the key: %+v %v", offer, err)
 	}
-	must(http.MethodPost, "/api/v1/hosts/fake-host/trust", `{"fingerprint":"`+offer.Fingerprint+`"}`, http.StatusOK)
+	trust := ask(http.MethodPost, "/api/v1/hosts/fake-host/trust", `{"fingerprint":"`+offer.Fingerprint+`"}`)
+	must(http.MethodPost, "/api/v1/watson/commands/"+trust.ID+"/approve", "", http.StatusOK)
+	if got := con.card(b, trust.ID, func(it waitingCard) bool { return it.Status != "pending" && it.Status != "running" }); got.Status != "done" {
+		t.Fatalf("trusting its key: %+v", got)
+	}
 	wrong := ask(http.MethodPost, "/api/v1/hosts/pair", `{"hosts":["fake-host"],"user":"`+sim.HostUser+`","password":"`+waitingWrong+`"}`)
 	if d := wrong.Expires.Sub(wrong.Created); d != 45*time.Minute {
 		t.Errorf("once it is set: %s", d)

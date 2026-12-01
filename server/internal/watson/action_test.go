@@ -578,6 +578,94 @@ func TestACardFollowsTheRolesAndTheRules(t *testing.T) {
 	}
 }
 
+// A read-only connection takes the cards that change nothing there, and
+// no other, as they are asked for, approved and run: removing a host
+// (owner-50). Each still waits for its approval, no standing one counts
+// there, and it needs its role. The role check (rbac.enforce strict)
+// refuses every kind. Commands and sessions are refused as before.
+func TestOnlyWhatChangesNothingRunsReadOnly(t *testing.T) {
+	readOnly := func(c *Cluster) { c.ReadOnly = true }
+	strict := func(c *Cluster) { c.Locked = "rbac.enforce is strict" }
+	both := func(c *Cluster) { readOnly(c); strict(c) }
+	takes := map[string]bool{KindHostRemove: true}
+	for _, kind := range []string{KindNamespaceCreate, KindSecretCreate, KindSecretUpdate, KindFactsCollect, KindHostPair, KindHostTrust, KindHostRemove} {
+		for name, c := range map[string]struct {
+			rule  func(*Cluster)
+			taken bool
+		}{"read-only": {readOnly, takes[kind]}, "strict": {strict, false}, "both": {both, false}} {
+			svc, cl, _, _, _ := setup(t, Options{ApproveAllMax: func(Cluster) time.Duration { return time.Hour }})
+			h := &cardHooks{}
+			h.on(svc)
+			ruled := cl
+			c.rule(&ruled)
+			card := ActionCard{Kind: kind, Summary: kind, Needs: NeedsSuperAdmin}
+			ran := func() int {
+				h.mu.Lock()
+				defer h.mu.Unlock()
+				return len(h.ran)
+			}
+
+			// A standing approval given before the rule.
+			if _, err := svc.ApproveAll(cl, super(alice()), 10*time.Minute); err != nil {
+				t.Fatal(err)
+			}
+			it := svc.SubmitCard(ruled, super(alice()), card, nil, "")
+			if (it.Status == StatusPending) != c.taken {
+				t.Errorf("%s, %s, asked for: %s %q", kind, name, it.Status, it.Reason)
+			}
+			if c.taken {
+				wait(t, svc, it.ID, isReady)
+				svc.SetRules(func(string) (Cluster, bool) { return ruled, true })
+				svc.autoApprove(cl, it.ID)
+				if got, _, _ := svc.Snapshot(it.ID, 0); got.Status != StatusPending || ran() != 0 {
+					t.Errorf("%s, %s, under a standing approval: %s", kind, name, got.Status)
+				}
+				if _, err := svc.ApproveAll(ruled, super(alice()), time.Minute); err == nil {
+					t.Errorf("%s, %s: a standing approval was given", kind, name)
+				}
+				var r *Refusal
+				if _, err := svc.Approve(context.Background(), ruled, admin(alice()), it.ID); !errorsAs(err, &r) || r.Rule != ruleRole {
+					t.Errorf("%s, %s, approved without the role: %v", kind, name, err)
+				}
+				if it := svc.SubmitCard(ruled, admin(alice()), card, nil, ""); it.Status != StatusRefused || it.Rule != ruleRole {
+					t.Errorf("%s, %s, asked for without the role: %s", kind, name, it.Status)
+				}
+				if _, err := svc.Approve(context.Background(), ruled, super(alice()), it.ID); err != nil {
+					t.Fatal(err)
+				}
+				if got := wait(t, svc, it.ID, isDone); got.Status != StatusDone || ran() != 1 {
+					t.Errorf("%s, %s, as it ran: %s %q", kind, name, got.Status, got.Reason)
+				}
+				continue
+			}
+			// Made before the rule, then approved under it, and run under it.
+			svc.Revoke(cl, super(alice()))
+			it = svc.SubmitCard(cl, super(alice()), card, nil, "")
+			wait(t, svc, it.ID, isReady)
+			var r *Refusal
+			if _, err := svc.Approve(context.Background(), ruled, super(alice()), it.ID); !errorsAs(err, &r) {
+				t.Errorf("%s, %s, approved: %v", kind, name, err)
+			}
+			svc.SetRules(func(string) (Cluster, bool) { return ruled, true })
+			if _, err := svc.Approve(context.Background(), cl, super(alice()), it.ID); err != nil {
+				t.Fatal(err)
+			}
+			if got := wait(t, svc, it.ID, isDone); got.Status != StatusRefused || ran() != 0 {
+				t.Errorf("%s, %s, as it ran: %s %q", kind, name, got.Status, got.Reason)
+			}
+		}
+	}
+	svc, cl, _, _, _ := setup(t, Options{})
+	ruled := cl
+	readOnly(&ruled)
+	if it := svc.SubmitSession(ruled, super(alice()), SessionCard{Tool: "ssh"}, ""); it.Status != StatusRefused {
+		t.Errorf("a session: %s", it.Status)
+	}
+	if r := svc.Refusal(ruled, super(alice())); r == nil {
+		t.Error("a command is not refused")
+	}
+}
+
 // Who asked is looked at while their card waits, Kubernetes' answer less
 // often, and their groups are read again as it is approved. A card that
 // holds nothing waits as any card does.

@@ -23,10 +23,10 @@ import (
 
 // Hosts outside Kubernetes (Phase 12). A SuperAdmin registers a host, the
 // console reads its host key with no credential at all and shows the
-// fingerprint, and only once the SuperAdmin confirms it is the key pinned
-// and a credential taken. Nothing is sent to the host then: the pairing
-// waits for its approval in Watson, for the host as its card shows it
-// (Target, owner-45). Once approved, the credential opens one session,
+// fingerprint. Trusting it waits for an approval in Watson, alone or with
+// the host's pairing, for the host as the card shows it (Target, owner-45,
+// owner-50). Once approved, the key is read again, and pinned only if it
+// is the card's; then, to pair it, the credential opens one session,
 // which runs the pairing script nodes run, through sudo; the console then
 // logs in with a certificate as it does to a node, and the credential is
 // cleared.
@@ -166,6 +166,26 @@ func (s *Service) ScanHost(ctx context.Context, cluster, name string) (KeyOffer,
 	if err != nil {
 		return KeyOffer{}, err
 	}
+	got, err := s.readKey(ctx, h)
+	if err != nil {
+		return KeyOffer{}, err
+	}
+	line := keyLine(got)
+	if _, err := s.opts.Hosts.update(ctx, cluster, name, func(x *Host) error {
+		x.Offered = line
+		return nil
+	}); err != nil {
+		return KeyOffer{}, err
+	}
+	return KeyOffer{Fingerprint: ssh.FingerprintSHA256(got), KeyType: got.Type(), Command: keygenCommand(got.Type())}, nil
+}
+
+// keyLine is a key as it is kept, type and base64.
+func keyLine(k ssh.PublicKey) string { return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k))) }
+
+// readKey connects to a host with no credential, and breaks off once it
+// has shown its key.
+func (s *Service) readKey(ctx context.Context, h Host) (ssh.PublicKey, error) {
 	var got ssh.PublicKey
 	cfg := &ssh.ClientConfig{
 		User:              "221b-host-key",
@@ -186,19 +206,12 @@ func (s *Service) ScanHost(ctx context.Context, cluster, name string) (KeyOffer,
 		}
 		var ce connectError
 		if errors.As(err, &ce) {
-			return KeyOffer{}, connectError{unreachableHost(hostPort, err)}
+			return nil, connectError{unreachableHost(hostPort, err)}
 		}
-		return KeyOffer{}, fmt.Errorf("%s did not show an SSH host key: %w", hostPort, err)
+		return nil, fmt.Errorf("%s did not show an SSH host key: %w", hostPort, err)
 	}
-	line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(got)))
-	if _, err := s.opts.Hosts.update(ctx, cluster, name, func(x *Host) error {
-		x.Offered = line
-		return nil
-	}); err != nil {
-		return KeyOffer{}, err
-	}
-	s.opts.Logger.Info("host key read", "host", name, "addr", hostPort, "hostKey", got.Type()+" "+ssh.FingerprintSHA256(got))
-	return KeyOffer{Fingerprint: ssh.FingerprintSHA256(got), KeyType: got.Type(), Command: keygenCommand(got.Type())}, nil
+	s.opts.Logger.Info("host key read", "host", h.Name, "addr", hostPort, "hostKey", got.Type()+" "+ssh.FingerprintSHA256(got))
+	return got, nil
 }
 
 // unreachableHost says why a host's SSH port did not answer, and where to
@@ -235,27 +248,95 @@ func keygenCommand(keyType string) string {
 	return "ssh-keygen -lf /etc/ssh/ssh_host_" + file + "_key.pub"
 }
 
-// TrustHost pins the key the host offered, when the fingerprint the
-// SuperAdmin confirmed is that key's. It says whether a key was pinned
-// before. A paired host that shows the key it was paired with stays
-// paired. One that shows another key may be another machine, and its
-// pairing was approved for the key it had: it waits to be paired again,
-// with that approval, and nothing connects to it before (owner-45).
-func (s *Service) TrustHost(ctx context.Context, cluster, name, fingerprint, by string) (Host, bool, error) {
+// ErrOtherKey is a host that shows another key than the one to be trusted.
+var ErrOtherKey = errors.New("another key")
+
+// offers says why the key to be trusted, t's, is not the one the host
+// showed when its key was last read, or the host is not as t has it.
+func (x Host) offers(t Target) error {
+	switch {
+	case x.Offered == "":
+		return fmt.Errorf("%w: read the host's key first", ErrInvalid)
+	case t.Fingerprint == "" || x.OfferedFingerprint() != t.Fingerprint:
+		return fmt.Errorf("%w: the fingerprint is not the one the host showed; read its key again", ErrInvalid)
+	case x.Address != t.Address || x.Port != t.Port || x.LoginUser != t.LoginUser:
+		return fmt.Errorf("%w: host %s is not as it was approved (its address, port or login user changed), so its key was not trusted: ask for it again", ErrConflict, t.Name)
+	}
+	return nil
+}
+
+// HoldHost stops every connection to a host while another key than its
+// pinned one, t's, waits for an approval: it is marked as a host that
+// presented that key is. The mark stays when the key is not approved; a
+// key trusted takes it off. A host with no pinned key, or with that one,
+// is left as it is.
+func (s *Service) HoldHost(ctx context.Context, cluster string, t Target) error {
+	_, err := s.opts.Hosts.update(ctx, cluster, t.Name, func(x *Host) error {
+		if err := x.offers(t); err != nil {
+			return err
+		}
+		if x.HostKey == "" || x.Mismatch != "" || fingerprintOf(x.HostKey) == t.Fingerprint {
+			return errStale
+		}
+		x.Mismatch = t.Fingerprint
+		return nil
+	})
+	if errors.Is(err, errStale) {
+		return nil
+	}
+	return err
+}
+
+// CheckKey reads a host's key, with no credential, and says why it is not
+// the one to be trusted, t's: ErrOtherKey when the host shows another.
+// Nothing is kept.
+func (s *Service) CheckKey(ctx context.Context, cluster string, t Target) error {
+	_, err := s.shownKey(ctx, cluster, t)
+	return err
+}
+
+func (s *Service) shownKey(ctx context.Context, cluster string, t Target) (ssh.PublicKey, error) {
+	h, err := s.registered(ctx, cluster, t.Name)
+	if err != nil {
+		return nil, err
+	}
+	if err := h.offers(t); err != nil {
+		return nil, err
+	}
+	got, err := s.readKey(ctx, h)
+	if err != nil {
+		return nil, err
+	}
+	if ssh.FingerprintSHA256(got) != t.Fingerprint {
+		return nil, cause{text: fmt.Sprintf("host %s shows another key now than the one to be trusted, so it was not trusted: read its key again, and check it", t.Name), errs: []error{ErrOtherKey}}
+	}
+	return got, nil
+}
+
+// TrustHost pins a host's key as its trust was approved (owner-50): the
+// host must be as t has it, t's key the one it showed when its key was
+// last read, and the one it shows now, read again here with no
+// credential. It says whether a key was pinned before. A paired host that
+// shows the key it was paired with stays paired. One that shows another
+// key may be another machine, and its pairing was approved for the key it
+// had: it waits to be paired again, with that approval, and nothing
+// connects to it before (owner-45). Only an approved card's run calls it.
+func (s *Service) TrustHost(ctx context.Context, cluster string, t Target, by string) (Host, bool, error) {
+	got, err := s.shownKey(ctx, cluster, t)
+	if err != nil {
+		return Host{}, false, err
+	}
 	again := false
 	now := time.Now().UTC()
-	h, err := s.opts.Hosts.update(ctx, cluster, name, func(x *Host) error {
-		if x.Offered == "" {
-			return fmt.Errorf("%w: read the host's key first", ErrInvalid)
-		}
-		if fp := fingerprintOf(x.Offered); fp == "" || fp != strings.TrimSpace(fingerprint) {
-			return fmt.Errorf("%w: the fingerprint is not the one the host showed; read its key again", ErrInvalid)
+	h, err := s.opts.Hosts.update(ctx, cluster, t.Name, func(x *Host) error {
+		if err := x.offers(t); err != nil {
+			return err
 		}
 		again = x.HostKey != ""
-		if x.HostKey != x.Offered {
+		if fingerprintOf(x.HostKey) != t.Fingerprint {
 			x.State, x.PairedBy, x.PairedAt = HostPending, "", nil
 		}
-		x.HostKey, x.Fingerprint, x.Offered, x.Mismatch = x.Offered, fingerprintOf(x.Offered), "", ""
+		x.HostKey, x.Fingerprint, x.Offered, x.Mismatch = keyLine(got), t.Fingerprint, "", ""
 		x.TrustedBy, x.TrustedAt = by, &now
 		return nil
 	})
@@ -426,7 +507,7 @@ func (s *Service) approved(ctx context.Context, cluster string, t Target) (Host,
 	case h.HostKey == "" || t.Fingerprint == "":
 		return Host{}, fmt.Errorf("%w: confirm the host's key first; nothing is sent before", ErrInvalid)
 	case h.Mismatch != "":
-		return Host{}, hostKeyChanged(t.Name)
+		return Host{}, h.keyWaits()
 	case h.Target() != t || fingerprintOf(h.HostKey) != t.Fingerprint:
 		return Host{}, fmt.Errorf("%w: host %s is not as its pairing was approved (its address, port, login user or key changed), so nothing was sent to it: ask for it again", ErrConflict, t.Name)
 	}

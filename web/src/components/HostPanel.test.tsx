@@ -4,12 +4,13 @@ import { cleanupCommand, fetchHosts, removeHost } from '../api/hosts'
 import { fetchToolbox } from '../api/toolbox'
 import { row } from '../test/rows'
 import { NodePanel } from './NodePanel'
+import { WatsonContext } from './Watson'
 
 vi.mock('../api/hosts', async (orig) => ({
   ...(await orig<typeof import('../api/hosts')>()),
   fetchHosts: vi.fn(async () => ({ hosts: [], loginUser: 'root', port: 22 })),
   cleanupCommand: vi.fn(async () => ({ command: "sudo sh <<'221B-CLEANUP'\n221B-UNPAIRED\n221B-CLEANUP\n" })),
-  removeHost: vi.fn(async () => ({ cleanup: '' })),
+  removeHost: vi.fn(async () => ({ id: 'c1', command: 'remove host backup-1' })),
 }))
 // The chart's networkPolicy.nodeCIDRs, as the toolbox's answer gives them (owner-1).
 const ssh = vi.hoisted(() => ({ nodeCIDRs: undefined as string[] | undefined }))
@@ -111,15 +112,36 @@ describe('the details of a host', () => {
     expect((await screen.findByTestId('host-next-step')).textContent).toBe('Check the key again…')
   })
 
-  it('show the cleanup command before the host is removed', async () => {
+  it('offer to check the key of a host that came back from a backup (owner-50)', async () => {
+    render(
+      <NodePanel
+        r={host({ host: { address: '10.0.0.9', port: 22, loginUser: 'root', state: 'paired', fingerprint: 'SHA256:abc', keyChanged: true, keyRestored: true } })}
+        metrics={false}
+        metricsNote=""
+        uptimeNote=""
+        now={now}
+        onClose={() => undefined}
+      />,
+    )
+    expect((await screen.findByTestId('host-next-step')).textContent).toBe('Check the key again…')
+  })
+
+  it('show the cleanup command, then ask Watson to remove the host (owner-50)', async () => {
     const onClose = vi.fn()
-    render(<NodePanel r={host()} metrics={false} metricsNote="" uptimeNote="" now={now} onClose={onClose} />)
+    const asked = vi.fn()
+    render(
+      <WatsonContext.Provider value={{ available: true, readOnly: true, send: vi.fn(), asked }}>
+        <NodePanel r={host()} metrics={false} metricsNote="" uptimeNote="" now={now} onClose={onClose} />
+      </WatsonContext.Provider>,
+    )
     fireEvent.click(await screen.findByTestId('host-remove'))
     await waitFor(() => expect(screen.getByTestId('host-cleanup').textContent).toContain('221B-CLEANUP'))
     expect(cleanupCommand).toHaveBeenCalledWith('local', 'backup-1')
     expect(removeHost).not.toHaveBeenCalled()
+    expect(screen.getByTestId('confirm-ok').textContent).toBe('Send to Watson')
     fireEvent.click(screen.getByTestId('confirm-ok'))
-    await waitFor(() => expect(onClose).toHaveBeenCalled())
-    expect(removeHost).toHaveBeenCalledWith('local', 'backup-1')
+    await waitFor(() => expect(asked).toHaveBeenCalledExactlyOnceWith({ id: 'c1', command: 'remove host backup-1' }, true))
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(removeHost).toHaveBeenCalledExactlyOnceWith('local', 'backup-1')
   })
 })

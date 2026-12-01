@@ -36,7 +36,8 @@ func TestTheFakeHostPairsAndRuns(t *testing.T) {
 	if err != nil || offer.Fingerprint != h.Fingerprint() {
 		t.Fatalf("the key: %+v %v", offer, err)
 	}
-	trusted, _, err := svc.TrustHost(ctx, "local", "fake-host", offer.Fingerprint, "Pat")
+	toTrust := nodessh.Target{Name: "fake-host", Address: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port, LoginUser: "root", Fingerprint: offer.Fingerprint}
+	trusted, _, err := svc.TrustHost(ctx, "local", toTrust, "Pat")
 	if err != nil {
 		t.Fatal(err)
 	}

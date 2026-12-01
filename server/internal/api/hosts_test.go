@@ -2,15 +2,21 @@ package api
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/ucesys/221b/server/internal/automation"
 	"github.com/ucesys/221b/server/internal/clusters"
@@ -18,6 +24,7 @@ import (
 	"github.com/ucesys/221b/server/internal/nodessh"
 	"github.com/ucesys/221b/server/internal/sessions"
 	tb "github.com/ucesys/221b/server/internal/toolbox"
+	"github.com/ucesys/221b/server/internal/watson"
 )
 
 const (
@@ -111,7 +118,8 @@ func hostsSetup(t *testing.T, who string, env ...string) hostsEnv {
 	return hostsEnv{cardEnv: e, c: c, spy: spy, kv: b}
 }
 
-// trusted restores a host whose key is pinned, as one read and trusted.
+// trusted keeps hosts whose key is pinned, as ones whose trust was
+// approved.
 func (e hostsEnv) trusted(t *testing.T, names ...string) string {
 	t.Helper()
 	key := hostKeyLine(t)
@@ -122,8 +130,134 @@ func (e hostsEnv) trusted(t *testing.T, names ...string) string {
 			t.Fatal(err)
 		}
 		fp = h.Fingerprint
+		e.edit(t, name, func(h *nodessh.Host) { h.Mismatch = "" })
 	}
 	return fp
+}
+
+// edit changes a host where it is kept.
+func (e hostsEnv) edit(t *testing.T, name string, change func(*nodessh.Host)) {
+	t.Helper()
+	ctx := context.Background()
+	b, version, err := e.kv.LoadKey(ctx, nodessh.HostsKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := map[string]nodessh.Host{}
+	if err := json.Unmarshal(b, &all); err != nil {
+		t.Fatal(err)
+	}
+	h := all[clusters.LocalID+"/"+name]
+	change(&h)
+	all[clusters.LocalID+"/"+name] = h
+	b, _ = json.Marshal(all)
+	if _, err := e.kv.SaveKey(ctx, nodessh.HostsKey, b, version); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// host is a host as it is kept, and whether it is.
+func (e hostsEnv) host(t *testing.T, name string) (nodessh.Host, bool) {
+	t.Helper()
+	list, err := e.spy.Hosts(context.Background(), clusters.LocalID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(list, func(h nodessh.Host) bool { return h.Name == name })
+	if i < 0 {
+		return nodessh.Host{}, false
+	}
+	return list[i], true
+}
+
+// keyHost is a machine that shows an SSH host key, and lets nobody in: it
+// counts who tries to sign in.
+type keyHost struct {
+	port  int
+	mu    sync.Mutex
+	key   ssh.Signer
+	shown int
+	tried int
+}
+
+func newKeyHost(t *testing.T) *keyHost {
+	t.Helper()
+	h := &keyHost{}
+	h.change(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	h.port = ln.Addr().(*net.TCPAddr).Port
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go h.serve(c)
+		}
+	}()
+	return h
+}
+
+func (h *keyHost) serve(c net.Conn) {
+	defer c.Close()
+	cfg := &ssh.ServerConfig{PasswordCallback: func(ssh.ConnMetadata, []byte) (*ssh.Permissions, error) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.tried++
+		return nil, errors.New("no")
+	}}
+	h.mu.Lock()
+	h.shown++
+	cfg.AddHostKey(h.key)
+	h.mu.Unlock()
+	_, _, _, _ = ssh.NewServerConn(c, cfg)
+}
+
+// change gives it a new key, and returns its fingerprint.
+func (h *keyHost) change(t *testing.T) string {
+	t.Helper()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.key = k
+	return ssh.FingerprintSHA256(k.PublicKey())
+}
+
+// contacts are how often it was connected to, and signed in to.
+func (h *keyHost) contacts() (shown, tried int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.shown, h.tried
+}
+
+// add adds it under a name, and reads its key.
+func (h *keyHost) add(t *testing.T, e hostsEnv, name string) (fingerprint string) {
+	t.Helper()
+	if code, body := e.do(t, http.MethodPost, "/api/v1/hosts", fmt.Sprintf(`{"name":%q,"address":"127.0.0.1","port":%d}`, name, h.port)); code != http.StatusCreated {
+		t.Fatalf("adding %s: %d %s", name, code, body)
+	}
+	return h.scan(t, e, name)
+}
+
+func (h *keyHost) scan(t *testing.T, e hostsEnv, name string) string {
+	t.Helper()
+	code, body := e.do(t, http.MethodPost, "/api/v1/hosts/"+name+"/scan", "{}")
+	var offer nodessh.KeyOffer
+	if code != http.StatusOK || json.Unmarshal([]byte(body), &offer) != nil || offer.Fingerprint == "" {
+		t.Fatalf("reading the key of %s: %d %s", name, code, body)
+	}
+	return offer.Fingerprint
 }
 
 func (e hostsEnv) do(t *testing.T, method, path, body string) (int, string) {
@@ -199,9 +333,9 @@ func TestAHostIsAddedAndAutomationSeesIt(t *testing.T) {
 	if code, body = e.do(t, "GET", "/api/v1/hosts/backup-1/cleanup", ""); code != 200 || !strings.Contains(body, "221B-CLEANUP") {
 		t.Fatalf("the cleanup: %d %s", code, body)
 	}
-	code, body = e.do(t, "DELETE", "/api/v1/hosts/backup-1", "")
-	if code != 200 || !strings.Contains(body, "221B-CLEANUP") {
-		t.Fatalf("removed: %d %s", code, body)
+	it := e.approve(t, e.ops, e.ask(t, e.ops, http.MethodDelete, "/hosts/backup-1", "").ID)
+	if it.Status != watson.StatusDone || !strings.Contains(lines(it), "221B-CLEANUP") {
+		t.Fatalf("removed: %s %s", it.Status, lines(it))
 	}
 	if code, body = e.do(t, "GET", "/api/v1/hosts", ""); !strings.Contains(body, `"hosts":[]`) {
 		t.Fatalf("still listed: %d %s", code, body)
@@ -210,8 +344,9 @@ func TestAHostIsAddedAndAutomationSeesIt(t *testing.T) {
 
 // A backup holds the hosts outside Kubernetes, and a restore brings back
 // those missing, each checked as one added by hand: a pinned key comes
-// with its fingerprint worked out again; a name taken by a host or a node
-// here, or a key that is not one, is left out and named.
+// with its fingerprint worked out again, and waits for its approval
+// (owner-50); a name taken by a host or a node here, or a key that is not
+// one, is left out and named.
 func TestABackupHoldsTheHostsAndARestoreBringsBackThoseMissing(t *testing.T) {
 	e := hostsSetup(t, "ops@corp.example")
 	if code, body := e.do(t, "POST", "/api/v1/hosts", `{"name":"db1","address":"10.0.0.21"}`); code != http.StatusOK && code != http.StatusCreated {
@@ -252,6 +387,12 @@ func TestABackupHoldsTheHostsAndARestoreBringsBackThoseMissing(t *testing.T) {
 		case "db2":
 			if h.State != nodessh.HostPaired || h.Port != 2222 || h.Fingerprint == "SHA256:wrong" || !strings.HasPrefix(h.Fingerprint, "SHA256:") {
 				t.Fatalf("db2 after the restore: %+v", h)
+			}
+			if kept, _ := e.host(t, "db2"); !kept.KeyRestored() {
+				t.Fatalf("db2's key needs no approval: %+v", kept)
+			}
+			if code, body := e.do(t, http.MethodPost, "/api/v1/hosts/db2/check", ""); code != http.StatusConflict || !strings.Contains(body, "waits for an approval") {
+				t.Fatalf("db2 is paired before its key is approved: %d %s", code, body)
 			}
 		}
 	}

@@ -758,8 +758,13 @@ func (s *Service) readyLocked(cl Cluster) []string {
 func (s *Service) autoApprove(cl Cluster, id string) {
 	defer s.recoverIn("approving a card under a standing approval")
 	// The card was planned with the cluster its request saw; it is
-	// approved under the rules as they are now (P6-05).
+	// approved under the rules as they are now (P6-05). On a read-only
+	// connection nobody can give one (ApproveAll), and none given before
+	// counts there: the cards it takes (readOnlyKinds) wait for a click.
 	cl = s.current(cl)
+	if cl.ReadOnly {
+		return
+	}
 	s.mu.Lock()
 	it := s.items[id]
 	if it == nil || it.Status != StatusPending || it.Plan == nil || !it.Plan.Ready || !it.Change {

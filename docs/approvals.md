@@ -31,12 +31,16 @@ The rights are Kubernetes' own, as the person named: the console impersonates th
 | **Create a namespace** | `POST namespaces` | Anyone signed in | The approver's | `namespace.create` |
 | **Create a Secret, or edit one** | `POST secrets/{namespace}`, `PUT secrets/{namespace}/{name}` | An Admin or a SuperAdmin asks, whom Kubernetes lets write that Secret; an Admin or a SuperAdmin approves | The approver's | `secret.create`, `secret.update`: the keys, never a value |
 | **Read node facts**: *Refresh*, *Collect facts*. It runs the one fixed, read-only script, as `nobody` | `POST automation/facts` | A SuperAdmin | SSH, with a certificate that names the approver | `automation.run`, target *facts*: the nodes, and those that did not answer |
-| **Pair hosts outside Kubernetes**, again too: with an account, or with the setup command run on them by hand. Several are one card | `POST hosts/pair`, `POST hosts/{name}/pair`, `POST hosts/{name}/check` | A SuperAdmin | The account given, used once; then the console's certificate | `host.pair` for each host, and `host.rename` |
+| **Pair hosts outside Kubernetes**, again too: with an account, or with the setup command run on them by hand. Several are one card, which can trust their keys too (`keys` in `POST hosts/pair`; *Trust … and send to Watson*): nothing is trusted or signed in to if one of them shows another key by then | `POST hosts/pair`, `POST hosts/{name}/pair`, `POST hosts/{name}/check` | A SuperAdmin | To read the keys again, no sign-in; then the account given, used once; then the console's certificate | `host.trust` for each key trusted, `host.pair` for each host, and `host.rename` |
+| **Trust the key of a host outside Kubernetes**, a new one's or a changed one's (owner-50). The card names the host, its address and the key's fingerprint. Only a key just read can be asked for, and it is pinned only if the host still shows it as the card is approved; otherwise the card ends. A host whose changed key waits is connected to by nothing, also once the card is discarded. Trusted, another key than it was paired with waits for its pairing too | `POST hosts/{name}/trust` | A SuperAdmin | The key is read again, with no sign-in | `host.trust` |
+| **Remove a host outside Kubernetes** (owner-50): its pinned key and its pairing go. It never contacts the host, so a read-only connection takes it too. The command that takes the console's lines off the host, for a person to run there, is on the card once it is removed | `DELETE hosts/{name}` | A SuperAdmin | None: 221B's own records | `host.remove` |
 | Open a tool's session: a shell, a command, a port forward, a debug container or pod, a node shell, SSH. **Pairing a Kubernetes node, pairing it again and unpairing it** are node commands of this kind | `POST watson/sessions` | Who may use the tool (TB-05), for a node or SSH a SuperAdmin; a second person is a SuperAdmin, for node tools on every cluster with `toolbox.nodeShell.approval: always` | **The requester's**, for as long as it lasts (TB-37) | `session.request`, `session.open`, then those below |
 | Approve a card, discard one, stop what runs | `POST watson/commands/{id}/approve`, `POST watson/commands/{id}/discard`, `POST watson/commands/{id}/stop` | As the card says | | |
 | *Approve all* for a while, and its end | `POST watson/approvals`, `DELETE watson/approvals` | Someone whose roles change something, up to the time the settings allow | | `watson.approveAll` |
 
-Where Sherlock is off, Watson's panel shows only while there is a card a page asked for (the four in bold but the deletions), which is approved nowhere else.
+Where Sherlock is off, Watson's panel shows only while there is a card a page asked for (for a namespace, a Secret, node facts or a host outside Kubernetes), which is approved nowhere else.
+
+**A read-only connection** refuses every card but those that change nothing there, which still need their approval: removing a host. *Approve all* never approves them there. `rbac.enforce: strict`, where it refuses changes, refuses every card.
 
 **Values.** A Secret's new values and a host's credential wait with their card in the memory of the replica that leads, and nowhere else, for `watson.secret_card_minutes` (30 by default, 5 to 120). They are cleared however the card ends; a change of leader or a restart drops them. P6-11 has all of it. What Go's TLS, JSON and SSH libraries copy as they send a value cannot be overwritten from here; a node's swap, or a dump of the process's memory, could hold a value as it could anything the console works with.
 
@@ -51,7 +55,7 @@ Where Sherlock is off, Watson's panel shows only while there is a card a page as
 
 | Action | Endpoint | Rights it uses | Audit record |
 |---|---|---|---|
-| Approve it, reject it | `POST aiops/proposals/{id}/approve`, `POST aiops/proposals/{id}/reject` | kubectl and helm: the last approver's. A change of 221B's own records (a host added or removed, a fleet, variables) needs a SuperAdmin and contacts nothing: **a host it adds is paired with a card of its own** | `cards.approve`, `cards.reject`, `cards.apply`, then Watson's, `host.add` and the like |
+| Approve it, reject it | `POST aiops/proposals/{id}/approve`, `POST aiops/proposals/{id}/reject` | kubectl and helm: the last approver's. A change of 221B's own records (a host added or removed, a fleet, variables) needs a SuperAdmin and contacts nothing: **a host it adds is trusted and paired with a card of its own**. One it removes needs no second card | `cards.approve`, `cards.reject`, `cards.apply`, then Watson's, `host.add` and the like |
 | Check it again, work out its impact | `POST aiops/proposals/{id}/recheck`, `POST aiops/proposals/{id}/impact` | The console's, reads and a dry run | `cards.recheck`, `cards.impact` |
 | A standing approval for a kind of change, never on production: set, changed, removed | `POST aiops/standing`, `PUT aiops/standing/{id}`, `DELETE aiops/standing/{id}` | As the person it names | `cards.standing`; each approval it gives, `cards.approve` |
 
@@ -74,8 +78,8 @@ Where Sherlock is off, Watson's panel shows only while there is a card a page as
 
 | Action | Endpoint | Why | Audit record |
 |---|---|---|---|
-| Read a host's SSH key | `POST hosts/{name}/scan` | It is what a person checks before they ask to pair the host. The console connects and breaks the handshake off as the host shows its key: no account, no credential, nothing run | `host.scan` |
-| Pin that key, add a host, remove one | (`own`) | They change 221B's own records and contact nothing. Only a key just read can be pinned. **Removing a host forgets its pairing and never contacts it**: the command that takes the console's lines off the host is for a person to run there. A paired host whose changed key is pinned is not connected to before its pairing is approved again | `host.trust`, `host.add`, `host.remove` |
+| Read a host's SSH key | `POST hosts/{name}/scan` | It is what a person checks before they ask to trust the key. The console connects and breaks the handshake off as the host shows its key: no account, no credential, nothing run | `host.scan` |
+| Add a host | (`own`) | It changes 221B's own records and contacts nothing. A host added again while it is pending keeps the key that was trusted, or that waits, and gets no other | `host.add` |
 | Test a connection or a credential | (`reads`, `own`) | It reads, or asks one of 221B's own services. A Git server's SSH key is checked with a handshake; no node is logged in to | `cluster.test`, `credential.test` |
 | Reveal a Secret's value, one key at a time, where the chart allows it | (`reads`) | It reads, as the person (SE-03) | `secret.reveal` |
 
@@ -88,7 +92,7 @@ Nobody starts these, and none needs a card.
 | Cleaning up after an approved session: its debug pod or Job, its processes, at its end or its limit | The requester's. What cannot be removed ends at its own deadline | `session.end`: what was removed or stopped, and what was not |
 | The Secrets of its own namespace (connections, credentials, applications' values, keys, sessions, sensitive values) and its Lease | The console's, in its own namespace | Of what they are for: `cluster.*`, `credential.*`, `app.*` and others |
 | Access reviews | The console's, about the person | None: Kubernetes keeps nothing |
-| Backups and their schedule, restores | The console's; its own bucket | `backup.*`. A restore brings back pairings as they were, and contacts nothing |
+| Backups and their schedule, restores | The console's; its own bucket | `backup.*`. A restore brings back pairings as they were, and contacts nothing. **It approves no host's key** (owner-50): a host outside Kubernetes comes back with its pinned key and its pairing, and nothing connects to it before that key is trusted again, with its card; it is then paired as it was |
 | The wiki, its sources and its store | The console's; its own services | `knowledge.*` |
 | Notifications and mail | The console's own channels | `cards.notify.send`, `mail.*` |
 | Directory syncs, the check of the deployed roles | The console's, reads | `ldap.sync`, `roles.drift` |

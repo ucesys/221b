@@ -283,8 +283,8 @@ export function ApproveAll({ max, busy, give }: { max: number; busy: boolean; gi
   )
 }
 
-/** Whether Kubernetes tries such a card out first: SSH has no dry run. */
-const dryRuns = (a: WatsonAction) => a.kind !== 'facts.collect' && a.kind !== 'host.pair'
+/** Whether Kubernetes tries such a card out first: what is done to nodes and hosts has no dry run. */
+const dryRuns = (a: WatsonAction) => a.kind !== 'facts.collect' && !a.kind.startsWith('host.')
 
 /** What a card of Watson's own kinds does, in its tag (owner-45). */
 const ACTION_TAGS: Record<WatsonAction['kind'], string> = {
@@ -293,6 +293,8 @@ const ACTION_TAGS: Record<WatsonAction['kind'], string> = {
   'secret.update': 'Changes the cluster',
   'facts.collect': 'Reads the nodes',
   'host.pair': 'Pairs hosts',
+  'host.trust': 'Trusts a host’s key',
+  'host.remove': 'Removes a host',
 }
 
 /** An approval card (P6-04), or the Run card of a read that waits. */

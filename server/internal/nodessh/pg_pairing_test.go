@@ -109,7 +109,7 @@ func TestAHostTakesAHostnameThatHasARowWithItsPairing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := e.svc.TrustHost(ctx, "local", "127.0.0.1", offer.Fingerprint, "Pat"); err != nil {
+	if _, _, err := e.svc.TrustHost(ctx, "local", e.showing("127.0.0.1", offer.Fingerprint), "Pat"); err != nil {
 		t.Fatal(err)
 	}
 	cmd, err := e.svc.SetupCommand(ctx, "local", "127.0.0.1")

@@ -13,6 +13,7 @@ card	internal/api Server.actionHooks -> field internal/watson.Run x1
 card	internal/api Server.askCard -> internal/watson.Service.SubmitCard x1
 reads	internal/api Server.cardCondition -> internal/watson.Service.RunLine x1
 reads	internal/api Server.getToolbox -> internal/sessions.NewKubeBackend x2
+card	internal/api Server.keysShown -> internal/api.HostsService.CheckKey x1
 script	internal/api Server.launchRun -> internal/automation.Engine.Start x1
 card	internal/api Server.pairOne -> internal/api.HostsService.CheckHost x1
 card	internal/api Server.pairOne -> internal/api.HostsService.PairHost x1
@@ -24,11 +25,13 @@ card	internal/api Server.postSessionCard -> internal/watson.Service.SubmitSessio
 card	internal/api Server.postToolAction -> internal/watson.Service.Submit x1
 card	internal/api Server.postWatsonCommands -> internal/watson.Service.Submit x1
 card	internal/api Server.runFacts -> internal/automation.Engine.CollectFacts x1
+card	internal/api Server.runHostRemove -> internal/api.HostsService.RemoveHost x1
 card	internal/api Server.runNamespace -> internal/api.Cluster.CreateNamespace x1
 card	internal/api Server.runSecret -> internal/api.Cluster.CreateSecret x1
 card	internal/api Server.runSecret -> internal/api.Cluster.UpdateSecret x1
 card	internal/api Server.startSession -> internal/sessions.Manager.Start x2
 card	internal/api Server.submitApp -> internal/watson.Service.Submit x1
+card	internal/api Server.trustOne -> internal/api.HostsService.TrustHost x1
 script	internal/api automationKube.RunLine -> internal/watson.Service.RunLine x1
 proposal	internal/api watsonAction.Apply -> internal/watson.Service.RunApproved x1
 step	internal/apps Install -> helm.sh/helm/v4/pkg/action.Install.RunWithContext x1
@@ -56,6 +59,7 @@ script	internal/automation Engine.reboot -> internal/automation.Executor.Exec x1
 job	internal/automation FactsJob.readCluster -> internal/automation.Engine.CollectFacts x1
 own	internal/automation SecretSensitive.edit -> k8s.io/client-go/kubernetes/typed/core/v1.SecretInterface.Create x1
 own	internal/automation SecretSensitive.edit -> k8s.io/client-go/kubernetes/typed/core/v1.SecretInterface.Update x1
+proposal	internal/cards hostRemove.Apply -> internal/cards.HostBook.RemoveHost x1
 own	internal/clusters PGStore.putBack -> k8s.io/client-go/kubernetes/typed/core/v1.SecretInterface.Create x1
 own	internal/clusters SecretStore.Delete -> k8s.io/client-go/kubernetes/typed/core/v1.SecretInterface.Delete x1
 own	internal/clusters SecretStore.Save -> k8s.io/client-go/kubernetes/typed/core/v1.SecretInterface.Create x1
@@ -81,9 +85,11 @@ own	internal/kube SessionStore.Put -> k8s.io/client-go/kubernetes/typed/core/v1.
 own	internal/leader Elector.Run -> k8s.io/client-go/tools/leaderelection.LeaderElector.Run x1
 own	internal/leader Elector.Run -> k8s.io/client-go/tools/leaderelection.NewLeaderElector x1
 own	internal/leader Elector.Run -> k8s.io/client-go/tools/leaderelection/resourcelock.New x1
+card	internal/nodessh Service.CheckKey -> internal/nodessh.Service.shownKey x1
 session	internal/nodessh Service.Dial -> internal/nodessh.Service.connect x1
 step	internal/nodessh Service.Exec -> internal/nodessh.Service.exec x1
-contact	internal/nodessh Service.ScanHost -> internal/nodessh.Service.dial x1
+contact	internal/nodessh Service.ScanHost -> internal/nodessh.Service.readKey x1
+card	internal/nodessh Service.TrustHost -> internal/nodessh.Service.shownKey x1
 step	internal/nodessh Service.connect -> internal/nodessh.Service.dial x1
 step	internal/nodessh Service.dial -> golang.org/x/crypto/ssh.NewClient x1
 step	internal/nodessh Service.dial -> golang.org/x/crypto/ssh.NewClientConn x1
@@ -93,6 +99,8 @@ step	internal/nodessh Service.exec -> internal/nodessh.Service.connect x1
 card	internal/nodessh Service.pairHost -> golang.org/x/crypto/ssh.Client.NewSession x1
 card	internal/nodessh Service.pairHost -> golang.org/x/crypto/ssh.Session.Start x1
 card	internal/nodessh Service.pairHost -> internal/nodessh.Service.dial x1
+step	internal/nodessh Service.readKey -> internal/nodessh.Service.dial x1
+step	internal/nodessh Service.shownKey -> internal/nodessh.Service.readKey x1
 card	internal/nodessh Service.verifyHost -> internal/nodessh.Service.exec x1
 session	internal/nodessh term.Run -> golang.org/x/crypto/ssh.Client.NewSession x1
 session	internal/nodessh term.Run -> golang.org/x/crypto/ssh.Session.Shell x1

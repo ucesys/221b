@@ -58,6 +58,16 @@ describe('a card of Watson’s own kinds', () => {
     expect(screen.getByText('Reads the nodes')).toBeTruthy()
   })
 
+  // owner-50: what is done to hosts outside Kubernetes has no dry run.
+  it.each([
+    ['host.trust', 'Trusts a host’s key'],
+    ['host.remove', 'Removes a host'],
+  ] as const)('says what %s does, with no dry run', (kind, tag) => {
+    pane(card({ kind, summary: 'backup-1', request: {}, needs: 'SuperAdmin' }, { plan: { ready: true, dryRunExit: 0, targets: ['host/backup-1'] } }))
+    expect(screen.getByText(tag)).toBeTruthy()
+    expect(screen.queryByTestId('watson-dryrun')).toBeNull()
+  })
+
   it('is not sent again as a command once it lapsed, nor from the history', () => {
     const lapsed = card(secret, { status: 'lapsed', canApprove: false, reason: 'The approval lapsed. The values it held are gone: enter them again to ask again.' })
     pane(lapsed)

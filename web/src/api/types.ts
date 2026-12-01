@@ -96,7 +96,10 @@ export interface HostInfo {
   loginUser: string
   state: 'pending' | 'paired'
   fingerprint?: string
+  /** Its key waits for an approval before anything connects to it. */
   keyChanged?: boolean
+  /** That key is the pinned one, which came back from a backup (owner-50). */
+  keyRestored?: boolean
   addedBy?: string
   trustedBy?: string
   trustedAt?: string

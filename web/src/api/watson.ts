@@ -61,7 +61,7 @@ export interface WatsonItem {
 
 /** What a page asks of Watson that is neither a command nor a session. */
 export interface WatsonAction {
-  kind: 'namespace.create' | 'secret.create' | 'secret.update' | 'facts.collect' | 'host.pair'
+  kind: 'namespace.create' | 'secret.create' | 'secret.update' | 'facts.collect' | 'host.pair' | 'host.trust' | 'host.remove'
   summary: string
   request: unknown
   /** The role that asks for it and approves it. */

@@ -447,7 +447,8 @@ func fullName(fn *types.Func) string {
 var doers = []string{
 	"internal/kube.Cluster.CreateNamespace", "internal/kube.Cluster.CreateSecret", "internal/kube.Cluster.UpdateSecret",
 	"internal/nodessh.Service.Dial", "internal/nodessh.Service.Exec", "internal/nodessh.Service.exec", "internal/nodessh.Service.connect", "internal/nodessh.Service.dial",
-	"internal/nodessh.Service.ScanHost", "internal/nodessh.Service.PairHost", "internal/nodessh.Service.CheckHost",
+	"internal/nodessh.Service.ScanHost", "internal/nodessh.Service.readKey", "internal/nodessh.Service.shownKey", "internal/nodessh.Service.CheckKey",
+	"internal/nodessh.Service.TrustHost", "internal/nodessh.Service.PairHost", "internal/nodessh.Service.CheckHost", "internal/nodessh.Service.RemoveHost",
 	"internal/sessions.Manager.Start", "internal/sessions.NewKubeBackend",
 	"internal/api.automationKube.RunLine",
 	"internal/apps.Install", "internal/apps.Upgrade",

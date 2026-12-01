@@ -198,7 +198,7 @@ func (s *Service) connect(ctx context.Context, cluster, node, keyID string, pair
 		return nil, p, "", fmt.Errorf("node %s is not paired for SSH: pair it first, from its Tools menu", node)
 	}
 	if isHost && host.Mismatch != "" {
-		return nil, p, "", hostKeyChanged(node)
+		return nil, p, "", host.keyWaits()
 	}
 	if isHost && host.State != HostPaired && !pairing {
 		return nil, p, "", fmt.Errorf("host %s is not paired for SSH, or another key was trusted for it since: pair it from the Nodes tab", node)

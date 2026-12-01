@@ -38,6 +38,8 @@ func (s *Server) cardActions() map[string]cardAction {
 		watson.KindSecretCreate:    {plan: s.planSecret, state: s.secretState, run: s.runSecret, rights: s.secretRights},
 		watson.KindFactsCollect:    {plan: s.planFacts, state: s.factsState, run: s.runFacts},
 		watson.KindHostPair:        {plan: s.planHosts, state: s.hostsState, run: s.runHosts},
+		watson.KindHostTrust:       {plan: s.planHosts, state: s.hostsState, run: s.runHostTrust},
+		watson.KindHostRemove:      {plan: s.planHostRemove, state: s.hostRemoveState, run: s.runHostRemove},
 		watson.KindSecretUpdate:    {plan: s.planSecret, state: s.secretState, run: s.runSecret, rights: s.secretRights},
 	}
 }
@@ -160,8 +162,10 @@ func (s *Server) recordCard(it watson.Item, by watson.Who, outcome, action, targ
 // mode and its role verdict from one reading, taken as the write is ready,
 // so a connection changed meanwhile never gets a write by another's rules
 // (owner-35). of is what the card's state says of the connection: one
-// pointed at another server since is another cluster.
-func (s *Server) cardConn(cl watson.Cluster, of string) (conn, error) {
+// pointed at another server since is another cluster. The card's kind
+// decides whether a read-only connection takes it (CardRefusal).
+func (s *Server) cardConn(cl watson.Cluster, it watson.Item) (conn, error) {
+	of := it.Of()
 	run := s.running(cl.ID)
 	switch {
 	case !run.ok:
@@ -176,7 +180,7 @@ func (s *Server) cardConn(cl watson.Cluster, of string) (conn, error) {
 	if cl.ReadOnly && !rules.ReadOnly {
 		rules.ReadOnly, rules.ReadOnlyHow = true, cl.ReadOnlyHow
 	}
-	if r := watson.ConnRefusal(rules); r != nil {
+	if r := watson.CardRefusal(it.Action.Kind, rules); r != nil {
 		return run, r
 	}
 	return run, nil
@@ -279,7 +283,7 @@ func (s *Server) runNamespace(ctx context.Context, cl watson.Cluster, it watson.
 		return err
 	}
 	detail := fmt.Sprintf("labels=%d", len(req.Labels))
-	run, err := s.cardConn(cl, it.Of())
+	run, err := s.cardConn(cl, it)
 	if err == nil {
 		err = run.cl.CreateNamespace(ctx, by.Person, req.Name, req.Labels, false)
 	}

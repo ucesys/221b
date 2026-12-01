@@ -11,6 +11,8 @@ import (
 // node's drawer and the job Node facts say the same (owner-44).
 func WhyNot(h *Host, p *Pairing, authority string) string {
 	switch {
+	case h != nil && h.KeyRestored():
+		return "its host key came back from a backup and waits for an approval: check it and trust it again from the Nodes tab"
 	case h != nil && h.Mismatch != "":
 		return "its host key changed: check it and trust it again from the Nodes tab"
 	case h != nil && (p == nil || h.State != HostPaired):
