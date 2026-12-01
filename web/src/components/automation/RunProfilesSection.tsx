@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
-import { deleteProfile, fetchProfiles, ceilingText, fetchFleets, saveProfile, type AutomationFleets, type RunProfile } from '../../api/automation'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { deleteProfile, everyFleet, fetchProfiles, saveProfile, type FleetRef, type ProfileCluster, type RunProfile } from '../../api/automation'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { Drawer } from '../Drawer'
 import { Paged } from '../Paged'
@@ -13,14 +13,48 @@ const BLANK: RunProfile = {
   privilege: 'none',
 }
 
+const same = (a: FleetRef, b: FleetRef) => a.cluster === b.cluster && a.fleet === b.fleet
+
+/** A limit's fleet in words, and why it reaches nothing when it does. */
+function refText(f: FleetRef, clusters: ProfileCluster[]): { text: string; gone?: string } {
+  const at = clusters.find((c) => c.id === f.cluster)
+  const name = at?.fleets.find((x) => x.id === f.fleet)?.name
+  if (name !== undefined) return { text: `${name} (${at!.name})` }
+  if (!f.cluster) return { text: f.fleet, gone: 'of no cluster, so it reaches nothing: edit the profile and pick the fleet again' }
+  if (!at) return { text: `${f.fleet} (${f.cluster})`, gone: 'its cluster is not connected, so it reaches nothing' }
+  return { text: `${f.fleet} (${at.name})`, gone: 'the fleet was removed, so it reaches nothing' }
+}
+
+/** What a profile reaches, for the table: a limit with nothing left says so, and is never every fleet. */
+function Limit({ profile, clusters }: { profile: RunProfile; clusters: ProfileCluster[] }) {
+  if (everyFleet(profile)) return <>all</>
+  const refs = (profile.fleets ?? []).map((f) => refText(f, clusters))
+  return (
+    <>
+      {refs.map((r, i) => (
+        <div key={i}>
+          {r.text}
+          {r.gone && <span style={{ color: 'var(--warn)' }}>: {r.gone}</span>}
+        </div>
+      ))}
+      {refs.every((r) => r.gone) && (
+        <div style={{ color: 'var(--warn)' }} data-testid="config-reaches-nothing">
+          This profile reaches no fleet.
+        </div>
+      )}
+    </>
+  )
+}
+
 /**
- * The Run Profiles page (Auto-1, second step, then Configurations): a
+ * Administration › Auth › Run profiles (Automation's until owner-56): a
  * script declares the privilege it needs, and its run profile supplies it,
- * over SSH for nodes or as a service account on a cluster.
+ * over SSH for nodes or as a service account on a cluster. A profile is
+ * every cluster's; its limit names each fleet with its cluster.
  */
-export function RunProfilesSection({ cluster, onToast }: { cluster: string; onToast: (msg: string) => void }) {
+export function RunProfilesSection({ onToast }: { onToast: (msg: string) => void }) {
   const [profiles, setProfiles] = useState<RunProfile[] | null>(null)
-  const [fleets, setFleets] = useState<AutomationFleets | null>(null)
+  const [clusters, setClusters] = useState<ProfileCluster[]>([])
   const [err, setErr] = useState('')
   const [editing, setEditing] = useState<RunProfile | null>(null)
   const [isNew, setIsNew] = useState(false)
@@ -28,41 +62,32 @@ export function RunProfilesSection({ cluster, onToast }: { cluster: string; onTo
 
   const load = useCallback(
     () =>
-      Promise.all([fetchProfiles(), fetchFleets(cluster)]).then(
-        ([c, f]) => {
+      fetchProfiles().then(
+        (c) => {
           setProfiles(c.profiles)
-          setFleets(f)
+          setClusters(c.clusters)
           setErr('')
         },
         (e: unknown) => setErr(errText(e)),
       ),
-    [cluster],
+    [],
   )
   useEffect(() => {
     void Promise.resolve().then(load)
   }, [load])
 
-  const fleetNames = (fleets?.fleets ?? []).filter((f) => f.id !== '_all')
   return (
     <>
-      <p className="tb-hint" style={{ margin: 0, maxWidth: '90ch' }}>
-        A run profile is who a script runs as. A script declares the privilege it needs, and its profile supplies it: over SSH for nodes, or in Kubernetes as a service account or the person. A run is refused if the profile gives less than
-        the script declares, or more than the fleet allows. Dry runs always run as nobody. Watson executes every run, and each command is audited in its name.
-      </p>
-      {fleets && (
-        <section className="rk-card" style={{ padding: '12px 16px' }} aria-label="Fleet ceilings" data-testid="config-ceilings">
-          <h3 className="rk-h" style={{ margin: '0 0 6px' }}>
-            Fleet ceilings
-          </h3>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 16px' }}>
-            {fleets.fleets.map((f) => (
-              <span key={f.id} style={{ fontSize: 12.5 }}>
-                {f.name}: <b>{ceilingText(f.params?.ceiling)}</b>
-              </span>
-            ))}
-          </div>
-        </section>
-      )}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }} data-testid="profiles-about">
+        <p className="tb-hint" style={{ margin: 0 }}>
+          A run profile defines the principal (the account) that runs a script. Each script declares the privilege it needs, nobody (read-only) or elevated, and 221B picks the built-in profile that matches. You can choose another profile
+          when you start a run.
+        </p>
+        <p className="tb-hint" style={{ margin: 0 }}>
+          On nodes, scripts run over SSH. In Kubernetes, they run as the person who starts the run or as a service account. A run on nodes is refused if its profile gives less privilege than the script needs or more than the fleet allows,
+          and a dry run on nodes always runs as nobody. Watson runs every script, and each command is recorded in the audit log.
+        </p>
+      </div>
       {err && <p className="tb-err">{err}</p>}
       <div>
         <button
@@ -119,7 +144,9 @@ export function RunProfilesSection({ cluster, onToast }: { cluster: string; onTo
                         'elevated'
                       )}
                     </td>
-                    <td>{c.fleets?.length ? c.fleets.join(', ') : 'all'}</td>
+                    <td data-testid="config-fleets">
+                      <Limit profile={c} clusters={clusters} />
+                    </td>
                     <td>{c.runs ?? 0}</td>
                     <td style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>
                       {!c.builtin && (
@@ -151,7 +178,7 @@ export function RunProfilesSection({ cluster, onToast }: { cluster: string; onTo
         <ProfileDrawer
           config={editing}
           isNew={isNew}
-          fleets={fleetNames.map((f) => f.id)}
+          clusters={clusters}
           onClose={() => setEditing(null)}
           onSaved={(name) => {
             setEditing(null)
@@ -182,18 +209,41 @@ export function RunProfilesSection({ cluster, onToast }: { cluster: string; onTo
   )
 }
 
-function ProfileDrawer({ config, isNew, fleets, onClose, onSaved }: { config: RunProfile; isNew: boolean; fleets: string[]; onClose: () => void; onSaved: (name: string) => void }) {
+function ProfileDrawer({ config, isNew, clusters, onClose, onSaved }: { config: RunProfile; isNew: boolean; clusters: ProfileCluster[]; onClose: () => void; onSaved: (name: string) => void }) {
   const [c, setC] = useState(config)
+  // Every fleet is a choice of its own: taking the last tick out of the
+  // list is not it (owner-56).
+  const wasLimited = !everyFleet(config)
+  const [limited, setLimited] = useState(wasLimited)
+  const picked = c.fleets ?? []
+  // Fleets of the limit that are not there any more keep their tick until
+  // someone takes it out.
+  const gone = (config.fleets ?? []).filter((f) => refText(f, clusters).gone)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
   const save = () => {
     setBusy(true)
     setErr('')
-    saveProfile(c)
+    saveProfile({ ...c, limited, fleets: limited ? picked : [] }, wasLimited && !limited)
       .then(() => onSaved(c.name))
       .catch((e: unknown) => setErr(errText(e)))
       .finally(() => setBusy(false))
   }
+  const tick = (f: FleetRef, text: ReactNode) => (
+    <label key={`${f.cluster}/${f.fleet}`} style={{ display: 'flex', gap: 6, fontSize: 12.5 }}>
+      <input
+        type="checkbox"
+        checked={picked.some((x) => same(x, f))}
+        onChange={(e) =>
+          setC({
+            ...c,
+            fleets: e.target.checked ? [...picked, f] : picked.filter((x) => !same(x, f)),
+          })
+        }
+      />
+      {text}
+    </label>
+  )
   const box = (label: string, value: string | undefined, set: (v: string) => void, testId: string, readOnly = false) => (
     <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
       <span style={{ fontSize: 12.5 }}>{label}</span>
@@ -218,7 +268,7 @@ function ProfileDrawer({ config, isNew, fleets, onClose, onSaved }: { config: Ru
               {err}
             </p>
           )}
-          <button className="rk-btn" data-on onClick={save} disabled={busy || !c.id || !c.name} data-testid="config-save">
+          <button className="rk-btn" data-on onClick={save} disabled={busy || !c.id || !c.name || (limited && picked.length === 0)} data-testid="config-save">
             Save
           </button>
           <button className="rk-btn" onClick={onClose}>
@@ -268,24 +318,53 @@ function ProfileDrawer({ config, isNew, fleets, onClose, onSaved }: { config: Ru
             </p>
           </>
         )}
-        {c.kind === 'ssh' && fleets.length > 0 && (
-          <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
-            <legend style={{ fontSize: 12.5, marginBottom: 4 }}>Fleets, none for every fleet</legend>
-            {fleets.map((f) => (
-              <label key={f} style={{ display: 'flex', gap: 6, fontSize: 12.5 }}>
-                <input
-                  type="checkbox"
-                  checked={(c.fleets ?? []).includes(f)}
-                  onChange={(e) =>
-                    setC({
-                      ...c,
-                      fleets: e.target.checked ? [...(c.fleets ?? []), f] : (c.fleets ?? []).filter((x) => x !== f),
-                    })
-                  }
-                />
-                {f}
-              </label>
-            ))}
+        {(c.kind === 'ssh' || limited) && (
+          <fieldset style={{ border: 0, padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 6 }} data-testid="config-limit">
+            <legend style={{ fontSize: 12.5, marginBottom: 4 }}>Fleets</legend>
+            <label style={{ display: 'flex', gap: 6, fontSize: 12.5 }}>
+              <input type="radio" name="config-limit" checked={!limited} onChange={() => setLimited(false)} data-testid="config-every-fleet" />
+              Every fleet of every cluster, and those added later
+            </label>
+            <label style={{ display: 'flex', gap: 6, fontSize: 12.5 }}>
+              <input type="radio" name="config-limit" checked={limited} onChange={() => setLimited(true)} data-testid="config-some-fleets" />
+              These fleets alone
+            </label>
+            {limited && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingLeft: 22 }}>
+                {clusters
+                  .filter((x) => x.fleets.length > 0)
+                  .map((x) => (
+                    <div key={x.id} role="group" aria-label={`Fleets of ${x.name}`} style={{ display: 'flex', flexDirection: 'column', gap: 4 }} data-testid="config-limit-cluster" data-id={x.id}>
+                      <b style={{ fontSize: 12.5 }}>{x.name}</b>
+                      {x.fleets.map((f) => tick({ cluster: x.id, fleet: f.id }, f.name))}
+                    </div>
+                  ))}
+                {gone.length > 0 && (
+                  <div role="group" aria-label="Not there any more" style={{ display: 'flex', flexDirection: 'column', gap: 4 }} data-testid="config-limit-gone">
+                    <b style={{ fontSize: 12.5 }}>Not there any more</b>
+                    {gone.map((f) => {
+                      const r = refText(f, clusters)
+                      return tick(f, `${r.text}: ${r.gone}`)
+                    })}
+                  </div>
+                )}
+                {clusters.every((x) => x.fleets.length === 0) && gone.length === 0 && (
+                  <p className="tb-hint" style={{ margin: 0 }}>
+                    No cluster has a fleet.
+                  </p>
+                )}
+                {picked.length === 0 && (
+                  <p className="tb-hint" style={{ margin: 0 }} role="status" data-testid="config-limit-none">
+                    Pick at least one fleet, or every fleet.
+                  </p>
+                )}
+                {c.kind === 'kubernetes' && (
+                  <p className="tb-hint" style={{ margin: 0 }}>
+                    A Kubernetes script runs on the whole cluster, which a profile limited to fleets does not reach.
+                  </p>
+                )}
+              </div>
+            )}
           </fieldset>
         )}
       </div>

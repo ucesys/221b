@@ -27,8 +27,8 @@ func TestGroupsAndProfilesInTheDatabase(t *testing.T) {
 	if err := st.SaveGroup(ctx, "Storage", Group{Name: "Disks", Desc: "volumes and arrays"}); err != nil {
 		t.Fatal(err)
 	}
-	saved := RunProfile{ID: "deployer", Name: "deployer", Kind: ProfileKubernetes, Namespace: "ops", ServiceAccount: "deployer", Fleets: []string{"web", "gpu"}, Desc: "rolls the web tier"}
-	if err := st.SetProfile(ctx, saved); err != nil {
+	saved := RunProfile{ID: "deployer", Name: "deployer", Kind: ProfileKubernetes, Namespace: "ops", ServiceAccount: "deployer", Limited: true, Fleets: []FleetRef{{"prod", "web"}, {"prod", "gpu"}}, Desc: "rolls the web tier"}
+	if err := st.SetProfile(ctx, saved, false); err != nil {
 		t.Fatal(err)
 	}
 	groups, err := open().Groups(ctx)
@@ -52,7 +52,7 @@ func TestGroupsAndProfilesInTheDatabase(t *testing.T) {
 			got = &profiles[i]
 		}
 	}
-	saved.Fleets = []string{"gpu", "web"}
+	saved.Fleets = []FleetRef{{"prod", "gpu"}, {"prod", "web"}}
 	if got == nil || !reflect.DeepEqual(*got, saved) {
 		t.Fatalf("the profile read back as %+v, want %+v (of %d)", got, saved, len(profiles))
 	}

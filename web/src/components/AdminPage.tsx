@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ClusterInfo, Me, Settings } from '../api/types'
 import { ADMIN_PAGES, adminHref, AUTH_PAGES, authHref, currentRoute, HOME, navigate, withParams, type AdminPage as Page, type AuthPage, type Route } from '../lib/router'
+import { RunProfilesSection } from './automation/RunProfilesSection'
 import { PermissionsPage } from './PermissionsPage'
 import { RolesPage } from './RolesPage'
 import { SettingsPanel } from './SettingsPage'
@@ -24,7 +25,7 @@ export interface AdminProps {
 // tab named AIOps, which the main app's area is), Credentials, Settings,
 // Logs, Toolbox and Backup.
 const PAGES: { id: Page; label: string; tip: string }[] = [
-  { id: 'auth', label: 'Auth', tip: 'Roles, Permissions and, for SuperAdmins, Users: who may do what' },
+  { id: 'auth', label: 'Auth', tip: 'Roles, Permissions and, for SuperAdmins, Users and Run profiles: who may do what' },
   { id: 'ai', label: 'AI', tip: 'SuperAdmin only: the agents’ providers, agents, limits and knowledge, and AIOps’ SLA, issues, cases and jobs' },
   { id: 'credentials', label: 'Credentials', tip: 'SuperAdmin only: the tokens and keys the console signs in with' },
   { id: 'settings', label: 'Settings', tip: 'SuperAdmin only: getting started, general, Watson and repositories' },
@@ -38,6 +39,7 @@ const AUTH: { id: AuthPage; label: string; tip: string }[] = [
   { id: 'roles', label: 'Roles', tip: 'The four roles and who holds them' },
   { id: 'permissions', label: 'Permissions', tip: 'What each role may read and change' },
   { id: 'users', label: 'Users', tip: 'SuperAdmin only: the people 221B knows' },
+  { id: 'run-profiles', label: 'Run profiles', tip: 'SuperAdmin only: the accounts scripts run as, with what privilege, and on which fleets' },
 ]
 
 // Who is offered which page lives in lib/adminAccess, which Sherlock's
@@ -69,12 +71,12 @@ function Logs(props: AdminProps) {
   )
 }
 
-/** The link of one of Auth's pages: Roles and Permissions describe the cluster open, Users the console. */
-const authLink = (page: AuthPage, cluster: string) => authHref(page, [], page === 'users' ? 'local' : cluster)
+/** The link of one of Auth's pages: Roles and Permissions describe the cluster open, Users and Run profiles the console. */
+const authLink = (page: AuthPage, cluster: string) => authHref(page, [], page === 'users' || page === 'run-profiles' ? 'local' : cluster)
 
 /**
  * Administration › Auth (CU-18): Roles, Permissions and Users, which were
- * tabs of their own. A page the person's role does not open is refused
+ * tabs of their own, and Run profiles, which was Automation's (owner-56). A page the person's role does not open is refused
  * as before; the pages read their item at route.path[2].
  */
 function Auth(props: AdminProps & { sub: AuthPage; offered: AuthPage[] }) {
@@ -90,10 +92,18 @@ function Auth(props: AdminProps & { sub: AuthPage; offered: AuthPage[] }) {
           ))}
         </div>
       )}
-      {!offered.includes(sub) && <Refusal label={AUTH.find((p) => p.id === sub)!.label} signedIn />}
+      {!offered.includes(sub) &&
+        (sub === 'run-profiles' && isSuperAdmin(props.me) ? (
+          <p className="tb-hint" style={{ margin: 0 }} data-testid="run-profiles-off">
+            Automation is not part of this console, so it has no run profiles (<code>automation.enabled</code>).
+          </p>
+        ) : (
+          <Refusal label={AUTH.find((p) => p.id === sub)!.label} signedIn />
+        ))}
       {offered.includes(sub) && sub === 'roles' && <RolesPage {...props} />}
       {offered.includes(sub) && sub === 'permissions' && <PermissionsPage {...props} />}
       {offered.includes(sub) && sub === 'users' && <UsersPage {...props} />}
+      {offered.includes(sub) && sub === 'run-profiles' && <RunProfilesSection onToast={props.onToast} />}
     </div>
   )
 }
@@ -199,11 +209,12 @@ export function AdminPageView({ route, me, now, cluster, onToast, settings, refr
   const credsSoon = useCredentialsSoon(isSuperAdmin(me), page)
 
   // An address of before (#/admin/roles, #/admin/settings/agents/…) is
-  // put in the bar as it is now.
+  // put in the bar as it is now, also when the page it opens is open
+  // already: the route is then new, and its address the same.
   const canonical = withParams(route, {})
   useEffect(() => {
     if (location.hash !== canonical) navigate(canonical, true)
-  }, [canonical])
+  }, [canonical, route])
 
   useEffect(() => {
     heading.current?.focus({ preventScroll: true })

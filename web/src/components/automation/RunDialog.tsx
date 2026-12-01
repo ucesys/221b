@@ -1,4 +1,5 @@
 // The Run dialog: which version, which nodes, how, and with what values.
+import { authHref } from '../../lib/router'
 import { useEffect, useId, useState } from 'react'
 import {
   allows,
@@ -218,6 +219,7 @@ export function RunDialog({
     onCluster,
     dryRun,
     privilege: version?.header.privilege ?? '',
+    cluster: fleets?.cluster ?? cluster,
     fleet: fleet?.id,
     fp: fleet?.params,
   })
@@ -407,6 +409,12 @@ export function RunDialog({
                 </Field>
               )}
             </div>
+            <p className="tb-hint" style={{ margin: 0 }}>
+              <a className="rk-link" href={authHref('run-profiles')} data-testid="run-profiles-link">
+                Run profiles
+              </a>{' '}
+              shows the account each profile runs a script as, with what privilege and on which fleets.
+            </p>
             {onCluster && (
               <p className="rk-callout" data-tone="info" style={{ margin: 0, fontSize: 12.5 }} data-testid="run-on-cluster">
                 This script acts on the cluster, not on nodes. Watson runs its kubectl lines

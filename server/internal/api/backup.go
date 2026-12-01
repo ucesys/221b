@@ -1363,13 +1363,24 @@ func (s *Server) restoreAutomation(r *http.Request, a backupAutomation, env *bac
 	if drafts > 0 {
 		note("%d Automation scripts came back as drafts; submit each for review, since approvals are never restored", drafts)
 	}
+	had := backupFleets(env)
 	for _, p := range a.Profiles {
 		if p.Builtin {
 			continue
 		}
-		if err := st.SetProfile(ctx, p); err != nil {
+		// Before owner-56 a limit named fleets by their ids alone, whatever
+		// the cluster. Each is of the clusters that had it in this file,
+		// and of no cluster that is here and was not there.
+		for _, fleet := range p.Carry(func(fleet string) []string { return clustersWithFleet(had, fleet) }) {
+			note("Automation run profile %s: its limit names the fleet %q, which no cluster has in this backup: it reaches nothing there. Pick the fleets again under Administration › Auth › Run profiles", p.ID, fleet)
+		}
+		kept, err := st.RestoreProfile(ctx, p)
+		if err != nil {
 			note("Automation run profile %s: %v", p.ID, err)
 			continue
+		}
+		if kept {
+			note("Automation run profile %s: it reaches every fleet in this backup and is limited to fleets here. A restore lifts no limit, so it keeps the one it has here: change it under Administration › Auth › Run profiles", p.ID)
 		}
 		n++
 	}
@@ -1451,6 +1462,28 @@ func (s *Server) restoreAutomation(r *http.Request, a backupAutomation, env *bac
 		}
 	}
 	rep.Restored["automation"] = n
+}
+
+// backupFleets are each cluster's fleets in the file being restored,
+// whether its settings are restored too or not.
+func backupFleets(env *backup.Env) map[string][]fleets.Fleet {
+	var in struct {
+		Fleets map[string][]fleets.Fleet `json:"fleets"`
+	}
+	if raw := env.Part("settings"); raw == nil || json.Unmarshal(raw, &in) != nil {
+		return nil
+	}
+	return in.Fleets
+}
+
+func clustersWithFleet(all map[string][]fleets.Fleet, id string) []string {
+	var out []string
+	for cluster, list := range all {
+		if cluster != "" && slices.ContainsFunc(list, func(f fleets.Fleet) bool { return f.ID == id }) {
+			out = append(out, cluster)
+		}
+	}
+	return out
 }
 
 // fleetName is how a fleet reads on the page.

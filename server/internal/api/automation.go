@@ -103,7 +103,7 @@ func automationStatus(err error) int {
 	switch {
 	case errors.Is(err, automation.ErrNotFound):
 		return http.StatusNotFound
-	case errors.Is(err, automation.ErrExists), errors.Is(err, automation.ErrInUse), errors.Is(err, automation.ErrBusy):
+	case errors.Is(err, automation.ErrExists), errors.Is(err, automation.ErrInUse), errors.Is(err, automation.ErrBusy), errors.Is(err, automation.ErrLimited):
 		return http.StatusConflict
 	case errors.Is(err, automation.ErrInvalid):
 		return http.StatusBadRequest
@@ -882,7 +882,7 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request, in runRequest,
 		jsonError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	config, err := automation.ForRun(configs, in.Config, v.Header, in.DryRun, fleet.ID, fleet.Params)
+	config, err := automation.ForRun(configs, in.Config, v.Header, in.DryRun, list.Cluster, fleet.ID, fleet.Params)
 	if err != nil {
 		refuse(automationStatus(err), err.Error())
 		return

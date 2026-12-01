@@ -3,7 +3,6 @@ import { fetchAutomation, fetchFleets, fetchHistory, type Group, type Automation
 import type { Me } from '../api/types'
 import { href, navigate, type Tab } from '../lib/router'
 import { GroupDrawer } from './automation/GroupDrawer'
-import { RunProfilesSection } from './automation/RunProfilesSection'
 import { VariablesSection } from './automation/VariablesSection'
 import type { TabProps } from './tabs'
 import { errText, Pill } from './automation/parts'
@@ -16,7 +15,8 @@ export { tally } from './automation/RunsSection'
 
 /**
  * The Automation tab (Phase 11 part 2, AU-01..AU-14): scripts, their
- * runs and the fleets' variables, for a SuperAdmin.
+ * runs and the fleets' variables, for a SuperAdmin. Run profiles is in
+ * Administration › Auth (owner-56).
  */
 export function AutomationTab({ route, onToast, me, now }: TabProps & { me: Me | null }) {
   const section: Tab = route.tab
@@ -120,7 +120,6 @@ export function AutomationTab({ route, onToast, me, now }: TabProps & { me: Me |
       {index && section === 'scripts' && <ScriptsSection index={index} route={route} production={production} now={now} onEdit={setEditing} onRun={(script, dryRun) => setRunning({ script, dryRun })} onOpenRun={setOpenRun} />}
       {index && section === 'run-history' && <RunsSection entries={history} now={now} onOpen={setOpenRun} />}
       {body}
-      {index && section === 'run-profiles' && <RunProfilesSection cluster={route.cluster} onToast={onToast} />}
     </section>
   )
 

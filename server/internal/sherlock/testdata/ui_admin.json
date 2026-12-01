@@ -21,6 +21,10 @@
       "item": true,
       "search": true
     },
+    "run-profiles": {
+      "item": false,
+      "search": false
+    },
     "toolbox": {
       "item": false,
       "search": false

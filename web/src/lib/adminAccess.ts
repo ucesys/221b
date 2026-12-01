@@ -13,6 +13,11 @@ export function isSuperAdmin(me: Me | null): boolean {
   return !!me && me.admin
 }
 
+/** Whether this person is a SuperAdmin of a console that has Automation. */
+export function hasAutomation(me: Me | null): boolean {
+  return isSuperAdmin(me) && me!.automation === true
+}
+
 /**
  * The tabs this person is offered (RB-41, CU-18): Auth for everyone, the
  * rest for a SuperAdmin. With sign-in off nobody is a SuperAdmin, so it
@@ -26,13 +31,14 @@ export function pagesFor(me: Me | null): AdminPage[] {
 
 /**
  * Auth's pages this person is offered: Roles and Permissions for everyone,
- * Users for a SuperAdmin. With sign-in off there are no users and no roles
+ * Users for a SuperAdmin, and Run profiles for one where Automation is
+ * part of the console (owner-56). With sign-in off there are no users and no roles
  * to list, so it offers Permissions alone.
  */
 export function authPagesFor(me: Me | null): AuthPage[] {
   if (!me) return []
   if (me.mode === 'none') return ['permissions']
-  return AUTH_PAGES.filter((p) => p !== 'users' || isSuperAdmin(me))
+  return AUTH_PAGES.filter((p) => (p !== 'users' || isSuperAdmin(me)) && (p !== 'run-profiles' || hasAutomation(me)))
 }
 
 /** Whether this person sees Administration › AI › Knowledge's Uploaded documents section: an Admin does (MY-11, 0.12.1). */

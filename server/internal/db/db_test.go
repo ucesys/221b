@@ -120,8 +120,8 @@ func TestMigrate(t *testing.T) {
 	// holds to the schema table by table: here only their number, which
 	// the page says too (db-cut-9: this comment named the 73 of step 0013
 	// and the few added up to 0023, long since outgrown).
-	if tables != 137 {
-		t.Errorf("the schema has %d tables; the data model has 137", tables)
+	if tables != 138 {
+		t.Errorf("the schema has %d tables; the data model has 138", tables)
 	}
 	// No bare "id" column anywhere, and every uuid or text key column that
 	// is a table's whole key ends in _id, scope or path.

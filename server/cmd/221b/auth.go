@@ -141,6 +141,7 @@ func (w *wiring) wireAuthConfig() error {
 		cfg.Automation, cfg.SecretsReveal = false, false
 		log.Warn("sign-in is off: everyone who reaches the console holds the anonymous role, and SSH, Automation and Secret values are off; set -auth-mode oidc, ldap or local to use them", "anonymous_role", cfg.AnonymousRole)
 	}
+	authCfg.Automation = cfg.Automation
 	w.authCfg, w.authFile = authCfg, authFile
 	return nil
 }

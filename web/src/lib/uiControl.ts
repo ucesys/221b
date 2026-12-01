@@ -36,7 +36,7 @@ import {
 import { OBJECT_KINDS } from './sherlock'
 import { drive, isDriving, onUserChange, queueQuery, setHighlight, tableHandle, tableHandles, type TableHandle } from './tables'
 import { hasUnsaved, unsavedWhat } from './unsaved'
-import { authPagesFor, isSuperAdmin, pagesFor, seesAddedInMycroft } from './adminAccess'
+import { authPagesFor, hasAutomation, isSuperAdmin, pagesFor, seesAddedInMycroft } from './adminAccess'
 import type { Me } from '../api/types'
 import type { SortState } from './table'
 import { currentAIOpsItem, type AIOpsItem } from './aiopsItem'
@@ -187,7 +187,6 @@ export const TAB_SPECS: Record<Tab, TabSpec> = {
   },
   'run-history': { filters: {} },
   variables: { filters: {} },
-  'run-profiles': { filters: {} },
   networks: { filters: { route: { type: 'text' } } },
   access: {
     search: 'q',
@@ -801,8 +800,8 @@ function viewAIOps(_route: Route, input: Record<string, unknown>): Applied {
 
 // ---- Administration and Settings (SR-12, SR-13) ----
 
-/** Who may open a page: everyone, anyone signed in, a SuperAdmin, or who sees Knowledge's Uploaded documents section. */
-type AdminAccess = 'all' | 'signed' | 'super' | 'knowledge'
+/** Who may open a page: everyone, anyone signed in, a SuperAdmin, who sees Knowledge's Uploaded documents section, or a SuperAdmin where there is Automation. */
+type AdminAccess = 'all' | 'signed' | 'super' | 'knowledge' | 'automation'
 
 interface AdminViewPage {
   label: string
@@ -849,6 +848,7 @@ export const ADMIN_VIEW_PAGES: Record<string, AdminViewPage> = {
   roles: { label: 'Administration › Auth › Roles', area: 'auth', auth: 'roles', access: 'signed', hash: auth('roles'), item: true, table: 'admin-roles' },
   permissions: { label: 'Administration › Auth › Permissions', area: 'auth', auth: 'permissions', access: 'signed', hash: auth('permissions'), item: true, table: 'admin-permissions' },
   users: { label: 'Administration › Auth › Users', area: 'auth', auth: 'users', access: 'super', hash: auth('users'), item: true, table: 'admin-users' },
+  'run-profiles': { label: 'Administration › Auth › Run profiles', area: 'auth', auth: 'run-profiles', access: 'automation', hash: auth('run-profiles') },
   toolbox: { label: 'Administration › Toolbox', area: 'toolbox', access: 'super', hash: admin('toolbox') },
   sessions: { label: 'Administration › Logs › Sessions', area: 'logs', access: 'super', hash: admin('logs', 'sessions') },
   'audit-log': { label: 'Administration › Logs › Audit log', area: 'logs', access: 'super', hash: admin('logs', 'audit') },
@@ -889,6 +889,7 @@ function adminRefusal(page: AdminViewPage): string | null {
   if (!me) return 'Who is signed in is not known in this window yet, so the page was not opened. Say what you found in words.'
   if (me.mode === 'none' && page.auth !== 'permissions') return `Sign-in is off on this console, so Administration shows Permissions alone: ${page.label} was not opened. Say what you found in words.`
   if (page.access === 'signed') return null
+  if (page.access === 'automation' && isSuperAdmin(me) && !hasAutomation(me)) return `Automation is not part of this console, so it has no run profiles: ${page.label} was not opened. Say so, and answer in words.`
   if (page.access === 'knowledge' ? seesAddedInMycroft(me) : isSuperAdmin(me) && pagesFor(me).includes(page.area!) && (!page.auth || authPagesFor(me).includes(page.auth))) return null
   return `${page.label} is for SuperAdmins, and this person’s role does not open it: it was not opened. Say so, and answer in words.`
 }

@@ -168,7 +168,12 @@ describe('who is offered which page (RB-41, RB-31)', () => {
     expect(authPagesFor(me())).toEqual(['roles', 'permissions', 'users'])
     expect(pagesFor(viewer)).toEqual(['auth'])
     expect(authPagesFor(viewer)).toEqual(['roles', 'permissions'])
+    // Run profiles is a SuperAdmin's, and only where Automation is part of the console (owner-56).
+    expect(authPagesFor(me({ automation: true }))).toEqual(['roles', 'permissions', 'users', 'run-profiles'])
+    expect(authPagesFor({ ...viewer, automation: true })).toEqual(['roles', 'permissions'])
+    expect(authPagesFor(me({ mode: 'none', admin: false, automation: true }))).toEqual(['permissions'])
     const admin = me({ admin: false, roles: ['admin'], user: { subject: 'carol', username: 'carol' } })
+    expect(authPagesFor({ ...admin, automation: true })).toEqual(['roles', 'permissions'])
     expect(pagesFor(admin)).toEqual(['auth'])
     expect(authPagesFor(admin)).toEqual(['roles', 'permissions'])
     expect(pagesFor(null)).toEqual([])
@@ -207,6 +212,16 @@ describe('who is offered which page (RB-41, RB-31)', () => {
     render(<AdminPageView {...common('#/admin/users/bob', me())} settings={null} refreshedAt={null} />)
     await waitFor(() => expect(window.location.hash).toBe('#/admin/auth/users/bob'))
     expect(screen.getByTestId('auth-users').getAttribute('aria-pressed')).toBe('true')
+    window.history.replaceState(null, '', '#/')
+  })
+
+  it('puts it right also when the page it leads to is open already (owner-56)', async () => {
+    const who = me({ automation: true })
+    window.history.replaceState(null, '', '#/admin/auth/run-profiles')
+    const { rerender } = render(<AdminPageView {...common('#/admin/auth/run-profiles', who)} settings={null} refreshedAt={null} />)
+    window.history.replaceState(null, '', '#/run-profiles')
+    rerender(<AdminPageView {...common('#/run-profiles', who)} settings={null} refreshedAt={null} />)
+    await waitFor(() => expect(window.location.hash).toBe('#/admin/auth/run-profiles'))
     window.history.replaceState(null, '', '#/')
   })
 

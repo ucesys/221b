@@ -246,9 +246,6 @@
     "variables": {
       "filters": {}
     },
-    "run-profiles": {
-      "filters": {}
-    },
     "networks": {
       "filters": {
         "route": {

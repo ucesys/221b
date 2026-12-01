@@ -166,7 +166,7 @@ func TestARunProfilesAccountIsCheckedByName(t *testing.T) {
 		{ID: "deployer", Name: "deployer", Kind: automation.ProfileKubernetes, Namespace: "ops", ServiceAccount: "deployer"},
 		{ID: "reader", Name: "reader", Kind: automation.ProfileKubernetes, Namespace: "ops", ServiceAccount: "reader"},
 	} {
-		if err := e.store.SetProfile(ctx, p); err != nil {
+		if err := e.store.SetProfile(ctx, p, false); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -1,6 +1,6 @@
 # The data model
 
-What 221B keeps in PostgreSQL: 137 tables in 12 domains and 3 tiers, and 2 tables of the database's own. The schema itself is the SQL in [`server/internal/db/migrations`](../server/internal/db/migrations), steps `0001` to `0066`, applied in order; a later step reshapes what an earlier one made, so no one file is a domain's schema. This page is the schema as it stands after the last step: every table, every column, the keys and the rules they follow. A test, `TestTheDataModelIsTheSchema`, compares it with a migrated database and fails when the two disagree on a table, a column or a key (DB-68). [database.md](database.md) says how the database is run and how a domain's repository is written.
+What 221B keeps in PostgreSQL: 138 tables in 12 domains and 3 tiers, and 2 tables of the database's own. The schema itself is the SQL in [`server/internal/db/migrations`](../server/internal/db/migrations), steps `0001` to `0068`, applied in order; a later step reshapes what an earlier one made, so no one file is a domain's schema. This page is the schema as it stands after the last step: every table, every column, the keys and the rules they follow. A test, `TestTheDataModelIsTheSchema`, compares it with a migrated database and fails when the two disagree on a table, a column or a key (DB-68). [database.md](database.md) says how the database is run and how a domain's repository is written.
 
 ## How to read it
 
@@ -96,7 +96,7 @@ A request keeps its row when it is decided: the row is updated and its decision 
 
 ### Inventory
 
-The machines scripts run on. Kubernetes nodes and hosts outside Kubernetes share one table, and a fleet is a named set of them. Schema: `0004_inventory.sql`.
+The machines scripts run on. Kubernetes nodes and hosts outside Kubernetes share one table, and a fleet is a named set of them. Schema: `0004_inventory.sql` and `0068_fleet_hosts_of_one_cluster.sql` (the rule for a list fleet's hosts).
 
 | Table | Holds | Columns |
 | --- | --- | --- |
@@ -111,6 +111,8 @@ The machines scripts run on. Kubernetes nodes and hosts outside Kubernetes share
 A fleet is found by `(cluster_id, fleet_key)` and a host by `(cluster_id, name)`, and each pair is unique, an empty cluster counting as one (step `0048`). `fleets.kind` has two values that the settings' list of fleets leaves out: `all`, the cluster's fleet of every node, which carries All nodes' variables, ceiling and reboot time, and `unlisted`, a fleet that variables name and the list does not have, which goes when nothing is set on it.
 
 A node gets a row on first use and loses it, with its facts, pairing, login, fleet memberships and own variables, when it leaves. `address`, `port` and `state` are set only for a host outside Kubernetes. What the facts run observes is one JSON value in `host_facts` and no column; the columns hold only what people set.
+
+**A fleet's hosts are its own cluster's** (owner-56). A trigger on `fleet_hosts`, `fleets` and `hosts` refuses, when a transaction ends, a member whose host is of another cluster than the fleet; a host with no cluster is only in a fleet with none. The step `fleet_hosts_of_one_cluster` made each member that broke the rule what the console already took it for: the host of the same name in the fleet's own cluster, given a row with only its identity when it had none. Every list keeps its names and their order (a name that was there twice, of two clusters, is there once), and no host is changed. No release made such a member.
 
 `fleets.cluster_id` and `hosts.cluster_id` are keys into Platform that are emptied if the cluster's row is deleted, so that list fleets and hosts outside Kubernetes can outlive their cluster. A removed connection keeps its row, so this does not happen today.
 
@@ -131,7 +133,7 @@ What runs things: scripts on machines, and models behind agents. An engine's tab
 
 ### Automation
 
-Scripts, the variables they read, and their runs. A script's text is versioned and approved; a variable sits on one fleet or one host; a run records what it ran, where, and the values each node got. Schema: `0006_automation.sql`, `0016_automation_scripts.sql` (the scripts), `0017_automation_variables.sql` (the variables), `0018_automation_variable_changes.sql` (their changes), `0019_automation_runs.sql` (the runs), `0020_automation_run_requests.sql` (the runs that wait for approval), `0021_automation_run_fleets.sql` (a run's fleets), `0038_sensitive_values.sql` (the digests that stand for sensitive values), `0042_script_run_outputs.sql` (a run's whole output) and `0013_views_and_rules.sql` (the view of a run's values).
+Scripts, the variables they read, and their runs. A script's text is versioned and approved; a variable sits on one fleet or one host; a run records what it ran, where, and the values each node got. Schema: `0006_automation.sql`, `0016_automation_scripts.sql` (the scripts), `0017_automation_variables.sql` (the variables), `0018_automation_variable_changes.sql` (their changes), `0019_automation_runs.sql` (the runs), `0020_automation_run_requests.sql` (the runs that wait for approval), `0021_automation_run_fleets.sql` (a run's fleets), `0038_sensitive_values.sql` (the digests that stand for sensitive values), `0042_script_run_outputs.sql` (a run's whole output), `0067_run_profile_limits.sql` (the profiles' limits) and `0013_views_and_rules.sql` (the view of a run's values).
 
 #### Scripts and variables
 
@@ -144,8 +146,9 @@ Scripts, the variables they read, and their runs. A script's text is versioned a
 | `script_version_kube_actions` | What a Kubernetes script's header says it may do. | `script_version_id` PK FK → `script_versions`, `position` PK, `verb`, `resource` |
 | `script_version_findings` | What the console's checks and Sherlock found in a version, on its lines. | `script_version_id` PK FK → `script_versions`, `source` PK (`checks` or `review`), `position` PK, `level`, `line` (the line of the text, from 1; 0 for the text as a whole), `code`, `message` |
 | `script_version_actions` | What people did with a version: saved its draft, submitted, approved or rejected it, took an approval back. | `script_version_id` PK FK → `script_versions`, `kind` PK (`edited`, `submitted`, `approved`, `revoked`, `withdrawn` or `rejected`), `position` PK, `by_name`, `by_user`, `at`, `comment` |
-| `run_profiles` | The execution profiles: an SSH privilege or a Kubernetes identity a run may use. | `run_profile_id` PK (text: the id the console gives a profile; the built-in ones are fixed), `position` (its place in the list), `name`, `kind` (`ssh` or `kubernetes`), `privilege`, `namespace`, `service_account`, `is_built_in`, `description` |
-| `run_profile_fleets` | The fleets a profile may run on. | `run_profile_id` PK FK → `run_profiles`, `fleet_key` PK ≈ `fleets` (the fleet's id within a cluster: a profile is not of one cluster) |
+| `run_profiles` | The execution profiles: an SSH privilege or a Kubernetes identity a run may use. | `run_profile_id` PK (text: the id the console gives a profile; the built-in ones are fixed), `position` (its place in the list), `name`, `kind` (`ssh` or `kubernetes`), `privilege`, `namespace`, `service_account`, `is_built_in`, `description`, `is_limited` (it reaches the fleets of `run_profile_limits` alone, and nothing with none there; false is every fleet) |
+| `run_profile_limits` | The fleets a limited profile may run on, each with its cluster. | `run_profile_id` PK FK → `run_profiles`, `cluster_id` PK ≈ `clusters` (empty for a fleet that could be given no cluster, which reaches nothing), `fleet_key` PK ≈ `fleets` (the fleet's id within that cluster) |
+| `run_profile_fleets` | A profile's fleets as a replica of the release before reads and writes them during a rolling update; the limit is `run_profile_limits`. | `run_profile_id` PK FK → `run_profiles`, `fleet_key` PK (text: a fleet's id within a cluster, or `cluster/fleet` for a limit this release saved) |
 | `variables` | The variables scripts read, each on one fleet or on one host. | `variable_id` PK, `scope` (`fleet` or `host`), `fleet_id` FK? → `fleets` ↗, `host_id` FK? → `hosts` ↗, `name`, `value` (none where a fleet only marks the name sensitive, and none where the value is sensitive; an empty text is a value), `is_sensitive`, `updated_by` (who set the value: the person a save was made for, or who asked for the approved change that set it; empty when no one is said), `updated_at`, `value_digest` (a sensitive value's keyed digest, `hidden:` and 24 hex digits, which its Secret keeps the value under; never with a value beside it) |
 | `variable_changes` | A change to one fleet's variables that waits for a second person, or waited: who asked, why, its state and who decided. | `variable_change_id` PK, `reason`, `state`, `requested_by`, `requested_at`, `change_number` (the number people know it by; unique), `cluster_id` ≈ `clusters`, `fleet_key` ≈ `fleets` (the fleet, as a run names it), `fleet_name` (the fleet's name at the time), `requested_by_user`, `changed` (text array: what it changes, as the list shows it), `note` (what could not be weighed: Sherlock was off, or failed), `decided_by`, `decided_by_user`, `decided_at`, `comment` (the reason given with a rejection) |
 | `variable_change_items` | Each thing a change alters, before and after. | `variable_change_id` PK FK → `variable_changes`, `position` PK, `kind` (`value`, `node_value`, `ceiling`, `sensitive`, `reboot_minutes` or `node_reboot_minutes`), `node` (the node, by its name, for a node's own value), `name`, `old_value` (none: not set before, or sensitive), `new_value` (none: unset by the change, or sensitive), `old_digest` (a sensitive value before: its keyed digest), `new_digest` (a sensitive value after: its keyed digest; what a waiting change would set is in the Secret until it is decided) |
@@ -165,6 +168,10 @@ Scripts, the variables they read, and their runs. A script's text is versioned a
 | `script_run_outputs` | The whole output of each node of a run, masked as its tail is: its newest 64 KiB, written when the node's part ends. | `script_run_host_id` PK FK → `script_run_hosts`, `output` (never a secret parameter's or a sensitive variable's value: they are blanked as the script writes them, and a value made sensitive later is blanked here too), `is_cut` (what came before the newest 64 KiB was not kept) |
 
 A script and a group are known by their names, which are unique; a version by `(script_id, version_number)`, unique too. A profile keeps the console's id. A variable change is known by `change_number` and a run by `run_number`, both unique; a request by `request_number`, unique, numbered apart from the runs. `(script_run_id, host_name)` and `(script_run_id, fleet_key)` are unique, and so are `(fleet_id, name)` and `(host_id, name)` in `variables`, where a check holds a variable to exactly one of the two.
+
+**A profile's limit names each fleet with its cluster** (owner-56), because a fleet's id is unique only within one. `is_limited` says whether there is a limit, never the number of its rows: no row is no fleet. The limit has no key to a fleet or a cluster, so it keeps what it names when that is removed, and reaches nothing there. The step `run_profile_limits` gave each fleet of a limit of before (an id alone, in `run_profile_fleets`) every cluster that had a selector or list fleet of that id; one that none had keeps its row, with no cluster.
+
+**`run_profile_fleets` is kept for a replica of the release before** during a rolling update. No row there means every fleet to it, so a limited profile always has one. The limits of before stay there as they were. One this release saves is written as `cluster/fleet`, which is no fleet's id, so that replica refuses to use the profile rather than take it for another cluster's fleet (`/` alone for a limit with no fleet). The trigger `run_profile_fleets_changed` takes over what such a replica saves when its transaction ends. A fleet that is already in the limit, under either name, keeps its clusters and gains none; a new one is given its clusters as the step did; one taken out leaves the limit; and a save that would lift a limit fails, with the reason. A step of a later release drops the trigger, its two functions and the table.
 
 A node's own values are the node's, whatever fleets it is in; a fleet's are the fleet's, All nodes' those of the cluster's fleet of kind `all`. A run takes its own value first, then the host's, then its fleets', and the view `script_run_host_values` gives each host's actual values in that order. The value of a secret parameter is in memory for its run and in no row.
 
@@ -393,7 +400,7 @@ Two tables are the database's own and belong to no domain: the steps applied, an
 
 ## Every foreign key
 
-The 120 foreign keys of the schema, by the table that holds them. `CASCADE`: the row goes with the row it points at. `SET NULL`: the key is emptied and the row stays. `RESTRICT`: the row pointed at cannot be deleted while it is pointed at.
+The 121 foreign keys of the schema, by the table that holds them. `CASCADE`: the row goes with the row it points at. `SET NULL`: the key is emptied and the row stays. `RESTRICT`: the row pointed at cannot be deleted while it is pointed at.
 
 | From | Columns | To | On delete |
 | --- | --- | --- | --- |
@@ -420,6 +427,7 @@ The 120 foreign keys of the schema, by the table that holds them. `CASCADE`: the
 | `script_version_kube_actions` | `script_version_id` | `script_versions` (`script_version_id`) | `CASCADE` |
 | `script_version_findings` | `script_version_id` | `script_versions` (`script_version_id`) | `CASCADE` |
 | `script_version_actions` | `script_version_id` | `script_versions` (`script_version_id`) | `CASCADE` |
+| `run_profile_limits` | `run_profile_id` | `run_profiles` (`run_profile_id`) | `CASCADE` |
 | `run_profile_fleets` | `run_profile_id` | `run_profiles` (`run_profile_id`) | `CASCADE` |
 | `variables` | `fleet_id` | `fleets` (`fleet_id`) | `CASCADE` |
 | `variables` | `host_id` | `hosts` (`host_id`) | `CASCADE` |

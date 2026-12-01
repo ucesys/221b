@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -69,23 +70,107 @@ func (s *Server) getAutomationProfiles(w http.ResponseWriter, r *http.Request) {
 	for _, c := range list {
 		out = append(out, row{RunProfile: c, Runs: count[c.ID]})
 	}
-	answerJSON(w, r, map[string]any{"profiles": out})
+	answerJSON(w, r, map[string]any{"profiles": out, "clusters": s.profileClusters()})
+}
+
+// profileCluster is a cluster and its fleets, which a run profile can be
+// limited to (owner-56).
+type profileCluster struct {
+	ID     string         `json:"id"`
+	Name   string         `json:"name"`
+	Fleets []profileFleet `json:"fleets"`
+}
+
+type profileFleet struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// profileClusters are the clusters there are, each with its fleets.
+func (s *Server) profileClusters() []profileCluster {
+	var out []profileCluster
+	if s.opts.Clusters != nil {
+		for _, c := range s.opts.Clusters.List() {
+			out = append(out, profileCluster{ID: c.ID, Name: c.Name})
+		}
+	} else {
+		out = append(out, profileCluster{ID: clusters.LocalID, Name: clusters.LocalID})
+	}
+	for i := range out {
+		out[i].Fleets = []profileFleet{}
+		if s.opts.Settings != nil {
+			for _, f := range s.opts.Settings.Current().Fleets[out[i].ID] {
+				out[i].Fleets = append(out[i].Fleets, profileFleet{ID: f.ID, Name: f.Name})
+			}
+		}
+	}
+	return out
+}
+
+// limitRefused says why a run profile is not saved with the limit it has,
+// or "". A fleet that is new to the limit is one there is; one the profile
+// has already stays, though its fleet or its cluster was removed: taking
+// it out for the person could leave the limit empty.
+func (s *Server) limitRefused(ctx context.Context, in automation.RunProfile) (string, error) {
+	switch {
+	case !in.Limited && len(in.Fleets) > 0:
+		return "a run profile that names fleets is limited to them", nil
+	case in.Limited && len(in.Fleets) == 0:
+		return "Pick at least one fleet, or every fleet.", nil
+	}
+	was, _, err := s.opts.AutomationStore.Profile(ctx, in.ID)
+	if err != nil {
+		return "", err
+	}
+	there := s.profileClusters()
+	for _, f := range in.Fleets {
+		if !slices.Contains(was.Fleets, f) && !slices.ContainsFunc(there, func(c profileCluster) bool {
+			return c.ID == f.Cluster && slices.ContainsFunc(c.Fleets, func(x profileFleet) bool { return x.ID == f.Fleet })
+		}) {
+			return fmt.Sprintf("there is no fleet %q on a cluster %q: open the page again and pick the fleets", f.Fleet, f.Cluster), nil
+		}
+	}
+	return "", nil
 }
 
 func (s *Server) putAutomationProfile(w http.ResponseWriter, r *http.Request) {
 	if !s.automationReady(w, r) {
 		return
 	}
-	var in automation.RunProfile
-	if !decodeAutomation(w, r, &in) {
+	var req struct {
+		automation.RunProfile
+		// Limited must be said: no fleets and not a word about a limit is
+		// how a page of the release before says every fleet, also where it
+		// could not read the limit (owner-56).
+		Limited *bool `json:"limited"`
+		// Lift says the person chose every fleet for a profile their page
+		// showed as limited.
+		Lift bool `json:"lift"`
+	}
+	if !decodeAutomation(w, r, &req) {
 		return
 	}
+	in := req.RunProfile
 	in.ID = r.PathValue("id")
-	if err := s.opts.AutomationStore.SetProfile(r.Context(), in); err != nil {
+	if req.Limited == nil {
+		jsonError(w, http.StatusBadRequest, "The request does not say whether the run profile is limited to fleets: the page is from another release of the console. Reload it and save again.")
+		return
+	}
+	in.Limited = *req.Limited
+	why, err := s.limitRefused(r.Context(), in)
+	if err == nil && why != "" {
+		jsonError(w, http.StatusBadRequest, why)
+		return
+	}
+	if err == nil {
+		err = s.opts.AutomationStore.SetProfile(r.Context(), in, req.Lift)
+	}
+	if err != nil {
+		s.recordAutomation(r, audit.ActionAutomationConfig, "", in.ID, audit.OutcomeFailed, "run profile not saved: "+err.Error())
 		jsonError(w, automationStatus(err), err.Error())
 		return
 	}
-	s.recordAutomation(r, audit.ActionAutomationConfig, "", in.ID, audit.OutcomeOK, in.Kind+" run profile saved")
+	s.recordAutomation(r, audit.ActionAutomationConfig, "", in.ID, audit.OutcomeOK, in.Kind+" run profile saved, for "+in.Limit())
 	answerJSON(w, r, in)
 }
 

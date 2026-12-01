@@ -1,9 +1,13 @@
 package automation
 
 import (
+	"bytes"
+	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -29,9 +33,42 @@ var (
 	dnsNameRE   = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$`)
 )
 
-// RunProfile supplies a script's privilege (Configurations page): over
-// SSH for nodes, or as a service account on a cluster. Fleets says which
-// fleets it reaches.
+// FleetRef names one cluster's fleet (owner-56): a fleet's id is made from
+// its name and is unique only within its cluster. With no cluster it is a
+// name that could not be given one, and no fleet's.
+type FleetRef struct {
+	Cluster string `json:"cluster"`
+	Fleet   string `json:"fleet"`
+}
+
+// UnmarshalJSON reads a fleet, and the bare fleet id a profile's limit was
+// before owner-56 (a backup of then): a fleet of no cluster, so it reaches
+// nothing until it is given the clusters it meant.
+func (f *FleetRef) UnmarshalJSON(b []byte) error {
+	var id string
+	if json.Unmarshal(b, &id) == nil {
+		*f = FleetRef{Fleet: id}
+		return nil
+	}
+	type plain FleetRef
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	return dec.Decode((*plain)(f))
+}
+
+func (f FleetRef) String() string {
+	if f.Cluster == "" {
+		return f.Fleet + " (of no cluster)"
+	}
+	return f.Fleet + " of " + f.Cluster
+}
+
+func compareRefs(a, b FleetRef) int {
+	return cmp.Or(cmp.Compare(a.Cluster, b.Cluster), cmp.Compare(a.Fleet, b.Fleet))
+}
+
+// RunProfile supplies a script's privilege (the Run profiles page): over
+// SSH for nodes, or as a service account on a cluster.
 type RunProfile struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -43,8 +80,12 @@ type RunProfile struct {
 	// identity; empty is the person who starts the run.
 	Namespace      string `json:"namespace,omitempty"`
 	ServiceAccount string `json:"serviceAccount,omitempty"`
-	// Fleets are the fleets it reaches; none is every fleet.
-	Fleets []string `json:"fleets,omitempty"`
+	// Limited says it reaches Fleets and no other fleet, so that a limit
+	// with no fleet left reaches nothing. A profile with Fleets is limited
+	// whatever this says (EveryFleet): what a backup of before owner-56
+	// holds has only the fleets.
+	Limited bool       `json:"limited,omitempty"`
+	Fleets  []FleetRef `json:"fleets,omitempty"`
 	// Builtin says it comes with the console.
 	Builtin bool `json:"builtin,omitempty"`
 }
@@ -87,8 +128,24 @@ func (c *RunProfile) Validate() error {
 	default:
 		return fmt.Errorf("%w: a run profile is ssh or kubernetes", ErrInvalid)
 	}
-	sort.Strings(c.Fleets)
+	for _, f := range c.Fleets {
+		if f.Fleet == "" || len(f.Fleet) > 253 || len(f.Cluster) > 253 {
+			return fmt.Errorf("%w: a run profile's fleet is named by its cluster and its id", ErrInvalid)
+		}
+	}
+	c.settle()
 	return nil
+}
+
+// settle puts the fleets in order, each once, and says limited of a
+// profile that has any.
+func (c *RunProfile) settle() {
+	c.Limited = !c.EveryFleet()
+	slices.SortFunc(c.Fleets, compareRefs)
+	c.Fleets = slices.Compact(c.Fleets)
+	if len(c.Fleets) == 0 {
+		c.Fleets = nil
+	}
 }
 
 // Identity is the Kubernetes identity it names, namespace/name, or "".
@@ -106,20 +163,59 @@ const (
 	fleetCluster  = "_cluster"
 )
 
-// Reaches says whether it may be used on a fleet.
-func (c RunProfile) Reaches(fleet string) bool {
-	if len(c.Fleets) == 0 {
+// EveryFleet says it has no limit: it reaches every fleet of every
+// cluster. Nothing else may take an empty list of fleets for that.
+func (c RunProfile) EveryFleet() bool { return !c.Limited && len(c.Fleets) == 0 }
+
+// Reaches says whether it may be used on a cluster's fleet.
+func (c RunProfile) Reaches(cluster, fleet string) bool {
+	if c.EveryFleet() {
 		return true
 	}
-	if fleet == fleetAllNodes || fleet == fleetCluster {
+	if cluster == "" || fleet == fleetAllNodes || fleet == fleetCluster {
 		return false
 	}
+	return slices.Contains(c.Fleets, FleetRef{Cluster: cluster, Fleet: fleet})
+}
+
+// Limit is what it reaches, in words.
+func (c RunProfile) Limit() string {
+	if c.EveryFleet() {
+		return "every fleet"
+	}
+	if len(c.Fleets) == 0 {
+		return "no fleet"
+	}
+	out := make([]string, len(c.Fleets))
+	for i, f := range c.Fleets {
+		out[i] = f.String()
+	}
+	return strings.Join(out, ", ")
+}
+
+// Carry gives each fleet of no cluster the clusters that have it, as a
+// limit of before owner-56 (a fleet's id alone, whatever the cluster)
+// reached them, and returns the ids none has: those stay as they are, and
+// reach nothing. It never takes the last fleet out.
+func (c *RunProfile) Carry(clustersWith func(fleet string) []string) (left []string) {
+	was := !c.EveryFleet()
+	var out []FleetRef
 	for _, f := range c.Fleets {
-		if f == fleet {
-			return true
+		if f.Cluster != "" {
+			out = append(out, f)
+			continue
+		}
+		in := clustersWith(f.Fleet)
+		if len(in) == 0 {
+			out, left = append(out, f), append(left, f.Fleet)
+		}
+		for _, cluster := range in {
+			out = append(out, FleetRef{Cluster: cluster, Fleet: f.Fleet})
 		}
 	}
-	return false
+	c.Limited, c.Fleets = was, out
+	c.settle()
+	return left
 }
 
 // Configs lists the configurations, the built-in ones first.
@@ -127,6 +223,9 @@ func (st *Store) Profiles(ctx context.Context) ([]RunProfile, error) {
 	var rec []RunProfile
 	if _, err := st.load(ctx, ProfilesKey, &rec); err != nil {
 		return nil, err
+	}
+	for i := range rec {
+		rec[i].settle()
 	}
 	sort.Slice(rec, func(i, j int) bool { return rec[i].ID < rec[j].ID })
 	return append(builtinProfiles(), rec...), nil
@@ -146,25 +245,62 @@ func (st *Store) Profile(ctx context.Context, id string) (RunProfile, bool, erro
 	return RunProfile{}, false, nil
 }
 
-// SetProfile adds or replaces a configuration.
-func (st *Store) SetProfile(ctx context.Context, c RunProfile) error {
+// SetProfile adds or replaces a run profile. A profile limited to fleets
+// is refused (ErrLimited) as one that reaches every fleet, unless lift
+// says to lift its limit: a page opened before the profile was limited
+// lifts nothing.
+func (st *Store) SetProfile(ctx context.Context, c RunProfile, lift bool) error {
+	_, err := st.setProfile(ctx, c, func(was RunProfile) (bool, error) {
+		if lift {
+			return false, nil
+		}
+		return false, fmt.Errorf("%w: %s is limited to fleets (%s), and this save would let it reach every fleet; open it again, and choose every fleet there if that is meant", ErrLimited, was.Name, was.Limit())
+	})
+	return err
+}
+
+// RestoreProfile adds or replaces a run profile by a backup's. It lifts no
+// limit: a profile that is limited to fleets here and reaches every fleet
+// in the backup keeps the limit it has here, and kept says so.
+func (st *Store) RestoreProfile(ctx context.Context, c RunProfile) (kept bool, err error) {
+	return st.setProfile(ctx, c, func(RunProfile) (bool, error) { return true, nil })
+}
+
+// setProfile adds or replaces a run profile. When that would lift the
+// limit of the profile as it is now, lifts says whether to keep the limit
+// instead, or refuses.
+func (st *Store) setProfile(ctx context.Context, c RunProfile, lifts func(was RunProfile) (keep bool, err error)) (kept bool, err error) {
+	c.Fleets = slices.Clone(c.Fleets)
 	if err := c.Validate(); err != nil {
-		return err
+		return false, err
 	}
 	c.Builtin = false
-	return change(ctx, st, ProfilesKey, maxProfilesBytes, func(rec *[]RunProfile) error {
-		for i := range *rec {
-			if (*rec)[i].ID == c.ID {
-				(*rec)[i] = c
-				return nil
+	err = change(ctx, st, ProfilesKey, maxProfilesBytes, func(rec *[]RunProfile) error {
+		next := c
+		kept = false
+		for i, was := range *rec {
+			if was.ID != c.ID {
+				continue
 			}
+			if !was.EveryFleet() && next.EveryFleet() {
+				keep, err := lifts(was)
+				if err != nil {
+					return err
+				}
+				if keep {
+					next.Limited, next.Fleets, kept = true, slices.Clone(was.Fleets), true
+				}
+			}
+			(*rec)[i] = next
+			return nil
 		}
 		if len(*rec) >= maxProfiles {
 			return fmt.Errorf("%w: at most %d run profiles", ErrFull, maxProfiles)
 		}
-		*rec = append(*rec, c)
+		*rec = append(*rec, next)
 		return nil
 	})
+	return kept && err == nil, err
 }
 
 // DeleteProfile removes a configuration; runs that used it keep its name.
@@ -180,11 +316,12 @@ func (st *Store) DeleteProfile(ctx context.Context, id string) error {
 	})
 }
 
-// ForRun picks and checks the configuration of a run: the one asked for,
-// or the built-in that fits. A dry run always uses read-only. A run is
-// refused when the configuration gives less than the script declares, or
-// more than the fleet allows.
-func ForRun(list []RunProfile, id string, h Header, dryRun bool, fleet string, fp FleetVariables) (RunProfile, error) {
+// ForRun picks and checks the run profile of a run on a cluster's fleet:
+// the one asked for, or the built-in that fits. A dry run on nodes always
+// uses read-only. A run on nodes is refused when the profile gives less
+// than the script declares, or more than the fleet allows; any run, when
+// the profile is limited to fleets and this is not one of them.
+func ForRun(list []RunProfile, id string, h Header, dryRun bool, cluster, fleet string, fp FleetVariables) (RunProfile, error) {
 	find := func(id string) (RunProfile, bool) {
 		for _, c := range list {
 			if c.ID == id {
@@ -204,8 +341,8 @@ func ForRun(list []RunProfile, id string, h Header, dryRun bool, fleet string, f
 		if c.Kind != ProfileKubernetes {
 			return c, fmt.Errorf("%w: %s reaches nodes, and this script targets the cluster", ErrInvalid, c.Name)
 		}
-		if !c.Reaches(fleet) {
-			return c, fmt.Errorf("%w: %s is limited to fleets %s; a script on the whole cluster needs a run profile that reaches every fleet", ErrInvalid, c.Name, strings.Join(c.Fleets, ", "))
+		if !c.Reaches(cluster, fleet) {
+			return c, fmt.Errorf("%w: %s is limited to fleets (%s); a script on the whole cluster needs a run profile that reaches every fleet", ErrInvalid, c.Name, c.Limit())
 		}
 		return c, nil
 	}
@@ -226,11 +363,11 @@ func ForRun(list []RunProfile, id string, h Header, dryRun bool, fleet string, f
 	if c.Kind != ProfileSSH {
 		return c, fmt.Errorf("%w: %s is for the cluster, and this script targets nodes", ErrInvalid, c.Name)
 	}
-	if !c.Reaches(fleet) {
+	if !c.Reaches(cluster, fleet) {
 		if fleet == fleetAllNodes {
-			return c, fmt.Errorf("%w: %s is limited to fleets %s; a run on all nodes needs a run profile that reaches every fleet", ErrInvalid, c.Name, strings.Join(c.Fleets, ", "))
+			return c, fmt.Errorf("%w: %s is limited to fleets (%s); a run on all nodes needs a run profile that reaches every fleet", ErrInvalid, c.Name, c.Limit())
 		}
-		return c, fmt.Errorf("%w: %s does not reach fleet %s", ErrInvalid, c.Name, fleet)
+		return c, fmt.Errorf("%w: %s does not reach fleet %s: it is limited to fleets (%s)", ErrInvalid, c.Name, FleetRef{Cluster: cluster, Fleet: fleet}, c.Limit())
 	}
 	if h.Privilege == PrivilegeElevated && c.Privilege != PrivilegeElevated {
 		return c, fmt.Errorf("%w: the script declares privilege elevated, and %s gives only %s", ErrInvalid, c.Name, PrivilegeName(c.Privilege))

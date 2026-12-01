@@ -319,31 +319,31 @@ func TestHooksRunAroundEachNodeAndAFailureLeavesItCordoned(t *testing.T) {
 }
 
 func TestARunIsRefusedAConfigurationThatGivesTooLittleOrTooMuch(t *testing.T) {
-	list := append(builtinProfiles(), RunProfile{ID: "web-root", Name: "web-root", Kind: ProfileSSH, Privilege: PrivilegeElevated, Fleets: []string{"web"}})
+	list := append(builtinProfiles(), RunProfile{ID: "web-root", Name: "web-root", Kind: ProfileSSH, Privilege: PrivilegeElevated, Fleets: []FleetRef{{"c1", "web"}}})
 	full, none := Header{Privilege: PrivilegeElevated}, Header{Privilege: PrivilegeNobody}
 	elevated := FleetVariables{Ceiling: PrivilegeElevated}
-	if c, err := ForRun(list, "", full, false, "web", elevated); err != nil || c.ID != ProfileSSHPaired {
+	if c, err := ForRun(list, "", full, false, "c1", "web", elevated); err != nil || c.ID != ProfileSSHPaired {
 		t.Fatalf("%+v, %v", c, err)
 	}
-	if c, err := ForRun(list, "", none, false, "web", elevated); err != nil || c.ID != ProfileNobody {
+	if c, err := ForRun(list, "", none, false, "c1", "web", elevated); err != nil || c.ID != ProfileNobody {
 		t.Fatalf("%+v, %v", c, err)
 	}
-	if c, err := ForRun(list, ProfileSSHPaired, full, true, "web", elevated); err != nil || c.ID != ProfileNobody {
+	if c, err := ForRun(list, ProfileSSHPaired, full, true, "c1", "web", elevated); err != nil || c.ID != ProfileNobody {
 		t.Fatalf("a dry run must be read-only: %+v, %v", c, err)
 	}
-	if _, err := ForRun(list, ProfileNobody, full, false, "web", elevated); err == nil {
+	if _, err := ForRun(list, ProfileNobody, full, false, "c1", "web", elevated); err == nil {
 		t.Fatal("read-only ran a full script")
 	}
-	if _, err := ForRun(list, "", full, false, "web", FleetVariables{Ceiling: PrivilegeNobody}); err == nil {
+	if _, err := ForRun(list, "", full, false, "c1", "web", FleetVariables{Ceiling: PrivilegeNobody}); err == nil {
 		t.Fatal("full ran on a fleet that caps at none")
 	}
-	if _, err := ForRun(list, "", full, false, "web", FleetVariables{}); err == nil {
+	if _, err := ForRun(list, "", full, false, "c1", "web", FleetVariables{}); err == nil {
 		t.Fatal("full ran on a fleet with no ceiling, which is nobody")
 	}
-	if _, err := ForRun(list, "web-root", full, false, "db", elevated); err == nil {
+	if _, err := ForRun(list, "web-root", full, false, "c1", "db", elevated); err == nil {
 		t.Fatal("a configuration reached a fleet it does not name")
 	}
-	if _, err := ForRun(list, ProfileLoginUser, full, false, "web", elevated); err == nil {
+	if _, err := ForRun(list, ProfileLoginUser, full, false, "c1", "web", elevated); err == nil {
 		t.Fatal("a Kubernetes configuration ran a node script")
 	}
 }
@@ -352,21 +352,21 @@ func TestARunIsRefusedAConfigurationThatGivesTooLittleOrTooMuch(t *testing.T) {
 // node, or a script on the whole cluster, needs one that reaches them all.
 func TestAProfileLimitedToFleetsDoesNotReachTheWholeCluster(t *testing.T) {
 	list := append(builtinProfiles(),
-		RunProfile{ID: "web-root", Name: "web-root", Kind: ProfileSSH, Privilege: PrivilegeElevated, Fleets: []string{"web"}},
-		RunProfile{ID: "web-sa", Name: "web-sa", Kind: ProfileKubernetes, Namespace: "ops", ServiceAccount: "deployer", Fleets: []string{"web"}},
+		RunProfile{ID: "web-root", Name: "web-root", Kind: ProfileSSH, Privilege: PrivilegeElevated, Fleets: []FleetRef{{"c1", "web"}}},
+		RunProfile{ID: "web-sa", Name: "web-sa", Kind: ProfileKubernetes, Namespace: "ops", ServiceAccount: "deployer", Fleets: []FleetRef{{"c1", "web"}}},
 		RunProfile{ID: "any-sa", Name: "any-sa", Kind: ProfileKubernetes, Namespace: "ops", ServiceAccount: "deployer"})
 	full, kube := Header{Privilege: PrivilegeElevated}, Header{Privilege: PrivilegeNobody, Target: TargetKubernetes}
 	elevated := FleetVariables{Ceiling: PrivilegeElevated}
-	if _, err := ForRun(list, "web-root", full, false, "_all", elevated); err == nil || !strings.Contains(err.Error(), "all nodes") {
+	if _, err := ForRun(list, "web-root", full, false, "c1", "_all", elevated); err == nil || !strings.Contains(err.Error(), "all nodes") {
 		t.Fatalf("a profile limited to web ran on all nodes: %v", err)
 	}
-	if _, err := ForRun(list, "web-sa", kube, false, "_cluster", FleetVariables{}); err == nil || !strings.Contains(err.Error(), "whole cluster") {
+	if _, err := ForRun(list, "web-sa", kube, false, "c1", "_cluster", FleetVariables{}); err == nil || !strings.Contains(err.Error(), "whole cluster") {
 		t.Fatalf("a Kubernetes profile limited to web ran on the cluster: %v", err)
 	}
-	if c, err := ForRun(list, "any-sa", kube, false, "_cluster", FleetVariables{}); err != nil || c.ID != "any-sa" {
+	if c, err := ForRun(list, "any-sa", kube, false, "c1", "_cluster", FleetVariables{}); err != nil || c.ID != "any-sa" {
 		t.Fatalf("%+v, %v", c, err)
 	}
-	if c, err := ForRun(list, "", kube, false, "_cluster", FleetVariables{}); err != nil || c.ID != ProfileLoginUser {
+	if c, err := ForRun(list, "", kube, false, "c1", "_cluster", FleetVariables{}); err != nil || c.ID != ProfileLoginUser {
 		t.Fatalf("%+v, %v", c, err)
 	}
 }

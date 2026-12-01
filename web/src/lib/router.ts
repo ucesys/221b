@@ -9,7 +9,7 @@
 import { useSyncExternalStore } from 'react'
 import { dict } from './dict'
 
-export type Tab = 'nodes' | 'fleets' | 'scripts' | 'run-history' | 'variables' | 'run-profiles' | 'namespaces' | 'pods' | 'helm' | 'alerts' | 'services' | 'networks' | 'storage' | 'access' | 'policies'
+export type Tab = 'nodes' | 'fleets' | 'scripts' | 'run-history' | 'variables' | 'namespaces' | 'pods' | 'helm' | 'alerts' | 'services' | 'networks' | 'storage' | 'access' | 'policies'
 
 export const TABS: { id: Tab; label: string; tip: string }[] = [
   {
@@ -37,11 +37,6 @@ export const TABS: { id: Tab; label: string; tip: string }[] = [
     id: 'variables',
     label: 'Variables',
     tip: 'Values the scripts read on this cluster’s fleets and nodes, and each fleet’s privilege ceiling',
-  },
-  {
-    id: 'run-profiles',
-    label: 'Run profiles',
-    tip: 'Who a script runs as, with what privilege, and on which fleets',
   },
   {
     id: 'run-history',
@@ -96,7 +91,7 @@ export type Area = 'kubernetes' | 'automation' | 'aiops'
 
 /** Whether a tab is Automation's alone; Nodes is in both areas. */
 export function isAutomationTab(tab: Tab | null): boolean {
-  return tab === 'scripts' || tab === 'run-history' || tab === 'variables' || tab === 'run-profiles'
+  return tab === 'scripts' || tab === 'run-history' || tab === 'variables'
 }
 
 /** The connection of the cluster the console was started against. */
@@ -134,7 +129,6 @@ function decodeSeg(seg: string): string {
 const RENAMED = dict<Tab>({
   executions: 'run-history',
   parameters: 'variables',
-  configurations: 'run-profiles',
 })
 
 export function parseHash(hash: string): Route {
@@ -164,7 +158,7 @@ export function parseHash(hash: string): Route {
       path: [],
       params: new URLSearchParams(query),
     }
-  // The Administration area (RB-41, CU-18): #/admin/auth/<roles, permissions or users>, #/admin/ai/<page>,
+  // The Administration area (RB-41, CU-18): #/admin/auth/<roles, permissions, users or run-profiles>, #/admin/ai/<page>,
   // #/admin/credentials, #/admin/settings/<page>, #/admin/logs, #/admin/toolbox and #/admin/backup.
   // Roles and Permissions describe a cluster, so they take the cluster prefix; the rest belong to the console.
   // The addresses of before lead to the same pages (adminPath).
@@ -306,6 +300,16 @@ export function parseHash(hash: string): Route {
       params: new URLSearchParams(query),
     }
   }
+  // Run profiles moved from Automation to Administration › Auth
+  // (owner-56): its old addresses open it there.
+  if (first === 'run-profiles' || first === 'configurations')
+    return {
+      cluster,
+      view: 'admin',
+      tab: FIRST_TAB,
+      path: adminPath(['run-profiles']),
+      params: new URLSearchParams(query),
+    }
   // The Automation pages' earlier names still open them.
   const was = RENAMED[first]
   if (was)
@@ -356,7 +360,7 @@ export function clusterHref(cluster: string, tab: Tab, path: string[] = [], para
 
 /**
  * The tabs of the Administration area, in order (RB-41; CU-18, 0.12.1):
- * Auth (Roles, Permissions, Users), AI (the agents' pages and AIOps'),
+ * Auth (Roles, Permissions, Users, Run profiles), AI (the agents' pages and AIOps'),
  * Credentials, Settings, Logs, Toolbox and Backup. Approvals moved to
  * AIOps › Inbox (CS-06).
  */
@@ -365,9 +369,9 @@ export type AdminPage = 'auth' | 'ai' | 'credentials' | 'settings' | 'logs' | 't
 export const ADMIN_PAGES: AdminPage[] = ['auth', 'ai', 'credentials', 'settings', 'logs', 'toolbox', 'backup']
 
 /** Administration › Auth's pages, in order. */
-export type AuthPage = 'roles' | 'permissions' | 'users'
+export type AuthPage = 'roles' | 'permissions' | 'users' | 'run-profiles'
 
-export const AUTH_PAGES: AuthPage[] = ['roles', 'permissions', 'users']
+export const AUTH_PAGES: AuthPage[] = ['roles', 'permissions', 'users', 'run-profiles']
 
 /** Administration › AI's pages, in order: the group Agents, then the group AIOps (CU-18). */
 export type AIPage = 'providers' | 'agents' | 'limits' | 'knowledge' | 'sla' | 'issues' | 'cases' | 'jobs'
