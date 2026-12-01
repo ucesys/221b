@@ -212,6 +212,7 @@ The objects that are not the chart's (connections, accounts, Sherlock's key, ses
   - **A save can be refused, with the fields named.** It is when a masked value would be kept but no longer masked in the same way: the name beside it or the flag before it changed, an entry of its list moved, or a credential that hides it is gone. Type the value, or leave what it is masked for. The same goes for adding a parameter, or `--set` in Watson, that changes what is beside one.
   - **The card of a saved command with masked parameters** shows their placeholders, and the command's name as `--command NAME`. During the rolling update, a card of an older replica still shows them.
 - **The console's address in notifications has no user or password** (check-18, WC-15). One saved as `https://user:password@…` (Administration › Settings › Watson › Notifications) is now used without them, and they are taken out of the database as the new release starts (the audit log says *saved without the user or password it had*). Its links then no longer sign anyone in by themselves. **Change that password**: notifications and emails already sent, earlier backups (the console's and the database's) and older audit records can still have it. A replica of the older release still sends it until the update is done.
+- **Adding a Mycroft source under a removed one's id reads all of it again** (check-17, KN-03), and Mycroft is given all of it, within its job's budget. Nothing is read again because of the upgrade: to change a source without that, edit it.
 
 ## 0.13.2 (2026-11-25)
 

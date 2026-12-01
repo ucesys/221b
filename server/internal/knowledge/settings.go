@@ -673,6 +673,9 @@ func (s *Service) SaveSourceWith(ctx context.Context, c Caller, x Source, ch Cre
 		s.audit(audit.Event{Action: ActionIndexSettings, Who: c.who(), Target: x.ID, Outcome: audit.OutcomeOK, From: c.From,
 			Detail: fmt.Sprintf("%s, added: trust %s; about %s; %s", saved.Name, saved.trustLevel(), aboutWords(saved), map[bool]string{true: "kept to the versions the clusters run", false: "every version"}[saved.FollowsClusters])})
 	}
+	if create {
+		s.forgetStatus(ctx, x.ID)
+	}
 	s.sourceSaved(ctx, c, x, create, !renamedOnly)
 	return saved, nil
 }
@@ -732,8 +735,28 @@ func (s *Service) firstRead(ctx context.Context, c Caller, x Source) {
 // background (tests).
 func (s *Service) Wait() { s.bg.Wait() }
 
+// forgetStatus forgets how the last read of a removed source of this id
+// went.
+func (s *Service) forgetStatus(ctx context.Context, id string) {
+	if st, err := s.Status(ctx); err == nil {
+		if _, ok := st.Sources[id]; !ok {
+			return
+		}
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if _, err := update(ctx, s.kv, StatusKey, s.limits.StatusBytes, nil, func(st *Status) error {
+		delete(st.Sources, id)
+		return nil
+	}); err != nil {
+		s.o.Logger.Warn("a new source shows when a removed one of its id was read, until it is read itself", "source", id, "err", err)
+	}
+}
+
 // RemoveSource removes a source and its credential. Its pages stay, and
-// grow stale; its excerpts leave the index at the next sync.
+// grow stale; its excerpts leave the index at the next sync. The manifest
+// keeps its items, for the pages' dates: one added under its id later is
+// read as new (Source.former).
 func (s *Service) RemoveSource(ctx context.Context, c Caller, id string) error {
 	if !c.SuperAdmin {
 		return wrapf(ErrDenied, "only a SuperAdmin changes Mycroft's sources")

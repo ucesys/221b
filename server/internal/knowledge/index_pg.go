@@ -126,6 +126,10 @@ func docsOf(files map[string]File, m *Manifest, sources map[string]Source) []ind
 			if json.Unmarshal(f.Body, &e) != nil || len(e.Chunks) == 0 || e.Source == "" {
 				continue
 			}
+			// Not yet read since its source was added again (check-17).
+			if st := m.Items[e.Key]; st != nil && sources[e.Source].former(st.LastSeen) {
+				continue
+			}
 			d := indexDoc{path: f.Path, kind: "excerpt", source: e.Source, itemKey: e.Key, title: e.Title, heading: e.Heading, version: e.Version, url: e.URL, date: e.Date, passages: e.Chunks}
 			// Its tags (KN-56): a change of its source's settings indexes
 			// it again.

@@ -171,6 +171,12 @@ type SyncRequest struct {
 	Spend func(Completion) error
 }
 
+// former says that something was read at a time before the source was
+// added: of one of the same id, removed since. Adding a source is how a
+// person starts over, or uses the id for other documents, whose ids and
+// versions can be the same (check-17).
+func (x Source) former(at time.Time) bool { return !at.IsZero() && at.Before(x.Added) }
+
 // Sync reads every source and has Mycroft draft the pages: full reads
 // every item, otherwise only Confluence's pages edited since the last
 // read and the other sources' changed items. It runs on the leader only.
@@ -277,13 +283,23 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 		}
 		// A source that could not be read keeps its last read, so the next
 		// read of the changes starts from there.
-		ss := SourceStatus{LastRead: prev.Sources[x.ID].LastRead, LastFull: prev.Sources[x.ID].LastFull}
+		last := prev.Sources[x.ID]
+		if x.former(last.LastRead) {
+			last = SourceStatus{}
+		}
+		ss := SourceStatus{LastRead: last.LastRead, LastFull: last.LastFull}
+		// What was read of a removed source of this id is read as new.
+		for _, st := range m.bySource(x.ID) {
+			if x.former(st.LastSeen) {
+				st.Version, st.Hash, st.Rechunk = "", "", false
+			}
+		}
 		full := true
 		rd, err := s.readerFor(ctx, x)
 		if err == nil {
 			var since time.Time
 			if !req.Full && x.Kind == SourceConfluence {
-				since = prev.Sources[x.ID].LastRead
+				since = last.LastRead
 			}
 			full = since.IsZero()
 			var items []Item
