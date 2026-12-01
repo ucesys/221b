@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { fetchIssueSettings, saveIssueSettings, type IssueSettings as Settings } from '../api/issues'
+import { Loading } from './Loading'
 import { SaveBar } from './SaveBar'
 import { aiHref } from '../lib/router'
 
@@ -79,7 +80,7 @@ export function IssueSettings({ open }: { open: boolean }) {
       </p>
       {!draft || !saved ? (
         <p className={error ? 'rk-t' : 'rk-fhint'} data-tone={error ? 'err' : undefined} style={{ margin: 0 }}>
-          {error || 'Loading…'}
+          {error || <Loading />}
         </p>
       ) : (
         <>

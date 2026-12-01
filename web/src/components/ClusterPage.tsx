@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ageText, AUTH_LABELS, CA_LABELS, ClusterError, credText, envOf, expiryText, stateOf, testCluster, useClusters, type ClusterSummary, type TestResult } from '../api/clusters'
+import { Loading } from './Loading'
 import type { Me } from '../api/types'
 import { fmtTs } from '../lib/format'
 import { HOME, type Route } from '../lib/router'
@@ -58,7 +59,7 @@ export function ClusterPage({ route, me, now, onEdit }: Props) {
     return (
       <div className="rk-main" style={{ flex: '1 1 auto', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', padding: '32px 24px 48px', overflow: 'auto', background: 'var(--bg)' }}>
         <section className="rk-card" style={{ width: 'min(760px, 100%)', padding: '28px 24px', display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 10 }} data-testid="cluster-missing">
-          <h1 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>{loaded ? `No cluster named “${route.cluster}”` : 'Loading…'}</h1>
+          {loaded ? <h1 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>{`No cluster named “${route.cluster}”`}</h1> : <Loading />}
           {loaded && <p style={{ margin: 0, maxWidth: '60ch', fontSize: 13, color: 'var(--fg2)' }}>{error ? error : 'It may have been removed, or the link may be from another console.'}</p>}
           {loaded && (
             <a className="rk-btn" href={HOME} style={{ height: 32 }}>

@@ -6,6 +6,7 @@
 // and linking here. Read by those who work the cases; set by a SuperAdmin.
 import { useEffect, useState } from 'react'
 import { fetchSLA, saveSLA, type SLATargets } from '../api/casework'
+import { Loading } from './Loading'
 import { PRIORITIES, PRIORITY } from './aiops/parts'
 import { SaveBar } from './SaveBar'
 
@@ -65,7 +66,7 @@ export function SLASettings() {
         {error}
       </p>
     ) : (
-      <p className="rk-fhint">Loading…</p>
+      <Loading />
     )
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }} data-testid="sla-settings">

@@ -35,6 +35,7 @@ import {
   type Outcome,
 } from '../../api/casework'
 import { nWord } from '../../lib/format'
+import { Loading } from '../Loading'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { Select } from '../Select'
 import { CLOSE_HINT } from './CaseDrawer'
@@ -481,7 +482,9 @@ function CloseDialog({ cases, busy, err, onCancel, onRun }: { cases: CaseBrief[]
               {knownErr ? (
                 <span className="tb-err">{knownErr}</span>
               ) : known === null ? (
-                <span className="tb-hint">Loading…</span>
+                <span className="tb-hint">
+                  <Loading>Loading…</Loading>
+                </span>
               ) : known.length === 0 ? (
                 <span className="tb-hint">No known issue is open: make one.</span>
               ) : (

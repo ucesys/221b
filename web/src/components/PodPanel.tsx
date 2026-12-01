@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { useDetails } from '../api/details'
+import { Loading } from './Loading'
 import type { ClusterInfo, ContainerDetail, ContainerRun, PodDetails, PodView, Tone as ToneKind } from '../api/types'
 import { Tone } from '../columns/cells'
 import { fMem, fmtAge, fmtTs, fVCPU, nWord } from '../lib/format'
@@ -267,7 +268,7 @@ export function PodPanel({ podKey, row, gone, cluster, now, onClose, onToast }: 
       )}
       {!d && !details.error && (
         <p data-peek-loading="" style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>
-          Loading…
+          <Loading>Loading…</Loading>
         </p>
       )}
       {d && tab === 'overview' && (

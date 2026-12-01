@@ -5,6 +5,7 @@ import { POD_COLUMNS, POD_STATUSES, podLabel, podStatusesShown, podStatusGroup, 
 import { nWord } from '../lib/format'
 import { facetMatch, facetsActive, type FacetSelection, type RoleFilter } from '../lib/nodes'
 import { listParam, navigate, withParams } from '../lib/router'
+import { noneText, unread } from '../lib/loading'
 import { useTable } from '../lib/useTable'
 import { ColumnsMenu } from './ColumnsMenu'
 import { DataTable } from './DataTable'
@@ -154,10 +155,11 @@ export function PodsTab({ cluster, now, onToast, route }: TabProps) {
     ' · ' +
     (!nsSel ? 'all namespaces' : nsSel.size === 1 ? [...nsSel][0] : `${nsSel.size} namespaces`)
   const waiting = !pods.loaded || !cluster?.synced
+  const none = noneText({ loaded: !waiting, waiting: pods.waiting }, 'No pods match these filters.', 'pods')
 
   return (
     <>
-      <aside className="rk-pane" aria-label="Pod filters" style={{ flex: '1 1 320px', maxWidth: '100%', display: 'flex', flexDirection: 'column', background: 'var(--surface)', borderRight: '1px solid var(--line)' }}>
+      <aside className="rk-pane" aria-label="Pod filters" {...unread(pods)} style={{ flex: '1 1 320px', maxWidth: '100%', display: 'flex', flexDirection: 'column', background: 'var(--surface)', borderRight: '1px solid var(--line)' }}>
         <div style={{ padding: '14px 16px 10px', display: 'flex', flexDirection: 'column', gap: 10, borderBottom: '1px solid var(--line)' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
             <h2 className="rk-h">Filter by node</h2>
@@ -200,10 +202,13 @@ export function PodsTab({ cluster, now, onToast, route }: TabProps) {
                 style={{ width: 15, height: 15, margin: 0, accentColor: 'var(--accent)', cursor: 'pointer' }}
               />
               <span>
-                Select all <span style={{ color: 'var(--fg3)' }}>{listed.length === totalKeys ? `(${listed.length})` : `(${listed.length} of ${totalKeys})`}</span>
+                Select all{' '}
+                <span className="rk-known" style={{ color: 'var(--fg3)' }}>
+                  {listed.length === totalKeys ? `(${listed.length})` : `(${listed.length} of ${totalKeys})`}
+                </span>
               </span>
             </label>
-            <span style={{ color: 'var(--fg3)' }}>
+            <span className="rk-known" style={{ color: 'var(--fg3)' }}>
               {nS} of {listed.length} selected
             </span>
           </div>
@@ -239,7 +244,7 @@ export function PodsTab({ cluster, now, onToast, route }: TabProps) {
               </div>
             )
           })}
-          {listed.length === 0 && <p style={{ margin: 0, padding: '14px 16px', fontSize: 12.5, color: 'var(--fg3)' }}>No nodes match.</p>}
+          {pods.loaded && listed.length === 0 && <p style={{ margin: 0, padding: '14px 16px', fontSize: 12.5, color: 'var(--fg3)' }}>No nodes match.</p>}
         </div>
         <div style={{ padding: '14px 16px 10px', display: 'flex', flexDirection: 'column', gap: 10, borderTop: '1px solid var(--line)' }}>
           <h2 className="rk-h">Filter by namespace</h2>
@@ -255,10 +260,13 @@ export function PodsTab({ cluster, now, onToast, route }: TabProps) {
                 style={{ width: 15, height: 15, margin: 0, accentColor: 'var(--accent)', cursor: 'pointer' }}
               />
               <span>
-                Select all <span style={{ color: 'var(--fg3)' }}>({namespaces.length})</span>
+                Select all{' '}
+                <span className="rk-known" style={{ color: 'var(--fg3)' }}>
+                  ({namespaces.length})
+                </span>
               </span>
             </label>
-            <span style={{ color: 'var(--fg3)' }}>
+            <span className="rk-known" style={{ color: 'var(--fg3)' }}>
               {nsSel ? [...nsSel].filter((x) => namespaces.includes(x)).length : namespaces.length} of {namespaces.length} selected
             </span>
           </div>
@@ -289,14 +297,14 @@ export function PodsTab({ cluster, now, onToast, route }: TabProps) {
           })}
         </div>
       </aside>
-      <main className="rk-pane" aria-label="Pods" style={{ flex: '999 1 560px', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+      <main className="rk-pane" aria-label="Pods" {...unread(pods)} style={{ flex: '999 1 560px', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
         <section aria-label="Pod list" style={{ padding: '18px 24px 28px', display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px 12px' }}>
             <h2 className="rk-h" style={{ fontSize: 12 }}>
               Pods
             </h2>
             <span className="rk-num" style={{ fontSize: 12, color: 'var(--fg3)' }} data-testid="pods-count">
-              {waiting ? 'Waiting for the first list of pods…' : nWord(scoped.length, 'pod', 'pods')}
+              {waiting ? none : nWord(scoped.length, 'pod', 'pods')}
             </span>
             {!waiting && <span style={{ fontSize: 12, color: 'var(--fg3)' }}>· {scopeText}</span>}
             <div className="rk-seg" role="group" aria-label="Pods by status" style={{ marginLeft: 'auto' }}>
@@ -312,20 +320,7 @@ export function PodsTab({ cluster, now, onToast, route }: TabProps) {
               <ExportMenu onExport={(f) => table.exportRows(f, cluster?.name, 'pods', onToast)} disabled={!table.shown.length} what="the pods in view" />
             </div>
           </div>
-          <DataTable<PodView>
-            label="Pods"
-            rows={table.shown}
-            cols={table.cols}
-            rowKey={(r) => r.key}
-            rowLabel={podLabel}
-            sort={table.sort}
-            onSort={table.onSort}
-            selected={selected}
-            onOpen={onOpen}
-            now={now}
-            empty={waiting ? 'Waiting for the first list of pods…' : 'No pods match these filters.'}
-            rowAttr="pod"
-          />
+          <DataTable<PodView> label="Pods" rows={table.shown} cols={table.cols} rowKey={(r) => r.key} rowLabel={podLabel} sort={table.sort} onSort={table.onSort} selected={selected} onOpen={onOpen} now={now} empty={none} rowAttr="pod" />
         </section>
       </main>
       {selected && <PodPanel podKey={selected} row={selectedRow} gone={pods.loaded && !selectedRow} cluster={cluster} now={now} onClose={close} onToast={onToast} />}

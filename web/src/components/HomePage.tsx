@@ -1,4 +1,5 @@
 import { envOf } from '../api/clusters'
+import { Loading } from './Loading'
 import { useHome, type HomeCluster } from '../api/home'
 import type { Me } from '../api/types'
 import { activeAlerts, alertTone, healthOf, nodeTone, podLine, podsReady, podTone, resourceLine, storageTone, type UseLine } from '../lib/home'
@@ -191,7 +192,7 @@ export function HomePage({ me, onAdd, onEdit }: Props) {
         </div>
       )}
       {!loaded ? (
-        <p style={{ margin: 0, color: 'var(--fg3)' }}>Loading…</p>
+        <Loading />
       ) : (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(460px, 100%), 1fr))', gap: 14, alignItems: 'start' }} data-testid="home-cards">
           {clusters.map((c) => (

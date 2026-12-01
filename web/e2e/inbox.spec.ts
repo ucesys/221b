@@ -406,7 +406,7 @@ for (const width of [1440, 800]) {
       // The page as it is once its list is read: narrower than 900 px the
       // page scrolls as a whole, so the list's rows lengthen it on their own.
       if (hash === '#/nodes') await expect(page.getByRole('grid').first().getByRole('row').nth(1)).toBeVisible()
-      else await expect(page.getByTestId('inbox-shown')).not.toHaveText('Loading…')
+      else await expect(page.getByTestId('cases-inbox').locator('[data-unread]')).toHaveCount(0)
       const height = () => page.evaluate(() => document.scrollingElement!.scrollHeight)
       const before = await height()
       for (let i = 0; i < 4; i++) {

@@ -30,6 +30,7 @@ import {
   type Version,
 } from '../../api/automation'
 import { fmtTs } from '../../lib/format'
+import { useLoading } from '../../lib/loading'
 import { lineDiff } from '../../lib/linediff'
 import { DiffLines } from '../apps/DiffView'
 import { CodeArea, CodeView } from './CodeEditor'
@@ -148,6 +149,8 @@ export function ScriptDrawer({
     removed: number
   } | null>(null)
   const [jump, setJump] = useState<{ line: number } | null>(null)
+  // It has no words of its own for this, so that nothing in it moves (check-20): the pointer says it.
+  useLoading(name !== null && !script && !loadErr, { said: true })
   const asked = useRef<AbortController | null>(null)
   useEffect(() => () => asked.current?.abort(), [])
   const write = () => {

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { DEFAULT_GRACE, GRACE_CHOICES, REFRESH_CHOICES, refreshLabel, saveSettings } from '../api/settings'
+import { useLiveWaiting } from '../api/live'
+import { Loading } from './Loading'
 import type { Settings } from '../api/types'
 import { DEFAULT_TIME_FORMAT, fmtClock, fmtTs, setTimeFormat, type TimeFormat } from '../lib/format'
 import { adminHref, aiHref, navigate, settingsHref, type AIPage, type Route, type SettingsPage } from '../lib/router'
@@ -415,7 +417,7 @@ function General({ settings, refreshedAt }: Omit<Props, 'route'>) {
               {refreshedAt ? ` · last refresh ${fmtClock(refreshedAt, { seconds: true })}` : ''}. {kept}
             </>
           ) : (
-            'Loading the settings from the server…'
+            <SettingsWait />
           )}
         </p>
       </section>
@@ -463,6 +465,11 @@ function General({ settings, refreshedAt }: Omit<Props, 'route'>) {
       />
     </>
   )
+}
+
+/** While the settings are on their way: loading, until the stream that brings them fails. */
+function SettingsWait() {
+  return useLiveWaiting() ? <Loading /> : 'Waiting for the settings from the server…'
 }
 
 /** Whether the alerts show as banners at the top of every tab but Alerts. */

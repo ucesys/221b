@@ -3,6 +3,7 @@
 // not look for it elsewhere.
 import { useEffect, useState } from 'react'
 import { fetchHistory, fetchHistoryItem, type HistoryEntry, type HistoryText } from '../../api/ai'
+import { Loading } from '../Loading'
 import type { AdminRequest, ApprovalRow } from '../../api/automation'
 import { fmtTs } from '../../lib/format'
 import { aiHref } from '../../lib/router'
@@ -105,7 +106,11 @@ function PromptRequest({ q, row }: { q: AdminRequest; row: ApprovalRow }) {
           {sides.base && <VersionDiff from={sides.base} to={sides.draft} testId="approval-prompt-diff" />}
         </div>
       )}
-      {!sides && !error && <p className="tb-hint">Reading the draft…</p>}
+      {!sides && !error && (
+        <p className="tb-hint">
+          <Loading>Reading the draft…</Loading>
+        </p>
+      )}
     </div>
   )
 }

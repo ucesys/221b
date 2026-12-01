@@ -19,6 +19,7 @@
 // hover.
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
 import { CallError } from '../../api/call'
+import { Loading } from '../Loading'
 import { exceptionHref, fetchExceptions, reactivateException, removeException, type AcceptedException, type ExceptionCluster, type ExceptionState } from '../../api/lessons'
 import { fmtTs } from '../../lib/format'
 import { navigate } from '../../lib/router'
@@ -244,7 +245,7 @@ export function ExceptionsView({ open, onToast, onCount }: { open: string; onToa
           {error}
         </p>
       )}
-      {list === null && !error && <p className="rk-fhint">Loading…</p>}
+      {list === null && !error && <Loading />}
       {open && list && !openOne && (
         <p className="rk-fhint" style={{ margin: 0 }}>
           There is no exception {open}.

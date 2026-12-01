@@ -660,7 +660,7 @@ test('Approvals lists what waits on top, then what was decided, each opening wit
   await page.goto('/#/aiops/inbox?show=all')
   await expect(page.getByRole('grid', { name: 'Inbox' })).toBeVisible()
   // Pending approvals come before decided ones (IN-03); no Kind filter (CF-38), so the approvals' rows are read.
-  await expect(page.getByText('Loading the Inbox…')).toHaveCount(0)
+  await expect(page.getByTestId('cases-inbox').locator('[data-unread]')).toHaveCount(0)
   // What the person asked for themselves waits too, for someone else, and says for whom (IN-11).
   const waits = (x: string) => x === 'Pending' || x.startsWith('Waiting for ')
   const states = await page.locator('[data-inbox-row^="approval:"]').getByTestId('inbox-row-status').allTextContents()

@@ -23,6 +23,7 @@ import {
   type ProviderView,
 } from '../../api/ai'
 import type { ProviderAuth } from '../../api/sherlock'
+import { Loading } from '../Loading'
 import { fmtTs } from '../../lib/format'
 import { Drawer } from '../Drawer'
 import { currentRoute, navigate, withParams } from '../../lib/router'
@@ -64,7 +65,7 @@ export function ProvidersSection({ onToast, initial }: { onToast?: (msg: string)
   if (!ov)
     return (
       <p className={error ? 'rk-t' : 'rk-fhint'} data-tone={error ? 'err' : undefined} style={{ margin: 0 }}>
-        {error || 'Loading the providers…'}
+        {error || <Loading />}
       </p>
     )
   return (

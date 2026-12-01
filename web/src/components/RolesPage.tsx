@@ -226,7 +226,7 @@ export function RolesPage({ route, me, now, cluster, onToast }: AdminProps) {
           selected={selected?.id ?? null}
           onOpen={open}
           now={now}
-          empty={loaded.loading ? 'Loading the roles…' : 'No role matches.'}
+          empty={loaded.loading ? '' : 'No role matches.'}
           rowAttr="role"
           rowHeight={52}
         />

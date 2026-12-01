@@ -17,6 +17,7 @@ import {
   type ToolboxInfo,
 } from '../../api/toolbox'
 import { fmtTs } from '../../lib/format'
+import { Loading } from '../Loading'
 import type { AdminProps } from '../AdminPage'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { SECOND_PAGE_KEYS } from '../../lib/pager'
@@ -101,7 +102,7 @@ export function AdminSessions({ route, cluster, onToast }: AdminProps) {
         Open now
       </h3>
       {live === null ? (
-        <p className="tb-hint">Loading…</p>
+        !err && <Loading />
       ) : live.filter(match).length === 0 ? (
         <p className="tb-hint" style={{ margin: 0 }}>
           None.
@@ -148,7 +149,7 @@ export function AdminSessions({ route, cluster, onToast }: AdminProps) {
         History
       </h3>
       {history === null ? (
-        <p className="tb-hint">Loading…</p>
+        !err && <Loading />
       ) : rows.length === 0 ? (
         <p className="tb-hint" style={{ margin: 0 }}>
           {q ? 'No session matches.' : 'No session has ended here yet.'}
@@ -256,7 +257,7 @@ export function AdminToolbox({ route, cluster }: AdminProps) {
     }
   }, [c])
   if (err) return <p className="tb-err">{err}</p>
-  if (!info) return <p className="tb-hint">Loading…</p>
+  if (!info) return <Loading />
   const tools = [...POD_TOOLS, ...NODE_TOOLS]
   const who: Record<string, string> = {
     shell: info.values && (info.values as { adminExec?: boolean }).adminExec ? 'SuperAdmin; Admin in its namespaces' : 'SuperAdmin (Admin with rbac.roles.admin.exec)',

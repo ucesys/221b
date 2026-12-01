@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { fetchOptions, saveOptions, type Option, type OptionSet, type OptionValue } from '../api/options'
+import { Loading } from './Loading'
 import { fmtTs } from '../lib/format'
 import { useUnsaved } from '../lib/unsaved'
 import { ConfirmDialog } from './ConfirmDialog'
@@ -64,7 +65,7 @@ export function AllOptions() {
   if (!sets) {
     return (
       <p className={error ? 'rk-t' : 'rk-fhint'} data-tone={error ? 'err' : undefined} style={{ margin: 0 }} data-testid="all-options">
-        {error || 'Loading…'}
+        {error || <Loading />}
       </p>
     )
   }

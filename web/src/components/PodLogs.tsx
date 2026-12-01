@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { BACKGROUND } from '../api/auth'
+import { Loading } from './Loading'
 import type { ContainerDetail } from '../api/types'
 import { errorText } from '../api/details'
 import { DownloadIcon } from './Icons'
@@ -188,7 +189,7 @@ export function PodLogs({ namespace, name, containers, gone, onToast }: Props) {
         <Select label="How much to read" value={String(tail)} options={TAILS.map(([n, label]) => [String(n), label])} onChange={(v) => setTail(Number(v))} width="auto" />
         <span style={{ flex: '1 1 auto' }} />
         <span className="rk-num" style={{ fontSize: 12, color: 'var(--fg3)' }} data-testid="log-state">
-          {state === 'loading' ? 'Reading…' : state === 'live' ? `Live · ${lines.length} lines` : `${lines.length} lines`}
+          {state === 'loading' ? note ? 'Reading…' : <Loading>Reading…</Loading> : state === 'live' ? `Live · ${lines.length} lines` : `${lines.length} lines`}
         </span>
         <button className="rk-btn" onClick={download} disabled={gone && previous}>
           <DownloadIcon />

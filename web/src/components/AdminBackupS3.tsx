@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { fetchBackupFromS3, fetchBackupS3, listBackupsS3, runBackupS3, saveBackupS3, testBackupS3, type BackupFile, type S3Backup, type S3Keys, type S3Run, type S3Settings, type S3Step, type S3View } from '../api/admin'
+import { Loading } from './Loading'
 import { fMem, fmtTs } from '../lib/format'
 import type { AdminProps } from './AdminPage'
 import { jobHref } from './aiops/jobsRoute'
@@ -122,7 +123,7 @@ export function AdminBackupS3({ onToast, onRestore }: Pick<AdminProps, 'onToast'
       </section>
     )
   }
-  if (!view || !draft) return null
+  if (!view || !draft) return <Loading />
   const set = (p: Partial<S3Settings>) => setDraft({ ...draft, ...p })
   const sentKeys = (): S3Keys => {
     const k: S3Keys = {}

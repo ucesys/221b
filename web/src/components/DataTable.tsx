@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExterna
 import { columnNameWithUnit, columnPads, gridTemplate, type ColumnDef, type SortState } from '../lib/table'
 import { DEFAULT_PAGE_KEYS, pageOf, type PageKeys } from '../lib/pager'
 import { useRoute } from '../lib/router'
+import { useLoading } from '../lib/loading'
 import { currentHighlight, onHighlight, queryOfRows, tableOfRows } from '../lib/tables'
 import { scrollParent, usePageTop } from '../lib/scroll'
 import { filterSignature, useOpenedRow, usePager } from '../lib/usePager'
@@ -22,7 +23,7 @@ interface Props<R> {
   onOpen?: (key: string) => void
   compact?: boolean
   now: number
-  /** Shown instead of rows when there are none. */
+  /** Shown instead of rows when there are none; '' while the first rows load, which says nothing of them and shows as loading (owner-54). */
   empty: string
   /** A data attribute on each row, for tests: data-<rowAttr>=key. */
   rowAttr?: string
@@ -291,6 +292,8 @@ export function DataTable<R>({
   filters: own = '',
 }: Props<R>) {
   const container = useRef<HTMLDivElement>(null)
+  const loading = rows.length === 0 && !empty
+  useLoading(loading)
   const { template, minWidth, place } = useMemo(() => gridTemplate(cols, compact), [cols, compact])
   const cellStyles = useMemo(() => cols.map((c, i) => cellStyle(c, place?.[i])), [cols, place])
   const route = useRoute()
@@ -374,7 +377,7 @@ export function DataTable<R>({
 
   return (
     <div className="rk-card" style={{ overflowX: 'auto' }}>
-      <div className="rk-grid" style={{ ['--cols' as string]: template, minWidth }} role="grid" aria-label={label} aria-rowcount={rows.length + 1} aria-colcount={cols.length} data-total={rows.length}>
+      <div className="rk-grid" style={{ ['--cols' as string]: template, minWidth }} role="grid" aria-label={label} aria-rowcount={rows.length + 1} aria-colcount={cols.length} aria-busy={loading || undefined} data-total={rows.length}>
         {groups.length > 0 && (
           <div className="rk-ghg" aria-hidden="true">
             {groups.map((g) => (
@@ -451,7 +454,7 @@ export function DataTable<R>({
           {below > 0 && <div style={{ height: below }} aria-hidden="true" />}
         </div>
       </div>
-      {rows.length === 0 && <p style={{ margin: 0, padding: '28px 16px', textAlign: 'center', fontSize: 12.5, color: 'var(--fg3)' }}>{empty}</p>}
+      {rows.length === 0 && <p style={{ margin: 0, padding: '28px 16px', textAlign: 'center', fontSize: 12.5, color: 'var(--fg3)' }}>{empty || '\u00a0'}</p>}
       {pager.shown && <Pager label={label} total={rows.length} pager={pager} />}
       {footer}
     </div>

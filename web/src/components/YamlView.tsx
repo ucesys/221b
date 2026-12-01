@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { BACKGROUND, unauthorized } from '../api/auth'
+import { Loading } from './Loading'
 import { useRefreshTick } from '../api/live'
 import { download } from '../lib/xlsx'
 import { CopyIcon, DownloadIcon } from './Icons'
@@ -105,7 +106,7 @@ export function YamlView({ kind, namespace, name, live = true, onToast }: Props)
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }} data-testid="yaml">
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px 16px' }}>
         <span className="rk-num" style={{ marginRight: 'auto', fontSize: 12, color: 'var(--fg3)' }}>
-          {error ? '' : text == null ? 'Reading from the API server…' : `${lines.length} lines · as the API server returns it, managedFields hidden${kind === 'secrets' ? ', values replaced by their sizes' : ''}`}
+          {error ? '' : text == null ? <Loading>Reading from the API server…</Loading> : `${lines.length} lines · as the API server returns it, managedFields hidden${kind === 'secrets' ? ', values replaced by their sizes' : ''}`}
         </span>
         <button className="rk-btn" onClick={copy} disabled={!text}>
           <CopyIcon />

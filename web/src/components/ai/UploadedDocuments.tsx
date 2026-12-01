@@ -14,6 +14,7 @@
 // to sync again, so they are not rows of the Sources table.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { addKnowledge, documentTrustOptions, fetchUploads, fileBase64, removeUpload, setSourceOn, wikiHref, type PageBrief, type TrustLevel, type UploadItem, type UploadsView } from '../../api/knowledge'
+import { Loading } from '../Loading'
 import { CallError } from '../../api/call'
 import { fmtTs } from '../../lib/format'
 import { ConfirmDialog } from '../ConfirmDialog'
@@ -191,11 +192,7 @@ export function UploadedDocuments({ onToast, focus = false, fallback, after }: {
           </p>
         )}
         {!v ? (
-          !error && (
-            <p className="rk-fhint" style={{ margin: 0 }}>
-              Loading…
-            </p>
-          )
+          !error && <Loading />
         ) : (
           <>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>

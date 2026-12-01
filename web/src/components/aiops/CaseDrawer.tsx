@@ -36,6 +36,7 @@
 // the same rule.
 import { useCallback, useContext, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { useAlerts } from '../../api/acks'
+import { Loading } from '../Loading'
 import { actorFull, actorKind, actorName } from '../../api/actor'
 import { CallError } from '../../api/call'
 import {
@@ -521,7 +522,11 @@ function OneCase({ id, onClose, onChanged, onToast }: Props) {
       footer={c && c.mayChange ? <CaseFooter c={c} busy={busy} panel={panel} onPanel={setPanel} onKeep={() => void keep()} err={panel === '' ? actErr : ''} /> : undefined}
     >
       {err && <p className="tb-err">{err}</p>}
-      {!c && !err && <p className="tb-hint">Loading…</p>}
+      {!c && !err && (
+        <p className="tb-hint">
+          <Loading>Loading…</Loading>
+        </p>
+      )}
       {c && (
         <>
           {panel === 'close' && (
@@ -2033,7 +2038,7 @@ function KnownFields({ c, busy, onCancel, act, err, onDone }: FormProps) {
       {/* The list comes after the form: as high as its picker from the start (check-20). */}
       {others.length === 0 && (
         <span className={loadErr ? 'tb-err' : 'tb-hint'} style={{ display: 'flex', alignItems: 'center', minHeight: 34 }}>
-          {loadErr || (list === null ? 'Loading…' : 'No known issue is open.')}
+          {loadErr || (list === null ? <Loading>Loading…</Loading> : 'No known issue is open.')}
         </span>
       )}
       {others.length > 0 && (

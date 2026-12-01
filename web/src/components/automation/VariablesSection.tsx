@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ALL_NODES, fetchFleets, saveFleetVariables, type AutomationFleets, type VariableChange, type Privilege, type ScriptSummary } from '../../api/automation'
+import { Loading } from '../Loading'
 import { useView } from '../../api/live'
 import type { FleetRow } from '../../api/types'
 import type { EditorSeed } from '../FleetEditor'
@@ -355,6 +356,7 @@ export function VariablesSection({
                 : 'What this fleet’s nodes get. Red: some of them get something else.'}
           </p>
           {err && <p className="tb-err">{err}</p>}
+          {!fleets && !err && <Loading />}
           {fleet && !node && (
             <section
               className="rk-card"

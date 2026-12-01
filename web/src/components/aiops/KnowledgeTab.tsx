@@ -31,6 +31,7 @@
 // the database store says when that store is nearly full (KN-37).
 import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
 import { CallError } from '../../api/call'
+import { Loading } from '../Loading'
 import { fetchDrafts, fetchPage, fetchPages, fetchWiki, pageHref, wikiHref, type DraftRun, type PageView as PageData, type WikiPage, type WikiState } from '../../api/knowledge'
 import { fmtTs } from '../../lib/format'
 import { Markdown } from '../../lib/markdown'
@@ -197,7 +198,7 @@ export function KnowledgeTab({ route, onToast, onPages }: { route: Route; onToas
       {wiki?.usage && wiki.usage.used >= wiki.usage.limit * STORE_NEAR && <StoreRoom usage={wiki.usage} maySetup={wiki.maySetup} />}
       {view === 'drafts' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }} data-testid="knowledge-drafts">
-          {runs === null && <p className="rk-fhint">Loading…</p>}
+          {runs === null && <Loading />}
           {runsError && (
             <p className="rk-fhint" style={{ margin: 0 }}>
               {/allowed|only an Admin/i.test(runsError) ? 'Admins and SuperAdmins review the wiki’s changes.' : runsError}
@@ -277,7 +278,7 @@ export function KnowledgeTab({ route, onToast, onPages }: { route: Route; onToas
                 ))}
               </ul>
             ) : pages === null ? (
-              <span className="rk-fhint">Loading…</span>
+              <Loading />
             ) : pagesError ? (
               <span className="tb-err" data-testid="knowledge-pages-error">
                 {pagesError}
@@ -421,7 +422,7 @@ function PageView({ path, wiki, onChanged, onToast }: { path: string; wiki: Wiki
   if (!page)
     return (
       <p className="rk-fhint" style={{ flex: '1 1 400px', margin: 0 }}>
-        Loading…
+        <Loading />
       </p>
     )
   return (

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useDetails } from '../api/details'
+import { Loading } from './Loading'
 import type { ClusterInfo, ObjectDetails, ObjectRow, PodView } from '../api/types'
 import { Tone } from '../columns/cells'
 import { POD_COLUMNS, podLabel, podTerms } from '../columns/pods'
@@ -156,7 +157,7 @@ export function ObjectPanel({ kind, namespace: ns, name, row, gone, cluster, now
       )}
       {!d && !details.error && (
         <p data-peek-loading="" style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>
-          Loading…
+          <Loading>Loading…</Loading>
         </p>
       )}
       {d && tab === 'details' && (

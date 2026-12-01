@@ -7,6 +7,7 @@ import { capText, fleetOf, fleetsOfNode, inDefinition, listText, metaText, mxCol
 import { compareNatural, fileStamp, nWord } from '../lib/format'
 import { effectTone, facetMatch, labelText } from '../lib/nodes'
 import { href, listParam, navigate, withParams } from '../lib/router'
+import { noneText, unread } from '../lib/loading'
 import { CopyName } from './CopyName'
 import { usePref } from '../lib/prefs'
 import { csvText, type ExportFormat } from '../lib/table'
@@ -57,7 +58,7 @@ interface Props extends TabProps {
 /** The Fleets tab (P4-01): fleets on the left, every node against every label value and taint on the right. */
 export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
   const meta = useLiveMeta()
-  const { rows: fleetRows, loaded } = useView<FleetRow>('fleets')
+  const { rows: fleetRows, loaded, waiting } = useView<FleetRow>('fleets')
   const { rows: nodes } = useView<NodeRow>('nodes')
   const admin = me?.admin ?? true
   // Automation is a SuperAdmin's, and so is what its parameters say.
@@ -251,9 +252,7 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
           ? one.by === 'nodes'
             ? 'No node on this list is in the cluster.'
             : 'No node has all of these labels and taints yet.'
-          : loaded
-            ? 'No nodes.'
-            : 'Waiting for the first list of nodes…'
+          : noneText({ loaded, waiting }, 'No nodes.', 'nodes')
       : ''
 
   // The Columns panel's groups: roles, one per label key, taints.
@@ -280,11 +279,20 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
 
   return (
     <>
-      <aside className="rk-pane" aria-label="Fleets" data-testid="fleet-list" style={{ flex: '1 1 320px', maxWidth: '100%', display: 'flex', flexDirection: 'column', background: 'var(--surface)', borderRight: '1px solid var(--line)' }}>
+      <aside
+        className="rk-pane"
+        aria-label="Fleets"
+        data-testid="fleet-list"
+        {...unread({ loaded, waiting })}
+        style={{ flex: '1 1 320px', maxWidth: '100%', display: 'flex', flexDirection: 'column', background: 'var(--surface)', borderRight: '1px solid var(--line)' }}
+      >
         <div style={{ padding: '14px 16px 12px', display: 'flex', flexDirection: 'column', gap: 8, borderBottom: '1px solid var(--line)' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
             <h2 className="rk-h">
-              Fleets <span style={{ fontWeight: 500, letterSpacing: 0, textTransform: 'none' }}>{fleets.length}</span>
+              Fleets{' '}
+              <span className="rk-known" style={{ fontWeight: 500, letterSpacing: 0, textTransform: 'none' }}>
+                {fleets.length}
+              </span>
             </h2>
             {admin && (
               <button className="rk-btn" onClick={() => setEditor({ fleet: null })} style={{ height: 28 }} data-testid="fleet-new">
@@ -410,7 +418,7 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
         )}
       </aside>
 
-      <section className="rk-pane" aria-label="Fleets" style={{ flex: '999 1 640px', minWidth: 0, padding: '20px 24px 32px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <section className="rk-pane" aria-label="Fleets" {...unread({ loaded, waiting })} style={{ flex: '999 1 640px', minWidth: 0, padding: '20px 24px 32px', display: 'flex', flexDirection: 'column', gap: 14 }}>
         {one ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }} data-testid="fleet-header">
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 12px' }}>
@@ -489,7 +497,7 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '4px 12px' }}>
               <h1 style={{ margin: 0, fontSize: 18, fontWeight: 600, letterSpacing: '-0.01em' }}>{title}</h1>
-              <span style={{ fontSize: 12.5, color: 'var(--fg3)' }} data-testid="fleet-summary">
+              <span className="rk-known" style={{ fontSize: 12.5, color: 'var(--fg3)' }} data-testid="fleet-summary">
                 {summary}
               </span>
             </div>

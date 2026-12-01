@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { CopyName } from './CopyName'
+import { unread, type Reading } from '../lib/loading'
 import { SearchIcon } from './Icons'
 
 export interface SideItem {
@@ -33,9 +34,12 @@ interface Props {
   /** Under the search field: a checkbox, for instance. */
   extra?: ReactNode
   groups: SideGroup[]
+  /** Shown when there is nothing in it; '' while its first rows load (owner-54). */
   empty: string
   foot?: ReactNode
   testId?: string
+  /** Its rows' state, where they are not all there is in it; by default, empty says whether they are there. */
+  unread?: Reading
 }
 
 /**
@@ -43,10 +47,16 @@ interface Props {
  * a filter field and grouped rows that link to what they name, as in the
  * prototype.
  */
-export function SideList({ label, title, aside, query, onQuery, placeholder, extra, groups, empty, foot, testId }: Props) {
+export function SideList({ label, title, aside, query, onQuery, placeholder, extra, groups, empty, foot, testId, unread: reading }: Props) {
   const none = groups.every((g) => g.items.length === 0)
   return (
-    <aside className="rk-pane" aria-label={label} data-testid={testId} style={{ flex: '1 1 320px', maxWidth: '100%', display: 'flex', flexDirection: 'column', background: 'var(--surface)', borderRight: '1px solid var(--line)' }}>
+    <aside
+      className="rk-pane"
+      aria-label={label}
+      {...unread(reading ?? { loaded: !none || !!empty, waiting: true })}
+      data-testid={testId}
+      style={{ flex: '1 1 320px', maxWidth: '100%', display: 'flex', flexDirection: 'column', background: 'var(--surface)', borderRight: '1px solid var(--line)' }}
+    >
       <div style={{ padding: '14px 16px 10px', display: 'flex', flexDirection: 'column', gap: 10, borderBottom: '1px solid var(--line)' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
           <h2 className="rk-h">{title}</h2>
@@ -105,7 +115,7 @@ export function SideList({ label, title, aside, query, onQuery, placeholder, ext
               </div>
             ),
         )}
-        {none && <p style={{ margin: 0, padding: '24px 16px', fontSize: 12.5, color: 'var(--fg3)' }}>{empty}</p>}
+        {none && <p style={{ margin: 0, padding: '24px 16px', fontSize: 12.5, color: 'var(--fg3)' }}>{empty || '\u00a0'}</p>}
       </div>
       {foot && <p style={{ margin: 'auto 0 0', padding: '10px 16px 14px', fontSize: 11.5, lineHeight: 1.5, color: 'var(--fg3)', borderTop: '1px solid var(--line)' }}>{foot}</p>}
     </aside>

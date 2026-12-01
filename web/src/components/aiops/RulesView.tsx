@@ -23,6 +23,7 @@
 // the cases read the list.
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { CallError } from '../../api/call'
+import { Loading } from '../Loading'
 import { CASE_STATUS, CASE_TYPE_IDS, caseHref, caseTypeText, OUTCOMES, type CaseStatus, type Outcome } from '../../api/casework'
 import { exceptionHref } from '../../api/lessons'
 import {
@@ -398,7 +399,7 @@ export function RulesView({ open, section = '', onToast, onCount }: { open: stri
           {error}
         </p>
       )}
-      {all === null && !error && <p className="rk-fhint">Loading…</p>}
+      {all === null && !error && <Loading />}
       {open && all && !openOne && (
         <p className="rk-fhint" style={{ margin: 0 }}>
           There is no validation rule {open}.
@@ -1147,7 +1148,7 @@ export function InboxSuggestionDrawer({ id, onClose, onDone, onToast }: { id: st
     return (
       <Drawer label="Suggested rule" kicker="Suggested by the housekeeping" title={id} onClose={onClose} width={720} testId="rule-drawer">
         <p className={error ? 'rk-t' : 'rk-fhint'} data-tone={error ? 'err' : undefined} role={error ? 'alert' : undefined} style={{ margin: 0 }} data-testid="rules-error">
-          {error || (page ? `There is no suggested rule ${id} any more: it was promoted or dismissed.` : 'Loading…')}
+          {error || (page ? `There is no suggested rule ${id} any more: it was promoted or dismissed.` : <Loading>Loading…</Loading>)}
         </p>
       </Drawer>
     )

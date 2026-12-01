@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { useDetails } from '../api/details'
+import { Loading } from './Loading'
 import { detailsPath, useStorageScope, type Seg, type StorageDetails, type StorageEvent, type StorageHop } from '../api/storage'
 import type { ClusterInfo } from '../api/types'
 import { EventType } from '../columns/cells'
@@ -214,7 +215,7 @@ export function StoragePanel({ target, clusterId, now, onClose, onToast }: Props
   if (!data || !p) {
     return (
       <Drawer label={label} kicker={isClaim ? `Volume claim in ${target.namespace}` : 'Volume'} title={target.name} onClose={onClose} testId="storage-panel">
-        <p style={{ margin: 0, fontSize: 12.5, color: d.error ? 'var(--err)' : 'var(--fg3)' }}>{d.error || 'Reading the claim and its volume…'}</p>
+        <p style={{ margin: 0, fontSize: 12.5, color: d.error ? 'var(--err)' : 'var(--fg3)' }}>{d.error || <Loading>Reading the claim and its volume…</Loading>}</p>
       </Drawer>
     )
   }

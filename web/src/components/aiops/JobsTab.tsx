@@ -20,6 +20,7 @@ import {
   type RunBrief,
 } from '../../api/jobs'
 import { hideAmounts, useShowCosts } from '../../lib/costs'
+import { Loading } from '../Loading'
 import { clockInBrowser, fmtTs } from '../../lib/format'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { navigate, type Route, aiHref } from '../../lib/router'
@@ -197,7 +198,7 @@ export function JobsTab({ route, onToast }: { route: Route; onToast?: (msg: stri
           {error}
         </p>
       )}
-      {!view && !error && <p className="rk-fhint">Loading…</p>}
+      {!view && !error && <Loading />}
       {view && (
         <>
           {/* Columns and Export above the table they act on, as every table's (CF-66). */}
@@ -992,7 +993,12 @@ function JobHistory({ job, onToast }: { job: Job; onToast?: (msg: string) => voi
         {error}
       </p>
     )
-  if (!runs) return <p className="rk-fhint">Loading…</p>
+  if (!runs)
+    return (
+      <p className="rk-fhint">
+        <Loading>Loading…</Loading>
+      </p>
+    )
   if (!runs.length)
     return (
       <p className="rk-fhint" data-testid="job-history-empty">

@@ -23,6 +23,7 @@ import {
   type SendMethod,
 } from '../api/credentials'
 import type { CertPin } from '../api/certificates'
+import { Loading } from './Loading'
 import { fmtTs } from '../lib/format'
 import { CertificateResult, PinnedCertNote } from './CertificateTrust'
 import { ConfirmDialog } from './ConfirmDialog'
@@ -119,7 +120,7 @@ export function CredentialsSettings({ onToast }: { onToast?: (msg: string) => vo
           {soon.length === 1 ? `${soon[0]!.name} expires within 14 days, or has.` : `${soon.length} credentials expire within 14 days, or have.`} Replace the secret before it does.
         </p>
       )}
-      {!view && !error && <p className="rk-fhint">Loading…</p>}
+      {!view && !error && <Loading />}
       {view && list.length === 0 && (
         <p className="rk-fhint" style={{ margin: 0 }} data-testid="credentials-empty">
           No credentials yet{mayEdit ? ': add one.' : '; a SuperAdmin adds them.'}

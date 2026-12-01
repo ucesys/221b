@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { APPROVE_ALL_CHOICES, fetchWatsonConfig, saveWatsonConfig, WAITING_RUN_CHOICES, WAITING_RUN_DEFAULT, waitText, type WatsonSettings as Settings } from '../api/watson'
+import { Loading } from './Loading'
 import { aiHref } from '../lib/router'
 import { NotificationChannels, useNotifyForm } from './NotificationChannels'
 import { SaveBar } from './SaveBar'
@@ -94,7 +95,7 @@ export function WatsonSettings({ open }: { open: boolean }) {
       </section>
       {!cfg ? (
         <p className={error ? 'rk-t' : 'rk-fhint'} data-tone={error ? 'err' : undefined} style={{ margin: 0 }}>
-          {error || 'Loading…'}
+          {error || <Loading />}
         </p>
       ) : (
         <>

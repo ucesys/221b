@@ -6,7 +6,7 @@
 // webhook refuses a call without its token; and Administration › AI › Issues has no
 // Confluence publisher or API tokens any more (0.12.1). AIOps › Mycroft (Phase 12, wave 5, MY-01
 // to MY-10): its sub-tabs and addresses, the Wiki in the default store
-// (never "Loading…" for good), and, since MY-11, adding in Administration › AI ›
+// (never loading for good), and, since MY-11, adding in Administration › AI ›
 // Knowledge's Uploaded documents section (0.12.1) with a store (the
 // simulator's fake S3 bucket): a note under Notes and a CSV document under
 // Documents, listed in AIOps › Mycroft › Sources, and removed again. An S3
@@ -148,10 +148,10 @@ test('AIOps › Mycroft has Wiki, Known issues and Exceptions (no RCAs: an RCA i
   const tab = page.getByTestId('mycroft-tab')
   await expect(tab).toBeVisible({ timeout: 20_000 })
   await expect(page.getByTestId('mycroft-sub-wiki')).toHaveAttribute('aria-pressed', 'true')
-  // The bug of the deployed console: "Loading…" for good. The wiki is
+  // The bug of the deployed console: loading for good. The wiki is
   // kept in the database by default (DB-96): no banner
   // asks for a store, and Add is open.
-  await expect(page.getByTestId('knowledge-pages')).not.toContainText('Loading…', { timeout: 15_000 })
+  await expect(page.getByTestId('knowledge-pages').locator('[data-loading]')).toHaveCount(0, { timeout: 15_000 })
   await expect(page.getByTestId('wiki-no-store')).toHaveCount(0)
   // Add is in Administration › AI › Knowledge only (MY-11): the Wiki has no Add view.
   await expect(page.getByTestId('knowledge-view-add')).toHaveCount(0)

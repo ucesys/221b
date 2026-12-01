@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useActivity, useMe } from './api/auth'
 import { useClusters, type ClusterSummary } from './api/clusters'
-import { LiveContext, useLiveMeta, useLiveStore, useView } from './api/live'
+import { LiveContext, useLiveMeta, useLiveStore, useLiveWaiting, useView } from './api/live'
 import type { AccessRow, PolicyRow } from './api/types'
 import { useAlerts } from './api/acks'
 import { AccessTab } from './components/AccessTab'
@@ -24,6 +24,7 @@ import { PodsTab } from './components/PodsTab'
 import { ServicesTab } from './components/ServicesTab'
 import { AdminPageView } from './components/AdminPage'
 import { TipLayer } from './components/TipLayer'
+import { LoadingMessage } from './components/Loading'
 import { Toast } from './components/Toast'
 import { TopBar, type Theme } from './components/TopBar'
 import { StarPrompt } from './components/StarPrompt'
@@ -43,6 +44,7 @@ import type { ToolName } from './api/toolbox'
 import { ViewAnnouncer } from './components/ViewAnnouncer'
 import { AssistantWindow } from './components/AssistantWindow'
 import { readJSON, writeJSON } from './lib/storage'
+import { useLoading } from './lib/loading'
 import { runToolAction, shownSessions, useSessions } from './api/toolbox'
 import { ToolboxContext, type OpenTool, type ToolboxApi } from './components/toolbox/context'
 import { ToolDialog } from './components/toolbox/ToolDialog'
@@ -212,6 +214,9 @@ function Shell() {
     setToast(`Removed ${c.name} and its credentials.`)
     if (route.cluster === c.id) navigate(HOME)
   }
+
+  // A tab's rows come with the stream (owner-54). The other pages say themselves what they load.
+  useLoading(useLiveWaiting() && view === 'tabs', { of: [route.cluster, tab, ...route.path].join('/') })
 
   // Every tab shows what the Alerts tab has (P4-07), and the bar counts it.
   const alerts = useAlerts()
@@ -704,6 +709,7 @@ function Shell() {
               />
             )}
             {toast && <Toast message={toast} onDone={clearToast} />}
+            <LoadingMessage />
             <TipLayer />
           </div>
         </ToolboxContext.Provider>

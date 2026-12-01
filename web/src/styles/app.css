@@ -326,3 +326,41 @@ button.rk-card:hover:not(:disabled) {
   height: 30px;
   color: var(--fg);
 }
+
+/*
+ * What a person opened has loaded for a second (owner-54): the pointer says
+ * so, over buttons and links too, and the page can be used all the same, so
+ * it is not wait. The message floats above the page's bottom right corner,
+ * beside the dock's round button, where nothing is while a page loads, and
+ * below the drawers and dialogs; it takes no room and no clicks.
+ */
+html[data-loading-data],
+html[data-loading-data] * {
+  cursor: progress !important;
+}
+.rk-loading {
+  position: fixed;
+  right: calc(16px + var(--fab-space, 0px));
+  bottom: calc(var(--dock-space, 0px) + 16px);
+  z-index: 19;
+  padding: 5px 12px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--fg2);
+  box-shadow: var(--shadow);
+  font-size: 12.5px;
+  pointer-events: none;
+}
+.rk-loading:empty {
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}
+/* Not known yet: how many there are, or that there are none. It keeps its place, unsaid (owner-54). */
+[data-unread] .rk-known,
+[data-unread] .rk-cnt,
+[data-unread] .rk-count,
+[data-unread] .rk-seg button > span {
+  visibility: hidden;
+}

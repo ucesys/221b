@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { fetchHistory, fetchHistoryItem, type HistoryEntry, type HistoryText, type TestBrief } from '../../api/ai'
+import { Loading } from '../Loading'
 import { trapTab } from '../../lib/focus'
 import { fmtTs } from '../../lib/format'
 import { layer } from '../../lib/layer'
@@ -174,7 +175,7 @@ export function HistoryDialog({ agentId, agentName, clusterName, version, onClos
             {side(0, 'From', 'history-from')}
             <span style={{ fontSize: 12.5 }}>to</span>
             {side(1, 'To', 'history-to')}
-            {(!entries || busy) && !error && <span style={{ fontSize: 12.5, color: 'var(--fg3)' }}>{entries ? 'Comparing…' : 'Reading the history…'}</span>}
+            {(!entries || busy) && !error && <span style={{ fontSize: 12.5, color: 'var(--fg3)' }}>{entries ? 'Comparing…' : <Loading>Reading the history…</Loading>}</span>}
             <span style={{ flex: '1 1 auto' }} />
             <button ref={closeRef} className="rk-icon-btn" aria-label="Close the diff" title="Close (Esc)" onClick={onClose} data-testid="history-close">
               <CloseIcon />

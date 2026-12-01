@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { fetchAutomation, fetchFleets, fetchHistory, type Group, type AutomationIndex, type HistoryEntry } from '../api/automation'
+import { Loading } from './Loading'
 import type { Me } from '../api/types'
 import { href, navigate, type Tab } from '../lib/router'
 import { GroupDrawer } from './automation/GroupDrawer'
@@ -116,7 +117,7 @@ export function AutomationTab({ route, onToast, me, now }: TabProps & { me: Me |
           {err}
         </p>
       )}
-      {!index && !err && <p className="tb-hint">Loading…</p>}
+      {!index && !err && <Loading />}
       {index && section === 'scripts' && <ScriptsSection index={index} route={route} production={production} now={now} onEdit={setEditing} onRun={(script, dryRun) => setRunning({ script, dryRun })} onOpenRun={setOpenRun} />}
       {index && section === 'run-history' && <RunsSection entries={history} now={now} onOpen={setOpenRun} />}
       {body}

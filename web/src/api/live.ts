@@ -30,6 +30,8 @@ export interface LiveState {
   stream: StreamState
   /** Why nothing is shown: Kubernetes could not be asked what this person may see (P3-02); "" otherwise. */
   accessError: string
+  /** The stream failed, and has not opened since: what it has not brought yet is not being loaded (owner-54). */
+  failed: boolean
 }
 
 export const initialState: LiveState = {
@@ -43,7 +45,14 @@ export const initialState: LiveState = {
   tick: 0,
   stream: 'connecting',
   accessError: '',
+  failed: false,
 }
+
+/** The cluster's first lists are still to come: the rows there are not all it has (owner-54). */
+const unlisted = (s: LiveState) => s.cluster?.synced === false
+
+/** What is still to come may not: the stream failed, or the cluster cannot be reached, as its banner says (owner-54). */
+const stopped = (s: LiveState) => s.failed || (unlisted(s) && s.cluster?.state === 'disconnected')
 
 /** The key of a row: nodes are keyed by name, everything else by key. */
 export function rowKey(row: unknown): string {
@@ -211,6 +220,12 @@ export class LiveStore {
     return [...this.wanted.keys()].sort()
   }
 
+  /** Whether the open screens wait for a view's first rows, and they may still come (owner-54). */
+  waiting = (): boolean => {
+    if (!this.open || stopped(this.state)) return false
+    return unlisted(this.state) || this.wantedViews().some((name) => !this.state.views.get(name)?.loaded)
+  }
+
   private pending: ReturnType<typeof setTimeout> | undefined
 
   /** Opens the stream, or reopens it, once the screens have settled on their views. */
@@ -224,7 +239,7 @@ export class LiveStore {
       // the new snapshot replaces them.
       const views = new Map(this.state.views)
       for (const name of views.keys()) if (!next.includes(name)) views.delete(name)
-      this.commit({ ...this.state, views })
+      this.commit({ ...this.state, views, failed: false })
       this.failures = 0
       this.reopen(0)
     }, 20)
@@ -256,11 +271,11 @@ export class LiveStore {
     const current = () => this.state
     es.addEventListener('open', () => {
       this.failures = 0
-      this.commit({ ...current(), stream: 'open' })
+      this.commit({ ...current(), stream: 'open', failed: false })
     })
     es.addEventListener('error', (e) => {
       if (es !== this.es) return
-      this.commit({ ...current(), stream: current().updatedAt ? 'reconnecting' : 'connecting' })
+      this.commit({ ...current(), stream: current().updatedAt ? 'reconnecting' : 'connecting', failed: true })
       // EventSource retries a dropped connection by itself (the server asks
       // for 3 seconds), but gives up for good on an HTTP error such as a
       // 503 from a busy server or a 502 from a proxy: reopen it then,
@@ -273,7 +288,7 @@ export class LiveStore {
     })
     es.addEventListener('snapshot', (e) => {
       const snap = JSON.parse((e as MessageEvent<string>).data) as Snapshot
-      this.commit({ ...this.withSettings(applySnapshot(current(), snap), snap.settings ?? null), stream: 'open' })
+      this.commit({ ...this.withSettings(applySnapshot(current(), snap), snap.settings ?? null), stream: 'open', failed: false })
     })
     es.addEventListener('rows', (e) => {
       const next = applyRows(current(), JSON.parse((e as MessageEvent<string>).data) as RowsEvent)
@@ -321,9 +336,13 @@ const EMPTY_VIEW: ViewState = { version: 0, rows: new Map(), usage: new Map(), l
 
 /**
  * The rows of a view, kept current while the component is mounted. The
- * array is rebuilt only when the view's version changes.
+ * array is rebuilt only when the view's version changes. Until they are
+ * loaded, nothing may be said of them, that there are none least of all;
+ * waiting says they may still come, so a page leaves them blank, and once
+ * the stream failed or the cluster cannot be reached, a page may say that
+ * it waits for them (owner-54).
  */
-export function useView<R>(name: string | null): { rows: R[]; usage: Map<string, Usage>; version: number; loaded: boolean } {
+export function useView<R>(name: string | null): { rows: R[]; usage: Map<string, Usage>; version: number; loaded: boolean; waiting: boolean } {
   const store = useStore()
   useEffect(() => (name ? store.want(name) : undefined), [store, name])
   const view = useSyncExternalStore(
@@ -332,7 +351,24 @@ export function useView<R>(name: string | null): { rows: R[]; usage: Map<string,
     () => EMPTY_VIEW as ViewState<R>,
   )
   const rows = useMemo(() => [...view.rows.values()], [view.rows])
-  return { rows, usage: view.usage, version: view.version, loaded: view.loaded }
+  const listed = useSyncExternalStore(
+    store.subscribe,
+    () => !unlisted(store.getState()),
+    () => true,
+  )
+  const coming = useSyncExternalStore(
+    store.subscribe,
+    () => !stopped(store.getState()),
+    () => true,
+  )
+  const loaded = view.loaded && listed
+  return { rows, usage: view.usage, version: view.version, loaded, waiting: !!name && !loaded && coming }
+}
+
+/** Whether the screens open wait for their first rows (LiveStore.waiting). */
+export function useLiveWaiting(): boolean {
+  const store = useStore()
+  return useSyncExternalStore(store.subscribe, store.waiting, () => false)
 }
 
 /** Increments on every refresh tick; details screens fetch again on it. */

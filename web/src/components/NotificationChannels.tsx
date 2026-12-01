@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { fetchNotifications, saveNotifications, testChannel, type ChannelInput, type ChannelKind, type Notifications } from '../api/cards'
+import { Loading } from './Loading'
 import { fmtTs } from '../lib/format'
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -92,7 +93,7 @@ export function NotificationChannels({ form, busy }: { form: NotifyForm; busy: b
     return (
       <section aria-label="Notifications" data-testid="notify-channels">
         <h3 className="rk-h">Notifications</h3>
-        <p className={form.loadError ? 'tb-err' : 'rk-fhint'}>{form.loadError || 'Loading…'}</p>
+        <p className={form.loadError ? 'tb-err' : 'rk-fhint'}>{form.loadError || <Loading />}</p>
       </section>
     )
   }

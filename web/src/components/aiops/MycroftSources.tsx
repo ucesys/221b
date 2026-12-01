@@ -36,6 +36,7 @@
 // here (lib/router.ts).
 import { useEffect, useState, type JSX } from 'react'
 import { CallError } from '../../api/call'
+import { Loading } from '../Loading'
 import {
   documentTrustOptions,
   excludeItems,
@@ -274,7 +275,11 @@ function SourceList(): JSX.Element {
           </tr>
         </thead>
         <tbody>
-          {data === null && !error && <EmptyRow cols={5}>Loading…</EmptyRow>}
+          {data === null && !error && (
+            <EmptyRow cols={5}>
+              <Loading />
+            </EmptyRow>
+          )}
           {data !== null && rows.length === 0 && (
             <EmptyRow cols={5} testId="sources-empty">
               {all.length > 0 ? 'No source matches these words.' : 'No sources yet.'}
@@ -484,7 +489,11 @@ function SourceItems({ source, item, onToast }: { source: string; item: string; 
           </tr>
         </thead>
         <tbody>
-          {data === null && !error && <EmptyRow cols={cols}>Loading…</EmptyRow>}
+          {data === null && !error && (
+            <EmptyRow cols={cols}>
+              <Loading />
+            </EmptyRow>
+          )}
           {data !== null && items.length === 0 && (
             <EmptyRow cols={cols} testId="sources-empty">
               {type || state || q ? 'No item matches these filters.' : 'No items yet: Mycroft has read nothing of this source.'}
@@ -725,7 +734,11 @@ function ItemDrawer({ it, mayWrite, onClose }: { it: SourceItem; mayWrite?: bool
             {error}
           </p>
         )}
-        {!d && !error && <p className="rk-fhint">Loading…</p>}
+        {!d && !error && (
+          <p className="rk-fhint">
+            <Loading>Loading…</Loading>
+          </p>
+        )}
         {d && (
           <>
             <section aria-label="Excerpts" data-testid="sources-item-excerpts">

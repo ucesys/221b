@@ -10,6 +10,7 @@
 // an operator makes one active again from its drawer.
 import { useEffect, useState } from 'react'
 import { acceptKnown, addKnownUpdate, createKnown, fetchKnownIssue, fetchReport, fetchServices, followKnownIssue, saveKnown, triageReport, type KnownInput, type KnownStatus, type OpKnown } from '../../api/issues'
+import { Loading } from '../Loading'
 import { caseHref } from '../../api/casework'
 import { useIssueMe, useShared, type CasesAccess } from '../../lib/cases'
 import { fmtTs } from '../../lib/format'
@@ -94,6 +95,11 @@ export function KnownTab({ route, access, onToast }: { route: Route; access: Cas
           </tr>
         </thead>
         <tbody>
+          {known.value === null && !known.error && (
+            <EmptyRow cols={9}>
+              <Loading />
+            </EmptyRow>
+          )}
           {known.value !== null && shown.length === 0 && (
             <EmptyRow cols={9}>
               {show === 'drafts' ? 'No proposed known issue waits.' : show === 'resolved' ? 'Nothing resolved yet.' : show === 'inactive' ? 'No inactive known issue.' : show === 'all' ? 'No known issues yet.' : 'No known issue is open.'}
@@ -346,7 +352,11 @@ export function KnownDrawer({ id, from, operator, onClose, onSaved, onToast }: D
     ) : undefined
   return (
     <Drawer label="Known issue" kicker={kicker} title={title} copy={false} onClose={onClose} width={760} testId="known-drawer" footer={footer} facts={k && <Tag tone={knownTone(k.status)}>{KNOWN_STATUS[k.status]}</Tag>}>
-      {!d && !err && <p className="tb-hint">Loading…</p>}
+      {!d && !err && (
+        <p className="tb-hint">
+          <Loading>Loading…</Loading>
+        </p>
+      )}
       {!operator && err && <p className="tb-err">{err}</p>}
       {k?.draft && (
         <p className="rk-banner" data-tone="info" style={{ margin: 0 }}>
@@ -393,7 +403,7 @@ export function KnownDrawer({ id, from, operator, onClose, onSaved, onToast }: D
           <fieldset className="cs-lbl" style={{ border: 0, padding: 0, margin: 0 }}>
             <legend style={{ padding: 0, marginBottom: 4 }}>Services</legend>
             <span className="cs-checks">
-              {(services.value ?? []).length === 0 && <span className="tb-hint">No services are defined yet.</span>}
+              {services.value?.length === 0 && <span className="tb-hint">No services are defined yet.</span>}
               {(services.value ?? []).map((s) => (
                 <label key={s.id} className="cs-inline">
                   <input type="checkbox" checked={d.services.includes(s.id)} onChange={(e) => set({ services: e.target.checked ? [...d.services, s.id] : d.services.filter((x) => x !== s.id) })} data-testid={`known-service-${s.id}`} />

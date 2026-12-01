@@ -35,6 +35,7 @@ import {
   type ReviewItem,
 } from '../lib/rbac'
 import { href, navigate, withParams } from '../lib/router'
+import { noneText, unread, type Reading } from '../lib/loading'
 import { SECOND_PAGE_KEYS } from '../lib/pager'
 import { useTable } from '../lib/useTable'
 import { DataTable } from './DataTable'
@@ -104,10 +105,12 @@ export function AccessTab({ cluster, now, onToast, route }: TabProps) {
 
   return (
     <>
-      <Aside ids={ids} items={items} sel={sel} showSys={showSys} route={route} set={set} loaded={view.loaded} />
-      <section className="rk-pane" aria-label="Access Control" style={{ flex: '999 1 640px', minWidth: 0, padding: '20px 24px 32px', display: 'flex', flexDirection: 'column', gap: 16 }} data-testid="access-main">
+      <Aside ids={ids} items={items} sel={sel} showSys={showSys} route={route} set={set} loaded={view.loaded} waiting={view.waiting} />
+      <section className="rk-pane" aria-label="Access Control" {...unread(view)} style={{ flex: '999 1 640px', minWidth: 0, padding: '20px 24px 32px', display: 'flex', flexDirection: 'column', gap: 16 }} data-testid="access-main">
         {selId ? (
-          <IdentityPage id={selId} bindings={bindings} roles={roleIdx} items={items} namespaces={namespaces} now={now} route={route} set={set} onToast={onToast} cluster={cluster?.name} />
+          <div className="rk-known" style={{ display: 'contents' }}>
+            <IdentityPage id={selId} bindings={bindings} roles={roleIdx} items={items} namespaces={namespaces} now={now} route={route} set={set} onToast={onToast} cluster={cluster?.name} />
+          </div>
         ) : (
           <Overview
             roles={roles}
@@ -123,10 +126,11 @@ export function AccessTab({ cluster, now, onToast, route }: TabProps) {
             cluster={cluster?.name}
             clusterName={cluster?.name ?? 'the cluster'}
             loaded={view.loaded}
+            waiting={view.waiting}
           />
         )}
       </section>
-      {open && <RbacPanel keyOf={open} roles={roles} bindings={bindings} sas={sas} now={now} onClose={() => set({ open: undefined })} onOpen={(k) => set({ open: k })} onToast={onToast} />}
+      {open && view.loaded && <RbacPanel keyOf={open} roles={roles} bindings={bindings} sas={sas} now={now} onClose={() => set({ open: undefined })} onOpen={(k) => set({ open: k })} onToast={onToast} />}
     </>
   )
 }
@@ -140,7 +144,25 @@ function identityFromKey(key: string): Identity | null {
 
 const SEV_RANK = dict<number>({ high: 0, medium: 1, low: 2 })
 
-function Aside({ ids, items, sel, showSys, route, set, loaded }: { ids: Identity[]; items: ReviewItem[]; sel: string; showSys: boolean; route: TabProps['route']; set: (c: Record<string, string | undefined>) => void; loaded: boolean }) {
+function Aside({
+  ids,
+  items,
+  sel,
+  showSys,
+  route,
+  set,
+  loaded,
+  waiting,
+}: {
+  ids: Identity[]
+  items: ReviewItem[]
+  sel: string
+  showSys: boolean
+  route: TabProps['route']
+  set: (c: Record<string, string | undefined>) => void
+  loaded: boolean
+  waiting: boolean
+}) {
   const p = route.params
   const query = p.get('q') ?? ''
   const kind = (['all', 'users', 'groups', 'sas'].includes(p.get('kind') ?? '') ? p.get('kind') : 'all') as KindFilter
@@ -160,10 +182,19 @@ function Aside({ ids, items, sel, showSys, route, set, loaded }: { ids: Identity
   }
   const linkTo = (key: string) => withParams(route, { id: key || undefined, scope: undefined, open: undefined })
   return (
-    <aside className="rk-pane" aria-label="Identities" data-testid="access-aside" style={{ flex: '1 1 320px', maxWidth: '100%', display: 'flex', flexDirection: 'column', background: 'var(--surface)', borderRight: '1px solid var(--line)' }}>
+    <aside
+      className="rk-pane"
+      aria-label="Identities"
+      data-testid="access-aside"
+      {...unread({ loaded, waiting })}
+      style={{ flex: '1 1 320px', maxWidth: '100%', display: 'flex', flexDirection: 'column', background: 'var(--surface)', borderRight: '1px solid var(--line)' }}
+    >
       <div style={{ padding: '14px 16px 12px', display: 'flex', flexDirection: 'column', gap: 10, borderBottom: '1px solid var(--line)' }}>
         <h2 className="rk-h">
-          Identities <span style={{ fontWeight: 500, letterSpacing: 0 }}>{pool.length}</span>
+          Identities{' '}
+          <span className="rk-known" style={{ fontWeight: 500, letterSpacing: 0 }}>
+            {pool.length}
+          </span>
         </h2>
         <label className="rk-field">
           <SearchIcon />
@@ -202,7 +233,7 @@ function Aside({ ids, items, sel, showSys, route, set, loaded }: { ids: Identity
             <ShieldIcon />
             Review and tables
           </span>
-          <span style={{ fontSize: 11.5, color: 'var(--fg3)' }}>{loaded ? reviewText(items) : 'Reading roles and bindings…'}</span>
+          <span style={{ fontSize: 11.5, color: 'var(--fg3)' }}>{noneText({ loaded, waiting }, reviewText(items), 'roles and bindings')}</span>
         </a>
         {GROUPS.map(([k, title]) => {
           const rows = shown.filter((i) => i.kind === k).sort((a, b) => rank(a) - rank(b) || (a.namespace ?? '').localeCompare(b.namespace ?? '') || a.name.localeCompare(b.name))
@@ -270,22 +301,23 @@ interface OverviewProps {
   cluster?: string
   clusterName: string
   loaded: boolean
+  waiting: boolean
 }
 
-function Overview({ roles, bindings, ids, items, roleIdx, namespaces, now, route, set, onToast, cluster, loaded }: OverviewProps) {
+function Overview({ roles, bindings, ids, items, roleIdx, namespaces, now, route, set, onToast, cluster, loaded, waiting }: OverviewProps) {
   return (
     <>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
           <h1 style={{ margin: 0, fontSize: 19, fontWeight: 600, letterSpacing: '-.01em' }}>Access Control</h1>
-          <span style={{ fontSize: 12.5, color: 'var(--fg3)' }} data-testid="access-counts">
+          <span className="rk-known" style={{ fontSize: 12.5, color: 'var(--fg3)' }} data-testid="access-counts">
             {nWord(bindings.length, 'binding', 'bindings')} · {nWord(roles.length, 'role', 'roles')} · {nWord(ids.length, 'identity', 'identities')}
           </span>
         </div>
       </div>
       <ReviewCard items={items} onToast={onToast} open={(k) => set({ open: k })} loaded={loaded} />
       <WhoCanCard bindings={bindings} ids={ids} items={items} roleIdx={roleIdx} namespaces={namespaces} now={now} route={route} set={set} onToast={onToast} cluster={cluster} />
-      <TablesCard roles={roles} bindings={bindings} items={items} now={now} route={route} set={set} onToast={onToast} cluster={cluster} />
+      <TablesCard roles={roles} bindings={bindings} items={items} now={now} route={route} set={set} onToast={onToast} cluster={cluster} reading={{ loaded, waiting }} />
     </>
   )
 }
@@ -397,7 +429,7 @@ function WhoCanCard({
             <ExportMenu onExport={(f) => table.exportRows(f, cluster, `who-can-${verb}-${res.replace('/', '-')}`, onToast)} disabled={!rows.length} what="these results" />
           </span>
         </div>
-        <p style={{ margin: 0, fontSize: 12.5, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'baseline' }} data-testid="who-answer">
+        <p className="rk-known" style={{ margin: 0, fontSize: 12.5, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'baseline' }} data-testid="who-answer">
           <strong style={{ fontWeight: 600 }}>{can.length ? `${canText(can.length)} ${verb} ${res}${where}` : `Nobody${showSys ? '' : ' outside Kubernetes’ own components'} can ${verb} ${res}${where}.`}</strong>
           {rows.length > can.length && <span style={{ color: 'var(--fg3)' }}>· {nWord(rows.length - can.length, 'more only for objects it names', 'more only for objects they name')}</span>}
           {hidden > 0 && (
@@ -440,7 +472,9 @@ function TablesCard({
   set,
   onToast,
   cluster,
+  reading,
 }: {
+  reading: Reading
   roles: RoleRow[]
   bindings: BindingRow[]
   items: ReviewItem[]
@@ -489,7 +523,7 @@ function TablesCard({
         </label>
         <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
           <input type="checkbox" checked={withDefaults} onChange={(e) => set({ defaults: e.target.checked ? '1' : undefined })} data-testid="tbl-defaults" />
-          Kubernetes, kubeadm and RKE2 defaults ({withDefaults ? 'shown' : hiddenDefaults})
+          Kubernetes, kubeadm and RKE2 defaults <span className="rk-known">({withDefaults ? 'shown' : hiddenDefaults})</span>
         </label>
         <span style={{ marginLeft: 'auto' }}>
           {tbl === 'bindings' ? (
@@ -510,7 +544,7 @@ function TablesCard({
           onSort={bt.onSort}
           onOpen={(k) => set({ open: k })}
           now={now}
-          empty={tq ? `Nothing matches “${tq}”.` : 'No bindings.'}
+          empty={noneText(reading, tq ? `Nothing matches “${tq}”.` : 'No bindings.', 'roles and bindings')}
           rowAttr="binding"
         />
       ) : (
@@ -524,7 +558,7 @@ function TablesCard({
           onSort={rt.onSort}
           onOpen={(k) => set({ open: k })}
           now={now}
-          empty={tq ? `Nothing matches “${tq}”.` : 'No roles.'}
+          empty={noneText(reading, tq ? `Nothing matches “${tq}”.` : 'No roles.', 'roles and bindings')}
           rowAttr="role"
         />
       )}

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ClusterInfo, Me, Settings } from '../api/types'
+import { ME_UNREAD, useMeRead } from '../api/auth'
+import { Loading } from './Loading'
 import { ADMIN_PAGES, adminHref, AUTH_PAGES, authHref, currentRoute, HOME, navigate, withParams, type AdminPage as Page, type AuthPage, type Route } from '../lib/router'
 import { RunProfilesSection } from './automation/RunProfilesSection'
 import { PermissionsPage } from './PermissionsPage'
@@ -198,6 +200,7 @@ function useCredentialsSoon(on: boolean, page: Page): number {
  * to, and the address bar is put right (CU-19).
  */
 export function AdminPageView({ route, me, now, cluster, onToast, settings, refreshedAt }: Props) {
+  const meRead = useMeRead()
   const offered = pagesFor(me)
   const asked = route.path[0] as Page | undefined
   const page: Page = asked && ADMIN_PAGES.includes(asked) ? asked : (offered[0] ?? 'auth')
@@ -279,7 +282,7 @@ export function AdminPageView({ route, me, now, cluster, onToast, settings, refr
         <h2 ref={heading} tabIndex={-1} className="rk-sr" style={{ outline: 'none' }}>
           {label}
         </h2>
-        {me === null && <p style={{ margin: 0, color: 'var(--fg3)' }}>Loading…</p>}
+        {me === null && (meRead ? <p style={{ margin: 0, color: 'var(--fg3)' }}>{ME_UNREAD}</p> : <Loading />)}
         <UntrustedProxyNotice me={me} />
         {me && refused && knowledge && <AdminKnowledge onToast={onToast} focus={route.path[2] === 'added' || route.path[2] === 'uploads'} />}
         {me && refused && !knowledge && <Refusal label={label} signedIn />}

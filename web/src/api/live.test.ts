@@ -252,4 +252,76 @@ describe('the event stream', () => {
     expect(FakeEventSource.made[2]!.url).toBe('/events?views=services')
     stop()
   })
+
+  it('waits for the first rows of what is shown, and for nothing once they are there (owner-54)', () => {
+    const { store, hook, stop } = mount(['nodes'])
+    const waits = () => [store.waiting(), hook.result.current.v[0]!.waiting, hook.result.current.v[0]!.loaded]
+    act(() => void vi.advanceTimersByTime(30))
+    expect(waits()).toEqual([true, true, false])
+    const first = FakeEventSource.made[0]!
+    act(() => {
+      first.dispatchEvent(new Event('open'))
+      first.send('snapshot', { at: '', refreshedAt: null, cluster, settings, unscheduled: 0, views: { nodes: { version: 1, rows: [row('a')] } } })
+    })
+    expect(waits()).toEqual([false, false, true])
+    // The stream stays open, and brings changes and refreshes: nothing waits for them.
+    act(() => {
+      first.send('rows', { view: 'nodes', version: 2, at: '', upserts: [row('b')] })
+      first.send('refresh', { at: '', versions: { nodes: 2 } })
+      vi.advanceTimersByTime(60_000)
+    })
+    expect(waits()).toEqual([false, false, true])
+    // It breaks and comes back: the rows stay.
+    act(() => void first.dispatchEvent(new Event('error')))
+    expect(waits()).toEqual([false, false, true])
+    // Another view is waited for until its own rows come, and left, it is not.
+    const off = store.want('pods')
+    act(() => void vi.advanceTimersByTime(30))
+    expect(waits()).toEqual([true, false, true])
+    off()
+    act(() => void vi.advanceTimersByTime(30))
+    expect(waits()).toEqual([false, false, true])
+    hook.unmount()
+    stop()
+    expect(store.waiting()).toBe(false)
+  })
+
+  it('waits no more once the stream has failed, until it opens again (owner-54)', () => {
+    const { store, hook, stop } = mount(['nodes'])
+    const waits = () => [store.waiting(), hook.result.current.v[0]!.waiting, hook.result.current.v[0]!.loaded]
+    act(() => void vi.advanceTimersByTime(30))
+    const first = FakeEventSource.made[0]!
+    act(() => void first.dispatchEvent(new Event('error')))
+    expect(waits()).toEqual([false, false, false])
+    act(() => void vi.advanceTimersByTime(30_000))
+    expect(waits()).toEqual([false, false, false])
+    act(() => void first.dispatchEvent(new Event('open')))
+    expect(waits()).toEqual([true, true, false])
+    act(() => first.send('snapshot', { at: '', refreshedAt: null, cluster, settings, unscheduled: 0, views: { nodes: { version: 1, rows: [] } } }))
+    expect(waits()).toEqual([false, false, true])
+    hook.unmount()
+    stop()
+  })
+
+  it('does not take the rows of a cluster still listing what it has for all of them (owner-54)', () => {
+    const { store, hook, stop } = mount(['nodes'])
+    const waits = () => [store.waiting(), hook.result.current.v[0]!.waiting, hook.result.current.v[0]!.loaded]
+    act(() => void vi.advanceTimersByTime(30))
+    const es = FakeEventSource.made[0]!
+    act(() => {
+      es.dispatchEvent(new Event('open'))
+      es.send('snapshot', { at: '', refreshedAt: null, cluster: { ...cluster, synced: false }, settings, unscheduled: 0, views: { nodes: { version: 0, rows: [] } } })
+    })
+    expect(waits()).toEqual([true, true, false])
+    // One that cannot be reached is not waited for: the banner says so.
+    act(() => es.send('meta', { at: '', cluster: { ...cluster, synced: false, state: 'disconnected' } }))
+    expect(waits()).toEqual([false, false, false])
+    act(() => es.send('meta', { at: '', cluster }))
+    expect(waits()).toEqual([false, false, true])
+    // Away after it was listed, its last rows stand.
+    act(() => es.send('meta', { at: '', cluster: { ...cluster, state: 'disconnected' } }))
+    expect(waits()).toEqual([false, false, true])
+    hook.unmount()
+    stop()
+  })
 })

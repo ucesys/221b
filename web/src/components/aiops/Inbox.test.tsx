@@ -1097,7 +1097,7 @@ describe('the Inbox while the database is away (DB-15)', () => {
     expect(screen.getAllByText(INBOX_AWAY).length).toBe(2)
     expect(screen.queryByText('Nothing is pending for you.')).toBeNull()
     expect(screen.queryByText('Nothing matches these filters.')).toBeNull()
-    expect(screen.queryByText('Loading the Inbox…')).toBeNull()
+    expect(document.querySelector('[aria-busy="true"]')).toBeNull()
     expect(keys()).toEqual([])
     // The Pending filter's count is not known either: a mark, never 0.
     expect(screen.getByTestId('inbox-show-pending').textContent).toBe('Pending?')

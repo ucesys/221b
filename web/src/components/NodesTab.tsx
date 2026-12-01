@@ -5,6 +5,7 @@ import { NODE_COLUMNS, nodeLabel, nodeTerms, withNodeWidth } from '../columns/no
 import { scopeNames } from '../lib/fleets'
 import { facetMatch, facetsActive, nodeNameWidth, type FacetSelection, type RoleFilter } from '../lib/nodes'
 import { listParam, navigate, withParams } from '../lib/router'
+import { noneText, unread } from '../lib/loading'
 import { useTable } from '../lib/useTable'
 import { ColumnsMenu } from './ColumnsMenu'
 import { DataTable } from './DataTable'
@@ -31,7 +32,7 @@ const ROLES: RoleFilter[] = ['all', 'control-plane', 'worker', 'host']
  * right view.
  */
 export function NodesTab({ cluster, now, onToast, route, me = null }: TabProps & { me?: Me | null }) {
-  const { rows, loaded } = useView<NodeRow>('nodes')
+  const { rows, loaded, waiting } = useView<NodeRow>('nodes')
   const { rows: fleetRows, loaded: fleetsLoaded } = useView<FleetRow>('fleets')
   const meta = useLiveMeta()
   const defs: Fleet[] = useMemo(() => meta.settings?.fleets?.[route.cluster] ?? [], [meta.settings, route.cluster])
@@ -143,16 +144,11 @@ export function NodesTab({ cluster, now, onToast, route, me = null }: TabProps &
   if (hosts || role === 'host') segs.push(['host', 'Hosts', hosts])
   // Every cluster has a node: an empty list once synced means Kubernetes
   // lets this person list none (P3-02).
-  const shownText = !rows.length
-    ? loaded && cluster?.synced
-      ? 'No nodes to show: Kubernetes does not let you list nodes in this cluster, or it has none.'
-      : 'Waiting for the first list of nodes…'
-    : table.shown.length < rows.length
-      ? `Showing ${table.shown.length} of ${rows.length} nodes`
-      : ''
+  const none = noneText({ loaded, waiting }, 'No nodes to show: Kubernetes does not let you list nodes in this cluster, or it has none.', 'nodes')
+  const shownText = !rows.length ? none : table.shown.length < rows.length ? `Showing ${table.shown.length} of ${rows.length} nodes` : ''
 
   return (
-    <main className="rk-pane" aria-label="Nodes" style={{ flex: '999 1 560px', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+    <main className="rk-pane" aria-label="Nodes" {...unread({ loaded, waiting })} style={{ flex: '999 1 560px', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
       <div className="rk-split" style={{ flex: '1 1 auto', minHeight: 0, display: 'flex', alignItems: 'stretch' }}>
         <NodeFleets
           cluster={route.cluster}
@@ -235,7 +231,7 @@ export function NodesTab({ cluster, now, onToast, route, me = null }: TabProps &
                 onOpen={onOpen}
                 compact={compact}
                 now={now}
-                empty={rows.length ? 'No nodes match this filter.' : 'No nodes to show: Kubernetes does not let you list nodes in this cluster, or it has none.'}
+                empty={rows.length ? 'No nodes match this filter.' : none}
                 rowAttr="node"
               />
             </section>

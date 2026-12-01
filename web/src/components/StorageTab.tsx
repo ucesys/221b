@@ -7,6 +7,7 @@ import { storageColumns } from '../columns/storage'
 import { nWord } from '../lib/format'
 import { parsePeek, peekLink } from '../lib/peek'
 import { href, listParam, navigate, withParams } from '../lib/router'
+import { noneText, unread } from '../lib/loading'
 import { csvText, exportFileName, exportTable, type ExportFormat } from '../lib/table'
 import { useMenuFit } from '../lib/menu'
 import { currentHighlight, onHighlight } from '../lib/tables'
@@ -94,10 +95,13 @@ function FilterSection({ title, entries, sel, counts, onSet, note, testId }: { t
               data-testid={`${testId}-all`}
             />
             <span>
-              Select all <span style={{ color: 'var(--fg3)' }}>({keys.length})</span>
+              Select all{' '}
+              <span className="rk-known" style={{ color: 'var(--fg3)' }}>
+                ({keys.length})
+              </span>
             </span>
           </label>
-          <span style={{ color: 'var(--fg3)' }}>
+          <span className="rk-known" style={{ color: 'var(--fg3)' }}>
             {nOn} of {keys.length} selected
           </span>
         </div>
@@ -141,7 +145,11 @@ function FilterSection({ title, entries, sel, counts, onSet, note, testId }: { t
             </span>
           </div>
         ))}
-        {entries.length === 0 && <p style={{ margin: 0, padding: '6px 16px 10px', fontSize: 12.5, color: 'var(--fg3)' }}>None.</p>}
+        {entries.length === 0 && (
+          <p className="rk-known" style={{ margin: 0, padding: '6px 16px 10px', fontSize: 12.5, color: 'var(--fg3)' }}>
+            None.
+          </p>
+        )}
       </div>
     </>
   )
@@ -234,7 +242,7 @@ function LabelPicker({ pairs, value, onChange }: { pairs: StoragePair[]; value: 
  * node and storage class in a sidebar as the Pods tab is (ST-02).
  */
 export function StorageTab({ cluster, now, onToast, route }: TabProps) {
-  const { rows, loaded } = useView<StorageRow>('storage')
+  const { rows, loaded, waiting } = useView<StorageRow>('storage')
   const nodesView = useView<NodeRow>('nodes')
   const namespacesView = useView<NamespaceRow>('namespaces')
   const scope = useStorageScope(route.cluster)
@@ -541,7 +549,7 @@ export function StorageTab({ cluster, now, onToast, route }: TabProps) {
   }
 
   const empty = !loaded
-    ? 'Waiting for the first list of volumes and claims…'
+    ? noneText({ loaded, waiting }, '', 'volumes and claims')
     : data.pairs.length === 0
       ? clusterWide
         ? 'No volumes or claims in this cluster.'
@@ -568,6 +576,7 @@ export function StorageTab({ cluster, now, onToast, route }: TabProps) {
       <aside
         className="rk-pane"
         aria-label="Storage filters"
+        {...unread({ loaded, waiting })}
         style={{ flex: '1 1 320px', maxWidth: '100%', display: 'flex', flexDirection: 'column', background: 'var(--surface)', borderRight: '1px solid var(--line)' }}
         data-testid="storage-sidebar"
       >
@@ -593,10 +602,10 @@ export function StorageTab({ cluster, now, onToast, route }: TabProps) {
           />
         </div>
       </aside>
-      <main className="rk-pane rk-st-page" aria-label="Storage" style={{ flex: '999 1 560px' }}>
+      <main className="rk-pane rk-st-page" aria-label="Storage" {...unread({ loaded, waiting })} style={{ flex: '999 1 560px' }}>
         <div className="rk-st-head">
           <h1>Storage</h1>
-          <span data-testid="storage-heading">
+          <span className="rk-known" data-testid="storage-heading">
             {head.parts.map((x, i) =>
               x.mono ? (
                 <span key={i} className="rk-mono">
@@ -612,7 +621,7 @@ export function StorageTab({ cluster, now, onToast, route }: TabProps) {
 
         <div className="rk-st-tb">
           <span className="rk-num" style={{ fontSize: 12, color: 'var(--fg3)' }} data-testid="storage-scope">
-            {loaded ? `${nWord(shown.length, 'row', 'rows')} · ${scopeLine}` : 'Waiting for the first list…'}
+            {loaded ? `${nWord(shown.length, 'row', 'rows')} · ${scopeLine}` : empty}
           </span>
           <label className="rk-tcheck" title="Claims pending with a warning or naming a class that does not exist, lost claims, Released or Failed volumes, and volumes 85% full or more">
             <input type="checkbox" checked={attention} onChange={(e) => set({ attention: e.target.checked ? '1' : undefined })} data-testid="storage-attention" />

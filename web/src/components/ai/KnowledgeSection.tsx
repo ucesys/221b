@@ -32,6 +32,7 @@ import {
   type StoreSettings,
 } from '../../api/knowledge'
 import type { PinnedWith, PresentedCert } from '../../api/certificates'
+import { Loading } from '../Loading'
 import { fmtTs } from '../../lib/format'
 import { CertificateResult, PinnedCertNote } from '../CertificateTrust'
 import { aiHref } from '../../lib/router'
@@ -162,7 +163,7 @@ export function KnowledgeSection({ onToast, focus }: { onToast?: (msg: string) =
   if (!v)
     return (
       <p className={error ? 'rk-t' : 'rk-fhint'} data-tone={error ? 'err' : undefined} style={{ margin: 0 }}>
-        {error || 'Loading Mycroft’s sources…'}
+        {error || <Loading />}
       </p>
     )
   return (

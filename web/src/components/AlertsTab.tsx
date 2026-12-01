@@ -5,6 +5,7 @@ import { EventType } from '../columns/cells'
 import { agoText, byNode, contextOf, countText, isActive, kindLabel, metaText, minutesOf, openLabel, searchText, sectionsOf, sevLabel, tilesOf, type AlertKind, type NodeGroup } from '../lib/alerts'
 import { fileStamp, fmtTs, nWord } from '../lib/format'
 import { href, navigate, withParams } from '../lib/router'
+import { noneText, unread } from '../lib/loading'
 import { peekHref, type Peek } from '../lib/peek'
 import { acknowledge, useAlerts } from '../api/acks'
 import { csvText, type ExportFormat } from '../lib/table'
@@ -299,7 +300,7 @@ function sectionOf(r: AlertRow): string {
 
 /** The Alerts tab (P4-07): pods failing to start, pending and recently recovered, node problems and volume warnings, each with its events. */
 export function AlertsTab({ cluster, now, onToast, route }: TabProps) {
-  const { rows, loaded } = useAlerts()
+  const { rows, loaded, waiting } = useAlerts()
   const { rows: nodeRows } = useView<NodeRow>('nodes')
   const p = route.params
   // Pods under the node they run on, or the alerts by kind as before.
@@ -395,14 +396,14 @@ export function AlertsTab({ cluster, now, onToast, route }: TabProps) {
   }
 
   return (
-    <section className="rk-pane" aria-label="Alerts" style={{ padding: '20px 24px 32px', display: 'flex', flexDirection: 'column', gap: 14, flex: '1 1 auto', minWidth: 0 }}>
+    <section className="rk-pane" aria-label="Alerts" {...unread({ loaded, waiting })} style={{ padding: '20px 24px 32px', display: 'flex', flexDirection: 'column', gap: 14, flex: '1 1 auto', minWidth: 0 }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <h1 style={{ margin: 0, fontSize: 18, fontWeight: 600, letterSpacing: '-0.01em' }}>Alerts</h1>
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(190px, 100%), 1fr))', gap: 10 }} data-testid="alert-tiles">
         {tiles.map((t) => (
           <div key={t.label + t.count} className="rk-card rk-tile" data-tone={t.tone} style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span className="rk-num" style={{ fontSize: 22, fontWeight: 600, lineHeight: 1.1 }}>
+            <span className="rk-num rk-known" style={{ fontSize: 22, fontWeight: 600, lineHeight: 1.1 }}>
               {t.count}
             </span>
             <span style={{ fontSize: 12, color: 'var(--fg2)' }}>{t.label}</span>
@@ -459,7 +460,7 @@ export function AlertsTab({ cluster, now, onToast, route }: TabProps) {
         </label>
         <ExportMenu onExport={(f) => exportEvents(visible, f, cluster?.name, 'alerts', onToast)} disabled={!visible.length} what="every event shown below" />
       </div>
-      {!loaded && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>Waiting for the first list of alerts…</p>}
+      {!loaded && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>{noneText({ loaded, waiting }, '', 'alerts')}</p>}
       {loaded && by === 'node' && (
         <>
           {withNodes || withPods ? (

@@ -14,6 +14,7 @@ import { useEffect, useState } from 'react'
 import { proposalId } from '../../api/cards'
 import { CASE_TYPE_IDS, CASE_TYPES, SHOWN_STATUS, type ShownStatus } from '../../api/casework'
 import type { CasesAccess, InboxKind, Who } from '../../lib/cases'
+import { unread } from '../../lib/loading'
 import { aiopsHref, navigate, tabHref, type Route } from '../../lib/router'
 import { useTable } from '../../lib/useTable'
 import { ColumnsMenu } from '../ColumnsMenu'
@@ -148,10 +149,10 @@ export function InboxTab({ route, access, onToast, alerts, clusterName }: { rout
 
   // Out of what Pending or All lists, before the other filters.
   const listed = f.show === 'all' ? rows.length : total
-  const shownText = !inbox.loaded ? 'Loading…' : table.shown.length < listed ? `Showing ${table.shown.length} of ${listed}` : ''
+  const shownText = !inbox.loaded ? '' : table.shown.length < listed ? `Showing ${table.shown.length} of ${listed}` : ''
   // The database away (DB-15): what waits is not known, so the table never says that nothing does.
   const empty = !inbox.loaded
-    ? 'Loading the Inbox…'
+    ? ''
     : inbox.away
       ? INBOX_AWAY
       : f.show === 'pending' && !f.type && !f.status && f.who === 'all' && f.priority === null && !f.cluster && !f.source && !f.from && !table.query
@@ -194,7 +195,7 @@ export function InboxTab({ route, access, onToast, alerts, clusterName }: { rout
   const reload = (k?: InboxKind) => inbox.reload(k)
   return (
     <div className="cs-col cs-col-inbox" data-testid="cases-inbox">
-      <section aria-label="Inbox" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <section aria-label="Inbox" {...unread({ loaded: inbox.loaded, waiting: true })} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px 12px' }}>
           <div className="rk-seg" role="group" aria-label="Show" data-testid="inbox-show">
             {(['pending', 'all'] as Show[]).map((s) => (

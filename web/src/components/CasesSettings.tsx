@@ -7,6 +7,7 @@
 // SuperAdmin, read by the console-wide roles.
 import { useEffect, useState } from 'react'
 import { fetchCasesSettings, saveCasesSettings, type CasesSettings as Settings } from '../api/casework'
+import { Loading } from './Loading'
 import { SaveBar } from './SaveBar'
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -64,7 +65,7 @@ export function CasesSettings() {
   if (!draft || !saved) {
     return (
       <p className={error ? 'rk-t' : 'rk-fhint'} data-tone={error ? 'err' : undefined} style={{ margin: 0 }} data-testid="cases-settings">
-        {error || 'Loading…'}
+        {error || <Loading />}
       </p>
     )
   }

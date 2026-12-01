@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { modelLabel } from '../../api/ai'
+import { Loading } from '../Loading'
 import { caseHref } from '../../api/casework'
 import { cancelRun, fetchRun, HEALTH_LABEL, healthTone, mergedNote, runLimits, runStatus, usd, type Finding, type FindingRouting, type Routed, type Run, type RunFact } from '../../api/jobs'
 import { useAIOpsItem } from '../../lib/aiopsItem'
@@ -141,7 +142,12 @@ export function RunDetail({ id, onToast }: { id: string; onToast?: (msg: string)
       </p>
     )
   }
-  if (!run) return <p className="rk-fhint">Loading…</p>
+  if (!run)
+    return (
+      <p className="rk-fhint">
+        <Loading>Loading…</Loading>
+      </p>
+    )
   // The status takes the tone of what the run found (JR-01).
   const [label, tone] = runStatus(run)
   const ref = refLink(run.ref)

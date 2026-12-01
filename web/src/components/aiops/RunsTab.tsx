@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { readAllPages } from '../../api/paging'
+import { Loading } from '../Loading'
 import { fetchRuns, HEALTH_LABEL, HEALTH_RANK, healthTone, mergedNote, runStatus, usd, type RunBrief, type RunQuery } from '../../api/jobs'
 import { useShowCosts } from '../../lib/costs'
 import { fmtTs } from '../../lib/format'
@@ -149,6 +150,7 @@ export function RunsTab({ route, onToast }: { route: Route; onToast?: (msg: stri
           {error}
         </p>
       )}
+      {!runs && !error && <Loading />}
       {runs && runs.length === 0 && !error && (
         <p className="rk-fhint" style={{ margin: 0 }} data-testid="runs-empty">
           No runs yet. Jobs are set in{' '}

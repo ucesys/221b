@@ -9,6 +9,7 @@
 // accept, turn off and delete them there.
 import { useCallback, useEffect, useState, type JSX, type ReactNode } from 'react'
 import { CallError } from '../../api/call'
+import { Loading } from '../Loading'
 import { caseHref } from '../../api/casework'
 import { deleteFix, fetchFixes, fixHref, saveFix, type Fix, type FixPatch, type FixStatus } from '../../api/fixes'
 import { fetchPages, fixSourceKey, pageHref, type WikiPage } from '../../api/knowledge'
@@ -151,7 +152,7 @@ export function FixesView({ open, onToast, onCount }: { open: string; onToast?: 
           {error}
         </p>
       )}
-      {list === null && !error && <p className="rk-fhint">Loading…</p>}
+      {list === null && !error && <Loading />}
       {open && list && !openOne && (
         <p className="rk-fhint" style={{ margin: 0 }}>
           There is no fix {open}.

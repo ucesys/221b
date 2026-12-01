@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useView } from '../api/live'
+import { Loading } from './Loading'
 import type { StorageRow } from '../api/storage'
 import { compareNatural, fmtAge } from '../lib/format'
 import { peekLink } from '../lib/peek'
@@ -38,7 +39,7 @@ function LayersIcon() {
  * provision; the default changes through Watson (ST-18).
  */
 export function StorageClassPanel({ name, now, onClose, onToast }: Props) {
-  const { rows, loaded } = useView<StorageRow>('storage')
+  const { rows, loaded, waiting } = useView<StorageRow>('storage')
   const data = useMemo(() => storageData(rows), [rows])
   const watson = useWatsonApi()
   const [tab, setTab] = useState('overview')
@@ -50,7 +51,9 @@ export function StorageClassPanel({ name, now, onClose, onToast }: Props) {
   if (!c || !group) {
     return (
       <Drawer label="Storage class details" kicker="StorageClass · cluster-scoped" title={name} onClose={onClose} width={640} testId="storage-class-panel">
-        <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>{loaded ? `No storage class named ${name}, or your role does not read classes.` : 'Reading the storage classes…'}</p>
+        <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>
+          {loaded ? `No storage class named ${name}, or your role does not read classes.` : waiting ? <Loading>Reading the storage classes…</Loading> : 'Waiting for the storage classes…'}
+        </p>
       </Drawer>
     )
   }

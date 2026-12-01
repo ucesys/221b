@@ -145,7 +145,7 @@ describe('AIOps › Mycroft › Wiki', () => {
     expect(wikiRoute(parseHash('#/aiops/knowledge/pages/system/db.md'))).toEqual({ view: 'pages', page: 'pages/system/db.md' })
   })
 
-  // The bug (MY-02): an answer with no pages left "Loading…" for good.
+  // The bug (MY-02): an answer with no pages left it loading for good.
   it('ends the loading on any answer: no store says so and offers the setup to a SuperAdmin', async () => {
     stub({ wiki: () => state({ store: '', maySetup: true, pages: 0, excerpts: 0, added: [] }), pages: () => ({ pages: null, connected: false }) })
     render(<KnowledgeTab route={route(['wiki'])} />)
@@ -153,7 +153,7 @@ describe('AIOps › Mycroft › Wiki', () => {
     const banner = await screen.findByTestId('wiki-no-store')
     expect(banner.textContent).toContain('Administration › AI › Knowledge')
     expect(within(banner).getByTestId('wiki-setup').getAttribute('href')).toBe(aiHref('knowledge'))
-    expect(screen.queryByText('Loading…')).toBeNull()
+    expect(document.querySelector('[data-loading]')).toBeNull()
     cleanup()
     // Not a SuperAdmin: told who sets it up.
     stub({ wiki: () => state({ store: '', pages: 0 }), pages: () => ({ pages: [], connected: false }) })

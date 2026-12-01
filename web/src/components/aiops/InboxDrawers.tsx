@@ -4,6 +4,7 @@
 // in ProposalDrawer and a known-issue draft in KnownDrawer, their owners'.
 import { useEffect, useState } from 'react'
 import type { ApprovalRow } from '../../api/automation'
+import { Loading } from '../Loading'
 import { dismissFailedPage, fetchPageRequests, type DraftRun, type FailedPage, type PageRequest } from '../../api/knowledge'
 import { fmtTs } from '../../lib/format'
 import { aiopsHref } from '../../lib/router'
@@ -20,7 +21,7 @@ function Missing({ label, what, loaded, onClose, testId }: { label: string; what
   return (
     <Drawer label={label} kicker={label} title={what} onClose={onClose} width={640} copy={false} testId={testId}>
       <p className="tb-hint" data-testid="inbox-drawer-missing">
-        {loaded ? `The Inbox lists no ${label.toLowerCase()} ${what} any more. All shows what was done too.` : 'Loading…'}
+        {loaded ? `The Inbox lists no ${label.toLowerCase()} ${what} any more. All shows what was done too.` : <Loading>Loading…</Loading>}
       </p>
     </Drawer>
   )

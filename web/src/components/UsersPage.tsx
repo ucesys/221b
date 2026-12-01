@@ -113,7 +113,7 @@ export function UsersPage({ route, now, cluster, onToast }: AdminProps) {
       <section className="rk-card" aria-label="Users" style={{ overflow: 'hidden' }}>
         <div className="rk-tbar">
           <h2 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>Users</h2>
-          <span className="rk-count">{table.shown.length}</span>
+          {!loaded.loading && <span className="rk-count">{table.shown.length}</span>}
           <SearchBox rows={rows} terms={userTerms} value={table.query} onChange={table.setQuery} placeholder="Search people" label="Search people" />
           {sources.length > 1 && (
             <div className="rk-seg" role="group" aria-label="Source">
@@ -145,7 +145,7 @@ export function UsersPage({ route, now, cluster, onToast }: AdminProps) {
           selected={selected?.id ?? null}
           onOpen={open}
           now={now}
-          empty={loaded.loading ? 'Loading the users…' : 'No one matches.'}
+          empty={loaded.loading ? '' : 'No one matches.'}
           rowAttr="user"
           rowHeight={52}
           filters={source}

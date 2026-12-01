@@ -1,6 +1,7 @@
 // Run History and a run's drawer: its nodes, their output and what is left to do.
 import { useEffect, useRef, useState } from 'react'
 import { boundTo, cancelRun, countsText, fetchRun, isWaiting, profileName, NODE_LABEL, nodeTone, requestTone, runTone, retryRun, type HistoryEntry, type NodeState, type Run, type RunDetail, type WaitingRun } from '../../api/automation'
+import { Loading } from '../Loading'
 import { fmtTs } from '../../lib/format'
 import { useSorted, type SortCol } from '../../lib/useSorted'
 import { SortTh } from './SortTh'
@@ -125,6 +126,11 @@ export function RunDrawer({ id, now, onRetried, onClose, onToast, onEnded }: { i
         }
       >
         {err && <p className="tb-err">{err}</p>}
+        {!d && !err && (
+          <p className="tb-hint">
+            <Loading>Loading…</Loading>
+          </p>
+        )}
         {run && params.length > 0 && (
           <section
             style={{

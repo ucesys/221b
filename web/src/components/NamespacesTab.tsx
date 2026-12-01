@@ -6,6 +6,7 @@ import { RELEASE_COLUMNS } from '../columns/releases'
 import { fmtAge, fmtTs, nWord } from '../lib/format'
 import { pluralKind } from '../lib/kinds'
 import { href, listParam, navigate, withParams } from '../lib/router'
+import { noneText, unread } from '../lib/loading'
 import { exportFileName, exportTable, csvText, matchesQuery, queryWords, sortRows, nextSort, type ExportFormat, type SortState } from '../lib/table'
 import { download, xlsxBytes } from '../lib/xlsx'
 import { ColumnsMenu } from './ColumnsMenu'
@@ -201,7 +202,7 @@ function WriteButton({ off, onClick, testId, style, children }: { off?: string; 
  * The tab is the first of the kinds parameter, which Sherlock also sets.
  */
 export function NamespacesTab({ cluster, now, onToast, route }: TabProps) {
-  const { rows: namespaces, loaded } = useView<NamespaceRow>('namespaces')
+  const { rows: namespaces, loaded, waiting } = useView<NamespaceRow>('namespaces')
   const p = route.params
   const [listQuery, setListQuery] = useState('')
   const sorted = useMemo(() => [...namespaces].sort((a, b) => a.name.localeCompare(b.name)), [namespaces])
@@ -296,7 +297,8 @@ export function NamespacesTab({ cluster, now, onToast, route }: TabProps) {
         onQuery={setListQuery}
         placeholder="Filter namespaces"
         groups={groups}
-        empty={loaded ? 'No namespaces match.' : 'Waiting for the first list…'}
+        unread={{ loaded, waiting }}
+        empty={noneText({ loaded, waiting }, 'No namespaces match.', 'namespaces')}
         testId="namespace-list"
         extra={
           writes.show ? (
@@ -306,7 +308,7 @@ export function NamespacesTab({ cluster, now, onToast, route }: TabProps) {
           ) : undefined
         }
       />
-      <main className="rk-pane" aria-label="Namespace" style={{ flex: '999 1 560px', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+      <main className="rk-pane" aria-label="Namespace" {...unread(current ? objects : { loaded, waiting })} style={{ flex: '999 1 560px', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
         {current && (
           <section aria-label={`Namespace ${ns}`} style={{ padding: '18px 24px 28px', display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 14px' }}>
@@ -357,7 +359,7 @@ export function NamespacesTab({ cluster, now, onToast, route }: TabProps) {
                 ))}
               </nav>
             )}
-            {!objects.loaded && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>Loading the namespace…</p>}
+            {!objects.loaded && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>{noneText(objects, '', 'objects')}</p>}
             {tab?.id === RELEASES && <ReleasesTable rows={releasesShown} now={now} cluster={cluster?.name} onToast={onToast} search={search} />}
             {tab && tab.id !== RELEASES && (
               <KindTable
@@ -383,7 +385,7 @@ export function NamespacesTab({ cluster, now, onToast, route }: TabProps) {
             {objects.loaded && !tabs.length && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>This namespace is empty, or holds only kinds 221B does not watch.</p>}
           </section>
         )}
-        {!current && <p style={{ margin: 0, padding: '28px 24px', fontSize: 12.5, color: 'var(--fg3)' }}>{loaded ? 'No namespaces.' : 'Waiting for the first list of namespaces…'}</p>}
+        {!current && <p style={{ margin: 0, padding: '28px 24px', fontSize: 12.5, color: 'var(--fg3)' }}>{noneText({ loaded, waiting }, 'No namespaces.', 'namespaces')}</p>}
       </main>
       {deleting && (
         <ConfirmDialog

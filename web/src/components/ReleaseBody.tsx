@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import type { ClusterInfo, PodView, ReleaseDetails, ReleaseResource, ReleaseRow, Revision } from '../api/types'
+import { Loading } from './Loading'
 import { RESOURCE_COLUMNS, REVISION_COLUMNS, resourceLabel, resourceTerms, revisionTerms } from '../columns/objects'
 import { POD_COLUMNS, podLabel, podStatusesShown, podStatusGroup, podStatusZero, podTerms, type PodStatusFilter } from '../columns/pods'
 import { fMem, fVCPU, nWord, pct, pctTxt } from '../lib/format'
@@ -230,7 +231,7 @@ export function ReleaseBody({ cluster, now, onToast, route, current, d, error, s
         ))}
       </nav>
       {extraTab && extraTab.render()}
-      {!extraTab && !d && !error && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>Loading…</p>}
+      {!extraTab && !d && !error && <Loading />}
       {!extraTab && error && (
         <p className="rk-callout" data-tone="warn" style={{ margin: 0, fontSize: 12.5 }}>
           {error}

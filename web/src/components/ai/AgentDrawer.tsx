@@ -41,6 +41,7 @@ import {
   type TestRun,
 } from '../../api/ai'
 import { usd } from '../../api/sherlock'
+import { Loading } from '../Loading'
 import { copyText } from '../../lib/clipboard'
 import { fmtTs } from '../../lib/format'
 import { Card, Drawer } from '../Drawer'
@@ -699,7 +700,7 @@ function InstructionsCard({ agent, ov, onToast }: { agent: AgentView; ov: AIOver
       <Card title="Instructions">
         {
           <p className={error ? 'rk-t' : 'rk-fhint'} data-tone={error ? 'err' : undefined} style={{ margin: 0 }}>
-            {error || 'Loading the instructions…'}
+            {error || <Loading>Loading the instructions…</Loading>}
           </p>
         }
       </Card>

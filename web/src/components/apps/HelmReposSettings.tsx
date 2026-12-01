@@ -15,6 +15,7 @@ import {
   type RepoTest,
 } from '../../api/apps'
 import type { PinnedWith } from '../../api/certificates'
+import { Loading } from '../Loading'
 import { CertificateResult, PinnedCertNote } from '../CertificateTrust'
 import { fetchCredentials } from '../../api/credentials'
 import { fmtTs } from '../../lib/format'
@@ -130,7 +131,7 @@ export function HelmReposSettings({ onToast }: { onToast?: (msg: string) => void
           {error}
         </p>
       )}
-      {!list && !error && <p className="rk-fhint">Loading…</p>}
+      {!list && !error && <Loading />}
       {list && list.length === 0 && (
         <p className="rk-fhint" style={{ margin: 0 }} data-testid="helm-repos-empty">
           No repositories yet{mayEdit ? ': add one.' : '; a SuperAdmin adds them.'}

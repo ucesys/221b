@@ -251,7 +251,7 @@ export function PermissionsPage({ route, me, now, cluster, onToast }: AdminProps
           onSort={table.onSort}
           onOpen={role ? () => open(role) : undefined}
           now={now}
-          empty={loaded.loading ? 'Loading the permissions…' : 'Nothing matches.'}
+          empty={loaded.loading ? '' : 'Nothing matches.'}
           rowAttr="perm"
           rowHeight={52}
           filters={`${role ?? ''} ${show} ${sensitive}`}

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { fetchAudit, filterAudit, type AuditEvent, type AuditPage } from '../api/admin'
+import { Loading } from './Loading'
 import { fmtTs } from '../lib/format'
 import { currentRoute, navigate, useRoute, withParams } from '../lib/router'
 import { csvText, exportFileName, type ColumnDef, type ExportFormat, type Term } from '../lib/table'
@@ -238,7 +239,7 @@ export function AdminAudit({ onToast, now }: AdminProps) {
         </p>
       )}
       {page === null ? (
-        <p className="tb-hint">Loading…</p>
+        !err && <Loading />
       ) : (
         <div data-testid="audit-table">
           <DataTable<AuditRow>

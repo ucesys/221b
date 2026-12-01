@@ -9,6 +9,7 @@
 // RCA closes it), or not held.
 import { useEffect, useState } from 'react'
 import { fetchProposals, LINK_APPLIED_DAYS, linkable, stateText, stateTone, type CardState, type Proposal } from '../../api/cards'
+import { Loading } from '../Loading'
 import { actorText } from '../../api/actor'
 import { linkChange, verifiedText, waitText, type Case, type CaseCard } from '../../api/casework'
 import { fmtTs } from '../../lib/format'
@@ -247,7 +248,7 @@ function LinkChange({ c, onCancel, onLinked }: { c: Case; onCancel: () => void; 
         </p>
       ) : !list ? (
         <p className="tb-hint" style={{ margin: 0 }}>
-          Loading…
+          <Loading>Loading…</Loading>
         </p>
       ) : shown.length === 0 ? (
         <p className="tb-hint" style={{ margin: 0 }} data-testid="case-link-none">

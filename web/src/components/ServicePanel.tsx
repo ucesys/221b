@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useDetails } from '../api/details'
+import { Loading } from './Loading'
 import type { ServiceDetails, ServiceRow } from '../api/types'
 import { Tone } from '../columns/cells'
 import { fmtAge, fmtTs } from '../lib/format'
@@ -114,7 +115,7 @@ export function ServicePanel({ serviceKey, row, gone, now, onClose, onToast }: P
       )}
       {!d && !details.error && (
         <p data-peek-loading="" style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>
-          Loading…
+          <Loading>Loading…</Loading>
         </p>
       )}
       {d && tab === 'overview' && (

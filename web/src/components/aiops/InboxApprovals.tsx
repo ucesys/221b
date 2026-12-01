@@ -6,6 +6,7 @@
 // permission (a SuperAdmin), as the API checks.
 import { useEffect, useState } from 'react'
 import { boundTo, constantOf, decideRequest, decideWaitingRun, fetchScript, fetchWaitingRuns, type ApprovalRow, type Script, type WaitingRun } from '../../api/automation'
+import { Loading } from '../Loading'
 import { fmtTs, localTimes } from '../../lib/format'
 import { CallError } from '../../api/call'
 import { clusterHref, FIRST_TAB, href } from '../../lib/router'
@@ -55,7 +56,11 @@ export function DecidedVersion({ row, onClose }: { row: ApprovalRow; onClose: ()
       {err && <p className="tb-err">{err}</p>}
       {script && !v && <p className="tb-hint">v{row.version} is no longer kept: newer versions replaced it.</p>}
       {script && v && <VersionPane script={script} v={v} against={against} onAgainst={setAgainst} onReviewed={setScript} />}
-      {!script && !err && <p className="tb-hint">Loading…</p>}
+      {!script && !err && (
+        <p className="tb-hint">
+          <Loading>Loading…</Loading>
+        </p>
+      )}
     </Drawer>
   )
 }

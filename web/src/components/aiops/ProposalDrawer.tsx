@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { approveProposal, caseOf, fetchProposal, impactWaits, inWords, ProposalConflict, recheckProposal, rejectProposal, secondText, startedBy, stateText, stateTone, workOutImpact, type Proposal } from '../../api/cards'
+import { Loading } from '../Loading'
 import { actorFull, actorText } from '../../api/actor'
 import { useAIOpsItem } from '../../lib/aiopsItem'
 import { fmtTs } from '../../lib/format'
@@ -104,7 +105,13 @@ export function ProposalDrawer({ id, initial, onClose, onDecided, onToast }: { i
   if (!p) {
     return (
       <Drawer label="Proposed change" kicker="Proposed change" title="…" onClose={onClose} width={680} testId="proposal-drawer" copy={false}>
-        {err ? <p className="tb-err">{err}</p> : <p className="tb-hint">Loading…</p>}
+        {err ? (
+          <p className="tb-err">{err}</p>
+        ) : (
+          <p className="tb-hint">
+            <Loading>Loading…</Loading>
+          </p>
+        )}
       </Drawer>
     )
   }

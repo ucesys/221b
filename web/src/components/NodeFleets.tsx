@@ -58,7 +58,10 @@ export function NodeFleets({ cluster, fleets, defs, nodes, sel, onSel, loaded, m
     >
       <div style={{ padding: '14px 14px 10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, borderBottom: '1px solid var(--line)' }}>
         <h2 className="rk-h">
-          Fleets <span style={{ fontWeight: 500, letterSpacing: 0, textTransform: 'none' }}>{list.length}</span>
+          Fleets{' '}
+          <span className="rk-known" style={{ fontWeight: 500, letterSpacing: 0, textTransform: 'none' }}>
+            {list.length}
+          </span>
         </h2>
         {admin && (
           <button className="rk-btn" onClick={() => setEditor({ fleet: null })} style={{ height: 26 }} data-testid="node-fleet-new">

@@ -7,6 +7,7 @@ import type { WatsonItem } from '../../api/watson'
 import { APP_COLUMNS, appLabel, appTerms, type AppRow } from '../../columns/apps'
 import { fmtAge, nWord } from '../../lib/format'
 import { href, navigate, withParams } from '../../lib/router'
+import { noneText, unread } from '../../lib/loading'
 import { useTable } from '../../lib/useTable'
 import { ColumnsMenu } from '../ColumnsMenu'
 import { ConfirmDialog } from '../ConfirmDialog'
@@ -54,7 +55,7 @@ function orphanRow(a: AppView): AppRow {
  * install, upgrade, switch, change values and uninstall through Watson.
  */
 export function AppsTab({ cluster, now, onToast, route }: TabProps) {
-  const { rows: releases, loaded } = useView<ReleaseRow>('helm')
+  const { rows: releases, loaded, waiting } = useView<ReleaseRow>('helm')
   const tb = useToolbox()
   const me = useMe()
   const tick = useRefreshTick()
@@ -204,16 +205,23 @@ export function AppsTab({ cluster, now, onToast, route }: TabProps) {
             </div>
           }
           groups={groups}
-          empty={loaded ? 'No releases match this filter.' : 'Waiting for the first list…'}
+          unread={{ loaded, waiting }}
+          empty={noneText({ loaded, waiting }, 'No releases match this filter.', 'releases')}
           testId="apps-table"
         />
       ) : (
-        <section className="rk-pane" aria-label="Helm applications" style={{ flex: '1 1 auto', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 10, padding: '14px 16px' }} data-testid="apps-table">
+        <section
+          className="rk-pane"
+          aria-label="Helm applications"
+          {...unread({ loaded, waiting })}
+          style={{ flex: '1 1 auto', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 10, padding: '14px 16px' }}
+          data-testid="apps-table"
+        >
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 12px' }}>
             <h2 className="rk-h" style={{ margin: 0 }}>
               Applications
             </h2>
-            <span className="rk-num" style={{ fontSize: 12, color: 'var(--fg3)' }}>
+            <span className="rk-num rk-known" style={{ fontSize: 12, color: 'var(--fg3)' }}>
               {nWord(shown.length, 'release', 'releases')}
               {apps.length ? ` · ${apps.length} with a source` : ''}
             </span>
@@ -257,7 +265,7 @@ export function AppsTab({ cluster, now, onToast, route }: TabProps) {
               if (r) navigate(href('helm', [r.namespace, r.name]))
             }}
             now={now}
-            empty={loaded ? 'No Helm release here yet. New application installs one from git, a Helm repository or an OCI registry.' : 'Loading…'}
+            empty={noneText({ loaded, waiting }, 'No Helm release here yet. New application installs one from git, a Helm repository or an OCI registry.', 'releases')}
             rowAttr="release"
             filters={`${addons} ${filter}`}
           />
