@@ -352,6 +352,10 @@ html[data-loading-data] * {
   font-size: 12.5px;
   pointer-events: none;
 }
+.rk-loading[data-at='top'] {
+  right: 16px;
+  bottom: auto;
+}
 .rk-loading:empty {
   padding: 0;
   border: 0;

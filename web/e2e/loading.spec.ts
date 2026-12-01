@@ -73,44 +73,71 @@ function controls(page: Page): Promise<{ shown: string; without: string; covered
   })
 }
 
+const SAME = { 'Sec-Fetch-Site': 'same-origin' }
+const SHERLOCK = { clusters: {}, model: 'claude-opus-5-5', dailyUSD: 20, monthlyUSD: 200 }
+
+/** With Sherlock on, its dock is open, as it is for a person who never closed it; else it is put away, whatever ran before. */
+async function setDock(page: Page, open: boolean) {
+  const config = await page.request.put('/api/v1/sherlock/config', { headers: SAME, data: open ? { ...SHERLOCK, clusters: { local: true } } : SHERLOCK })
+  expect(config.status()).toBe(200)
+  if (open) {
+    const key = await page.request.put('/api/v1/sherlock/key', { headers: SAME, data: { key: 'sk-ant-e2e-fake-key-0123456789' } })
+    expect(key.status()).toBe(200)
+  }
+  await page.addInitScript(
+    (mode) => {
+      if (window.location.protocol.startsWith('http')) localStorage.setItem('221b.dock', JSON.stringify({ mode, h: 300 }))
+    },
+    open ? 'open' : 'min',
+  )
+}
+
+test.afterAll(async ({ request }) => {
+  // Sherlock off, as the other specs expect.
+  await request.put('/api/v1/sherlock/config', { headers: SAME, data: SHERLOCK })
+})
+
 for (const width of WIDTHS) {
   test.describe(`at ${width} px`, () => {
     test.use({ viewport: { width, height: 800 } })
 
-    test('a page that loads for over a second says so, over nothing, until its data is there', async ({ page }) => {
-      for (const tab of ['access', 'policies', 'services', 'storage', 'networks']) {
-        await page.goto('about:blank')
-        const go = await hold(page, STREAM)
-        const opened = Date.now()
-        await page.goto(`/#/${tab}`)
-        await expect(page.locator('.rk-main [data-unread]').first()).toBeVisible()
-        // Within the first second: no message, and nothing said of the rows.
-        const early = await page.locator('.rk-main').innerText()
-        const inTime = Date.now() - opened < 1000
-        if (inTime) await expectHidden(page)
-        expect(early, tab).not.toMatch(/\b0 \w|None\.|No (nodes|services|bindings|roles)|Nothing|Nobody|Loading|Reading|Waiting/)
-        await expectShown(page)
-        const { shown, without, covered } = await controls(page)
-        expect(shown, `${tab}: the message moves something`).toBe(without)
-        expect(covered, `${tab}: the message covers these`).toEqual([])
-        // One message, in view, and past the first second still nothing said of the rows.
-        expect(await page.getByText('Loading data…').count()).toBe(1)
-        const box = (await message(page).boundingBox())!
-        expect(box.x).toBeGreaterThanOrEqual(0)
-        expect(box.x + box.width).toBeLessThanOrEqual(width)
-        expect(box.y + box.height).toBeLessThanOrEqual(800)
-        expect(await page.locator('.rk-main').innerText()).toBe(early)
-        // It takes no clicks: what is under its middle is the page.
-        expect(await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.getAttribute('data-testid') ?? '', [box.x + box.width / 2, box.y + box.height / 2])).not.toBe('loading-message')
-        go()
-        await expect(page.locator('.rk-main [data-unread]')).toHaveCount(0)
-        await expectHidden(page)
-        // The stream stays open: nothing comes back.
-        await page.waitForTimeout(1500)
-        await expectHidden(page)
-        await page.unrouteAll({ behavior: 'ignoreErrors' })
-      }
-    })
+    for (const dock of [false, true])
+      test(`a page that loads for over a second says so, over nothing, until its data is there${dock ? ', with the dock open' : ''}`, async ({ page }) => {
+        await setDock(page, dock)
+        for (const tab of ['access', 'policies', 'services', 'storage', 'networks']) {
+          await page.goto('about:blank')
+          const go = await hold(page, STREAM)
+          const opened = Date.now()
+          await page.goto(`/#/${tab}`)
+          await expect(page.locator('.rk-main [data-unread]').first()).toBeVisible()
+          if (dock) await expect(page.getByTestId('sherlock-dock')).toHaveAttribute('data-mode', 'open')
+          // Within the first second: no message, and nothing said of the rows.
+          const early = await page.locator('.rk-main').innerText()
+          const inTime = Date.now() - opened < 1000
+          if (inTime) await expectHidden(page)
+          expect(early, tab).not.toMatch(/\b0 \w|None\.|No (nodes|services|bindings|roles)|Nothing|Nobody|Loading|Reading|Waiting/)
+          await expectShown(page)
+          const { shown, without, covered } = await controls(page)
+          expect(shown, `${tab}: the message moves something`).toBe(without)
+          expect(covered, `${tab}: the message covers these`).toEqual([])
+          // One message, in view, and past the first second still nothing said of the rows.
+          expect(await page.getByText('Loading data…').count()).toBe(1)
+          const box = (await message(page).boundingBox())!
+          expect(box.x).toBeGreaterThanOrEqual(0)
+          expect(box.x + box.width).toBeLessThanOrEqual(width)
+          expect(box.y + box.height).toBeLessThanOrEqual(dock ? (await page.getByTestId('sherlock-dock').boundingBox())!.y : 800)
+          expect(await page.locator('.rk-main').innerText()).toBe(early)
+          // It takes no clicks: what is under its middle is the page.
+          expect(await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.getAttribute('data-testid') ?? '', [box.x + box.width / 2, box.y + box.height / 2])).not.toBe('loading-message')
+          go()
+          await expect(page.locator('.rk-main [data-unread]')).toHaveCount(0)
+          await expectHidden(page)
+          // The stream stays open: nothing comes back.
+          await page.waitForTimeout(1500)
+          await expectHidden(page)
+          await page.unrouteAll({ behavior: 'ignoreErrors' })
+        }
+      })
 
     test('the page can be used while it loads, and leaving it ends the message', async ({ page }) => {
       const go = await hold(page, /\/api\/v1\/admin\/users(\?|$)/)
