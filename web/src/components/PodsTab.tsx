@@ -73,6 +73,7 @@ export function PodsTab({ cluster, now, onToast, route }: TabProps) {
   const unscheduled = useMemo(() => rows.filter((r) => !r.node).length, [rows])
   const nq = nodeQuery.trim().toLowerCase()
   const fxOn = facetsActive(facets)
+  const nodeByName = useMemo(() => new Map(nodes.map((n) => [n.name, n])), [nodes])
   const sortedNodes = useMemo(() => [...nodes].sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name, undefined, { numeric: true }) : a.role === 'control-plane' ? -1 : 1)), [nodes])
   // Someone Kubernetes lets list pods but not nodes (P3-02) gets no node
   // rows: the nodes are then known by the names the pods carry, and the
@@ -215,7 +216,7 @@ export function PodsTab({ cluster, now, onToast, route }: TabProps) {
         </div>
         <div style={{ padding: '4px 0' }} data-testid="node-list">
           {listed.map((k) => {
-            const n = nodes.find((x) => x.name === k)
+            const n = nodeByName.get(k)
             const on = inScope.has(k)
             const flag = n ? (n.cordoned ? 'cordoned' : '') : k === UNSCHEDULED ? 'pending' : ''
             const label = n ? n.name : k === UNSCHEDULED ? 'Unscheduled' : k
