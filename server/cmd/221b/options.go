@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -16,7 +17,9 @@ import (
 	"github.com/ucesys/221b/server/internal/knowledge"
 	"github.com/ucesys/221b/server/internal/mail"
 	"github.com/ucesys/221b/server/internal/options"
+	"github.com/ucesys/221b/server/internal/sessions"
 	"github.com/ucesys/221b/server/internal/sherlocktools"
+	"github.com/ucesys/221b/server/internal/toolbox"
 	"github.com/ucesys/221b/server/internal/watson"
 )
 
@@ -119,6 +122,64 @@ func (w *wiring) hideHelmSettings() func(ctx context.Context) bool {
 			w.dbLog().Info("whether Helm settings are hidden from Sherlock and the agents is read again")
 		}
 		return hide
+	}
+}
+
+// refuseUnrecorded adds the sessions' options, and says whether a terminal
+// whose recording failed is refused (check-26), read from the database as
+// one fails. When it cannot be read it is as it was last read, at most
+// half a minute before the database stopped answering where transcripts
+// are kept; when it never was, the terminal is refused.
+func (w *wiring) refuseUnrecorded(ctx context.Context) func(ctx context.Context) bool {
+	reg := w.options()
+	reg.Add(sessions.OptionGroup, nil)
+	read := lastBool(true, func(ctx context.Context) (bool, error) {
+		return reg.Bool(ctx, sessions.RefuseOption)
+	}, func(used bool, err error) {
+		if err != nil {
+			w.dbLog().Warn("whether a terminal that cannot be recorded is refused cannot be read", "refused", used, "err", err)
+		} else {
+			w.dbLog().Info("whether a terminal that cannot be recorded is refused is read again", "refused", used)
+		}
+	})
+	if w.toolboxCfg.Transcripts == toolbox.TranscriptsPVC {
+		go func() {
+			for {
+				read(ctx)
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(30 * time.Second):
+				}
+			}
+		}()
+	}
+	return read
+}
+
+// lastBool reads a value, or gives the last one read when it cannot be
+// read, or unread when none was. said is told once that it cannot be read,
+// and once that it is read again.
+func lastBool(unread bool, read func(ctx context.Context) (bool, error), said func(used bool, err error)) func(ctx context.Context) bool {
+	var mu sync.Mutex
+	last, failing := unread, false
+	return func(ctx context.Context) bool {
+		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		v, err := read(rctx)
+		mu.Lock()
+		defer mu.Unlock()
+		if err != nil && ctx.Err() != nil {
+			return last
+		}
+		if err == nil {
+			last = v
+		}
+		if failing != (err != nil) {
+			failing = err != nil
+			said(last, err)
+		}
+		return last
 	}
 }
 

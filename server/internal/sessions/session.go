@@ -64,6 +64,9 @@ const (
 	// ActionUnrecorded is a session that goes on without its transcript,
 	// which could not be started or written (owner-29).
 	ActionUnrecorded = "session.unrecorded"
+	// ActionRefuse is a terminal that did not open, or ended, as its
+	// recording failed (check-26).
+	ActionRefuse = "session.refuse"
 )
 
 // Who is a person, as sessions need them.
@@ -209,6 +212,9 @@ type Options struct {
 	// SSH pairs nodes and opens SSH sessions (Phase 11, ADR-72); without
 	// it the SSH tools fail with a message.
 	SSH SSH
+	// RefuseUnrecorded says whether a terminal whose recording failed is
+	// refused (RefuseOption), asked when one fails; nil is no.
+	RefuseUnrecorded func(ctx context.Context) bool
 	// History keeps the records of ended sessions; nil keeps them in
 	// memory.
 	History History
@@ -674,7 +680,8 @@ func (m *Manager) deadline(limit time.Duration, approver string) time.Duration {
 // live marks a session started: its hard limit counts from now. Where
 // transcripts are kept, a terminal is recorded; one whose transcript
 // cannot be made, or can no longer be written, opens or goes on all the
-// same, unrecorded, and says so (owner-29), never Recorded.
+// same, unrecorded, and says so (owner-29), never Recorded. With
+// RefuseOption it does not open, or ends (check-26).
 func (m *Manager) live(s *Session) bool {
 	now := m.opts.Now()
 	var cast *transcript
@@ -683,6 +690,10 @@ func (m *Manager) live(s *Session) bool {
 		// Made outside the lock, and within openWithin: a stalled volume
 		// must freeze no terminal.
 		cast, failed = m.rec.open(m.opts.Config.TranscriptDir, s, now)
+		if failed != nil && m.refuses() {
+			m.refuse(s, RefusedStart, failed)
+			return false
+		}
 		now = m.opts.Now()
 	}
 	if !m.started(s, cast, failed, now) {
@@ -692,7 +703,12 @@ func (m *Manager) live(s *Session) bool {
 	case failed != nil:
 		m.sayUnrecorded(s, WhyNotStarted, failed)
 	case cast != nil:
-		cast.onFailure(func(err error, at time.Time) { m.unrecorded(s, WhyNotWritten, at, err) })
+		cast.onFailure(func(err error, at time.Time) {
+			m.unrecorded(s, WhyNotWritten, at, err)
+			if m.refuses() {
+				m.refuse(s, RefusedGoOn, err)
+			}
+		})
 	}
 	return true
 }

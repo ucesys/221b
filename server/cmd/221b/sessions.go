@@ -23,6 +23,8 @@ func (w *wiring) wireSessions(ctx context.Context) {
 		Audit:   w.auditLog,
 		Logger:  log.With("component", "sessions"),
 		History: history,
+
+		RefuseUnrecorded: w.refuseUnrecorded(ctx),
 	})
 	go sessionsMgr.Run(ctx)
 	if w.toolboxCfg.Transcripts == toolbox.TranscriptsPVC {

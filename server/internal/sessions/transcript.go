@@ -14,8 +14,8 @@ import (
 	"github.com/ucesys/221b/server/internal/audit"
 )
 
-// A transcript that cannot be kept never stops a terminal (owner-29): the
-// session opens, or goes on, unrecorded, and says so at once in the
+// A transcript that cannot be kept never stops a terminal (owner-29),
+// unless RefuseOption is on (check-26): the session opens, or goes on, unrecorded, and says so at once in the
 // terminal, on its pane and in the lists, and in the audit log with when
 // and why. What was recorded before is kept, marked incomplete. A volume
 // that does not answer counts as one that fails: a transcript is opened
@@ -27,6 +27,12 @@ import (
 const (
 	WhyNotStarted = "Its transcript could not be started."
 	WhyNotWritten = "Its transcript could not be written."
+)
+
+// What a refused terminal says, as its end (check-26).
+const (
+	RefusedStart = "Not opened: its transcript could not be started, and 221B is set to refuse a terminal that is not recorded."
+	RefusedGoOn  = "Ended: its transcript could no longer be written, and 221B is set to refuse a terminal that is not recorded."
 )
 
 // recording is how a manager keeps its transcripts: how one is made, and
@@ -309,6 +315,21 @@ func (m *Manager) unrecorded(s *Session, why string, at time.Time, cause error) 
 	}
 }
 
+// refuse ends a terminal whose recording failed, with what it made
+// removed as at any end (check-26). One that ended meanwhile is left as it
+// is.
+func (m *Manager) refuse(s *Session, why string, cause error) {
+	m.mu.Lock()
+	ended := s.State == StateEnded
+	m.mu.Unlock()
+	if ended {
+		return
+	}
+	m.opts.Logger.Warn("a terminal that cannot be recorded is refused", "session", s.ID, "why", why, "err", cause)
+	m.record(ActionRefuse, s, s.Owner, audit.OutcomeDenied, fmt.Sprintf("option=%s why=%q", RefuseOption, why))
+	m.end(s, EndFailed, why, Who{})
+}
+
 // unrecordedLocked marks a session and audits it; false when it was
 // marked before.
 func (m *Manager) unrecordedLocked(s *Session, why string, at time.Time) bool {
@@ -328,7 +349,7 @@ func (m *Manager) unrecordedLocked(s *Session, why string, at time.Time) bool {
 // sayUnrecorded says it in the terminal, with the cause in the server's
 // log alone.
 func (m *Manager) sayUnrecorded(s *Session, why string, cause error) {
-	m.opts.Logger.Warn("a session is not recorded, and goes on", "session", s.ID, "why", why, "err", cause)
+	m.opts.Logger.Warn("a session is not recorded", "session", s.ID, "why", why, "err", cause)
 	text := "This session is not recorded. " + why
 	if why == WhyNotWritten {
 		text = "This session is no longer recorded. " + why + " What was recorded before is kept, incomplete."

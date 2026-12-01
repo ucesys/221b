@@ -91,6 +91,7 @@ The hardening release: fixes from the code reviews of November 24 and 25 across 
 - **An application's parameters are masked where they hold a credential, and a save that would uncover a masked value is refused** (check-27): see [docs/upgrading.md](docs/upgrading.md#0140-unreleased).
 - **If the console's address in the notification settings had a user or a password in it, change that password** (check-18): notifications, emails and backups had it. See [docs/upgrading.md](docs/upgrading.md#0140-unreleased).
 - **Adding a Mycroft source under a removed one's id reads all of it again** (check-17): see [docs/upgrading.md](docs/upgrading.md#0140-unreleased).
+- **New option `toolbox.refuse_unrecorded`**, off (check-26): turn it on in All options if every terminal must be recorded. See [docs/upgrading.md](docs/upgrading.md#0140-unreleased).
 
 ### Removed
 
@@ -108,6 +109,7 @@ The hardening release: fixes from the code reviews of November 24 and 25 across 
 - **The option `watson.secret_card_minutes`** (owner-45, P6-11), in All options: how long a Watson card that holds a Secret's new values or a host's credential waits for its approval, 5 to 120 minutes, 30 by default. Each card keeps the time it was made with, and shows when it expires.
 - **A job that reads the paired nodes' facts: *Node facts*** (JB-27, owner-44). Only *Refresh* and a script that asks for facts read them, so a node paired since had none and others' were weeks old. The job is one of AIOps › Jobs, with no agent and no AI: **off until a SuperAdmin turns it on**, then every day at 04:00 unless changed. A run reads every paired node and host of the clusters it covers over SSH as `nobody`, with the same one read-only script. It skips those asleep, shut down or not ready, and what Automation may not reach, and its report says who was read, skipped or did not answer, and why. Turning it on (after a pause too), its schedule, its clusters and *Run now* need a SuperAdmin, whoever may edit jobs; a job editor may pause it. Nothing is read right after a pairing.
 - **All options, a page of every option** (DB-103, owner-41): Administration › Settings › *All options*, for SuperAdmins, lists every option with its value, its default and who last changed it, with a search and *Changed only*. Each can be changed there and reset to its default, with the checks, the audit record and the effects of its own page. Options that depend on each other are saved and reset together. A save over somebody else's is refused and offers Reload. Passwords, keys and Helm values are not options.
+- **An option refuses a terminal that cannot be recorded** (TB-54, check-26): `toolbox.refuse_unrecorded` in All options, off by default, for consoles that keep transcripts on a volume (`toolbox.transcripts: pvc`). Off, such a terminal opens or goes on, marked *Not recorded* (owner-29). On, it does not open, or ends when its recording stops, and the audit log says so (`session.refuse`), with why. While the option cannot be read, its last value counts; if none was read, the terminal is refused.
 
 ### Changed
 
