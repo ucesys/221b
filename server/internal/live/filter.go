@@ -349,7 +349,13 @@ func rowKey(row []byte) string {
 	return string(key)
 }
 
+// redactNode drops a node's problems that name a pod the filter hides.
+// Only a row that names one is decoded, for every node's row changes with
+// its usage, and a change compares it with the one before.
 func redactNode(row []byte, f Filter) []byte {
+	if !bytes.Contains(row, []byte(`"object":"pod `)) {
+		return row
+	}
 	var r nodes.Row
 	if err := json.Unmarshal(row, &r); err != nil {
 		return nil

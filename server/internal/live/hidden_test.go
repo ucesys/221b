@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -12,6 +13,7 @@ import (
 
 	"github.com/ucesys/221b/server/internal/fake"
 	"github.com/ucesys/221b/server/internal/kube"
+	"github.com/ucesys/221b/server/internal/nodes"
 )
 
 // A change of what a person may not see sends their browsers nothing at
@@ -184,5 +186,23 @@ func TestARowOfHiddenThingsAloneNeitherComesNorGoes(t *testing.T) {
 	src.Delete("events", "web", "of-claim")
 	if cut, all := step(); len(cut) != 1 || len(cut[0].Upserts) != 0 || len(cut[0].Removes) != 1 || cut[0].Removes[0] != "pvc:web/data" || len(all) != 1 || len(all[0].Removes) != 0 {
 		t.Fatalf("its going, with the pod's left: %+v, and with the right %+v", cut, all)
+	}
+}
+
+// Every node's row changes with its usage, so one that names no pod is not
+// decoded for a person (check-21).
+func TestOnlyANodeThatNamesAPodIsDecoded(t *testing.T) {
+	f := &onlyNamespaces{in: map[string]bool{"web": true}}
+	// Decoding it would fail, and hide it.
+	plain := []byte(`{"name":"n1","problems":[{"entries":[{"object":"disk"}]`)
+	if got := Redact(ViewNodes, plain, f); string(got) != string(plain) {
+		t.Errorf("decoded: %s", got)
+	}
+	named, err := json.Marshal(nodes.Row{Name: "n1", Problems: []nodes.Problem{{Title: "Pods", Pods: true, Entries: []nodes.Entry{{Object: "pod web/shop"}, {Object: "pod other/hush"}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(Redact(ViewNodes, named, f)); strings.Contains(got, "hush") || !strings.Contains(got, "web/shop") {
+		t.Errorf("%s", got)
 	}
 }
