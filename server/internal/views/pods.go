@@ -86,7 +86,7 @@ func BuildPodRow(src Source, p *corev1.Pod, now time.Time) PodRow {
 		Labels:    p.Labels,
 		QoS:       string(p.Status.QOSClass),
 		Release:   podRelease(p),
-		Done:      p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed,
+		Done:      podDone(p),
 		Total:     len(p.Spec.Containers),
 	}
 	if r.Labels == nil {
@@ -111,17 +111,7 @@ func BuildPodRow(src Source, p *corev1.Pod, now time.Time) PodRow {
 			}
 		}
 	}
-	r.Status, r.Tone, r.StatusTip = podStatus(p, now)
-	// On a node that stopped reporting, the pod's status is the last its
-	// kubelet sent: kubectl still says Running 1/1, but nobody knows.
-	if !r.Done && p.DeletionTimestamp == nil && p.Spec.NodeName != "" {
-		if n, _ := src.Object("nodes", "", p.Spec.NodeName).(*corev1.Node); n != nil {
-			if c := nodeReady(n); c != nil && c.Status == corev1.ConditionUnknown {
-				r.Status, r.Tone, r.ReadyUnknown = "Unknown", "err", true
-				r.StatusTip = "Node " + n.Name + " stopped reporting; the pod's state is unknown."
-			}
-		}
-	}
+	r.Status, r.Tone, r.StatusTip, r.ReadyUnknown = podState(src, p, now)
 	chain := ownerChain(src, p.Namespace, p.OwnerReferences, 4)
 	if len(chain) > 0 {
 		owner := chain[len(chain)-1]
@@ -131,6 +121,27 @@ func BuildPodRow(src Source, p *corev1.Pod, now time.Time) PodRow {
 		r.Release = releaseOwning(src, p.Namespace, chain)
 	}
 	return r
+}
+
+// podDone says whether a pod finished (Succeeded or Failed).
+func podDone(p *corev1.Pod) bool {
+	return p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed
+}
+
+// podState is a pod's status as its row shows it, with a tone and a tip.
+// unknown says the pod's node stopped reporting: the pod's status is the
+// last its kubelet sent, and kubectl still says Running 1/1, but nobody
+// knows.
+func podState(src Source, p *corev1.Pod, now time.Time) (status, tone, tip string, unknown bool) {
+	if !podDone(p) && p.DeletionTimestamp == nil && p.Spec.NodeName != "" {
+		if n, _ := src.Object("nodes", "", p.Spec.NodeName).(*corev1.Node); n != nil {
+			if c := nodeReady(n); c != nil && c.Status == corev1.ConditionUnknown {
+				return "Unknown", "err", "Node " + n.Name + " stopped reporting; the pod's state is unknown.", true
+			}
+		}
+	}
+	status, tone, tip = podStatus(p, now)
+	return status, tone, tip, false
 }
 
 // releaseOwning names the Helm release whose manifest creates one of the

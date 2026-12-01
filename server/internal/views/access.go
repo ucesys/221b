@@ -558,14 +558,13 @@ func saRow(src Source, a *corev1.ServiceAccount, now time.Time) SARow {
 	out := SARow{Key: SAKey(a.Namespace, a.Name), Namespace: a.Namespace, Name: a.Name, Created: created(a), Pods: []SAPod{}, Tokens: []SAToken{}}
 	for _, o := range src.Objects("pods", a.Namespace) {
 		p, ok := o.(*corev1.Pod)
-		if !ok || podServiceAccount(p) != a.Name || isMirror(p) {
+		if !ok || podServiceAccount(p) != a.Name || isMirror(p) || podDone(p) {
 			continue
 		}
-		row := BuildPodRow(src, p, now)
-		if row.Done {
-			continue
-		}
-		out.Pods = append(out.Pods, SAPod{Name: p.Name, Status: row.Status, Tone: row.Tone})
+		// Not the pod's whole row (BuildPodRow): of every pod in the
+		// cluster, that was most of the time the tab's rows took (check-22).
+		status, tone, _, _ := podState(src, p, now)
+		out.Pods = append(out.Pods, SAPod{Name: p.Name, Status: status, Tone: tone})
 	}
 	sort.Slice(out.Pods, func(i, j int) bool { return out.Pods[i].Name < out.Pods[j].Name })
 	for _, o := range src.Objects("secrets", a.Namespace) {
