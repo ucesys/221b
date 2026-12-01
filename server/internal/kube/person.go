@@ -97,6 +97,21 @@ func (c *Cluster) as(p Person) (*kubernetes.Clientset, error) {
 	return cs, nil
 }
 
+// The access reviews' own limit of requests, apart from the one the
+// console's other reads share. A page costs one review per resource it
+// shows and namespace there is: hundreds with 60 namespaces, thousands
+// with 500. In the shared limit (50 a second) they made Access and
+// Policies wait 5 to 8 seconds with 63 namespaces, and past the 15 seconds
+// a page waits for them with 500, so that it said Kubernetes could not be
+// asked; the console's own reads, the health check among them, waited
+// behind them (check-22). Every question is still asked, for each person,
+// and no answer is kept longer: what changed is how fast they may be
+// asked. At most 16 are under way at once for a page (access.Prepare).
+const (
+	reviewQPS   = 500
+	reviewBurst = 1000
+)
+
 // CanI asks the API server whether the person may do something, with a
 // SubjectAccessReview made by the console. The console needs create on
 // subjectaccessreviews, which the chart grants.
@@ -115,7 +130,7 @@ func (c *Cluster) CanIName(ctx context.Context, p Person, verb, group, resource,
 		Groups:             p.groups(),
 		ResourceAttributes: &authzv1.ResourceAttributes{Verb: verb, Group: group, Resource: resource, Namespace: namespace, Name: name},
 	}}
-	out, err := c.cs.AuthorizationV1().SubjectAccessReviews().Create(ctx, sar, metav1.CreateOptions{})
+	out, err := c.reviews.AuthorizationV1().SubjectAccessReviews().Create(ctx, sar, metav1.CreateOptions{})
 	if err != nil {
 		return false, err
 	}

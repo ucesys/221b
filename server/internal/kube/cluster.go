@@ -139,6 +139,7 @@ type Cluster struct {
 	clientCfg      *rest.Config   // as the clients use it, for per-person clients (P3-02)
 	rest           rest.Interface // the core API, for /version, metrics and the node proxy
 	cs             *kubernetes.Clientset
+	reviews        *kubernetes.Clientset // asks what people may do, within a limit of its own (reviewQPS)
 	people         personClients
 	mc             metadata.Interface
 	kinds          []Kind
@@ -206,6 +207,12 @@ func New(cfg *rest.Config, o Options) (*Cluster, error) {
 	if err != nil {
 		return nil, fmt.Errorf("creating the Kubernetes client: %w", err)
 	}
+	rcfg := rest.CopyConfig(c)
+	rcfg.QPS, rcfg.Burst, rcfg.RateLimiter = reviewQPS, reviewBurst, nil
+	reviews, err := kubernetes.NewForConfig(rcfg)
+	if err != nil {
+		return nil, fmt.Errorf("creating the client for access reviews: %w", err)
+	}
 	mcfg := rest.CopyConfig(c)
 	if !o.Protobuf {
 		// The metadata client asks for protobuf by default; the simulator
@@ -229,6 +236,7 @@ func New(cfg *rest.Config, o Options) (*Cluster, error) {
 		clientCfg:      c,
 		rest:           cs.CoreV1().RESTClient(),
 		cs:             cs,
+		reviews:        reviews,
 		mc:             mc,
 		informers:      map[string]cache.SharedIndexInformer{},
 		renewals:       map[string]renewal{},
