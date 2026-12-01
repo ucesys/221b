@@ -146,6 +146,26 @@ describe('your reports', () => {
   })
 })
 
+describe('what the report page shows while it loads (owner-54, check-28)', () => {
+  it('has the console’s one message, and no words of its own', async () => {
+    vi.mocked(api.fetchIssueMe).mockResolvedValue(me)
+    vi.mocked(api.fetchMine).mockReturnValue(new Promise(() => {}))
+    vi.mocked(api.fetchKnown).mockReturnValue(new Promise(() => {}))
+    render(<ReportApp />)
+    expect(screen.queryByText(/None just now|Nothing yet|Loading…/)).toBeNull()
+    await waitFor(() => expect(screen.getByTestId('loading-message').textContent).toBe('Loading data…'), { timeout: 2500 })
+  })
+
+  it('never says that there is no known problem when they could not be read', async () => {
+    vi.mocked(api.fetchIssueMe).mockResolvedValue(me)
+    vi.mocked(api.fetchMine).mockResolvedValue([])
+    vi.mocked(api.fetchKnown).mockRejectedValue(new Error('the database is away'))
+    render(<ReportApp />)
+    await screen.findByText('The known problems could not be read: the database is away')
+    expect(screen.queryByText('None just now.')).toBeNull()
+  })
+})
+
 describe('known problems right now', () => {
   it('follows a known issue, with no status page link (0.12.1)', async () => {
     const onFollow = vi.fn().mockResolvedValue(undefined)

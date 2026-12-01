@@ -92,7 +92,7 @@ export function PeekPane({ route, cluster, now, onToast }: Props) {
           />
         )
       case 'policy':
-        return policies.loaded ? <PolicyPanel key={peek.key} keyOf={peek.key} m={modelOf(policies.rows)} now={now} onClose={close} onToast={onToast} /> : null
+        return policies.loaded || policies.unasked ? <PolicyPanel key={peek.key} keyOf={peek.key} m={modelOf(policies.rows)} unasked={policies.unasked} now={now} onClose={close} onToast={onToast} /> : null
     }
   }
 }

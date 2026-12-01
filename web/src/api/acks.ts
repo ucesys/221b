@@ -47,12 +47,12 @@ export function withAsked(rows: AlertRow[], cluster: string, pending: Map<string
 }
 
 /** The Alerts view, with this browser's acknowledgements shown before the server's rows have them. A page that shows no alerts loads none (on: false). */
-export function useAlerts(on = true): { rows: AlertRow[]; loaded: boolean; waiting?: boolean } {
+export function useAlerts(on = true): { rows: AlertRow[]; loaded: boolean; waiting?: boolean; unasked?: boolean } {
   const view = useView<AlertRow>(on ? 'alerts' : null)
   const cluster = useRoute().cluster
   const v = useSyncExternalStore(subscribe, () => version)
   const rows = useMemo(() => withAsked(view.rows, cluster), [view.rows, cluster, v]) // eslint-disable-line react-hooks/exhaustive-deps
-  return { rows, loaded: view.loaded, waiting: view.waiting }
+  return { rows, loaded: view.loaded, waiting: view.waiting, unasked: view.unasked }
 }
 
 /**

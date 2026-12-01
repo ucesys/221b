@@ -115,7 +115,7 @@ export function PoliciesTab({ cluster, now, onToast, route }: TabProps) {
         {sel === 'webhooks' && <Webhooks {...common} />}
         {sel === 'prio' && <Priorities {...common} />}
       </section>
-      {open && view.loaded && <PolicyPanel keyOf={open} m={m} now={now} onClose={() => set({ open: undefined })} onToast={onToast} />}
+      {open && (view.loaded || view.unasked) && <PolicyPanel keyOf={open} m={m} unasked={view.unasked} now={now} onClose={() => set({ open: undefined })} onToast={onToast} />}
     </Rows.Provider>
   )
 }
@@ -432,7 +432,7 @@ function Checker(p: SecProps) {
       <div style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 8 }} data-testid="netcheck-answer">
         {!fromPod || !svc ? (
           <span style={{ fontSize: 12.5, color: 'var(--fg3)' }}>
-            {noneText({ loaded: pods.loaded && services.loaded, waiting: pods.waiting || services.waiting }, 'Pick a workload and a Service with pods behind it.', 'pods and Services') || '\u00a0'}
+            {noneText({ loaded: pods.loaded && services.loaded, waiting: pods.waiting || services.waiting, unasked: pods.unasked || services.unasked }, 'Pick a workload and a Service with pods behind it.', 'pods and Services') || '\u00a0'}
           </span>
         ) : r?.error ? (
           <span className="rk-t" data-tone="err" style={{ fontSize: 12.5 }}>

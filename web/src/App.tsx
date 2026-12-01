@@ -671,6 +671,7 @@ function Shell() {
                     ? {
                         tabs: tabSessions,
                         open: openSessions,
+                        reading: sessions,
                         active: dockTab === 'assistants' || dockTab === 'sessions' || shown.some((x) => x.id === dockTab) ? dockTab : 'assistants',
                         onActive: (a) => {
                           if (a !== 'assistants' && a !== 'sessions' && !tabsHere.opened.includes(a) && !shown.find((x) => x.id === a)?.mine)
@@ -692,7 +693,7 @@ function Shell() {
                         render: (a, controls) => {
                           const one = shown.find((x) => x.id === a)
                           if (one) return <SessionPane key={one.id} cluster={route.cluster} session={one} admin={!!watson.status?.admin} dark={theme === 'dark'} controls={controls} onToast={setToast} />
-                          return <SessionsPane cluster={route.cluster} sessions={shown} admin={!!watson.status?.admin} controls={controls} onOpen={showSession} onToast={setToast} />
+                          return <SessionsPane cluster={route.cluster} sessions={shown} reading={sessions} admin={!!watson.status?.admin} controls={controls} onOpen={showSession} onToast={setToast} />
                         },
                       }
                     : undefined

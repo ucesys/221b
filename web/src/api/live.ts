@@ -304,6 +304,11 @@ export class LiveStore {
     const es = new EventSource(url)
     this.es = es
     const current = () => this.state
+    // A stream says it when Kubernetes cannot be asked what the person may
+    // see, and nothing when it can: its first snapshot then ends what an
+    // earlier stream said.
+    let begun = false
+    let told = false
     es.addEventListener('open', () => {
       this.failures = 0
       this.commit({ ...current(), stream: 'open', failed: false })
@@ -323,7 +328,9 @@ export class LiveStore {
     })
     es.addEventListener('snapshot', (e) => {
       const snap = JSON.parse((e as MessageEvent<string>).data) as Snapshot
-      this.commit({ ...this.withSettings(applySnapshot(current(), snap), snap.settings ?? null), stream: 'open', failed: false })
+      const accessError = begun || told ? current().accessError : ''
+      begun = true
+      this.commit({ ...this.withSettings(applySnapshot(current(), snap), snap.settings ?? null), stream: 'open', failed: false, accessError })
     })
     es.addEventListener('rows', (e) => {
       const next = applyRows(current(), JSON.parse((e as MessageEvent<string>).data) as RowsEvent)
@@ -336,6 +343,7 @@ export class LiveStore {
     })
     es.addEventListener('access', (e) => {
       const a = JSON.parse((e as MessageEvent<string>).data) as { error?: string }
+      told = true
       this.commit({ ...current(), accessError: a.error ?? '' })
     })
     es.addEventListener('refresh', (e) => {
@@ -375,9 +383,12 @@ const EMPTY_VIEW: ViewState = { version: 0, rows: new Map(), usage: new Map(), l
  * loaded, nothing may be said of them, that there are none least of all;
  * waiting says they may still come, so a page leaves them blank, and once
  * the stream failed or the cluster cannot be reached, a page may say that
- * it waits for them (owner-54).
+ * it waits for them (owner-54). unasked: Kubernetes could not be asked
+ * about all that the person may see, as the banner says. The rows there
+ * are theirs and show, but nothing may be said of those that are not, nor
+ * how many there are: they are not loaded (check-28).
  */
-export function useView<R>(name: string | null): { rows: R[]; usage: Map<string, Usage>; version: number; loaded: boolean; waiting: boolean } {
+export function useView<R>(name: string | null): { rows: R[]; usage: Map<string, Usage>; version: number; loaded: boolean; waiting: boolean; unasked: boolean } {
   const store = useStore()
   useEffect(() => (name ? store.want(name) : undefined), [store, name])
   const view = useSyncExternalStore(
@@ -396,8 +407,14 @@ export function useView<R>(name: string | null): { rows: R[]; usage: Map<string,
     () => !stopped(store.getState()),
     () => true,
   )
-  const loaded = view.loaded && listed
-  return { rows, usage: view.usage, version: view.version, loaded, waiting: !!name && !loaded && coming }
+  const refused = useSyncExternalStore(
+    store.subscribe,
+    () => !!store.getState().accessError,
+    () => false,
+  )
+  const unasked = view.loaded && listed && refused
+  const loaded = view.loaded && listed && !refused
+  return { rows, usage: view.usage, version: view.version, loaded, waiting: !!name && !loaded && !unasked && coming, unasked }
 }
 
 /**

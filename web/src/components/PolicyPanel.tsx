@@ -13,6 +13,8 @@ import { YamlView } from './YamlView'
 
 interface Props {
   keyOf: string
+  /** Kubernetes could not be asked what the person may see (useView). */
+  unasked?: boolean
   m: PolicyModel
   now: number
   onClose: () => void
@@ -49,7 +51,7 @@ function List({ items, empty }: { items: { main: string; sub?: string; tone?: st
 }
 
 /** The drawer of a policy object (P4-04 to P4-06): what it says, what it applies to, and its YAML. */
-export function PolicyPanel({ keyOf, m, now, onClose, onToast }: Props) {
+export function PolicyPanel({ keyOf, m, unasked = false, now, onClose, onToast }: Props) {
   const [tab, setTab] = useState<'overview' | 'yaml'>('overview')
   const i = keyOf.indexOf(':')
   const prefix = keyOf.slice(0, i)
@@ -403,7 +405,7 @@ export function PolicyPanel({ keyOf, m, now, onClose, onToast }: Props) {
         gone && (
           <div className="rk-callout" data-tone="warn" style={{ margin: '12px 20px 0' }}>
             <WarnIcon />
-            <span style={{ fontSize: 12.5 }}>This {kind || 'object'} isn’t in the cluster any more, or isn’t yours to see.</span>
+            <span style={{ fontSize: 12.5 }}>{unasked ? `It is not known yet whether you may see this ${kind || 'object'}.` : `This ${kind || 'object'} isn’t in the cluster any more, or isn’t yours to see.`}</span>
           </div>
         )
       }

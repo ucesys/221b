@@ -78,7 +78,7 @@ export function PodsTab({ cluster, now, onToast, route }: TabProps) {
   // Someone Kubernetes lets list pods but not nodes (P3-02) gets no node
   // rows: the nodes are then known by the names the pods carry, and the
   // list offers those, without roles, labels or taints.
-  const namesOnly = nodesView.loaded && nodes.length === 0 && rows.some((r) => !!r.node)
+  const namesOnly = (nodesView.loaded || nodesView.unasked) && nodes.length === 0 && rows.some((r) => !!r.node)
   const podNodeNames = useMemo(() => (namesOnly ? [...new Set(rows.filter((r) => !!r.node).map((r) => r.node))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })) : []), [namesOnly, rows])
   const listed = useMemo(() => {
     const keys = namesOnly ? podNodeNames.filter((name) => !nq || name.toLowerCase().includes(nq)) : sortedNodes.filter((n) => (role === 'all' || n.role === role) && nodeMatches(n, nq) && (!fxOn || facetMatch(n, facets))).map((n) => n.name)
@@ -156,7 +156,7 @@ export function PodsTab({ cluster, now, onToast, route }: TabProps) {
     ' · ' +
     (!nsSel ? 'all namespaces' : nsSel.size === 1 ? [...nsSel][0] : `${nsSel.size} namespaces`)
   const waiting = !pods.loaded || !cluster?.synced
-  const none = noneText({ loaded: !waiting, waiting: pods.waiting }, 'No pods match these filters.', 'pods')
+  const none = noneText({ ...pods, loaded: !waiting }, 'No pods match these filters.', 'pods')
 
   return (
     <>
@@ -180,7 +180,7 @@ export function PodsTab({ cluster, now, onToast, route }: TabProps) {
               </div>
             )}
           </div>
-          {namesOnly && (
+          {namesOnly && nodesView.loaded && (
             <p style={{ margin: 0, fontSize: 12, color: 'var(--fg3)' }} data-testid="nodes-by-name">
               Kubernetes lets you list pods but not nodes, so the nodes are listed by the names your pods carry, without roles, labels or taints.
             </p>

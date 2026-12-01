@@ -2,11 +2,14 @@
 // maintenance, each to follow instead of reporting.
 import { useState } from 'react'
 import { fmtTs } from '../lib/format'
+import { Loading } from '../components/Loading'
 import { knownPill, type Known } from './api'
 import { Pill } from './Pill'
 
 export interface KnownPanelProps {
   known: Known[] | null
+  /** Why they could not be read. */
+  error?: string
   onFollow: (id: string, on: boolean) => Promise<void>
 }
 
@@ -15,7 +18,7 @@ export function windowText(w: { start: string; end: string }): string {
   return `${fmtTs(w.start)} – ${fmtTs(w.end)}`
 }
 
-export function KnownPanel({ known, onFollow }: KnownPanelProps) {
+export function KnownPanel({ known, error, onFollow }: KnownPanelProps) {
   const [busy, setBusy] = useState('')
   const follow = async (k: Known) => {
     setBusy(k.id)
@@ -31,7 +34,12 @@ export function KnownPanel({ known, onFollow }: KnownPanelProps) {
         Known problems right now
       </h2>
       <span className="rk-dim rp-small">Check here first: if yours is listed, you can follow it instead of reporting.</span>
-      {known === null && <span className="rk-dim rp-small">Loading…</span>}
+      {error && (
+        <span className="rk-t rp-small" data-tone="err" role="alert">
+          The known problems could not be read: {error}
+        </span>
+      )}
+      {known === null && !error && <Loading />}
       {known?.length === 0 && <span className="rk-dim rp-small">None just now.</span>}
       {known && known.length > 0 && (
         <ul className="rp-knownlist" data-testid="known-list">

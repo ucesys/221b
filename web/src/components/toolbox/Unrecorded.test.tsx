@@ -67,7 +67,7 @@ describe('a session that is not recorded says so (owner-29)', () => {
   })
 
   it('in the sessions list', () => {
-    render(<SessionsPane sessions={[base, part, none]} admin={false} controls={null} onOpen={() => undefined} onToast={() => undefined} cluster="local" />)
+    render(<SessionsPane sessions={[base, part, none]} reading={{ loaded: true }} admin={false} controls={null} onOpen={() => undefined} onToast={() => undefined} cluster="local" />)
     const marks = screen.getAllByTestId('sessions-unrecorded')
     expect(marks).toHaveLength(2)
     expect(marks[0]!.textContent).toMatch(/^not recorded since .+; its transcript is incomplete$/)

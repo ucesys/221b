@@ -300,7 +300,7 @@ function sectionOf(r: AlertRow): string {
 
 /** The Alerts tab (P4-07): pods failing to start, pending and recently recovered, node problems and volume warnings, each with its events. */
 export function AlertsTab({ cluster, now, onToast, route }: TabProps) {
-  const { rows, loaded, waiting } = useAlerts()
+  const { rows, loaded, waiting, unasked } = useAlerts()
   const { rows: nodeRows } = useView<NodeRow>('nodes')
   const p = route.params
   // Pods under the node they run on, or the alerts by kind as before.
@@ -396,7 +396,7 @@ export function AlertsTab({ cluster, now, onToast, route }: TabProps) {
   }
 
   return (
-    <section className="rk-pane" aria-label="Alerts" {...unread({ loaded, waiting })} style={{ padding: '20px 24px 32px', display: 'flex', flexDirection: 'column', gap: 14, flex: '1 1 auto', minWidth: 0 }}>
+    <section className="rk-pane" aria-label="Alerts" {...unread({ loaded, waiting, unasked })} style={{ padding: '20px 24px 32px', display: 'flex', flexDirection: 'column', gap: 14, flex: '1 1 auto', minWidth: 0 }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <h1 style={{ margin: 0, fontSize: 18, fontWeight: 600, letterSpacing: '-0.01em' }}>Alerts</h1>
       </div>
@@ -460,10 +460,10 @@ export function AlertsTab({ cluster, now, onToast, route }: TabProps) {
         </label>
         <ExportMenu onExport={(f) => exportEvents(visible, f, cluster?.name, 'alerts', onToast)} disabled={!visible.length} what="every event shown below" />
       </div>
-      {!loaded && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>{noneText({ loaded, waiting }, '', 'alerts')}</p>}
-      {loaded && by === 'node' && (
+      {!loaded && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>{noneText({ loaded, waiting, unasked }, '', 'alerts')}</p>}
+      {(loaded || unasked) && by === 'node' && (
         <>
-          {withNodes || withPods ? (
+          {(withNodes || withPods) && (loaded || groups.length > 0) ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-testid="alert-section-nodes">
               <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 6 }}>
                 <h2 className="rk-h">{groupTitle}</h2>
@@ -500,7 +500,7 @@ export function AlertsTab({ cluster, now, onToast, route }: TabProps) {
               {tree.unscheduled.map(card)}
             </div>
           )}
-          {(kind === 'all' || kind === 'volumes') && (
+          {(kind === 'all' || kind === 'volumes') && (loaded || tree.volumes.length > 0) && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-testid="alert-section-volumes">
               <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 6 }}>
                 <h2 className="rk-h">Persistent volumes and claims</h2>
@@ -516,10 +516,10 @@ export function AlertsTab({ cluster, now, onToast, route }: TabProps) {
           )}
         </>
       )}
-      {loaded &&
+      {(loaded || unasked) &&
         by === 'kind' &&
         ordered
-          .filter((s) => s.show)
+          .filter((s) => s.show && (loaded || s.rows.length > 0))
           .map((s) => (
             <div key={s.id} style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-testid={`alert-section-${s.id}`}>
               <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 6 }}>

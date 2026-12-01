@@ -202,7 +202,7 @@ function WriteButton({ off, onClick, testId, style, children }: { off?: string; 
  * The tab is the first of the kinds parameter, which Sherlock also sets.
  */
 export function NamespacesTab({ cluster, now, onToast, route }: TabProps) {
-  const { rows: namespaces, loaded, waiting } = useView<NamespaceRow>('namespaces')
+  const { rows: namespaces, loaded, waiting, unasked } = useView<NamespaceRow>('namespaces')
   const p = route.params
   const [listQuery, setListQuery] = useState('')
   const sorted = useMemo(() => [...namespaces].sort((a, b) => a.name.localeCompare(b.name)), [namespaces])
@@ -297,8 +297,8 @@ export function NamespacesTab({ cluster, now, onToast, route }: TabProps) {
         onQuery={setListQuery}
         placeholder="Filter namespaces"
         groups={groups}
-        unread={{ loaded, waiting }}
-        empty={noneText({ loaded, waiting }, 'No namespaces match.', 'namespaces')}
+        unread={{ loaded, waiting, unasked }}
+        empty={noneText({ loaded, waiting, unasked }, 'No namespaces match.', 'namespaces')}
         testId="namespace-list"
         extra={
           writes.show ? (
@@ -308,7 +308,7 @@ export function NamespacesTab({ cluster, now, onToast, route }: TabProps) {
           ) : undefined
         }
       />
-      <main className="rk-pane" aria-label="Namespace" {...unread(current ? objects : { loaded, waiting })} style={{ flex: '999 1 560px', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+      <main className="rk-pane" aria-label="Namespace" {...unread(current ? objects : { loaded, waiting, unasked })} style={{ flex: '999 1 560px', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
         {current && (
           <section aria-label={`Namespace ${ns}`} style={{ padding: '18px 24px 28px', display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 14px' }}>
@@ -385,7 +385,7 @@ export function NamespacesTab({ cluster, now, onToast, route }: TabProps) {
             {objects.loaded && !tabs.length && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>This namespace is empty, or holds only kinds 221B does not watch.</p>}
           </section>
         )}
-        {!current && <p style={{ margin: 0, padding: '28px 24px', fontSize: 12.5, color: 'var(--fg3)' }}>{noneText({ loaded, waiting }, 'No namespaces.', 'namespaces')}</p>}
+        {!current && <p style={{ margin: 0, padding: '28px 24px', fontSize: 12.5, color: 'var(--fg3)' }}>{noneText({ loaded, waiting, unasked }, 'No namespaces.', 'namespaces')}</p>}
       </main>
       {deleting && (
         <ConfirmDialog

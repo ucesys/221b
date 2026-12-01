@@ -2,7 +2,9 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { clock, endedWords, endSession, extendSession, fBytes, HOST_TOOLS, keepSession, sessionOutputHref, tabLabel, toolLabel, transcriptHref, ToolboxError, unrecordedWords, type SessionView } from '../../api/toolbox'
 import { copyText } from '../../lib/clipboard'
 import { fmtClock, fmtTs } from '../../lib/format'
+import { noneText, unread, type Reading } from '../../lib/loading'
 import { CopyIcon, DownloadIcon } from '../Icons'
+import { Loading } from '../Loading'
 import { Terminal } from './Terminal'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { usePagedRows } from '../../lib/usePager'
@@ -372,6 +374,8 @@ function CommandBody({ cluster, s }: { cluster: string; s: SessionView }) {
 
 interface ListProps {
   sessions: SessionView[]
+  /** Whether they are there, or may still come. */
+  reading: Reading
   admin: boolean
   controls: ReactNode
   onOpen: (id: string) => void
@@ -380,19 +384,20 @@ interface ListProps {
 }
 
 /** Every session the person sees on the cluster (TB-09): theirs, and for a SuperAdmin everyone's. */
-export function SessionsPane({ sessions, admin, controls, onOpen, onToast, cluster }: ListProps) {
+export function SessionsPane({ sessions, reading, admin, controls, onOpen, onToast, cluster }: ListProps) {
   const now = useTick()
   const live = sessions.filter((s) => s.state !== 'ended')
   // Over any page, so it keeps its page to itself (owner-31).
   const paged = usePagedRows(sessions, { pageKeys: null })
   const [ending, setEnding] = useState<SessionView | null>(null)
   return (
-    <div className="tb-pane" data-testid="sessions-pane">
+    <div className="tb-pane" {...unread(reading)} data-testid="sessions-pane">
       {ending && <EndOther cluster={cluster} s={ending} onDone={() => setEnding(null)} onToast={onToast} />}
       <div className="rk-dph">
         <h2>Sessions</h2>
         <small>
-          {live.length} open{admin ? ' · everyone’s, as a SuperAdmin sees them' : ''} · an ended one stays an hour, or until its tab is closed; Administration › Sessions keeps the history
+          <span className="rk-known">{live.length} open</span>
+          {admin ? ' · everyone’s, as a SuperAdmin sees them' : ''} · an ended one stays an hour, or until its tab is closed; Administration › Sessions keeps the history
         </small>
         <span style={{ flex: '1 1 auto' }} />
         {controls}
@@ -400,7 +405,7 @@ export function SessionsPane({ sessions, admin, controls, onOpen, onToast, clust
       <div className="tb-pane-body" style={{ padding: 0 }}>
         {sessions.length === 0 ? (
           <p className="tb-hint" style={{ padding: '14px 16px', margin: 0 }}>
-            No sessions. The Tools button beside a pod or a node opens one, through Watson.
+            {noneText(reading, 'No sessions. The Tools button beside a pod or a node opens one, through Watson.', 'sessions') || <Loading>Loading…</Loading>}
           </p>
         ) : (
           <table className="tb-table">

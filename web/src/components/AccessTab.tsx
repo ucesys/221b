@@ -1,5 +1,5 @@
 import { useMemo, type ReactNode } from 'react'
-import { useView } from '../api/live'
+import { rowKey, useView } from '../api/live'
 import type { AccessRow, BindingRow, NamespaceRow, RoleRow, SARow } from '../api/types'
 import { BINDING_COLUMNS, bindingTerms, GRANT_COLUMNS, grantTerms, IdentityName, ROLE_COLUMNS, roleTerms, Sev, WHO_COLUMNS, whoTerms, type BindingView, type GrantView, type RoleView, type WhoView } from '../columns/access'
 import { fmtAge, nWord } from '../lib/format'
@@ -106,8 +106,13 @@ export function AccessTab({ cluster, now, onToast, route }: TabProps) {
 
   return (
     <>
-      <Aside ids={ids} items={items} sel={sel} showSys={showSys} route={route} set={set} loaded={view.loaded} waiting={view.waiting} />
+      <Aside ids={ids} items={items} sel={sel} showSys={showSys} route={route} set={set} reading={view} />
       <section className="rk-pane" aria-label="Access Control" {...unread(view)} style={{ flex: '999 1 640px', minWidth: 0, padding: '20px 24px 32px', display: 'flex', flexDirection: 'column', gap: 16 }} data-testid="access-main">
+        {selId && view.unasked && (
+          <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }} data-testid="access-unasked">
+            {noneText(view, '', 'roles and bindings')}
+          </p>
+        )}
         {selId ? (
           <div className="rk-known" style={{ display: 'contents' }}>
             <IdentityPage id={selId} bindings={bindings} roles={roleIdx} items={items} namespaces={namespaces} now={now} route={route} set={set} onToast={onToast} cluster={cluster?.name} />
@@ -126,12 +131,13 @@ export function AccessTab({ cluster, now, onToast, route }: TabProps) {
             onToast={onToast}
             cluster={cluster?.name}
             clusterName={cluster?.name ?? 'the cluster'}
-            loaded={view.loaded}
-            waiting={view.waiting}
+            reading={view}
           />
         )}
       </section>
-      {open && view.loaded && <RbacPanel keyOf={open} roles={roles} bindings={bindings} sas={sas} now={now} onClose={() => set({ open: undefined })} onOpen={(k) => set({ open: k })} onToast={onToast} />}
+      {open && (view.loaded || (view.unasked && view.rows.some((x) => rowKey(x) === open))) && (
+        <RbacPanel keyOf={open} reading={view} roles={roles} bindings={bindings} sas={sas} now={now} onClose={() => set({ open: undefined })} onOpen={(k) => set({ open: k })} onToast={onToast} />
+      )}
     </>
   )
 }
@@ -145,25 +151,7 @@ function identityFromKey(key: string): Identity | null {
 
 const SEV_RANK = dict<number>({ high: 0, medium: 1, low: 2 })
 
-function Aside({
-  ids,
-  items,
-  sel,
-  showSys,
-  route,
-  set,
-  loaded,
-  waiting,
-}: {
-  ids: Identity[]
-  items: ReviewItem[]
-  sel: string
-  showSys: boolean
-  route: TabProps['route']
-  set: (c: Record<string, string | undefined>) => void
-  loaded: boolean
-  waiting: boolean
-}) {
+function Aside({ ids, items, sel, showSys, route, set, reading }: { ids: Identity[]; items: ReviewItem[]; sel: string; showSys: boolean; route: TabProps['route']; set: (c: Record<string, string | undefined>) => void; reading: Reading }) {
   const p = route.params
   const query = p.get('q') ?? ''
   const kind = (['all', 'users', 'groups', 'sas'].includes(p.get('kind') ?? '') ? p.get('kind') : 'all') as KindFilter
@@ -187,7 +175,7 @@ function Aside({
       className="rk-pane"
       aria-label="Identities"
       data-testid="access-aside"
-      {...unread({ loaded, waiting })}
+      {...unread(reading)}
       style={{ flex: '1 1 320px', maxWidth: '100%', display: 'flex', flexDirection: 'column', background: 'var(--surface)', borderRight: '1px solid var(--line)' }}
     >
       <div style={{ padding: '14px 16px 12px', display: 'flex', flexDirection: 'column', gap: 10, borderBottom: '1px solid var(--line)' }}>
@@ -234,7 +222,7 @@ function Aside({
             <ShieldIcon />
             Review and tables
           </span>
-          <span style={{ fontSize: 11.5, color: 'var(--fg3)' }}>{noneText({ loaded, waiting }, reviewText(items), 'roles and bindings')}</span>
+          <span style={{ fontSize: 11.5, color: 'var(--fg3)' }}>{noneText(reading, reviewText(items), 'roles and bindings')}</span>
         </a>
         {GROUPS.map(([k, title]) => {
           const rows = shown.filter((i) => i.kind === k).sort((a, b) => rank(a) - rank(b) || (a.namespace ?? '').localeCompare(b.namespace ?? '') || a.name.localeCompare(b.name))
@@ -279,7 +267,7 @@ function Aside({
             </div>
           )
         })}
-        {loaded && !shown.length && <p style={{ margin: 0, padding: '24px 16px', fontSize: 12.5, color: 'var(--fg3)', borderTop: '1px solid var(--line)' }}>No identity matches.</p>}
+        {reading.loaded && !shown.length && <p style={{ margin: 0, padding: '24px 16px', fontSize: 12.5, color: 'var(--fg3)', borderTop: '1px solid var(--line)' }}>No identity matches.</p>}
       </div>
       <p style={{ margin: 'auto 0 0', padding: '10px 16px 14px', fontSize: 11.5, lineHeight: 1.5, color: 'var(--fg3)', borderTop: '1px solid var(--line)' }}>
         Kubernetes keeps no list of users or groups. They appear here because a binding names them; the identity provider decides who belongs to a group.
@@ -301,11 +289,10 @@ interface OverviewProps {
   onToast: (m: string) => void
   cluster?: string
   clusterName: string
-  loaded: boolean
-  waiting: boolean
+  reading: Reading
 }
 
-function Overview({ roles, bindings, ids, items, roleIdx, namespaces, now, route, set, onToast, cluster, loaded, waiting }: OverviewProps) {
+function Overview({ roles, bindings, ids, items, roleIdx, namespaces, now, route, set, onToast, cluster, reading }: OverviewProps) {
   return (
     <>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -316,9 +303,9 @@ function Overview({ roles, bindings, ids, items, roleIdx, namespaces, now, route
           </span>
         </div>
       </div>
-      <ReviewCard items={items} onToast={onToast} open={(k) => set({ open: k })} loaded={loaded} />
+      <ReviewCard items={items} onToast={onToast} open={(k) => set({ open: k })} loaded={reading.loaded} />
       <WhoCanCard bindings={bindings} ids={ids} items={items} roleIdx={roleIdx} namespaces={namespaces} now={now} route={route} set={set} onToast={onToast} cluster={cluster} />
-      <TablesCard roles={roles} bindings={bindings} items={items} now={now} route={route} set={set} onToast={onToast} cluster={cluster} reading={{ loaded, waiting }} />
+      <TablesCard roles={roles} bindings={bindings} items={items} now={now} route={route} set={set} onToast={onToast} cluster={cluster} reading={reading} />
     </>
   )
 }

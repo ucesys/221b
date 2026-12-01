@@ -58,7 +58,7 @@ interface Props extends TabProps {
 /** The Fleets tab (P4-01): fleets on the left, every node against every label value and taint on the right. */
 export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
   const meta = useLiveMeta()
-  const { rows: fleetRows, loaded, waiting } = useView<FleetRow>('fleets')
+  const { rows: fleetRows, loaded, waiting, unasked } = useView<FleetRow>('fleets')
   const { rows: nodes } = useView<NodeRow>('nodes')
   const admin = me?.admin ?? true
   // Automation is a SuperAdmin's, and so is what its parameters say.
@@ -252,7 +252,7 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
           ? one.by === 'nodes'
             ? 'No node on this list is in the cluster.'
             : 'No node has all of these labels and taints yet.'
-          : noneText({ loaded, waiting }, 'No nodes.', 'nodes')
+          : noneText({ loaded, waiting, unasked }, 'No nodes.', 'nodes')
       : ''
 
   // The Columns panel's groups: roles, one per label key, taints.
@@ -283,7 +283,7 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
         className="rk-pane"
         aria-label="Fleets"
         data-testid="fleet-list"
-        {...unread({ loaded, waiting })}
+        {...unread({ loaded, waiting, unasked })}
         style={{ flex: '1 1 320px', maxWidth: '100%', display: 'flex', flexDirection: 'column', background: 'var(--surface)', borderRight: '1px solid var(--line)' }}
       >
         <div style={{ padding: '14px 16px 12px', display: 'flex', flexDirection: 'column', gap: 8, borderBottom: '1px solid var(--line)' }}>
@@ -418,7 +418,7 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
         )}
       </aside>
 
-      <section className="rk-pane" aria-label="Fleets" {...unread({ loaded, waiting })} style={{ flex: '999 1 640px', minWidth: 0, padding: '20px 24px 32px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <section className="rk-pane" aria-label="Fleets" {...unread({ loaded, waiting, unasked })} style={{ flex: '999 1 640px', minWidth: 0, padding: '20px 24px 32px', display: 'flex', flexDirection: 'column', gap: 14 }}>
         {one ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }} data-testid="fleet-header">
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 12px' }}>

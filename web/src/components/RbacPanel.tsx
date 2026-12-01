@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { BindingRow, RoleRow, SARow } from '../api/types'
 import { fmtAge, fmtTs, nWord } from '../lib/format'
 import { purpose, roleStatus, ruleText, SEV_TEXT, SEV_TONE, sourceText, subjectKey, subjectText } from '../lib/rbac'
+import { noneText, type Reading } from '../lib/loading'
 import { href } from '../lib/router'
 import { Card, Drawer, Facts } from './Drawer'
 import { WarnIcon } from './Icons'
@@ -10,6 +11,8 @@ import { YamlView } from './YamlView'
 interface Props {
   /** "binding:…" or "role:…", as the access view keys them. */
   keyOf: string
+  /** Whether the roles and bindings are all there. */
+  reading: Reading
   roles: RoleRow[]
   bindings: BindingRow[]
   sas: SARow[]
@@ -42,7 +45,7 @@ function Item({ main, sub, action, testId }: { main: string; sub?: string; actio
 }
 
 /** The drawer of a role or a binding (P4-03): what it grants, to whom, and its YAML. */
-export function RbacPanel({ keyOf, roles, bindings, now, onClose, onOpen, onToast }: Props) {
+export function RbacPanel({ keyOf, reading, roles, bindings, now, onClose, onOpen, onToast }: Props) {
   const [tab, setTab] = useState<'overview' | 'yaml'>('overview')
   const binding = bindings.find((b) => b.key === keyOf)
   const role = roles.find((r) => r.key === keyOf)
@@ -186,7 +189,7 @@ export function RbacPanel({ keyOf, roles, bindings, now, onClose, onOpen, onToas
                   sub={
                     roleOfBinding
                       ? [purpose(roleOfBinding), `${nWord(roleOfBinding.rules.length, 'rule', 'rules')}${roleOfBinding.powers.length ? ' · ' + roleOfBinding.powers.join(', ') : ''}`].filter(Boolean).join('\n')
-                      : 'not in the cluster'
+                      : noneText(reading, 'not in the cluster', 'roles')
                   }
                   action={
                     roleOfBinding && (
@@ -244,7 +247,7 @@ export function RbacPanel({ keyOf, roles, bindings, now, onClose, onOpen, onToas
                   }
                 />
               ))}
-              {!boundBy.length && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>No binding uses this role.</p>}
+              {!boundBy.length && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>{noneText(reading, 'No binding uses this role.', 'bindings')}</p>}
             </Card>
           </div>
           <Card title="Rules">

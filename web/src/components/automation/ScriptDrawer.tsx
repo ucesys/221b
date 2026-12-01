@@ -30,7 +30,6 @@ import {
   type Version,
 } from '../../api/automation'
 import { fmtTs } from '../../lib/format'
-import { useLoading } from '../../lib/loading'
 import { lineDiff } from '../../lib/linediff'
 import { DiffLines } from '../apps/DiffView'
 import { CodeArea, CodeView } from './CodeEditor'
@@ -38,6 +37,7 @@ import { ConfirmDialog } from '../ConfirmDialog'
 import { DecideDialog } from './DecideDialog'
 import { Drawer } from '../Drawer'
 import { DiffIcon, NoDiffIcon, PlusIcon } from '../Icons'
+import { Loading } from '../Loading'
 import { errText, Pill, Field, Findings } from './parts'
 import { paramTypeText } from './paramSuggest'
 import { useUnsaved } from '../../lib/unsaved'
@@ -149,8 +149,6 @@ export function ScriptDrawer({
     removed: number
   } | null>(null)
   const [jump, setJump] = useState<{ line: number } | null>(null)
-  // It has no words of its own for this, so that nothing in it moves (check-20): the pointer says it.
-  useLoading(name !== null && !script && !loadErr, { said: true })
   const asked = useRef<AbortController | null>(null)
   useEffect(() => () => asked.current?.abort(), [])
   const write = () => {
@@ -411,6 +409,12 @@ export function ScriptDrawer({
         testId="script-drawer"
       >
         {loadErr && <p className="tb-err">{loadErr}</p>}
+        {/* Where nothing else is yet, so it moves nothing (check-20): a touch screen has no pointer to say it. */}
+        {name !== null && !script && !loadErr && (
+          <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }} data-testid="script-loading">
+            <Loading>Loading…</Loading>
+          </p>
+        )}
         {tab === 'script' && (name === null || script) && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             {name === null && (

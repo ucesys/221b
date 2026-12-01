@@ -297,7 +297,13 @@ export function attachURL(cluster: string, id: string, watch = false): string {
 export interface SessionsState {
   sessions: SessionView[]
   live: boolean
+  /** Their first list came. */
+  loaded: boolean
+  /** It may still come: false once their stream failed, until it opens again. */
+  waiting: boolean
 }
+
+const NO_SESSIONS: SessionsState = { sessions: [], live: false, loaded: false, waiting: true }
 
 /**
  * The sessions the page shows, in the dock and its list: all but those
@@ -318,7 +324,7 @@ export function sortSessions(list: SessionView[]): SessionView[] {
  * each that appears after the first list, such as one an approval opened.
  */
 export function useSessions(cluster: string, on = true, onNew?: (s: SessionView) => void): SessionsState {
-  const [state, setState] = useState<SessionsState & { cluster: string }>({ cluster, sessions: [], live: false })
+  const [state, setState] = useState<SessionsState & { cluster: string }>({ cluster, ...NO_SESSIONS })
   const heard = useRef(onNew)
   useEffect(() => {
     heard.current = onNew
@@ -326,10 +332,10 @@ export function useSessions(cluster: string, on = true, onNew?: (s: SessionView)
   useEffect(() => {
     if (!on || typeof EventSource === 'undefined') return
     let known: Set<string> | null = null
-    const mine = (s: SessionsState & { cluster: string }) => (s.cluster === cluster ? s : { cluster, sessions: [], live: false })
+    const mine = (s: SessionsState & { cluster: string }) => (s.cluster === cluster ? s : { cluster, ...NO_SESSIONS })
     return subscribeAssistant(cluster, 'sessions', {
-      open: () => setState((s) => ({ ...mine(s), live: true })),
-      error: () => setState((s) => ({ ...mine(s), live: false })),
+      open: () => setState((s) => ({ ...mine(s), live: true, waiting: !mine(s).loaded })),
+      error: () => setState((s) => ({ ...mine(s), live: false, waiting: false })),
       event: (name, data) => {
         if (name === 'all') {
           const sessions = sortSessions(JSON.parse(data) as SessionView[])
@@ -337,7 +343,7 @@ export function useSessions(cluster: string, on = true, onNew?: (s: SessionView)
           // The stream was away, or this cluster was not open, when it ended.
           if (sessions.some(pairingEnded)) forgetPairings(cluster)
           known = new Set(sessions.map((x) => x.id))
-          setState((s) => ({ ...mine(s), sessions, live: true }))
+          setState((s) => ({ ...mine(s), sessions, live: true, loaded: true, waiting: false }))
         } else if (name === 'session') {
           const next = JSON.parse(data) as SessionView
           if (pairingEnded(next)) forgetPairings(cluster)
@@ -360,7 +366,7 @@ export function useSessions(cluster: string, on = true, onNew?: (s: SessionView)
       },
     })
   }, [cluster, on])
-  return state.cluster === cluster ? state : { sessions: [], live: false }
+  return state.cluster === cluster ? state : NO_SESSIONS
 }
 
 /** A tool's name as the menus and dialogs show it. */

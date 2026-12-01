@@ -55,7 +55,7 @@ function orphanRow(a: AppView): AppRow {
  * install, upgrade, switch, change values and uninstall through Watson.
  */
 export function AppsTab({ cluster, now, onToast, route }: TabProps) {
-  const { rows: releases, loaded, waiting } = useView<ReleaseRow>('helm')
+  const { rows: releases, loaded, waiting, unasked } = useView<ReleaseRow>('helm')
   const tb = useToolbox()
   const me = useMe()
   const tick = useRefreshTick()
@@ -205,15 +205,15 @@ export function AppsTab({ cluster, now, onToast, route }: TabProps) {
             </div>
           }
           groups={groups}
-          unread={{ loaded, waiting }}
-          empty={noneText({ loaded, waiting }, 'No releases match this filter.', 'releases')}
+          unread={{ loaded, waiting, unasked }}
+          empty={noneText({ loaded, waiting, unasked }, 'No releases match this filter.', 'releases')}
           testId="apps-table"
         />
       ) : (
         <section
           className="rk-pane"
           aria-label="Helm applications"
-          {...unread({ loaded, waiting })}
+          {...unread({ loaded, waiting, unasked })}
           style={{ flex: '1 1 auto', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 10, padding: '14px 16px' }}
           data-testid="apps-table"
         >
@@ -265,7 +265,7 @@ export function AppsTab({ cluster, now, onToast, route }: TabProps) {
               if (r) navigate(href('helm', [r.namespace, r.name]))
             }}
             now={now}
-            empty={noneText({ loaded, waiting }, 'No Helm release here yet. New application installs one from git, a Helm repository or an OCI registry.', 'releases')}
+            empty={noneText({ loaded, waiting, unasked }, 'No Helm release here yet. New application installs one from git, a Helm repository or an OCI registry.', 'releases')}
             rowAttr="release"
             filters={`${addons} ${filter}`}
           />

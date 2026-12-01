@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react'
 import { createElement, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { noneText, unread } from '../lib/loading'
 import { row } from '../test/rows'
 import { LiveContext, LiveStore, applyMeta, applyRefresh, applyRows, applySnapshot, initialState, useAlertCount, useLiveMeta, useView, type LiveState } from './live'
 import type { ClusterInfo, NodeRow } from './types'
@@ -300,6 +301,48 @@ describe('the event stream', () => {
     act(() => first.send('snapshot', { at: '', refreshedAt: null, cluster, settings, unscheduled: 0, views: { nodes: { version: 1, rows: [] } } }))
     expect(waits()).toEqual([false, false, true])
     hook.unmount()
+    stop()
+  })
+
+  it('does not take rows for all of them while Kubernetes cannot be asked what may be seen (check-28)', () => {
+    const { store, hook, stop } = mount(['nodes', 'pods'])
+    act(() => void vi.advanceTimersByTime(30))
+    const snapshot = { at: '2026-10-12T12:00:00Z', refreshedAt: null, cluster: { ...cluster, synced: true }, settings, unscheduled: 0, views: { nodes: { version: 1, rows: [row('a')] }, pods: { version: 1, rows: [] } } }
+    const first = FakeEventSource.made[0]!
+    const states = () => hook.result.current.v.map((v) => ({ rows: v.rows.length, loaded: v.loaded, waiting: v.waiting, unasked: v.unasked }))
+    act(() => {
+      first.send('access', { error: 'Kubernetes could not be asked what you may see.' })
+    })
+    // Its rows are still to come.
+    expect(states()).toEqual([
+      { rows: 0, loaded: false, waiting: true, unasked: false },
+      { rows: 0, loaded: false, waiting: true, unasked: false },
+    ])
+    act(() => first.send('snapshot', snapshot))
+    expect(states()).toEqual([
+      { rows: 1, loaded: false, waiting: false, unasked: true },
+      { rows: 0, loaded: false, waiting: false, unasked: true },
+    ])
+    expect(noneText(hook.result.current.v[1]!, 'No pods.', 'pods')).toBe('It is not known yet which pods you may see.')
+    expect(unread(hook.result.current.v[1]!)).toEqual({ 'aria-busy': undefined, 'data-unread': '' })
+    // Nothing is loading: the banner says what is wrong.
+    expect(store.waiting()).toBe(false)
+    act(() => first.send('access', { error: '' }))
+    expect(states().map((s) => s.loaded)).toEqual([true, true])
+    expect(noneText(hook.result.current.v[1]!, 'No pods.', 'pods')).toBe('No pods.')
+
+    // From a server of before, which said it after the rows; a later snapshot of the same stream ends nothing.
+    act(() => first.send('access', { error: 'away' }))
+    act(() => first.send('snapshot', { ...snapshot, views: { nodes: { version: 2, rows: [] }, pods: { version: 1, rows: [] } } }))
+    expect(states().map((s) => s.unasked)).toEqual([true, true])
+    // Another stream says nothing of it when Kubernetes can be asked again.
+    act(() => first.send('rows', { view: 'nodes', version: 9, at: '2026-10-12T12:00:09Z' }))
+    act(() => void vi.advanceTimersByTime(200))
+    const second = FakeEventSource.made[1]!
+    expect(states().map((s) => s.unasked)).toEqual([true, true])
+    act(() => second.send('snapshot', snapshot))
+    expect(hook.result.current.meta.accessError).toBe('')
+    expect(states().map((s) => s.loaded)).toEqual([true, true])
     stop()
   })
 

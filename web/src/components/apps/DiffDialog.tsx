@@ -4,6 +4,7 @@ import { fetchAppRefs, fetchDiff, fetchRevisions, parseSide, sideValue, type App
 import { trapTab } from '../../lib/focus'
 import { layer } from '../../lib/layer'
 import { CloseIcon } from '../Icons'
+import { Loading } from '../Loading'
 import { DiffView } from './DiffView'
 
 interface Props {
@@ -16,6 +17,20 @@ interface Props {
   app?: AppView
   refs: AppRefs | null
   onClose: () => void
+}
+
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+/** What could not be read, and why, with a way to ask again. */
+function Failed({ text, onRetry, testId }: { text: string; onRetry: () => void; testId: string }) {
+  return (
+    <div className="rk-callout" data-tone="warn" role="alert" style={{ flex: 'none', margin: '0 0 8px', fontSize: 12.5, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 12px' }} data-testid={testId}>
+      <span style={{ flex: '1 1 240px', minWidth: 0, overflowWrap: 'anywhere' }}>{text}</span>
+      <button className="rk-btn" data-size="sm" onClick={onRetry}>
+        Try again
+      </button>
+    </div>
+  )
 }
 
 /** One side's choices: the revisions, then the source at its saved ref and at each branch and tag (asked October 30, 2026). */
@@ -85,17 +100,18 @@ export function DiffDialog({ clusterId, namespace, name, revisions: given0, revi
   // landed since it was read): then the list is read again here, and
   // until it is, the clicked revision is listed from what is known.
   const [fetched, setFetched] = useState<RevisionView[] | null>(null)
+  const [listError, setListError] = useState('')
   const stale = !given0.some((r) => r.revision === revision)
   useEffect(() => {
-    if (!stale || fetched) return
+    if (!stale || fetched || listError) return
     let live = true
     fetchRevisions(clusterId, namespace, name)
       .then((list) => live && setFetched(list))
-      .catch(() => undefined)
+      .catch((e: unknown) => live && setListError(errorText(e)))
     return () => {
       live = false
     }
-  }, [stale, fetched, clusterId, namespace, name])
+  }, [stale, fetched, listError, clusterId, namespace, name])
   const revisions = fetched ?? (stale ? [{ revision, updated: '', status: '', chart: '', chartVersion: '', appVersion: '' } as RevisionView, ...given0].sort((a, b) => b.revision - a.revision) : given0)
   const latest = revisions[0]?.revision ?? revision
   const before = revisions.find((r) => r.revision < revision)?.revision
@@ -103,22 +119,24 @@ export function DiffDialog({ clusterId, namespace, name, revisions: given0, revi
   const [to, setTo] = useState<DiffSide>(before ? { kind: 'revision', revision } : latest === revision && app ? { kind: 'source' } : { kind: 'revision', revision })
   // The branches and tags: as the panel has them, else read here.
   const [refs, setRefs] = useState<AppRefs | null>(given)
+  const [refsError, setRefsError] = useState('')
   useEffect(() => {
-    if (refs || !app) return
+    if (refs || refsError || !app) return
     let live = true
     fetchAppRefs(clusterId, namespace, name)
       .then((r) => live && setRefs(r))
-      .catch(() => undefined)
+      .catch((e: unknown) => live && setRefsError(errorText(e)))
     return () => {
       live = false
     }
-  }, [refs, app, clusterId, namespace, name])
+  }, [refs, refsError, app, clusterId, namespace, name])
   // The answer for the choice made; a choice without one yet is busy.
   const key = `${sideValue(from)}>${sideValue(to)}`
   const [result, setResult] = useState<{ key: string; diff?: AppDiff; error?: string } | null>(null)
   const diff = result?.key === key ? result.diff : undefined
   const error = result?.key === key ? result.error : undefined
   const busy = result?.key !== key
+  const [tries, setTries] = useState(0)
   const closeRef = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     closeRef.current?.focus()
@@ -127,11 +145,11 @@ export function DiffDialog({ clusterId, namespace, name, revisions: given0, revi
     let live = true
     fetchDiff(clusterId, namespace, name, { from, to })
       .then((d) => live && setResult({ key, diff: d }))
-      .catch((e: unknown) => live && setResult({ key, error: e instanceof Error ? e.message : String(e) }))
+      .catch((e: unknown) => live && setResult({ key, error: errorText(e) }))
     return () => {
       live = false
     }
-  }, [clusterId, namespace, name, from, to, key])
+  }, [clusterId, namespace, name, from, to, key, tries])
   const stop = (e: { stopPropagation: () => void }) => e.stopPropagation()
   const pick = { revisions, latest, app, refs }
   return createPortal(
@@ -160,18 +178,30 @@ export function DiffDialog({ clusterId, namespace, name, revisions: given0, revi
           <SideSelect label="From" value={from} onChange={setFrom} testId="diff-from" {...pick} />
           <span style={{ fontSize: 12.5 }}>to</span>
           <SideSelect label="To" value={to} onChange={setTo} testId="diff-to" {...pick} />
-          {busy && <span style={{ fontSize: 12.5, color: 'var(--fg3)' }}>Comparing…</span>}
-          {!busy && app && !refs && <span style={{ fontSize: 12.5, color: 'var(--fg3)' }}>Reading the repository's branches and tags…</span>}
+          {/* The first comparison is what was opened; another choice is an action, which says it itself. */}
+          {busy && <span style={{ fontSize: 12.5, color: 'var(--fg3)' }}>{result ? 'Comparing…' : <Loading>Comparing…</Loading>}</span>}
+          {!busy && app && !refs && !refsError && (
+            <span style={{ fontSize: 12.5, color: 'var(--fg3)' }}>
+              <Loading>Reading the repository's branches and tags…</Loading>
+            </span>
+          )}
           <span style={{ flex: '1 1 auto' }} />
           <button ref={closeRef} className="rk-icon-btn" aria-label="Close the diff" title="Close (Esc)" onClick={onClose} data-testid="diff-close">
             <CloseIcon />
           </button>
         </div>
         <div style={{ flex: '1 1 auto', minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column' }}>
+          {listError && <Failed text={`The revisions could not be read again, so newer ones may be missing: ${listError}`} onRetry={() => setListError('')} testId="diff-revisions-error" />}
+          {refsError && <Failed text={`The repository's branches and tags could not be read: ${refsError}`} onRetry={() => setRefsError('')} testId="diff-refs-error" />}
           {error && (
-            <p className="rk-callout" data-tone="warn" role="alert" style={{ margin: 0, fontSize: 12.5 }}>
-              {error}
-            </p>
+            <Failed
+              text={error}
+              onRetry={() => {
+                setResult({ key: '' })
+                setTries((n) => n + 1)
+              }}
+              testId="diff-error"
+            />
           )}
           {diff && <DiffView diff={diff} fill />}
         </div>

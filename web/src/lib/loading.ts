@@ -125,10 +125,11 @@ export function useLoadingShown(): { pointer: boolean; message: boolean } {
   return { pointer, message }
 }
 
-/** A view's rows as useView has them: there, or still to come. */
+/** A view's rows as useView has them: there, still to come, or not all there because Kubernetes could not be asked. */
 export interface Reading {
   loaded: boolean
   waiting?: boolean
+  unasked?: boolean
 }
 
 /**
@@ -143,9 +144,12 @@ export function unread({ loaded, waiting }: Reading): { 'aria-busy'?: boolean; '
 
 /**
  * What stands where rows would be: that there are none, once they are
- * loaded; nothing while they load; and that they are waited for when they
- * could not be read, as the banner says.
+ * loaded; nothing while they load; that they are not known when
+ * Kubernetes could not be asked which ones the person may see (check-28);
+ * and that they are waited for when they could not be read. The banner says why.
  */
-export function noneText({ loaded, waiting }: Reading, none: string, what: string): string {
-  return loaded ? none : waiting ? '' : `Waiting for the first list of ${what}…`
+export function noneText({ loaded, waiting, unasked }: Reading, none: string, what: string): string {
+  if (loaded) return none
+  if (unasked) return `It is not known yet which ${what} you may see.`
+  return waiting ? '' : `Waiting for the first list of ${what}…`
 }

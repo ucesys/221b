@@ -181,10 +181,10 @@ export function KnowledgeTab({ route, onToast, onPages }: { route: Route; onToas
       lead="Mycroft’s notes on how your system works: how-tos, runbooks and good practices, written from your documents or public sources. Agents use only approved pages."
       filter={
         <div className="rk-seg" role="group" aria-label="Wiki">
-          <button aria-pressed={view === 'pages'} {...unread({ loaded: pages !== null })} onClick={() => show('pages')} data-testid="knowledge-view-pages">
+          <button aria-pressed={view === 'pages'} {...unread({ loaded: pages !== null && !pagesError })} onClick={() => show('pages')} data-testid="knowledge-view-pages">
             Pages <span className="rk-cnt">{pages?.length ?? 0}</span>
           </button>
-          <button aria-pressed={view === 'drafts'} {...unread({ loaded: runs !== null })} onClick={() => show('drafts')} title="Mycroft’s changes waiting for review" data-testid="knowledge-view-drafts">
+          <button aria-pressed={view === 'drafts'} {...unread({ loaded: runs !== null && !runsError })} onClick={() => show('drafts')} title="Mycroft’s changes waiting for review" data-testid="knowledge-view-drafts">
             Drafts <span className="rk-cnt">{waiting.length}</span>
           </button>
         </div>

@@ -43,6 +43,9 @@ async function expectHidden(page: Page) {
   expect(await page.locator('body').evaluate((el) => getComputedStyle(el).cursor)).not.toBe('progress')
 }
 
+/** Waits for the pointer to end where the message never came, so that nothing else waits: up to 50 ms after the words of what loaded (NEXT_WITHIN, lib/loading.ts). */
+const expectPointerEnds = (page: Page) => expect.poll(() => page.locator('body').evaluate((el) => getComputedStyle(el).cursor), { timeout: 1000 }).not.toBe('progress')
+
 /**
  * Everything that takes a click with the message and without it, at one
  * moment (the top bar may still be fitting its tabs in), and what of it the
@@ -53,6 +56,19 @@ function controls(page: Page): Promise<{ shown: string; without: string; covered
     const message = document.querySelector<HTMLElement>('[data-testid="loading-message"]')!
     const m = message.getBoundingClientRect()
     const covered: string[] = []
+    // What of it is in view: not what its pane has scrolled away, such as the links of an earlier answer in the dock.
+    const inView = (el: Element) => {
+      let { left, top, right, bottom } = el.getBoundingClientRect()
+      for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+        if (getComputedStyle(p).overflow === 'visible') continue
+        const box = p.getBoundingClientRect()
+        left = Math.max(left, box.left)
+        top = Math.max(top, box.top)
+        right = Math.min(right, box.right)
+        bottom = Math.min(bottom, box.bottom)
+      }
+      return { left, top, right, bottom }
+    }
     const places = () => {
       const at: string[] = []
       for (const el of document.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, summary, [role="button"]')) {
@@ -60,7 +76,8 @@ function controls(page: Page): Promise<{ shown: string; without: string; covered
         if (!r.width || !r.height || getComputedStyle(el).visibility === 'hidden') continue
         const name = (el.getAttribute('aria-label') || el.textContent || el.tagName).trim().slice(0, 40)
         at.push(`${name} ${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.width)}x${Math.round(r.height)}`)
-        if (message.style.display !== 'none' && r.left < m.right && r.right > m.left && r.top < m.bottom && r.bottom > m.top) covered.push(name)
+        const v = inView(el)
+        if (message.style.display !== 'none' && v.left < v.right && v.top < v.bottom && v.left < m.right && v.right > m.left && v.top < m.bottom && v.bottom > m.top) covered.push(name)
       }
       at.push(`page ${document.documentElement.scrollWidth}x${document.documentElement.scrollHeight}`)
       return at.join('\n')
@@ -226,6 +243,103 @@ for (const width of WIDTHS) {
       await expect(message(page)).toHaveText('')
       go()
       await expect(page.locator('[data-peek-loading]')).toHaveCount(0)
+      await expectPointerEnds(page)
+      await expectHidden(page)
+    })
+
+    test('a script’s drawer says that it loads, with words that move nothing in it (check-28)', async ({ page }) => {
+      const name = `e2e-load-${Date.now()}`
+      const made = await page.request.post('/api/v1/automation/scripts', { headers: SAME, data: { name, group: '', text: '#!/bin/sh\necho loaded\n' } })
+      expect(made.ok()).toBe(true)
+      try {
+        const go = await hold(page, new RegExp(`/api/v1/automation/scripts/${name}(\\?|$)`))
+        await page.goto('/#/scripts')
+        await page.locator(`[data-testid=script-row][data-name=${name}]`).getByTestId('script-open').click()
+        const drawer = page.getByTestId('script-drawer')
+        // A touch screen has no pointer: the words are in the drawer, in view.
+        await expect(drawer.getByTestId('script-loading')).toHaveText('Loading…')
+        await expect(drawer.getByTestId('script-loading')).toBeInViewport()
+        await expect.poll(() => page.locator('body').evaluate((el) => getComputedStyle(el).cursor)).toBe('progress')
+        await expect(message(page)).toHaveText('')
+        // Nothing in the drawer is elsewhere for the words: the same places without them.
+        const places = () =>
+          drawer.evaluate((el) =>
+            [...el.querySelectorAll('button, select, input, a[href]')].map((x) => {
+              const r = x.getBoundingClientRect()
+              return `${x.textContent} ${r.x},${r.y} ${r.width}x${r.height}`
+            }),
+          )
+        const shown = await places()
+        await drawer.getByTestId('script-loading').evaluate((el) => (el.style.display = 'none'))
+        expect(await places()).toEqual(shown)
+        expect(shown.length).toBeGreaterThan(3)
+        go()
+        await expect(drawer.getByTestId('script-text')).toHaveValue(/echo loaded/)
+        await expect(drawer.getByTestId('script-loading')).toHaveCount(0)
+        await expectPointerEnds(page)
+        await expectHidden(page)
+      } finally {
+        await page.unrouteAll({ behavior: 'ignoreErrors' })
+        await page.request.delete(`/api/v1/automation/scripts/${name}`, { headers: SAME })
+      }
+    })
+
+    test('the report page says that it loads, and never that there is nothing before it knows (check-28)', async ({ page }) => {
+      const go = await hold(page, /\/api\/issues\/v1\/(known|reports)(\?|$)/)
+      await page.goto('/report')
+      await expect(page.getByText('Known problems right now')).toBeVisible()
+      const early = await page.locator('main').innerText()
+      expect(early).not.toMatch(/None just now|Nothing yet|Loading/)
+      await expect(message(page)).toHaveText('Loading data…', { timeout: 5_000 })
+      const { shown, without, covered } = await controls(page)
+      expect(shown).toBe(without)
+      expect(covered).toEqual([])
+      expect(await page.locator('main').innerText()).toBe(early)
+      go()
+      await expectHidden(page)
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+      // The known problems cannot be read: it does not say that there is none.
+      await page.route(/\/api\/issues\/v1\/known(\?|$)/, (r) => r.fulfill({ status: 503, json: { error: 'the database is away' } }))
+      await page.reload()
+      await expect(page.getByText('The known problems could not be read: the database is away')).toBeVisible()
+      await expect(page.getByText('None just now')).toHaveCount(0)
+      await expectHidden(page)
+    })
+
+    test('a tab never says that there is none while Kubernetes cannot be asked what may be seen (check-28)', async ({ page }) => {
+      // What the stream says then: why, and the rows of which nothing is allowed.
+      await page.addInitScript(() => {
+        const add = EventSource.prototype.addEventListener as (this: EventSource, type: string, fn: (e: Event) => void) => void
+        EventSource.prototype.addEventListener = function (this: EventSource, type: string, fn: unknown) {
+          const call = fn as (e: Event) => void
+          if (!/\/api\/v1\/events(\?|$)/.test(this.url) || type === 'open' || type === 'error') return add.call(this, type, call)
+          if (type === 'access') add.call(this, 'unasked', () => call(new MessageEvent('access', { data: JSON.stringify({ error: 'Kubernetes could not be asked what you may see: it is away.' }) })))
+          if (type === 'snapshot')
+            add.call(this, type, (e) => {
+              const snap = JSON.parse((e as MessageEvent<string>).data) as { views: Record<string, { rows: unknown[] }> }
+              for (const v of Object.values(snap.views)) v.rows = []
+              this.dispatchEvent(new Event('unasked'))
+              call(new MessageEvent('snapshot', { data: JSON.stringify(snap) }))
+            })
+        } as typeof EventSource.prototype.addEventListener
+      })
+      await setDock(page, false)
+      for (const tab of ['alerts', 'nodes', 'fleets', 'namespaces', 'pods', 'storage', 'helm', 'services', 'networks', 'access', 'policies']) {
+        await page.goto('about:blank')
+        await page.goto(`/#/${tab}`)
+        await expect(page.getByText('Nothing can be shown to you yet')).toBeVisible()
+        await expect(
+          page
+            .locator('.rk-main')
+            .getByText(/It is not known yet which [\w ]+ you may see\./)
+            .first(),
+        ).toBeVisible()
+        expect(await page.locator('.rk-main').innerText(), tab).not.toMatch(
+          /\b0 (nodes|pods|services|of|bindings|roles|releases|volumes|claims|routes|fleets|namespaces)|None\.|No (nodes?|pods?|services?|bindings?|roles?|fleets|volumes?|claims?|identity|Ingress|Helm|namespaces?|releases|routes)\b|No [\w ]+ (problems|alerts)|Nothing (to|matches)|Nobody|every node is in/,
+        )
+      }
+      // It is not loading: the banner says what is wrong.
+      await page.waitForTimeout(1500)
       await expectHidden(page)
     })
   })

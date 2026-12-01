@@ -243,7 +243,7 @@ function LabelPicker({ pairs, value, onChange }: { pairs: StoragePair[]; value: 
  * node and storage class in a sidebar as the Pods tab is (ST-02).
  */
 export function StorageTab({ cluster, now, onToast, route }: TabProps) {
-  const { rows, loaded, waiting } = useView<StorageRow>('storage')
+  const { rows, loaded, waiting, unasked } = useView<StorageRow>('storage')
   const nodesView = useView<NodeRow>('nodes')
   const namespacesView = useView<NamespaceRow>('namespaces')
   const scope = useStorageScope(route.cluster)
@@ -555,7 +555,7 @@ export function StorageTab({ cluster, now, onToast, route }: TabProps) {
   }
 
   const empty = !loaded
-    ? noneText({ loaded, waiting }, '', 'volumes and claims')
+    ? noneText({ loaded, waiting, unasked }, '', 'volumes and claims')
     : data.pairs.length === 0
       ? clusterWide
         ? 'No volumes or claims in this cluster.'
@@ -582,7 +582,7 @@ export function StorageTab({ cluster, now, onToast, route }: TabProps) {
       <aside
         className="rk-pane"
         aria-label="Storage filters"
-        {...unread({ loaded, waiting })}
+        {...unread({ loaded, waiting, unasked })}
         style={{ flex: '1 1 320px', maxWidth: '100%', display: 'flex', flexDirection: 'column', background: 'var(--surface)', borderRight: '1px solid var(--line)' }}
         data-testid="storage-sidebar"
       >
@@ -608,7 +608,7 @@ export function StorageTab({ cluster, now, onToast, route }: TabProps) {
           />
         </div>
       </aside>
-      <main className="rk-pane rk-st-page" aria-label="Storage" {...unread({ loaded, waiting })} style={{ flex: '999 1 560px' }}>
+      <main className="rk-pane rk-st-page" aria-label="Storage" {...unread({ loaded, waiting, unasked })} style={{ flex: '999 1 560px' }}>
         <div className="rk-st-head">
           <h1>Storage</h1>
           <span className="rk-known" data-testid="storage-heading">
@@ -670,7 +670,7 @@ export function StorageTab({ cluster, now, onToast, route }: TabProps) {
             </thead>
             <tbody>
               {list.rows.flatMap(pairRows)}
-              {empty && (
+              {empty && !list.rows.length && (
                 <tr>
                   <td colSpan={ncol} style={{ padding: '18px 16px', color: 'var(--fg3)', whiteSpace: 'normal' }} data-testid="storage-empty">
                     {empty}

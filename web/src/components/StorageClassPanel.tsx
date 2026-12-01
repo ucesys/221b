@@ -4,6 +4,7 @@ import { Loading } from './Loading'
 import type { StorageRow } from '../api/storage'
 import { compareNatural, fmtAge } from '../lib/format'
 import { peekLink } from '../lib/peek'
+import { noneText } from '../lib/loading'
 import { href } from '../lib/router'
 import { bytes, bytesTotal, comparePairs, pairPeek, provisionerName, provisionerNote, replicas, storageData, totals, usageTone } from '../lib/volumes'
 import { Drawer } from './Drawer'
@@ -39,7 +40,7 @@ function LayersIcon() {
  * provision; the default changes through Watson (ST-18).
  */
 export function StorageClassPanel({ name, now, onClose, onToast }: Props) {
-  const { rows, loaded, waiting } = useView<StorageRow>('storage')
+  const { rows, loaded, waiting, unasked } = useView<StorageRow>('storage')
   const data = useMemo(() => storageData(rows), [rows])
   const watson = useWatsonApi()
   const [tab, setTab] = useState('overview')
@@ -52,7 +53,7 @@ export function StorageClassPanel({ name, now, onClose, onToast }: Props) {
     return (
       <Drawer label="Storage class details" kicker="StorageClass · cluster-scoped" title={name} onClose={onClose} width={640} testId="storage-class-panel">
         <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>
-          {loaded ? `No storage class named ${name}, or your role does not read classes.` : waiting ? <Loading>Reading the storage classes…</Loading> : 'Waiting for the storage classes…'}
+          {loaded ? `No storage class named ${name}, or your role does not read classes.` : waiting ? <Loading>Reading the storage classes…</Loading> : noneText({ loaded, unasked }, '', 'storage classes')}
         </p>
       </Drawer>
     )

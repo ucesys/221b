@@ -32,7 +32,7 @@ const ROLES: RoleFilter[] = ['all', 'control-plane', 'worker', 'host']
  * right view.
  */
 export function NodesTab({ cluster, now, onToast, route, me = null }: TabProps & { me?: Me | null }) {
-  const { rows, loaded, waiting } = useView<NodeRow>('nodes')
+  const { rows, loaded, waiting, unasked } = useView<NodeRow>('nodes')
   const { rows: fleetRows, loaded: fleetsLoaded } = useView<FleetRow>('fleets')
   const meta = useLiveMeta()
   const defs: Fleet[] = useMemo(() => meta.settings?.fleets?.[route.cluster] ?? [], [meta.settings, route.cluster])
@@ -144,11 +144,11 @@ export function NodesTab({ cluster, now, onToast, route, me = null }: TabProps &
   if (hosts || role === 'host') segs.push(['host', 'Hosts', hosts])
   // Every cluster has a node: an empty list once synced means Kubernetes
   // lets this person list none (P3-02).
-  const none = noneText({ loaded, waiting }, 'No nodes to show: Kubernetes does not let you list nodes in this cluster, or it has none.', 'nodes')
+  const none = noneText({ loaded, waiting, unasked }, rows.length ? 'No nodes match this filter.' : 'No nodes to show: Kubernetes does not let you list nodes in this cluster, or it has none.', 'nodes')
   const shownText = !rows.length ? none : table.shown.length < rows.length ? `Showing ${table.shown.length} of ${rows.length} nodes` : ''
 
   return (
-    <main className="rk-pane" aria-label="Nodes" {...unread({ loaded, waiting })} style={{ flex: '999 1 560px', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+    <main className="rk-pane" aria-label="Nodes" {...unread({ loaded, waiting, unasked })} style={{ flex: '999 1 560px', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
       <div className="rk-split" style={{ flex: '1 1 auto', minHeight: 0, display: 'flex', alignItems: 'stretch' }}>
         <NodeFleets
           cluster={route.cluster}
@@ -231,7 +231,7 @@ export function NodesTab({ cluster, now, onToast, route, me = null }: TabProps &
                 onOpen={onOpen}
                 compact={compact}
                 now={now}
-                empty={rows.length ? 'No nodes match this filter.' : none}
+                empty={none}
                 rowAttr="node"
               />
             </section>

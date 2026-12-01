@@ -1506,17 +1506,19 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	if _, err := io.WriteString(out, "retry: 3000\n\n"); err != nil {
 		return
 	}
-	if err := write("snapshot", snap); err != nil {
-		return
-	}
 	accessEvent := func(err error) error {
 		b, _ := json.Marshal(accessState(err))
 		return write("access", b)
 	}
+	// Before the rows, so that the page does not take those the person may
+	// not see yet for all there are.
 	if prepareErr != nil {
 		if err := accessEvent(prepareErr); err != nil {
 			return
 		}
+	}
+	if err := write("snapshot", snap); err != nil {
+		return
 	}
 	beat := time.NewTicker(s.opts.Heartbeat)
 	defer beat.Stop()

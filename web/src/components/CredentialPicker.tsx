@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { fetchCredentialChoices, KIND_LABEL, type CredentialChoice, type CredentialUse } from '../api/credentials'
+import { useLoading } from '../lib/loading'
 import { adminHref } from '../lib/router'
 
 /** The select's value while nothing is chosen. */
@@ -39,8 +40,7 @@ interface Props {
  * keeps the id only, never a secret.
  */
 export function CredentialPicker({ use, address, value, onChange, label = 'Credential', noneLabel = 'None (public)', extra = [], disabled, testId = 'credential-picker', savedName, onLooking }: Props) {
-  const [choices, setChoices] = useState<{ key: string; list: CredentialChoice[] } | null>(null)
-  const [error, setError] = useState('')
+  const [choices, setChoices] = useState<{ key: string; list: CredentialChoice[]; error?: string } | null>(null)
   const key = `${use}\n${address.trim()}`
   useEffect(() => {
     const addr = address.trim()
@@ -48,12 +48,8 @@ export function CredentialPicker({ use, address, value, onChange, label = 'Crede
     let stop = false
     const t = setTimeout(() => {
       fetchCredentialChoices(use, addr).then(
-        (list) => {
-          if (stop) return
-          setChoices({ key, list })
-          setError('')
-        },
-        (e: unknown) => !stop && (setChoices({ key, list: [] }), setError(e instanceof Error ? e.message : String(e))),
+        (list) => !stop && setChoices({ key, list }),
+        (e: unknown) => !stop && setChoices({ key, list: [], error: e instanceof Error ? e.message : String(e) }),
       )
     }, 250)
     return () => {
@@ -63,6 +59,8 @@ export function CredentialPicker({ use, address, value, onChange, label = 'Crede
   }, [use, address, key])
   // No address, no credential covers it.
   const list = !address.trim() ? NONE : choices?.key === key ? choices.list : null
+  // Which ones cover it could not be asked: none is neither said nor chosen (check-28).
+  const error = list && address.trim() ? choices?.error : undefined
   // The only one is taken while nothing is chosen; none, and none is. What
   // the picker chose itself is chosen again when the address changes; what
   // the person chose stays.
@@ -71,10 +69,10 @@ export function CredentialPicker({ use, address, value, onChange, label = 'Crede
     if (!list) return
     const mine = auto.current !== null && auto.current.value === value && auto.current.key !== key
     if (value !== null && !mine) return
-    const next = list.length === 1 ? list[0]!.id : list.length === 0 ? '' : null
+    const next = error ? null : list.length === 1 ? list[0]!.id : list.length === 0 ? '' : null
     auto.current = next === null ? null : { key, value: next }
     if (next !== value) onChange(next)
-  }, [list, value, onChange, key])
+  }, [list, error, value, onChange, key])
   // Said after the choice above, so a save waiting for it sees the choice.
   const looking = !!address.trim() && !list
   const lookingCb = useRef(onLooking)
@@ -86,6 +84,9 @@ export function CredentialPicker({ use, address, value, onChange, label = 'Crede
   }, [looking])
   const known = list?.some((c) => c.id === value) || value === '' || extra.some((x) => x.value === value)
   const several = !!list && list.length > 1 && value === null
+  // The first look, for what was opened: its words say it, so only the
+  // pointer shows. Looking again as an address is typed is not loading.
+  useLoading(looking && !choices, { said: true })
   return (
     <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--fg2)', minWidth: 0 }} data-testid={testId}>
       {label}
@@ -93,6 +94,7 @@ export function CredentialPicker({ use, address, value, onChange, label = 'Crede
         <select
           value={value ?? CHOOSE}
           disabled={disabled || !list}
+          aria-busy={!list || undefined}
           onChange={(e) => {
             if (e.target.value === CHOOSE) return
             auto.current = null
@@ -117,19 +119,26 @@ export function CredentialPicker({ use, address, value, onChange, label = 'Crede
               {x.label}
             </option>
           ))}
-          {value && list && !known && <option value={value}>{savedName ?? 'The saved credential'} (does not cover this address)</option>}
+          {value && list && !known && (
+            <option value={value}>
+              {savedName ?? 'The saved credential'}
+              {error ? '' : ' (does not cover this address)'}
+            </option>
+          )}
         </select>
       </span>
       <span className="rk-fhint" data-testid={`${testId}-hint`}>
         {!list
           ? 'Looking for credentials…'
-          : several
-            ? `${list.length} credentials cover this address: choose one.`
-            : value && !known
-              ? 'The saved credential does not cover this address: choose another, or none.'
-              : list.length === 0
-                ? 'No credential covers this address.'
-                : `${list.length} ${list.length === 1 ? 'credential covers' : 'credentials cover'} this address.`}{' '}
+          : error
+            ? 'Which credentials cover this address could not be read.'
+            : several
+              ? `${list.length} credentials cover this address: choose one.`
+              : value && !known
+                ? 'The saved credential does not cover this address: choose another, or none.'
+                : list.length === 0
+                  ? 'No credential covers this address.'
+                  : `${list.length} ${list.length === 1 ? 'credential covers' : 'credentials cover'} this address.`}{' '}
         <a href={adminHref('credentials')} className="rk-link">
           Administration › Credentials
         </a>

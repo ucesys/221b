@@ -62,6 +62,8 @@ type source struct {
 	deny     map[string]bool
 	// canI, when set, may fail the question about a resource.
 	canI func(resource string) error
+	// away makes every access review fail, as when the API server is away.
+	away atomic.Bool
 	// asked counts the access reviews made.
 	asked atomic.Int64
 	// readAs records who the live reads were made as, and wrote who wrote
@@ -120,6 +122,9 @@ func (s *source) CanI(_ context.Context, p kube.Person, verb, _, resource, names
 		if err := s.canI(resource); err != nil {
 			return false, err
 		}
+	}
+	if s.away.Load() {
+		return false, errors.New("the API server is away")
 	}
 	return !s.denied(resource, namespace) && !s.denied(verb+" "+resource, namespace), nil
 }
