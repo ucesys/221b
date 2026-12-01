@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { deleteCommand, runCommand, saveCommand, sourceText, type AppView } from '../../api/apps'
+import { anyMasked, deleteCommand, runCommand, saveCommand, sourceText, type AppView } from '../../api/apps'
 import type { WatsonItem } from '../../api/watson'
 import type { AppRow } from '../../columns/apps'
 import { trapTab } from '../../lib/focus'
@@ -138,7 +138,10 @@ export function CommandDialog({ cluster, row, command, onClose, onSaved, onRun }
                 <input value={note} onChange={(e) => setNote(e.target.value.slice(0, NOTE_MAX))} maxLength={NOTE_MAX} placeholder="Twice the pods, for the sale" aria-label="Note" data-testid="command-note" />
               </span>
             </Field>
-            <Field label="Parameters" hint="One key=value per line, as helm --set takes them; applied over the saved values and parameters">
+            <Field
+              label="Parameters"
+              hint={`One key=value per line, as helm --set takes them; applied over the saved values and parameters${anyMasked(existing?.params) ? '. Credentials and secrets are masked; left as they are, they stay' : ''}`}
+            >
               <textarea
                 className="rk-area rk-mono"
                 value={params}

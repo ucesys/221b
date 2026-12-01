@@ -1,5 +1,6 @@
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
+import { MASKED } from '../../api/apps'
 import { CardAlert } from '../WatsonAlert'
 import { SelfReleaseCallout, ValuesOriginNote } from './SelfRelease'
 
@@ -24,7 +25,9 @@ describe("the console's own release and adopted values", () => {
   it('says only that credentials are masked, and only when something is', () => {
     const { rerender } = render(<ValuesOriginNote app={{ valuesMasked: ['db.password'] }} />)
     expect(screen.getByTestId('app-values-origin').textContent).toBe('Credentials and secrets are masked.')
-    rerender(<ValuesOriginNote app={{ adoptedRevision: 7, valuesMasked: [] }} />)
+    rerender(<ValuesOriginNote app={{ params: ['replicas=2', `db.password=${MASKED}`] }} />)
+    expect(screen.getByTestId('app-values-origin').textContent).toBe('Credentials and secrets are masked.')
+    rerender(<ValuesOriginNote app={{ adoptedRevision: 7, valuesMasked: [], params: ['replicas=2'] }} />)
     expect(screen.getByTestId('app-values-origin').textContent).not.toContain('masked')
   })
 

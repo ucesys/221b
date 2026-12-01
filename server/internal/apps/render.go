@@ -35,12 +35,19 @@ func Values(valuesYAML string, params []string) (map[string]any, error) {
 		}
 		vals = v
 	}
+	return vals, setAll(vals, params)
+}
+
+// setAll sets the parameters in the values, as helm --set does. Its error
+// names a parameter by its key: the value, and what Helm says of it, may
+// be a password (check-27).
+func setAll(vals map[string]any, params []string) error {
 	for _, p := range params {
-		if err := strvals.ParseInto(p, vals); err != nil {
-			return nil, fmt.Errorf("parameter %q: %w", p, err)
+		if strvals.ParseInto(p, vals) != nil {
+			return fmt.Errorf("parameter %s: it is not as helm --set takes it (a comma in a value is \\,), or its key does not fit the values", keyOf(p))
 		}
 	}
-	return vals, nil
+	return nil
 }
 
 // Compose loads the chart at the source's path and builds the values an
@@ -61,13 +68,8 @@ func Compose(c *Checkout, src Source, rec *Record, extra []string) (*chart.Chart
 		if rec.IgnoreDefaults {
 			ch.Values = map[string]any{}
 		}
-		if rec.ValuesFile != "" {
-			name := path.Clean("/" + rec.ValuesFile)
-			b, err := util.ReadFile(c.FS, path.Join("/", src.Path, name))
-			if err != nil {
-				return nil, nil, fmt.Errorf("the values file %s is not in the chart's directory at this ref", rec.ValuesFile)
-			}
-			file = string(b)
+		if file, err = secondFile(c, src, rec); err != nil {
+			return nil, nil, err
 		}
 		if k, v, ok := strings.Cut(rec.FleetLabel, "="); ok && k != "" {
 			params = append(params, "nodeSelector."+strings.ReplaceAll(k, ".", `\.`)+"="+v)
@@ -82,6 +84,29 @@ func Compose(c *Checkout, src Source, rec *Record, extra []string) (*chart.Chart
 		return nil, nil, err
 	}
 	return ch, vals, nil
+}
+
+// BaseValues are the values Compose sets the parameters over: the
+// record's second values file and its Values.
+func BaseValues(c *Checkout, src Source, rec *Record) (map[string]any, error) {
+	file, err := secondFile(c, src, rec)
+	if err != nil {
+		return nil, err
+	}
+	return ValuesFrom(file, rec.Values, nil)
+}
+
+// secondFile is the record's second values file, "" when it has none.
+func secondFile(c *Checkout, src Source, rec *Record) (string, error) {
+	if rec.ValuesFile == "" {
+		return "", nil
+	}
+	name := path.Clean("/" + rec.ValuesFile)
+	b, err := util.ReadFile(c.FS, path.Join("/", src.Path, name))
+	if err != nil {
+		return "", fmt.Errorf("the values file %s is not in the chart's directory at this ref", rec.ValuesFile)
+	}
+	return string(b), nil
 }
 
 // ValuesFrom builds the values from a values file, the values typed in
@@ -101,12 +126,7 @@ func ValuesFrom(fileYAML, valuesYAML string, params []string) (map[string]any, e
 		return nil, err
 	}
 	vals := mergeMaps(base, over)
-	for _, p := range params {
-		if err := strvals.ParseInto(p, vals); err != nil {
-			return nil, fmt.Errorf("parameter %q: %w", p, err)
-		}
-	}
-	return vals, nil
+	return vals, setAll(vals, params)
 }
 
 // mergeMaps lays b over a, table by table, as helm merges its -f files.

@@ -282,9 +282,19 @@ func loadAppChart(ctx context.Context, c *Command, t Target, ns, name string) (*
 	} else if c.Has("credential") {
 		return nil, errors.New("a repository's chart is fetched with its repository's credential (Administration › Settings › Repositories): --credential goes with --git")
 	}
-	for _, set := range c.Flags["set"] {
-		a.params = append(a.params, set)
+	// What --set keeps of the saved command --command names, and what the
+	// record keeps, stays masked in what is deployed (check-27).
+	saved, err := a.savedCommand(c)
+	if err != nil {
+		return nil, err
 	}
+	next, err := apps.Saved(a.values, a.params, saved).Change(nil, nil, append([]string{}, c.Flags["set"]...))
+	if err != nil {
+		return nil, err
+	}
+	own := a.params
+	a.set = next.Command()
+	a.params = append(own[:len(own):len(own)], a.set...)
 	if a.vals, err = apps.Values(a.values, a.params); err != nil {
 		return nil, err
 	}
@@ -313,10 +323,18 @@ func loadAppChart(ctx context.Context, c *Command, t Target, ns, name string) (*
 	}
 	// The record's second values file, its fleet and whether the chart's
 	// own values.yaml counts need the checkout (R2-08, R2-09, R2-11).
-	a.set = c.Flags["set"]
 	a.composed = a.rec != nil && (a.rec.ValuesFile != "" || a.rec.IgnoreDefaults || a.rec.FleetLabel != "")
 	if a.composed {
 		if _, a.vals, err = apps.Compose(a.co, a.src, a.rec, a.set); err != nil {
+			return nil, err
+		}
+		// Now with the second values file, which can name what is beside a
+		// parameter's value.
+		base, err := apps.BaseValues(a.co, a.src, a.rec)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := apps.SavedOver(base, own, saved).Change(nil, nil, append([]string{}, c.Flags["set"]...)); err != nil {
 			return nil, err
 		}
 	}
@@ -324,6 +342,21 @@ func loadAppChart(ctx context.Context, c *Command, t Target, ns, name string) (*
 		return nil, errors.New("the application's values changed after this card was made: send the command again for a fresh card")
 	}
 	return a, nil
+}
+
+// savedCommand are the parameters of the saved command --command names.
+func (a *appChart) savedCommand(c *Command) ([]string, error) {
+	if !c.Has("command") {
+		return nil, nil
+	}
+	if a.rec == nil {
+		return nil, errors.New("--command names one of an application's saved commands: it goes with --app, for an application that is kept")
+	}
+	i := a.rec.CommandIndex(c.Flag("command"))
+	if i < 0 {
+		return nil, fmt.Errorf("the application has no command %q", c.Flag("command"))
+	}
+	return a.rec.Commands[i].Params, nil
 }
 
 // gitAuth is the credential a git source is fetched with (CR-11): the one

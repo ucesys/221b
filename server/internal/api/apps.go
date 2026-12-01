@@ -402,7 +402,13 @@ func (s *Server) readApp(w http.ResponseWriter, r *http.Request) (appInput, bool
 		in.Params[i] = p
 	}
 	if in.Values != nil {
-		if _, err := apps.Values(*in.Values, in.Params); err != nil {
+		// With a masked parameter, whether they fit is seen once its value
+		// is back (changeSettings).
+		with := in.Params
+		if slices.ContainsFunc(with, func(p string) bool { return strings.Contains(p, kube.MaskedValue) }) {
+			with = nil
+		}
+		if _, err := apps.Values(*in.Values, with); err != nil {
 			jsonError(w, http.StatusBadRequest, err.Error())
 			return in, false
 		}
@@ -467,17 +473,13 @@ func validValuesFile(f string) bool {
 // applyAppInput copies what a request sets onto the record; the fleet
 // is looked up in the cluster's fleets for its deploy label (R2-11).
 func (s *Server) applyAppInput(rec *apps.Record, in appInput, cluster string) error {
-	if in.Values != nil {
+	if in.Values != nil || in.Params != nil {
 		// The page shows credentials masked: one sent back as it was
-		// shown keeps the value saved (asked November 17, 2026).
-		v, err := restoreMasked(*in.Values, rec.Values)
-		if err != nil {
+		// shown keeps the value saved (asked November 17, 2026), where it
+		// is masked again (check-27).
+		if err := changeSettings(rec, in.Values, in.Params); err != nil {
 			return err
 		}
-		rec.Values = v
-	}
-	if in.Params != nil {
-		rec.Params = in.Params
 	}
 	if in.CreateNamespace != nil {
 		rec.CreateNamespace = *in.CreateNamespace
@@ -701,17 +703,17 @@ func (s *Server) putApp(w http.ResponseWriter, r *http.Request) {
 	if rec.Source.FromRepository() {
 		rec.Credential = ""
 	}
-	if err := s.applyAppInput(&rec, in, c.ID); err != nil {
-		jsonError(w, http.StatusBadRequest, err.Error())
-		return
-	}
 	if adopted != nil && in.Values != nil {
-		v, err := adoptedValues(adopted, rec.Values)
+		v, err := adoptedValues(adopted, *in.Values)
 		if err != nil {
 			jsonError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		rec.Values = v
+		in.Values = &v
+	}
+	if err := s.applyAppInput(&rec, in, c.ID); err != nil {
+		jsonError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 	if sourceChanged || (in.Source != nil && rec.Commit == "") {
 		// What runs may already be what the source renders: then the

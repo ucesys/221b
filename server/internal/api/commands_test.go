@@ -14,6 +14,7 @@ import (
 	"github.com/ucesys/221b/server/internal/apps/appstest"
 	"github.com/ucesys/221b/server/internal/audit"
 	"github.com/ucesys/221b/server/internal/clusters"
+	"github.com/ucesys/221b/server/internal/kube"
 	"github.com/ucesys/221b/server/internal/sim"
 	"github.com/ucesys/221b/server/internal/watson"
 )
@@ -84,7 +85,7 @@ func TestAnApplicationsCommandsAreSavedAndRun(t *testing.T) {
 
 // DB-74: a saved command run is recorded, in the audit log and the
 // console's log, with the values of its parameters hidden and their names
-// kept; the card itself still shows the line whole to who approves it.
+// kept; the card itself shows all but the masked ones (check-27).
 func TestASavedCommandsParametersAreNotRecorded(t *testing.T) {
 	store, events := appstest.Store(t), &audit.MemoryStore{}
 	simSrv := httptest.NewServer(sim.New(sim.Options{Nodes: 3, Pods: 12, Seed: 7}))
@@ -105,7 +106,7 @@ func TestASavedCommandsParametersAreNotRecorded(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp, body := send(t, c, http.MethodPost, srv.URL+"/api/v1/apps/web/shop/commands/rotate/run", "")
-	if resp.StatusCode != http.StatusAccepted || !strings.Contains(body, "--set 'db.password=MARKPW74'") {
+	if resp.StatusCode != http.StatusAccepted || strings.Contains(body, "MARKPW74") || !strings.Contains(body, "--set 'db.password="+kube.MaskedValue+"' --set 'replicas=3'") {
 		t.Fatalf("running the command: %s %s", resp.Status, body)
 	}
 	list, _ := events.List(ctx)

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ucesys/221b/server/internal/apps"
@@ -17,11 +18,17 @@ import (
 // credentials go to the page masked as the Values tab shows them, and a
 // masked value sent back keeps what it hid.
 
-// viewOf is a record as the request sees it: its values with credentials
-// masked, and whether it is the console's own release.
+// viewOf is a record as the request sees it: its values, its parameters
+// and its commands' with credentials masked, and whether it is the
+// console's own release.
 func (s *Server) viewOf(ctx context.Context, rec apps.Record) appView {
 	v := appView{Record: rec, Self: s.opts.SelfRelease.Is(rec.Cluster, rec.Namespace, rec.Name)}
 	v.Values, v.ValuesMasked = maskRecordValues(rec.Values, s.maskHelm(ctx))
+	v.Params, _ = apps.MaskParams(rec.Values, rec.Params, nil, s.showsHelm(ctx))
+	v.Commands = slices.Clone(rec.Commands)
+	for i, c := range rec.Commands {
+		_, v.Commands[i].Params = apps.MaskParams(rec.Values, rec.Params, c.Params, s.showsHelm(ctx))
+	}
 	if len(v.ValuesMasked) > 0 && !forAI(ctx) {
 		if masked, err := apps.Values(v.Values, nil); err == nil {
 			v.MaskedAt = kube.MaskedPlaces(masked)
@@ -51,62 +58,35 @@ func maskRecordValues(text string, mask func(v any, path string, masked *[]strin
 	return apps.ValuesYAML(out), masked
 }
 
-// restoreMasked puts back what a masked placeholder in values sent from
-// the page hid, from the values kept: the placeholder is never saved as a
-// value. One with nothing kept at its place is an error.
-func restoreMasked(text, kept string) (string, error) {
-	if !strings.Contains(text, kube.MaskedValue) {
-		return text, nil
-	}
-	in, err := apps.Values(text, nil)
+// changeSettings puts what was sent in the place of an application's
+// values and parameters, nil for what was not, with what each masked
+// placeholder hid put back. It is an error when something kept without
+// being shown would no longer be masked as it was: in them, or with the
+// parameters of one of its commands (check-27).
+func changeSettings(rec *apps.Record, values *string, params []string) error {
+	next, err := apps.Saved(rec.Values, rec.Params, nil).Change(values, params, nil)
 	if err != nil {
-		return "", err
+		return err
 	}
-	old, err := apps.Values(kept, nil)
-	if err != nil {
-		old = map[string]any{}
+	for _, c := range rec.Commands {
+		if _, err := apps.Saved(rec.Values, rec.Params, c.Params).Change(values, params, nil); err != nil {
+			return fmt.Errorf("with the command %s, %w", c.Name, err)
+		}
 	}
-	var missing []string
-	out, _ := restoreValue(in, old, true, "", &missing).(map[string]any)
-	if len(missing) > 0 {
-		return "", fmt.Errorf("%s still %s the masked placeholder, and the console keeps no value there: type the value", strings.Join(missing, ", "), map[bool]string{true: "holds", false: "hold"}[len(missing) == 1])
+	if values != nil {
+		with := next.Params()
+		if params == nil {
+			with = nil
+		}
+		if _, err := apps.Values(next.Values(), with); err != nil {
+			return err
+		}
 	}
-	return apps.ValuesYAML(out), nil
-}
-
-func restoreValue(v, old any, found bool, path string, missing *[]string) any {
-	switch x := v.(type) {
-	case string:
-		if x != kube.MaskedValue {
-			return x
-		}
-		if !found {
-			*missing = append(*missing, strings.TrimPrefix(path, "."))
-			return x
-		}
-		return old
-	case map[string]any:
-		om, _ := old.(map[string]any)
-		out := make(map[string]any, len(x))
-		for k, val := range x {
-			ov, ok := om[k]
-			out[k] = restoreValue(val, ov, ok, path+"."+k, missing)
-		}
-		return out
-	case []any:
-		ol, _ := old.([]any)
-		out := make([]any, len(x))
-		for i, val := range x {
-			var ov any
-			ok := i < len(ol)
-			if ok {
-				ov = ol[i]
-			}
-			out[i] = restoreValue(val, ov, ok, fmt.Sprintf("%s[%d]", path, i), missing)
-		}
-		return out
+	rec.Values = next.Values()
+	if params != nil {
+		rec.Params = next.Params()
 	}
-	return v
+	return nil
 }
 
 // releaseValues reads, as the person, the user-supplied values of a
@@ -128,12 +108,16 @@ func (s *Server) releaseValues(ctx context.Context, c watson.Cluster, who watson
 }
 
 // adoptedValues is the values file of an application made for a release
-// that runs already: the release's values, with whatever the person typed
-// laid over them, theirs winning.
+// that runs already, as if all of it was sent: the release's values,
+// masked as agents see them, with whatever the person typed laid over
+// them, theirs winning. The values that are not typed are kept as those
+// of any other save are (changeSettings).
 func adoptedValues(release map[string]any, typed string) (string, error) {
 	over, err := apps.Values(typed, nil)
 	if err != nil {
 		return "", err
 	}
-	return apps.ValuesYAML(apps.MergeValues(release, over)), nil
+	var paths []string
+	masked, _ := kube.MaskValues(release, "", &paths).(map[string]any)
+	return apps.ValuesYAML(apps.MergeValues(masked, over)), nil
 }

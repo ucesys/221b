@@ -28,6 +28,10 @@ export interface AppSource {
   refKind: RefKind
 }
 
+/** What the server shows in place of a masked value; sent back as it is, it keeps what it hides. */
+export const MASKED = '•••••• (hidden by 221B)'
+export const anyMasked = (params: string[] | undefined) => !!params?.some((p) => p.includes(MASKED))
+
 /** Whether a source is a repository's chart rather than git. */
 export const fromRepository = (s: Pick<AppSource, 'kind'> | undefined) => s?.kind === 'helm' || s?.kind === 'oci'
 
@@ -108,7 +112,7 @@ export interface AppView extends AppRecord {
   credentialRemoved?: boolean
   drift?: AppDrift
   driftState?: 'in sync' | 'drifted' | 'unknown'
-  /** The keys of the values file whose credentials show masked; a masked value saved as it is keeps what it hid. */
+  /** The keys of the values file whose credentials show masked; a masked value, of it or of a parameter, saved as it is keeps what it hid where it is masked the same way. */
   valuesMasked?: string[]
   /** The places of those values, for showing one (owner-53). */
   maskedAt?: string[]

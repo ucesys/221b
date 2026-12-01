@@ -203,12 +203,14 @@ var specs = []*spec{
 	// source is fetched with the credential --credential names, else the
 	// application's, else the one that covers the repository. 0.12.1
 	// (RP-04): --git NAME is a git repository of Administration › Settings › Repositories,
-	// fetched with its own credential.
+	// fetched with its own credential. 0.14.0 (check-27): with --app,
+	// --command NAME is the saved command that a --set's masked
+	// placeholders are put back from.
 	{tool: "helm", verb: []string{"install"}, change: true, min: 1, max: 2, usage: "helm install RELEASE --git URL|NAME [--path DIR] --ref BRANCH|TAG [--tag] [--credential NAME] -n NAMESPACE [--app] [--create-namespace] | helm install RELEASE REPO/CHART|oci://REGISTRY/PATH/CHART [--version VERSION] -n NAMESPACE [--app] [--create-namespace]",
-		flags: flags(map[string]flag{"git": {value: true}, "path": {value: true}, "ref": {value: true}, "tag": {}, "credential": {value: true}, "version": {value: true}, "app": {}, "create-namespace": {}, "set": {value: true},
+		flags: flags(map[string]flag{"git": {value: true}, "path": {value: true}, "ref": {value: true}, "tag": {}, "credential": {value: true}, "version": {value: true}, "app": {}, "command": {value: true}, "create-namespace": {}, "set": {value: true},
 			"dry-run": {optional: true, value: true, values: []string{"true", "false", "none", "client", "server"}}, "wait": {optional: true, value: true, values: []string{"true", "false", "watcher", "hookOnly", "legacy"}}, "timeout": {value: true}, "no-hooks": {}}), check: checkChartSource},
 	{tool: "helm", verb: []string{"upgrade"}, change: true, min: 1, max: 2, usage: "helm upgrade RELEASE [--git URL|NAME] [--path DIR] [--ref BRANCH|TAG] [--tag] [--credential NAME] -n NAMESPACE [--app] [--install] [--create-namespace] | helm upgrade RELEASE REPO/CHART|oci://REGISTRY/PATH/CHART [--version VERSION] -n NAMESPACE [--app] [--install]",
-		flags: flags(map[string]flag{"git": {value: true}, "path": {value: true}, "ref": {value: true}, "tag": {}, "credential": {value: true}, "version": {value: true}, "app": {}, "install": {short: "i"}, "create-namespace": {}, "set": {value: true},
+		flags: flags(map[string]flag{"git": {value: true}, "path": {value: true}, "ref": {value: true}, "tag": {}, "credential": {value: true}, "version": {value: true}, "app": {}, "command": {value: true}, "install": {short: "i"}, "create-namespace": {}, "set": {value: true},
 			"dry-run": {optional: true, value: true, values: []string{"true", "false", "none", "client", "server"}}, "wait": {optional: true, value: true, values: []string{"true", "false", "watcher", "hookOnly", "legacy"}}, "timeout": {value: true}, "no-hooks": {}}), check: checkChartSource},
 	{tool: "helm", verb: []string{"uninstall"}, change: true, min: 1, max: 1, usage: "helm uninstall RELEASE -n NAMESPACE [--keep-history]",
 		flags: flags(map[string]flag{"keep-history": {}, "dry-run": {optional: true, value: true, values: []string{"true", "false", "none", "client", "server"}}, "wait": {optional: true, value: true, values: []string{"true", "false", "watcher", "hookOnly", "legacy"}}, "timeout": {value: true}, "no-hooks": {}})},

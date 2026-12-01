@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -122,6 +123,20 @@ func (s *Server) putAppCommand(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusBadRequest, fmt.Sprintf("a note is at most %d characters, so it fits the menu", apps.MaxCommandNote))
 		return
 	}
+	// Its masked parameters keep what they hid, and the command uncovers
+	// nothing (check-27).
+	var was []string
+	if i >= 0 {
+		was = rec.Commands[i].Params
+	}
+	next, err := apps.Saved(rec.Values, rec.Params, was).Change(nil, nil, params)
+	if err == nil {
+		params, err = checkCommandParams(next.Command())
+	}
+	if err != nil {
+		jsonError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if i < 0 {
 		if len(rec.Commands) >= apps.MaxCommands {
 			jsonError(w, http.StatusBadRequest, fmt.Sprintf("an application has at most %d commands", apps.MaxCommands))
@@ -178,6 +193,13 @@ func (s *Server) postAppCommandRun(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusNotFound, "the application has no such command")
 		return
 	}
-	extra := append(installFlags(rec, r.URL.Query().Get("install") == "1"), setFlags(rec.Commands[i].Params)...)
+	// The card shows the parameters as agents see them, and Watson takes
+	// what is masked from the command that is saved (check-27).
+	extra := installFlags(rec, r.URL.Query().Get("install") == "1")
+	_, shown := apps.MaskParams(rec.Values, rec.Params, rec.Commands[i].Params, false)
+	if !slices.Equal(shown, rec.Commands[i].Params) {
+		extra = append(extra, "--command", "'"+rec.Commands[i].Name+"'")
+	}
+	extra = append(extra, setFlags(shown)...)
 	s.submitAppLine(w, r, c, who, "upgrade", rec.Namespace, rec.Name, rec.Source, extra...)
 }
