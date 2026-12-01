@@ -44,6 +44,37 @@ func TestOnlyTheDriverSaysTheDatabaseIsAway(t *testing.T) {
 	if !d.Health().Available {
 		t.Error("a transaction's own failure changed the health")
 	}
+	// Also what the driver met once its answer began: the rows of it, cut.
+	// It returns the bare error it read then, the connection closed.
+	t.Run("cut while rows are read", func(t *testing.T) {
+		for what, call := range map[string]func(*db.DB, func(db.Querier) error) error{
+			"a transaction": func(d *db.DB, fn func(db.Querier) error) error {
+				return d.Tx(ctx, func(tx pgx.Tx) error { return fn(tx) })
+			},
+			"a read": func(d *db.DB, fn func(db.Querier) error) error { return d.Snapshot(ctx, fn) },
+		} {
+			away, d, _, _ := awayHandle(t)
+			err := call(d, func(q db.Querier) error {
+				// More than the connection's buffers hold, so that some of
+				// it is still to come.
+				rows, err := q.Query(ctx, "SELECT repeat('x', 1000) FROM generate_series(1, 100000)")
+				if err != nil {
+					return err
+				}
+				defer rows.Close()
+				if !rows.Next() {
+					return fmt.Errorf("no row: %w", rows.Err())
+				}
+				away.Cut()
+				for rows.Next() {
+				}
+				return rows.Err()
+			})
+			if !errors.Is(err, db.ErrUnavailable) || err.Error() != db.ErrUnavailable.Error() {
+				t.Errorf("%s whose connection was cut while its rows were read returned %v", what, err)
+			}
+		}
+	})
 	// What the driver met inside a transaction is still the database not
 	// reached: its time ran out on the way.
 	short, cancel := context.WithTimeout(ctx, 200*time.Millisecond)

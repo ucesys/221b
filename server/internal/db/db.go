@@ -417,7 +417,11 @@ func (d *DB) Snapshot(ctx context.Context, fn func(q Querier) error) error {
 // anything: what the driver met in a statement of the transaction, or the
 // function's own failure (a call to the Kubernetes API made inside it, a
 // time of its own run out), which says nothing of the database (db#13).
-type ownError struct{ err error }
+type ownError struct {
+	err error
+	// broken says the transaction's connection was gone by then.
+	broken bool
+}
 
 func (e *ownError) Error() string { return e.err.Error() }
 func (e *ownError) Unwrap() error { return e.err }
@@ -426,7 +430,7 @@ func (e *ownError) Unwrap() error { return e.err }
 func own(fn func(tx pgx.Tx) error) func(tx pgx.Tx) error {
 	return func(tx pgx.Tx) error {
 		if err := fn(tx); err != nil {
-			return &ownError{err}
+			return &ownError{err: err, broken: tx.Conn().IsClosed()}
 		}
 		return nil
 	}
@@ -437,8 +441,11 @@ func own(fn func(tx pgx.Tx) error) func(tx pgx.Tx) error {
 // find out whether the database is there (doubt): the call's failure alone
 // does not say so, since a slow query on a database that answers runs out
 // of its time the same way. What a transaction's own function returned is
-// that only when the driver itself says so (driverUnreachable); any other
-// error of it is returned as it is, with its cause (db#13).
+// that only when the driver itself says so (driverUnreachable), or when it
+// is one of a connection's errors and the transaction's connection is gone:
+// cut while the rows of an answer are read, the driver returns the bare
+// error it read (unexpected EOF). Any other error of it is returned as it
+// is, with its cause (db#13).
 func (d *DB) note(err error) error {
 	var mine *ownError
 	switch {
@@ -447,7 +454,7 @@ func (d *DB) note(err error) error {
 	case errors.Is(err, ErrUnavailable):
 		return unwrapOwn(err)
 	case errors.As(err, &mine):
-		if driverUnreachable(mine.err) {
+		if driverUnreachable(mine.err) || mine.broken && unreachable(mine.err) {
 			d.doubt(describe(mine.err))
 			return unavailable(describe(mine.err))
 		}
