@@ -574,10 +574,12 @@ for (const width of [1280, 390])
     await expect(page.getByTestId('fleet-pick-all')).toHaveAttribute('aria-label', `Pick the ${total} nodes in view, on every page`)
     await page.getByTestId('fleet-pick-all').check()
     await expect(page.getByTestId('fleet-nodebar')).toContainText(`Picked ${total} nodes`)
-    // From here by the keyboard. After a change this large, Playwright's
-    // Firefox at times waits for ever for its own move of the mouse to
-    // come back with the number it gave it. The page got the move and
-    // answers everything else, but the press is never sent.
+    // From here by the keyboard. After a change this large, a click by
+    // Playwright in Firefox often hangs: the page gets the move of the mouse
+    // and never the press. It is not the page: each time it hung in a window
+    // (36 times), a real click on the same button of the same page worked,
+    // and the page went on answering. Cancel is clicked with the mouse in the
+    // test of the pick bar above and in nodes.spec.ts.
     await page.getByTestId('fleet-pick-all').press('Space')
     await expect(page.getByTestId('fleet-nodebar')).toHaveCount(0)
 
