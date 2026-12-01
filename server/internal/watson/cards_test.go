@@ -70,6 +70,8 @@ func TestADurableCardsChangeIsFingerprintedAndRunsAsItsApprover(t *testing.T) {
 	if items := svc.Items(cl, bob()); len(items) != 1 || items[0].From != "Proposal c1 by Troubleshooter" {
 		t.Fatalf("bob's panel: %+v", items)
 	}
+	// The result is recorded once the command shows as done.
+	resultOf(t, buf, it.ID, "exit=0")
 	var actions []string
 	for _, e := range buf.events() {
 		actions = append(actions, e.Action)

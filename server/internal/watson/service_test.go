@@ -185,6 +185,8 @@ func TestChangesWaitForApprovalAndRunAsTheApprover(t *testing.T) {
 	if done.Status != StatusDone || !s.Node("worker-002").Spec.Unschedulable {
 		t.Fatalf("status %s", done.Status)
 	}
+	// The result is recorded once the command shows as done.
+	resultOf(t, buf, it.ID, "exit=0")
 	var actions []string
 	for _, e := range buf.events() {
 		actions = append(actions, e.Action)
