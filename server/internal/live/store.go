@@ -990,6 +990,8 @@ func (s *Store) applyLocked(v *view, r rebuilt, now time.Time) bool {
 	// What the upserts replace, in order, and what is removed, for the
 	// filters.
 	var upserted, removed []replaced
+	// The usage that changed, by key: each person gets their part of it.
+	var usage []keyedUsage
 	for _, b := range r.rows {
 		old, had := v.rows[b.key]
 		switch {
@@ -1022,10 +1024,7 @@ func (s *Store) applyLocked(v *view, r rebuilt, now time.Time) bool {
 			}
 			if !bytes.Equal(v.usage[key], u) {
 				v.usage[key] = u
-				if ev.Usage == nil {
-					ev.Usage = map[string]json.RawMessage{}
-				}
-				ev.Usage[key] = json.RawMessage(u)
+				usage = append(usage, keyedUsage{key, u})
 			}
 		}
 		for key := range v.usage {
@@ -1038,20 +1037,17 @@ func (s *Store) applyLocked(v *view, r rebuilt, now time.Time) bool {
 			}
 		}
 		sort.Strings(ev.UsageRemoves)
+		sort.Slice(usage, func(i, j int) bool { return usage[i].key < usage[j].key })
 	}
 	v.built = true
-	if len(ev.Upserts) == 0 && len(ev.Removes) == 0 && len(ev.Usage) == 0 && len(ev.UsageRemoves) == 0 {
+	if len(ev.Upserts) == 0 && len(ev.Removes) == 0 && len(usage) == 0 && len(ev.UsageRemoves) == 0 {
 		return false
 	}
 	v.version++
 	v.at = now
 	s.at = now
 	ev.Version, ev.At = v.version, now
-	msg, err := json.Marshal(ev)
-	if err != nil {
-		s.opts.Logger.Error("encoding a change", "view", v.def.name, "err", err)
-		return false
-	}
+	msg := encodeRows(ev, usage)
 	// A browser with a filter gets the change with only the rows it may
 	// see, and a version of its own; browsers sharing a filter share both.
 	filtered := map[Filter][]byte{}
@@ -1065,7 +1061,7 @@ func (s *Store) applyLocked(v *view, r rebuilt, now time.Time) bool {
 		}
 		fm, ok := filtered[sub.filter]
 		if !ok {
-			fm = filterRows(ev, v.told[sub.filter]+1, upserted, removed, sub.filter)
+			fm = filterRows(ev, v.told[sub.filter]+1, upserted, removed, usage, sub.filter)
 			filtered[sub.filter] = fm
 			if fm != nil {
 				v.told[sub.filter]++
@@ -1093,7 +1089,7 @@ func shown(view, key string, row []byte, f Filter) []byte {
 // takes out of it is left out, for its coming would tell of the change:
 // the space used of a claim changes only while a pod mounts it (owner-47).
 // One of hidden things alone neither comes nor goes (check-21).
-func filterRows(ev Rows, version uint64, upserted, removed []replaced, f Filter) []byte {
+func filterRows(ev Rows, version uint64, upserted, removed []replaced, usage []keyedUsage, f Filter) []byte {
 	out := Rows{View: ev.View, Version: version, At: ev.At}
 	for _, r := range removed {
 		if shown(ev.View, r.key, r.row, f) != nil {
@@ -1114,22 +1110,83 @@ func filterRows(ev Rows, version uint64, upserted, removed []replaced, f Filter)
 			out.UsageRemoves = append(out.UsageRemoves, key)
 		}
 	}
-	for key, u := range ev.Usage {
-		if f.Allow(ev.View, key) {
-			if out.Usage == nil {
-				out.Usage = map[string]json.RawMessage{}
-			}
-			out.Usage[key] = u
+	var seen []keyedUsage
+	for _, u := range usage {
+		if f.Allow(ev.View, u.key) {
+			seen = append(seen, u)
 		}
 	}
-	if len(out.Upserts) == 0 && len(out.Removes) == 0 && len(out.Usage) == 0 && len(out.UsageRemoves) == 0 {
+	if len(out.Upserts) == 0 && len(out.Removes) == 0 && len(seen) == 0 && len(out.UsageRemoves) == 0 {
 		return nil
 	}
-	b, err := json.Marshal(out)
-	if err != nil {
-		return nil
+	return encodeRows(out, seen)
+}
+
+// keyedUsage is one row's usage as JSON, with the row's key.
+type keyedUsage struct {
+	key  string
+	json []byte
+}
+
+// encodeRows writes a change as JSON, the same bytes as json.Marshal
+// writes with the usage, in the order of its keys, as its Usage. The rows
+// and the usage are JSON already. json.Marshal reads each of them through
+// again, for each person: 0.23 s for the rows of 15,000 nodes, and 0.2 s
+// for the usage of 150,000 pods, while nothing else is published.
+func encodeRows(ev Rows, usage []keyedUsage) []byte {
+	size := 256
+	for _, row := range ev.Upserts {
+		size += len(row) + 1
 	}
-	return b
+	for _, u := range usage {
+		size += len(u.key) + len(u.json) + 4
+	}
+	b := bytes.NewBuffer(make([]byte, 0, size))
+	// A string, a number, a time and lists of strings: none can fail.
+	put := func(v any) {
+		j, _ := json.Marshal(v)
+		b.Write(j)
+	}
+	b.WriteString(`{"view":`)
+	put(ev.View)
+	b.WriteString(`,"version":`)
+	put(ev.Version)
+	b.WriteString(`,"at":`)
+	put(ev.At)
+	for i, row := range ev.Upserts {
+		if i == 0 {
+			b.WriteString(`,"upserts":[`)
+		} else {
+			b.WriteByte(',')
+		}
+		b.Write(row)
+	}
+	if len(ev.Upserts) > 0 {
+		b.WriteByte(']')
+	}
+	if len(ev.Removes) > 0 {
+		b.WriteString(`,"removes":`)
+		put(ev.Removes)
+	}
+	for i, u := range usage {
+		if i == 0 {
+			b.WriteString(`,"usage":{`)
+		} else {
+			b.WriteByte(',')
+		}
+		put(u.key)
+		b.WriteByte(':')
+		b.Write(u.json)
+	}
+	if len(usage) > 0 {
+		b.WriteByte('}')
+	}
+	if len(ev.UsageRemoves) > 0 {
+		b.WriteString(`,"usageRemoves":`)
+		put(ev.UsageRemoves)
+	}
+	b.WriteByte('}')
+	return b.Bytes()
 }
 
 func (s *Store) isBuilt() bool {
