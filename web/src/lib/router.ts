@@ -524,17 +524,24 @@ export function forgetTabs(): void {
 }
 
 const listeners = new Set<() => void>()
-let current = parseHash(typeof window === 'undefined' ? '' : window.location.hash)
+/** The address that was read last. */
+let read = typeof window === 'undefined' ? '' : window.location.hash
+let current = parseHash(read)
 if (typeof window !== 'undefined') remember(current)
 
 function onChange() {
-  current = parseHash(window.location.hash)
+  read = window.location.hash
+  current = parseHash(read)
   remember(current)
   for (const fn of listeners) fn()
 }
 
 function subscribe(fn: () => void) {
-  if (listeners.size === 0 && typeof window !== 'undefined') window.addEventListener('hashchange', onChange)
+  if (listeners.size === 0 && typeof window !== 'undefined') {
+    window.addEventListener('hashchange', onChange)
+    // It may have changed while nothing listened: between the script and the first draw.
+    if (window.location.hash !== read) onChange()
+  }
   listeners.add(fn)
   return () => {
     listeners.delete(fn)
