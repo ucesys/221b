@@ -105,6 +105,9 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.Cut(can)
+	if s.showsHelm(r.Context()) {
+		d.ShowPeople()
+	}
 	id := r.PathValue("cluster")
 	if id == "" {
 		id = clusters.LocalID

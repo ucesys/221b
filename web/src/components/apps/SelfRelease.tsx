@@ -19,7 +19,7 @@ export function SelfReleaseCallout() {
   )
 }
 
-/** Where the application's values file came from, and how masked credentials save. */
+/** Where the application's values file came from, and that some of it is masked (owner-52); a masked value saved as it is keeps what it hid. */
 export function ValuesOriginNote({ app }: { app: Pick<AppView, 'adoptedRevision' | 'valuesMasked'> }) {
   const masked = app.valuesMasked ?? []
   if (!app.adoptedRevision && masked.length === 0) return null
@@ -28,7 +28,7 @@ export function ValuesOriginNote({ app }: { app: Pick<AppView, 'adoptedRevision'
       {app.adoptedRevision
         ? `These values came from the release: its own values (helm get values) at revision ${app.adoptedRevision}, when the console took it over, with any typed then laid over them. A Redeploy deploys exactly what is here, so keep every value the release needs. `
         : ''}
-      {masked.length > 0 ? `Credentials show masked (${masked.join(', ')}): leave a masked value as it is to keep it, or type over it to change it.` : ''}
+      {masked.length > 0 ? 'Credentials and secrets are masked.' : ''}
     </p>
   )
 }

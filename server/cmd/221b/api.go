@@ -47,6 +47,7 @@ func (w *wiring) wireAPI() error {
 		Repos:                   w.helmRepos, // Helm repositories (Phase 12, wave 5)
 		Credentials:             w.creds,     // Administration › Credentials (0.12.1)
 		ImageChecks:             images,
+		HideHelmSettings:        w.hideHelmSettings(),
 		SecretsReveal:           cfg.SecretsRead && cfg.SecretsReveal,
 		Sessions:                w.sessionsMgr,
 		SessionRecords:          w.sessionRecords,

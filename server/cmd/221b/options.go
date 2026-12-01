@@ -16,6 +16,7 @@ import (
 	"github.com/ucesys/221b/server/internal/knowledge"
 	"github.com/ucesys/221b/server/internal/mail"
 	"github.com/ucesys/221b/server/internal/options"
+	"github.com/ucesys/221b/server/internal/sherlocktools"
 	"github.com/ucesys/221b/server/internal/watson"
 )
 
@@ -92,6 +93,32 @@ func (w *wiring) factsParallel(ctx context.Context) func() int {
 		}
 		last.Store(int64(n))
 		return n
+	}
+}
+
+// hideHelmSettings adds the option of what Sherlock and the agents read of
+// Helm values, and says whether the settings people see are hidden from
+// them, read from the database for each request. They are when it cannot
+// be read (owner-52).
+func (w *wiring) hideHelmSettings() func(ctx context.Context) bool {
+	reg := w.options()
+	reg.Add(sherlocktools.OptionGroup, nil)
+	// Said once, and once when it is read again: an agent may read often.
+	var unread atomic.Bool
+	return func(ctx context.Context) bool {
+		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		hide, err := reg.Bool(rctx, sherlocktools.HideHelmOption)
+		if err != nil {
+			if ctx.Err() == nil && !unread.Swap(true) {
+				w.dbLog().Warn("whether Helm settings are hidden from Sherlock and the agents cannot be read; they are hidden", "err", err)
+			}
+			return true
+		}
+		if unread.Swap(false) {
+			w.dbLog().Info("whether Helm settings are hidden from Sherlock and the agents is read again")
+		}
+		return hide
 	}
 }
 

@@ -326,7 +326,7 @@ func (s *Service) endedLocked(it *Item) {
 		return
 	}
 	cp := *it
-	cp.Lines, cp.Plan = nil, nil
+	cp.Lines, cp.shown, cp.Plan = nil, nil, nil
 	for _, f := range s.onFinish {
 		go f(cp)
 	}

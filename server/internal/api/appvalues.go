@@ -17,18 +17,20 @@ import (
 // credentials go to the page masked as the Values tab shows them, and a
 // masked value sent back keeps what it hid.
 
-// viewOf is a record as the page sees it: its values with credentials
+// viewOf is a record as the request sees it: its values with credentials
 // masked, and whether it is the console's own release.
-func (s *Server) viewOf(rec apps.Record) appView {
+func (s *Server) viewOf(ctx context.Context, rec apps.Record) appView {
 	v := appView{Record: rec, Self: s.opts.SelfRelease.Is(rec.Cluster, rec.Namespace, rec.Name)}
-	v.Values, v.ValuesMasked = maskRecordValues(rec.Values)
+	v.Values, v.ValuesMasked = maskRecordValues(rec.Values, s.maskHelm(ctx))
 	return v
 }
 
 // maskRecordValues masks the credentials in a values file as the
-// release's Values tab does (P2-07), and names the keys it masked. A file
-// with none is sent as it was typed, comments and all.
-func maskRecordValues(text string) (string, []string) {
+// release's Values tab does (P2-07), with mask, and names the keys it
+// masked. A file in which kube.MaskValues masks nothing is sent as it was
+// typed, comments and all. Any other goes without its comments, also when
+// mask shows all of it: one may say a password (owner-52).
+func maskRecordValues(text string, mask func(v any, path string, masked *[]string) any) (string, []string) {
 	if strings.TrimSpace(text) == "" {
 		return text, nil
 	}
@@ -36,11 +38,11 @@ func maskRecordValues(text string) (string, []string) {
 	if err != nil {
 		return text, nil
 	}
-	var masked []string
-	out, _ := kube.MaskValues(vals, "", &masked).(map[string]any)
-	if len(masked) == 0 {
+	var before, masked []string
+	if kube.MaskValues(vals, "", &before); len(before) == 0 {
 		return text, nil
 	}
+	out, _ := mask(vals, "", &masked).(map[string]any)
 	return apps.ValuesYAML(out), masked
 }
 

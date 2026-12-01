@@ -13,12 +13,19 @@ describe("the console's own release and adopted values", () => {
     expect(c.textContent).toContain('This is the release that runs this console: if it fails, the console goes down.')
   })
 
-  it('says the values came from the release, and how masked ones save', () => {
+  it('says the values came from the release, and that credentials are masked', () => {
     render(<ValuesOriginNote app={{ adoptedRevision: 7, valuesMasked: ['db.password'] }} />)
     const n = screen.getByTestId('app-values-origin')
     expect(n.textContent).toContain('These values came from the release')
     expect(n.textContent).toContain('revision 7')
-    expect(n.textContent).toContain('masked (db.password)')
+    expect(n.textContent).toMatch(/so keep every value the release needs\. Credentials and secrets are masked\.$/)
+  })
+
+  it('says only that credentials are masked, and only when something is', () => {
+    const { rerender } = render(<ValuesOriginNote app={{ valuesMasked: ['db.password'] }} />)
+    expect(screen.getByTestId('app-values-origin').textContent).toBe('Credentials and secrets are masked.')
+    rerender(<ValuesOriginNote app={{ adoptedRevision: 7, valuesMasked: [] }} />)
+    expect(screen.getByTestId('app-values-origin').textContent).not.toContain('masked')
   })
 
   it('says nothing for values typed in the console', () => {

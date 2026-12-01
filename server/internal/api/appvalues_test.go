@@ -114,7 +114,7 @@ func TestAMaskedValueSentBackKeepsTheSavedOne(t *testing.T) {
 	if resp, body := send(t, c, http.MethodPut, url, `{"source":{"repo":"https://git.invalid/web/shop","ref":"main"}}`); resp.StatusCode != http.StatusOK {
 		t.Fatalf("%s %s", resp.Status, body)
 	}
-	shown, _ := maskRecordValues(func() string { r, _ := savedValues(t, store); return r.Values }())
+	shown, _ := maskRecordValues(func() string { r, _ := savedValues(t, store); return r.Values }(), kube.ShowValues)
 	if !strings.Contains(shown, kube.MaskedValue) {
 		t.Fatalf("not masked: %s", shown)
 	}
@@ -139,7 +139,7 @@ func TestAMaskedValueSentBackKeepsTheSavedOne(t *testing.T) {
 
 func TestRestoreMaskedFollowsListsAndMaps(t *testing.T) {
 	kept := "env:\n  - name: DB_PASSWORD\n    value: s3cret-value\n  - name: MODE\n    value: fast\nauth:\n  passwords: [one-secret, two-secret]\n"
-	shown, masked := maskRecordValues(kept)
+	shown, masked := maskRecordValues(kept, kube.ShowValues)
 	if len(masked) == 0 || strings.Contains(shown, "s3cret") || strings.Contains(shown, "one-secret") {
 		t.Fatalf("%v %s", masked, shown)
 	}
@@ -153,7 +153,7 @@ func TestRestoreMaskedFollowsListsAndMaps(t *testing.T) {
 	if len(ra)+len(ca) != 0 {
 		t.Fatalf("restored differs: %v %v\n%s", ra, ca, got)
 	}
-	if plain, _ := maskRecordValues("replicas: 2 # two\n"); plain != "replicas: 2 # two\n" {
+	if plain, _ := maskRecordValues("replicas: 2 # two\n", kube.ShowValues); plain != "replicas: 2 # two\n" {
 		t.Fatalf("a file without credentials changed: %q", plain)
 	}
 }

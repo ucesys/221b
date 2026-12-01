@@ -174,9 +174,12 @@ type Item struct {
 	Started  time.Time
 	Finished time.Time
 	Exit     int
-	Lines    []Line
-	bytes    int
-	cut      bool
+	// Lines is its output, as Sherlock and the agents may have it, and
+	// shown the same as people see it; nil when it is Lines (owner-52).
+	Lines []Line
+	shown []Line
+	bytes int
+	cut   bool
 	// Reason says why it lapsed, was refused or stopped.
 	Reason string
 	// Rule names the rule that refused it.
@@ -915,13 +918,13 @@ func (s *Service) startSession(cl Cluster, it *Item, approver Who) {
 	detail := "session=" + quote(id)
 	if id == "" && err != nil {
 		it.Status, it.Exit, outcome = StatusFailed, 1, audit.OutcomeFailed
-		it.Lines = append(it.Lines, Line{K: "err", T: err.Error()})
+		it.addLine(Line{K: "err", T: err.Error()})
 	} else {
 		it.Status, it.Exit = StatusDone, 0
 		it.Session.SessionID = id
-		it.Lines = append(it.Lines, Line{K: "info", T: "Session " + id + " opened: it is a tab in the dock."})
+		it.addLine(Line{K: "info", T: "Session " + id + " opened: it is a tab in the dock."})
 		if err != nil {
-			it.Lines = append(it.Lines, Line{K: "err", T: err.Error()})
+			it.addLine(Line{K: "err", T: err.Error()})
 			detail += " failed=" + quote(err.Error())
 		}
 	}
@@ -1339,13 +1342,28 @@ func (s *Service) Get(id string) *Item {
 }
 
 // Snapshot copies an item under the lock, for a stream: lines from the
-// given one on.
+// given one on, as Sherlock and the agents may have them.
 func (s *Service) Snapshot(id string, from int) (Item, []Line, bool) {
+	return s.snapshot(id, from, false)
+}
+
+// SnapshotShown is Snapshot with the lines as people see them (owner-52).
+// For one id the lines already given never change: what people see beyond
+// Lines comes after them.
+func (s *Service) SnapshotShown(id string, from int) (Item, []Line, bool) {
+	return s.snapshot(id, from, true)
+}
+
+func (s *Service) snapshot(id string, from int, people bool) (Item, []Line, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	it := s.items[id]
 	if it == nil {
 		return Item{}, nil, false
+	}
+	all := it.Lines
+	if people && it.shown != nil {
+		all = it.shown
 	}
 	cp := *it
 	if it.Plan != nil {
@@ -1356,11 +1374,11 @@ func (s *Service) Snapshot(id string, from int) (Item, []Line, bool) {
 		sc := *it.Session
 		cp.Session = &sc
 	}
-	if from < 0 || from > len(it.Lines) {
-		from = len(it.Lines)
+	if from < 0 || from > len(all) {
+		from = len(all)
 	}
-	lines := append([]Line(nil), it.Lines[from:]...)
-	cp.Lines = nil
+	lines := append([]Line(nil), all[from:]...)
+	cp.Lines, cp.shown = nil, nil
 	return cp, lines, true
 }
 
@@ -1625,7 +1643,7 @@ func (s *Service) execute(ctx context.Context, cl Cluster, it *Item, runner Who)
 		it.Status, outcome = StatusFailed, audit.OutcomeFailed
 	}
 	if it.cut {
-		it.Lines = append(it.Lines, Line{K: "info", T: fmt.Sprintf("# watson: output cut at %d MB", s.opts.MaxOutput>>20)})
+		it.addLine(Line{K: "info", T: fmt.Sprintf("# watson: output cut at %d MB", s.opts.MaxOutput>>20)})
 	}
 	s.changedLocked(it)
 	s.mu.Unlock()
@@ -1670,12 +1688,51 @@ func (w *itemWriter) push(lines []Line) {
 	for _, l := range lines {
 		if w.it.bytes+len(l.T) > w.s.opts.MaxOutput {
 			w.it.cut = true
-			return
+			break
 		}
 		w.it.bytes += len(l.T) + 1
-		w.it.Lines = append(w.it.Lines, l)
+		w.it.addLine(l)
 	}
 	w.s.changedLocked(w.it)
+}
+
+// writeBoth adds output that people see otherwise than everyone else
+// (shownWriter): text goes to Lines, shown to what people see.
+func (w *itemWriter) writeBoth(text, shown []byte) {
+	w.flush()
+	w.s.mu.Lock()
+	defer w.s.mu.Unlock()
+	it := w.it
+	if it.shown == nil {
+		it.shown = append(make([]Line, 0, len(it.Lines)), it.Lines...)
+	}
+	used, most := it.bytes, it.bytes
+	for _, part := range []struct {
+		to   *[]Line
+		text []byte
+	}{{&it.Lines, text}, {&it.shown, shown}} {
+		n := used
+		for l := range strings.Lines(string(part.text)) {
+			l = strings.TrimRight(l, "\r\n")
+			if n+len(l) > w.s.opts.MaxOutput {
+				it.cut = true
+				break
+			}
+			n += len(l) + 1
+			*part.to = append(*part.to, Line{K: w.k, T: l})
+		}
+		most = max(most, n)
+	}
+	it.bytes = most
+	w.s.changedLocked(it)
+}
+
+// addLine adds a line everyone sees.
+func (it *Item) addLine(l Line) {
+	it.Lines = append(it.Lines, l)
+	if it.shown != nil {
+		it.shown = append(it.shown, l)
+	}
 }
 
 // lineBuffer collects output for a card's dry run, max bytes of it.

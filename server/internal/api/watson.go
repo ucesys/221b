@@ -399,7 +399,7 @@ func (s *Server) watsonPart(r *http.Request, c watson.Cluster) streamPart {
 		sent := map[string][2]int{}
 		var all []watsonItem
 		for _, it := range s.opts.Watson.Items(c, who) {
-			snap, lines, ok := s.opts.Watson.Snapshot(it.ID, 0)
+			snap, lines, ok := s.watsonOutput(ctx, it.ID, 0)
 			if !ok {
 				continue
 			}
@@ -446,7 +446,7 @@ func (s *Server) watsonPart(r *http.Request, c watson.Cluster) streamPart {
 				}
 				for id := range changed {
 					prev, known := sent[id]
-					snap, lines, ok := s.opts.Watson.Snapshot(id, prev[1])
+					snap, lines, ok := s.watsonOutput(ctx, id, prev[1])
 					if !ok || !s.opts.Watson.Visible(&snap, who, c) {
 						if known {
 							delete(sent, id)
@@ -573,7 +573,7 @@ func (s *Server) postWatsonCommands(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]watsonItem, 0, len(items))
 	for _, it := range items {
-		snap, lines, _ := s.opts.Watson.Snapshot(it.ID, 0)
+		snap, lines, _ := s.watsonOutput(r.Context(), it.ID, 0)
 		out = append(out, s.watsonView(snap, who, c, lines, 0))
 	}
 	b, _ := json.Marshal(out)
@@ -616,7 +616,7 @@ func (s *Server) watsonAnswer(w http.ResponseWriter, r *http.Request, c watson.C
 		jsonError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	snap, lines, _ := s.opts.Watson.Snapshot(it.ID, 0)
+	snap, lines, _ := s.watsonOutput(r.Context(), it.ID, 0)
 	b, _ := json.Marshal(s.watsonView(snap, who, c, lines, 0))
 	w.Header().Set("Content-Type", "application/json")
 	w.Write(b)
@@ -629,7 +629,7 @@ func (s *Server) getWatsonCommand(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	snap, lines, ok := s.opts.Watson.Snapshot(r.PathValue("id"), 0)
+	snap, lines, ok := s.watsonOutput(r.Context(), r.PathValue("id"), 0)
 	if !ok || snap.Cluster != c.ID || !s.opts.Watson.Visible(&snap, who, c) {
 		s.watsonAnswer(w, r, c, who, nil, watson.ErrNotFound)
 		return
@@ -656,8 +656,14 @@ func (s *Server) getWatsonHistory(w http.ResponseWriter, r *http.Request) {
 	n = max(0, min(n, maxHistoryLines))
 	items := s.opts.Watson.Items(c, who)
 	out := make([]watsonItem, 0, len(items))
+	// Sherlock's alone, so the option holds whoever asks: a replica of the
+	// release before forwards no mark (owner-52).
+	read := s.opts.Watson.SnapshotShown
+	if s.hidesHelm(r.Context()) {
+		read = s.opts.Watson.Snapshot
+	}
 	for i := len(items) - 1; i >= 0; i-- {
-		snap, lines, ok := s.opts.Watson.Snapshot(items[i].ID, 0)
+		snap, lines, ok := read(items[i].ID, 0)
 		if !ok {
 			continue
 		}
@@ -749,7 +755,7 @@ func (s *Server) putWatsonCommand(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]watsonItem, 0, len(items))
 	for _, it := range items {
-		snap, lines, _ := s.opts.Watson.Snapshot(it.ID, 0)
+		snap, lines, _ := s.watsonOutput(r.Context(), it.ID, 0)
 		out = append(out, s.watsonView(snap, who, c, lines, 0))
 	}
 	b, _ := json.Marshal(out)

@@ -130,6 +130,9 @@ var (
 // HelmRelease is one revision of a Helm release, as Helm records it in a
 // Secret of type helm.sh/release.v1. Only what the Helm tab shows is kept:
 // no manifest, no chart templates, and values with credentials masked.
+// Values, Masked and Notes are masked as MaskValues and MaskNotes do,
+// which is what Sherlock and the agents may get; what people see beyond
+// that is Shown, for a reader that knows it answers a person (owner-52).
 type HelmRelease struct {
 	Name      string            `json:"name"`
 	Namespace string            `json:"namespace"`
@@ -144,10 +147,20 @@ type HelmRelease struct {
 	First     *time.Time        `json:"firstDeployed,omitempty"`
 	Values    json.RawMessage   `json:"values,omitempty"`
 	Masked    []string          `json:"maskedValues,omitempty"`
+	Shown     *ShownRelease     `json:"-"`
 	Resources []ReleaseResource `json:"resources,omitempty"`
 	// Images are the container images the manifest names, each once, as
 	// written (HA-21): what the check for newer images looks up.
 	Images []string `json:"images,omitempty"`
+}
+
+// ShownRelease is a release's values and notes as people see them
+// (ShowValues, ShowNotes), credentials masked; nil when they are as in the
+// release itself.
+type ShownRelease struct {
+	Values json.RawMessage
+	Masked []string
+	Notes  string
 }
 
 // ReleaseResource is one object a release's manifest creates.
@@ -463,22 +476,34 @@ func DecodeHelmRelease(data []byte) (*HelmRelease, error) {
 		Deployed: parseHelmTime(rec.Info.LastDeployed), First: parseHelmTime(rec.Info.FirstDeployed),
 	}
 	if len(rec.Config) > 0 {
-		var masked []string
-		values := MaskValues(rec.Config, "", &masked)
-		if b, err := json.Marshal(values); err == nil {
-			r.Values = b
+		r.Values, r.Masked = keptValues(rec.Config, MaskValues)
+	}
+	if mayShow(rec.Config) || mayShow(rec.Chart.Values) {
+		shown := ShownRelease{Values: r.Values, Masked: r.Masked, Notes: ShowNotes(rec.Info.Notes, rec.Config, rec.Chart.Values, rec.Manifest)}
+		if len(rec.Config) > 0 {
+			shown.Values, shown.Masked = keptValues(rec.Config, ShowValues)
 		}
-		if len(r.Values) > maxValues {
-			r.Values, _ = json.Marshal(fmt.Sprintf("(hidden by 221B: these values take %d KiB, more than the %d KiB it keeps of a release)", len(r.Values)>>10, maxValues>>10))
+		if shown.Notes != r.Notes || !bytes.Equal(shown.Values, r.Values) {
+			r.Shown = &shown
 		}
-		sort.Strings(masked)
-		if len(masked) > maxMasked {
-			masked = append(masked[:maxMasked:maxMasked], fmt.Sprintf("(and %d more)", len(masked)-maxMasked))
-		}
-		r.Masked = masked
 	}
 	r.Resources, r.Images = manifestResources(rec.Manifest)
 	return r, nil
+}
+
+// keptValues are a release's values as the cache keeps them, masked by
+// mask, and the paths it masked.
+func keptValues(config map[string]any, mask func(v any, path string, masked *[]string) any) (json.RawMessage, []string) {
+	var masked []string
+	values, _ := json.Marshal(mask(config, "", &masked))
+	if len(values) > maxValues {
+		values, _ = json.Marshal(fmt.Sprintf("(hidden by 221B: these values take %d KiB, more than the %d KiB it keeps of a release)", len(values)>>10, maxValues>>10))
+	}
+	sort.Strings(masked)
+	if len(masked) > maxMasked {
+		masked = append(masked[:maxMasked:maxMasked], fmt.Sprintf("(and %d more)", len(masked)-maxMasked))
+	}
+	return values, masked
 }
 
 // What the cache keeps of a release record is bounded, so a small Secret
@@ -565,6 +590,14 @@ type masker struct {
 	// refers to one; such a field is masked by the ordinary rules. Nil for
 	// Helm values.
 	refs func(key string, value any) bool
+	// people masks as people see Helm values (ShowValues). own are the
+	// values masked for their own names or what they hold, and not for
+	// being unsure; known are those of a first walk; opened counts the
+	// values shown that MaskValues hides.
+	people bool
+	own    []string
+	known  []string
+	opened int
 }
 
 // isRef says whether a field of a Kubernetes object refers to a Secret or
@@ -605,6 +638,16 @@ var refObjects = map[string]bool{"secret": true, "secretKeyRef": true, "secretRe
 	"secrets": true, "serviceAccountToken": true}
 
 func (m *masker) hide(path string, value any) string {
+	n := len(m.values)
+	out := m.hideUnsure(path, value)
+	if m.people {
+		m.own = append(m.own, m.values[n:]...)
+	}
+	return out
+}
+
+// hideUnsure hides a value that may be no credential.
+func (m *masker) hideUnsure(path string, value any) string {
 	m.paths = append(m.paths, path)
 	if s, ok := value.(string); ok {
 		m.values = append(m.values, s)
@@ -613,6 +656,9 @@ func (m *masker) hide(path string, value any) string {
 	}
 	return MaskedValue
 }
+
+// indexed is the path of a list's item.
+func indexed(path string, i int) string { return fmt.Sprintf("%s[%d]", path, i) }
 
 func (m *masker) mask(v any, path string) any {
 	switch x := v.(type) {
@@ -625,6 +671,8 @@ func (m *masker) mask(v any, path string) any {
 				p = path + "." + k
 			}
 			switch {
+			case m.namesSecret(k, val):
+				out[k] = m.mask(val, p)
 			case credentialKey(k) && (m.refs == nil || !m.refs(k, val)):
 				out[k] = m.maskUnder(k, val, p)
 			case k == "value" && credentialKey(name):
@@ -661,6 +709,9 @@ func (m *masker) mask(v any, path string) any {
 // authorization or authentication settings (authorization: {mode:
 // Webhook}; check-2).
 func (m *masker) maskUnder(key string, v any, path string) any {
+	if m.people && isObject(v) && opened(key) {
+		return m.maskOpened("", v, path, inOpened{settings: scrub.HoldsSettings(key)})
+	}
 	if _, ok := v.(map[string]any); ok && scrub.HoldsSettings(key) && !helmCredential.MatchString(key) {
 		return m.maskSettings("", v, path)
 	}
@@ -757,6 +808,15 @@ const NotesHidden = "(hidden by 221B: these notes print a value that cannot be m
 // credential by itself. Notes that print a value too short to find safely
 // are replaced whole (X-01).
 func MaskNotes(notes string, config, defaults map[string]any, manifest string) string {
+	return maskNotes(notes, config, defaults, manifest, func(v map[string]any) []string {
+		m := &masker{}
+		m.mask(v, "")
+		return m.values
+	})
+}
+
+// maskNotes masks notes of what hidden says is hidden in values.
+func maskNotes(notes string, config, defaults map[string]any, manifest string, hidden func(values map[string]any) []string) string {
 	if notes == "" {
 		return ""
 	}
@@ -764,14 +824,13 @@ func MaskNotes(notes string, config, defaults map[string]any, manifest string) s
 	if len(notes) > maxNotes {
 		return NotesTooLong
 	}
-	m := &masker{}
-	if config != nil {
-		m.mask(config, "")
+	var values []string
+	for _, v := range []map[string]any{config, defaults} {
+		if v != nil {
+			values = append(values, hidden(v)...)
+		}
 	}
-	if defaults != nil {
-		m.mask(defaults, "")
-	}
-	known := distinct(append(m.values, manifestSecrets(manifest)...))
+	known := distinct(append(values, manifestSecrets(manifest)...))
 	if len(known) > maxKnown {
 		return NotesHidden
 	}

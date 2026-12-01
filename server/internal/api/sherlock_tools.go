@@ -27,7 +27,7 @@ func (s *Server) toolboxFor(r *http.Request, cluster string, cl Cluster) *sherlo
 // set.
 func (s *Server) newToolbox(cluster string, cl Cluster, sess auth.Session, hasSess bool) *sherlocktools.Toolbox {
 	return sherlocktools.New(sherlocktools.Console{
-		API:      http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s.mux.ServeHTTP(w, r) }),
+		API:      asAI(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s.mux.ServeHTTP(w, r) })),
 		Overview: func(ctx context.Context) any { return s.toolOverview(ctx, cluster, cl) },
 		Events: func(ctx context.Context, namespace string) []*corev1.Event {
 			return s.toolEvents(ctx, cluster, cl, s.toolPerson(sess, hasSess), namespace)

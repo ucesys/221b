@@ -132,6 +132,19 @@ func (r *Registry) Int(ctx context.Context, id string) (int, error) {
 	return int(v), err
 }
 
+// Bool is Value of a switch.
+func (r *Registry) Bool(ctx context.Context, id string) (bool, error) {
+	raw, err := r.Value(ctx, id)
+	if raw == nil {
+		return false, err
+	}
+	var v bool
+	if jerr := json.Unmarshal(raw, &v); jerr != nil {
+		return false, jerr
+	}
+	return v, err
+}
+
 // Save makes an edit of a set, through the set's own save path. Only a
 // SuperAdmin may, and only over the versions the edit was made over.
 func (r *Registry) Save(ctx context.Context, by Author, e Edit) error {

@@ -270,7 +270,7 @@ func (s *Server) getApps(w http.ResponseWriter, r *http.Request) {
 			}
 			continue
 		}
-		v := s.viewOf(rec)
+		v := s.viewOf(r.Context(), rec)
 		if d := s.cachedDrift(s.driftKey(c.ID, rec.Namespace, rec.Name, who.Person), rec.Updated); d != nil {
 			v.Drift, v.DriftState = d, d.State()
 		}
@@ -311,7 +311,7 @@ func (s *Server) getApp(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusBadGateway, getErr.Error())
 		return
 	}
-	v := s.viewOf(rec)
+	v := s.viewOf(r.Context(), rec)
 	if d := s.cachedDrift(s.driftKey(c.ID, ns, name, who.Person), rec.Updated); d != nil {
 		v.Drift, v.DriftState = d, d.State()
 	}
@@ -742,7 +742,7 @@ func (s *Server) putApp(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordOn(r, audit.OutcomeOK, ActionAppSave, ns+"/"+name, detail)
 	if !in.Upgrade {
-		v := s.viewOf(rec)
+		v := s.viewOf(r.Context(), rec)
 		v.CredentialRemoved = credentialRemoved
 		b, _ := json.Marshal(v)
 		writeJSON(w, r, b)

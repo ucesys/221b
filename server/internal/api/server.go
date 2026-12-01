@@ -256,6 +256,10 @@ type Options struct {
 	// Roles configure the Roles and Permissions pages and the check of the
 	// deployed roles (RB-36, RB-41 to RB-44).
 	Roles RolesOptions
+	// HideHelmSettings says whether the settings people see in Helm
+	// values and notes are hidden from Sherlock and the agents
+	// (sherlocktools.HideHelmOption), read for each request; nil hides them.
+	HideHelmSettings func(ctx context.Context) bool
 	// SecretsReveal lets an Admin or SuperAdmin see a Secret's values, one
 	// key at a time and audited (Phase 10, secrets.reveal); off, values
 	// are only ever written.

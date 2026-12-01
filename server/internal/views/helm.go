@@ -195,6 +195,20 @@ type ReleaseDetails struct {
 	// Self says this is the release that runs this console; the API
 	// fills it in.
 	Self bool `json:"self,omitempty"`
+	// shown are the values and notes as people see them (ShowPeople).
+	shown *kube.ShownRelease
+}
+
+// ShowPeople makes the values and the notes what people see (owner-52):
+// BuildReleaseDetails gives them as Sherlock and the agents may get them.
+func (d *ReleaseDetails) ShowPeople() {
+	if d.shown == nil {
+		return
+	}
+	d.Values, d.MaskedValues, d.Notes = valuesYAML(d.shown.Values), d.shown.Masked, d.shown.Notes
+	if d.MaskedValues == nil {
+		d.MaskedValues = []string{}
+	}
 }
 
 // Revision is one line of a release's history.
@@ -237,7 +251,7 @@ func BuildReleaseDetails(src Source, namespace, name string, now time.Time) (Rel
 	if d.MaskedValues == nil {
 		d.MaskedValues = []string{}
 	}
-	d.Values = valuesYAML(latest.Values)
+	d.Values, d.shown = valuesYAML(latest.Values), latest.Shown
 	for _, r := range revs {
 		d.History = append(d.History, Revision{
 			Revision: r.Revision, Updated: r.Deployed, Status: r.Status, Tone: releaseTone(r.Status),
