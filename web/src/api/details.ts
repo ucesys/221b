@@ -29,11 +29,14 @@ export async function errorText(r: Response): Promise<string> {
  * Fetches a details endpoint and fetches it again on every refresh tick,
  * so a drawer follows the object as the table does. The last good data is
  * kept while a later read fails, so a deleted pod's details stay readable
- * under the notice that it is gone.
+ * under the notice that it is gone. With until, it is fetched again when
+ * that changes instead, for details that can be large: it must change
+ * whenever they do. A read that failed is tried again on the next tick.
  */
-export function useDetails<T>(url: string | null): Details<T> {
-  const tick = useRefreshTick()
+export function useDetails<T>(url: string | null, until?: string): Details<T> {
+  const refresh = useRefreshTick()
   const [state, setState] = useState<Details<T>>({ data: null, error: '', gone: false, forbidden: false, loading: !!url })
+  const tick = until === undefined || state.error ? refresh : until
   const [last, setLast] = useState(url)
   if (url !== last) {
     // Another object: start over rather than show the previous one.

@@ -1,12 +1,14 @@
 // What a page says when the server left out what the person may not list
 // (check-21): that it is hidden, and never that there is none.
 import { cleanup, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { LiveContext, LiveStore } from '../api/live'
 import type { StoragePair } from '../api/storage'
-import type { AlertRow, LimitsRow, NetPolRow, PDBRow, PolicyNSRow, ReleaseResource, ReleaseRow } from '../api/types'
+import type { AlertRow, LimitsRow, NetPolBrief, PDBBrief, PolicyNSBrief, ReleaseResource, ReleaseRow } from '../api/types'
 import { RESOURCE_COLUMNS } from '../columns/objects'
 import { COVERAGE_COLUMNS, ISOLATION_COLUMNS, LIMITS_COLUMNS, NETPOL_COLUMNS } from '../columns/policies'
 import { RELEASE_COLUMNS } from '../columns/releases'
+import { storageColumns } from '../columns/storage'
 import { findings, modelOf, openNamespaces, sectionSub } from '../lib/policies'
 import { exportTable, sortRows, type ColumnDef } from '../lib/table'
 import { HIDDEN_NODE, NO_NODE, nodeEntries, nodeKeysOf } from '../lib/volumes'
@@ -14,11 +16,14 @@ import { EventsTable } from './EventsTable'
 import { PolicyPanel } from './PolicyPanel'
 
 Element.prototype.scrollTo = () => {}
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 const now = Date.parse('2026-12-01T12:00:00Z')
 const exported = <R,>(cols: ColumnDef<R>[], r: R) => exportTable([r], cols, now).rows[0]!
-const psa = { level: 'baseline', version: 'latest', fail: [], warnings: [] }
-const ns = (name: string, o: Partial<PolicyNSRow> = {}): PolicyNSRow => ({
+const psa = { fail: 0, reasons: [] }
+const ns = (name: string, o: Partial<PolicyNSBrief> = {}): PolicyNSBrief => ({
   key: `ns:${name}`,
   name,
   pods: 3,
@@ -28,14 +33,14 @@ const ns = (name: string, o: Partial<PolicyNSRow> = {}): PolicyNSRow => ({
   isolatedOut: 0,
   open: [],
   baseline: psa,
-  restricted: { ...psa, level: 'restricted' },
+  restricted: psa,
   quotas: [],
   limitRanges: [],
   budgets: 0,
   enforce: 'baseline',
   ...o,
 })
-const netpol: NetPolRow = { key: 'np:web/db', namespace: 'web', name: 'db', selector: 'app=db', ingress: true, egress: false, pods: [] }
+const netpol: NetPolBrief = { key: 'np:web/db', namespace: 'web', name: 'db', selector: 'app=db', ingress: true, egress: false, pods: 0 }
 
 describe('Policies', () => {
   it('finds no namespace open whose network policies are hidden', () => {
@@ -70,8 +75,8 @@ describe('Policies', () => {
     expect(sortRows(rows, COVERAGE_COLUMNS, { col: 'np', dir: 'asc' }, now).map((r) => r.name)).toEqual(['none', 'all', 'hid'])
   })
 
-  it('says in a drawer that pods are hidden, not that there are none', () => {
-    const pdb: PDBRow = {
+  it('says in a drawer that pods are hidden, not that there are none', async () => {
+    const pdb: PDBBrief = {
       key: 'pdb:web/db',
       namespace: 'web',
       name: 'db',
@@ -81,12 +86,19 @@ describe('Policies', () => {
       desiredHealthy: 1,
       expectedPods: 1,
       disruptionsAllowed: 0,
-      pods: [],
+      pods: 0,
       overlap: [],
+      overlaps: 0,
     }
     for (const row of [netpol, pdb]) {
       for (const hidden of [undefined, ['pods']]) {
-        render(<PolicyPanel keyOf={row.key} m={modelOf([{ ...row, hidden }])} now={now} onClose={() => {}} onToast={() => {}} />)
+        vi.stubGlobal('fetch', async () => Response.json({ ...row, pods: [], overlap: [], hidden }))
+        render(
+          <LiveContext.Provider value={new LiveStore()}>
+            <PolicyPanel keyOf={row.key} m={modelOf([{ ...row, hidden }])} now={now} onClose={() => {}} onToast={() => {}} />
+          </LiveContext.Provider>,
+        )
+        await screen.findByText(hidden ? 'Your role does not list pods here.' : /No running pod has|It selects no running pod/)
         expect(!!screen.queryByText('Your role does not list pods here.'), `${row.key} ${hidden}`).toBe(!!hidden)
         expect(!!screen.queryByText(/No running pod has|It selects no running pod/), `${row.key} ${hidden}`).toBe(!hidden)
         cleanup()
@@ -112,6 +124,17 @@ describe('other pages', () => {
     expect([nodeKeysOf(claim), nodeKeysOf(cut)]).toEqual([[NO_NODE], [HIDDEN_NODE]])
     expect(nodeKeysOf({ ...cut, attached: ['n1'] })).toEqual(['n1'])
     expect(nodeEntries([cut], []).map((e) => e.label)).toEqual(['Not known'])
+    const out = (p: StoragePair) =>
+      exportTable(
+        [p],
+        storageColumns(() => undefined),
+        now,
+      )
+    const cell = (p: StoragePair, head: string) => out(p).rows[0]![out(p).head.indexOf(head)]
+    expect(out(cut).json[0]).toMatchObject({ 'Mounted by': null, Used: null })
+    expect([cell(cut, 'Mounted by'), cell(cut, 'Used')]).toEqual(['hidden', 'hidden'])
+    expect(out(claim).json[0]).toMatchObject({ 'Mounted by': [], Used: null })
+    expect([cell(claim, 'Mounted by'), cell(claim, 'Used')]).toEqual([null, null])
   })
 
   it('say that events are hidden, unless some are shown', () => {

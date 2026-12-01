@@ -73,7 +73,7 @@ func Scope(view, key string) (resource, namespace string, cluster bool) {
 			return "ingresses", ns, false
 		}
 		return "nodes", "", true
-	case ViewPolicies:
+	case ViewPolicies, ViewPoliciesBrief:
 		prefix, rest, ok := views.SplitPolicyKey(key)
 		if !ok {
 			return "", "", false
@@ -162,7 +162,7 @@ func Resources(view string) (namespaced, cluster []string) {
 		return []string{"ingresses"}, []string{"nodes"}
 	case ViewStorage:
 		return []string{"persistentvolumeclaims", "resourcequotas"}, []string{"storageclasses", "persistentvolumes", "volumeattachments"}
-	case ViewPolicies:
+	case ViewPolicies, ViewPoliciesBrief:
 		return []string{"pods", "networkpolicies", "poddisruptionbudgets", "resourcequotas", "deployments", "limitranges"}, []string{"pods", "validatingwebhookconfigurations", "mutatingwebhookconfigurations", "priorityclasses"}
 	}
 	if strings.HasPrefix(view, NamespacePrefix) {
@@ -213,7 +213,9 @@ func Redact(view string, row []byte, f Filter) []byte {
 			return redactClaimAlert(row, f)
 		}
 	case ViewPolicies:
-		return redactPolicy(row, f)
+		return redactPolicy(row, f, &views.NetPolRow{}, &views.PDBRow{}, &views.PolicyNSRow{})
+	case ViewPoliciesBrief:
+		return redactPolicy(row, f, &views.NetPolBrief{}, &views.PDBBrief{}, &views.PolicyNSBrief{})
 	case ViewNetworks:
 		if rowOf(row, views.NetFacts) {
 			return redactNetFacts(row, f)
@@ -230,7 +232,7 @@ func Redact(view string, row []byte, f Filter) []byte {
 
 // cutPods takes out of a row what it says of a namespace's pods, when the
 // filter hides them; r is an empty row of its kind.
-func cutPods(row []byte, f Filter, namespace string, r interface{ CutPods() }) []byte {
+func cutPods(row []byte, f Filter, namespace string, r podsRow) []byte {
 	if f.AllowNamespace(namespace) {
 		return row
 	}
@@ -241,9 +243,15 @@ func cutPods(row []byte, f Filter, namespace string, r interface{ CutPods() }) [
 	return encoded(r)
 }
 
-// redactPolicy cuts a row of Policies. What each needs is asked about for
-// the view already.
-func redactPolicy(row []byte, f Filter) []byte {
+// podsRow is a row that says something of pods.
+type podsRow interface{ CutPods() }
+
+// redactPolicy cuts a row of Policies, given an empty row of each kind of
+// the view whose names may go. What each needs is asked about for the view
+// already.
+func redactPolicy(row []byte, f Filter, netpol, pdb podsRow, namespace interface {
+	Cut(func(resource string) bool) bool
+}) []byte {
 	prefix, rest, _ := views.SplitPolicyKey(rowKey(row))
 	ns, _, _ := strings.Cut(rest, "/")
 	may := func(prefix string) bool { return f.Allow(ViewPolicies, prefix+":"+ns+"/") }
@@ -253,9 +261,9 @@ func redactPolicy(row []byte, f Filter) []byte {
 	case views.PolPriority:
 		return redactPriority(row, f)
 	case views.PolNetPol:
-		return cutPods(row, f, ns, &views.NetPolRow{})
+		return cutPods(row, f, ns, netpol)
 	case views.PolPDB:
-		return cutPods(row, f, ns, &views.PDBRow{})
+		return cutPods(row, f, ns, pdb)
 	case views.PolLimits:
 		return cutPods(row, f, ns, &views.LimitsRow{})
 	case views.PolRollout:
@@ -269,12 +277,11 @@ func redactPolicy(row []byte, f Filter) []byte {
 		if may(views.PolNetPol) && may(views.PolPDB) && may(views.PolQuota) && may(views.PolLimits) {
 			return row
 		}
-		var r views.PolicyNSRow
-		if err := json.Unmarshal(row, &r); err != nil {
+		if err := json.Unmarshal(row, namespace); err != nil {
 			return nil
 		}
-		r.Cut(func(resource string) bool { return may(needs[resource]) })
-		return encoded(r)
+		namespace.Cut(func(resource string) bool { return may(needs[resource]) })
+		return encoded(namespace)
 	}
 	return row
 }

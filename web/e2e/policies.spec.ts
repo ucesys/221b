@@ -138,6 +138,9 @@ test.describe('network policies', () => {
     await expect(page.locator(`[data-ns="${B}"]`)).toContainText('0 of 2')
     await page.locator(`[data-netpol="np:${A}/server-clients"]`).click()
     const panel = page.getByTestId('policy-panel')
+    // The row has the number; the names are read as it opens (check-29).
+    await expect(panel).toContainText('1 pod selected')
+    await expect(panel.getByTestId('panel-item')).toHaveText([/^server/])
     await expect(panel).toContainText('from pods with app=client in e2e-np-a or pods with app=client in namespaces with team=b on TCP 8080')
     await expect(panel.getByTestId('panel-item')).toHaveCount(1)
   })

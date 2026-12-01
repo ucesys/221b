@@ -901,6 +901,20 @@ export interface PolicyNSRow {
   budgets: number
 }
 
+/** What the page gets of a Pod Security level's result: how many pods fail, and each reason once (check-29). */
+export interface PSABrief {
+  fail: number
+  reasons: string[]
+}
+
+/** A row of the page, whose names are read when it is opened: names changes whenever they do (check-29). */
+export type PolicyNSBrief = Omit<PolicyNSRow, 'baseline' | 'restricted'> & { baseline: PSABrief; restricted: PSABrief; names?: string }
+export type NetPolBrief = Omit<NetPolRow, 'pods'> & { pods: number; names?: string }
+/** overlap names the first of the overlaps. */
+export type PDBBrief = Omit<PDBRow, 'pods'> & { pods: number; overlaps: number; names?: string }
+/** blockers are the budgets that refuse, as ns/name; why names the pods. */
+export type DrainBrief = Omit<DrainRow, 'evict' | 'daemonSet' | 'blockers'> & { evict: number; daemonSet: number; blockers: string[] }
+
 export interface NetPolRow {
   /** The kinds it would say something of and the person may not list (check-21). */
   hidden?: string[]
@@ -1039,7 +1053,7 @@ export interface PriorityRow {
   created?: string
 }
 
-export type PolicyRow = CNIRow | NoClassRow | PolicyNSRow | NetPolRow | PDBRow | DrainRow | QuotaRow | RolloutRow | LimitsRow | HookRow | PriorityRow
+export type PolicyRow = CNIRow | NoClassRow | PolicyNSBrief | NetPolBrief | PDBBrief | DrainBrief | QuotaRow | RolloutRow | LimitsRow | HookRow | PriorityRow
 
 export interface NetSide {
   isolated: boolean

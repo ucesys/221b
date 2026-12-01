@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { jsonHeaders } from '../api/auth'
 import { useView } from '../api/live'
-import type { NetCheckResult, PodRow, PolicyNSRow, PolicyRow, QuotaRow, ServiceRow } from '../api/types'
+import type { NetCheckResult, PodRow, PolicyNSBrief, PolicyRow, QuotaRow, ServiceRow } from '../api/types'
 import {
   COVERAGE_COLUMNS,
   DRAIN_COLUMNS,
@@ -50,7 +50,7 @@ const Rows = createContext<Reading>({ loaded: true })
 
 /** The Policies tab (P4-04 to P4-06). */
 export function PoliciesTab({ cluster, now, onToast, route }: TabProps) {
-  const view = useView<PolicyRow>('policies')
+  const view = useView<PolicyRow>('policies-brief')
   const m = useMemo(() => modelOf(view.rows), [view.rows])
   const fs = useMemo(() => findings(m), [m])
   const sel: Section = sectionOf(route.path[0])
@@ -305,7 +305,7 @@ function Overview(p: SecProps & { go: (s: Section) => void }) {
         ]}
       />
       <Review fs={fs} set={p.set} onToast={p.onToast} go={p.go} empty={noneText(reading, 'Nothing to review.', 'policies')} />
-      <Table<PolicyNSRow>
+      <Table<PolicyNSBrief>
         title="Coverage by namespace"
         sub="which policies apply where"
         id="policy-coverage"
@@ -339,7 +339,7 @@ function NetPolicies(p: SecProps) {
       )}
       <Checker {...p} />
       <Review fs={p.fs.filter((f) => f.section === 'netpol')} set={p.set} onToast={p.onToast} />
-      <Table<PolicyNSRow>
+      <Table<PolicyNSBrief>
         title="Isolation by namespace"
         id="policy-isolation"
         columns={ISOLATION_COLUMNS}
@@ -671,7 +671,7 @@ function PodSecurity(p: SecProps) {
     <>
       <Head title="Pod Security" summary={sectionSub('psa', m, p.fs)} />
       <Review fs={p.fs.filter((f) => f.section === 'psa')} set={p.set} onToast={p.onToast} />
-      <Table<PolicyNSRow>
+      <Table<PolicyNSBrief>
         title="Pod Security by namespace"
         id="policy-psa"
         columns={PSA_COLUMNS}

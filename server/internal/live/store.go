@@ -63,8 +63,13 @@ const (
 	// ViewAccess are the roles, bindings and ServiceAccounts the Access
 	// tab reads (P4-03).
 	ViewAccess = "access"
-	// ViewPolicies are what the Policies tab reads (P4-04 to P4-06).
+	// ViewPolicies are the rows of the Policies tab whole, with their names
+	// (P4-04 to P4-06), for Sherlock's tools.
 	ViewPolicies = "policies"
+	// ViewPoliciesBrief are the same rows as the tab reads them, with counts
+	// where the names are many (check-29). They need the same rights, and
+	// what marks a row of one view marks it in the other.
+	ViewPoliciesBrief = "policies-brief"
 	// ViewNetworks are the Networks tab's traces and nodes (P4-02).
 	ViewNetworks = "networks"
 	// ViewStorage is the Storage tab's classes, volumes, claims and
@@ -415,6 +420,15 @@ var staticViews = []viewDef{
 		},
 	},
 	{
+		name: ViewPoliciesBrief,
+		lazy: true,
+		keys: func(src Source) []string { return views.PolicyKeys(src) },
+		pass: func(src Source) rowFunc {
+			pass := views.NewPass(src)
+			return func(key string, now time.Time) (any, bool) { return views.BuildPolicyBrief(pass, key, now) }
+		},
+	},
+	{
 		name: ViewNetworks,
 		lazy: true,
 		keys: func(src Source) []string { return views.NetworkKeys(src) },
@@ -478,13 +492,9 @@ func (s *Store) Notify(ch kube.Change) {
 	s.objGen.Add(1)
 	s.pendingMu.Lock()
 	for name, keys := range ch.Views {
-		d := s.dirty[name]
-		if d == nil {
-			d = map[string]struct{}{}
-			s.dirty[name] = d
-		}
-		for _, k := range keys {
-			d[k] = struct{}{}
+		s.markPending(name, keys)
+		if name == ViewPolicies {
+			s.markPending(ViewPoliciesBrief, keys)
 		}
 	}
 	s.dirtyInfo = s.dirtyInfo || ch.Info
@@ -502,6 +512,19 @@ func (s *Store) Notify(ch kube.Change) {
 		case s.kick <- struct{}{}:
 		default:
 		}
+	}
+}
+
+// markPending marks rows of a view to be built again. pendingMu must be
+// held.
+func (s *Store) markPending(view string, keys []string) {
+	d := s.dirty[view]
+	if d == nil {
+		d = map[string]struct{}{}
+		s.dirty[view] = d
+	}
+	for _, k := range keys {
+		d[k] = struct{}{}
 	}
 }
 

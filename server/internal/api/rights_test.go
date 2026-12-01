@@ -22,6 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 
+	"github.com/ucesys/221b/server/internal/access"
 	"github.com/ucesys/221b/server/internal/auth"
 	"github.com/ucesys/221b/server/internal/clusters"
 	"github.com/ucesys/221b/server/internal/kube"
@@ -394,6 +395,8 @@ func TestAQuestionThatFailsShowsNothingAndSaysSo(t *testing.T) {
 		"services/web/front":              "services",
 		"helm/web/hush-release":           "secrets",
 		"storage/claims/web/data":         "persistentvolumeclaims",
+		"policies/np/web/hush-policy":     "networkpolicies",
+		"policies/ns/web":                 "pods",
 	} {
 		failing := &failingQuestions{but: asks}
 		srv, viewer, _, _, local, store := multiSetupWith(t, "viewer@corp.example", map[string]bool{})
@@ -448,5 +451,91 @@ func TestSherlockSaysNoMoreThanThePages(t *testing.T) {
 		if cut := ask(c.right, c.tool, c.in); strings.Contains(cut, c.hidden) {
 			t.Errorf("%s without %s says %s: %s", c.tool, c.right, c.hidden, cut)
 		}
+	}
+}
+
+// The page's rows of Policies have counts, and the row that is open is
+// read whole, each part under the right it needs in the rows. Both ask for
+// no more rights than the page did (check-29).
+func TestAnOpenPolicyIsReadUnderTheRightsOfItsRow(t *testing.T) {
+	policy := func(deny ...string) (func(path string) (int, string), *source) {
+		no := map[string]bool{}
+		for _, d := range deny {
+			no[d] = true
+		}
+		srv, viewer, _, _, local, store := multiSetupWith(t, "viewer@corp.example", no, func(o *Options) { o.Access = access.NewCache(access.Options{TTL: time.Hour}) })
+		putLinked(local, store)
+		return func(path string) (int, string) {
+			r, body := send(t, viewer, http.MethodGet, srv.URL+"/api/v1/"+path, "")
+			return r.StatusCode, body
+		}, local
+	}
+	all, _ := policy()
+	for _, c := range []struct {
+		path, key, right string
+		hidden, kept     string
+	}{
+		{"policies/np/web/hush-policy", "np:web/hush-policy", "pods/web", `"pods":["hush-pod"]`, `"selector":"app=db"`},
+		{"policies/pdb/web/budget", "pdb:web/budget", "pods/web", `"name":"hush-pod"`, `"rule":"minAvailable 1"`},
+		{"policies/ns/web", "ns:web", "networkpolicies/web", `"isolatedIn":1`, `"restricted":{"level":"restricted"`},
+		{"policies/ns/web", "ns:web", "resourcequotas/web", "hush-quota", "hush-waiter"},
+	} {
+		_, whole := all(c.path)
+		_, rows := all("snapshot?views=policies")
+		if strings.TrimSpace(whole) != rowIn(t, rows, "policies", c.key) || !strings.Contains(whole, c.hidden) {
+			t.Errorf("%s with every right: %s", c.path, whole)
+		}
+		get, _ := policy(c.right)
+		code, cut := get(c.path)
+		if code != 200 || strings.Contains(cut, c.hidden) || !strings.Contains(cut, c.kept) || !strings.Contains(cut, `"hidden":[`) {
+			t.Errorf("%s without %s: %d %s", c.path, c.right, code, cut)
+		}
+		_, rows = get("snapshot?views=policies")
+		if strings.TrimSpace(cut) != rowIn(t, rows, "policies", c.key) {
+			t.Errorf("%s without %s is not its row: %s", c.path, c.right, cut)
+		}
+		_, rows = get("snapshot?views=policies-brief")
+		if b := rowIn(t, rows, "policies-brief", c.key); !strings.Contains(b, `"hidden":[`) || strings.Contains(b, c.hidden) || c.right == "pods/web" && (!strings.Contains(b, `"pods":0`) || strings.Contains(b, `"names"`)) {
+			t.Errorf("the brief row without %s: %s", c.right, b)
+		}
+	}
+	for path, want := range map[string]int{"policies/np/web/none": 404, "policies/ns/none": 404, "policies/quota/web/hush-quota": 404, "policies/drain/web/n1": 404} {
+		if code, body := all(path); code != want {
+			t.Errorf("%s: %d %s", path, code, body)
+		}
+	}
+	// Without the row's own right there is nothing, whether or not it is there.
+	for right, path := range map[string]string{"networkpolicies/web": "policies/np/web/", "poddisruptionbudgets/web": "policies/pdb/web/", "pods/web": "policies/ns/"} {
+		get, _ := policy(right)
+		for _, name := range []string{"hush-policy", "budget", "none", "web"} {
+			if path == "policies/ns/" {
+				name = "web"
+			}
+			if code, body := get(path + name); code != http.StatusForbidden || strings.Contains(body, "hush-pod") {
+				t.Errorf("%s%s without %s: %d %s", path, name, right, code, body)
+			}
+		}
+	}
+
+	asked := func(view string) int64 {
+		get, src := policy()
+		before := src.asked.Load()
+		get("snapshot?views=" + view)
+		return src.asked.Load() - before
+	}
+	if whole, brief := asked("policies"), asked("policies-brief"); whole == 0 || whole != brief {
+		t.Errorf("the whole rows asked %d rights, and the page's %d", whole, brief)
+	}
+	// An open row asks for nothing that the page has not.
+	get, src := policy()
+	get("snapshot?views=policies-brief")
+	before := src.asked.Load()
+	for _, path := range []string{"policies/np/web/hush-policy", "policies/pdb/web/budget", "policies/ns/web"} {
+		if code, body := get(path); code != 200 {
+			t.Errorf("%s: %d %s", path, code, body)
+		}
+	}
+	if n := src.asked.Load() - before; n != 0 {
+		t.Errorf("the open rows asked %d more", n)
 	}
 }

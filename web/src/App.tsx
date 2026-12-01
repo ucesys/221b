@@ -226,7 +226,7 @@ function Shell() {
   // The Access tab counts its findings while it is open (P4-03).
   const access = useView<AccessRow>(tab === 'access' && view === 'tabs' ? 'access' : null)
   const accessCount = accessBadge(access.rows.flatMap((r) => ('findings' in r ? r.findings : [])))
-  const policies = useView<PolicyRow>(tab === 'policies' && view === 'tabs' ? 'policies' : null)
+  const policies = useView<PolicyRow>(tab === 'policies' && view === 'tabs' ? 'policies-brief' : null)
   const policyCount = policyFlag(policies.loaded ? policyFindings(policyModel(policies.rows)) : [])
   const counts = {
     ...live.counts,

@@ -34,12 +34,15 @@ func TestAChangeOfWhatIsHiddenSendsNothing(t *testing.T) {
 	}
 	src.Put(claim("one"))
 	s := New(src, Options{})
-	views := []string{ViewPolicies, ViewStorage, ViewAlerts, ViewPods, "ns:web"}
+	views := []string{ViewPolicies, ViewPoliciesBrief, ViewStorage, ViewAlerts, ViewPods, "ns:web"}
 	mark := func() {
 		ch := listed()
 		ch.Info = false
 		for _, v := range views {
-			ch.Mark(v, kube.AllRows)
+			// The cluster marks the brief rows as the whole ones.
+			if v != ViewPoliciesBrief {
+				ch.Mark(v, kube.AllRows)
+			}
 		}
 		s.Notify(ch)
 		s.Refresh(context.Background())
@@ -76,7 +79,7 @@ func TestAChangeOfWhatIsHiddenSendsNothing(t *testing.T) {
 			}
 		}
 	}
-	// A pod the policy selects and the claim's, in the rows of five views.
+	// A pod the policy selects and the claim's, in the rows of six views.
 	src.Put(labelled("db-1"))
 	waiting := pod("other", "waits", "")
 	src.Put(waiting)

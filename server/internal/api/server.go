@@ -507,6 +507,9 @@ func New(o Options) *Server {
 		s.data("yaml/{kind}/{name}", "yaml", s.yaml)
 		s.data("yaml/{kind}/{namespace}/{name}", "yaml", s.yaml)
 		s.data("netcheck", "netcheck", s.netCheck)
+		// The open row of Policies, whole (check-29).
+		s.data("policies/ns/{name}", "policy", s.policy)
+		s.data("policies/{kind}/{namespace}/{name}", "policy", s.policy)
 		// The Storage tab's scope and drawers (ST-13, ST-20).
 		s.data("storage", "storage", s.storageScope)
 		s.data("storage/claims/{namespace}/{name}", "storage-claim", s.storageClaim)

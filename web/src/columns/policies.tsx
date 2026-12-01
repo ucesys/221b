@@ -1,8 +1,8 @@
-import type { DrainRow, HookRow, LimitsRow, NetPolRow, PDBRow, PolicyNSRow, PriorityRow, RolloutRow } from '../api/types'
+import type { DrainBrief, HookRow, LimitsRow, NetPolBrief, PDBBrief, PolicyNSBrief, PriorityRow, RolloutRow } from '../api/types'
 import { fmtAge, fmtTs, minutesSince } from '../lib/format'
 import { HIDDEN, hiddenText, hides, type Cut } from '../lib/hidden'
 import { listText } from '../lib/rbac'
-import { nextLevel, PSA_RANK, PSA_TONE, qtyNice, shortReasons, VERDICT } from '../lib/policies'
+import { nextLevel, PSA_RANK, PSA_TONE, qtyNice, VERDICT } from '../lib/policies'
 import { href } from '../lib/router'
 import type { ColumnDef, Term } from '../lib/table'
 import { CellLink, Mono, peekCell } from './cells'
@@ -60,7 +60,7 @@ const nsLink = (ns: string) => <CellLink href={href('namespaces', [ns])} text={n
 
 // ---------- network policies ----------
 
-export const ISOLATION_COLUMNS: ColumnDef<PolicyNSRow>[] = [
+export const ISOLATION_COLUMNS: ColumnDef<PolicyNSBrief>[] = [
   { id: 'ns', label: 'Namespace', width: 'minmax(150px, 1fr)', min: 150, sortValue: (r) => r.name, cell: (r) => <Mono text={r.name} dim={false} />, export: (r) => [{ head: 'Namespace', cell: r.name }] },
   told('network policies', {
     id: 'pols',
@@ -133,9 +133,9 @@ export const ISOLATION_COLUMNS: ColumnDef<PolicyNSRow>[] = [
   }),
 ]
 
-export const nsTerms = (r: PolicyNSRow): Term[] => [{ kind: 'name', text: r.name }]
+export const nsTerms = (r: PolicyNSBrief): Term[] => [{ kind: 'name', text: r.name }]
 
-export const NETPOL_COLUMNS: ColumnDef<NetPolRow>[] = [
+export const NETPOL_COLUMNS: ColumnDef<NetPolBrief>[] = [
   { id: 'name', label: 'Policy', width: 'minmax(200px, 1.2fr)', min: 200, sortValue: (r) => r.name, cell: (r) => <Mono text={r.name} dim={false} tip={r.name} />, export: (r) => [{ head: 'Policy', cell: r.name }] },
   { id: 'ns', label: 'Namespace', width: '120px', min: 120, sortValue: (r) => r.namespace, cell: (r) => <Mono text={r.namespace} />, export: (r) => [{ head: 'Namespace', cell: r.namespace }] },
   { id: 'sel', label: 'Applies to', width: 'minmax(160px, 1fr)', min: 160, sortValue: (r) => r.selector, cell: (r) => <Mono text={r.selector} tip={r.selector} size={12} />, export: (r) => [{ head: 'Applies to', cell: r.selector }] },
@@ -156,9 +156,9 @@ export const NETPOL_COLUMNS: ColumnDef<NetPolRow>[] = [
     min: 60,
     right: true,
     defaultDir: 'desc',
-    sortValue: (r) => r.pods.length,
-    cell: (r) => <span className="rk-num">{r.pods.length}</span>,
-    export: (r) => [{ head: 'Pods', cell: r.pods.length }],
+    sortValue: (r) => r.pods,
+    cell: (r) => <span className="rk-num">{r.pods}</span>,
+    export: (r) => [{ head: 'Pods', cell: r.pods }],
   }),
   {
     id: 'allows',
@@ -172,17 +172,17 @@ export const NETPOL_COLUMNS: ColumnDef<NetPolRow>[] = [
       { head: 'Allows out', cell: r.allowsOut ?? '' },
     ],
   },
-  age<NetPolRow>(),
+  age<NetPolBrief>(),
 ]
 
-export const netpolTerms = (r: NetPolRow): Term[] => [
+export const netpolTerms = (r: NetPolBrief): Term[] => [
   { kind: 'name', text: r.name },
   { kind: 'namespace', text: r.namespace },
 ]
 
 // ---------- disruption budgets and drains ----------
 
-export const DRAIN_COLUMNS: ColumnDef<DrainRow>[] = [
+export const DRAIN_COLUMNS: ColumnDef<DrainBrief>[] = [
   {
     id: 'node',
     label: 'Node',
@@ -200,13 +200,13 @@ export const DRAIN_COLUMNS: ColumnDef<DrainRow>[] = [
     min: 110,
     right: true,
     defaultDir: 'desc',
-    sortValue: (r) => r.evict.length,
+    sortValue: (r) => r.evict,
     cell: (r) => (
-      <span className="rk-num" title={`${r.daemonSet.length} DaemonSet and ${r.mirror} static pods stay`}>
-        {r.evict.length}
+      <span className="rk-num" title={`${r.daemonSet} DaemonSet and ${r.mirror} static pods stay`}>
+        {r.evict}
       </span>
     ),
-    export: (r) => [{ head: 'Pods to evict', cell: r.evict.length }],
+    export: (r) => [{ head: 'Pods to evict', cell: r.evict }],
   },
   {
     id: 'budgets',
@@ -235,9 +235,9 @@ export const DRAIN_COLUMNS: ColumnDef<DrainRow>[] = [
   { id: 'why', label: 'Why', width: 'minmax(280px, 2.6fr)', min: 280, sortValue: (r) => r.why, cell: (r) => <Small text={r.why} />, export: (r) => [{ head: 'Why', cell: r.why }] },
 ]
 
-export const drainTerms = (r: DrainRow): Term[] => [{ kind: 'name', text: r.node }]
+export const drainTerms = (r: DrainBrief): Term[] => [{ kind: 'name', text: r.node }]
 
-export const PDB_COLUMNS: ColumnDef<PDBRow>[] = [
+export const PDB_COLUMNS: ColumnDef<PDBBrief>[] = [
   { id: 'name', label: 'Budget', width: 'minmax(200px, 1.4fr)', min: 200, sortValue: (r) => r.name, cell: (r) => <Mono text={r.name} dim={false} tip={r.name} />, export: (r) => [{ head: 'Budget', cell: r.name }] },
   { id: 'ns', label: 'Namespace', width: '130px', min: 130, sortValue: (r) => r.namespace, cell: (r) => <Mono text={r.namespace} />, export: (r) => [{ head: 'Namespace', cell: r.namespace }] },
   { id: 'protects', label: 'Protects', width: 'minmax(180px, 1.2fr)', min: 180, sortValue: (r) => r.selector, cell: (r) => <Small text={`pods with ${r.selector}`} />, export: (r) => [{ head: 'Protects', cell: r.selector }] },
@@ -262,15 +262,15 @@ export const PDB_COLUMNS: ColumnDef<PDBRow>[] = [
     cell: (r) => (
       <span className="rk-t rk-num" data-tone={r.disruptionsAllowed > 0 ? 'ok' : 'warn'} style={{ fontWeight: 500 }}>
         {r.disruptionsAllowed}
-        {r.expectedPods === 0 ? ' · selects no pod' : r.overlap.length ? ' · overlaps' : ''}
+        {r.expectedPods === 0 ? ' · selects no pod' : r.overlaps ? ' · overlaps' : ''}
       </span>
     ),
     export: (r) => [{ head: 'Disruptions allowed', cell: r.disruptionsAllowed }],
   },
-  age<PDBRow>(),
+  age<PDBBrief>(),
 ]
 
-export const pdbTerms = (r: PDBRow): Term[] => [
+export const pdbTerms = (r: PDBBrief): Term[] => [
   { kind: 'name', text: r.name },
   { kind: 'namespace', text: r.namespace },
 ]
@@ -370,7 +370,7 @@ function level(l?: string, v?: string): string {
   return l ? l + (v && v !== 'latest' ? `:${v}` : '') : ''
 }
 
-export const PSA_COLUMNS: ColumnDef<PolicyNSRow>[] = [
+export const PSA_COLUMNS: ColumnDef<PolicyNSBrief>[] = [
   { id: 'ns', label: 'Namespace', width: 'minmax(150px, 1fr)', min: 150, sortValue: (r) => r.name, cell: (r) => nsLink(r.name), export: (r) => [{ head: 'Namespace', cell: r.name }] },
   {
     id: 'enforce',
@@ -416,13 +416,13 @@ export const PSA_COLUMNS: ColumnDef<PolicyNSRow>[] = [
     min: 110,
     right: true,
     defaultDir: 'desc',
-    sortValue: (r) => r.baseline.fail.length,
+    sortValue: (r) => r.baseline.fail,
     cell: (r) => (
-      <span className="rk-num" style={{ color: r.baseline.fail.length ? undefined : 'var(--fg3)' }}>
-        {r.baseline.fail.length}
+      <span className="rk-num" style={{ color: r.baseline.fail ? undefined : 'var(--fg3)' }}>
+        {r.baseline.fail}
       </span>
     ),
-    export: (r) => [{ head: 'Fail baseline', cell: r.baseline.fail.length }],
+    export: (r) => [{ head: 'Fail baseline', cell: r.baseline.fail }],
   },
   {
     id: 'restr',
@@ -432,13 +432,13 @@ export const PSA_COLUMNS: ColumnDef<PolicyNSRow>[] = [
     min: 120,
     right: true,
     defaultDir: 'desc',
-    sortValue: (r) => r.restricted.fail.length,
+    sortValue: (r) => r.restricted.fail,
     cell: (r) => (
-      <span className="rk-num" style={{ color: r.restricted.fail.length ? undefined : 'var(--fg3)' }}>
-        {r.restricted.fail.length}
+      <span className="rk-num" style={{ color: r.restricted.fail ? undefined : 'var(--fg3)' }}>
+        {r.restricted.fail}
       </span>
     ),
-    export: (r) => [{ head: 'Fail restricted', cell: r.restricted.fail.length }],
+    export: (r) => [{ head: 'Fail restricted', cell: r.restricted.fail }],
   },
   {
     id: 'why',
@@ -447,15 +447,15 @@ export const PSA_COLUMNS: ColumnDef<PolicyNSRow>[] = [
     min: 240,
     sortValue: (r) => {
       const n = nextLevel(r)
-      return n ? shortReasons(r[n].fail) : ''
+      return n ? r[n].reasons.join(', ') : ''
     },
     cell: (r) => {
       const n = nextLevel(r)
-      return <Small text={n ? (r[n].fail.length ? `${n}: ${shortReasons(r[n].fail)}` : `every pod passes ${n}`) : 'restricted is the strictest level'} />
+      return <Small text={n ? (r[n].fail ? `${n}: ${r[n].reasons.join(', ')}` : `every pod passes ${n}`) : 'restricted is the strictest level'} />
     },
     export: (r) => {
       const n = nextLevel(r)
-      return [{ head: 'Next level fails because', cell: n ? shortReasons(r[n].fail) : '' }]
+      return [{ head: 'Next level fails because', cell: n ? r[n].reasons.join(', ') : '' }]
     },
   },
 ]
@@ -632,7 +632,7 @@ export const priorityTerms = (r: PriorityRow): Term[] => [{ kind: 'name', text: 
 
 // ---------- coverage ----------
 
-export const COVERAGE_COLUMNS: ColumnDef<PolicyNSRow>[] = [
+export const COVERAGE_COLUMNS: ColumnDef<PolicyNSBrief>[] = [
   { id: 'ns', label: 'Namespace', width: 'minmax(150px, 1fr)', min: 150, sortValue: (r) => r.name, cell: (r) => nsLink(r.name), export: (r) => [{ head: 'Namespace', cell: r.name }] },
   told('network policies', {
     id: 'np',
