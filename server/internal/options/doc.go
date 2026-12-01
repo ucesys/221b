@@ -183,10 +183,51 @@ func (g *Group) lock(ctx context.Context, tx pgx.Tx) (map[string]Row, error) {
 	if err := db.LockName(ctx, tx, "options/"+g.ID); err != nil {
 		return nil, err
 	}
-	if _, err := tx.Exec(ctx, "SELECT 1 FROM settings WHERE scope = $1 FOR UPDATE", g.Scope); err != nil {
+	if err := g.lockDoc(ctx, tx); err != nil {
 		return nil, err
 	}
 	return loadRows(ctx, tx, g.ids(), true)
+}
+
+// lockDoc locks the document's row. Where there is none, there is no row to
+// lock, and a replica of the release before, which takes no other turn,
+// could save the document for the first time between what is read in tx
+// and what is written: its save would be written over (check-19). So the
+// row is made, and taken out at once. PostgreSQL has any other transaction
+// that adds that row wait for this one, and nothing is left: to a reader,
+// the document is still not there. When another transaction has added it
+// meanwhile, its row is locked.
+func (g *Group) lockDoc(ctx context.Context, tx pgx.Tx) error {
+	for {
+		var found int
+		err := tx.QueryRow(ctx, "SELECT 1 FROM settings WHERE scope = $1 FOR UPDATE", g.Scope).Scan(&found)
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		// Marked as this release's, so the trigger carries nothing of it.
+		if err := setMark(ctx, tx, "yes"); err != nil {
+			return err
+		}
+		_, err = db.SaveScope(ctx, tx, g.Scope, []byte("{}"), 0, "")
+		made := err == nil
+		if made {
+			_, err = tx.Exec(ctx, "DELETE FROM settings WHERE scope = $1", g.Scope)
+		}
+		if err != nil && !errors.Is(err, db.ErrConflict) {
+			return err
+		}
+		if err := setMark(ctx, tx, ""); err != nil {
+			return err
+		}
+		if made {
+			return nil
+		}
+	}
+}
+
+func setMark(ctx context.Context, tx pgx.Tx, to string) error {
+	_, err := tx.Exec(ctx, "SELECT set_config($1, $2, true)", keptMark, to)
+	return err
 }
 
 // Write saves the group's document, inside tx: each option that differs
@@ -241,15 +282,14 @@ func (g *Group) Write(ctx context.Context, tx pgx.Tx, next any) error {
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, "SELECT set_config($1, 'yes', true)", keptMark); err != nil {
+	if err := setMark(ctx, tx, "yes"); err != nil {
 		return err
 	}
 	by, _ := AuthorOf(ctx)
 	if _, err := db.SaveScope(ctx, tx, g.Scope, b, db.AnyVersion, by.Label()); err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, "SELECT set_config($1, '', true)", keptMark)
-	return err
+	return setMark(ctx, tx, "")
 }
 
 // Patch is cur, a service's document, with what the edit of ctx gives:
