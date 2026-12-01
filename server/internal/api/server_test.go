@@ -150,6 +150,26 @@ func (s *source) GetSecret(_ context.Context, p kube.Person, namespace, name str
 	return sec, nil
 }
 
+// NewestRelease lists a release's records, live, as the person.
+func (s *source) NewestRelease(_ context.Context, p kube.Person, namespace, name string) (*corev1.Secret, error) {
+	s.readBy(p)
+	if (s.denied("secrets", namespace) || s.denied("list secrets", namespace)) && !p.Nobody() {
+		return nil, apierrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, name, errors.New("RBAC: no"))
+	}
+	s.accessMu.Lock()
+	defer s.accessMu.Unlock()
+	var items []corev1.Secret
+	for _, sec := range s.full {
+		if sec.Namespace == namespace && sec.Labels["owner"] == "helm" && sec.Labels["name"] == name {
+			items = append(items, *sec.DeepCopy())
+		}
+	}
+	if sec := kube.NewestRecord(items); sec != nil {
+		return sec, nil
+	}
+	return nil, apierrors.NewNotFound(schema.GroupResource{Resource: "releases"}, name)
+}
+
 // secret is a copy of a Secret as it is.
 func (s *source) secret(namespace, name string) *corev1.Secret {
 	s.accessMu.Lock()

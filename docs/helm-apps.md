@@ -29,6 +29,7 @@ Out, for now:
 | Comparing | Manifests rendered on the console (`helm template`-style, `lookup` finds nothing; an upgrade takes the release's next revision and the cluster's version and APIs) and diffed object by object, every object masked as release values are and a Secret's values shown as sizes | No Secret read for a comparison; the same render serves the card's impact |
 | Rendering | Every render of a chart before approval (the card's impact, a dry run, the diff, the source check on save, the check before a deploy) runs in a child process, the console's binary started again as `221b render-chart`: 256 MiB of address space over its start, 60 s of CPU, killed after 60 s, two at a time, 32 MB of output, and the loop budget as an early stop | A chart's templates are untrusted code; a render past the limits ends with "its templates used more memory or time than allowed" and the console goes on |
 | Seeing a Secret's value | Only with `secrets.reveal`, one key at a time, as the person, audited | X-01 stays the default; the operator decides (ADR-69) |
+| Seeing a masked Helm value | The same switch, people and audit, one value at a time (SE-07) | A release's values are in a Secret |
 
 ## What exists today
 
@@ -95,6 +96,7 @@ When a fetch fails on the way to the repository (the host refuses the connection
 | `GET apps/{ns}/{name}/inspect` | The charts and values files in the repository at its ref, with the application's credential |
 | `GET apps/{ns}/{name}/revisions` | The release's revisions |
 | `GET apps/{ns}/{name}/diff?from=N&to=M` or `?to=source[&ref=&refKind=]` | A unified diff |
+| `GET apps/{ns}/{name}/value?path=P&updated=T`, `GET helm/{ns}/{name}/value?path=P&revision=N` | One masked value, of the application's values as saved then or of the release's newest revision (SE-07) |
 | `GET apps/{ns}/{name}/images?revision=N` | The images a revision runs, with `checks`: by image, whether a newer one is published (HA-22) |
 | `GET helm/newer-images` | The releases the person may see with a newer image, by `namespace/name`; `enabled` false when Settings turned the check off, `pending` the images still being asked about (HA-22) |
 

@@ -54,6 +54,8 @@ var attempts = map[string]string{
 	"secret-create":    ActionSecretCreate,
 	"secret-update":    ActionSecretUpdate,
 	"secret-value":     ActionSecretReveal,
+	"helm-value":       ActionHelmReveal,
+	"app-value":        ActionHelmReveal,
 
 	"automation-submit":             audit.ActionAutomationApprove,
 	"automation-approve":            audit.ActionAutomationApprove,

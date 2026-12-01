@@ -441,9 +441,8 @@ func EncodeHelmRelease(rec HelmRecord) []byte {
 	return []byte(base64.StdEncoding.EncodeToString(buf.Bytes()))
 }
 
-// DecodeHelmRelease reads a Helm release record: base64 text of a gzip
-// stream of JSON (Helm 3 and 4), or plain JSON.
-func DecodeHelmRelease(data []byte) (*HelmRelease, error) {
+// inflateRecord is a release record's JSON, at most maxRecord of it.
+func inflateRecord(data []byte) ([]byte, error) {
 	raw := data
 	if decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(data))); err == nil {
 		raw = decoded
@@ -463,6 +462,16 @@ func DecodeHelmRelease(data []byte) (*HelmRelease, error) {
 		if len(raw) > maxRecord {
 			return nil, fmt.Errorf("the release record inflates past %d MiB", maxRecord>>20)
 		}
+	}
+	return raw, nil
+}
+
+// DecodeHelmRelease reads a Helm release record: base64 text of a gzip
+// stream of JSON (Helm 3 and 4), or plain JSON.
+func DecodeHelmRelease(data []byte) (*HelmRelease, error) {
+	raw, err := inflateRecord(data)
+	if err != nil {
+		return nil, err
 	}
 	var rec HelmRecord
 	if err := json.Unmarshal(raw, &rec); err != nil {

@@ -81,6 +81,7 @@ The hardening release: fixes from the code reviews of November 24 and 25 across 
 - **The audit log has more records** (owner-46): attempts that were refused or failed early at anything that changes or runs something, `host.scan`, and more detail in `session.end`, `watson.result` and the cancelling of a run. A filter or alert that counts records of an action sees those that failed too: their outcome is `denied` or `failed`. See [docs/upgrading.md](docs/upgrading.md#0140-unreleased).
 
 - **Helm values and notes show the sign-in settings to people, and not to Sherlock or the agents** (owner-52): see [docs/upgrading.md](docs/upgrading.md#0140-unreleased) for what shows, and for the option `sherlock.hide_helm_settings`.
+- **Where `secrets.reveal` is on, SuperAdmins and Admins of the namespace can uncover masked Helm values**, one at a time (owner-53): see [docs/upgrading.md](docs/upgrading.md#0140-unreleased).
 
 ### Removed
 
@@ -92,6 +93,7 @@ The hardening release: fixes from the code reviews of November 24 and 25 across 
 ### Added
 
 - **The option `automation.facts_parallel`** (owner-51, JB-27), in All options: how many nodes' and hosts' facts are read at once, 1 to 100, 20 by default, for the job *Node facts*, *Refresh* and *Collect facts* together. It never limits how many are read.
+- **Reveal one masked Helm value** (owner-53, SE-07). Each masked value of a release's Values and of an application's has a *Reveal* button where the chart's `secrets.reveal` is on, for a SuperAdmin or an Admin of the namespace. It shows that one value for 30 seconds, read live as the person, or from the application's record. Each click is in the audit log as `helm.reveal` with the value's path, never the value, and no agent can use it.
 - **The option `sherlock.hide_helm_settings`** (owner-52, HA-24), *Hide Helm settings from AI* in All options: on by default, it hides from Sherlock and every agent the settings that people now see in Helm values, notes and Watson's output. Passwords and everything else masked for people stay hidden from AI either way.
 - **The option `watson.secret_card_minutes`** (owner-45, P6-11), in All options: how long a Watson card that holds a Secret's new values or a host's credential waits for its approval, 5 to 120 minutes, 30 by default. Each card keeps the time it was made with, and shows when it expires.
 - **A job that reads the paired nodes' facts: *Node facts*** (JB-27, owner-44). Only *Refresh* and a script that asks for facts read them, so a node paired since had none and others' were weeks old. The job is one of AIOps › Jobs, with no agent and no AI: **off until a SuperAdmin turns it on**, then every day at 04:00 unless changed. A run reads every paired node and host of the clusters it covers over SSH as `nobody`, with the same one read-only script. It skips those asleep, shut down or not ready, and what Automation may not reach, and its report says who was read, skipped or did not answer, and why. Turning it on (after a pause too), its schedule, its clusters and *Run now* need a SuperAdmin, whoever may edit jobs; a job editor may pause it. Nothing is read right after a pairing.

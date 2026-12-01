@@ -510,6 +510,8 @@ export interface ReleaseDetails extends ReleaseRow {
   notes: string
   values: string
   maskedValues: string[]
+  /** The places of the masked values, for showing one (owner-53). */
+  maskedAt?: string[]
   history: Revision[]
   resources: ReleaseResource[]
   podRows: PodRow[]

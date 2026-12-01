@@ -159,11 +159,20 @@ func (s *Server) getSecretsConfig(w http.ResponseWriter, r *http.Request) {
 // secretReady checks the cluster, the names and the role, before anything
 // of the request is read, and records a role that does not allow action.
 func (s *Server) secretReady(w http.ResponseWriter, r *http.Request, action, ns, name string) (Cluster, bool) {
+	return s.secretReadyFor(w, r, action, ns, name, "")
+}
+
+// secretReadyFor is secretReady for what detail says was asked for, which
+// is in the records of its refusals.
+func (s *Server) secretReadyFor(w http.ResponseWriter, r *http.Request, action, ns, name, detail string) (Cluster, bool) {
 	_, cl, ok := s.lookup(w, r)
 	if !ok {
 		return nil, false
 	}
 	if !cl.SecretsRead() {
+		if detail != "" {
+			s.recordOn(r, audit.OutcomeDenied, action, ns+"/"+name, detail+" reason=\"secrets.read is off\"")
+		}
 		jsonError(w, http.StatusNotFound, "Secrets are not read: reading Secrets is off (secrets.read in the chart)")
 		return nil, false
 	}
@@ -172,11 +181,34 @@ func (s *Server) secretReady(w http.ResponseWriter, r *http.Request, action, ns,
 		return nil, false
 	}
 	if !s.mayEditSecrets(r) {
-		s.recordOn(r, audit.OutcomeDenied, action, strings.TrimSuffix(ns+"/"+name, "/"), "reason=\"neither an Admin nor a SuperAdmin\"")
+		s.recordOn(r, audit.OutcomeDenied, action, strings.TrimSuffix(ns+"/"+name, "/"), strings.TrimSpace(detail+" reason=\"neither an Admin nor a SuperAdmin\""))
 		jsonError(w, http.StatusForbidden, "only Admins and SuperAdmins see or change a Secret's values")
 		return nil, false
 	}
 	return cl, true
+}
+
+// mayRevealHere says whether the person may be shown a secret value in the
+// namespace, a Secret's or a Helm value (owner-53): secrets.reveal is on,
+// and mayReveal. A refusal is recorded under action, and answered.
+func (s *Server) mayRevealHere(w http.ResponseWriter, r *http.Request, cl Cluster, ns, action, target, detail string) bool {
+	if !s.opts.SecretsReveal {
+		s.recordOn(r, audit.OutcomeDenied, action, target, detail+" reason=\"secrets.reveal is off\"")
+		jsonError(w, http.StatusForbidden, "this console does not show Secret values: whoever installed it can turn on secrets.reveal in the chart's values")
+		return false
+	}
+	allowed, err := s.mayReveal(r, cl, ns)
+	if err != nil {
+		s.recordOn(r, audit.OutcomeFailed, action, target, detail)
+		jsonError(w, http.StatusBadGateway, "asking Kubernetes what you may see failed: "+err.Error())
+		return false
+	}
+	if !allowed {
+		s.recordOn(r, audit.OutcomeDenied, action, target, detail+" reason=\"not an Admin in this namespace\"")
+		jsonError(w, http.StatusForbidden, "only an Admin of "+ns+" or a SuperAdmin sees a Secret's values there")
+		return false
+	}
+	return true
 }
 
 // getSecretValue hands one key's value to the browser (SE-03): as text
@@ -192,20 +224,7 @@ func (s *Server) getSecretValue(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusBadRequest, "name the key to show")
 		return
 	}
-	if !s.opts.SecretsReveal {
-		s.recordOn(r, audit.OutcomeDenied, ActionSecretReveal, ns+"/"+name, "key="+strconv.Quote(key)+" reason=\"secrets.reveal is off\"")
-		jsonError(w, http.StatusForbidden, "this console does not show Secret values: whoever installed it can turn on secrets.reveal in the chart's values")
-		return
-	}
-	allowed, err := s.mayReveal(r, cl, ns)
-	if err != nil {
-		s.recordOn(r, audit.OutcomeFailed, ActionSecretReveal, ns+"/"+name, "key="+strconv.Quote(key))
-		jsonError(w, http.StatusBadGateway, "asking Kubernetes what you may see failed: "+err.Error())
-		return
-	}
-	if !allowed {
-		s.recordOn(r, audit.OutcomeDenied, ActionSecretReveal, ns+"/"+name, "key="+strconv.Quote(key)+" reason=\"not an Admin in this namespace\"")
-		jsonError(w, http.StatusForbidden, "only an Admin of "+ns+" or a SuperAdmin sees a Secret's values there")
+	if !s.mayRevealHere(w, r, cl, ns, ActionSecretReveal, ns+"/"+name, "key="+strconv.Quote(key)) {
 		return
 	}
 	sec, err := cl.GetSecret(r.Context(), s.person(r), ns, name)

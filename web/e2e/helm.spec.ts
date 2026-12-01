@@ -81,6 +81,12 @@ test('details show the revision history as helm history lists it, the notes and 
     await expect(values).not.toContainText(PLANTED_HELM)
     expect(JSON.stringify(d)).not.toContain(PLANTED_HELM)
     expect(d.maskedValues).toContain('db.password')
+    // Uncovering is off here (secrets.reveal): no button, and a refusal (SE-07).
+    expect(d.maskedAt).toEqual(['/db/password'])
+    await expect(panel.getByTestId('masked-release')).toHaveCount(0)
+    const refused = await request.get(`/api/v1/helm/${target.namespace}/${target.name}/value?path=/db/password&revision=${target.revision}`)
+    expect(refused.status()).toBe(403)
+    expect(await refused.text()).toContain('secrets.reveal')
   }
 
   await panel.locator('[data-subtab="notes"]').click()
@@ -113,4 +119,45 @@ test('details show the revision history as helm history lists it, the notes and 
     await obj.locator('[data-dtab="yaml"]').click()
     await expect(obj.getByTestId('yaml')).toContainText(`kind: ${workload.kind}`)
   }
+})
+
+// The server here has secrets.reveal off, so its two answers are stood in
+// for; api's tests hold what it answers and to whom.
+test('a masked value shows on a click, by keyboard too, and is masked again (SE-07)', async ({ page }) => {
+  test.skip(inKind, 'the simulator plants the masked value')
+  const VALUE = 'PLANTED-uncovered-value'
+  const asked: string[] = []
+  await page.route('**/api/v1/secrets/config*', (r) => r.fulfill({ json: { read: true, reveal: true, edit: true } }))
+  await page.route('**/api/v1/helm/*/shop/value*', (r) => {
+    asked.push(r.request().url())
+    return r.fulfill({ json: { path: '/db/password', value: VALUE } })
+  })
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 800 })
+    await open(page, '#/helm/web/shop?tab=values')
+    const list = page.getByTestId('masked-release')
+    const reveal = list.getByRole('button', { name: 'Reveal db.password' })
+    await expect(reveal).toHaveAttribute('aria-expanded', 'false')
+    await reveal.focus()
+    await page.keyboard.press('Enter')
+    await expect(list.getByTestId('masked-value')).toHaveText(VALUE)
+    // The text keeps its placeholder, and nothing of the value is kept.
+    await expect(page.getByTestId('release-values')).toContainText('password: •••••• (hidden by 221B)')
+    expect((await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))) + page.url()).not.toContain(VALUE)
+    expect(await list.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true)
+    const hide = list.getByRole('button', { name: 'Hide db.password' })
+    await expect(hide).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(list.getByTestId('masked-value')).toHaveCount(0)
+    // It goes with the section too.
+    await reveal.click()
+    await expect(list.getByTestId('masked-value')).toHaveText(VALUE)
+    await page.getByTestId('app-panel').locator('[data-subtab="history"]').click()
+    await expect(page.getByText(VALUE)).toHaveCount(0)
+    await page.getByTestId('app-panel').locator('[data-subtab="values"]').click()
+    await expect(reveal).toBeVisible()
+    await expect(page.getByText(VALUE)).toHaveCount(0)
+  }
+  expect(asked).toHaveLength(4)
+  expect(asked.every((u) => /path=%2Fdb%2Fpassword&revision=\d+$/.test(u))).toBe(true)
 })

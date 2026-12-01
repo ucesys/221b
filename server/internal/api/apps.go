@@ -89,6 +89,9 @@ type appView struct {
 	// ValuesMasked names the keys of the values file whose credentials
 	// are masked in Values; a masked value sent back keeps what it hid.
 	ValuesMasked []string `json:"valuesMasked,omitempty"`
+	// MaskedAt are the places of those values (kube.MaskedPlaces), by which
+	// people may ask to see one (owner-53); only for people.
+	MaskedAt []string `json:"maskedAt,omitempty"`
 	// Self says this is the release that runs this console.
 	Self bool `json:"self,omitempty"`
 }

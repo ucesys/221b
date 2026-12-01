@@ -39,6 +39,7 @@ import { DiffDialog } from './DiffDialog'
 import { DriftDialog } from './DriftDialog'
 import { ImageCheckNote, NewerImageNotice } from './NewerImages'
 import { RevisionActions } from './revisionActions'
+import { MaskedValues } from './MaskedValues'
 import { SelfReleaseCallout, ValuesOriginNote } from './SelfRelease'
 import { useUnsaved } from '../../lib/unsaved'
 import { GitRepoPicker } from './GitRepoPicker'
@@ -518,6 +519,7 @@ function ValuesEditor({ clusterId, row, app, canChange, onResult }: { clusterId:
         placeholder={'replicaCount: 2\nimage:\n  tag: v1.2.0'}
         testId="app-values"
       />
+      <MaskedValues cluster={clusterId} of="application" namespace={row.namespace} name={row.name} seen={app.updated} places={app.maskedAt} />
       <div>
         <h4 className="rk-h" style={{ margin: '0 0 6px', fontSize: 12 }}>
           Parameters

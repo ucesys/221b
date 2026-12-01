@@ -82,6 +82,7 @@ Where Sherlock is off, Watson's panel shows only while there is a card a page as
 | Add a host | (`own`) | It changes 221B's own records and contacts nothing. A host added again while it is pending keeps the key that was trusted, or that waits, and gets no other | `host.add` |
 | Test a connection or a credential | (`reads`, `own`) | It reads, or asks one of 221B's own services. A Git server's SSH key is checked with a handshake; no node is logged in to | `cluster.test`, `credential.test` |
 | Reveal a Secret's value, one key at a time, where the chart allows it | (`reads`) | It reads, as the person (SE-03) | `secret.reveal` |
+| Reveal one masked value of a release's or an application's Helm values, where the chart allows it (the same switch, `secrets.reveal`) | (`reads`) | It reads: a release's record as the person, an application's values after its own rights check (SE-07) | `helm.reveal`: the release, its revision or when the application was saved, and the value's path, never the value |
 
 ## What 221B does by itself
 

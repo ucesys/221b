@@ -184,30 +184,39 @@ type ReleaseDetails struct {
 	Notes string `json:"notes"`
 	// Values are the user-supplied values of the latest revision, with
 	// credentials masked, as YAML; MaskedValues names what was masked.
-	Values       string            `json:"values"`
-	MaskedValues []string          `json:"maskedValues"`
-	History      []Revision        `json:"history"`
-	Resources    []ReleaseResource `json:"resources"`
-	PodRows      []PodRow          `json:"podRows"`
+	Values       string   `json:"values"`
+	MaskedValues []string `json:"maskedValues"`
+	// MaskedAt are the places of the masked values (kube.MaskedPlaces), by
+	// which people may ask to see one (owner-53); only for people.
+	MaskedAt  []string          `json:"maskedAt,omitempty"`
+	History   []Revision        `json:"history"`
+	Resources []ReleaseResource `json:"resources"`
+	PodRows   []PodRow          `json:"podRows"`
 	// Usage is CPU and memory in use by pod key, when metrics-server has
 	// readings; the API fills it in.
 	Usage map[string]nodes.Usage `json:"usage,omitempty"`
 	// Self says this is the release that runs this console; the API
 	// fills it in.
 	Self bool `json:"self,omitempty"`
-	// shown are the values and notes as people see them (ShowPeople).
-	shown *kube.ShownRelease
+	// shown are the values and notes as people see them (ShowPeople), and
+	// values the masked ones that Values is made of.
+	shown  *kube.ShownRelease
+	values json.RawMessage
 }
 
 // ShowPeople makes the values and the notes what people see (owner-52):
 // BuildReleaseDetails gives them as Sherlock and the agents may get them.
 func (d *ReleaseDetails) ShowPeople() {
-	if d.shown == nil {
-		return
+	if d.shown != nil {
+		d.values = d.shown.Values
+		d.Values, d.MaskedValues, d.Notes = valuesYAML(d.values), d.shown.Masked, d.shown.Notes
+		if d.MaskedValues == nil {
+			d.MaskedValues = []string{}
+		}
 	}
-	d.Values, d.MaskedValues, d.Notes = valuesYAML(d.shown.Values), d.shown.Masked, d.shown.Notes
-	if d.MaskedValues == nil {
-		d.MaskedValues = []string{}
+	var v any
+	if json.Unmarshal(d.values, &v) == nil {
+		d.MaskedAt = kube.MaskedPlaces(v)
 	}
 }
 
@@ -251,7 +260,7 @@ func BuildReleaseDetails(src Source, namespace, name string, now time.Time) (Rel
 	if d.MaskedValues == nil {
 		d.MaskedValues = []string{}
 	}
-	d.Values, d.shown = valuesYAML(latest.Values), latest.Shown
+	d.Values, d.values, d.shown = valuesYAML(latest.Values), latest.Values, latest.Shown
 	for _, r := range revs {
 		d.History = append(d.History, Revision{
 			Revision: r.Revision, Updated: r.Deployed, Status: r.Status, Tone: releaseTone(r.Status),

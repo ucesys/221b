@@ -87,6 +87,8 @@ type Cluster interface {
 	CanIName(ctx context.Context, p kube.Person, verb, group, resource, namespace, name string) (bool, error)
 	// Secret editing (Phase 10): live, as the person, never cached.
 	GetSecret(ctx context.Context, p kube.Person, namespace, name string) (*corev1.Secret, error)
+	// NewestRelease is the record of a release's newest revision.
+	NewestRelease(ctx context.Context, p kube.Person, namespace, name string) (*corev1.Secret, error)
 	// dry has Kubernetes try a write.
 	UpdateSecret(ctx context.Context, p kube.Person, sec *corev1.Secret, dry bool) error
 	CreateSecret(ctx context.Context, p kube.Person, sec *corev1.Secret, dry bool) error
@@ -571,6 +573,7 @@ func New(o Options) *Server {
 		}
 	}
 	s.secretsRoutes()
+	s.helmRevealRoutes()
 	if o.Credentials != nil {
 		s.credentialsRoutes()
 		// What names a credential, for its Used by (CR-06).

@@ -94,6 +94,16 @@ export function useSecretsConfig(cluster: string): SecretsConfig | null {
 }
 
 export const revealSecretValue = (ns: string, name: string, key: string) => call<SecretValue>('GET', apiPath(`secrets/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/value`) + '?key=' + encodeURIComponent(key))
+/**
+ * One masked Helm value, as people are shown one (owner-53): of a
+ * release's values at the revision seen, or of an application's as saved
+ * when it was seen. The place goes in the address, the value never does.
+ */
+export const revealHelmValue = (cluster: string, of: 'release' | 'application', ns: string, name: string, place: string, seen: string) =>
+  call<{ path: string; value: string }>(
+    'GET',
+    apiPath(`${of === 'release' ? 'helm' : 'apps'}/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/value`, cluster) + `?path=${encodeURIComponent(place)}&${of === 'release' ? 'revision' : 'updated'}=${encodeURIComponent(seen)}`,
+  )
 /** Asks Watson for an edit, or for a new Secret: its card, which names the keys alone. */
 export const updateSecret = (ns: string, name: string, edit: SecretEdit) => call<WatsonItem>('PUT', apiPath(`secrets/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`), edit)
 export const createSecret = (ns: string, edit: SecretEdit) => call<WatsonItem>('POST', apiPath(`secrets/${encodeURIComponent(ns)}`), edit)

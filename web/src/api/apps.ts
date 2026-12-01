@@ -110,6 +110,8 @@ export interface AppView extends AppRecord {
   driftState?: 'in sync' | 'drifted' | 'unknown'
   /** The keys of the values file whose credentials show masked; a masked value saved as it is keeps what it hid. */
   valuesMasked?: string[]
+  /** The places of those values, for showing one (owner-53). */
+  maskedAt?: string[]
   /** This is the release that runs this console. */
   self?: boolean
 }

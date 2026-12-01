@@ -22,6 +22,11 @@ import (
 func (s *Server) viewOf(ctx context.Context, rec apps.Record) appView {
 	v := appView{Record: rec, Self: s.opts.SelfRelease.Is(rec.Cluster, rec.Namespace, rec.Name)}
 	v.Values, v.ValuesMasked = maskRecordValues(rec.Values, s.maskHelm(ctx))
+	if len(v.ValuesMasked) > 0 && !forAI(ctx) {
+		if masked, err := apps.Values(v.Values, nil); err == nil {
+			v.MaskedAt = kube.MaskedPlaces(masked)
+		}
+	}
 	return v
 }
 

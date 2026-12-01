@@ -1005,7 +1005,7 @@ func (tb *Toolbox) release(ctx context.Context, in map[string]any) sherlock.Tool
 	if err := json.Unmarshal(b, &d); err != nil {
 		return sherlock.ToolResult{Text: "The release could not be read.", Error: true}
 	}
-	drop(d, "values", "maskedValues", "notes")
+	drop(d, "values", "maskedValues", "maskedAt", "notes")
 	b, _ = json.Marshal(d)
 	return sherlock.ToolResult{Text: string(scrub.JSON(b)), Refs: []sherlock.Ref{ref("HelmRelease", ns, name)}}
 }

@@ -407,6 +407,9 @@ secrets:
   # Namespaces tab a Secret's keys gain a Reveal button, which shows one
   # value at a time, read live as the person and written to the audit
   # log; the cache, exports, logs and Sherlock still never hold a value.
+  # The same people then also see one masked value at a time of a
+  # release's Helm values, which Helm keeps in a Secret, and of an
+  # application's (0.14.0): this switch is for both.
   # Off, Admins and SuperAdmins edit a Secret blind: they type new values
   # without seeing the old ones. Either way they edit or make a Secret
   # only on a connection that allows changes: not in the console's own

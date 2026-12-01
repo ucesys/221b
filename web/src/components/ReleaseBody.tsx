@@ -18,6 +18,7 @@ import { PodPanel } from './PodPanel'
 import { SearchBox } from './SearchBox'
 import { ServicePanel } from './ServicePanel'
 import { colorLine } from './YamlView'
+import { MaskedValues } from './apps/MaskedValues'
 
 export const SUBTABS = ['values', 'pods', 'workloads', 'storage', 'network', 'roles', 'other', 'notes', 'history'] as const
 export type SubTab = (typeof SUBTABS)[number]
@@ -331,6 +332,7 @@ export function ReleaseBody({ cluster, now, onToast, route, current, d, error, s
           ) : (
             <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>This release was installed with the chart's defaults: no user-supplied values.</p>
           )}
+          <MaskedValues cluster={route.cluster} of="release" namespace={d.namespace} name={d.name} seen={String(d.revision)} places={d.maskedAt} />
           <p style={{ margin: 0, fontSize: 11.5, color: 'var(--fg3)' }} data-testid="values-note">
             The values given at install or upgrade: every values file and --set, merged into one as Helm merged them, which is what helm get values shows. The chart's own defaults are not part of it.
           </p>

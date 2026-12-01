@@ -138,7 +138,8 @@ type Config struct {
 	// releases. Off, no Secret is ever read and the Helm tab is hidden.
 	SecretsRead bool
 	// SecretsReveal lets Admins and SuperAdmins see a Secret's values on
-	// request (Phase 10). Off, they can only write them.
+	// request (Phase 10), and a masked Helm value (owner-53). Off, they can
+	// only write them.
 	SecretsReveal bool
 	// HealthInterval is how often the API server is checked.
 	HealthInterval time.Duration
