@@ -160,7 +160,10 @@ func (s *Server) getAppValue(w http.ResponseWriter, r *http.Request) {
 		h.refuse(http.StatusBadGateway, audit.OutcomeFailed, "reading the application failed", "the application could not be read")
 		return
 	}
-	if seen, err := time.Parse(time.RFC3339Nano, r.URL.Query().Get("updated")); err != nil || !seen.Equal(rec.Updated) {
+	// The answer of a save has the time to the nanosecond, and the database
+	// keeps it to the microsecond.
+	seen, err := time.Parse(time.RFC3339Nano, r.URL.Query().Get("updated"))
+	if err != nil || !seen.Truncate(time.Microsecond).Equal(rec.Updated.Truncate(time.Microsecond)) {
 		h.refuse(http.StatusConflict, audit.OutcomeFailed, "the application changed", "the application's values changed since you opened them: look at them as they are now, and ask again")
 		return
 	}

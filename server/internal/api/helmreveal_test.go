@@ -311,3 +311,44 @@ func TestAnUncoveredHelmValueIsNowhereElse(t *testing.T) {
 		t.Errorf("saving changed %v %v (%v)", removed, changed, err)
 	}
 }
+
+// The answer of a save says when it was saved more exactly than the
+// database keeps it: a value is shown by it all the same, and not by the
+// answer of the save before.
+func TestAValueIsShownRightAfterASave(t *testing.T) {
+	srv, c, _, _, _, _ := helmSetup(t, hiding(), withReveal, func(o *Options) {
+		at := time.Date(2026, 12, 1, 10, 0, 0, 123456789, time.UTC)
+		o.Now = func() time.Time {
+			at = at.Add(1001 * time.Nanosecond)
+			return at
+		}
+	})
+	save := func(values string) (updated string) {
+		t.Helper()
+		r, b := send(t, c, http.MethodPut, srv.URL+"/api/v1/apps/web/conf", `{"values":`+quoteJSON(values)+`}`)
+		var v struct {
+			Updated  string
+			MaskedAt []string
+		}
+		if r.StatusCode != http.StatusOK || json.Unmarshal([]byte(b), &v) != nil || len(v.MaskedAt) != 1 {
+			t.Fatalf("%s %s", r.Status, b)
+		}
+		return v.Updated
+	}
+	reveal := func(updated string) (int, string) {
+		t.Helper()
+		r, b := send(t, c, http.MethodGet, srv.URL+"/api/v1/apps/web/conf/value?path=/password&updated="+url.QueryEscape(updated), "")
+		return r.StatusCode, b
+	}
+	first := save("password: PLANTED-first\n")
+	if code, b := reveal(first); code != http.StatusOK || !strings.Contains(b, "PLANTED-first") {
+		t.Fatalf("right after the save (%s): %d %s", first, code, b)
+	}
+	second := save("password: PLANTED-second\n")
+	if code, b := reveal(first); code != http.StatusConflict || strings.Contains(b, "PLANTED") {
+		t.Errorf("by the save before: %d %s", code, b)
+	}
+	if code, b := reveal(second); code != http.StatusOK || !strings.Contains(b, "PLANTED-second") {
+		t.Errorf("by the second save: %d %s", code, b)
+	}
+}
