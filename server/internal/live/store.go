@@ -104,6 +104,9 @@ type Meta struct {
 	Unscheduled *int            `json:"unscheduled,omitempty"`
 	// Counts are cluster-wide totals by view name, for the tabs.
 	Counts map[string]int `json:"counts,omitempty"`
+	// Alerts goes only to the browsers that asked for the count in place of
+	// the alerts (SubscribeCounting).
+	Alerts *AlertCount `json:"alerts,omitempty"`
 }
 
 // Refresh is sent on every tick, with or without changes, so browsers show
@@ -866,6 +869,9 @@ func (s *Store) process(rows bool) {
 		if s.applyLocked(v, r, now) {
 			published = true
 		}
+		if r.name == ViewAlerts {
+			s.publishAlertCountLocked()
+		}
 	}
 	m := Meta{}
 	if !bytes.Equal(infoJSON, s.infoJSON) {
@@ -1247,8 +1253,9 @@ func (s *Store) Delays() Histogram {
 }
 
 // snapshotLocked encodes the rows of the named views, with the cluster
-// details and the settings. s.mu must be held.
-func (s *Store) snapshotLocked(names []string, f Filter) []byte {
+// details, the settings and the count of the alerts, if any. s.mu must be
+// held.
+func (s *Store) snapshotLocked(names []string, f Filter, alerts *AlertCount) []byte {
 	var b bytes.Buffer
 	b.WriteString(`{"at":`)
 	at, _ := json.Marshal(s.at)
@@ -1281,6 +1288,11 @@ func (s *Store) snapshotLocked(names []string, f Filter) []byte {
 		b.Write(cb)
 	default:
 		b.Write(s.countsJSON)
+	}
+	if alerts != nil {
+		ab, _ := json.Marshal(alerts)
+		b.WriteString(`,"alerts":`)
+		b.Write(ab)
 	}
 	b.WriteString(`,"views":{`)
 	for i, name := range names {
@@ -1351,7 +1363,7 @@ func (s *Store) Snapshot(names []string, f Filter) []byte {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ensureViewsLocked(names)
-	return s.snapshotLocked(names, f)
+	return s.snapshotLocked(names, f, nil)
 }
 
 // CompleteSnapshot is Snapshot, and whether every view named was built
@@ -1370,7 +1382,7 @@ func (s *Store) CompleteSnapshot(names []string, f Filter) ([]byte, bool) {
 			complete = false
 		}
 	}
-	return s.snapshotLocked(names, f), complete
+	return s.snapshotLocked(names, f, nil), complete
 }
 
 // Complete is what CompleteSnapshot says of one view, without the rows.
@@ -1466,6 +1478,18 @@ func (s *Store) Stats() (views []ViewStats, subscribers int, recomputes uint64) 
 // through the Sub, with the rows the filter allows (nil: every row).
 // Views nobody showed are built first.
 func (s *Store) Subscribe(names []string, f Filter) (*Sub, []byte, error) {
+	return s.subscribe(names, false, f)
+}
+
+// SubscribeCounting is Subscribe for a page that shows how many alerts are
+// going on and not the alerts (check-29): the count comes with the
+// snapshot and each time it changes, and none of the alerts' rows do. The
+// filter must have been asked about the alerts as for the rows.
+func (s *Store) SubscribeCounting(names []string, f Filter) (*Sub, []byte, error) {
+	return s.subscribe(names, true, f)
+}
+
+func (s *Store) subscribe(names []string, counts bool, f Filter) (*Sub, []byte, error) {
 	if err := ValidViews(names); err != nil {
 		return nil, nil, err
 	}
@@ -1474,7 +1498,7 @@ func (s *Store) Subscribe(names []string, f Filter) (*Sub, []byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ensureViewsLocked(names)
-	sub := &Sub{views: append([]string(nil), names...), has: map[string]bool{}, wake: make(chan struct{}, 1), filter: f}
+	sub := &Sub{views: append([]string(nil), names...), has: map[string]bool{}, wake: make(chan struct{}, 1), filter: f, counts: counts}
 	for _, name := range names {
 		if !sub.has[name] {
 			sub.has[name] = true
@@ -1502,7 +1526,7 @@ func (s *Store) Restart(sub *Sub) []byte {
 	defer s.mu.Unlock()
 	s.ensureViewsLocked(sub.views)
 	// What came since is in the snapshot: an event of it would put an
-	// older total back.
+	// older total, or an older count of the alerts, back.
 	sub.mu.Lock()
 	sub.pending, sub.resync = nil, false
 	sub.mu.Unlock()
@@ -1513,7 +1537,7 @@ func (s *Store) startLocked(sub *Sub) []byte {
 	if sub.filter != nil && s.countsJSON != nil {
 		sub.totals = totalsText(s.countsForLocked(sub.filter), s.unscheduledForLocked(sub.filter))
 	}
-	return s.snapshotLocked(sub.views, sub.filter)
+	return s.snapshotLocked(sub.views, sub.filter, s.countForLocked(sub))
 }
 
 // Unsubscribe removes a browser. Views it alone showed are kept a while,
@@ -1594,6 +1618,10 @@ type Sub struct {
 	// totals are what a filtered browser was last sent of its totals,
 	// under the store's lock.
 	totals string
+	// counts says the browser asked for the alerts' count; counted is the
+	// last it was sent. The store's mu guards it.
+	counts  bool
+	counted *AlertCount
 
 	mu      sync.Mutex
 	pending []Event

@@ -1,7 +1,8 @@
 import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { countOf } from '../lib/alerts'
 import { holdStream, withHeldFleets } from '../lib/heldFleets'
 import { checkSession } from './auth'
-import type { ClusterInfo, Counts, MetaEvent, RefreshEvent, RowsEvent, Settings, Snapshot, Usage } from './types'
+import type { AlertCount, AlertRow, ClusterInfo, Counts, MetaEvent, RefreshEvent, RowsEvent, Settings, Snapshot, Usage } from './types'
 
 /** The browser's own connection to the 221B server. */
 export type StreamState = 'connecting' | 'open' | 'reconnecting'
@@ -21,6 +22,8 @@ export interface LiveState {
   settings: Settings | null
   unscheduled: number
   counts: Counts
+  /** The alerts' count where a page shows it and not the alerts (check-29); null while none is asked for, or it is not known. */
+  alertCount: AlertCount | null
   /** When the server last published a change. */
   updatedAt: Date | null
   /** When the server last refreshed: every browser gets this at the same moment. */
@@ -40,6 +43,7 @@ export const initialState: LiveState = {
   settings: null,
   unscheduled: 0,
   counts: {},
+  alertCount: null,
   updatedAt: null,
   refreshedAt: null,
   tick: 0,
@@ -53,6 +57,9 @@ const unlisted = (s: LiveState) => s.cluster?.synced === false
 
 /** What is still to come may not: the stream failed, or the cluster cannot be reached, as its banner says (owner-54). */
 const stopped = (s: LiveState) => s.failed || (unlisted(s) && s.cluster?.state === 'disconnected')
+
+/** How many alerts there are is not known: the cluster is still listing, or Kubernetes could not be asked what the person may see (P3-02). */
+const uncounted = (s: LiveState) => unlisted(s) || !!s.accessError
 
 /** The key of a row: nodes are keyed by name, everything else by key. */
 export function rowKey(row: unknown): string {
@@ -80,6 +87,7 @@ export function applySnapshot(state: LiveState, snap: Snapshot): LiveState {
     settings: snap.settings ?? null,
     unscheduled: snap.unscheduled,
     counts: snap.counts ?? state.counts,
+    alertCount: snap.alerts ?? null,
     updatedAt: snap.at ? new Date(snap.at) : null,
     refreshedAt: snap.refreshedAt ? new Date(snap.refreshedAt) : null,
   }
@@ -118,6 +126,7 @@ export function applyMeta(state: LiveState, m: MetaEvent): LiveState {
     settings: m.settings ?? state.settings,
     unscheduled: m.unscheduled ?? state.unscheduled,
     counts: m.counts ?? state.counts,
+    alertCount: m.alerts ?? state.alertCount,
     updatedAt: m.at ? new Date(m.at) : state.updatedAt,
   }
 }
@@ -146,6 +155,10 @@ export class LiveStore {
   state: LiveState = initialState
   private listeners = new Set<Listener>()
   private wanted = new Map<string, number>()
+  /** How many screens show the alerts' count and not the alerts (check-29). */
+  private counting = 0
+  /** Whether the stream carries that count now. */
+  private counted = false
   private es: EventSource | null = null
   private open = false
   private failures = 0
@@ -211,6 +224,16 @@ export class LiveStore {
     }
   }
 
+  /** A screen says it shows how many alerts there are, and not the alerts (check-29); the returned function says it stopped. */
+  wantAlertCount = (): (() => void) => {
+    this.counting++
+    this.schedule()
+    return () => {
+      this.counting--
+      this.schedule()
+    }
+  }
+
   /** The views the stream carries now. */
   current(): string[] {
     return this.views
@@ -218,6 +241,11 @@ export class LiveStore {
 
   private wantedViews(): string[] {
     return [...this.wanted.keys()].sort()
+  }
+
+  /** Whether the stream is to carry the alerts' count: not beside the alerts, which are counted here. */
+  private wantsCount(views: string[]): boolean {
+    return this.counting > 0 && !views.includes('alerts')
   }
 
   /** Whether the open screens wait for a view's first rows, and they may still come (owner-54). */
@@ -234,12 +262,17 @@ export class LiveStore {
     this.pending = setTimeout(() => {
       if (!this.open) return
       const next = this.wantedViews()
-      if (this.es && next.join(',') === this.views.join(',')) return
+      const count = this.wantsCount(next)
+      if (this.es && next.join(',') === this.views.join(',') && count === this.counted) return
       // Views no screen shows are dropped; the rest keep their rows until
       // the new snapshot replaces them.
       const views = new Map(this.state.views)
+      const alerts = views.get('alerts') as ViewState<AlertRow> | undefined
       for (const name of views.keys()) if (!next.includes(name)) views.delete(name)
-      this.commit({ ...this.state, views, failed: false })
+      // A page that counts the alerts goes on from those of the page before it, and the other way round, so the count does not leave the bar meanwhile.
+      const had = alerts?.loaded ? countOf([...alerts.rows.values()]) : this.state.alertCount
+      const alertCount = this.counting && (count || !views.get('alerts')?.loaded) ? had : null
+      this.commit({ ...this.state, views, alertCount, failed: false })
       this.failures = 0
       this.reopen(0)
     }, 20)
@@ -265,7 +298,9 @@ export class LiveStore {
       return
     }
     this.views = this.wantedViews()
-    const url = this.views.length ? `${this.url}?views=${encodeURIComponent(this.views.join(','))}` : this.url
+    this.counted = this.wantsCount(this.views)
+    // views= is always there: without it, the server sends the nodes.
+    const url = `${this.url}?views=${encodeURIComponent(this.views.join(','))}${this.counted ? '&count=alerts' : ''}`
     const es = new EventSource(url)
     this.es = es
     const current = () => this.state
@@ -363,6 +398,29 @@ export function useView<R>(name: string | null): { rows: R[]; usage: Map<string,
   )
   const loaded = view.loaded && listed
   return { rows, usage: view.usage, version: view.version, loaded, waiting: !!name && !loaded && coming }
+}
+
+/**
+ * How many alerts are going on, for a screen that shows that and not the
+ * alerts (check-29); null while it is off, or not known yet. Where another
+ * part of the page loads the alerts, as a case's drawer does, they are
+ * counted here.
+ */
+export function useAlertCount(on: boolean): AlertCount | null {
+  const store = useStore()
+  useEffect(() => (on ? store.wantAlertCount() : undefined), [store, on])
+  const rows = useSyncExternalStore(
+    store.subscribe,
+    () => (on && !uncounted(store.getState()) ? (store.getState().views.get('alerts') as ViewState<AlertRow> | undefined) : undefined),
+    () => undefined,
+  )
+  const sent = useSyncExternalStore(
+    store.subscribe,
+    () => (on && !uncounted(store.getState()) ? store.getState().alertCount : null),
+    () => null,
+  )
+  const counted = useMemo(() => (rows?.loaded ? countOf([...rows.rows.values()]) : null), [rows])
+  return counted ?? sent
 }
 
 /** Whether the screens open wait for their first rows (LiveStore.waiting). */

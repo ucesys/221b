@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useActivity, useMe } from './api/auth'
 import { useClusters, type ClusterSummary } from './api/clusters'
-import { LiveContext, useLiveMeta, useLiveStore, useLiveWaiting, useView } from './api/live'
+import { LiveContext, useAlertCount, useLiveMeta, useLiveStore, useLiveWaiting, useView } from './api/live'
 import type { AccessRow, PolicyRow } from './api/types'
 import { useAlerts } from './api/acks'
 import { AccessTab } from './components/AccessTab'
@@ -28,10 +28,13 @@ import { LoadingMessage } from './components/Loading'
 import { Toast } from './components/Toast'
 import { TopBar, type Theme } from './components/TopBar'
 import { StarPrompt } from './components/StarPrompt'
-import { alertBannersShown, badgeOf, bannersOf, tabTone } from './lib/alerts'
+import { alertBannersShown, badgeOf, badgeOfCount, bannersOf, tabTone } from './lib/alerts'
+import { aiopsTabOf, alertsOn, areaOf } from './lib/alertsShown'
+import { casesAccess, useIssueMe, useIssueMeSettled } from './lib/cases'
+import { usePref } from './lib/prefs'
 import { accessBadge } from './lib/rbac'
 import { findings as policyFindings, flagOf as policyFlag, modelOf as policyModel } from './lib/policies'
-import { apiPath, clusterHref, clusterPageHref, currentRoute, FIRST_TAB, HOME, href, LOCAL, navigate, TABS, isAutomationTab, useRoute, withParams, aiHref } from './lib/router'
+import { apiPath, clusterHref, clusterPageHref, currentRoute, FIRST_TAB, HOME, href, LOCAL, navigate, TABS, isAutomationTab, useRoute, withParams, aiHref, AIOPS_TABS, type Area } from './lib/router'
 import { askSherlock, useSherlock } from './api/sherlock'
 import { askedText, sendToWatson, useWatson, WatsonError, watsonShows, type Send, type WatsonItem } from './api/watson'
 import { canPopOut, clusterTroubleshootQuestion, focusPopup, onPop, opensHere, popOut, post, reviewQuestion, usePopped, WINDOW_VIEWS, type Pane } from './lib/sherlock'
@@ -219,20 +222,29 @@ function Shell() {
   useLoading(useLiveWaiting() && view === 'tabs', { of: [route.cluster, tab, ...route.path].join('/') })
 
   // Every tab shows what the Alerts tab has (P4-07), and the bar counts it.
-  const alerts = useAlerts()
-  const alertBadge = badgeOf(alerts.rows)
-  const alertTab = alerts.loaded ? tabTone(alerts.rows) : undefined
+  // Administration and AIOps load the count alone, where they show it (check-29).
+  // Until the person is known, they are taken to have what they ask for, so the stream is not opened twice.
+  const access = casesAccess(me, useIssueMe())
+  const known = useIssueMeSettled() && me !== null
+  const [lastArea] = usePref<Area>('221b.last-area', 'kubernetes')
+  const area = areaOf({ view: route.view, tab: view === 'tabs' ? tab : null }, { automation: me?.admin ?? true, aiops: !known || access.show }, { last: lastArea, nodes: 'kubernetes' })
+  const loads = alertsOn({ view, area, aiops: aiopsTabOf(route.path[0], known ? access.tabs : AIOPS_TABS.map((t) => t.id)) })
+  const alerts = useAlerts(loads === 'alerts')
+  // Asked for beside the alerts too, for the count to stay from one page to the next.
+  const alertCount = useAlertCount(loads !== 'none')
+  const alertBadge = alerts.loaded ? { ...badgeOf(alerts.rows), name: tabTone(alerts.rows) } : badgeOfCount(alertCount ?? { count: 0, failing: false })
+  const alertsKnown = alerts.loaded || alertCount !== null
   const fleetDefs = live.settings?.fleets?.[route.cluster] ?? []
   // The Access tab counts its findings while it is open (P4-03).
-  const access = useView<AccessRow>(tab === 'access' && view === 'tabs' ? 'access' : null)
-  const accessCount = accessBadge(access.rows.flatMap((r) => ('findings' in r ? r.findings : [])))
+  const accessRows = useView<AccessRow>(tab === 'access' && view === 'tabs' ? 'access' : null)
+  const accessCount = accessBadge(accessRows.rows.flatMap((r) => ('findings' in r ? r.findings : [])))
   const policies = useView<PolicyRow>(tab === 'policies' && view === 'tabs' ? 'policies-brief' : null)
   const policyCount = policyFlag(policies.loaded ? policyFindings(policyModel(policies.rows)) : [])
   const counts = {
     ...live.counts,
     fleets: fleetDefs.length,
-    ...(alerts.loaded ? { alerts: alertBadge.count } : {}),
-    ...(access.loaded ? { access: accessCount.count } : {}),
+    ...(alertsKnown ? { alerts: alertBadge.count } : {}),
+    ...(accessRows.loaded ? { access: accessCount.count } : {}),
     ...(policies.loaded ? { policies: policyCount.count } : {}),
   }
   const common = { cluster: live.cluster, now, onToast: setToast, route }
@@ -551,7 +563,7 @@ function Shell() {
             <TopBar
               cluster={live.cluster}
               counts={counts}
-              labelTones={{ alerts: alertTab }}
+              labelTones={{ alerts: alertBadge.name }}
               tones={{
                 alerts: alertBadge.tone,
                 access: accessCount.tone,

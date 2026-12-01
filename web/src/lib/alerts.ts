@@ -3,7 +3,7 @@
 // orders them into sections, writes their headers and context, and works
 // out the tiles, the tab's badge and the banners every other tab shows.
 
-import type { AlertEntry, AlertRow } from '../api/types'
+import type { AlertCount, AlertEntry, AlertRow } from '../api/types'
 import { fmtAge, fMem, minutesSince, nWord } from './format'
 import { dict } from './dict'
 import { hiddenText, hides } from './hidden'
@@ -219,6 +219,22 @@ export function tabTone(rows: AlertRow[]): 'err' | 'warn' | undefined {
   const active = rows.filter(isActive)
   if (active.some((r) => !r.ack && (r.severity === 'failed' || r.severity === 'error'))) return 'err'
   return active.length ? 'warn' : undefined
+}
+
+/**
+ * The badge and the colour of the name from their count alone, for the pages
+ * that do not load the alerts (check-29). The server counts as badgeOf does
+ * (AlertCount in server/internal/live).
+ */
+export function badgeOfCount(c: AlertCount): { count: number; tone: string; name: 'err' | 'warn' | undefined } {
+  const active = c.failing ? 'err' : c.count ? 'warn' : undefined
+  return { count: c.count, tone: active ?? 'muted', name: active }
+}
+
+/** The count of the alerts here, as the server counts them. */
+export function countOf(rows: AlertRow[]): AlertCount {
+  const b = badgeOf(rows)
+  return { count: b.count, failing: b.tone === 'err' }
 }
 
 export interface AlertBanner {

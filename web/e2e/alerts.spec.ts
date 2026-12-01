@@ -107,6 +107,62 @@ test('each injected fault appears within 30 seconds', async ({ page, request }) 
   await expect(card(page, `pod:${f.unschedulable}`)).toHaveCount(0)
 })
 
+test('Administration and AIOps load how many alerts there are, only where they show it (check-29)', async ({ page, request }) => {
+  const streams: URLSearchParams[] = []
+  page.on('request', (r) => {
+    const u = new URL(r.url())
+    if (u.pathname.endsWith('/events') && !u.pathname.includes('assistants')) streams.push(u.searchParams)
+  })
+  // What the page's stream carries, once it is open for the page shown.
+  const loads = (views: string, count: string | null) => expect.poll(() => [streams.at(-1)?.get('views'), streams.at(-1)?.get('count') ?? null]).toEqual([views, count])
+  const badge = page.locator('.rk-tabs [data-tab="alerts"] .rk-count')
+  const tab = page.locator('.rk-tabs [data-tab="alerts"]')
+  const n = async () => Number(await badge.innerText())
+
+  // The Alerts tab: the alerts, and their count and colour.
+  await open(page, '#/alerts')
+  await loads('alerts,nodes', null)
+  await expect(badge).toBeVisible()
+  const before = await n()
+  const tone = await badge.getAttribute('data-tone')
+  // Administration: the count on the bar, the same, and no row.
+  await page.getByTestId('admin-link').click()
+  await expect(page).toHaveURL(/#\/admin/)
+  await loads('', 'alerts')
+  await expect(badge).toHaveText(String(before))
+  await expect(badge).toHaveAttribute('data-tone', tone!)
+  await expect(tab).toHaveAttribute('data-tone', /^(err|warn)$/)
+  // The same when it is the page opened first; and it is live: a pod that fails adds one, and gone, takes it away.
+  await page.reload()
+  await loads('', 'alerts')
+  await expect(badge).toHaveText(String(before))
+  const f = await cluster.alertFaults(await worker(request))
+  try {
+    await expect.poll(n, { timeout: 30_000 }).toBeGreaterThan(before)
+    await expect(badge).toHaveAttribute('data-tone', 'err')
+    await expect(tab).toHaveAttribute('data-tone', 'err')
+    const now = await n()
+    // The Inbox says how many, by its link; the rest of AIOps asks for nothing of them.
+    await page.getByTestId('inbox-bell').click()
+    await expect(page).toHaveURL(/#\/aiops\/inbox/)
+    await loads('', 'alerts')
+    await expect(page.getByTestId('inbox-alerts')).toHaveText(`${now} alerts now`)
+    await page.locator('[data-cases-tab="jobs"]').click()
+    await loads('', null)
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('AIOps: Jobs')
+    await page.locator('[data-cases-tab="inbox"]').click()
+    await loads('', 'alerts')
+    await expect(page.getByTestId('inbox-alerts')).toHaveText(`${now} alerts now`)
+    // A tab loads the alerts for its banners.
+    await page.getByTestId('area-kubernetes').click()
+    await expect.poll(() => streams.at(-1)?.get('views')).toContain('alerts')
+    await expect(badge).toHaveText(String(now))
+  } finally {
+    await f.cleanup()
+  }
+  await expect.poll(n, { timeout: 30_000 }).toBe(before)
+})
+
 test('a cordoned node is a node warning until it is uncordoned', async ({ page, request }) => {
   const node = await worker(request)
   await open(page)

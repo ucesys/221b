@@ -589,7 +589,18 @@ export interface Snapshot {
   settings: Settings | null
   unscheduled: number
   counts?: Counts
+  alerts?: AlertCount
   views: Record<string, ViewSnapshot>
+}
+
+/**
+ * What the bar and the Inbox say of the alerts where the alerts themselves
+ * do not show (check-29): how many are going on, and whether one nobody
+ * acknowledged is failing. The server counts the ones the person may see.
+ */
+export interface AlertCount {
+  count: number
+  failing: boolean
 }
 
 /** A change to one view. Versions increase by one per change of a view. */
@@ -609,6 +620,7 @@ export interface MetaEvent {
   settings?: Settings
   unscheduled?: number
   counts?: Counts
+  alerts?: AlertCount
 }
 
 /** Sent on every refresh tick, with the versions of the views subscribed. */

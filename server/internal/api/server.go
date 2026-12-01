@@ -69,6 +69,7 @@ type Store interface {
 	Snapshot(views []string, f live.Filter) []byte
 	Row(view, key string) ([]byte, bool)
 	Subscribe(views []string, f live.Filter) (*live.Sub, []byte, error)
+	SubscribeCounting(views []string, f live.Filter) (*live.Sub, []byte, error)
 	Restart(*live.Sub) []byte
 	Unsubscribe(*live.Sub)
 	Stats() (views []live.ViewStats, subscribers int, recomputes uint64)
@@ -1068,10 +1069,11 @@ func (s *Server) quietRoute(route string, make bool) *db.Quiet {
 }
 
 // viewsOf reads the views a request asks for: ?views=nodes,pods. Without
-// any, it is the nodes.
+// views= it is the nodes; with an empty one it is none, for a page that
+// shows the cluster's state and no rows (check-29).
 func viewsOf(r *http.Request) ([]string, error) {
 	q := r.URL.Query().Get("views")
-	if q == "" {
+	if !r.URL.Query().Has("views") {
 		return []string{live.ViewNodes}, nil
 	}
 	var out []string
@@ -1417,7 +1419,9 @@ func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 // events streams the rows of the views asked for (?views=nodes,pods) as
 // Server-Sent Events: one "snapshot" event, then a "rows" event per change
 // of a view, a "meta" event per change of the cluster details or settings
-// and a "refresh" event per refresh tick.
+// and a "refresh" event per refresh tick. With ?count=alerts, how many
+// alerts the person has comes with the snapshot and the meta events, in
+// place of the alerts (check-29).
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	st, cl, ok := s.lookup(w, r)
 	if !ok {
@@ -1432,8 +1436,14 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	// as the answers age, so a change in their RBAC reaches them. When
 	// Kubernetes cannot be asked (the API server is away, or the console's
 	// account may not ask), nothing is shown and the stream says why.
+	// A count of the alerts asks what the alerts do.
+	counting := r.URL.Query().Get("count") == live.ViewAlerts
+	asked := names
+	if counting {
+		asked = append(slices.Clone(names), live.ViewAlerts)
+	}
 	a := s.access(r, cl)
-	_, prepareErr := s.prepare(r.Context(), a, cl, names)
+	_, prepareErr := s.prepare(r.Context(), a, cl, asked)
 	if prepareErr != nil {
 		s.opts.Logger.Warn("asking what a person may see failed", "cluster", clusterID(r), "user", a.Person().User, "err", prepareErr)
 	}
@@ -1482,7 +1492,11 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rights := rightsVersion(a)
-	sub, snap, err := st.Subscribe(names, filterOf(a))
+	subscribe := st.Subscribe
+	if counting {
+		subscribe = st.SubscribeCounting
+	}
+	sub, snap, err := subscribe(names, filterOf(a))
 	if err != nil {
 		jsonError(w, http.StatusBadRequest, err.Error())
 		return
@@ -1556,7 +1570,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case <-recheck:
-			_, err := s.prepare(r.Context(), a, cl, names)
+			_, err := s.prepare(r.Context(), a, cl, asked)
 			if (err == nil) != (prepareErr == nil) {
 				// Kubernetes can be asked again, or no longer: the browser hears.
 				if werr := accessEvent(err); werr != nil {

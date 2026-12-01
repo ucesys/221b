@@ -2,7 +2,7 @@ import { act, renderHook } from '@testing-library/react'
 import { createElement, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { row } from '../test/rows'
-import { LiveContext, LiveStore, applyMeta, applyRefresh, applyRows, applySnapshot, initialState, useLiveMeta, useView, type LiveState } from './live'
+import { LiveContext, LiveStore, applyMeta, applyRefresh, applyRows, applySnapshot, initialState, useAlertCount, useLiveMeta, useView, type LiveState } from './live'
 import type { ClusterInfo, NodeRow } from './types'
 
 const cluster: ClusterInfo = {
@@ -323,5 +323,102 @@ describe('the event stream', () => {
     expect(waits()).toEqual([false, false, true])
     hook.unmount()
     stop()
+  })
+
+  describe('the alerts’ count (check-29)', () => {
+    const failed = { key: 'pod:web/a', kind: 'pod', severity: 'failed', name: 'a', namespace: 'web', status: 'CrashLoopBackOff', events: [] }
+    const snapshot = (views: Record<string, unknown>, more = {}) => ({ at: '', refreshedAt: null, cluster, settings, unscheduled: 0, views, ...more })
+
+    function page(want: 'alerts' | 'count' | 'none') {
+      const store = new LiveStore('/events')
+      const wrapper = ({ children }: { children: ReactNode }) => createElement(LiveContext.Provider, { value: store }, children)
+      const hook = renderHook(
+        (p: { want: string }) => {
+          useView(p.want === 'alerts' ? 'alerts' : null)
+          return useAlertCount(p.want !== 'none')
+        },
+        { wrapper, initialProps: { want } },
+      )
+      return { store, hook, stop: store.start(), count: () => hook.result.current }
+    }
+    const last = () => FakeEventSource.made.at(-1)!
+    const settle = () => act(() => void vi.advanceTimersByTime(30))
+
+    it('opens the stream for no rows on a page that shows none, never for the nodes', () => {
+      const { hook, stop, count } = page('none')
+      settle()
+      expect(last().url).toBe('/events?views=')
+      act(() => last().send('snapshot', snapshot({})))
+      expect(count()).toBeNull()
+      hook.unmount()
+      stop()
+    })
+
+    it('asks for the count alone where only that shows, and follows it', () => {
+      const { hook, stop, count } = page('count')
+      settle()
+      expect(last().url).toBe('/events?views=&count=alerts')
+      expect(count()).toBeNull()
+      act(() => last().send('snapshot', snapshot({}, { alerts: { count: 2, failing: true } })))
+      expect(count()).toEqual({ count: 2, failing: true })
+      act(() => last().send('meta', { at: '', alerts: { count: 0, failing: false } }))
+      expect(count()).toEqual({ count: 0, failing: false })
+      // Other news leaves it as it is.
+      act(() => last().send('meta', { at: '', unscheduled: 1 }))
+      expect(count()).toEqual({ count: 0, failing: false })
+      // Nor is it known while Kubernetes cannot be asked what the person may see.
+      act(() => last().send('access', { error: 'It could not be asked.' }))
+      expect(count()).toBeNull()
+      act(() => last().send('access', {}))
+      expect(count()).toEqual({ count: 0, failing: false })
+      // While the cluster is listing again, it is not known.
+      act(() => last().send('meta', { at: '', cluster: { ...cluster, synced: false } }))
+      expect(count()).toBeNull()
+      hook.unmount()
+      stop()
+    })
+
+    it('keeps the count from one page to the next, and forgets it on one without', () => {
+      const { hook, stop, count } = page('alerts')
+      settle()
+      expect(last().url).toBe('/events?views=alerts')
+      act(() => last().send('snapshot', snapshot({ alerts: { version: 1, rows: [failed] } })))
+      expect(count()).toEqual({ count: 1, failing: true })
+      hook.rerender({ want: 'count' })
+      settle()
+      expect(last().url).toBe('/events?views=&count=alerts')
+      expect(count()).toEqual({ count: 1, failing: true })
+      act(() => last().send('snapshot', snapshot({}, { alerts: { count: 3, failing: false } })))
+      expect(count()).toEqual({ count: 3, failing: false })
+      hook.rerender({ want: 'alerts' })
+      settle()
+      expect(last().url).toBe('/events?views=alerts')
+      expect(count()).toEqual({ count: 3, failing: false })
+      act(() => last().send('snapshot', snapshot({ alerts: { version: 2, rows: [] } })))
+      expect(count()).toEqual({ count: 0, failing: false })
+      hook.rerender({ want: 'none' })
+      settle()
+      expect(last().url).toBe('/events?views=')
+      hook.rerender({ want: 'count' })
+      settle()
+      expect(count()).toBeNull()
+      hook.unmount()
+      stop()
+    })
+
+    it('counts the alerts here where another part of the page loads them', () => {
+      const { store, hook, stop, count } = page('count')
+      const drawer = store.want('alerts')
+      settle()
+      expect(last().url).toBe('/events?views=alerts')
+      act(() => last().send('snapshot', snapshot({ alerts: { version: 1, rows: [failed] } })))
+      expect(count()).toEqual({ count: 1, failing: true })
+      drawer()
+      settle()
+      expect(last().url).toBe('/events?views=&count=alerts')
+      expect(count()).toEqual({ count: 1, failing: true })
+      hook.unmount()
+      stop()
+    })
   })
 })
