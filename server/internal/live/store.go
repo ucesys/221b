@@ -215,6 +215,9 @@ type Store struct {
 	// once.
 	members   map[string]member
 	membersMu sync.Mutex
+	// membersMoved says that what the fleets count of a node changed since
+	// they were built.
+	membersMoved bool
 
 	mu          sync.Mutex
 	views       map[string]*view
@@ -359,6 +362,7 @@ var staticViews = []viewDef{
 			r := nodes.BuildRow(node, src.PodsOn(key), usage, booted, now)
 			m := memberOf(node, r)
 			s.membersMu.Lock()
+			s.membersMoved = s.membersMoved || !m.counts(s.members[key])
 			s.members[key] = m
 			s.membersMu.Unlock()
 			return r, true
@@ -828,6 +832,7 @@ func (s *Store) process(rows bool) {
 			keys  []string
 		}
 		var jobs []job
+		var shownFleets *viewDef // where they are built, if not below
 		s.mu.Lock()
 		for name, v := range s.views {
 			if v.def.lazy && v.subs == 0 && now.Sub(v.idle) >= s.opts.Idle {
@@ -843,6 +848,9 @@ func (s *Store) process(rows bool) {
 			if all {
 				v.lastFull = now
 			} else if len(d) == 0 {
+				if name == ViewFleets {
+					shownFleets = &v.def
+				}
 				continue
 			}
 			j := job{def: v.def, all: all, usage: all || usage}
@@ -866,6 +874,11 @@ func (s *Store) process(rows bool) {
 		})
 		for _, j := range jobs {
 			results = append(results, s.build(j.def, j.all, j.keys, j.usage, now))
+		}
+		// A node's figures can change with time alone, which marks nothing:
+		// its fleets change with its row.
+		if shownFleets != nil && s.membersMoved {
+			results = append(results, s.build(*shownFleets, true, nil, false, now))
 		}
 	}
 	unscheduled := -1
@@ -1834,6 +1847,14 @@ func memberOf(node *corev1.Node, r nodes.Row) member {
 	return member{node, n}
 }
 
+// counts says whether the fleets would count two of a node the same. Its
+// labels and taints come with its object, which marks the fleets.
+func (m member) counts(o member) bool {
+	a, b := m.fleet, o.fleet
+	return a.CPU == b.CPU && a.Memory == b.Memory && a.CPUReq == b.CPUReq && a.MemoryReq == b.MemoryReq &&
+		a.Pods == b.Pods && a.Cordoned == b.Cordoned && a.Errors == b.Errors && a.Warnings == b.Warnings
+}
+
 // buildFleets works out the cluster's fleets from its nodes (P4-01). They
 // are built again at each change of any node or any pod on one, so a
 // node's own part is the one kept from its row (check-29): working each
@@ -1842,6 +1863,7 @@ func memberOf(node *corev1.Node, r nodes.Row) member {
 // fleets, so what is kept is as it is now; only a node whose row is not
 // built yet, or another object since, is worked out here.
 func buildFleets(s *Store, now time.Time) map[string]any {
+	s.membersMoved = false
 	var defs []fleets.Fleet
 	if p := s.fleets.Load(); p != nil {
 		defs = *p

@@ -3,7 +3,9 @@ package live
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -94,6 +96,42 @@ func TestAPodThatChangesReadsItsOwnNodesPodsAlone(t *testing.T) {
 	back.Labels = nil
 	src.Put(back)
 	changed("n02")
+}
+
+// What changes with time alone marks nothing: the fleets change with the
+// node's row, when every row is built again, and not one recompute later
+// (check-29).
+func TestTheFleetsChangeWithTheirNodesRows(t *testing.T) {
+	src := fake.New("n1")
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	s := New(src, Options{Now: func() time.Time { return now }, Recompute: 30 * time.Second})
+	s.Notify(listed())
+	s.Process()
+	// The fleets are built later than the nodes, so they are due later.
+	now = now.Add(20 * time.Second)
+	sub, _, err := s.Subscribe([]string{ViewFleets, ViewNodes}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Unsubscribe(sub)
+	s.Process()
+	take(t, sub)
+	src.Put(pod("web", "shop", "n1")) // unmarked, as a change of the time is
+	now = now.Add(11 * time.Second)
+	s.Process()
+	var changed []string
+	for _, r := range take(t, sub).rows {
+		changed = append(changed, r.View)
+	}
+	if strings.Join(changed, " ") != "nodes fleets" {
+		t.Errorf("changed: %v", changed)
+	}
+	// With nothing new, neither is sent again.
+	now = now.Add(31 * time.Second)
+	s.Process()
+	if got := take(t, sub).rows; len(got) != 0 {
+		t.Errorf("sent again: %+v", got)
+	}
 }
 
 // freshMembers works every node out, as the fleets did before.
