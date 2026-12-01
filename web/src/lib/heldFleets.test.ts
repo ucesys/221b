@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { saveFleets } from '../api/fleets'
+import { copyFleet, saveFleets } from '../api/fleets'
 import { LiveStore } from '../api/live'
 import type { Fleet, Settings } from '../api/types'
 import { HOLD_MS } from './heldFleets'
+import { setRouteForTests } from './router'
 
 const fleet = (id: string, ...labels: string[]): Fleet => ({ id, name: id, color: 0, labels, taints: [] })
 
@@ -115,5 +116,72 @@ describe('the fleets after a save (owner-23)', () => {
     )
     await expect(saveFleets('local', old)).rejects.toThrow('no')
     expect(shown()).toEqual(saved)
+  })
+
+  // A copy saves the fleets of a cluster that is not open (owner-57).
+  const there = [fleet('gpu', 'pool=gpu')]
+  const copied = { ...fleet('cards', 'gpu=yes') }
+  const copying = () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_: string, init: RequestInit) => new Response(init.method === 'POST' ? JSON.stringify({ fleets: [...there, copied], added: copied }) : (init.body as string))),
+    )
+    return copyFleet('dev', copied, { cluster: 'local', fleet: 'gpu' })
+  }
+
+  it('touches none of the open cluster’s fleets in a save for another', async () => {
+    const was = store.getState().settings
+    await copying()
+    expect(store.getState().settings).toBe(was)
+    await saveFleets('other', saved)
+    expect(store.getState().settings).toBe(was)
+    meta(saved)
+    expect(store.getState().settings?.fleets).toEqual({ local: saved })
+  })
+
+  it('leaves a save of the open cluster’s made just before, and one made meanwhile, as they are', async () => {
+    for (const elsewhere of [copying, () => saveFleets('other', saved)]) {
+      await saveFleets('local', saved)
+      // Put back on purpose by someone, or a stream that is behind: held for now.
+      meta(old)
+      await elsewhere()
+      expect(shown()).toEqual(saved)
+      vi.advanceTimersByTime(HOLD_MS + 10)
+      // What the server last sent shows once the hold ends: the copy did not make the saved list that.
+      expect(shown()).toEqual(old)
+
+      const copy = elsewhere()
+      const save = saveFleets('local', saved)
+      await Promise.all([copy, save])
+      meta(old)
+      expect(shown()).toEqual(saved)
+      vi.advanceTimersByTime(HOLD_MS + 10)
+      expect(shown()).toEqual(old)
+    }
+  })
+
+  it('shows the copy on its own cluster’s page, also where a stream brings the list from before it', async () => {
+    await copying()
+    // The open cluster's streams say nothing of it, and do not end its hold.
+    meta(saved)
+    meta(old)
+    stop()
+    setRouteForTests('#/c/dev/fleets')
+    try {
+      const dev = new LiveStore()
+      const stopDev = dev.start()
+      vi.advanceTimersByTime(50)
+      const send = (type: string, fleets: Fleet[]) =>
+        FakeEventSource.last.send(type, { at: '2026-11-29T16:00:00Z', refreshedAt: null, cluster: null, settings: { refreshSeconds: 5, storage: 'database', fleets: { dev: fleets } }, unscheduled: 0, views: {} })
+      send('snapshot', there)
+      expect(dev.getState().settings?.fleets?.dev).toEqual([...there, copied])
+      // Another person's change is shown at once.
+      send('snapshot', [fleet('theirs', 'a=b')])
+      expect(dev.getState().settings?.fleets?.dev).toEqual([fleet('theirs', 'a=b')])
+      vi.advanceTimersByTime(HOLD_MS * 2)
+      stopDev()
+    } finally {
+      setRouteForTests('')
+    }
   })
 })

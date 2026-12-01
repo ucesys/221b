@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -51,7 +49,12 @@ func (s settingsIn) Save(ctx context.Context, b []byte, version string) (string,
 // where every node is paired. Each has a fleet gpu: a list.
 type twoClusters struct {
 	url   string
+	srv   *httptest.Server
 	ops   *http.Client
+	m     *clusters.Manager
+	audit *lockedBuffer
+	opts  *Options
+	kept  settingsIn
 	store *automation.Store
 	exec  *factsExec
 	set   *settings.Service
@@ -69,17 +72,20 @@ func newTwoClusters(t *testing.T) twoClusters {
 		automation.ProfilesKey: automation.NewProfilesPG(d), automation.VariablesKey: automation.NewVariablesPG(d)}, Rest: &kv.Memory{}}, nil)
 	ssh := &pairedSSH{}
 	ssh.pair("n1", "n2", "cp-1")
-	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
-	srv, ops, m, _, local, store := multiSetupWith(t, "ops@corp.example", nil, func(o *Options) {
+	quiet := quietLog()
+	srv, ops, m, auditOut, local, store := multiSetupWith(t, "ops@corp.example", nil, func(o *Options) {
 		cfg := tb.Default()
 		cfg.SSH.Enabled = true
-		e.set = settings.NewService(ctx, settingsIn{settings.NewPG(d)}, settings.Default, quiet, nil)
+		e.kept = settingsIn{settings.NewPG(d)}
+		e.set = settings.NewService(ctx, e.kept, settings.Default, quiet, nil)
 		o.Settings = e.set
 		o.Watson = watson.New(watson.Options{Audit: o.Audit, Logger: quiet})
 		o.Automation, o.AutomationStore = automation.NewEngine(automation.Options{Store: e.store, Exec: e.exec}), e.store
 		o.Sessions = sessions.New(sessions.Options{Config: cfg, Audit: o.Audit, Logger: quiet})
 		o.SSH = ssh
+		e.opts = o
 	})
+	e.srv, e.m, e.audit = srv, m, auditOut
 	e.url, e.ops = srv.URL+"/api/v1", ops
 	local.restCfg = &rest.Config{Host: other.URL}
 	if err := m.SetLocal(ctx, clusters.Spec{Name: "Here", Env: clusters.EnvOther, Mode: clusters.ModeWrite}, local, store); err != nil {
@@ -118,6 +124,16 @@ func (e twoClusters) send(t *testing.T, method, path, body string) (int, string)
 	t.Helper()
 	r, b := send(t, e.ops, method, e.url+path, body)
 	return r.StatusCode, b
+}
+
+// readOnly makes a connection one that changes nothing.
+func (e twoClusters) readOnly(t *testing.T, cluster string) {
+	t.Helper()
+	sum, _ := e.m.Summary(cluster)
+	draft, _ := json.Marshal(map[string]any{"name": sum.Name, "env": sum.Env, "server": sum.Server, "ca": "system", "auth": "token", "mode": "read", "rowVersion": sum.EditVersion})
+	if code, b := e.send(t, http.MethodPut, "/clusters/"+cluster, string(draft)); code != http.StatusOK {
+		t.Fatalf("making %s read-only: %d %s", cluster, code, b)
+	}
 }
 
 // run starts the script on a cluster's fleet with the profile root.

@@ -211,6 +211,23 @@ func Validate(list []Fleet) error {
 	return nil
 }
 
+var notInID = regexp.MustCompile(`[^a-z0-9]+`)
+
+// NewID makes a fleet's id from its name, as the browser does for a new
+// fleet (newId in lib/fleets.ts): the first that is not taken.
+func NewID(name string, taken func(id string) bool) string {
+	base := strings.Trim(notInID.ReplaceAllString(strings.ToLower(name), "-"), "-")
+	base = strings.TrimRight(base[:min(len(base), 40)], "-")
+	if base == "" {
+		base = "fleet"
+	}
+	id := base
+	for i := 2; taken(id); i++ {
+		id = fmt.Sprintf("%s-%d", base, i)
+	}
+	return id
+}
+
 // Clean trims names and descriptions and drops duplicate requirements.
 func Clean(list []Fleet) []Fleet {
 	out := make([]Fleet, 0, len(list))

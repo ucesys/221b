@@ -716,6 +716,32 @@ func (s *Service) UpdateFleets(ctx context.Context, cluster string, list []fleet
 	})
 }
 
+// AddFleet adds a fleet to a cluster's as they are when it is saved, and
+// changes none of them (owner-57): one saved meanwhile stays, and a name
+// that one of them has is refused. newID makes its id from its name; there
+// says which ids they have. It may be called more than once.
+func (s *Service) AddFleet(ctx context.Context, cluster string, f fleets.Fleet, newID func(name string, there func(id string) bool) string) (State, fleets.Fleet, error) {
+	st, err := s.change(ctx, func(cur *Settings) error {
+		was := cur.Fleets[cluster]
+		f = fleets.Clean([]fleets.Fleet{f})[0]
+		f.ID = newID(f.Name, func(id string) bool {
+			return slices.ContainsFunc(was, func(x fleets.Fleet) bool { return x.ID == id })
+		})
+		list := append(slices.Clone(was), f)
+		if err := fleets.Validate(list); err != nil {
+			return &InvalidError{err}
+		}
+		all := maps.Clone(cur.Fleets)
+		if all == nil {
+			all = map[string][]fleets.Fleet{}
+		}
+		all[cluster] = list
+		cur.Fleets = all
+		return nil
+	})
+	return st, f, err
+}
+
 // saveAttempts bounds the retries of a change that keeps meeting another
 // replica's saves.
 const saveAttempts = 5

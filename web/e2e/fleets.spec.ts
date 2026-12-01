@@ -450,3 +450,88 @@ test("the editor's Add new and Remove from nodes change the fleet's nodes throug
     await n.cleanup()
   }
 })
+
+// As the other axe checks: WCAG's rules, not axe's own best practices.
+const WCAG = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']
+
+test('a fleet is copied to another cluster, as a fleet of its own, with the keyboard (owner-57)', async ({ page, request, browserName, browser }) => {
+  const other = await cluster.other()
+  const id = `${browserName}-fleet-copy`
+  await request.delete(`/api/v1/clusters/${id}`, { headers: SAME })
+  const added = await request.post('/api/v1/clusters', {
+    data: { name: id, env: 'staging', description: 'Fleet copy test', server: other.server, ca: other.ca, caPem: other.caPem, auth: 'token', token: other.token, mode: 'read' },
+    headers: SAME,
+  })
+  expect(added.status(), await added.text()).toBe(201)
+  const of = async (c: string) => ((await (await request.get(`/api/v1/clusters/${c}/snapshot?views=nodes`)).json()) as { settings: { fleets?: Record<string, Fleet[]> } }).settings.fleets?.[c] ?? []
+  const set = async (list: Fleet[]) => expect((await request.put(`/api/v1/clusters/${id}/fleets`, { data: { fleets: list }, headers: SAME })).status()).toBe(200)
+  try {
+    await expect.poll(async () => ((await (await request.get(`/api/v1/clusters/${id}/snapshot?views=nodes`)).json()) as { cluster: { synced: boolean } | null }).cluster?.synced, { timeout: 30_000 }).toBe(true)
+    const source: Fleet = { id: 'e2e-copied', name: 'Copied', color: 2, desc: 'copied by a test', labels: ['kubernetes.io/os=linux'], taints: [], deploy: 'e2e=copied' }
+    expect(await putFleets(page, [source])).toBe(200)
+    await set([{ id: 'theirs', name: 'copied', color: 0, labels: ['kubernetes.io/os=linux'], taints: [] }])
+
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await row(page, source.id).getByTestId('fleet-pick').click()
+    await page.getByTestId('fleet-header-copy').focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('dialog', { name: 'Copy “Copied” to another cluster' })).toBeVisible()
+    await expect(page.getByTestId('fleet-copy-to')).toBeFocused()
+    expect((await new AxeBuilder({ page }).include('[data-testid=fleet-copy-drawer]').withTags(WCAG).analyze()).violations).toEqual([])
+    await page.getByTestId('fleet-copy-to').selectOption({ value: id })
+    await page.getByTestId('fleet-copy-next').press('Enter')
+
+    const editor = page.getByTestId('fleet-editor')
+    await expect(editor).toHaveAttribute('aria-label', new RegExp(`^Copied, a copy of “Copied” from .+ to ${id}$`))
+    await expect(page.getByTestId('fleet-name')).toBeFocused()
+    await expect(page.getByTestId('fleet-preview')).toHaveText(`${other.nodes} ${other.nodes === 1 ? 'node matches' : 'nodes match'} today`)
+    await expect(page.getByTestId('fleet-copy-checks')).toContainText('the deploy label e2e=copied')
+    await expect(page.getByTestId('fleet-copy-checks')).toContainText('in the fleet “copied” too')
+    await expect(page.getByTestId('fleet-copy-name')).toContainText('Give the copy another name')
+    expect((await new AxeBuilder({ page }).include('[data-testid=fleet-editor]').withTags(WCAG).analyze()).violations).toEqual([])
+    // Nothing runs past the drawer or the window.
+    expect(await editor.evaluate((e) => [...e.querySelectorAll('*')].filter((x) => x.getBoundingClientRect().right > window.innerWidth + 0.5).length)).toBe(0)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
+
+    // Nothing is saved yet, and not while the name is another fleet's there.
+    await page.getByTestId('fleet-save').press('Enter')
+    await expect(page.getByTestId('fleet-error')).toContainText('Another fleet is already called “Copied”')
+    expect((await of(id)).map((f) => f.id)).toEqual(['theirs'])
+    await page.getByTestId('fleet-name').fill('From here')
+    // Another fleet is saved there meanwhile: it stays.
+    await set([...(await of(id)), { id: 'meanwhile', name: 'Meanwhile', color: 1, labels: ['a=b'], taints: [] }])
+    await page.getByTestId('fleet-save').press('Enter')
+    await expect(editor).toHaveCount(0)
+    const there = await of(id)
+    expect(there.map((f) => f.id)).toEqual(['theirs', 'meanwhile', 'from-here'])
+    expect(there[2]).toMatchObject({ name: 'From here', color: 2, desc: source.desc, labels: source.labels, taints: [], deploy: source.deploy })
+    await expect.poll(async () => (await cluster.auditLog()).some((r) => r.action === 'fleets.update' && r.cluster === id && JSON.stringify(r).includes('copied from the fleet')), { timeout: 15_000 }).toBe(true)
+
+    // The one it is of is as it was, and neither follows the other.
+    await expect(row(page, source.id).getByTestId('fleet-pick')).toBeVisible()
+    expect(await of('local')).toEqual([source])
+    expect(await putFleets(page, [])).toBe(200)
+    expect((await of(id)).map((f) => f.id)).toEqual(['theirs', 'meanwhile', 'from-here'])
+    await page.goto(`/#/c/${id}/fleets`)
+    await expect(row(page, 'from-here')).toBeVisible()
+
+    // A Viewer is not offered it, and the server refuses it.
+    const viewer = await signInAs(browser, E2E_VIEWER)
+    try {
+      await viewer.goto(`/#/c/${id}/fleets?fleet=from-here`)
+      await expect(viewer.getByTestId('fleet-list')).toBeVisible()
+      await expect(viewer.getByTestId('fleet-header-copy')).toHaveCount(0)
+      const status = await viewer.evaluate(
+        async (body) => (await fetch('/api/v1/fleets/copy', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body })).status,
+        JSON.stringify({ fleet: source, from: { cluster: id, fleet: 'From here' } }),
+      )
+      expect(status).toBe(403)
+    } finally {
+      await viewer.close()
+    }
+  } finally {
+    // A removed connection's fleets stay.
+    await request.put(`/api/v1/clusters/${id}/fleets`, { data: { fleets: [] }, headers: SAME })
+    await request.delete(`/api/v1/clusters/${id}`, { headers: SAME })
+  }
+})

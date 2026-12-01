@@ -3,6 +3,7 @@ import { saveFleets } from '../api/fleets'
 import type { Fleet, FleetRow, Me, NodeRow } from '../api/types'
 import { fleetOf, reservedGroups, reservedLine } from '../lib/fleets'
 import { href } from '../lib/router'
+import { FleetCopy } from './FleetCopy'
 import { FleetEditor, type EditorSeed } from './FleetEditor'
 import { PlusIcon } from './Icons'
 
@@ -43,6 +44,8 @@ export function NodeFleets({ cluster, fleets, defs, nodes, sel, onSel, loaded, m
   const heldBy = (members: string[]) => reservedLine(reservedGroups(members, byName))
   const admin = me?.admin ?? true
   const [editor, setEditor] = useState<EditorSeed | null>(null)
+  // The fleet being copied, with the cluster it is of, whatever cluster is opened meanwhile.
+  const [copying, setCopying] = useState<{ fleet: Fleet; from: string } | null>(null)
   const none = fleets.find((r) => r.kind === 'none')
   const list = fleets.filter((r) => r.kind === 'fleet').sort((a, b) => a.order - b.order)
   const pick = (f: FleetRow, checked: boolean) => onSel(checked ? sel.filter((s) => s !== f.id) : [...sel.filter((s) => s !== 'none'), f.id!])
@@ -159,8 +162,13 @@ export function NodeFleets({ cluster, fleets, defs, nodes, sel, onSel, loaded, m
             setEditor(null)
             onSel(undefined)
           }}
+          onCopy={(f) => {
+            setEditor(null)
+            setCopying({ fleet: f, from: cluster })
+          }}
         />
       )}
+      {copying && admin && <FleetCopy fleet={copying.fleet} from={copying.from} onClose={() => setCopying(null)} onToast={onToast} />}
     </aside>
   )
 }

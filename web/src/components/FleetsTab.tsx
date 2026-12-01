@@ -11,6 +11,7 @@ import { CopyName } from './CopyName'
 import { usePref } from '../lib/prefs'
 import { csvText, type ExportFormat } from '../lib/table'
 import { download, xlsxBytes, type Cell } from '../lib/xlsx'
+import { FleetCopy } from './FleetCopy'
 import { FleetEditor, type EditorSeed } from './FleetEditor'
 import { PickBox, usePickedNodes } from './NodePicks'
 import { PickedBar } from './PickedBar'
@@ -97,6 +98,8 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
     setSortNow(s)
   }
   const [editor, setEditor] = useState<EditorSeed | null>(null)
+  // The fleet being copied, with the cluster it is of, whatever cluster is opened meanwhile.
+  const [copying, setCopying] = useState<{ fleet: Fleet; from: string } | null>(null)
   // Nodes picked for a fleet change (asked after 0.7.1).
   const { picks, pickedRows, pickSet, setPicks, togglePick: togglePickNode } = usePickedNodes(route.cluster, nodes)
 
@@ -424,9 +427,14 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
               )}
               <span style={{ flex: '1 1 auto' }} />
               {admin && (
-                <button className="rk-btn" onClick={() => setEditor({ fleet: fleetOf(one) })}>
-                  Edit fleet
-                </button>
+                <>
+                  <button className="rk-btn" onClick={() => setEditor({ fleet: fleetOf(one) })}>
+                    Edit fleet
+                  </button>
+                  <button className="rk-btn" onClick={() => setCopying({ fleet: oneDef ?? fleetOf(one), from: route.cluster })} data-testid="fleet-header-copy">
+                    Copy to another cluster…
+                  </button>
+                </>
               )}
               {one.members.length > 0 && one.by !== 'nodes' && (
                 <>
@@ -911,8 +919,13 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
             await removeFleet(f)
             setEditor(null)
           }}
+          onCopy={(f) => {
+            setEditor(null)
+            setCopying({ fleet: f, from: route.cluster })
+          }}
         />
       )}
+      {copying && admin && <FleetCopy fleet={copying.fleet} from={copying.from} onClose={() => setCopying(null)} onToast={onToast} />}
     </>
   )
 }

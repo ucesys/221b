@@ -190,6 +190,30 @@ export function newId(name: string, fleets: Fleet[]): string {
   return id
 }
 
+/**
+ * What to know of a fleet before it is saved on a cluster it was copied to
+ * (owner-57): the labels and taints no node there has, the nodes that lack
+ * its deploy label, and the fleets there that have nodes of it too.
+ */
+export function copyChecks(f: Pick<Fleet, 'labels' | 'taints' | 'kind' | 'nodes' | 'deploy'>, nodes: NodeRow[], fleets: Fleet[]): string[] {
+  const names = (ns: NodeRow[]) => listText(ns.length > 6 ? [...ns.slice(0, 6).map((n) => n.name), `${ns.length - 6} more`] : ns.map((n) => n.name))
+  const members = isList(f) || f.labels.length + f.taints.length ? nodes.filter((n) => !(isHost(n) && !isList(f)) && has(f, n)) : []
+  const out: string[] = []
+  for (const r of reqsOf(f)) {
+    const alone = r.kind === 'l' ? { labels: [r.id], taints: [] } : { labels: [], taints: [r.id] }
+    if (!nodes.some((n) => has(alone, n))) out.push(`No node there has the ${r.kind === 'l' ? `label ${r.text}` : `taint ${r.id}`}.`)
+  }
+  if (f.deploy?.trim()) {
+    const without = members.filter((n) => !has({ labels: [f.deploy!.trim()], taints: [] }, n))
+    if (without.length) out.push(`${names(without)} ${without.length === 1 ? 'lacks' : 'lack'} the deploy label ${f.deploy.trim()}.`)
+  }
+  for (const g of fleets) {
+    const both = members.filter((n) => !(isHost(n) && !isList(g)) && has(g, n))
+    if (both.length) out.push(`${names(both)} ${both.length === 1 ? 'is' : 'are'} in the fleet “${g.name}” too.`)
+  }
+  return out
+}
+
 /** Reads a typed requirement: key=value for a label, key=value:Effect for a taint. */
 export function parseReq(s: string): { label?: string; taint?: string; error?: string } {
   const m = /^([^=:\s]+)(?:=([^:\s]*))?(?::(\w+))?$/.exec(s.trim())

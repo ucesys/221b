@@ -1,4 +1,5 @@
 import type { Fleet, Settings } from '../api/types'
+import { currentRoute } from './router'
 
 /**
  * A save of a cluster's fleets replaces them all, from the list the page
@@ -8,6 +9,11 @@ import type { Fleet, Settings } from '../api/types'
  * save (owner-23). So once a save is answered, the page shows the answer,
  * and for HOLD_MS takes a list from before the save for the saved one.
  * Any other list is another person's change, and is shown at once.
+ *
+ * A copy saves the fleets of a cluster that is not open (owner-57). What
+ * it holds waits for that cluster's page: a stream has its own cluster's
+ * fleets alone, so it says nothing of the copy's, and the copy changes
+ * neither what it shows nor what it last got.
  */
 export const HOLD_MS = 10_000
 
@@ -40,11 +46,22 @@ function keyOf(list: Fleet[] | undefined): string {
   return JSON.stringify((list ?? []).map((f) => Object.entries(f).sort(([a], [b]) => (a < b ? -1 : 1))))
 }
 
-/** A save of a cluster's fleets starts; the returned function takes the server's answer. */
-export function savingFleets(cluster: string): (saved: Fleet[]) => void {
+/** Whether settings say what fleets a cluster has: they have one cluster's alone, and leave out an empty list. */
+function says(settings: Settings | null, cluster: string): boolean {
+  if (!settings) return false
+  const of = Object.keys(settings.fleets ?? {})
+  return of.length ? of.includes(cluster) : cluster === currentRoute().cluster
+}
+
+/**
+ * A save of a cluster's fleets starts; the returned function takes the
+ * server's answer, and the list the save was made over where that is known.
+ */
+export function savingFleets(cluster: string): (saved: Fleet[], over?: Fleet[]) => void {
   const before = new Set<string>()
-  for (const s of streams) before.add(keyOf(s.served()?.fleets?.[cluster]))
-  return (saved) => {
+  for (const s of streams) if (says(s.served(), cluster)) before.add(keyOf(s.served()?.fleets?.[cluster]))
+  return (saved, over) => {
+    if (over) before.add(keyOf(over))
     const was = held.get(cluster)
     if (was && Date.now() < was.until) {
       for (const k of was.before) before.add(k)
@@ -52,7 +69,7 @@ export function savingFleets(cluster: string): (saved: Fleet[]) => void {
     }
     before.delete(keyOf(saved))
     held.set(cluster, { saved, before, until: Date.now() + HOLD_MS })
-    for (const s of streams) s.show(true)
+    for (const s of streams) if (says(s.served(), cluster)) s.show(true)
     // Then what the server last sent shows, whatever it is.
     setTimeout(() => {
       for (const s of streams) s.show(false)
@@ -67,6 +84,7 @@ export function withHeldFleets(settings: Settings | null): Settings | null {
   for (const [cluster, h] of held) {
     const key = keyOf(settings.fleets?.[cluster])
     if (Date.now() >= h.until) held.delete(cluster)
+    else if (!says(settings, cluster)) continue
     else if (h.before.has(key)) out = { ...out, fleets: { ...out.fleets, [cluster]: h.saved } }
     else if (key !== keyOf(h.saved)) held.delete(cluster)
   }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Fleet, NodeRow } from '../api/types'
-import { fixCommand, has, isHost, labelText, listText, missing, newId, nextColor, nodeChange, reqsOf, rowsOf, suggestions, withLabel, splitLabel, type NodeChange } from '../lib/fleets'
+import { copyChecks, fixCommand, has, isHost, labelText, listText, missing, newId, nextColor, nodeChange, reqsOf, rowsOf, suggestions, withLabel, splitLabel, type NodeChange } from '../lib/fleets'
 import { nWord } from '../lib/format'
 import { CopyIcon, SearchIcon } from './Icons'
 import { deployProblem, FleetDrawer, FleetFields } from './FleetDrawer'
@@ -18,6 +18,11 @@ export interface EditorSeed {
   /** A new list of nodes, rather than labels and taints. */
   kind?: 'nodes'
   nodes?: string[]
+  desc?: string
+  deploy?: string
+  color?: number
+  /** A copy of another cluster's fleet (owner-57): the fleet's name, and the clusters' it is of and goes to. The fleets and nodes given are those of the one it goes to. */
+  copy?: { fleet: string; from: string; to: string }
 }
 
 interface Props {
@@ -28,6 +33,8 @@ interface Props {
   onClose: () => void
   onSave: (f: Fleet, isNew: boolean) => Promise<void>
   onDelete: (f: Fleet) => Promise<void>
+  /** Copies the saved fleet to another cluster (owner-57); none where there is no other. */
+  onCopy?: (f: Fleet) => void
   /** How the Tools' Collect facts went. */
   onToast?: (msg: string) => void
 }
@@ -98,12 +105,13 @@ function NodeList({ nodes, listed, onChange }: { nodes: NodeRow[]; listed: strin
 }
 
 /** The fleet editor (P4-01): name, description and colour, the labels and taints, and a live preview of the nodes it takes; or, for a list, its nodes. */
-export function FleetEditor({ seed, fleets, nodes, onClose, onSave, onDelete, onToast }: Props) {
+export function FleetEditor({ seed, fleets, nodes, onClose, onSave, onDelete, onCopy, onToast }: Props) {
   const orig = seed.fleet
+  const copyOf = seed.copy
   const [name, setName] = useState(orig?.name ?? seed.name ?? '')
-  const [desc, setDesc] = useState(orig?.desc ?? '')
-  const [deploy, setDeploy] = useState(orig?.deploy ?? '')
-  const [color, setColor] = useState(orig?.color ?? nextColor(fleets))
+  const [desc, setDesc] = useState(orig?.desc ?? seed.desc ?? '')
+  const [deploy, setDeploy] = useState(orig?.deploy ?? seed.deploy ?? '')
+  const [color, setColor] = useState(orig?.color ?? seed.color ?? nextColor(fleets))
   const [labels, setLabels] = useState<string[]>(orig?.labels ?? seed.labels ?? [])
   const [taints, setTaints] = useState<string[]>(orig?.taints ?? seed.taints ?? [])
   const [kind, setKind] = useState<'' | 'nodes'>(orig ? (orig.kind ?? '') : (seed.kind ?? ''))
@@ -286,12 +294,17 @@ export function FleetEditor({ seed, fleets, nodes, onClose, onSave, onDelete, on
     )
   }
 
+  // A copy labels no node: Watson here is the open cluster's, not the one it goes to.
+  const copyOff = copyOf && `A copy changes no node. Once it is saved, open ${copyOf.to} to change the nodes there`
+  const sameName = copyOf && fleets.some((f) => f.name.trim().toLowerCase() === name.trim().toLowerCase())
+  const checks = useMemo(() => (copyOf ? copyChecks({ labels, taints, kind: kind || undefined, nodes: listed, deploy }, nodes, fleets) : []), [copyOf, labels, taints, kind, listed, deploy, nodes, fleets])
+
   const matchText = !reqCount ? 'Pick a label or taint to see which nodes match.' : members.length ? `${members.length} ${members.length === 1 ? 'node matches' : 'nodes match'} today` : 'No node has all of these yet'
 
   const footer = (
     <>
       <button className="rk-btn" data-on="true" onClick={() => void save()} disabled={busy} style={{ height: 34, padding: '0 16px' }} data-testid="fleet-save">
-        {orig ? 'Save changes' : 'Create fleet'}
+        {orig ? 'Save changes' : copyOf ? `Save on ${copyOf.to}` : 'Create fleet'}
       </button>
       <button className="rk-btn" onClick={onClose} style={{ height: 34 }}>
         Cancel
@@ -302,6 +315,11 @@ export function FleetEditor({ seed, fleets, nodes, onClose, onSave, onDelete, on
         </span>
       )}
       <span style={{ flex: '1 1 auto' }} />
+      {orig && onCopy && (
+        <button className="rk-btn" onClick={() => onCopy(orig)} disabled={busy} title="Makes a new fleet like the saved one on another cluster" style={{ height: 34 }} data-testid="fleet-copy">
+          Copy to another cluster…
+        </button>
+      )}
       {orig && (
         <button className="rk-btn" onClick={() => void del()} disabled={busy} title="Removes the fleet from this console; nodes keep their labels and taints" style={{ height: 34, color: 'var(--err)' }} data-testid="fleet-delete">
           {confirmDel ? 'Click again to delete' : 'Delete fleet'}
@@ -312,9 +330,9 @@ export function FleetEditor({ seed, fleets, nodes, onClose, onSave, onDelete, on
 
   return (
     <FleetDrawer
-      kindLine={orig ? 'Edit fleet' : 'New fleet'}
+      kindLine={orig ? 'Edit fleet' : copyOf ? `Copy of “${copyOf.fleet}”, from ${copyOf.from} to ${copyOf.to}` : 'New fleet'}
       title={title}
-      label={title}
+      label={copyOf ? `${title}, a copy of “${copyOf.fleet}” from ${copyOf.from} to ${copyOf.to}` : title}
       testId="fleet-editor"
       closeLabel="Close the fleet editor"
       closeRef={closeRef}
@@ -322,6 +340,21 @@ export function FleetEditor({ seed, fleets, nodes, onClose, onSave, onDelete, on
       footer={footer}
       onClose={onClose}
     >
+      {copyOf && (
+        <div className="rk-callout" data-tone="info" style={{ margin: 0, fontSize: 12.5, display: 'flex', flexDirection: 'column', gap: 6 }} data-testid="fleet-copy-about">
+          <span>
+            A new fleet on <b>{copyOf.to}</b>, apart from “{copyOf.fleet}” on {copyOf.from}: a later change of one never touches the other. Nothing is saved before Save, and no node changes.
+          </span>
+          <span>
+            Its privilege ceiling is nobody. Not copied: variables and their values, the reboot time, run profiles’ limits, applications and history{kind === 'nodes' ? `, and the hosts of the list: pick hosts of ${copyOf.to} below` : ''}.
+          </span>
+        </div>
+      )}
+      {sameName && (
+        <p className="rk-callout" data-tone="warn" role="status" style={{ margin: 0, fontSize: 12.5 }} data-testid="fleet-copy-name">
+          {copyOf!.to} has a fleet called “{name.trim()}” already, which stays as it is. Give the copy another name.
+        </p>
+      )}
       <FleetFields
         testPrefix="fleet"
         name={name}
@@ -338,7 +371,7 @@ export function FleetEditor({ seed, fleets, nodes, onClose, onSave, onDelete, on
         color={color}
         onColor={setColor}
       >
-        {!orig && (
+        {!orig && !copyOf && (
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
             <span style={{ fontSize: 12, color: 'var(--fg3)', marginRight: 4 }}>Nodes join</span>
             <div className="rk-seg" role="group" aria-label="How nodes join the fleet">
@@ -356,19 +389,21 @@ export function FleetEditor({ seed, fleets, nodes, onClose, onSave, onDelete, on
       {kind === 'nodes' ? (
         <>
           <NodeList nodes={nodes} listed={listed} onChange={setListed} />
-          <section className="rk-card" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }} aria-label="Labels and taints on these nodes" data-testid="fleet-listnodes-change">
-            <h3 className="rk-h">Labels and taints on these nodes</h3>
-            <p className="rk-fhint" style={{ margin: 0 }}>
-              Add new puts a label or taint on every node on the list, in Kubernetes, through Watson. The list itself does not change.
-            </p>
-            {pending && pending.how !== 'filter' && confirmBox}
-            <ReqInput kind="any" all={[...labelSugg, ...taintSugg]} taken={[]} onAddNew={(id, k) => ask('add', k, id)} addOff={fleetNodes.length ? undefined : 'No node on the list is in the cluster'} testId="fleet-listnodes" />
-            {sent && (
-              <p className="rk-fhint" style={{ margin: 0 }} role="status" data-testid="fleet-sent">
-                {sent}
+          {!copyOf && (
+            <section className="rk-card" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }} aria-label="Labels and taints on these nodes" data-testid="fleet-listnodes-change">
+              <h3 className="rk-h">Labels and taints on these nodes</h3>
+              <p className="rk-fhint" style={{ margin: 0 }}>
+                Add new puts a label or taint on every node on the list, in Kubernetes, through Watson. The list itself does not change.
               </p>
-            )}
-          </section>
+              {pending && pending.how !== 'filter' && confirmBox}
+              <ReqInput kind="any" all={[...labelSugg, ...taintSugg]} taken={[]} onAddNew={(id, k) => ask('add', k, id)} addOff={fleetNodes.length ? undefined : 'No node on the list is in the cluster'} testId="fleet-listnodes" />
+              {sent && (
+                <p className="rk-fhint" style={{ margin: 0 }} role="status" data-testid="fleet-sent">
+                  {sent}
+                </p>
+              )}
+            </section>
+          )}
         </>
       ) : (
         <>
@@ -383,8 +418,8 @@ export function FleetEditor({ seed, fleets, nodes, onClose, onSave, onDelete, on
                 onPick={(id, kk) => addToFilter(kk, id)}
                 onAddNew={(id, kk) => ask('add', kk, id)}
                 onRemove={(r, how) => ask(how === 'filter' ? 'filter' : 'remove', r.kind, r.id)}
-                nodesOff={(r) => nodeChange('remove', r.kind, r.id, fleetId, members, rows).refused}
-                addOff={members.length ? undefined : reqCount ? 'No node has all of the fleet’s labels and taints yet' : 'The fleet has no nodes yet: pick a label or taint first'}
+                nodesOff={(r) => copyOff ?? nodeChange('remove', r.kind, r.id, fleetId, members, rows).refused}
+                addOff={copyOff ? copyOff : members.length ? undefined : reqCount ? 'No node has all of the fleet’s labels and taints yet' : 'The fleet has no nodes yet: pick a label or taint first'}
                 confirm={pending?.kind === k ? confirmBox : undefined}
               />
             ))}
@@ -427,10 +462,12 @@ export function FleetEditor({ seed, fleets, nodes, onClose, onSave, onDelete, on
                         Missing {m.text}
                         {m.kind === 'l' && m.conflict !== null ? ` (its ${m.key} is ${m.conflict || '""'})` : ''}
                       </span>
-                      <button className="rk-btn" onClick={() => copy(cmd)} title={`${cmd}\nCopies the command; the console does not change the cluster.`}>
-                        <CopyIcon />
-                        {copied === cmd ? 'Copied' : 'Copy the command'}
-                      </button>
+                      {!copyOf && (
+                        <button className="rk-btn" onClick={() => copy(cmd)} title={`${cmd}\nCopies the command; the console does not change the cluster.`}>
+                          <CopyIcon />
+                          {copied === cmd ? 'Copied' : 'Copy the command'}
+                        </button>
+                      )}
                     </div>
                   )
                 })}
@@ -438,6 +475,16 @@ export function FleetEditor({ seed, fleets, nodes, onClose, onSave, onDelete, on
             )}
           </section>
         </>
+      )}
+      {checks.length > 0 && (
+        <section className="rk-card" style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 6 }} aria-label={`Checks on ${copyOf!.to}`} data-testid="fleet-copy-checks">
+          <h3 className="rk-h">Checks on {copyOf!.to}</h3>
+          <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, color: 'var(--fg2)' }}>
+            {checks.map((c) => (
+              <li key={c}>{c}</li>
+            ))}
+          </ul>
+        </section>
       )}
     </FleetDrawer>
   )

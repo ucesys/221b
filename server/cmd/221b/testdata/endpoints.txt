@@ -152,6 +152,7 @@ own	POST /api/v1/credentials
 own	POST /api/v1/credentials/migration/dismiss
 own	POST /api/v1/credentials/{id}/test
 own	POST /api/v1/credentials/{id}/trust
+own	POST /api/v1/fleets/copy
 own	POST /api/v1/helm-repositories/migration/dismiss
 own	POST /api/v1/helm-repositories/test
 reads	POST /api/v1/helm-repositories/versions

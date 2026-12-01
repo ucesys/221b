@@ -104,6 +104,8 @@ type Settings interface {
 	Update(ctx context.Context, s settings.Settings) (settings.State, error)
 	// UpdateFleets replaces a cluster's fleets (P4-01).
 	UpdateFleets(ctx context.Context, cluster string, list []fleets.Fleet) (settings.State, error)
+	// AddFleet adds one to a cluster's fleets as they are (owner-57).
+	AddFleet(ctx context.Context, cluster string, f fleets.Fleet, newID func(name string, there func(id string) bool) string) (settings.State, fleets.Fleet, error)
 	// UpdateAcks changes a cluster's acknowledged alerts.
 	UpdateAcks(ctx context.Context, cluster string, change func([]acks.Ack) []acks.Ack) (settings.State, error)
 	// UpdateSherlock replaces Sherlock's settings (P5-05).
@@ -535,6 +537,8 @@ func New(o Options) *Server {
 		s.handle("POST /api/v1/alerts/ack", "alert-ack", s.postAck)
 		s.handle("POST /api/v1/clusters/{cluster}/alerts/ack", "alert-ack", s.postAck)
 		s.handle("PUT /api/v1/clusters/{cluster}/fleets", "fleets-update", s.putFleets)
+		s.handle("POST /api/v1/fleets/copy", "fleets-copy", s.postFleetCopy)
+		s.handle("POST /api/v1/clusters/{cluster}/fleets/copy", "fleets-copy", s.postFleetCopy)
 	}
 	if o.Sherlock != nil && o.Settings != nil {
 		for _, base := range []string{"/api/v1/", "/api/v1/clusters/{cluster}/"} {
