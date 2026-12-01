@@ -23,7 +23,7 @@ import { Drawer } from '../Drawer'
 import { errText, Tag } from './parts'
 import { EmptyRow, MycroftPage, MycroftTable } from './MycroftPage'
 import { keepPage, usePagedRows } from '../../lib/usePager'
-import { PagedFoot } from '../Paged'
+import { Paged, PagedFoot } from '../Paged'
 
 /** The list's address, where a closed drawer goes back to. */
 const LIST = '#/aiops/mycroft/fixes'
@@ -505,19 +505,23 @@ function FixDrawer({ f, may, onClose, onChanged, onToast }: { f: Fix; may: boole
         {(f.cases ?? []).length === 0 ? (
           <span className="tb-hint">No case yet.</span>
         ) : (
-          <ol className="cs-msgs">
-            {f.cases!.map((s, i) => (
-              <li key={s.case + i} className="cs-msg" data-testid="fix-seen-case">
-                <span className="cs-meta">
-                  <a className="rk-link rk-mono" href={caseHref(s.case)}>
-                    {s.case}
-                  </a>
-                  {s.cluster ? ` · ${s.cluster}` : ''} · {fmtTs(s.at)}
-                  {s.by ? ` · ${s.by}` : ''}
-                </span>
-              </li>
-            ))}
-          </ol>
+          <Paged label="Seen in" rows={f.cases!} pageKeys={null} own filters={f.id}>
+            {(cases) => (
+              <ol className="cs-msgs">
+                {cases.map((s, i) => (
+                  <li key={s.case + i} className="cs-msg" data-testid="fix-seen-case">
+                    <span className="cs-meta">
+                      <a className="rk-link rk-mono" href={caseHref(s.case)}>
+                        {s.case}
+                      </a>
+                      {s.cluster ? ` · ${s.cluster}` : ''} · {fmtTs(s.at)}
+                      {s.by ? ` · ${s.by}` : ''}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </Paged>
         )}
       </div>
       <FixPages id={f.id} />

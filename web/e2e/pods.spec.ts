@@ -1,6 +1,7 @@
 // The Pods tab and the pod details, as P2-03, P2-04 and P2-09 describe them.
 import { readFileSync } from 'node:fs'
 import type { Page } from '@playwright/test'
+import { addNodes, manyName } from './many'
 import { expect, test } from './test'
 import type { PodRow } from '../src/api/types'
 import { allNodesReady, cluster, consoleNode, healthyWorkers, inKind, kubectlYAML, podCrashing, podRows, snapshot, stableYAML } from './cluster'
@@ -361,5 +362,39 @@ test.describe('on a phone', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
   })
 })
+
+// check-26: the list beside the table is paged where it is long, and its page stays as a box is ticked.
+for (const width of [1280, 390])
+  test(`the nodes to filter by are paged, and stay where they are as one is ticked, at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 })
+    await addNodes(page, 120)
+    await open(page)
+    const aside = page.getByRole('complementary', { name: 'Pod filters' })
+    const pager = aside.getByRole('navigation', { name: 'Nodes: pages' })
+    await expect(page.getByTestId('node-list').locator('.rk-frow')).toHaveCount(50)
+    await pager.getByTestId('pager-last').click()
+    const range = await pager.getByTestId('pager-range').textContent()
+    const box = page
+      .getByTestId('node-list')
+      .locator('.rk-frow', { hasText: manyName(119) })
+      .getByRole('checkbox')
+    await box.uncheck()
+    await expect(page).toHaveURL(/node=/)
+    await expect(pager.getByTestId('pager-range')).toHaveText(range!)
+    await expect(box).not.toBeChecked()
+    // Select all is for every page, and says so.
+    const all = aside.locator('label', { hasText: 'Select all' }).first()
+    expect(await all.getAttribute('title')).toMatch(/^All 1\d\d, on every page$/)
+    await all.getByRole('checkbox').check()
+    await expect(page).not.toHaveURL(/node=/)
+    await expect(box).toBeChecked()
+    // The pager fits in the list, and the page in the window.
+    const inside = (await aside.boundingBox())!
+    const nav = (await pager.boundingBox())!
+    expect(nav.x).toBeGreaterThanOrEqual(inside.x)
+    const size = (await pager.getByTestId('pager-size').boundingBox())!
+    expect(size.x + size.width).toBeLessThanOrEqual(inside.x + inside.width)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
+  })
 
 export type { PodRow }

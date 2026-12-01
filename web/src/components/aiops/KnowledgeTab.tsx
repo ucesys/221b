@@ -25,13 +25,14 @@
 // A wiki of hundreds of pages (Phase 12.1, KN-36): the page list filters
 // as it is typed, by title or path, sorts by title or by last update,
 // shows the stale pages alone, and groups the pages by kind in groups
-// that fold, each showing its first PAGE_ROWS pages until asked for all.
+// that fold, each a page at a time, as a table.
 // The full-text search of the pages, the sources and the records is the
 // one at the top of Mycroft (MycroftSearch.tsx, KN-35). A wiki kept in
 // the database store says when that store is nearly full (KN-37).
 import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
 import { CallError } from '../../api/call'
 import { Loading } from '../Loading'
+import { Paged } from '../Paged'
 import { fetchDrafts, fetchPage, fetchPages, fetchWiki, pageHref, wikiHref, type DraftRun, type PageView as PageData, type WikiPage, type WikiState } from '../../api/knowledge'
 import { fmtTs } from '../../lib/format'
 import { unread } from '../../lib/loading'
@@ -62,8 +63,7 @@ const KIND_LABEL: Record<string, string> = {
   exception: 'Exceptions (old pages)',
 }
 
-/** How many pages a kind's group shows until asked for all of them. */
-export const PAGE_ROWS = 50
+const NO_RUNS: DraftRun[] = []
 
 /** Up to this many pages, every group starts unfolded. */
 export const UNFOLDED_PAGES = 60
@@ -106,7 +106,6 @@ export function KnowledgeTab({ route, onToast, onPages }: { route: Route; onToas
   const [sort, setSort] = useState<PageSort>('title')
   const [staleOnly, setStaleOnly] = useState(false)
   const [folded, setFolded] = useState<Record<string, boolean>>({})
-  const [whole, setWhole] = useState<Record<string, boolean>>({})
   const [runs, setRuns] = useState<DraftRun[] | null>(null)
   const [runsError, setRunsError] = useState('')
   const [tick, setTick] = useState(0)
@@ -210,9 +209,15 @@ export function KnowledgeTab({ route, onToast, onPages }: { route: Route; onToas
               No changes from Mycroft yet.
             </p>
           )}
-          {(runs ?? []).map((r) => (
-            <DraftRunCard key={r.id} run={r} open={r.state === 'waiting' || r.state === 'partial'} onToast={onToast} onChanged={refresh} />
-          ))}
+          <Paged label="Drafts" rows={runs ?? NO_RUNS} pageKeys={null} own>
+            {(runs) => (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>
+                {runs.map((r) => (
+                  <DraftRunCard key={r.id} run={r} open={r.state === 'waiting' || r.state === 'partial'} onToast={onToast} onChanged={refresh} />
+                ))}
+              </div>
+            )}
+          </Paged>
         </div>
       ) : (
         <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start', flexWrap: 'wrap' }}>
@@ -313,7 +318,6 @@ export function KnowledgeTab({ route, onToast, onPages }: { route: Route; onToas
                 )}
                 {groups.map(([kind, list]) => {
                   const shut = isFolded(kind, list)
-                  const rows = whole[kind] ? list : list.slice(0, PAGE_ROWS)
                   return (
                     <div key={kind} data-testid="knowledge-group">
                       <button
@@ -327,28 +331,25 @@ export function KnowledgeTab({ route, onToast, onPages }: { route: Route; onToas
                         {KIND_LABEL[kind] ?? kind} <span className="rk-cnt">{list.length}</span>
                       </button>
                       {!shut && (
-                        <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-                          {rows.map((p) => (
-                            <li key={p.path} style={{ fontSize: 12.5, padding: '2px 0' }}>
-                              <a className="rk-link" href={pageHref(p.path)} aria-current={p.path === open ? 'page' : undefined} style={{ fontWeight: p.path === open ? 600 : undefined }} data-testid="knowledge-page-link">
-                                {p.title}
-                              </a>
-                              {p.stale && (
-                                <span className="rk-pill" data-tone="warn" style={{ marginLeft: 4 }}>
-                                  Stale
-                                </span>
-                              )}
-                              {sort === 'updated' && p.updated && <span className="rk-fhint"> · {p.updated.slice(0, 10)}</span>}
-                            </li>
-                          ))}
-                          {rows.length < list.length && (
-                            <li>
-                              <button className="rk-btn" onClick={() => setWhole((w) => ({ ...w, [kind]: true }))} data-testid="knowledge-group-more">
-                                Show all {list.length}
-                              </button>
-                            </li>
+                        <Paged label={KIND_LABEL[kind] ?? kind} rows={list} pageKeys={null} own filters={[filter, String(staleOnly), sort].join('\n')} selected={open || null} rowKey={(p) => p.path}>
+                          {(rows) => (
+                            <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+                              {rows.map((p) => (
+                                <li key={p.path} style={{ fontSize: 12.5, padding: '2px 0' }}>
+                                  <a className="rk-link" href={pageHref(p.path)} aria-current={p.path === open ? 'page' : undefined} style={{ fontWeight: p.path === open ? 600 : undefined }} data-testid="knowledge-page-link">
+                                    {p.title}
+                                  </a>
+                                  {p.stale && (
+                                    <span className="rk-pill" data-tone="warn" style={{ marginLeft: 4 }}>
+                                      Stale
+                                    </span>
+                                  )}
+                                  {sort === 'updated' && p.updated && <span className="rk-fhint"> · {p.updated.slice(0, 10)}</span>}
+                                </li>
+                              ))}
+                            </ul>
                           )}
-                        </ul>
+                        </Paged>
                       )}
                     </div>
                   )

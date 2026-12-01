@@ -6,12 +6,14 @@ import { agoText, byNode, contextOf, countText, isActive, kindLabel, metaText, m
 import { fileStamp, fmtTs, nWord } from '../lib/format'
 import { href, navigate, withParams } from '../lib/router'
 import { noneText, unread } from '../lib/loading'
+import { usePagedGroups } from '../lib/usePager'
 import { peekHref, type Peek } from '../lib/peek'
 import { acknowledge, useAlerts } from '../api/acks'
 import { csvText, type ExportFormat } from '../lib/table'
 import { download, xlsxBytes, type Cell } from '../lib/xlsx'
 import { ExportMenu } from './ExportMenu'
 import { SearchIcon } from './Icons'
+import { PagedFoot } from './Paged'
 import type { TabProps } from './tabs'
 import { AskSherlock } from './Sherlock'
 import { AlertAckTag, AlertReports } from './aiops/AlertReports'
@@ -361,6 +363,25 @@ export function AlertsTab({ cluster, now, onToast, route }: TabProps) {
             ? `No active ${s.what} alerts; the resolved ones are hidden.`
             : `No ${s.what} problems right now.`
 
+  const groupTitle = kind === 'pods' ? 'Pods by node' : kind === 'nodes' ? 'Nodes' : 'Nodes and their pods'
+  const groupEmpty = q ? `No ${kind === 'pods' ? 'pod' : kind === 'nodes' ? 'node' : 'node or pod'} alerts match this search.` : `No ${kind === 'pods' ? 'pod' : kind === 'nodes' ? 'node' : 'node or pod'} problems right now.`
+  // What is listed, one part after another, a page of cards at a time
+  // (check-26): the nodes with their pods, then the sections. A part with
+  // none says so, unless Kubernetes could not be asked (check-28).
+  const parts: { id: string; of?: NodeGroup; title?: string; empty?: string; rows: AlertRow[] }[] =
+    !loaded && !unasked
+      ? []
+      : (by === 'node'
+          ? [
+              ...(withNodes || withPods ? (groups.length ? groups.map((g) => ({ id: `node:${g.node}`, of: g, rows: [...(g.row ? [g.row] : []), ...g.pods] })) : [{ id: 'nodes', rows: [] }]) : []),
+              ...(withPods && tree.unscheduled.length > 0 ? [{ id: 'unscheduled', title: 'Pods not on any node', rows: tree.unscheduled }] : []),
+              ...(kind === 'all' || kind === 'volumes' ? [{ id: 'volumes', title: 'Persistent volumes and claims', empty: q ? 'No volume alerts match this search.' : 'No volume problems right now.', rows: tree.volumes }] : []),
+            ]
+          : ordered.filter((s) => s.show).map((s) => ({ id: s.id, title: s.title, empty: emptyText(s), rows: s.rows }))
+        ).filter((part) => loaded || part.rows.length > 0)
+  const paged = usePagedGroups(parts)
+  const nodesShown = paged.groups.some(({ group }) => group.of || group.id === 'nodes')
+
   // The object's details over this tab.
   const openRow = (r: AlertRow) => {
     const target: Peek =
@@ -380,8 +401,6 @@ export function AlertsTab({ cluster, now, onToast, route }: TabProps) {
       clusters={[route.cluster, cluster?.name ?? '']}
     />
   )
-  const groupTitle = kind === 'pods' ? 'Pods by node' : kind === 'nodes' ? 'Nodes' : 'Nodes and their pods'
-  const groupEmpty = q ? `No ${kind === 'pods' ? 'pod' : kind === 'nodes' ? 'node' : 'node or pod'} alerts match this search.` : `No ${kind === 'pods' ? 'pod' : kind === 'nodes' ? 'node' : 'node or pod'} problems right now.`
   const openPod = (key: string) => {
     const [ns = '', name = ''] = key.split('/', 2)
     navigate(peekHref({ kind: 'pod', namespace: ns, name }))
@@ -461,79 +480,60 @@ export function AlertsTab({ cluster, now, onToast, route }: TabProps) {
         <ExportMenu onExport={(f) => exportEvents(visible, f, cluster?.name, 'alerts', onToast)} disabled={!visible.length} what="every event shown below" />
       </div>
       {!loaded && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>{noneText({ loaded, waiting, unasked }, '', 'alerts')}</p>}
-      {(loaded || unasked) && by === 'node' && (
-        <>
-          {(withNodes || withPods) && (loaded || groups.length > 0) ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-testid="alert-section-nodes">
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 6 }}>
-                <h2 className="rk-h">{groupTitle}</h2>
-                <span style={{ fontSize: 12, color: 'var(--fg3)' }}>{nWord(groups.length, 'node', 'nodes')}</span>
-              </div>
-              {groups.map((g) => (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        {nodesShown && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-testid="alert-section-nodes">
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 6 }}>
+              <h2 className="rk-h">{groupTitle}</h2>
+              <span style={{ fontSize: 12, color: 'var(--fg3)' }}>{nWord(groups.length, 'node', 'nodes')}</span>
+            </div>
+            {paged.groups.map(({ group: { of: g }, rows: cards }) => {
+              if (!g) return null
+              // A node whose pods go on from the page before is named again.
+              const own = g.row && cards[0] === g.row
+              const pods = own ? cards.slice(1) : cards
+              return (
                 <div key={g.node} style={{ display: 'flex', flexDirection: 'column', gap: 10 }} data-testid="alert-group" data-node={g.node}>
-                  {g.row ? card(g.row) : <NodeHead name={g.node} node={nodeOf.get(g.node)} pods={g.pods.length} onOpen={() => openNode(g.node)} />}
-                  {g.pods.length > 0 && (
+                  {own ? card(g.row!) : <NodeHead name={g.node} node={nodeOf.get(g.node)} pods={g.pods.length} onOpen={() => openNode(g.node)} />}
+                  {pods.length > 0 && (
                     <div
                       style={{ display: 'flex', flexDirection: 'column', gap: 10, marginLeft: 18, paddingLeft: 16, borderLeft: '2px solid var(--line2)' }}
                       role="group"
                       aria-label={`Pods with alerts on ${g.node}`}
                       data-testid="alert-node-pods"
                     >
-                      {g.pods.map(card)}
+                      {pods.map(card)}
                     </div>
                   )}
                 </div>
-              ))}
-              {groups.length === 0 && (
-                <p style={{ margin: 0, padding: '18px 16px', fontSize: 12.5, color: 'var(--fg3)', border: '1px dashed var(--line2)', borderRadius: 10 }} data-testid="alert-empty">
-                  {groupEmpty}
-                </p>
-              )}
-            </div>
-          ) : null}
-          {withPods && tree.unscheduled.length > 0 && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-testid="alert-section-unscheduled">
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 6 }}>
-                <h2 className="rk-h">Pods not on any node</h2>
-                <span style={{ fontSize: 12, color: 'var(--fg3)' }}>{tree.unscheduled.length}</span>
+              )
+            })}
+            {groups.length === 0 && (
+              <p style={{ margin: 0, padding: '18px 16px', fontSize: 12.5, color: 'var(--fg3)', border: '1px dashed var(--line2)', borderRadius: 10 }} data-testid="alert-empty">
+                {groupEmpty}
+              </p>
+            )}
+          </div>
+        )}
+        {paged.groups.map(
+          ({ group: s, rows: cards }) =>
+            s.title && (
+              <div key={s.id} style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-testid={`alert-section-${s.id}`}>
+                <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 6 }}>
+                  <h2 className="rk-h">{s.title}</h2>
+                  <span style={{ fontSize: 12, color: 'var(--fg3)' }}>{s.rows.length}</span>
+                </div>
+                {cards.map(card)}
+                {s.rows.length === 0 && (
+                  <p style={{ margin: 0, padding: '18px 16px', fontSize: 12.5, color: 'var(--fg3)', border: '1px dashed var(--line2)', borderRadius: 10 }} data-testid="alert-empty">
+                    {s.empty}
+                  </p>
+                )}
               </div>
-              {tree.unscheduled.map(card)}
-            </div>
-          )}
-          {(kind === 'all' || kind === 'volumes') && (loaded || tree.volumes.length > 0) && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-testid="alert-section-volumes">
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 6 }}>
-                <h2 className="rk-h">Persistent volumes and claims</h2>
-                <span style={{ fontSize: 12, color: 'var(--fg3)' }}>{tree.volumes.length}</span>
-              </div>
-              {tree.volumes.map(card)}
-              {tree.volumes.length === 0 && (
-                <p style={{ margin: 0, padding: '18px 16px', fontSize: 12.5, color: 'var(--fg3)', border: '1px dashed var(--line2)', borderRadius: 10 }} data-testid="alert-empty">
-                  {q ? 'No volume alerts match this search.' : 'No volume problems right now.'}
-                </p>
-              )}
-            </div>
-          )}
-        </>
-      )}
-      {(loaded || unasked) &&
-        by === 'kind' &&
-        ordered
-          .filter((s) => s.show && (loaded || s.rows.length > 0))
-          .map((s) => (
-            <div key={s.id} style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-testid={`alert-section-${s.id}`}>
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 6 }}>
-                <h2 className="rk-h">{s.title}</h2>
-                <span style={{ fontSize: 12, color: 'var(--fg3)' }}>{s.rows.length}</span>
-              </div>
-              {s.rows.map(card)}
-              {s.rows.length === 0 && (
-                <p style={{ margin: 0, padding: '18px 16px', fontSize: 12.5, color: 'var(--fg3)', border: '1px dashed var(--line2)', borderRadius: 10 }} data-testid="alert-empty">
-                  {emptyText(s)}
-                </p>
-              )}
-            </div>
-          ))}
+            ),
+        )}
+      </div>
+      <PagedFoot label="Alerts" list={paged} />
     </section>
   )
 }

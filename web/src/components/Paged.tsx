@@ -3,10 +3,10 @@ import { usePageTop } from '../lib/scroll'
 import { usePagedRows, type PagedOptions, type PagedRows } from '../lib/usePager'
 import { Pager } from './Pager'
 
-/** The pager under a table that usePagedRows pages, right after the table or the box it scrolls in; nothing while it fits on one page. */
-export function PagedFoot({ label, list }: { label: string; list: Pick<PagedRows<unknown>, 'pager' | 'total'> }) {
+/** The pager under a table that usePagedRows pages, right after the table or the box it scrolls in, or last in the box of its rows (`inside`); nothing while it fits on one page. */
+export function PagedFoot({ label, list, inside = false }: { label: string; list: Pick<PagedRows<unknown>, 'pager' | 'total'>; inside?: boolean }) {
   const nav = useRef<HTMLElement>(null)
-  usePageTop(list.pager.page, () => nav.current?.previousElementSibling)
+  usePageTop(list.pager.page, () => (inside ? nav.current?.parentElement : nav.current?.previousElementSibling))
   return list.pager.shown ? <Pager label={label} total={list.total} pager={list.pager} navRef={nav} /> : null
 }
 

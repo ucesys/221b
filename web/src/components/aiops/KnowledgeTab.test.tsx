@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WikiPage, WikiState } from '../../api/knowledge'
 import { aiHref, parseHash, type Route } from '../../lib/router'
-import { KnowledgeTab, PAGE_ROWS, pageHref, pagesShown, wikiRoute } from './KnowledgeTab'
+import { KnowledgeTab, pageHref, pagesShown, wikiRoute } from './KnowledgeTab'
 
 const pages: WikiPage[] = [
   { path: 'pages/application/shop.md', title: 'Application: shop', kind: 'application', updated: '2026-10-01T00:00:00Z', stale: true },
@@ -106,12 +106,13 @@ describe('AIOps › Mycroft › Wiki', () => {
     render(<KnowledgeTab route={route(['wiki', 'pages', 'runbook', 'svc-003.md'])} />)
     const toggles = await screen.findAllByTestId('knowledge-group-toggle')
     expect(toggles.map((t) => t.textContent)).toEqual(['▸Applications 200', '▾Runbooks 100'])
-    // Only the group holding the open page is unfolded, and it shows its first rows.
-    expect(screen.getAllByTestId('knowledge-page-link')).toHaveLength(PAGE_ROWS)
-    fireEvent.click(screen.getByTestId('knowledge-group-more'))
+    // Only the group holding the open page is unfolded, a page of it, by the shared pager (check-26).
+    expect(screen.getAllByTestId('knowledge-page-link')).toHaveLength(50)
+    expect(screen.getByTestId('pager-range').textContent).toBe('1–50 of 100')
+    fireEvent.change(screen.getByTestId('pager-size'), { target: { value: 'all' } })
     expect(screen.getAllByTestId('knowledge-page-link')).toHaveLength(100)
     fireEvent.click(toggles[0]!)
-    expect(screen.getAllByTestId('knowledge-page-link')).toHaveLength(100 + PAGE_ROWS)
+    expect(screen.getAllByTestId('knowledge-page-link')).toHaveLength(100 + 50)
     fireEvent.click(screen.getByTestId('knowledge-stale-only'))
     expect(screen.getAllByTestId('knowledge-page-link').map((l) => l.textContent)).toEqual(['svc-050', 'svc-100', 'svc-200', 'svc-250', 'svc-000', 'svc-150'])
     expect(pagesShown(many, '', false, 'updated')[0]!.updated).toBe('2026-10-28T00:00:00Z')

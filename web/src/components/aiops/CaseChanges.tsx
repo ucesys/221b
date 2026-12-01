@@ -10,6 +10,7 @@
 import { useEffect, useState } from 'react'
 import { fetchProposals, LINK_APPLIED_DAYS, linkable, stateText, stateTone, type CardState, type Proposal } from '../../api/cards'
 import { Loading } from '../Loading'
+import { Paged } from '../Paged'
 import { actorText } from '../../api/actor'
 import { linkChange, verifiedText, waitText, type Case, type CaseCard } from '../../api/casework'
 import { fmtTs } from '../../lib/format'
@@ -255,20 +256,24 @@ function LinkChange({ c, onCancel, onLinked }: { c: Case; onCancel: () => void; 
           {q.trim() ? 'No change matches.' : 'No change to link.'}
         </p>
       ) : (
-        <div role="radiogroup" aria-label="Changes" style={{ maxHeight: 260, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }} data-testid="case-link-list">
-          {shown.map((p) => (
-            <label key={p.id} style={{ display: 'flex', gap: 8, alignItems: 'baseline', cursor: 'pointer' }} data-testid="case-link-option" data-id={p.id}>
-              <input type="radio" name="case-link" checked={pick === p.id} onChange={() => setPick(p.id)} />
-              <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-                <span>{p.title}</span>
-                <span className="tb-sub">
-                  <span className="rk-mono">{p.id}</span> · {stateText(p)} · {p.proposedBy ? actorText(p.proposedBy) : p.agentName}
-                  {p.resolves?.length ? ` · resolves ${resolvesText(p.resolves, p.resolvesTitles)}` : ''}
-                </span>
-              </span>
-            </label>
-          ))}
-        </div>
+        <Paged label="Changes" rows={shown} pageKeys={null} own filters={q}>
+          {(shown) => (
+            <div role="radiogroup" aria-label="Changes" style={{ maxHeight: 260, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }} data-testid="case-link-list">
+              {shown.map((p) => (
+                <label key={p.id} style={{ display: 'flex', gap: 8, alignItems: 'baseline', cursor: 'pointer' }} data-testid="case-link-option" data-id={p.id}>
+                  <input type="radio" name="case-link" checked={pick === p.id} onChange={() => setPick(p.id)} />
+                  <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                    <span>{p.title}</span>
+                    <span className="tb-sub">
+                      <span className="rk-mono">{p.id}</span> · {stateText(p)} · {p.proposedBy ? actorText(p.proposedBy) : p.agentName}
+                      {p.resolves?.length ? ` · resolves ${resolvesText(p.resolves, p.resolvesTitles)}` : ''}
+                    </span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          )}
+        </Paged>
       )}
     </ConfirmDialog>
   )

@@ -6,12 +6,14 @@ import { nWord } from '../lib/format'
 import { facetMatch, facetsActive, type FacetSelection, type RoleFilter } from '../lib/nodes'
 import { listParam, navigate, withParams } from '../lib/router'
 import { noneText, unread } from '../lib/loading'
+import { allText } from '../lib/pager'
 import { useTable } from '../lib/useTable'
 import { ColumnsMenu } from './ColumnsMenu'
 import { DataTable } from './DataTable'
 import { ExportMenu } from './ExportMenu'
 import { FacetPicker } from './FacetPicker'
 import { SearchIcon } from './Icons'
+import { Paged } from './Paged'
 import { PodPanel } from './PodPanel'
 import { SearchBox } from './SearchBox'
 import type { TabProps } from './tabs'
@@ -192,7 +194,7 @@ export function PodsTab({ cluster, now, onToast, route }: TabProps) {
           </label>
           {!namesOnly && <FacetPicker nodes={nodes} value={facets} onChange={(f) => set({ label: f.labels, taint: f.taints })} block />}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 12, minHeight: 22 }}>
-            <label className="rk-hit" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', color: 'var(--fg2)' }}>
+            <label className="rk-hit" title={allText(listed.length)} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', color: 'var(--fg2)' }}>
               <input
                 type="checkbox"
                 checked={allNodesOn}
@@ -215,42 +217,48 @@ export function PodsTab({ cluster, now, onToast, route }: TabProps) {
           </div>
         </div>
         <div style={{ padding: '4px 0' }} data-testid="node-list">
-          {listed.map((k) => {
-            const n = nodeByName.get(k)
-            const on = inScope.has(k)
-            const flag = n ? (n.cordoned ? 'cordoned' : '') : k === UNSCHEDULED ? 'pending' : ''
-            const label = n ? n.name : k === UNSCHEDULED ? 'Unscheduled' : k
-            return (
-              <div key={k} className="rk-frow" data-sel={on}>
-                <label className="rk-hit" style={{ display: 'flex', alignItems: 'center', gap: 10, flex: '1 1 auto', minWidth: 0, padding: '6px 6px 6px 16px', cursor: 'pointer' }}>
-                  <input type="checkbox" checked={on} onChange={() => toggleNode(k)} style={{ width: 15, height: 15, margin: 0, flex: 'none', accentColor: 'var(--accent)', cursor: 'pointer' }} />
-                  <span className="rk-mono" style={{ fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
-                    {label}
-                  </span>
-                  {n && (
-                    <span className="rk-role" data-role={n.role}>
-                      {n.role}
-                    </span>
-                  )}
-                  {flag && (
-                    <span className="rk-t" data-tone="warn" title={flag} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, whiteSpace: 'nowrap' }}>
-                      <span className="rk-dot" />
-                      {flag}
-                    </span>
-                  )}
-                </label>
-                <span className="rk-num" style={{ flex: 'none', minWidth: 30, paddingRight: 16, textAlign: 'right', fontSize: 12, color: 'var(--fg3)' }}>
-                  {byNode.get(k) ?? 0}
-                </span>
+          <Paged label="Nodes" rows={listed} pageKeys={null} own filters={JSON.stringify([nq, role, facets])}>
+            {(keys) => (
+              <div>
+                {keys.map((k) => {
+                  const n = nodeByName.get(k)
+                  const on = inScope.has(k)
+                  const flag = n ? (n.cordoned ? 'cordoned' : '') : k === UNSCHEDULED ? 'pending' : ''
+                  const label = n ? n.name : k === UNSCHEDULED ? 'Unscheduled' : k
+                  return (
+                    <div key={k} className="rk-frow" data-sel={on}>
+                      <label className="rk-hit" style={{ display: 'flex', alignItems: 'center', gap: 10, flex: '1 1 auto', minWidth: 0, padding: '6px 6px 6px 16px', cursor: 'pointer' }}>
+                        <input type="checkbox" checked={on} onChange={() => toggleNode(k)} style={{ width: 15, height: 15, margin: 0, flex: 'none', accentColor: 'var(--accent)', cursor: 'pointer' }} />
+                        <span className="rk-mono" style={{ fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
+                          {label}
+                        </span>
+                        {n && (
+                          <span className="rk-role" data-role={n.role}>
+                            {n.role}
+                          </span>
+                        )}
+                        {flag && (
+                          <span className="rk-t" data-tone="warn" title={flag} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, whiteSpace: 'nowrap' }}>
+                            <span className="rk-dot" />
+                            {flag}
+                          </span>
+                        )}
+                      </label>
+                      <span className="rk-num" style={{ flex: 'none', minWidth: 30, paddingRight: 16, textAlign: 'right', fontSize: 12, color: 'var(--fg3)' }}>
+                        {byNode.get(k) ?? 0}
+                      </span>
+                    </div>
+                  )
+                })}
               </div>
-            )
-          })}
+            )}
+          </Paged>
           {pods.loaded && listed.length === 0 && <p style={{ margin: 0, padding: '14px 16px', fontSize: 12.5, color: 'var(--fg3)' }}>No nodes match.</p>}
         </div>
         <div style={{ padding: '14px 16px 10px', display: 'flex', flexDirection: 'column', gap: 10, borderTop: '1px solid var(--line)' }}>
           <h2 className="rk-h">Filter by namespace</h2>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 12, minHeight: 22 }}>
-            <label className="rk-hit" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', color: 'var(--fg2)' }}>
+            <label className="rk-hit" title={allText(namespaces.length)} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', color: 'var(--fg2)' }}>
               <input
                 type="checkbox"
                 checked={allNsOn}
@@ -273,29 +281,35 @@ export function PodsTab({ cluster, now, onToast, route }: TabProps) {
           </div>
         </div>
         <div style={{ padding: '0 0 4px' }} data-testid="namespace-list">
-          {namespaces.map((ns) => {
-            const on = nsIn(ns)
-            const a = nsAlerts.get(ns)
-            return (
-              <div key={ns} className="rk-frow" data-sel={on}>
-                <label className="rk-hit" style={{ display: 'flex', alignItems: 'center', gap: 10, flex: '1 1 auto', minWidth: 0, padding: '6px 6px 6px 16px', cursor: 'pointer' }}>
-                  <input type="checkbox" checked={on} onChange={() => toggleNs(ns)} style={{ width: 15, height: 15, margin: 0, flex: 'none', accentColor: 'var(--accent)', cursor: 'pointer' }} />
-                  <span className="rk-mono" style={{ fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
-                    {ns}
-                  </span>
-                  {a && (
-                    <span className="rk-t" data-tone={a.err ? 'err' : 'warn'} title={`${a.n} pods not well`} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, whiteSpace: 'nowrap' }}>
-                      <span className="rk-dot" />
-                      {nWord(a.n, 'alert', 'alerts')}
-                    </span>
-                  )}
-                </label>
-                <span className="rk-num" style={{ flex: 'none', minWidth: 30, paddingRight: 16, textAlign: 'right', fontSize: 12, color: 'var(--fg3)' }}>
-                  {byNs.get(ns) ?? 0}
-                </span>
+          <Paged label="Namespaces" rows={namespaces} pageKeys={null} own>
+            {(names) => (
+              <div>
+                {names.map((ns) => {
+                  const on = nsIn(ns)
+                  const a = nsAlerts.get(ns)
+                  return (
+                    <div key={ns} className="rk-frow" data-sel={on}>
+                      <label className="rk-hit" style={{ display: 'flex', alignItems: 'center', gap: 10, flex: '1 1 auto', minWidth: 0, padding: '6px 6px 6px 16px', cursor: 'pointer' }}>
+                        <input type="checkbox" checked={on} onChange={() => toggleNs(ns)} style={{ width: 15, height: 15, margin: 0, flex: 'none', accentColor: 'var(--accent)', cursor: 'pointer' }} />
+                        <span className="rk-mono" style={{ fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
+                          {ns}
+                        </span>
+                        {a && (
+                          <span className="rk-t" data-tone={a.err ? 'err' : 'warn'} title={`${a.n} pods not well`} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, whiteSpace: 'nowrap' }}>
+                            <span className="rk-dot" />
+                            {nWord(a.n, 'alert', 'alerts')}
+                          </span>
+                        )}
+                      </label>
+                      <span className="rk-num" style={{ flex: 'none', minWidth: 30, paddingRight: 16, textAlign: 'right', fontSize: 12, color: 'var(--fg3)' }}>
+                        {byNs.get(ns) ?? 0}
+                      </span>
+                    </div>
+                  )
+                })}
               </div>
-            )
-          })}
+            )}
+          </Paged>
         </div>
       </aside>
       <main className="rk-pane" aria-label="Pods" {...unread(pods)} style={{ flex: '999 1 560px', minWidth: 0, display: 'flex', flexDirection: 'column' }}>

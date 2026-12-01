@@ -5,6 +5,7 @@ import type { Page } from '@playwright/test'
 import { expect, test } from './test'
 import { cluster, consoleNode, healthyWorkers, inKind, nodeRows, snapshot } from './cluster'
 import { E2E_USER, E2E_VIEWER, signInAs } from './accounts'
+import { addNodes, manyName } from './many'
 
 const SAME = { 'Sec-Fetch-Site': 'same-origin' }
 // Watson, which changes the nodes' labels, runs where Sherlock is on; no key is needed for that.
@@ -534,4 +535,79 @@ test('a fleet is copied to another cluster, as a fleet of its own, with the keyb
     await request.put(`/api/v1/clusters/${id}/fleets`, { data: { fleets: [] }, headers: SAME })
     await request.delete(`/api/v1/clusters/${id}`, { headers: SAME })
   }
+})
+
+// check-26. The nodes are added in the browser (many.ts): the pager is the page's own, over what the stream brings.
+for (const width of [1280, 390])
+  test(`the grid is paged, its nodes and its columns, with picks and links across pages, at ${width} px`, async ({ page }) => {
+    const errors: string[] = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    await page.setViewportSize({ width, height: 800 })
+    await addNodes(page, 230)
+    // Opened anew: the page before it has the nodes of the cluster alone.
+    await page.goto('about:blank')
+    await page.goto('/#/fleets?page=2&group=none')
+    const matrix = page.getByTestId('fleet-matrix')
+    const rows = page.getByRole('navigation', { name: 'Nodes against labels and taints: pages' })
+    const columns = page.getByTestId('fleet-columns-pager')
+    await expect(rows.getByTestId('pager-range')).toHaveText(/^51–100 of 2\d\d$/)
+    await expect(matrix.locator('[data-node]')).toHaveCount(50)
+    await expect(columns.getByTestId('pager-range')).toHaveText(/^Columns 1–50 of 2\d\d$/)
+    await expect(matrix.locator('[data-col]')).toHaveCount(50)
+
+    // The pagers are in view, and nothing makes the page wider than the window.
+    for (const nav of [rows, columns.getByRole('navigation')]) {
+      await nav.scrollIntoViewIfNeeded()
+      const box = (await nav.boundingBox())!
+      expect(box.x).toBeGreaterThanOrEqual(0)
+      const last = (await nav.getByTestId('pager-size').boundingBox())!
+      expect(last.x + last.width).toBeLessThanOrEqual(width)
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+
+    // A pick stays across pages; the heading's box picks every page, and says so.
+    await matrix.locator('[data-node]').first().getByTestId('fleet-pick-node').check()
+    await rows.getByTestId('pager-last').click()
+    await expect(matrix.locator(`[data-node="${manyName(229)}"]`)).toHaveCount(1)
+    await expect(page.getByTestId('fleet-nodebar')).toContainText('Picked 1 node')
+    const total = Number((await rows.getByTestId('pager-range').textContent())!.split(' of ')[1])
+    await expect(page.getByTestId('fleet-pick-all')).toHaveAttribute('aria-label', `Pick the ${total} nodes in view, on every page`)
+    await page.getByTestId('fleet-pick-all').check()
+    await expect(page.getByTestId('fleet-nodebar')).toContainText(`Picked ${total} nodes`)
+    // From here by the keyboard. After a change this large, Playwright's
+    // Firefox at times waits for ever for its own move of the mouse to
+    // come back with the number it gave it. The page got the move and
+    // answers everything else, but the press is never sent.
+    await page.getByTestId('fleet-pick-all').press('Space')
+    await expect(page.getByTestId('fleet-nodebar')).toHaveCount(0)
+
+    // The last columns are the taints'; the rows' page is its own.
+    const at = await rows.getByTestId('pager-range').textContent()
+    await columns.getByTestId('pager-next').press('Enter')
+    await expect(columns.getByTestId('pager-range')).toHaveText(/^Columns 51–100 of /)
+    await expect(rows.getByTestId('pager-range')).toHaveText(at!)
+    // A reload opens both where they were.
+    await page.reload()
+    await expect(columns.getByTestId('pager-range')).toHaveText(/^Columns 51–100 of /)
+    await expect(rows.getByTestId('pager-range')).toHaveText(at!)
+
+    // A search finds nodes of every page, from the first.
+    await page.getByTestId('fleet-filter').fill('zmany-0000')
+    await expect(matrix.locator('[data-node]')).toHaveCount(10)
+    await expect(rows).toHaveCount(0)
+    await page.getByTestId('fleet-filter').fill('')
+    await expect(rows.getByTestId('pager-range')).toHaveText(/^1–50 of /)
+    expect(errors).toEqual([])
+  })
+
+test('a cluster of 15,000 nodes opens on the Fleets page, now paged: it froze (check-26)', async ({ page }) => {
+  await addNodes(page, 15_000)
+  await page.goto('about:blank')
+  await page.goto('/#/fleets')
+  const rows = page.getByRole('navigation', { name: 'Nodes against labels and taints: pages' })
+  await expect(rows.getByTestId('pager-range')).toHaveText(/^1–50 of 15,0\d\d$/, { timeout: 30_000 })
+  await rows.getByTestId('pager-last').click()
+  await expect(page.getByTestId('fleet-matrix').locator(`[data-node="${manyName(14_999)}"]`)).toHaveCount(1)
+  await page.getByTestId('fleet-filter').fill('zmany-14999')
+  await expect(page.getByTestId('fleet-matrix').locator('[data-node]')).toHaveCount(1)
 })

@@ -37,6 +37,7 @@
 import { useCallback, useContext, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { useAlerts } from '../../api/acks'
 import { Loading } from '../Loading'
+import { Paged } from '../Paged'
 import { actorFull, actorKind, actorName } from '../../api/actor'
 import { CallError } from '../../api/call'
 import {
@@ -1285,25 +1286,26 @@ function CaseBody({
       )}
 
       <Sec title="History">
-        <ol className="cs-msgs" data-testid="case-history">
-          {c.history
-            .slice()
-            .reverse()
-            .map((e, i) => (
-              <li key={i} className="cs-msg" data-kind="system" data-testid="case-history-entry">
-                <span className="cs-meta">
-                  {e.by ? (
-                    // Who did it, with what they are (CF-35).
-                    <span data-testid="case-history-by">{`${actorFull(e.by)} · `}</span>
-                  ) : (
-                    ''
-                  )}
-                  {fmtTs(e.at)}
-                </span>
-                <span className="cs-text">{e.what}</span>
-              </li>
-            ))}
-        </ol>
+        <Paged label="History" rows={c.history.slice().reverse()} pageKeys={null} own filters={c.id}>
+          {(entries) => (
+            <ol className="cs-msgs" data-testid="case-history">
+              {entries.map((e, i) => (
+                <li key={i} className="cs-msg" data-kind="system" data-testid="case-history-entry">
+                  <span className="cs-meta">
+                    {e.by ? (
+                      // Who did it, with what they are (CF-35).
+                      <span data-testid="case-history-by">{`${actorFull(e.by)} · `}</span>
+                    ) : (
+                      ''
+                    )}
+                    {fmtTs(e.at)}
+                  </span>
+                  <span className="cs-text">{e.what}</span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </Paged>
       </Sec>
     </>
   )

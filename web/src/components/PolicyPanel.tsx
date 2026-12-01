@@ -6,9 +6,11 @@ import { hiddenText, hides } from '../lib/hidden'
 import { type PolicyModel } from '../lib/policies'
 import { objectLink } from '../lib/peek'
 import { apiPath, href } from '../lib/router'
+import { usePagedRows } from '../lib/usePager'
 import { Card, Drawer, Facts } from './Drawer'
 import { WarnIcon } from './Icons'
 import { Loading } from './Loading'
+import { PagedFoot } from './Paged'
 import { YamlView } from './YamlView'
 
 interface Props {
@@ -22,10 +24,11 @@ interface Props {
 }
 
 function List({ items, empty }: { items: { main: string; sub?: string; tone?: string; status?: string; link?: { href: string; 'data-peek'?: string } }[]; empty: string }) {
+  const list = usePagedRows(items, { pageKeys: null })
   if (!items.length) return <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>{empty}</p>
   return (
     <div>
-      {items.map((it) => (
+      {list.rows.map((it) => (
         <div key={it.main} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '8px 0', borderTop: '1px solid var(--line)' }} data-testid="panel-item">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, flex: '1 1 auto' }}>
             <span className="rk-mono" style={{ fontSize: 12.5, overflowWrap: 'anywhere' }}>
@@ -46,6 +49,7 @@ function List({ items, empty }: { items: { main: string; sub?: string; tone?: st
           )}
         </div>
       ))}
+      <PagedFoot label="Objects" list={list} inside />
     </div>
   )
 }

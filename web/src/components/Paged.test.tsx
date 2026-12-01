@@ -5,13 +5,14 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { HistoryEntry } from '../api/automation'
 import type { Event } from '../api/types'
-import { SECOND_PAGE_KEYS } from '../lib/pager'
+import { groupsOnPage, SECOND_PAGE_KEYS } from '../lib/pager'
 import { setRouteForTests } from '../lib/router'
 import { setHighlight, tableOfRows } from '../lib/tables'
 import { filterSignature, keepPage } from '../lib/usePager'
 import { RunsSection } from './automation/RunsSection'
 import { EventsTable } from './EventsTable'
 import { Paged } from './Paged'
+import { SideList, type SideGroup } from './SideList'
 
 interface R {
   name: string
@@ -167,5 +168,72 @@ describe('the tables that page now', () => {
     fireEvent.click(screen.getByTestId('pager-next'))
     expect(screen.getAllByText(/^Reason\d+$/)).toHaveLength(10)
     expect(window.location.hash).toBe('#/pods?page=2')
+  })
+})
+
+describe('rows in groups (check-26)', () => {
+  const group = (id: string, from: number, n: number) => ({ id, rows: Array.from({ length: n }, (_, i) => from + i) })
+  const on = (groups: { id: string; rows: number[] }[], range: [number, number]) => groupsOnPage(groups, range).map(({ group: g, rows }) => [g.id, rows[0], rows.length])
+
+  it('a page has each group’s rows there, again where it goes on, and an empty group where its rows would be', () => {
+    const groups = [group('none0', 0, 0), group('a', 0, 60), group('none1', 60, 0), group('b', 60, 40), group('none2', 100, 0)]
+    expect(on(groups, [0, 50])).toEqual([
+      ['none0', undefined, 0],
+      ['a', 0, 50],
+    ])
+    expect(on(groups, [50, 100])).toEqual([
+      ['a', 50, 10],
+      ['none1', undefined, 0],
+      ['b', 60, 40],
+      ['none2', undefined, 0],
+    ])
+    expect(on(groups, [0, 100])).toHaveLength(5)
+    // Between two pages, it is on the second alone.
+    const even = [group('a', 0, 50), group('none', 50, 0), group('b', 50, 50)]
+    expect(on(even, [0, 50]).map(([id]) => id)).toEqual(['a'])
+    expect(on(even, [50, 100]).map(([id]) => id)).toEqual(['none', 'b'])
+    expect(on([group('none', 0, 0)], [0, 0])).toEqual([['none', undefined, 0]])
+  })
+
+  const items = (prefix: string, n: number, open = '') => Array.from({ length: n }, (_, i) => ({ key: `${prefix}${i}`, name: `${prefix}${i}`, href: `#/services?ns=${prefix}${i}`, current: open === `${prefix}${i}` }))
+  const side = (groups: SideGroup[], query = '') => <SideList label="Namespaces" title="Namespaces" query={query} onQuery={() => undefined} placeholder="Filter" groups={groups} empty="None." unread={{ loaded: true }} />
+  const links = () => screen.getAllByRole('link').map((a) => a.textContent)
+
+  it('the list beside a page is paged, with its counts and All on each page, and stays as one opens', () => {
+    const groups = (open = ''): SideGroup[] => [
+      { title: '', items: [{ key: '*', name: 'All namespaces', href: '#/services', current: !open }] },
+      { title: 'Applications', items: items('app', 70, open) },
+      { title: 'Kubernetes', items: items('kube', 10, open) },
+    ]
+    const r = render(side(groups()))
+    expect(links()).toHaveLength(51)
+    expect(range()).toBe('1–50 of 80')
+    expect(screen.queryByRole('heading', { name: 'Kubernetes' })).toBeNull()
+    fireEvent.click(screen.getByTestId('pager-next'))
+    expect(links()[0]).toBe('All namespaces')
+    expect(links()[1]).toBe('app50')
+    expect(screen.getByRole('heading', { name: 'Applications' }).parentElement!.textContent).toBe('Applications70')
+    // Opening one changes the address, and not the list's page.
+    act(() => go('#/services?ns=kube3'))
+    r.rerender(side(groups('kube3')))
+    expect(range()).toBe('51–80 of 80')
+    // Opened from elsewhere, its page shows.
+    act(() => go('#/services?ns=app2'))
+    r.rerender(side(groups('app2')))
+    expect(range()).toBe('1–50 of 80')
+    fireEvent.click(screen.getByTestId('pager-next'))
+    r.rerender(side(groups('app2'), 'app'))
+    expect(range()).toBe('1–50 of 80')
+  })
+
+  it('a list that nothing in the address filters stays where it is as the address changes', () => {
+    go('#/pods')
+    const r = render(list(many(120), { pageKeys: null, own: true }))
+    fireEvent.click(screen.getByTestId('pager-next'))
+    act(() => go('#/pods?node=n1'))
+    r.rerender(list(many(120), { pageKeys: null, own: true }))
+    expect(range()).toBe('51–100 of 120')
+    r.rerender(list(many(120), { pageKeys: null, own: true, filters: 'a' }))
+    expect(range()).toBe('1–50 of 120')
   })
 })

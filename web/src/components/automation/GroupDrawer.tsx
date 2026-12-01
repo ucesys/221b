@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { deleteGroup, saveGroup, type Group, type ScriptSummary } from '../../api/automation'
 import { Drawer } from '../Drawer'
+import { Paged } from '../Paged'
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -113,13 +114,17 @@ export function GroupDrawer({
                 <p className="tb-hint" style={{ margin: '0 0 6px' }}>
                   A group with scripts cannot be deleted: move them first, in each script&apos;s Group box. Renaming keeps them here.
                 </p>
-                <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5 }}>
-                  {inside.map((s) => (
-                    <li key={s.name} className="rk-mono">
-                      {s.name}
-                    </li>
-                  ))}
-                </ul>
+                <Paged label="Scripts" rows={inside} pageKeys={null} own>
+                  {(scripts) => (
+                    <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5 }}>
+                      {scripts.map((s) => (
+                        <li key={s.name} className="rk-mono">
+                          {s.name}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </Paged>
               </>
             )}
           </section>

@@ -6,6 +6,7 @@ import { noneText, type Reading } from '../lib/loading'
 import { href } from '../lib/router'
 import { Card, Drawer, Facts } from './Drawer'
 import { WarnIcon } from './Icons'
+import { Paged } from './Paged'
 import { YamlView } from './YamlView'
 
 interface Props {
@@ -202,19 +203,25 @@ export function RbacPanel({ keyOf, reading, roles, bindings, now, onClose, onOpe
               </Card>
             </div>
             <Card title="Subjects">
-              {binding.subjects.map((s) => (
-                <Item
-                  key={subjectKey(s)}
-                  main={subjectText(s)}
-                  sub={s.kind === 'Group' ? 'members come from the identity provider' : s.kind === 'User' ? 'a person or a client certificate' : s.missing ? 'this ServiceAccount doesn’t exist' : `ServiceAccount in ${s.namespace}`}
-                  action={
-                    <a className="rk-link" href={href('access', [], { id: subjectKey(s) })} style={{ fontSize: 12.5, textDecoration: 'none', whiteSpace: 'nowrap' }}>
-                      Open in Access
-                    </a>
-                  }
-                  testId="rbac-subject"
-                />
-              ))}
+              <Paged label="Subjects" rows={binding.subjects} pageKeys={null} filters={keyOf}>
+                {(subjects) => (
+                  <div>
+                    {subjects.map((s) => (
+                      <Item
+                        key={subjectKey(s)}
+                        main={subjectText(s)}
+                        sub={s.kind === 'Group' ? 'members come from the identity provider' : s.kind === 'User' ? 'a person or a client certificate' : s.missing ? 'this ServiceAccount doesn’t exist' : `ServiceAccount in ${s.namespace}`}
+                        action={
+                          <a className="rk-link" href={href('access', [], { id: subjectKey(s) })} style={{ fontSize: 12.5, textDecoration: 'none', whiteSpace: 'nowrap' }}>
+                            Open in Access
+                          </a>
+                        }
+                        testId="rbac-subject"
+                      />
+                    ))}
+                  </div>
+                )}
+              </Paged>
               {!binding.subjects.length && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>The binding names no subject.</p>}
             </Card>
           </div>
@@ -235,26 +242,38 @@ export function RbacPanel({ keyOf, reading, roles, bindings, now, onClose, onOpe
               />
             </Card>
             <Card title="Bound by">
-              {boundBy.map((b) => (
-                <Item
-                  key={b.key}
-                  main={`${b.kind} ${b.namespace ? b.namespace + '/' : ''}${b.name}`}
-                  sub={b.subjects.map(subjectText).join(', ') + (b.namespace ? `\nin ${b.namespace}` : '\nin every namespace')}
-                  action={
-                    <button className="rk-link" onClick={() => onOpen(b.key)}>
-                      Open
-                    </button>
-                  }
-                />
-              ))}
+              <Paged label="Bound by" rows={boundBy} pageKeys={null} filters={keyOf}>
+                {(bound) => (
+                  <div>
+                    {bound.map((b) => (
+                      <Item
+                        key={b.key}
+                        main={`${b.kind} ${b.namespace ? b.namespace + '/' : ''}${b.name}`}
+                        sub={b.subjects.map(subjectText).join(', ') + (b.namespace ? `\nin ${b.namespace}` : '\nin every namespace')}
+                        action={
+                          <button className="rk-link" onClick={() => onOpen(b.key)}>
+                            Open
+                          </button>
+                        }
+                      />
+                    ))}
+                  </div>
+                )}
+              </Paged>
               {!boundBy.length && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>{noneText(reading, 'No binding uses this role.', 'bindings')}</p>}
             </Card>
           </div>
           <Card title="Rules">
-            {role.rules.map((r, i) => {
-              const t = ruleText(r)
-              return <Item key={i} main={t.main} sub={t.sub} testId="rbac-rule" />
-            })}
+            <Paged label="Rules" rows={role.rules} pageKeys={null} filters={keyOf}>
+              {(rules) => (
+                <div>
+                  {rules.map((r, i) => {
+                    const t = ruleText(r)
+                    return <Item key={i} main={t.main} sub={t.sub} testId="rbac-rule" />
+                  })}
+                </div>
+              )}
+            </Paged>
             {!role.rules.length && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>No rules: it grants nothing.</p>}
           </Card>
         </div>

@@ -37,10 +37,12 @@ import {
 import { href, navigate, withParams } from '../lib/router'
 import { noneText, unread, type Reading } from '../lib/loading'
 import { SECOND_PAGE_KEYS } from '../lib/pager'
+import { usePagedGroups } from '../lib/usePager'
 import { useTable } from '../lib/useTable'
 import { DataTable } from './DataTable'
 import { ExportMenu } from './ExportMenu'
 import { CopyIcon, SearchIcon, ShieldIcon, WarnIcon } from './Icons'
+import { Paged, PagedFoot } from './Paged'
 import { RbacPanel } from './RbacPanel'
 import { Select } from './Select'
 import type { TabProps } from './tabs'
@@ -170,6 +172,13 @@ function Aside({ ids, items, sel, showSys, route, set, reading }: { ids: Identit
     return !i.exists ? 1.5 : 9
   }
   const linkTo = (key: string) => withParams(route, { id: key || undefined, scope: undefined, open: undefined })
+  // A page at a time (check-26), which stays as an identity is opened.
+  const groups = GROUPS.map(([k, title]) => ({
+    k,
+    title,
+    rows: shown.filter((i) => i.kind === k).sort((a, b) => rank(a) - rank(b) || (a.namespace ?? '').localeCompare(b.namespace ?? '') || a.name.localeCompare(b.name)),
+  })).filter((g) => g.rows.length > 0)
+  const paged = usePagedGroups(groups, { pageKeys: null, own: true, filters: JSON.stringify([query, kind, showSys]), selected: sel || null, rowKey: (i) => i.key })
   return (
     <aside
       className="rk-pane"
@@ -224,49 +233,50 @@ function Aside({ ids, items, sel, showSys, route, set, reading }: { ids: Identit
           </span>
           <span style={{ fontSize: 11.5, color: 'var(--fg3)' }}>{noneText(reading, reviewText(items), 'roles and bindings')}</span>
         </a>
-        {GROUPS.map(([k, title]) => {
-          const rows = shown.filter((i) => i.kind === k).sort((a, b) => rank(a) - rank(b) || (a.namespace ?? '').localeCompare(b.namespace ?? '') || a.name.localeCompare(b.name))
-          if (!rows.length) return null
-          return (
-            <div key={k}>
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, padding: '14px 16px 6px', borderTop: '1px solid var(--line)' }}>
-                <h3 className="rk-h">{title}</h3>
-                <span style={{ fontSize: 11, color: 'var(--fg3)' }}>{rows.length}</span>
-              </div>
-              {rows.map((i) => {
-                const f = flagOf(i.key, items)
-                return (
-                  <a
-                    key={i.key}
-                    className="rk-rrow"
-                    href={linkTo(i.key)}
-                    data-sel={sel === i.key}
-                    aria-current={sel === i.key ? 'page' : undefined}
-                    data-identity={i.key}
-                    style={{ display: 'flex', flexDirection: 'column', gap: 3, padding: '9px 16px', borderTop: '1px solid var(--line)', textDecoration: 'none', color: 'inherit' }}
-                  >
-                    <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                      <span className="rk-mono" style={{ fontSize: 12.5, fontWeight: 500, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {i.kind === 'ServiceAccount' && <span style={{ color: 'var(--fg3)', fontWeight: 400 }}>{i.namespace}/</span>}
-                        {i.name}
-                      </span>
-                      <span style={{ flex: '1 1 auto' }} />
-                      {f ? (
-                        <Sev f={f} />
-                      ) : !i.exists ? (
-                        <span className="rk-t" data-tone="warn" title="This ServiceAccount doesn’t exist" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 500 }}>
-                          <span className="rk-dot" />
-                          missing
+        <div>
+          {paged.groups.map(({ group: { k, title, rows: all }, rows }) => {
+            return (
+              <div key={k}>
+                <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, padding: '14px 16px 6px', borderTop: '1px solid var(--line)' }}>
+                  <h3 className="rk-h">{title}</h3>
+                  <span style={{ fontSize: 11, color: 'var(--fg3)' }}>{all.length}</span>
+                </div>
+                {rows.map((i) => {
+                  const f = flagOf(i.key, items)
+                  return (
+                    <a
+                      key={i.key}
+                      className="rk-rrow"
+                      href={linkTo(i.key)}
+                      data-sel={sel === i.key}
+                      aria-current={sel === i.key ? 'page' : undefined}
+                      data-identity={i.key}
+                      style={{ display: 'flex', flexDirection: 'column', gap: 3, padding: '9px 16px', borderTop: '1px solid var(--line)', textDecoration: 'none', color: 'inherit' }}
+                    >
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                        <span className="rk-mono" style={{ fontSize: 12.5, fontWeight: 500, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {i.kind === 'ServiceAccount' && <span style={{ color: 'var(--fg3)', fontWeight: 400 }}>{i.namespace}/</span>}
+                          {i.name}
                         </span>
-                      ) : null}
-                    </span>
-                    <span style={{ fontSize: 11.5, color: 'var(--fg3)', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{summary(i)}</span>
-                  </a>
-                )
-              })}
-            </div>
-          )
-        })}
+                        <span style={{ flex: '1 1 auto' }} />
+                        {f ? (
+                          <Sev f={f} />
+                        ) : !i.exists ? (
+                          <span className="rk-t" data-tone="warn" title="This ServiceAccount doesn’t exist" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 500 }}>
+                            <span className="rk-dot" />
+                            missing
+                          </span>
+                        ) : null}
+                      </span>
+                      <span style={{ fontSize: 11.5, color: 'var(--fg3)', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{summary(i)}</span>
+                    </a>
+                  )
+                })}
+              </div>
+            )
+          })}
+        </div>
+        <PagedFoot label="Identities" list={paged} />
         {reading.loaded && !shown.length && <p style={{ margin: 0, padding: '24px 16px', fontSize: 12.5, color: 'var(--fg3)', borderTop: '1px solid var(--line)' }}>No identity matches.</p>}
       </div>
       <p style={{ margin: 'auto 0 0', padding: '10px 16px 14px', fontSize: 11.5, lineHeight: 1.5, color: 'var(--fg3)', borderTop: '1px solid var(--line)' }}>
@@ -334,33 +344,43 @@ function ReviewCard({ items, onToast, open, loaded }: { items: ReviewItem[]; onT
         <h2 className="rk-h">Review</h2>
         <span style={{ fontSize: 12.5, color: 'var(--fg3)' }}>{loaded ? reviewText(items) : ''}</span>
       </div>
-      {items.map((f, i) => (
-        <FindingBlock
-          key={f.binding.key + f.title + i}
-          f={f}
-          onToast={onToast}
-          path={
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              <button className="rk-chip rk-chipbtn" onClick={() => open(f.binding.key)} title="Open the binding">
-                {f.binding.kind} {f.binding.namespace ? f.binding.namespace + '/' : ''}
-                {f.binding.name}
-              </button>
-              <span style={{ color: 'var(--fg3)' }}>→</span>
-              <button className="rk-chip rk-chipbtn" onClick={() => open(f.binding.roleKind === 'ClusterRole' ? `role:ClusterRole/${f.binding.roleName}` : `role:Role/${f.binding.namespace}/${f.binding.roleName}`)} title="Open the role">
-                {f.binding.roleKind} {f.binding.roleName}
-              </button>
-              {f.subject && (
-                <>
-                  <span style={{ color: 'var(--fg3)' }}>→</span>
-                  <a className="rk-chip rk-chipbtn" href={href('access', [], { id: subjectKey(f.subject) })} style={{ textDecoration: 'none' }}>
-                    {subjectText(f.subject)}
-                  </a>
-                </>
-              )}
-            </div>
-          }
-        />
-      ))}
+      <Paged label="Review" rows={items} pageKeys={null} own>
+        {(items) => (
+          <div>
+            {items.map((f, i) => (
+              <FindingBlock
+                key={f.binding.key + f.title + i}
+                f={f}
+                onToast={onToast}
+                path={
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <button className="rk-chip rk-chipbtn" onClick={() => open(f.binding.key)} title="Open the binding">
+                      {f.binding.kind} {f.binding.namespace ? f.binding.namespace + '/' : ''}
+                      {f.binding.name}
+                    </button>
+                    <span style={{ color: 'var(--fg3)' }}>→</span>
+                    <button
+                      className="rk-chip rk-chipbtn"
+                      onClick={() => open(f.binding.roleKind === 'ClusterRole' ? `role:ClusterRole/${f.binding.roleName}` : `role:Role/${f.binding.namespace}/${f.binding.roleName}`)}
+                      title="Open the role"
+                    >
+                      {f.binding.roleKind} {f.binding.roleName}
+                    </button>
+                    {f.subject && (
+                      <>
+                        <span style={{ color: 'var(--fg3)' }}>→</span>
+                        <a className="rk-chip rk-chipbtn" href={href('access', [], { id: subjectKey(f.subject) })} style={{ textDecoration: 'none' }}>
+                          {subjectText(f.subject)}
+                        </a>
+                      </>
+                    )}
+                  </div>
+                }
+              />
+            ))}
+          </div>
+        )}
+      </Paged>
       {loaded && !items.length && <p style={{ margin: 0, padding: '14px 16px', fontSize: 12.5, color: 'var(--fg3)' }}>Nothing to review: no broad, stale or personal access was found.</p>}
     </section>
   )
@@ -669,17 +689,21 @@ function IdentityPage({
         </p>
       )}
       {id.sa && id.sa.pods.length > 0 && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }} data-testid="identity-pods">
-          <span style={{ fontSize: 12, color: 'var(--fg3)' }}>Pods using it</span>
-          {id.sa.pods.map((pod) => (
-            <a key={pod.name} className="rk-chip" {...objectLink('pods', [], { open: `${id.namespace}/${pod.name}` })} style={{ textDecoration: 'none' }} title={pod.status}>
-              <span className="rk-t" data-tone={pod.tone}>
-                <span className="rk-dot" />
-              </span>
-              {pod.name}
-            </a>
-          ))}
-        </div>
+        <Paged label="Pods using it" rows={id.sa.pods} pageKeys={null} own filters={id.key}>
+          {(pods) => (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }} data-testid="identity-pods">
+              <span style={{ fontSize: 12, color: 'var(--fg3)' }}>Pods using it</span>
+              {pods.map((pod) => (
+                <a key={pod.name} className="rk-chip" {...objectLink('pods', [], { open: `${id.namespace}/${pod.name}` })} style={{ textDecoration: 'none' }} title={pod.status}>
+                  <span className="rk-t" data-tone={pod.tone}>
+                    <span className="rk-dot" />
+                  </span>
+                  {pod.name}
+                </a>
+              ))}
+            </div>
+          )}
+        </Paged>
       )}
       <section className="rk-card" aria-label="Effective permissions" style={{ overflow: 'hidden', flex: 'none' }} data-testid="identity-matrix">
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '12px 16px', borderBottom: '1px solid var(--line)' }}>

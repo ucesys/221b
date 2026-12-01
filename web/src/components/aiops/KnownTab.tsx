@@ -24,7 +24,7 @@ import { errText, firstLine, KNOWN_STATUS, knownTone, Tag, who } from './parts'
 import { SERVICES } from './parts'
 import { EmptyRow, MycroftPage, MycroftTable } from './MycroftPage'
 import { keepPage, usePagedRows } from '../../lib/usePager'
-import { PagedFoot } from '../Paged'
+import { Paged, PagedFoot } from '../Paged'
 
 type Show = 'open' | 'resolved' | 'drafts' | 'inactive' | 'all'
 
@@ -472,17 +472,21 @@ export function KnownDrawer({ id, from, operator, onClose, onSaved, onToast }: D
         <div className="cs-sec" data-testid="known-updates">
           <span className="rk-h">Updates</span>
           {(k.updates ?? []).length === 0 && <span className="tb-hint">None yet.</span>}
-          <ol className="cs-msgs">
-            {[...(k.updates ?? [])].reverse().map((u, i) => (
-              <li key={i} className="cs-msg">
-                <span className="cs-meta">
-                  {fmtTs(u.at)} · {who(u.by)}
-                  {u.status ? ` · ${KNOWN_STATUS[u.status]}` : ''}
-                </span>
-                <span className="cs-text">{u.text}</span>
-              </li>
-            ))}
-          </ol>
+          <Paged label="Updates" rows={[...(k.updates ?? [])].reverse()} pageKeys={null} own filters={k.id}>
+            {(updates) => (
+              <ol className="cs-msgs">
+                {updates.map((u, i) => (
+                  <li key={i} className="cs-msg">
+                    <span className="cs-meta">
+                      {fmtTs(u.at)} · {who(u.by)}
+                      {u.status ? ` · ${KNOWN_STATUS[u.status]}` : ''}
+                    </span>
+                    <span className="cs-text">{u.text}</span>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </Paged>
           {operator && (
             <form
               style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
@@ -533,13 +537,17 @@ export function KnownDrawer({ id, from, operator, onClose, onSaved, onToast }: D
           {(k.cases ?? []).length === 0 ? (
             <span className="tb-hint">None.</span>
           ) : (
-            <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }} data-testid="known-linked">
-              {k.cases!.map((id) => (
-                <a key={id} className="rk-link rk-mono" href={caseHref(id)}>
-                  {id}
-                </a>
-              ))}
-            </span>
+            <Paged label="Cases closed as it" rows={k.cases!} pageKeys={null} own filters={k.id}>
+              {(cases) => (
+                <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }} data-testid="known-linked">
+                  {cases.map((id) => (
+                    <a key={id} className="rk-link rk-mono" href={caseHref(id)}>
+                      {id}
+                    </a>
+                  ))}
+                </span>
+              )}
+            </Paged>
           )}
         </div>
       )}

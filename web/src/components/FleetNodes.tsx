@@ -5,6 +5,7 @@ import { has, isHost, isList, joinCommands, joinNotes, LABEL_KEY_RE, LABEL_VAL_R
 import { nWord } from '../lib/format'
 import { labelText } from '../lib/nodes'
 import { CommandBox, deployProblem, FleetDrawer, FleetFields } from './FleetDrawer'
+import { Paged } from './Paged'
 import { Select } from './Select'
 import { useWatsonApi } from './Watson'
 
@@ -83,7 +84,8 @@ export function FleetNodes({ mode, nodes, all, fleets, rows, current, onClose, o
       `${listText(hosts)} ${hosts.length === 1 ? 'is a host' : 'are hosts'} outside Kubernetes, with no labels: a fleet of labels and taints never takes ${hosts.length === 1 ? 'it' : 'them'}, so ${hosts.length === 1 ? 'it is' : 'they are'} left out.`,
     )
   // Nodes outside the selection that already have a new fleet's label join it too.
-  const alsoIn = mode === 'new' && how === 'new' && !keyBad && !valBad ? all.filter((n) => !names.includes(n.name) && key.trim() in n.labels && n.labels[key.trim()] === value) : []
+  const pickedSet = new Set(names)
+  const alsoIn = mode === 'new' && how === 'new' && !keyBad && !valBad ? all.filter((n) => !pickedSet.has(n.name) && key.trim() in n.labels && n.labels[key.trim()] === value) : []
   if (alsoIn.length) notes.push(`${listText(alsoIn.map((n) => n.name))} already ${alsoIn.length === 1 ? 'has' : 'have'} ${label}, so ${alsoIn.length === 1 ? 'it is' : 'they are'} in the fleet too.`)
 
   const problem =
@@ -290,18 +292,22 @@ export function FleetNodes({ mode, nodes, all, fleets, rows, current, onClose, o
 
       <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         <h3 className="rk-h">{nodes.length === 1 ? 'The picked node' : `The picked nodes · ${nodes.length}`}</h3>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }} data-testid="fleet-nodes-picked">
-          {nodes.map((n) => {
-            const isIn = fleet && mode !== 'new' && has(fleet, n)
-            return (
-              <span key={n.name} className="rk-chip" data-member={n.name}>
-                {n.name}
-                {mode === 'add' && isIn && <em>already in</em>}
-                {mode === 'remove' && !isIn && <em>not in it</em>}
-              </span>
-            )
-          })}
-        </div>
+        <Paged label="Picked nodes" rows={nodes} pageKeys={null} own>
+          {(nodes) => (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }} data-testid="fleet-nodes-picked">
+              {nodes.map((n) => {
+                const isIn = fleet && mode !== 'new' && has(fleet, n)
+                return (
+                  <span key={n.name} className="rk-chip" data-member={n.name}>
+                    {n.name}
+                    {mode === 'add' && isIn && <em>already in</em>}
+                    {mode === 'remove' && !isIn && <em>not in it</em>}
+                  </span>
+                )
+              })}
+            </div>
+          )}
+        </Paged>
       </section>
 
       {(commands.length > 0 || notes.length > 0 || (mode === 'new' && how === 'own' && !problem)) && (

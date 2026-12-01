@@ -3,8 +3,8 @@ import { PAGE_SIZES, parseSize, rangeText } from '../lib/pager'
 import type { Pager as PagerState } from '../lib/usePager'
 import { Select } from './Select'
 
-/** The pager under a table (owner-4): "1–50 of 1,234", first, previous, next and last, and the rows a page holds. */
-export function Pager({ label, total, pager, navRef }: { label: string; total: number; pager: PagerState; navRef?: Ref<HTMLElement> }) {
+/** The pager under a table (owner-4): "1–50 of 1,234", first, previous, next and last, and the rows a page holds. `what` says what it pages, where that is not the rows above it. */
+export function Pager({ label, what = '', total, pager, navRef }: { label: string; what?: string; total: number; pager: PagerState; navRef?: Ref<HTMLElement> }) {
   const { page, pages, size, setPage, setSize } = pager
   const atStart = page <= 1
   const atEnd = page >= pages
@@ -16,6 +16,7 @@ export function Pager({ label, total, pager, navRef }: { label: string; total: n
   return (
     <nav ref={navRef} className="rk-pager" aria-label={`${label}: pages`} data-testid="pager">
       <span className="rk-pager-range" aria-live="polite" data-testid="pager-range">
+        {what && `${what} `}
         {rangeText(page, total, size)}
       </span>
       {size !== 'all' && pages > 1 && (
@@ -28,7 +29,7 @@ export function Pager({ label, total, pager, navRef }: { label: string; total: n
         {button('Previous page', '‹', page - 1, atStart, 'prev')}
         {button('Next page', '›', page + 1, atEnd, 'next')}
         {button('Last page', '»', pages, atEnd, 'last')}
-        <Select label="Rows per page" value={String(size)} options={PAGE_SIZES.map((s) => [String(s), s === 'all' ? 'All' : `${s} a page`])} onChange={(v) => setSize(parseSize(v))} testId="pager-size" />
+        <Select label={what ? `${what} per page` : 'Rows per page'} value={String(size)} options={PAGE_SIZES.map((s) => [String(s), s === 'all' ? 'All' : `${s} a page`])} onChange={(v) => setSize(parseSize(v))} testId="pager-size" />
       </span>
     </nav>
   )

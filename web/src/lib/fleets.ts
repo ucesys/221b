@@ -153,7 +153,9 @@ export function reservedGroups(members: string[], byName: Map<string, NodeRow>):
     const row = byName.get(name)
     if (!row) continue
     const text = reservedText(row)
-    groups.set(text, [...(groups.get(text) ?? []), name])
+    const same = groups.get(text)
+    if (same) same.push(name)
+    else groups.set(text, [name])
   }
   return [...groups].map(([text, nodes]) => ({ text, nodes })).sort((a, b) => b.nodes.length - a.nodes.length || a.text.localeCompare(b.text))
 }
@@ -321,6 +323,18 @@ export function mxHas(n: NodeRow, c: MxColumn): boolean {
   return n.taints.some((t) => taintId(t) === c.fx)
 }
 
+/** How many of the nodes have a column's role, label value or taint (mxHas): counted once, as a large cluster has a column for each node's name. */
+export function mxCounts(nodes: NodeRow[]): (c: MxColumn) => number {
+  const labels = new Map<string, number>()
+  const taints = new Map<string, number>()
+  const add = (m: Map<string, number>, k: string) => m.set(k, (m.get(k) ?? 0) + 1)
+  for (const n of nodes) {
+    for (const [k, v] of Object.entries(n.labels)) add(labels, `${k}=${v}`)
+    for (const id of new Set(n.taints.map(taintId))) add(taints, id)
+  }
+  return (c) => (c.kind === 't' ? taints : labels).get(c.fx) ?? 0
+}
+
 /** Whether a column is one of a fleet's requirements. */
 export function inDefinition(c: MxColumn, f: Pick<Fleet, 'labels' | 'taints'> | undefined): boolean {
   if (!f) return false
@@ -366,9 +380,16 @@ export function scopeNames(sel: string[], rows: FleetRow[], all: string[]): stri
   return [...out]
 }
 
-/** The fleets a node is in, in their order. */
-export function fleetsOfNode(name: string, rows: FleetRow[]): FleetRow[] {
-  return rows.filter((r) => r.kind === 'fleet' && r.members.includes(name)).sort((a, b) => a.order - b.order)
+/** The fleets each node is in, in their order, for the nodes in one. */
+export function fleetsByNode(rows: FleetRow[]): Map<string, FleetRow[]> {
+  const out = new Map<string, FleetRow[]>()
+  for (const r of rows.filter((x) => x.kind === 'fleet').sort((a, b) => a.order - b.order))
+    for (const m of r.members) {
+      const fleets = out.get(m)
+      if (fleets) fleets.push(r)
+      else out.set(m, [r])
+    }
+  return out
 }
 
 export function fleetOf(r: FleetRow): Fleet {

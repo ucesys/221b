@@ -11,6 +11,7 @@ import { noneText, unread } from '../lib/loading'
 import { csvText, exportFileName, exportTable, type ExportFormat } from '../lib/table'
 import { useMenuFit } from '../lib/menu'
 import { currentHighlight, onHighlight } from '../lib/tables'
+import { allText } from '../lib/pager'
 import { usePagedRows } from '../lib/usePager'
 import { useTable } from '../lib/useTable'
 import {
@@ -45,7 +46,7 @@ import { download, xlsxBytes } from '../lib/xlsx'
 import { ColumnsMenu } from './ColumnsMenu'
 import { ExportMenu } from './ExportMenu'
 import { Chevron, CloseIcon, FilterIcon } from './Icons'
-import { PagedFoot } from './Paged'
+import { Paged, PagedFoot } from './Paged'
 import { SearchBox } from './SearchBox'
 import type { TabProps } from './tabs'
 import { hiddenText, hides } from '../lib/hidden'
@@ -84,7 +85,7 @@ function FilterSection({ title, entries, sel, counts, onSet, note, testId }: { t
           </p>
         )}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 12, minHeight: 22 }}>
-          <label className="rk-hit" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', color: 'var(--fg2)' }}>
+          <label className="rk-hit" title={allText(keys.length)} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', color: 'var(--fg2)' }}>
             <input
               type="checkbox"
               checked={allOn}
@@ -108,44 +109,50 @@ function FilterSection({ title, entries, sel, counts, onSet, note, testId }: { t
         </div>
       </div>
       <div style={{ padding: '0 0 4px' }} data-testid={testId}>
-        {entries.map((e) => (
-          <div key={e.key} className="rk-frow" data-sel={on(e.key)} data-key={e.key}>
-            <label className="rk-hit" style={{ display: 'flex', alignItems: 'center', gap: 10, flex: '1 1 auto', minWidth: 0, padding: '6px 6px 6px 16px', cursor: 'pointer' }}>
-              <input type="checkbox" checked={on(e.key)} onChange={() => toggle(e.key)} style={{ width: 15, height: 15, margin: 0, flex: 'none', accentColor: 'var(--accent)', cursor: 'pointer' }} />
-              <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-                <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                  <span className={e.mono ? 'rk-mono' : undefined} style={{ fontSize: e.mono ? 12.5 : 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, color: e.err ? 'var(--err)' : undefined }}>
-                    {e.label}
+        <Paged label={title} rows={entries} pageKeys={null} own>
+          {(shown) => (
+            <div>
+              {shown.map((e) => (
+                <div key={e.key} className="rk-frow" data-sel={on(e.key)} data-key={e.key}>
+                  <label className="rk-hit" style={{ display: 'flex', alignItems: 'center', gap: 10, flex: '1 1 auto', minWidth: 0, padding: '6px 6px 6px 16px', cursor: 'pointer' }}>
+                    <input type="checkbox" checked={on(e.key)} onChange={() => toggle(e.key)} style={{ width: 15, height: 15, margin: 0, flex: 'none', accentColor: 'var(--accent)', cursor: 'pointer' }} />
+                    <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                        <span className={e.mono ? 'rk-mono' : undefined} style={{ fontSize: e.mono ? 12.5 : 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, color: e.err ? 'var(--err)' : undefined }}>
+                          {e.label}
+                        </span>
+                        {e.tag?.role && (
+                          <span className="rk-role" data-role={e.tag.role}>
+                            {e.tag.text}
+                          </span>
+                        )}
+                        {e.tag && !e.tag.role && (
+                          <span className="rk-tag" data-tone={e.tag.tone}>
+                            {e.tag.text}
+                          </span>
+                        )}
+                        {e.flag && (
+                          <span className="rk-t" data-tone="warn" title={e.flag} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, whiteSpace: 'nowrap' }}>
+                            <span className="rk-dot" />
+                            {e.flag}
+                          </span>
+                        )}
+                      </span>
+                      {e.sub && (
+                        <span className="rk-st-side-sub" title={e.sub}>
+                          {e.sub}
+                        </span>
+                      )}
+                    </span>
+                  </label>
+                  <span className="rk-num" style={{ flex: 'none', minWidth: 30, paddingRight: 16, textAlign: 'right', fontSize: 12, color: 'var(--fg3)' }}>
+                    {counts.get(e.key) ?? 0}
                   </span>
-                  {e.tag?.role && (
-                    <span className="rk-role" data-role={e.tag.role}>
-                      {e.tag.text}
-                    </span>
-                  )}
-                  {e.tag && !e.tag.role && (
-                    <span className="rk-tag" data-tone={e.tag.tone}>
-                      {e.tag.text}
-                    </span>
-                  )}
-                  {e.flag && (
-                    <span className="rk-t" data-tone="warn" title={e.flag} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, whiteSpace: 'nowrap' }}>
-                      <span className="rk-dot" />
-                      {e.flag}
-                    </span>
-                  )}
-                </span>
-                {e.sub && (
-                  <span className="rk-st-side-sub" title={e.sub}>
-                    {e.sub}
-                  </span>
-                )}
-              </span>
-            </label>
-            <span className="rk-num" style={{ flex: 'none', minWidth: 30, paddingRight: 16, textAlign: 'right', fontSize: 12, color: 'var(--fg3)' }}>
-              {counts.get(e.key) ?? 0}
-            </span>
-          </div>
-        ))}
+                </div>
+              ))}
+            </div>
+          )}
+        </Paged>
         {entries.length === 0 && (
           <p className="rk-known" style={{ margin: 0, padding: '6px 16px 10px', fontSize: 12.5, color: 'var(--fg3)' }}>
             None.

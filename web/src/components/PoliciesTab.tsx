@@ -29,10 +29,12 @@ import { apiPath, href, navigate, withParams } from '../lib/router'
 import { noneText, unread, type Reading } from '../lib/loading'
 import { SECOND_PAGE_KEYS } from '../lib/pager'
 import type { ColumnDef, Term } from '../lib/table'
+import { usePagedRows } from '../lib/usePager'
 import { useTable } from '../lib/useTable'
 import { DataTable } from './DataTable'
 import { ExportMenu } from './ExportMenu'
 import { WarnIcon } from './Icons'
+import { PagedFoot } from './Paged'
 import { PolicyPanel } from './PolicyPanel'
 import { Select } from './Select'
 import type { TabProps } from './tabs'
@@ -144,6 +146,7 @@ function Head({ title, summary }: { title: string; summary: string }) {
 }
 
 function Review({ fs, set, onToast, go, empty = 'Nothing to review.' }: { fs: PolicyFinding[]; set: SecProps['set']; onToast: SecProps['onToast']; go?: (s: Section) => void; empty?: string }) {
+  const list = usePagedRows(fs, { pageKeys: null, own: true })
   if (!fs.length && !go) return null
   return (
     <section className="rk-card" aria-label="Review" style={{ overflow: 'hidden', flex: 'none' }} data-testid="policies-review">
@@ -153,7 +156,7 @@ function Review({ fs, set, onToast, go, empty = 'Nothing to review.' }: { fs: Po
           {countsText(fs)}
         </span>
       </div>
-      {fs.map((f) => (
+      {list.rows.map((f) => (
         <div key={f.id} className="rk-find" data-sev={f.severity} data-testid="finding" data-finding={f.id}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <span className="rk-pill" data-tone={SEV_TONE[f.severity]}>
@@ -199,6 +202,7 @@ function Review({ fs, set, onToast, go, empty = 'Nothing to review.' }: { fs: Po
           )}
         </div>
       ))}
+      <PagedFoot label="Review" list={list} inside />
       {!fs.length && <p style={{ margin: 0, padding: '14px 16px', fontSize: 12.5, color: 'var(--fg3)' }}>{empty}</p>}
     </section>
   )
@@ -607,6 +611,8 @@ function QuotaCard({ q, now, set }: { q: QuotaRow; now: number; set: SecProps['s
 
 function Quotas(p: SecProps) {
   const { m } = p
+  const quotas = useMemo(() => [...m.quotas].sort((a, b) => a.key.localeCompare(b.key)), [m.quotas])
+  const list = usePagedRows(quotas, { pageKeys: null, own: true })
   return (
     <>
       <Head title="Quotas and limits" summary={sectionSub('quota', m, p.fs)} />
@@ -619,11 +625,10 @@ function Quotas(p: SecProps) {
       </div>
       {m.quotas.length ? (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(420px, 100%), 1fr))', gap: 12, alignItems: 'start' }}>
-          {[...m.quotas]
-            .sort((a, b) => a.key.localeCompare(b.key))
-            .map((q) => (
-              <QuotaCard key={q.key} q={q} now={p.now} set={p.set} />
-            ))}
+          {list.rows.map((q) => (
+            <QuotaCard key={q.key} q={q} now={p.now} set={p.set} />
+          ))}
+          <PagedFoot label="ResourceQuotas" list={list} inside />
         </div>
       ) : (
         <p className="rk-known" style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>

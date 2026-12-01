@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { clampPage, DEFAULT_PAGE_KEYS, DEFAULT_PAGE_SIZE, pageCount, pageOf, pageParams, pageRange, PAGER_KEYS, parsePage, parseSize, showsPager, type PageKeys, type PageSize } from './pager'
+import { clampPage, DEFAULT_PAGE_KEYS, DEFAULT_PAGE_SIZE, groupsOnPage, pageCount, pageOf, pageParams, pageRange, PAGER_KEYS, parsePage, parseSize, showsPager, type PageKeys, type PageSize } from './pager'
 import { currentRoute, navigate, useRoute, withParams, type View } from './router'
 import { currentHighlight, onHighlight, tableOfRows } from './tables'
 
@@ -122,6 +122,12 @@ export interface PagedOptions<R> {
   pageKeys?: PageKeys | null
   /** What else the rows are sorted and filtered by, outside the address, or what the list is of: page 1 when it changes. */
   filters?: string
+  /**
+   * Nothing in the address filters it, only `filters`: a list beside a
+   * page's table, such as what narrows it, where ticking a row changes
+   * the address and must leave the list where it is (check-26).
+   */
+  own?: boolean
   /** The row open, by its rowKey: its page is shown when it opens. */
   selected?: string | null
   rowKey?: (r: R) => string
@@ -143,9 +149,9 @@ export interface PagedRows<R> {
  * Sherlock highlights. `rows` are sorted and filtered already; PagedFoot
  * draws the pager. With All, every row is drawn.
  */
-export function usePagedRows<R>(rows: R[], { pageKeys = DEFAULT_PAGE_KEYS, filters = '', selected = null, rowKey }: PagedOptions<R> = {}): PagedRows<R> {
+export function usePagedRows<R>(rows: R[], { pageKeys = DEFAULT_PAGE_KEYS, filters = '', own = false, selected = null, rowKey }: PagedOptions<R> = {}): PagedRows<R> {
   const route = useRoute()
-  const pager = usePager(rows.length, pageKeys, `${filterSignature(route.params, pageKeys, selected)}\n${filters}`)
+  const pager = usePager(rows.length, pageKeys, `${own ? '' : filterSignature(route.params, pageKeys, selected)}\n${filters}`)
   const [start, end] = pager.range
   const shown = useMemo(() => (start === 0 && end === rows.length ? rows : rows.slice(start, end)), [rows, start, end])
   useOpenedRow(rows, rowKey, selected, pager)
@@ -158,6 +164,16 @@ export function usePagedRows<R>(rows: R[], { pageKeys = DEFAULT_PAGE_KEYS, filte
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hlSeq])
   return { rows: shown, total: rows.length, pager }
+}
+
+/**
+ * usePagedRows for rows in groups, one group after another (check-26):
+ * the groups on the page, each with its rows there (groupsOnPage).
+ */
+export function usePagedGroups<G extends { rows: unknown[] }>(groups: G[], options: PagedOptions<G['rows'][number]> = {}): { groups: { group: G; rows: G['rows'] }[]; total: number; pager: Pager } {
+  const rows = useMemo(() => groups.flatMap((g): G['rows'][number][] => g.rows), [groups])
+  const { pager, total } = usePagedRows(rows, options)
+  return { groups: groupsOnPage(groups, pager.range), total, pager }
 }
 
 /**

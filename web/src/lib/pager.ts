@@ -35,6 +35,8 @@ export const SECOND_PAGE_KEYS = {
   who: { page: 'whopage', size: 'whosize' },
   /** The second of two Policies tables on one page. */
   policies: { page: 'nextpage', size: 'nextsize' },
+  /** The Fleets grid's columns, beside its rows. */
+  columns: { page: 'colpage', size: 'colsize' },
 } satisfies Record<string, PageKeys>
 
 /** Every address key a pager may hold, but those of a page that names its own because it uses `page` for something else. */
@@ -83,6 +85,11 @@ export function showsPager(total: number): boolean {
 
 const count = new Intl.NumberFormat('en-US')
 
+/** What a list's Select all covers, where its rows are on more than one page: all of them (check-26). */
+export function allText(total: number): string | undefined {
+  return showsPager(total) ? `All ${count.format(total)}, on every page` : undefined
+}
+
 /** "1–50 of 1,234": the rows on screen and how many there are. */
 export function rangeText(page: number, total: number, size: PageSize): string {
   const [first, end] = pageRange(page, total, size)
@@ -96,4 +103,28 @@ export function pageParams(page: number, size: PageSize, keys: PageKeys = DEFAUL
     [keys.page]: page > 1 ? String(page) : undefined,
     [keys.size]: size === DEFAULT_PAGE_SIZE ? undefined : String(size),
   }
+}
+
+/**
+ * The groups of rows a page shows, as [first, end) of the rows of all the
+ * groups, one group after another: each with those of its rows that are on
+ * the page. A group that goes on from the page before is there again, and
+ * one with no rows is on the page its rows would be on.
+ */
+export function groupsOnPage<G extends { rows: unknown[] }>(groups: G[], [first, end]: [number, number]): { group: G; rows: G['rows'] }[] {
+  const total = groups.reduce((n, g) => n + g.rows.length, 0)
+  const out: { group: G; rows: G['rows'] }[] = []
+  let at = 0
+  for (const group of groups) {
+    const n = group.rows.length
+    if (n === 0) {
+      if (at >= first && (at < end || (at === total && end === total))) out.push({ group, rows: [] })
+      continue
+    }
+    const from = Math.max(first, at)
+    const to = Math.min(end, at + n)
+    if (from < to) out.push({ group, rows: n === to - from ? group.rows : group.rows.slice(from - at, to - at) })
+    at += n
+  }
+  return out
 }

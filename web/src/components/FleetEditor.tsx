@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Fleet, NodeRow } from '../api/types'
-import { copyChecks, fixCommand, has, isHost, labelText, listText, missing, newId, nextColor, nodeChange, reqsOf, rowsOf, suggestions, withLabel, splitLabel, type NodeChange } from '../lib/fleets'
-import { nWord } from '../lib/format'
+import { copyChecks, fixCommand, has, isHost, labelText, listText, missing, newId, nextColor, nodeChange, reqsOf, reqText, rowsOf, suggestions, withLabel, splitLabel, type NodeChange } from '../lib/fleets'
+import { compareNatural, nWord } from '../lib/format'
 import { CopyIcon, SearchIcon } from './Icons'
 import { deployProblem, FleetDrawer, FleetFields } from './FleetDrawer'
 import { ConfirmBox, ReqInput, ReqSection } from './FleetReqs'
+import { Paged } from './Paged'
 import { ToolsButton } from './toolbox/ToolsMenu'
 import { useWatsonApi } from './Watson'
 import { copyText } from '../lib/clipboard'
@@ -64,7 +65,7 @@ function NodeList({ nodes, listed, onChange }: { nodes: NodeRow[]; listed: strin
   const known = new Set(nodes.map((n) => n.name))
   const gone = listed.filter((n) => !known.has(n))
   const lq = q.trim().toLowerCase()
-  const shown = nodes.filter((n) => !lq || n.name.toLowerCase().includes(lq)).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
+  const shown = useMemo(() => nodes.filter((n) => !lq || n.name.toLowerCase().includes(lq)).sort((a, b) => compareNatural(a.name, b.name)), [nodes, lq])
   return (
     <section className="rk-card" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12 }} data-testid="fleet-nodelist">
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 12px' }}>
@@ -80,14 +81,18 @@ function NodeList({ nodes, listed, onChange }: { nodes: NodeRow[]; listed: strin
       <p className="rk-fhint" style={{ margin: 0 }}>
         Nodes join and leave this fleet only here. Their labels and taints do not change, and a node may be on any number of lists.
       </p>
-      <div className="rk-ccols">
-        {shown.map((n) => (
-          <label key={n.name} className="rk-ccol">
-            <input type="checkbox" checked={on.has(n.name)} onChange={() => onChange(on.has(n.name) ? listed.filter((x) => x !== n.name) : [...listed, n.name])} data-testid="fleet-nodelist-node" data-node={n.name} />
-            <span className="rk-mono">{n.name}</span>
-          </label>
-        ))}
-      </div>
+      <Paged label="Nodes" rows={shown} pageKeys={null} own filters={lq}>
+        {(nodes) => (
+          <div className="rk-ccols">
+            {nodes.map((n) => (
+              <label key={n.name} className="rk-ccol">
+                <input type="checkbox" checked={on.has(n.name)} onChange={() => onChange(on.has(n.name) ? listed.filter((x) => x !== n.name) : [...listed, n.name])} data-testid="fleet-nodelist-node" data-node={n.name} />
+                <span className="rk-mono">{n.name}</span>
+              </label>
+            ))}
+          </div>
+        )}
+      </Paged>
       {lq && shown.length === 0 && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>No node matches “{q.trim()}”.</p>}
       {gone.length > 0 && (
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
@@ -438,39 +443,49 @@ export function FleetEditor({ seed, fleets, nodes, onClose, onSave, onDelete, on
               </span>
             </div>
             {members.length > 0 && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                {members.map((m) => (
-                  <span key={m.name} className="rk-chip" data-member={m.name}>
-                    {m.name}
-                    {m.cordoned && <em>cordoned</em>}
-                  </span>
-                ))}
-              </div>
+              <Paged label="Preview" rows={members} pageKeys={null} own filters={reqText(draft)}>
+                {(members) => (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {members.map((m) => (
+                      <span key={m.name} className="rk-chip" data-member={m.name}>
+                        {m.name}
+                        {m.cordoned && <em>cordoned</em>}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </Paged>
             )}
             {near.length > 0 && (
               <div className="rk-card" style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 8 }} data-testid="fleet-near">
                 <strong style={{ fontSize: 12.5, fontWeight: 600 }}>Almost in: nodes that miss one requirement</strong>
-                {near.map(({ n, miss }) => {
-                  const m = miss[0]!
-                  const cmd = fixCommand(n.name, m)
-                  return (
-                    <div key={n.name} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 12px', paddingTop: 8, borderTop: '1px solid var(--line)' }}>
-                      <span className="rk-mono" style={{ fontWeight: 600 }}>
-                        {n.name}
-                      </span>
-                      <span style={{ flex: '1 1 260px', fontSize: 12, color: 'var(--fg2)' }}>
-                        Missing {m.text}
-                        {m.kind === 'l' && m.conflict !== null ? ` (its ${m.key} is ${m.conflict || '""'})` : ''}
-                      </span>
-                      {!copyOf && (
-                        <button className="rk-btn" onClick={() => copy(cmd)} title={`${cmd}\nCopies the command; the console does not change the cluster.`}>
-                          <CopyIcon />
-                          {copied === cmd ? 'Copied' : 'Copy the command'}
-                        </button>
-                      )}
+                <Paged label="Almost in" rows={near} pageKeys={null} own filters={reqText(draft)}>
+                  {(near) => (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      {near.map(({ n, miss }) => {
+                        const m = miss[0]!
+                        const cmd = fixCommand(n.name, m)
+                        return (
+                          <div key={n.name} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 12px', paddingTop: 8, borderTop: '1px solid var(--line)' }}>
+                            <span className="rk-mono" style={{ fontWeight: 600 }}>
+                              {n.name}
+                            </span>
+                            <span style={{ flex: '1 1 260px', fontSize: 12, color: 'var(--fg2)' }}>
+                              Missing {m.text}
+                              {m.kind === 'l' && m.conflict !== null ? ` (its ${m.key} is ${m.conflict || '""'})` : ''}
+                            </span>
+                            {!copyOf && (
+                              <button className="rk-btn" onClick={() => copy(cmd)} title={`${cmd}\nCopies the command; the console does not change the cluster.`}>
+                                <CopyIcon />
+                                {copied === cmd ? 'Copied' : 'Copy the command'}
+                              </button>
+                            )}
+                          </div>
+                        )
+                      })}
                     </div>
-                  )
-                })}
+                  )}
+                </Paged>
               </div>
             )}
           </section>

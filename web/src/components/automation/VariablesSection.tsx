@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { ALL_NODES, fetchFleets, saveFleetVariables, type AutomationFleets, type VariableChange, type Privilege, type ScriptSummary } from '../../api/automation'
+import { ALL_NODES, fetchFleets, saveFleetVariables, type AutomationFleet, type AutomationFleets, type VariableChange, type Privilege, type ScriptSummary } from '../../api/automation'
 import { Loading } from '../Loading'
 import { useView } from '../../api/live'
 import type { FleetRow } from '../../api/types'
@@ -14,6 +14,8 @@ import { Seg } from './Seg'
 import { RebootTimeout } from './RebootTimeout'
 import { PagedFoot } from '../Paged'
 import { usePagedRows } from '../../lib/usePager'
+
+const NO_NODES: AutomationFleet['nodes'] = []
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -121,6 +123,8 @@ export function VariablesSection({
   const rows = useMemo(() => (fleets && fleet ? scopeRows(fleets.fleets, scope) : []), [fleets, fleet, scope])
   // A page at a time, from the first for each fleet and node picked (owner-31).
   const list = usePagedRows(rows, { filters: `${fleet?.id ?? ''}\n${node ?? ''}` })
+  // The list of every node, which stays as one is picked (check-26).
+  const nodesPaged = usePagedRows(everyNode?.nodes ?? NO_NODES, { pageKeys: null, own: true, selected: node, rowKey: (n) => n.name })
   const place = node ?? fleet?.name ?? ''
   const clashes = (fleets?.conflicts ?? []).filter((c) => (node ? c.node === node : c.fleets.includes(fleet?.name ?? '')))
   const fullScripts = scripts.filter((s) => s.privilege === 'full').map((s) => s.name)
@@ -255,7 +259,7 @@ export function VariablesSection({
           )}
           {nodesOpen && (
             <div style={{ maxHeight: 320, overflow: 'auto' }} data-testid="params-nodes">
-              {(everyNode?.nodes ?? []).map((n) => {
+              {nodesPaged.rows.map((n) => {
                 const own = fleets ? ownValues(fleets.fleets, n.name) : 0
                 return (
                   <button
@@ -279,6 +283,7 @@ export function VariablesSection({
                   </button>
                 )
               })}
+              <PagedFoot label="Nodes" list={nodesPaged} inside />
             </div>
           )}
           {others.map((f) => {
