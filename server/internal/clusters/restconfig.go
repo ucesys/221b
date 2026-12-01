@@ -8,11 +8,13 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
+	"github.com/ucesys/221b/server/internal/kube"
 	"github.com/ucesys/221b/server/internal/version"
 )
 
 // RestConfig builds the client configuration for a connection from its
-// spec and credential.
+// spec and credential. What its API server says of a Secret's write is kept
+// to its own words (kube.HideSecretWords).
 func RestConfig(s Spec, c Credential) (*rest.Config, error) {
 	// What the connection lacks is said whole: a connection whose Secret
 	// is gone lacks its CA certificate as well as its token, and both
@@ -105,7 +107,7 @@ func RestConfig(s Spec, c Credential) (*rest.Config, error) {
 	}
 	cfg.UserAgent = "221b/" + version.Version
 	cfg.QPS, cfg.Burst = 50, 100
-	return cfg, nil
+	return kube.HideSecretWords(cfg), nil
 }
 
 // lacks names what a connection needs to sign in that its credential

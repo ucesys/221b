@@ -178,7 +178,7 @@ rm -f "$COOKIES"; touch "$COOKIES"
 laptop=$(names "http://127.0.0.1:$KUBECONFIG_PORT")
 signin "$BASE_URL"
 incluster=$(names "$BASE_URL")
-docker rm -f 221b-kubeconfig 221b-kubeconfig-db > /dev/null
+docker rm -f 221b-kubeconfig > /dev/null
 echo "kubeconfig: $laptop"
 echo "in-cluster: $incluster"
 # One check, not a list: under set -e "[ A ] && [ B ]" passes when A fails.
@@ -186,6 +186,15 @@ if ! { [ -n "$laptop" ] && [ "$laptop" = "$incluster" ]; }; then
   echo "the kubeconfig instance shows the nodes '$laptop', the in-cluster one '$incluster': they must be the same, and some" >&2
   exit 1
 fi
+endstep
+
+step "What an admission webhook says of a Secret goes nowhere (X-01, check-23)"
+# The whole console in a Go test, on the PostgreSQL above, against this
+# cluster's API server, which asks a webhook in the same test. It quotes
+# the values of the Secrets it is asked about.
+(cd "$ROOT/server" && TEST_DATABASE="127.0.0.1:$KUBECONFIG_DB_PORT" TEST_KIND_KUBECONFIG="$WORK/kubeconfig" TEST_KIND_HOST="$GATEWAY" \
+  go test -count=1 -timeout 10m -run '^TestARealWebhooksWordsOnASecretAreNowhere$' ./cmd/221b)
+docker rm -f 221b-kubeconfig-db > /dev/null
 endstep
 
 step "Open it through kubectl port-forward: the sign-in page, then the app (P3-01)"

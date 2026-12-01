@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/pbkdf2"
 	"crypto/sha256"
@@ -69,6 +70,13 @@ type simCluster struct {
 	url string
 	cs  kubernetes.Interface
 	cfg *rest.Config
+	// kubeconfig is how the console reaches the cluster in place of url,
+	// and admit answers a request before the simulator does, or not: both
+	// are webhook_test.go's.
+	kubeconfig string
+	admit      func(w http.ResponseWriter, r *http.Request) bool
+	// namespace is the console's own, simNamespace when it is empty.
+	namespace string
 
 	mu     sync.Mutex
 	writes []write
@@ -87,11 +95,15 @@ func newSimCluster(t *testing.T) *simCluster {
 			c.writes = append(c.writes, write{r.Method, r.URL.Path, r.Header.Get("Impersonate-User")})
 			c.mu.Unlock()
 		}
+		if c.admit != nil && c.admit(w, r) {
+			return
+		}
 		s.ServeHTTP(w, r)
 	}))
 	t.Cleanup(srv.Close)
 	c.url = srv.URL
-	c.cfg = &rest.Config{Host: srv.URL}
+	// The simulator speaks JSON only.
+	c.cfg = &rest.Config{Host: srv.URL, ContentConfig: rest.ContentConfig{ContentType: "application/json", AcceptContentTypes: "application/json"}}
 	cs, err := kubernetes.NewForConfig(c.cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -255,9 +267,13 @@ func localUsers(t *testing.T) string {
 // before it listened has an empty url and its error in done.
 func (c *simCluster) start(t *testing.T, o consoleOptions) *console {
 	t.Helper()
-	args := []string{"-api-server", c.url, "-cluster-name", "simulated", "-listen", "127.0.0.1:0", "-log-format", "text", "-health-interval", "2s",
+	at := []string{"-api-server", c.url}
+	if c.kubeconfig != "" {
+		at = []string{"-kubeconfig", c.kubeconfig}
+	}
+	args := append(at, "-cluster-name", "simulated", "-listen", "127.0.0.1:0", "-log-format", "text", "-health-interval", "2s",
 		"-auth-mode", "local", "-local-users", localUsers(t),
-		"-release-namespace", simNamespace, "-release-fullname", simRelease}
+		"-release-namespace", cmp.Or(c.namespace, simNamespace), "-release-fullname", simRelease)
 	if d := o.database; d != nil {
 		args = append(args, "-db-host", d.Host, "-db-port", strconv.Itoa(d.Port), "-db-name", d.Name, "-db-user", d.User, "-db-sslmode", d.SSLMode, "-db-poll-interval", "200ms")
 		if d.PasswordFile != "" {
