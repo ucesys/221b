@@ -145,6 +145,19 @@ describe('AIOps › Mycroft › Wiki', () => {
     expect(wikiRoute(parseHash('#/aiops/knowledge/pages/system/db.md'))).toEqual({ view: 'pages', page: 'pages/system/db.md' })
   })
 
+  it('counts the pages and the drafts once they are read, and not before (owner-54)', async () => {
+    stub({ pages: () => ({ pages: [], connected: true }) })
+    render(<KnowledgeTab route={route(['wiki'])} />)
+    const pages = screen.getByTestId('knowledge-view-pages')
+    const drafts = screen.getByTestId('knowledge-view-drafts')
+    // Its style hides the number (app.css).
+    expect(pages.hasAttribute('data-unread')).toBe(true)
+    expect(drafts.hasAttribute('data-unread')).toBe(true)
+    await screen.findByTestId('knowledge-empty')
+    await waitFor(() => expect([pages, drafts].some((b) => b.hasAttribute('data-unread'))).toBe(false))
+    expect(pages.textContent).toBe('Pages 0')
+  })
+
   // The bug (MY-02): an answer with no pages left it loading for good.
   it('ends the loading on any answer: no store says so and offers the setup to a SuperAdmin', async () => {
     stub({ wiki: () => state({ store: '', maySetup: true, pages: 0, excerpts: 0, added: [] }), pages: () => ({ pages: null, connected: false }) })
