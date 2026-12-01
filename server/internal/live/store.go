@@ -207,6 +207,10 @@ type Store struct {
 
 	// buildMu serialises building rows, by the tick and by subscriptions.
 	buildMu sync.Mutex
+	// members are the nodes as the fleets read them, from when each one's
+	// row was last built. The nodes are always built before the fleets.
+	// buildMu guards them.
+	members map[string]member
 
 	mu          sync.Mutex
 	views       map[string]*view
@@ -302,6 +306,7 @@ func New(src Source, o Options) *Store {
 		subs:       map[*Sub]struct{}{},
 		refresh:    o.Refresh,
 		dirty:      map[string]map[string]struct{}{},
+		members:    map[string]member{},
 		kick:       make(chan struct{}, 1),
 		reset:      make(chan struct{}, 1),
 		refreshNow: make(chan struct{}, 1),
@@ -332,6 +337,7 @@ var staticViews = []viewDef{
 			src := s.src
 			node := src.Node(key)
 			if node == nil {
+				delete(s.members, key)
 				// A host outside Kubernetes; a node of its name comes first.
 				r, ok := s.hostRows()[key]
 				return r, ok
@@ -344,7 +350,9 @@ var staticViews = []viewDef{
 			if b, ok := src.BootedAt(key); ok {
 				booted = &b
 			}
-			return nodes.BuildRow(node, src.PodsOn(key), usage, booted, now), true
+			r := nodes.BuildRow(node, src.PodsOn(key), usage, booted, now)
+			s.members[key] = memberOf(node, r)
+			return r, true
 		},
 	},
 	{
@@ -839,7 +847,14 @@ func (s *Store) process(rows bool) {
 			jobs = append(jobs, j)
 		}
 		s.mu.Unlock()
-		sort.Slice(jobs, func(i, j int) bool { return jobs[i].def.name < jobs[j].def.name })
+		// The nodes first: the fleets read what their rows say.
+		sort.Slice(jobs, func(i, j int) bool {
+			a, b := jobs[i].def.name, jobs[j].def.name
+			if (a == ViewNodes) != (b == ViewNodes) {
+				return a == ViewNodes
+			}
+			return a < b
+		})
 		for _, j := range jobs {
 			results = append(results, s.build(j.def, j.all, j.keys, j.usage, now))
 		}
@@ -1747,8 +1762,6 @@ func decorateAlert(s *Store, key string, row any) any {
 	return r
 }
 
-// buildFleets works out the cluster's fleets from its nodes as they are
-// now (P4-01).
 // buildStorage builds the storage view in one pass: a claim's row reads
 // every pod that mounts it, which one pass over the pods finds for all of
 // them (ST-25).
@@ -1761,6 +1774,40 @@ func buildStorage(s *Store, now time.Time) map[string]any {
 	return out
 }
 
+// member is a node as the fleets read it, and the object its row was built
+// from.
+type member struct {
+	node  *corev1.Node
+	fleet fleets.Node
+}
+
+// memberOf takes what the fleets read from a node and its row. What a row
+// has of usage and of when the node booted is not in it.
+func memberOf(node *corev1.Node, r nodes.Row) member {
+	n := fleets.Node{
+		Name: node.Name, Labels: node.Labels, Taints: node.Spec.Taints,
+		CPU: r.CPU.Allocatable, Memory: r.Memory.Allocatable, CPUReq: r.CPU.Requested, MemoryReq: r.Memory.Requested,
+		Pods: r.Pods.Running, Cordoned: node.Spec.Unschedulable,
+	}
+	for _, p := range r.Problems {
+		switch {
+		case p.Pods:
+		case p.Severity == nodes.SeverityError:
+			n.Errors++
+		default:
+			n.Warnings++
+		}
+	}
+	return member{node, n}
+}
+
+// buildFleets works out the cluster's fleets from its nodes (P4-01). They
+// are built again at each change of any node or any pod on one, so a
+// node's own part is the one kept from its row (check-29): working each
+// out again, its pods' requests above all, took about 0.7 s of every
+// refresh with 15,000 nodes. A change marks its node's row with the
+// fleets, so what is kept is as it is now; only a node whose row is not
+// built yet, or another object since, is worked out here.
 func buildFleets(s *Store, now time.Time) map[string]any {
 	var defs []fleets.Fleet
 	if p := s.fleets.Load(); p != nil {
@@ -1772,22 +1819,11 @@ func buildFleets(s *Store, now time.Time) map[string]any {
 		if node == nil {
 			continue
 		}
-		r := nodes.BuildRow(node, s.src.PodsOn(name), nil, nil, now)
-		n := fleets.Node{
-			Name: name, Labels: node.Labels, Taints: node.Spec.Taints,
-			CPU: r.CPU.Allocatable, Memory: r.Memory.Allocatable, CPUReq: r.CPU.Requested, MemoryReq: r.Memory.Requested,
-			Pods: r.Pods.Running, Cordoned: node.Spec.Unschedulable,
+		m, ok := s.members[name]
+		if !ok || m.node != node {
+			m = memberOf(node, nodes.BuildRow(node, s.src.PodsOn(name), nil, nil, now))
 		}
-		for _, p := range r.Problems {
-			switch {
-			case p.Pods:
-			case p.Severity == nodes.SeverityError:
-				n.Errors++
-			default:
-				n.Warnings++
-			}
-		}
-		ns = append(ns, n)
+		ns = append(ns, m.fleet)
 	}
 	for name, r := range s.hostRows() {
 		if s.src.Node(name) == nil {
