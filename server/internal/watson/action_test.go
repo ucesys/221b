@@ -580,14 +580,14 @@ func TestACardFollowsTheRolesAndTheRules(t *testing.T) {
 
 // A read-only connection takes the cards that change nothing there, and
 // no other, as they are asked for, approved and run: removing a host
-// (owner-50). Each still waits for its approval, no standing one counts
+// (owner-50) and reading facts (owner-51). Each still waits for its approval, no standing one counts
 // there, and it needs its role. The role check (rbac.enforce strict)
 // refuses every kind. Commands and sessions are refused as before.
 func TestOnlyWhatChangesNothingRunsReadOnly(t *testing.T) {
 	readOnly := func(c *Cluster) { c.ReadOnly = true }
 	strict := func(c *Cluster) { c.Locked = "rbac.enforce is strict" }
 	both := func(c *Cluster) { readOnly(c); strict(c) }
-	takes := map[string]bool{KindHostRemove: true}
+	takes := map[string]bool{KindHostRemove: true, KindFactsCollect: true}
 	for _, kind := range []string{KindNamespaceCreate, KindSecretCreate, KindSecretUpdate, KindFactsCollect, KindHostPair, KindHostTrust, KindHostRemove} {
 		for name, c := range map[string]struct {
 			rule  func(*Cluster)

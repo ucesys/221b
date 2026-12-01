@@ -52,6 +52,10 @@ type Options struct {
 	Node func(cluster, node string) (NodeState, bool)
 	// MaxParallel bounds the nodes a batch runs at once.
 	MaxParallel int
+	// FactsParallel is how many nodes' facts are read at once
+	// (FactsParallelOption), asked for as each reading starts; nil is the
+	// default.
+	FactsParallel func() int
 	// RecheckRetry is how long a production run waits before it reads the
 	// scripts again, when they could not be read at a batch's check, and
 	// the first wait before the save of a run's end is tried again.
@@ -91,7 +95,9 @@ func (e *Engine) isHost(cluster, node string) bool {
 // Engine runs scripts on nodes, on the leader.
 type Engine struct {
 	opts Options
-	mu   sync.Mutex
+	// reads lets so many nodes' facts be read at once (factsParallel).
+	reads gate
+	mu    sync.Mutex
 	// active are the runs this console is running; outputs the full
 	// output of the newest runs, by run and node.
 	active  map[int]*activeRun

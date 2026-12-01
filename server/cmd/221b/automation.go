@@ -53,6 +53,8 @@ func (w *wiring) wireAutomation(ctx context.Context) error {
 			autoStore = nil
 		}
 	}
+	// The option is there with Automation off too, as what is kept of it.
+	factsParallel := w.factsParallel(ctx)
 	if autoStore != nil {
 		w.inDatabase = append(w.inDatabase, "automation")
 		outDir := ""
@@ -94,6 +96,8 @@ func (w *wiring) wireAutomation(ctx context.Context) error {
 			Unreachable: func(err error) bool { return errors.Is(err, nodessh.ErrUnreachable) },
 			Logger:      log.With("component", "automation"),
 			OutputDir:   outDir,
+			// How many nodes' facts are read at once (owner-51).
+			FactsParallel: factsParallel,
 			OnCommand: func(r automation.Run, node, what, outcome string) {
 				o := audit.OutcomeOK
 				switch outcome {

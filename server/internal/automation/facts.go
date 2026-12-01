@@ -265,23 +265,28 @@ func (l limited) Write(p []byte) (int, error) {
 // CollectFacts asks each node and keeps the answers. A node that did not
 // answer keeps the facts it gave before, with why and when it failed
 // beside them (owner-44). It returns what is kept of each node: Error is
-// set on those that did not answer now.
+// set on those that did not answer now. However many nodes there are, so
+// many are asked at once, with those of other callers (owner-51).
 func (e *Engine) CollectFacts(ctx context.Context, cluster string, nodes []string, who Who) ([]NodeFacts, error) {
 	if len(nodes) == 0 {
 		return nil, fmt.Errorf("%w: no paired node to ask", ErrInvalid)
 	}
 	keyID := fmt.Sprintf("%s via 221B automation facts", whoName(who))
 	out := make([]NodeFacts, len(nodes))
-	sem := make(chan struct{}, e.opts.MaxParallel)
+	limit := e.factsParallel()
 	var wg sync.WaitGroup
 	for i, node := range nodes {
+		if err := e.reads.enter(ctx, limit); err != nil {
+			// Cancelled: it was not asked.
+			out[i] = NodeFacts{Cluster: cluster, Node: node, Error: err.Error(), FailedAt: e.opts.Now().UTC()}
+			continue
+		}
 		wg.Add(1)
-		sem <- struct{}{}
-		go func(i int, node string) {
+		go func() {
 			defer wg.Done()
-			defer func() { <-sem }()
+			defer e.reads.leave()
 			out[i] = e.askFacts(ctx, cluster, node, keyID)
-		}(i, node)
+		}()
 	}
 	wg.Wait()
 	// A request cancelled (the page closed, the console stopping) says

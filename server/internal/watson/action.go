@@ -221,7 +221,8 @@ func (it Item) Of() string {
 // for they change nothing there; they still need their approval, and the
 // role check (rbac.enforce strict) still refuses them. Removing a host
 // changes 221B's own records alone, and contacts nothing (owner-50).
-var readOnlyKinds = []string{KindHostRemove}
+// Reading facts changes nothing on a node (owner-51).
+var readOnlyKinds = []string{KindHostRemove, KindFactsCollect}
 
 // CardRefusal says why a cluster takes no card of a kind (read-only, or
 // locked by the role check), or nil, for a card's run to ask of the

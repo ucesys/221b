@@ -10,6 +10,7 @@ import (
 	"github.com/ucesys/221b/server/internal/automation"
 	"github.com/ucesys/221b/server/internal/clusters"
 	"github.com/ucesys/221b/server/internal/jobs"
+	"github.com/ucesys/221b/server/internal/nodes"
 	"github.com/ucesys/221b/server/internal/nodessh"
 )
 
@@ -38,9 +39,6 @@ func (w *wiring) wireFactsJob() {
 
 // factsCluster is what the job needs to know of a cluster.
 type factsCluster struct {
-	// ReadOnly is a connection that takes no changes: Automation runs
-	// nothing on its nodes.
-	ReadOnly bool
 	// Listed says the cluster is connected and its nodes are listed, and
 	// Node finds one.
 	Listed bool
@@ -54,7 +52,7 @@ func factsClusterOf(m *clusters.Manager, id string) (factsCluster, bool) {
 	if !ok || !known {
 		return factsCluster{}, false
 	}
-	c := factsCluster{ReadOnly: conn.Spec.Mode != clusters.ModeWrite}
+	var c factsCluster
 	if nodes, ok := conn.Cluster.(interface{ Node(string) *corev1.Node }); ok && conn.Cluster != nil {
 		c.Node, c.Listed = nodes.Node, sum.State == "connected" && sum.Synced
 	}
@@ -69,8 +67,9 @@ type factsSource struct {
 
 // targets are a cluster's paired nodes and hosts, each with why it is not
 // read now: what keeps Automation from it (its pairing, its host key, the
-// network policy, a read-only connection), and for a Kubernetes node that
-// it is asleep, powered off, not ready or gone. Nothing is contacted.
+// network policy), and for a Kubernetes node that it is asleep, shut down,
+// not ready or gone. Reading changes nothing, so a read-only connection's
+// are read as any other's (owner-51). Nothing is contacted.
 func (f factsSource) targets(ctx context.Context, id string) ([]automation.FactsTarget, error) {
 	c, ok := f.cluster(id)
 	if !ok {
@@ -85,8 +84,6 @@ func (f factsSource) targets(ctx context.Context, id string) ([]automation.Facts
 		t := automation.FactsTarget{Name: r.Name, Skip: r.Why}
 		switch {
 		case t.Skip != "":
-		case c.ReadOnly:
-			t.Skip = "this connection is read-only, so Automation runs nothing on its nodes"
 		case r.Host:
 		case !c.Listed:
 			t.Skip = "its cluster is not connected, so whether it is ready is not known"
@@ -98,32 +95,18 @@ func (f factsSource) targets(ctx context.Context, id string) ([]automation.Facts
 	return out, nil
 }
 
-// powerAnnotation is how a power manager says a node is asleep or off.
-const powerAnnotation = "nodepower/status"
-
 // nodeAway says why a Kubernetes node is not asked over SSH: gone from
-// its cluster, asleep, powered off, or not ready; "" for one that is
-// there. A node put to sleep is asleep, not failing, so it is looked at
-// before what the kubelet last said.
+// its cluster, asleep or shut down on purpose, or not ready; "" for one
+// that is there. A node put to sleep is asleep, not failing, so that is
+// looked at first.
 func nodeAway(n *corev1.Node) string {
-	if n == nil {
+	switch {
+	case n == nil:
 		return "no longer a node of its cluster"
+	case nodes.Asleep(n) != "":
+		return nodes.Asleep(n)
+	case !nodes.Ready(n):
+		return "not ready"
 	}
-	switch v := n.Annotations[powerAnnotation]; v {
-	case "asleep":
-		return "asleep (" + powerAnnotation + ": " + v + ")"
-	case "off", "poweredoff", "powered-off":
-		return "powered off (" + powerAnnotation + ": " + v + ")"
-	}
-	for _, t := range n.Spec.Taints {
-		if t.Key == "node.cloudprovider.kubernetes.io/shutdown" || t.Key == corev1.TaintNodeOutOfService {
-			return "powered off (taint " + t.Key + ")"
-		}
-	}
-	for _, c := range n.Status.Conditions {
-		if c.Type == corev1.NodeReady && c.Status == corev1.ConditionTrue {
-			return ""
-		}
-	}
-	return "not ready"
+	return ""
 }

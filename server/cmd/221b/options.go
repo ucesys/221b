@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ucesys/221b/server/internal/auth"
+	"github.com/ucesys/221b/server/internal/automation"
 	"github.com/ucesys/221b/server/internal/backup"
 	"github.com/ucesys/221b/server/internal/cards"
 	"github.com/ucesys/221b/server/internal/casework"
@@ -66,6 +67,27 @@ func (w *wiring) cardMinutes(ctx context.Context) func() int {
 		n, err := reg.Int(rctx, watson.CardMinutesOption)
 		if err != nil {
 			w.dbLog().Warn("how long a card that holds values is good for cannot be read; the last one read is used", "minutes", last.Load(), "err", err)
+			return int(last.Load())
+		}
+		last.Store(int64(n))
+		return n
+	}
+}
+
+// factsParallel adds Automation's options, and gives how many nodes' facts
+// are read at once, read from the database as each reading starts. One
+// that cannot be read is the last one read here, or the default.
+func (w *wiring) factsParallel(ctx context.Context) func() int {
+	reg := w.options()
+	reg.Add(automation.OptionGroup, nil)
+	var last atomic.Int64
+	last.Store(automation.DefaultFactsParallel)
+	return func() int {
+		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		n, err := reg.Int(rctx, automation.FactsParallelOption)
+		if err != nil {
+			w.dbLog().Warn("how many nodes' facts are read at once cannot be read; the last one read is used", "nodes", last.Load(), "err", err)
 			return int(last.Load())
 		}
 		last.Store(int64(n))

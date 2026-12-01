@@ -71,7 +71,7 @@ func newFactsWorld(t *testing.T) *factsWorld {
 	w := &factsWorld{exec: &factsExec{down: map[string]string{}}, audit: &bytes.Buffer{}, now: time.Date(2026, 11, 30, 1, 0, 0, 0, time.UTC), records: &kv.Memory{},
 		targets: map[string][]FactsTarget{}, fails: map[string]error{}}
 	e, st := stubEngine(w.exec, nil, nil)
-	e.opts.MaxParallel = 3
+	e.opts.FactsParallel = func() int { return 3 }
 	w.store = st
 	w.job = FactsJob{Engine: e, Off: func() string { return w.off }, Audit: audit.New(audit.Options{Out: w.audit}),
 		Targets: func(_ context.Context, cluster string) ([]FactsTarget, error) {

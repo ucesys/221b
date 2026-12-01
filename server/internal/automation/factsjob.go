@@ -35,8 +35,8 @@ type FactsTarget struct {
 
 // FactsJob is what the job Node facts works with.
 type FactsJob struct {
-	// Engine reads the nodes, over SSH as nobody, at most MaxParallel at
-	// once; nil while Automation is off.
+	// Engine reads the nodes, over SSH as nobody, so many at once
+	// (FactsParallelOption); nil while Automation is off.
 	Engine *Engine
 	// Off says why this console reads nothing over SSH now (Automation
 	// off, toolbox.ssh.enabled off); "" when it may.
@@ -51,7 +51,7 @@ type FactsJob struct {
 func (f FactsJob) Kind() jobs.Kind {
 	return jobs.Kind{ID: KindFacts, Label: "Node facts", Order: 55,
 		Does:        "The facts of every paired node and host (operating system, kernel, hardware, disks, services), read over SSH and shown in its drawer",
-		Reads:       "Each paired node and host of the clusters it covers, over SSH as nobody, with 221B's one fixed, read-only facts script, a few at a time. It skips those asleep, powered off or not ready, and what Automation may not reach. No agent, no AI and no AI budget.",
+		Reads:       "Each paired node and host of the clusters it covers, over SSH as nobody, with 221B's one fixed, read-only facts script, 20 at a time by default (automation.facts_parallel in All options), on a read-only connection too. It skips those asleep, shut down or not ready, and what Automation may not reach. No agent, no AI and no AI budget.",
 		Proposes:    "A report of which nodes were read, skipped or did not answer. It makes no findings, proposals or changes. A node that does not answer keeps the facts read before.",
 		Default:     jobs.When{Schedule: &schedule.Spec{Kind: schedule.Daily, At: "04:00"}},
 		Schedulable: true,

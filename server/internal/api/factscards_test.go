@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +19,7 @@ import (
 	"github.com/ucesys/221b/server/internal/clusters"
 	"github.com/ucesys/221b/server/internal/kv"
 	"github.com/ucesys/221b/server/internal/nodessh"
+	"github.com/ucesys/221b/server/internal/roles"
 	"github.com/ucesys/221b/server/internal/sessions"
 	tb "github.com/ucesys/221b/server/internal/toolbox"
 	"github.com/ucesys/221b/server/internal/watson"
@@ -73,18 +75,18 @@ func (p *pairedSSH) pair(nodes ...string) {
 	}
 }
 
-func factsSetup(t *testing.T, env string) (*cardEnv, *factsExec, *pairedSSH) {
+func factsSetup(t *testing.T, env string, mods ...func(*Options)) (*cardEnv, *factsExec, *pairedSSH) {
 	t.Helper()
 	exec, ssh := &factsExec{}, &pairedSSH{}
 	ssh.pair("n1", "n2")
-	e := cardSetup(t, env, nil, func(o *Options) {
+	e := cardSetup(t, env, nil, append([]func(*Options){func(o *Options) {
 		cfg := tb.Default()
 		cfg.SSH.Enabled = true
 		st := automation.NewStore(&kv.Memory{}, nil)
 		o.Automation, o.AutomationStore = automation.NewEngine(automation.Options{Store: st, Exec: exec}), st
 		o.Sessions = sessions.New(sessions.Options{Config: cfg, Audit: o.Audit, Logger: slog.New(slog.DiscardHandler)})
 		o.SSH = ssh
-	})
+	}}, mods...)...)
 	return e, exec, ssh
 }
 
@@ -181,5 +183,108 @@ func TestAStandingApprovalReadsFacts(t *testing.T) {
 	}
 	if got := exec.all(); len(got) != 1 {
 		t.Fatalf("ran %v", got)
+	}
+}
+
+// owner-51, owner-50: on a read-only connection facts are read and a host
+// is removed, each once its card is approved, and nothing else is taken:
+// not another kind of card, pairing (a node's too) and trusting a host's
+// key among them, nor a command. A connection made read-only while they
+// wait is the same. rbac.enforce strict still refuses all of them.
+func TestOnAReadOnlyConnectionFactsAreReadAndNoOtherCardIsTaken(t *testing.T) {
+	key := hostKeyLine(t)
+	setup := func(mods ...func(*Options)) (*cardEnv, *factsExec, string) {
+		t.Helper()
+		b := &kv.Memory{}
+		h := nodessh.Host{Cluster: clusters.LocalID, Name: "box", Address: "10.0.0.9", Port: 22, LoginUser: "root", State: nodessh.HostPending, HostKey: key, Offered: key}
+		h.Fingerprint = h.OfferedFingerprint()
+		raw, _ := json.Marshal(map[string]nodessh.Host{clusters.LocalID + "/box": h})
+		if _, err := b.SaveKey(context.Background(), nodessh.HostsKey, raw, ""); err != nil {
+			t.Fatal(err)
+		}
+		e, exec, _ := factsSetup(t, clusters.EnvOther, append([]func(*Options){func(o *Options) {
+			o.Hosts = nodessh.New(nodessh.Options{CA: nodessh.NewCA(nil), Pairings: nodessh.NewPairings(b), Hosts: nodessh.NewHosts(b)})
+		}}, mods...)...)
+		return e, exec, h.Fingerprint
+	}
+	type asked struct{ method, path, body string }
+	others := func(fp string) []asked {
+		return []asked{
+			{http.MethodPost, "/namespaces", `{"name":"made-here"}`},
+			{http.MethodPost, "/secrets/default", `{"name":"made-here","set":{"a":"1"}}`},
+			{http.MethodPost, "/hosts/box/trust", `{"fingerprint":"` + fp + `"}`},
+			{http.MethodPost, "/hosts/pair", `{"hosts":["box"],"setup":true}`},
+			{http.MethodPost, "/hosts/pair", `{"hosts":["box"],"keys":{"box":"` + fp + `"},` + credential + `}`},
+			{http.MethodPost, "/hosts/box/pair", `{` + credential + `}`},
+			{http.MethodPost, "/hosts/box/check", ""},
+		}
+	}
+	facts := asked{http.MethodPost, "/automation/facts", `{"nodes":["n1"]}`}
+	remove := asked{http.MethodDelete, "/hosts/box", ""}
+
+	e, exec, fp := setup()
+	e.local(clusters.ModeRead, e.src)
+	for _, o := range others(fp) {
+		if r, b := send(t, e.ops, o.method, e.url+o.path, o.body); r.StatusCode != http.StatusConflict || !strings.Contains(b, "read-only") {
+			t.Errorf("%s %s %.40s: %d %s", o.method, o.path, o.body, r.StatusCode, b)
+		}
+	}
+	if r, b := send(t, e.ops, http.MethodPost, e.url+"/watson/commands", `{"command":"kubectl delete pod -n default db-0"}`); r.StatusCode >= 500 || !strings.Contains(b, "read-only") {
+		t.Errorf("a command: %d %s", r.StatusCode, b)
+	}
+	if r, b := send(t, e.ops, http.MethodPost, e.url+"/watson/sessions", `{"tool":"ssh-pair","node":"n1","loginUser":"root"}`); !strings.Contains(b, `"status":"refused"`) || !strings.Contains(b, `"rule":"read-only cluster"`) {
+		t.Errorf("pairing a node: %d %s", r.StatusCode, b)
+	}
+	if r, _ := send(t, signIn(t, e.srv, "viewer@corp.example"), facts.method, e.url+facts.path, facts.body); r.StatusCode != http.StatusForbidden {
+		t.Errorf("a Viewer asked for facts: %d", r.StatusCode)
+	}
+	it := e.ask(t, e.ops, facts.method, facts.path, facts.body)
+	if it.Status != watson.StatusPending || len(exec.all()) != 0 {
+		t.Fatalf("facts: %s %q, ran %v", it.Status, it.Reason, exec.all())
+	}
+	if done := e.approve(t, e.ops, it.ID); done.Status != watson.StatusDone || len(exec.all()) != 1 {
+		t.Fatalf("facts approved: %s %q, ran %v", done.Status, done.Reason, exec.all())
+	}
+	if done := e.approve(t, e.ops, e.ask(t, e.ops, remove.method, remove.path, "").ID); done.Status != watson.StatusDone {
+		t.Fatalf("the host removed: %s %q", done.Status, done.Reason)
+	}
+
+	// Made read-only between the asking and the approval.
+	for _, o := range append(others(fp), facts, remove) {
+		e, exec, _ := setup()
+		taken := o == facts || o == remove
+		it := e.ask(t, e.ops, o.method, o.path, o.body)
+		e.local(clusters.ModeRead, e.src)
+		send(t, e.ops, http.MethodPost, e.url+"/watson/commands/"+it.ID+"/approve", "")
+		if taken {
+			e.until(t, e.ops, it.ID, ended)
+		}
+		got, _ := e.get(t, e.ops, it.ID)
+		if (got.Status == watson.StatusDone) != taken || len(e.src.writes()) != 0 || len(exec.all()) > 0 != (o == facts) {
+			t.Errorf("%s %s, read-only since: %s %q, ran %v", o.method, o.path, got.Status, got.Reason, exec.all())
+		}
+	}
+
+	// Strict, with a role that allows more than the shipped one, on a
+	// connection that takes changes and on a read-only one.
+	for _, mode := range []string{clusters.ModeWrite, clusters.ModeRead} {
+		e, exec, fp := setup(func(o *Options) { o.Roles.Enforce = "strict" })
+		for _, id := range roles.All {
+			rules := (roles.Templates{}).For(id, roles.Options{}).Rules
+			if id == roles.Admin {
+				rules = append(rules, roles.Rule{APIGroups: []string{""}, Resources: []string{"nodes"}, Verbs: []string{"delete"}})
+			}
+			e.src.Put(clusterRoleOf(id.ClusterRole(), rules))
+		}
+		e.src.Put(clusterRoleOf(roles.NodesClusterRole, roles.Nodes().Rules))
+		e.local(mode, e.src)
+		for _, o := range append(others(fp), facts, remove) {
+			if r, b := send(t, e.ops, o.method, e.url+o.path, o.body); r.StatusCode != http.StatusConflict || !strings.Contains(b, "rbac.enforce is strict") {
+				t.Errorf("strict, %s: %s %s: %d %s", mode, o.method, o.path, r.StatusCode, b)
+			}
+		}
+		if len(exec.all()) != 0 {
+			t.Errorf("strict, %s: ran %v", mode, exec.all())
+		}
 	}
 }
