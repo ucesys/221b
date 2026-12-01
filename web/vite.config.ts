@@ -1,6 +1,7 @@
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import type { Plugin } from 'vite'
+import { gzipped } from './gzip.ts'
 
 // Every browser 221B supports reads WOFF2, so the fonts' WOFF fallbacks are
 // left out of the build: they are never loaded, and the server embeds every
@@ -17,7 +18,7 @@ const woff2Only: Plugin = {
 // The Go server serves the built app; in development Vite proxies the API
 // to a server on :8080 (see the Makefile's dev targets).
 export default defineConfig({
-  plugins: [react(), woff2Only],
+  plugins: [react(), woff2Only, gzipped()],
   build: {
     outDir: 'dist',
     assetsDir: 'assets',

@@ -620,6 +620,23 @@ test('sends security headers', async ({ request }) => {
   expect(h['referrer-policy']).toBe('no-referrer')
 })
 
+test("sends the app's files compressed, and never a page (check-29)", async ({ page, request }) => {
+  const html = await (await request.get('/')).text()
+  const script = /<script type="module"[^>]* src="([^"]+)"/.exec(html)![1]!
+  const gz = await request.get(script, { headers: { 'Accept-Encoding': 'gzip' } })
+  expect(gz.headers()).toMatchObject({ 'content-encoding': 'gzip', 'content-type': 'text/javascript; charset=utf-8', vary: 'Accept-Encoding', 'cache-control': 'public, max-age=31536000, immutable' })
+  const plain = await request.get(script, { headers: { 'Accept-Encoding': 'identity' } })
+  expect(plain.headers()['content-encoding']).toBeUndefined()
+  expect(plain.headers()).toMatchObject({ 'content-type': 'text/javascript; charset=utf-8', vary: 'Accept-Encoding' })
+  expect(plain.headers().etag).not.toBe(gz.headers().etag)
+  expect((await plain.body()).equals(await gz.body())).toBe(true)
+  expect(Number(gz.headers()['content-length'])).toBeLessThan(Number(plain.headers()['content-length']) / 3)
+  expect((await request.get(gz.url() + '.gz')).status()).toBe(404)
+  for (const at of ['/', '/report']) expect((await request.get(at, { headers: { 'Accept-Encoding': 'gzip' } })).headers()['content-encoding'], at).toBeUndefined()
+  // The browser runs what it unpacked.
+  await expect(page.locator('[data-node]').first()).toBeVisible()
+})
+
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
 

@@ -141,7 +141,7 @@ All responses carry the security headers below. Every path needs a signed-in ses
 | `/healthz` | `ok` while the process runs (liveness). |
 | `/readyz` | `ok` once nodes, pods and namespaces have been listed the first time (readiness); the other kinds fill in behind it. It stays ready during a later API server outage, so the console stays reachable to say so. |
 | `/metrics` | Prometheus text: HTTP requests by route and code, change delay from watch event to browser (histogram), rows and version per view, browsers per view, cached objects per kind, open event and log streams, API server and metrics-server state, and memory. |
-| `/` | The browser app. Hashed assets are cached for a year; `index.html` is never cached. |
+| `/` | The browser app. Hashed assets are cached for a year; `index.html` is never cached. The build gzips each script, style sheet and icon of 1 KiB or more where that is smaller (`web/gzip.ts`), and the server sends that copy to a browser that takes gzip, and the plain file to anyone else or for a `Range`, each with its own `ETag` and `Vary: Accept-Encoding`; it compresses nothing itself here, and a page, which carries its load's nonce, is never compressed (check-29). |
 
 ## Security model
 
