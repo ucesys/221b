@@ -145,7 +145,9 @@ type viewDef struct {
 	name string
 	// lazy views exist only while a browser shows them.
 	lazy bool
-	// keys lists every row; build renders one, or ok=false when it is gone.
+	// keys lists every row; build renders one, or ok=false when it is gone,
+	// and buildFrom and decorate do their part of it. Those three are called
+	// for several rows at once in a large cluster (each).
 	// keysFrom lists them with the store at hand, in place of keys.
 	keys     func(src Source) []string
 	keysFrom func(s *Store) []string
@@ -209,8 +211,10 @@ type Store struct {
 	buildMu sync.Mutex
 	// members are the nodes as the fleets read them, from when each one's
 	// row was last built. The nodes are always built before the fleets.
-	// buildMu guards them.
-	members map[string]member
+	// buildMu guards them, and membersMu where several rows are built at
+	// once.
+	members   map[string]member
+	membersMu sync.Mutex
 
 	mu          sync.Mutex
 	views       map[string]*view
@@ -337,7 +341,9 @@ var staticViews = []viewDef{
 			src := s.src
 			node := src.Node(key)
 			if node == nil {
+				s.membersMu.Lock()
 				delete(s.members, key)
+				s.membersMu.Unlock()
 				// A host outside Kubernetes; a node of its name comes first.
 				r, ok := s.hostRows()[key]
 				return r, ok
@@ -351,7 +357,10 @@ var staticViews = []viewDef{
 				booted = &b
 			}
 			r := nodes.BuildRow(node, src.PodsOn(key), usage, booted, now)
-			s.members[key] = memberOf(node, r)
+			m := memberOf(node, r)
+			s.membersMu.Lock()
+			s.members[key] = m
+			s.membersMu.Unlock()
 			return r, true
 		},
 	},
@@ -924,13 +933,13 @@ func (s *Store) process(rows bool) {
 // otherwise, and the usage when asked. buildMu must be held.
 func (s *Store) build(d viewDef, all bool, keys []string, usage bool, now time.Time) rebuilt {
 	r := rebuilt{name: d.name, all: all, complete: all && s.src.Info().Complete}
-	encode := func(key string, row any) {
+	// A row that cannot be encoded is logged, and the one there stays.
+	encode := func(key string, row any) (built, bool) {
 		b, err := json.Marshal(row)
 		if err != nil {
 			s.opts.Logger.Error("encoding a row", "view", d.name, "key", key, "err", err)
-			return
 		}
-		r.rows = append(r.rows, built{key: key, row: b})
+		return built{key: key, row: b}, err == nil
 	}
 	switch {
 	case d.whole != nil && !all && len(keys) == 0:
@@ -945,7 +954,9 @@ func (s *Store) build(d viewDef, all bool, keys []string, usage bool, now time.T
 		sort.Strings(keys)
 		for _, k := range keys {
 			r.present[k] = struct{}{}
-			encode(k, rows[k])
+			if b, ok := encode(k, rows[k]); ok {
+				r.rows = append(r.rows, b)
+			}
 		}
 	default:
 		if all && d.keysFrom != nil {
@@ -959,7 +970,13 @@ func (s *Store) build(d viewDef, all bool, keys []string, usage bool, now time.T
 		if d.pass != nil {
 			pass = d.pass(s.src)
 		}
-		for _, k := range keys {
+		type one struct {
+			built
+			there, encoded bool
+		}
+		rows := make([]one, len(keys))
+		render := func(i int) {
+			k := keys[i]
 			var row any
 			var ok bool
 			switch {
@@ -971,14 +988,30 @@ func (s *Store) build(d viewDef, all bool, keys []string, usage bool, now time.T
 				row, ok = d.build(s.src, k, now)
 			}
 			if !ok {
-				r.rows = append(r.rows, built{key: k})
-				continue
+				rows[i] = one{built: built{key: k}}
+				return
 			}
 			if d.decorate != nil {
 				row = d.decorate(s, k, row)
 			}
-			r.present[k] = struct{}{}
-			encode(k, row)
+			b, encoded := encode(k, row)
+			rows[i] = one{b, true, encoded}
+		}
+		if pass == nil {
+			each(len(keys), render)
+		} else {
+			// The rows of a pass share what they read: one after the other.
+			for i := range keys {
+				render(i)
+			}
+		}
+		for _, o := range rows {
+			if o.there {
+				r.present[o.key] = struct{}{}
+			}
+			if !o.there || o.encoded {
+				r.rows = append(r.rows, o.built)
+			}
 		}
 	}
 	if d.usage != nil && usage {
