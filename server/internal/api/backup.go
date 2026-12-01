@@ -1369,9 +1369,15 @@ func (s *Server) restoreAutomation(r *http.Request, a backupAutomation, env *bac
 			continue
 		}
 		// Before owner-56 a limit named fleets by their ids alone, whatever
-		// the cluster. Each is of the clusters that had it in this file,
-		// and of no cluster that is here and was not there.
-		for _, fleet := range p.Carry(func(fleet string) []string { return clustersWithFleet(had, fleet) }) {
+		// the cluster, and nothing said limited. Each is of the clusters
+		// that had it in this file, and of no cluster that is here and was
+		// not there. A file of since says limited, and its fleets of no
+		// cluster stay so: a fleet of that id made later is not theirs.
+		var left []string
+		if !p.Limited {
+			left = p.Carry(func(fleet string) []string { return clustersWithFleet(had, fleet) })
+		}
+		for _, fleet := range left {
 			note("Automation run profile %s: its limit names the fleet %q, which no cluster has in this backup: it reaches nothing there. Pick the fleets again under Administration › Auth › Run profiles", p.ID, fleet)
 		}
 		kept, err := st.RestoreProfile(ctx, p)

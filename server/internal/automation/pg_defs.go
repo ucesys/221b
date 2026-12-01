@@ -19,9 +19,9 @@ import (
 //
 // run_profile_fleets was the limit before owner-56, and is what a replica
 // of the release before reads and writes during a rolling update. No rows
-// there is every fleet to it, so a limited profile always has one, and
-// each is written so that it names no fleet to that replica
-// (olderFleetKey): it then refuses a run that this release might allow,
+// there is every fleet to it, so a limited profile always has one. The
+// rows of before stay as they were; each that this release writes names
+// no fleet to that replica (olderFleetKey): it then refuses a run that this release might allow,
 // and allows none that this one refuses. What such a replica saves there
 // a trigger carries to run_profile_limits; it refuses to lift a limit.
 // Nothing else reads the table, and a step of a later release drops it.

@@ -410,7 +410,11 @@ func TestARestoreLiftsNoLimit(t *testing.T) {
 			}
 
 			// A backup of now has the limits whole: restored over profiles
-			// that are gone, they are as they were, one with no fleet too.
+			// that are gone, they are as they were, one with no fleet too. A
+			// fleet of no cluster is not given one that was made since.
+			if r, b := send(t, ops, http.MethodPut, srv.URL+"/api/v1/fleets", `{"fleets":[`+fleet("gpu")+`,`+fleet("gone")+`]}`); r.StatusCode != http.StatusOK {
+				t.Fatalf("the fleets: %d %s", r.StatusCode, b)
+			}
 			_, body := send(t, ops, http.MethodGet, srv.URL+"/api/v1/admin/backup", "")
 			now := unzip(t, body)
 			for id := range c.want {
