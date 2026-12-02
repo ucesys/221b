@@ -293,6 +293,7 @@ test('picked nodes make a list of nodes, kept in 221B, or a fleet of labels chan
     await expect(dlg.getByTestId('fleet-nodes-list')).toBeChecked()
     await expect(dlg.getByTestId('fleet-nodes-commands')).toHaveCount(0)
     // The dialog meets WCAG 2.2 AA.
+    await stillDrawers(page)
     const axe = await new AxeBuilder({ page }).include('[data-testid=fleet-nodes]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
     expect(axe.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)).toEqual([])
     await dlg.getByTestId('fleet-nodes-go').click()
@@ -455,6 +456,13 @@ test("the editor's Add new and Remove from nodes change the fleet's nodes throug
 // As the other axe checks: WCAG's rules, not axe's own best practices.
 const WCAG = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']
 
+// Once the drawers have slid in, as a11y.spec does: axe samples colours as
+// painted, and a drawer fading in from half opacity fails contrast that it
+// meets once there (the editor's label chips at 4.34:1, kind 1.35, Dec 2).
+async function stillDrawers(page: Page) {
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().map((a) => a.finished)))
+}
+
 test('a fleet is copied to another cluster, as a fleet of its own, with the keyboard (owner-57)', async ({ page, request, browserName, browser }) => {
   const other = await cluster.other()
   const id = `${browserName}-fleet-copy`
@@ -478,6 +486,7 @@ test('a fleet is copied to another cluster, as a fleet of its own, with the keyb
     await page.keyboard.press('Enter')
     await expect(page.getByRole('dialog', { name: 'Copy “Copied” to another cluster' })).toBeVisible()
     await expect(page.getByTestId('fleet-copy-to')).toBeFocused()
+    await stillDrawers(page)
     expect((await new AxeBuilder({ page }).include('[data-testid=fleet-copy-drawer]').withTags(WCAG).analyze()).violations).toEqual([])
     await page.getByTestId('fleet-copy-to').selectOption({ value: id })
     await page.getByTestId('fleet-copy-next').press('Enter')
@@ -489,6 +498,7 @@ test('a fleet is copied to another cluster, as a fleet of its own, with the keyb
     await expect(page.getByTestId('fleet-copy-checks')).toContainText('the deploy label e2e=copied')
     await expect(page.getByTestId('fleet-copy-checks')).toContainText('in the fleet “copied” too')
     await expect(page.getByTestId('fleet-copy-name')).toContainText('Give the copy another name')
+    await stillDrawers(page)
     expect((await new AxeBuilder({ page }).include('[data-testid=fleet-editor]').withTags(WCAG).analyze()).violations).toEqual([])
     // Nothing runs past the drawer or the window.
     expect(await editor.evaluate((e) => [...e.querySelectorAll('*')].filter((x) => x.getBoundingClientRect().right > window.innerWidth + 0.5).length)).toBe(0)
