@@ -13,6 +13,7 @@ import (
 	"io"
 	corev1 "k8s.io/api/core/v1"
 	"log/slog"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"reflect"
@@ -788,6 +789,29 @@ func (s *Server) prepare(ctx context.Context, a *access.Access, cl Cluster, name
 	return a.Prepare(ctx, pairs, 0)
 }
 
+// refresh asks again, for a page that stays open, about what the person
+// may see of the views: also the answers past half their age, before they
+// run out (access.Refresh). It is no error that one still standing could
+// not be asked again.
+func (s *Server) refresh(ctx context.Context, a *access.Access, cl Cluster, names []string) (bool, error) {
+	if a == nil {
+		return false, nil
+	}
+	pairs := access.Pairs(names, namespaceNames(cl))
+	if !a.Due(pairs) {
+		return false, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, prepareTimeout)
+	defer cancel()
+	return a.Refresh(ctx, pairs, 0)
+}
+
+// spread is a period of about d, from three quarters of it to a quarter
+// more, so that what many streams do every d is not done at once.
+func spread(d time.Duration) time.Duration {
+	return d*3/4 + rand.N(d/2+1)
+}
+
 // namespaceNames lists the namespaces in the cache.
 func namespaceNames(cl Cluster) []string {
 	objs := cl.Objects("namespaces", "")
@@ -1522,17 +1546,21 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	}
 	beat := time.NewTicker(s.opts.Heartbeat)
 	defer beat.Stop()
-	// The person's access is asked again as it ages, or when namespaces
-	// appear; a change sends a fresh snapshot. While Kubernetes cannot be
-	// asked, it is tried again sooner.
+	// The person's access is asked again before it runs out, or when
+	// namespaces appear; a change sends a fresh snapshot. While Kubernetes
+	// cannot be asked, it is tried again sooner. The questions are asked
+	// beside the stream, which goes on sending rows meanwhile, and at times
+	// spread apart, so that pages opened together do not all ask at once.
 	var recheck <-chan time.Time
 	var recheckTicker *time.Ticker
+	period := s.opts.AccessRecheck
+	if prepareErr != nil {
+		period = min(period, 5*time.Second)
+	}
+	rechecked := make(chan error, 1)
+	checking := false
 	if a != nil {
-		every := s.opts.AccessRecheck
-		if prepareErr != nil {
-			every = min(every, 5*time.Second)
-		}
-		recheckTicker = time.NewTicker(every)
+		recheckTicker = time.NewTicker(spread(period))
 		defer recheckTicker.Stop()
 		recheck = recheckTicker.C
 	}
@@ -1572,18 +1600,27 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case <-recheck:
-			_, err := s.prepare(r.Context(), a, cl, asked)
+			if checking {
+				continue
+			}
+			checking = true
+			go func() {
+				_, err := s.refresh(r.Context(), a, cl, asked)
+				rechecked <- err
+			}()
+		case err := <-rechecked:
+			checking = false
 			if (err == nil) != (prepareErr == nil) {
 				// Kubernetes can be asked again, or no longer: the browser hears.
 				if werr := accessEvent(err); werr != nil {
 					return
 				}
-				if err == nil {
-					recheckTicker.Reset(s.opts.AccessRecheck)
-				} else {
-					recheckTicker.Reset(min(s.opts.AccessRecheck, 5*time.Second))
+				period = s.opts.AccessRecheck
+				if err != nil {
+					period = min(period, 5*time.Second)
 				}
 			}
+			recheckTicker.Reset(spread(period))
 			if err != nil && prepareErr == nil {
 				s.opts.Logger.Warn("asking what a person may see failed", "cluster", clusterID(r), "user", a.Person().User, "err", err)
 			}
