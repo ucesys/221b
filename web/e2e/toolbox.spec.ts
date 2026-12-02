@@ -6,7 +6,7 @@
 // shell; port forwards are not simulated.
 import type { Page } from '@playwright/test'
 import { expect, test } from './test'
-import { consoleNode, healthyWorkers, inKind, snapshot, podRows } from './cluster'
+import { consoleNode, healthyWorkers, inKind, nodeRows, snapshot, podRows } from './cluster'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -122,6 +122,11 @@ async function approveCard(page: Page, text: string) {
   await card.getByTestId('watson-approve').click()
 }
 
+/** Waits until the latest run of a card that says text is done. */
+async function ranDone(page: Page, text: string) {
+  await expect(page.getByTestId('watson').locator('[data-testid=watson-ran]').filter({ hasText: text }).last().getByTestId('watson-status')).toContainText(/done/, { timeout: 30_000 })
+}
+
 test('a node’s menu cordons it through a card the person approves (reversed on October 28, 2026)', async ({ page, request }) => {
   // A worker, not the console's own when there is another: kind has two.
   const skip = await consoleNode()
@@ -143,19 +148,16 @@ test('a node’s menu cordons it through a card the person approves (reversed on
   await expect(page.getByText(/the card is in Watson/)).toBeVisible({ timeout: 10_000 })
   await approveCard(page, `kubectl ${verb} ${node}`)
   // Approved, the card becomes a run with its result.
-  await expect(
-    page
-      .getByTestId('watson')
-      .locator('[data-testid=watson-ran]')
-      .filter({ hasText: `kubectl ${verb} ${node}` })
-      .last()
-      .getByTestId('watson-status'),
-  ).toContainText(/done/, { timeout: 30_000 })
-  // Put the node back as it was, the same way: a card, approved.
+  await ranDone(page, `kubectl ${verb} ${node}`)
+  // Put the node back as it was, the same way: a card, approved, and run.
+  // Ended with the approval still on its way, the test left kind's spare
+  // worker cordoned for the tests after it, which need one (CI, Dec 2).
   const back = await page.request.post('/api/v1/watson/actions', { data: { action: undo, node }, headers: SAME })
   expect(back.status(), await back.text()).toBe(202)
   expect(((await back.json()) as { status: string }).status).toBe('pending')
   await approveCard(page, `kubectl ${undo} ${node}`)
+  await ranDone(page, `kubectl ${undo} ${node}`)
+  await expect.poll(async () => nodeRows(await snapshot(request)).find((r) => r.name === node)?.cordoned, { timeout: 15_000 }).toBe(undo === 'cordon')
 })
 
 test('a node shell asks no second person off production, and Esc cancels its dialog', async ({ page }) => {
