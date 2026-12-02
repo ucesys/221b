@@ -209,13 +209,19 @@ jobs:
           hack/annotate.sh "Browser test failures" "$RUNNER_TEMP/failures.log" 14000
           hack/annotate.sh "Browser tests" "$RUNNER_TEMP/ci.log" 4000
           hack/annotate.sh "Server log" bin/e2e-server.log 2000
-      - name: The console's goroutines when the tests ended
+      # What a failed run leaves to read: each failed test's trace (in the
+      # report), the console's whole log, and its goroutines at the end.
+      - name: The report, the console's log and its goroutines
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-goroutines-${{ matrix.browser }}-${{ matrix.shard }}
-          path: bin/e2e-goroutines.log
+          name: e2e-failure-${{ matrix.browser }}-${{ matrix.shard }}
+          path: |
+            web/playwright-report
+            bin/e2e-server.log
+            bin/e2e-goroutines.log
           if-no-files-found: ignore
+          retention-days: 7
 
   # Outside contributors sign off each commit (Developer Certificate of
   # Origin, CONTRIBUTING.md); this repository's own branches are the

@@ -6,6 +6,8 @@ What changed in each release of 221B, for people who use it and people who insta
 
 ### Upgrading
 
+- For maintainers: a browser job of CI that fails keeps, beside the console’s goroutines (`bin/e2e-goroutines.log`), the Playwright report with each failed test’s trace and the console’s whole log, for seven days, as the kind jobs do.
+
 ## 0.14.0 (2026-12-02)
 
 The hardening release: fixes from the code reviews of November 24 and 25 across the server, the browser app, the chart, the scripts and the workflows, and what the owner asked for since. It upgrades only from 0.13.x, and supports no rollback.
