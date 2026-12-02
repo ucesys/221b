@@ -48,7 +48,7 @@ CI upgrades from each of the **two releases before** the one being built (P7-03)
 | `<release>-casework` (from 0.12.0) | The cases of AIOps › Cases, with their history, analyses and RCAs | New in 0.12.0 |
 | The settings ConfigMap, key `helm-repositories.json`, and the Secret `<release>-helm-repositories` (from 0.12.0) | The Helm repositories and OCI registries charts are installed from, and their passwords and tokens | New in 0.12.0 |
 
-**From 0.13.0 every ConfigMap in this table was the one-time copy's source, and from 0.14.0 none is read for its records** (DB-69, DB-100: 0.14.0 upgrades only from 0.13.x, see [0.14.0](#0140-unreleased)): 0.13's first start copied its records into the database, kept nothing there, and deleted the ConfigMap once every record set it held was in the database (DB-72); the Secrets keep the secrets alone (0.13.0 below). 0.14.0 refuses to start beside a record set of before that 0.13 never copied. Before 0.13.0 a console read every earlier format and migrated it in memory; nothing was rewritten until something was saved, so an upgrade alone changed nothing in the cluster. Fields a console does not know are kept when it saves.
+**From 0.13.0 every ConfigMap in this table was the one-time copy's source, and from 0.14.0 none is read for its records** (DB-69, DB-100: 0.14.0 upgrades only from 0.13.x, see [0.14.0](#0140-2026-12-02)): 0.13's first start copied its records into the database, kept nothing there, and deleted the ConfigMap once every record set it held was in the database (DB-72); the Secrets keep the secrets alone (0.13.0 below). 0.14.0 refuses to start beside a record set of before that 0.13 never copied. Before 0.13.0 a console read every earlier format and migrated it in memory; nothing was rewritten until something was saved, so an upgrade alone changed nothing in the cluster. Fields a console does not know are kept when it saves.
 
 ## Going back
 
@@ -66,11 +66,11 @@ The Secrets (credentials, connections, applications' values and the rest) are no
 
 *Tested* on November 29, 2026 with 0.13.2 and a build of 0.14.0, against a simulated cluster: `pg_dump` of 0.13.2's database, the upgrade, a setting changed, `pg_restore` into an empty database and 0.13.2 started on it. It had the records of before and saved new ones, and a second upgrade kept them. *Not tested*: going back with Helm, restoring the bundled database's own backups (WAL-G) for it, any other earlier release, and Secrets that changed after the backup.
 
-A start that **refuses** a release from before 0.13 ([0.14.0](#0140-unreleased)) has changed nothing in the database, so `helm rollback` there only stops the upgrade. That is the one place to use it.
+A start that **refuses** a release from before 0.13 ([0.14.0](#0140-2026-12-02)) has changed nothing in the database, so `helm rollback` there only stops the upgrade. That is the one place to use it.
 
 The objects that are not the chart's (connections, accounts, Sherlock's key, sessions, from 0.12.0 the AIOps cases, the backup key and the credentials of AI providers, knowledge sources and Helm repositories, and from 0.13.0 the session key) survive `helm uninstall` too; [README.md](../README.md#1-deploy) says how to remove them.
 
-## 0.14.0 (unreleased)
+## 0.14.0 (2026-12-02)
 
 - **No rollback, from 0.14.0 on** (owner-32): going back to an earlier release is not supported, in this release or a later one. **Back up the database before you upgrade**: restoring that backup with the earlier release is the only way back ([Going back](#going-back)). Where the console refuses to start beside records from before 0.13 (next note), nothing has changed, and stopping the upgrade with `helm rollback` is fine.
 - **0.14.0 upgrades only from 0.13.x** (DB-100; the owner, November 27, 2026). **A release on 0.12 or earlier upgrades to 0.13.2 first, lets it start once, then upgrades to 0.14.0.** 0.13's first start copied every record set its ConfigMaps and Secrets held into the database and recorded each copy in the table `imports`; 0.14.0 copies nothing, and the code of that copy is gone. Every release that ran 0.13 once has nothing left to copy, so nothing changes for it.
@@ -232,7 +232,7 @@ The objects that are not the chart's (connections, accounts, Sherlock's key, ses
 
 ## 0.13.0 (2026-11-22)
 
-*What follows of the one-time copy from the ConfigMaps and Secrets is 0.13's, kept as history: 0.14.0 removed the copy and refuses to start beside a record set of before 0.13 that was never copied (see [0.14.0](#0140-unreleased)). From 0.12 or earlier, upgrade to 0.13.2 first.*
+*What follows of the one-time copy from the ConfigMaps and Secrets is 0.13's, kept as history: 0.14.0 removed the copy and refuses to start beside a record set of before 0.13 that was never copied (see [0.14.0](#0140-2026-12-02)). From 0.12 or earlier, upgrade to 0.13.2 first.*
 
 - **A node's own Automation variables are the node's**. The Variables page always kept them under All nodes; only a card or an API request could put one under another fleet. A node that had different own values of one variable under two fleets could not run a script that reads it; after the upgrade it has one, the first by fleet id. Automation › Variables lists such conflicts: look before upgrading if you rely on that stop. After a rollback, the earlier release reads a node's own values under All nodes, where they apply as before.
 - **The console keeps its records in PostgreSQL, and does not run without it** (DB-69). This is the release's main change. `database.mode` is `bundled` by default, and `none` is gone: the chart refuses it and says what to set. **A 0.12 release, or one of mode `none`, gets the bundled database at this upgrade** unless its values say `external`. What to know before:
