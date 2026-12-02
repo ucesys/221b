@@ -2,6 +2,7 @@ package sessions
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -126,6 +127,26 @@ func waitUnrecorded(t *testing.T, m *Manager, id string) Session {
 	}
 	t.Fatal("the session is not marked unrecorded")
 	return Session{}
+}
+
+// written waits until the session's transcript has written all it was
+// given. Output is given to it before a viewer sees it (termWriter).
+func written(t *testing.T, m *Manager, id string) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		m.mu.Lock()
+		cast := m.all[id].cast
+		m.mu.Unlock()
+		cast.mu.Lock()
+		idle := len(cast.pending) == 0 && cast.writing.IsZero()
+		cast.mu.Unlock()
+		if idle {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the transcript is still writing")
+		}
+	}
 }
 
 // works says the session's terminal takes keys and shows output.
@@ -266,6 +287,9 @@ func TestATerminalGoesOnWhenItsTranscriptCannotBeWritten(t *testing.T) {
 			t.Fatal("nothing was recorded")
 		}
 	}
+	// The echo of "before" is still to be written when the line typed is
+	// there: the volume fills only once it is, or it fails at its time.
+	written(t, m, s.ID)
 	if got, _ := m.Get(s.ID); !got.Recorded || !got.Unrecorded.IsZero() {
 		t.Fatalf("recorded %v, unrecorded since %v", got.Recorded, got.Unrecorded)
 	}
@@ -299,6 +323,76 @@ func TestATerminalGoesOnWhenItsTranscriptCannotBeWritten(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "no space left on device") {
 		t.Errorf("the server's log has no cause: %s", logs)
+	}
+}
+
+// noticeFirst notes, as the server logs that a session is not recorded,
+// whether the session's terminal has the notice by then.
+type noticeFirst struct {
+	slog.Handler
+	m    *Manager
+	mu   sync.Mutex
+	seen []bool
+}
+
+func (h *noticeFirst) Handle(ctx context.Context, r slog.Record) error {
+	if r.Message == "a session is not recorded" {
+		id := ""
+		r.Attrs(func(a slog.Attr) bool {
+			if a.Key == "session" {
+				id = a.Value.String()
+			}
+			return true
+		})
+		has := strings.Contains(string(h.m.Output(id)), "[221B] This session is")
+		h.mu.Lock()
+		h.seen = append(h.seen, has)
+		h.mu.Unlock()
+	}
+	return h.Handler.Handle(ctx, r)
+}
+
+func (h *noticeFirst) WithAttrs(as []slog.Attr) slog.Handler {
+	return &noticeFirst{Handler: h.Handler.WithAttrs(as), m: h.m}
+}
+
+func (h *noticeFirst) WithGroup(name string) slog.Handler {
+	return &noticeFirst{Handler: h.Handler.WithGroup(name), m: h.m}
+}
+
+// owner-29: a session is marked unrecorded and its terminal says so in one
+// step. What reads the session in between, as the replay of a browser that
+// attaches then, finds both, never the mark without the words; the log,
+// written after, finds the notice there.
+func TestTheTerminalSaysItIsUnrecordedAsItIsMarked(t *testing.T) {
+	for name, fail := range map[string]func(t *testing.T, m *Manager){
+		"not started": func(t *testing.T, m *Manager) {
+			notDir := filepath.Join(t.TempDir(), "file")
+			if err := os.WriteFile(notDir, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			m.opts.Config.TranscriptDir = notDir
+		},
+		"not written": func(t *testing.T, m *Manager) { onVolume(m, &castFake{room: 0}) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, _, _, _ := recordedSetup(t)
+			h := &noticeFirst{Handler: m.opts.Logger.Handler(), m: m}
+			m.opts.Logger = slog.New(h)
+			fail(t, m)
+			s := openShell(t, m)
+			works(t, m, s.ID, "ls\n")
+			waitUnrecorded(t, m, s.ID)
+			var seen []bool
+			for deadline := time.Now().Add(5 * time.Second); len(seen) == 0 && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+				h.mu.Lock()
+				seen = append([]bool(nil), h.seen...)
+				h.mu.Unlock()
+			}
+			if len(seen) != 1 || !seen[0] {
+				t.Errorf("when the log said it, the terminal had the notice: %v", seen)
+			}
+		})
 	}
 }
 

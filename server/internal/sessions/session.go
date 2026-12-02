@@ -696,12 +696,13 @@ func (m *Manager) live(s *Session) bool {
 		}
 		now = m.opts.Now()
 	}
-	if !m.started(s, cast, failed, now) {
+	ok, notice, viewers := m.started(s, cast, failed, now)
+	if !ok {
 		return false
 	}
 	switch {
 	case failed != nil:
-		m.sayUnrecorded(s, WhyNotStarted, failed)
+		m.sayUnrecorded(s, WhyNotStarted, failed, notice, viewers)
 	case cast != nil:
 		cast.onFailure(func(err error, at time.Time) {
 			m.unrecorded(s, WhyNotWritten, at, err)
@@ -714,8 +715,9 @@ func (m *Manager) live(s *Session) bool {
 }
 
 // started marks a session live, recorded by cast or, with a transcript
-// that failed, unrecorded from the start; false when it ended meanwhile.
-func (m *Manager) started(s *Session, cast *transcript, failed error, now time.Time) bool {
+// that failed, unrecorded from the start, with the notice to give its
+// viewers (unrecordedLocked); false when it ended meanwhile.
+func (m *Manager) started(s *Session, cast *transcript, failed error, now time.Time) (ok bool, notice []byte, viewers []*Viewer) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if s.State != StateStarting {
@@ -726,7 +728,7 @@ func (m *Manager) started(s *Session, cast *transcript, failed error, now time.T
 				_ = os.Remove(TranscriptPath(m.opts.Config.TranscriptDir, s.Cluster, s.ID))
 			}()
 		}
-		return false
+		return false, nil, nil
 	}
 	s.State, s.Started, s.LastActive, s.Ends = StateLive, now, now, now.Add(s.limit)
 	s.MaxEnds = s.Ends
@@ -737,9 +739,9 @@ func (m *Manager) started(s *Session, cast *transcript, failed error, now time.T
 	m.changedLocked(s)
 	m.record(ActionOpen, s, s.Owner, audit.OutcomeOK, fmt.Sprintf("approved_by=%q pod=%s/%s container=%s limit=%s", s.Approver, s.Ns, s.Pod, s.Container, s.limit))
 	if failed != nil {
-		m.unrecordedLocked(s, WhyNotStarted, now)
+		notice, viewers = m.unrecordedLocked(s, WhyNotStarted, now)
 	}
-	return true
+	return true, notice, viewers
 }
 
 // terminal runs an interactive shell until it exits or the session ends.

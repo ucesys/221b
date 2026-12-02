@@ -308,10 +308,10 @@ func (s *Session) Incomplete() bool { return s.Recorded && !s.Unrecorded.IsZero(
 // terminal.
 func (m *Manager) unrecorded(s *Session, why string, at time.Time, cause error) {
 	m.mu.Lock()
-	marked := m.unrecordedLocked(s, why, at)
+	notice, viewers := m.unrecordedLocked(s, why, at)
 	m.mu.Unlock()
-	if marked {
-		m.sayUnrecorded(s, why, cause)
+	if notice != nil {
+		m.sayUnrecorded(s, why, cause, notice, viewers)
 	}
 }
 
@@ -330,11 +330,14 @@ func (m *Manager) refuse(s *Session, why string, cause error) {
 	m.end(s, EndFailed, why, Who{})
 }
 
-// unrecordedLocked marks a session and audits it; false when it was
-// marked before.
-func (m *Manager) unrecordedLocked(s *Session, why string, at time.Time) bool {
+// unrecordedLocked marks a session, audits it and puts the notice in its
+// terminal's replay, in one step: whatever reads the session meanwhile
+// finds the mark with the words, never the mark alone. It returns the
+// notice and the viewers to give it to (sayUnrecorded, off the lock); no
+// notice when it was marked before.
+func (m *Manager) unrecordedLocked(s *Session, why string, at time.Time) (notice []byte, viewers []*Viewer) {
 	if !s.Unrecorded.IsZero() {
-		return false
+		return nil, nil
 	}
 	s.Unrecorded, s.UnrecordedWhy, s.cast = at, why, nil
 	m.changedLocked(s)
@@ -343,18 +346,23 @@ func (m *Manager) unrecordedLocked(s *Session, why string, at time.Time) bool {
 		kept = "incomplete"
 	}
 	m.record(ActionUnrecorded, s, s.Owner, audit.OutcomeFailed, fmt.Sprintf("unrecorded_since=%s transcript=%s why=%q", at.UTC().Format(time.RFC3339), kept, why))
-	return true
-}
-
-// sayUnrecorded says it in the terminal, with the cause in the server's
-// log alone.
-func (m *Manager) sayUnrecorded(s *Session, why string, cause error) {
-	m.opts.Logger.Warn("a session is not recorded", "session", s.ID, "why", why, "err", cause)
 	text := "This session is not recorded. " + why
 	if why == WhyNotWritten {
 		text = "This session is no longer recorded. " + why + " What was recorded before is kept, incomplete."
 	}
-	m.say(s, "\r\n\x1b[1;33m[221B] "+text+"\x1b[0m\r\n")
+	notice = []byte("\r\n\x1b[1;33m[221B] " + text + "\x1b[0m\r\n")
+	s.ring.Write(notice)
+	for v := range s.viewers {
+		viewers = append(viewers, v)
+	}
+	return notice, viewers
+}
+
+// sayUnrecorded gives the notice unrecordedLocked put in the replay to
+// those attached, with the cause in the server's log alone.
+func (m *Manager) sayUnrecorded(s *Session, why string, cause error, notice []byte, viewers []*Viewer) {
+	m.opts.Logger.Warn("a session is not recorded", "session", s.ID, "why", why, "err", cause)
+	m.deliver(s, viewers, notice)
 }
 
 // say shows the console's own words in a terminal, to those attached and
