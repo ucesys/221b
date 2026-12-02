@@ -3,7 +3,7 @@
 // these tests open fresh contexts to see what a stranger and a viewer get.
 import type { Browser, Page } from '@playwright/test'
 import { expect, test } from './test'
-import { E2E_PASSWORD, E2E_USER, E2E_VIEWER as VIEWER } from './accounts'
+import { E2E_PASSWORD, E2E_USER, E2E_VIEWER as VIEWER, signInEnded } from './accounts'
 import { cluster } from './cluster'
 
 /** Signs a fresh context in as an account, through whichever provider the console has. */
@@ -24,6 +24,7 @@ async function signIn(browser: Browser, email: string, password: string): Promis
     await form.locator('input[name="password"]').fill(password)
     await form.getByTestId('signin-submit').click()
   }
+  await signInEnded(page)
   return page
 }
 
