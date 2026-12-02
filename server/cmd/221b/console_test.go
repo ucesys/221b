@@ -723,6 +723,37 @@ func settled(t *testing.T, c *simCluster, cfg db.Config) {
 	t.Fatal("the console's records did not stand still in a minute")
 }
 
+// rowsOf is a table's rows, each as JSON cut at 300 characters, for a
+// failure to say which changed. The credentials' rows are left out: their
+// count says enough.
+func rowsOf(t *testing.T, cfg db.Config, table string) string {
+	t.Helper()
+	if table == "credentials" {
+		return "(not shown)"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	dsn := fmt.Sprintf("host=%s port=%d user=%s dbname=%s sslmode=disable", cfg.Host, cfg.Port, cfg.User, cfg.Name)
+	if cfg.PasswordFile != "" {
+		b, _ := os.ReadFile(cfg.PasswordFile)
+		dsn += " password=" + strings.TrimSpace(string(b))
+	}
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	rows, err := conn.Query(ctx, `SELECT left(row_to_json(x)::text, 300) FROM `+pgx.Identifier{table}.Sanitize()+` x ORDER BY 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Join(out, "\n")
+}
+
 // holdingText names the tables with a row that holds text in any column.
 func holdingText(t *testing.T, cfg db.Config, text string) map[string]int {
 	t.Helper()
@@ -764,6 +795,10 @@ func TestAStartThatGaveUpLeavesTheRecordsAsTheyWere(t *testing.T) {
 		t.Fatal(err)
 	}
 	held, records := tables(t, direct), c.records(t)
+	heldRows := map[string]string{}
+	for _, table := range unchangedByAStart {
+		heldRows[table] = rowsOf(t, direct, table)
+	}
 	if held["credentials"] == "" || !strings.HasPrefix(held["credentials"], "2 ") || strings.HasPrefix(held["clusters"], "0 ") {
 		t.Fatalf("the first start kept other records: %v", held)
 	}
@@ -801,7 +836,7 @@ func TestAStartThatGaveUpLeavesTheRecordsAsTheyWere(t *testing.T) {
 	after := tables(t, direct)
 	for _, table := range unchangedByAStart {
 		if held[table] != after[table] {
-			t.Errorf("%s changed over a start that gave up and the start that followed: %s, then %s", table, held[table], after[table])
+			t.Errorf("%s changed over a start that gave up and the start that followed: %s, then %s\nbefore:\n%s\nafter:\n%s", table, held[table], after[table], heldRows[table], rowsOf(t, direct, table))
 		}
 	}
 	// The session key's Secret and the accounts' are the two a start may
