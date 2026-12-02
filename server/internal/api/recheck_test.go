@@ -2,6 +2,7 @@ package api
 
 import (
 	"bufio"
+	"context"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -81,5 +82,52 @@ func TestAStreamSendsRowsWhileAccessIsAskedAgain(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Fatal("the move never came")
 		}
+	}
+}
+
+// A page opened when the person's answers are past half their age asks
+// again at once, not a period later: a page opened just after another of
+// theirs closed had little time left to ask before the answers ran out.
+func TestAPageOpenedWithAgingAnswersAsksAgainAtOnce(t *testing.T) {
+	var asked atomic.Int64
+	srv, viewer, _, _, local, _ := multiSetupWith(t, "viewer@corp.example", map[string]bool{}, func(o *Options) { o.AccessRecheck = time.Hour })
+	local.canI = func(string) error {
+		asked.Add(1)
+		return nil
+	}
+	open := func() func() {
+		t.Helper()
+		ctx, cancel := context.WithCancel(context.Background())
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/api/v1/events?views=pods", nil)
+		res, err := viewer.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		br := bufio.NewReader(res.Body)
+		for {
+			line, err := br.ReadString('\n')
+			if err != nil {
+				t.Fatal("no snapshot came")
+			}
+			if strings.HasPrefix(line, "event: snapshot") {
+				break
+			}
+		}
+		return func() { cancel(); res.Body.Close() }
+	}
+	open()()
+	if asked.Load() == 0 {
+		t.Fatal("the first page asked nothing")
+	}
+	// Past half their age (400 ms), not past it.
+	time.Sleep(250 * time.Millisecond)
+	before := asked.Load()
+	done := open()
+	defer done()
+	for deadline := time.Now().Add(time.Second); asked.Load() == before; {
+		if time.Now().After(deadline) {
+			t.Fatal("the page waited a period to ask again")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

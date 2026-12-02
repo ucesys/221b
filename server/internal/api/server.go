@@ -792,8 +792,8 @@ func (s *Server) prepare(ctx context.Context, a *access.Access, cl Cluster, name
 // refresh asks again, for a page that stays open, about what the person
 // may see of the views: also the answers past half their age, before they
 // run out (access.Refresh). It is no error that one still standing could
-// not be asked again.
-func (s *Server) refresh(ctx context.Context, a *access.Access, cl Cluster, names []string) (bool, error) {
+// not be asked again; due says that some are still to be asked.
+func (s *Server) refresh(ctx context.Context, a *access.Access, cl Cluster, names []string) (due bool, err error) {
 	if a == nil {
 		return false, nil
 	}
@@ -803,7 +803,8 @@ func (s *Server) refresh(ctx context.Context, a *access.Access, cl Cluster, name
 	}
 	ctx, cancel := context.WithTimeout(ctx, prepareTimeout)
 	defer cancel()
-	return a.Refresh(ctx, pairs, 0)
+	_, err = a.Refresh(ctx, pairs, 0)
+	return a.Due(pairs), err
 }
 
 // spread is a period of about d, from three quarters of it to a quarter
@@ -1557,12 +1558,28 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	if prepareErr != nil {
 		period = min(period, 5*time.Second)
 	}
-	rechecked := make(chan error, 1)
+	type recheckResult struct {
+		due bool
+		err error
+	}
+	rechecked := make(chan recheckResult, 1)
 	checking := false
+	recheckNow := func() {
+		checking = true
+		go func() {
+			due, err := s.refresh(r.Context(), a, cl, asked)
+			rechecked <- recheckResult{due, err}
+		}()
+	}
 	if a != nil {
 		recheckTicker = time.NewTicker(spread(period))
 		defer recheckTicker.Stop()
 		recheck = recheckTicker.C
+		// Answers already past half their age, as when another page of the
+		// person's has just closed, are asked again now, not a period later.
+		if prepareErr == nil {
+			recheckNow()
+		}
 	}
 	// A replica that stops leading stops reading the clusters, and its
 	// figures freeze: ending the stream makes the browser reopen it, which
@@ -1600,16 +1617,12 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case <-recheck:
-			if checking {
-				continue
+			if !checking {
+				recheckNow()
 			}
-			checking = true
-			go func() {
-				_, err := s.refresh(r.Context(), a, cl, asked)
-				rechecked <- err
-			}()
-		case err := <-rechecked:
+		case res := <-rechecked:
 			checking = false
+			err := res.err
 			if (err == nil) != (prepareErr == nil) {
 				// Kubernetes can be asked again, or no longer: the browser hears.
 				if werr := accessEvent(err); werr != nil {
@@ -1620,7 +1633,12 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 					period = min(period, 5*time.Second)
 				}
 			}
-			recheckTicker.Reset(spread(period))
+			// Answers left unasked are tried again soon, before they run out.
+			next := period
+			if res.due {
+				next = min(next, 5*time.Second)
+			}
+			recheckTicker.Reset(spread(next))
 			if err != nil && prepareErr == nil {
 				s.opts.Logger.Warn("asking what a person may see failed", "cluster", clusterID(r), "user", a.Person().User, "err", err)
 			}
