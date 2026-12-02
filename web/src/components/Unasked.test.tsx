@@ -75,10 +75,23 @@ describe('while Kubernetes cannot be asked what may be seen', () => {
     expect(document.querySelector('[data-pod="web/shop"]')).toBeTruthy()
   })
 
-  it('an identity’s page is not shown: what it lacks is not known', () => {
+  it('an identity’s page is not shown, and a notice says why and that it comes back', () => {
     show('access', '#/access?id=User:ada')
-    expect(screen.getByTestId('access-unasked').textContent).toBe('It is not known yet which roles and bindings you may see.')
+    const notice = screen.getByTestId('access-unasked')
+    expect(notice.getAttribute('role')).toBe('status')
+    expect(notice.closest('.rk-known')).toBeNull()
+    expect(notice.textContent).toContain('This page is hidden for now')
+    expect(notice.textContent).toContain('Kubernetes can’t be asked right now which roles and bindings you may see')
+    expect(notice.textContent).toContain('comes back by itself')
     expect(screen.getByTestId('identity-summary').closest('.rk-known')).toBeTruthy()
     expect(seen(screen.getByTestId('access-main'))).not.toMatch(NONE)
+  })
+
+  it('the overview says that its counts are hidden, and why', () => {
+    show('access')
+    const notice = screen.getByTestId('access-unasked')
+    expect(notice.textContent).toContain('Counts are hidden for now')
+    expect(notice.textContent).toContain('Kubernetes can’t be asked right now')
+    expect(seen(screen.getByTestId('access-main'))).toContain('Counts are hidden for now')
   })
 })

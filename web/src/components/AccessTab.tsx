@@ -110,11 +110,7 @@ export function AccessTab({ cluster, now, onToast, route }: TabProps) {
     <>
       <Aside ids={ids} items={items} sel={sel} showSys={showSys} route={route} set={set} reading={view} />
       <section className="rk-pane" aria-label="Access Control" {...unread(view)} style={{ flex: '999 1 640px', minWidth: 0, padding: '20px 24px 32px', display: 'flex', flexDirection: 'column', gap: 16 }} data-testid="access-main">
-        {selId && view.unasked && (
-          <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }} data-testid="access-unasked">
-            {noneText(view, '', 'roles and bindings')}
-          </p>
-        )}
+        {view.unasked && <Unasked identity={!!selId} />}
         {selId ? (
           <div className="rk-known" style={{ display: 'contents' }}>
             <IdentityPage id={selId} bindings={bindings} roles={roleIdx} items={items} namespaces={namespaces} now={now} route={route} set={set} onToast={onToast} cluster={cluster?.name} />
@@ -141,6 +137,28 @@ export function AccessTab({ cluster, now, onToast, route }: TabProps) {
         <RbacPanel keyOf={open} reading={view} roles={roles} bindings={bindings} sas={sas} now={now} onClose={() => set({ open: undefined })} onOpen={(k) => set({ open: k })} onToast={onToast} />
       )}
     </>
+  )
+}
+
+/**
+ * Why the page holds back while Kubernetes cannot be asked which roles and
+ * bindings the person may see (check-28): an identity's page could leave
+ * some out and read as less access than there is, so it is hidden whole;
+ * the overview shows the rows it has, without their counts.
+ */
+function Unasked({ identity }: { identity: boolean }) {
+  return (
+    <div className="rk-callout" data-tone="warn" role="status" data-testid="access-unasked">
+      <WarnIcon />
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+        <strong style={{ fontSize: 12.5, fontWeight: 600 }}>{identity ? 'This page is hidden for now' : 'Counts are hidden for now'}</strong>
+        <span style={{ fontSize: 12.5, color: 'var(--fg2)' }}>
+          {identity
+            ? 'Kubernetes can’t be asked right now which roles and bindings you may see, so this page could leave some out and show less access than this identity has. 221B keeps asking, and the page comes back by itself when Kubernetes answers.'
+            : 'Kubernetes can’t be asked right now which roles and bindings you may see, so the lists below may leave some out. 221B keeps asking, and the counts come back by themselves when Kubernetes answers.'}
+        </span>
+      </div>
+    </div>
   )
 }
 
