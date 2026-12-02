@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Sherlock's evaluation (P5-06, P6U-19): the simulator with its sample
 # problems and a pod with planted instructions, the
-# console with sign-in off and Sherlock on from its settings, and bin/221b-eval asking about
+# console with sign-in off and Sherlock on (its settings saved by the simulated
+# provider's administrator), and bin/221b-eval asking about
 # each problem. With ANTHROPIC_API_KEY set it asks the Claude API (the
 # nightly run) and fails below MIN cases found; without, it asks the
 # simulator's fake API, which checks the plumbing and grades nothing, and
@@ -54,7 +55,7 @@ else
   dbaddr=127.0.0.1:$DB_PORT
   docker run -d --rm --name "$db" -e POSTGRES_HOST_AUTH_METHOD=trust -p "$dbaddr:5432" "$(sed -n 's/^POSTGRES_IMAGE=//p' hack/base-images.env)" > /dev/null
 fi
-bin/221b-sim -nodes 10 -pods 200 -problems -planted -listen "127.0.0.1:$SIM_PORT" > "$WORK/eval-sim.log" 2>&1 &
+bin/221b-sim -nodes 10 -pods 200 -problems -planted -oidc-issuer "http://127.0.0.1:$SIM_PORT/oidc" -listen "127.0.0.1:$SIM_PORT" > "$WORK/eval-sim.log" 2>&1 &
 sim=$!
 # The container was started with --rm: stopping it removes it.
 trap 'kill $sim ${console:-} 2>/dev/null || true; if [ -n "$db" ]; then docker stop -t 1 "$db" > /dev/null; fi' EXIT
@@ -62,25 +63,45 @@ if [ -n "$db" ]; then
   for _ in $(seq 60); do docker exec "$db" pg_isready -q -h 127.0.0.1 && break; sleep 1; done
 fi
 for _ in $(seq 50); do curl -fs "http://127.0.0.1:$SIM_PORT/version" > /dev/null && break; sleep 0.2; done
-# Sherlock on, saved in the settings ConfigMap the simulator serves before
-# the console starts: with sign-in off nobody may change the settings
-# (everyone is a Viewer), so they come in through the one-time copy of a
-# release before 0.13 (DB-17), into a database that holds none yet.
-python3 - "$MODEL" "${DAILY_USD:-10}" "${MONTHLY_USD:-100}" > "$WORK/eval-settings.json" <<'PY'
-import json, sys
-model, daily, monthly = sys.argv[1], float(sys.argv[2]), float(sys.argv[3])
-s = {"version": 1, "refreshSeconds": 3, "sherlock": {"clusters": {"local": True}, "model": model, "dailyUSD": daily, "monthlyUSD": monthly}}
-print(json.dumps({"data": {"settings.json": json.dumps(s)}}))
+start_console() {
+  SHERLOCK_API_KEY=$key bin/221b -api-server "http://127.0.0.1:$SIM_PORT" -cluster-name eval -listen "127.0.0.1:$PORT" -log-format text -sherlock-api-url "$api" \
+    -release-namespace 221b -release-fullname k8s-console-221b \
+    -db-host "${dbaddr%:*}" -db-port "${dbaddr##*:}" -db-user postgres -db-name "${DEV_DB_NAME:-postgres}" -db-sslmode disable \
+    "$@" >> "$WORK/eval-audit.log" 2>> "$WORK/eval-console.log" &
+  console=$!
+  for _ in $(seq 600); do curl -fs "http://127.0.0.1:$PORT/readyz" > /dev/null && break; sleep 0.2; done
+  curl -fsS "http://127.0.0.1:$PORT/readyz" > /dev/null
+}
+: > "$WORK/eval-audit.log"
+: > "$WORK/eval-console.log"
+# Sherlock on, as an administrator turns it on in Settings: only a
+# SuperAdmin may (with sign-in off everyone is a Viewer), and since 0.14.0
+# nothing is copied in from a settings ConfigMap. So the console starts
+# first with sign-in through the simulator's provider, whose administrator
+# saves Sherlock's settings, and then again with sign-in off for the
+# evaluation, as before.
+start_console -auth-mode oidc -oidc-issuer "http://127.0.0.1:$SIM_PORT/oidc" -oidc-client-id 221b -oidc-client-secret 221b-secret -admin-groups platform-admins
+python3 - "http://127.0.0.1:$PORT" "$MODEL" "${DAILY_USD:-10}" "${MONTHLY_USD:-100}" <<'PY'
+import http.cookiejar, json, sys, urllib.parse, urllib.request
+base, model, daily, monthly = sys.argv[1], sys.argv[2], float(sys.argv[3]), float(sys.argv[4])
+web = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+# The console sends the browser to the provider's form, whose fields are
+# the request it was sent with; signed in, it goes on to next (no page:
+# this console is built without the web UI).
+form = urllib.parse.urlsplit(web.open(base + "/signin/start?next=/api/v1/me", timeout=30).geturl())
+fields = dict(urllib.parse.parse_qsl(form.query))
+fields.update(email="admin@corp.example", password="password")
+me = json.load(web.open(urllib.parse.urlunsplit(form._replace(query="")), urllib.parse.urlencode(fields).encode(), timeout=30))
+if not me.get("admin"):
+    sys.exit(f"the simulator's administrator is not one in the console: {me}")
+s = {"clusters": {"local": True}, "model": model, "dailyUSD": daily, "monthlyUSD": monthly}
+put = urllib.request.Request(base + "/api/v1/sherlock/config", json.dumps(s).encode(), method="PUT",
+                             headers={"Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"})
+web.open(put, timeout=30)
 PY
-curl -fsS -X PATCH -H 'Content-Type: application/merge-patch+json' --data @"$WORK/eval-settings.json" \
-  "http://127.0.0.1:$SIM_PORT/api/v1/namespaces/221b/configmaps/k8s-console-221b" > /dev/null
-SHERLOCK_API_KEY=$key bin/221b -api-server "http://127.0.0.1:$SIM_PORT" -cluster-name eval -listen "127.0.0.1:$PORT" -log-format text -sherlock-api-url "$api" \
-  -release-namespace 221b -release-fullname k8s-console-221b \
-  -db-host "${dbaddr%:*}" -db-port "${dbaddr##*:}" -db-user postgres -db-name "${DEV_DB_NAME:-postgres}" -db-sslmode disable \
-  > "$WORK/eval-audit.log" 2> "$WORK/eval-console.log" &
-console=$!
-# The first start makes the schema and copies the settings above in.
-for _ in $(seq 600); do curl -fs "http://127.0.0.1:$PORT/readyz" > /dev/null && break; sleep 0.2; done
+kill "$console"
+wait "$console" || true
+start_console
 endstep
 
 step "Ask Sherlock about each sample problem"
