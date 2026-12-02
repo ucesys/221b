@@ -364,7 +364,6 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           {
-            cat "$RUNNER_TEMP/notes.md"
             echo
             echo "## Install"
             echo
@@ -377,5 +376,8 @@ jobs:
             echo "The images are \`ghcr.io/ucesys/221b:$VERSION\` and the bundled database's \`ghcr.io/ucesys/221b-postgres:$VERSION\` (PostgreSQL and Patroni from Wolfi's packages, for linux/amd64 and linux/arm64). The packages it was built from are kept in \`$PACKAGES:$VERSION\` (\`${{ steps.packages.outputs.digest }}\`), to build it again: [docs/database.md](https://github.com/${{ github.repository }}/blob/$TAG/docs/database.md#building-an-old-release-again). Upgrading from an earlier release: [docs/upgrading.md](https://github.com/${{ github.repository }}/blob/$TAG/docs/upgrading.md)."
             echo
             echo "The images, the copy of the packages and the chart are signed with cosign, keyless, and carry build provenance (and the images an SBOM); the command's \`SHA256SUMS\` is signed, with its bundle attached. How to check them: [docs/releasing.md](https://github.com/${{ github.repository }}/blob/$TAG/docs/releasing.md#verify-a-release)."
-          } > "$RUNNER_TEMP/release.md"
+          } > "$RUNNER_TEMP/tail.md"
+          # GitHub takes up to 125,000 characters: longer notes are cut after
+          # a whole entry, with a link to the rest in the changelog.
+          hack/release-notes.sh "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP/tail.md" "https://github.com/${{ github.repository }}/blob/$TAG/CHANGELOG.md" > "$RUNNER_TEMP/release.md"
           gh release create "$TAG" "bin/221b-$VERSION.tgz" bin/cli/* bin/sbom-221b-command.spdx.json --repo "${{ github.repository }}" --title "221B $VERSION" --notes-file "$RUNNER_TEMP/release.md" --verify-tag
