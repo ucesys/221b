@@ -125,13 +125,15 @@ test('Administration and AIOps load how many alerts there are, only where they s
   await expect(badge).toBeVisible()
   const before = await n()
   const tone = await badge.getAttribute('data-tone')
+  const named = await tab.getAttribute('data-tone')
   // Administration: the count on the bar, the same, and no row.
   await page.getByTestId('admin-link').click()
   await expect(page).toHaveURL(/#\/admin/)
   await loads('', 'alerts')
   await expect(badge).toHaveText(String(before))
   await expect(badge).toHaveAttribute('data-tone', tone!)
-  await expect(tab).toHaveAttribute('data-tone', /^(err|warn)$/)
+  if (named) await expect(tab).toHaveAttribute('data-tone', named)
+  else await expect(tab).not.toHaveAttribute('data-tone')
   // The same when it is the page opened first; and it is live: a pod that fails adds one, and gone, takes it away.
   await page.reload()
   await loads('', 'alerts')

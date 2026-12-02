@@ -4,7 +4,7 @@ import type { Locator, Page } from '@playwright/test'
 import { expect, test } from './test'
 import { NODE_COLUMNS, nodeTerms } from '../src/columns/nodes'
 import { compareNatural, fMem, fVCPU, pct } from '../src/lib/format'
-import { fGB, free, nodeNameWidth, toneRank } from '../src/lib/nodes'
+import { NODE_NAME_MAX, fGB, free, nodeNameWidth, toneRank } from '../src/lib/nodes'
 import { defaultHidden, exportTable, matchesQuery, queryWords, visibleColumns } from '../src/lib/table'
 import { inKind, kubectl, kubectlYAML, nodeRows, snapshot, stableYAML } from './cluster'
 import { readSheet } from './xlsx'
@@ -289,10 +289,10 @@ for (const width of [1280, 1600, 1920]) {
           const card = document.querySelector('[aria-label="Node list"] .rk-card') as HTMLElement
           return {
             widths: [...new Set(cells.map((c) => Math.round(c.getBoundingClientRect().width)))],
-            cutNames: cells.filter((c) => {
-              const n = c.querySelector('.rk-pname') as HTMLElement
-              return n.scrollWidth > n.clientWidth + 0.5
-            }).length,
+            cutNames: cells
+              .map((c) => c.querySelector('.rk-pname') as HTMLElement)
+              .filter((n) => n.scrollWidth > n.clientWidth + 0.5)
+              .map((n) => n.getAttribute('title')!),
             titles: cells.map((c) => c.querySelector('.rk-pname')!.getAttribute('title')),
             spare: Math.abs(heads.at(-1)!.right - (card.getBoundingClientRect().left + card.clientLeft + card.clientWidth)),
           }
@@ -305,7 +305,12 @@ for (const width of [1280, 1600, 1920]) {
         expect(node.spare).toBeLessThan(1)
         if (width > 1280) {
           expect(node.widths[0]!).toBe(nodeNameWidth(names.map((name) => ({ name }))))
-          expect(node.cutNames, `${density}: names cut`).toBe(0)
+          // Only a name the column at its widest is too narrow for, as kind's
+          // 221b-e2e-control-plane, may be cut; its title has it whole.
+          expect(
+            node.cutNames.filter((name) => nodeNameWidth([{ name }]) < NODE_NAME_MAX),
+            `${density}: names cut`,
+          ).toEqual([])
         }
       }
     })
