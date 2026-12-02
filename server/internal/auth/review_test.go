@@ -640,3 +640,50 @@ func TestTheSignInFormsTokenServesEveryTab(t *testing.T) {
 		}
 	}
 }
+
+// web-lib#7: auth.admins may name an LDAP person by subject
+// ("ldap:alice"), but the Users page rebuilt the person without it, so
+// isAdmin missed her, her row had no holding and its JSON said
+// "holdings": null, which crashed the page. A local account named by
+// subject ("local:…") was missed the same way.
+func TestAnAdminNamedBySubjectHoldsSuperAdminOnTheUsersPage(t *testing.T) {
+	e, _ := ldapEnvWith(t, func(c *auth.Config) {
+		c.Admins = []string{"ldap:zed", "local:break-glass"}
+		c.Lists = auth.RoleLists{roles.SuperAdmin: {"platform-admins"}, roles.Admin: {"team-a-ops"}, roles.Viewer: {"readers"}}
+		c.Local = []auth.LocalUser{{Username: "break-glass", PasswordHash: hashOf(t, goodPassword)}}
+	})
+	if w, _ := e.whoami(e.mustSignIn("zed", goodPassword)); !w.Admin {
+		t.Fatalf("zed signs in without SuperAdmin: %+v", w)
+	}
+	root := e.mustSignIn("break-glass", goodPassword)
+	code, b := e.api(root, http.MethodGet, "/api/v1/admin/users", nil)
+	if code != http.StatusOK {
+		t.Fatalf("%d %s", code, b)
+	}
+	var raw struct {
+		Users []map[string]json.RawMessage `json:"users"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range raw.Users {
+		if string(u["holdings"]) == "null" {
+			t.Errorf("%s: holdings is null", u["username"])
+		}
+	}
+	var view struct {
+		Users []auth.UserRow `json:"users"`
+	}
+	if err := json.Unmarshal(b, &view); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"zed", "break-glass"} {
+		i := slices.IndexFunc(view.Users, func(u auth.UserRow) bool { return u.Username == name })
+		if i < 0 {
+			t.Fatalf("%s is not listed: %s", name, b)
+		}
+		if h := view.Users[i].Holdings; len(h) != 1 || fmt.Sprint(h[0].Role) != "superAdmin" {
+			t.Errorf("%s holds %+v, not SuperAdmin", name, h)
+		}
+	}
+}

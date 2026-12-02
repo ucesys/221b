@@ -159,6 +159,8 @@ func (s *Service) setFiles(ctx context.Context, files map[string]File, mirror bo
 	}
 	s.mu.Lock()
 	s.files, s.manifest, s.pulled = files, m, s.o.Now()
+	// A copy read from the store, not the one on disk (knowledge#3).
+	s.fromStore = s.fromStore || mirror
 	s.mu.Unlock()
 	if mirror {
 		s.mirror(files)
@@ -212,7 +214,15 @@ func (s *Service) reindexWith(ctx context.Context) {
 	s.index = idx
 	s.mu.Unlock()
 	if s.pg != nil {
-		s.docs.Store(int64(len(docsOf(files, m, nil))))
+		docs := docsOf(files, m, nil)
+		pages := 0
+		for _, d := range docs {
+			if d.kind == "page" {
+				pages++
+			}
+		}
+		s.docs.Store(int64(len(docs)))
+		s.pageDocs.Store(int64(pages))
 		s.kickIndex()
 	}
 }

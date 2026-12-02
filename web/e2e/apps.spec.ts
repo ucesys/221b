@@ -4,6 +4,7 @@
 // cluster an install from a public git repository through Watson.
 import { E2E_VIEWER, signInAs } from './accounts'
 import { cluster, inKind, releaseRows, snapshot } from './cluster'
+import { serveRepo, type LocalRepo } from './gitrepo'
 import { expect, test } from './test'
 
 const SAME = { 'Sec-Fetch-Site': 'same-origin' }
@@ -12,20 +13,31 @@ const SHERLOCK_ON = { clusters: { local: true }, model: 'claude-opus-5-5', daily
 // new application pick (0.12.1, RP-03).
 const REPO = 'e2e-221b'
 const EXAMPLES = 'e2e-helm-examples'
+const CHART = 'deploy/helm/221b'
+// What REPO is: a small repository this machine serves (gitrepo.ts), to a
+// console's pod in kind too, so no test of it reads github.com (check-19).
+// In kind the install below reads helm/examples there, a small public one.
+let local: LocalRepo | undefined
+let repoUrl = ''
 
 // The tools need Watson, which runs where Sherlock is on.
 test.beforeAll(async ({ browser }) => {
+  local = await serveRepo('221b', CHART)
+  repoUrl = local.url
   const page = await browser.newPage()
   await page.goto('/#/helm', { waitUntil: 'domcontentloaded' })
   const on = await page.request.put('/api/v1/sherlock/config', { data: SHERLOCK_ON, headers: SAME })
   expect(on.status(), await on.text()).toBe(200)
   for (const [name, url] of [
-    [REPO, 'https://github.com/ucesys/221b'],
+    [REPO, repoUrl],
     [EXAMPLES, 'https://github.com/helm/examples'],
   ] as const) {
     const listed = await page.request.put(`/api/v1/helm-repositories/${name}`, { data: { kind: 'git', url }, headers: SAME })
     expect(listed.status(), await listed.text()).toBe(200)
   }
+  // Its certificate is no CA's: trusted as a person does it, by the fingerprint (CR-16).
+  const trusted = await page.request.post(`/api/v1/helm-repositories/${REPO}/trust`, { data: { sha256: local.fingerprint }, headers: SAME })
+  expect(trusted.status(), await trusted.text()).toBe(200)
   await page.close()
 })
 
@@ -35,6 +47,7 @@ test.afterAll(async ({ browser }) => {
   await page.request.put('/api/v1/sherlock/config', { data: { ...SHERLOCK_ON, clusters: {} }, headers: SAME })
   for (const name of [REPO, EXAMPLES]) await page.request.delete(`/api/v1/helm-repositories/${name}`, { headers: SAME })
   await page.close()
+  await local?.close()
 })
 
 test('lists every release with its chart, revision, status, drift and source (HA-01)', async ({ page, request }) => {
@@ -147,13 +160,13 @@ test('a source is set in place from a listed git repository, one added that is n
   await expect(panel.getByTestId('app-src-create-ns')).toHaveCount(0)
   await panel.getByTestId('app-src-repository-select').selectOption(REPO)
   await expect(panel.getByTestId('app-src-repository-hint')).toContainText('Public: no credential')
-  // A save reads the repository on GitHub, once per save in a row: slow at times.
+  // A save reads the repository, once per save in a row.
   await expect(panel.getByTestId('app-source-state')).toHaveText('Saved', { timeout: 30_000 })
-  await expect(panel.getByTestId('app-source-line')).toContainText('github.com/ucesys/221b/deploy/helm/221b @ main')
+  await expect(panel.getByTestId('app-source-line')).toContainText(`${repoUrl.replace('https://', '')}/${CHART} @ main`)
   try {
     const list = await request.get('/api/v1/apps')
     const apps = (await list.json()) as { namespace: string; name: string; source: { repo: string; ref: string; refKind: string }; ignoreDefaults?: boolean }[]
-    expect(apps.find((a) => a.name === r.name)?.source).toEqual({ repo: 'https://github.com/ucesys/221b', repository: REPO, path: 'deploy/helm/221b', ref: 'main', refKind: 'branch' })
+    expect(apps.find((a) => a.name === r.name)?.source).toEqual({ repo: repoUrl, repository: REPO, path: 'deploy/helm/221b', ref: 'main', refKind: 'branch' })
     await panel.getByTestId(`app-tools-${r.namespace}-${r.name}`).click()
     await expect(page.getByTestId('app-tool-upgrade')).not.toHaveAttribute('aria-disabled', 'true')
     await page.keyboard.press('Escape')
@@ -195,7 +208,7 @@ test('an application gets its own commands: added from the Tools menu, shown, ru
   const releases = releaseRows(await snapshot(request, ['helm']))
   const r = releases[0]!
   await request.delete(`/api/v1/apps/${r.namespace}/${r.name}?record=1`, { headers: SAME })
-  const saved = await request.put(`/api/v1/apps/${r.namespace}/${r.name}`, { data: { source: { repo: 'https://github.com/ucesys/221b', path: 'deploy/helm/221b', ref: 'main', refKind: 'branch' } }, headers: SAME })
+  const saved = await request.put(`/api/v1/apps/${r.namespace}/${r.name}`, { data: { source: { repo: repoUrl, path: CHART, ref: 'main', refKind: 'branch' } }, headers: SAME })
   expect(saved.status(), await saved.text()).toBe(200)
   try {
     await page.goto(`/#/helm/${r.namespace}/${r.name}`)
@@ -274,7 +287,7 @@ test('every dialog and drawer closes with Cancel, its cross and Escape', async (
   await panel.getByTestId('app-src-ref').fill('main')
   await panel.getByTestId('app-src-ref').blur()
   await panel.getByTestId('app-src-repository-select').selectOption(REPO)
-  // A save reads the repository on GitHub, once per save in a row: slow at times.
+  // A save reads the repository, once per save in a row.
   await expect(panel.getByTestId('app-source-state')).toHaveText('Saved', { timeout: 30_000 })
   try {
     // The release was not deployed from that source: behind it (M-05).

@@ -9,10 +9,14 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
+	"log/slog"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -126,6 +130,9 @@ var (
 // HelmRelease is one revision of a Helm release, as Helm records it in a
 // Secret of type helm.sh/release.v1. Only what the Helm tab shows is kept:
 // no manifest, no chart templates, and values with credentials masked.
+// Values, Masked and Notes are masked as MaskValues and MaskNotes do,
+// which is what Sherlock and the agents may get; what people see beyond
+// that is Shown, for a reader that knows it answers a person (owner-52).
 type HelmRelease struct {
 	Name      string            `json:"name"`
 	Namespace string            `json:"namespace"`
@@ -140,10 +147,20 @@ type HelmRelease struct {
 	First     *time.Time        `json:"firstDeployed,omitempty"`
 	Values    json.RawMessage   `json:"values,omitempty"`
 	Masked    []string          `json:"maskedValues,omitempty"`
+	Shown     *ShownRelease     `json:"-"`
 	Resources []ReleaseResource `json:"resources,omitempty"`
 	// Images are the container images the manifest names, each once, as
 	// written (HA-21): what the check for newer images looks up.
 	Images []string `json:"images,omitempty"`
+}
+
+// ShownRelease is a release's values and notes as people see them
+// (ShowValues, ShowNotes), credentials masked; nil when they are as in the
+// release itself.
+type ShownRelease struct {
+	Values json.RawMessage
+	Masked []string
+	Notes  string
 }
 
 // ReleaseResource is one object a release's manifest creates.
@@ -186,11 +203,31 @@ func SummarizeSecret(obj any) (any, error) {
 		}
 	}
 	if s.Type == HelmSecretType {
-		if r, err := DecodeHelmRelease(s.Data["release"]); err == nil {
-			out.Release = r
-		}
+		out.Release = releaseOf(s)
 	}
 	return out, nil
+}
+
+// decodeRelease reads a release record; tests replace it.
+var decodeRelease = DecodeHelmRelease
+
+// releaseOf reads the release a Helm Secret records, or nil. It runs in the
+// Secret informer's transform, where a panic would end the process on
+// every relist: a record that cannot be read, however it fails, costs that
+// record its release and nothing else (kube#1). The log names the Secret,
+// never what it holds.
+func releaseOf(s *corev1.Secret) (r *HelmRelease) {
+	defer func() {
+		if p := recover(); p != nil {
+			slog.Warn("a Helm release record could not be read; its release is not shown", "namespace", s.Namespace, "secret", s.Name)
+			r = nil
+		}
+	}()
+	r, err := decodeRelease(s.Data["release"])
+	if err != nil {
+		return nil
+	}
+	return r
 }
 
 // SummarizeConfigMap replaces a ConfigMap with its summary before it is
@@ -240,47 +277,112 @@ func valuesOf(t corev1.SecretType, namespace string, data map[string][]byte) map
 }
 
 // secretValues lists every value a Secret holds, in the forms an annotation
-// might carry it: raw and base64.
+// might carry it: raw, base64, and escaped as a JSON string is, with and
+// without HTML escaping (kube#2).
 func secretValues(data map[string][]byte, stringData map[string]string) [][]byte {
 	var out [][]byte
+	add := func(v []byte) {
+		out = append(out, v, []byte(base64.StdEncoding.EncodeToString(v)))
+		for _, html := range []bool{true, false} {
+			if e := jsonEscaped(v, html); !bytes.Equal(e, v) {
+				out = append(out, e)
+			}
+		}
+	}
 	for _, v := range data {
 		if len(v) > 0 {
-			out = append(out, v, []byte(base64.StdEncoding.EncodeToString(v)))
+			add(v)
 		}
 	}
 	for _, v := range stringData {
 		if v != "" {
-			out = append(out, []byte(v), []byte(base64.StdEncoding.EncodeToString([]byte(v))))
+			add([]byte(v))
 		}
 	}
 	return out
 }
 
+// jsonEscaped is a value as it stands inside a JSON string, quotes left out.
+func jsonEscaped(v []byte, escapeHTML bool) []byte {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(escapeHTML)
+	if enc.Encode(string(v)) != nil {
+		return v
+	}
+	e := bytes.TrimSuffix(b.Bytes(), []byte("\n"))
+	return e[1 : len(e)-1]
+}
+
+// wholeObjectAnnotations are the annotations tools keep the whole applied
+// object in, values included: hidden whatever they hold (kube#2).
+var wholeObjectAnnotations = map[string]bool{
+	LastApplied:                       true,
+	"kapp.k14s.io/original":           true,
+	"kapp.k14s.io/original-diff":      true,
+	"objectset.rio.cattle.io/applied": true,
+}
+
 // HideSecretValues returns a Secret's annotations with every value that
-// could carry a Secret value replaced by its size (X-01): the last-applied
-// configuration, which kubectl apply writes with the whole object in it,
-// and any annotation holding one of the Secret's values in raw or base64
-// form, which tools such as kapp keep. Other annotations stay.
+// could carry a Secret value replaced by its size (X-01): those tools keep
+// the whole applied object in (the last-applied configuration, kapp's
+// original, Rancher's applied), and any annotation holding one of the
+// Secret's values raw, in base64 or escaped as JSON, or holding JSON with
+// a string that holds one (kube#2). Other annotations stay.
 func HideSecretValues(annotations map[string]string, values [][]byte) map[string]string {
 	if annotations == nil {
 		return nil
 	}
 	out := make(map[string]string, len(annotations))
 	for k, v := range annotations {
-		hide := k == LastApplied
-		for _, secret := range values {
-			if hide {
-				break
-			}
-			hide = bytes.Contains([]byte(v), secret)
-		}
-		if hide {
+		if wholeObjectAnnotations[k] || holdsValue(v, values) {
 			out[k] = fmt.Sprintf("<%d bytes, hidden by 221B>", len(v))
 		} else {
 			out[k] = v
 		}
 	}
 	return out
+}
+
+// holdsValue says whether an annotation holds one of the values: in its
+// text, or in a string of the JSON it holds.
+func holdsValue(v string, values [][]byte) bool {
+	for _, secret := range values {
+		if bytes.Contains([]byte(v), secret) {
+			return true
+		}
+	}
+	t := strings.TrimSpace(v)
+	if t == "" || t[0] != '{' && t[0] != '[' && t[0] != '"' {
+		return false
+	}
+	var doc any
+	if json.Unmarshal([]byte(t), &doc) != nil {
+		return false
+	}
+	found := false
+	var walk func(x any)
+	walk = func(x any) {
+		switch y := x.(type) {
+		case map[string]any:
+			for k, val := range y {
+				walk(k)
+				walk(val)
+			}
+		case []any:
+			for _, val := range y {
+				walk(val)
+			}
+		case string:
+			for _, secret := range values {
+				if !found && strings.Contains(y, string(secret)) {
+					found = true
+				}
+			}
+		}
+	}
+	walk(doc)
+	return found
 }
 
 func keySizes(data map[string][]byte, stringData map[string]string) []KeySize {
@@ -339,9 +441,8 @@ func EncodeHelmRelease(rec HelmRecord) []byte {
 	return []byte(base64.StdEncoding.EncodeToString(buf.Bytes()))
 }
 
-// DecodeHelmRelease reads a Helm release record: base64 text of a gzip
-// stream of JSON (Helm 3 and 4), or plain JSON.
-func DecodeHelmRelease(data []byte) (*HelmRelease, error) {
+// inflateRecord is a release record's JSON, at most maxRecord of it.
+func inflateRecord(data []byte) ([]byte, error) {
 	raw := data
 	if decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(data))); err == nil {
 		raw = decoded
@@ -352,11 +453,25 @@ func DecodeHelmRelease(data []byte) (*HelmRelease, error) {
 			return nil, err
 		}
 		defer zr.Close()
-		// A release record is small once the chart is dropped; 64 MB is far
-		// beyond anything Helm stores.
-		if raw, err = io.ReadAll(io.LimitReader(zr, 64<<20)); err != nil {
+		// A Secret holds at most 1 MiB, and Helm's records, chart and all,
+		// inflate to a few MiB; one that inflates past maxRecord is refused
+		// unread (kube#3).
+		if raw, err = io.ReadAll(io.LimitReader(zr, maxRecord+1)); err != nil {
 			return nil, err
 		}
+		if len(raw) > maxRecord {
+			return nil, fmt.Errorf("the release record inflates past %d MiB", maxRecord>>20)
+		}
+	}
+	return raw, nil
+}
+
+// DecodeHelmRelease reads a Helm release record: base64 text of a gzip
+// stream of JSON (Helm 3 and 4), or plain JSON.
+func DecodeHelmRelease(data []byte) (*HelmRelease, error) {
+	raw, err := inflateRecord(data)
+	if err != nil {
+		return nil, err
 	}
 	var rec HelmRecord
 	if err := json.Unmarshal(raw, &rec); err != nil {
@@ -365,20 +480,76 @@ func DecodeHelmRelease(data []byte) (*HelmRelease, error) {
 	r := &HelmRelease{
 		Name: rec.Name, Namespace: rec.Namespace, Revision: rec.Version,
 		Status: rec.Info.Status, Chart: rec.Chart.Metadata.Name, Version: rec.Chart.Metadata.Version,
-		App: rec.Chart.Metadata.AppVersion, Desc: rec.Info.Description, Notes: MaskNotes(rec.Info.Notes, rec.Config, rec.Chart.Values, rec.Manifest),
+		App: rec.Chart.Metadata.AppVersion, Desc: cut(rec.Info.Description, maxDescription),
+		Notes:    MaskNotes(rec.Info.Notes, rec.Config, rec.Chart.Values, rec.Manifest),
 		Deployed: parseHelmTime(rec.Info.LastDeployed), First: parseHelmTime(rec.Info.FirstDeployed),
 	}
 	if len(rec.Config) > 0 {
-		var masked []string
-		values := MaskValues(rec.Config, "", &masked)
-		if b, err := json.Marshal(values); err == nil {
-			r.Values = b
+		r.Values, r.Masked = keptValues(rec.Config, MaskValues)
+	}
+	if mayShow(rec.Config) || mayShow(rec.Chart.Values) {
+		shown := ShownRelease{Values: r.Values, Masked: r.Masked, Notes: ShowNotes(rec.Info.Notes, rec.Config, rec.Chart.Values, rec.Manifest)}
+		if len(rec.Config) > 0 {
+			shown.Values, shown.Masked = keptValues(rec.Config, ShowValues)
 		}
-		sort.Strings(masked)
-		r.Masked = masked
+		if shown.Notes != r.Notes || !bytes.Equal(shown.Values, r.Values) {
+			r.Shown = &shown
+		}
 	}
 	r.Resources, r.Images = manifestResources(rec.Manifest)
 	return r, nil
+}
+
+// keptValues are a release's values as the cache keeps them, masked by
+// mask, and the paths it masked.
+func keptValues(config map[string]any, mask func(v any, path string, masked *[]string) any) (json.RawMessage, []string) {
+	var masked []string
+	values, _ := json.Marshal(mask(config, "", &masked))
+	if len(values) > maxValues {
+		values, _ = json.Marshal(fmt.Sprintf("(hidden by 221B: these values take %d KiB, more than the %d KiB it keeps of a release)", len(values)>>10, maxValues>>10))
+	}
+	sort.Strings(masked)
+	if len(masked) > maxMasked {
+		masked = append(masked[:maxMasked:maxMasked], fmt.Sprintf("(and %d more)", len(masked)-maxMasked))
+	}
+	return values, masked
+}
+
+// What the cache keeps of a release record is bounded, so a small Secret
+// cannot make it keep much more than the Secret holds (kube#3).
+const (
+	// maxRecord is the most a record may inflate to.
+	maxRecord = 32 << 20
+	// maxNotes is the most of a release's notes kept: longer notes, before
+	// or after masking, are replaced by NotesTooLong.
+	maxNotes = 64 << 10
+	// maxValues is the most of a release's masked values kept, as JSON.
+	maxValues = 256 << 10
+	// maxMasked is the most masked paths listed.
+	maxMasked = 1000
+	// maxKnown is the most distinct credentials notes are masked of: the
+	// notes of a release with more are hidden whole.
+	maxKnown = 1000
+	// maxResources and maxImages bound the lists read from a manifest.
+	maxResources = 5000
+	maxImages    = 500
+	// maxDescription is the most of a revision's description kept.
+	maxDescription = 4 << 10
+)
+
+// NotesTooLong stands for notes longer than the console keeps.
+const NotesTooLong = "(hidden by 221B: these notes are longer than the 64 KiB it keeps of a release's notes)"
+
+// cut shortens s to at most n bytes and an ellipsis, at a character
+// boundary.
+func cut(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + "…"
 }
 
 func parseHelmTime(s string) *time.Time {
@@ -407,8 +578,8 @@ func credentialKey(name string) bool {
 const MaskedValue = "•••••• (hidden by 221B)"
 
 // MaskValues returns a copy of Helm values with every string or number
-// under a credential-looking key replaced, in lists and maps under it too,
-// and with the value of a {name, value} entry whose name looks like one,
+// under a credential-looking key replaced, in lists and maps under it too
+// (but for the settings maskUnder keeps), and with the value of a {name, value} entry whose name looks like one,
 // the form Helm charts take environment variables in. A string that holds
 // a credential under any key, a URL with a password say, goes as well. It
 // lists the keys it masked (P2-07). Keys are paths like "auth.password".
@@ -424,11 +595,68 @@ func MaskValues(v any, path string, masked *[]string) any {
 type masker struct {
 	paths  []string
 	values []string
-	// refs are names that look like credentials but only name one, kept.
-	refs map[string]bool
+	// refs says whether a field whose name looks like a credential only
+	// refers to one; such a field is masked by the ordinary rules. Nil for
+	// Helm values.
+	refs func(key string, value any) bool
+	// people masks as people see Helm values (ShowValues). own are the
+	// values masked for their own names or what they hold, and not for
+	// being unsure; known are those of a first walk; opened counts the
+	// values shown that MaskValues hides.
+	people bool
+	own    []string
+	known  []string
+	opened int
 }
 
+// isRef says whether a field of a Kubernetes object refers to a Secret or
+// a token rather than holding one (kube#4): secretName, or a reference
+// object or list of them under secret, secretRef, *SecretRef and the
+// like. A plain value under those names is still masked.
+func isRef(key string, value any) bool {
+	if refNames[key] {
+		return true
+	}
+	if !refObjects[key] && !strings.HasSuffix(key, "SecretRef") {
+		return false
+	}
+	switch x := value.(type) {
+	case map[string]any:
+		return true
+	case []any:
+		for _, e := range x {
+			if _, ok := e.(map[string]any); !ok {
+				return false
+			}
+		}
+		return len(x) > 0
+	}
+	return false
+}
+
+// refNames are fields that name a Secret, or say whether a token is
+// mounted, by their value.
+var refNames = map[string]bool{"secretName": true, "automountServiceAccountToken": true}
+
+// refObjects are fields that hold a reference to a Secret or a token: a
+// Pod volume's or a projected source's secret, an environment variable's
+// secretKeyRef, envFrom's secretRef, a CSI volume's nodePublishSecretRef,
+// a ServiceAccount's secrets and imagePullSecrets, a projected
+// serviceAccountToken.
+var refObjects = map[string]bool{"secret": true, "secretKeyRef": true, "secretRef": true, "imagePullSecrets": true,
+	"secrets": true, "serviceAccountToken": true}
+
 func (m *masker) hide(path string, value any) string {
+	n := len(m.values)
+	out := m.hideUnsure(path, value)
+	if m.people {
+		m.own = append(m.own, m.values[n:]...)
+	}
+	return out
+}
+
+// hideUnsure hides a value that may be no credential.
+func (m *masker) hideUnsure(path string, value any) string {
 	m.paths = append(m.paths, path)
 	if s, ok := value.(string); ok {
 		m.values = append(m.values, s)
@@ -437,6 +665,9 @@ func (m *masker) hide(path string, value any) string {
 	}
 	return MaskedValue
 }
+
+// indexed is the path of a list's item.
+func indexed(path string, i int) string { return fmt.Sprintf("%s[%d]", path, i) }
 
 func (m *masker) mask(v any, path string) any {
 	switch x := v.(type) {
@@ -449,8 +680,10 @@ func (m *masker) mask(v any, path string) any {
 				p = path + "." + k
 			}
 			switch {
-			case credentialKey(k) && !m.refs[k]:
-				out[k] = m.maskAll(val, p)
+			case m.namesSecret(k, val):
+				out[k] = m.mask(val, p)
+			case credentialKey(k) && (m.refs == nil || !m.refs(k, val)):
+				out[k] = m.maskUnder(k, val, p)
 			case k == "value" && credentialKey(name):
 				out[k] = m.maskAll(val, strings.TrimPrefix(path+"."+name, "."))
 			default:
@@ -461,6 +694,12 @@ func (m *masker) mask(v any, path string) any {
 	case []any:
 		out := make([]any, len(x))
 		for i, val := range x {
+			// The argument after a flag that names a credential is one
+			// (kube#5): args: ["--password", "…"].
+			if s, ok := val.(string); ok && s != "" && i > 0 && secretFlag(x[i-1]) {
+				out[i] = m.hide(path, s)
+				continue
+			}
 			out[i] = m.mask(val, path)
 		}
 		return out
@@ -474,6 +713,51 @@ func (m *masker) mask(v any, path string) any {
 	}
 }
 
+// maskUnder masks the value under a credential-looking key: all of it, but
+// for the settings of an object under one that may hold Kubernetes'
+// authorization or authentication settings (authorization: {mode:
+// Webhook}; check-2).
+func (m *masker) maskUnder(key string, v any, path string) any {
+	if m.people && isObject(v) && opened(key) {
+		return m.maskOpened("", v, path, inOpened{settings: scrub.HoldsSettings(key)})
+	}
+	if _, ok := v.(map[string]any); ok && scrub.HoldsSettings(key) && !helmCredential.MatchString(key) {
+		return m.maskSettings("", v, path)
+	}
+	return m.maskAll(v, path)
+}
+
+// maskSettings masks what is found under field in such an object. A
+// setting's value is masked by the ordinary rules, everything else whole.
+func (m *masker) maskSettings(field string, v any, path string) any {
+	switch x := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, val := range x {
+			p := path + "." + k
+			switch {
+			case m.refs != nil && m.refs(k, val):
+				out[k] = m.mask(val, p)
+			case credentialKey(k):
+				out[k] = m.maskUnder(k, val, p)
+			default:
+				out[k] = m.maskSettings(k, val, p)
+			}
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, val := range x {
+			out[i] = m.maskSettings(field, val, fmt.Sprintf("%s[%d]", path, i))
+		}
+		return out
+	}
+	if scrub.Setting(field) {
+		return m.mask(v, path)
+	}
+	return m.maskAll(v, path)
+}
+
 // maskAll replaces every string and number in a value under a
 // credential-looking key: passwords: [...] or password: 12345678 as much as
 // password: "...". Booleans and empty values say nothing and are kept.
@@ -482,6 +766,12 @@ func (m *masker) maskAll(v any, path string) any {
 	case map[string]any:
 		out := make(map[string]any, len(x))
 		for k, val := range x {
+			if m.refs != nil && m.refs(k, val) {
+				// A reference under a credential-looking name: a
+				// credentials block's secretRef (kube#4).
+				out[k] = m.mask(val, path+"."+k)
+				continue
+			}
 			out[k] = m.maskAll(val, path+"."+k)
 		}
 		return out
@@ -501,6 +791,18 @@ func (m *masker) maskAll(v any, path string) any {
 	return m.hide(path, v)
 }
 
+// secretFlag says whether a command-line argument is a flag that names a
+// credential and leaves its value to the next argument: --password,
+// -db-token.
+func secretFlag(v any) bool {
+	s, ok := v.(string)
+	if !ok || !strings.HasPrefix(s, "-") || strings.ContainsAny(s, "= ") {
+		return false
+	}
+	name := strings.TrimLeft(s, "-")
+	return name != "" && credentialKey(name)
+}
+
 // shortCredential is the length below which a credential is not replaced
 // wherever it occurs: it would take pieces out of ordinary words.
 const shortCredential = 3
@@ -515,18 +817,32 @@ const NotesHidden = "(hidden by 221B: these notes print a value that cannot be m
 // credential by itself. Notes that print a value too short to find safely
 // are replaced whole (X-01).
 func MaskNotes(notes string, config, defaults map[string]any, manifest string) string {
+	return maskNotes(notes, config, defaults, manifest, func(v map[string]any) []string {
+		m := &masker{}
+		m.mask(v, "")
+		return m.values
+	})
+}
+
+// maskNotes masks notes of what hidden says is hidden in values.
+func maskNotes(notes string, config, defaults map[string]any, manifest string, hidden func(values map[string]any) []string) string {
 	if notes == "" {
 		return ""
 	}
-	m := &masker{}
-	if config != nil {
-		m.mask(config, "")
+	// Notes longer than the console keeps are not read at all (kube#3).
+	if len(notes) > maxNotes {
+		return NotesTooLong
 	}
-	if defaults != nil {
-		m.mask(defaults, "")
+	var values []string
+	for _, v := range []map[string]any{config, defaults} {
+		if v != nil {
+			values = append(values, hidden(v)...)
+		}
 	}
-	known := append(m.values, manifestSecrets(manifest)...)
-	sort.Slice(known, func(i, j int) bool { return len(known[i]) > len(known[j]) })
+	known := distinct(append(values, manifestSecrets(manifest)...))
+	if len(known) > maxKnown {
+		return NotesHidden
+	}
 	out := scrub.Text(notes)
 	for _, v := range known {
 		if len(v) < shortCredential {
@@ -537,30 +853,56 @@ func MaskNotes(notes string, config, defaults map[string]any, manifest string) s
 		}
 		out = strings.ReplaceAll(out, v, MaskedValue)
 		out = strings.ReplaceAll(out, base64.StdEncoding.EncodeToString([]byte(v)), MaskedValue)
+		// Each value masked can make the notes longer.
+		if len(out) > maxNotes {
+			return NotesTooLong
+		}
 	}
 	return out
 }
 
-// objectRefs are the fields of Kubernetes objects whose names look like
-// credentials but which only refer to a Secret or a token by name.
-var objectRefs = map[string]bool{"secretName": true, "secretKeyRef": true, "secretRef": true, "imagePullSecrets": true,
-	"secrets": true, "serviceAccountToken": true, "automountServiceAccountToken": true}
+// distinct lists each value once, the longest first, so a longer value is
+// replaced before one it holds.
+func distinct(values []string) []string {
+	seen := make(map[string]bool, len(values))
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		if !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return len(out[i]) > len(out[j]) })
+	return out
+}
 
 // MaskObjects masks the objects of a rendered manifest, Secrets left out
 // (they are hidden whole elsewhere), as a release's values and notes are
 // masked: every value under a credential-looking name, the value of a
-// {name, value} pair named like one, a string that looks like a credential
-// by itself, and wherever it occurs, also in base64, any value masked so
-// or held by one of the manifest's Secrets (X-01). The objects are
-// returned as copies.
-func MaskObjects(objs []map[string]any, manifest string) []map[string]any {
-	m := &masker{refs: objectRefs}
+// {name, value} pair named like one, the argument after a flag named like
+// one, a string that looks like a credential by itself, and wherever it
+// occurs, also in base64, any value masked so, held by one of the
+// manifest's Secrets or masked in the release's values given (X-01,
+// kube#5). A field that only refers to a Secret is kept (kube#4). The
+// objects are returned as copies.
+func MaskObjects(objs []map[string]any, manifest string, values ...map[string]any) []map[string]any {
+	m := &masker{refs: isRef}
 	out := make([]map[string]any, len(objs))
 	for i, o := range objs {
 		out[i], _ = m.mask(o, "").(map[string]any)
 	}
-	known := append(m.values, manifestSecrets(manifest)...)
-	sort.Slice(known, func(i, j int) bool { return len(known[i]) > len(known[j]) })
+	fromValues := &masker{}
+	for _, v := range values {
+		if v != nil {
+			fromValues.mask(v, "")
+		}
+	}
+	var known []string
+	for _, k := range distinct(slices.Concat(m.values, fromValues.values, manifestSecrets(manifest))) {
+		if replaceable(k) {
+			known = append(known, k)
+		}
+	}
 	var hide func(v any) any
 	hide = func(v any) any {
 		switch x := v.(type) {
@@ -574,9 +916,6 @@ func MaskObjects(objs []map[string]any, manifest string) []map[string]any {
 			}
 		case string:
 			for _, k := range known {
-				if len(k) < shortCredential {
-					continue
-				}
 				x = strings.ReplaceAll(x, k, MaskedValue)
 				x = strings.ReplaceAll(x, base64.StdEncoding.EncodeToString([]byte(k)), MaskedValue)
 			}
@@ -590,9 +929,42 @@ func MaskObjects(objs []map[string]any, manifest string) []map[string]any {
 	return out
 }
 
+// replaceable says whether a credential is masked wherever it occurs in a
+// manifest's objects: not a short one, nor a short number such as a mode
+// (420), a port or a key size (2048), which would mask unrelated text
+// (kube#4). It is still masked where it stands.
+func replaceable(v string) bool {
+	if len(v) < 4 {
+		return false
+	}
+	digits := strings.TrimLeft(v, "0123456789") == ""
+	return !digits || len(v) >= 6
+}
+
 // wholeWord says whether s holds word with no letter or digit against it.
+// Bytes that are not UTF-8 count as neither, so any value, text or not,
+// is looked for without a pattern that could fail to compile (kube#1).
 func wholeWord(s, word string) bool {
-	return regexp.MustCompile(`(?:^|[^\pL\pN])` + regexp.QuoteMeta(word) + `(?:$|[^\pL\pN])`).MatchString(s)
+	if word == "" {
+		return false
+	}
+	wordChar := func(r rune, size int) bool {
+		return size > 0 && r != utf8.RuneError && (unicode.IsLetter(r) || unicode.IsNumber(r))
+	}
+	for from := 0; from <= len(s)-len(word); {
+		i := strings.Index(s[from:], word)
+		if i < 0 {
+			return false
+		}
+		i += from
+		before, bs := utf8.DecodeLastRuneInString(s[:i])
+		after, as := utf8.DecodeRuneInString(s[i+len(word):])
+		if !wordChar(before, bs) && !wordChar(after, as) {
+			return true
+		}
+		from = i + 1
+	}
+	return false
 }
 
 // manifestSecrets lists the values of the Secrets a release's manifest
@@ -633,6 +1005,11 @@ func manifestResources(manifest string) ([]ReleaseResource, []string) {
 	seen := map[string]bool{}
 	var images []string
 	for _, doc := range strings.Split(manifest, "\n---") {
+		// A release of more objects than any chart makes keeps the first
+		// (kube#3).
+		if len(out) >= maxResources {
+			break
+		}
 		doc = strings.TrimSpace(doc)
 		if doc == "" || strings.HasPrefix(doc, "#") && !strings.Contains(doc, "\nkind:") {
 			continue
@@ -657,7 +1034,7 @@ func manifestResources(manifest string) ([]ReleaseResource, []string) {
 			continue
 		}
 		containerImages(body, func(img string) {
-			if !seen[img] {
+			if !seen[img] && len(images) < maxImages {
 				seen[img] = true
 				images = append(images, img)
 			}

@@ -37,15 +37,19 @@ type Config struct {
 	// ReleaseNamespace and ReleaseFullname name the Helm release that runs
 	// the console: its namespace (the pod's own, from the downward API)
 	// and the chart's fullname, which every object the chart makes is
-	// named after. The ConfigMaps a release before 0.13 kept its records
-	// in, the one-time copies' source and nothing else (DB-69, DB-72), are
-	// always <namespace>/<fullname>-<what> (<fullname> for the settings,
-	// <fullname>-case-<n> for each case), worked out from these two in one
-	// place (sourceRef in cmd/221b) since November 21, 2026, when the
-	// owner dropped the flags that named each. Both empty: nothing to copy
-	// (a console run by hand).
+	// named after. The ConfigMaps and Secrets a release before 0.13 kept
+	// its records in, which a start looks for and refuses to start beside
+	// when the database holds no copy of them (DB-100), are named after
+	// these two too (<namespace>/<fullname>-<what>, before.go in
+	// cmd/221b): no flag names one (the owner, November 21, 2026).
 	ReleaseNamespace string
 	ReleaseFullname  string
+	// SeedSampleCases fills a database that holds no case with the
+	// simulator's sample cases, runs, known issue and exception
+	// (casework.MakeSeed), for development and the browser tests: what the
+	// simulator's ConfigMaps of before held until 0.14.0. The chart never
+	// sets it.
+	SeedSampleCases bool
 	// Database is the PostgreSQL the console keeps its records in (Phase
 	// 13, DB-01): the chart's bundled one or one the operator runs. It is
 	// the only store (DB-69): a console with no host does not start.
@@ -54,6 +58,11 @@ type Config struct {
 	// quantity (10Gi), as the chart knows it: the knowledge index warns
 	// at 80 % of it (KN-58). Empty is not known.
 	DatabaseVolume string
+	// DatabaseVolumeClaim is the bundled database's data claim, in the
+	// release's namespace: its capacity, read at start, is the volume's
+	// size, so an expansion counts from the next start, not the next
+	// upgrade (cmd-221b#13). Empty: DatabaseVolume alone.
+	DatabaseVolumeClaim string
 	// Automation turns Automation on (Phase 11 part 2, ADR-73); it runs
 	// only where SSH is on too.
 	Automation bool
@@ -129,7 +138,8 @@ type Config struct {
 	// releases. Off, no Secret is ever read and the Helm tab is hidden.
 	SecretsRead bool
 	// SecretsReveal lets Admins and SuperAdmins see a Secret's values on
-	// request (Phase 10). Off, they can only write them.
+	// request (Phase 10), and a masked Helm value (owner-53). Off, they can
+	// only write them.
 	SecretsReveal bool
 	// HealthInterval is how often the API server is checked.
 	HealthInterval time.Duration
@@ -233,7 +243,7 @@ func Parse(args []string) (Config, error) {
 	fs.StringVar(&c.Kubeconfig, "kubeconfig", env("KUBECONFIG_PATH", ""), "path to a kubeconfig file (outside a cluster only)")
 	fs.StringVar(&c.Context, "context", env("KUBE_CONTEXT", ""), "kubeconfig context to use (outside a cluster only)")
 	fs.StringVar(&c.APIServer, "api-server", env("API_SERVER", ""), "connect to this API server URL without credentials (simulator and tests)")
-	fs.DurationVar(&c.Refresh, "refresh", envDuration("REFRESH", 3*time.Second), "how often to update browsers and read CPU and memory in use, until changed in Settings")
+	fs.DurationVar(&c.Refresh, "refresh", envDuration("REFRESH", 3*time.Second), "how often to update browsers and read vCPU and memory in use, until changed in Settings")
 	// --- The database (Phase 13) ---
 	fs.StringVar(&c.Database.Host, "db-host", env("DB_HOST", ""), "host of the PostgreSQL the console keeps its records in, its read-write endpoint; required: the console does not start without its database (DB-69)")
 	fs.IntVar(&c.Database.Port, "db-port", envInt("DB_PORT", 5432), "port of the database")
@@ -248,12 +258,15 @@ func Parse(args []string) (Config, error) {
 	fs.StringVar(&c.Database.ClientKeyFile, "db-client-key-file", env("DB_CLIENT_KEY_FILE", ""), "the client certificate's key")
 	fs.IntVar(&c.Database.MaxConns, "db-max-connections", envInt("DB_MAX_CONNECTIONS", 10), "most connections this replica opens to the database")
 	fs.StringVar(&c.Database.ListenerHost, "db-listener-host", env("DB_LISTENER_HOST", ""), "direct address of the database for the listener and the locks, when -db-host is a pooler in transaction mode (empty: -db-host)")
+	fs.IntVar(&c.Database.ListenerPort, "db-listener-port", envInt("DB_LISTENER_PORT", 0), "the port of -db-listener-host, where the server listens on another port than the pooler (0: -db-port)")
 	fs.StringVar(&c.DatabaseVolume, "db-volume-size", env("DB_VOLUME_SIZE", ""), "the size of the database's volume, a Kubernetes quantity such as 10Gi: the knowledge index warns at 80 % of it (empty: not known)")
+	fs.StringVar(&c.DatabaseVolumeClaim, "db-volume-claim", env("DB_VOLUME_CLAIM", ""), "the bundled database's data claim in -release-namespace, whose capacity, read at start, is the volume's size over -db-volume-size (empty: -db-volume-size alone)")
 	fs.DurationVar(&c.Database.Poll, "db-poll-interval", envDuration("DB_POLL_INTERVAL", db.DefaultPoll), "how often a replica looks for changes other replicas made, besides being told")
 	// The release that runs the console, which names every ConfigMap of
 	// before (DB-72): the chart passes its namespace and fullname.
-	fs.StringVar(&c.ReleaseNamespace, "release-namespace", env("POD_NAMESPACE", ""), "namespace of the Helm release that runs the console, its own (the chart passes the pod's); with -release-fullname it names the ConfigMaps a release before 0.13 kept its records in, <namespace>/<fullname>-<what>, copied into the database once and deleted (empty: nothing to copy)")
-	fs.StringVar(&c.ReleaseFullname, "release-fullname", env("RELEASE_FULLNAME", ""), "the chart's fullname of the release that runs the console, which the objects the chart made are named after (empty: nothing to copy)")
+	fs.StringVar(&c.ReleaseNamespace, "release-namespace", env("POD_NAMESPACE", ""), "namespace of the Helm release that runs the console, its own (the chart passes the pod's); with -release-fullname it names the Secrets the console keeps its secrets in, and the ConfigMaps and Secrets a release before 0.13 kept its records in, which it refuses to start beside unless 0.13 copied them")
+	fs.StringVar(&c.ReleaseFullname, "release-fullname", env("RELEASE_FULLNAME", ""), "the chart's fullname of the release that runs the console, which the objects the chart made are named after")
+	fs.BoolVar(&c.SeedSampleCases, "seed-sample-cases", envBool("SEED_SAMPLE_CASES", false), "fill a database that holds no case with sample cases, runs, a known issue and an exception, for development and the browser tests (never in a release)")
 	fs.BoolVar(&c.Automation, "automation", envBool("AUTOMATION", true), "offer Automation: scripts run on paired nodes over SSH (needs the toolbox's SSH on)")
 	fs.StringVar(&c.AgentsDir, "agents-dir", env("AGENTS_DIR", ""), "directory of the chart's baseline house instructions for the AI agents, one <agent>.md each (empty: none)")
 	fs.BoolVar(&c.Issues, "issues", envBool("ISSUES", true), "offer the issue service: the report page at /report and its API at /api/issues/v1/")

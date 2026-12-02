@@ -14,6 +14,7 @@ import { Card, Drawer } from './Drawer'
 import { ExportMenu } from './ExportMenu'
 import { InfoIcon } from './Icons'
 import { SearchBox } from './SearchBox'
+import { Paged } from './Paged'
 
 /** "LDAP group", "Local group · 2 members", "User, bound by hand", "Service account". */
 export function subjectKind(s: Subject): string {
@@ -53,77 +54,97 @@ function SubjectsTable({ role, cluster, canAdd, onAdd }: { role: RoleRow; cluste
   const td = { padding: '8px 10px', borderBottom: '1px solid var(--line)', verticalAlign: 'top' as const, fontSize: 12.5 }
   return (
     <div style={{ overflowX: 'auto' }}>
-      <table style={{ width: '100%', borderCollapse: 'collapse' }} data-testid="role-subjects">
-        <thead>
-          <tr>
-            <th scope="col" style={th}>
-              Subject
-            </th>
-            <th scope="col" style={th}>
-              Namespaces
-            </th>
-            <th scope="col" style={th}>
-              Set by
-            </th>
-            <th scope="col" style={th}>
-              <span className="rk-sr">Action</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {role.subjects.map((s) => (
-            <tr key={`${s.kind}:${s.source}:${s.accountNamespace ?? ''}:${s.name}`} data-subject={s.name}>
-              <td style={td}>
-                <div className="rk-mono" style={{ fontWeight: 600 }}>
-                  {s.name}
-                </div>
-                <div style={{ fontSize: 11.5, color: 'var(--fg3)' }}>
-                  {subjectKind(s)}
-                  {s.accountNamespace ? ` in ${s.accountNamespace}` : ''}
-                </div>
-              </td>
-              <td style={td}>
-                {/* A cluster-wide binding beside namespaced ones comes first: it is the role everywhere (RB-42). */}
-                {(s.clusterWide || !s.namespaces.length) && (
-                  <span style={{ color: 'var(--fg3)' }} data-testid="every-namespace">
-                    Every namespace
-                  </span>
-                )}
-                {s.namespaces.length > 0 && (
-                  <span className="rk-mono" style={{ fontSize: 12 }}>
-                    {s.clusterWide ? ' (also bound in ' + s.namespaces.join(', ') + ')' : s.namespaces.join(', ')}
-                  </span>
-                )}
-                {s.orphaned && (
-                  <div>
-                    <span className="rk-tag" data-tone="warn">
-                      Orphaned: no such user
+      <Paged label={`People and groups with ${role.name}`} rows={role.subjects} pageKeys={null} filters={role.id}>
+        {(shown) => (
+          <table style={{ width: '100%', borderCollapse: 'collapse' }} data-testid="role-subjects">
+            <thead>
+              <tr>
+                <th scope="col" style={th}>
+                  Subject
+                </th>
+                <th scope="col" style={th}>
+                  Namespaces
+                </th>
+                <th scope="col" style={th}>
+                  Set by
+                </th>
+                <th scope="col" style={th}>
+                  <span className="rk-sr">Action</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((s) => (
+                <tr key={`${s.kind}:${s.source}:${s.accountNamespace ?? ''}:${s.name}`} data-subject={s.name}>
+                  <td style={td}>
+                    <div className="rk-mono" style={{ fontWeight: 600 }}>
+                      {s.name}
+                    </div>
+                    <div style={{ fontSize: 11.5, color: 'var(--fg3)' }}>
+                      {subjectKind(s)}
+                      {s.accountNamespace ? ` in ${s.accountNamespace}` : ''}
+                    </div>
+                  </td>
+                  <td style={td}>
+                    {/* A cluster-wide binding beside namespaced ones comes first: it is the role everywhere (RB-42). */}
+                    {(s.clusterWide || !s.namespaces.length) && (
+                      <span style={{ color: 'var(--fg3)' }} data-testid="every-namespace">
+                        Every namespace
+                      </span>
+                    )}
+                    {s.namespaces.length > 0 && (
+                      <span className="rk-mono" style={{ fontSize: 12 }}>
+                        {s.clusterWide ? ' (also bound in ' + s.namespaces.join(', ') + ')' : s.namespaces.join(', ')}
+                      </span>
+                    )}
+                    {s.orphaned && (
+                      <div>
+                        <span className="rk-tag" data-tone="warn">
+                          Orphaned: no such user
+                        </span>
+                      </div>
+                    )}
+                  </td>
+                  <td style={td}>
+                    <span className="rk-tag" data-tone={s.managed ? 'info' : 'warn'}>
+                      {s.managed ? 'Helm' : 'Not managed by 221B'}
                     </span>
-                  </div>
-                )}
-              </td>
-              <td style={td}>
-                <span className="rk-tag" data-tone={s.managed ? 'info' : 'warn'}>
-                  {s.managed ? 'Helm' : 'Not managed by 221B'}
-                </span>
-              </td>
-              <td style={td}>
-                {s.managed && s.source === 'local' && s.kind === 'Group' && canAdd && (
-                  <button className="rk-btn" aria-label={`Add a member to ${s.name}`} onClick={() => onAdd(s.name)}>
-                    Add member
-                  </button>
-                )}
-                {!s.managed && (
-                  <a className="rk-link" href={clusterHref(cluster, 'access', [], { q: s.name })}>
-                    Open in Access
-                  </a>
-                )}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+                  </td>
+                  <td style={td}>
+                    {s.managed && s.source === 'local' && s.kind === 'Group' && canAdd && (
+                      <button className="rk-btn" aria-label={`Add a member to ${s.name}`} onClick={() => onAdd(s.name)}>
+                        Add member
+                      </button>
+                    )}
+                    {!s.managed && (
+                      <a className="rk-link" href={clusterHref(cluster, 'access', [], { q: s.name })}>
+                        Open in Access
+                      </a>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Paged>
     </div>
+  )
+}
+
+/**
+ * The roles' YAML, a SuperAdmin's download (RB-29): anyone else would get a
+ * 403, so they are told who can download it. `then` ends the sentence.
+ */
+export function RolesYaml({ sup, then }: { sup: boolean; then: string }) {
+  if (!sup) return <>A SuperAdmin can download the roles as YAML {then}</>
+  return (
+    <>
+      <a className="rk-link" href="/api/v1/admin/roles/manifest" download="221b-roles.yaml" data-testid="roles-yaml">
+        Download the roles as YAML
+      </a>{' '}
+      {then}
+    </>
   )
 }
 
@@ -160,6 +181,12 @@ export function RolesPage({ route, me, now, cluster, onToast }: AdminProps) {
         <h2 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>Roles</h2>
         <p style={{ margin: 0, color: 'var(--fg2)' }}>Your role cannot list RoleBindings on this cluster, so there is nothing to show here. Permissions shows what each role may do.</p>
         {loaded.data.message && <p style={{ margin: 0, color: 'var(--fg2)' }}>{loaded.data.message}</p>}
+        {/* A SuperAdmin is shown this card too before the roles' bindings exist (web-components#11): the message's link is here. */}
+        {sup && (
+          <p style={{ margin: 0, color: 'var(--fg2)' }}>
+            <RolesYaml sup then="to apply on this cluster; 221B never writes a role itself." />
+          </p>
+        )}
       </section>
     )
   }
@@ -199,7 +226,7 @@ export function RolesPage({ route, me, now, cluster, onToast }: AdminProps) {
           selected={selected?.id ?? null}
           onOpen={open}
           now={now}
-          empty={loaded.loading ? 'Loading the roles…' : 'No role matches.'}
+          empty={loaded.loading ? '' : 'No role matches.'}
           rowAttr="role"
           rowHeight={52}
         />
@@ -207,16 +234,7 @@ export function RolesPage({ route, me, now, cluster, onToast }: AdminProps) {
           <Note>
             Everyone who signs in can also see the nodes, through <span className="rk-mono">{loaded.data?.nodesRole ?? '221b-nodes'}</span>. A person with no role sees an otherwise empty console.
             {loaded.data?.message ? ` ${loaded.data.message}` : ''} {/* The YAML is a SuperAdmin's download (RB-29): anyone else would get a 403. */}
-            {sup ? (
-              <>
-                <a className="rk-link" href="/api/v1/admin/roles/manifest" download="221b-roles.yaml" data-testid="roles-yaml">
-                  Download the roles as YAML
-                </a>{' '}
-                to apply on a cluster the chart is not installed in; 221B never writes a role itself.
-              </>
-            ) : (
-              '221B never writes a role itself.'
-            )}
+            {sup ? <RolesYaml sup then="to apply on a cluster the chart is not installed in; 221B never writes a role itself." /> : '221B never writes a role itself.'}
           </Note>
         </div>
       </section>

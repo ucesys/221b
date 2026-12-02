@@ -1,6 +1,7 @@
 package knowledge
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -18,7 +19,11 @@ import (
 // none by default, when keyword and fuzzy search answer alone. The
 // leader embeds every passage of the index that has no embedding by the
 // chosen model, in the background after each Sync of the index, so a
-// change of model embeds every passage again; every replica embeds the
+// change of model embeds every passage again. Each embedding is kept with
+// the model and the provider that made it, and answers for those two
+// alone: the same model's name on another provider is another model,
+// whatever was chosen in between (check-7), and the choice made again,
+// after none too, finds its embeddings. Every replica embeds the
 // query it searches for, and searches without it when the endpoint does
 // not answer.
 
@@ -130,8 +135,13 @@ func (s *Service) SetEmbeddings(ctx context.Context, c Caller, e EmbeddingSettin
 }
 
 // embedAll embeds every passage without an embedding by the chosen
-// model, on the leader; it stops at the first failure, which the view
-// says, and the next pass tries again.
+// model, on the leader, in the order of the index (a cursor, so a pass
+// reads the passages once: db#6). A batch the endpoint refuses is asked
+// again a passage at a time, and a passage it still refuses is left
+// without an embedding, so one passage never blocks those after it
+// (knowledge-cut-11); a pass stops when the endpoint answers none of the
+// first passages asked alone, which the view says, and the next pass
+// tries again.
 func (s *Service) embedAll(ctx context.Context) error {
 	if s.pg == nil || s.o.Embedder == nil {
 		return nil
@@ -146,54 +156,138 @@ func (s *Service) embedAll(ctx context.Context) error {
 		return err
 	}
 	e := set.Embeddings
-	total := 0
+	// The embeddings already made by the model have their index too, as
+	// those of a release before it (db#6).
+	if dims, err := s.pg.dimensionsOf(ctx, e); err == nil && dims > 0 {
+		s.pg.vectorIndex(ctx, e.Model, dims)
+	}
+	total, skipped := 0, 0
+	var refused error
+	var after embedCursor
 	for ctx.Err() == nil {
-		ids, texts, err := s.pg.unembedded(ctx, e.Model, embedBatch)
+		// A change of the model, none chosen, or the lead lost stops the
+		// pass before its next request (knowledge#6).
+		if cur, err := s.Settings(ctx); err == nil && cur.Embeddings != e || !s.o.Leads() {
+			s.o.Logger.Info("a pass of the knowledge index's embeddings stopped: the embedding model changed, or this console no longer leads", "model", e.Model, "passages", total)
+			break
+		}
+		batch, next, err := s.pg.unembedded(ctx, e, after, embedBatch)
 		if err != nil {
 			s.embedded.note(err, s.o.Now())
 			return err
 		}
-		if len(ids) == 0 {
+		if len(batch) == 0 {
 			break
+		}
+		after = next
+		done, left, err := s.embedBatch(ctx, e, batch)
+		total += done
+		skipped += left
+		if errors.Is(err, errEmbeddingsChanged) {
+			break
+		}
+		if err != nil {
+			s.embedded.note(err, s.o.Now())
+			return err
+		}
+	}
+	if total > 0 {
+		s.o.Logger.Info("the knowledge index's passages were embedded", "model", e.Model, "passages", total)
+	}
+	if skipped > 0 {
+		refused = fmt.Errorf("%d passages could not be embedded with %s: the endpoint refused them", skipped, e.Model)
+		s.o.Logger.Warn("some of the knowledge index's passages could not be embedded; the next pass asks again", "model", e.Model, "passages", skipped)
+	}
+	s.embedded.note(cmp.Or(ctx.Err(), refused), s.o.Now())
+	return ctx.Err()
+}
+
+// embedTries is how many passages a refused batch asks alone before a
+// pass stops, when the endpoint answers none of them.
+const embedTries = 3
+
+// embedBatch embeds a batch of passages and keeps their embeddings: the
+// batch at once, else each passage alone. It says how many it kept and
+// how many the endpoint refused, and the error that stops the pass.
+func (s *Service) embedBatch(ctx context.Context, e EmbeddingSettings, batch []unembeddedPassage) (done, refused int, err error) {
+	ask := func(list []unembeddedPassage) error {
+		texts := make([]string, len(list))
+		ids := make([]string, len(list))
+		for i, x := range list {
+			ids[i], texts[i] = x.id, x.text
 		}
 		vecs, err := s.o.Embedder.Embed(ctx, e.Provider, e.Model, texts)
 		if err == nil && len(vecs) != len(ids) {
 			err = fmt.Errorf("the endpoint gave %d embeddings for %d passages", len(vecs), len(ids))
 		}
 		if err != nil {
-			err = fmt.Errorf("embedding with %s: %w", e.Model, err)
-			s.embedded.note(err, s.o.Now())
-			return err
+			return fmt.Errorf("embedding with %s: %w", e.Model, err)
 		}
-		if err := s.pg.storeEmbeddings(ctx, e.Model, ids, vecs); err != nil {
-			s.embedded.note(err, s.o.Now())
-			return err
+		// Not kept when the choice changed while the endpoint answered: it
+		// would take the place of one by the new choice (knowledge-cut-12).
+		if cur, err := s.Settings(ctx); err == nil && cur.Embeddings != e {
+			return errEmbeddingsChanged
 		}
-		total += len(ids)
+		if err := s.pg.storeEmbeddings(ctx, e, ids, vecs); err != nil {
+			return errStore{err}
+		}
+		// The index the semantic search orders by (db#6).
+		s.pg.vectorIndex(ctx, e.Model, len(vecs[0]))
+		return nil
 	}
-	if total > 0 {
-		s.o.Logger.Info("the knowledge index's passages were embedded", "model", e.Model, "passages", total)
+	err = ask(batch)
+	if err == nil {
+		return len(batch), 0, nil
 	}
-	s.embedded.note(ctx.Err(), s.o.Now())
-	return ctx.Err()
+	if ctx.Err() != nil || errors.As(err, new(errStore)) || errors.Is(err, errEmbeddingsChanged) {
+		return 0, 0, err
+	}
+	if len(batch) == 1 {
+		return 0, 1, nil
+	}
+	first := err
+	for i, x := range batch {
+		if err := ask([]unembeddedPassage{x}); err != nil {
+			if ctx.Err() != nil || errors.As(err, new(errStore)) || errors.Is(err, errEmbeddingsChanged) {
+				return done, refused, err
+			}
+			refused++
+			if done == 0 && i+1 >= embedTries {
+				// The endpoint answers none: it is down, or refuses the
+				// model, not a passage.
+				return done, refused - (i + 1), first
+			}
+			continue
+		}
+		done++
+	}
+	return done, refused, nil
 }
 
-// queryVector is a query's embedding by the chosen model, or none: no
-// model chosen, no pgvector, or the endpoint not answering in time.
-func (s *Service) queryVector(ctx context.Context, query string) ([]float32, string) {
+// errEmbeddingsChanged is a pass's model changed while it ran: it stops.
+var errEmbeddingsChanged = errors.New("the embedding model changed")
+
+// errStore is a failure to keep embeddings, which stops a pass.
+type errStore struct{ error }
+
+func (e errStore) Unwrap() error { return e.error }
+
+// queryVector is a query's embedding and the choice that made it, or
+// none: no model chosen, no pgvector, or the endpoint not answering in time.
+func (s *Service) queryVector(ctx context.Context, query string) ([]float32, EmbeddingSettings) {
 	if s.o.Embedder == nil || s.pg == nil {
-		return nil, ""
+		return nil, EmbeddingSettings{}
 	}
 	set, err := s.Settings(ctx)
 	if err != nil || !set.Embeddings.on() || !s.pg.features(ctx).vector {
-		return nil, ""
+		return nil, EmbeddingSettings{}
 	}
 	ctx, cancel := context.WithTimeout(ctx, queryEmbedTimeout)
 	defer cancel()
 	vecs, err := s.o.Embedder.Embed(ctx, set.Embeddings.Provider, set.Embeddings.Model, []string{query})
 	if err != nil || len(vecs) != 1 {
 		s.o.Logger.Debug("the query could not be embedded; keyword and fuzzy search answer", "err", err)
-		return nil, ""
+		return nil, EmbeddingSettings{}
 	}
-	return vecs[0], set.Embeddings.Model
+	return vecs[0], set.Embeddings
 }

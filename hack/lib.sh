@@ -36,8 +36,15 @@ step() {
 endstep() {
   if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::endgroup::"; fi
 }
+# notice TITLE MESSAGE: a notice annotation in GitHub Actions, escaped as
+# its workflow commands want (a property ends at a comma or a colon, the
+# message at a line end).
 notice() {
-  if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::notice title=$1::$2"; else echo "$1: $2"; fi
+  if [ -z "${GITHUB_ACTIONS:-}" ]; then echo "$1: $2"; return; fi
+  local title=${1//%/%25} msg=${2//%/%25}
+  title=${title//$'\r'/%0D} title=${title//$'\n'/%0A} title=${title//:/%3A} title=${title//,/%2C}
+  msg=${msg//$'\r'/%0D} msg=${msg//$'\n'/%0A}
+  echo "::notice title=$title::$msg"
 }
 
 # fetch URL FILE SHA256: downloads once and checks the checksum.
@@ -94,6 +101,14 @@ install_metrics_server() {
 # match, and under pipefail the command writing to it then fails, as a
 # large render or a long curl answer does.
 has() { grep "$@" > /dev/null; }
+
+# refresh_is N [FILE...]: the settings JSON read (stdin, or FILE) holds
+# refreshSeconds N, the number whole: N=5 is not found in 50 to 54.
+refresh_is() {
+  local n=$1
+  shift
+  has "\"refreshSeconds\":${n}[,}]" "$@"
+}
 
 # The kind scripts install the chart with its bundled database (DB-69):
 # there is no console without one. Both images must be in the local docker

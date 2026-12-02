@@ -171,7 +171,8 @@ func TestASlowClassifierFallsBackAI45(t *testing.T) {
 }
 
 // A job's run is picked by the rules alone: the first step sets the model,
-// a later step that wants a stronger one moves it up once (AI-45).
+// a later step that wants a stronger one moves it up once (AI-45). The
+// pick names the tier of the model the step runs on (owner-6).
 func TestPickRunAppliesTheRulesAI45(t *testing.T) {
 	w := setup(t, nil)
 	ctx := context.Background()
@@ -180,16 +181,16 @@ func TestPickRunAppliesTheRulesAI45(t *testing.T) {
 	}
 	a, _ := w.ai.Agent(Auditor, sherlock.Question{})
 	p, moved := w.ai.PickRun(ctx, &a, auto.RunInput{Trigger: "schedule", Kind: "daily-digest", CasePriority: -1}, "", false)
-	if p.Model != auto.Haiku || p.Effort != auto.Low || moved != "" || a.Model != auto.Haiku || a.Auto != nil || a.PickBy != auto.ByRules || a.Price.ID != auto.Haiku {
+	if p.Model != auto.Haiku || p.Tier != auto.Light || p.Effort != auto.Low || moved != "" || a.Model != auto.Haiku || a.Auto != nil || a.PickBy != auto.ByRules || a.Price.ID != auto.Haiku {
 		t.Fatalf("first step: %+v %+v", p, a)
 	}
 	a, _ = w.ai.Agent(Auditor, sherlock.Question{})
 	p, moved = w.ai.PickRun(ctx, &a, auto.RunInput{Trigger: "schedule", Kind: "daily-digest", CasePriority: -1, Production: true}, auto.Haiku, false)
-	if p.Model != auto.Sonnet || moved != auto.Haiku || !strings.Contains(p.Why, "moved up from Claude Haiku 5.5") {
+	if p.Model != auto.Sonnet || p.Tier != auto.Standard || moved != auto.Haiku || !strings.Contains(p.Why, "moved up from Claude Haiku 5.5") {
 		t.Fatalf("a production step: %+v %q", p, moved)
 	}
 	a, _ = w.ai.Agent(Auditor, sherlock.Question{})
-	if p, moved = w.ai.PickRun(ctx, &a, auto.RunInput{Trigger: "event", Event: "case", CasePriority: 0}, auto.Sonnet, true); p.Model != auto.Sonnet || moved != "" || p.Effort != auto.XHigh {
+	if p, moved = w.ai.PickRun(ctx, &a, auto.RunInput{Trigger: "event", Event: "case", CasePriority: 0}, auto.Sonnet, true); p.Model != auto.Sonnet || p.Tier != auto.Standard || moved != "" || p.Effort != auto.XHigh {
 		t.Fatalf("moved once already: %+v %q", p, moved)
 	}
 	// An agent set by hand is left as it is.
@@ -237,5 +238,8 @@ func TestATestRunAtAnEffortAndModelAI48(t *testing.T) {
 	if v, _ := w.ai.Instructions(ctx, Troubleshooter); v.Draft.Test != nil {
 		t.Fatalf("a measuring run was kept as the draft's test: %+v", v.Draft.Test)
 	}
-	_ = graded
+	// ai-cut-6: the cases with points were graded, on the agent's own model.
+	if graded == 0 {
+		t.Fatal("no case was graded on the agent's own model")
+	}
 }

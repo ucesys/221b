@@ -5,6 +5,7 @@
 // through; changing any of them turns it off until the next test.
 import { useCallback, useEffect, useState } from 'react'
 import { DEFAULT_PORTS, fetchMail, saveMail, testMail, type MailInput, type MailSecurity, type MailSettings } from '../api/mail'
+import { Loading } from './Loading'
 import { fmtTs } from '../lib/format'
 import { settingsHref } from '../lib/router'
 
@@ -119,7 +120,7 @@ export function EmailSettings({ mail, busy: saving }: { mail: MailForm; busy: bo
   if (!saved || !draft) {
     return (
       <p className={mail.loadError ? 'rk-t' : 'rk-fhint'} data-tone={mail.loadError ? 'err' : undefined} style={{ margin: 0 }} data-testid="email-settings">
-        {mail.loadError || 'Loading…'}
+        {mail.loadError || <Loading />}
       </p>
     )
   }

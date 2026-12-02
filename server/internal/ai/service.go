@@ -27,7 +27,8 @@ import (
 // may change the view, and the default provider, model and prices.
 type SettingsStore interface {
 	Current() settings.State
-	UpdateSherlock(ctx context.Context, sh settings.Sherlock) (settings.State, error)
+	// EditSherlock changes them as they are.
+	EditSherlock(ctx context.Context, edit func(*settings.Sherlock) error) (settings.State, error)
 }
 
 // Options configure the service.
@@ -427,6 +428,25 @@ func priceOf(model string, p Provider) sherlock.Model {
 	return sherlock.Settings{Model: model, PriceIn: p.PriceIn, PriceOut: p.PriceOut}.Price()
 }
 
+// autoPrice is a model Auto picks on a provider with the price its spend
+// counts at, never below what it costs (ai#3): the provider's price is
+// that of its default model, so another model of a provider with prices
+// is counted at the higher of the provider's and its own listed price,
+// or, for a model not listed, the highest listed price. A provider with
+// no prices counts as priceOf does.
+func autoPrice(model string, p Provider) sherlock.Model {
+	m := priceOf(model, p)
+	if p.PriceIn <= 0 && p.PriceOut <= 0 || model == modelOf(AgentSettings{}, p) {
+		return m
+	}
+	own, _ := sherlock.ListedModel(model)
+	own.In, own.Out = max(own.In, m.In), max(own.Out, m.Out)
+	if own.LongAbove > 0 {
+		own.LongIn, own.LongOut = max(own.LongIn, m.In), max(own.LongOut, m.Out)
+	}
+	return own
+}
+
 // roster are the agents another may hand work to on a cluster: those on
 // and working there, but itself and Sherlock, which routes.
 func (s *Service) roster(snap snapshot, self, cluster string) []sherlock.RosterEntry {
@@ -547,6 +567,14 @@ func windowOf(set AgentSettings, p Provider, model string) (int, string) {
 // agent that gives none of its own: the provider's for its default model
 // (providerDefault: the agent names none), a Claude model's, or 0.
 func modelWindow(p Provider, model string, providerDefault bool) (int, string) {
+	// An offered model's own window, as its provider says it (ai#7).
+	if !providerDefault {
+		for _, o := range ladderOf(p) {
+			if o.Model == model && o.ContextWindow > 0 {
+				return o.ContextWindow, "offered"
+			}
+		}
+	}
 	switch {
 	case (providerDefault || model == p.Model) && p.ContextWindow > 0:
 		return p.ContextWindow, "provider"
@@ -664,8 +692,12 @@ func (s *Service) resolve(snap snapshot, id, cluster string, names []string, ove
 		core += "\n\n" + AIOpsSkill()
 	}
 	window, _ := windowOf(set, p, model)
+	price := priceOf(model, p)
+	if set.Model == auto.Auto {
+		price = autoPrice(model, p)
+	}
 	a := sherlock.Agent{
-		ID: id, Name: info.Name, Client: s.Client(p.ID), Model: model, Price: priceOf(model, p),
+		ID: id, Name: info.Name, Client: s.Client(p.ID), Model: model, Price: price,
 		Caps:         sherlock.Caps{DailyUSD: set.DailyUSD, MonthlyUSD: set.MonthlyUSD},
 		Provider:     p.ID,
 		ProviderName: p.Name,
@@ -685,8 +717,11 @@ func (s *Service) resolve(snap snapshot, id, cluster string, names []string, ove
 	if set.Effort != auto.Auto {
 		a.Effort = set.Effort
 	}
-	if set.usesAuto() {
-		a.Auto = &chooser{s: s, settings: autoSettings(set, p, model), provider: p}
+	// A chooser only when Auto has something to pick: a model left to
+	// Auto on a provider with no tiered model is the provider's default,
+	// and with the effort fixed nothing is left (ai#10).
+	if as := autoSettings(set, p, model); as.AutoEffort() || as.AutoModel() {
+		a.Auto = &chooser{s: s, settings: as, provider: p}
 	}
 	if id == Sherlock && s.compact(set, window, a, view) {
 		a = compactForm(a, set, info, parts, text)
@@ -760,9 +795,13 @@ type Setup struct {
 	DefaultModel bool
 	AutoFrom     string
 	AutoTo       string
-	Provider     string
-	Effort       string
-	FloorEffort  string
+	// AutoNoTier says the model is left to Auto on a provider none of
+	// whose offered models has a tier: it answers on Model, the provider's
+	// default (jobs#15).
+	AutoNoTier  bool
+	Provider    string
+	Effort      string
+	FloorEffort string
 }
 
 // SetupOf is an agent's model and effort as set now; false for no agent.
@@ -786,7 +825,9 @@ func (s *Service) SetupOf(ctx context.Context, id string) (Setup, bool) {
 	}
 	out.Provider = p.Name
 	out.Model, out.DefaultModel = modelOf(set, p), set.Model == ""
-	if set.Model == auto.Auto {
+	if set.Model == auto.Auto && ladderOf(p).Empty() {
+		out.Model, out.DefaultModel, out.AutoNoTier = modelOf(AgentSettings{}, p), true, true
+	} else if set.Model == auto.Auto {
 		out.Model, out.DefaultModel = auto.Auto, false
 		l := ladderOf(p)
 		low := 0
@@ -1061,6 +1102,9 @@ var (
 	ErrSameProvider = errors.New("the Script reviewer is on the same provider as the Automation author: an independent second opinion needs another provider. Pick another, or confirm this console has only one")
 )
 
+// Forget drops what was read, after a change made elsewhere.
+func (s *Service) Forget() { s.forget() }
+
 // SaveProvider adds or changes a provider. The default provider's
 // settings are Sherlock's, as before Phase 12.
 func (s *Service) SaveProvider(ctx context.Context, p Provider, adding bool) error {
@@ -1072,8 +1116,12 @@ func (s *Service) SaveProvider(ctx context.Context, p Provider, adding bool) err
 		if s.read(ctx).providers.DefaultRemoved {
 			return ErrNotFound
 		}
-		// What it offers is checked before anything of it is saved (A9).
+		// What it offers, and its context window, are checked before
+		// anything of it is saved (A9, ai#13).
 		if err := checkOffered(p); err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalid, err)
+		}
+		if err := checkWindow(p.ContextWindow); err != nil {
 			return fmt.Errorf("%w: %v", ErrInvalid, err)
 		}
 		sh := s.sherlockSettings()
@@ -1096,11 +1144,11 @@ func (s *Service) SaveProvider(ctx context.Context, p Provider, adding bool) err
 		if err := sh.Validate(); err != nil {
 			return fmt.Errorf("%w: %v", ErrInvalid, err)
 		}
-		if _, err := s.opts.Settings.UpdateSherlock(ctx, sh); err != nil {
+		if _, err := s.opts.Settings.EditSherlock(ctx, func(cur *settings.Sherlock) error {
+			cur.Model, cur.PriceIn, cur.PriceOut, cur.Provider = sh.Model, sh.PriceIn, sh.PriceOut, sh.Provider
+			return nil
+		}); err != nil {
 			return err
-		}
-		if err := checkWindow(p.ContextWindow); err != nil {
-			return fmt.Errorf("%w: %v", ErrInvalid, err)
 		}
 		name := strings.TrimSpace(p.Name)
 		_, err := change(ctx, s.opts.Backend, ProvidersKey, func(ps *Providers) error {
@@ -1327,16 +1375,24 @@ func (s *Service) ChangeAgent(ctx context.Context, id string, in AgentChange) (w
 	// may Auto's model on a provider that lost its last tier (it answers
 	// on the default model, AutoNoTier): the agent can still be turned
 	// off or its caps lowered.
-	before := snap.agents.Agents[id]
-	kept := cmp.Or(before.Provider, s.defaultID(snap)) == cmp.Or(set.Provider, s.defaultID(snap))
-	ladder := ladderOf(prov)
-	switch {
-	case set.Model == auto.Auto && ladder.Empty() && !(kept && before.Model == auto.Auto):
-		return was, fmt.Errorf("%w: Auto picks among the models %s offers by their tiers, and none has a tier: give its models tiers in Administration › AI › Providers, or pick its model", ErrInvalid, prov.Name)
-	case set.Model != "" && set.Model != auto.Auto && !offers(prov, set.Model) && !(kept && set.Model == before.Model):
-		return was, fmt.Errorf("%w: %s does not offer %s to the agents: pick one of the models it offers, or offer it in Administration › AI › Providers", ErrInvalid, prov.Name, set.Model)
-	case set.FloorModel != "" && ladder.Rank(set.FloorModel) < 0 && !(kept && set.FloorModel == before.FloorModel):
-		return was, fmt.Errorf("%w: the lowest model Auto may pick is one of the models %s offers with a tier, not %s", ErrInvalid, prov.Name, set.FloorModel)
+	// Checked before anything is saved, and again in the save against
+	// what it replaces: a save of another replica that came between is
+	// not taken for what the agent kept (ai-cut-4).
+	offered := func(before AgentSettings) error {
+		kept := cmp.Or(before.Provider, s.defaultID(snap)) == cmp.Or(set.Provider, s.defaultID(snap))
+		ladder := ladderOf(prov)
+		switch {
+		case set.Model == auto.Auto && ladder.Empty() && !(kept && before.Model == auto.Auto):
+			return fmt.Errorf("%w: Auto picks among the models %s offers by their tiers, and none has a tier: give its models tiers in Administration › AI › Providers, or pick its model", ErrInvalid, prov.Name)
+		case set.Model != "" && set.Model != auto.Auto && !offers(prov, set.Model) && !(kept && set.Model == before.Model):
+			return fmt.Errorf("%w: %s does not offer %s to the agents: pick one of the models it offers, or offer it in Administration › AI › Providers", ErrInvalid, prov.Name, set.Model)
+		case set.FloorModel != "" && ladder.Rank(set.FloorModel) < 0 && !(kept && set.FloorModel == before.FloorModel):
+			return fmt.Errorf("%w: the lowest model Auto may pick is one of the models %s offers with a tier, not %s", ErrInvalid, prov.Name, set.FloorModel)
+		}
+		return nil
+	}
+	if err := offered(snap.agents.Agents[id]); err != nil {
+		return was, err
 	}
 	if set.Provider == s.defaultID(snap) {
 		set.Provider = ""
@@ -1344,18 +1400,19 @@ func (s *Service) ChangeAgent(ctx context.Context, id string, in AgentChange) (w
 	if id == Sherlock {
 		// Sherlock is on where its clusters say, as before Phase 12.
 		set.On = nil
-		sh := s.sherlockSettings()
-		if in.SherlockClusters != nil {
-			on := map[string]bool{}
-			for _, c := range in.SherlockClusters {
-				on[c] = true
+		if _, err := s.opts.Settings.EditSherlock(ctx, func(sh *settings.Sherlock) error {
+			if in.SherlockClusters != nil {
+				on := map[string]bool{}
+				for _, c := range in.SherlockClusters {
+					on[c] = true
+				}
+				sh.Clusters = on
 			}
-			sh.Clusters = on
-		}
-		if in.ViewControl != nil {
-			sh.ViewControl = in.ViewControl
-		}
-		if _, err := s.opts.Settings.UpdateSherlock(ctx, sh); err != nil {
+			if in.ViewControl != nil {
+				sh.ViewControl = in.ViewControl
+			}
+			return nil
+		}); err != nil {
 			return was, err
 		}
 	}
@@ -1365,6 +1422,9 @@ func (s *Service) ChangeAgent(ctx context.Context, id string, in AgentChange) (w
 		}
 		// Each try reads what it replaces: the last is the one saved.
 		was = a.Agents[id]
+		if err := offered(was); err != nil {
+			return err
+		}
 		next := cloneAgents(a.Agents)
 		next[id] = set
 		author, reviewer := cmp.Or(next[AutomationAuthor].Provider, s.defaultID(snap)), cmp.Or(next[ScriptReviewer].Provider, s.defaultID(snap))
@@ -1461,7 +1521,10 @@ func (s *Service) SetLimits(ctx context.Context, in Limits) error {
 			return err
 		}
 	}
-	_, err := s.opts.Settings.UpdateSherlock(ctx, sh)
+	_, err := s.opts.Settings.EditSherlock(ctx, func(cur *settings.Sherlock) error {
+		cur.DailyUSD, cur.MonthlyUSD = in.DailyUSD, in.MonthlyUSD
+		return nil
+	})
 	return err
 }
 

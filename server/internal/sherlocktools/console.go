@@ -360,9 +360,11 @@ func (tb *Toolbox) auditLog(ctx context.Context, in map[string]any) sherlock.Too
 		}
 	}
 	var out struct {
-		Events  []map[string]any `json:"events"`
-		Total   int              `json:"total"`
-		Actions []string         `json:"actions"`
+		Events []map[string]any `json:"events"`
+		// Total counts the events that match (owner-4), Kept those kept.
+		Total   int      `json:"total"`
+		Kept    int      `json:"kept"`
+		Actions []string `json:"actions"`
 	}
 	if r, ok := tb.getJSON(ctx, "/admin/audit", q, &out, "The audit log"); !ok {
 		return r
@@ -372,12 +374,12 @@ func (tb *Toolbox) auditLog(ctx context.Context, in map[string]any) sherlock.Too
 			e["detail"] = clip(d, 1000)
 		}
 	}
-	res := map[string]any{"events": out.Events, "kept": out.Total, "actions": out.Actions}
+	res := map[string]any{"events": out.Events, "kept": out.Kept, "matched": out.Total, "actions": out.Actions}
 	switch {
 	case len(out.Events) == 0:
 		res["note"] = "None: nothing matches."
-	case len(out.Events) == limit:
-		res["note"] = fmt.Sprintf("Only the newest %d that match; narrow the request.", limit)
+	case out.Total > len(out.Events):
+		res["note"] = fmt.Sprintf("Only the newest %d of the %d that match; narrow the request.", len(out.Events), out.Total)
 	}
 	return jsonResult(res)
 }

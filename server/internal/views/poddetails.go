@@ -37,6 +37,9 @@ type PodDetails struct {
 	Message  string   `json:"message,omitempty"`
 	// Unschedulable carries the scheduler's message when the pod has no node.
 	Unschedulable string `json:"unschedulable,omitempty"`
+	// Hidden are the kinds the drawer would show something of and the
+	// person may not list (check-21).
+	Hidden []string `json:"hidden,omitempty"`
 }
 
 // Condition is a pod condition.
@@ -162,10 +165,13 @@ type Event struct {
 	Source  string     `json:"source,omitempty"`
 }
 
-// BuildPodDetails computes the drawer's data for a pod.
-func BuildPodDetails(src Source, p *corev1.Pod, now time.Time) PodDetails {
+// BuildPodDetails computes the drawer's data for a pod, for someone who may
+// list it; what it shows of other objects is what can says they may list.
+func BuildPodDetails(src Source, p *corev1.Pod, can Can, now time.Time) PodDetails {
+	seen := Readable(src, can)
+	owners, more := ownersFor(src, can, p.Namespace, p.OwnerReferences)
 	d := PodDetails{
-		PodRow:         BuildPodRow(src, p, now),
+		PodRow:         BuildPodRow(withNodes{seen, src}, p, now),
 		PodIP:          p.Status.PodIP,
 		HostIP:         p.Status.HostIP,
 		Priority:       p.Spec.Priority,
@@ -173,7 +179,7 @@ func BuildPodDetails(src Source, p *corev1.Pod, now time.Time) PodDetails {
 		ServiceAccount: p.Spec.ServiceAccountName,
 		RestartPolicy:  string(p.Spec.RestartPolicy),
 		HostNetwork:    p.Spec.HostNetwork,
-		Owners:         ownerChain(src, p.Namespace, p.OwnerReferences, 4),
+		Owners:         owners,
 		Conditions:     []Condition{},
 		NodeSelector:   p.Spec.NodeSelector,
 		Tolerations:    []string{},
@@ -221,9 +227,28 @@ func BuildPodDetails(src Source, p *corev1.Pod, now time.Time) PodDetails {
 	for _, c := range p.Spec.Containers {
 		d.Containers = append(d.Containers, containerDetail(c, statuses[c.Name], false))
 	}
-	d.Volumes = volumes(src, p)
-	d.Events = eventsFor(src, string(p.UID))
-	d.Services = servicesSelecting(src, p)
+	claims := can("persistentvolumeclaims", p.Namespace)
+	d.Volumes = volumes(src, p, claims)
+	d.Events = eventsFor(seen, string(p.UID))
+	d.Services = servicesSelecting(seen, p)
+	if !can("events", p.Namespace) {
+		d.Hidden = append(d.Hidden, "events")
+	}
+	if !can("services", p.Namespace) {
+		d.Hidden = append(d.Hidden, "services")
+	}
+	if !claims && len(kube.PodClaims(p)) > 0 {
+		d.Hidden = append(d.Hidden, "persistent volume claims")
+	}
+	if more != "" {
+		d.Hidden = append(d.Hidden, more)
+	}
+	if d.Release == "" {
+		hidden := false
+		if d.Release, hidden = releaseFor(src, seen, can, p.Namespace, d.Owners); hidden {
+			d.Hidden = append(d.Hidden, "secrets")
+		}
+	}
 	return d
 }
 
@@ -486,7 +511,7 @@ func termText(t corev1.PodAffinityTerm) string {
 }
 
 // volumes lists a pod's volumes with their mounts and claims.
-func volumes(src Source, p *corev1.Pod) []Volume {
+func volumes(src Source, p *corev1.Pod, claims bool) []Volume {
 	mounts := map[string][]Mount{}
 	for _, cs := range [][]corev1.Container{p.Spec.InitContainers, p.Spec.Containers} {
 		for _, c := range cs {
@@ -502,11 +527,11 @@ func volumes(src Source, p *corev1.Pod) []Volume {
 			vol.Mounts = []Mount{}
 		}
 		vol.Type, vol.Source = volumeSource(v.VolumeSource)
-		if v.PersistentVolumeClaim != nil {
-			if pvc, ok := src.Object("persistentvolumeclaims", p.Namespace, v.PersistentVolumeClaim.ClaimName).(*corev1.PersistentVolumeClaim); ok {
+		if name, ok := kube.VolumeClaim(p, v); ok && claims {
+			if pvc, ok := src.Object("persistentvolumeclaims", p.Namespace, name).(*corev1.PersistentVolumeClaim); ok {
 				vol.Claim = claimOf(pvc)
 			} else {
-				vol.Claim = &Claim{Name: v.PersistentVolumeClaim.ClaimName, Phase: "missing", AccessModes: []string{}}
+				vol.Claim = &Claim{Name: name, Phase: "missing", AccessModes: []string{}}
 			}
 		}
 		out = append(out, vol)

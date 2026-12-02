@@ -148,6 +148,39 @@ func TestValidate(t *testing.T) {
 	}
 }
 
+// A host outside Kubernetes is in a fleet only when the fleet lists it: a
+// fleet of labels and taints holds Kubernetes nodes alone, whatever labels
+// a host's record holds, and no suggestion groups hosts (owner-17).
+func TestAHostIsInAFleetOnlyByItsList(t *testing.T) {
+	nodes := append(seed(),
+		fleets.Node{Name: "backup-1", Host: true, Labels: map[string]string{"workload": "general"}},
+		fleets.Node{Name: "backup-2", Host: true},
+		fleets.Node{Name: "backup-3", Host: true})
+	list := append(append([]fleets.Fleet(nil), defs...), fleets.Fleet{ID: "backup", Name: "Backup", Kind: fleets.KindNodes, Nodes: []string{"backup-1", "worker-01"}})
+	rows := rowsByKey(fleets.Build(list, nodes))
+	if got := strings.Join(rows["fleet:general"].Members, ","); got != "worker-01,worker-02,worker-03,worker-04" {
+		t.Errorf("General workers: %q", got)
+	}
+	if got := strings.Join(rows["fleet:backup"].Members, ","); got != "backup-1,worker-01" {
+		t.Errorf("Backup: %q", got)
+	}
+	if got := strings.Join(rows["none"].Members, ","); got != "backup-2,backup-3" {
+		t.Errorf("in no fleet: %q", got)
+	}
+	for _, r := range rows {
+		if r.Kind == fleets.KindSuggestion {
+			t.Errorf("suggested %+v", r)
+		}
+	}
+	for _, s := range fleets.Suggest(nodes) {
+		for _, m := range s.Members {
+			if strings.HasPrefix(m, "backup-") {
+				t.Errorf("a suggestion holds the host %s: %+v", m, s)
+			}
+		}
+	}
+}
+
 // A list of nodes takes the nodes it names, whatever their labels, and a
 // node may be on several lists and in a fleet of labels as well.
 func TestAListTakesItsNodesByName(t *testing.T) {

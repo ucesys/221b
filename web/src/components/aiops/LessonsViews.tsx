@@ -19,6 +19,7 @@
 // hover.
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
 import { CallError } from '../../api/call'
+import { Loading } from '../Loading'
 import { exceptionHref, fetchExceptions, reactivateException, removeException, type AcceptedException, type ExceptionCluster, type ExceptionState } from '../../api/lessons'
 import { fmtTs } from '../../lib/format'
 import { navigate } from '../../lib/router'
@@ -30,6 +31,8 @@ import { caseHref, runHref } from './jobsRoute'
 import { NewExceptionDrawer } from './NewException'
 import { ObjectLink } from './ObjectLink'
 import { EmptyRow, MycroftPage, MycroftTable } from './MycroftPage'
+import { keepPage, usePagedRows } from '../../lib/usePager'
+import { PagedFoot } from '../Paged'
 
 /** What a refusal or a failure says: a role without the records is told so plainly. */
 const errorText = (e: unknown) =>
@@ -178,7 +181,13 @@ export function ExceptionsView({ open, onToast, onCount }: { open: string; onToa
   const { sort, onSort, shown } = show === 'stale' ? staleSort : main
   const th = (col: string, label: string) => <SortTh col={col} label={label} sort={sort} onSort={onSort} />
   const stale = (list ?? []).filter((e) => e.state === 'active' && e.stale).length
-  const ref = useScrollTo(open, !!list)
+  // A page at a time; opening an exception and closing it keep the page (owner-31).
+  const paged = usePagedRows(shown, { filters: `${sort.col}:${sort.dir}\n${show}`, selected: open || null, rowKey: (e) => e.id })
+  // Scrolled to once its page is drawn.
+  const ref = useScrollTo(
+    open,
+    paged.rows.some((e) => e.id === open),
+  )
   const remove = async () => {
     if (!removing) return
     setBusy(true)
@@ -236,14 +245,14 @@ export function ExceptionsView({ open, onToast, onCount }: { open: string; onToa
           {error}
         </p>
       )}
-      {list === null && !error && <p className="rk-fhint">Loading…</p>}
+      {list === null && !error && <Loading />}
       {open && list && !openOne && (
         <p className="rk-fhint" style={{ margin: 0 }}>
           There is no exception {open}.
         </p>
       )}
       {list && (
-        <MycroftTable label="Exceptions" testId="exceptions-table">
+        <MycroftTable label="Exceptions" testId="exceptions-table" foot={<PagedFoot label="Exceptions" list={paged} />}>
           <thead>
             <tr>
               {th('id', 'Exception')}
@@ -273,7 +282,7 @@ export function ExceptionsView({ open, onToast, onCount }: { open: string; onToa
                         : 'No active exceptions.'}
               </EmptyRow>
             )}
-            {shown.map((e) => {
+            {paged.rows.map((e) => {
               const [label, tone] = STATE[e.state] ?? [e.state, 'muted']
               const isOpen = e.id === open
               return (
@@ -283,12 +292,12 @@ export function ExceptionsView({ open, onToast, onCount }: { open: string; onToa
                   className="cs-row"
                   aria-current={isOpen ? 'true' : undefined}
                   aria-selected={isOpen}
-                  onClick={() => navigate(exceptionHref(e.id))}
+                  onClick={() => navigate(keepPage(exceptionHref(e.id)))}
                   data-testid="exception"
                   data-id={e.id}
                 >
                   <td>
-                    <a className="rk-link rk-mono" href={exceptionHref(e.id)} onClick={(ev) => ev.stopPropagation()}>
+                    <a className="rk-link rk-mono" href={keepPage(exceptionHref(e.id))} onClick={(ev) => ev.stopPropagation()}>
                       {e.id}
                     </a>
                   </td>
@@ -365,7 +374,7 @@ export function ExceptionsView({ open, onToast, onCount }: { open: string; onToa
           </tbody>
         </MycroftTable>
       )}
-      {openOne && <ExceptionDrawer e={openOne} may={may} now={now} onRemove={() => setRemoving(openOne)} onReactivate={() => setReviving(openOne)} onClose={() => navigate(LIST)} />}
+      {openOne && <ExceptionDrawer e={openOne} may={may} now={now} onRemove={() => setRemoving(openOne)} onReactivate={() => setReviving(openOne)} onClose={() => navigate(keepPage(LIST))} />}
       {removing && (
         <ConfirmDialog title={`Remove ${removing.id}?`} confirm="Remove" danger busy={busy} error={removeError} onCancel={() => setRemoving(null)} onConfirm={() => void remove()}>
           <p style={{ margin: 0 }}>The agents report “{removing.title}” again: the next run that sees it opens a case. The exception stays listed as inactive, turned off by you; it can be made active again.</p>

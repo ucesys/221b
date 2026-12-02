@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	"github.com/ucesys/221b/server/internal/access"
 	"github.com/ucesys/221b/server/internal/views"
 )
@@ -15,7 +17,7 @@ import (
 // and the drawers. Every answer is cut to what Kubernetes lets the person
 // list: the drawer of a claim needs the claims of its namespace, a
 // volume's needs persistentvolumes, and what the claim's drawer shows of
-// its volume, class, attachment and pods depends on each.
+// its volume, class, attachment, pods and events depends on each.
 
 // storageScope is what the person may read of the cluster-scoped kinds:
 // By class and the volume and class drawers need classes and volumes
@@ -27,19 +29,21 @@ type storageScope struct {
 }
 
 // storageCan asks Kubernetes, as the person, what they may list for the
-// Storage tab: the cluster-scoped kinds and, with a namespace, its pods.
+// Storage tab: the cluster-scoped kinds, the events of volumes and, with a
+// namespace, its pods and events.
 func (s *Server) storageCan(ctx context.Context, r *http.Request, cl Cluster, namespace string) (views.StorageCan, error) {
 	a := s.access(r, cl)
 	if a == nil {
-		return views.StorageCan{Volumes: true, Classes: true, Attachments: true, Pods: true}, nil
+		return views.StorageCan{Volumes: true, Classes: true, Attachments: true, Pods: true, Events: true, VolumeEvents: true}, nil
 	}
 	pairs := []access.Pair{
 		{Group: "storage.k8s.io", Resource: "storageclasses"},
 		{Group: "", Resource: "persistentvolumes"},
 		{Group: "storage.k8s.io", Resource: "volumeattachments"},
+		{Resource: "events", Namespace: metav1.NamespaceDefault},
 	}
 	if namespace != "" {
-		pairs = append(pairs, access.Pair{Group: "", Resource: "pods", Namespace: namespace})
+		pairs = append(pairs, access.Pair{Resource: "pods", Namespace: namespace}, access.Pair{Resource: "events", Namespace: namespace})
 	}
 	if a.Stale(pairs) {
 		ctx, cancel := context.WithTimeout(ctx, prepareTimeout)
@@ -53,6 +57,9 @@ func (s *Server) storageCan(ctx context.Context, r *http.Request, cl Cluster, na
 		Volumes:     a.Cluster("persistentvolumes"),
 		Attachments: a.Cluster("volumeattachments"),
 		Pods:        namespace == "" || a.Namespaced("pods", namespace),
+		Events:      namespace == "" || a.Namespaced("events", namespace),
+
+		VolumeEvents: a.Namespaced("events", metav1.NamespaceDefault),
 	}, nil
 }
 

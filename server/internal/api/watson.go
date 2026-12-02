@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"k8s.io/client-go/rest"
-
 	"github.com/ucesys/221b/server/internal/audit"
 	"github.com/ucesys/221b/server/internal/auth"
 	"github.com/ucesys/221b/server/internal/cards"
@@ -55,30 +53,28 @@ func (s *Server) watsonCluster(w http.ResponseWriter, r *http.Request) (watson.C
 		return watson.Cluster{}, false
 	}
 	id := clusterID(r)
-	c := s.changeRules(r, id)
-	var cfg *rest.Config
-	if s.opts.Clusters != nil {
-		if _, client, ok := s.opts.Clusters.Lookup(id); ok && client != nil {
-			cfg = client.RestConfig()
-		}
-	} else if rc, ok := s.opts.Cluster.(interface{ RestConfig() *rest.Config }); ok {
-		cfg = rc.RestConfig()
-	}
-	if cfg == nil {
+	// The configuration the change runs with, and that same connection's
+	// mode and role verdict (RB-36, owner-35): read once, so a connection
+	// changed in between never pairs one cluster's rules with another's
+	// API server.
+	run := s.running(id)
+	c := s.changeRules(r, id, run)
+	if run.cfg == nil {
 		jsonError(w, http.StatusServiceUnavailable, "the connection to "+id+" is not running; see its cluster page")
 		return c, false
 	}
-	c.Config = cfg
+	c.Config = run.cfg
 	return c, true
 }
 
-// changeRules is what decides whether a change may run on a cluster: its
+// changeRules is what decides whether a change may run on a cluster
+// through run, its connection as the change uses it (owner-35): its
 // name and environment, whether the connection takes changes (its mode,
 // and an anonymous Viewer with sign-in off makes none), and the role check
 // under rbac.enforce strict (RB-36). Watson's changes and the console's own
-// writes (writeRefused) follow the same rules.
-func (s *Server) changeRules(r *http.Request, id string) watson.Cluster {
-	c := s.connRules(id)
+// cards (cardConn) follow the same rules.
+func (s *Server) changeRules(r *http.Request, id string, run conn) watson.Cluster {
+	c := s.connRules(id, run)
 	// With sign-in off, changes would be made with the console's own
 	// account; an anonymous Viewer makes none.
 	if sess, ok := auth.SessionFrom(r.Context()); ok && sess.Method == "none" && !slices.Contains(sess.Roles, roles.Admin) {
@@ -94,27 +90,27 @@ func (s *Server) changeRules(r *http.Request, id string) watson.Cluster {
 // its connection; the requester's own part (an anonymous Viewer) was read
 // with their request.
 func (s *Server) watsonRules(id string) (watson.Cluster, bool) {
-	c := s.connRules(id)
+	run := s.running(id)
+	c := s.connRules(id, run)
 	if s.opts.Clusters != nil {
-		if _, ok := s.opts.Clusters.Summary(id); !ok {
+		if !run.ok {
 			return c, false
 		}
-		if _, client, ok := s.opts.Clusters.Lookup(id); ok && client != nil {
-			c.Config = client.RestConfig()
-		}
+		c.Config = run.cfg
 	}
 	return c, true
 }
 
 // connRules is changeRules without the request: the connection's name,
 // environment and mode, and the role check.
-func (s *Server) connRules(id string) watson.Cluster {
+func (s *Server) connRules(id string, run conn) watson.Cluster {
 	c := watson.Cluster{ID: id, Name: id, Env: clusters.EnvOther}
 	if s.opts.Clusters != nil {
-		if sum, ok := s.opts.Clusters.Summary(id); ok {
-			c.Name, c.Env = sum.Name, sum.Env
-			c.ReadOnly = sum.Mode != clusters.ModeWrite
-			if sum.Local {
+		// A connection that is gone takes no change.
+		c.ReadOnly = run.spec.Mode != clusters.ModeWrite
+		if run.ok {
+			c.Name, c.Env = run.spec.Name, run.spec.Env
+			if run.spec.Local {
 				c.ReadOnlyHow = "To allow changes there, install the chart with localCluster.mode=write."
 			} else {
 				c.ReadOnlyHow = "An administrator can allow changes in the connection's settings (Read and change)."
@@ -124,18 +120,18 @@ func (s *Server) connRules(id string) watson.Cluster {
 		c.ReadOnly = !s.opts.WatsonLocalWrite
 	}
 	// With rbac.enforce strict, a cluster whose roles have not been compared
-	// refuses changes (RB-36); RoleRefusal compares a connection just made
+	// refuses changes (RB-36); refusalOf compares a connection just made
 	// or re-pointed now, from the cache, rather than at the next round.
-	c.Locked = s.RoleRefusal(id)
+	c.Locked = s.refusalOf(id, run)
 	return c
 }
 
-// writeRefusal says why the console's own writes as the person are refused
-// on a cluster, "" when they are not, in Watson's words; readOnly says the
+// writeRefusal says why what a page asks for (a Secret's edit, a namespace)
+// is refused on a cluster through run, "" when they are not, in Watson's words; readOnly says the
 // connection is read-only (or an anonymous Viewer makes no change), where
 // the page hides the controls that write rather than disable them (RB-36).
-func (s *Server) writeRefusal(r *http.Request, id string) (why string, readOnly bool) {
-	c := s.changeRules(r, id)
+func (s *Server) writeRefusal(r *http.Request, id string, run conn) (why string, readOnly bool) {
+	c := s.changeRules(r, id, run)
 	switch {
 	case c.Locked != "":
 		return c.Locked, c.ReadOnly
@@ -147,22 +143,6 @@ func (s *Server) writeRefusal(r *http.Request, id string) (why string, readOnly 
 		return fmt.Sprintf("%s is connected read-only, so the console changes nothing there. %s", c.Name, how), true
 	}
 	return "", false
-}
-
-// writeRefused answers 409, and audits the refusal, when the request's
-// cluster takes no change from the console: its connection is read-only,
-// or rbac.enforce strict refuses its roles (RB-36). The console's own
-// writes as the person (a Secret's edit, a new Secret, a new namespace)
-// follow the rules Watson's changes do, in Watson's words.
-func (s *Server) writeRefused(w http.ResponseWriter, r *http.Request, action, target string) bool {
-	why, _ := s.writeRefusal(r, clusterID(r))
-	if why == "" {
-		return false
-	}
-	msg := "Refused: " + why
-	s.recordOn(r, audit.OutcomeDenied, action, target, msg)
-	jsonError(w, http.StatusConflict, msg)
-	return true
 }
 
 // watsonWho is the person acting.
@@ -347,12 +327,15 @@ type watsonItem struct {
 	Rev       int           `json:"rev"`
 	// Session is a toolbox card's request and, once open, its session.
 	Session *watson.SessionCard `json:"session,omitempty"`
+	// Action is a card of Watson's own kinds (owner-45): what is asked for,
+	// never a value it holds.
+	Action *watson.ActionCard `json:"action,omitempty"`
 }
 
 func (s *Server) watsonView(it watson.Item, who watson.Who, c watson.Cluster, lines []watson.Line, start int) watsonItem {
 	v := watsonItem{ID: it.ID, Command: it.Line, Kind: map[bool]string{true: "change", false: "read"}[it.Change], From: it.From, Why: it.Why, Status: it.Status,
 		By: it.Requester.Name, Mine: it.Requester.Session == who.Session || (who.User != "" && it.Requester.User == who.User),
-		Created: it.Created, Plan: it.Plan, Exit: it.Exit, Reason: it.Reason, Rule: it.Rule, Lines: lines, LineStart: start, Rev: it.Rev, Session: it.Session}
+		Created: it.Created, Plan: it.Plan, Exit: it.Exit, Reason: it.Reason, Rule: it.Rule, Lines: lines, LineStart: start, Rev: it.Rev, Session: it.Session, Action: it.Action}
 	if !it.Expires.IsZero() {
 		e := it.Expires
 		v.Expires = &e
@@ -376,6 +359,8 @@ func (s *Server) watsonView(it watson.Item, who watson.Who, c watson.Cluster, li
 				// A session opens as the requester, so its second person
 				// is a SuperAdmin (TB-07, TB-37).
 				v.Waiting = "Waiting for another SuperAdmin: a session on " + c.Name + " needs one to approve it."
+			} else if it.Action != nil && it.Action.Needs == watson.NeedsSuperAdmin {
+				v.Waiting = "Waiting for another SuperAdmin: changes to " + c.Name + " need someone else's approval, and only a SuperAdmin gives this one."
 			} else {
 				v.Waiting = "Waiting for a second person: changes to " + c.Name + " need someone else's approval."
 			}
@@ -414,7 +399,7 @@ func (s *Server) watsonPart(r *http.Request, c watson.Cluster) streamPart {
 		sent := map[string][2]int{}
 		var all []watsonItem
 		for _, it := range s.opts.Watson.Items(c, who) {
-			snap, lines, ok := s.opts.Watson.Snapshot(it.ID, 0)
+			snap, lines, ok := s.watsonOutput(ctx, it.ID, 0)
 			if !ok {
 				continue
 			}
@@ -461,7 +446,7 @@ func (s *Server) watsonPart(r *http.Request, c watson.Cluster) streamPart {
 				}
 				for id := range changed {
 					prev, known := sent[id]
-					snap, lines, ok := s.opts.Watson.Snapshot(id, prev[1])
+					snap, lines, ok := s.watsonOutput(ctx, id, prev[1])
 					if !ok || !s.opts.Watson.Visible(&snap, who, c) {
 						if known {
 							delete(sent, id)
@@ -588,7 +573,7 @@ func (s *Server) postWatsonCommands(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]watsonItem, 0, len(items))
 	for _, it := range items {
-		snap, lines, _ := s.opts.Watson.Snapshot(it.ID, 0)
+		snap, lines, _ := s.watsonOutput(r.Context(), it.ID, 0)
 		out = append(out, s.watsonView(snap, who, c, lines, 0))
 	}
 	b, _ := json.Marshal(out)
@@ -608,8 +593,12 @@ func (s *Server) sherlockWrote(r *http.Request, cluster, command string) bool {
 }
 
 // watsonAnswer turns the service's answer into a response.
-func (s *Server) watsonAnswer(w http.ResponseWriter, c watson.Cluster, who watson.Who, it *watson.Item, err error) {
+func (s *Server) watsonAnswer(w http.ResponseWriter, r *http.Request, c watson.Cluster, who watson.Who, it *watson.Item, err error) {
 	var ref *watson.Refusal
+	if errors.As(err, &ref) {
+		// Watson recorded its refusal, with its rule.
+		recorded(r)
+	}
 	switch {
 	case errors.Is(err, watson.ErrNotFound):
 		jsonError(w, http.StatusNotFound, "There is no such command, or it is not yours to see.")
@@ -627,7 +616,7 @@ func (s *Server) watsonAnswer(w http.ResponseWriter, c watson.Cluster, who watso
 		jsonError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	snap, lines, _ := s.opts.Watson.Snapshot(it.ID, 0)
+	snap, lines, _ := s.watsonOutput(r.Context(), it.ID, 0)
 	b, _ := json.Marshal(s.watsonView(snap, who, c, lines, 0))
 	w.Header().Set("Content-Type", "application/json")
 	w.Write(b)
@@ -640,9 +629,9 @@ func (s *Server) getWatsonCommand(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	snap, lines, ok := s.opts.Watson.Snapshot(r.PathValue("id"), 0)
+	snap, lines, ok := s.watsonOutput(r.Context(), r.PathValue("id"), 0)
 	if !ok || snap.Cluster != c.ID || !s.opts.Watson.Visible(&snap, who, c) {
-		s.watsonAnswer(w, c, who, nil, watson.ErrNotFound)
+		s.watsonAnswer(w, r, c, who, nil, watson.ErrNotFound)
 		return
 	}
 	b, _ := json.Marshal(s.watsonView(snap, who, c, lines, 0))
@@ -667,8 +656,14 @@ func (s *Server) getWatsonHistory(w http.ResponseWriter, r *http.Request) {
 	n = max(0, min(n, maxHistoryLines))
 	items := s.opts.Watson.Items(c, who)
 	out := make([]watsonItem, 0, len(items))
+	// Sherlock's alone, so the option holds whoever asks: a replica of the
+	// release before forwards no mark (owner-52).
+	read := s.opts.Watson.SnapshotShown
+	if s.hidesHelm(r.Context()) {
+		read = s.opts.Watson.Snapshot
+	}
 	for i := len(items) - 1; i >= 0; i-- {
-		snap, lines, ok := s.opts.Watson.Snapshot(items[i].ID, 0)
+		snap, lines, ok := read(items[i].ID, 0)
 		if !ok {
 			continue
 		}
@@ -700,13 +695,13 @@ func (s *Server) postWatsonApprove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.ofCluster(c, r.PathValue("id")) {
-		s.watsonAnswer(w, c, who, nil, watson.ErrNotFound)
+		s.watsonAnswer(w, r, c, who, nil, watson.ErrNotFound)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	it, err := s.opts.Watson.Approve(ctx, c, who, r.PathValue("id"))
-	s.watsonAnswer(w, c, who, it, err)
+	s.watsonAnswer(w, r, c, who, it, err)
 }
 
 func (s *Server) postWatsonDiscard(w http.ResponseWriter, r *http.Request) {
@@ -715,11 +710,11 @@ func (s *Server) postWatsonDiscard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.ofCluster(c, r.PathValue("id")) {
-		s.watsonAnswer(w, c, who, nil, watson.ErrNotFound)
+		s.watsonAnswer(w, r, c, who, nil, watson.ErrNotFound)
 		return
 	}
 	it, err := s.opts.Watson.Discard(c, who, r.PathValue("id"))
-	s.watsonAnswer(w, c, who, it, err)
+	s.watsonAnswer(w, r, c, who, it, err)
 }
 
 func (s *Server) postWatsonStop(w http.ResponseWriter, r *http.Request) {
@@ -728,11 +723,11 @@ func (s *Server) postWatsonStop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.ofCluster(c, r.PathValue("id")) {
-		s.watsonAnswer(w, c, who, nil, watson.ErrNotFound)
+		s.watsonAnswer(w, r, c, who, nil, watson.ErrNotFound)
 		return
 	}
 	it, err := s.opts.Watson.Stop(c, who, r.PathValue("id"))
-	s.watsonAnswer(w, c, who, it, err)
+	s.watsonAnswer(w, r, c, who, it, err)
 }
 
 func (s *Server) putWatsonCommand(w http.ResponseWriter, r *http.Request) {
@@ -741,7 +736,7 @@ func (s *Server) putWatsonCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.ofCluster(c, r.PathValue("id")) {
-		s.watsonAnswer(w, c, who, nil, watson.ErrNotFound)
+		s.watsonAnswer(w, r, c, who, nil, watson.ErrNotFound)
 		return
 	}
 	var in struct {
@@ -755,12 +750,12 @@ func (s *Server) putWatsonCommand(w http.ResponseWriter, r *http.Request) {
 	}
 	items, err := s.opts.Watson.Edit(r.Context(), c, who, r.PathValue("id"), in.Command)
 	if err != nil {
-		s.watsonAnswer(w, c, who, nil, err)
+		s.watsonAnswer(w, r, c, who, nil, err)
 		return
 	}
 	out := make([]watsonItem, 0, len(items))
 	for _, it := range items {
-		snap, lines, _ := s.opts.Watson.Snapshot(it.ID, 0)
+		snap, lines, _ := s.watsonOutput(r.Context(), it.ID, 0)
 		out = append(out, s.watsonView(snap, who, c, lines, 0))
 	}
 	b, _ := json.Marshal(out)

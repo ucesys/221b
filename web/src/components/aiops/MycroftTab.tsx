@@ -5,7 +5,8 @@
 // documents section (MY-11, 0.12.1). Sources, since 0.12.1, is what
 // the agents can draw on, with the exclusions, at #/aiops/mycroft/sources:
 // one row a source since phase-13.1-ai, its items at
-// #/aiops/mycroft/sources/<id> (MycroftSources.tsx; the Wiki's old
+// #/aiops/mycroft/sources/<id>, an item's details at
+// …/sources/<id>/<item> (MycroftSources.tsx; the Wiki's old
 // Sources view leads there). Known issues at
 // #/aiops/mycroft/known[/<id>]; Exceptions, the agent-found cases people
 // accepted as they are (the console's records, not the wiki's), at
@@ -103,7 +104,7 @@ export function MycroftTab({ route, access, onToast }: { route: Route; access: C
       </div>
       {find.active && <MycroftSearchResults find={find} />}
       {!find.active && sub === 'wiki' && <KnowledgeTab route={{ ...route, path: ['wiki', ...rest] }} onToast={onToast} onPages={onPages} />}
-      {!find.active && sub === 'sources' && <MycroftSources open={rest[0] ?? ''} onToast={onToast} />}
+      {!find.active && sub === 'sources' && <MycroftSources open={rest[0] ?? ''} item={rest[1] ?? ''} onToast={onToast} />}
       {!find.active && sub === 'known' && <KnownTab route={{ ...route, path: ['known', ...rest] }} access={access} onToast={onToast} />}
       {!find.active && sub === 'exceptions' && <ExceptionsView open={rest[0] ?? ''} onToast={onToast} onCount={onExceptions} />}
       {!find.active && sub === 'fixes' && <FixesView open={rest[0] ?? ''} onToast={onToast} onCount={onFixes} />}

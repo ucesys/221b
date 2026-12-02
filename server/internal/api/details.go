@@ -46,7 +46,12 @@ func (s *Server) pod(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusNotFound, fmt.Sprintf("no pod %s/%s: it may have been deleted", ns, name))
 		return
 	}
-	d := podDetails{PodDetails: views.BuildPodDetails(cl, p, s.opts.Now().UTC())}
+	q := s.asking(r, cl, needsIn(ns, "events", "services", "persistentvolumeclaims", "replicasets", "secrets")...)
+	defer q.done()
+	d := podDetails{PodDetails: views.BuildPodDetails(cl, p, q.can, s.opts.Now().UTC())}
+	if q.failed(w) {
+		return
+	}
 	if u, ok := cl.PodUsageOf(ns, name); ok {
 		d.Usage = &u
 	}
@@ -72,7 +77,13 @@ func (s *Server) service(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusNotFound, fmt.Sprintf("no service %s/%s: it may have been deleted", ns, name))
 		return
 	}
-	b, err := json.Marshal(views.BuildServiceDetails(cl, svc, s.opts.Now().UTC()))
+	q := s.asking(r, cl, needsIn(ns, "endpointslices", "pods", "ingresses", "events")...)
+	defer q.done()
+	d := views.BuildServiceDetails(cl, svc, q.can, s.opts.Now().UTC())
+	if q.failed(w) {
+		return
+	}
+	b, err := json.Marshal(d)
 	if err != nil {
 		jsonError(w, http.StatusInternalServerError, "encoding the service details: "+err.Error())
 		return
@@ -97,6 +108,15 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		jsonError(w, http.StatusNotFound, fmt.Sprintf("no Helm release %s in %s: it may have been uninstalled", name, ns))
 		return
+	}
+	q := s.asking(r, cl, d.Needs()...)
+	defer q.done()
+	d.Cut(q.can)
+	if q.failed(w) {
+		return
+	}
+	if s.showsHelm(r.Context()) {
+		d.ShowPeople()
 	}
 	id := r.PathValue("cluster")
 	if id == "" {
@@ -142,10 +162,37 @@ func (s *Server) object(w http.ResponseWriter, r *http.Request) {
 	if !s.mayListScope(w, r, cl, k.Resource, ns, !k.Namespaced) {
 		return
 	}
-	d, ok := views.BuildObjectDetails(cl, k, ns, name, s.opts.Now().UTC())
+	// What it shows of other objects is only what the person may list
+	// (owner-47, check-21).
+	q := s.asking(r, cl, objectNeeds(cl, k, ns, name)...)
+	defer q.done()
+	d, ok := views.BuildObjectDetails(cl, k, ns, name, q.can, s.opts.Now().UTC())
+	if q.failed(w) {
+		return
+	}
 	if !ok {
 		jsonError(w, http.StatusNotFound, fmt.Sprintf("no %s %s in %s: it may have been deleted", k.Kind, name, ns))
 		return
+	}
+	// The cache keeps only what the list shows of Endpoints: the person,
+	// who may list them, reads this one.
+	src, readErr := views.Source(cl), error(nil)
+	if views.Reads(k) {
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		e, err := cl.Endpoints(ctx, s.person(r), ns, name)
+		cancel()
+		if err == nil {
+			src = views.WithObject(cl, k, e, ns, name)
+		}
+		readErr = err
+	}
+	q.ask(views.RelatedNeeds(src, k, ns, name))
+	related := views.BuildRelated(src, k, ns, name, q.can, s.opts.Now().UTC())
+	if q.failed(w) {
+		return
+	}
+	if readErr != nil && related != nil && related.Endpoints != nil {
+		related.Endpoints.Error = "The addresses could not be read: " + readErr.Error()
 	}
 	var usage map[string]nodes.Usage
 	for _, p := range d.Pods {
@@ -158,13 +205,32 @@ func (s *Server) object(w http.ResponseWriter, r *http.Request) {
 	}
 	b, err := json.Marshal(struct {
 		views.ObjectDetails
-		Usage map[string]nodes.Usage `json:"usage,omitempty"`
-	}{d, usage})
+		Usage   map[string]nodes.Usage `json:"usage,omitempty"`
+		Related *views.Related         `json:"related,omitempty"`
+	}{d, usage, related})
 	if err != nil {
 		jsonError(w, http.StatusInternalServerError, "encoding the object details: "+err.Error())
 		return
 	}
 	writeJSON(w, r, b)
+}
+
+// objectNeeds are what an object's drawer is sure to ask about.
+func objectNeeds(cl Cluster, k kube.Kind, namespace, name string) []views.Need {
+	needs := views.RelatedNeeds(cl, k, namespace, name)
+	if k.Namespaced {
+		needs = append(needs, needsIn(namespace, "events", "secrets")...)
+	}
+	return needs
+}
+
+// needsIn are rights to list resources in a namespace.
+func needsIn(namespace string, resources ...string) []views.Need {
+	out := make([]views.Need, 0, len(resources))
+	for _, r := range resources {
+		out = append(out, views.Need{Resource: r, Namespace: namespace})
+	}
+	return out
 }
 
 // yaml serves an object as YAML (P2-08): /api/v1/yaml/{kind}/{name} for

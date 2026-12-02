@@ -11,6 +11,7 @@ import (
 	"io"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -113,12 +114,19 @@ func docxText(b []byte) (string, error) {
 	if err != nil {
 		return "", errors.New("it is not a Word document (.docx)")
 	}
-	var doc *zip.File
+	var doc, stylesPart *zip.File
 	for _, f := range z.File {
-		if f.Name == "word/document.xml" {
+		switch f.Name {
+		case "word/document.xml":
 			doc = f
+		case "word/styles.xml":
+			stylesPart = f
 		}
 	}
+	// The headings' styles by their names, as Word writes them in every
+	// language ("heading 1" for a German Word's "berschrift1"), or their
+	// outline level (knowledge-cut-10).
+	styles := docxHeadings(stylesPart)
 	if doc == nil {
 		return "", errors.New("it is not a Word document: word/document.xml is missing")
 	}
@@ -133,6 +141,10 @@ func docxText(b []byte) (string, error) {
 	d := xml.NewDecoder(io.LimitReader(rc, 64<<20))
 	var out strings.Builder
 	inText := false
+	// changed counts the tracked changes' properties being read: a
+	// paragraph's style before the change is not its style
+	// (knowledge-cut-10).
+	changed := 0
 	for out.Len() < maxText {
 		tok, err := d.Token()
 		if errors.Is(err, io.EOF) {
@@ -144,13 +156,19 @@ func docxText(b []byte) (string, error) {
 		switch t := tok.(type) {
 		case xml.StartElement:
 			switch t.Name.Local {
+			case "pPrChange", "rPrChange", "sectPrChange", "tblPrChange", "trPrChange", "tcPrChange":
+				changed++
 			case "pStyle":
 				// A heading paragraph is marked as Markdown's, so a long
 				// document is cut at its headings (KN-52); its style
 				// comes before its text.
 				for _, a := range t.Attr {
-					if a.Name.Local == "val" {
-						if n := headingLevel(a.Value); n > 0 {
+					if a.Name.Local == "val" && changed == 0 {
+						n := styles[a.Value]
+						if n == 0 {
+							n = headingLevel(a.Value)
+						}
+						if n > 0 {
 							out.WriteString(strings.Repeat("#", n) + " ")
 						}
 					}
@@ -168,6 +186,8 @@ func docxText(b []byte) (string, error) {
 			}
 		case xml.EndElement:
 			switch t.Name.Local {
+			case "pPrChange", "rPrChange", "sectPrChange", "tblPrChange", "trPrChange", "tcPrChange":
+				changed = max(0, changed-1)
 			case "t":
 				inText = false
 			case "p":
@@ -180,6 +200,59 @@ func docxText(b []byte) (string, error) {
 		}
 	}
 	return out.String(), nil
+}
+
+// docxHeadings are a Word document's paragraph styles that are headings,
+// by their ids, with their levels: those named "heading N" or "Title"
+// (Word keeps the built-in styles' English names in every language), or
+// with an outline level. A part that cannot be read gives none.
+func docxHeadings(part *zip.File) map[string]int {
+	out := map[string]int{}
+	if part == nil || part.UncompressedSize64 > 8<<20 {
+		return out
+	}
+	rc, err := part.Open()
+	if err != nil {
+		return out
+	}
+	defer rc.Close()
+	d := xml.NewDecoder(io.LimitReader(rc, 8<<20))
+	id := ""
+	for {
+		tok, err := d.Token()
+		if err != nil {
+			return out
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			val := ""
+			for _, a := range t.Attr {
+				switch a.Name.Local {
+				case "styleId":
+					if t.Name.Local == "style" {
+						id = a.Value
+					}
+				case "val":
+					val = a.Value
+				}
+			}
+			switch {
+			case id == "":
+			case t.Name.Local == "name":
+				if n := headingLevel(strings.ReplaceAll(val, " ", "")); n > 0 {
+					out[id] = n
+				}
+			case t.Name.Local == "outlineLvl":
+				if n, err := strconv.Atoi(val); err == nil && n >= 0 && n < 9 && out[id] == 0 {
+					out[id] = min(n+1, 6)
+				}
+			}
+		case xml.EndElement:
+			if t.Name.Local == "style" {
+				id = ""
+			}
+		}
+	}
 }
 
 // headingStyle is a Word paragraph style that is a heading: Heading1 to

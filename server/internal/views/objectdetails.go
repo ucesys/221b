@@ -11,6 +11,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 
@@ -44,6 +45,11 @@ type ObjectDetails struct {
 	// Release is the Helm release the object belongs to, by Helm's labels
 	// and annotation or by the release manifest, through its owners.
 	Release string `json:"release,omitempty"`
+	// Hidden are the kinds the drawer would show something of and the
+	// person may not list, so that it says so rather than "none"
+	// (check-21): events, a workload's pods, what its last owner is of,
+	// and the Secrets that name a release no label does.
+	Hidden []string `json:"hidden,omitempty"`
 }
 
 // Fact is one line of a details list.
@@ -55,8 +61,10 @@ type Fact struct {
 }
 
 // BuildObjectDetails computes the drawer's data for an object of any kind
-// the console watches; ok is false when there is no such object.
-func BuildObjectDetails(src Source, k kube.Kind, namespace, name string, now time.Time) (ObjectDetails, bool) {
+// the console watches, for someone who may list it; ok is false when there
+// is no such object. What it shows of other objects is what can says they
+// may list. Which pods are a workload's is told by the pods and by it.
+func BuildObjectDetails(src Source, k kube.Kind, namespace, name string, can Can, now time.Time) (ObjectDetails, bool) {
 	ns := namespace
 	if !k.Namespaced {
 		ns = ""
@@ -65,19 +73,30 @@ func BuildObjectDetails(src Source, k kube.Kind, namespace, name string, now tim
 	if obj == nil {
 		return ObjectDetails{}, false
 	}
-	row, ok := objectRow(src, k, obj, now)
+	m, ok := obj.(metav1.Object)
 	if !ok {
 		return ObjectDetails{}, false
 	}
-	m, _ := obj.(metav1.Object)
+	seen := Readable(src, can)
+	owners, more := ownersFor(src, can, m.GetNamespace(), m.GetOwnerReferences())
+	rows := src
+	if _, lease := obj.(*kube.LeaseSummary); more != "" && !lease {
+		// Its line names the last owner; a lease's names none, and is
+		// told when it was renewed by src itself.
+		rows = withOwners{src, seen}
+	}
+	row, ok := objectRow(rows, k, obj, now)
+	if !ok {
+		return ObjectDetails{}, false
+	}
 	d := ObjectDetails{
 		ObjectRow:   row,
 		Facts:       []Fact{},
 		Labels:      m.GetLabels(),
 		Annotations: m.GetAnnotations(),
 		Conditions:  []Condition{},
-		Owners:      ownerChain(src, m.GetNamespace(), m.GetOwnerReferences(), 4),
-		Events:      eventsFor(src, string(m.GetUID())),
+		Owners:      owners,
+		Events:      eventsFor(seen, string(m.GetUID())),
 		Pods:        []PodRow{},
 	}
 	if d.Labels == nil {
@@ -200,34 +219,6 @@ func BuildObjectDetails(src Source, k kube.Kind, namespace, name string, now tim
 	case *discoveryv1.EndpointSlice:
 		fact("Address type", string(x.AddressType))
 		mono("Service", x.Labels[discoveryv1.LabelServiceName])
-		var addrs []string
-		for _, e := range x.Endpoints {
-			ready := "ready"
-			if e.Conditions.Ready != nil && !*e.Conditions.Ready {
-				ready = "not ready"
-			}
-			target := ""
-			if e.TargetRef != nil {
-				target = " " + e.TargetRef.Kind + " " + e.TargetRef.Name
-			}
-			addrs = append(addrs, strings.Join(e.Addresses, ", ")+" ("+ready+")"+target)
-		}
-		mono("Endpoints", strings.Join(addrs, "\n"))
-		var ports []string
-		for _, p := range x.Ports {
-			if p.Port != nil {
-				name := ""
-				if p.Name != nil && *p.Name != "" {
-					name = *p.Name + " "
-				}
-				proto := "TCP"
-				if p.Protocol != nil {
-					proto = string(*p.Protocol)
-				}
-				ports = append(ports, fmt.Sprintf("%s%d/%s", name, *p.Port, proto))
-			}
-		}
-		mono("Ports", strings.Join(ports, ", "))
 	case *networkingv1.Ingress:
 		if x.Spec.IngressClassName != nil {
 			fact("Class", *x.Spec.IngressClassName)
@@ -305,6 +296,11 @@ func BuildObjectDetails(src Source, k kube.Kind, namespace, name string, now tim
 			c := x.Status.Conditions[i]
 			return Condition{Type: string(c.Type), Status: string(c.Status), Reason: c.Reason, Message: c.Message, Since: timePtr(&c.LastTransitionTime)}
 		})
+	case *policyv1.PodDisruptionBudget:
+		d.Conditions = conditionsOf(len(x.Status.Conditions), func(i int) Condition {
+			c := x.Status.Conditions[i]
+			return Condition{Type: c.Type, Status: string(c.Status), Reason: c.Reason, Message: c.Message, Since: timePtr(&c.LastTransitionTime)}
+		})
 	case *kube.ConfigMapSummary:
 		d.Keys = x.Keys
 		fact("Keys", fmt.Sprint(len(x.Keys)))
@@ -332,11 +328,31 @@ func BuildObjectDetails(src Source, k kube.Kind, namespace, name string, now tim
 		fact("From", x.Source.Component)
 	}
 	if d.Workload {
-		d.Pods = podsOwnedBy(src, m.GetNamespace(), k.Kind, name, now)
+		if can("pods", m.GetNamespace()) {
+			d.Pods = podsOwnedBy(src, withNodes{seen, src}, m.GetNamespace(), k.Kind, name, now)
+		} else {
+			d.Hidden = append(d.Hidden, "pods")
+		}
+	}
+	if !can("events", eventsNamespace(m.GetNamespace())) {
+		d.Hidden = append(d.Hidden, "events")
+	}
+	if more != "" {
+		d.Hidden = append(d.Hidden, more)
 	}
 	d.Release = objectRelease(m)
-	if d.Release == "" {
-		d.Release = releaseOwning(src, m.GetNamespace(), append([]Owner{{Kind: k.Kind, Name: name}}, d.Owners...))
+	if d.Release == "" && m.GetNamespace() != "" {
+		hidden := false
+		if d.Release, hidden = releaseFor(src, seen, can, m.GetNamespace(), append([]Owner{{Kind: k.Kind, Name: name}}, d.Owners...)); hidden {
+			d.Hidden = append(d.Hidden, "secrets")
+		}
+	}
+	if d.Release != "" {
+		for i := range d.Pods {
+			if d.Pods[i].Release == "" {
+				d.Pods[i].Release = d.Release
+			}
+		}
 	}
 	return d, true
 }
@@ -356,8 +372,9 @@ func objectRelease(m metav1.Object) string {
 }
 
 // podsOwnedBy lists a workload's pods: those whose controlling owners, up
-// through ReplicaSets and Jobs, reach the workload.
-func podsOwnedBy(src Source, namespace, kind, name string, now time.Time) []PodRow {
+// through ReplicaSets and Jobs, reach the workload. Their rows are
+// built from what the person may list.
+func podsOwnedBy(src, seen Source, namespace, kind, name string, now time.Time) []PodRow {
 	out := []PodRow{}
 	for _, o := range src.Objects("pods", namespace) {
 		p, ok := o.(*corev1.Pod)
@@ -366,7 +383,7 @@ func podsOwnedBy(src Source, namespace, kind, name string, now time.Time) []PodR
 		}
 		for _, owner := range ownerChain(src, namespace, p.OwnerReferences, 4) {
 			if owner.Kind == kind && owner.Name == name {
-				out = append(out, BuildPodRow(src, p, now))
+				out = append(out, BuildPodRow(seen, p, now))
 				break
 			}
 		}

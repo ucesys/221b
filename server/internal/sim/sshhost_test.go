@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ucesys/221b/server/internal/hidden"
 	"github.com/ucesys/221b/server/internal/kv"
 	"github.com/ucesys/221b/server/internal/nodessh"
 )
@@ -35,15 +36,17 @@ func TestTheFakeHostPairsAndRuns(t *testing.T) {
 	if err != nil || offer.Fingerprint != h.Fingerprint() {
 		t.Fatalf("the key: %+v %v", offer, err)
 	}
-	if _, _, err := svc.TrustHost(ctx, "local", "fake-host", offer.Fingerprint, "Pat"); err != nil {
+	toTrust := nodessh.Target{Name: "fake-host", Address: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port, LoginUser: "root", Fingerprint: offer.Fingerprint}
+	trusted, _, err := svc.TrustHost(ctx, "local", toTrust, "Pat")
+	if err != nil {
 		t.Fatal(err)
 	}
-	wrong := nodessh.Credential{User: HostUser, Password: HostPassword, SudoPassword: "wrong"}
-	if _, _, err := svc.PairHost(ctx, "local", "fake-host", &wrong, "Pat"); err == nil || !strings.Contains(err.Error(), "sudo refused the password") {
+	wrong := nodessh.Credential{User: HostUser, Password: hidden.Bytes(HostPassword), SudoPassword: hidden.Bytes("wrong")}
+	if _, _, err := svc.PairHost(ctx, "local", trusted.Target(), &wrong, "Pat"); err == nil || !strings.Contains(err.Error(), "sudo refused the password") {
 		t.Fatalf("a wrong sudo password: %v", err)
 	}
-	cred := nodessh.Credential{User: HostUser, Password: HostPassword}
-	got, _, err := svc.PairHost(ctx, "local", "fake-host", &cred, "Pat")
+	cred := nodessh.Credential{User: HostUser, Password: hidden.Bytes(HostPassword)}
+	got, _, err := svc.PairHost(ctx, "local", trusted.Target(), &cred, "Pat")
 	if err != nil || got.State != nodessh.HostPaired {
 		t.Fatalf("pairing: %+v %v", got, err)
 	}

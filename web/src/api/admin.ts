@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { apiPath } from '../lib/router'
 import { BACKGROUND, unauthorized } from './auth'
+import { readAllPages } from './paging'
 
 export type RoleId = 'superAdmin' | 'superViewer' | 'admin' | 'viewer'
 
@@ -232,15 +233,23 @@ const enc = encodeURIComponent
 
 export const fetchRoles = (cluster: string, background = false) => request<RolesResponse>('GET', apiPath('admin/roles', cluster), undefined, background)
 export const fetchPermissions = (cluster: string, background = false) => request<PermissionsResponse>('GET', apiPath('admin/permissions', cluster), undefined, background)
-export const fetchUsers = (background = false) => request<UsersResponse>('GET', '/api/v1/admin/users', undefined, background)
+/** A row as the page reads it: lists, never null, whatever an older or odd server sent (web-lib#7). */
+export function userRowOf(u: UserRow): UserRow {
+  // A change may answer with no row (204).
+  if (!u) return u
+  return { ...u, holdings: u.holdings ?? [], groups: u.groups ?? [], superRoles: u.superRoles ?? [] }
+}
 
-export const createUser = (u: NewUser) => request<UserRow>('POST', '/api/v1/admin/users', u)
-export const changeUser = (username: string, c: UserChange) => request<UserRow>('PATCH', `/api/v1/admin/users/${enc(username)}`, c)
+export const fetchUsers = (background = false) =>
+  request<UsersResponse>('GET', '/api/v1/admin/users', undefined, background).then((r) => ({ ...r, users: (r.users ?? []).map(userRowOf), groups: (r.groups ?? []).map((g) => ({ ...g, namespaces: g.namespaces ?? [] })) }))
+
+export const createUser = (u: NewUser) => request<UserRow>('POST', '/api/v1/admin/users', u).then(userRowOf)
+export const changeUser = (username: string, c: UserChange) => request<UserRow>('PATCH', `/api/v1/admin/users/${enc(username)}`, c).then(userRowOf)
 export const deleteUser = (username: string) => request<void>('DELETE', `/api/v1/admin/users/${enc(username)}`)
 /** Adds a local user to groups and removes them from others: a change to 221B, not to a cluster (RB-51). */
-export const changeGroups = (username: string, g: { add?: string[]; remove?: string[] }) => request<UserRow>('POST', `/api/v1/admin/users/${enc(username)}/groups`, g)
+export const changeGroups = (username: string, g: { add?: string[]; remove?: string[] }) => request<UserRow>('POST', `/api/v1/admin/users/${enc(username)}/groups`, g).then(userRowOf)
 /** Gives or takes SuperAdmin and SuperViewer (RB-05, RB-51). */
-export const setSuperRoles = (username: string, roles: SuperRole[]) => request<UserRow>('PUT', `/api/v1/admin/users/${enc(username)}/super`, { roles })
+export const setSuperRoles = (username: string, roles: SuperRole[]) => request<UserRow>('PUT', `/api/v1/admin/users/${enc(username)}/super`, { roles }).then(userRowOf)
 /** Ends every open session of a local user (RB-46). */
 export const endSessions = (username: string) => request<void>('DELETE', `/api/v1/admin/users/${enc(username)}/sessions`)
 /** Starts a directory sync in the background; one runs at a time (RB-25). */
@@ -305,8 +314,10 @@ export interface AuditEvent {
 
 export interface AuditPage {
   events: AuditEvent[]
-  /** How many events are kept, before the filter and the limit. */
+  /** How many events the filters keep, before the page (owner-4); until 0.14, how many are kept. */
   total: number
+  /** How many events are kept, before the filters; absent from a server before 0.14. */
+  kept?: number
   /** Whether events are kept at all (they are, with the settings ConfigMap). */
   stored: boolean
   /** How many events never reached the webhook. */
@@ -315,8 +326,14 @@ export interface AuditPage {
   actions: string[]
 }
 
-/** Every event the console keeps: the server's most, above what it keeps (the newest 2,000). */
-export const fetchAudit = () => request<AuditPage>('GET', '/api/v1/admin/audit?limit=5000')
+/** Every event the console keeps (the newest 2,000), read in the server's pages of at most 5,000 (owner-4). */
+export async function fetchAudit(): Promise<AuditPage> {
+  const { first, rows } = await readAllPages(
+    (offset) => request<AuditPage>('GET', `/api/v1/admin/audit?limit=5000${offset ? `&offset=${offset}` : ''}`),
+    (p) => p.events,
+  )
+  return { ...first, events: rows, kept: first.kept ?? first.total }
+}
 
 /** The events with the words, each somewhere in them, of an action or its family and an outcome: as the server's filter. */
 export function filterAudit(events: AuditEvent[], f: { q: string; action: string; outcome: string }): AuditEvent[] {
@@ -379,7 +396,11 @@ export const RESTORE_PARTS: PartLabel[] = [
   { id: 'apps', label: 'Helm applications', how: 'are added or replaced: source, values, parameters, commands; a repository token is pasted again. One this console would refuse is left out and named' },
   { id: 'toolboxSessions', label: 'Toolbox session records', how: 'are merged with those here' },
   { id: 'sherlockSpend', label: "Sherlock's spend", how: 'replaces the ledger here' },
-  { id: 'sshHosts', label: 'Hosts outside Kubernetes', how: 'missing here are added with their pinned host keys; a host or node of the same name here keeps its place' },
+  {
+    id: 'sshHosts',
+    label: 'Hosts outside Kubernetes',
+    how: 'missing here are added with their pinned host keys, and nothing connects to one until its key is trusted again, with an approval; a host or node of the same name here keeps its place',
+  },
   { id: 'sshPairings', label: 'SSH pairings', how: 'are added to those here, each checked first; they work with the same SSH authority Secret' },
   { id: 'audit', label: 'Audit log', how: 'is merged with the events here, each marked as restored' },
   { id: 'automation', label: 'Automation', how: 'scripts come back as drafts to submit for review again; run profiles and groups are added; fleet parameters apply, or on production wait for another SuperAdmin' },
@@ -614,6 +635,5 @@ export const fetchBackupS3 = () => request<S3View>('GET', '/api/v1/admin/backup/
 export const saveBackupS3 = (settings: S3Settings, keys: S3Keys) => request<S3View>('PUT', '/api/v1/admin/backup/s3', { settings, keys })
 export const testBackupS3 = (settings: S3Settings, keys: S3Keys) => request<{ steps: S3Step[] }>('POST', '/api/v1/admin/backup/s3/test', { settings, keys }).then((r) => r.steps ?? [])
 export const runBackupS3 = () => request<S3Run>('POST', '/api/v1/admin/backup/s3/run')
-export const describeSchedule = (s: ScheduleSpec) => request<{ description?: string; next?: string[]; error?: string }>('POST', '/api/v1/admin/backup/s3/schedule', s)
 export const listBackupsS3 = () => request<{ backups: S3Backup[] }>('GET', '/api/v1/admin/backup/s3/objects').then((r) => r.backups ?? [])
 export const fetchBackupFromS3 = (key: string) => request<BackupFile>('GET', '/api/v1/admin/backup/s3/object?key=' + enc(key))

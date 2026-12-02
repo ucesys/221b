@@ -121,6 +121,8 @@ func (h *handler) wrap(f func(w http.ResponseWriter, r *http.Request, c Caller),
 			fail(w, http.StatusUnauthorized, "sign in first")
 			return
 		}
+		// The service checks what a kind leaves to SuperAdmins itself.
+		c.Person.SuperAdmin = c.Admin
 		may := h.mayEdit(r.Context(), c)
 		switch {
 		case change && !may:
@@ -221,6 +223,20 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request, c Caller) {
 	if !decode(w, r, &in) {
 		return
 	}
+	// The backups' schedule is set from their job's drawer since owner-2,
+	// by those who set it in Administration › Backup before: SuperAdmins.
+	// So is pausing and resuming them (owner-33): paused, they stop until
+	// somebody notices. The options' rows are held to it too.
+	if (in.When != nil || in.On != nil) && !c.Admin {
+		if v, err := h.s.Get(r.Context(), r.PathValue("id")); err == nil && v.Where != "" {
+			if in.When != nil {
+				fail(w, http.StatusForbidden, "Only a SuperAdmin sets "+v.Label+"'s schedule.")
+			} else {
+				fail(w, http.StatusForbidden, "Only a SuperAdmin pauses and resumes "+v.Label+".")
+			}
+			return
+		}
+	}
 	v, err := h.s.Update(r.Context(), r.PathValue("id"), in, c.Person)
 	if err != nil {
 		failErr(w, err)
@@ -261,7 +277,7 @@ func (h *handler) preview(w http.ResponseWriter, r *http.Request, c Caller) {
 		return
 	}
 	res := map[string]any{}
-	if desc, next, err := h.s.Preview(sp); err != nil {
+	if desc, next, err := h.s.Preview(sp, r.URL.Query().Get("job")); err != nil {
 		res["error"] = err.Error()
 	} else {
 		res["description"], res["next"] = desc, next
@@ -304,9 +320,24 @@ type runsView struct {
 func (h *handler) listRuns(w http.ResponseWriter, r *http.Request, c Caller, job string) {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
-	f := RunFilter{Job: job, Status: q.Get("status"), Ref: q.Get("ref"), Limit: limit}
-	if q.Get("mine") == "1" || q.Get("mine") == "true" {
-		f.SetBy = c.Label()
+	f := RunFilter{Job: job, Status: q.Get("status"), Ref: q.Get("ref"), Trigger: q.Get("trigger"), Limit: limit}
+	// A page past the first (owner-4); none, or a bad one, is the first.
+	f.Offset, _ = strconv.Atoi(q.Get("offset"))
+	// Who or what started them (owner-5): ?trigger=schedule|event|manual,
+	// and ?by=me for the caller's own Run now or Rebuild now.
+	switch f.Trigger {
+	case "", TriggerSchedule, TriggerEvent, TriggerManual:
+	default:
+		fail(w, http.StatusBadRequest, "trigger is schedule, event or manual")
+		return
+	}
+	switch q.Get("by") {
+	case "":
+	case "me":
+		f.By = &c.Person
+	default:
+		fail(w, http.StatusBadRequest, "by is me, or none")
+		return
 	}
 	runs, total, err := h.s.Runs(r.Context(), f)
 	if err != nil {
@@ -388,6 +419,7 @@ func (h *handler) run(w http.ResponseWriter, r *http.Request, c Caller) {
 			}
 		}
 	}
+	run.Trigger.BySubject = ""
 	v := runView{Run: run, MayCancel: h.mayEdit(r.Context(), c), RuleMeanings: ruleMeanings(run)}
 	v.Health, v.Severities = run.Health()
 	writeJSON(w, http.StatusOK, v)

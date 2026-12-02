@@ -3,7 +3,8 @@
 // not nested in a button (WCAG 4.1.2, checked by axe in the browser tests).
 import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ColumnDef } from '../lib/table'
+import { columnName, type ColumnDef } from '../lib/table'
+import { setRouteForTests } from '../lib/router'
 import { DataTable } from './DataTable'
 
 interface R {
@@ -115,6 +116,59 @@ describe('the grid', () => {
   })
 })
 
+describe('grouped and tight columns (owner-22)', () => {
+  it('says what a group’s numbers count in, in its heading and in the column headings’ names, not in the columns’ names (owner-26, owner-27)', () => {
+    const grouped: ColumnDef<R>[] = [cols[0]!, { ...cols[1]!, id: 'req', label: 'Requested', group: 'Memory', groupUnit: 'GB' }, { ...cols[1]!, id: 'free', label: 'Free', group: 'Memory', groupUnit: 'GB' }]
+    const { container } = render(<DataTable<R> label="Things" rows={rows} cols={grouped} rowKey={(r) => r.name} rowLabel={(r) => r.name} sort={{ col: 'name', dir: 'asc' }} onSort={() => {}} now={0} empty="None" rowAttr="thing" />)
+    expect([...container.querySelectorAll('.rk-ghg .rk-thl')].map((g) => g.textContent)).toEqual(['Memory (GB)'])
+    expect(container.querySelector('.rk-gh [data-col="req"]')!.getAttribute('aria-label')).toBe('Memory requested (GB): sort')
+    expect(columnName(grouped[1]!)).toBe('Memory requested')
+  })
+
+  it('pads a tight column 6 px a side, under its group, and names it in full for screen readers', () => {
+    const grouped: ColumnDef<R>[] = [cols[0]!, { ...cols[1]!, id: 'req', label: 'Requested', group: 'Memory', tight: true }, { ...cols[1]!, id: 'free', label: 'Free', group: 'Memory', tight: true }]
+    const { container } = render(<DataTable<R> label="Things" rows={rows} cols={grouped} rowKey={(r) => r.name} rowLabel={(r) => r.name} sort={{ col: 'name', dir: 'asc' }} onSort={() => {}} now={0} empty="None" rowAttr="thing" />)
+    const group = container.querySelector<HTMLElement>('.rk-ghg .rk-thl')!
+    expect(group.textContent).toBe('Memory')
+    expect(group.style.gridColumn).toBe('2 / 4')
+    expect(group.style.margin).toBe('6px 6px 0px')
+    const head = container.querySelector<HTMLElement>('.rk-gh [data-col="req"]')!
+    expect(head.textContent).toContain('Requested')
+    expect(head.getAttribute('aria-label')).toBe('Memory requested: sort')
+    expect([head.style.paddingLeft, head.style.paddingRight]).toEqual(['6px', '6px'])
+    const cells = container.querySelector('[data-thing="a"]')!.children
+    expect((cells[0] as HTMLElement).style.paddingLeft).toBe('')
+    expect([(cells[1] as HTMLElement).style.paddingLeft, (cells[2] as HTMLElement).style.paddingRight]).toEqual(['6px', '6px'])
+  })
+
+  it('stands a group with a gap apart: an empty grid column each side, its line and its numbers under its own columns (owner-43)', () => {
+    const apart = { groupGap: 30, right: true, width: '50px', min: 50 }
+    const grouped: ColumnDef<R>[] = [cols[0]!, { ...cols[1]!, ...apart, id: 'req', label: 'Requested', group: 'vCPU' }, { ...cols[1]!, ...apart, id: 'free', label: 'Free', group: 'vCPU' }, { ...cols[1]!, id: 'last' }]
+    const { container } = render(<DataTable<R> label="Things" rows={rows} cols={grouped} rowKey={(r) => r.name} rowLabel={(r) => r.name} sort={{ col: 'req', dir: 'asc' }} onSort={() => {}} now={0} empty="None" rowAttr="thing" />)
+    const group = container.querySelector<HTMLElement>('.rk-ghg .rk-thl')!
+    expect(group.textContent).toBe('vCPU')
+    expect(group.style.gridColumn).toBe('3 / 5')
+    expect(group.style.margin).toBe('6px 10px 0px 0px')
+    expect([...container.querySelectorAll<HTMLElement>('.rk-gh > [role="columnheader"]')].map((h) => h.style.gridColumn)).toEqual(['1', '3', '4', '6'])
+    const cells = [...container.querySelector('[data-thing="a"]')!.children] as HTMLElement[]
+    expect(cells).toHaveLength(4)
+    expect(cells.map((c) => c.style.gridColumn)).toEqual(['1', '3', '4', '6'])
+    expect([cells[1]!.style.paddingLeft, cells[1]!.style.paddingRight]).toEqual(['0px', '10px'])
+    // The arrow is those 10 px, sorted or not, so the heading ends where the numbers do.
+    const head = container.querySelector<HTMLElement>('.rk-gh [data-col="req"]')!
+    expect([head.style.paddingLeft, head.style.paddingRight, head.style.gap]).toEqual(['0px', '0px', '0px'])
+    for (const id of ['req', 'free']) expect((container.querySelector(`.rk-gh [data-col="${id}"] .rk-arrow`) as HTMLElement).style.minWidth).toBe('10px')
+  })
+
+  it('is as before without a gap: no grid column for it, and no place given to a cell (Services’ External)', () => {
+    const grouped: ColumnDef<R>[] = [cols[0]!, { ...cols[1]!, id: 'ip', label: 'IP', group: 'External' }]
+    const { container } = render(<DataTable<R> label="Things" rows={rows} cols={grouped} rowKey={(r) => r.name} rowLabel={(r) => r.name} sort={{ col: 'name', dir: 'asc' }} onSort={() => {}} now={0} empty="None" rowAttr="thing" />)
+    expect((container.querySelector('.rk-gh > [role="columnheader"]') as HTMLElement).style.gridColumn).toBe('')
+    expect((container.querySelector('[data-thing="a"]')!.children[1] as HTMLElement).getAttribute('style')).toBe(null)
+    expect(container.querySelector<HTMLElement>('.rk-ghg .rk-thl')!.style.margin).toBe('6px 10px 0px')
+  })
+})
+
 describe('a long table', () => {
   afterEach(() => vi.unstubAllGlobals())
 
@@ -128,6 +182,9 @@ describe('a long table', () => {
       },
     )
     const many = Array.from({ length: 300 }, (_, i) => ({ name: `n${i}`, ns: 'web' }))
+    // Every row on one page, as before the pager (owner-4).
+    window.history.replaceState(null, '', '#/pods?size=all')
+    setRouteForTests('#/pods?size=all')
     const { container } = render(
       <div className="pane" style={{ overflowY: 'auto' }}>
         <div className="rk-card">

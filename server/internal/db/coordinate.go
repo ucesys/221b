@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"errors"
+	"fmt"
 	"hash/fnv"
 	"time"
 
@@ -62,6 +63,33 @@ func (d *DB) TryLock(ctx context.Context, name string) (*Lock, bool, error) {
 		return nil, false, d.note(err)
 	}
 	return &Lock{conn: conn, key: key}, true, nil
+}
+
+// WaitLock takes the lock of that name, waiting for whichever session
+// holds it, until ctx ends. A copy that another replica is making is
+// waited for this way, never skipped (db#7).
+func (d *DB) WaitLock(ctx context.Context, name string) (*Lock, error) {
+	if err := d.gate(); err != nil {
+		return nil, err
+	}
+	conn, err := d.direct.Acquire(ctx)
+	if err != nil {
+		return nil, d.note(err)
+	}
+	key := lockKey(name)
+	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", key); err != nil {
+		// The lock may have been taken as the wait was given up: the
+		// session goes, and the lock with it.
+		cctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = conn.Conn().Close(cctx)
+		cancel()
+		conn.Release()
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("waiting for %s, which another replica holds: %w", name, ctx.Err())
+		}
+		return nil, d.note(err)
+	}
+	return &Lock{conn: conn, key: key}, nil
 }
 
 // Unlock gives the lock back.
@@ -149,9 +177,13 @@ func (d *DB) call(topic string) {
 	}
 }
 
-// Listen hears the notices until ctx ends, on one direct connection it
-// opens again whenever it drops.
+// Listen hears the notices until ctx ends or the handle is closed, on one
+// direct connection it opens again whenever it drops. Close does not wait
+// for ctx: the listener gives its connection back when Close is called, so
+// a start that fails after the database opened ends at once (db#9).
 func (d *DB) Listen(ctx context.Context) {
+	ctx, cancel := d.untilClosed(ctx)
+	defer cancel()
 	wait := time.Second
 	for ctx.Err() == nil {
 		if !d.Health().Available {

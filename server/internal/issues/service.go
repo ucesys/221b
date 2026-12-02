@@ -909,6 +909,7 @@ func (s *Service) reopen(st *state, r *Case, ch *change, c Caller, reason string
 		return invalid("report #%d was closed more than %d days ago; send a new report and mention #%d", r.Number, set.ReopenDays, r.Number)
 	}
 	r.LastReporter = now
+	st.unmerge(r, now)
 	ReopenCase(r, now)
 	text := c.Label() + " says it is still broken. Reopened."
 	if reason = clip(reason, MaxShort); reason != "" {
@@ -933,7 +934,10 @@ func CloseCase(r *Case, by Person, outcome Outcome, explanation string, now time
 	if outcome != OutcomeDuplicate {
 		r.DuplicateOf = 0
 	}
-	// Merged is closed as a duplicate by MergeCase only (CF-119).
+	// MergedInto is set by Tx.Merge alone (CF-119), after it closes the
+	// case through closeDuplicate and so through here: it must stay after
+	// the call, or every merged case is saved with MergedInto 0
+	// (TestMergeIntoACaseCF119 reads it).
 	r.MergedInto = 0
 	if outcome != OutcomeKnownIssue {
 		r.KnownIssue, r.MatchConfidence = "", 0
@@ -1162,7 +1166,7 @@ func (s *Service) Triage(ctx context.Context, c Caller, n int, t Triage) (Case, 
 			did = append(did, fmt.Sprintf("duplicate of C-%d", chk.end))
 			statusChanged(ch, c.Person, c.From, r, now)
 		case t.Status != nil && *t.Status != r.Status:
-			if err := s.move(r, ch, c, *t.Status, t.Outcome, explanation, now); err != nil {
+			if err := s.move(st, r, ch, c, *t.Status, t.Outcome, explanation, now); err != nil {
 				return err
 			}
 		}
@@ -1183,7 +1187,7 @@ var ErrDuplicate = errors.New("not a duplicate")
 // case allows (fix, noAction; the others have their own fields or the
 // console's actions). An old outcome, notAProblem or noFixNeeded, is
 // noAction (CF-90).
-func (s *Service) move(r *Case, ch *change, c Caller, to Status, outcome Outcome, explanation string, now time.Time) error {
+func (s *Service) move(st *state, r *Case, ch *change, c Caller, to Status, outcome Outcome, explanation string, now time.Time) error {
 	outcome = outcome.Canonical()
 	switch to {
 	case StatusInProgress:
@@ -1198,6 +1202,7 @@ func (s *Service) move(r *Case, ch *change, c Caller, to Status, outcome Outcome
 		if explanation == "" {
 			return invalid("say why C-%d is reopened", r.Number)
 		}
+		st.unmerge(r, now)
 		ReopenCase(r, now)
 		_ = addMessage(r, Message{At: now, Kind: FromSystem, Internal: true, Text: c.Label() + " reopened it: " + clip(explanation, MaxShort)})
 		reopened(ch, c.Person, c.From, r, explanation, now)

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { currentRoute, navigate, withParams } from '../../lib/router'
+import { Loading } from '../Loading'
 import { EFFORTS, fetchAI, saveAgent, stateLabel, stateTone, type AgentView, type AIOverview } from '../../api/ai'
 import { usd } from '../../api/sherlock'
 import { useShowCosts } from '../../lib/costs'
@@ -38,7 +39,7 @@ export function AgentsSection({ onToast, initial }: { onToast?: (msg: string) =>
   if (!ov)
     return (
       <p className={error ? 'rk-t' : 'rk-fhint'} data-tone={error ? 'err' : undefined} style={{ margin: 0 }}>
-        {error || 'Loading the agents…'}
+        {error || <Loading />}
       </p>
     )
   const on = ov.agents.filter((a) => a.enabled).length

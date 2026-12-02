@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/ucesys/221b/server/internal/db"
 	"github.com/ucesys/221b/server/internal/kv"
 )
 
@@ -286,6 +288,9 @@ type state struct {
 	// actor is who makes the change: each case it changes names them as
 	// its last changer (CF-35); nil is the system.
 	actor *Actor
+	// first are the cases saved before the others, in this order: a
+	// merge's target before its source (issues#3).
+	first []int
 }
 
 func (st *state) settings() Settings {
@@ -559,6 +564,22 @@ func (s *Service) remember(st *state) {
 	s.cacheMu.Unlock()
 }
 
+// togetherStore is a store of case objects that makes new ones in one
+// transaction with the service's documents (the database's, CasesPG with
+// its Set); errApart when it is not given them.
+type togetherStore interface {
+	SaveNew(ctx context.Context, news []NewObject, docs []db.KeyDoc, version string) ([]string, string, error)
+}
+
+// versionDeleter is a store of case objects that deletes one only while
+// it is at a version (the database's).
+type versionDeleter interface {
+	DeleteAt(ctx context.Context, name, version string) error
+}
+
+// cleanupTimeout bounds the clean-up of a save that failed.
+const cleanupTimeout = 10 * time.Second
+
 // change is what one change to the records does besides saving: the
 // events and audit records it raises, sent once the save holds.
 type change struct {
@@ -668,7 +689,22 @@ func (s *Service) save(ctx context.Context, st *state, parts int) error {
 		}
 	}
 	sort.Slice(creates, func(i, j int) bool { return creates[i].n < creates[j].n })
-	sort.Slice(changes, func(i, j int) bool { return changes[i].n < changes[j].n })
+	// The case objects are saved one at a time, each at its own version: a
+	// case another case's change depends on goes first, so that a conflict
+	// on it leaves the other as it was, and the change is tried again
+	// whole (a merge's target before its source: issues#3).
+	rank := func(n int) int {
+		if i := slices.Index(st.first, n); i >= 0 {
+			return i - len(st.first)
+		}
+		return 0
+	}
+	sort.Slice(changes, func(i, j int) bool {
+		if a, b := rank(changes[i].n), rank(changes[j].n); a != b {
+			return a < b
+		}
+		return changes[i].n < changes[j].n
+	})
 	if parts&saveReports != 0 {
 		// The index fits before anything is written: a case it lets go is
 		// dropped with the rest.
@@ -676,40 +712,19 @@ func (s *Service) save(ctx context.Context, st *state, parts int) error {
 			return err
 		}
 	}
-	// The objects made here, until the index that numbers them is saved:
-	// a save that fails after them (another writer saved the index first)
-	// deletes them, so that the retry, which numbers its cases from the
-	// index again, does not find its own object there and fail on it.
-	var made []int
-	saved := false
-	defer func() {
-		if saved {
-			return
-		}
-		for _, n := range made {
-			if err := s.cases.Delete(ctx, caseName(n)); err != nil {
-				s.log.Warn("a case made by a save that failed could not be deleted: its number is skipped", "case", n, "err", err)
-				s.skipTo = max(s.skipTo, n+1)
-			}
-		}
-	}()
-	for _, w := range creates {
-		if st.cases[w.n].dropped {
-			continue
-		}
-		v, err := s.cases.Save(ctx, caseName(w.n), CaseKey, w.b, "")
-		if err != nil {
-			return err
-		}
-		made = append(made, w.n)
-		w.l.version, w.l.was = v, w.b
-	}
+	// So do the known issues and the settings (issues#7): one that does
+	// not fit writes nothing, rather than fail after the index is saved.
 	type part struct {
 		bit int
 		key string
-		fit func() ([]byte, error)
+		b   []byte
 	}
-	for _, p := range []part{{saveReports, IndexKey, func() ([]byte, error) { return json.Marshal(&st.index) }},
+	var docs []part
+	for _, p := range []struct {
+		bit int
+		key string
+		fit func() ([]byte, error)
+	}{{saveReports, IndexKey, func() ([]byte, error) { return json.Marshal(&st.index) }},
 		{saveKnown, KnownKey, func() ([]byte, error) { return s.fitKnown(st) }},
 		{saveConfig, ConfigKey, func() ([]byte, error) { return s.fitConfig(&st.config) }}} {
 		if parts&p.bit == 0 {
@@ -719,11 +734,98 @@ func (s *Service) save(ctx context.Context, st *state, parts int) error {
 		if err != nil {
 			return err
 		}
-		next, err := s.kv.SaveKey(ctx, p.key, b, st.version)
+		docs = append(docs, part{p.bit, p.key, b})
+	}
+	// The objects made here, until the index that numbers them is saved:
+	// a save that fails after them (another writer saved the index first)
+	// deletes them, so that the retry, which numbers its cases from the
+	// index again, does not find its own object there and fail on it.
+	type madeAt struct {
+		n       int
+		version string
+	}
+	var made []madeAt
+	saved := false
+	defer func() {
+		if saved || len(made) == 0 {
+			return
+		}
+		// Not on the save's context: one cancelled (a SIGTERM, a client
+		// that hung up) would fail the clean-up too (issues#9).
+		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+		defer cancel()
+		for _, m := range made {
+			n := m.n
+			// Only as this save wrote it: on PostgreSQL the row is listed at
+			// once, and another process may have changed it since, around a
+			// leader handover (issues#8).
+			var err error
+			if d, ok := s.cases.(versionDeleter); ok {
+				err = d.DeleteAt(dctx, caseName(n), m.version)
+			} else {
+				err = s.cases.Delete(dctx, caseName(n))
+			}
+			if errors.Is(err, kv.ErrConflict) {
+				s.log.Warn("a case made by a save that failed was changed by another writer since: it is kept, and its number skipped", "case", n)
+				s.skipTo = max(s.skipTo, n+1)
+			} else if err != nil {
+				s.log.Warn("a case made by a save that failed could not be deleted: its number is skipped", "case", n, "err", err)
+				s.skipTo = max(s.skipTo, n+1)
+			}
+		}
+	}()
+	// Where the store can (the database's), the new cases and the
+	// documents are one transaction (issues#8, #10): no row is seen
+	// without the counter that numbers it, and a save that fails leaves
+	// nothing to clean up.
+	if t, ok := s.cases.(togetherStore); ok && len(creates) > 0 {
+		var news []NewObject
+		var kept []write
+		for _, w := range creates {
+			if !st.cases[w.n].dropped {
+				news = append(news, NewObject{Name: caseName(w.n), Case: w.b})
+				kept = append(kept, w)
+			}
+		}
+		keyDocs := make([]db.KeyDoc, 0, len(docs))
+		for _, p := range docs {
+			keyDocs = append(keyDocs, db.KeyDoc{Key: p.key, Doc: p.b})
+		}
+		versions, next, err := t.SaveNew(ctx, news, keyDocs, st.version)
+		switch {
+		case err == nil:
+			for i, w := range kept {
+				w.l.version, w.l.was, w.l.created = versions[i], w.b, false
+			}
+			st.version = next
+			creates, docs = nil, nil
+			saved = true
+		case !errors.Is(err, errApart):
+			return err
+		}
+	}
+	for _, w := range creates {
+		if st.cases[w.n].dropped {
+			continue
+		}
+		v, err := s.cases.Save(ctx, caseName(w.n), CaseKey, w.b, "")
+		if err != nil {
+			return err
+		}
+		made = append(made, madeAt{w.n, v})
+		w.l.version, w.l.was = v, w.b
+	}
+	for _, p := range docs {
+		next, err := s.kv.SaveKey(ctx, p.key, p.b, st.version)
 		if err != nil {
 			return err
 		}
 		st.version = next
+		// Once the index that numbers them is saved, the cases made are
+		// kept, whatever fails after (issues#7).
+		if p.key == IndexKey {
+			saved = true
+		}
 	}
 	saved = true
 	for _, w := range creates {

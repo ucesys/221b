@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -202,9 +203,14 @@ type Trigger struct {
 	// What says it in words: "Every day at 02:00, Europe/Berlin", "Alert
 	// CrashLoopBackOff on shop/web-7f9 at 03:12", "Run now".
 	What string `json:"what"`
-	// SetBy is who set the job's trigger; By who pressed Run now.
-	SetBy string `json:"setBy,omitempty"`
-	By    string `json:"by,omitempty"`
+	// SetBy is who set the job's trigger; By who pressed Run now (or
+	// Rebuild now), by the label the records name them by, and BySubject
+	// by their sign-in subject: what Runs' Started by "Me" matches, kept
+	// since step 0058 (owner-5). It is not shown: a run before has only
+	// By.
+	SetBy     string `json:"setBy,omitempty"`
+	By        string `json:"by,omitempty"`
+	BySubject string `json:"bySubject,omitempty"`
 	// Slot is the scheduled time a scheduled run is for.
 	Slot time.Time `json:"slot,omitzero"`
 	// Event is the event's kind and its key, for an event's run.
@@ -397,6 +403,14 @@ type Run struct {
 	PickBy   string   `json:"pickBy,omitempty"`
 	PickWhy  string   `json:"pickWhy,omitempty"`
 	MovedUp  *MovedUp `json:"movedUp,omitempty"`
+	// ModelPickWhy is why Auto picked the model the run started on, when
+	// Auto picked the model; PickBy and PickWhy are its effort's only
+	// (jobs#3).
+	ModelPickWhy string `json:"modelPickWhy,omitempty"`
+	// ModelPickTier is the tier of that model on its provider then: the
+	// page says "Auto picked the standard model"; "" for none, or a run
+	// from before step 0059 (owner-6).
+	ModelPickTier string `json:"modelPickTier,omitempty"`
 }
 
 // MovedUp is a run's model moved up at one of its steps (AI-44): the step,
@@ -579,15 +593,19 @@ type Covered struct {
 // External is a job that runs elsewhere, on its own schedule, and is only
 // shown and driven from AIOps › Jobs: the backups to S3.
 type External struct {
-	// Where says where it is set: "Administration › Backup", with a link.
+	// Where says where the rest of it is set: "Administration › Backup",
+	// with a link.
 	Where string
 	Link  string
 	// State is how it stands now.
 	State func(ctx context.Context) (ExternalState, error)
 	// RunNow starts a run, which goes on in the background; Pause and
-	// resume turn its schedule off and on.
-	RunNow func(ctx context.Context, by Person) error
-	SetOn  func(ctx context.Context, on bool, by Person) error
+	// resume turn its schedule off and on. SetSchedule, when set, changes
+	// its schedule where it keeps it (the backups' settings, ADR-81), from
+	// the job's drawer (owner-2); only a SuperAdmin may.
+	RunNow      func(ctx context.Context, by Person) error
+	SetOn       func(ctx context.Context, on bool, by Person) error
+	SetSchedule func(ctx context.Context, sp schedule.Spec, by Person) error
 }
 
 // ExternalState is how an external job stands.
@@ -615,6 +633,10 @@ type Person struct {
 	Email   string
 	Name    string
 	From    string
+	// SuperAdmin says they are one, as the API found them: what a kind
+	// leaves to SuperAdmins (Kind.SuperAdmin) is refused to anyone else,
+	// the console itself included.
+	SuperAdmin bool
 }
 
 // Label is how the records name the person.
@@ -679,10 +701,35 @@ type Kind struct {
 	// Rebuild says a person may also start a run that redoes everything,
 	// Rebuild now (a Wiki sync, KN-29), beside Run now.
 	Rebuild bool
+	// WithoutAgent, when set, says in words what its runs do while its
+	// agent cannot answer (jobs#1, jobs#2): a kind whose runs do their
+	// work without it, asking it for a part only (a Wiki sync reads and
+	// indexes its source, and only drafting pages needs Mycroft) or never
+	// (the drift check). Run now and a start by hand are not refused
+	// then, and the job's row says this in place of AgentOff and
+	// Unusable. Rebuild now, which is all Mycroft's, still is.
+	WithoutAgent string
+	// SuperAdmin says what starts its runs is a SuperAdmin's (owner-44):
+	// turning it on, also after a pause, its schedule, its clusters and
+	// Run now, whoever else may edit jobs. Its runs do what only
+	// SuperAdmins may (Node facts reads nodes over SSH), and a job editor
+	// may be a Viewer (JB-04). Pausing it, and cancelling a run, stay a
+	// job editor's.
+	SuperAdmin bool
 	// ForReporters says what its agent answers reaches reporters (the
 	// report triage's summary and reply): ask_knowledge gives it no
 	// accepted exception (KN-32).
 	ForReporters bool
+}
+
+// mayStart refuses what Kind.SuperAdmin leaves to SuperAdmins, said as
+// what it is, with the kind's label ("turns %s on"); nil for another
+// kind, or a SuperAdmin.
+func (k Kind) mayStart(by Person, what string) error {
+	if !k.SuperAdmin || by.SuperAdmin {
+		return nil
+	}
+	return saidError{msg: fmt.Sprintf("Only a SuperAdmin "+what+". Those who may edit jobs may pause it.", k.Label), is: ErrDenied}
 }
 
 // AddMore says whether another job of the kind may be added beside its

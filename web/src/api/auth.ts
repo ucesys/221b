@@ -2,7 +2,8 @@
 // the server answers 401, and the browser goes to the sign-in page, which
 // brings the person back to the same page afterwards.
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import { forgetTabs } from '../lib/router'
 import type { Me } from './types'
 
 /**
@@ -16,8 +17,24 @@ export const BACKGROUND = { 'X-221B-Background': '1' } as const
 /** The headers of a JSON read, marked when the page makes it by itself. */
 export const jsonHeaders = (background = false): Record<string, string> => (background ? { Accept: 'application/json', ...BACKGROUND } : { Accept: 'application/json' })
 
+/**
+ * What this browser tab kept for the person signed in: the tabs as they
+ * left them, and drafts (sessionStorage). Gone at sign-out, and when the
+ * session has ended, since whoever signs in next may be someone else
+ * (web-lib-cut-27).
+ */
+function forgetSession(): void {
+  forgetTabs()
+  try {
+    window.sessionStorage.clear()
+  } catch {
+    // Nothing kept.
+  }
+}
+
 /** Sends the browser to the sign-in page, to come back here afterwards. */
 export function toSignIn(): void {
+  forgetSession()
   const here = window.location.pathname + window.location.search + window.location.hash
   window.location.assign('/signin?next=' + encodeURIComponent(here))
 }
@@ -81,6 +98,7 @@ export function useActivity(): void {
 
 /** Ends the session and goes to the sign-in page. */
 export async function signOut(): Promise<void> {
+  forgetSession()
   try {
     await fetch('/signout', { method: 'POST', headers: { Accept: 'application/json' } })
   } finally {
@@ -88,12 +106,37 @@ export async function signOut(): Promise<void> {
   }
 }
 
+let meRead = false
+const meReadListeners = new Set<() => void>()
+
+/**
+ * Whether who is signed in has been read, or could not be: with no one then,
+ * a page that needs it says so rather than going on loading (owner-54).
+ */
+export function useMeRead(): boolean {
+  return useSyncExternalStore(
+    (fn) => {
+      meReadListeners.add(fn)
+      return () => {
+        meReadListeners.delete(fn)
+      }
+    },
+    () => meRead,
+    () => false,
+  )
+}
+
+/** What a page that needs to know who is signed in says when it could not be read. */
+export const ME_UNREAD = 'Who is signed in could not be read. Reload the page to try again.'
+
 /** Who is signed in, fetched once per page load. */
 export function useMe(): Me | null {
   const [me, setMe] = useState<Me | null>(null)
   useEffect(() => {
     let gone = false
     void fetchMe().then((m) => {
+      meRead = true
+      for (const fn of meReadListeners) fn()
       if (!gone) setMe(m)
     })
     return () => {

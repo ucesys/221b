@@ -36,6 +36,8 @@
 // the same rule.
 import { useCallback, useContext, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { useAlerts } from '../../api/acks'
+import { Loading } from '../Loading'
+import { Paged } from '../Paged'
 import { actorFull, actorKind, actorName } from '../../api/actor'
 import { CallError } from '../../api/call'
 import {
@@ -521,7 +523,11 @@ function OneCase({ id, onClose, onChanged, onToast }: Props) {
       footer={c && c.mayChange ? <CaseFooter c={c} busy={busy} panel={panel} onPanel={setPanel} onKeep={() => void keep()} err={panel === '' ? actErr : ''} /> : undefined}
     >
       {err && <p className="tb-err">{err}</p>}
-      {!c && !err && <p className="tb-hint">Loading…</p>}
+      {!c && !err && (
+        <p className="tb-hint">
+          <Loading>Loading…</Loading>
+        </p>
+      )}
       {c && (
         <>
           {panel === 'close' && (
@@ -688,7 +694,10 @@ function AlertState({ alertKey }: { alertKey: string }) {
 /** The links to other cases: regression of, possible duplicate of, same as, duplicate of, related. */
 function Links({ c }: { c: Case }) {
   const related = c.related ?? []
-  if (!c.regressionOf && !c.possibleDuplicateOf && !c.sameAs && !c.duplicateOf && related.length === 0) return null
+  // What the section shows, each as below: a merged case's original is said under How it was closed, not here (web-api-cut-8).
+  const possible = c.status !== 'closed' ? c.possibleDuplicateOf : undefined
+  const duplicate = c.mergedInto ? undefined : c.duplicateOf
+  if (!c.regressionOf && !possible && !c.sameAs && !duplicate && related.length === 0) return null
   return (
     <Sec title="Other cases" testId="case-links">
       {c.regressionOf && (
@@ -696,9 +705,9 @@ function Links({ c }: { c: Case }) {
           A regression of <CaseLink id={c.regressionOf} />: that case was closed as fixed, and the problem is back.
         </span>
       )}
-      {c.possibleDuplicateOf && c.status !== 'closed' && (
+      {possible && (
         <span data-testid="case-possible-duplicate">
-          Possibly the same problem as <CaseLink id={c.possibleDuplicateOf} /> (same object, like title). If it is, close this one as its duplicate.
+          Possibly the same problem as <CaseLink id={possible} /> (same object, like title). If it is, close this one as its duplicate.
         </span>
       )}
       {c.sameAs && (
@@ -706,9 +715,9 @@ function Links({ c }: { c: Case }) {
           The same problem as <CaseLink id={c.sameAs} />, kept apart.
         </span>
       )}
-      {c.duplicateOf && !c.mergedInto && (
+      {duplicate && (
         <span data-testid="case-duplicate-of">
-          A duplicate of <CaseLink id={c.duplicateOf} />: follow that case.
+          A duplicate of <CaseLink id={duplicate} />: follow that case.
         </span>
       )}
       {related.length > 0 && (
@@ -740,7 +749,8 @@ function Signals({ c }: { c: Case }) {
             <span className="tb-sub">
               {' '}
               · {g.why || 'attached'}
-              {g.by ? ` · ${g.by}` : ''} · {fmtTs(g.at)}
+              {g.by ? ` · ${g.by}` : ''}
+              {g.at ? ` · ${fmtTs(g.at)}` : ''}
             </span>
           </li>
         ))}
@@ -752,15 +762,17 @@ function Signals({ c }: { c: Case }) {
 /** How the case was closed: its outcome, the explanation, and what it points to. */
 function Closed({ c }: { c: Case }) {
   if (c.status !== 'closed') return null
+  // A merge's explanation starts "Merged into C-13", which the line below says: only the reason after it is shown (web-api-cut-8).
+  const explanation = c.mergedInto ? (c.explanation ?? '').replace(new RegExp(`^Merged into ${c.mergedInto}(: )?`, 'i'), '').trim() : c.explanation
   return (
     <Sec title="How it was closed" testId="case-closed">
       <span>
         <strong data-testid="case-outcome">{c.outcome ? OUTCOMES[c.outcome] : 'Closed'}</strong>
         {c.closedAt ? <span className="tb-sub">{fmtTs(c.closedAt)}</span> : null}
       </span>
-      {c.explanation && (
+      {explanation && (
         <span style={{ whiteSpace: 'pre-wrap' }} data-testid="case-reason">
-          {c.explanation}
+          {explanation}
         </span>
       )}
       {c.mergedInto && (
@@ -1274,25 +1286,26 @@ function CaseBody({
       )}
 
       <Sec title="History">
-        <ol className="cs-msgs" data-testid="case-history">
-          {c.history
-            .slice()
-            .reverse()
-            .map((e, i) => (
-              <li key={i} className="cs-msg" data-kind="system" data-testid="case-history-entry">
-                <span className="cs-meta">
-                  {e.by ? (
-                    // Who did it, with what they are (CF-35).
-                    <span data-testid="case-history-by">{`${actorFull(e.by)} · `}</span>
-                  ) : (
-                    ''
-                  )}
-                  {fmtTs(e.at)}
-                </span>
-                <span className="cs-text">{e.what}</span>
-              </li>
-            ))}
-        </ol>
+        <Paged label="History" rows={c.history.slice().reverse()} pageKeys={null} own filters={c.id}>
+          {(entries) => (
+            <ol className="cs-msgs" data-testid="case-history">
+              {entries.map((e, i) => (
+                <li key={i} className="cs-msg" data-kind="system" data-testid="case-history-entry">
+                  <span className="cs-meta">
+                    {e.by ? (
+                      // Who did it, with what they are (CF-35).
+                      <span data-testid="case-history-by">{`${actorFull(e.by)} · `}</span>
+                    ) : (
+                      ''
+                    )}
+                    {fmtTs(e.at)}
+                  </span>
+                  <span className="cs-text">{e.what}</span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </Paged>
       </Sec>
     </>
   )
@@ -2024,11 +2037,14 @@ function KnownFields({ c, busy, onCancel, act, err, onDone }: FormProps) {
       <span className="rk-h" style={{ fontSize: 12 }}>
         Link an existing one
       </span>
-      {list === null && !loadErr && <span className="tb-hint">Loading…</span>}
-      {loadErr && <span className="tb-err">{loadErr}</span>}
-      {list !== null && others.length === 0 && <span className="tb-hint">No known issue is open.</span>}
+      {/* The list comes after the form: as high as its picker from the start (check-20). */}
+      {others.length === 0 && (
+        <span className={loadErr ? 'tb-err' : 'tb-hint'} style={{ display: 'flex', alignItems: 'center', minHeight: 34 }}>
+          {loadErr || (list === null ? <Loading>Loading…</Loading> : 'No known issue is open.')}
+        </span>
+      )}
       {others.length > 0 && (
-        <span style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+        <span style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', minHeight: 34 }}>
           <Select label="Known issue" value={pick} options={[['', 'Choose…'], ...others.map((k): [string, string] => [k.id, `${k.id}: ${k.title}`])]} onChange={setPick} testId="case-known-pick" width={320} />
           <button
             className="rk-btn"
@@ -2150,7 +2166,6 @@ function SkipValidationForm({ c, busy, onCancel, act, err, onDone }: FormProps) 
   )
 }
 
-/** Reopen: why, always. */
 /** Merge into case… (CF-119): the open case it goes into, the analysis's suggestion first, and why. */
 function MergeForm({ c, busy, onCancel, act, err, onDone }: FormProps) {
   const [into, setInto] = useState(c.mergeSuggestion?.id ?? '')
@@ -2190,6 +2205,7 @@ function MergeForm({ c, busy, onCancel, act, err, onDone }: FormProps) {
   )
 }
 
+/** Reopen: why, always. */
 function ReopenForm({ c, busy, onCancel, act, err, onDone }: FormProps) {
   const [reason, setReason] = useState('')
   return (

@@ -5,13 +5,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ucesys/221b/server/internal/audit"
+	"github.com/ucesys/221b/server/internal/backup"
+	"github.com/ucesys/221b/server/internal/db"
 	"github.com/ucesys/221b/server/internal/db/dbtest"
 	"github.com/ucesys/221b/server/internal/kv"
 )
@@ -61,6 +65,8 @@ type fakeExec struct {
 	applied []string
 	as      []string
 	fail    bool
+	// onApply, when set, runs as each action is applied.
+	onApply func()
 }
 
 func (f *fakeExec) Admin() bool { return false }
@@ -88,6 +94,9 @@ func (f *fakeExec) Apply(_ context.Context, c Card, i int, by Approver) (Result,
 	line, _ := c.Actions[i].Args["command"].(string)
 	f.applied = append(f.applied, line)
 	f.as = append(f.as, by.Name)
+	if f.onApply != nil {
+		f.onApply()
+	}
 	if f.fail {
 		return Result{Summary: "exit 1"}, errors.New("exit 1")
 	}
@@ -246,8 +255,8 @@ func TestAProposalIsDurableAndANewerOneReplacesIt(t *testing.T) {
 	}
 }
 
-// A card expires after 24 hours, or as soon as its alert resolves; the
-// expiry is in the audit log.
+// A card expires after 24 hours, or once its alert has stayed resolved
+// for alertSettle; the expiry is in the audit log.
 func TestACardExpiresAfter24HoursOrWhenItsAlertResolves(t *testing.T) {
 	ctx := context.Background()
 	w := newWorld(t)
@@ -258,8 +267,14 @@ func TestACardExpiresAfter24HoursOrWhenItsAlertResolves(t *testing.T) {
 	if c, _ := w.st.Get(ctx, first); c.State != Queued {
 		t.Fatalf("swept early: %+v", c)
 	}
-	// The alert resolves: both expire.
+	// The alert resolves: both expire once it has stayed resolved for
+	// alertSettle (cards#8).
 	w.fire("pod:shop/web-7f9", false)
+	w.st.Sweep(ctx)
+	if c, _ := w.st.Get(ctx, first); c.State != Queued {
+		t.Fatalf("expired at once: %+v", c)
+	}
+	w.clock.add(alertSettle)
 	w.st.Sweep(ctx)
 	for _, id := range []string{first, second} {
 		if c, _ := w.st.Get(ctx, id); c.State != Expired || !strings.Contains(c.Reason, "its alert resolved") {
@@ -313,7 +328,7 @@ func TestApprovalRechecksTheConditionAndTheTarget(t *testing.T) {
 		t.Fatalf("a resolved alert: %v %+v", err, c.Recheck)
 	}
 	w.fire("pod:shop/web-7f9", true)
-	if c, err = w.st.Recheck(ctx, id, Person{Key: "pat", Name: "Pat"}); err != nil || !c.Recheck.OK || len(c.Recheck.Checked) != 2 {
+	if c, err = w.st.Recheck(ctx, id, Approver{Person: Person{Key: "pat", Name: "Pat"}}, true); err != nil || !c.Recheck.OK || len(c.Recheck.Checked) != 2 {
 		t.Fatalf("recheck: %v %+v", err, c.Recheck)
 	}
 	if _, err := w.st.Approve(ctx, id, person("pat"), "looks right"); err != nil {
@@ -581,5 +596,303 @@ func TestAProposalKeepsTheJobThatMadeIt(t *testing.T) {
 	b, _ := json.Marshal(c.Source)
 	if !strings.Contains(string(b), `"job":"Nightly audit"`) {
 		t.Fatalf("JSON: %s", b)
+	}
+}
+
+// textOK says whether a card's text is what the database's text columns
+// take: valid UTF-8 with no NUL byte.
+func textOK(s string) bool { return utf8.ValidString(s) && !strings.Contains(s, "\x00") }
+
+// A proposal whose text holds a NUL byte or invalid UTF-8 (a chat's
+// question cut inside a character, a termination message with 0x00 in
+// the evidence) becomes a card, its text made valid; arguments with a NUL
+// byte, which is what runs, are refused (cards#9).
+func TestAProposalWithANULOrInvalidUTF8BecomesACard(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	p := restart("dev-1", "restart:\x00dev-1")
+	cut := "Перезапуск"[:3]
+	p.Title = "Restart \x00shop/web " + cut
+	p.Reasoning = strings.Repeat("why ", 499) + cut
+	p.Source.ID, p.Source.Label = "a\x001", "Alert \xff on shop"
+	p.Evidence[0].Kind, p.Evidence[0].Text, p.Evidence[0].Ref = "log\x00", "exit: \x00\x00 "+cut, "pod\xc3"
+	p.Actions[0].Impact = "2 pods \x00 replaced " + cut
+	id, err := w.st.Propose(ctx, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := w.st.Get(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{c.Title, c.Reasoning, c.Source.ID, c.Source.Label, c.DedupKey, c.Evidence[0].Kind, c.Evidence[0].Text, c.Evidence[0].Ref, c.Actions[0].Impact} {
+		if !textOK(s) {
+			t.Errorf("kept as %q", s)
+		}
+	}
+	if !strings.HasPrefix(c.Title, "Restart") || !strings.HasPrefix(c.Reasoning, "why why") {
+		t.Errorf("the text went: %q, %q", c.Title, c.Reasoning)
+	}
+	bad := restart("dev-1", "")
+	bad.Actions[0].Args["command"] = "kubectl rollout restart deployment web\x00 -n shop"
+	if _, err := w.st.Propose(ctx, bad); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("arguments with a NUL byte: %v", err)
+	}
+}
+
+// A card whose kind of action this console does not run (toolbox SSH
+// turned off since, a restored card) is refused cleanly on Approve and
+// Check again, never with a panic (cards#11).
+func TestACardThisConsoleCannotRunIsRefusedCleanly(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	w.fire("pod:shop/web-7f9", true)
+	id, err := w.st.Propose(ctx, restart("dev-1", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.st.Wait()
+	// The console restarts without that kind of action.
+	st := New(Options{Backend: w.backend, Now: w.clock.Now, Condition: func(context.Context, string, Condition) (bool, string, error) { return true, "", nil }})
+	c, err := st.Recheck(ctx, id, Approver{Person: Person{Key: "sam", Name: "Sam"}}, true)
+	if err != nil || c.Recheck == nil || c.Recheck.OK || !strings.Contains(c.Recheck.Why, `does not run "kubectl"`) {
+		t.Fatalf("Check again: %v %+v", err, c.Recheck)
+	}
+	admin := person("root")
+	admin.Admin = true
+	if _, err := st.Approve(ctx, id, admin, ""); !errors.Is(err, ErrStale) || !strings.Contains(err.Error(), "reject this card") {
+		t.Fatalf("Approve: %v", err)
+	}
+	if c, _ := st.Get(ctx, id); c.State != Queued {
+		t.Fatalf("it is %s", c.State)
+	}
+}
+
+// flakyChanges fails the edits of the changes while fail is above zero,
+// as a database that fails over does.
+type flakyChanges struct {
+	Changes
+	mu   sync.Mutex
+	fail int
+}
+
+func (f *flakyChanges) Edit(ctx context.Context, id string, edit func(*Card) error) (Card, error) {
+	f.mu.Lock()
+	if f.fail > 0 {
+		f.fail--
+		f.mu.Unlock()
+		return Card{}, db.ErrUnavailable
+	}
+	f.mu.Unlock()
+	return f.Changes.Edit(ctx, id, edit)
+}
+
+func (f *flakyChanges) failNext(n int) {
+	f.mu.Lock()
+	f.fail = n
+	f.mu.Unlock()
+}
+
+// When the save of what an approved card did fails, it is tried again
+// before anything is said of it; a save that never lands is said in the
+// audit log (cards#15).
+func TestApplysResultIsSavedAgainWhenTheDatabaseIsAway(t *testing.T) {
+	defer func(within, backoff time.Duration) { saveWithin, saveBackoff = within, backoff }(saveWithin, saveBackoff)
+	saveWithin, saveBackoff = 5*time.Second, time.Millisecond
+	ctx := context.Background()
+	w := newWorld(t)
+	w.fire("pod:shop/web-7f9", true)
+	flaky := &flakyChanges{Changes: w.st.changes}
+	w.st.changes = flaky
+	var heard []string
+	var mu sync.Mutex
+	w.st.OnChange(func(c Card) { mu.Lock(); heard = append(heard, c.State); mu.Unlock() })
+	w.exec.mu.Lock()
+	w.exec.onApply = func() { flaky.failNext(3) }
+	w.exec.mu.Unlock()
+	id, _ := w.st.Propose(ctx, restart("dev-1", ""))
+	if _, err := w.st.Approve(ctx, id, person("pat"), ""); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, w.st, id, Applied)
+	mu.Lock()
+	if heard[len(heard)-1] != Applied {
+		t.Errorf("heard %v", heard)
+	}
+	mu.Unlock()
+	if log := w.audit.String(); strings.Count(log, `"cards.apply"`) != 1 || strings.Contains(log, "could not be saved") {
+		t.Fatalf("audit: %s", log)
+	}
+	// One that never lands: the log says so.
+	saveWithin = 20 * time.Millisecond
+	w.exec.mu.Lock()
+	w.exec.onApply = func() { flaky.failNext(1 << 20) }
+	w.exec.mu.Unlock()
+	id2, _ := w.st.Propose(ctx, restart("dev-1", ""))
+	if _, err := w.st.Approve(ctx, id2, person("pat"), ""); err != nil {
+		t.Fatal(err)
+	}
+	w.st.Wait()
+	flaky.failNext(0)
+	waitState(t, w.st, id2, Approved)
+	if log := w.audit.String(); !strings.Contains(log, "the result could not be saved on the card") {
+		t.Fatalf("audit: %s", log)
+	}
+}
+
+// A stopping console drains the actions under way, for as long as it
+// may: an approved card's result is saved before the audit log and the
+// database close (cards#12).
+func TestAStoppingConsoleDrainsTheActionsUnderWay(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	w.fire("pod:shop/web-7f9", true)
+	release := make(chan struct{})
+	w.exec.mu.Lock()
+	w.exec.onApply = func() { <-release }
+	w.exec.mu.Unlock()
+	id, _ := w.st.Propose(ctx, restart("dev-1", ""))
+	if _, err := w.st.Approve(ctx, id, person("pat"), ""); err != nil {
+		t.Fatal(err)
+	}
+	short, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer cancel()
+	if w.st.Drain(short) {
+		t.Fatal("drained while an action ran")
+	}
+	go func() {
+		time.Sleep(10 * time.Millisecond)
+		close(release)
+	}()
+	if !w.st.Drain(ctx) {
+		t.Fatal("not drained")
+	}
+	if c, _ := w.st.Get(ctx, id); c.State != Applied {
+		t.Fatalf("after the drain: %s", c.State)
+	}
+}
+
+// A crash-looping pod reads as recovered while it runs between two
+// crashes: its card waits on while the alert comes back, and expires only
+// once it has stayed resolved, sweep after sweep, for alertSettle
+// (cards#8).
+func TestACardForACrashLoopingPodDoesNotExpireBetweenCrashes(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	w.fire("pod:shop/web-7f9", true)
+	id, _ := w.st.Propose(ctx, restart("dev-1", ""))
+	for i := 0; i < 30; i++ {
+		// Up for 40 seconds, then down again for 20: sweeps 30 seconds apart.
+		w.fire("pod:shop/web-7f9", i%2 == 0)
+		w.st.Sweep(ctx)
+		w.clock.add(30 * time.Second)
+	}
+	if c, _ := w.st.Get(ctx, id); c.State != Queued {
+		t.Fatalf("expired while it crash-loops: %s %s", c.State, c.Reason)
+	}
+	w.fire("pod:shop/web-7f9", false)
+	for i := 0; i <= int(alertSettle/(30*time.Second)); i++ {
+		w.st.Sweep(ctx)
+		w.clock.add(30 * time.Second)
+	}
+	if c, _ := w.st.Get(ctx, id); c.State != Expired || !strings.Contains(c.Reason, "its alert resolved") {
+		t.Fatalf("once it stays up: %s %s", c.State, c.Reason)
+	}
+}
+
+// A decided card says when it expired or was replaced as its history
+// says, though a case was linked or unlinked since (cards-cut-5).
+func TestDecidedTextKeepsTheTimeOfTheEnding(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	p := restart("dev-1", "")
+	p.Condition = Condition{}
+	id, _ := w.st.Propose(ctx, p)
+	w.clock.add(Lifetime)
+	w.st.Sweep(ctx)
+	at := w.clock.Now().UTC().Format("2006-01-02 15:04:05 UTC")
+	w.clock.add(time.Hour)
+	pat := Person{Key: "pat", Name: "Pat"}
+	if _, err := w.st.Link(ctx, id, "C-4", pat); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.st.Unlink(ctx, id, "C-4", pat); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := w.st.Get(ctx, id)
+	if got := DecidedText(c); got != "it expired at "+at {
+		t.Fatalf("%q, want it expired at %s", got, at)
+	}
+	// Replaced, the same.
+	a, _ := w.st.Propose(ctx, restart("dev-1", "same"))
+	w.exec.set("v2")
+	b, _ := w.st.Propose(ctx, restart("dev-1", "same"))
+	at = w.clock.Now().UTC().Format("2006-01-02 15:04:05 UTC")
+	w.clock.add(time.Hour)
+	if _, err := w.st.Link(ctx, a, "C-5", pat); err != nil {
+		t.Fatal(err)
+	}
+	c, _ = w.st.Get(ctx, a)
+	if got := DecidedText(c); got != "a newer proposed change, "+b+", replaced it at "+at {
+		t.Fatalf("%q", got)
+	}
+}
+
+// With as many changes waiting as may wait, a newer proposal for one of
+// them still replaces it: the count is of what waits once it has
+// (cards-cut-2). A proposal for something new is refused.
+func TestAFullInboxStillTakesANewerProposalForOneThatWaits(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	p := restart("dev-1", "")
+	p.Condition = Condition{}
+	for i := 0; i < MaxOpen; i++ {
+		p.DedupKey = fmt.Sprintf("key-%d", i)
+		if _, err := w.st.Propose(ctx, p); err != nil {
+			t.Fatalf("%d: %v", i, err)
+		}
+	}
+	w.st.Wait()
+	p.DedupKey = "new"
+	if _, err := w.st.Propose(ctx, p); !errors.Is(err, ErrFull) {
+		t.Fatalf("one more: %v", err)
+	}
+	w.exec.set("v2")
+	p.DedupKey = "key-7"
+	id, err := w.st.Propose(ctx, p)
+	if err != nil {
+		t.Fatalf("a newer one for key-7: %v", err)
+	}
+	if c, _ := w.st.Get(ctx, id); c.Replaces == "" {
+		t.Fatalf("it replaced nothing: %+v", c)
+	}
+	w.st.Wait()
+}
+
+// A restore keeps the newest decided changes, as many as are kept, and
+// says how many it restored of what it kept, and how many it left out
+// (cards-cut-1).
+func TestARestoreCountsTheChangesItKeeps(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	var b Backup
+	at := w.clock.Now().Add(-48 * time.Hour)
+	for i := 1; i <= keepFinished+10; i++ {
+		id := fmt.Sprintf("PC-%d", i)
+		b.Cards = append(b.Cards, Card{ID: id, Proposal: Proposal{Agent: "mycroft", Source: Source{Kind: SourceJob, Label: "Audit"}, Cluster: "dev-1", Title: "Change " + id,
+			Actions: []Action{{Kind: KindKubectl, Args: map[string]any{"command": "kubectl get ns"}}}, Condition: Condition{Kind: ConditionNone}},
+			State: Applied, Created: at.Add(time.Duration(i) * time.Minute), Updated: at.Add(time.Duration(i) * time.Minute), Needed: 1, Plans: []Plan{{Summary: "kubectl get ns", Fingerprint: "x"}}})
+	}
+	b.Next = keepFinished + 10
+	n, notes, err := w.st.Import(ctx, b, (&backup.Env{}).Open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, _ := w.st.loadCards(ctx)
+	if n != keepFinished || len(rec.Cards) != keepFinished || rec.Cards[0].ID != "PC-11" {
+		t.Fatalf("restored %d, kept %d from %s", n, len(rec.Cards), rec.Cards[0].ID)
+	}
+	if len(notes) != 1 || !strings.Contains(notes[0], "10 ") {
+		t.Fatalf("notes: %v", notes)
 	}
 }

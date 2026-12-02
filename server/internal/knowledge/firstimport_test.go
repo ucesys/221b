@@ -19,14 +19,18 @@ func (c fleetConsole) Fleets(context.Context, string) ([]ConsoleFleet, error) { 
 
 // Mycroft's first import (GS-11): a source just added is read at once,
 // and the hosts and groups of hosts it lists that the console lacks wait
-// as one card, the hosts with their labels and the groups as fleets of
-// those labels; what the console has is not proposed again, and nothing
-// carries a credential.
+// as one card: the hosts without the labels the document gives them, for
+// hosts have none, and the groups as fleets of their labels when those
+// select a Kubernetes node, which a host never is (owner-24). What the
+// console has is not proposed again, and nothing carries a credential.
 func TestTheFirstImportProposesTheInventory(t *testing.T) {
 	f := newFixture(t)
 	f.s.o.ReadNew = true
 	f.s.o.Console = fleetConsole{console: f.console, fleets: []ConsoleFleet{{Name: "Web servers", Members: []string{"web-1"}}}}
-	f.console.hosts = []ConsoleHost{{Cluster: "local", Name: "web-1", Address: "10.0.0.4", Kind: "host", Answering: true}}
+	f.console.hosts = []ConsoleHost{{Cluster: "local", Name: "web-1", Address: "10.0.0.4", Kind: "host", Answering: true},
+		{Cluster: "local", Name: "gpu-1", Address: "10.0.0.7", Kind: "node", Answering: true, Labels: map[string]string{"pool": "gpu"}},
+		// A host's labels select nothing, whatever the console is told.
+		{Cluster: "local", Name: "gpu-host", Address: "10.0.0.8", Kind: "host", Answering: true, Labels: map[string]string{"pool": "gpu"}}}
 	f.model.reply = func(text string) string {
 		var key string
 		if m := sourceTag.FindStringSubmatch(text); m != nil {
@@ -36,7 +40,7 @@ func TestTheFirstImportProposesTheInventory(t *testing.T) {
 			{"name":"backup-1","address":"10.0.1.1","labels":{"role":"backup","site":"frankfurt-2","bad key!":"x"},"source":%[1]q},
 			{"name":"backup-2","address":"10.0.1.2","labels":{"role":"backup"},"source":%[1]q},
 			{"name":"web-1","address":"10.0.0.4","labels":{"role":"web"},"source":%[1]q}],
-			"fleets":[{"name":"Backup servers","labels":{"role":"backup"},"source":%[1]q},{"name":"Web servers","labels":{"role":"web"},"source":%[1]q},{"name":"No labels","labels":{},"source":%[1]q}]}`, key)
+			"fleets":[{"name":"Backup servers","labels":{"role":"backup"},"source":%[1]q},{"name":"GPU pool","labels":{"pool":"gpu"},"source":%[1]q},{"name":"Web servers","labels":{"role":"web"},"source":%[1]q},{"name":"No labels","labels":{},"source":%[1]q}]}`, key)
 	}
 	f.space(t, map[string]string{"Server inventory": "<p>backup-1, backup-2 and web-1, with their roles.</p>"})
 	f.s.Wait()
@@ -55,17 +59,22 @@ func TestTheFirstImportProposesTheInventory(t *testing.T) {
 	if !slices.Equal(kinds, []string{"host.add", "host.add", "fleet.create"}) {
 		t.Fatalf("actions: %v", kinds)
 	}
-	labels, _ := p.Actions[0].Args["labels"].(map[string]string)
-	if p.Actions[0].Args["name"] != "backup-1" || labels["role"] != "backup" || labels["site"] != "frankfurt-2" || len(labels) != 2 {
-		t.Fatalf("the first host and its labels: %+v", p.Actions[0].Args)
+	for i, name := range []string{"backup-1", "backup-2"} {
+		a := p.Actions[i]
+		if _, has := a.Args["labels"]; a.Args["name"] != name || has || strings.Contains(a.Impact, "label") {
+			t.Fatalf("a host has no labels: %+v", a)
+		}
 	}
 	fl := p.Actions[2].Args
-	if fl["name"] != "Backup servers" || !slices.Equal(fl["labels"].([]string), []string{"role=backup"}) {
+	if fl["name"] != "GPU pool" || !slices.Equal(fl["labels"].([]string), []string{"pool=gpu"}) {
 		t.Fatalf("the fleet: %+v", fl)
 	}
-	// Its members count the hosts the same card adds (KN-30).
-	if !strings.Contains(p.Actions[2].Impact, "no node now; 2 with the hosts this card adds: backup-1, backup-2") {
+	// Its members are the nodes alone (KN-30); a group of hosts is no fleet of labels.
+	if !strings.Contains(p.Actions[2].Impact, "of the nodes labeled pool=gpu; 1 node now: gpu-1;") {
 		t.Fatalf("the fleet's members: %s", p.Actions[2].Impact)
+	}
+	if st, _ := f.s.Status(ctx); st.Last == nil || !slices.Contains(st.Last.NotProposed, "“Backup servers” in Server inventory: role=backup is on no node") {
+		t.Fatalf("the group of hosts is left out, and the report says why: %+v", st.Last)
 	}
 	b, _ := json.Marshal(p)
 	for _, never := range []string{"read-token-123456", "password", "hostKey"} {

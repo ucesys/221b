@@ -10,12 +10,12 @@ import { fetchApprovals, type Approvals } from '../../api/automation'
 import { CallError } from '../../api/call'
 import { fetchProposals, type Proposals } from '../../api/cards'
 import { fetchCases, type CasesView } from '../../api/casework'
-import { fetchDrafts, fetchPageRequests, type DraftRun, type PageRequest } from '../../api/knowledge'
+import { fetchDrafts, fetchFailedPages, fetchPageRequests, type DraftRun, type FailedPage, type PageRequest } from '../../api/knowledge'
 import { fetchSuggestions, type Suggestion } from '../../api/rules'
 import { INBOX_KINDS, knownPending, useIssueMe, useShared, type CasesAccess, type InboxKind } from '../../lib/cases'
 import { isAway, useDatabase } from '../../lib/database'
 import { useAllKnown } from './count'
-import { approvalRow, caseRow, draftRunRow, knownRow, pageRequestRow, pendingByKind, proposalRow, suggestionRow, type InboxCase, type InboxRow, type RowContext } from './inboxRows'
+import { approvalRow, caseRow, draftRunRow, failedPageRow, knownRow, pageRequestRow, pendingByKind, proposalRow, suggestionRow, type InboxCase, type InboxRow, type RowContext } from './inboxRows'
 
 /**
  * Who sees which kind (IN-02): cases to anyone with a case to work or
@@ -76,6 +76,13 @@ const loadApprovals = (background: boolean) => fetchApprovals(background).catch(
 type Knowledge = { runs: DraftRun[]; requests: PageRequest[] }
 const loadKnowledge = (all: boolean) => () =>
   Promise.all([fetchDrafts(all).then((r) => r.runs, quiet<DraftRun[]>([])), fetchPageRequests(all).then((r) => r.requests ?? [], quiet<PageRequest[]>([]))]).then(([runs, requests]): Knowledge => ({ runs, requests }))
+/**
+ * The page requests that failed (owner-38): read apart from the wiki's
+ * other rows, which only the console-wide roles see, since an Admin asks
+ * for pages too.
+ */
+export const INBOX_FAILED_PAGES = 'cases.inbox.failedPages'
+const loadFailedPages = () => fetchFailedPages().then((r) => r.failed ?? [], quiet<FailedPage[]>([]))
 export const INBOX_RULES = 'cases.inbox.rules'
 const loadSuggestions = (background: boolean) => fetchSuggestions(background).catch(quiet<{ suggestions: Suggestion[] }>({ suggestions: [] }))
 export const INBOX_KNOWLEDGE_OPEN = 'cases.inbox.knowledge.open'
@@ -101,6 +108,8 @@ export interface Inbox {
   proposals: Proposals | null
   approvals: Approvals | null
   knowledge: Knowledge | null
+  /** The page requests that failed, for an Admin or a SuperAdmin (owner-38). */
+  failedPages: FailedPage[] | null
   /** The suggested validation rules, for a SuperAdmin (CF-87). */
   suggestions: Suggestion[] | null
   /** Reads a kind again at once, after a change; every kind without one. */
@@ -124,6 +133,7 @@ export function useInbox(access: CasesAccess, all = false, fresh = false): Inbox
   const knowledgeOpen = useShared<Knowledge>(on('knowledge') && !all ? INBOX_KNOWLEDGE_OPEN : null, loadOpenKnowledge)
   const knowledgeAll = useShared<Knowledge>(on('knowledge') && all ? INBOX_KNOWLEDGE_ALL : null, loadAllKnowledge)
   const knowledge = all ? knowledgeAll : knowledgeOpen
+  const failedPages = useShared<FailedPage[]>(access.asksPages ? INBOX_FAILED_PAGES : null, loadFailedPages)
 
   const cv = cases.value
   const rows = useMemo(() => {
@@ -137,11 +147,12 @@ export function useInbox(access: CasesAccess, all = false, fresh = false): Inbox
     for (const k of knownPending(known.value ?? [], ctx.person)) out.push(knownRow(k, ctx))
     for (const r of knowledge.value?.runs ?? []) out.push(draftRunRow(r))
     for (const r of knowledge.value?.requests ?? []) out.push(pageRequestRow(r))
+    for (const r of failedPages.value ?? []) out.push(failedPageRow(r))
     for (const s of rules.value?.suggestions ?? []) out.push(suggestionRow(s))
     // Each row once: a source read again may overlap another's last answer.
     const seen = new Set<string>()
     return out.filter((r) => !seen.has(r.key) && !!seen.add(r.key))
-  }, [cv, proposals.value, approvals.value, known.value, knowledge.value, rules.value, im])
+  }, [cv, proposals.value, approvals.value, known.value, knowledge.value, failedPages.value, rules.value, im])
 
   const parts: [InboxKind, boolean, { value: unknown; error: string; away: boolean }][] = [
     ['case', on('case'), cases],
@@ -149,6 +160,7 @@ export function useInbox(access: CasesAccess, all = false, fresh = false): Inbox
     ['approval', on('approval'), approvals],
     ['known', on('known'), known],
     ['knowledge', on('knowledge'), knowledge],
+    ['knowledge', !!access.asksPages, failedPages],
     ['rule', on('rule'), rules],
   ]
   const live = parts.filter((p) => p[1])
@@ -162,7 +174,10 @@ export function useInbox(access: CasesAccess, all = false, fresh = false): Inbox
     if (!kind || kind === 'proposal') proposals.reload()
     if (!kind || kind === 'approval') approvals.reload()
     if (!kind || kind === 'known') known.reload()
-    if (!kind || kind === 'knowledge') knowledge.reload()
+    if (!kind || kind === 'knowledge') {
+      knowledge.reload()
+      failedPages.reload()
+    }
     if (!kind || kind === 'rule') rules.reload()
   }
   // The lists the top bar keeps are read every half minute: the page reads
@@ -191,6 +206,7 @@ export function useInbox(access: CasesAccess, all = false, fresh = false): Inbox
     proposals: proposals.value,
     approvals: approvals.value,
     knowledge: knowledge.value,
+    failedPages: failedPages.value,
     suggestions: rules.value?.suggestions ?? null,
     reload,
   }

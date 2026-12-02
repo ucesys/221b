@@ -35,6 +35,9 @@ describe('the item open in Cases (IB-11)', () => {
     expect(of('#/aiops/jobs/runs/run-9')).toEqual({ kind: 'run', id: 'run-9' })
     expect(of('#/aiops/jobs/auditor-daily')).toEqual({ kind: 'job', id: 'auditor-daily' })
     expect(of('#/aiops/jobs/runs')).toBeNull()
+    // web-lib-cut-31: the validation rules are under Jobs, and are no job.
+    expect(of('#/aiops/jobs/rules')).toBeNull()
+    expect(of('#/aiops/jobs/rules/crashloop-pods/check')).toEqual({ kind: 'rule', id: 'crashloop-pods' })
     expect(of('#/aiops/inbox')).toBeNull()
     expect(of('#/pods')).toBeNull()
   })

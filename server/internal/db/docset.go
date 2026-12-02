@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"sort"
 	"strconv"
 
 	"github.com/jackc/pgx/v5"
@@ -26,8 +25,7 @@ import (
 // it is known to be older. Writers of one set take turns.
 type DocSet struct {
 	DB *DB
-	// Name names the set: its counter, its lock, and the one-time copy
-	// of its documents.
+	// Name names the set: its counter and its lock.
 	Name string
 	// Members are the set's documents, by the key the service knows each by.
 	Members map[string]SetMember
@@ -38,6 +36,10 @@ type DocSet struct {
 type SetMember interface {
 	load(ctx context.Context, q Querier) ([]byte, bool, error)
 	save(ctx context.Context, tx pgx.Tx, doc []byte) error
+	// kept says whether the rows hold anything of the document itself:
+	// what a save compares with (old), not what a read builds from other
+	// rows too (the index's lines, read from the cases' rows).
+	kept(ctx context.Context, q Querier) (bool, error)
 }
 
 type member[T any] struct {
@@ -67,6 +69,15 @@ func (m member[T]) load(ctx context.Context, q Querier) ([]byte, bool, error) {
 	}
 	b, err := json.Marshal(doc)
 	return b, true, err
+}
+
+func (m member[T]) kept(ctx context.Context, q Querier) (bool, error) {
+	read := m.read
+	if m.old != nil {
+		read = m.old
+	}
+	_, found, err := read(ctx, q)
+	return found, err
 }
 
 // save changes the rows to hold doc; nil is nothing kept.
@@ -166,6 +177,43 @@ func (s *DocSet) SaveKey(ctx context.Context, key string, b []byte, version stri
 	return s.change(ctx, version, func(tx pgx.Tx) error { return m.save(ctx, tx, b) })
 }
 
+// KeyDoc is a document of a set, by its key, as JSON (nil: nothing kept).
+type KeyDoc struct {
+	Key string
+	Doc []byte
+}
+
+// SaveKeysWith writes several documents of the set, when the set is still
+// at version ("" whatever it is at), in one transaction with what with
+// writes in it first, and returns the set's new version; kv.ErrConflict,
+// with nothing written, when any document of the set was saved since. It
+// is for rows that must never be seen without the documents that count
+// them (a new case and the counter that numbers it: issues#8, #10).
+func (s *DocSet) SaveKeysWith(ctx context.Context, version string, docs []KeyDoc, with func(ctx context.Context, tx pgx.Tx) error) (string, error) {
+	for _, d := range docs {
+		if _, ok := s.Members[d.Key]; !ok {
+			return "", errors.New("the document set " + s.Name + " has no key " + d.Key)
+		}
+	}
+	return s.change(ctx, version, func(tx pgx.Tx) error {
+		if with != nil {
+			if err := with(ctx, tx); err != nil {
+				return err
+			}
+		}
+		for _, d := range docs {
+			b := d.Doc
+			if b == nil {
+				b = []byte("null")
+			}
+			if err := s.Members[d.Key].save(ctx, tx, b); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // DeleteKey removes every row of a document of the set.
 func (s *DocSet) DeleteKey(ctx context.Context, key string) error {
 	m, ok := s.Members[key]
@@ -174,54 +222,4 @@ func (s *DocSet) DeleteKey(ctx context.Context, key string) error {
 	}
 	_, err := s.change(ctx, "", func(tx pgx.Tx) error { return m.save(ctx, tx, nil) })
 	return err
-}
-
-// ImportID is the name the one-time copy of the set is recorded under.
-func (s *DocSet) ImportID() string { return "docset/" + s.Name }
-
-// Import copies the documents another backend kept under the set's keys,
-// once and together (DB-17), and says which it copied. Like a Doc with
-// ImportAs, a document the database already holds is left alone.
-func (s *DocSet) Import(ctx context.Context, from kv.Backend, source string) ([]string, error) {
-	keys := make([]string, 0, len(s.Members))
-	for key := range s.Members {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	var copied []string
-	_, err := s.DB.ImportOnce(ctx, s.ImportID(), source, func(ctx context.Context, tx pgx.Tx) (int, error) {
-		copied = nil
-		for _, key := range keys {
-			b, _, err := from.LoadKey(ctx, key)
-			if errors.Is(err, kv.ErrNotFound) {
-				continue
-			}
-			if err != nil {
-				return 0, err
-			}
-			if !json.Valid(b) {
-				// What cannot be read was not readable before either.
-				continue
-			}
-			if _, held, err := s.Members[key].load(ctx, tx); err != nil {
-				return 0, err
-			} else if held {
-				continue
-			}
-			if err := s.Members[key].save(ctx, tx, b); err != nil {
-				return 0, err
-			}
-			copied = append(copied, key)
-		}
-		if len(copied) > 0 {
-			if _, err := SaveScope(ctx, tx, s.scope(), []byte("{}"), AnyVersion, ""); err != nil {
-				return 0, err
-			}
-		}
-		return len(copied), nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return copied, nil
 }

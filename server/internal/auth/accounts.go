@@ -82,8 +82,10 @@ type Account struct {
 	Created      time.Time  `json:"created"`
 	LastSignIn   time.Time  `json:"lastSignIn,omitzero"`
 	// Installer marks the account the first-run page created: whoever
-	// installed the console, asked to star 221B on GitHub as the
-	// SuperAdmins the values name are (CU-21). Only Setup sets it.
+	// installed the console, whom 0.13.2 asked to star 221B on GitHub as
+	// it asked the SuperAdmins the values name (CU-21). Since 0.14.0 every
+	// SuperAdmin is asked and nothing reads it; Setup still sets it, so
+	// that a rollback to 0.13.2 still asks that account.
 	Installer bool `json:"installer,omitempty"`
 	// Managed accounts come from the deployment's values, and are never
 	// changed or kept here.

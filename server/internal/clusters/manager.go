@@ -22,6 +22,7 @@ import (
 	"github.com/ucesys/221b/server/internal/db"
 	"github.com/ucesys/221b/server/internal/kube"
 	"github.com/ucesys/221b/server/internal/live"
+	"github.com/ucesys/221b/server/internal/nodes"
 )
 
 // LocalID is the connection of the cluster the console runs in, or was
@@ -67,6 +68,9 @@ type Options struct {
 	// Activity says whether this replica reads the clusters (ADR-70); nil
 	// reads always.
 	Activity Activity
+	// ReadTimeout bounds each read of the store a sync makes while it
+	// holds the lock every edit takes; 0 is 10 seconds.
+	ReadTimeout time.Duration
 }
 
 // Manager keeps every connection running: the local one the server was
@@ -86,11 +90,19 @@ type Manager struct {
 	seen   map[string]string
 	// syncErr is the last sync error said in the log, to say it once.
 	syncErr string
+	// localRead says the local cluster's saved spec was read (or the store
+	// said there is none): until then it stands under the installation's
+	// name and environment, and is not edited (ErrLocalUnread).
+	localRead bool
 	// soon asks Run for a sync before its next tick (SyncSoon).
 	soon chan struct{}
 	// settings are the shared settings every store follows.
 	settingsRefresh time.Duration
 	settingsRaw     []byte
+	// hosts are each cluster's hosts outside Kubernetes (Phase 12), as
+	// last given: a connection started again has them at once, not at
+	// the next read of them.
+	hosts map[string][]nodes.Row
 }
 
 // New makes a manager over a store.
@@ -103,6 +115,9 @@ func New(store Store, o Options) *Manager {
 	}
 	if o.Refresh <= 0 {
 		o.Refresh = 3 * time.Second
+	}
+	if o.ReadTimeout <= 0 {
+		o.ReadTimeout = 10 * time.Second
 	}
 	m := &Manager{store: store, opts: o, log: o.Logger, instances: map[string]*Instance{}, seen: map[string]string{}, ctx: context.Background(), soon: make(chan struct{}, 1)}
 	if o.Activity != nil {
@@ -148,11 +163,15 @@ func (m *Manager) SetLocal(ctx context.Context, spec Spec, cluster Client, store
 	// up, the database is away) is not fatal: the local cluster never
 	// needs it, the installation's name stands, and Sync takes the saved
 	// one when the store answers.
+	read := true
 	if saved, _, err := m.store.Get(ctx, LocalID); err == nil {
 		spec.Name, spec.Env, spec.Description, spec.Added, spec.Updated = saved.Name, saved.Env, saved.Description, saved.Added, saved.Updated
-		spec.Tested = saved.Tested
+		// The version too: an edit of the local cluster is held to the
+		// one it read, as any other connection's (DB-92).
+		spec.Tested, spec.RowVersion = saved.Tested, saved.RowVersion
 	} else if !errors.Is(err, ErrNotFound) {
-		m.log.Warn("the local connection's saved name could not be read; using the installation's", "err", err)
+		read = false
+		m.log.Warn("the local connection's saved name could not be read; using the installation's until it can, and refusing its edits", "err", err)
 	}
 	if spec.Added.IsZero() {
 		spec.Added = m.opts.Now().UTC()
@@ -165,6 +184,7 @@ func (m *Manager) SetLocal(ctx context.Context, spec Spec, cluster Client, store
 		inst.reading = newReading(ctx, r, store, m.opts.Activity)
 	}
 	m.instances[LocalID] = inst
+	m.localRead = read
 	raw, refresh := m.settingsRaw, m.settingsRefresh
 	m.mu.Unlock()
 	if raw != nil && store != nil {
@@ -227,29 +247,52 @@ func (m *Manager) load(ctx context.Context) error {
 // used (a format this console does not know) is said once and left until
 // it changes.
 func (m *Manager) Sync(ctx context.Context) error {
-	revs, err := m.store.Revisions(ctx)
+	rctx, cancel := context.WithTimeout(ctx, m.opts.ReadTimeout)
+	revs, err := m.store.Revisions(rctx)
+	cancel()
 	if err != nil {
+		m.syncLocal(ctx)
 		return err
 	}
 	m.syncMu.Lock()
 	defer m.syncMu.Unlock()
+	if _, saved := revs[LocalID]; !saved {
+		m.mu.Lock()
+		m.localRead = true
+		m.mu.Unlock()
+	}
 	var notAsked []error
-	for id, rev := range revs {
+	// In order of id, so that what could not be read is said the same way
+	// at every sync, and said once (Run).
+	ids := make([]string, 0, len(revs))
+	for id := range revs {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		rev := revs[id]
 		if m.seen[id] == rev {
 			continue
 		}
-		spec, cred, err := m.store.Get(ctx, id)
+		// Each read is bounded: the lock it holds is every edit's.
+		gctx, cancel := context.WithTimeout(ctx, m.opts.ReadTimeout)
+		spec, cred, err := m.store.Get(gctx, id)
+		cancel()
 		if errors.Is(err, ErrNotFound) {
 			continue
 		}
-		if err != nil && NotAsked(err) {
+		if err != nil && !errors.Is(err, ErrUnreadable) {
 			// Not marked as seen: marked, the connection would stay as it
-			// is here, or not start at all, until someone changed it.
+			// is here, or not start at all, until someone changed it. Only
+			// a record the store holds and this console cannot read is
+			// left until it changes: every other error (the store away, a
+			// statement timeout, a lock not granted, a Secret's 403 between
+			// the list and the get) may be answered otherwise in a moment.
 			notAsked = append(notAsked, fmt.Errorf("the connection %s could not be read: %w", id, err))
 			continue
 		}
 		// Applied or not, this revision is not read again: an unreadable
-		// one is said once, not every few seconds.
+		// record is said once, not every few seconds.
 		m.seen[id] = rev
 		if err != nil {
 			m.log.Warn("connection not loaded", "cluster", id, "err", err)
@@ -265,6 +308,11 @@ func (m *Manager) Sync(ctx context.Context) error {
 		switch {
 		case inst == nil:
 			m.start(spec, cred)
+		case spec.Unsettled != "" && inst.Cluster != nil:
+			// A save that did not finish (or has not yet): the connection
+			// keeps running with the server and credential it has, which go
+			// together, until the row and its Secret do again.
+			m.log.Warn("connection left running as it was: its saved server and credential do not go together", "cluster", id, "why", spec.Unsettled)
 		case inst.conn != connKey(spec, cred):
 			m.log.Info("connection changed elsewhere; restarting it", "cluster", id)
 			m.start(spec, cred)
@@ -303,8 +351,8 @@ func (m *Manager) Sync(ctx context.Context) error {
 // NotAsked says whether err is a store that could not be asked, rather
 // than a store that answered with something this console cannot use: the
 // database away (db.ErrUnavailable), a time that ran out, or the API
-// server not reached, overloaded or failing. What could not be asked is
-// asked again; what was answered is not, until it changes.
+// server not reached, overloaded or failing. Sync reads again whatever is
+// not ErrUnreadable, these among them.
 func NotAsked(err error) bool {
 	if err == nil {
 		return false
@@ -333,6 +381,29 @@ func (m *Manager) SyncSoon() {
 	}
 }
 
+// syncLocal reads the local cluster's saved spec alone, when the list
+// of every connection could not be read: its row needs no Secret, so a
+// Secrets API that fails does not keep the installation's name and
+// environment standing in for the saved ones.
+func (m *Manager) syncLocal(ctx context.Context) {
+	m.syncMu.Lock()
+	defer m.syncMu.Unlock()
+	if _, ok := m.Get(LocalID); !ok {
+		return
+	}
+	gctx, cancel := context.WithTimeout(ctx, m.opts.ReadTimeout)
+	defer cancel()
+	saved, _, err := m.store.Get(gctx, LocalID)
+	switch {
+	case err == nil:
+		m.applyLocal(saved)
+	case errors.Is(err, ErrNotFound):
+		m.mu.Lock()
+		m.localRead = true
+		m.mu.Unlock()
+	}
+}
+
 // applyLocal takes the local cluster's saved name, environment and
 // description; its server, credentials and mode are the installation's.
 func (m *Manager) applyLocal(saved Spec) {
@@ -342,8 +413,10 @@ func (m *Manager) applyLocal(saved Spec) {
 	if inst == nil {
 		return
 	}
+	m.localRead = true
 	spec := inst.Spec
 	spec.Name, spec.Env, spec.Description, spec.Added, spec.Updated = saved.Name, saved.Env, saved.Description, saved.Added, saved.Updated
+	spec.RowVersion = saved.RowVersion
 	inst.Spec = spec
 	if saved.Tested != nil {
 		inst.tested = saved.Tested
@@ -399,6 +472,12 @@ func (m *Manager) start(spec Spec, cred Credential) *Instance {
 		old.cancel()
 	}
 	inst := &Instance{Spec: spec, conn: connKey(spec, cred), tested: spec.Tested}
+	if spec.Unsettled != "" {
+		inst.startErr = spec.Unsettled
+		m.instances[spec.ID] = inst
+		m.log.Warn("connection cannot start", "cluster", spec.ID, "err", spec.Unsettled)
+		return inst
+	}
 	if cred.HasPlaceholder() {
 		inst.startErr = "Its credential is not in the backup it was restored from: edit the connection and paste it again."
 		m.instances[spec.ID] = inst
@@ -431,6 +510,9 @@ func (m *Manager) start(spec Spec, cred Credential) *Instance {
 	if m.settingsRaw != nil {
 		store.SetSettings(m.settingsRefresh, m.settingsRaw)
 	}
+	if rows, ok := m.hosts[spec.ID]; ok {
+		store.SetHosts(rows)
+	}
 	cluster.OnChange(store.Notify)
 	ctx, cancel := context.WithCancel(m.ctx)
 	inst.Cluster, inst.Store, inst.cancel = cluster, store, cancel
@@ -454,6 +536,24 @@ func (m *Manager) SetSettings(refresh time.Duration, raw []byte) {
 	m.mu.Unlock()
 	for _, s := range stores {
 		s.SetSettings(refresh, raw)
+	}
+}
+
+// SetHosts gives a cluster's hosts outside Kubernetes (Phase 12) to its
+// store, now and whenever the connection starts again.
+func (m *Manager) SetHosts(id string, rows []nodes.Row) {
+	m.mu.Lock()
+	if m.hosts == nil {
+		m.hosts = map[string][]nodes.Row{}
+	}
+	m.hosts[id] = rows
+	var st *live.Store
+	if inst := m.instances[id]; inst != nil {
+		st = inst.Store
+	}
+	m.mu.Unlock()
+	if st != nil {
+		st.SetHosts(rows)
 	}
 }
 
@@ -505,8 +605,9 @@ func (m *Manager) summarize(inst *Instance) Summary {
 	} else {
 		info := inst.Cluster.Info()
 		s.State, s.Message, s.Since, s.Version, s.Synced = info.State, info.Message, info.Since, info.Version, info.Synced
-		// Synced once the rows are in the store: the cluster says so a
-		// moment before, and a snapshot read then would be empty.
+		// Synced once the nodes, pods and namespaces are in the store: the
+		// cluster says so a moment before, and a snapshot read then would
+		// be empty. Other kinds may still be listed (Store.Complete).
 		if inst.Store != nil {
 			s.Synced = s.Synced && inst.Store.Synced()
 		}
@@ -579,7 +680,10 @@ func (m *Manager) nameTaken(name, except string) bool {
 }
 
 // prepare validates a draft and inspects its credential, returning the
-// spec to save and the credential (nil when the saved one is kept).
+// spec to save and the credential: nil when the saved one is kept as it
+// is, so a save leaves the Secret alone (every key in it, and a token
+// replaced by hand meanwhile); the credential to connect with is then
+// origCred (connectsWith).
 func (m *Manager) prepare(d Draft, orig *Spec, origCred Credential) (Spec, *Credential, error) {
 	spec := d.Spec
 	spec.RowVersion = d.EditVersion
@@ -627,7 +731,13 @@ func (m *Manager) prepare(d Draft, orig *Spec, origCred Credential) (Spec, *Cred
 	// changed; otherwise the saved one, which must exist.
 	given := !d.Credential.Empty()
 	methodChanged := orig == nil || orig.Auth != spec.Auth
+	// A context alone is no credential: the kubeconfig it is of is
+	// pasted with it, so the edit is never saved with the context dropped.
+	if name := strings.TrimSpace(d.Credential.Context); !given && !methodChanged && spec.Auth == AuthKubeconfig && name != "" && name != origCred.Context && name != orig.Cred.Context {
+		return Spec{}, nil, invalid("context", "Paste the kubeconfig again to sign in with another of its contexts.")
+	}
 	var cred *Credential
+	kept := false
 	switch {
 	case given || methodChanged:
 		if !given {
@@ -648,22 +758,39 @@ func (m *Manager) prepare(d Draft, orig *Spec, origCred Credential) (Spec, *Cred
 		if spec.Auth == AuthKubeconfig && strings.TrimSpace(c.Context) == "" {
 			c.Context = check.Info.Context
 		}
-		// The CA travels with the credential in the Secret.
+		// The CA travels with the credential in the Secret: the one pasted,
+		// else a kubeconfig's own (one pasted again after the cluster's CA
+		// was rotated brings the new CA), else the saved one.
 		c.CAPEM = strings.TrimSpace(d.Credential.CAPEM)
-		if c.CAPEM == "" && orig != nil && orig.CA == CAPEM && spec.CA == CAPEM {
-			c.CAPEM = origCred.CAPEM
-		}
 		if c.CAPEM == "" && spec.Auth == AuthKubeconfig && spec.CA == CAPEM {
 			c.CAPEM = kubeconfigCA(c.Kubeconfig, c.Context)
 		}
+		if c.CAPEM == "" && orig != nil && orig.CA == CAPEM && spec.CA == CAPEM {
+			c.CAPEM = origCred.CAPEM
+		}
 		cred = &c
 	default:
+		// The saved credential is the saved server's alone: a draft that
+		// names another server (scheme, host or port) gives it again, so
+		// that neither a test nor a save sends it anywhere else (as the
+		// email settings keep their password, EM-01).
+		if orig.Unsettled != "" {
+			return Spec{}, nil, invalid(credField(spec.Auth), orig.Unsettled)
+		}
+		// No server given, where a kubeconfig may give it: the saved one,
+		// which came from it.
+		if spec.Server == "" {
+			spec.Server = orig.Server
+		}
+		if spec.Server != "" && serverOrigin(spec.Server) != serverOrigin(orig.Server) {
+			return Spec{}, nil, invalid(credField(spec.Auth), fmt.Sprintf("Give the credentials again for the new API server: the saved ones are kept for %s alone.", orig.Server))
+		}
 		c := origCred
 		// A CA pasted alone replaces the saved one.
 		if pem := strings.TrimSpace(d.Credential.CAPEM); pem != "" {
 			c.CAPEM = pem
 		}
-		cred = &c
+		cred, kept = &c, true
 		spec.Cred = orig.Cred
 	}
 	// The CA certificate, when pasted anew or lifted from a kubeconfig.
@@ -682,7 +809,20 @@ func (m *Manager) prepare(d Draft, orig *Spec, origCred Credential) (Spec, *Cred
 			cred.CAPEM = ""
 		}
 	}
+	// The saved credential, unchanged by the edit, is not written again.
+	if kept && *cred == origCred {
+		cred = nil
+	}
 	return spec, cred, nil
+}
+
+// connectsWith is the credential a prepared edit connects with: the one it
+// gives, else the saved one.
+func connectsWith(cred *Credential, saved Credential) Credential {
+	if cred != nil {
+		return *cred
+	}
+	return saved
 }
 
 // kubeconfigCA lifts the CA certificate of a kubeconfig's context.
@@ -768,8 +908,33 @@ func (m *Manager) Restore(ctx context.Context, spec Spec, cred Credential) (Summ
 	if _, ok := m.Get(spec.ID); ok {
 		return Summary{}, invalid("id", fmt.Sprintf("A connection “%s” is here already, with its own credential.", spec.ID))
 	}
+	// Trimmed and read as an edit is (prepare): a backup is input too.
+	spec.Name = strings.TrimSpace(spec.Name)
+	spec.Description = strings.TrimSpace(spec.Description)
+	spec.Server = strings.TrimSpace(spec.Server)
 	if err := ValidateSpec(spec); err != nil {
 		return Summary{}, err
+	}
+	// The credential is read as when it was saved: a kubeconfig that signs
+	// in through a plugin, refers to files or acts as another user, or a
+	// token that is none, is refused; one that has expired since is
+	// restored, and shows as expired. A placeholder is pasted again later.
+	if !cred.HasPlaceholder() {
+		when := spec.Cred.Set
+		if when.IsZero() {
+			when = m.opts.Now().UTC()
+		}
+		check, server, err := CheckCredential(spec.Auth, cred, spec.Server, when)
+		if err != nil {
+			return Summary{}, err
+		}
+		spec.Server = server
+		if spec.Auth == AuthKubeconfig && strings.TrimSpace(cred.Context) == "" {
+			cred.Context = check.Info.Context
+		}
+	}
+	if _, err := ServerURL(spec.Server); err != nil {
+		return Summary{}, invalid("server", err.Error())
 	}
 	if m.nameTaken(spec.Name, "") {
 		return Summary{}, invalid("name", fmt.Sprintf("Another cluster is already called “%s”.", spec.Name))
@@ -826,10 +991,18 @@ func (m *Manager) Update(ctx context.Context, id string, d Draft) (Summary, erro
 	// keeps it.
 	spec.Tested = orig.Tested
 	if spec.Local {
+		m.mu.RLock()
+		read := m.localRead
+		m.mu.RUnlock()
+		if !read {
+			return Summary{}, ErrLocalUnread
+		}
 		if err := m.store.Save(ctx, spec, nil); err != nil {
 			return Summary{}, err
 		}
-		saved()
+		// The version saved at, also the first time, when nothing was
+		// saved for the local cluster before (DB-92).
+		m.readVersion(ctx, &spec)
 		m.mu.Lock()
 		inst := m.instances[LocalID]
 		inst.Spec = spec
@@ -840,9 +1013,10 @@ func (m *Manager) Update(ctx context.Context, id string, d Draft) (Summary, erro
 		return Summary{}, err
 	}
 	saved()
-	changed := orig.Server != spec.Server || orig.CA != spec.CA || orig.Auth != spec.Auth || !d.Credential.Empty() || d.Credential.CAPEM != ""
+	use := connectsWith(cred, origCred)
+	changed := orig.Server != spec.Server || orig.CA != spec.CA || orig.Auth != spec.Auth || cred != nil
 	if changed {
-		return m.summaryOf(m.start(spec, *cred)), nil
+		return m.summaryOf(m.start(spec, use)), nil
 	}
 	m.mu.Lock()
 	inst := m.instances[id]
@@ -851,25 +1025,30 @@ func (m *Manager) Update(ctx context.Context, id string, d Draft) (Summary, erro
 	}
 	m.mu.Unlock()
 	if inst == nil {
-		return m.summaryOf(m.start(spec, *cred)), nil
+		return m.summaryOf(m.start(spec, use)), nil
 	}
 	return m.summaryOf(inst), nil
 }
 
 // getSpec reads a connection from the store, or the local one from memory.
 func (m *Manager) getSpec(ctx context.Context, id string) (Spec, Credential, error) {
+	// The spec is read under the lock Update and Sync write it under.
 	m.mu.RLock()
 	inst, ok := m.instances[id]
+	var running Spec
+	if ok {
+		running = inst.Spec
+	}
 	m.mu.RUnlock()
 	if !ok {
 		return Spec{}, Credential{}, ErrNotFound
 	}
-	if inst.Spec.Local {
-		return inst.Spec, Credential{}, nil
+	if running.Local {
+		return running, Credential{}, nil
 	}
 	spec, cred, err := m.store.Get(ctx, id)
 	if errors.Is(err, ErrNotFound) {
-		return inst.Spec, Credential{}, nil
+		return running, Credential{}, nil
 	}
 	return spec, cred, err
 }
@@ -899,6 +1078,10 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 		delete(m.instances, id)
 	}
 	m.mu.Unlock()
+	// Not seen any more: made again soon, the connection is one this
+	// replica has just added, which a list taken before its save misses
+	// and Sync leaves running.
+	delete(m.seen, id)
 	if inst.cancel != nil {
 		inst.cancel()
 	}
@@ -925,7 +1108,7 @@ func (m *Manager) TestDraft(ctx context.Context, id string, d Draft) (TestResult
 	if err != nil {
 		return TestResult{}, err
 	}
-	return Test(ctx, spec, *cred, TestOptions{SecretsRead: m.opts.SecretsRead, Now: m.opts.Now}), nil
+	return Test(ctx, spec, connectsWith(cred, origCred), TestOptions{SecretsRead: m.opts.SecretsRead, Now: m.opts.Now}), nil
 }
 
 // TestSaved tests a saved connection and keeps the result for its page,
@@ -946,14 +1129,28 @@ func (m *Manager) TestSaved(ctx context.Context, id, by string) (TestResult, err
 	} else {
 		r = Test(ctx, spec, cred, TestOptions{SecretsRead: m.opts.SecretsRead, Now: m.opts.Now})
 	}
-	kept := &LastTest{Result: r, At: m.opts.Now().UTC(), By: by}
+	// Kept with the connection the test went to, and only while it is
+	// still that one: removed and made again, re-pointed or given another
+	// credential while the test ran, it is not the new one's (DB-64).
+	tested := spec
+	kept := &LastTest{Result: r, At: m.opts.Now().UTC(), By: by, of: &tested}
+	// The server is said to whoever ran it and to the audit; the kept
+	// test is the connection's, whose server the page shows.
+	kept.Result.Server = ""
 	if k, ok := m.store.(TestKeeper); ok {
-		if err := k.SaveTest(ctx, id, *kept); err != nil && !errors.Is(err, ErrNotFound) {
+		err := k.SaveTest(ctx, id, *kept)
+		switch {
+		case errors.Is(err, ErrConflict):
+			m.log.Info("the connection changed while it was tested; the test is not kept as its last", "cluster", id)
+			return r, nil
+		case err != nil && !errors.Is(err, ErrNotFound):
 			m.log.Warn("the connection's test could not be kept; it is shown by this replica until it restarts", "cluster", id, "err", err)
 		}
 	}
+	kept.of = nil
+	key := connKey(spec, cred)
 	m.mu.Lock()
-	if inst := m.instances[id]; inst != nil {
+	if inst := m.instances[id]; inst != nil && (spec.Local || inst.conn == key && sameConnection(spec, inst.Spec)) {
 		inst.tested = kept
 	}
 	m.mu.Unlock()
@@ -964,15 +1161,19 @@ func (m *Manager) TestSaved(ctx context.Context, id, by string) (TestResult, err
 func (m *Manager) testLocal(ctx context.Context, id string) (TestResult, error) {
 	m.mu.RLock()
 	inst := m.instances[id]
+	var spec Spec
+	var cluster Client
+	if inst != nil {
+		spec, cluster = inst.Spec, inst.Cluster
+	}
 	m.mu.RUnlock()
-	if inst == nil || inst.Cluster == nil {
+	if cluster == nil {
 		return TestResult{}, ErrNotFound
 	}
-	cfg := inst.Cluster.RestConfig()
+	cfg := cluster.RestConfig()
 	if cfg == nil {
 		return TestResult{}, errors.New("the local connection has no configuration to test")
 	}
-	spec := inst.Spec
 	spec.Server = cfg.Host
 	spec.Auth = AuthNone
 	spec.CA = CASkip
@@ -1005,11 +1206,13 @@ func (m *Manager) Stop() {
 	}
 }
 
-// Fingerprint is what a running connection connects to and with (the
-// server, how its certificate is checked, the credential), or "" for the
-// local cluster and a connection not running: the role check keeps its
+// Fingerprint is what a connection connects to and with (the server, how
+// its certificate is checked, the credential): the role check keeps its
 // verdict with it, so a connection re-pointed at another cluster is
-// compared again (RB-36).
+// compared again (RB-36). It is "" for the local cluster, whose
+// connection is the installation's, and for an id with no connection; a
+// connection that failed to start has its fingerprint, and no client to
+// read roles through. Read with the client, use Conn.
 func (m *Manager) Fingerprint(id string) string {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -1017,6 +1220,30 @@ func (m *Manager) Fingerprint(id string) string {
 		return inst.conn
 	}
 	return ""
+}
+
+// Conn is a connection as one read: its store and cluster (nil ones when
+// it could not start), the spec they run with, its name, environment and
+// mode among it, and the fingerprint of what they connect with.
+type Conn struct {
+	Spec        Spec
+	Store       *live.Store
+	Cluster     Client
+	Fingerprint string
+}
+
+// Conn returns a connection, all of it from one instance under one lock:
+// a verdict read through the cluster is kept with its fingerprint, and a
+// change is decided by it and by the mode, so none of them pairs with a
+// connection re-pointed in between (RB-36, owner-35).
+func (m *Manager) Conn(id string) (Conn, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	inst, ok := m.instances[id]
+	if !ok {
+		return Conn{}, false
+	}
+	return Conn{Spec: inst.Spec, Store: inst.Store, Cluster: inst.Cluster, Fingerprint: inst.conn}, true
 }
 
 // Lookup returns a connection's store and cluster for the API; nil ones

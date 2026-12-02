@@ -461,15 +461,20 @@ func (s *Service) CasesText(ctx context.Context, ids []string) string {
 // endTrouble ends a case's troubleshooting once it is closed (CF-47,
 // CF-48): its conversation is deleted, in its object and in Sherlock's
 // memory, and its log keeps only the changes that finished done. A case
-// still open, or one already settled, changes nothing.
+// still open, or one already settled, changes nothing. A merged case
+// keeps its conversation in its object (CF-119), as the target's history
+// says; only Sherlock's memory of it goes.
 func (s *Service) endTrouble(ctx context.Context, n int) {
-	open, _, _, err := s.caseOpen(ctx, n)
+	open, keys, _, err := s.caseOpen(ctx, n)
 	if err != nil || open {
 		return
 	}
-	messages, err := s.dropChat(ctx, n)
-	if err != nil {
-		s.o.Logger.Warn("a closed case's conversation could not be deleted", "case", caseID(n), "err", err)
+	merged := mergedCase(keys)
+	messages := 0
+	if !merged {
+		if messages, err = s.dropChat(ctx, n); err != nil {
+			s.o.Logger.Warn("a closed case's conversation could not be deleted", "case", caseID(n), "err", err)
+		}
 	}
 	if s.forget != nil {
 		s.forget(ChatSession(n))
@@ -497,9 +502,21 @@ func (s *Service) endTrouble(ctx context.Context, n int) {
 	if err != nil {
 		s.o.Logger.Warn("a closed case's command log could not be settled", "case", caseID(n), "err", err)
 	}
-	if messages > 0 || before != after {
+	switch {
+	case merged && before != after:
+		s.record(audit.Event{Action: ActionChat, Who: audit.Who{Name: sys.Name}, Target: caseID(n), Detail: fmt.Sprintf("merged: the conversation kept; %d of %d commands kept (the changes that finished done)", after, before), Outcome: audit.OutcomeOK})
+	case messages > 0 || before != after:
 		s.record(audit.Event{Action: ActionChat, Who: audit.Who{Name: sys.Name}, Target: caseID(n), Detail: fmt.Sprintf("closed: the conversation deleted (%d messages); %d of %d commands kept (the changes that finished done)", messages, after, before), Outcome: audit.OutcomeOK})
 	}
+}
+
+// mergedCase says whether a case's object holds a case merged into
+// another (CF-119).
+func mergedCase(keys map[string][]byte) bool {
+	var r struct {
+		MergedInto int `json:"mergedInto"`
+	}
+	return json.Unmarshal(keys[issues.CaseKey], &r) == nil && r.MergedInto != 0
 }
 
 // dropChat empties a case's conversation key, and says how many messages

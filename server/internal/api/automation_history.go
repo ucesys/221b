@@ -45,7 +45,9 @@ func requestState(w automation.WaitingRun) string {
 
 // getAutomationHistory lists the runs and the run requests together,
 // newest first; ?state= keeps one state (a run's, or a request's:
-// waiting, rejected, withdrawn, expired, approved).
+// waiting, rejected, withdrawn, expired, approved). ?limit=&offset= give
+// a page of what the state keeps, and total counts it (owner-4); without
+// a limit, every entry, as before.
 func (s *Server) getAutomationHistory(w http.ResponseWriter, r *http.Request) {
 	if !s.automationReady(w, r) {
 		return
@@ -87,8 +89,30 @@ func (s *Server) getAutomationHistory(w http.ResponseWriter, r *http.Request) {
 			out = append(out, historyEntry{Kind: "request", State: state, At: req.At, Request: req})
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].At.After(out[j].At) })
-	answerJSON(w, r, map[string]any{"entries": out})
+	// Newest first, then a run before a request and the higher number
+	// first: one order every time, so the pages never overlap.
+	sort.SliceStable(out, func(i, j int) bool {
+		if !out[i].At.Equal(out[j].At) {
+			return out[i].At.After(out[j].At)
+		}
+		if out[i].Kind != out[j].Kind {
+			return out[i].Kind == "run"
+		}
+		return out[i].id() > out[j].id()
+	})
+	limit, offset := pageArgs(r.URL.Query(), 0, 0)
+	answerJSON(w, r, map[string]any{"entries": pageSlice(out, limit, offset), "total": len(out)})
+}
+
+// id is the entry's run or request number.
+func (e historyEntry) id() int {
+	switch {
+	case e.Run != nil:
+		return e.Run.ID
+	case e.Request != nil:
+		return e.Request.ID
+	}
+	return 0
 }
 
 // runKept says whether a run is in the list; 0 is none.

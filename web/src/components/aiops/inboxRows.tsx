@@ -16,7 +16,7 @@ import type { ApprovalRow } from '../../api/automation'
 import { caseOf, sourceText, stateText, stateTone, type Proposal } from '../../api/cards'
 import { caseShownStatus, caseStatusText, caseStatusTone, caseTypeText, STAGE, type CaseBrief, type CaseStage, type ShownStatus } from '../../api/casework'
 import type { OpKnown } from '../../api/issues'
-import type { DraftRun, PageRequest } from '../../api/knowledge'
+import type { DraftRun, FailedPage, PageRequest } from '../../api/knowledge'
 import type { Suggestion } from '../../api/rules'
 import { INBOX_KINDS, inboxOrderKey, type InboxKind, type Who } from '../../lib/cases'
 import { fmtMinutes, fmtTs, minutesSince } from '../../lib/format'
@@ -24,7 +24,7 @@ import { aiHref } from '../../lib/router'
 import type { ColumnDef, Term } from '../../lib/table'
 import { HeadPickBox, RowPickBox, RowPickSpace } from './InboxPicks'
 import { ObjectLink } from './ObjectLink'
-import { isPriority, KNOWN_STATUS, PRIORITY, priorityTone, who } from './parts'
+import { atOrAbove, isPriority, KNOWN_STATUS, PRIORITY, priorityTone, who } from './parts'
 import { objectsOf, Resolves, resolvesText } from './ProposalLinks'
 
 /** A case as the Inbox reads it: the Cases package's brief (pending, assignee, waitingSince, late). */
@@ -361,6 +361,31 @@ export function pageRequestRow(r: PageRequest): InboxRow {
   }
 }
 
+/**
+ * A page asked of Mycroft that failed (owner-38): pending until it is
+ * dismissed, its item is asked again, or a page is written from it.
+ */
+export function failedPageRow(r: FailedPage): InboxRow {
+  return {
+    key: `knowledge:${r.id}`,
+    kind: 'knowledge',
+    open: ['knowledge', r.id],
+    ref: 'Page request',
+    title: `No page written from ${r.title || r.item}`,
+    status: 'Page request failed',
+    tone: 'err',
+    pending: true,
+    since: r.failed,
+    assignable: false,
+    mine: r.mine,
+    words: ['page request', 'failed', 'Mycroft', r.sourceName, r.item, r.by, r.why],
+    origin: 'people',
+    lastBy: { name: 'Mycroft', kind: 'agent' },
+    lastAt: r.failed,
+    from: r.by ? { name: r.by, kind: 'person' } : undefined,
+  }
+}
+
 /** A validation rule the housekeeping suggests (CF-87): pending until a SuperAdmin promotes or dismisses it. */
 export function suggestionRow(s: Suggestion): InboxRow {
   return {
@@ -390,7 +415,7 @@ export type Show = 'pending' | 'all'
 export interface InboxFilter {
   show: Show
   who: Who
-  /** 0 to 4, or null for any: P0 is 0. */
+  /** 0 to 3: that priority and every higher one (P0 is 0, the highest); or null for any (owner-3). */
   priority: number | null
   cluster: string
   /** People's or the agents', or null for both. */
@@ -418,7 +443,7 @@ export function filterRows(rows: InboxRow[], f: InboxFilter): InboxRow[] {
     (r) =>
       (f.show === 'all' || r.pending) &&
       whoseMatch(r, f.who) &&
-      (f.priority === null || r.priority === f.priority) &&
+      atOrAbove(r.priority, f.priority) &&
       (!f.cluster || r.cluster === f.cluster) &&
       (!f.source || r.origin === f.source) &&
       (!f.type || (r.kind === 'case' && r.type === f.type)) &&

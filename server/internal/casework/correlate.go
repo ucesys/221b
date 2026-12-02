@@ -70,24 +70,27 @@ func nodeDown(all []jobs.Alert, cluster, node string) (jobs.Alert, bool) {
 }
 
 // Node is the open case about a node of the cluster: the one whose
-// correlation key is the node's, else, when byObject, the newest about
-// the node itself (Node/<name>).
-func (c AlertCovers) Node(cluster, node string, byObject bool) (CoverCase, bool) {
+// correlation key is the node's, else the newest about the node itself
+// (Node/<name>).
+func (c AlertCovers) Node(cluster, node string) (CoverCase, bool) {
 	if list := c.Keys[issues.NodeKey(cluster, node)]; len(list) > 0 {
 		return list[0], true
 	}
-	if list := c.Objects[strings.ToLower("node/"+node)]; byObject && len(list) > 0 {
+	if list := c.Objects[strings.ToLower("node/"+node)]; len(list) > 0 {
 		return list[0], true
 	}
 	return CoverCase{}, false
 }
 
 // correlate is the safety net's look at an alert's node before it opens a
-// case for it (CF-117); true when it attached the alert, or opened the
-// node's case, so the alert opens nothing of its own. A node's open case
-// takes it by its correlation key; by its object too while the node is
-// down or the pod Unknown (its node stopped reporting), so a pod failing
-// on a healthy node with an unrelated case open keeps its own case.
+// case for it (CF-117); true when it attached the alert, opened the
+// node's case, or waits for the node's alert to be due, so the alert
+// opens nothing of its own now. Only while the node
+// is down or the pod Unknown (its node stopped reporting): a node's open
+// case takes the alert by its correlation key or its object. A pod
+// failing on a healthy node keeps its own case, though the node's case,
+// or an unrelated one about it, is open (casework#3: a node's case stays
+// open for its RCA long after the node is back).
 func (s *Service) correlate(ctx context.Context, a jobs.Alert, cov AlertCovers, all []jobs.Alert, crit map[string]jobs.Alert, after time.Duration) bool {
 	node := alertNode(a)
 	if node == "" {
@@ -95,19 +98,40 @@ func (s *Service) correlate(ctx context.Context, a jobs.Alert, cov AlertCovers, 
 	}
 	na, down := nodeDown(all, a.Cluster, node)
 	unknown := a.Kind == "pod" && strings.EqualFold(a.Status, "Unknown")
-	if t, ok := cov.Node(a.Cluster, node, down || unknown); ok {
-		if t.Number == 0 {
-			return false
-		}
-		if err := s.attachAlert(ctx, t.Number, a, signalWhyNode); err != nil {
-			s.o.Logger.Warn("the safety net could not attach an alert to its node's case", "cluster", a.Cluster, "alert", a.Key, "case", t.ID, "err", err)
-			return true
-		}
-		s.netOpened(a, t.ID)
-		return true
+	if !down && !unknown {
+		return false
+	}
+	if t, ok := cov.Node(a.Cluster, node); ok {
+		return s.attachToNode(ctx, a, t)
 	}
 	if !down {
 		return false
+	}
+	// A node's alert a diagnosis concluded on (CF-82: put to sleep by its
+	// power manager) opens no case, through a pod's alert neither
+	// (casework#5): the pod keeps its own handling.
+	if s.concluded(ctx, na) {
+		return false
+	}
+	// The node's alert as WatchAlerts looks at an alert (casework#4): a
+	// case that covers it (one its node's case was merged into) takes the
+	// pod's alert; and once the net handled it in this occurrence, a case
+	// a person closed since is not opened again: the pod keeps its own.
+	if list := cov.For(na.Key, na.CaseObject()); len(list) > 0 {
+		return s.attachToNode(ctx, a, list[0])
+	}
+	if s.netDone(na) {
+		return false
+	}
+	// The node's own alert opens the case once it has been critical for
+	// the net's minutes, as the case says (casework#6): a pod due before
+	// it waits for it, and opens its own case if the node is back first,
+	// so a short NotReady blip takes no pod's failure.
+	if _, ok := crit[na.Cluster+"/"+na.Key]; !ok {
+		return false
+	}
+	if since, ok := s.netSince(na); !ok || s.now().Sub(since) < after {
+		return true
 	}
 	// One case about the node, and every pod's alert on it attached.
 	id, err := s.openForAlert(ctx, na, after, issues.NodeKey(a.Cluster, node))
@@ -119,18 +143,43 @@ func (s *Service) correlate(ctx context.Context, a jobs.Alert, cov AlertCovers, 
 	n, _ := number(id)
 	var pods []jobs.Alert
 	for _, p := range crit {
-		if p.Cluster == a.Cluster && p.Kind == "pod" && p.Node == node && len(cov.For(p.Key, p.CaseObject())) == 0 {
+		if p.Cluster == a.Cluster && p.Kind == "pod" && p.Node == node && len(cov.For(p.Key, p.CaseObject())) == 0 && !s.netDone(p) && !s.concluded(ctx, p) {
 			pods = append(pods, p)
 		}
 	}
 	slices.SortFunc(pods, func(x, y jobs.Alert) int { return strings.Compare(x.Key, y.Key) })
 	for _, p := range pods {
-		if err := s.attachAlert(ctx, n, p, signalWhyNode); err != nil {
+		res, err := s.attachAlert(ctx, n, p, signalWhyNode)
+		if err != nil {
 			s.o.Logger.Warn("the safety net could not attach an alert to its node's case", "cluster", p.Cluster, "alert", p.Key, "case", id, "err", err)
 			continue
 		}
-		s.netOpened(p, id)
+		// One the case had no room for is due again, and opens its own.
+		if res == issues.SignalAttached || res == issues.SignalHeld {
+			s.netOpened(p, id)
+		}
 	}
+	return true
+}
+
+// attachToNode attaches an alert to the open case of its node (CF-117):
+// true when the case took it, or the attach failed (it is tried again at
+// the next look); false when the case has no room for it, so it opens a
+// case of its own.
+func (s *Service) attachToNode(ctx context.Context, a jobs.Alert, t CoverCase) bool {
+	if t.Number == 0 {
+		return false
+	}
+	res, err := s.attachAlert(ctx, t.Number, a, signalWhyNode)
+	if err != nil {
+		s.o.Logger.Warn("the safety net could not attach an alert to its node's case", "cluster", a.Cluster, "alert", a.Key, "case", t.ID, "err", err)
+		return true
+	}
+	if res == issues.SignalFull || res == issues.SignalRefused {
+		s.o.Logger.Warn("a node's case could not take an alert: the alert opens its own case", "cluster", a.Cluster, "alert", a.Key, "case", t.ID, "why", res.String(), "max", issues.MaxSignals)
+		return false
+	}
+	s.netOpened(a, t.ID)
 	return true
 }
 
@@ -144,6 +193,14 @@ func (s *Service) netOpened(a jobs.Alert, id string) {
 	}
 }
 
+// netSince is since when the safety net has seen an alert critical.
+func (s *Service) netSince(a jobs.Alert) (time.Time, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.net.since[a.Cluster+"/"+a.Key]
+	return t, ok
+}
+
 // netDone says whether an alert was handled in this occurrence.
 func (s *Service) netDone(a jobs.Alert) bool {
 	s.mu.Lock()
@@ -155,26 +212,27 @@ func (s *Service) netDone(a jobs.Alert) bool {
 // attachAlert attaches an alert to an open case as its evidence (CF-117):
 // a row of the case's signals, its seen count up one, a line of its
 // history ("Alert … attached: same node") and the audit log. An alert it
-// holds already is not attached again.
-func (s *Service) attachAlert(ctx context.Context, n int, a jobs.Alert, why string) error {
+// holds already is not attached again (SignalHeld), and one a case full
+// of alerts has no room for is not attached (SignalFull).
+func (s *Service) attachAlert(ctx context.Context, n int, a jobs.Alert, why string) (issues.Attach, error) {
 	by := issues.ActorOf(netCaller.Person)
-	attached := false
+	res := issues.SignalHeld
 	r, err := s.apply(ctx, n, by, func(tx *issues.Tx, r *issues.Case) error {
 		if !r.Status.Open() {
 			return fmt.Errorf("%w: %s is closed", ErrState, caseID(n))
 		}
-		attached = issues.AttachSignal(r, issues.Signal{Cluster: a.Cluster, Key: a.Key, Name: a.Named(), Object: a.CaseObject(),
+		res = issues.AttachSignal(r, issues.Signal{Cluster: a.Cluster, Key: a.Key, Name: a.Named(), Object: a.CaseObject(),
 			ByKey: netCaller.ID, By: netCaller.Name, Why: why}, tx.Now())
 		return nil
 	})
-	if err != nil || !attached {
-		return err
+	if err != nil || res != issues.SignalAttached {
+		return res, err
 	}
 	name := clip(a.Named(), 200) + bracketed(a.CaseObject())
 	s.note(ctx, n, Event{At: s.now(), What: fmt.Sprintf("Alert %s attached: %s", name, why), By: by})
 	s.record(audit.Event{Action: ActionAttach, Who: netWho, Cluster: r.Cluster, Target: caseID(n), Outcome: audit.OutcomeOK,
 		Detail: fmt.Sprintf("the alert %s attached to case %s: %s", name, caseID(n), why)})
-	return nil
+	return res, nil
 }
 
 // ---------- the analysis's "same cause as" (CF-118) ----------
@@ -202,22 +260,25 @@ func (s *Service) sameCause(ctx context.Context, c caseInfo, refs []string, root
 			out = append(out, caseID(n))
 		}
 	}
+	// The root first, so that more than maxSameCause others never crowd
+	// it out.
+	rootID, self := "", false
+	if n, ok := number(root); ok {
+		switch {
+		case n == c.Number:
+			self = true
+		case open[n]:
+			add(n)
+			rootID = caseID(n)
+		}
+	}
 	for _, ref := range refs {
 		if n, ok := number(ref); ok {
 			add(n)
 		}
 	}
-	rootID := ""
-	if n, ok := number(root); ok {
-		switch {
-		case n == c.Number && len(out) > 0:
-			rootID = caseID(n)
-		case open[n]:
-			add(n)
-			if slices.Contains(out, caseID(n)) {
-				rootID = caseID(n)
-			}
-		}
+	if self && len(out) > 0 {
+		rootID = caseID(c.Number)
 	}
 	return out, rootID
 }
@@ -260,7 +321,8 @@ type MergeInput struct {
 // Merge merges an open case into another open case (CF-119), by hand or
 // from the analysis's suggestion: the case closes as a duplicate of it,
 // "Merged into C-n", pointing at it; its alerts move there, its own
-// alert too when an alert opened it, each counted seen on the target;
+// alert too when an alert opened it, and the alert about its object it
+// covered (casework#8), each counted seen on the target;
 // both histories say so, and its conversation with Sherlock stays on it,
 // linked from the target's history. Its SLA and its place in the Inbox
 // end with it: the target's stand. A data operation of the console,
@@ -291,7 +353,7 @@ func (s *Service) Merge(ctx context.Context, id string, in MergeInput, c Caller)
 	}
 	p := c.issue().Person
 	var src, dst issues.Case
-	moved := 0
+	moved, agent := 0, false
 	err = s.o.Issues.Batch(ctx, func(tx *issues.Tx) error {
 		tx.As(c.actor())
 		r, err := tx.Case(n)
@@ -305,17 +367,25 @@ func (s *Service) Merge(ctx context.Context, id string, in MergeInput, c Caller)
 		if err := r.MayClose(issues.OutcomeDuplicate); err != nil {
 			return err
 		}
-		var own *issues.Signal
+		agent = r.AgentFound()
+		var own []issues.Signal
 		if w.Source.AlertKey != "" && r.Cluster != "" {
-			own = &issues.Signal{Cluster: r.Cluster, Key: w.Source.AlertKey, Name: w.Source.Alert, Object: r.Object}
+			own = append(own, issues.Signal{Cluster: r.Cluster, Key: w.Source.AlertKey, Name: w.Source.Alert, Object: r.Object})
 		}
-		before := len(tg.Signals)
+		// The alert it covered by what it is about (CF-77), as one opened
+		// by hand or agent-found does, moves too (casework#8).
+		if k, o := objectAlert(r.Object); k != "" && r.Cluster != "" {
+			own = append(own, issues.Signal{Cluster: r.Cluster, Key: k, Object: o})
+		}
 		if err := tx.Touch(r, func() error {
-			return tx.Touch(tg, func() error { return tx.Merge(r, tg, p, text, own) })
+			return tx.Touch(tg, func() error {
+				var err error
+				moved, err = tx.Merge(r, tg, p, text, own...)
+				return err
+			})
 		}); err != nil {
 			return err
 		}
-		moved = len(tg.Signals) - before
 		tx.Changed(r, &p)
 		tx.Changed(tg, &p)
 		src, dst = *r, *tg
@@ -331,12 +401,39 @@ func (s *Service) Merge(ctx context.Context, id string, in MergeInput, c Caller)
 		caseID(n), clip(src.Title, 120), alerts, caseID(n)), By: c.actor()})
 	s.tellBy(n, c, "merged it into "+caseID(t))
 	s.tellBy(t, c, caseID(n)+" was merged into this case")
+	// It closed as a duplicate: counted as Close counts one (CF-42).
+	if agent {
+		_ = s.updateRecord(ctx, func(rec *record) error { rec.Duplicates++; return nil })
+	}
 	s.record(audit.Event{Action: ActionMerge, Who: who(c.Person), Cluster: src.Cluster, Target: caseID(n), From: c.From, Outcome: audit.OutcomeOK,
 		Detail: fmt.Sprintf("case %s merged into %s (%s), %s moved%s", caseID(n), caseID(t), clip(dst.Title, 120), alerts, prefixed(": ", explanation))})
 	// Its troubleshooting ends and its waiting changes are settled, as a
 	// close's (CF-34, CF-47).
 	s.closed(ctx, n, c.card())
 	return s.Get(ctx, c, caseID(n))
+}
+
+// objectAlert is the key of the alert about an object a case may be
+// about ("pod:shop/web-1" for shop/Pod/web-1), with the object as the
+// alerts name it; "" for an object no alert is about.
+func objectAlert(object string) (string, string) {
+	o, err := jobs.NormalizeObject(object)
+	if err != nil || !alertObjects[o.Kind] || o.Name == "" {
+		return "", ""
+	}
+	switch o.Kind {
+	case "Node":
+		return "node:" + o.Name, o.String()
+	case "Pod":
+		if o.Namespace != "" {
+			return "pod:" + o.Namespace + "/" + o.Name, o.String()
+		}
+	case "PersistentVolumeClaim":
+		if o.Namespace != "" {
+			return "pvc:" + o.Namespace + "/" + o.Name, o.String()
+		}
+	}
+	return "", ""
 }
 
 func (h *handler) merge(w http.ResponseWriter, r *http.Request, c Caller) {

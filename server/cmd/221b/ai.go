@@ -18,47 +18,33 @@ import (
 	"github.com/ucesys/221b/server/internal/sherlocktools"
 )
 
-// The AI agents (Phase 12): their ConfigMap, the Secrets of the providers
+// The AI agents (Phase 12): their records, the Secrets of the providers
 // added besides the default one, and the chart's baseline instructions.
 
 type aiOptions struct {
 	shared        ai.SettingsStore
 	keys          *sherlock.Keys
 	chartProvider sherlock.Provider
-	// moved keeps the keys that have tables in the database, when there
-	// is one (Phase 13); nil leaves every key where it is.
-	moved func(kv.Backend) kv.Backend
+	// moved keeps the keys in the database (Phase 13); nil keeps them in
+	// memory (a test).
+	moved func() kv.Backend
 	log   *slog.Logger
 }
 
-// aiService is the agents, with the ConfigMap they are kept in, for the
-// metrics.
+// aiService is the agents.
 type aiService struct {
 	*ai.Service
-	stored *kv.Limited
 }
 
 // openAI opens the agents: their records where o.moved keeps them, the
-// database (<release>-ai, when the flags name it, is the one-time copy's
-// source and nothing else: where a release before 0.13 kept them), each other
-// provider's credential in a Secret beside Sherlock's
-// (<release>-ai-<provider>), and the baselines. It carries Sherlock's
-// instructions and notes from before Phase 12 over, once.
+// database, each other provider's credential in a Secret beside
+// Sherlock's (<release>-ai-<provider>), and the baselines. It carries
+// Sherlock's instructions and notes from before Phase 12 over, once.
 func openAI(ctx context.Context, restCfg *rest.Config, cfg config.Config, secretRef string, o aiOptions) (aiService, error) {
 	var out aiService
-	var backend kv.Backend
-	cm, err := openSource(ctx, restCfg, sourceRef(cfg, objAI))
-	if err != nil {
-		return out, fmt.Errorf("the AI agents' ConfigMap: %w", err)
-	}
-	if cm != nil {
-		l := limited(cm, objAI, o.log)
-		backend, out.stored = l, l
-	}
+	var backend kv.Backend = &kv.Memory{}
 	if o.moved != nil {
-		backend = o.moved(backend)
-	} else if backend == nil {
-		backend = &kv.Memory{}
+		backend = o.moved()
 	}
 	baselines, err := ai.LoadBaselines(cfg.AgentsDir)
 	if err != nil {

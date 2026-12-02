@@ -4,6 +4,8 @@
 // conversation, where the reporter answers a question.
 import { useState } from 'react'
 import { fmtTs } from '../lib/format'
+import { Loading } from '../components/Loading'
+import { Paged } from '../components/Paged'
 import { priorityText, statusPill, type Report } from './api'
 import { Pill } from './Pill'
 
@@ -32,14 +34,18 @@ export function MyReports({ reports, error, onReopen, onMessage }: MyReportsProp
           {error}
         </span>
       )}
-      {reports === null && !error && <span className="rk-dim">Loading…</span>}
+      {reports === null && !error && <Loading />}
       {reports?.length === 0 && <span className="rk-dim">Nothing yet. What you report shows here, with how it stands.</span>}
       {reports && reports.length > 0 && (
-        <ul className="rp-rows" data-testid="my-reports">
-          {reports.map((r) => (
-            <ReportRow key={r.number} report={r} open={open === r.number} onToggle={() => setOpen(open === r.number ? null : r.number)} onReopen={onReopen} onMessage={onMessage} />
-          ))}
-        </ul>
+        <Paged label="Your cases" rows={reports} pageKeys={null} own>
+          {(reports) => (
+            <ul className="rp-rows" data-testid="my-reports">
+              {reports.map((r) => (
+                <ReportRow key={r.number} report={r} open={open === r.number} onToggle={() => setOpen(open === r.number ? null : r.number)} onReopen={onReopen} onMessage={onMessage} />
+              ))}
+            </ul>
+          )}
+        </Paged>
       )}
     </section>
   )

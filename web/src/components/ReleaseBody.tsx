@@ -1,12 +1,15 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import type { ClusterInfo, PodView, ReleaseDetails, ReleaseResource, ReleaseRow, Revision } from '../api/types'
+import { Loading } from './Loading'
 import { RESOURCE_COLUMNS, REVISION_COLUMNS, resourceLabel, resourceTerms, revisionTerms } from '../columns/objects'
 import { POD_COLUMNS, podLabel, podStatusesShown, podStatusGroup, podStatusZero, podTerms, type PodStatusFilter } from '../columns/pods'
-import { fCores, fMem, nWord, pct, pctTxt } from '../lib/format'
+import { fMem, fVCPU, nWord, pct, pctTxt } from '../lib/format'
+import { HIDDEN, hiddenText, hides } from '../lib/hidden'
 import { isWatchedKind, pluralKind } from '../lib/kinds'
 import { peekHref } from '../lib/peek'
 import { href, navigate, withParams, type Route } from '../lib/router'
 import { useTable } from '../lib/useTable'
+import { Caps } from './Caps'
 import { ColumnsMenu } from './ColumnsMenu'
 import { DataTable } from './DataTable'
 import { Card, Drawer } from './Drawer'
@@ -17,6 +20,7 @@ import { PodPanel } from './PodPanel'
 import { SearchBox } from './SearchBox'
 import { ServicePanel } from './ServicePanel'
 import { colorLine } from './YamlView'
+import { MaskedValues } from './apps/MaskedValues'
 
 export const SUBTABS = ['values', 'pods', 'workloads', 'storage', 'network', 'roles', 'other', 'notes', 'history'] as const
 export type SubTab = (typeof SUBTABS)[number]
@@ -64,7 +68,7 @@ interface Props {
 
 /**
  * What a release shows, on the Helm tab (P2-06, HA-14): its
- * failed and not-ready callouts, the CPU, memory, pod and storage cards,
+ * failed and not-ready callouts, the vCPU, memory, pod and storage cards,
  * and its sections: pods, the objects by kind, values, notes and history,
  * each object opening its drawer in place (?open=Kind/namespace/name).
  */
@@ -94,6 +98,8 @@ export function ReleaseBody({ cluster, now, onToast, route, current, d, error, s
     }
     return { cpuReq, cpuUse, memReq, memUse, cpuLim, memLim, usageN }
   }, [live])
+  const podsHidden = hides(d ?? current, 'pods')
+  const claimsHidden = !!d?.resources.some((r) => r.kind === 'PersistentVolumeClaim' && r.hidden)
   const claims = d ? d.resources.filter((r) => r.kind === 'PersistentVolumeClaim') : []
   const [podStatus, setPodStatus] = useState<PodStatusFilter>('all')
   const podCounts = useMemo(() => {
@@ -125,7 +131,7 @@ export function ReleaseBody({ cluster, now, onToast, route, current, d, error, s
   const openResKey = open && open.kind !== 'Pod' ? `${open.kind}/${open.namespace}/${open.name}` : null
   const openRes = openResKey ? (d?.resources.find((r) => `${r.kind}/${r.namespace}/${r.name}` === openResKey) ?? null) : null
   const close = () => navigate(withParams(route, { open: undefined }), true)
-  const counts: Partial<Record<string, number>> = { pods: pods.length, history: history.length }
+  const counts: Partial<Record<string, number>> = { pods: podsHidden ? undefined : pods.length, history: history.length }
   for (const r of d?.resources ?? []) counts[group(r)] = (counts[group(r)] ?? 0) + 1
   for (const t of [...before, ...after]) if (t.count !== undefined) counts[t.id] = t.count
   const subtabs: [string, string][] = [
@@ -170,15 +176,15 @@ export function ReleaseBody({ cluster, now, onToast, route, current, d, error, s
       )}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }} data-testid="release-cards">
         <StatCard
-          title="CPU"
-          head={`requests ${sums.cpuReq ? fCores(sums.cpuReq) + ' cores' : '—'}`}
-          big={sums.usageN ? fCores(sums.cpuUse) : '—'}
-          unit="cores in use"
+          title="vCPU"
+          head={`requests ${sums.cpuReq ? fVCPU(sums.cpuReq, { unit: true }) : '—'}`}
+          big={sums.usageN ? fVCPU(sums.cpuUse) : '—'}
+          unit="vCPU in use"
           pctUse={pct(sums.cpuUse, sums.cpuReq)}
           lines={[
-            ['Requested', sums.cpuReq ? fCores(sums.cpuReq) : '—'],
-            ['Used', sums.usageN ? `${fCores(sums.cpuUse)} ${sums.cpuReq ? pctTxt(pct(sums.cpuUse, sums.cpuReq)) : ''}` : '—'],
-            ['Limits', sums.cpuLim ? fCores(sums.cpuLim) : 'none'],
+            ['Requested', sums.cpuReq ? fVCPU(sums.cpuReq) : '—'],
+            ['Used', sums.usageN ? `${fVCPU(sums.cpuUse)} ${sums.cpuReq ? pctTxt(pct(sums.cpuUse, sums.cpuReq)) : ''}` : '—'],
+            ['Limits', sums.cpuLim ? fVCPU(sums.cpuLim) : podsHidden ? '—' : 'none'],
           ]}
         />
         <StatCard
@@ -190,20 +196,20 @@ export function ReleaseBody({ cluster, now, onToast, route, current, d, error, s
           lines={[
             ['Requested', sums.memReq ? fMem(sums.memReq) : '—'],
             ['Used', sums.usageN ? `${fMem(sums.memUse)} ${sums.memReq ? pctTxt(pct(sums.memUse, sums.memReq)) : ''}` : '—'],
-            ['Limits', sums.memLim ? fMem(sums.memLim) : 'none'],
+            ['Limits', sums.memLim ? fMem(sums.memLim) : podsHidden ? '—' : 'none'],
           ]}
         />
         <StatCard
           title="Pods"
-          head={`${live.length} expected`}
-          big={`${live.length - notReady.length}/${live.length}`}
-          unit="ready"
+          head={podsHidden ? HIDDEN : `${live.length} expected`}
+          big={podsHidden ? '—' : `${live.length - notReady.length}/${live.length}`}
+          unit={podsHidden ? hiddenText('pods') : 'ready'}
           pctUse={pct(live.length - notReady.length, live.length)}
           tone={notReady.some((r) => r.tone === 'err') ? 'err' : notReady.length ? 'warn' : 'ok'}
           lines={[
-            ['Ready', String(live.length - notReady.length)],
-            ['Pending', String(notReady.filter((r) => r.tone !== 'err').length)],
-            ['Failing', String(notReady.filter((r) => r.tone === 'err').length)],
+            ['Ready', podsHidden ? '—' : String(live.length - notReady.length)],
+            ['Pending', podsHidden ? '—' : String(notReady.filter((r) => r.tone !== 'err').length)],
+            ['Failing', podsHidden ? '—' : String(notReady.filter((r) => r.tone === 'err').length)],
           ]}
         />
         <StatCard
@@ -213,8 +219,8 @@ export function ReleaseBody({ cluster, now, onToast, route, current, d, error, s
           unit={claims.length === 1 ? 'volume claim' : 'volume claims'}
           pctUse={0}
           lines={[
-            ['Bound', String(claims.filter((c) => c.status === 'Bound').length)],
-            ['Pending', String(claims.filter((c) => c.status === 'Pending').length)],
+            ['Bound', claimsHidden ? '—' : String(claims.filter((c) => c.status === 'Bound').length)],
+            ['Pending', claimsHidden ? '—' : String(claims.filter((c) => c.status === 'Pending').length)],
             ['Not watched', String(claims.filter((c) => !c.watched).length)],
           ]}
         />
@@ -228,14 +234,15 @@ export function ReleaseBody({ cluster, now, onToast, route, current, d, error, s
         ))}
       </nav>
       {extraTab && extraTab.render()}
-      {!extraTab && !d && !error && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>Loading…</p>}
+      {!extraTab && !d && !error && <Loading />}
       {!extraTab && error && (
         <p className="rk-callout" data-tone="warn" style={{ margin: 0, fontSize: 12.5 }}>
           {error}
         </p>
       )}
       {above[sub as SubTab]}
-      {d && sub === 'pods' && (
+      {d && sub === 'pods' && podsHidden && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>{hiddenText('pods')}</p>}
+      {d && sub === 'pods' && !podsHidden && (
         <>
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px 12px' }}>
             <h3 className="rk-h" style={{ fontSize: 12 }}>
@@ -258,6 +265,7 @@ export function ReleaseBody({ cluster, now, onToast, route, current, d, error, s
             </div>
           </div>
           <DataTable<PodView>
+            pageKeys={null}
             label="Pods in this release"
             rows={podTable.shown}
             cols={podTable.cols}
@@ -270,6 +278,7 @@ export function ReleaseBody({ cluster, now, onToast, route, current, d, error, s
             now={now}
             empty="No pods belong to this release."
             rowAttr="pod"
+            filters={podStatus}
           />
         </>
       )}
@@ -284,6 +293,7 @@ export function ReleaseBody({ cluster, now, onToast, route, current, d, error, s
             </div>
           </div>
           <DataTable<ReleaseResource>
+            pageKeys={null}
             label={`${sub} of the release`}
             rows={resTable.shown}
             cols={resTable.cols}
@@ -327,6 +337,7 @@ export function ReleaseBody({ cluster, now, onToast, route, current, d, error, s
           ) : (
             <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>This release was installed with the chart's defaults: no user-supplied values.</p>
           )}
+          <MaskedValues cluster={route.cluster} of="release" namespace={d.namespace} name={d.name} seen={String(d.revision)} places={d.maskedAt} />
           <p style={{ margin: 0, fontSize: 11.5, color: 'var(--fg3)' }} data-testid="values-note">
             The values given at install or upgrade: every values file and --set, merged into one as Helm merged them, which is what helm get values shows. The chart's own defaults are not part of it.
           </p>
@@ -353,6 +364,7 @@ export function ReleaseBody({ cluster, now, onToast, route, current, d, error, s
             </div>
           </div>
           <DataTable<Revision>
+            pageKeys={null}
             label="History"
             rows={histTable.shown}
             cols={histTable.cols}
@@ -400,7 +412,9 @@ export function StatCard({ title, head, big, unit, pctUse, tone = 'ok', lines }:
   return (
     <div className="rk-card" style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 6 }}>
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
-        <h3 className="rk-h">{title}</h3>
+        <h3 className="rk-h">
+          <Caps text={title} />
+        </h3>
         <span style={{ fontSize: 11.5, color: 'var(--fg3)' }}>{head}</span>
       </div>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>

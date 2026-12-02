@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { fetchHelmRepos, saveHelmRepo, type HelmRepository } from '../../api/apps'
 import { fetchCredentials } from '../../api/credentials'
+import { useLoading } from '../../lib/loading'
 import { CredentialPicker } from '../CredentialPicker'
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -62,6 +63,8 @@ export function GitRepoPicker({ value, onChange, keptAddress, disabled, label, t
       () => undefined,
     )
   }, [])
+  // Its choices say it, so only the pointer shows for it.
+  useLoading(!list, { said: true })
   const chosen = list?.find((r) => r.name === value)
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }} data-testid={testId}>
@@ -69,6 +72,7 @@ export function GitRepoPicker({ value, onChange, keptAddress, disabled, label, t
       <label className="rk-field">
         <select
           aria-label={label || 'Git repository'}
+          aria-busy={!list || undefined}
           value={adding ? ADD : value}
           disabled={disabled || !list}
           onChange={(e) => {
@@ -82,8 +86,8 @@ export function GitRepoPicker({ value, onChange, keptAddress, disabled, label, t
           }}
           data-testid={`${testId}-select`}
         >
-          <option value="">{list ? 'Choose a repository…' : 'Loading…'}</option>
-          {value && list && !chosen && <option value={value}>{value} (not listed)</option>}
+          <option value="">{!list ? 'Loading…' : error ? 'The repositories could not be read' : 'Choose a repository…'}</option>
+          {value && list && !chosen && <option value={value}>{error ? value : `${value} (not listed)`}</option>}
           {(list ?? []).map((r) => (
             <option key={r.name} value={r.name}>
               {r.name} · {r.url}

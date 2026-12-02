@@ -492,32 +492,58 @@ func readLinks(ctx context.Context, q db.Querier, id string) (caseLinks, error) 
 // row: a case's object is named by its number.
 const sqlCaseOf = "(SELECT t.case_id FROM cases t WHERE t.object_name = ($1::integer)::text)"
 
+// keyLink is a statement that gives the links naming a case the case's
+// key ($1) once it has a row: by its number ($2), or byName by the id
+// people read ("C-12", DB-90).
+type keyLink struct {
+	sql    string
+	byName bool
+}
+
+// keyLinks are what keyLinksTo runs, each through an index: a case's
+// making reads no other case (issues#13). A case merged into one made
+// after it is keyed by RelinkMerged instead, which only a restore
+// needs: a merge's target is open, so it has a row already.
+var keyLinks = []keyLink{
+	{"UPDATE case_links SET linked_case_id = $1 WHERE linked_case_id IS NULL AND linked_case_number = $2", false},
+	// What other domains name it by, as people read it (DB-90).
+	{"UPDATE rca_cases SET linked_case_id = $1 WHERE linked_case_id IS NULL AND linked_case_key = $2", true},
+	{"UPDATE findings SET case_id = $1 WHERE case_id IS NULL AND case_key = $2", true},
+	{"UPDATE exceptions SET case_id = $1 WHERE case_id IS NULL AND case_key = $2", true},
+	{"UPDATE change_resolves SET resolved_case_id = $1 WHERE resolved_case_id IS NULL AND resolved_key = $2", true},
+}
+
 // keyLinksTo gives the links that name a case by its number the case's
-// key, now that it has a row: a case made after a case that names it, or
-// copied after it (DB-89).
+// key, now that it has a row: a case made after a case that names it
+// (DB-89).
 func keyLinksTo(ctx context.Context, tx pgx.Tx, id, name string) error {
 	n, err := strconv.Atoi(name)
 	if err != nil || strconv.Itoa(n) != name {
 		return nil
 	}
-	if _, err := tx.Exec(ctx, "UPDATE case_links SET linked_case_id = $1 WHERE linked_case_id IS NULL AND linked_case_number = $2", id, n); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, "UPDATE cases SET merged_into_case_id = $1 WHERE merged_into_case_id IS NULL AND merged_into_case_number = $2", id, n); err != nil {
-		return err
-	}
-	// What other domains name it by, as people read it (DB-90).
-	for _, q := range []string{
-		"UPDATE rca_cases SET linked_case_id = $1 WHERE linked_case_id IS NULL AND linked_case_key = $2",
-		"UPDATE findings SET case_id = $1 WHERE case_id IS NULL AND case_key = $2",
-		"UPDATE exceptions SET case_id = $1 WHERE case_id IS NULL AND case_key = $2",
-		"UPDATE change_resolves SET resolved_case_id = $1 WHERE resolved_case_id IS NULL AND resolved_key = $2",
-	} {
-		if _, err := tx.Exec(ctx, q, id, "C-"+name); err != nil {
+	for _, k := range keyLinks {
+		var arg any = n
+		if k.byName {
+			arg = "C-" + name
+		}
+		if _, err := tx.Exec(ctx, k.sql, id, arg); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// sqlRelinkMerged keys every case merged into a case that has a row now,
+// in one statement: after a restore made the target after it.
+const sqlRelinkMerged = `UPDATE cases c SET merged_into_case_id = t.case_id FROM cases t
+	WHERE c.merged_into_case_id IS NULL AND c.merged_into_case_number > 0 AND t.object_name = c.merged_into_case_number::text`
+
+// RelinkMerged keys the cases merged into a case made after them (DB-98).
+func (s *CasesPG) RelinkMerged(ctx context.Context) error {
+	return s.DB.Tx(ctx, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, sqlRelinkMerged)
+		return err
+	})
 }
 
 // readMessages are a case's messages, in order.
@@ -692,6 +718,53 @@ type CasesPG struct {
 	DB *db.DB
 	// Parts are the keys other packages keep in a case's object.
 	Parts map[string]CasePart
+	// Set is the service's documents, where they are this database's
+	// (NewSetPG): a new case's row is then written in one transaction with
+	// the index that numbers it (SaveNew). Nil saves them apart.
+	Set *db.DocSet
+}
+
+// NewObject is a case object to make: its name and its case.
+type NewObject struct {
+	Name string
+	Case []byte
+}
+
+// errApart is SaveNew's answer when no set is given.
+var errApart = errors.New("the case objects are not saved with the service's documents")
+
+// SaveNew makes the new case objects and saves the service's documents
+// over version, in one transaction (issues#8, #10), and returns each new
+// object's version and the documents' new version. Nothing is written on
+// kv.ErrConflict: a number taken, or a document saved since. Before, a new
+// case's row was committed, and listed, before the index that numbers it
+// was saved: a save that failed then had to delete it, which could wipe
+// another process's change to it, and when the delete failed too, the
+// retry opened a second case for the same report.
+func (s *CasesPG) SaveNew(ctx context.Context, news []NewObject, docs []db.KeyDoc, version string) ([]string, string, error) {
+	if s.Set == nil {
+		return nil, "", errApart
+	}
+	var versions []string
+	next, err := s.Set.SaveKeysWith(ctx, version, docs, func(ctx context.Context, tx pgx.Tx) error {
+		versions = versions[:0]
+		for _, n := range news {
+			v, err := s.saveIn(ctx, tx, n.Name, CaseKey, n.Case, "")
+			if err != nil {
+				return err
+			}
+			versions = append(versions, v)
+		}
+		return nil
+	})
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.Code == "23505" {
+		return nil, "", kv.ErrConflict
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	return versions, next, nil
 }
 
 // NewCasesPG keeps the case objects in d.
@@ -752,12 +825,27 @@ func (s *CasesPG) Load(ctx context.Context, name string) (map[string][]byte, str
 // object, and is refused when it is there; any other version is refused
 // unless the object is still at it.
 func (s *CasesPG) Save(ctx context.Context, name, key string, b []byte, version string) (string, error) {
+	out := ""
+	err := s.DB.Tx(ctx, func(tx pgx.Tx) (err error) {
+		out, err = s.saveIn(ctx, tx, name, key, b, version)
+		return err
+	})
+	// Two writers that both make the object: the second finds its name taken.
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.Code == "23505" {
+		return "", kv.ErrConflict
+	}
+	return out, err
+}
+
+// saveIn is Save inside tx.
+func (s *CasesPG) saveIn(ctx context.Context, tx pgx.Tx, name, key string, b []byte, version string) (string, error) {
 	part, isPart := s.Parts[key]
 	if key != CaseKey && !isPart {
 		return "", fmt.Errorf("a case's object has no key %s in the database", key)
 	}
 	out := ""
-	err := s.DB.Tx(ctx, func(tx pgx.Tx) error {
+	err := func() error {
 		var id string
 		var v int64
 		err := tx.QueryRow(ctx, "SELECT case_id::text, version FROM cases WHERE object_name = $1 FOR UPDATE", name).Scan(&id, &v)
@@ -798,12 +886,7 @@ func (s *CasesPG) Save(ctx context.Context, name, key string, b []byte, version 
 		}
 		out = strconv.FormatInt(v, 10)
 		return nil
-	})
-	// Two writers that both make the object: the second finds its name taken.
-	var pg *pgconn.PgError
-	if errors.As(err, &pg) && pg.Code == "23505" {
-		return "", kv.ErrConflict
-	}
+	}()
 	return out, err
 }
 
@@ -817,6 +900,33 @@ func (s *CasesPG) Delete(ctx context.Context, name string) error {
 		}
 		if err != nil {
 			return err
+		}
+		for _, key := range s.partKeys() {
+			if err := s.Parts[key].Drop(ctx, tx, id, name); err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec(ctx, "DELETE FROM cases WHERE case_id = $1", id)
+		return err
+	})
+}
+
+// DeleteAt removes an object with every key while it is still at
+// version; kv.ErrConflict when another writer changed it since. One that
+// is not there is no error.
+func (s *CasesPG) DeleteAt(ctx context.Context, name, version string) error {
+	return s.DB.Tx(ctx, func(tx pgx.Tx) error {
+		var id string
+		var v int64
+		err := tx.QueryRow(ctx, "SELECT case_id::text, version FROM cases WHERE object_name = $1 FOR UPDATE", name).Scan(&id, &v)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if strconv.FormatInt(v, 10) != version {
+			return kv.ErrConflict
 		}
 		for _, key := range s.partKeys() {
 			if err := s.Parts[key].Drop(ctx, tx, id, name); err != nil {
@@ -845,69 +955,6 @@ func (s *CasesPG) List(ctx context.Context) ([]string, error) {
 	return out, err
 }
 
-// CasesImportID is the name the one-time copy of the case objects is
-// recorded under.
-const CasesImportID = "cases/objects"
-
-// ImportID is the name the copy is recorded under.
-func (s *CasesPG) ImportID() string { return CasesImportID }
-
-// Import copies the case objects another store kept, once (DB-17), and
-// says how many. An object the database already holds is left alone.
-func (s *CasesPG) Import(ctx context.Context, from kv.Objects, source string) (int, error) {
-	copied := 0
-	_, err := s.DB.ImportOnce(ctx, s.ImportID(), source, func(ctx context.Context, tx pgx.Tx) (int, error) {
-		copied = 0
-		names, err := from.List(ctx)
-		if err != nil {
-			return 0, err
-		}
-		for _, name := range names {
-			keys, _, err := from.Load(ctx, name)
-			if errors.Is(err, kv.ErrNotFound) {
-				continue
-			}
-			if err != nil {
-				return 0, err
-			}
-			var held int
-			if err := tx.QueryRow(ctx, "SELECT count(*) FROM cases WHERE object_name = $1", name).Scan(&held); err != nil {
-				return 0, err
-			}
-			if held > 0 {
-				continue
-			}
-			id := db.NewID()
-			number, _ := strconv.Atoi(name)
-			if _, err := tx.Exec(ctx, "INSERT INTO cases (case_id, object_name, case_number, version) VALUES ($1, $2, $3, 1)", id, name, number); err != nil {
-				return 0, err
-			}
-			if err := keyLinksTo(ctx, tx, id, name); err != nil {
-				return 0, err
-			}
-			if b := keys[CaseKey]; len(b) > 0 {
-				var c Case
-				// What cannot be read was not readable before either.
-				if json.Unmarshal(b, &c) == nil {
-					if err := writeCase(ctx, tx, id, &c); err != nil {
-						return 0, err
-					}
-				}
-			}
-			for _, key := range s.partKeys() {
-				if b := keys[key]; len(b) > 0 && json.Valid(b) {
-					if err := s.Parts[key].Write(ctx, tx, id, name, b); err != nil {
-						return 0, err
-					}
-				}
-			}
-			copied++
-		}
-		return copied, nil
-	})
-	return copied, err
-}
-
 // ---------- the index ----------
 
 // indexKept is what the scope "case-index" holds: what the index says
@@ -929,6 +976,15 @@ func readIndex(ctx context.Context, q db.Querier) (indexDoc, bool, error) {
 	if doc.Lines, err = scanLines(rows); err != nil {
 		return doc, false, err
 	}
+	// The next case is numbered past every case row, whatever the counter
+	// says: a row a failed save could not delete is skipped by every
+	// process, and the counter moves past it at the next save of the index
+	// (issues#10).
+	var highest int
+	if err := q.QueryRow(ctx, "SELECT coalesce(max(case_number), 0) FROM cases").Scan(&highest); err != nil {
+		return doc, false, err
+	}
+	doc.Next = max(doc.Next, highest+1)
 	return doc, found || len(doc.Lines) > 0, nil
 }
 
@@ -1165,7 +1221,8 @@ func writeKnown(ctx context.Context, tx pgx.Tx, old, next knownDoc) error {
 
 // ---------- the settings and the services ----------
 
-// issuesKept is what the scope "issues" holds. The intake's API tokens
+// issuesKept is the issue service's options, rows of options (owner-40),
+// with what the scope "issues" holds. The intake's API tokens
 // from before 0.12.1, which nothing reads, are not kept in the database.
 type issuesKept struct {
 	Settings *Settings `json:"settings,omitempty"`
@@ -1174,7 +1231,7 @@ type issuesKept struct {
 func readConfig(ctx context.Context, q db.Querier) (configDoc, bool, error) {
 	var doc configDoc
 	var kept issuesKept
-	found, err := pgLoadScope(ctx, q, issuesScope, &kept)
+	found, err := OptionGroup.Read(ctx, q, &kept)
 	if err != nil {
 		return doc, false, err
 	}
@@ -1211,8 +1268,8 @@ func readConfig(ctx context.Context, q db.Querier) (configDoc, bool, error) {
 }
 
 func writeConfig(ctx context.Context, tx pgx.Tx, old, next configDoc) error {
-	if !pgSame(old.Settings, next.Settings) {
-		if err := pgSaveScope(ctx, tx, issuesScope, issuesKept{next.Settings}); err != nil {
+	if next.Settings != nil && (!pgSame(old.Settings, next.Settings) || OptionGroup.Editing(ctx)) {
+		if err := OptionGroup.Write(ctx, tx, issuesKept{next.Settings}); err != nil {
 			return err
 		}
 	}

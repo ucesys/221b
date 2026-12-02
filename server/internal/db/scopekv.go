@@ -3,7 +3,6 @@ package db
 import (
 	"context"
 	"errors"
-	"sort"
 	"strconv"
 
 	"github.com/jackc/pgx/v5"
@@ -97,40 +96,4 @@ func (s *ScopeKV) DeleteKey(ctx context.Context, key string) error {
 		_, err := q.Exec(ctx, "DELETE FROM settings WHERE scope = $1", scope)
 		return err
 	})
-}
-
-// ImportIDs are the names the one-time copies are recorded under: the keys.
-func (s *ScopeKV) ImportIDs() []string {
-	ids := make([]string, 0, len(s.scopes))
-	for key := range s.scopes {
-		ids = append(ids, key)
-	}
-	sort.Strings(ids)
-	return ids
-}
-
-// Import copies each key's document from another backend into its scope,
-// once each (DB-17), and returns the keys it copied.
-func (s *ScopeKV) Import(ctx context.Context, from kv.Backend, source string) ([]string, error) {
-	var copied []string
-	for key, scope := range s.scopes {
-		ran, err := s.d.ImportOnce(ctx, key, source, func(ctx context.Context, tx pgx.Tx) (int, error) {
-			b, _, err := from.LoadKey(ctx, key)
-			if errors.Is(err, kv.ErrNotFound) {
-				return 0, nil
-			}
-			if err != nil {
-				return 0, err
-			}
-			_, err = SaveScope(ctx, tx, scope, b, AnyVersion, "")
-			return 1, err
-		})
-		if err != nil {
-			return copied, err
-		}
-		if ran {
-			copied = append(copied, key)
-		}
-	}
-	return copied, nil
 }

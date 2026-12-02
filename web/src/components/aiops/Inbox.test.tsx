@@ -34,6 +34,8 @@ vi.mock('../../api/knowledge', async (original) => ({
   fetchPageRequests: vi.fn(),
   approvePageRequest: vi.fn(),
   rejectPageRequest: vi.fn(),
+  fetchFailedPages: vi.fn(),
+  dismissFailedPage: vi.fn(),
 }))
 vi.mock('../../api/rules', async (original) => ({ ...(await original<typeof import('../../api/rules')>()), fetchSuggestions: vi.fn(), fetchRules: vi.fn(), promoteRule: vi.fn() }))
 
@@ -142,6 +144,7 @@ beforeEach(() => {
   vi.mocked(cards.fetchProposal).mockResolvedValue(proposal)
   vi.mocked(knowledge.fetchDrafts).mockResolvedValue({ runs: [] })
   vi.mocked(knowledge.fetchPageRequests).mockResolvedValue({ requests: [] })
+  vi.mocked(knowledge.fetchFailedPages).mockResolvedValue({ failed: [] })
   vi.mocked(rules.fetchSuggestions).mockResolvedValue({ suggestions: [] })
   setIssueMeForTests(op)
 })
@@ -232,6 +235,54 @@ describe('the Inbox as one table (IN-01 to IN-04)', () => {
     expect(keys()).not.toContain('rule:node.etcd-slow')
   })
 
+  it('lists a page request that failed, with why, a link to ask again and Dismiss, to an Admin too (owner-38)', async () => {
+    const failed: knowledge.FailedPage = {
+      id: 'a-1',
+      source: 'vendor',
+      sourceName: 'Vendor docs',
+      item: '/blog/old page.html',
+      title: 'Old page',
+      by: 'Bob',
+      at: '2026-11-30T10:00:00Z',
+      failed: '2026-11-30T10:04:00Z',
+      why: 'Mycroft’s model did not answer.',
+      mine: false,
+    }
+    vi.mocked(knowledge.fetchFailedPages).mockResolvedValue({ failed: [failed] })
+    // An Admin asks for pages, and does not see the wiki's other rows.
+    setIssueMeForTests({ ...op, admin: false })
+    page('#/aiops/inbox', { ...viewer, roles: ['admin'] })
+    await waitFor(() => expect(keys()).toContain('knowledge:a-1'))
+    expect(knowledge.fetchDrafts).not.toHaveBeenCalled()
+    const row = document.querySelector('[data-inbox-row="knowledge:a-1"]') as HTMLElement
+    expect(row.textContent).toContain('No page written from Old page')
+    expect(row.textContent).toContain('Page request failed')
+    cleanup()
+    forgetSharedForTests()
+    page('#/aiops/inbox/knowledge/a-1')
+    const drawer = await screen.findByTestId('failed-page')
+    expect(within(drawer).getByTestId('failed-page-why').textContent).toContain('Mycroft’s model did not answer.')
+    expect(drawer.textContent).toContain('Vendor docs')
+    expect(screen.getByTestId('knowledge-drawer').textContent).toContain('asked by Bob')
+    const href = within(drawer).getByTestId('failed-page-again').getAttribute('href')!
+    expect(href).toBe('#/aiops/mycroft/sources/vendor/' + encodeURIComponent('/blog/old page.html'))
+    expect(parseHash(href).path).toEqual(['mycroft', 'sources', 'vendor', '/blog/old page.html'])
+    vi.mocked(knowledge.dismissFailedPage).mockRejectedValueOnce(new Error('someone came first'))
+    fireEvent.click(within(drawer).getByTestId('failed-page-dismiss'))
+    expect((await within(drawer).findByRole('alert')).textContent).toBe('someone came first')
+    vi.mocked(knowledge.dismissFailedPage).mockResolvedValue({ dismissed: true })
+    vi.mocked(knowledge.fetchFailedPages).mockResolvedValue({ failed: [] })
+    fireEvent.click(within(drawer).getByTestId('failed-page-dismiss'))
+    await waitFor(() => expect(knowledge.dismissFailedPage).toHaveBeenLastCalledWith('a-1'))
+    await waitFor(() => expect(keys()).not.toContain('knowledge:a-1'))
+  })
+
+  it('asks for no failed page requests for someone who may not ask for pages (owner-38)', async () => {
+    page('#/aiops/inbox', { ...viewer, roles: ['superViewer'] })
+    await waitFor(() => expect(knowledge.fetchDrafts).toHaveBeenCalled())
+    expect(knowledge.fetchFailedPages).not.toHaveBeenCalled()
+  })
+
   it('lists a request to retire a wiki page; who asked may not approve it, another person does (KN-24)', async () => {
     const req: knowledge.PageRequest = {
       id: 'p-1',
@@ -305,8 +356,9 @@ describe('the Inbox as one table (IN-01 to IN-04)', () => {
     fireEvent.click(screen.getByTestId('inbox-unassigned'))
     expect(window.location.hash).toBe('#/aiops/inbox?who=unassigned')
     unmount()
+    // P3 and up (owner-3): the unassigned P1, P2 and P3 rows.
     const next = page('#/aiops/inbox?who=unassigned&priority=3')
-    await waitFor(() => expect(keys()).toEqual(['case:3']))
+    await waitFor(() => expect(keys()).toEqual(['case:6', 'case:1', 'case:3']))
     next.unmount()
     // An address of before, with a kind: every row, and the kind drops out of the address at the next filter.
     page('#/aiops/inbox?kind=approvals')
@@ -348,9 +400,28 @@ describe('the Inbox as one table (IN-01 to IN-04)', () => {
     expect((screen.getByTestId('inbox-priority') as HTMLSelectElement).value).toBe('0')
   })
 
+  it('filters by a priority and every higher one: P1 and up keeps P0 and P1, not P2 nor what has none (owner-3)', async () => {
+    vi.mocked(casework.fetchCases).mockResolvedValue({ cases: [kase(7, { priority: 0 }), kase(2, { priority: 1 }), kase(1), kase(9, { priority: undefined })], clusters: [], mayChange: true, me: '' })
+    const { unmount } = page('#/aiops/inbox?priority=1')
+    await waitFor(() => expect([...keys()].sort()).toEqual(['case:2', 'case:7']))
+    const sel = screen.getByTestId('inbox-priority') as HTMLSelectElement
+    expect([...sel.options].map((o) => o.text)).toEqual(['Any priority', 'P0 only', 'P1 and up', 'P2 and up', 'P3 and up'])
+    expect(sel.value).toBe('1')
+    fireEvent.change(sel, { target: { value: '2' } })
+    expect(window.location.hash).toBe('#/aiops/inbox?priority=2')
+    unmount()
+    const two = page('#/aiops/inbox?priority=2')
+    await waitFor(() => expect([...keys()].sort()).toEqual(['case:1', 'case:2', 'case:7']))
+    two.unmount()
+    // ?priority=4, P4 and up, is every row: Any.
+    page('#/aiops/inbox?priority=4')
+    await waitFor(() => expect(keys()).toContain('case:9'))
+    expect((screen.getByTestId('inbox-priority') as HTMLSelectElement).value).toBe('')
+  })
+
   it('opens a row in its drawer at #/aiops/inbox/<kind>/<id>, keeping the filters', async () => {
     const { unmount } = page('#/aiops/inbox?priority=2')
-    await waitFor(() => expect(keys()).toEqual(['case:1']))
+    await waitFor(() => expect(keys()).toEqual(['case:6', 'case:1']))
     fireEvent.click(document.querySelector('[data-inbox-row="case:1"] [role=rowheader]')!)
     expect(window.location.hash).toBe('#/aiops/inbox/case/1?priority=2')
     unmount()
@@ -1026,7 +1097,7 @@ describe('the Inbox while the database is away (DB-15)', () => {
     expect(screen.getAllByText(INBOX_AWAY).length).toBe(2)
     expect(screen.queryByText('Nothing is pending for you.')).toBeNull()
     expect(screen.queryByText('Nothing matches these filters.')).toBeNull()
-    expect(screen.queryByText('Loading the Inbox…')).toBeNull()
+    expect(document.querySelector('[aria-busy="true"]')).toBeNull()
     expect(keys()).toEqual([])
     // The Pending filter's count is not known either: a mark, never 0.
     expect(screen.getByTestId('inbox-show-pending').textContent).toBe('Pending?')

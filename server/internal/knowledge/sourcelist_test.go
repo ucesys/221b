@@ -110,3 +110,33 @@ func TestASourcesLastSyncKN50(t *testing.T) {
 		t.Fatalf("never: %+v", ls)
 	}
 }
+
+// web-api-out-2: pages asked of Mycroft one after another do not push the
+// sync that could not read a source out of the syncs kept: the source
+// still shows that sync, failed, and so does a source whose failed sync
+// is no longer kept, by its last read.
+func TestPageRequestsDoNotHideAFailedSync(t *testing.T) {
+	f := newFixture(t)
+	at := func(m int) time.Time { return time.Date(2026, 11, 26, 9, m, 0, 0, time.UTC) }
+	x := Source{ID: "docs", Name: "Docs", Kind: SourceGit}
+	f.s.saveStatus(ctx, SyncResult{Source: "docs", SourceName: "Docs", Started: at(0), Finished: at(1), Errors: []string{"Docs: the server answered 503"}},
+		map[string]SourceStatus{"docs": {LastRead: at(0).Add(-time.Hour), Error: "the server answered 503"}})
+	for i := range keptSyncs + 5 {
+		f.s.saveStatus(ctx, SyncResult{Source: "docs", SourceName: "Docs", Started: at(2 + i), Finished: at(2 + i), Read: 1, By: pageRequestBy + "Ann from “Guide”"}, nil)
+	}
+	st, err := f.s.Status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.History) != keptSyncs {
+		t.Fatalf("%d syncs kept", len(st.History))
+	}
+	if ls := lastSync(st, x); ls == nil || !ls.Failed || !ls.At.Equal(at(1)) || ls.Error != "the server answered 503" {
+		t.Fatalf("the source's last sync after %d page requests: %+v", keptSyncs+5, ls)
+	}
+	// Its failed sync no longer kept, its last read says it failed.
+	st.History = st.History[1:]
+	if ls := lastSync(st, x); ls == nil || !ls.Failed || ls.Error != "the server answered 503" {
+		t.Fatalf("by its last read: %+v", ls)
+	}
+}

@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react'
 import { BACKGROUND, unauthorized } from './auth'
 import { subscribeAssistant } from './assistants'
 import type { WatsonItem } from './watson'
+import { fmtTs } from '../lib/format'
 import { apiPath } from '../lib/router'
 
 export type ToolName = 'shell' | 'command' | 'forward' | 'debug-container' | 'debug-pod' | 'node-shell' | 'node-command' | 'ssh' | 'ssh-pair' | 'ssh-unpair'
@@ -37,6 +38,8 @@ export interface SSHInfo {
   principal: string
   caFingerprint?: string
   pairings: Record<string, SSHPairing>
+  /** The chart's networkPolicy.nodeCIDRs, outside which the console opens no SSH connection (owner-1); absent when it lists none, for anyone but an Admin or a SuperAdmin (owner-37), or from a console before 0.14. */
+  nodeCIDRs?: string[]
 }
 
 export interface ToolboxImage {
@@ -165,6 +168,9 @@ export interface SessionView {
   token?: string
   watchers?: string[]
   recorded: boolean
+  /** Since when the session goes on without its transcript, and why (owner-29); with recorded, what was recorded until then is kept, incomplete. */
+  unrecorded?: string
+  unrecordedWhy?: string
   interactive: boolean
   /** Extend can still move the hard limit (TB-22): below the console's maximum, and no second person fixed the duration. */
   canExtend?: boolean
@@ -192,9 +198,18 @@ export interface SessionRecord {
   endNote?: string
   exit?: number
   recorded?: boolean
+  /** As a session's (owner-29). */
+  unrecorded?: string
+  unrecordedWhy?: string
   bytes?: number
   connections?: number
   watchers?: string[]
+}
+
+/** Whether and since when a session is not recorded, in a few words (owner-29); '' for one that is recorded throughout, or never is. */
+export function unrecordedWords(s: { recorded?: boolean; unrecorded?: string }): string {
+  if (!s.unrecorded) return ''
+  return s.recorded ? `not recorded since ${fmtTs(s.unrecorded)}; its transcript is incomplete` : 'not recorded'
 }
 
 export class ToolboxError extends Error {
@@ -282,7 +297,13 @@ export function attachURL(cluster: string, id: string, watch = false): string {
 export interface SessionsState {
   sessions: SessionView[]
   live: boolean
+  /** Their first list came. */
+  loaded: boolean
+  /** It may still come: false once their stream failed, until it opens again. */
+  waiting: boolean
 }
+
+const NO_SESSIONS: SessionsState = { sessions: [], live: false, loaded: false, waiting: true }
 
 /**
  * The sessions the page shows, in the dock and its list: all but those
@@ -303,7 +324,7 @@ export function sortSessions(list: SessionView[]): SessionView[] {
  * each that appears after the first list, such as one an approval opened.
  */
 export function useSessions(cluster: string, on = true, onNew?: (s: SessionView) => void): SessionsState {
-  const [state, setState] = useState<SessionsState & { cluster: string }>({ cluster, sessions: [], live: false })
+  const [state, setState] = useState<SessionsState & { cluster: string }>({ cluster, ...NO_SESSIONS })
   const heard = useRef(onNew)
   useEffect(() => {
     heard.current = onNew
@@ -311,10 +332,10 @@ export function useSessions(cluster: string, on = true, onNew?: (s: SessionView)
   useEffect(() => {
     if (!on || typeof EventSource === 'undefined') return
     let known: Set<string> | null = null
-    const mine = (s: SessionsState & { cluster: string }) => (s.cluster === cluster ? s : { cluster, sessions: [], live: false })
+    const mine = (s: SessionsState & { cluster: string }) => (s.cluster === cluster ? s : { cluster, ...NO_SESSIONS })
     return subscribeAssistant(cluster, 'sessions', {
-      open: () => setState((s) => ({ ...mine(s), live: true })),
-      error: () => setState((s) => ({ ...mine(s), live: false })),
+      open: () => setState((s) => ({ ...mine(s), live: true, waiting: !mine(s).loaded })),
+      error: () => setState((s) => ({ ...mine(s), live: false, waiting: false })),
       event: (name, data) => {
         if (name === 'all') {
           const sessions = sortSessions(JSON.parse(data) as SessionView[])
@@ -322,7 +343,7 @@ export function useSessions(cluster: string, on = true, onNew?: (s: SessionView)
           // The stream was away, or this cluster was not open, when it ended.
           if (sessions.some(pairingEnded)) forgetPairings(cluster)
           known = new Set(sessions.map((x) => x.id))
-          setState((s) => ({ ...mine(s), sessions, live: true }))
+          setState((s) => ({ ...mine(s), sessions, live: true, loaded: true, waiting: false }))
         } else if (name === 'session') {
           const next = JSON.parse(data) as SessionView
           if (pairingEnded(next)) forgetPairings(cluster)
@@ -345,7 +366,7 @@ export function useSessions(cluster: string, on = true, onNew?: (s: SessionView)
       },
     })
   }, [cluster, on])
-  return state.cluster === cluster ? state : { sessions: [], live: false }
+  return state.cluster === cluster ? state : NO_SESSIONS
 }
 
 /** A tool's name as the menus and dialogs show it. */

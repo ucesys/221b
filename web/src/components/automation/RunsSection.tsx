@@ -1,6 +1,7 @@
 // Run History and a run's drawer: its nodes, their output and what is left to do.
 import { useEffect, useRef, useState } from 'react'
 import { boundTo, cancelRun, countsText, fetchRun, isWaiting, profileName, NODE_LABEL, nodeTone, requestTone, runTone, retryRun, type HistoryEntry, type NodeState, type Run, type RunDetail, type WaitingRun } from '../../api/automation'
+import { Loading } from '../Loading'
 import { fmtTs } from '../../lib/format'
 import { useSorted, type SortCol } from '../../lib/useSorted'
 import { SortTh } from './SortTh'
@@ -11,6 +12,8 @@ import { Select } from '../Select'
 import { runToolAction } from '../../api/toolbox'
 import { errText, Pill } from './parts'
 import { ConstantBadge, EmptyChip, VariableChip } from './ValueTag'
+import { Paged, PagedFoot } from '../Paged'
+import { usePagedRows } from '../../lib/usePager'
 
 /** A run's nodes counted by state. */
 export function tally(r: Run): Partial<Record<NodeState, number>> {
@@ -123,6 +126,11 @@ export function RunDrawer({ id, now, onRetried, onClose, onToast, onEnded }: { i
         }
       >
         {err && <p className="tb-err">{err}</p>}
+        {!d && !err && (
+          <p className="tb-hint">
+            <Loading>Loading…</Loading>
+          </p>
+        )}
         {run && params.length > 0 && (
           <section
             style={{
@@ -200,73 +208,79 @@ export function RunDrawer({ id, now, onRetried, onClose, onToast, onEnded }: { i
               alignItems: 'flex-start',
             }}
           >
-            <table className="tb-table" style={{ flex: '1 1 380px', width: 'auto' }} data-testid="run-nodes-table">
-              <thead>
-                <tr>
-                  <th>Node</th>
-                  <th>Batch</th>
-                  <th>Result</th>
-                  <th>Exit</th>
-                </tr>
-              </thead>
-              <tbody>
-                {run.nodes.map((n) => (
-                  <tr
-                    key={n.node}
-                    data-sel={sel === n.node}
-                    onClick={() => setNode(n.node)}
-                    style={{
-                      cursor: 'pointer',
-                      background: sel === n.node ? 'var(--accent-weak)' : undefined,
-                    }}
-                    data-testid="run-node"
-                  >
-                    <td className="rk-mono">{n.node}</td>
-                    <td>{n.batch}</td>
-                    <td>
-                      <Pill tone={nodeTone(n.state)}>{NODE_LABEL[n.state]}</Pill>
-                      {(n.msg || n.error) && (
-                        <div
+            <div style={{ flex: '1 1 380px', minWidth: 0 }}>
+              <Paged label="Nodes of the run" rows={run.nodes} pageKeys={null} filters={String(id)}>
+                {(nodes) => (
+                  <table className="tb-table" data-testid="run-nodes-table">
+                    <thead>
+                      <tr>
+                        <th>Node</th>
+                        <th>Batch</th>
+                        <th>Result</th>
+                        <th>Exit</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {nodes.map((n) => (
+                        <tr
+                          key={n.node}
+                          data-sel={sel === n.node}
+                          onClick={() => setNode(n.node)}
                           style={{
-                            fontSize: 12,
-                            color: n.error ? 'var(--err)' : 'var(--fg2)',
+                            cursor: 'pointer',
+                            background: sel === n.node ? 'var(--accent-weak)' : undefined,
                           }}
+                          data-testid="run-node"
                         >
-                          {n.error || n.msg}
-                        </div>
-                      )}
-                      {n.cordoned && !live && (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, marginTop: 2 }} data-testid="run-node-cordoned">
-                          <span style={{ color: 'var(--warn)' }}>left cordoned</span>
-                          <button
-                            className="rk-btn"
-                            data-size="sm"
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              runToolAction(run.cluster, { action: 'uncordon', node: n.node }).then(
-                                (it) =>
-                                  onToast(
-                                    it.status === 'refused'
-                                      ? it.reason || 'Watson refused it.'
-                                      : it.status === 'pending'
-                                        ? `${it.command}: the card is in Watson. Read it and approve it there.`
-                                        : `Uncordoning ${n.node}. Watson shows how it goes.`,
-                                  ),
-                                (err: unknown) => onToast(err instanceof Error ? err.message : String(err)),
-                              )
-                            }}
-                            data-testid="run-node-uncordon"
-                          >
-                            Uncordon
-                          </button>
-                        </div>
-                      )}
-                    </td>
-                    <td className="rk-mono">{n.exit ?? ''}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                          <td className="rk-mono">{n.node}</td>
+                          <td>{n.batch}</td>
+                          <td>
+                            <Pill tone={nodeTone(n.state)}>{NODE_LABEL[n.state]}</Pill>
+                            {(n.msg || n.error) && (
+                              <div
+                                style={{
+                                  fontSize: 12,
+                                  color: n.error ? 'var(--err)' : 'var(--fg2)',
+                                }}
+                              >
+                                {n.error || n.msg}
+                              </div>
+                            )}
+                            {n.cordoned && !live && (
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, marginTop: 2 }} data-testid="run-node-cordoned">
+                                <span style={{ color: 'var(--warn)' }}>left cordoned</span>
+                                <button
+                                  className="rk-btn"
+                                  data-size="sm"
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    runToolAction(run.cluster, { action: 'uncordon', node: n.node }).then(
+                                      (it) =>
+                                        onToast(
+                                          it.status === 'refused'
+                                            ? it.reason || 'Watson refused it.'
+                                            : it.status === 'pending'
+                                              ? `${it.command}: the card is in Watson. Read it and approve it there.`
+                                              : `Uncordoning ${n.node}. Watson shows how it goes.`,
+                                        ),
+                                      (err: unknown) => onToast(err instanceof Error ? err.message : String(err)),
+                                    )
+                                  }}
+                                  data-testid="run-node-uncordon"
+                                >
+                                  Uncordon
+                                </button>
+                              </div>
+                            )}
+                          </td>
+                          <td className="rk-mono">{n.exit ?? ''}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </Paged>
+            </div>
             <div style={{ flex: '2 1 420px', minWidth: 0 }}>
               <h3 className="rk-h" style={{ margin: '0 0 6px' }}>
                 Output{sel ? ` of ${sel}` : ''}
@@ -391,6 +405,8 @@ export function RunsSection({ entries, now, onOpen }: { entries: HistoryEntry[];
       (!q || entryScript(e).includes(lq) || (e.kind === 'run' ? (e.run.fleetName ?? e.run.fleet) : (e.request.fleetName ?? e.request.fleet)).toLowerCase().includes(lq) || entryBy(e).toLowerCase().includes(lq) || String(entryID(e)) === q),
   )
   const { sort, onSort, shown } = useSorted('runs', RUN_SORT, picked, { col: 'id', dir: 'desc' }, now)
+  // Plain, as its rows are of two lines: a page at a time by the shared pager (owner-31).
+  const list = usePagedRows(shown, { filters: `${sort.col}:${sort.dir}\n${state}\n${q}` })
   const th = (col: string, label: string) => <SortTh col={col} label={label} sort={sort} onSort={onSort} />
   return (
     <>
@@ -430,7 +446,7 @@ export function RunsSection({ entries, now, onOpen }: { entries: HistoryEntry[];
               </tr>
             </thead>
             <tbody>
-              {shown.map((e) =>
+              {list.rows.map((e) =>
                 e.kind === 'run' ? (
                   <tr key={`run-${e.run.id}`} onClick={() => onOpen(e.run.id)} style={{ cursor: 'pointer' }} data-testid="run-row">
                     <td>
@@ -498,6 +514,7 @@ export function RunsSection({ entries, now, onOpen }: { entries: HistoryEntry[];
               Nothing in this state.
             </p>
           )}
+          <PagedFoot label="Run history" list={list} />
         </div>
       )}
     </>

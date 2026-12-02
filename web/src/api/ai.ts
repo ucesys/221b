@@ -42,6 +42,8 @@ export const TIERS: { id: Tier; label: string }[] = [
 export interface OfferedModel {
   model: string
   tier?: Tier
+  /** Its context window in tokens, as its provider serves it; none is not known (ai#7). */
+  contextWindow?: number
 }
 
 /** A provider's last connection test, kept by the console. */
@@ -77,6 +79,40 @@ export interface ProviderView extends AIProvider {
 /** The models Auto picks among on a provider: its offered models with a tier, in order (A9). */
 export function tieredOf(p?: ProviderView): OfferedModel[] {
   return (p?.offers ?? []).filter((o) => !!o.tier)
+}
+
+/**
+ * Whether an endpoint is an API known to refuse a request argument it does
+ * not know, as the server's sherlock.strictAPI says: OpenAI's and Azure's
+ * (on any port), Google's and Mistral's. Such an API takes no effort and
+ * no classifier's constrained choice (sherlock#7, sherlock#9).
+ */
+export function strictAPI(endpoint?: string): boolean {
+  let h: string
+  try {
+    h = new URL(endpoint || 'https://api.openai.com/v1').hostname.toLowerCase()
+  } catch {
+    return false
+  }
+  const under = (d: string) => h === d || h.endsWith('.' + d)
+  return h === 'api.openai.com' || h.endsWith('.openai.azure.com') || h.endsWith('.cognitiveservices.azure.com') || h.endsWith('.services.ai.azure.com') || under('googleapis.com') || h === 'api.mistral.ai'
+}
+
+/** The endpoint a provider's requests go to: its own, or its kind's (the server's, in `resolved`). */
+export const endpointOf = (p: ProviderView) => p.resolved?.endpoint || p.endpoint
+
+/**
+ * The model Auto takes for a tier, as the server's Ladder.Of: the tier's
+ * first model; with none of that tier, the next tier up that has one,
+ * else the next down; '' with none (web-api-cut-4).
+ */
+export function tierModel(tiered: OfferedModel[], tier: Exclude<Tier, ''>): string {
+  const order: Tier[] = ['light', 'standard', 'strong']
+  const r = order.indexOf(tier)
+  const first = (t: Tier) => tiered.find((o) => o.tier === t)?.model
+  for (let d = r; d < order.length; d++) if (first(order[d]!)) return first(order[d]!)!
+  for (let d = r - 1; d >= 0; d--) if (first(order[d]!)) return first(order[d]!)!
+  return ''
 }
 
 /** A model with its tier: "qwen3.8-27b · standard". */
@@ -134,19 +170,17 @@ export const EFFORTS: { id: Effort; label: string }[] = [
 /** The value of a model left to Auto. */
 export const AUTO = 'auto'
 
-/** A model's name for people: "Claude Opus 5.5" for claude-opus-5-5; anything else as it is. */
+/**
+ * A model's name for people: "Claude Opus 5.5" for claude-opus-5-5,
+ * "Claude Sonnet 4" for claude-sonnet-4-20250514 (its date left out, as the
+ * server's auto.Label does; web-api#10); anything else as it is.
+ */
 export function modelLabel(id?: string): string {
   if (!id) return ''
-  const m = /^claude-(haiku|sonnet|opus|fable|mythos)-(\d+)(?:-(\d+))?$/.exec(id)
+  const m = /^claude-(haiku|sonnet|opus|fable|mythos)-(\d{1,2})(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(id)
   if (!m) return id
   const family = m[1]!
   return `Claude ${family[0]!.toUpperCase()}${family.slice(1)} ${m[2]}${m[3] ? '.' + m[3] : ''}`
-}
-
-/** What Auto's pick says: "high, picked: a P0 case". */
-export function pickText(effort?: string, why?: string): string {
-  if (!effort) return ''
-  return why ? `${effort}, picked: ${why}` : effort
 }
 
 export type CompactMode = '' | 'always' | 'never'
@@ -162,7 +196,8 @@ export interface Footprint {
 export interface AgentFootprint extends Footprint {
   whole: Footprint
   window: number
-  windowFrom?: 'agent' | 'provider' | 'model'
+  /** Whose window it is: the agent's own, its provider's for its default model, an offered model's on its provider (ai#7), or a Claude model's. */
+  windowFrom?: 'agent' | 'provider' | 'offered' | 'model'
   compact: boolean
   mode: CompactMode
   share: number
@@ -459,8 +494,9 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 const enc = encodeURIComponent
 
 export const fetchAI = () => call<AIOverview>('GET', '/api/v1/ai')
-/** Saves the total limits and, when given, the providers' (by id; one left out keeps its own). */
+/** Chooses the provider Auto's classifier asks, on its default model; '' turns it off (AI-45). Saved at once and audited. */
 export const saveClassifier = (provider: string) => call<AIOverview>('PUT', '/api/v1/ai/classifier', { provider })
+/** Saves the total limits and, when given, the providers' (by id; one left out keeps its own). */
 export const saveLimits = (dailyUSD: number, monthlyUSD: number, providers?: Record<string, Caps>) => call<AIOverview>('PUT', '/api/v1/ai/limits', { dailyUSD, monthlyUSD, providers })
 export const addProvider = (p: AIProvider) => call<AIOverview>('POST', '/api/v1/ai/providers', p)
 export const saveProvider = (p: AIProvider) => call<AIOverview>('PUT', `/api/v1/ai/providers/${enc(p.id)}`, p)
@@ -521,8 +557,11 @@ export interface TestAt {
   effort?: string
   model?: string
 }
-export const estimateTest = (id: string, replays: number, live = false, at?: TestAt) => call<{ estimateUSD: number; cases: number; replays: number }>('POST', `/api/v1/ai/agents/${enc(id)}/test`, { replays, estimate: true, live, ...at })
-export const startTest = (id: string, replays: number, live = false, at?: TestAt) => call<{ estimateUSD: number; started: boolean }>('POST', `/api/v1/ai/agents/${enc(id)}/test`, { replays, live, ...at })
+/** The body's effort and model of a run at its own (AI-48): only those two, only when given (web-api-cut-11: a wider object spread last could set the rest). */
+const atBody = (at?: TestAt) => ({ ...(at?.effort ? { effort: at.effort } : {}), ...(at?.model ? { model: at.model } : {}) })
+export const estimateTest = (id: string, replays: number, live = false, at?: TestAt) =>
+  call<{ estimateUSD: number; cases: number; replays: number }>('POST', `/api/v1/ai/agents/${enc(id)}/test`, { ...atBody(at), replays, estimate: true, live })
+export const startTest = (id: string, replays: number, live = false, at?: TestAt) => call<{ estimateUSD: number; started: boolean }>('POST', `/api/v1/ai/agents/${enc(id)}/test`, { ...atBody(at), replays, live })
 /** The agent's test run: the one in flight, with each case's state, else the latest that ended (Phase 12.1). */
 export const fetchTestRun = (id: string) => call<TestRun>('GET', `/api/v1/ai/agents/${enc(id)}/tests/run`)
 /** Stops the agent's tests in flight; the run is kept as stopped. */
@@ -558,12 +597,12 @@ export function stateTone(s: PromptState): string {
   return s === 'in-sync' ? 'ok' : s === 'edited' ? 'info' : 'warn'
 }
 
-/** A test run in one line: "12 of 12 cases passed · 18 of 20 replays the same · $1.40"; no cost without `usd`. */
 /** Whether a run ran every case to the end: only such a run tests a draft (a run kept before Phase 12.1 does unless its error says otherwise). */
 export function testComplete(t: TestRun): boolean {
   return t.state ? t.state === 'done' : !t.error
 }
 
+/** A test run in one line: "12 of 12 cases passed · 18 of 20 replays the same · $1.40"; no cost without `usd`. */
 export function testLine(t: TestSummary | TestRun, usd?: (n: number) => string): string {
   const replays = 'replays' in t ? (Array.isArray(t.replays) ? t.replays.length : t.replays) : 0
   const parts = [`${t.passed} of ${t.cases} recorded case${t.cases === 1 ? '' : 's'} passed`]

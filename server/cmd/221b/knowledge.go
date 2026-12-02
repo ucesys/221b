@@ -34,9 +34,8 @@ import (
 )
 
 // Mycroft's knowledge (Phase 12, ADR-94 to ADR-98): its sources and
-// drafts in the ConfigMap <release>-knowledge, its
-// credentials in the Secret <release>-knowledge, and the wiki's local copy
-// in the chart's emptyDir.
+// drafts in the database, its credentials in the Secret
+// <release>-knowledge, and the wiki's local copy in the chart's emptyDir.
 
 type knowledgeOptions struct {
 	auditLog *audit.Log
@@ -46,8 +45,8 @@ type knowledgeOptions struct {
 	console  knowledge.Console
 	proposer knowledge.Proposer
 	log      *slog.Logger
-	// wrap routes the keys the database keeps to it.
-	wrap func(kv.Backend) kv.Backend
+	// wrap gives the keys the database keeps them under.
+	wrap func() kv.Backend
 	// wiki is the wiki's store in the database (DB-96); nil keeps the wiki
 	// nowhere until a store is chosen (a test).
 	wiki *knowledge.DBStore
@@ -62,75 +61,28 @@ type knowledgeOptions struct {
 	volume          int64
 }
 
-// copyWiki copies the wiki the temporary ConfigMap store of a release
-// before 0.13 kept in <release>-wiki (CF-57) into the wiki's store in the
-// database, once, recorded as knowledge.WikiImportID; the ConfigMap is
-// then deleted with the other ConfigMaps of before (DB-72, DB-96). A
-// ConfigMap that is there and cannot be read stops the start, as every
-// other copy's source does; a copy that fails is logged, keeps the
-// ConfigMap, and is tried again at the next start.
-func (w *wiring) copyWiki(ctx context.Context, store *knowledge.DBStore) error {
-	w.claimImport(knowledge.WikiImportID)
-	cm, err := openSource(ctx, w.restCfg, sourceRef(w.cfg, objWiki))
-	if err != nil {
-		return fmt.Errorf("the wiki's ConfigMap of before: %w", err)
-	}
-	if cm == nil {
-		return nil
-	}
-	w.readFrom(cm, knowledge.WikiImportID, knowledge.WikiKey)
-	ictx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	n, ran, err := store.Import(ictx, cm, "configmap "+cm.Ref())
-	cancel()
-	log := w.dbLog()
-	switch {
-	case err != nil:
-		w.noteNotCopied(knowledge.WikiKey)
-		log.Warn("copying the wiki from the temporary ConfigMap store into the database failed; the next start tries again", "configmap", cm.Ref(), "err", err)
-	case ran:
-		log.Info("copied the wiki from the temporary ConfigMap store into the database", "configmap", cm.Ref(), "files_and_runs", n)
-	}
-	return nil
-}
-
-// openKnowledge builds the knowledge service. It returns the knowledge
-// ConfigMap of before too, for the metrics of its size.
-func openKnowledge(ctx context.Context, cfg config.Config, restCfg *rest.Config, o knowledgeOptions) (*knowledge.Service, *kv.Limited, error) {
-	// The one-time copy's source and nothing else: <release>-knowledge,
-	// where a release before 0.13 kept the sources, the drafts and the
-	// syncs' state; nil when the flags name none.
-	var backend kv.Backend
-	var stored *kv.Limited
-	cm, err := openSource(ctx, restCfg, sourceRef(cfg, objKnowledge))
-	if err != nil {
-		return nil, nil, fmt.Errorf("the knowledge ConfigMap: %w", err)
-	}
-	if cm != nil {
-		stored = limited(cm, objKnowledge, o.log.With("component", "storage"))
-		backend = stored
-	}
+// openKnowledge builds the knowledge service.
+func openKnowledge(cfg config.Config, restCfg *rest.Config, o knowledgeOptions) (*knowledge.Service, error) {
 	// The sources, the syncs' state and the page changes that wait for
 	// review are kept in the database; a caller that gives no wrap (a
 	// test) keeps them in memory.
+	var backend kv.Backend = &kv.Memory{}
 	if o.wrap != nil {
-		backend = o.wrap(backend)
-	} else if backend == nil {
-		backend = &kv.Memory{}
+		backend = o.wrap()
 	}
 	var secrets knowledge.SecretStore = &knowledge.MemorySecret{}
 	if cfg.ConnectionsSecrets != "" {
 		ns, prefix, _ := strings.Cut(cfg.ConnectionsSecrets, "/")
 		sk, err := kube.NewSecretKey(restCfg, ns, prefix+"-knowledge", map[string]string{"app.kubernetes.io/name": "221b", "app.kubernetes.io/component": "knowledge", "app.kubernetes.io/managed-by": "221b"})
 		if err != nil {
-			return nil, nil, fmt.Errorf("the knowledge Secret: %w", err)
+			return nil, fmt.Errorf("the knowledge Secret: %w", err)
 		}
 		secrets = sk
 	}
 	record := func(e audit.Event) { o.auditLog.Record(e) }
-	l := layout[objKnowledge]
 	svc := knowledge.New(knowledge.Options{
 		Backend: backend, Secrets: secrets, Credentials: o.creds, Dir: cfg.KnowledgeDir, Model: o.model, Console: o.console, Proposer: o.proposer,
-		Limits: knowledge.Limits{SettingsBytes: l[knowledge.SettingsKey].Bytes, DraftsBytes: l[knowledge.DraftsKey].Bytes, StatusBytes: l[knowledge.StatusKey].Bytes},
+		Limits: knowledge.Limits{SettingsBytes: knowledge.DefaultSettingsBytes, DraftsBytes: knowledge.DefaultDraftsBytes, StatusBytes: knowledge.DefaultStatusBytes},
 		Leads:  o.leads, Audit: record, RefreshGit: cfg.KnowledgeRefreshGit, RefreshS3: cfg.KnowledgeRefreshS3,
 		Logger:    o.log.With("component", "knowledge"),
 		WikiStore: o.wiki,
@@ -144,7 +96,7 @@ func openKnowledge(ctx context.Context, cfg config.Config, restCfg *rest.Config,
 		// it is added.
 		ReadNew: true,
 	})
-	return svc, stored, nil
+	return svc, nil
 }
 
 // mycroftModel is how Mycroft is asked: Sherlock's engine, saying what
@@ -153,7 +105,8 @@ type mycroftModel struct{ *sherlock.Service }
 
 func (m mycroftModel) CompleteMeasured(ctx context.Context, agent string, who audit.Who, cluster, label, system, text string) (knowledge.Completion, error) {
 	c, err := m.Service.CompleteMeasured(ctx, agent, who, cluster, label, system, text)
-	return knowledge.Completion{Text: c.Text, Model: c.Model, In: c.In, Out: c.Out, CostUSD: c.CostUSD, MaxTokens: c.MaxTokens, Cut: c.Cut}, err
+	return knowledge.Completion{Text: c.Text, Model: c.Model, In: c.In, Out: c.Out, CostUSD: c.CostUSD, MaxTokens: c.MaxTokens, Cut: c.Cut,
+		Provider: c.Provider, Effort: c.Effort, PickBy: c.PickBy, PickWhy: c.PickWhy}, err
 }
 
 // knowledgeHits is ask_knowledge's lookup, for Sherlock's agents.
@@ -481,7 +434,7 @@ func (c consoleKnowledge) Items(ctx context.Context) ([]knowledge.ConsoleItem, e
 					for _, k := range keys {
 						fmt.Fprintf(&b, "- %s=%s\n", k, n.Labels[k])
 					}
-					if f, ok := facts[name]; ok {
+					if f, ok := facts[name]; ok && len(f.Facts) > 0 {
 						b.WriteString("Facts, as read on " + f.At.UTC().Format("2006-01-02") + ":\n" + factLines(f))
 					}
 					if !add(knowledge.ConsoleItem{ID: "node/" + sum.ID + "/" + name, Title: "Node " + name + " (" + sum.Name + ")", Text: b.String(), URL: "#/c/" + sum.ID + "/nodes/" + name}) {
@@ -494,7 +447,7 @@ func (c consoleKnowledge) Items(ctx context.Context) ([]knowledge.ConsoleItem, e
 			for _, h := range c.hosts.Cached(sum.ID) {
 				var b strings.Builder
 				fmt.Fprintf(&b, "Host %s outside Kubernetes, in the cluster %s. Address %s, port %d. State: %s.\n", h.Name, sum.Name, h.Address, h.Port, h.State)
-				if f, ok := facts[h.Name]; ok {
+				if f, ok := facts[h.Name]; ok && len(f.Facts) > 0 {
 					b.WriteString("Facts, as read on " + f.At.UTC().Format("2006-01-02") + ":\n" + factLines(f))
 				}
 				if !add(knowledge.ConsoleItem{ID: "host/" + sum.ID + "/" + h.Name, Title: "Host " + h.Name + " (" + sum.Name + ")", Text: b.String(), URL: "#/c/" + sum.ID + "/nodes/" + h.Name}) {
@@ -554,8 +507,8 @@ func (c consoleKnowledge) Fleets(_ context.Context, cluster string) ([]knowledge
 }
 
 // fleetNodes are a cluster's nodes and hosts as its fleets see them: a
-// node's labels and taints, a host's labels, a node's when a host has its
-// name too (as the Fleets page counts them).
+// node's labels and taints, a host as one only a list takes, a node's when
+// a host has its name too (as the Fleets page counts them).
 func fleetNodes(manager *clusters.Manager, hosts *nodessh.Hosts, cluster string) []fleets.Node {
 	var out []fleets.Node
 	known := map[string]bool{}
@@ -574,7 +527,7 @@ func fleetNodes(manager *clusters.Manager, hosts *nodessh.Hosts, cluster string)
 	if hosts != nil {
 		for _, h := range hosts.Cached(cluster) {
 			if !known[h.Name] {
-				out = append(out, fleets.Node{Name: h.Name})
+				out = append(out, fleets.Node{Name: h.Name, Host: true})
 			}
 		}
 	}
@@ -732,6 +685,13 @@ func (k knowledgeCovers) Matched(ctx context.Context, hits map[string]int) {
 }
 
 func (c consoleKnowledge) Hosts(ctx context.Context) ([]knowledge.ConsoleHost, error) {
+	// Read now: a list not read yet, or not since the database was away,
+	// would say that a host is gone (owner-36).
+	if c.hosts != nil {
+		if _, err := c.hosts.Load(ctx); err != nil {
+			return nil, fmt.Errorf("the hosts could not be read: %w", err)
+		}
+	}
 	var out []knowledge.ConsoleHost
 	for _, sum := range c.manager.List() {
 		if _, client, ok := c.manager.Lookup(sum.ID); ok && client != nil {
@@ -815,36 +775,27 @@ func fixRecords(list []fixes.Fix) []knowledge.FixRecord {
 func (w *wiring) wireKnowledge(ctx context.Context) error {
 	cfg, log := w.cfg, w.log
 	mycroftProposals := &knowledgeProposer{}
-	var knowledgeStored *kv.Limited
 	// Knowledge (Phase 12, ADR-94 to ADR-98): Mycroft's sources, the
 	// wiki's local copy and index on every replica.
 	// The wiki's store in the database (DB-96), where the wiki is kept
 	// while Administration › AI › Knowledge names no Git repository or S3
-	// bucket, with what the temporary ConfigMap store of before held.
+	// bucket.
 	wikiStore := knowledge.NewDBStore(w.database, 0)
-	if err := w.copyWiki(ctx, wikiStore); err != nil {
-		return err
-	}
-	svc, l, err := openKnowledge(ctx, cfg, w.restCfg, knowledgeOptions{wiki: wikiStore, database: w.database, embedder: knowledgeEmbedder{w.aiSvc.Service},
+	svc, err := openKnowledge(cfg, w.restCfg, knowledgeOptions{wiki: wikiStore, database: w.database, embedder: knowledgeEmbedder{w.aiSvc.Service},
 		clusterVersions: w.clusterVersions, volume: volumeBytes(cfg.DatabaseVolume, log), auditLog: w.auditLog, creds: w.creds, leads: w.elector.IsLeader, model: mycroftModel{w.sherlockSvc},
 		console: consoleKnowledge{manager: w.manager, hosts: w.hosts, settings: w.shared, apps: w.appStore, auto: w.autoStore}, proposer: mycroftProposals, log: log,
-		wrap: func(b kv.Backend) kv.Backend {
+		wrap: func() kv.Backend {
 			// Mycroft's sources, the syncs' state and the runs of page
 			// changes are rows (DB-48 to DB-50). The fixes and the
-			// exceptions, Knowledge's too, are routed with the case work.
+			// exceptions, Knowledge's too, are kept with the case work.
 			w.inDatabase = append(w.inDatabase, "knowledge")
-			w.knowledgeBackend = w.inTables(ctx, b, func(d *db.DB) map[string]movedDoc {
-				return map[string]movedDoc{knowledge.SettingsKey: knowledge.NewSettingsPG(d), knowledge.StatusKey: knowledge.NewStatusPG(d), knowledge.DraftsKey: knowledge.NewDraftsPG(d)}
-			})
+			d := w.database
+			w.knowledgeBackend = keptIn(map[string]kv.Backend{knowledge.SettingsKey: knowledge.NewSettingsPG(d), knowledge.StatusKey: knowledge.NewStatusPG(d), knowledge.DraftsKey: knowledge.NewDraftsPG(d)})
 			return w.knowledgeBackend
 		}})
 	if err != nil {
 		return err
 	}
-	if l != nil {
-		w.stored = append(w.stored, l)
-	}
-	knowledgeStored = l
 	w.knowledgeSvc = svc
 	w.creds.Register(svc.Uses)
 	w.wireKnowledgeRepositories(svc) // Administration › Settings › Repositories (0.12.1, RP-03)
@@ -857,6 +808,15 @@ func (w *wiring) wireKnowledge(ctx context.Context) error {
 		w.knowledgeSvc.Start(ctx)
 		w.knowledgeSvc.Run(ctx)
 	}()
-	w.mycroftProposals, w.knowledgeStored = mycroftProposals, knowledgeStored
+	// A replica that takes the lead brings the shared search index up to
+	// its copy of the wiki at once: no read of the wiki does until its next
+	// refresh, and the first upgrade to a release with the index leaves it
+	// empty until then (cmd-221b#1).
+	w.activity.OnChange(func(active bool) {
+		if active {
+			svc.Leading()
+		}
+	})
+	w.mycroftProposals = mycroftProposals
 	return nil
 }

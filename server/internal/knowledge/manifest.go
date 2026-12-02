@@ -2,6 +2,7 @@ package knowledge
 
 import (
 	"encoding/json"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -92,6 +93,10 @@ type ItemState struct {
 	// their document's. The manifest holds it, as it holds the
 	// retirements, so that it travels with the wiki.
 	Trust string `json:"trust,omitempty"`
+	// Rechunk says its excerpt was cut at 24 chunks by an earlier release
+	// (knowledge#13): it is read again in whole at the next read, given
+	// to Mycroft only when its text changed.
+	Rechunk bool `json:"rechunk,omitempty"`
 }
 
 // record says the entry is a record of an item never read (KN-47): one a
@@ -222,6 +227,11 @@ func chunks(text string) []string {
 				for cut > 0 && (para[cut]&0xC0) == 0x80 {
 					cut--
 				}
+				// No letter's start in it (not UTF-8): at the size
+				// (knowledge-cut-19).
+				if cut == 0 {
+					cut = chunkSize
+				}
 			}
 			if cur.Len() > 0 {
 				out = append(out, cur.String())
@@ -257,4 +267,36 @@ func (m *Manifest) documents(source string) []*ItemState {
 		}
 	}
 	return out[:n]
+}
+
+// pagesByDocument are the pages that draw on each document of a source,
+// by its id: its own entry's and its sections' (a long document's pages
+// are recorded on the sections Mycroft cited, knowledge#10), each once.
+func pagesByDocument(m *Manifest, source string) map[string][]string {
+	out := map[string][]string{}
+	for _, st := range m.bySource(source) {
+		id := st.docID()
+		for _, p := range st.Pages {
+			if !slices.Contains(out[id], p) {
+				out[id] = append(out[id], p)
+			}
+		}
+	}
+	return out
+}
+
+// docPages are the pages that draw on one document (pagesByDocument).
+func docPages(m *Manifest, source, id string) []string {
+	var out []string
+	if st := m.Items[itemKey(source, id)]; st != nil {
+		out = slices.Clone(st.Pages)
+	}
+	for _, sec := range sectionsOf(m, source, id) {
+		for _, p := range sec.Pages {
+			if !slices.Contains(out, p) {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
 }

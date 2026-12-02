@@ -90,7 +90,7 @@ export function ColumnsMenu<R>({ cols, hidden, defaults, onChange, compact }: Pr
           <button className="rk-ddcatch" tabIndex={-1} aria-hidden="true" onClick={() => setOpen(false)} />
           <div ref={menu} className="rk-ddmenu" data-align="right" role="group" aria-label="Columns to show" style={place}>
             <div className="rk-ddhead" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <span style={{ flex: '1 1 auto' }}>The first column always shows</span>
+              <span style={{ flex: '1 1 auto' }} />
               <button className="rk-link" onClick={() => onChange(new Set())} style={{ fontSize: 12 }} data-testid="cols-all">
                 Select all
               </button>

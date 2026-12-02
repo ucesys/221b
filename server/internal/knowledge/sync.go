@@ -31,13 +31,22 @@ import (
 
 // The drift check is a job of its own (KN-19), after the nightly reads;
 // each source is read by its own Wiki sync job (KN-28, jobs.go).
-var JobDrift = JobKind{ID: "driftCheck", Label: "Drift check", Agent: MycroftID, Default: schedule.Spec{Kind: schedule.Daily, At: "01:30"}}
+// It asks no model: it runs while Mycroft is off (jobs#2).
+var JobDrift = JobKind{ID: "driftCheck", Label: "Drift check", Agent: MycroftID, Default: schedule.Spec{Kind: schedule.Daily, At: "01:30"},
+	WithoutAgent: "The drift check asks no model: it runs as usual."}
 
 // JobKind describes a job for the scheduler to register.
 type JobKind struct {
 	ID, Label, Agent string
 	Default          schedule.Spec
+	// WithoutAgent says what its runs do while the agent cannot answer
+	// (jobs.Kind.WithoutAgent).
+	WithoutAgent string
 }
+
+// syncWithoutMycroft is what a Wiki sync run does while Mycroft cannot
+// answer (jobs#1, jobs#2): only drafting pages needs it.
+const syncWithoutMycroft = "Its runs still read the source and keep its excerpts for the search; Mycroft drafts no page from them until it can answer, and the next run gives it what changed."
 
 // SyncResult is what a sync did, for its run's report.
 type SyncResult struct {
@@ -92,6 +101,9 @@ type SyncResult struct {
 	// indexed counts the items read for the search alone: Mycroft writes
 	// no page from them (KN-59). Said in the report.
 	indexed int
+	// writeErr is why the manifest and excerpts could not all be
+	// written, which fails the run (knowledge#12).
+	writeErr error
 }
 
 // The outcomes of a batch (KN-27).
@@ -159,6 +171,12 @@ type SyncRequest struct {
 	Spend func(Completion) error
 }
 
+// former says that something was read at a time before the source was
+// added: of one of the same id, removed since. Adding a source is how a
+// person starts over, or uses the id for other documents, whose ids and
+// versions can be the same (check-17).
+func (x Source) former(at time.Time) bool { return !at.IsZero() && at.Before(x.Added) }
+
 // Sync reads every source and has Mycroft draft the pages: full reads
 // every item, otherwise only Confluence's pages edited since the last
 // read and the other sources' changed items. It runs on the leader only.
@@ -181,6 +199,9 @@ type readItem struct {
 	// product and version are what its document's front matter says it
 	// is about (KN-56).
 	product, version string
+	// indexOnly says it is read again to be excerpted whole, its text
+	// unchanged: it is not given to Mycroft (knowledge#13).
+	indexOnly bool
 }
 
 // Status reads the syncs' status.
@@ -253,6 +274,8 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 	// handedOver are the web sites that took over the pages they were
 	// made from (KN-46).
 	var handedOver []string
+	// strays are excerpts kept at a path not their key's (knowledge#5).
+	var strays []string
 	for _, x := range set.Sources {
 		// A live source is never read into the wiki (KN-39).
 		if x.Off || x.Kind == SourceLive || (req.Source != "" && x.ID != req.Source) {
@@ -260,13 +283,23 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 		}
 		// A source that could not be read keeps its last read, so the next
 		// read of the changes starts from there.
-		ss := SourceStatus{LastRead: prev.Sources[x.ID].LastRead, LastFull: prev.Sources[x.ID].LastFull}
+		last := prev.Sources[x.ID]
+		if x.former(last.LastRead) {
+			last = SourceStatus{}
+		}
+		ss := SourceStatus{LastRead: last.LastRead, LastFull: last.LastFull}
+		// What was read of a removed source of this id is read as new.
+		for _, st := range m.bySource(x.ID) {
+			if x.former(st.LastSeen) {
+				st.Version, st.Hash, st.Rechunk = "", "", false
+			}
+		}
 		full := true
 		rd, err := s.readerFor(ctx, x)
 		if err == nil {
 			var since time.Time
 			if !req.Full && x.Kind == SourceConfluence {
-				since = prev.Sources[x.ID].LastRead
+				since = last.LastRead
 			}
 			full = since.IsZero()
 			var items []Item
@@ -338,7 +371,11 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 				if it.Corrects != "" {
 					st.Corrects = it.Corrects
 				}
-				if st.Hash == h && !req.Rebuild || strings.TrimSpace(text) == "" {
+				// Cut by an earlier release, it is excerpted whole; its text
+				// unchanged, Mycroft is not given it again (knowledge#13).
+				rechunk := st.Rechunk && st.Hash == h && !req.Rebuild
+				st.Rechunk = false
+				if st.Hash == h && !req.Rebuild && !rechunk || strings.TrimSpace(text) == "" {
 					// Unchanged, or nothing to read (a page of children only).
 					st.Hash = h
 					st.Version = it.Version
@@ -356,14 +393,25 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 				secs := cutSections(text)
 				if len(secs) > 0 && st.Sections == 0 {
 					gone = append(gone, key)
+					// Its sections list its hosts now (knowledge#15).
+					st.Hosts, st.Fleets = nil, nil
 				}
-				read, dropped := readSections(m, x, it, st, secs, req.Rebuild, now)
+				read, dropped, same := readSections(m, x, it, st, secs, req.Rebuild, now)
 				if len(secs) == 0 {
 					read = append(read, readItem{source: x, item: it, key: key, text: text})
 				}
 				product, version := frontTags(text)
 				for i := range read {
 					read[i].product, read[i].version = product, version
+					read[i].indexOnly = rechunk
+				}
+				// An unchanged section is excerpted again, for the search
+				// alone, when its document's tags changed (knowledge-cut-2).
+				for _, ri := range same {
+					if e, ok := excerptOf(files, ri.key); ok && (e.Product != product || e.ProductVersion != version) {
+						ri.product, ri.version, ri.indexOnly = product, version, true
+						read = append(read, ri)
+					}
 				}
 				changed = append(changed, read...)
 				gone = append(gone, dropped...)
@@ -388,6 +436,11 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 			}
 			if sl, ok := rd.(skippedLister); ok {
 				keepSkipped(m, x.ID, sl.SkippedItems(), listed, now)
+			}
+			// Excerpts kept at a path not their key's are emptied
+			// (knowledge#5).
+			if err == nil && complete {
+				strays = append(strays, strayExcerpts(files, x.ID, "")...)
 			}
 			// A web site made from the pages added in Mycroft takes them
 			// over once it has read its own (KN-46).
@@ -431,17 +484,28 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 			writes = append(writes, Change{Path: excerptPath(key), Body: b})
 		}
 	}
+	for _, p := range strays {
+		writes = append(writes, Change{Path: p, Body: emptyExcerpt("")})
+	}
 	// Mycroft drafts the pages from what matters (KN-59): the items of
 	// a source of high trust and the corrections; the rest is excerpted
 	// and indexed alone.
 	var toDraft []readItem
+	// Counted by document, not by section (knowledge-cut-14).
+	indexed := map[string]bool{}
 	for _, ri := range changed {
-		if writesPages(ri, m.Items[docKeyOf(ri.key)]) {
+		if !ri.indexOnly && writesPages(ri, m.Items[docKeyOf(ri.key)], m.Items[ri.key]) {
 			toDraft = append(toDraft, ri)
 		} else {
-			res.indexed++
+			indexed[docKeyOf(ri.key)] = true
+			// Read without Mycroft: the hosts an older draft learned of
+			// it are not what it lists now (knowledge#15).
+			if st := m.Items[ri.key]; st != nil {
+				st.Hosts, st.Fleets = nil, nil
+			}
 		}
 	}
+	res.indexed = len(indexed)
 	var run *Run
 	if len(toDraft) > 0 {
 		var unsent map[string]bool
@@ -466,12 +530,20 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 			}
 			delete(uploads, key)
 		}
-		res.Unsent = len(unsent)
+		docs := map[string]bool{}
+		for key := range unsent {
+			docs[docKeyOf(key)] = true
+		}
+		res.Unsent = len(docs)
 		if run != nil {
 			res.Run, res.Pages = run.ID, len(run.Pages)
 			run.Reported = res.Reported
 			if err := s.saveRun(ctx, *run); err != nil {
 				res.Errors = append(res.Errors, "the drafts could not be listed for review: "+err.Error())
+			} else {
+				// The pages asked of Mycroft from these items, which
+				// failed, are written (owner-38).
+				s.pagesWritten(ctx, set, m, run, toDraft)
 			}
 		}
 		s.noteCorrections(ctx, changed, run)
@@ -480,7 +552,9 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 	// manifest written is this sync's, with the retirements as they are
 	// now (KN-24).
 	s.manifestMu.Lock()
-	let := s.letGo(uploads)
+	// The uploads' text is let go once the manifest is written
+	// (knowledge-cut-20): a write that fails reads them again.
+	let := s.heldFor(uploads)
 	s.mu.RLock()
 	m.Retired = maps.Clone(s.manifest.Retired)
 	// So are the trust levels set on the documents' rows while it ran,
@@ -493,12 +567,26 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 	if cur, err := s.rawSettings(ctx); err == nil {
 		writes = keepExcluded(cur, m, writes, func(p string) bool { _, ok := files[p]; return ok })
 		changed = slices.DeleteFunc(changed, func(ri readItem) bool { return m.Items[ri.key] != nil && m.Items[ri.key].Gone })
+		toDraft = slices.DeleteFunc(toDraft, func(ri readItem) bool { return m.Items[ri.key] != nil && m.Items[ri.key].Gone })
 	}
 	m.Updated = now
-	writes = append(writes, Change{Path: ManifestPath, Body: m.encode()})
-	if err := store.Write(ctx, writes, fmt.Sprintf("Mycroft read %d changed items (%s)", len(changed), req.By)); err != nil {
+	msg := fmt.Sprintf("Mycroft read %d changed items (%s)", len(changed), req.By)
+	err = store.Write(ctx, append(writes, Change{Path: ManifestPath, Body: m.encode()}), msg)
+	if errors.Is(err, ErrStoreFull) {
+		// What fits is written, with the manifest; the rest is read again
+		// at the next run, and the run fails (knowledge#12).
+		var left int
+		left, err = s.writeWhatFits(ctx, store, writes, m, changed, uploads, msg)
+		if err == nil {
+			res.writeErr = fmt.Errorf("the wiki's store is full: %d changed items could not be kept, and are read again at the next run; delete pages or uploads no longer needed, or move the wiki to Git or S3 in Administration › AI › Knowledge", left)
+			res.Errors = append(res.Errors, res.writeErr.Error())
+		}
+	}
+	if err != nil {
+		res.writeErr = err
 		res.Errors = append(res.Errors, "the manifest and excerpts could not be written: "+err.Error())
 	} else {
+		s.letGo(uploads)
 		if err := s.Refresh(ctx); err != nil {
 			s.o.Logger.Warn("reading the wiki after a sync failed", "err", err)
 		}
@@ -506,7 +594,9 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 	}
 	s.manifestMu.Unlock()
 	// What the documents list and the console lacks.
-	res.Proposals, res.NotProposed = s.proposeInventory(ctx, changed, m, req)
+	// From the items Mycroft was given alone: the others list no hosts
+	// it read (knowledge#15).
+	res.Proposals, res.NotProposed = s.proposeInventory(ctx, toDraft, m, req)
 	res.Finished = s.o.Now().UTC()
 	res.Text = syncReport(res)
 	s.saveStatus(ctx, res, sources)
@@ -526,11 +616,7 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 // excerpt is emptied instead of written; had says an excerpt is in the
 // wiki. manifestMu is held.
 func keepRemoved(now *Manifest, goneAtStart map[string]bool, m *Manifest, writes []Change, had func(path string) bool) []Change {
-	for key, cur := range now.Items {
-		st := m.Items[key]
-		if !cur.Gone || goneAtStart[key] || st == nil || st.Gone {
-			continue
-		}
+	gone := func(key string, st *ItemState) {
 		p := excerptPath(key)
 		written := false
 		writes = slices.DeleteFunc(writes, func(c Change) bool {
@@ -543,12 +629,44 @@ func keepRemoved(now *Manifest, goneAtStart map[string]bool, m *Manifest, writes
 			writes = append(writes, Change{Path: p, Body: b})
 		}
 	}
+	removed := map[string]bool{}
+	for key, cur := range now.Items {
+		st := m.Items[key]
+		if !cur.Gone || goneAtStart[key] || st == nil {
+			continue
+		}
+		if cur.Of == "" {
+			removed[key] = true
+		}
+		if !st.Gone {
+			gone(key, st)
+		}
+	}
+	// The sections of a document removed while it ran, also those the
+	// sync's read of a new version made, which the wiki's manifest has
+	// never held (knowledge#7).
+	for key, st := range m.Items {
+		if st.Of != "" && !st.Gone && removed[itemKey(st.Source, st.Of)] {
+			gone(key, st)
+		}
+	}
 	return writes
 }
 
-// letGo lets go of the uploaded documents' text a sync gave Mycroft: the
-// pending documents of those keys, at those versions, which it returns.
+// heldFor are the pending uploaded documents a sync read: those of the
+// keys, at the versions, given.
+func (s *Service) heldFor(read map[string]string) []pendingDoc {
+	return s.pendingRead(read, false)
+}
+
+// letGo lets go of the uploaded documents' text a sync gave Mycroft, once
+// its manifest is written: the pending documents of those keys, at those
+// versions, which it returns.
 func (s *Service) letGo(read map[string]string) []pendingDoc {
+	return s.pendingRead(read, true)
+}
+
+func (s *Service) pendingRead(read map[string]string, forget bool) []pendingDoc {
 	if len(read) == 0 {
 		return nil
 	}
@@ -557,11 +675,77 @@ func (s *Service) letGo(read map[string]string) []pendingDoc {
 	var out []pendingDoc
 	for k, p := range s.pending {
 		if v, ok := read[itemKey(p.source, p.name)]; ok && len(p.hash) >= 16 && p.hash[:16] == v {
-			delete(s.pending, k)
+			if forget {
+				delete(s.pending, k)
+			}
 			out = append(out, p)
 		}
 	}
 	return out
+}
+
+// writeWhatFits writes a sync's excerpts to a store that refused them
+// whole for want of room (knowledge#12): first what frees room (the
+// excerpts emptied), then the excerpts that hold text, a few at a time,
+// until the store is full; the items whose excerpt was not written are
+// read again at the next sync (their version and hash let go, an
+// upload's text held), and the manifest is written with them so. It says
+// how many items were left. manifestMu is held.
+func (s *Service) writeWhatFits(ctx context.Context, store Store, writes []Change, m *Manifest, changed []readItem, uploads map[string]string, msg string) (int, error) {
+	var grow, shrink []Change
+	for _, c := range writes {
+		if strings.HasPrefix(c.Path, ExcerptsDir) && !c.Delete && holdsText(c.Body) {
+			grow = append(grow, c)
+		} else {
+			shrink = append(shrink, c)
+		}
+	}
+	if len(shrink) > 0 {
+		if err := store.Write(ctx, shrink, msg); err != nil {
+			return 0, err
+		}
+	}
+	written := map[string]bool{}
+	for len(grow) > 0 {
+		n := min(fitBatch, len(grow))
+		if err := store.Write(ctx, grow[:n], msg); err != nil {
+			if !errors.Is(err, ErrStoreFull) {
+				return 0, err
+			}
+			break
+		}
+		for _, c := range grow[:n] {
+			written[c.Path] = true
+		}
+		grow = grow[n:]
+	}
+	left := 0
+	for _, ri := range changed {
+		if written[excerptPath(ri.key)] {
+			continue
+		}
+		left++
+		if st := m.Items[ri.key]; st != nil {
+			st.Version, st.Hash = "", ""
+		}
+		delete(uploads, ri.key)
+		if ri.doc != "" {
+			if d := m.Items[ri.doc]; d != nil {
+				d.Version, d.Hash = "", ""
+			}
+			delete(uploads, ri.doc)
+		}
+	}
+	return left, store.Write(ctx, []Change{{Path: ManifestPath, Body: m.encode()}}, msg)
+}
+
+// fitBatch is how many excerpts a write of writeWhatFits holds.
+const fitBatch = 16
+
+// holdsText says an excerpt's file holds a chunk.
+func holdsText(b []byte) bool {
+	var e Excerpt
+	return json.Unmarshal(b, &e) == nil && len(e.Chunks) > 0
 }
 
 // keepTrust keeps, in a manifest about to be written (m), an uploaded
@@ -727,7 +911,7 @@ func (s *Service) saveStatus(ctx context.Context, res SyncResult, sources map[st
 		if len(st.History) == 0 {
 			return false
 		}
-		st.History = st.History[1:]
+		st.History = dropOldest(st.History)
 		return true
 	}
 	_, err := update(ctx, s.kv, StatusKey, s.limits.StatusBytes, fit, func(st *Status) error {
@@ -742,14 +926,29 @@ func (s *Service) saveStatus(ctx context.Context, res SyncResult, sources map[st
 		short := res
 		short.Text, short.Batches = clip(short.Text, 2000), nil
 		st.History = append(st.History, short)
-		if len(st.History) > 20 {
-			st.History = st.History[len(st.History)-20:]
+		for len(st.History) > keptSyncs {
+			st.History = dropOldest(st.History)
 		}
 		return nil
 	})
 	if err != nil {
 		s.o.Logger.Warn("the knowledge sync's status could not be saved", "err", err)
 	}
+}
+
+// keptSyncs is how many results the syncs' history keeps.
+const keptSyncs = 20
+
+// dropOldest leaves out the oldest page request of a history, or its
+// oldest result when it holds none: a page asked of Mycroft is no sync,
+// and pages asked one after another must not push out the sync that
+// says a source could not be read (lastSync, web-api-out-2).
+func dropOldest(h []SyncResult) []SyncResult {
+	i := slices.IndexFunc(h, func(r SyncResult) bool { return strings.HasPrefix(r.By, pageRequestBy) })
+	if i < 0 {
+		i = 0
+	}
+	return slices.Delete(slices.Clone(h), i, i+1)
 }
 
 // syncPrompt is what Mycroft is told when it writes the wiki, after its
@@ -869,6 +1068,9 @@ func (s *Service) draft(ctx context.Context, store Store, files map[string]File,
 	// contra are the fixes each page says otherwise than (KN-33).
 	contra := map[string][]Contradiction{}
 	var order []string
+	// drew are the pages this run drafted from each document, by its key:
+	// a long document's later sections are shown them (knowledge#9).
+	drew := map[string][]string{}
 	var cause error
 	queue := batches(changed)
 	// notSent sets aside the batches left, never asked.
@@ -890,7 +1092,7 @@ func (s *Service) draft(ctx context.Context, store Store, files map[string]File,
 			break
 		}
 		given := s.fixesOf(ctx, b)
-		text, keys, must := s.batchText(idx, m, files, b)
+		text, keys, must := s.batchText(idx, m, files, b, proposed, drew)
 		text += fixesText(given)
 		for _, f := range given {
 			if !slices.Contains(res.Fixes, f.ID) {
@@ -1033,6 +1235,9 @@ func (s *Service) draft(ctx context.Context, store Store, files map[string]File,
 				if st := m.Items[r.Key]; st != nil && !slices.Contains(st.Pages, p) {
 					st.Pages = append(st.Pages, p)
 				}
+				if doc := docKeyOf(r.Key); !slices.Contains(drew[doc], p) {
+					drew[doc] = append(drew[doc], p)
+				}
 			}
 			pg := ParsePage(File{Path: p})
 			page := Page{Path: p, Title: clip(title, 200), Kind: pg.Kind, Critical: old.Critical || rp.Critical || criticalKinds[pg.Kind], Sources: refs, Updated: now, Body: body}
@@ -1075,8 +1280,11 @@ func titles(b []readItem) []string {
 // batchText is what Mycroft is given for a batch: the wiki's pages, the
 // retired ones, the pages it may change and must change, the sources, and
 // how many pages it may write. It returns the batch's keys, and the pages
-// a correction in it is for.
-func (s *Service) batchText(idx *Index, m *Manifest, files map[string]File, b []readItem) (string, map[string]bool, map[string][]string) {
+// a correction in it is for. The pages this run proposed already are
+// shown as proposed, not as published (knowledge#9): the new ones listed,
+// and those drawn from a document of the batch given to change, so a
+// long document's later sections add to what its earlier ones drafted.
+func (s *Service) batchText(idx *Index, m *Manifest, files map[string]File, b []readItem, proposed map[string]Page, drew map[string][]string) (string, map[string]bool, map[string][]string) {
 	keys := map[string]bool{}
 	var text strings.Builder
 	text.WriteString("The wiki's pages now (path: title):\n")
@@ -1088,6 +1296,11 @@ func (s *Service) batchText(idx *Index, m *Manifest, files map[string]File, b []
 		}
 		fmt.Fprintf(&text, "- %s: %s\n", p.Path, p.Title)
 	}
+	for _, p := range sortedKeys(pageSet(proposed)) {
+		if _, ok := files[p]; !ok {
+			fmt.Fprintf(&text, "- %s: %s (drafted in this run)\n", p, proposed[p].Title)
+		}
+	}
 	if len(m.Retired) > 0 {
 		text.WriteString("\nPages people retired, never to be written (path: why):\n")
 		for _, p := range sortedKeys(retiredSet(m)) {
@@ -1095,6 +1308,9 @@ func (s *Service) batchText(idx *Index, m *Manifest, files map[string]File, b []
 		}
 	}
 	related := map[string]bool{}
+	// ours are the pages this run drafted from the batch's documents,
+	// given first (knowledge#9).
+	ours := map[string]bool{}
 	// must are the pages a correction in this batch is for (KN-23):
 	// each goes to Mycroft whatever else does, to be rewritten.
 	must := map[string][]string{}
@@ -1110,19 +1326,28 @@ func (s *Service) batchText(idx *Index, m *Manifest, files map[string]File, b []
 		for _, p := range m.Items[ri.key].Pages {
 			related[p] = true
 		}
+		for _, p := range drew[docKeyOf(ri.key)] {
+			ours[p] = true
+		}
 		for _, h := range idx.Search(ri.item.Title+" "+clip(ri.text, 300), "page", 2) {
 			related[h.Path] = true
 		}
 	}
-	for p := range related {
-		if _, gone := m.Retired[p]; gone || must[p] != nil {
-			delete(related, p)
+	for _, set := range []map[string]bool{related, ours} {
+		for p := range set {
+			if _, gone := m.Retired[p]; gone || must[p] != nil {
+				delete(set, p)
+			}
 		}
+	}
+	for p := range ours {
+		delete(related, p)
 	}
 	paths := sortedKeys(related)
 	if len(paths) > maxRelated {
 		paths = paths[:maxRelated]
 	}
+	paths = append(sortedKeys(ours), paths...)
 	if len(must) > 0 {
 		text.WriteString("\nPages you must change: a person corrected each, and the correction wins over older sources. Rewrite the page with it, and list the correction's key in its sources:\n")
 		for _, p := range sortedKeys(mustSet(must)) {
@@ -1133,7 +1358,9 @@ func (s *Service) batchText(idx *Index, m *Manifest, files map[string]File, b []
 	if len(paths) > 0 {
 		text.WriteString("\nPages that may need changing, as they read now:\n")
 		for _, p := range paths {
-			if f, ok := files[p]; ok {
+			if pg, ok := proposed[p]; ok {
+				fmt.Fprintf(&text, "<page path=%q title=%q>\n%s\n</page>\n", p, pg.Title, clip(pg.Body, 16<<10))
+			} else if f, ok := files[p]; ok {
 				pg := ParsePage(f)
 				fmt.Fprintf(&text, "<page path=%q title=%q>\n%s\n</page>\n", p, pg.Title, clip(pg.Body, 16<<10))
 			}
@@ -1156,6 +1383,14 @@ func (s *Service) batchText(idx *Index, m *Manifest, files map[string]File, b []
 func retiredSet(m *Manifest) map[string]bool {
 	out := map[string]bool{}
 	for p := range m.Retired {
+		out[p] = true
+	}
+	return out
+}
+
+func pageSet(m map[string]Page) map[string]bool {
+	out := map[string]bool{}
+	for p := range m {
 		out[p] = true
 	}
 	return out

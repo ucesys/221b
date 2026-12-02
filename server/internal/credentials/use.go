@@ -69,7 +69,7 @@ func (s *Service) resolve(ctx context.Context, c Credential, sec Secret) (*Use, 
 	if err := cp.Check(sec); err != nil {
 		return nil, fmt.Errorf("the credential %s cannot be used (%s): give its secret again in Administration › Credentials", c.Name, strings.TrimPrefix(err.Error(), ErrInvalid.Error()+": "))
 	}
-	ep, err := ParseEndpoint(c.Endpoint)
+	ep, err := c.endpoint()
 	if err != nil {
 		return nil, err
 	}
@@ -130,13 +130,47 @@ func (u *Use) Apply(req *http.Request) error {
 	case SendHeader:
 		req.Header.Set(u.SendAs.Header, u.SendAs.Prefix+u.Token)
 	case SendQuery:
-		q := req.URL.Query()
-		q.Set(u.SendAs.Param, u.Token)
-		req.URL.RawQuery = q.Encode()
+		req.URL.RawQuery = withParam(req.URL.RawQuery, u.SendAs.Param, u.Token)
 	case SendCookie:
+		// A value a cookie cannot carry as it is would be sent with bytes
+		// dropped (and the byte logged) or quoted: it is not sent
+		// (credentials-unver-2).
+		if !cookieSafe(u.Token) {
+			return fmt.Errorf("%s's token has characters a cookie cannot carry: send it another way", u.Name)
+		}
 		req.AddCookie(&http.Cookie{Name: u.SendAs.Cookie, Value: u.Token})
 	}
 	return nil
+}
+
+// cookieSafe says whether a cookie carries a value as it is: printable
+// ASCII without a space, a quote, a comma, a semicolon or a backslash.
+func cookieSafe(v string) bool {
+	for i := 0; i < len(v); i++ {
+		if b := v[i]; b <= ' ' || b >= 0x7f || b == '"' || b == ';' || b == '\\' || b == ',' {
+			return false
+		}
+	}
+	return true
+}
+
+// withParam is a raw query with name=value at its end, and no other
+// parameter of that name: the others stay as they are, in their order
+// and their escaping, which Values.Encode would sort and escape again
+// (credentials-unver-1).
+func withParam(raw, name, value string) string {
+	var out []string
+	for _, part := range strings.Split(raw, "&") {
+		if part == "" {
+			continue
+		}
+		k, _, _ := strings.Cut(part, "=")
+		if key, err := url.QueryUnescape(k); err == nil && key == name {
+			continue
+		}
+		out = append(out, part)
+	}
+	return strings.Join(append(out, url.QueryEscape(name)+"="+url.QueryEscape(value)), "&")
 }
 
 // Signer is Apply for a request that may leave the endpoint (a crawl's

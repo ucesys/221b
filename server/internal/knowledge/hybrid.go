@@ -2,13 +2,16 @@ package knowledge
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/ucesys/221b/server/internal/db"
 )
@@ -34,9 +37,30 @@ const (
 	ModeSemantic = "semantic"
 )
 
-// features are the extensions the database has.
+// features are the extensions the database has, each with the schema it
+// is in, quoted: its operators, functions, types and operator classes are
+// named in it, so an extension outside the console's search_path works
+// too (db-out-4).
 type features struct {
-	trgm, vector bool
+	trgm, vector             bool
+	trgmSchema, vectorSchema string
+}
+
+// trgmOp is pg_trgm's name, an operator's (OPERATOR(s.<%)), a function's
+// or an operator class's, in its schema.
+func (f features) trgmOp(name string) string { return qualified(f.trgmSchema, name) }
+
+// vectorOp is pgvector's name, in its schema.
+func (f features) vectorOp(name string) string { return qualified(f.vectorSchema, name) }
+
+func qualified(schema, name string) string {
+	if schema == "" {
+		return name
+	}
+	if strings.Trim(name, "<>=%~!@#&|-+*/^") == "" {
+		return "OPERATOR(" + schema + "." + name + ")"
+	}
+	return schema + "." + name
 }
 
 // featureCache keeps what the database has for a while: a replica looks
@@ -45,8 +69,6 @@ type featureCache struct {
 	mu   sync.Mutex
 	at   time.Time
 	have features
-	// made says the trigram indexes were made.
-	made bool
 }
 
 const featureTTL = 2 * time.Minute
@@ -60,14 +82,18 @@ func (x *PGIndex) features(ctx context.Context) features {
 	}
 	var f features
 	err := x.d.Do(ctx, func(q db.Querier) error {
-		rows, err := q.Query(ctx, "SELECT extname FROM pg_extension WHERE extname IN ('pg_trgm', 'vector')")
+		rows, err := q.Query(ctx, "SELECT e.extname, n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname IN ('pg_trgm', 'vector')")
 		if err != nil {
 			return err
 		}
-		var name string
-		_, err = pgx.ForEachRow(rows, []any{&name}, func() error {
-			f.trgm = f.trgm || name == "pg_trgm"
-			f.vector = f.vector || name == "vector"
+		var name, schema string
+		_, err = pgx.ForEachRow(rows, []any{&name, &schema}, func() error {
+			switch name {
+			case "pg_trgm":
+				f.trgm, f.trgmSchema = true, pgx.Identifier{schema}.Sanitize()
+			case "vector":
+				f.vector, f.vectorSchema = true, pgx.Identifier{schema}.Sanitize()
+			}
 			return nil
 		})
 		return err
@@ -102,24 +128,12 @@ func (x *PGIndex) ensureExtensions(ctx context.Context) features {
 		x.feat.mu.Unlock()
 		f = x.features(ctx)
 	}
-	x.feat.mu.Lock()
-	made := x.feat.made
-	x.feat.mu.Unlock()
-	if f.trgm && !made {
-		err := x.d.Do(ctx, func(q db.Querier) error {
-			for _, col := range []string{"body", "squashed"} {
-				if _, err := q.Exec(ctx, fmt.Sprintf("CREATE INDEX IF NOT EXISTS knowledge_passages_%s_trgm_idx ON knowledge_passages USING gin (%s gin_trgm_ops)", col, col)); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			x.log.Warn("the knowledge search's trigram indexes could not be made; fuzzy search reads every passage", "err", err)
-		} else {
-			x.feat.mu.Lock()
-			x.feat.made = true
-			x.feat.mu.Unlock()
+	if f.trgm {
+		for _, col := range []string{"body", "squashed"} {
+			name := "knowledge_passages_" + col + "_trgm_idx"
+			x.makeIndex(ctx, "knowledge_passages", name,
+				fmt.Sprintf("CREATE INDEX CONCURRENTLY IF NOT EXISTS %s ON knowledge_passages USING gin (%s %s)", name, col, f.trgmOp("gin_trgm_ops")),
+				"fuzzy search reads every passage")
 		}
 	}
 	return f
@@ -137,7 +151,9 @@ func fuzzyWords(text string) (words, squashed []string) {
 		f = strings.Trim(f, "-./_")
 		sq := squash(f)
 		digit := strings.IndexFunc(sq, unicode.IsDigit) >= 0
-		if stopWords[f] || seen[sq] || len(sq) < 3 || (len(sq) < 4 && !digit) {
+		// In letters, not bytes (knowledge-cut-17).
+		n := utf8.RuneCountInString(sq)
+		if stopWords[f] || seen[sq] || n < 3 || (n < 4 && !digit) {
 			continue
 		}
 		seen[sq] = true
@@ -163,9 +179,9 @@ func (x *PGIndex) fuzzy(ctx context.Context, q IndexQuery, f features) ([]string
 	if f.trgm {
 		sql = `SELECT p.knowledge_passage_id FROM knowledge_passages p JOIN knowledge_documents d USING (knowledge_document_id)
 				CROSS JOIN unnest($1::text[], $2::text[]) AS t(word, sq)
-			WHERE (t.word <% p.body OR p.squashed LIKE '%' || t.sq || '%') AND ` + where + `
+			WHERE (t.word ` + f.trgmOp("<%") + ` p.body OR p.squashed LIKE '%' || t.sq || '%') AND ` + where + `
 			GROUP BY p.knowledge_passage_id
-			ORDER BY sum(greatest(word_similarity(t.word, p.body), CASE WHEN p.squashed LIKE '%' || t.sq || '%' THEN 1 ELSE 0 END)) DESC, p.knowledge_passage_id
+			ORDER BY sum(greatest(` + f.trgmOp("word_similarity") + `(t.word, p.body), CASE WHEN p.squashed LIKE '%' || t.sq || '%' THEN 1 ELSE 0 END)) DESC, p.knowledge_passage_id
 			LIMIT $3`
 	} else {
 		sql = `SELECT p.knowledge_passage_id FROM knowledge_passages p JOIN knowledge_documents d USING (knowledge_document_id)
@@ -195,18 +211,39 @@ func (x *PGIndex) fuzzy(ctx context.Context, q IndexQuery, f features) ([]string
 }
 
 // semantic ranks the passages by how close their embeddings are to the
-// query's, by the model that made it.
+// query's, by the model on the provider that made it (check-7). The
+// nearest embeddings of that model and size are found first, by themselves, so that the index of
+// their kind serves the search (db#6, vectorIndex): candidates of them,
+// or four times as many when the search keeps to a kind or to the
+// clusters' versions, and those of the passages it keeps are ranked.
 func (x *PGIndex) semantic(ctx context.Context, q IndexQuery) ([]string, error) {
-	if len(q.Vector) == 0 || q.Model == "" {
+	if len(q.Vector) == 0 || !q.By.on() {
 		return nil, nil
 	}
-	where, args := docFilter(q, 5)
+	n := len(q.Vector)
+	where, args := docFilter(q, 4)
+	nearest := candidates
+	if len(args) > 0 {
+		nearest = 4 * candidates
+	}
+	f := x.features(ctx)
+	vec := fmt.Sprintf("%s(%d)", f.vectorOp("vector"), n)
+	sql := fmt.Sprintf(`SELECT c.id FROM (
+			SELECT e.knowledge_passage_id AS id, (e.embedding::%[1]s) %[5]s $1::real[]::%[1]s AS dist FROM knowledge_embeddings e
+			WHERE e.model = %[2]s AND e.dimensions = %[3]d AND e.provider = %[6]s
+			ORDER BY (e.embedding::%[1]s) %[5]s $1::real[]::%[1]s LIMIT $2) c
+		JOIN knowledge_passages p ON p.knowledge_passage_id = c.id JOIN knowledge_documents d USING (knowledge_document_id)
+		WHERE %[4]s
+		ORDER BY c.dist, c.id LIMIT $3`, vec, sqlLiteral(q.By.Model), n, where, f.vectorOp("<=>"), sqlLiteral(q.By.Provider))
 	var out []string
-	err := x.d.Do(ctx, func(qq db.Querier) error {
-		rows, err := qq.Query(ctx, `SELECT e.knowledge_passage_id FROM knowledge_embeddings e JOIN knowledge_passages p USING (knowledge_passage_id)
-				JOIN knowledge_documents d USING (knowledge_document_id)
-			WHERE e.model = $2 AND e.dimensions = $3 AND `+where+`
-			ORDER BY e.embedding::vector <=> $1::real[]::vector, e.knowledge_passage_id LIMIT $4`, append([]any{q.Vector, q.Model, len(q.Vector), candidates}, args...)...)
+	err := x.d.Tx(ctx, func(tx pgx.Tx) error {
+		out = out[:0]
+		// The index's search looks at ef_search candidates (40 by
+		// default): as many as the nearest asked.
+		if _, err := tx.Exec(ctx, fmt.Sprintf("SET LOCAL hnsw.ef_search = %d", max(40, nearest))); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, sql, append([]any{q.Vector, nearest, candidates}, args...)...)
 		if err != nil {
 			return err
 		}
@@ -217,50 +254,128 @@ func (x *PGIndex) semantic(ctx context.Context, q IndexQuery) ([]string, error) 
 	return out, err
 }
 
-// unembedded are passages without an embedding by a model, with the text
-// to embed: their document's title and heading, and their body.
-func (x *PGIndex) unembedded(ctx context.Context, model string, limit int) (ids, texts []string, err error) {
-	err = x.d.Do(ctx, func(q db.Querier) error {
-		rows, err := q.Query(ctx, `SELECT p.knowledge_passage_id, d.title, d.heading, p.body FROM knowledge_passages p JOIN knowledge_documents d USING (knowledge_document_id)
-				LEFT JOIN knowledge_embeddings e ON e.knowledge_passage_id = p.knowledge_passage_id AND e.model = $1
-			WHERE e.knowledge_passage_id IS NULL ORDER BY d.path, p.position LIMIT $2`, model, limit)
+// sqlLiteral is a string as an SQL literal (standard_conforming_strings,
+// PostgreSQL's default since 9.1).
+func sqlLiteral(s string) string {
+	return "'" + strings.ReplaceAll(strings.ReplaceAll(s, "\x00", ""), "'", "''") + "'"
+}
+
+// maxIndexedDims is the most dimensions pgvector's HNSW index takes for
+// the type vector.
+const maxIndexedDims = 2000
+
+// vectorIndex, on the leader, makes the HNSW index of a model's
+// embeddings of a size: the expression the semantic search orders by, for
+// that model and size alone (db#6). It is made concurrently, so the
+// embeddings are written meanwhile. Without it (no HNSW in an old
+// pgvector, more than 2,000 dimensions) the search reads every embedding
+// of the model.
+func (x *PGIndex) vectorIndex(ctx context.Context, model string, dims int) {
+	if dims <= 0 {
+		return
+	}
+	name := "knowledge_embeddings_" + hashOf([]byte(fmt.Sprintf("%s\x00%d", model, dims)))[:16] + "_hnsw_idx"
+	if dims > maxIndexedDims {
+		if x.tries.due(name, time.Now()) {
+			x.tries.ended(name, nil, time.Now())
+			x.log.Info("the knowledge search's embeddings have more dimensions than an index takes; semantic search reads every embedding", "model", model, "dimensions", dims)
+		}
+		return
+	}
+	f := x.features(ctx)
+	x.makeIndex(ctx, "knowledge_embeddings", name,
+		fmt.Sprintf("CREATE INDEX CONCURRENTLY IF NOT EXISTS %s ON knowledge_embeddings USING hnsw ((embedding::%s(%d)) %s) WHERE model = %s AND dimensions = %d",
+			name, f.vectorOp("vector"), dims, f.vectorOp("vector_cosine_ops"), sqlLiteral(model), dims),
+		fmt.Sprintf("semantic search reads every embedding of %s (%d dimensions)", model, dims))
+}
+
+// unembeddedPassage is a passage to embed: its id and the text to embed,
+// its document's title and heading, then its body.
+type unembeddedPassage struct{ id, text string }
+
+// embedCursor is where a pass of embeddings is in the index's order: the
+// last passage it read, by its document's path and its position.
+type embedCursor struct {
+	path     string
+	position int
+}
+
+// unembedded are passages after a cursor without an embedding by a
+// model on its provider (check-7), in the index's order, with the cursor after them: a pass reads
+// each passage once, not every passage at every batch (db#6).
+func (x *PGIndex) unembedded(ctx context.Context, by EmbeddingSettings, after embedCursor, limit int) ([]unembeddedPassage, embedCursor, error) {
+	var out []unembeddedPassage
+	next := after
+	err := x.d.Do(ctx, func(q db.Querier) error {
+		out, next = out[:0], after
+		rows, err := q.Query(ctx, `SELECT p.knowledge_passage_id, d.path, p.position, d.title, d.heading, p.body FROM knowledge_passages p JOIN knowledge_documents d USING (knowledge_document_id)
+				LEFT JOIN knowledge_embeddings e ON e.knowledge_passage_id = p.knowledge_passage_id AND e.model = $1 AND e.provider = $5
+			WHERE e.knowledge_passage_id IS NULL AND (d.path, p.position) > ($3, $4) ORDER BY d.path, p.position LIMIT $2`, by.Model, limit, after.path, after.position, by.Provider)
 		if err != nil {
 			return err
 		}
-		var id, title, heading, body string
-		_, err = pgx.ForEachRow(rows, []any{&id, &title, &heading, &body}, func() error {
-			ids = append(ids, id)
+		var id, path, title, heading, body string
+		var pos int
+		_, err = pgx.ForEachRow(rows, []any{&id, &path, &pos, &title, &heading, &body}, func() error {
 			t := title
 			if heading != "" && !strings.Contains(title, heading) {
 				t += " › " + heading
 			}
-			texts = append(texts, t+"\n\n"+body)
+			out = append(out, unembeddedPassage{id: id, text: t + "\n\n" + body})
+			next = embedCursor{path: path, position: pos}
 			return nil
 		})
 		return err
 	})
-	return ids, texts, err
+	return out, next, err
 }
 
-// storeEmbeddings keeps passages' embeddings by a model, in place of any
-// they had.
-func (x *PGIndex) storeEmbeddings(ctx context.Context, model string, ids []string, vecs [][]float32) error {
-	return x.d.Tx(ctx, func(tx pgx.Tx) error {
-		b := &pgx.Batch{}
-		for i, id := range ids {
-			b.Queue(`INSERT INTO knowledge_embeddings (knowledge_passage_id, model, dimensions, embedding, embedded_at) VALUES ($1, $2, $3, $4, now())
-				ON CONFLICT (knowledge_passage_id) DO UPDATE SET model = excluded.model, dimensions = excluded.dimensions, embedding = excluded.embedding, embedded_at = excluded.embedded_at`,
-				id, model, len(vecs[i]), vecs[i])
-		}
-		return tx.SendBatch(ctx, b).Close()
-	})
+// storeEmbeddings keeps passages' embeddings by a model on its provider,
+// in place of any they had; a passage deleted meanwhile (a Sync runs beside a pass,
+// knowledge#6) is left out.
+func (x *PGIndex) storeEmbeddings(ctx context.Context, by EmbeddingSettings, ids []string, vecs [][]float32) error {
+	store := func() error {
+		return x.d.Tx(ctx, func(tx pgx.Tx) error {
+			b := &pgx.Batch{}
+			for i, id := range ids {
+				b.Queue(`INSERT INTO knowledge_embeddings (knowledge_passage_id, model, dimensions, embedding, embedded_at, provider)
+					SELECT $1, $2, $3, $4, now(), $5 WHERE EXISTS (SELECT 1 FROM knowledge_passages WHERE knowledge_passage_id = $1)
+					ON CONFLICT (knowledge_passage_id) DO UPDATE SET model = excluded.model, dimensions = excluded.dimensions, embedding = excluded.embedding, embedded_at = excluded.embedded_at,
+						provider = excluded.provider`,
+					id, by.Model, len(vecs[i]), vecs[i], by.Provider)
+			}
+			return tx.SendBatch(ctx, b).Close()
+		})
+	}
+	err := store()
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) && pe.Code == "23503" {
+		// Deleted between the check and the commit: once more.
+		err = store()
+	}
+	return err
 }
 
-// embedded is how many passages have an embedding by a model.
-func (x *PGIndex) embedded(ctx context.Context, model string) (int, error) {
+// dimensionsOf is the size of a model's embeddings on its provider, 0
+// when it has none.
+func (x *PGIndex) dimensionsOf(ctx context.Context, by EmbeddingSettings) (int, error) {
 	n := 0
 	err := x.d.Do(ctx, func(q db.Querier) error {
-		return q.QueryRow(ctx, "SELECT count(*) FROM knowledge_embeddings WHERE model = $1", model).Scan(&n)
+		err := q.QueryRow(ctx, "SELECT dimensions FROM knowledge_embeddings WHERE model = $1 AND provider = $2 LIMIT 1", by.Model, by.Provider).Scan(&n)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
+	})
+	return n, err
+}
+
+// embedded is how many passages have an embedding by a model on its
+// provider.
+func (x *PGIndex) embedded(ctx context.Context, by EmbeddingSettings) (int, error) {
+	n := 0
+	err := x.d.Do(ctx, func(q db.Querier) error {
+		return q.QueryRow(ctx, "SELECT count(*) FROM knowledge_embeddings WHERE model = $1 AND provider = $2", by.Model, by.Provider).Scan(&n)
 	})
 	return n, err
 }

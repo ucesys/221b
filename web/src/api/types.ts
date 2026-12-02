@@ -1,4 +1,5 @@
 import type { TimeFormat } from '../lib/format'
+import type { HeldRole } from './admin'
 
 // The shapes the server sends. They mirror server/internal/nodes,
 // server/internal/views, server/internal/live and server/internal/kube;
@@ -95,7 +96,10 @@ export interface HostInfo {
   loginUser: string
   state: 'pending' | 'paired'
   fingerprint?: string
+  /** Its key waits for an approval before anything connects to it. */
   keyChanged?: boolean
+  /** That key is the pinned one, which came back from a backup (owner-50). */
+  keyRestored?: boolean
   addedBy?: string
   trustedBy?: string
   trustedAt?: string
@@ -174,6 +178,56 @@ export interface ObjectRow {
   details: string
   created: string
   order: number
+  /** An Event's type, as Kubernetes gives it, and its reason (owner-49). */
+  event?: { type: string; reason: string }
+  /** The kind's own columns (owner-47), each set for its kind alone: what the object itself says. */
+  endpoints?: { ips: string[]; more?: number; ports: string[]; ready: number; total: number; service?: string }
+  netpol?: { selector: string; ingress?: boolean; egress?: boolean; rules: number; blocksIn?: boolean; blocksOut?: boolean }
+  claim?: { capacity?: number; requested?: number; class?: string; modes: string[]; resizing?: boolean }
+  role?: { rules: number; summary: string }
+  binding?: { roleKind: string; roleName: string; subjects: RBACSubject[]; more?: number }
+  budget?: { rule: string; allowed: number; healthy: number; wanted: number; expected: number; stale?: boolean }
+  lease?: { holder?: string; state: string }
+  /** What it says of other objects; absent for someone who may not list them. */
+  linked?: { pods?: number; podNames?: string[]; usage?: ClaimUsage; service?: string; bindings?: number; roleExists?: boolean }
+}
+
+/** The space used of a claim: known only while a running pod mounts it, so only for someone who may list pods. */
+export interface ClaimUsage {
+  used: number
+  capacity: number
+  pct: number
+}
+
+/** A pod beside an object, in its drawer. */
+export interface RelatedPod {
+  name: string
+  node?: string
+  status: string
+  tone: Tone
+}
+
+/** A binding's subject; open says this person may open its ServiceAccount. */
+export interface RelatedSubject extends RBACSubject {
+  open?: boolean
+}
+
+/** What an object's drawer shows of it and of the objects around it, as far as this person may list them (owner-47). */
+export interface Related {
+  /** The kinds it would show and this person may not list. */
+  hidden?: string[]
+  endpoints?: {
+    addresses: { ip: string; ports: string[]; state: string; kind?: string; namespace?: string; name?: string; node?: string; open?: boolean; nodeOpen?: boolean }[]
+    /** The addresses could not be read now: they are not none. */
+    error?: string
+    truncated?: boolean
+    service?: string
+  }
+  netpol?: { in: string[]; out: string[]; pods?: RelatedPod[] }
+  claim?: { volume?: { name: string; phase: string; reclaim: string }; usage?: ClaimUsage; pods?: RelatedPod[] }
+  rbac?: { rules?: RBACRule[]; subjects?: RelatedSubject[]; bindings?: { name: string; subjects: RelatedSubject[] }[]; roleExists?: boolean; roleOpen?: boolean }
+  budget?: { selector: string; drain: string; pods?: RelatedPod[]; overlap?: string[] }
+  lease?: { holder?: string; holderNode?: boolean; seconds?: number; acquired?: string; renewed?: string; transitions: number }
 }
 
 /** One line of an object's details. */
@@ -191,6 +245,8 @@ export interface KeySize {
 
 /** The drawer of any namespaced object: GET /api/v1/objects/{kind}/{ns}/{name}. */
 export interface ObjectDetails extends ObjectRow {
+  /** The kinds it would say something of and the person may not list (check-21). */
+  hidden?: string[]
   facts: Fact[]
   labels: Record<string, string>
   annotations: Record<string, string>
@@ -205,6 +261,7 @@ export interface ObjectDetails extends ObjectRow {
   resourceVersion?: string
   /** The Helm release the object belongs to, by Helm's labels or the release manifest. */
   release?: string
+  related?: Related
   usage?: Record<string, Usage>
 }
 
@@ -232,6 +289,8 @@ export interface ServiceRow {
 }
 
 export interface ReleaseRow {
+  /** The kinds it would say something of and the person may not list (check-21). */
+  hidden?: string[]
   key: string
   name: string
   namespace: string
@@ -369,6 +428,8 @@ export interface PodCondition {
 }
 
 export interface PodDetails extends PodRow {
+  /** The kinds it would say something of and the person may not list (check-21). */
+  hidden?: string[]
   podIP: string
   hostIP: string
   priority: number
@@ -418,6 +479,8 @@ export interface IngressRef {
 }
 
 export interface ServiceDetails extends ServiceRow {
+  /** The kinds it would say something of and the person may not list (check-21). */
+  hidden?: string[]
   dnsName: string
   selectorText: string[]
   sessionAffinity: string
@@ -442,6 +505,8 @@ export interface Revision {
 }
 
 export interface ReleaseResource {
+  /** The person may not list its kind there: nothing but its name is said. */
+  hidden?: boolean
   kind: string
   name: string
   namespace: string
@@ -455,6 +520,8 @@ export interface ReleaseDetails extends ReleaseRow {
   notes: string
   values: string
   maskedValues: string[]
+  /** The places of the masked values, for showing one (owner-53). */
+  maskedAt?: string[]
   history: Revision[]
   resources: ReleaseResource[]
   podRows: PodRow[]
@@ -497,8 +564,6 @@ export interface Settings {
   fleetsPage?: boolean
   /** Whether the leader looks for newer images than the Helm releases run (HA-23); absent is true. */
   imageChecks?: boolean
-  /** Whether the installers are asked to star 221B on GitHub (CU-21); absent is true. */
-  starPrompt?: boolean
   /** Whether dollar amounts show anywhere (CF-40); absent is true. Set by a SuperAdmin at /api/v1/settings/ui. */
   showCosts?: boolean
   /** Each cluster's fleets (P4-01), by connection id. */
@@ -524,7 +589,18 @@ export interface Snapshot {
   settings: Settings | null
   unscheduled: number
   counts?: Counts
+  alerts?: AlertCount
   views: Record<string, ViewSnapshot>
+}
+
+/**
+ * What the bar and the Inbox say of the alerts where the alerts themselves
+ * do not show (check-29): how many are going on, and whether one nobody
+ * acknowledged is failing. The server counts the ones the person may see.
+ */
+export interface AlertCount {
+  count: number
+  failing: boolean
 }
 
 /** A change to one view. Versions increase by one per change of a view. */
@@ -544,6 +620,7 @@ export interface MetaEvent {
   settings?: Settings
   unscheduled?: number
   counts?: Counts
+  alerts?: AlertCount
 }
 
 /** Sent on every refresh tick, with the versions of the views subscribed. */
@@ -565,13 +642,15 @@ export interface Me {
   }
   /** True for a SuperAdmin: the console administrator of ADR-26 (RB-13). */
   admin: boolean
-  /** The roles this person holds (RB-04), highest first; empty for someone with no assignment. */
-  roles?: ('superAdmin' | 'superViewer' | 'admin' | 'viewer')[]
+  /** The roles this person holds (RB-04), highest first; empty for someone with no assignment. Reporter (IS-20) is among them for someone in `issues.reporterGroups` (web-api#9). */
+  roles?: HeldRole[]
   method: string
   provider?: string
   sessionIdleSeconds: number
   /** For a SuperAdmin: a peer that sent X-Forwarded-For, Forwarded or X-Real-IP without being listed under auth.trustedProxies (SEC-30). */
   untrustedProxy?: string
+  /** For a SuperAdmin: Automation is part of this console, so its run profiles are a page of Administration (owner-56). */
+  automation?: boolean
   /** The console's version, the chart's (RB-58): told to people signed in only, never with sign-in off. */
   version?: string
   /** The short commit of a build that is not a release; absent for a release. */
@@ -581,6 +660,8 @@ export interface Me {
 /** One row of an alert's table: an event, or a node's condition or state (P4-07). */
 export interface AlertEntry {
   source: 'event' | 'condition' | 'state'
+  /** An event's type, as Kubernetes gives it; a condition or a state has none (owner-49). */
+  type?: string
   reason: string
   message: string
   tone: string
@@ -600,6 +681,8 @@ export interface AlertProblem {
 
 /** An object with alerts: a pod, a node or a volume claim (P4-07). */
 export interface AlertRow {
+  /** The kinds it would say something of and the person may not list (check-21). */
+  hidden?: string[]
   key: string
   kind: 'pod' | 'node' | 'pvc'
   severity: 'failed' | 'pending' | 'recovered' | 'error' | 'warning'
@@ -762,6 +845,8 @@ export interface BindingRow {
 
 /** A ServiceAccount, in the access view (key "sa:ns/name"). */
 export interface SARow {
+  /** The kinds it would say something of and the person may not list (check-21). */
+  hidden?: string[]
   key: string
   namespace: string
   name: string
@@ -802,6 +887,8 @@ export interface PSAResult {
 }
 
 export interface PolicyNSRow {
+  /** The kinds it would say something of and the person may not list (check-21). */
+  hidden?: string[]
   key: string
   name: string
   system?: boolean
@@ -826,7 +913,23 @@ export interface PolicyNSRow {
   budgets: number
 }
 
+/** What the page gets of a Pod Security level's result: how many pods fail, and each reason once (check-29). */
+export interface PSABrief {
+  fail: number
+  reasons: string[]
+}
+
+/** A row of the page, whose names are read when it is opened: names changes whenever they do (check-29). */
+export type PolicyNSBrief = Omit<PolicyNSRow, 'baseline' | 'restricted'> & { baseline: PSABrief; restricted: PSABrief; names?: string }
+export type NetPolBrief = Omit<NetPolRow, 'pods'> & { pods: number; names?: string }
+/** overlap names the first of the overlaps. */
+export type PDBBrief = Omit<PDBRow, 'pods'> & { pods: number; overlaps: number; names?: string }
+/** blockers are the budgets that refuse, as ns/name; why names the pods. */
+export type DrainBrief = Omit<DrainRow, 'evict' | 'daemonSet' | 'blockers'> & { evict: number; daemonSet: number; blockers: string[] }
+
 export interface NetPolRow {
+  /** The kinds it would say something of and the person may not list (check-21). */
+  hidden?: string[]
   key: string
   namespace: string
   name: string
@@ -840,6 +943,8 @@ export interface NetPolRow {
 }
 
 export interface PDBRow {
+  /** The kinds it would say something of and the person may not list (check-21). */
+  hidden?: string[]
   key: string
   namespace: string
   name: string
@@ -914,6 +1019,8 @@ export interface RolloutRow {
 }
 
 export interface LimitsRow {
+  /** The kinds it would say something of and the person may not list (check-21). */
+  hidden?: string[]
   key: string
   namespace: string
   name: string
@@ -958,7 +1065,7 @@ export interface PriorityRow {
   created?: string
 }
 
-export type PolicyRow = CNIRow | NoClassRow | PolicyNSRow | NetPolRow | PDBRow | DrainRow | QuotaRow | RolloutRow | LimitsRow | HookRow | PriorityRow
+export type PolicyRow = CNIRow | NoClassRow | PolicyNSBrief | NetPolBrief | PDBBrief | DrainBrief | QuotaRow | RolloutRow | LimitsRow | HookRow | PriorityRow
 
 export interface NetSide {
   isolated: boolean

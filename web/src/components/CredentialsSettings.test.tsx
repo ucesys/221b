@@ -273,4 +273,24 @@ describe('CredentialPicker', () => {
     render(<CredentialPicker use="helm" address="https://charts.example.com" value={null} onChange={(v) => seen.push(v)} />)
     await waitFor(() => expect(seen).toEqual(['']))
   })
+
+  it('says and takes none of what could not be read, and still offers it (check-28)', async () => {
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ error: 'the database is away' }), { status: 503 }))
+    const seen: (string | null)[] = []
+    const { rerender } = render(<CredentialPicker use="git" address="https://github.com/org/a" value={null} onChange={(v) => seen.push(v)} />)
+    expect(screen.getByTestId('credential-picker-select').getAttribute('aria-busy')).toBe('true')
+    const hint = screen.getByTestId('credential-picker-hint')
+    await waitFor(() => expect(hint.textContent).toContain('Which credentials cover this address could not be read.'))
+    expect(hint.textContent).toContain('the database is away')
+    expect(hint.textContent).not.toContain('No credential')
+    expect(seen).toEqual([])
+    const sel = screen.getByTestId('credential-picker-select') as HTMLSelectElement
+    expect(sel.value).toBe('__choose')
+    fireEvent.change(sel, { target: { value: '' } })
+    expect(seen).toEqual([''])
+    // A saved one is not said to not cover the address.
+    rerender(<CredentialPicker use="git" address="https://github.com/org/a" value="cr-9" savedName="org" onChange={() => undefined} />)
+    expect(sel.options[sel.selectedIndex]!.text).toBe('org')
+    expect(hint.textContent).not.toContain('does not cover')
+  })
 })

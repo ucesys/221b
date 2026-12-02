@@ -146,6 +146,8 @@ type Env struct {
 	mu       sync.Mutex
 	picked   map[string]bool
 	notes    []string
+	// file is the file being restored, for Part.
+	file *File
 	// key seals an export's secrets, or opens a restore's: nil writes
 	// placeholders, and opens nothing.
 	key *SecretsKey
@@ -166,6 +168,18 @@ func (e *Env) Picked(name string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.picked[name]
+}
+
+// Part is a part of the file being restored, whether it is restored too or
+// not, or nil: what a part says of another, as the console it was taken on
+// had it.
+func (e *Env) Part(name string) json.RawMessage {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.file == nil {
+		return nil
+	}
+	return e.file.Parts[name]
 }
 
 // Registry holds the parts. The console has one, Default; tests make their
@@ -401,7 +415,7 @@ func (r *Registry) Restore(ctx context.Context, f *File, picked map[string]bool,
 		}
 	}
 	env.mu.Lock()
-	env.key, env.secrets = key, nil
+	env.key, env.secrets, env.file = key, nil, f
 	env.picked, env.notes = map[string]bool{}, nil
 	if why != "" {
 		env.notes = append(env.notes, why)

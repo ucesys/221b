@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { defaultHidden, exportFileName, exportTable, csvText, matchesQuery, nextSort, queryWords, sortRows, visibleColumns, type ColumnDef, type ExportFormat, type SortState, type Term } from './table'
+import { columnName, defaultHidden, exportFileName, exportTable, csvText, matchesQuery, nextSort, queryWords, sortRows, visibleColumns, type ColumnDef, type ExportFormat, type SortState, type Term } from './table'
 import { usePref } from './prefs'
-import { noteUserChange, registerTable, tableOfRows, type TableHandle } from './tables'
+import { noteUserChange, queryOfRows, registerTable, tableOfRows, type TableHandle } from './tables'
 import { download, xlsxBytes } from './xlsx'
 
 export interface TableState<R> {
@@ -14,9 +14,11 @@ export interface TableState<R> {
   defaults: Set<string>
   /** The columns on screen. */
   cols: ColumnDef<R>[]
-  /** The rows on screen: filtered by the query and sorted. */
+  /** The rows on screen: filtered by the query and sorted, and narrowed. */
   shown: R[]
-  /** Downloads the rows and columns on screen. */
+  /** The rows the query leaves, sorted, before `narrow`: what a page's own filters count from. */
+  matched: R[]
+  /** Downloads the rows the query and filters keep, every page of them (owner-4), in the columns on screen. */
   exportRows: (format: ExportFormat, cluster: string | undefined, what: string, onToast: (msg: string) => void) => void
 }
 
@@ -34,6 +36,8 @@ interface Options<R> {
   onQuery?: (q: string) => void
   /** What Sherlock may drive (P6U-01); all by default. A table that only holds column choices for others drives just its columns. */
   drives?: ('sort' | 'search' | 'columns')[]
+  /** A page's own filters past the query (Storage's sidebar), so the rows on screen, which Sherlock counts, finds and highlights, are the table's (web-lib-cut-6). */
+  narrow?: (r: R) => boolean
 }
 
 const ALL_DRIVES: ('sort' | 'search' | 'columns')[] = ['sort', 'search', 'columns']
@@ -45,7 +49,7 @@ const lastSort = new Map<string, SortState>()
 const lastQuery = new Map<string, string>()
 
 /** The state every table keeps: sort, query, hidden columns, and the rows that result. */
-export function useTable<R>({ id, columns, rows, terms, now, compact = false, defaultSort, query: outerQuery, onQuery, drives = ALL_DRIVES }: Options<R>): TableState<R> {
+export function useTable<R>({ id, columns, rows, terms, now, compact = false, defaultSort, query: outerQuery, onQuery, drives = ALL_DRIVES, narrow }: Options<R>): TableState<R> {
   const key = `221b.${id}.hidden`
   const defaults = useMemo(() => defaultHidden(columns), [columns])
   const [sort, setSortNow] = useState<SortState>(() => lastSort.get(id) ?? defaultSort)
@@ -75,23 +79,32 @@ export function useTable<R>({ id, columns, rows, terms, now, compact = false, de
     },
     [rawSetQuery],
   )
-  // Kept in this browser (lib/prefs).
+  // Kept in this browser (lib/prefs): the hidden columns, and, beside them,
+  // the columns there were when the person chose, so a column added since
+  // that is hidden by default stays hidden (web-lib-cut-33). The list keeps
+  // its key and form, which an earlier release reads after a rollback; a
+  // list with no columns beside it was kept before, and reads as before.
   const [saved, setSaved] = usePref<string[] | null>(key, null)
+  const [seen, setSeen] = usePref<string[] | null>(`221b.${id}.seen`, null)
   // Sherlock's column choice lasts until reload or the person's own (P6U-11).
   const [override, setOverride] = useState<Set<string> | null>(null)
   const hidden = useMemo(() => {
     if (override) return override
     if (!saved) return new Set(defaults)
     const ids = new Set(columns.map((c) => c.id))
-    return new Set(saved.filter((c) => ids.has(c)))
-  }, [saved, columns, defaults, override])
+    const kept = saved.filter((c) => ids.has(c))
+    if (!Array.isArray(seen)) return new Set(kept)
+    const known = new Set(seen)
+    return new Set([...kept, ...[...defaults].filter((c) => !known.has(c))])
+  }, [saved, seen, columns, defaults, override])
   const setHidden = useCallback(
     (h: Set<string>) => {
       noteUserChange()
       setOverride(null)
+      setSeen(columns.map((c) => c.id))
       setSaved([...h])
     },
-    [setSaved],
+    [setSaved, setSeen, columns],
   )
   const onSort = useCallback(
     (col: string) => {
@@ -103,8 +116,10 @@ export function useTable<R>({ id, columns, rows, terms, now, compact = false, de
   const cols = useMemo(() => visibleColumns(columns, hidden, compact), [columns, hidden, compact])
   const words = useMemo(() => queryWords(query), [query])
   const filtered = useMemo(() => (words.length ? rows.filter((r) => matchesQuery(terms(r), words)) : rows), [rows, terms, words])
-  const shown = useMemo(() => sortRows(filtered, columns, sort, now), [filtered, columns, sort, now])
+  const matched = useMemo(() => sortRows(filtered, columns, sort, now), [filtered, columns, sort, now])
+  const shown = useMemo(() => (narrow ? matched.filter(narrow) : matched), [matched, narrow])
   tableOfRows.set(shown, id)
+  queryOfRows.set(shown, query)
 
   // Registered under its id while mounted, read through a ref so the
   // handle always sees this render's state.
@@ -125,7 +140,7 @@ export function useTable<R>({ id, columns, rows, terms, now, compact = false, de
       id,
       drives: new Set(drivesKey.split(',') as ('sort' | 'search' | 'columns')[]),
       get columns() {
-        return latest.current.columns.map((c, i) => ({ id: c.id, label: c.label, first: i === 0 }))
+        return latest.current.columns.map((c, i) => ({ id: c.id, label: columnName(c), first: i === 0 }))
       },
       sort: () => latest.current.sort,
       setSort: (s) => setSort(s),
@@ -168,5 +183,5 @@ export function useTable<R>({ id, columns, rows, terms, now, compact = false, de
     },
     [shown, cols, now],
   )
-  return { sort, onSort, query, setQuery, hidden, setHidden, defaults, cols, shown, exportRows }
+  return { sort, onSort, query, setQuery, hidden, setHidden, defaults, cols, shown, matched, exportRows }
 }

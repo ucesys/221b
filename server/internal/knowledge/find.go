@@ -221,8 +221,14 @@ func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) 
 // Find is the search for people over this replica's index and the
 // records given (KN-35).
 func (s *Service) Find(query string, kinds []string, limit int, records []Record) Found {
+	return s.FindContext(context.Background(), query, kinds, limit, records)
+}
+
+// FindContext is Find for a request: its search of the index ends with
+// the request (knowledge-cut-15).
+func (s *Service) FindContext(ctx context.Context, query string, kinds []string, limit int, records []Record) Found {
 	if s.pg != nil {
-		found, err := s.findPG(context.Background(), query, kinds, limit, records)
+		found, err := s.findPG(ctx, query, kinds, limit, records)
 		if err == nil {
 			return found
 		}

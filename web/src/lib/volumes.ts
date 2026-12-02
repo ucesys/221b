@@ -5,7 +5,9 @@
 
 import type { PairState, StorageClassInfo, StoragePair, StorageQuota, StorageRow } from '../api/storage'
 import { compareNatural, minutesSince, nWord } from './format'
+import { hides } from './hidden'
 import type { Term } from './table'
+import { dict } from './dict'
 
 /** Usage thresholds (ST-08), as the server has them. */
 export const NEARLY_FULL = 85
@@ -133,7 +135,8 @@ export function totals(pairs: StoragePair[]): Totals {
   const t: Totals = { volumes: 0, claims: 0, provisioned: 0, requested: 0, used: 0, usedPct: 0, pending: 0, waiting: 0, available: 0, released: 0 }
   let measured = 0
   for (const p of pairs) {
-    if (p.volume && p.state !== 'pending') {
+    // A Lost claim names a volume that is gone: nothing is provisioned for it (web-lib-cut-19).
+    if (p.volume && p.state !== 'pending' && p.state !== 'lost') {
       t.volumes++
       t.provisioned += p.capacity ?? 0
     }
@@ -162,6 +165,8 @@ export function totals(pairs: StoragePair[]): Totals {
 export const NO_CLAIM = '(no-claim)'
 /** The entry for the rows with no node: pending claims, unmounted and unbound volumes. */
 export const NO_NODE = '(no-node)'
+/** The entry for the claims whose pods are hidden: which node they are on is not known (check-21). */
+export const HIDDEN_NODE = '(hidden-node)'
 /** The entry for hand-made volumes and claims with storageClassName "". */
 export const NO_CLASS = '(no-class)'
 
@@ -171,13 +176,15 @@ export function nsKeyOf(p: StoragePair): string {
 }
 
 /**
- * The nodes a row is filtered under: those its pods run on and those its
- * volume is attached to, so an RWX claim mounted on several nodes matches
- * each; (no-node) when there are none.
+ * The nodes a row is filtered under: those its pods run on, those its
+ * volume is attached to, and the one a local or hostPath volume lives on
+ * (web-lib-cut-18), so an RWX claim mounted on several nodes matches each,
+ * and an unmounted local volume its node; (no-node) when there are none.
  */
 export function nodeKeysOf(p: StoragePair): string[] {
-  const out = new Set([...(p.nodes ?? []), ...(p.attached ?? [])])
-  return out.size ? [...out] : [NO_NODE]
+  const out = new Set([...(p.nodes ?? []), ...(p.attached ?? []), ...(p.source?.node ? [p.source.node] : [])])
+  if (out.size) return [...out]
+  return [hides(p, 'pods') ? HIDDEN_NODE : NO_NODE]
 }
 
 /** The class a row is filtered under: the name it carries, or (no-class). */
@@ -260,6 +267,7 @@ export function nodeEntries(pairs: StoragePair[], nodes: NodeInfo[]): SideEntry[
   const used = new Set(pairs.flatMap(nodeKeysOf))
   const out: SideEntry[] = []
   if (used.delete(NO_NODE)) out.push({ key: NO_NODE, label: 'Not on a node', sub: 'pending claims, unmounted and unbound volumes', mono: false })
+  if (used.delete(HIDDEN_NODE)) out.push({ key: HIDDEN_NODE, label: 'Not known', sub: 'your role does not list the pods of these claims', mono: false })
   const known = new Map(nodes.map((n) => [n.name, n]))
   const names = [...used].sort((a, b) => {
     const ra = known.get(a)?.role === 'control-plane' ? 0 : 1
@@ -423,7 +431,7 @@ export function nodeText(p: StoragePair): string {
 
 /** A provisioner's name for people: "Longhorn" for driver.longhorn.io. */
 export function provisionerName(provisioner: string, className: string): string {
-  const known: Record<string, string> = {
+  const known = dict<string>({
     'driver.longhorn.io': 'Longhorn',
     'rancher.io/local-path': 'local-path',
     'ebs.csi.aws.com': 'EBS',
@@ -432,13 +440,13 @@ export function provisionerName(provisioner: string, className: string): string 
     'nfs.csi.k8s.io': 'NFS',
     'rook-ceph.rbd.csi.ceph.com': 'Ceph RBD',
     'rook-ceph.cephfs.csi.ceph.com': 'CephFS',
-  }
+  })
   return known[provisioner] ?? className
 }
 
 /** A plain-language note on a known provisioner, for the class drawer (ST-17). */
 export function provisionerNote(provisioner: string): string {
-  const notes: Record<string, string> = {
+  const notes = dict<string>({
     'driver.longhorn.io': 'CSI, replicated across node disks',
     'kubernetes.io/no-provisioner': 'no provisioner: volumes are made by hand, usually local disks',
     'rancher.io/local-path': 'a folder on the node’s disk, made when a pod first uses the claim',
@@ -448,7 +456,7 @@ export function provisionerNote(provisioner: string): string {
     'disk.csi.azure.com': 'CSI, Azure managed disks',
     'rook-ceph.rbd.csi.ceph.com': 'CSI, Ceph block images',
     'rook-ceph.cephfs.csi.ceph.com': 'CSI, CephFS folders',
-  }
+  })
   return notes[provisioner] ?? (provisioner.includes('.') ? 'CSI driver' : 'in-tree provisioner')
 }
 

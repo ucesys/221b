@@ -17,15 +17,19 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/ucesys/221b/server/internal/hidden"
 	"github.com/ucesys/221b/server/internal/toolbox"
 )
 
 // Hosts outside Kubernetes (Phase 12). A SuperAdmin registers a host, the
 // console reads its host key with no credential at all and shows the
-// fingerprint, and only once the SuperAdmin confirms it is the key pinned
-// and a credential taken. That credential opens one session, which runs
-// the pairing script nodes run, through sudo; the console then logs in
-// with a certificate as it does to a node, and forgets the credential.
+// fingerprint. Trusting it waits for an approval in Watson, alone or with
+// the host's pairing, for the host as the card shows it (Target, owner-45,
+// owner-50). Once approved, the key is read again, and pinned only if it
+// is the card's; then, to pair it, the credential opens one session,
+// which runs the pairing script nodes run, through sudo; the console then
+// logs in with a certificate as it does to a node, and the credential is
+// cleared.
 
 // hostKeyAlgorithms are the host key types read from a host, preferred
 // first, as pinnedKeys orders them.
@@ -162,6 +166,26 @@ func (s *Service) ScanHost(ctx context.Context, cluster, name string) (KeyOffer,
 	if err != nil {
 		return KeyOffer{}, err
 	}
+	got, err := s.readKey(ctx, h)
+	if err != nil {
+		return KeyOffer{}, err
+	}
+	line := keyLine(got)
+	if _, err := s.opts.Hosts.update(ctx, cluster, name, func(x *Host) error {
+		x.Offered = line
+		return nil
+	}); err != nil {
+		return KeyOffer{}, err
+	}
+	return KeyOffer{Fingerprint: ssh.FingerprintSHA256(got), KeyType: got.Type(), Command: keygenCommand(got.Type())}, nil
+}
+
+// keyLine is a key as it is kept, type and base64.
+func keyLine(k ssh.PublicKey) string { return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k))) }
+
+// readKey connects to a host with no credential, and breaks off once it
+// has shown its key.
+func (s *Service) readKey(ctx context.Context, h Host) (ssh.PublicKey, error) {
 	var got ssh.PublicKey
 	cfg := &ssh.ClientConfig{
 		User:              "221b-host-key",
@@ -172,7 +196,7 @@ func (s *Service) ScanHost(ctx context.Context, cluster, name string) (KeyOffer,
 		},
 	}
 	hostPort := net.JoinHostPort(h.Address, strconv.Itoa(h.Port))
-	c, err := s.dial(ctx, hostPort, cfg)
+	c, err := s.dial(ctx, hostPort, "host", cfg)
 	if c != nil {
 		c.Close()
 	}
@@ -182,25 +206,23 @@ func (s *Service) ScanHost(ctx context.Context, cluster, name string) (KeyOffer,
 		}
 		var ce connectError
 		if errors.As(err, &ce) {
-			return KeyOffer{}, connectError{unreachableHost(hostPort, err)}
+			return nil, connectError{unreachableHost(hostPort, err)}
 		}
-		return KeyOffer{}, fmt.Errorf("%s did not show an SSH host key: %w", hostPort, err)
+		return nil, fmt.Errorf("%s did not show an SSH host key: %w", hostPort, err)
 	}
-	line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(got)))
-	if _, err := s.opts.Hosts.update(ctx, cluster, name, func(x *Host) error {
-		x.Offered = line
-		return nil
-	}); err != nil {
-		return KeyOffer{}, err
-	}
-	s.opts.Logger.Info("host key read", "host", name, "addr", hostPort, "hostKey", got.Type()+" "+ssh.FingerprintSHA256(got))
-	return KeyOffer{Fingerprint: ssh.FingerprintSHA256(got), KeyType: got.Type(), Command: keygenCommand(got.Type())}, nil
+	s.opts.Logger.Info("host key read", "host", h.Name, "addr", hostPort, "hostKey", got.Type()+" "+ssh.FingerprintSHA256(got))
+	return got, nil
 }
 
 // unreachableHost says why a host's SSH port did not answer, and where to
 // look: its sshd, a firewall, and the console's network policy, which lets
-// it open SSH connections only inside networkPolicy.nodeCIDRs.
+// it open SSH connections only inside networkPolicy.nodeCIDRs. A host
+// whose address is outside them is told so alone (owner-1).
 func unreachableHost(hostPort string, err error) error {
+	var op outsidePolicy
+	if errors.As(err, &op) {
+		return fmt.Errorf("could not reach %s: %w", hostPort, op)
+	}
 	why := "it did not answer"
 	var ne net.Error
 	switch {
@@ -226,22 +248,95 @@ func keygenCommand(keyType string) string {
 	return "ssh-keygen -lf /etc/ssh/ssh_host_" + file + "_key.pub"
 }
 
-// TrustHost pins the key the host offered, when the fingerprint the
-// SuperAdmin confirmed is that key's. A paired host keeps its pairing,
-// now with this key: trusting again is how a changed key is accepted.
-// It says whether a key was pinned before.
-func (s *Service) TrustHost(ctx context.Context, cluster, name, fingerprint, by string) (Host, bool, error) {
+// ErrOtherKey is a host that shows another key than the one to be trusted.
+var ErrOtherKey = errors.New("another key")
+
+// offers says why the key to be trusted, t's, is not the one the host
+// showed when its key was last read, or the host is not as t has it.
+func (x Host) offers(t Target) error {
+	switch {
+	case x.Offered == "":
+		return fmt.Errorf("%w: read the host's key first", ErrInvalid)
+	case t.Fingerprint == "" || x.OfferedFingerprint() != t.Fingerprint:
+		return fmt.Errorf("%w: the fingerprint is not the one the host showed; read its key again", ErrInvalid)
+	case x.Address != t.Address || x.Port != t.Port || x.LoginUser != t.LoginUser:
+		return fmt.Errorf("%w: host %s is not as it was approved (its address, port or login user changed), so its key was not trusted: ask for it again", ErrConflict, t.Name)
+	}
+	return nil
+}
+
+// HoldHost stops every connection to a host while another key than its
+// pinned one, t's, waits for an approval: it is marked as a host that
+// presented that key is. The mark stays when the key is not approved; a
+// key trusted takes it off. A host with no pinned key, or with that one,
+// is left as it is.
+func (s *Service) HoldHost(ctx context.Context, cluster string, t Target) error {
+	_, err := s.opts.Hosts.update(ctx, cluster, t.Name, func(x *Host) error {
+		if err := x.offers(t); err != nil {
+			return err
+		}
+		if x.HostKey == "" || x.Mismatch != "" || fingerprintOf(x.HostKey) == t.Fingerprint {
+			return errStale
+		}
+		x.Mismatch = t.Fingerprint
+		return nil
+	})
+	if errors.Is(err, errStale) {
+		return nil
+	}
+	return err
+}
+
+// CheckKey reads a host's key, with no credential, and says why it is not
+// the one to be trusted, t's: ErrOtherKey when the host shows another.
+// Nothing is kept.
+func (s *Service) CheckKey(ctx context.Context, cluster string, t Target) error {
+	_, err := s.shownKey(ctx, cluster, t)
+	return err
+}
+
+func (s *Service) shownKey(ctx context.Context, cluster string, t Target) (ssh.PublicKey, error) {
+	h, err := s.registered(ctx, cluster, t.Name)
+	if err != nil {
+		return nil, err
+	}
+	if err := h.offers(t); err != nil {
+		return nil, err
+	}
+	got, err := s.readKey(ctx, h)
+	if err != nil {
+		return nil, err
+	}
+	if ssh.FingerprintSHA256(got) != t.Fingerprint {
+		return nil, cause{text: fmt.Sprintf("host %s shows another key now than the one to be trusted, so it was not trusted: read its key again, and check it", t.Name), errs: []error{ErrOtherKey}}
+	}
+	return got, nil
+}
+
+// TrustHost pins a host's key as its trust was approved (owner-50): the
+// host must be as t has it, t's key the one it showed when its key was
+// last read, and the one it shows now, read again here with no
+// credential. It says whether a key was pinned before. A paired host that
+// shows the key it was paired with stays paired. One that shows another
+// key may be another machine, and its pairing was approved for the key it
+// had: it waits to be paired again, with that approval, and nothing
+// connects to it before (owner-45). Only an approved card's run calls it.
+func (s *Service) TrustHost(ctx context.Context, cluster string, t Target, by string) (Host, bool, error) {
+	got, err := s.shownKey(ctx, cluster, t)
+	if err != nil {
+		return Host{}, false, err
+	}
 	again := false
 	now := time.Now().UTC()
-	h, err := s.opts.Hosts.update(ctx, cluster, name, func(x *Host) error {
-		if x.Offered == "" {
-			return fmt.Errorf("%w: read the host's key first", ErrInvalid)
-		}
-		if fp := fingerprintOf(x.Offered); fp == "" || fp != strings.TrimSpace(fingerprint) {
-			return fmt.Errorf("%w: the fingerprint is not the one the host showed; read its key again", ErrInvalid)
+	h, err := s.opts.Hosts.update(ctx, cluster, t.Name, func(x *Host) error {
+		if err := x.offers(t); err != nil {
+			return err
 		}
 		again = x.HostKey != ""
-		x.HostKey, x.Fingerprint, x.Offered, x.Mismatch = x.Offered, fingerprintOf(x.Offered), "", ""
+		if fingerprintOf(x.HostKey) != t.Fingerprint {
+			x.State, x.PairedBy, x.PairedAt = HostPending, "", nil
+		}
+		x.HostKey, x.Fingerprint, x.Offered, x.Mismatch = keyLine(got), t.Fingerprint, "", ""
 		x.TrustedBy, x.TrustedAt = by, &now
 		return nil
 	})
@@ -249,30 +344,37 @@ func (s *Service) TrustHost(ctx context.Context, cluster, name, fingerprint, by 
 		return Host{}, false, err
 	}
 	// The pin is saved: from here the host is trusted, and the answer says
-	// so, for the audit record. The pairing's copy of the key follows as
-	// it can; a host is reached with the key pinned on the host itself
-	// (connect), so a copy left behind changes nothing.
-	if p, ok, err := s.opts.Pairings.Get(ctx, cluster, name); err != nil {
-		s.opts.Logger.Warn("the pairing of a host trusted again was not updated", "host", name, "err", err)
-	} else if ok {
-		p.HostKeys = []string{h.HostKey}
-		if err := s.opts.Pairings.Set(ctx, p); err != nil {
-			s.opts.Logger.Warn("the pairing of a host trusted again was not updated", "host", name, "err", err)
-		}
-	}
+	// so, for the audit record. A pairing's record keeps the key it was
+	// made with, but a host is reached with the key pinned on the host
+	// itself, and only while it is paired (connect).
 	return h, again, nil
 }
 
 // Credential is what a SuperAdmin gives once to pair a host: a password or
 // a private key for an account that may use sudo, and sudo's password when
-// it is another. It is never kept, logged, audited or answered: it prints
-// as its user name alone, whatever prints it.
+// it is another. It is never kept, logged, audited or answered: it
+// prints as its user name alone, whatever prints it. Its values are
+// buffers, which Clear overwrites; the SSH library takes a password as a
+// string, made as it signs in, which Go cannot clear.
 type Credential struct {
-	User         string `json:"user"`
-	Password     string `json:"password,omitempty"`
-	PrivateKey   string `json:"privateKey,omitempty"`
-	Passphrase   string `json:"passphrase,omitempty"`
-	SudoPassword string `json:"sudoPassword,omitempty"`
+	User         string       `json:"user"`
+	Password     hidden.Bytes `json:"password"`
+	PrivateKey   hidden.Bytes `json:"privateKey"`
+	Passphrase   hidden.Bytes `json:"passphrase"`
+	SudoPassword hidden.Bytes `json:"sudoPassword"`
+}
+
+// Size is how many bytes the values hold, for what may wait in memory.
+func (c *Credential) Size() int {
+	return len(c.Password) + len(c.PrivateKey) + len(c.Passphrase) + len(c.SudoPassword)
+}
+
+// Check says what is wrong with the credential, in words that hold none of
+// it: its user name is one, and there is a password, or a private key that
+// opens.
+func (c *Credential) Check() error {
+	_, _, err := c.auth()
+	return err
 }
 
 func (c Credential) String() string               { return "credential of " + c.User }
@@ -283,16 +385,20 @@ func (c Credential) MarshalJSON() ([]byte, error) { return []byte(strconv.Quote(
 // Secrets are the values to blank in anything the session prints.
 func (c Credential) Secrets() []string {
 	var out []string
-	for _, v := range []string{c.Password, c.Passphrase, c.SudoPassword} {
-		if v != "" {
-			out = append(out, v)
+	for _, v := range []hidden.Bytes{c.Password, c.Passphrase, c.SudoPassword} {
+		if len(v) > 0 {
+			out = append(out, string(v))
 		}
 	}
 	return out
 }
 
-// Wipe drops the values; the user name stays, for the record.
-func (c *Credential) Wipe() { *c = Credential{User: c.User} }
+// Clear overwrites the values; the user name stays, for the record.
+func (c *Credential) Clear() {
+	for _, v := range []*hidden.Bytes{&c.Password, &c.PrivateKey, &c.Passphrase, &c.SudoPassword} {
+		v.Clear()
+	}
+}
 
 // auth makes the SSH sign-in of a credential. called says whether the
 // host asked for a password at all: one that never did takes none.
@@ -301,15 +407,14 @@ func (c Credential) auth() ([]ssh.AuthMethod, *bool, error) {
 	switch {
 	case !toolbox.LoginUserRE.MatchString(c.User):
 		return nil, nil, fmt.Errorf("%w: the user is not a Unix user name", ErrInvalid)
-	case c.Password != "" && c.PrivateKey != "":
+	case len(c.Password) > 0 && len(c.PrivateKey) > 0:
 		return nil, nil, fmt.Errorf("%w: give a password or a private key, not both", ErrInvalid)
-	case c.PrivateKey != "":
+	case len(c.PrivateKey) > 0:
 		key := []byte(c.PrivateKey)
-		defer clear(key)
 		var signer ssh.Signer
 		var err error
-		if c.Passphrase != "" {
-			signer, err = ssh.ParsePrivateKeyWithPassphrase(key, []byte(c.Passphrase))
+		if len(c.Passphrase) > 0 {
+			signer, err = ssh.ParsePrivateKeyWithPassphrase(key, c.Passphrase)
 			if err != nil && !errors.Is(err, x509.IncorrectPasswordError) {
 				// A key with no passphrase, given one: it opens without.
 				if plain, perr := ssh.ParsePrivateKey(key); perr == nil {
@@ -330,12 +435,12 @@ func (c Credential) auth() ([]ssh.AuthMethod, *bool, error) {
 			return nil, nil, fmt.Errorf("%w: the private key is not readable: give it as the file holds it, from -----BEGIN to -----END", ErrInvalid)
 		}
 		return []ssh.AuthMethod{ssh.PublicKeys(signer)}, &asked, nil
-	case c.Password != "":
+	case len(c.Password) > 0:
 		pw := c.Password
 		return []ssh.AuthMethod{
 			ssh.PasswordCallback(func() (string, error) {
 				asked = true
-				return pw, nil
+				return string(pw), nil
 			}),
 			// Hosts that take passwords through PAM ask this way: every
 			// question that hides its answer gets the password.
@@ -344,7 +449,7 @@ func (c Credential) auth() ([]ssh.AuthMethod, *bool, error) {
 				answers := make([]string, len(questions))
 				for i := range questions {
 					if !echos[i] {
-						answers[i] = pw
+						answers[i] = string(pw)
 					}
 				}
 				return answers, nil
@@ -392,23 +497,62 @@ func (s *Service) SetupCommand(ctx context.Context, cluster, name string) (strin
 	return asRoot(HostSetupScript(s.opts.CA.PublicKey(), s.opts.Console, h.LoginUser), "221B-SETUP"), nil
 }
 
-// PairHost pairs a host with a credential given once: one session, the
-// pinned key checked, runs the setup script through sudo, with sudo's
-// password on its standard input and never on a command line; then the
-// console logs in with a certificate, and the host is paired. The
-// credential is wiped whatever happens; the answer is the script's own
-// lines, masked, with no host key.
-func (s *Service) PairHost(ctx context.Context, cluster, name string, cred *Credential, by string) (Host, []string, error) {
-	defer cred.Wipe()
-	h, err := s.registered(ctx, cluster, name)
+// approved is the host a pairing was approved for, while it is all that
+// was approved, with its key pinned and not another one shown since.
+func (s *Service) approved(ctx context.Context, cluster string, t Target) (Host, error) {
+	h, err := s.registered(ctx, cluster, t.Name)
+	switch {
+	case err != nil:
+		return Host{}, err
+	case h.HostKey == "" || t.Fingerprint == "":
+		return Host{}, fmt.Errorf("%w: confirm the host's key first; nothing is sent before", ErrInvalid)
+	case h.Mismatch != "":
+		return Host{}, h.keyWaits()
+	case h.Target() != t || fingerprintOf(h.HostKey) != t.Fingerprint:
+		return Host{}, fmt.Errorf("%w: host %s is not as its pairing was approved (its address, port, login user or key changed), so nothing was sent to it: ask for it again", ErrConflict, t.Name)
+	}
+	return h, nil
+}
+
+// PairHost pairs a host, as its pairing was approved, with a credential
+// given once: one session, the pinned key checked, runs the setup script
+// through sudo, with sudo's password on its standard input and never on a
+// command line; then the console logs in with a certificate, and the host
+// is paired. The caller clears the credential, which may pair several
+// hosts. The answer is the script's own lines, with no host key, and both
+// they and the error have the credential's values blanked: what a host
+// says is not the console's.
+func (s *Service) PairHost(ctx context.Context, cluster string, t Target, cred *Credential, by string) (Host, []string, error) {
+	secrets := cred.Secrets()
+	h, said, err := s.pairHost(ctx, cluster, t, cred, by, secrets)
+	return h, said, maskedError(err, secrets)
+}
+
+// maskedError is an error with the values blanked in its words. It still
+// is the errors of this package and the context's, and nothing else of
+// what it was is kept.
+func maskedError(err error, secrets []string) error {
+	if err == nil {
+		return nil
+	}
+	text := masked(err.Error(), secrets)
+	if text == err.Error() {
+		return err
+	}
+	out := cause{text: text}
+	for _, is := range []error{ErrInvalid, ErrConflict, ErrNoHost, ErrUnreachable, context.DeadlineExceeded, context.Canceled} {
+		if errors.Is(err, is) {
+			out.errs = append(out.errs, is)
+		}
+	}
+	return out
+}
+
+func (s *Service) pairHost(ctx context.Context, cluster string, t Target, cred *Credential, by string, secrets []string) (Host, []string, error) {
+	name := t.Name
+	h, err := s.approved(ctx, cluster, t)
 	if err != nil {
 		return Host{}, nil, err
-	}
-	if h.HostKey == "" {
-		return Host{}, nil, fmt.Errorf("%w: confirm the host's key first; no credential is sent before", ErrInvalid)
-	}
-	if h.Mismatch != "" {
-		return Host{}, nil, hostKeyChanged(name)
 	}
 	methods, asked, err := cred.auth()
 	if err != nil {
@@ -437,7 +581,7 @@ func (s *Service) PairHost(ctx context.Context, cluster, name string, cred *Cred
 		},
 	}
 	hostPort := net.JoinHostPort(h.Address, strconv.Itoa(h.Port))
-	c, err := s.dial(ctx, hostPort, cfg)
+	c, err := s.dial(ctx, hostPort, "host", cfg)
 	if err != nil {
 		var ce connectError
 		switch {
@@ -447,13 +591,13 @@ func (s *Service) PairHost(ctx context.Context, cluster, name string, cred *Cred
 			return Host{}, nil, err
 		case ctx.Err() != nil:
 			return Host{}, nil, ctx.Err()
-		case cred.Password != "" && !*asked && strings.Contains(err.Error(), "unable to authenticate"):
+		case len(cred.Password) > 0 && !*asked && strings.Contains(err.Error(), "unable to authenticate"):
 			// The sign-in was refused and no password was asked for: only
 			// then does the host take none.
 			return Host{}, nil, fmt.Errorf("%s takes no password to sign in (PasswordAuthentication no): give a private key instead, or run the setup command yourself", hostPort)
 		case strings.Contains(err.Error(), "unable to authenticate"):
 			what := "password"
-			if cred.PrivateKey != "" {
+			if len(cred.PrivateKey) > 0 {
 				what = "key"
 			}
 			return Host{}, nil, fmt.Errorf("%s refused %s's %s", hostPort, cred.User, what)
@@ -474,31 +618,32 @@ func (s *Service) PairHost(ctx context.Context, cluster, name string, cred *Cred
 	}
 	defer sess.Close()
 	script := HostSetupScript(s.opts.CA.PublicKey(), s.opts.Console, h.LoginUser)
-	command, stdin := "sh -c "+shellQuote(script), ""
+	command := "sh -c " + shellQuote(script)
+	var stdin []byte
+	defer func() { clear(stdin) }()
 	if cred.User != "root" {
 		sudoPW := cred.SudoPassword
-		if sudoPW == "" {
+		if len(sudoPW) == 0 {
 			sudoPW = cred.Password
 		}
-		if sudoPW == "" {
+		if len(sudoPW) == 0 {
 			command = "sudo -n -- " + command
 		} else {
 			// -k: sudo asks even when it remembers the account, so the
 			// password is read, never left to the script's shell.
 			command = "sudo -S -k -p '' -- " + command
-			stdin = sudoPW + "\n"
+			stdin = append(append(make([]byte, 0, len(sudoPW)+1), sudoPW...), '\n')
 		}
 	}
 	// buf is what the page may see, masked; raw is what the setup
 	// printed, read for its host keys alone: a short secret masked inside
 	// a key's text would make the key unreadable.
 	var buf, raw syncBuffer
-	secrets := cred.Secrets()
 	var out io.Writer = &buf
 	if s.opts.Mask != nil {
 		out = s.opts.Mask(&buf, secrets)
 	}
-	sess.Stdin = strings.NewReader(stdin)
+	sess.Stdin = bytes.NewReader(stdin)
 	stdout, stderr := Streams(out)
 	sess.Stdout, sess.Stderr = io.MultiWriter(&raw, stdout), io.MultiWriter(&raw, stderr)
 	exit := 0
@@ -545,7 +690,7 @@ func (s *Service) PairHost(ctx context.Context, cluster, name string, cred *Cred
 	if !found {
 		return Host{}, steps(output), fmt.Errorf("the host's key files do not hold the key you confirmed: something sits between, or sshd uses keys of its own; nothing was recorded")
 	}
-	paired, err := s.verifyHost(ctx, h, by)
+	paired, err := s.verifyHost(ctx, h, by, secrets)
 	return paired, steps(output), err
 }
 
@@ -627,28 +772,25 @@ func setupFailed(output string, exit int, user string) error {
 }
 
 // CheckHost checks that the console logs in to a host with a certificate,
-// once someone ran the setup command there, and then marks it paired.
-func (s *Service) CheckHost(ctx context.Context, cluster, name, by string) (Host, error) {
-	h, err := s.registered(ctx, cluster, name)
+// once someone ran the setup command there, and then marks it paired, as
+// its pairing was approved.
+func (s *Service) CheckHost(ctx context.Context, cluster string, t Target, by string) (Host, error) {
+	h, err := s.approved(ctx, cluster, t)
 	if err != nil {
 		return Host{}, err
-	}
-	if h.HostKey == "" {
-		return Host{}, fmt.Errorf("%w: confirm the host's key first", ErrInvalid)
-	}
-	if h.Mismatch != "" {
-		return Host{}, hostKeyChanged(name)
 	}
 	if err := s.opts.CA.Load(ctx); err != nil {
 		return Host{}, err
 	}
-	return s.verifyHost(ctx, h, by)
+	return s.verifyHost(ctx, h, by, nil)
 }
 
 // verifyHost records the host's pairing with its pinned key, logs in with
-// a certificate and runs nothing but true; then the host is paired. A
-// login that fails puts back the pairing there was.
-func (s *Service) verifyHost(ctx context.Context, h Host, by string) (Host, error) {
+// a certificate and runs nothing but uname -n; then the host is paired,
+// when its key is still the one pinned. A login that fails puts back the
+// pairing there was. secrets are what the host was given to sign in: what
+// it says back is never its name.
+func (s *Service) verifyHost(ctx context.Context, h Host, by string, secrets []string) (Host, error) {
 	before, had, err := s.opts.Pairings.Get(ctx, h.Cluster, h.Name)
 	if err != nil {
 		return Host{}, err
@@ -661,7 +803,7 @@ func (s *Service) verifyHost(ctx context.Context, h Host, by string) (Host, erro
 	// The host's own name comes back with the login, for a host named
 	// after its address.
 	var named stdoutOnly
-	code, err := s.Exec(ctx, h.Cluster, h.Name, by+" via 221B host check", "uname -n", false, strings.NewReader(""), &named)
+	code, err := s.exec(ctx, h.Cluster, h.Name, by+" via 221B host check", "uname -n", false, strings.NewReader(""), &named, true)
 	if err == nil && code != 0 {
 		err = fmt.Errorf("uname -n exited with %d", code)
 	}
@@ -684,6 +826,10 @@ func (s *Service) verifyHost(ctx context.Context, h Host, by string) (Host, erro
 		return Host{}, fmt.Errorf("the console could not log in to %s with its certificate: %w", h.Name, why)
 	}
 	x, err := s.opts.Hosts.update(ctx, h.Cluster, h.Name, func(x *Host) error {
+		if x.HostKey != h.HostKey {
+			// Another key was trusted while the host was logged in to.
+			return fmt.Errorf("%w: another key was trusted for host %s while it was paired: ask for it again", ErrConflict, h.Name)
+		}
 		x.State, x.PairedBy, x.PairedAt = HostPaired, by, &now
 		return nil
 	})
@@ -691,6 +837,11 @@ func (s *Service) verifyHost(ctx context.Context, h Host, by string) (Host, erro
 		return x, err
 	}
 	hostname, _, _ := strings.Cut(named.String(), "\n")
+	for _, v := range secrets {
+		if v != "" && strings.Contains(strings.ToLower(hostname), strings.ToLower(v)) {
+			hostname = ""
+		}
+	}
 	return s.takeHostname(ctx, x, hostname), nil
 }
 

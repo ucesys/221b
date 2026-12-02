@@ -12,6 +12,7 @@ type Pass struct {
 	budgets     map[string][]parsedBudget
 	budgetPods  map[string]map[string][]budgetPod
 	controllers map[string][]*corev1.Pod
+	asleep      *asleepNodes
 }
 
 // NewPass starts a pass over src.

@@ -19,7 +19,7 @@ describe('the Reporter role', () => {
   } as unknown as UserRow
   it('is named', () => {
     expect(holdingParts(user.holdings[0]!).role).toBe('Reporter')
-    expect(groupChoice({ name: 'staff', role: 'reporter', namespaces: [], members: 1 } as LocalGroup)).toBe('staff · Reporter · no namespaces')
+    expect(groupChoice({ name: 'staff', role: 'reporter', namespaces: [], members: 1 } as LocalGroup)).toBe('staff · Reporter · the report page')
     expect(topRole(user.holdings)).toBe('reporter')
   })
   it('can be searched for', () => {

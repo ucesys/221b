@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { jsonHeaders } from '../api/auth'
 import { useView } from '../api/live'
-import type { NetCheckResult, PodRow, PolicyNSRow, PolicyRow, QuotaRow, ServiceRow } from '../api/types'
+import type { NetCheckResult, PodRow, PolicyNSBrief, PolicyRow, QuotaRow, ServiceRow } from '../api/types'
 import {
   COVERAGE_COLUMNS,
   DRAIN_COLUMNS,
@@ -26,11 +26,15 @@ import { fmtAge, nWord } from '../lib/format'
 import { appNamespaces, enforced, findings, flagOf, modelOf, openNamespaces, qtyNice, SECTIONS, sectionOf, sectionSub, countsText, type PolicyFinding, type PolicyModel, type Section } from '../lib/policies'
 import { listText, SEV_TEXT, SEV_TONE } from '../lib/rbac'
 import { apiPath, href, navigate, withParams } from '../lib/router'
+import { noneText, unread, type Reading } from '../lib/loading'
+import { SECOND_PAGE_KEYS } from '../lib/pager'
 import type { ColumnDef, Term } from '../lib/table'
+import { usePagedRows } from '../lib/usePager'
 import { useTable } from '../lib/useTable'
 import { DataTable } from './DataTable'
 import { ExportMenu } from './ExportMenu'
 import { WarnIcon } from './Icons'
+import { PagedFoot } from './Paged'
 import { PolicyPanel } from './PolicyPanel'
 import { Select } from './Select'
 import type { TabProps } from './tabs'
@@ -43,22 +47,26 @@ function copy(text: string, onToast: (m: string) => void, what = 'Copied') {
   void copyText(text).then((ok) => onToast(ok ? what : 'Could not copy: the browser refused the clipboard.'))
 }
 
+/** Whether the tab's rows are there, for the parts that would say there are none (owner-54). */
+const Rows = createContext<Reading>({ loaded: true })
+
 /** The Policies tab (P4-04 to P4-06). */
 export function PoliciesTab({ cluster, now, onToast, route }: TabProps) {
-  const view = useView<PolicyRow>('policies')
+  const view = useView<PolicyRow>('policies-brief')
   const m = useMemo(() => modelOf(view.rows), [view.rows])
   const fs = useMemo(() => findings(m), [m])
   const sel: Section = sectionOf(route.path[0])
   const set = (changes: Record<string, string | undefined>) => navigate(withParams(route, changes), true)
   const open = route.params.get('open') ?? ''
   const go = (s: Section) => navigate(href('policies', s === 'overview' ? [] : [s]))
-  const common = { m, fs, now, set, onToast, cluster: cluster?.name, loaded: view.loaded, route }
+  const common = { m, fs, now, set, onToast, cluster: cluster?.name, route }
   return (
-    <>
+    <Rows.Provider value={view}>
       <aside
         className="rk-pane"
         aria-label="Kinds of policy"
         data-testid="policies-aside"
+        {...unread(view)}
         style={{ flex: '1 1 320px', maxWidth: '100%', display: 'flex', flexDirection: 'column', background: 'var(--surface)', borderRight: '1px solid var(--line)' }}
       >
         <div style={{ padding: '14px 16px 12px', borderBottom: '1px solid var(--line)' }}>
@@ -88,13 +96,19 @@ export function PoliciesTab({ cluster, now, onToast, route }: TabProps) {
                     </span>
                   )}
                 </span>
-                <span style={{ fontSize: 11.5, color: 'var(--fg3)' }}>{view.loaded ? sectionSub(s, m, fs) : ''}</span>
+                <span style={{ fontSize: 11.5, color: 'var(--fg3)' }}>{view.loaded ? sectionSub(s, m, fs) : '\u00a0'}</span>
               </a>
             )
           })}
         </div>
       </aside>
-      <section className="rk-pane" aria-label={SECTIONS.find(([s]) => s === sel)![1]} data-testid="policies-main" style={{ flex: '999 1 640px', minWidth: 0, padding: '20px 24px 32px', display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <section
+        className="rk-pane"
+        aria-label={SECTIONS.find(([s]) => s === sel)![1]}
+        data-testid="policies-main"
+        {...unread(view)}
+        style={{ flex: '999 1 640px', minWidth: 0, padding: '20px 24px 32px', display: 'flex', flexDirection: 'column', gap: 16 }}
+      >
         {sel === 'overview' && <Overview {...common} go={go} />}
         {sel === 'netpol' && <NetPolicies {...common} />}
         {sel === 'pdb' && <Budgets {...common} />}
@@ -103,8 +117,8 @@ export function PoliciesTab({ cluster, now, onToast, route }: TabProps) {
         {sel === 'webhooks' && <Webhooks {...common} />}
         {sel === 'prio' && <Priorities {...common} />}
       </section>
-      {open && <PolicyPanel keyOf={open} m={m} now={now} onClose={() => set({ open: undefined })} onToast={onToast} />}
-    </>
+      {open && (view.loaded || view.unasked) && <PolicyPanel keyOf={open} m={m} unasked={view.unasked} now={now} onClose={() => set({ open: undefined })} onToast={onToast} />}
+    </Rows.Provider>
   )
 }
 
@@ -115,7 +129,6 @@ interface SecProps {
   set: (c: Record<string, string | undefined>) => void
   onToast: (m: string) => void
   cluster?: string
-  loaded: boolean
   route: TabProps['route']
 }
 
@@ -124,7 +137,7 @@ function Head({ title, summary }: { title: string; summary: string }) {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
         <h1 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>{title}</h1>
-        <span style={{ fontSize: 12.5, color: 'var(--fg3)' }} data-testid="policies-summary">
+        <span className="rk-known" style={{ fontSize: 12.5, color: 'var(--fg3)' }} data-testid="policies-summary">
           {summary}
         </span>
       </div>
@@ -133,14 +146,17 @@ function Head({ title, summary }: { title: string; summary: string }) {
 }
 
 function Review({ fs, set, onToast, go, empty = 'Nothing to review.' }: { fs: PolicyFinding[]; set: SecProps['set']; onToast: SecProps['onToast']; go?: (s: Section) => void; empty?: string }) {
+  const list = usePagedRows(fs, { pageKeys: null, own: true })
   if (!fs.length && !go) return null
   return (
     <section className="rk-card" aria-label="Review" style={{ overflow: 'hidden', flex: 'none' }} data-testid="policies-review">
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, padding: '12px 16px', borderBottom: '1px solid var(--line)' }}>
         <h2 className="rk-h">Review</h2>
-        <span style={{ fontSize: 12.5, color: 'var(--fg3)' }}>{countsText(fs)}</span>
+        <span className="rk-known" style={{ fontSize: 12.5, color: 'var(--fg3)' }}>
+          {countsText(fs)}
+        </span>
       </div>
-      {fs.map((f) => (
+      {list.rows.map((f) => (
         <div key={f.id} className="rk-find" data-sev={f.severity} data-testid="finding" data-finding={f.id}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <span className="rk-pill" data-tone={SEV_TONE[f.severity]}>
@@ -186,6 +202,7 @@ function Review({ fs, set, onToast, go, empty = 'Nothing to review.' }: { fs: Po
           )}
         </div>
       ))}
+      <PagedFoot label="Review" list={list} inside />
       {!fs.length && <p style={{ margin: 0, padding: '14px 16px', fontSize: 12.5, color: 'var(--fg3)' }}>{empty}</p>}
     </section>
   )
@@ -208,6 +225,7 @@ function Table<R>({
   onToast,
   empty = 'Nothing to show.',
   note,
+  second = false,
 }: {
   title: string
   sub?: string
@@ -225,7 +243,10 @@ function Table<R>({
   onToast: (m: string) => void
   empty?: string
   note?: ReactNode
+  /** Under another table of the page: it keeps its page under keys of its own. */
+  second?: boolean
 }) {
+  const reading = useContext(Rows)
   const t = useTable<R>({ id, columns, rows, terms, now, defaultSort: sort })
   return (
     <section className="rk-card" aria-label={title} style={{ overflow: 'hidden', flex: 'none' }} data-testid={`table-${id}`}>
@@ -236,7 +257,20 @@ function Table<R>({
           <ExportMenu onExport={(f) => t.exportRows(f, cluster, id, onToast)} disabled={!t.shown.length} what="this table" />
         </span>
       </div>
-      <DataTable<R> label={title} rows={t.shown} cols={t.cols} rowKey={rowKey} rowLabel={(r) => rowLabel(r)} sort={t.sort} onSort={t.onSort} onOpen={onOpen} now={now} empty={empty} rowAttr={rowAttr} />
+      <DataTable<R>
+        label={title}
+        rows={t.shown}
+        cols={t.cols}
+        rowKey={rowKey}
+        rowLabel={(r) => rowLabel(r)}
+        sort={t.sort}
+        onSort={t.onSort}
+        onOpen={onOpen}
+        now={now}
+        empty={noneText(reading, empty, 'policies')}
+        rowAttr={rowAttr}
+        pageKeys={second ? SECOND_PAGE_KEYS.policies : undefined}
+      />
       {note && <p style={{ margin: 0, padding: '10px 16px', fontSize: 12, color: 'var(--fg3)', borderTop: '1px solid var(--line)' }}>{note}</p>}
     </section>
   )
@@ -247,7 +281,7 @@ function Tiles({ tiles }: { tiles: { count: string | number; label: string; tone
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(200px, 100%), 1fr))', gap: 10 }} data-testid="policies-tiles">
       {tiles.map((t) => (
         <div key={t.label} className="rk-card rk-tile" data-tone={t.tone} style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <span className="rk-num" style={{ fontSize: 22, fontWeight: 600 }}>
+          <span className="rk-num rk-known" style={{ fontSize: 22, fontWeight: 600 }}>
             {t.count}
           </span>
           <span style={{ fontSize: 12.5, color: 'var(--fg2)' }}>{t.label}</span>
@@ -259,6 +293,7 @@ function Tiles({ tiles }: { tiles: { count: string | number; label: string; tone
 
 function Overview(p: SecProps & { go: (s: Section) => void }) {
   const { m, fs } = p
+  const reading = useContext(Rows)
   const open = openNamespaces(m).length
   const stalls = m.rollouts.filter((r) => r.stalls).length
   const blocked = m.drains.filter((d) => d.verdict === 'blocked').length
@@ -273,8 +308,8 @@ function Overview(p: SecProps & { go: (s: Section) => void }) {
           { count: `${m.namespaces.filter(enforced).length}/${m.namespaces.length}`, label: 'namespaces enforce Pod Security baseline or stricter', tone: 'muted' },
         ]}
       />
-      <Review fs={fs} set={p.set} onToast={p.onToast} go={p.go} empty={p.loaded ? 'Nothing to review.' : 'Reading the cluster’s policies…'} />
-      <Table<PolicyNSRow>
+      <Review fs={fs} set={p.set} onToast={p.onToast} go={p.go} empty={noneText(reading, 'Nothing to review.', 'policies')} />
+      <Table<PolicyNSBrief>
         title="Coverage by namespace"
         sub="which policies apply where"
         id="policy-coverage"
@@ -308,7 +343,7 @@ function NetPolicies(p: SecProps) {
       )}
       <Checker {...p} />
       <Review fs={p.fs.filter((f) => f.section === 'netpol')} set={p.set} onToast={p.onToast} />
-      <Table<PolicyNSRow>
+      <Table<PolicyNSBrief>
         title="Isolation by namespace"
         id="policy-isolation"
         columns={ISOLATION_COLUMNS}
@@ -326,6 +361,7 @@ function NetPolicies(p: SecProps) {
       <Table
         title="NetworkPolicies"
         id="policy-netpols"
+        second
         columns={NETPOL_COLUMNS}
         rows={m.netpols}
         terms={netpolTerms}
@@ -399,7 +435,9 @@ function Checker(p: SecProps) {
       </div>
       <div style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 8 }} data-testid="netcheck-answer">
         {!fromPod || !svc ? (
-          <span style={{ fontSize: 12.5, color: 'var(--fg3)' }}>{pods.loaded && services.loaded ? 'Pick a workload and a Service with pods behind it.' : 'Reading pods and Services…'}</span>
+          <span style={{ fontSize: 12.5, color: 'var(--fg3)' }}>
+            {noneText({ loaded: pods.loaded && services.loaded, waiting: pods.waiting || services.waiting, unasked: pods.unasked || services.unasked }, 'Pick a workload and a Service with pods behind it.', 'pods and Services') || '\u00a0'}
+          </span>
         ) : r?.error ? (
           <span className="rk-t" data-tone="err" style={{ fontSize: 12.5 }}>
             {r.error}
@@ -521,6 +559,7 @@ function Budgets(p: SecProps) {
       <Table
         title="PodDisruptionBudgets"
         id="policy-pdbs"
+        second
         columns={PDB_COLUMNS}
         rows={m.pdbs}
         terms={pdbTerms}
@@ -572,24 +611,29 @@ function QuotaCard({ q, now, set }: { q: QuotaRow; now: number; set: SecProps['s
 
 function Quotas(p: SecProps) {
   const { m } = p
+  const quotas = useMemo(() => [...m.quotas].sort((a, b) => a.key.localeCompare(b.key)), [m.quotas])
+  const list = usePagedRows(quotas, { pageKeys: null, own: true })
   return (
     <>
       <Head title="Quotas and limits" summary={sectionSub('quota', m, p.fs)} />
       <Review fs={p.fs.filter((f) => f.section === 'quota')} set={p.set} onToast={p.onToast} />
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
         <h2 style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>ResourceQuotas</h2>
-        <span style={{ fontSize: 12.5, color: 'var(--fg3)' }}>{nWord(m.quotas.length, 'quota', 'quotas')}, as the API server counts them</span>
+        <span className="rk-known" style={{ fontSize: 12.5, color: 'var(--fg3)' }}>
+          {nWord(m.quotas.length, 'quota', 'quotas')}, as the API server counts them
+        </span>
       </div>
       {m.quotas.length ? (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(420px, 100%), 1fr))', gap: 12, alignItems: 'start' }}>
-          {[...m.quotas]
-            .sort((a, b) => a.key.localeCompare(b.key))
-            .map((q) => (
-              <QuotaCard key={q.key} q={q} now={p.now} set={p.set} />
-            ))}
+          {list.rows.map((q) => (
+            <QuotaCard key={q.key} q={q} now={p.now} set={p.set} />
+          ))}
+          <PagedFoot label="ResourceQuotas" list={list} inside />
         </div>
       ) : (
-        <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>No namespace has a ResourceQuota.</p>
+        <p className="rk-known" style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>
+          No namespace has a ResourceQuota.
+        </p>
       )}
       <Table
         title="Room for a rolling update"
@@ -609,6 +653,7 @@ function Quotas(p: SecProps) {
       <Table
         title="LimitRanges"
         id="policy-limits"
+        second
         columns={LIMITS_COLUMNS}
         rows={m.limits}
         terms={limitsTerms}
@@ -631,7 +676,7 @@ function PodSecurity(p: SecProps) {
     <>
       <Head title="Pod Security" summary={sectionSub('psa', m, p.fs)} />
       <Review fs={p.fs.filter((f) => f.section === 'psa')} set={p.set} onToast={p.onToast} />
-      <Table<PolicyNSRow>
+      <Table<PolicyNSBrief>
         title="Pod Security by namespace"
         id="policy-psa"
         columns={PSA_COLUMNS}
@@ -646,7 +691,9 @@ function PodSecurity(p: SecProps) {
         cluster={p.cluster}
         onToast={p.onToast}
       />
-      <p style={{ margin: 0, fontSize: 12, color: 'var(--fg3)' }}>{appNamespaces(m).length} application namespaces; open one for the pods each level rejects and what kubectl warns when the enforce label changes.</p>
+      <p className="rk-known" style={{ margin: 0, fontSize: 12, color: 'var(--fg3)' }}>
+        {appNamespaces(m).length} application namespaces; open one for the pods each level rejects and what kubectl warns when the enforce label changes.
+      </p>
     </>
   )
 }

@@ -576,9 +576,8 @@ func queueHanging(b *pgx.Batch, id string, was, c Card) {
 	}
 }
 
-// writeCards changes the rows from old to next: the copy from the
-// ConfigMap of before, a whole document saved (the clean start), and
-// Change. Each change is written as queueCardChange writes it, its id the
+// writeCards changes the rows from old to next: a whole document saved
+// (the clean start), and Change. Each change is written as queueCardChange writes it, its id the
 // one way (CF-56).
 func writeCards(ctx context.Context, tx pgx.Tx, old, next record) error {
 	next.canon()

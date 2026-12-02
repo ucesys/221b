@@ -38,12 +38,8 @@ const ChatsKey = "cards-chat.json"
 // MaxChatBytes is the most one proposal's conversation holds: what is
 // sent back to Sherlock with each question, and shown in the drawer. The
 // bound of all the conversations together was the ConfigMap's, and went
-// with it (DB-79); DefaultChatsBytes is the ConfigMap of before's, for
-// what reports on that ConfigMap until it is copied.
-const (
-	DefaultChatsBytes = 192 << 10
-	MaxChatBytes      = 48 << 10
-)
+// with it (DB-79).
+const MaxChatBytes = 48 << 10
 
 // FromPrefix starts what a command run from a proposal says it came from,
 // and the session of its conversation: "proposal:PC-12".
@@ -267,7 +263,20 @@ func (c chats) Save(ctx context.Context, k sherlock.Key, msgs []sherlock.Msg) er
 	if len(b) > MaxChatBytes {
 		return fmt.Errorf("%w: the conversation of %s would pass its %d KiB", ErrFull, id, MaxChatBytes>>10)
 	}
-	return s.convs.SaveChat(ctx, id, one)
+	if err := s.convs.SaveChat(ctx, id, one); err != nil {
+		return err
+	}
+	// Decided meanwhile, its conversation was deleted before this save
+	// landed: it goes now, not at the next sweep (cards-cut-6).
+	if card, err := s.Get(ctx, id); err == nil && !card.Open() {
+		if card.Finished() {
+			if _, err := s.dropChats(ctx, func(x string) bool { return x == id }); err != nil {
+				s.opts.Logger.Warn("a decided proposal's conversation could not be deleted", "proposal", id, "err", err)
+			}
+		}
+		return errDecidedChat
+	}
+	return nil
 }
 
 // TroubleText is a proposal as the data its conversation starts from
@@ -345,12 +354,15 @@ func (s *Store) CheckCommand(ctx context.Context, id, cluster string) (Card, err
 	return c, nil
 }
 
-// clipLine cuts a command's line to MaxCommandLine bytes.
+// clipLine cuts a command's line to MaxCommandLine bytes, at a character
+// (cards#10): a cut inside one left invalid UTF-8, which the database
+// refuses, and the whole log of the submission went.
 func clipLine(l string) string {
+	l = pgText(l)
 	if len(l) <= MaxCommandLine {
 		return l
 	}
-	return l[:MaxCommandLine] + "…"
+	return audit.Clip(l, MaxCommandLine) + "…"
 }
 
 // logCommand adds a command to a card's log, or brings its entry up to
@@ -359,6 +371,7 @@ func clipLine(l string) string {
 // goes first.
 func logCommand(c *Card, cmd Command) bool {
 	cmd.Line = clipLine(cmd.Line)
+	cmd.By, cmd.Approver, cmd.Status = pgText(cmd.By), pgText(cmd.Approver), pgText(cmd.Status)
 	for i := range c.Commands {
 		e := &c.Commands[i]
 		if e.ID != cmd.ID {

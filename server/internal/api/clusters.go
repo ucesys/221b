@@ -113,6 +113,8 @@ func clusterError(w http.ResponseWriter, err error) {
 		jsonError(w, http.StatusNotFound, "no such cluster connection")
 	case errors.Is(err, clusters.ErrConflict):
 		jsonError(w, http.StatusConflict, ConnectionChanged)
+	case errors.Is(err, clusters.ErrLocalUnread):
+		jsonError(w, http.StatusServiceUnavailable, err.Error())
 	default:
 		jsonError(w, http.StatusInternalServerError, err.Error())
 	}
@@ -155,19 +157,21 @@ func (s *Server) updateCluster(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Taking a cluster off production waits for another SuperAdmin, when
-	// there is one; the rest of the change is made now.
-	var held string
+	// there is one; the rest of the change is made now, and the request
+	// is filed once it is: an edit that fails files none.
+	var held, to string
 	var alone bool
-	if cur, ok := s.opts.Clusters.Summary(id); ok {
+	cur, found := s.opts.Clusters.Summary(id)
+	if found {
 		var hold bool
 		if hold, alone = s.holdEnvironment(r, cur, d.Env); hold {
-			req, err := s.requestEnvironment(r, cur, d.Env)
-			if err != nil {
-				held = "The rest of the change is made, but the environment stays " + cur.Env + ": " + err.Error()
-			} else {
-				held = fmt.Sprintf("The environment stays %s until another SuperAdmin approves the change to %s on Administration › Approvals (request %d); the rest of the change is made.", cur.Env, d.Env, req.ID)
+			if !clusters.ValidEnv(d.Env) {
+				err := &clusters.ValidationError{Field: "env", Msg: "Choose an environment: production, staging, development or other."}
+				s.recordCluster(r, audit.ActionClusterUpdate, id, audit.OutcomeFailed, err.Error())
+				clusterError(w, err)
+				return
 			}
-			d.Env = cur.Env
+			to, d.Env = d.Env, cur.Env
 		}
 	}
 	sum, err := s.opts.Clusters.Update(r.Context(), id, d)
@@ -175,6 +179,14 @@ func (s *Server) updateCluster(w http.ResponseWriter, r *http.Request) {
 		s.recordCluster(r, audit.ActionClusterUpdate, id, audit.OutcomeFailed, err.Error())
 		clusterError(w, err)
 		return
+	}
+	if to != "" {
+		req, err := s.requestEnvironment(r, cur, to)
+		if err != nil {
+			held = "The rest of the change is made, but the environment stays " + cur.Env + ": " + err.Error()
+		} else {
+			held = fmt.Sprintf("The environment stays %s until another SuperAdmin approves the change to %s on Administration › Approvals (request %d); the rest of the change is made.", cur.Env, to, req.ID)
+		}
 	}
 	what := "settings"
 	if !d.Credential.Empty() {
@@ -228,7 +240,7 @@ func (s *Server) testClusterDraft(w http.ResponseWriter, r *http.Request) {
 		clusterError(w, err)
 		return
 	}
-	s.recordCluster(r, audit.ActionClusterTest, firstOf(d.ID, d.Name), outcomeOf(res), res.Summary)
+	s.recordCluster(r, audit.ActionClusterTest, firstOf(d.ID, d.Name), outcomeOf(res), testDetail(res))
 	b, _ := json.Marshal(res)
 	writeJSON(w, r, b)
 }
@@ -243,9 +255,18 @@ func (s *Server) testCluster(w http.ResponseWriter, r *http.Request) {
 		clusterError(w, err)
 		return
 	}
-	s.recordCluster(r, audit.ActionClusterTest, id, outcomeOf(res), res.Summary)
+	s.recordCluster(r, audit.ActionClusterTest, id, outcomeOf(res), testDetail(res))
 	b, _ := json.Marshal(res)
 	writeJSON(w, r, b)
+}
+
+// testDetail is a test's audit detail: the server it went to, and how
+// it went.
+func testDetail(res clusters.TestResult) string {
+	if res.Server == "" {
+		return res.Summary
+	}
+	return res.Server + ": " + res.Summary
 }
 
 func outcomeOf(res clusters.TestResult) string {

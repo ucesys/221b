@@ -9,8 +9,6 @@ import (
 	"io"
 	"math"
 	"net"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -34,19 +32,20 @@ import (
 // fakeBackend is a cluster in memory: pods that run, a shell that echoes,
 // and a port that answers.
 type fakeBackend struct {
-	mu        sync.Mutex
-	pods      map[string]*corev1.Pod
-	ns        map[string]*corev1.Namespace
-	jobs      map[string]*batchv1.Job
-	deleted   []string
-	execs     [][]string
-	noShell   bool
-	exitCode  int
-	output    string
-	sizes     []Size
-	forwarded []byte
-	dryRuns   int
-	refuse    error
+	mu         sync.Mutex
+	failDelete bool
+	pods       map[string]*corev1.Pod
+	ns         map[string]*corev1.Namespace
+	jobs       map[string]*batchv1.Job
+	deleted    []string
+	execs      [][]string
+	noShell    bool
+	exitCode   int
+	output     string
+	sizes      []Size
+	forwarded  []byte
+	dryRuns    int
+	refuse     error
 	// onCreate runs inside a create, as the API server takes its time.
 	onCreate func(ctx context.Context) error
 	// noisy makes a command print until it is stopped, and a while after.
@@ -244,6 +243,9 @@ func (f *fakeBackend) DeleteJob(_ context.Context, ns, name string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.deleted = append(f.deleted, "job/"+ns+"/"+name)
+	if f.failDelete {
+		return errors.New("forbidden")
+	}
 	return nil
 }
 
@@ -1722,48 +1724,6 @@ func TestADebugContainerStopsWhenItsSessionEnds(t *testing.T) {
 	t.Fatalf("the end left no mark: %v", f.execs)
 }
 
-// With transcripts kept, a terminal that cannot be recorded does not open
-// unrecorded: a transcript that cannot be made fails the session, and one
-// that cannot be written ends it, each saying why (the toolbox review,
-// finding 14).
-func TestATerminalThatCannotBeRecordedDoesNotRun(t *testing.T) {
-	m, f, _, _ := setup(t)
-	notDir := filepath.Join(t.TempDir(), "file")
-	if err := os.WriteFile(notDir, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	m.opts.Config.Transcripts, m.opts.Config.TranscriptDir = toolbox.TranscriptsPVC, notDir
-	s, _ := m.Start(Cluster{ID: "c1"}, Request{Tool: toolbox.ToolShell, Namespace: "web", Pod: "api-1"}, alice(), "", "")
-	got := waitState(t, m, s.ID, StateEnded)
-	if got.EndedBy != EndFailed || got.Recorded || !strings.Contains(got.EndNote, "transcript") {
-		t.Fatalf("unrecordable: %s %q recorded=%v", got.EndedBy, got.EndNote, got.Recorded)
-	}
-	f.mu.Lock()
-	for _, e := range f.execs {
-		if e[0] == "web/api-1/api" {
-			t.Errorf("a shell ran unrecorded: %v", e)
-		}
-	}
-	f.noisy = true
-	f.mu.Unlock()
-	m.opts.Config.TranscriptDir = t.TempDir()
-	s, _ = m.Start(Cluster{ID: "c1"}, Request{Tool: toolbox.ToolShell, Namespace: "web", Pod: "api-1"}, alice(), "", "")
-	waitState(t, m, s.ID, StateLive)
-	m.mu.Lock()
-	cast := m.all[s.ID].cast
-	m.mu.Unlock()
-	if cast == nil {
-		t.Fatal("no transcript")
-	}
-	cast.mu.Lock()
-	cast.f.Close() // as a full or vanished volume would fail every write
-	cast.mu.Unlock()
-	got = waitState(t, m, s.ID, StateEnded)
-	if got.EndedBy != EndFailed || !strings.Contains(got.EndNote, "transcript") {
-		t.Fatalf("unwritable: %s %q", got.EndedBy, got.EndNote)
-	}
-}
-
 // A port forward waits for its CLI for CLIWait (5 minutes) whatever the
 // idle limit: with idleTimeout under it, the idle end came first (the
 // toolbox review's sweep). Once the CLI is there, idling counts.
@@ -1802,5 +1762,33 @@ func TestTheCardSaysTheDeadlineAnApproverGives(t *testing.T) {
 	p = m.PlanFor(ctx, Cluster{ID: "c1"}, Request{Tool: toolbox.ToolNodeShell, Node: "worker-3", Profile: toolbox.ProfileGeneral}, kube.Person{User: "alice"}, "Alice")
 	if strings.Contains(strings.Join(p.Impact, " "), "approved by another person") {
 		t.Fatalf("no duration asked: %v", p.Impact)
+	}
+}
+
+// owner-46: what a session's end cleans up, and what it could not, is in
+// its record, done as the person whose session it was.
+func TestTheCleanUpOfASessionIsRecorded(t *testing.T) {
+	for _, fails := range []bool{false, true} {
+		m, f, _, buf := setup(t)
+		f.mu.Lock()
+		f.failDelete = fails
+		f.mu.Unlock()
+		job, _ := m.Start(Cluster{ID: "c1"}, Request{Tool: toolbox.ToolDebugPod, Namespace: "web", Image: "general"}, alice(), "", "")
+		waitState(t, m, job.ID, StateLive)
+		debug, _ := m.Start(Cluster{ID: "c1"}, Request{Tool: toolbox.ToolDebugContainer, Namespace: "web", Pod: "api-1", Image: "general", Profile: toolbox.ProfileGeneral}, alice(), "", "")
+		live := waitState(t, m, debug.ID, StateLive)
+		m.End(job.ID, alice(), "")
+		m.End(debug.ID, alice(), "")
+		wants := []string{" removed=", "stopped=\\\"debug container web/api-1/" + live.Container}
+		if fails {
+			wants[0] = " not_removed="
+		}
+		for _, want := range wants {
+			for end := time.Now().Add(5 * time.Second); !strings.Contains(buf.text(), want); time.Sleep(5 * time.Millisecond) {
+				if time.Now().After(end) {
+					t.Fatalf("no %s in %s", want, buf.text())
+				}
+			}
+		}
 	}
 }

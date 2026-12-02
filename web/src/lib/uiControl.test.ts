@@ -1,11 +1,11 @@
-import { act, renderHook } from '@testing-library/react'
+import { act, cleanup, renderHook } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ACTIONS, ADMIN_VIEW_PAGES, canUndo, checkInput, isUndone, markUndone, REGISTRY, runRequest, setAnswering, setToolOpener, setUIMe, showChanges, TAB_SPECS, undo, viewState, type ActionDef } from './uiControl'
+import { ACTIONS, ADMIN_VIEW_PAGES, canUndo, checkInput, followUp, isUndone, markUndone, REGISTRY, runRequest, setAnswering, setToolOpener, setUIMe, showChanges, TAB_SPECS, undo, useAnswering, viewState, type ActionDef } from './uiControl'
 import { holdUnsaved } from './unsaved'
 import type { Me } from '../api/types'
-import { currentRoute, setRouteForTests, TABS } from './router'
+import { currentRoute, navigate, setRouteForTests, TABS } from './router'
 import { tableHandle, tableHandles } from './tables'
 import { useTable } from './useTable'
 import type { ColumnDef } from './table'
@@ -27,6 +27,25 @@ describe('Sherlock opens a tool’s dialog, never a session (TB-42)', () => {
     setToolOpener(() => 'your role does not allow it here')
     expect(() => REGISTRY.open_tool_dialog!(currentRoute(), { tool: 'node-shell', node: 'worker-1' })).toThrow('your role')
     setToolOpener(null)
+  })
+
+  // web-lib-cut-4: a change held for the end of the answer skipped the
+  // opener's refusal, so the tools being off was said only at the end.
+  it('says at once that a held dialog would be refused, and opens nothing while held', async () => {
+    const opened: boolean[] = []
+    setToolOpener((_a, open) => {
+      opened.push(open)
+      return 'The tools are off here.'
+    })
+    try {
+      setAnswering('local', 51)
+      const r = await runRequest({ id: 't1', window: 'w', answer: 51, action: 'open_tool_dialog', input: { tool: 'shell', namespace: 'web', pod: 'api-1' }, hold: true }, 'local')
+      expect(r).toMatchObject({ applied: false, error: 'The tools are off here.' })
+      expect(opened).toEqual([false])
+    } finally {
+      setToolOpener(null)
+      setAnswering('local', null)
+    }
   })
 })
 
@@ -187,6 +206,17 @@ describe('the actions', () => {
   })
 })
 
+describe('view_filter clears before it adds (web-lib-cut-5)', () => {
+  it('keeps a cleared list cleared when the same call adds to it', () => {
+    const pods = { cluster: 'local', view: 'tabs' as const, tab: 'pods' as const, path: [], params: new URLSearchParams('ns=a,b&node=w-1') }
+    REGISTRY.view_filter!(pods, { clear: ['ns'], add: { ns: 'c' } })
+    expect(new URLSearchParams(window.location.hash.split('?')[1]).get('ns')).toBe('c')
+    REGISTRY.view_filter!(pods, { clear: ['*'], add: { node: 'w-2' } })
+    expect(window.location.hash).toBe('#/pods?node=w-2')
+    window.location.hash = ''
+  })
+})
+
 describe('an answer’s Undo (P6U-10)', () => {
   const ask = (answer: number, tab: string) => ({ id: `r${answer}`, window: 'w', answer, action: 'view_open', input: { tab } })
   afterEach(() => {
@@ -212,6 +242,23 @@ describe('an answer’s Undo (P6U-10)', () => {
     expect(canUndo('b', 2)).toBe(true)
     markUndone('b', 3)
     expect(isUndone('a', 3)).toBe(false)
+  })
+
+  // web-lib#10: the console's own redirect after Sherlock's navigation is Sherlock's.
+  it("counts a follow-up of Sherlock's navigation as Sherlock's, and the person's own move as theirs", async () => {
+    window.location.hash = '#/nodes'
+    setAnswering('a', 11)
+    const answering = renderHook(() => useAnswering())
+    expect(answering.result.current).toBe(true)
+    expect((await runRequest(ask(11, 'pods'), 'a')).applied).toBe(true)
+    followUp(() => navigate('#/c/b/pods', true))
+    expect((await runRequest(ask(11, 'nodes'), 'a')).applied).toBe(true)
+    // The person's move, then a follow-up of it: the answer's next change is dropped.
+    navigate('#/alerts', true)
+    followUp(() => navigate('#/alerts?acked=hide', true))
+    expect(await runRequest(ask(11, 'pods'), 'a')).toMatchObject({ applied: false, dropped: true })
+    act(() => setAnswering('a', null))
+    expect(answering.result.current).toBe(false)
   })
 
   it('refuses a request from a conversation that is not answering here', async () => {
@@ -440,6 +487,15 @@ describe('Sherlock opens Administration and Settings pages the person may open (
     setUIMe(null)
     expect(() => open({ page: 'permissions' })).toThrow('not known')
     setUIMe(SUPER)
+    // Run profiles is a SuperAdmin's, where there is Automation (owner-56).
+    expect(() => open({ page: 'run-profiles' })).toThrow('Automation is not part of this console')
+    setUIMe(ME({ automation: true, roles: ['admin'] }))
+    expect(() => open({ page: 'run-profiles' })).toThrow('is for SuperAdmins')
+    setUIMe({ ...SUPER, automation: true })
+    expect(() => open({ page: 'run-profiles', item: 'x' })).toThrow('run-profiles takes no item')
+    expect(open({ page: 'run-profiles' }).label).toBe('Opened Administration › Auth › Run profiles')
+    expect(window.location.hash).toBe('#/admin/auth/run-profiles')
+    setUIMe(SUPER)
     expect(() => open({ page: 'general', item: 'x' })).toThrow('general takes no item')
     expect(() => open({ page: 'agents', item: '../../users' })).toThrow('is not an id')
     expect(() => open({ page: 'sla', search: 'P0' })).toThrow('has no search box')
@@ -491,6 +547,18 @@ describe('never away from unsaved changes; Show in 221B applies them later (SR-1
   // The screen moves only once the answer is done (SR-18): during it a
   // change is checked and held, a page the role does not open is refused at
   // once, and unsaved changes still leave it for Show in 221B.
+  // web-lib-cut-8: a held search of an Administration page not open yet
+  // was checked against the tables of the page on screen.
+  it('holds a search of the page a held change will open, without the tables of this one', async () => {
+    // Settings, on screen, has no table.
+    cleanup()
+    expect(tableHandles()).toEqual([])
+    setAnswering('local', 24)
+    expect(await runRequest({ ...ask(24, 'view_admin', { page: 'users' }), hold: true }, 'local')).toEqual({ applied: false, held: true })
+    expect(await runRequest({ ...ask(24, 'view_search', { text: 'bob' }), hold: true }, 'local')).toEqual({ applied: false, held: true })
+    expect(window.location.hash).toBe('#/admin/settings')
+  })
+
   it('holds a change asked for during the answer, refusing at once what it never could do', async () => {
     setAnswering('local', 23)
     expect(await runRequest({ ...ask(23, 'view_admin', { page: 'sla' }), hold: true }, 'local')).toEqual({ applied: false, held: true })

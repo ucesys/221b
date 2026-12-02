@@ -2,6 +2,7 @@ package knowledge
 
 import (
 	"context"
+	"errors"
 	"math"
 	"slices"
 	"sort"
@@ -34,10 +35,14 @@ func (s *Service) kickIndex() {
 		defer s.bg.Done()
 		for {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-			if _, err := s.SyncIndex(ctx); err != nil {
+			if _, err := s.SyncIndex(ctx); errors.Is(err, errNotReadYet) {
+				s.o.Logger.Debug("the knowledge index waits for the first read of the wiki")
+			} else if err != nil {
 				s.o.Logger.Warn("the knowledge index could not be brought up to the wiki; the next read of the wiki tries again", "err", err)
-			} else if err := s.embedAll(ctx); err != nil {
-				s.o.Logger.Warn("the knowledge index's passages could not all be embedded; the next read of the wiki tries again", "err", err)
+			} else {
+				// The embeddings run by themselves, so a long pass never
+				// holds back the next Sync, a removal's (knowledge#6).
+				s.kickEmbed()
 			}
 			cancel()
 			s.indexMu.Lock()
@@ -47,6 +52,42 @@ func (s *Service) kickIndex() {
 				return
 			}
 			s.indexDirty = false
+			s.indexMu.Unlock()
+		}
+	}()
+}
+
+// kickEmbed has the passages without an embedding embedded in the
+// background, on the leader: one pass at a time, and one more after it
+// when the index changed while it ran. It runs apart from the index's
+// Syncs, which go on meanwhile (knowledge#6).
+func (s *Service) kickEmbed() {
+	if s.pg == nil || s.o.Embedder == nil || !s.o.Leads() {
+		return
+	}
+	s.indexMu.Lock()
+	defer s.indexMu.Unlock()
+	if s.embedRunning {
+		s.embedDirty = true
+		return
+	}
+	s.embedRunning = true
+	s.bg.Add(1)
+	go func() {
+		defer s.bg.Done()
+		for {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+			if err := s.embedAll(ctx); err != nil {
+				s.o.Logger.Warn("the knowledge index's passages could not all be embedded; the next read of the wiki tries again", "err", err)
+			}
+			cancel()
+			s.indexMu.Lock()
+			if !s.embedDirty {
+				s.embedRunning = false
+				s.indexMu.Unlock()
+				return
+			}
+			s.embedDirty = false
 			s.indexMu.Unlock()
 		}
 	}()
@@ -78,20 +119,78 @@ func (s *Service) SyncIndex(ctx context.Context) (IndexSync, error) {
 		sources[x.ID], bySource[x.ID] = true, x
 	}
 	s.mu.RLock()
-	files, m := s.files, s.manifest
+	files, m, read := s.files, s.manifest, s.fromStore
 	s.mu.RUnlock()
+	// A copy never read from the store is no wiki to bring the index to:
+	// an empty one would delete every document (knowledge#3).
+	if !read {
+		return IndexSync{}, errNotReadYet
+	}
 	s.pg.ensureExtensions(ctx)
 	res, err := s.pg.Sync(ctx, docsOf(files, m, bySource), sources)
-	if err == nil && (res.Written > 0 || res.Deleted > 0) {
-		s.o.Logger.Info("the knowledge index follows the wiki", "written", res.Written, "deleted", res.Deleted, "kept", res.Kept)
+	if err == nil && (res.Written > 0 || res.Deleted > 0 || res.Retagged > 0) {
+		s.o.Logger.Info("the knowledge index follows the wiki", "written", res.Written, "deleted", res.Deleted, "retagged", res.Retagged, "kept", res.Kept)
 	}
 	return res, err
 }
 
+// Leading has the index brought up to the wiki now: for a replica that
+// has just taken the lead, which no read of the wiki does until its next
+// refresh (cmd-221b#1).
+func (s *Service) Leading() { s.kickIndex() }
+
 // searchPG searches the index in the database: the pages and the
-// excerpts that answer a query best, ranked together.
+// excerpts that answer a query best, ranked together. While the index
+// lacks approved pages this replica's copy holds (empty after the
+// upgrade until the leader's first pass, half built while passes fail),
+// the copy's pages answer with the excerpts it has (knowledge#4).
 func (s *Service) searchPG(ctx context.Context, query, kind string, limit int) ([]Hit, error) {
-	return s.searchModes(ctx, query, kind, limit, nil)
+	hits, err := s.searchModes(ctx, query, kind, limit, nil)
+	if err != nil || kind == "excerpt" || !s.indexLacksPages(ctx) {
+		return hits, err
+	}
+	s.mu.RLock()
+	idx := s.index
+	s.mu.RUnlock()
+	return mergeByRank(idx.Search(query, "page", limit), hits, limit), nil
+}
+
+// indexLacksPages says the index holds fewer approved pages than this
+// replica's copy.
+func (s *Service) indexLacksPages(ctx context.Context) bool {
+	local := s.pageDocs.Load()
+	if local == 0 {
+		return false
+	}
+	n, err := s.pg.pages(ctx)
+	return err == nil && int64(n) < local
+}
+
+// mergeByRank merges the copy's pages with the index's hits by their
+// ranks, a page before a hit of the same rank, each page once: the
+// copy's, which the index may lack or hold as it was.
+func mergeByRank(pages, hits []Hit, limit int) []Hit {
+	have := map[string]bool{}
+	for _, p := range pages {
+		have[p.Path] = true
+	}
+	rest := make([]Hit, 0, len(hits))
+	for _, h := range hits {
+		if h.Kind == "page" && have[h.Path] {
+			continue
+		}
+		rest = append(rest, h)
+	}
+	out := make([]Hit, 0, min(limit, len(pages)+len(rest)))
+	for i := 0; len(out) < limit && (i < len(pages) || i < len(rest)); i++ {
+		if i < len(pages) {
+			out = append(out, pages[i])
+		}
+		if i < len(rest) && len(out) < limit {
+			out = append(out, rest[i])
+		}
+	}
+	return out
 }
 
 // searchModes is searchPG by the ways of searching named (none: all).
@@ -100,7 +199,7 @@ func (s *Service) searchModes(ctx context.Context, query, kind string, limit int
 	defer cancel()
 	iq := IndexQuery{Text: query, Kind: kind, Limit: limit, Modes: modes}
 	if iq.mode(ModeSemantic) {
-		iq.Vector, iq.Model = s.queryVector(ctx, query)
+		iq.Vector, iq.By = s.queryVector(ctx, query)
 	}
 	// Each source's trust weighs its passages, and an approved page more
 	// (KN-57); a source that follows the clusters keeps to their versions
@@ -138,7 +237,7 @@ func (s *Service) searchModes(ctx context.Context, query, kind string, limit int
 	}
 	q := terms(query)
 	s.mu.RLock()
-	idx := s.index
+	idx, m := s.index, s.manifest
 	s.mu.RUnlock()
 	pages := map[string]Page{}
 	for _, p := range idx.Pages() {
@@ -146,6 +245,17 @@ func (s *Service) searchModes(ctx context.Context, query, kind string, limit int
 	}
 	out := make([]Hit, 0, len(found))
 	for _, f := range found {
+		// What this replica's copy says is retired or gone is never
+		// answered, whatever the index still holds (knowledge#6).
+		if f.kind == "page" {
+			if _, gone := m.Retired[f.path]; gone {
+				continue
+			}
+		} else if st := m.Items[f.itemKey]; st != nil && st.Gone {
+			continue
+		} else if st := m.Items[docKeyOf(f.itemKey)]; st != nil && st.Gone {
+			continue
+		}
 		h := Hit{Kind: f.kind, Title: f.title, Date: f.date, Score: math.Round(f.score*1e4) / 1e4, Text: bestText(paragraphs(f.body), q),
 			Reviewed: f.reviewed, Heading: f.heading, Product: f.product, ProductVersion: f.productVersion}
 		if f.kind == "page" {
@@ -159,6 +269,19 @@ func (s *Service) searchModes(ctx context.Context, query, kind string, limit int
 		out = append(out, h)
 	}
 	return out, nil
+}
+
+// onlyWikiKind is the one kind of the wiki's, page or excerpt, kinds
+// ask for without the other; "" for both, or neither.
+func onlyWikiKind(kinds []string) string {
+	page, excerpt := slices.Contains(kinds, "page"), slices.Contains(kinds, "excerpt")
+	switch {
+	case page && !excerpt:
+		return "page"
+	case excerpt && !page:
+		return "excerpt"
+	}
+	return ""
 }
 
 // findPG is the search for people over the index in the database (KN-35,
@@ -176,6 +299,16 @@ func (s *Service) findPG(ctx context.Context, query string, kinds []string, limi
 	wiki, err := s.searchPG(ctx, query, "", MaxFindHits)
 	if err != nil {
 		return out, err
+	}
+	// One kind of the wiki asked for alone is searched by itself, so the
+	// other kind's best hits hide none of it; the other is counted from
+	// the search of both (knowledge-cut-1).
+	var others []Hit
+	if only := onlyWikiKind(kinds); only != "" {
+		if own, err := s.searchPG(ctx, query, only, MaxFindHits); err == nil {
+			others = slices.DeleteFunc(wiki, func(h Hit) bool { return h.Kind == only })
+			wiki = own
+		}
 	}
 	// The records, ranked among themselves as the wiki's search ranks.
 	recs := NewIndex(nil, nil, 0, time.Time{}).Find(query, nil, MaxFindHits, records).Hits
@@ -206,6 +339,9 @@ func (s *Service) findPG(ctx context.Context, query string, kinds []string, limi
 		}
 		return a.h.Title < b.h.Title
 	})
+	for _, h := range others {
+		out.Counts[h.Kind]++
+	}
 	for _, r := range all {
 		out.Counts[r.h.Kind]++
 		if len(out.Hits) >= limit || (len(kinds) > 0 && !slices.Contains(kinds, r.h.Kind)) {

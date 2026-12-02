@@ -9,7 +9,9 @@ import { ConfirmDialog } from './ConfirmDialog'
 import { CopyName } from './CopyName'
 import { HostDialog, type HostStep } from './HostDialog'
 import { CloseIcon } from './Icons'
-import { FactsSection, Section, useNodeParams } from './NodePanel'
+import { FactsSection, Section, SSHPolicyNote, useNodeParams } from './NodePanel'
+import { Paged } from './Paged'
+import { useWatsonApi } from './Watson'
 
 interface Props {
   r: NodeRow
@@ -38,11 +40,12 @@ function useMayManage(cluster: string): boolean {
  * The details of a host outside Kubernetes (Phase 12): how the console
  * reaches it, the key it pinned (the fingerprint, never the key), its
  * facts and variables as a node's, and, for a SuperAdmin, what takes it
- * further: checking its key, pairing it, removing it.
+ * further, each asked of Watson: trusting its key, pairing it, removing it.
  */
 export function HostPanel({ r, now, onClose, onToast }: Props) {
   const h = r.host!
   const { cluster } = useRoute()
+  const watson = useWatsonApi()
   const closeRef = useRef<HTMLButtonElement>(null)
   const may = useMayManage(cluster)
   const params = useNodeParams(r.name)
@@ -55,7 +58,6 @@ export function HostPanel({ r, now, onClose, onToast }: Props) {
   }, [r.name])
 
   const tag = roleTag(r)
-  const labels = Object.keys(r.labels).sort()
   const errors = r.problems.filter((p) => p.severity === 'error').length
   const at = `${h.address}:${h.port}`
   const connection: [string, string, string?][] = [
@@ -78,10 +80,10 @@ export function HostPanel({ r, now, onClose, onToast }: Props) {
   const remove = () => {
     setBusy(true)
     removeHost(cluster, r.name)
-      .then(() => {
+      .then((it) => {
         setRemoving(null)
-        onToast?.(`Removed the host ${r.name}.`)
         onClose()
+        watson.asked?.(it, true)
       })
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
       .finally(() => setBusy(false))
@@ -146,6 +148,7 @@ export function HostPanel({ r, now, onClose, onToast }: Props) {
               )}
             </div>
             <p style={{ margin: 0, fontSize: 12, color: 'var(--fg2)' }}>{localTimes(r.statusTip)}</p>
+            <SSHPolicyNote address={h.address} what="host" />
             {error && (
               <p className="rk-t" data-tone="err" role="alert" style={{ margin: 0, fontSize: 12 }}>
                 {error}
@@ -183,17 +186,6 @@ export function HostPanel({ r, now, onClose, onToast }: Props) {
               Reached by SSH from the console, with a certificate it signs for each connection. Nothing cordons or drains a host, and a reboot is over once it answers from a new boot.
             </p>
           </Section>
-          <Section title="Labels" count={labels.length}>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              {labels.map((k) => (
-                <span key={k} className="rk-chip">
-                  {k}
-                  <em>{r.labels[k] !== '' ? '=' + r.labels[k] : ''}</em>
-                </span>
-              ))}
-              {labels.length === 0 && <span style={{ fontSize: 12, color: 'var(--fg3)' }}>No labels: the host is only in lists of nodes that name it.</span>}
-            </div>
-          </Section>
           <FactsSection node={r.name} />
           {params && (
             <Section title="Variables" count={params.list.length} wide>
@@ -201,33 +193,42 @@ export function HostPanel({ r, now, onClose, onToast }: Props) {
                 {params.fleets.length ? `In ${nWord(params.fleets.length, 'fleet', 'fleets')}: ${params.fleets.join(', ')}` : 'In no fleet: only All nodes reaches it'}
               </p>
               {params.list.length > 0 && (
-                <table className="tb-table" data-testid="node-params">
-                  <thead>
-                    <tr>
-                      <th>Variable</th>
-                      <th>Value</th>
-                      <th>From</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {params.list.map((p) => (
-                      <tr key={p.name}>
-                        <td className="rk-mono">{p.name}</td>
-                        <td className="rk-mono">{p.conflict ? <span style={{ color: 'var(--err)' }}>conflict</span> : p.value}</td>
-                        <td>{p.conflict ? p.conflict.join(' and ') : p.source === 'node' ? 'this host' : p.from}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <Paged label="Variables" rows={params.list} pageKeys={null} filters={r.name}>
+                  {(list) => (
+                    <table className="tb-table" data-testid="node-params">
+                      <thead>
+                        <tr>
+                          <th>Variable</th>
+                          <th>Value</th>
+                          <th>From</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {list.map((p) => (
+                          <tr key={p.name}>
+                            <td className="rk-mono">{p.name}</td>
+                            <td className="rk-mono">{p.conflict ? <span style={{ color: 'var(--err)' }}>conflict</span> : p.value}</td>
+                            <td>{p.conflict ? p.conflict.join(' and ') : p.source === 'node' ? 'this host' : p.from}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </Paged>
               )}
             </Section>
           )}
         </div>
       </aside>
-      {dialog && <HostDialog cluster={cluster} host={{ name: r.name, address: h.address, port: h.port }} start={dialog} onClose={() => setDialog(null)} onDone={(m) => m && onToast?.(m)} />}
+      {dialog && (
+        <HostDialog cluster={cluster} host={{ name: r.name, address: h.address, port: h.port, paired: h.state === 'paired', fingerprint: h.fingerprint }} start={dialog} onClose={() => setDialog(null)} onDone={(m) => m && onToast?.(m)} />
+      )}
       {removing && (
-        <ConfirmDialog title={`Remove the host ${r.name}?`} confirm="Remove host" danger busy={busy} error={error} onConfirm={remove} onCancel={() => setRemoving(null)}>
-          <p style={{ margin: 0 }}>The console forgets it, its pinned key and its pairing; Automation no longer reaches it. To take the console&apos;s lines off the host too, run this there as root:</p>
+        <ConfirmDialog title={`Remove the host ${r.name}?`} confirm="Send to Watson" danger busy={busy} error={error} onConfirm={remove} onCancel={() => setRemoving(null)}>
+          <p style={{ margin: 0 }}>
+            Once this is approved in Watson, the console forgets it, its pinned key and its pairing; Automation no longer reaches it. The host is not contacted. To take the console&apos;s lines off it too, run this there as root once it is
+            removed (its card gives it again):
+          </p>
           <pre
             className="rk-mono"
             data-testid="host-cleanup"

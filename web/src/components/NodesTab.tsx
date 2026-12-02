@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useLiveMeta, useView } from '../api/live'
 import type { Fleet, FleetRow, Me, NodeRow } from '../api/types'
-import { NODE_COLUMNS, nodeLabel, nodeTerms } from '../columns/nodes'
+import { NODE_COLUMNS, nodeLabel, nodeTerms, withNodeWidth } from '../columns/nodes'
 import { scopeNames } from '../lib/fleets'
-import { facetMatch, facetsActive, type FacetSelection, type RoleFilter } from '../lib/nodes'
+import { facetMatch, facetsActive, nodeNameWidth, type FacetSelection, type RoleFilter } from '../lib/nodes'
 import { listParam, navigate, withParams } from '../lib/router'
+import { noneText, unread } from '../lib/loading'
 import { useTable } from '../lib/useTable'
 import { ColumnsMenu } from './ColumnsMenu'
 import { DataTable } from './DataTable'
@@ -20,6 +21,7 @@ import { NodePanel } from './NodePanel'
 import { AddHostButton } from './HostDialog'
 import { ProblemFilter, problemLevel, showsNode } from './ProblemFilter'
 import { SearchBox } from './SearchBox'
+import { useWatsonApi } from './Watson'
 import type { TabProps } from './tabs'
 
 const ROLES: RoleFilter[] = ['all', 'control-plane', 'worker', 'host']
@@ -30,7 +32,7 @@ const ROLES: RoleFilter[] = ['all', 'control-plane', 'worker', 'host']
  * right view.
  */
 export function NodesTab({ cluster, now, onToast, route, me = null }: TabProps & { me?: Me | null }) {
-  const { rows, loaded } = useView<NodeRow>('nodes')
+  const { rows, loaded, waiting, unasked } = useView<NodeRow>('nodes')
   const { rows: fleetRows, loaded: fleetsLoaded } = useView<FleetRow>('fleets')
   const meta = useLiveMeta()
   const defs: Fleet[] = useMemo(() => meta.settings?.fleets?.[route.cluster] ?? [], [meta.settings, route.cluster])
@@ -67,6 +69,9 @@ export function NodesTab({ cluster, now, onToast, route, me = null }: TabProps &
   // Nodes with problems first, errors before warnings, until someone sorts
   // (asked at the Phase 6 review).
   const table = useTable<NodeRow>({ id: 'nodes', columns: NODE_COLUMNS, rows: inScope, terms: nodeTerms, now, compact, defaultSort: { col: 'status', dir: 'desc' }, query, onQuery: (q) => set({ q }) })
+  // As wide as the longest name in the table needs, every page of it, so paging does not move the columns (owner-28).
+  const nameWidth = useMemo(() => nodeNameWidth(table.shown), [table.shown])
+  const cols = useMemo(() => withNodeWidth(table.cols, nameWidth), [table.cols, nameWidth])
   const metrics = cluster?.metrics === 'available'
 
   // Picked nodes (asked October 30, 2026): the Fleets tab's bar and dialog,
@@ -78,10 +83,11 @@ export function NodesTab({ cluster, now, onToast, route, me = null }: TabProps &
   const shownNames = useMemo(() => table.shown.map((r) => r.name), [table.shown])
   const setMany = useCallback((names: string[], on: boolean) => setPicks(on ? [...new Set([...picks, ...names])] : picks.filter((n) => !names.includes(n))), [picks, setPicks])
   const picking = useMemo(() => (admin ? { picked: pickSet, toggle: togglePick, shown: shownNames, setMany } : null), [admin, pickSet, togglePick, shownNames, setMany])
+  const watson = useWatsonApi()
   const [collecting, setCollecting] = useState(false)
   const collect = () => {
     setCollecting(true)
-    void collectFacts(route.cluster, picks)
+    void collectFacts(route.cluster, picks, watson.asked)
       .then(onToast)
       .finally(() => setCollecting(false))
   }
@@ -138,16 +144,11 @@ export function NodesTab({ cluster, now, onToast, route, me = null }: TabProps &
   if (hosts || role === 'host') segs.push(['host', 'Hosts', hosts])
   // Every cluster has a node: an empty list once synced means Kubernetes
   // lets this person list none (P3-02).
-  const shownText = !rows.length
-    ? loaded && cluster?.synced
-      ? 'No nodes to show: Kubernetes does not let you list nodes in this cluster, or it has none.'
-      : 'Waiting for the first list of nodes…'
-    : table.shown.length < rows.length
-      ? `Showing ${table.shown.length} of ${rows.length} nodes`
-      : ''
+  const none = noneText({ loaded, waiting, unasked }, rows.length ? 'No nodes match this filter.' : 'No nodes to show: Kubernetes does not let you list nodes in this cluster, or it has none.', 'nodes')
+  const shownText = !rows.length ? none : table.shown.length < rows.length ? `Showing ${table.shown.length} of ${rows.length} nodes` : ''
 
   return (
-    <main className="rk-pane" aria-label="Nodes" style={{ flex: '999 1 560px', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+    <main className="rk-pane" aria-label="Nodes" {...unread({ loaded, waiting, unasked })} style={{ flex: '999 1 560px', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
       <div className="rk-split" style={{ flex: '1 1 auto', minHeight: 0, display: 'flex', alignItems: 'stretch' }}>
         <NodeFleets
           cluster={route.cluster}
@@ -198,8 +199,14 @@ export function NodesTab({ cluster, now, onToast, route, me = null }: TabProps &
                   onCreated={(f) => set({ fleet: f.id })}
                   onToast={onToast}
                 >
-                  <button className="rk-btn" onClick={collect} disabled={collecting} title="Read each picked node's facts over SSH: the nodes paired for SSH and in a fleet" data-testid="fleet-nodebar-facts">
-                    {collecting ? 'Collecting…' : 'Collect facts'}
+                  <button
+                    className="rk-btn"
+                    onClick={collect}
+                    disabled={collecting}
+                    title="Asks Watson to read each picked node's facts over SSH, once its card is approved: the nodes paired for SSH and in a fleet"
+                    data-testid="fleet-nodebar-facts"
+                  >
+                    {collecting ? 'Asking…' : 'Collect facts'}
                   </button>
                   <button
                     className="rk-btn"
@@ -215,7 +222,7 @@ export function NodesTab({ cluster, now, onToast, route, me = null }: TabProps &
               <DataTable<NodeRow>
                 label="Nodes"
                 rows={table.shown}
-                cols={table.cols}
+                cols={cols}
                 rowKey={(r) => r.name}
                 rowLabel={nodeLabel}
                 sort={table.sort}
@@ -224,7 +231,7 @@ export function NodesTab({ cluster, now, onToast, route, me = null }: TabProps &
                 onOpen={onOpen}
                 compact={compact}
                 now={now}
-                empty={rows.length ? 'No nodes match this filter.' : 'No nodes to show: Kubernetes does not let you list nodes in this cluster, or it has none.'}
+                empty={none}
                 rowAttr="node"
               />
             </section>

@@ -203,12 +203,14 @@ var specs = []*spec{
 	// source is fetched with the credential --credential names, else the
 	// application's, else the one that covers the repository. 0.12.1
 	// (RP-04): --git NAME is a git repository of Administration › Settings › Repositories,
-	// fetched with its own credential.
+	// fetched with its own credential. 0.14.0 (check-27): with --app,
+	// --command NAME is the saved command that a --set's masked
+	// placeholders are put back from.
 	{tool: "helm", verb: []string{"install"}, change: true, min: 1, max: 2, usage: "helm install RELEASE --git URL|NAME [--path DIR] --ref BRANCH|TAG [--tag] [--credential NAME] -n NAMESPACE [--app] [--create-namespace] | helm install RELEASE REPO/CHART|oci://REGISTRY/PATH/CHART [--version VERSION] -n NAMESPACE [--app] [--create-namespace]",
-		flags: flags(map[string]flag{"git": {value: true}, "path": {value: true}, "ref": {value: true}, "tag": {}, "credential": {value: true}, "version": {value: true}, "app": {}, "create-namespace": {}, "set": {value: true},
+		flags: flags(map[string]flag{"git": {value: true}, "path": {value: true}, "ref": {value: true}, "tag": {}, "credential": {value: true}, "version": {value: true}, "app": {}, "command": {value: true}, "create-namespace": {}, "set": {value: true},
 			"dry-run": {optional: true, value: true, values: []string{"true", "false", "none", "client", "server"}}, "wait": {optional: true, value: true, values: []string{"true", "false", "watcher", "hookOnly", "legacy"}}, "timeout": {value: true}, "no-hooks": {}}), check: checkChartSource},
 	{tool: "helm", verb: []string{"upgrade"}, change: true, min: 1, max: 2, usage: "helm upgrade RELEASE [--git URL|NAME] [--path DIR] [--ref BRANCH|TAG] [--tag] [--credential NAME] -n NAMESPACE [--app] [--install] [--create-namespace] | helm upgrade RELEASE REPO/CHART|oci://REGISTRY/PATH/CHART [--version VERSION] -n NAMESPACE [--app] [--install]",
-		flags: flags(map[string]flag{"git": {value: true}, "path": {value: true}, "ref": {value: true}, "tag": {}, "credential": {value: true}, "version": {value: true}, "app": {}, "install": {short: "i"}, "create-namespace": {}, "set": {value: true},
+		flags: flags(map[string]flag{"git": {value: true}, "path": {value: true}, "ref": {value: true}, "tag": {}, "credential": {value: true}, "version": {value: true}, "app": {}, "command": {value: true}, "install": {short: "i"}, "create-namespace": {}, "set": {value: true},
 			"dry-run": {optional: true, value: true, values: []string{"true", "false", "none", "client", "server"}}, "wait": {optional: true, value: true, values: []string{"true", "false", "watcher", "hookOnly", "legacy"}}, "timeout": {value: true}, "no-hooks": {}}), check: checkChartSource},
 	{tool: "helm", verb: []string{"uninstall"}, change: true, min: 1, max: 1, usage: "helm uninstall RELEASE -n NAMESPACE [--keep-history]",
 		flags: flags(map[string]flag{"keep-history": {}, "dry-run": {optional: true, value: true, values: []string{"true", "false", "none", "client", "server"}}, "wait": {optional: true, value: true, values: []string{"true", "false", "watcher", "hookOnly", "legacy"}}, "timeout": {value: true}, "no-hooks": {}})},
@@ -724,23 +726,30 @@ func isChange(p string) bool {
 	return (strings.Contains(p, "=") && p[0] != '=') || (strings.HasSuffix(p, "-") && p != "-")
 }
 
-// targets reads TYPE NAME... or TYPE/NAME... into the types they name.
+// targets reads TYPE NAME... or TYPE/NAME... into the types they name,
+// as resourceOf names them.
 func targets(pos []string) (types []string, names []string) {
+	types, names = typedTargets(pos)
+	for i, t := range types {
+		types[i] = resourceOf(t)
+	}
+	return types, names
+}
+
+// typedTargets is targets with the types as they were typed.
+func typedTargets(pos []string) (types []string, names []string) {
 	if len(pos) == 0 {
 		return nil, nil
 	}
 	if strings.Contains(pos[0], "/") {
 		for _, p := range pos {
 			t, n, _ := strings.Cut(p, "/")
-			types = append(types, resourceOf(t))
+			types = append(types, t)
 			names = append(names, n)
 		}
 		return types, names
 	}
-	for _, t := range strings.Split(pos[0], ",") {
-		types = append(types, resourceOf(t))
-	}
-	return types, pos[1:]
+	return strings.Split(pos[0], ","), pos[1:]
 }
 
 // checkOutput keeps -o to what prints from memory: the other formats
@@ -979,13 +988,24 @@ func only(v any, keys ...string) any {
 }
 
 func checkLabel(c *Command) *Refusal {
-	var objs []string
-	for _, p := range c.Positionals {
-		if !isChange(p) {
-			objs = append(objs, p)
+	types, _ := targets(c.objects())
+	// The labels Kubernetes manages on a node are its own (owner-25), as in
+	// the fleet editor (managedKey in web/src/lib/fleets.ts). Other kinds
+	// keep theirs, such as a namespace's pod-security.kubernetes.io/ ones.
+	if c.Verb[0] == "label" && slices.Contains(types, "nodes") {
+		for _, p := range c.Positionals {
+			if !isChange(p) {
+				continue
+			}
+			key, _, set := strings.Cut(p, "=")
+			if !set {
+				key = strings.TrimSuffix(p, "-")
+			}
+			if managedLabel(key) {
+				return refuse("managed label", "Watson does not change %s on a node: Kubernetes manages the labels under kubernetes.io/ and k8s.io/ (but node-role.kubernetes.io/, topology.kubernetes.io/zone and topology.kubernetes.io/region).", key)
+			}
 		}
 	}
-	types, _ := targets(objs)
 	// A Secret's annotations can hold its data: kubectl.kubernetes.io/
 	// last-applied-configuration holds all of it. --list prints them, and
 	// without --overwrite kubectl's refusal quotes the value an annotation
@@ -1021,6 +1041,24 @@ func checkLabel(c *Command) *Refusal {
 		return refuse("usage", "Say what to change: KEY=VALUE to set, KEY- to remove. Usage: %s", c.spec.usage)
 	}
 	return nil
+}
+
+// managedLabel says whether a node's label is one Kubernetes manages: its
+// prefix is kubernetes.io or k8s.io, or ends in one of them.
+// node-role.kubernetes.io/ is a person's to set, and so are the zone and
+// the region, which some clusters set by hand (owner-34). The fleet
+// editor's rule (managedKey in web/src/lib/fleets.ts) is the same one.
+func managedLabel(key string) bool {
+	prefix, _, ok := strings.Cut(key, "/")
+	if !ok || prefix == "node-role.kubernetes.io" || key == "topology.kubernetes.io/zone" || key == "topology.kubernetes.io/region" {
+		return false
+	}
+	for _, d := range []string{"kubernetes.io", "k8s.io"} {
+		if prefix == d || strings.HasSuffix(prefix, "."+d) {
+			return true
+		}
+	}
+	return false
 }
 
 // checkTaint holds kubectl taint to nodes, the only kind with taints, and

@@ -71,7 +71,12 @@ function Embeddings({ v, run, busy }: { v: KnowledgeView; run: Run; busy: boolea
           value={provider}
           onChange={(x) => setProvider(x)}
           testId="knowledge-embedding-provider"
-          options={[['', 'None: keyword and fuzzy search'], ...ix.providers.map((p): [string, string] => [p.id, p.endpoint ? `${p.name} · ${p.endpoint}` : p.name])]}
+          options={[
+            ['', 'None: keyword and fuzzy search'],
+            // The provider saved stays an option when it is no longer listed (removed, or no longer OpenAI-compatible), so that None can be chosen (web-components#6).
+            ...(e.provider && !ix.providers.some((p) => p.id === e.provider) ? [[e.provider, `${e.provider} (removed, or no longer OpenAI-compatible)`] as [string, string]] : []),
+            ...ix.providers.map((p): [string, string] => [p.id, p.endpoint ? `${p.name} · ${p.endpoint}` : p.name]),
+          ]}
         />
         {provider !== '' && (
           <span className="rk-field" style={{ width: 260 }}>
@@ -230,7 +235,16 @@ export function SourceIndexCell({ x, clusters, run, busy, about = true }: { x: S
         <button
           className="rk-link"
           disabled={busy}
-          onClick={() => void run(() => saveSourceIndex(x.id, { trust, product: product.trim(), productVersion: version.trim(), followsClusterVersions: follows }), 'Saved.')}
+          onClick={() =>
+            void run(async () => {
+              // The fields take what the server kept (lower case, major.minor): a value it normalized to the one it held leaves no Save behind (web-api#14).
+              const kept = await saveSourceIndex(x.id, { trust, product: product.trim(), productVersion: version.trim(), followsClusterVersions: follows })
+              setTrust(kept.trust ?? '')
+              setProduct(kept.product ?? '')
+              setVersion(kept.productVersion ?? '')
+              setFollows(!!kept.followsClusterVersions)
+            }, 'Saved.')
+          }
           data-testid="knowledge-index-save"
         >
           Save

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -69,23 +70,107 @@ func (s *Server) getAutomationProfiles(w http.ResponseWriter, r *http.Request) {
 	for _, c := range list {
 		out = append(out, row{RunProfile: c, Runs: count[c.ID]})
 	}
-	answerJSON(w, r, map[string]any{"profiles": out})
+	answerJSON(w, r, map[string]any{"profiles": out, "clusters": s.profileClusters()})
+}
+
+// profileCluster is a cluster and its fleets, which a run profile can be
+// limited to (owner-56).
+type profileCluster struct {
+	ID     string         `json:"id"`
+	Name   string         `json:"name"`
+	Fleets []profileFleet `json:"fleets"`
+}
+
+type profileFleet struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// profileClusters are the clusters there are, each with its fleets.
+func (s *Server) profileClusters() []profileCluster {
+	var out []profileCluster
+	if s.opts.Clusters != nil {
+		for _, c := range s.opts.Clusters.List() {
+			out = append(out, profileCluster{ID: c.ID, Name: c.Name})
+		}
+	} else {
+		out = append(out, profileCluster{ID: clusters.LocalID, Name: clusters.LocalID})
+	}
+	for i := range out {
+		out[i].Fleets = []profileFleet{}
+		if s.opts.Settings != nil {
+			for _, f := range s.opts.Settings.Current().Fleets[out[i].ID] {
+				out[i].Fleets = append(out[i].Fleets, profileFleet{ID: f.ID, Name: f.Name})
+			}
+		}
+	}
+	return out
+}
+
+// limitRefused says why a run profile is not saved with the limit it has,
+// or "". A fleet that is new to the limit is one there is; one the profile
+// has already stays, though its fleet or its cluster was removed: taking
+// it out for the person could leave the limit empty.
+func (s *Server) limitRefused(ctx context.Context, in automation.RunProfile) (string, error) {
+	switch {
+	case !in.Limited && len(in.Fleets) > 0:
+		return "a run profile that names fleets is limited to them", nil
+	case in.Limited && len(in.Fleets) == 0:
+		return "Pick at least one fleet, or every fleet.", nil
+	}
+	was, _, err := s.opts.AutomationStore.Profile(ctx, in.ID)
+	if err != nil {
+		return "", err
+	}
+	there := s.profileClusters()
+	for _, f := range in.Fleets {
+		if !slices.Contains(was.Fleets, f) && !slices.ContainsFunc(there, func(c profileCluster) bool {
+			return c.ID == f.Cluster && slices.ContainsFunc(c.Fleets, func(x profileFleet) bool { return x.ID == f.Fleet })
+		}) {
+			return fmt.Sprintf("there is no fleet %q on a cluster %q: open the page again and pick the fleets", f.Fleet, f.Cluster), nil
+		}
+	}
+	return "", nil
 }
 
 func (s *Server) putAutomationProfile(w http.ResponseWriter, r *http.Request) {
 	if !s.automationReady(w, r) {
 		return
 	}
-	var in automation.RunProfile
-	if !decodeAutomation(w, r, &in) {
+	var req struct {
+		automation.RunProfile
+		// Limited must be said: no fleets and not a word about a limit is
+		// how a page of the release before says every fleet, also where it
+		// could not read the limit (owner-56).
+		Limited *bool `json:"limited"`
+		// Lift says the person chose every fleet for a profile their page
+		// showed as limited.
+		Lift bool `json:"lift"`
+	}
+	if !decodeAutomation(w, r, &req) {
 		return
 	}
+	in := req.RunProfile
 	in.ID = r.PathValue("id")
-	if err := s.opts.AutomationStore.SetProfile(r.Context(), in); err != nil {
+	if req.Limited == nil {
+		jsonError(w, http.StatusBadRequest, "The request does not say whether the run profile is limited to fleets: the page is from another release of the console. Reload it and save again.")
+		return
+	}
+	in.Limited = *req.Limited
+	why, err := s.limitRefused(r.Context(), in)
+	if err == nil && why != "" {
+		jsonError(w, http.StatusBadRequest, why)
+		return
+	}
+	if err == nil {
+		err = s.opts.AutomationStore.SetProfile(r.Context(), in, req.Lift)
+	}
+	if err != nil {
+		s.recordAutomation(r, audit.ActionAutomationConfig, "", in.ID, audit.OutcomeFailed, "run profile not saved: "+err.Error())
 		jsonError(w, automationStatus(err), err.Error())
 		return
 	}
-	s.recordAutomation(r, audit.ActionAutomationConfig, "", in.ID, audit.OutcomeOK, in.Kind+" run profile saved")
+	s.recordAutomation(r, audit.ActionAutomationConfig, "", in.ID, audit.OutcomeOK, in.Kind+" run profile saved, for "+in.Limit())
 	answerJSON(w, r, in)
 }
 
@@ -152,56 +237,15 @@ func (s *Server) getAutomationFacts(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	answerJSON(w, r, map[string]any{"nodes": list, "keys": automation.FactKeys})
-}
-
-// postAutomationFacts asks the fleet's paired nodes, or the ones named.
-func (s *Server) postAutomationFacts(w http.ResponseWriter, r *http.Request) {
-	if !s.automationReady(w, r) {
-		return
-	}
-	if off := s.automationOff(); off != "" {
-		jsonError(w, http.StatusConflict, off)
-		return
-	}
-	var in struct {
-		Nodes []string `json:"nodes"`
-	}
-	if !decodeAutomation(w, r, &in) {
-		return
-	}
-	list, ok := s.automationFleetList(r.Context(), w, r)
-	if !ok {
-		return
-	}
-	var nodes []string
-	seen := map[string]bool{}
-	want := map[string]bool{}
-	for _, n := range in.Nodes {
-		want[n] = true
-	}
-	for _, f := range list.Fleets {
-		for _, n := range f.Nodes {
-			if n.Paired && !seen[n.Name] && (len(want) == 0 || want[n.Name]) {
-				seen[n.Name] = true
-				nodes = append(nodes, n.Name)
-			}
+	out := factsAnswer{Nodes: list, Keys: automation.FactKeys, Job: s.factsJob(r)}
+	// For the drawer of one node: whether the console may read it now.
+	if node := r.URL.Query().Get("node"); node != "" {
+		if out.SSH, err = s.factsSSH(r, node); err != nil {
+			jsonError(w, http.StatusServiceUnavailable, err.Error())
+			return
 		}
 	}
-	out, err := s.opts.Automation.CollectFacts(r.Context(), list.Cluster, nodes, s.automationWho(r))
-	if err != nil {
-		s.recordAutomation(r, audit.ActionAutomationRun, list.Cluster, "facts", audit.OutcomeFailed, err.Error())
-		jsonError(w, automationStatus(err), err.Error())
-		return
-	}
-	bad := 0
-	for _, f := range out {
-		if f.Error != "" {
-			bad++
-		}
-	}
-	s.recordAutomation(r, audit.ActionAutomationRun, list.Cluster, "facts", audit.OutcomeOK, fmt.Sprintf("Watson via the facts script: %d nodes asked, %d did not answer", len(out), bad))
-	answerJSON(w, r, map[string]any{"nodes": out})
+	answerJSON(w, r, out)
 }
 
 // ---------- parameter changes ----------
@@ -796,18 +840,20 @@ func (k automationKube) RunLine(ctx context.Context, cluster string, p automatio
 		return 1, errors.New("Watson is not part of this console")
 	}
 	c := watson.Cluster{ID: cluster, Name: cluster}
-	if s.opts.Clusters != nil {
-		if sum, ok := s.opts.Clusters.Summary(cluster); ok {
-			c.Name, c.Env, c.ReadOnly = sum.Name, sum.Env, sum.Mode != clusters.ModeWrite
-		}
-		if _, client, ok := s.opts.Clusters.Lookup(cluster); ok && client != nil {
-			c.Config = client.RestConfig()
-		}
+	// The configuration the line runs with, and that same connection's
+	// mode and role verdict, read once (RB-36, owner-35).
+	run := s.running(cluster)
+	if s.opts.Clusters == nil {
+		run = conn{}
 	}
+	if run.ok {
+		c.Name, c.Env, c.ReadOnly = run.spec.Name, run.spec.Env, run.spec.Mode != clusters.ModeWrite
+	}
+	c.Config = run.cfg
 	if c.Config == nil {
 		return 1, fmt.Errorf("the connection to %s is not running", cluster)
 	}
-	c.Locked = s.RoleRefusal(cluster)
+	c.Locked = s.refusalOf(cluster, run)
 	person := kube.Person{User: p.User, Groups: p.Groups}
 	if identity != "" {
 		ns, name, _ := strings.Cut(identity, "/")

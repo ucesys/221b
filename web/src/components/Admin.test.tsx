@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PermissionsResponse, RolesResponse, UsersResponse } from '../api/admin'
 import type { Me } from '../api/types'
 import { parseHash } from '../lib/router'
+import { AddToGroup } from './AddToGroup'
 import { AdminPageView, authPagesFor, pagesFor } from './AdminPage'
 import { PermissionsPage } from './PermissionsPage'
 import { RolesPage } from './RolesPage'
@@ -167,7 +168,12 @@ describe('who is offered which page (RB-41, RB-31)', () => {
     expect(authPagesFor(me())).toEqual(['roles', 'permissions', 'users'])
     expect(pagesFor(viewer)).toEqual(['auth'])
     expect(authPagesFor(viewer)).toEqual(['roles', 'permissions'])
+    // Run profiles is a SuperAdmin's, and only where Automation is part of the console (owner-56).
+    expect(authPagesFor(me({ automation: true }))).toEqual(['roles', 'permissions', 'users', 'run-profiles'])
+    expect(authPagesFor({ ...viewer, automation: true })).toEqual(['roles', 'permissions'])
+    expect(authPagesFor(me({ mode: 'none', admin: false, automation: true }))).toEqual(['permissions'])
     const admin = me({ admin: false, roles: ['admin'], user: { subject: 'carol', username: 'carol' } })
+    expect(authPagesFor({ ...admin, automation: true })).toEqual(['roles', 'permissions'])
     expect(pagesFor(admin)).toEqual(['auth'])
     expect(authPagesFor(admin)).toEqual(['roles', 'permissions'])
     expect(pagesFor(null)).toEqual([])
@@ -206,6 +212,16 @@ describe('who is offered which page (RB-41, RB-31)', () => {
     render(<AdminPageView {...common('#/admin/users/bob', me())} settings={null} refreshedAt={null} />)
     await waitFor(() => expect(window.location.hash).toBe('#/admin/auth/users/bob'))
     expect(screen.getByTestId('auth-users').getAttribute('aria-pressed')).toBe('true')
+    window.history.replaceState(null, '', '#/')
+  })
+
+  it('puts it right also when the page it leads to is open already (owner-56)', async () => {
+    const who = me({ automation: true })
+    window.history.replaceState(null, '', '#/admin/auth/run-profiles')
+    const { rerender } = render(<AdminPageView {...common('#/admin/auth/run-profiles', who)} settings={null} refreshedAt={null} />)
+    window.history.replaceState(null, '', '#/run-profiles')
+    rerender(<AdminPageView {...common('#/run-profiles', who)} settings={null} refreshedAt={null} />)
+    await waitFor(() => expect(window.location.hash).toBe('#/admin/auth/run-profiles'))
     window.history.replaceState(null, '', '#/')
   })
 
@@ -332,6 +348,16 @@ describe('Roles (RB-42)', () => {
     await waitFor(() => expect(container.querySelectorAll('[data-role]')).toHaveLength(4))
     expect(screen.queryByTestId('roles-yaml')).toBeNull()
   })
+
+  // web-components#11: a SuperAdmin gets the hidden card too before the
+  // roles' bindings exist, and the message points at a link on this page.
+  it('gives a SuperAdmin the YAML link on a cluster without the roles', async () => {
+    const message = 'The four 221B roles are not on this cluster. A SuperAdmin can download the roles as YAML from this page and apply them.'
+    serve(() => ({ body: { ...roles, visible: false, roles: [], message } }))
+    render(<RolesPage {...common('#/admin/roles')} />)
+    const card = await screen.findByTestId('roles-hidden')
+    expect(within(card).getByTestId('roles-yaml').getAttribute('href')).toBe('/api/v1/admin/roles/manifest')
+  })
 })
 
 describe('Permissions (RB-44)', () => {
@@ -348,6 +374,21 @@ describe('Permissions (RB-44)', () => {
     // The definitions are said on each tile in words, not as coloured tags.
     expect(screen.queryByText('SuperAdmin: read-only')).toBeNull()
     expect(container.querySelector('[data-role-summary="superAdmin"]')!.textContent).toContain('Read-only')
+  })
+
+  // web-lib#1, web-api#7, web-components#14: the YAML is a SuperAdmin's
+  // download; anyone else got a link that answered 403.
+  it("offers the drifted roles' YAML to a SuperAdmin alone", async () => {
+    for (const who of [viewer, me({ admin: false, roles: ['superViewer'] }), me({ admin: false, roles: ['admin'] })]) {
+      render(<PermissionsPage {...common('#/admin/permissions', who)} />)
+      await screen.findByTestId('drift-details')
+      expect(screen.queryByTestId('roles-yaml')).toBeNull()
+      expect(screen.getByText(/A SuperAdmin can download the roles as YAML to put them back/)).toBeTruthy()
+      cleanup()
+    }
+    render(<PermissionsPage {...common('#/admin/permissions')} />)
+    await screen.findByTestId('drift-details')
+    expect(screen.getByTestId('roles-yaml').getAttribute('download')).toBe('221b-roles.yaml')
   })
 
   it('splits Read from Write and finds the sensitive rows', async () => {
@@ -504,5 +545,51 @@ describe('Users (RB-45, RB-46)', () => {
     expect(within(form).getByTestId('after-joining').textContent).toContain('Viewer')
     expect(within(form).getByTestId('after-joining').textContent).toContain('through web-readers')
     expect(within(form).getByTestId('after-joining').textContent).toContain('through checkout-ops')
+  })
+
+  // web-lib#12, web-api#8: a Reporter group (auth.local.groups role
+  // reporter) has no namespaces and no binding, and Reporter alone keeps a
+  // person on the report page.
+  it('says what joining a Reporter group gives, and warns when it would be all the person holds', async () => {
+    const ann = { ...users.users[0]!, id: 'local:ann', username: 'ann', name: 'ann', holdings: [], groups: [], kubeName: '221b-local:ann' }
+    const groups = [...users.groups, { name: 'staff', role: 'reporter' as const, namespaces: [], members: 0 }]
+    render(<AddToGroup users={[ann]} groups={groups} user="ann" group="staff" onClose={vi.fn()} onDone={vi.fn()} />)
+    const form = screen.getByTestId('add-to-group')
+    expect(within(form).getByTestId('after-joining').textContent).toContain('Nothing in the console')
+    expect(form.textContent).not.toContain('bindings for the group already exist')
+    expect(form.textContent).toContain('A Reporter group has no bindings in a cluster.')
+    fireEvent.click(within(form).getByTestId('add-submit'))
+    const text = screen.getByTestId('confirm').textContent!
+    expect(text).toContain('ann will be a Reporter: they may report problems and follow them on the report page. Nothing is bound in a cluster.')
+    expect(text).toContain('Reporter will be all ann holds')
+    expect(text).not.toContain(' in ,')
+    cleanup()
+    // Someone who holds a Kubernetes role keeps it: no warning.
+    render(<AddToGroup users={[users.users[0]!]} groups={groups} user="bob" group="staff" onClose={vi.fn()} onDone={vi.fn()} />)
+    fireEvent.click(screen.getByTestId('add-submit'))
+    expect(screen.getByTestId('confirm').textContent).not.toContain('Reporter will be all')
+  })
+
+  // web-lib#7: an LDAP admin named by subject came with "holdings": null,
+  // and the Users page crashed the whole console.
+  it('lists a person whose holdings came as null, as holding nothing', async () => {
+    const odd = { ...users.users[1]!, id: 'ldap:alice', username: 'alice', name: 'Alice', holdings: null, superRoles: null } as unknown as (typeof users.users)[number]
+    serve((_m, url) => (url.endsWith('/admin/users') ? { body: { ...users, users: [...users.users, odd] } } : { body: {} }))
+    const { container } = render(<UsersPage {...common('#/admin/users/alice')} />)
+    const drawer = await screen.findByTestId('user-drawer')
+    expect(drawer.textContent).toContain('No role yet')
+    expect(container.querySelector('[data-user="ldap:alice"]')).not.toBeNull()
+  })
+
+  it('opens no Roles page for a Reporter holding (web-api#8)', async () => {
+    const reporter = { ...users.users[0]!, holdings: [{ role: 'reporter' as const, via: 'staff' }, ...users.users[0]!.holdings], groups: ['staff', 'checkout-ops'] }
+    serve((_m, url) => (url.endsWith('/admin/users') ? { body: { ...users, users: [reporter, ...users.users.slice(1)] } } : { body: {} }))
+    render(<UsersPage {...common('#/admin/users/bob')} />)
+    const card = await screen.findByRole('region', { name: 'What this person can do' })
+    const links = within(card)
+      .getAllByRole('link', { name: 'Open in Roles' })
+      .map((a) => a.getAttribute('href'))
+    expect(links).toEqual(['#/admin/auth/roles/admin'])
+    expect(card.textContent).toContain('Plus the nodes')
   })
 })

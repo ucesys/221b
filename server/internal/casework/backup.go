@@ -64,7 +64,9 @@ func (s *Service) Import(ctx context.Context, raw json.RawMessage, by string) (i
 	if in.Settings != nil {
 		set := in.Settings.withDefaults()
 		set.DuplicatesOfAgentCases = 0
-		_ = s.updateRecord(ctx, func(rec *record) error { rec.Settings = set; return nil })
+		if err := s.updateRecord(ctx, func(rec *record) error { rec.Settings = set; return nil }); err != nil {
+			return added, kept, fmt.Errorf("Administration › AI › Cases was not restored: %w", err)
+		}
 	}
 	if len(in.Checks) > 0 {
 		_ = update(ctx, s.o.Backend, ChecksKey, func(rec *checksRecord) error {

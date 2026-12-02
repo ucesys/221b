@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useView } from '../api/live'
 import type { NamespaceRow, NodeRow } from '../api/types'
 import type { StoragePair, StorageRow } from '../api/storage'
@@ -7,7 +7,12 @@ import { storageColumns } from '../columns/storage'
 import { nWord } from '../lib/format'
 import { parsePeek, peekLink } from '../lib/peek'
 import { href, listParam, navigate, withParams } from '../lib/router'
+import { noneText, unread } from '../lib/loading'
 import { csvText, exportFileName, exportTable, type ExportFormat } from '../lib/table'
+import { useMenuFit } from '../lib/menu'
+import { currentHighlight, onHighlight } from '../lib/tables'
+import { allText } from '../lib/pager'
+import { usePagedRows } from '../lib/usePager'
 import { useTable } from '../lib/useTable'
 import {
   accessShort,
@@ -41,8 +46,10 @@ import { download, xlsxBytes } from '../lib/xlsx'
 import { ColumnsMenu } from './ColumnsMenu'
 import { ExportMenu } from './ExportMenu'
 import { Chevron, CloseIcon, FilterIcon } from './Icons'
+import { Paged, PagedFoot } from './Paged'
 import { SearchBox } from './SearchBox'
 import type { TabProps } from './tabs'
+import { hiddenText, hides } from '../lib/hidden'
 
 /** A selection in the URL, as on the Pods tab: absent means everything, "-" means nothing. */
 function readSelection(params: URLSearchParams, key: string): Selection {
@@ -78,7 +85,7 @@ function FilterSection({ title, entries, sel, counts, onSet, note, testId }: { t
           </p>
         )}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 12, minHeight: 22 }}>
-          <label className="rk-hit" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', color: 'var(--fg2)' }}>
+          <label className="rk-hit" title={allText(keys.length)} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', color: 'var(--fg2)' }}>
             <input
               type="checkbox"
               checked={allOn}
@@ -90,54 +97,67 @@ function FilterSection({ title, entries, sel, counts, onSet, note, testId }: { t
               data-testid={`${testId}-all`}
             />
             <span>
-              Select all <span style={{ color: 'var(--fg3)' }}>({keys.length})</span>
+              Select all{' '}
+              <span className="rk-known" style={{ color: 'var(--fg3)' }}>
+                ({keys.length})
+              </span>
             </span>
           </label>
-          <span style={{ color: 'var(--fg3)' }}>
+          <span className="rk-known" style={{ color: 'var(--fg3)' }}>
             {nOn} of {keys.length} selected
           </span>
         </div>
       </div>
       <div style={{ padding: '0 0 4px' }} data-testid={testId}>
-        {entries.map((e) => (
-          <div key={e.key} className="rk-frow" data-sel={on(e.key)} data-key={e.key}>
-            <label className="rk-hit" style={{ display: 'flex', alignItems: 'center', gap: 10, flex: '1 1 auto', minWidth: 0, padding: '6px 6px 6px 16px', cursor: 'pointer' }}>
-              <input type="checkbox" checked={on(e.key)} onChange={() => toggle(e.key)} style={{ width: 15, height: 15, margin: 0, flex: 'none', accentColor: 'var(--accent)', cursor: 'pointer' }} />
-              <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-                <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                  <span className={e.mono ? 'rk-mono' : undefined} style={{ fontSize: e.mono ? 12.5 : 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, color: e.err ? 'var(--err)' : undefined }}>
-                    {e.label}
+        <Paged label={title} rows={entries} pageKeys={null} own>
+          {(shown) => (
+            <div>
+              {shown.map((e) => (
+                <div key={e.key} className="rk-frow" data-sel={on(e.key)} data-key={e.key}>
+                  <label className="rk-hit" style={{ display: 'flex', alignItems: 'center', gap: 10, flex: '1 1 auto', minWidth: 0, padding: '6px 6px 6px 16px', cursor: 'pointer' }}>
+                    <input type="checkbox" checked={on(e.key)} onChange={() => toggle(e.key)} style={{ width: 15, height: 15, margin: 0, flex: 'none', accentColor: 'var(--accent)', cursor: 'pointer' }} />
+                    <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                        <span className={e.mono ? 'rk-mono' : undefined} style={{ fontSize: e.mono ? 12.5 : 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, color: e.err ? 'var(--err)' : undefined }}>
+                          {e.label}
+                        </span>
+                        {e.tag?.role && (
+                          <span className="rk-role" data-role={e.tag.role}>
+                            {e.tag.text}
+                          </span>
+                        )}
+                        {e.tag && !e.tag.role && (
+                          <span className="rk-tag" data-tone={e.tag.tone}>
+                            {e.tag.text}
+                          </span>
+                        )}
+                        {e.flag && (
+                          <span className="rk-t" data-tone="warn" title={e.flag} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, whiteSpace: 'nowrap' }}>
+                            <span className="rk-dot" />
+                            {e.flag}
+                          </span>
+                        )}
+                      </span>
+                      {e.sub && (
+                        <span className="rk-st-side-sub" title={e.sub}>
+                          {e.sub}
+                        </span>
+                      )}
+                    </span>
+                  </label>
+                  <span className="rk-num" style={{ flex: 'none', minWidth: 30, paddingRight: 16, textAlign: 'right', fontSize: 12, color: 'var(--fg3)' }}>
+                    {counts.get(e.key) ?? 0}
                   </span>
-                  {e.tag?.role && (
-                    <span className="rk-role" data-role={e.tag.role}>
-                      {e.tag.text}
-                    </span>
-                  )}
-                  {e.tag && !e.tag.role && (
-                    <span className="rk-tag" data-tone={e.tag.tone}>
-                      {e.tag.text}
-                    </span>
-                  )}
-                  {e.flag && (
-                    <span className="rk-t" data-tone="warn" title={e.flag} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, whiteSpace: 'nowrap' }}>
-                      <span className="rk-dot" />
-                      {e.flag}
-                    </span>
-                  )}
-                </span>
-                {e.sub && (
-                  <span className="rk-st-side-sub" title={e.sub}>
-                    {e.sub}
-                  </span>
-                )}
-              </span>
-            </label>
-            <span className="rk-num" style={{ flex: 'none', minWidth: 30, paddingRight: 16, textAlign: 'right', fontSize: 12, color: 'var(--fg3)' }}>
-              {counts.get(e.key) ?? 0}
-            </span>
-          </div>
-        ))}
-        {entries.length === 0 && <p style={{ margin: 0, padding: '6px 16px 10px', fontSize: 12.5, color: 'var(--fg3)' }}>None.</p>}
+                </div>
+              ))}
+            </div>
+          )}
+        </Paged>
+        {entries.length === 0 && (
+          <p className="rk-known" style={{ margin: 0, padding: '6px 16px 10px', fontSize: 12.5, color: 'var(--fg3)' }}>
+            None.
+          </p>
+        )}
       </div>
     </>
   )
@@ -153,8 +173,9 @@ function ChevronRight() {
 
 /** Select by label (ST-10): the claims' and volumes' labels, as the Nodes tab selects nodes (P2-09). */
 function LabelPicker({ pairs, value, onChange }: { pairs: StoragePair[]; value: string[]; onChange: (v: string[]) => void }) {
-  const [open, setOpen] = useState(false)
   const button = useRef<HTMLButtonElement>(null)
+  // Wide, so placed inside the window as the Nodes tab's picker is (owner-13).
+  const { open, setOpen, menuRef, menuStyle } = useMenuFit(button, 420)
   const facets = useMemo(() => labelFacets(pairs), [pairs])
   const keys = [...facets.keys()].sort()
   const toggle = (l: string) => onChange(value.includes(l) ? value.filter((x) => x !== l) : [...value, l])
@@ -198,7 +219,7 @@ function LabelPicker({ pairs, value, onChange }: { pairs: StoragePair[]; value: 
       {open && (
         <>
           <button className="rk-ddcatch" tabIndex={-1} aria-hidden="true" onClick={() => setOpen(false)} />
-          <div className="rk-ddmenu" role="group" aria-label="Select by label" style={{ minWidth: 'min(520px, calc(100vw - 32px))', maxHeight: 420, overflow: 'auto', padding: 12, gap: 10 }}>
+          <div ref={menuRef} className="rk-ddmenu" role="group" aria-label="Select by label" style={{ minWidth: 'min(520px, calc(100vw - 32px))', overflow: 'auto', padding: 12, gap: 10, maxHeight: 420, ...menuStyle }}>
             {keys.length === 0 && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>No claim or volume has labels.</p>}
             {keys.map((k) => (
               <div key={k} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -229,7 +250,7 @@ function LabelPicker({ pairs, value, onChange }: { pairs: StoragePair[]; value: 
  * node and storage class in a sidebar as the Pods tab is (ST-02).
  */
 export function StorageTab({ cluster, now, onToast, route }: TabProps) {
-  const { rows, loaded } = useView<StorageRow>('storage')
+  const { rows, loaded, waiting, unasked } = useView<StorageRow>('storage')
   const nodesView = useView<NodeRow>('nodes')
   const namespacesView = useView<NamespaceRow>('namespaces')
   const scope = useStorageScope(route.cluster)
@@ -249,20 +270,22 @@ export function StorageTab({ cluster, now, onToast, route }: TabProps) {
   const classOf = useMemo(() => new Map(data.classes.map((c) => [c.name, c])), [data.classes])
   const cols = useMemo(() => storageColumns((x) => classOf.get(x.class)?.binding), [classOf])
   const labelled = useMemo(() => data.pairs.filter((x) => labelMatch(x, labels)), [data.pairs, labels])
-  // Claim ascending by default (ST-04): a namespace's claims sit together.
-  const table = useTable<StoragePair>({ id: 'storage', columns: cols, rows: labelled, terms: pairTerms, now, defaultSort: { col: 'claim', dir: 'asc' }, query, onQuery: (q) => set({ q: q || undefined }) })
-
   // The sidebar (ST-02): its entries come from every row the person may
   // see; its counts and the table from the rows search, labels and Needs
   // attention leave.
   const sels: Selections = useMemo(() => ({ ns: readSelection(p, 'ns'), node: readSelection(p, 'node'), cls: readSelection(p, 'class') }), [p])
+  // The rows on screen are the table's: Sherlock's count, find and
+  // highlight see the sidebar and Needs attention too (web-lib-cut-6).
+  const narrow = useCallback((x: StoragePair) => sidebarMatch(x, sels) && (!attention || !!x.attention), [sels, attention])
+  // Claim ascending by default (ST-04): a namespace's claims sit together.
+  const table = useTable<StoragePair>({ id: 'storage', columns: cols, rows: labelled, terms: pairTerms, now, defaultSort: { col: 'claim', dir: 'asc' }, query, onQuery: (q) => set({ q: q || undefined }), narrow })
   // Hosts outside Kubernetes hold no volumes.
   const nodeInfo = useMemo(() => nodesView.rows.filter((n) => n.role !== 'host').map((n) => ({ name: n.name, role: n.role, cordoned: n.cordoned })), [nodesView.rows])
   const nsNames = useMemo(() => namespacesView.rows.map((n) => n.name), [namespacesView.rows])
   const nsList = useMemo(() => namespaceEntries(data.pairs, data.quotas, nsNames), [data.pairs, data.quotas, nsNames])
   const nodeList = useMemo(() => nodeEntries(data.pairs, nodeInfo), [data.pairs, nodeInfo])
   const classList = useMemo(() => classEntries(data.pairs, data.classes, canClasses), [data.pairs, data.classes, canClasses])
-  const base = useMemo(() => (attention ? table.shown.filter((x) => x.attention) : table.shown), [attention, table.shown])
+  const base = useMemo(() => (attention ? table.matched.filter((x) => x.attention) : table.matched), [attention, table.matched])
   const counts = useMemo(() => {
     const c: Record<Section, Map<string, number>> = { ns: new Map(), node: new Map(), cls: new Map() }
     const add = (m: Map<string, number>, k: string) => m.set(k, (m.get(k) ?? 0) + 1)
@@ -273,9 +296,27 @@ export function StorageTab({ cluster, now, onToast, route }: TabProps) {
     }
     return c
   }, [base, sels])
-  const inSidebar = useMemo(() => table.shown.filter((x) => sidebarMatch(x, sels)), [table.shown, sels])
+  const inSidebar = useMemo(() => table.matched.filter((x) => sidebarMatch(x, sels)), [table.matched, sels])
   const needing = inSidebar.filter((x) => x.attention).length
-  const shown = attention ? inSidebar.filter((x) => x.attention) : inSidebar
+  const shown = table.shown
+  // A row Sherlock highlights (P6U-05), as DataTable marks its own.
+  const hl = useSyncExternalStore(onHighlight, currentHighlight, () => null)
+  const hlKey = hl && hl.table === 'storage' && shown.includes(hl.row as StoragePair) ? pairKey(hl.row as StoragePair) : null
+  const hlSeq = hlKey ? hl!.seq : 0
+  // A page at a time, as a DataTable (owner-31): the rows are of one or two
+  // lines, and a claim's pods open under it, so the table stays its own.
+  // Its other filters are in the address. The row highlighted or open is
+  // on the page shown.
+  const list = usePagedRows(shown, { filters: `${table.sort.col}:${table.sort.dir}`, selected: selected || null, rowKey: pairKey })
+  // Scrolled to once, when its page is drawn.
+  const scrolled = useRef(0)
+  useEffect(() => {
+    if (!hlSeq || !hlKey || scrolled.current === hlSeq) return
+    const row = document.querySelector(`[data-testid="storage-row"][data-row="${CSS.escape(hlKey)}"]`)
+    if (!row) return
+    scrolled.current = hlSeq
+    row.scrollIntoView?.({ block: 'center' })
+  })
   const [podsOpen, setPodsOpen] = useState<Record<string, boolean>>({})
   const podOpen = (x: StoragePair) => podsOpen[pairKey(x)] ?? podsOpenByDefault(x)
   const namesOnlyNodes = nodesView.loaded && nodesView.rows.length === 0 && nodeList.some((e) => e.mono)
@@ -297,6 +338,11 @@ export function StorageTab({ cluster, now, onToast, route }: TabProps) {
   const scopeLine = [scopeText(sels.ns, nsList, 'namespace', 'namespaces'), scopeText(sels.node, nodeList, 'node', 'nodes'), scopeText(sels.cls, classList, 'class', 'classes')].join(' · ')
 
   const cell = (id: string, x: StoragePair): ReactNode => {
+    const unknown = (
+      <span className="rk-dim" title={hides(x, 'pods') ? hiddenText('pods') : undefined}>
+        —
+      </span>
+    )
     switch (id) {
       case 'volume': {
         if (x.state === 'pending' || !x.volume)
@@ -382,7 +428,7 @@ export function StorageTab({ cluster, now, onToast, route }: TabProps) {
         )
       case 'used': {
         const u = x.usage
-        if (!u) return <span className="rk-dim">—</span>
+        if (!u) return unknown
         const tone = usageTone(u.pct)
         return (
           <span className="rk-st-used" data-tone={tone === 'ok' ? undefined : tone} title={`${bytes(u.used)} of ${bytes(u.capacity)} used${u.node ? `, reported by the kubelet on ${u.node}` : ''}`}>
@@ -403,7 +449,7 @@ export function StorageTab({ cluster, now, onToast, route }: TabProps) {
         return x.state === 'pending' || !x.reclaim ? <span className="rk-dim">—</span> : x.reclaim
       case 'mounted': {
         const pods = x.pods ?? []
-        if (!pods.length) return <span className="rk-dim">—</span>
+        if (!pods.length) return unknown
         if (pods.length === 1) {
           const one = pods[0]!
           return (
@@ -431,7 +477,7 @@ export function StorageTab({ cluster, now, onToast, route }: TabProps) {
       }
       case 'node': {
         const t = nodeText(x)
-        if (!t) return <span className="rk-dim">—</span>
+        if (!t) return unknown
         return t.endsWith(' nodes') ? t : <span className="rk-mono">{t}</span>
       }
       case 'age':
@@ -473,7 +519,16 @@ export function StorageTab({ cluster, now, onToast, route }: TabProps) {
     const k = pairKey(x)
     const pods = x.pods ?? []
     return [
-      <tr key={k} className={'rk-st-vol' + (two(x) ? ' rk-st-two' : '')} data-sel={selected === k || undefined} data-row={k} data-attention={x.attention || undefined} data-testid="storage-row">
+      <tr
+        key={k}
+        className={'rk-st-vol' + (two(x) ? ' rk-st-two' : '')}
+        data-sel={selected === k || undefined}
+        data-row={k}
+        data-attention={x.attention || undefined}
+        data-highlight={hlKey === k ? 'true' : undefined}
+        aria-description={hlKey === k ? 'Highlighted by Sherlock' : undefined}
+        data-testid="storage-row"
+      >
         {visible.map((c) => (
           <td key={c.id} className={c.right ? 'rk-r rk-num' : undefined}>
             {cell(c.id, x)}
@@ -507,7 +562,7 @@ export function StorageTab({ cluster, now, onToast, route }: TabProps) {
   }
 
   const empty = !loaded
-    ? 'Waiting for the first list of volumes and claims…'
+    ? noneText({ loaded, waiting, unasked }, '', 'volumes and claims')
     : data.pairs.length === 0
       ? clusterWide
         ? 'No volumes or claims in this cluster.'
@@ -534,6 +589,7 @@ export function StorageTab({ cluster, now, onToast, route }: TabProps) {
       <aside
         className="rk-pane"
         aria-label="Storage filters"
+        {...unread({ loaded, waiting, unasked })}
         style={{ flex: '1 1 320px', maxWidth: '100%', display: 'flex', flexDirection: 'column', background: 'var(--surface)', borderRight: '1px solid var(--line)' }}
         data-testid="storage-sidebar"
       >
@@ -559,10 +615,10 @@ export function StorageTab({ cluster, now, onToast, route }: TabProps) {
           />
         </div>
       </aside>
-      <main className="rk-pane rk-st-page" aria-label="Storage" style={{ flex: '999 1 560px' }}>
+      <main className="rk-pane rk-st-page" aria-label="Storage" {...unread({ loaded, waiting, unasked })} style={{ flex: '999 1 560px' }}>
         <div className="rk-st-head">
           <h1>Storage</h1>
-          <span data-testid="storage-heading">
+          <span className="rk-known" data-testid="storage-heading">
             {head.parts.map((x, i) =>
               x.mono ? (
                 <span key={i} className="rk-mono">
@@ -578,7 +634,7 @@ export function StorageTab({ cluster, now, onToast, route }: TabProps) {
 
         <div className="rk-st-tb">
           <span className="rk-num" style={{ fontSize: 12, color: 'var(--fg3)' }} data-testid="storage-scope">
-            {loaded ? `${nWord(shown.length, 'row', 'rows')} · ${scopeLine}` : 'Waiting for the first list…'}
+            {loaded ? `${nWord(shown.length, 'row', 'rows')} · ${scopeLine}` : empty}
           </span>
           <label className="rk-tcheck" title="Claims pending with a warning or naming a class that does not exist, lost claims, Released or Failed volumes, and volumes 85% full or more">
             <input type="checkbox" checked={attention} onChange={(e) => set({ attention: e.target.checked ? '1' : undefined })} data-testid="storage-attention" />
@@ -620,8 +676,8 @@ export function StorageTab({ cluster, now, onToast, route }: TabProps) {
               </tr>
             </thead>
             <tbody>
-              {shown.flatMap(pairRows)}
-              {empty && (
+              {list.rows.flatMap(pairRows)}
+              {empty && !list.rows.length && (
                 <tr>
                   <td colSpan={ncol} style={{ padding: '18px 16px', color: 'var(--fg3)', whiteSpace: 'normal' }} data-testid="storage-empty">
                     {empty}
@@ -630,6 +686,7 @@ export function StorageTab({ cluster, now, onToast, route }: TabProps) {
               )}
             </tbody>
           </table>
+          <PagedFoot label={clusterWide ? 'Volumes and claims' : 'Claims'} list={list} />
         </div>
 
         {!clusterWide && scope && (

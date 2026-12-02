@@ -11,6 +11,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	policyv1 "k8s.io/api/policy/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 
@@ -112,6 +114,27 @@ type ObjectRow struct {
 	Created    time.Time `json:"created"`
 	// Order is the kind's place in the list.
 	Order int `json:"order"`
+	// Event is set for an Event.
+	Event *EventInfo `json:"event,omitempty"`
+	// Each is set for its kind alone: its own columns (owner-47).
+	Endpoints *EndpointsInfo `json:"endpoints,omitempty"`
+	NetPol    *NetPolInfo    `json:"netpol,omitempty"`
+	Claim     *ClaimInfo     `json:"claim,omitempty"`
+	Role      *RoleInfo      `json:"role,omitempty"`
+	Binding   *BindingInfo   `json:"binding,omitempty"`
+	Budget    *BudgetInfo    `json:"budget,omitempty"`
+	Lease     *LeaseInfo     `json:"lease,omitempty"`
+	// Linked is what the row says of other objects, under the rights to
+	// list them (objectinfo.go).
+	Linked *Linked `json:"linked,omitempty"`
+}
+
+// EventInfo is what the list of events shows in columns of its own
+// (owner-49). Type is Kubernetes' own, Normal or Warning, or whatever a
+// later release adds: 221B makes none up.
+type EventInfo struct {
+	Type   string `json:"type"`
+	Reason string `json:"reason"`
 }
 
 // BuildObjectRows lists every object of a namespace, by kind in the order
@@ -135,6 +158,7 @@ func BuildObjectRows(src Source, namespace string, now time.Time) []ObjectRow {
 		}
 		return out[i].Name < out[j].Name
 	})
+	linkRows(src, namespace, out)
 	return out
 }
 
@@ -268,15 +292,22 @@ func objectRow(src Source, k kube.Kind, o runtime.Object, now time.Time) (Object
 			kind = "headless"
 		}
 		r.Details = kind + " · " + strings.Join(ports, ", ")
-	case *discoveryv1.EndpointSlice:
-		ready, total := 0, len(x.Endpoints)
-		for _, e := range x.Endpoints {
-			if e.Conditions.Ready == nil || *e.Conditions.Ready {
-				ready++
-			}
-		}
-		r.Status, r.Tone = fmt.Sprintf("%d/%d ready", ready, total), endpointTone(ready, total)
-		r.Details = "Service " + x.Labels[discoveryv1.LabelServiceName]
+	case *discoveryv1.EndpointSlice, *kube.EndpointsSummary:
+		r.Endpoints = endpointsInfo(x)
+		r.Status, r.Tone = fmt.Sprintf("%d/%d ready", r.Endpoints.Ready, r.Endpoints.Total), endpointTone(r.Endpoints.Ready, r.Endpoints.Total)
+		r.Details = r.Endpoints.line()
+	case *networkingv1.NetworkPolicy:
+		r.NetPol = netPolInfo(x)
+		r.Status, r.Details = r.NetPol.directions(), r.NetPol.line()
+	case *rbacv1.Role:
+		r.Role = roleInfo(x)
+		r.Status, r.Details = plural(r.Role.Rules, "rule", "rules"), r.Role.Summary
+	case *rbacv1.RoleBinding:
+		r.Binding = bindingInfo(x)
+		r.Status, r.Details = plural(len(x.Subjects), "subject", "subjects"), r.Binding.line()
+	case *policyv1.PodDisruptionBudget:
+		r.Budget, r.Tone = budgetInfo(x)
+		r.Status, r.Details = r.Budget.status(), r.Budget.line()
 	case *networkingv1.Ingress:
 		var hosts []string
 		for _, rule := range x.Spec.Rules {
@@ -300,16 +331,8 @@ func objectRow(src Source, k kube.Kind, o runtime.Object, now time.Time) (Object
 		default:
 			r.Tone = "err"
 		}
-		var parts []string
-		if q, ok := x.Status.Capacity[corev1.ResourceStorage]; ok {
-			parts = append(parts, q.String())
-		} else if q, ok := x.Spec.Resources.Requests[corev1.ResourceStorage]; ok {
-			parts = append(parts, q.String()+" requested")
-		}
-		if x.Spec.StorageClassName != nil && *x.Spec.StorageClassName != "" {
-			parts = append(parts, *x.Spec.StorageClassName)
-		}
-		r.Details = strings.Join(parts, " · ")
+		r.Claim = claimInfo(x)
+		r.Details = r.Claim.line()
 	case *kube.ConfigMapSummary:
 		r.Status, r.Tone = fmt.Sprintf("%d keys", len(x.Keys)), "muted"
 		r.Details = keyList(x.Keys)
@@ -324,11 +347,19 @@ func objectRow(src Source, k kube.Kind, o runtime.Object, now time.Time) (Object
 		if owner := controllerOf(src, x.Namespace, x.OwnerReferences); owner != nil {
 			r.Details = "of " + owner.Kind + " " + owner.Name
 		}
+	case *kube.LeaseSummary:
+		info, tone := leaseInfo(src, x, now)
+		r.Lease, r.Status, r.Tone, r.Details = &info, info.State, tone, x.Holder
 	case *corev1.Event:
-		r.Status, r.Tone = x.Reason, "muted"
+		// The type is the status, as the API gives it; the reason has a
+		// column of its own (owner-49).
+		if x.Type != "" {
+			r.Status = x.Type
+		}
 		if x.Type == corev1.EventTypeWarning {
 			r.Tone = "warn"
 		}
+		r.Event = &EventInfo{Type: x.Type, Reason: x.Reason}
 		r.Details = x.InvolvedObject.Kind + " " + x.InvolvedObject.Name + ": " + x.Message
 	}
 	return r, true

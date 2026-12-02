@@ -1,6 +1,8 @@
 package issues
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -55,6 +57,34 @@ type Settings struct {
 func (s Settings) shown() Settings {
 	s.ReportURL, s.StatusPage = "", ""
 	return s
+}
+
+// with is the settings with those given, by their JSON names, each whole.
+func (s Settings) with(given map[string]json.RawMessage) (Settings, error) {
+	b, err := json.Marshal(s.shown())
+	if err != nil {
+		return Settings{}, err
+	}
+	all := map[string]json.RawMessage{}
+	if err := json.Unmarshal(b, &all); err != nil {
+		return Settings{}, err
+	}
+	for name, v := range given {
+		if _, ok := all[name]; !ok {
+			return Settings{}, invalid("there is no issue setting %q", name)
+		}
+		all[name] = v
+	}
+	if b, err = json.Marshal(all); err != nil {
+		return Settings{}, err
+	}
+	var out Settings
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&out); err != nil {
+		return Settings{}, invalid("the settings are not valid: %v", err)
+	}
+	return out, nil
 }
 
 // Webhook is the outgoing notification: generic JSON with a text field a

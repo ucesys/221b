@@ -3,16 +3,42 @@ import { fetchFleets, type ParamConflict } from '../api/automation'
 import { saveFleets } from '../api/fleets'
 import { useLiveMeta, useView } from '../api/live'
 import type { Fleet, FleetRow, Me, NodeRow } from '../api/types'
-import { capText, fleetOf, fleetsOfNode, inDefinition, listText, metaText, mxColumns, mxHas, presets, problemsText, reqsOf, reqText, reservedGroups, reservedLine, scopeNames, selectorText, splitLabel, type MxColumn } from '../lib/fleets'
+import {
+  capText,
+  fleetOf,
+  fleetsByNode,
+  inDefinition,
+  listText,
+  metaText,
+  mxColumns,
+  mxCounts,
+  mxHas,
+  presets,
+  problemsText,
+  reqsOf,
+  reqText,
+  reservedGroups,
+  reservedLine,
+  scopeNames,
+  selectorText,
+  splitLabel,
+  type MxColumn,
+} from '../lib/fleets'
 import { compareNatural, fileStamp, nWord } from '../lib/format'
 import { effectTone, facetMatch, labelText } from '../lib/nodes'
 import { href, listParam, navigate, withParams } from '../lib/router'
+import { noneText, unread } from '../lib/loading'
+import { SECOND_PAGE_KEYS } from '../lib/pager'
+import { usePagedGroups, usePager } from '../lib/usePager'
 import { CopyName } from './CopyName'
 import { usePref } from '../lib/prefs'
 import { csvText, type ExportFormat } from '../lib/table'
 import { download, xlsxBytes, type Cell } from '../lib/xlsx'
+import { FleetCopy } from './FleetCopy'
 import { FleetEditor, type EditorSeed } from './FleetEditor'
-import { PickBox, usePickedNodes } from './NodePicks'
+import { PickBox, pickAllText, usePickedNodes } from './NodePicks'
+import { Paged, PagedFoot } from './Paged'
+import { Pager } from './Pager'
 import { PickedBar } from './PickedBar'
 import { ProblemFilter, problemLevel, showsNode } from './ProblemFilter'
 import { ExportMenu } from './ExportMenu'
@@ -21,6 +47,21 @@ import type { TabProps } from './tabs'
 import { peekLink } from '../lib/peek'
 
 const HIDE_KEY = '221b.fleets.hidden'
+
+/**
+ * Up to this many columns, the grid shows them all, as before; with more,
+ * a page of them at a time (check-26). Every node has a hostname column
+ * of its own, so a cluster of thousands had as many columns as rows.
+ */
+export const COLUMNS_WHOLE = 200
+
+/** Nodes in the grid: a fleet's, those in none, or all. */
+interface Group {
+  key: string
+  row?: FleetRow
+  title?: string
+  rows: NodeRow[]
+}
 
 const RESERVED_TIP = 'Capacity less allocatable on each node: what the kubelet keeps from pods, for software beside Kubernetes and the agent itself.'
 
@@ -56,7 +97,7 @@ interface Props extends TabProps {
 /** The Fleets tab (P4-01): fleets on the left, every node against every label value and taint on the right. */
 export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
   const meta = useLiveMeta()
-  const { rows: fleetRows, loaded } = useView<FleetRow>('fleets')
+  const { rows: fleetRows, loaded, waiting, unasked } = useView<FleetRow>('fleets')
   const { rows: nodes } = useView<NodeRow>('nodes')
   const admin = me?.admin ?? true
   // Automation is a SuperAdmin's, and so is what its parameters say.
@@ -77,7 +118,7 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
   const suggestions = fleetRows.filter((r) => r.kind === 'suggestion')
 
   const p = route.params
-  const sel = listParam(p, 'fleet').filter((id) => id === 'none' || fleets.some((f) => f.id === id))
+  const sel = useMemo(() => listParam(p, 'fleet').filter((id) => id === 'none' || fleets.some((f) => f.id === id)), [p, fleets])
   const group = p.get('group') === 'none' ? 'none' : 'fleet'
   const query = p.get('q') ?? ''
   const level = problemLevel(p.get('err'))
@@ -97,6 +138,8 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
     setSortNow(s)
   }
   const [editor, setEditor] = useState<EditorSeed | null>(null)
+  // The fleet being copied, with the cluster it is of, whatever cluster is opened meanwhile.
+  const [copying, setCopying] = useState<{ fleet: Fleet; from: string } | null>(null)
   // Nodes picked for a fleet change (asked after 0.7.1).
   const { picks, pickedRows, pickSet, setPicks, togglePick: togglePickNode } = usePickedNodes(route.cluster, nodes)
 
@@ -105,40 +148,35 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
   const oneDef = one ? defs.find((f) => f.id === one.id) : undefined
   const allNames = useMemo(() => nodes.map((n) => n.name), [nodes])
   const cols = useMemo(() => mxColumns(nodes), [nodes])
-  const visCols = cols.filter((c) => !hidden.has(c.id))
-  const q = query.trim().toLowerCase()
-  const scope = scopeNames(sel, fleetRows, allNames).filter((n) => byName.has(n) && (!q || n.toLowerCase().includes(q)) && showsNode(level, byName.get(n)!))
+  const nodesWith = useMemo(() => mxCounts(nodes), [nodes])
+  const visCols = useMemo(() => cols.filter((c) => !hidden.has(c.id)), [cols, hidden])
+  const q = useMemo(() => query.trim().toLowerCase(), [query])
+  const scope = useMemo(() => scopeNames(sel, fleetRows, allNames).filter((n) => byName.has(n) && (!q || n.toLowerCase().includes(q)) && showsNode(level, byName.get(n)!)), [sel, fleetRows, allNames, byName, q, level])
   const narrowed = !!q || level !== 'all'
   const withErrors = nodes.filter((n) => n.errors > 0).length
   const withProblems = nodes.filter((n) => n.errors + n.warnings > 0).length
-
-  const sortVal = (n: NodeRow, col: string): string | number | null => {
-    if (col === 'node') return n.name
-    if (col === 'fleet') return fleetsOfNode(n.name, fleetRows)[0]?.name ?? null
-    const c = cols.find((x) => x.id === col)
-    return c ? (mxHas(n, c) ? 0 : 1) : null
-  }
-  const ordered = (names: string[]): NodeRow[] => {
-    const rows = names.map((n) => byName.get(n)!).filter(Boolean)
-    return rows.sort((a, b) => {
-      const x = sortVal(a, sort.col)
-      const y = sortVal(b, sort.col)
-      if (x === null && y === null) return compareNatural(a.name, b.name)
-      if (x === null) return 1
-      if (y === null) return -1
-      const c = typeof x === 'number' && typeof y === 'number' ? x - y : compareNatural(String(x), String(y))
-      return (sort.dir === 'asc' ? c : -c) || compareNatural(a.name, b.name)
-    })
-  }
+  const inFleets = useMemo(() => fleetsByNode(fleetRows), [fleetRows])
+  const fleetsOfNode = (name: string) => inFleets.get(name) ?? []
 
   // Groups of rows: one per fleet (or per selected fleet), then the nodes in none.
-  interface Group {
-    key: string
-    row?: FleetRow
-    title?: string
-    rows: NodeRow[]
-  }
-  const groups: Group[] = (() => {
+  const groups = useMemo((): Group[] => {
+    const col = cols.find((x) => x.id === sort.col)
+    const sortVal = (n: NodeRow): string | number | null => (sort.col === 'node' ? n.name : sort.col === 'fleet' ? (inFleets.get(n.name)?.[0]?.name ?? null) : col ? (mxHas(n, col) ? 0 : 1) : null)
+    const ordered = (names: string[]): NodeRow[] => {
+      const rows = names.flatMap((name) => {
+        const n = byName.get(name)
+        return n ? [{ n, v: sortVal(n) }] : []
+      })
+      return rows
+        .sort(({ n: a, v: x }, { n: b, v: y }) => {
+          if (x === null && y === null) return compareNatural(a.name, b.name)
+          if (x === null) return 1
+          if (y === null) return -1
+          const c = typeof x === 'number' && typeof y === 'number' ? x - y : compareNatural(String(x), String(y))
+          return (sort.dir === 'asc' ? c : -c) || compareNatural(a.name, b.name)
+        })
+        .map(({ n }) => n)
+    }
     if (group === 'none' || sel[0] === 'none') return [{ key: 'all', rows: ordered(scope) }]
     const out: Group[] = []
     const inScope = new Set(scope)
@@ -153,10 +191,20 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
       if (!narrowed || rows.length) out.push({ key: 'none', row: none, title: 'Not in any fleet', rows })
     }
     return out
-  })()
-  const rowCount = groups.reduce((n, g) => n + g.rows.length, 0)
-  const shownNames = [...new Set(groups.flatMap((g) => g.rows.map((r) => r.name)))]
+  }, [group, sel, scope, fleets, none, narrowed, byName, inFleets, cols, sort])
+  // A page of its rows at a time (check-26), under their groups. Where it
+  // is stays as dots are picked: those are no filter. The fleets are those
+  // of the address, so a page asked for waits for the fleets to load.
+  const paged = usePagedGroups(groups, { own: true, filters: [sort.col, sort.dir, listParam(p, 'fleet').join(','), group, q, level].join('\n') })
+  const colPager = usePager(visCols.length, SECOND_PAGE_KEYS.columns, '')
+  const colsPaged = visCols.length > COLUMNS_WHOLE
+  const shownCols = colsPaged ? visCols.slice(...colPager.range) : visCols
+  const rowCount = paged.total
+  // The heading's box picks those of every page, as it does on the Nodes page.
+  const shownNames = useMemo(() => [...new Set(groups.flatMap((g) => g.rows.map((r) => r.name)))], [groups])
+  const shownSet = useMemo(() => new Set(shownNames), [shownNames])
   const shownPicked = shownNames.filter((n) => pickSet.has(n)).length
+  const allPicked = shownNames.length > 0 && shownPicked === shownNames.length
   const picked = (n: NodeRow) => facetMatch(n, fx)
   const pickedCount = fxOn ? new Set(scope.filter((name) => picked(byName.get(name)!))).size : 0
 
@@ -186,11 +234,11 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
 
   // The name column, with room for the pick box for those who may change fleets.
   const pickW = admin ? 24 : 0
-  const gridCols = `${Math.round(Math.max(150, Math.min(260, Math.max(0, ...nodes.map((n) => n.name.length)) * 7.6 + 96)) + pickW)}px var(--mxfw) ${visCols.length ? `repeat(${visCols.length}, 30px)` : ''}`
+  const gridCols = `${Math.round(Math.max(150, Math.min(260, Math.max(0, ...nodes.map((n) => n.name.length)) * 7.6 + 96)) + pickW)}px var(--mxfw) ${shownCols.length ? `repeat(${shownCols.length}, 30px)` : ''}`
   const mxh = Math.round(Math.max(70, Math.min(190, Math.max(0, ...visCols.map((c) => Math.max(c.main.length * 6.7, c.pre.length * 6.1))) + 34)))
-  const minW = Math.round(Math.max(150, Math.min(260, Math.max(0, ...nodes.map((n) => n.name.length)) * 7.6 + 96)) + pickW + 30 * visCols.length)
+  const minW = Math.round(Math.max(150, Math.min(260, Math.max(0, ...nodes.map((n) => n.name.length)) * 7.6 + 96)) + pickW + 30 * shownCols.length)
   const kinds: { kind: string; label: string; span: number }[] = []
-  for (const c of visCols) {
+  for (const c of shownCols) {
     const label = c.kind === 'r' ? 'Role' : c.kind === 'l' ? 'Labels' : 'Taints'
     const last = kinds[kinds.length - 1]
     if (last && last.kind === c.kind) last.span++
@@ -209,7 +257,7 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
     const head = ['Node', 'Fleets', ...visCols.map((c) => (c.kind === 'r' ? `${c.main} (role)` : c.label))]
     const cells: Cell[][] = rows.map((r) => [
       r.name,
-      fleetsOfNode(r.name, fleetRows)
+      fleetsOfNode(r.name)
         .map((f) => f.name)
         .join(', '),
       ...visCols.map((c) => mxHas(r, c)),
@@ -234,7 +282,7 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
   const summary = (() => {
     if (sel.length) return nWord(scope.length, 'node', 'nodes')
     const inNone = none?.members.length ?? 0
-    const multi = nodes.filter((n) => fleetsOfNode(n.name, fleetRows).length > 1).length
+    const multi = nodes.filter((n) => fleetsOfNode(n.name).length > 1).length
     return `${nWord(nodes.length, 'node', 'nodes')} · ${nWord(fleets.length, 'fleet', 'fleets')}${inNone ? ` · ${inNone} in no fleet` : ' · every node is in a fleet'}${multi ? ` · ${multi} in more than one` : ''}`
   })()
   const title = sel[0] === 'none' ? 'Not in any fleet' : sel.length > 1 ? listText(fleets.filter((f) => sel.includes(f.id!)).map((f) => f.name!)) : 'Fleets'
@@ -248,9 +296,7 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
           ? one.by === 'nodes'
             ? 'No node on this list is in the cluster.'
             : 'No node has all of these labels and taints yet.'
-          : loaded
-            ? 'No nodes.'
-            : 'Waiting for the first list of nodes…'
+          : noneText({ loaded, waiting, unasked }, 'No nodes.', 'nodes')
       : ''
 
   // The Columns panel's groups: roles, one per label key, taints.
@@ -267,8 +313,10 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
     }
     g.items.push(c)
   }
-  const nodesWith = (c: MxColumn) => nodes.filter((n) => mxHas(n, c)).length
-  const quick = presets(cols, nodes, defs)
+  const quick = useMemo(() => (colsOpen ? presets(cols, nodes, defs) : []), [colsOpen, cols, nodes, defs])
+  // What each fleet's nodes keep from pods, and those in view.
+  const held = useMemo(() => new Map(fleets.map((f) => [f.key, reservedLine(reservedGroups(f.members, byName))])), [fleets, byName])
+  const reserved = useMemo(() => reservedGroups(scope, byName), [scope, byName])
 
   const saveFxDisabled = (() => {
     const keys = fx.labels.map((l) => splitLabel(l)[0])
@@ -277,11 +325,20 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
 
   return (
     <>
-      <aside className="rk-pane" aria-label="Fleets" data-testid="fleet-list" style={{ flex: '1 1 320px', maxWidth: '100%', display: 'flex', flexDirection: 'column', background: 'var(--surface)', borderRight: '1px solid var(--line)' }}>
+      <aside
+        className="rk-pane"
+        aria-label="Fleets"
+        data-testid="fleet-list"
+        {...unread({ loaded, waiting, unasked })}
+        style={{ flex: '1 1 320px', maxWidth: '100%', display: 'flex', flexDirection: 'column', background: 'var(--surface)', borderRight: '1px solid var(--line)' }}
+      >
         <div style={{ padding: '14px 16px 12px', display: 'flex', flexDirection: 'column', gap: 8, borderBottom: '1px solid var(--line)' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
             <h2 className="rk-h">
-              Fleets <span style={{ fontWeight: 500, letterSpacing: 0, textTransform: 'none' }}>{fleets.length}</span>
+              Fleets{' '}
+              <span className="rk-known" style={{ fontWeight: 500, letterSpacing: 0, textTransform: 'none' }}>
+                {fleets.length}
+              </span>
             </h2>
             {admin && (
               <button className="rk-btn" onClick={() => setEditor({ fleet: null })} style={{ height: 28 }} data-testid="fleet-new">
@@ -304,7 +361,6 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
             const only = checked && sel.length === 1
             const cap = capText(f.stats)
             const probs = problemsText(f.stats)
-            const held = reservedLine(reservedGroups(f.members, byName))
             return (
               <div key={f.key} className="rk-fl" data-sel={checked} data-fleet={f.id}>
                 <label className="rk-fl-check" title={checked ? `Remove ${f.name} from the selection` : `Add ${f.name} to the selection`}>
@@ -330,9 +386,9 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
                     </span>
                     <span>{cap.text}</span>
                   </span>
-                  {held && (
+                  {held.get(f.key) && (
                     <span className="rk-fl-def" title={RESERVED_TIP} data-testid="fleet-reserved">
-                      {held}
+                      {held.get(f.key)}
                     </span>
                   )}
                   {clashes.some((c) => c.fleets.includes(f.name!)) && (
@@ -407,7 +463,7 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
         )}
       </aside>
 
-      <section className="rk-pane" aria-label="Fleets" style={{ flex: '999 1 640px', minWidth: 0, padding: '20px 24px 32px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <section className="rk-pane" aria-label="Fleets" {...unread({ loaded, waiting, unasked })} style={{ flex: '999 1 640px', minWidth: 0, padding: '20px 24px 32px', display: 'flex', flexDirection: 'column', gap: 14 }}>
         {one ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }} data-testid="fleet-header">
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 12px' }}>
@@ -424,9 +480,14 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
               )}
               <span style={{ flex: '1 1 auto' }} />
               {admin && (
-                <button className="rk-btn" onClick={() => setEditor({ fleet: fleetOf(one) })}>
-                  Edit fleet
-                </button>
+                <>
+                  <button className="rk-btn" onClick={() => setEditor({ fleet: fleetOf(one) })}>
+                    Edit fleet
+                  </button>
+                  <button className="rk-btn" onClick={() => setCopying({ fleet: oneDef ?? fleetOf(one), from: route.cluster })} data-testid="fleet-header-copy">
+                    Copy to another cluster…
+                  </button>
+                </>
               )}
               {one.members.length > 0 && one.by !== 'nodes' && (
                 <>
@@ -481,7 +542,7 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '4px 12px' }}>
               <h1 style={{ margin: 0, fontSize: 18, fontWeight: 600, letterSpacing: '-0.01em' }}>{title}</h1>
-              <span style={{ fontSize: 12.5, color: 'var(--fg3)' }} data-testid="fleet-summary">
+              <span className="rk-known" style={{ fontSize: 12.5, color: 'var(--fg3)' }} data-testid="fleet-summary">
                 {summary}
               </span>
             </div>
@@ -524,7 +585,7 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
                 ) : null}
               </span>
             </div>
-            {reservedGroups(scope, byName).map((g) => (
+            {reserved.map((g) => (
               <span key={g.text} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 8px' }} data-testid="fleet-agent-group">
                 <span className="rk-chip">{g.text === 'none' ? 'nothing reserved' : g.text}</span>
                 <span style={{ color: 'var(--fg2)' }}>
@@ -640,27 +701,31 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
                         {shown}/{g.items.length}
                       </span>
                     </label>
-                    {g.items.map((c) => (
-                      <label key={c.id} className="rk-ccol" title={`${c.full} — on ${nodesWith(c)} of ${nodes.length} nodes`} style={{ paddingLeft: 22 }}>
-                        <input
-                          type="checkbox"
-                          checked={!hidden.has(c.id)}
-                          onChange={() => {
-                            const next = new Set(hidden)
-                            if (next.has(c.id)) next.delete(c.id)
-                            else next.add(c.id)
-                            setHidden(next)
-                          }}
-                        />
-                        <span className="rk-mono">{c.kind === 'r' ? c.main : c.kind === 't' ? c.fx.slice(0, c.fx.lastIndexOf(':')) : splitLabel(c.fx)[1] || '(set, no value)'}</span>
-                        {c.effect && (
-                          <span className="rk-tag" data-tone={effectTone(c.effect)}>
-                            {c.effect}
-                          </span>
-                        )}
-                        <span className="rk-cnt">{nodesWith(c)}</span>
-                      </label>
-                    ))}
+                    <Paged label={g.key} rows={g.items} pageKeys={null} own filters={cq}>
+                      {(items) =>
+                        items.map((c) => (
+                          <label key={c.id} className="rk-ccol" title={`${c.full} — on ${nodesWith(c)} of ${nodes.length} nodes`} style={{ paddingLeft: 22 }}>
+                            <input
+                              type="checkbox"
+                              checked={!hidden.has(c.id)}
+                              onChange={() => {
+                                const next = new Set(hidden)
+                                if (next.has(c.id)) next.delete(c.id)
+                                else next.add(c.id)
+                                setHidden(next)
+                              }}
+                            />
+                            <span className="rk-mono">{c.kind === 'r' ? c.main : c.kind === 't' ? c.fx.slice(0, c.fx.lastIndexOf(':')) : splitLabel(c.fx)[1] || '(set, no value)'}</span>
+                            {c.effect && (
+                              <span className="rk-tag" data-tone={effectTone(c.effect)}>
+                                {c.effect}
+                              </span>
+                            )}
+                            <span className="rk-cnt">{nodesWith(c)}</span>
+                          </label>
+                        ))
+                      }
+                    </Paged>
                   </div>
                 )
               })}
@@ -678,6 +743,11 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
           </span>
           <span>Click a dot to pick every node that has it; click a column’s name to sort by it.</span>
         </p>
+        {colsPaged && (
+          <div className="rk-card" style={{ flex: 'none' }} data-testid="fleet-columns-pager">
+            <Pager label="Labels and taints" what="Columns" total={visCols.length} pager={colPager} />
+          </div>
+        )}
         <div className="rk-card" style={{ overflowX: 'auto', flex: 'none' }}>
           <div className="rk-mx" role="table" aria-label="Nodes against labels and taints" data-testid="fleet-matrix" style={{ ['--cols' as string]: gridCols, ['--mxh' as string]: `${mxh}px`, minWidth: `calc(${minW}px + var(--mxfw))` }}>
             <div className="rk-mxr rk-mxg" role="row">
@@ -695,14 +765,14 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
                   <label className="rk-pickbox">
                     <input
                       type="checkbox"
-                      checked={shownNames.length > 0 && shownPicked === shownNames.length}
+                      checked={allPicked}
                       ref={(el) => {
                         if (el) el.indeterminate = shownPicked > 0 && shownPicked < shownNames.length
                       }}
                       disabled={!shownNames.length}
-                      onChange={() => setPicks(shownPicked === shownNames.length ? picks.filter((n) => !shownNames.includes(n)) : [...new Set([...picks, ...shownNames])])}
-                      aria-label={shownPicked === shownNames.length ? 'Unpick every node shown' : 'Pick every node shown'}
-                      title={shownPicked === shownNames.length ? 'Unpick every node shown' : 'Pick every node shown, to put them in a fleet or take them out'}
+                      onChange={() => setPicks(allPicked ? picks.filter((n) => !shownSet.has(n)) : [...new Set([...picks, ...shownNames])])}
+                      aria-label={pickAllText(allPicked, shownNames.length)}
+                      title={pickAllText(allPicked, shownNames.length) + (allPicked ? '' : ', to put them in a fleet or take them out')}
                       data-testid="fleet-pick-all"
                     />
                   </label>
@@ -722,7 +792,7 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
                   Fleets<span className="rk-arrow">{ind('fleet')}</span>
                 </button>
               </span>
-              {visCols.map((c) => {
+              {shownCols.map((c) => {
                 const def = inDefinition(c, one)
                 const tip = `${c.full} — on ${nodesWith(c)} of ${nodes.length} nodes${def ? `\nPart of the fleet “${one!.name}”` : ''}\n${sortTip(c.id, c.label + ' (nodes that have it first)')}`
                 return (
@@ -738,7 +808,7 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
                 )
               })}
             </div>
-            {groups.map((g) => {
+            {paged.groups.map(({ group: g, rows }) => {
               const probs = g.row ? problemsText(g.row.stats) : { text: '', tone: 'muted' }
               return (
                 <div key={g.key} role="rowgroup" data-group={g.key}>
@@ -746,7 +816,7 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
                     <div className="rk-fgh" role="row">
                       <div
                         role="cell"
-                        aria-colspan={visCols.length + 2}
+                        aria-colspan={shownCols.length + 2}
                         style={{ position: 'sticky', left: 0, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 10px', padding: '8px 12px', width: 'max-content', maxWidth: '100vw' }}
                       >
                         <span className="rk-fdot" data-c={g.row?.kind === 'fleet' ? g.row.color : undefined} />
@@ -769,8 +839,8 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
                       </div>
                     </div>
                   )}
-                  {g.rows.map((n) => {
-                    const fls = fleetsOfNode(n.name, fleetRows)
+                  {rows.map((n) => {
+                    const fls = fleetsOfNode(n.name)
                     const own = n.problems.filter((x) => !x.pods)
                     const errs = own.filter((x) => x.severity === 'error').length
                     const warns = own.length - errs
@@ -804,7 +874,7 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
                           ))}
                           <span className="rk-mxfn">{fls.length ? fls.map((f) => f.name).join(', ') : '—'}</span>
                         </span>
-                        {visCols.map((c) =>
+                        {shownCols.map((c) =>
                           mxHas(n, c) ? (
                             <span key={c.id} className="rk-contents" role="cell">
                               <button
@@ -831,6 +901,7 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
               )
             })}
           </div>
+          <PagedFoot label="Nodes against labels and taints" list={paged} />
           {emptyText && <p style={{ margin: 0, padding: '18px 16px', fontSize: 12.5, color: 'var(--fg3)' }}>{emptyText}</p>}
         </div>
 
@@ -911,8 +982,13 @@ export function FleetsTab({ cluster, now, onToast, route, me }: Props) {
             await removeFleet(f)
             setEditor(null)
           }}
+          onCopy={(f) => {
+            setEditor(null)
+            setCopying({ fleet: f, from: route.cluster })
+          }}
         />
       )}
+      {copying && admin && <FleetCopy fleet={copying.fleet} from={copying.from} onClose={() => setCopying(null)} onToast={onToast} />}
     </>
   )
 }

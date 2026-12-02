@@ -20,6 +20,7 @@ import {
   type RunBrief,
 } from '../../api/jobs'
 import { hideAmounts, useShowCosts } from '../../lib/costs'
+import { Loading } from '../Loading'
 import { clockInBrowser, fmtTs } from '../../lib/format'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { navigate, type Route, aiHref } from '../../lib/router'
@@ -34,9 +35,12 @@ import { Select } from '../Select'
 import { jobHref, pathId, runHref, scheduleHref } from './jobsRoute'
 import { PRIORITIES, PRIORITY } from './parts'
 import { RunDetail } from './RunDetail'
-import { SaidCell, saidText, setupEffort, setupModel } from './modelEffort'
+import { SaidCell, saidText, setupEffort, setupEffortRank, setupModel } from './modelEffort'
 import { runSummary, StatusPill } from './RunsTab'
 import { useUnsaved } from '../../lib/unsaved'
+import { keepPage, usePagedRows } from '../../lib/usePager'
+import { PagedFoot } from '../Paged'
+import { readAllPages } from '../../api/paging'
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -168,8 +172,11 @@ export function JobsTab({ route, onToast }: { route: Route; onToast?: (msg: stri
   const names = useMemo(() => new Map((view?.clusters ?? []).map((c) => [c.id, c.name])), [view])
   const [now] = useState(() => Date.now())
   const rows = useMemo(() => view?.jobs ?? [], [view])
-  const columns = useMemo(() => jobColumns(costs, names, new Map(rows.map((j, i) => [j.id, i]))), [costs, names, rows])
+  const admin = !!view?.admin
+  const columns = useMemo(() => jobColumns(costs, names, new Map(rows.map((j, i) => [j.id, i])), admin), [costs, names, rows, admin])
   const table = useTable<Job>({ id: 'aiops-jobs', columns, rows, terms: jobTerms, now, defaultSort: { col: 'job', dir: 'asc' } })
+  // A page at a time; opening a job and closing it keep the page (owner-31).
+  const paged = usePagedRows(table.shown, { filters: `${table.sort.col}:${table.sort.dir}`, selected: open || null, rowKey: (j) => j.id })
   const job = view?.jobs.find((j) => j.id === open)
   return (
     <section className="rk-card" style={{ padding: '20px 24px 24px', display: 'flex', flexDirection: 'column', gap: 16 }} aria-labelledby="jobs-h" data-testid="jobs-tab">
@@ -191,7 +198,7 @@ export function JobsTab({ route, onToast }: { route: Route; onToast?: (msg: stri
           {error}
         </p>
       )}
-      {!view && !error && <p className="rk-fhint">Loading…</p>}
+      {!view && !error && <Loading />}
       {view && (
         <>
           {/* Columns and Export above the table they act on, as every table's (CF-66). */}
@@ -204,13 +211,13 @@ export function JobsTab({ route, onToast }: { route: Route; onToast?: (msg: stri
               <thead>
                 <tr>
                   {table.cols.map((c) => (
-                    <SortTh key={c.id} col={c.id} label={c.label} sort={table.sort} onSort={table.onSort} />
+                    <SortTh key={c.id} col={c.id} label={c.label} hint={c.hint} sort={table.sort} onSort={table.onSort} />
                   ))}
                 </tr>
               </thead>
               <tbody>
-                {table.shown.map((j) => (
-                  <tr key={j.id} style={{ background: j.id === open ? 'var(--accent-weak)' : undefined, cursor: 'pointer' }} onClick={() => navigate(jobHref(j.id))} data-testid="job-row" data-job={j.id}>
+                {paged.rows.map((j) => (
+                  <tr key={j.id} style={{ background: j.id === open ? 'var(--accent-weak)' : undefined, cursor: 'pointer' }} onClick={() => navigate(keepPage(jobHref(j.id)))} data-testid="job-row" data-job={j.id}>
                     {table.cols.map((c) => (
                       <td key={c.id} style={td}>
                         {c.cell(j, now)}
@@ -221,6 +228,7 @@ export function JobsTab({ route, onToast }: { route: Route; onToast?: (msg: stri
               </tbody>
             </table>
           </div>
+          <PagedFoot label="Jobs" list={paged} />
         </>
       )}
       {open && view && (
@@ -229,8 +237,8 @@ export function JobsTab({ route, onToast }: { route: Route; onToast?: (msg: stri
           kicker={job ? `${job.agentName ?? 'No agent'} · job` : 'Job'}
           title={job?.label ?? open}
           facts={job ? <span data-testid="job-drawer-state">{stateLine(job)}</span> : undefined}
-          footer={job && view.mayEdit ? <JobActions key={job.id} job={job} onSaved={saved} onToast={onToast} /> : undefined}
-          onClose={() => navigate(scheduleHref)}
+          footer={job && view.mayEdit ? <JobActions key={job.id} job={job} admin={view.admin} onSaved={saved} onToast={onToast} /> : undefined}
+          onClose={() => navigate(keepPage(scheduleHref))}
           width={820}
           copy={false}
           testId="job-drawer"
@@ -265,7 +273,7 @@ function lastText(j: Job): string {
  * the job's agent's as set now (the owner, November 23), from the jobs'
  * list, so a person who may not open Administration › AI sees them too.
  */
-export function jobColumns(costs: boolean, names: Map<string, string>, order: Map<string, number>): ColumnDef<Job>[] {
+export function jobColumns(costs: boolean, names: Map<string, string>, order: Map<string, number>, admin = false): ColumnDef<Job>[] {
   const cols: ColumnDef<Job>[] = [
     {
       id: 'job',
@@ -287,14 +295,23 @@ export function jobColumns(costs: boolean, names: Map<string, string>, order: Ma
           )}
           <br />
           <span style={{ color: 'var(--fg2)', fontSize: 12 }}>
-            {j.external ? `Set in ${j.where ?? 'Administration'}${j.external.detail ? ` · ${j.external.detail}` : ''}` : `${j.agentName ? '' : 'No agent · '}${clustersText(j, names)}`}
+            {j.external ? `${j.setsSchedule ? 'Its bucket set' : 'Set'} in ${j.where ?? 'Administration'}${j.external.detail ? ` · ${j.external.detail}` : ''}` : `${j.agentName ? '' : 'No agent · '}${clustersText(j, names)}`}
           </span>
+          {j.agentNote && !j.agentOff && (
+            <span className="rk-t" style={{ display: 'block', fontSize: 12, color: 'var(--fg2)' }} data-testid="job-agent-note">
+              {sentence(j.agentNote)}
+            </span>
+          )}
           {j.agentOff && (
             <span className="rk-t" data-tone="warn" style={{ display: 'block', fontSize: 12 }} data-testid="job-agent-off">
-              {sentence(j.agentOff)}:{' '}
-              <a className="rk-link" href={agentHref(j)} onClick={(e) => e.stopPropagation()}>
-                turn it on
-              </a>
+              {sentence(j.agentOff)}: {/* Only a SuperAdmin turns an agent on: a SuperViewer is told who does (web-components-cut-10). */}
+              {admin ? (
+                <a className="rk-link" href={agentHref(j)} onClick={(e) => e.stopPropagation()}>
+                  turn it on
+                </a>
+              ) : (
+                'a SuperAdmin turns it on in Administration › AI › Agents'
+              )}
             </span>
           )}
         </>
@@ -324,7 +341,8 @@ export function jobColumns(costs: boolean, names: Map<string, string>, order: Ma
       hint: "Its agent's effort as set now: Default, a level, or Auto with its floor",
       width: '',
       min: 90,
-      sortValue: (j) => setupEffort(j.setup).text.replace('—', ''),
+      // By level, not as text (web-api-cut-2).
+      sortValue: (j) => setupEffortRank(j.setup),
       cell: (j) => <SaidCell said={setupEffort(j.setup)} testId="job-effort" />,
       export: (j) => [{ head: 'Effort', cell: saidText(setupEffort(j.setup)) }],
     },
@@ -459,7 +477,7 @@ function stateLine(j: Job): string {
  * person starts by hand on the right, Run now and, for a Wiki sync,
  * Rebuild now… (KN-29). Always in view while the settings or runs scroll.
  */
-function JobActions({ job, onSaved, onToast }: { job: Job; onSaved: (j: Job) => void; onToast?: (msg: string) => void }) {
+function JobActions({ job, admin, onSaved, onToast }: { job: Job; admin: boolean; onSaved: (j: Job) => void; onToast?: (msg: string) => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [rebuilding, setRebuilding] = useState(false)
@@ -492,11 +510,29 @@ function JobActions({ job, onSaved, onToast }: { job: Job; onSaved: (j: Job) => 
       setRebuilding(false)
       if (r.id) onSaved({ ...job, running: true, last: r })
     })
+  // What starts such a job is a SuperAdmin's; the server checks it too (owner-44).
+  const mayStart = !job.superAdmin || admin
   return (
     <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, width: '100%' }} data-testid="job-actions">
-      <button className="rk-btn" disabled={busy || (!!job.external && !job.external.ready)} onClick={() => void setOn(!job.on)} data-testid="job-toggle">
+      <button
+        className="rk-btn"
+        disabled={busy || (!!job.external && (!admin || !job.external.ready)) || (!job.on && !mayStart)}
+        title={job.external && !admin ? `Only a SuperAdmin pauses and resumes ${job.label}.` : undefined}
+        onClick={() => void setOn(!job.on)}
+        data-testid="job-toggle"
+      >
         {job.on ? 'Pause' : job.external ? 'Resume' : 'Turn on'}
       </button>
+      {job.external && !admin && (
+        <span className="rk-fhint" data-testid="job-toggle-why">
+          Only a SuperAdmin pauses and resumes it.
+        </span>
+      )}
+      {!mayStart && (
+        <span className="rk-fhint" data-testid="job-start-why">
+          Only a SuperAdmin turns it on or runs it; you may pause it.
+        </span>
+      )}
       {error && (
         <span className="rk-t" data-tone="err" style={{ fontSize: 12.5 }} data-testid="job-action-error">
           {error}
@@ -504,17 +540,27 @@ function JobActions({ job, onSaved, onToast }: { job: Job; onSaved: (j: Job) => 
       )}
       <span style={{ flex: '1 1 auto' }} />
       {job.manual && (
-        <button className="rk-btn" disabled={busy || job.running} onClick={() => void runNow()} data-testid="job-run-now">
+        <button className="rk-btn" disabled={busy || job.running || !mayStart} onClick={() => void runNow()} data-testid="job-run-now">
           Run now
         </button>
       )}
       {job.manual && job.rebuild && (
-        <button className="rk-btn" disabled={busy || job.running} onClick={() => setRebuilding(true)} title="Gives Mycroft every item again, unchanged ones too, and redrafts the pages from all of them" data-testid="job-rebuild-now">
+        <button
+          className="rk-btn"
+          disabled={busy || job.running || !mayStart}
+          onClick={() => {
+            setError('')
+            setRebuilding(true)
+          }}
+          title="Gives Mycroft every item again, unchanged ones too, and redrafts the pages from all of them"
+          data-testid="job-rebuild-now"
+        >
           Rebuild now…
         </button>
       )}
       {rebuilding && (
-        <ConfirmDialog title={`Rebuild ${job.label}?`} confirm="Rebuild now" busy={busy} onCancel={() => setRebuilding(false)} onConfirm={() => void rebuildNow()}>
+        // A refusal is said in the dialog, which stays open over the footer (web-components#10).
+        <ConfirmDialog title={`Rebuild ${job.label}?`} confirm="Rebuild now" busy={busy} error={error} onCancel={() => setRebuilding(false)} onConfirm={() => void rebuildNow()}>
           <p style={{ margin: 0 }} data-testid="job-rebuild-text">
             Mycroft gets every item of this source again, unchanged ones too, and redrafts the pages from them. Nothing is deleted; the drafts wait for review in AIOps › Inbox. It costs as much as reading the source the first time.
           </p>
@@ -533,6 +579,8 @@ function JobPanel({ job, view, onSaved, onRemoved, onAdded, onToast }: { job: Jo
   const [draft, setDraft] = useState<Draft>(() => draftOf(job, zone))
   const costs = useShowCosts()
   const may = view.mayEdit
+  // When and on what it runs: a SuperAdmin's, for a job like Node facts (owner-44).
+  const maySet = may && (!job.superAdmin || view.admin)
   const changed = JSON.stringify(draft) !== JSON.stringify(draftOf(job, zone))
   useUnsaved(changed, 'the job drawer')
   const act = async (what: string, f: () => Promise<unknown>) => {
@@ -567,12 +615,21 @@ function JobPanel({ job, view, onSaved, onRemoved, onAdded, onToast }: { job: Jo
   const toggleEvent = (e: JobEvent, on: boolean) => set({ events: on ? [e] : draft.events.filter((x) => x !== e) })
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-testid="job-panel">
+      {job.agentNote && !job.agentOff && (
+        <p className="rk-callout" style={{ margin: 0, fontSize: 12.5 }} data-testid="job-agent-note-callout">
+          {sentence(job.agentNote)}
+        </p>
+      )}
       {job.agentOff && (
         <p className="rk-callout" data-tone="warn" style={{ margin: 0, fontSize: 12.5 }} data-testid="job-agent-off-callout">
-          {sentence(job.agentOff)}: Run now is refused, and {job.on ? 'its runs fail' : 'its runs would fail once it is on'}, until it is turned on in{' '}
-          <a className="rk-link" href={agentHref(job)}>
-            Administration › AI › Agents › {job.agentName ?? job.agent}
-          </a>
+          {sentence(job.agentOff)}: Run now is refused, and {job.on ? 'its runs fail' : 'its runs would fail once it is on'}, until {view.admin ? 'it is turned on in ' : 'a SuperAdmin turns it on in '}
+          {view.admin ? (
+            <a className="rk-link" href={agentHref(job)}>
+              Administration › AI › Agents › {job.agentName ?? job.agent}
+            </a>
+          ) : (
+            `Administration › AI › Agents › ${job.agentName ?? job.agent}`
+          )}
           .
         </p>
       )}
@@ -615,7 +672,8 @@ function JobPanel({ job, view, onSaved, onRemoved, onAdded, onToast }: { job: Jo
         </span>
       )}
       {job.external ? (
-        <ExternalPanel job={job} />
+        // Keyed by the schedule kept, so a schedule saved here or elsewhere starts the form afresh.
+        <ExternalPanel key={JSON.stringify(job.external.spec ?? null)} job={job} admin={view.admin} onSaved={onSaved} onToast={onToast} />
       ) : tab === 'history' ? (
         <JobHistory job={job} onToast={onToast} />
       ) : (
@@ -627,14 +685,19 @@ function JobPanel({ job, view, onSaved, onRemoved, onAdded, onToast }: { job: Jo
               <input value={draft.name} onChange={(e) => set({ name: e.target.value })} maxLength={80} placeholder={kind?.label ?? job.label} data-testid="job-name" />
             </span>
           </label>
+          {may && !maySet && (
+            <span className="rk-fhint" data-testid="job-set-why">
+              Only a SuperAdmin sets when {job.label} runs and on which clusters.
+            </span>
+          )}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <span style={label}>Starts</span>
             {job.schedulable && (
               <>
                 <label className="rk-tcheck" style={{ color: 'var(--fg)' }}>
-                  <input type="checkbox" checked={draft.scheduled} onChange={(e) => set({ scheduled: e.target.checked })} data-testid="job-scheduled" /> On a schedule
+                  <input type="checkbox" checked={draft.scheduled} disabled={!maySet} onChange={(e) => set({ scheduled: e.target.checked })} data-testid="job-scheduled" /> On a schedule
                 </label>
-                {draft.scheduled && <SchedulePicker value={draft.schedule} onChange={(s) => set({ schedule: s })} describe={describeJobSchedule} defaultZone={zone} disabled={!may} testId="job-sched" />}
+                {draft.scheduled && <SchedulePicker value={draft.schedule} onChange={(s) => set({ schedule: s })} describe={describeJobSchedule} defaultZone={zone} disabled={!maySet} testId="job-sched" />}
               </>
             )}
             {(job.events ?? []).map((e) => (
@@ -662,10 +725,10 @@ function JobPanel({ job, view, onSaved, onRemoved, onAdded, onToast }: { job: Jo
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               <span style={label}>Clusters</span>
               <label className="rk-tcheck" style={{ color: 'var(--fg)' }}>
-                <input type="radio" name="job-clusters" checked={draft.allClusters} onChange={() => set({ allClusters: true })} data-testid="job-all-clusters" /> All clusters
+                <input type="radio" name="job-clusters" checked={draft.allClusters} disabled={!maySet} onChange={() => set({ allClusters: true })} data-testid="job-all-clusters" /> All clusters
               </label>
               <label className="rk-tcheck" style={{ color: 'var(--fg)' }}>
-                <input type="radio" name="job-clusters" checked={!draft.allClusters} onChange={() => set({ allClusters: false })} data-testid="job-some-clusters" /> These clusters:
+                <input type="radio" name="job-clusters" checked={!draft.allClusters} disabled={!maySet} onChange={() => set({ allClusters: false })} data-testid="job-some-clusters" /> These clusters:
               </label>
               {!draft.allClusters && (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, paddingLeft: 22, fontSize: 12.5 }}>
@@ -674,6 +737,7 @@ function JobPanel({ job, view, onSaved, onRemoved, onAdded, onToast }: { job: Jo
                       <input
                         type="checkbox"
                         checked={draft.clusters.includes(c.id)}
+                        disabled={!maySet}
                         onChange={(e) => set({ clusters: e.target.checked ? [...draft.clusters, c.id] : draft.clusters.filter((x) => x !== c.id) })}
                         data-testid={`job-cluster-${c.id}`}
                       />
@@ -684,25 +748,30 @@ function JobPanel({ job, view, onSaved, onRemoved, onAdded, onToast }: { job: Jo
               )}
             </div>
           )}
-          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-            {(
-              [
-                ['runUSD', 'Budget per run (US$)'],
-                ['dayUSD', 'Budget per day (US$)'],
-              ] as const
-            ).map(([k, l]) => (
-              <label key={k} style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--fg2)' }}>
-                {l}
-                <span className="rk-field" style={{ width: 150 }}>
-                  <input type="number" min={0} step={0.5} placeholder="None" value={draft[k]} onChange={(e) => set({ [k]: e.target.value } as Partial<Draft>)} data-testid={`job-${k}`} />
-                </span>
-              </label>
-            ))}
-          </div>
-          <span className="rk-fhint">
-            A job stops when either is spent, and says so.{costs ? ` Today it has spent ${usd(job.spentToday)}.` : ''} The agent's own caps and the total and provider limits in Administration › AI › Limits hold too.
-          </span>
-          {draft.minPriority !== null && (
+          {/* A job no agent does spends nothing and makes no findings: no budget, no lowest priority (owner-44). */}
+          {!job.noAI && (
+            <>
+              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                {(
+                  [
+                    ['runUSD', 'Budget per run (US$)'],
+                    ['dayUSD', 'Budget per day (US$)'],
+                  ] as const
+                ).map(([k, l]) => (
+                  <label key={k} style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--fg2)' }}>
+                    {l}
+                    <span className="rk-field" style={{ width: 150 }}>
+                      <input type="number" min={0} step={0.5} placeholder="None" value={draft[k]} onChange={(e) => set({ [k]: e.target.value } as Partial<Draft>)} data-testid={`job-${k}`} />
+                    </span>
+                  </label>
+                ))}
+              </div>
+              <span className="rk-fhint">
+                A job stops when either is spent, and says so.{costs ? ` Today it has spent ${usd(job.spentToday)}.` : ''} The agent's own caps and the total and provider limits in Administration › AI › Limits hold too.
+              </span>
+            </>
+          )}
+          {draft.minPriority !== null && !job.noAI && (
             // --- A job's lowest priority (Phase 12, wave 6c, CF-33) ---
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--fg2)' }} data-testid="job-min-priority-field">
               Lowest priority
@@ -719,11 +788,11 @@ function JobPanel({ job, view, onSaved, onRemoved, onAdded, onToast }: { job: Jo
             </div>
           )}
           <label className="rk-tcheck" style={{ color: 'var(--fg)' }}>
-            <input type="checkbox" checked={draft.skipOverlap} onChange={(e) => set({ skipOverlap: e.target.checked })} data-testid="job-skip" /> Skip a run while the last one is still going
+            <input type="checkbox" checked={draft.skipOverlap} disabled={!maySet} onChange={(e) => set({ skipOverlap: e.target.checked })} data-testid="job-skip" /> Skip a run while the last one is still going
           </label>
           {job.schedulable && (
             <label className="rk-tcheck" style={{ color: 'var(--fg)' }}>
-              <input type="checkbox" checked={draft.catchUp} onChange={(e) => set({ catchUp: e.target.checked })} data-testid="job-catch-up" /> Run once after a restart if missed within the last hour
+              <input type="checkbox" checked={draft.catchUp} disabled={!maySet} onChange={(e) => set({ catchUp: e.target.checked })} data-testid="job-catch-up" /> Run once after a restart if missed within the last hour
             </label>
           )}
           {may && (
@@ -790,7 +859,7 @@ function Definition({ job, draft, set, may }: { job: Job; draft: Draft; set: (p:
           </>
         )}
       </dl>
-      {builtin === undefined ? (
+      {job.noAI ? null : builtin === undefined ? (
         <span className="rk-fhint">It sends no instructions of its own to change.</span>
       ) : (
         <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--fg2)' }}>
@@ -825,12 +894,38 @@ function Definition({ job, draft, set, may }: { job: Job; draft: Draft; set: (p:
   )
 }
 
-/** The backups to S3: shown here, set in Administration › Backup. */
-function ExternalPanel({ job }: { job: Job }) {
+/**
+ * The backups to S3: run now, paused and resumed here, and since 0.14.0
+ * given their schedule here too, by a SuperAdmin as on Administration ›
+ * Backup before (owner-2), with the same picker as every job; their
+ * bucket, credentials, retention and encryption are set there. The
+ * schedule stays in the backups' settings (ADR-81).
+ */
+function ExternalPanel({ job, admin, onSaved, onToast }: { job: Job; admin: boolean; onSaved: (j: Job) => void; onToast?: (msg: string) => void }) {
   const x = job.external!
+  const kept: Schedule = x.spec ?? job.when.schedule ?? { kind: 'daily', at: '03:00', timeZone: 'UTC' }
+  const [draft, setDraft] = useState<Schedule>(kept)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const sets = !!job.setsSchedule && x.ready
+  const may = sets && admin
+  const changed = may && JSON.stringify(draft) !== JSON.stringify(kept)
+  useUnsaved(changed, 'the backup schedule')
+  const save = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      onSaved(await updateJob(job.id, { when: { schedule: draft } }))
+      onToast?.(`${job.label}: its schedule is saved.`)
+    } catch (e) {
+      setError(errorText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }} data-testid="job-external">
-      <span>
+      <span data-testid="job-external-when">
         {x.when ?? job.whenText}
         {x.next ? ` · next ${fmtTs(x.next)}` : ''}
       </span>
@@ -840,12 +935,36 @@ function ExternalPanel({ job }: { job: Job }) {
         </span>
       )}
       <span style={{ color: x.lastAt && !x.lastOk ? 'var(--err)' : 'var(--fg2)' }}>{x.lastAt ? `Last: ${fmtTs(x.lastAt)} · ${x.last ?? ''}` : 'Not run yet.'}</span>
+      {sets && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }} data-testid="job-backup-schedule">
+          <span style={label}>Schedule</span>
+          <SchedulePicker value={draft} onChange={setDraft} describe={(s) => describeJobSchedule(s, job.id)} defaultZone="UTC" disabled={!may || busy} testId="job-backup-sched" />
+          <span className="rk-fhint">Runs on the leading replica. A time missed while the console was down runs once within the hour, else waits. Pause stops it; Resume starts it again.</span>
+          {may ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <button className="rk-btn" data-primary="true" disabled={!changed || busy} onClick={() => void save()} data-testid="job-backup-sched-save">
+                Save schedule
+              </button>
+              <span style={{ color: 'var(--fg2)', fontSize: 12.5 }}>{changed ? 'Not saved yet.' : 'No changes.'}</span>
+            </div>
+          ) : (
+            <span className="rk-fhint" data-testid="job-backup-sched-readonly">
+              Only a SuperAdmin sets the backups’ schedule.
+            </span>
+          )}
+          {error && (
+            <p className="rk-t" data-tone="err" style={{ margin: 0 }} data-testid="job-backup-sched-error">
+              {error}
+            </p>
+          )}
+        </div>
+      )}
       <span>
-        Its bucket, schedule, retention and encryption are set in{' '}
+        Its bucket, {job.setsSchedule ? '' : 'schedule, '}credentials, retention and encryption are set in{' '}
         <a className="rk-link" href={job.link ?? '#/admin/backup'}>
           {job.where ?? 'Administration › Backup'}
         </a>
-        ; here it runs now or pauses.
+        {job.setsSchedule ? '; here it runs now, pauses and takes its schedule.' : '; here it runs now or pauses.'}
       </span>
     </div>
   )
@@ -858,18 +977,28 @@ function JobHistory({ job, onToast }: { job: Job; onToast?: (msg: string) => voi
   const [error, setError] = useState('')
   const [open, setOpen] = useState('')
   useEffect(() => {
-    fetchJobRuns(job.id, 30).then(
-      (r) => setRuns(r.runs ?? []),
+    // Every run kept, in the server's pages, not the newest 30 (owner-31).
+    readAllPages(
+      (offset) => fetchJobRuns(job.id, 500, offset),
+      (r) => r.runs,
+    ).then(
+      (r) => setRuns(r.rows),
       (e: unknown) => setError(errorText(e)),
     )
   }, [job.id, job.last?.id])
+  const paged = usePagedRows(runs ?? [], { pageKeys: null, filters: job.id })
   if (error)
     return (
       <p className="rk-t" data-tone="err">
         {error}
       </p>
     )
-  if (!runs) return <p className="rk-fhint">Loading…</p>
+  if (!runs)
+    return (
+      <p className="rk-fhint">
+        <Loading>Loading…</Loading>
+      </p>
+    )
   if (!runs.length)
     return (
       <p className="rk-fhint" data-testid="job-history-empty">
@@ -878,7 +1007,7 @@ function JobHistory({ job, onToast }: { job: Job; onToast?: (msg: string) => voi
     )
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }} data-testid="job-history">
-      {runs.map((r) => (
+      {paged.rows.map((r) => (
         <div key={r.id} style={{ borderBottom: '1px solid var(--line)', paddingBottom: 6 }}>
           <button
             className="rk-btn"
@@ -904,6 +1033,7 @@ function JobHistory({ job, onToast }: { job: Job; onToast?: (msg: string) => voi
           )}
         </div>
       ))}
+      <PagedFoot label="Runs of the job" list={paged} />
     </div>
   )
 }

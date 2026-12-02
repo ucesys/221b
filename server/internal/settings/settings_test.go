@@ -6,18 +6,13 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	"k8s.io/client-go/rest"
-
 	"github.com/ucesys/221b/server/internal/acks"
 	"github.com/ucesys/221b/server/internal/fleets"
-	"github.com/ucesys/221b/server/internal/kube"
 	"github.com/ucesys/221b/server/internal/settings"
-	"github.com/ucesys/221b/server/internal/sim"
 )
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -142,91 +137,6 @@ func TestReloadDoesNotUndoAChangeSavedWhileItRead(t *testing.T) {
 	}
 	if got := svc.Current().RefreshSeconds; got != 30 {
 		t.Fatalf("the change was undone: refresh %d", got)
-	}
-}
-
-// The ConfigMap storage reads and patches one key through the API server,
-// here the simulator's.
-func TestConfigMapStorage(t *testing.T) {
-	s := sim.New(sim.Options{Nodes: 1, Pods: 1, SettingsConfigMap: "consoles/k8s-console-221b"})
-	srv := httptest.NewServer(s)
-	defer srv.Close()
-	ctx := context.Background()
-
-	cm, err := kube.NewConfigMapStorage(&rest.Config{Host: srv.URL}, "consoles/k8s-console-221b")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cm.Kind() != "configmap" || cm.Ref() != "consoles/k8s-console-221b" {
-		t.Fatalf("kind %q ref %q", cm.Kind(), cm.Ref())
-	}
-	_, v0, err := cm.Load(ctx)
-	if !errors.Is(err, settings.ErrNotFound) || v0 == "" {
-		t.Fatalf("empty ConfigMap: version %q %v", v0, err)
-	}
-	if _, err := cm.Save(ctx, []byte(`{"refreshSeconds":30}`), v0); err != nil {
-		t.Fatal(err)
-	}
-	b, v1, err := cm.Load(ctx)
-	if err != nil || string(b) != `{"refreshSeconds":30}` || v1 == v0 {
-		t.Fatalf("loaded %q at %q %v", b, v1, err)
-	}
-	// A save based on what was read before another one is refused (P7-02).
-	if _, err := cm.Save(ctx, []byte(`{"refreshSeconds":40}`), v0); !errors.Is(err, settings.ErrConflict) {
-		t.Fatalf("a stale save: %v", err)
-	}
-	if b, _, _ := cm.Load(ctx); string(b) != `{"refreshSeconds":30}` {
-		t.Fatalf("a stale save changed the ConfigMap: %q", b)
-	}
-
-	missing, _ := kube.NewConfigMapStorage(&rest.Config{Host: srv.URL}, "consoles/absent")
-	if _, _, err := missing.Load(ctx); !errors.Is(err, settings.ErrNotFound) {
-		t.Fatalf("absent ConfigMap on load: %v", err)
-	}
-	if _, err := missing.Save(ctx, []byte(`{}`), ""); err == nil || err.Error() != "the settings ConfigMap consoles/absent does not exist; the chart creates it" {
-		t.Fatalf("absent ConfigMap on save: %v", err)
-	}
-
-	// And through the service: saved settings load, changes are written.
-	svc := settings.NewService(ctx, cm, settings.Default, quiet, nil)
-	if svc.Current().RefreshSeconds != 30 || svc.Current().Storage != "configmap" {
-		t.Fatalf("loaded %+v", svc.Current())
-	}
-	if _, err := svc.Update(ctx, settings.Settings{RefreshSeconds: 60}); err != nil {
-		t.Fatal(err)
-	}
-	if b, _, _ := cm.Load(ctx); string(b) != `{"version":1,"refreshSeconds":60}` {
-		t.Fatalf("ConfigMap holds %q", b)
-	}
-
-	// Another key (Sherlock's spend) goes in a key of its own, leaving the
-	// settings as they were.
-	if _, err := cm.SaveKey(ctx, "sherlock-spend.json", []byte(`{"day":"2026-10-15"}`), ""); err != nil {
-		t.Fatal(err)
-	}
-	if b, _, _ := cm.Load(ctx); string(b) != `{"version":1,"refreshSeconds":60}` {
-		t.Fatalf("another key changed the settings: %q", b)
-	}
-	if b, _, err := cm.LoadKey(ctx, "sherlock-spend.json"); err != nil || string(b) != `{"day":"2026-10-15"}` {
-		t.Fatalf("read back %q %v", b, err)
-	}
-	// The service, which read before that save, still saves: it reads again.
-	if _, err := svc.Update(ctx, settings.Settings{RefreshSeconds: 45}); err != nil {
-		t.Fatal(err)
-	}
-	if b, _, _ := cm.LoadKey(ctx, "sherlock-spend.json"); string(b) != `{"day":"2026-10-15"}` {
-		t.Fatalf("the settings changed another key: %q", b)
-	}
-
-	// Without the API server, saving fails with a message, not a hang.
-	srv.Close()
-	down := settings.NewService(ctx, cm, settings.Default, quiet, nil)
-	tctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	if _, err := down.Update(tctx, settings.Settings{RefreshSeconds: 10}); err == nil {
-		t.Fatal("saving without the API server worked")
-	} else if down.Current().RefreshSeconds != settings.Default.RefreshSeconds {
-		t.Fatalf("a failed save changed the settings: %+v", down.Current())
 	}
 }
 
@@ -501,5 +411,40 @@ func TestARenamedNodeKeepsItsPlaceInTheLists(t *testing.T) {
 	}
 	if strings.Join(in[0].Nodes, ",") != "n1,10.0.0.5" {
 		t.Fatal("the rename changed the fleets it was given")
+	}
+}
+
+// 0.13.2's switch, whether its dialog asked to star 221B on GitHub
+// (CU-21), is no setting since 0.14.0: kept as it was stored, for a
+// rollback to 0.13.2, never written whatever a save is given, and left out
+// of what the browsers are sent.
+func TestThe0132StarSwitchIsKeptAsStoredCU21(t *testing.T) {
+	ctx := context.Background()
+	on := true
+	mem := &settings.Memory{}
+	if _, err := mem.Save(ctx, []byte(`{"version":1,"refreshSeconds":5,"starPrompt":false}`), ""); err != nil {
+		t.Fatal(err)
+	}
+	svc := settings.NewService(ctx, mem, settings.Default, quiet, nil)
+	st, err := svc.Update(ctx, settings.Settings{RefreshSeconds: 7, StarPrompt: &on})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.StarPrompt == nil || *st.StarPrompt || st.RefreshSeconds != 7 {
+		t.Fatalf("the switch was written: %+v", st.Settings)
+	}
+	if b, _, _ := mem.Load(ctx); !strings.Contains(string(b), `"starPrompt":false`) {
+		t.Fatalf("stored: %s", b)
+	}
+	if b, _ := json.Marshal(st); strings.Contains(string(b), "starPrompt") || !strings.Contains(string(b), `"showCosts":true`) {
+		t.Fatalf("the browsers are sent %s", b)
+	}
+	// A console that never stored it never writes it.
+	fresh := &settings.Memory{}
+	if _, err := settings.NewService(ctx, fresh, settings.Default, quiet, nil).Update(ctx, settings.Settings{RefreshSeconds: 7, StarPrompt: &on}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _, _ := fresh.Load(ctx); strings.Contains(string(b), "starPrompt") {
+		t.Fatalf("written: %s", b)
 	}
 }

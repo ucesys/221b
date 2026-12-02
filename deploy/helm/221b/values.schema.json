@@ -1,0 +1,252 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "221b chart values",
+  "description": "Checks what a template cannot see by itself: every switch of values.yaml is true or false, unquoted. A quoted \"false\" is a non-empty string, which a template reads as on (deploy review, finding 5). hack/check-chart.sh checks that every boolean of values.yaml is listed here.",
+  "properties": {
+    "replicas": {
+      "properties": {
+        "warmStandby": {
+          "type": "boolean"
+        }
+      }
+    },
+    "kubeletStats": {
+      "type": "boolean"
+    },
+    "auth": {
+      "properties": {
+        "ldap": {
+          "properties": {
+            "startTLS": {
+              "type": "boolean"
+            },
+            "groupSearch": {
+              "properties": {
+                "nested": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "ingress": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "tls": {
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "sherlock": {
+      "properties": {
+        "lockProvider": {
+          "type": "boolean"
+        },
+        "egress": {
+          "type": "boolean"
+        }
+      }
+    },
+    "secrets": {
+      "properties": {
+        "read": {
+          "type": "boolean"
+        },
+        "reveal": {
+          "type": "boolean"
+        }
+      }
+    },
+    "automation": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    },
+    "issues": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    },
+    "cases": {
+      "properties": {
+        "cleanStart": {
+          "properties": {
+            "dryRun": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "database": {
+      "properties": {
+        "allowModeChange": {
+          "type": "boolean"
+        },
+        "bundled": {
+          "properties": {
+            "ha": {
+              "type": "boolean"
+            },
+            "acknowledgeNoHA": {
+              "type": "boolean"
+            },
+            "podMonitor": {
+              "type": "boolean"
+            },
+            "backup": {
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "s3": {
+                  "properties": {
+                    "forcePathStyle": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            },
+            "restore": {
+              "properties": {
+                "fromBackup": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        },
+        "external": {
+          "properties": {
+            "allowInsecure": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "toolbox": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "shell": {
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "oneCommand": {
+              "type": "boolean"
+            },
+            "fileTransfer": {
+              "type": "boolean"
+            }
+          }
+        },
+        "portForward": {
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            }
+          }
+        },
+        "debugContainer": {
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "mountVolumes": {
+              "type": "boolean"
+            }
+          }
+        },
+        "debugPod": {
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            }
+          }
+        },
+        "nodeShell": {
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            }
+          }
+        },
+        "ssh": {
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "serviceAccount": {
+      "properties": {
+        "create": {
+          "type": "boolean"
+        }
+      }
+    },
+    "rbac": {
+      "properties": {
+        "create": {
+          "type": "boolean"
+        },
+        "roles": {
+          "properties": {
+            "admin": {
+              "properties": {
+                "exec": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "networkPolicy": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    },
+    "podSecurityContext": {
+      "properties": {
+        "runAsNonRoot": {
+          "type": "boolean"
+        }
+      }
+    },
+    "securityContext": {
+      "properties": {
+        "allowPrivilegeEscalation": {
+          "type": "boolean"
+        },
+        "readOnlyRootFilesystem": {
+          "type": "boolean"
+        },
+        "privileged": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

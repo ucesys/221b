@@ -7,6 +7,7 @@
 
 import type { BindingRow, Finding, FindingSeverity, RBACRule, RBACSource, RBACSubject, RoleRow, SARow } from '../api/types'
 import { nWord } from './format'
+import { dict } from './dict'
 
 export const AC_VERBS = ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete'] as const
 
@@ -73,6 +74,8 @@ function resourceMatches(rules: string[] | undefined, resource: string, sub?: st
 export function ruleCovers(r: RBACRule, q: Request): string[] | null {
   if (r.nonResourceURLs?.length && !r.resources?.length) return null
   if (!has(r.verbs, q.verb) || !has(r.apiGroups, q.group) || !resourceMatches(r.resources, q.resource, q.sub)) return null
+  // A create of the resource itself, or a deletecollection, carries no name when it is decided, so a rule limited to names allows neither (web-lib-cut-26).
+  if (r.resourceNames?.length && ((q.verb === 'create' && !q.sub) || q.verb === 'deletecollection')) return null
   return r.resourceNames ?? []
 }
 
@@ -291,9 +294,14 @@ export function whoAll(r: WhoRow): boolean {
 
 // ---------- identities and summaries ----------
 
-/** Kubernetes' own: system: users and groups, and kube-system ServiceAccounts only its defaults bind. */
+/**
+ * Kubernetes' own: system: users and groups, and kube-system ServiceAccounts,
+ * that only its defaults bind. A binding someone made for system:serviceaccounts,
+ * system:authenticated or another of them is not Kubernetes' own, so the
+ * identity shows, and counts in Who can (web-lib#4).
+ */
 export function isSystem(kind: IdentityKind, name: string, namespace: string | undefined, bindings: BindingRow[]): boolean {
-  if (kind !== 'ServiceAccount') return name.startsWith('system:')
+  if (kind !== 'ServiceAccount') return name.startsWith('system:') && bindings.every((b) => isDefault(b.source))
   if (namespace !== 'kube-system') return false
   return bindings.length > 0 && bindings.every((b) => isDefault(b.source))
 }
@@ -421,7 +429,7 @@ export function roleStatus(powers: string[]): { text: string; tone: string } | n
 }
 
 /** The purpose of Kubernetes' well-known roles. */
-const PURPOSE: Record<string, string> = {
+const PURPOSE = dict<string>({
   'cluster-admin': 'Every action on every object, in every namespace',
   admin: 'Everything in a namespace, including its roles and bindings, but not the namespace itself or its quotas',
   edit: 'Read and change most objects in a namespace, Secrets included; not roles or bindings',
@@ -435,7 +443,7 @@ const PURPOSE: Record<string, string> = {
   'system:kube-controller-manager': 'What the controller manager needs',
   'system:monitoring': 'Read the API server’s metrics and health endpoints',
   'system:auth-delegator': 'Check tokens and access with the API server, for aggregated API servers',
-}
+})
 
 export function purpose(r: Pick<RoleRow, 'name' | 'kind'>): string {
   if (r.kind === 'ClusterRole' && PURPOSE[r.name]) return PURPOSE[r.name]!
@@ -455,17 +463,31 @@ export function canText(n: number): string {
   return `${nWord(n, 'identity', 'identities')} can`
 }
 
+/**
+ * One shell word: bare when it holds only characters no shell treats
+ * specially, otherwise in single quotes. The names in these commands come
+ * from bindings anyone with RoleBinding rights writes (web-lib#2).
+ */
+export function shq(s: string): string {
+  return /^[A-Za-z0-9@%+=:,./_-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`
+}
+
 /** The command that checks an answer with the API server. */
 export function canICommand(id: Pick<Identity, 'kind' | 'name' | 'namespace'>, verb: string, res: string, ns: string, name?: string): string {
   const [resource, sub] = res.split('/')
-  const target = name ? `${resource}/${name}` : resource
-  const where = acResource(res).cluster ? '' : ns === '*' ? ' -A' : ` -n ${ns}`
-  return `kubectl auth can-i ${verb} ${target}${sub ? ` --subresource=${sub}` : ''}${where} ${asArgs(id)}`
+  const target = name ? `${resource}/${name}` : resource!
+  const where = acResource(res).cluster ? '' : ns === '*' ? ' -A' : ` -n ${shq(ns)}`
+  return `kubectl auth can-i ${shq(verb)} ${shq(target)}${sub ? ` ${shq(`--subresource=${sub}`)}` : ''}${where} ${asArgs(id)}`
 }
 
-/** --as for a person or ServiceAccount; a made-up person in the group for a group. */
+/** The command that lists what an identity may do; scope is used only when it is one of the cluster's namespaces. */
+export function canIListCommand(id: Pick<Identity, 'kind' | 'name' | 'namespace'>, scope: string, namespaces: readonly string[]): string {
+  return `kubectl auth can-i --list ${asArgs(id)}${scope !== '*' && namespaces.includes(scope) ? ` -n ${shq(scope)}` : ''}`
+}
+
+/** --as for a person or ServiceAccount; a made-up person in the group for a group. Each part is quoted for the shell. */
 export function asArgs(id: Pick<Identity, 'kind' | 'name' | 'namespace'>): string {
-  if (id.kind === 'ServiceAccount') return `--as=system:serviceaccount:${id.namespace}:${id.name}`
-  if (id.kind === 'User') return `--as=${id.name}`
-  return `--as=probe --as-group=${id.name}`
+  if (id.kind === 'ServiceAccount') return shq(`--as=system:serviceaccount:${id.namespace}:${id.name}`)
+  if (id.kind === 'User') return shq(`--as=${id.name}`)
+  return `--as=probe ${shq(`--as-group=${id.name}`)}`
 }

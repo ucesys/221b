@@ -198,8 +198,17 @@ func TestCredentialsInTheDatabase(t *testing.T) {
 // name another has is refused with why, and changes nothing; the count is
 // held to its bound; an id kept already is refused.
 func TestTheRepositoryChangesOneCredentialAtATime(t *testing.T) {
-	for name, repo := range map[string]Repo{"memory": NewMemoryRepo(), "database": NewPGRepo(dbtest.Open(t))} {
-		t.Run(name, func(t *testing.T) {
+	// Each repository is made in its subtest: the database's skips its
+	// own when there is no database, not the memory's (credentials-cut-6).
+	for _, tc := range []struct {
+		name string
+		open func(*testing.T) Repo
+	}{
+		{"memory", func(*testing.T) Repo { return NewMemoryRepo() }},
+		{"database", func(t *testing.T) Repo { return NewPGRepo(dbtest.Open(t)) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := tc.open(t)
 			for i, n := range []string{"one", "two"} {
 				if err := repo.Add(ctx, Credential{ID: fmt.Sprint("cr-", i), Name: n, Kind: KindToken, Endpoint: "https://example.com"}, 2); err != nil {
 					t.Fatal(err)
@@ -399,175 +408,6 @@ type failingSecret struct{ *MemorySecret }
 
 func (failingSecret) LoadKey(context.Context, string) ([]byte, string, bool, error) {
 	return nil, "", false, errors.New("the API server is away")
-}
-
-// The list is copied out of the Secret once (DB-61): a row with only its
-// id is filled, the Secret then keeps its secrets and no list, a copy
-// that fails leaves the list where it was, and a list a console from
-// before the move writes later is removed and not read.
-func TestTheListIsCopiedOutOfTheSecretOnce(t *testing.T) {
-	d := dbtest.Open(t)
-	now, _ := ticking()
-	mem := &MemorySecret{}
-	before := New(Options{Secrets: mem, Now: now})
-	a := token(t, before, "GitHub", "https://github.com/ucesys", SendAs{Method: SendBasic, Username: "x-access-token"}, "tok-a")
-	b, err := before.Create(ctx, Credential{Name: "Charts", Kind: KindUserPass, Endpoint: "https://charts.example.com", Username: "reader"}, Secret{Password: "pw-b"}, "ann")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := before.NoteTest(ctx, a.ID, Test{At: now(), OK: true, Method: "Basic", Status: 200, Text: "200 OK", By: "ann"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := before.Migrate(ctx, []Consumer{&fakeConsumer{switched: map[string]string{}, found: []Found{{Key: "x", Label: "Helm repository broken", Kind: KindToken, Secret: Secret{Token: "x"}}}}}, "the upgrade"); err != nil {
-		t.Fatal(err)
-	}
-	read := func(s *Service) string {
-		t.Helper()
-		list, err := s.List(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		m, err := s.Migration(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		out, _ := json.Marshal(map[string]any{"credentials": list, "migration": m})
-		return string(out)
-	}
-	want := read(before)
-	asBefore(t, before, mem)
-	// A repository of the database already names the first: a row with
-	// only its id, as apps/pg.go makes it.
-	repo := db.NewID()
-	exec(t, d, "INSERT INTO credentials (credential_id) VALUES ($1)", a.ID)
-	exec(t, d, "INSERT INTO repositories (repository_id, credential_id, name) VALUES ($1, $2, 'charts')", repo, a.ID)
-	keys := func() map[string]string {
-		m := map[string]string{}
-		for k, v := range mem.data {
-			m[k] = string(v)
-		}
-		return m
-	}
-	asItWas := keys()
-	copied := func() bool {
-		t.Helper()
-		ok, err := d.Imported(ctx, ListImportID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return ok
-	}
-
-	// A Secret that cannot be read, and a list that cannot be: nothing is
-	// copied, nothing is recorded, and the Secret is as it was.
-	if n, err := CopyList(ctx, d, failingSecret{mem}); err == nil || n != 0 || copied() {
-		t.Fatalf("a Secret that cannot be read: copied %d, recorded %v: %v", n, copied(), err)
-	}
-	broken := &MemorySecret{}
-	if err := broken.SaveKeyIf(ctx, indexKey, []byte(`{"credentials":[{"id":"cr-1","name":"half a li`), ""); err != nil {
-		t.Fatal(err)
-	}
-	if n, err := CopyList(ctx, d, broken); err == nil || n != 0 || copied() || strings.Contains(err.Error(), "half a li") {
-		t.Fatalf("a list that cannot be read: copied %d, recorded %v: %v", n, copied(), err)
-	}
-	if _, _, found, _ := broken.LoadKey(ctx, indexKey); !found {
-		t.Fatal("a list that could not be copied left its Secret")
-	}
-	if got := keys(); fmt.Sprint(got) != fmt.Sprint(asItWas) {
-		t.Fatal("a copy that failed changed the Secret")
-	}
-
-	// The copy.
-	if n, err := CopyList(ctx, d, mem); err != nil || n != 2 || !copied() {
-		t.Fatalf("copied %d, recorded %v: %v", n, copied(), err)
-	}
-	after := New(Options{Secrets: mem, Repo: NewPGRepo(d), Now: now})
-	if got := read(after); got != want {
-		t.Fatalf("the list copied differs.\nthe database:\n%s\nthe Secret:\n%s", got, want)
-	}
-	var kept bool
-	var of string
-	if err := d.Pool().QueryRow(ctx, `SELECT c.is_kept, coalesce(r.credential_id, '') FROM repositories r LEFT JOIN credentials c USING (credential_id) WHERE r.repository_id = $1`, repo).Scan(&kept, &of); err != nil || !kept || of != a.ID {
-		t.Fatalf("the row with only its id: kept %v, named by the repository as %q: %v", kept, of, err)
-	}
-	// The list leaves the Secret, alone: every secret stays, byte for byte.
-	if removed, err := RemoveList(ctx, mem); err != nil || !removed {
-		t.Fatalf("removed %v: %v", removed, err)
-	}
-	delete(asItWas, indexKey)
-	if got := keys(); fmt.Sprint(got) != fmt.Sprint(asItWas) || len(got) != 2 || got[secretKey(a.ID)] == "" || got[secretKey(b.ID)] == "" {
-		t.Fatalf("the Secret after the list left it holds %d keys", len(got))
-	}
-	if removed, err := RemoveList(ctx, mem); err != nil || removed {
-		t.Fatalf("removed again: %v %v", removed, err)
-	}
-	if u, err := after.Resolve(ctx, a.ID, UseGit, "https://github.com/ucesys/221b"); err != nil || u.Token != "tok-a" || u.Username != "x-access-token" {
-		t.Fatalf("the copied credential resolves as %+v: %v", u, err)
-	}
-	if noCredential, noSecret, err := Unmatched(ctx, NewPGRepo(d), mem); err != nil || len(noCredential) != 0 || len(noSecret) != 0 {
-		t.Fatalf("the halves after the copy: %v %v %v", noCredential, noSecret, err)
-	}
-
-	// A console from before the move, still running or brought back, finds
-	// no list and writes one of its own. It is not copied: the database's
-	// list is the one that counts. It is removed, and the secret it wrote
-	// stays, named by nothing.
-	older := New(Options{Secrets: mem, Now: now})
-	late := token(t, older, "Written by an older console", "https://old.example.com", SendAs{}, "tok-late")
-	asBefore(t, older, mem)
-	if n, err := CopyList(ctx, d, mem); err != nil || n != 0 {
-		t.Fatalf("a second copy: %d %v", n, err)
-	}
-	if got := read(after); got != want {
-		t.Fatalf("a list written later was read:\n%s", got)
-	}
-	if removed, err := RemoveList(ctx, mem); err != nil || !removed {
-		t.Fatalf("the later list: removed %v: %v", removed, err)
-	}
-	if got := keys(); len(got) != 3 || got[secretKey(late.ID)] == "" || got[indexKey] != "" {
-		t.Fatalf("the Secret then holds %d keys", len(got))
-	}
-	if noCredential, noSecret, err := Unmatched(ctx, NewPGRepo(d), mem); err != nil || !slices.Equal(noCredential, []string{late.ID}) || len(noSecret) != 0 {
-		t.Fatalf("the halves then: %v %v %v", noCredential, noSecret, err)
-	}
-	// And a credential whose secret is gone is said so, and removed by nothing.
-	if err := mem.DeleteKeyIf(ctx, secretKey(b.ID), fmt.Sprint(mem.version)); err != nil {
-		t.Fatal(err)
-	}
-	if _, noSecret, err := Unmatched(ctx, NewPGRepo(d), mem); err != nil || !slices.Equal(noSecret, []string{b.ID}) {
-		t.Fatalf("a credential without its secret: %v %v", noSecret, err)
-	}
-
-	// A database that keeps credentials already (the copy failed at an
-	// earlier start, and people added some since): the database's stay as
-	// they are, one of the Secret's under an id the database has is left,
-	// and one whose name is taken comes over under a name of its own.
-	d2 := dbtest.Open(t)
-	mem2 := &MemorySecret{}
-	old := New(Options{Secrets: mem2, Now: now})
-	same := token(t, old, "Registry", "https://registry.example.com", SendAs{}, "tok-r")
-	clash := token(t, old, "github", "https://github.com/elsewhere", SendAs{}, "tok-g")
-	asBefore(t, old, mem2)
-	here := New(Options{Secrets: mem2, Repo: NewPGRepo(d2), Now: now})
-	newer := same
-	newer.Name, newer.Description = "Registry (edited)", "the database's"
-	if err := here.add(ctx, newer, Secret{Token: "tok-r"}); err != nil {
-		t.Fatal(err)
-	}
-	token(t, here, "GitHub", "https://github.com/ucesys", SendAs{}, "tok-h")
-	if n, err := CopyList(ctx, d2, mem2); err != nil || n != 1 {
-		t.Fatalf("copied %d into a database that keeps some: %v", n, err)
-	}
-	list, err := here.List(ctx)
-	if err != nil || len(list) != 3 {
-		t.Fatalf("%d credentials: %v", len(list), err)
-	}
-	if got, _ := here.Get(ctx, same.ID); got.Name != "Registry (edited)" || got.Description != "the database's" {
-		t.Fatalf("the database's credential was written over: %+v", got)
-	}
-	if got, _ := here.Get(ctx, clash.ID); got.Name != "github (copied at upgrade)" || got.Endpoint != "https://github.com/elsewhere" {
-		t.Fatalf("the one whose name was taken: %+v", got)
-	}
 }
 
 // No secret is ever in the database: every secret part of a credential

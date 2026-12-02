@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ucesys/221b/server/internal/audit"
+	"github.com/ucesys/221b/server/internal/watson"
 )
 
 // Standing approvals (ADR-102): a SuperAdmin approves a narrow class of
@@ -36,7 +37,7 @@ type Standing struct {
 	// Clusters are the clusters it covers, never a production one.
 	Clusters []string `json:"clusters"`
 	// Actions are what each of a card's actions must be: a console
-	// action's kind ("host.label"), or the start of a kubectl or helm
+	// action's kind ("fleet.update"), or the start of a kubectl or helm
 	// command of at least two words ("kubectl rollout restart").
 	Actions []string `json:"actions"`
 	// Namespaces limits kubectl and helm commands to these; empty is any.
@@ -200,22 +201,6 @@ func (s *Store) recordStanding(st Standing, by Person, outcome, detail string) {
 	s.opts.Audit.Record(audit.Event{Time: s.now(), Action: audit.ActionCardStanding, Who: audit.Who{Subject: by.Key, Name: by.Name}, Target: "standing approval " + st.Name, Outcome: outcome, Detail: detail})
 }
 
-// namespaceOf is the namespace a kubectl or helm command line names, or
-// "default".
-func namespaceOf(fields []string) string {
-	for i, f := range fields {
-		switch {
-		case (f == "-n" || f == "--namespace") && i+1 < len(fields):
-			return fields[i+1]
-		case strings.HasPrefix(f, "--namespace="):
-			return strings.TrimPrefix(f, "--namespace=")
-		case strings.HasPrefix(f, "-n") && len(f) > 2:
-			return f[2:]
-		}
-	}
-	return "default"
-}
-
 // Matches says whether a standing approval covers a card, and why not.
 func (st Standing) Matches(c Card, info ClusterInfo) (bool, string) {
 	switch {
@@ -232,6 +217,9 @@ func (st Standing) Matches(c Card, info ClusterInfo) (bool, string) {
 	case c.Requester != nil:
 		return false, "a person asked for it"
 	}
+	if _, _, ok := c.Waits(); ok {
+		return false, "its impact is not worked out yet"
+	}
 	for i, a := range c.Actions {
 		if !st.covers(a) {
 			return false, fmt.Sprintf("it does not cover action %d (%s)", i+1, a.Kind)
@@ -240,31 +228,33 @@ func (st Standing) Matches(c Card, info ClusterInfo) (bool, string) {
 	return true, ""
 }
 
-// covers says whether one action is of a class the approval names.
+// covers says whether one action is of a class the approval names. The
+// line is read as Watson reads it, which is what runs (cards#1): its
+// namespace is the last -n, quotes and escapes are undone, and a flag's
+// value is no word of the class; a line Watson refuses is covered by
+// nothing.
 func (st Standing) covers(a Action) bool {
 	if a.Kind != KindKubectl && a.Kind != KindHelm {
 		return slices.Contains(st.Actions, a.Kind)
 	}
 	line, _ := a.Args["command"].(string)
-	fields := strings.Fields(line)
-	if len(fields) == 0 || fields[0] != a.Kind {
+	cmd, err := watson.Parse(line)
+	if err != nil || cmd.Tool != a.Kind {
 		return false
 	}
-	if len(st.Namespaces) > 0 && !slices.Contains(st.Namespaces, namespaceOf(fields)) {
-		return false
+	if len(st.Namespaces) > 0 {
+		ns := cmd.Namespace
+		if ns == "" {
+			ns = "default"
+		}
+		// Every object a kubectl command names must be of a kind known to
+		// be in a namespace; any other waits for a person (check-3).
+		if cmd.Has("all-namespaces") || cmd.Tool == KindKubectl && !cmd.InNamespace() || !slices.Contains(st.Namespaces, ns) {
+			return false
+		}
 	}
 	// The command's words, flags left out, must start with the class's.
-	var words []string
-	for i := 0; i < len(fields); i++ {
-		f := fields[i]
-		if f == "-n" || f == "--namespace" {
-			i++
-			continue
-		}
-		if !strings.HasPrefix(f, "-") {
-			words = append(words, f)
-		}
-	}
+	words := append(append([]string{cmd.Tool}, cmd.Verb...), cmd.Positionals...)
 	for _, class := range st.Actions {
 		want := strings.Fields(class)
 		if len(want) >= 2 && len(words) >= len(want) && slices.Equal(words[:len(want)], want) {
@@ -289,16 +279,24 @@ func (s *Store) tryStanding(ctx context.Context, c Card) {
 		if ok, _ := st.Matches(c, info); !ok {
 			continue
 		}
-		now := s.now()
-		took := false
+		// To the microsecond, as the database keeps it, so the slot is found
+		// again to give back (cards#5).
+		now := s.now().Truncate(time.Microsecond)
+		took, covers := false, true
 		var kept Standing
 		err := s.changeStanding(ctx, func(rec *standingRecord) error {
-			took = false
+			took, covers = false, true
 			i := slices.IndexFunc(rec.Standing, func(x Standing) bool { return x.ID == st.ID })
 			if i < 0 {
 				return ErrNotFound
 			}
 			x := &rec.Standing[i]
+			// As it is now, in the turn its slot is taken in: one turned off
+			// or narrowed since it was read approves nothing (cards-cut-9).
+			if ok, _ := x.Matches(c, info); !ok {
+				covers = false
+				return errUnchanged
+			}
 			x.Applied = slices.DeleteFunc(x.Applied, func(t time.Time) bool { return now.Sub(t) >= time.Hour })
 			if len(x.Applied) >= x.PerHour {
 				return nil
@@ -307,7 +305,7 @@ func (s *Store) tryStanding(ctx context.Context, c Card) {
 			took, kept = true, *x
 			return nil
 		})
-		if err != nil {
+		if !covers || err != nil {
 			continue
 		}
 		if !took {
@@ -324,7 +322,7 @@ func (s *Store) tryStanding(ctx context.Context, c Card) {
 			_ = s.changeStanding(ctx, func(rec *standingRecord) error {
 				if i := slices.IndexFunc(rec.Standing, func(x Standing) bool { return x.ID == kept.ID }); i >= 0 {
 					x := &rec.Standing[i]
-					if j := slices.Index(x.Applied, now); j >= 0 {
+					if j := slices.IndexFunc(x.Applied, func(t time.Time) bool { return t.Truncate(time.Microsecond).Equal(now) }); j >= 0 {
 						x.Applied = slices.Delete(x.Applied, j, j+1)
 					}
 				}

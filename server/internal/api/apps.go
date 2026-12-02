@@ -89,6 +89,9 @@ type appView struct {
 	// ValuesMasked names the keys of the values file whose credentials
 	// are masked in Values; a masked value sent back keeps what it hid.
 	ValuesMasked []string `json:"valuesMasked,omitempty"`
+	// MaskedAt are the places of those values (kube.MaskedPlaces), by which
+	// people may ask to see one (owner-53); only for people.
+	MaskedAt []string `json:"maskedAt,omitempty"`
 	// Self says this is the release that runs this console.
 	Self bool `json:"self,omitempty"`
 }
@@ -270,7 +273,7 @@ func (s *Server) getApps(w http.ResponseWriter, r *http.Request) {
 			}
 			continue
 		}
-		v := s.viewOf(rec)
+		v := s.viewOf(r.Context(), rec)
 		if d := s.cachedDrift(s.driftKey(c.ID, rec.Namespace, rec.Name, who.Person), rec.Updated); d != nil {
 			v.Drift, v.DriftState = d, d.State()
 		}
@@ -311,7 +314,7 @@ func (s *Server) getApp(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusBadGateway, getErr.Error())
 		return
 	}
-	v := s.viewOf(rec)
+	v := s.viewOf(r.Context(), rec)
 	if d := s.cachedDrift(s.driftKey(c.ID, ns, name, who.Person), rec.Updated); d != nil {
 		v.Drift, v.DriftState = d, d.State()
 	}
@@ -399,7 +402,13 @@ func (s *Server) readApp(w http.ResponseWriter, r *http.Request) (appInput, bool
 		in.Params[i] = p
 	}
 	if in.Values != nil {
-		if _, err := apps.Values(*in.Values, in.Params); err != nil {
+		// With a masked parameter, whether they fit is seen once its value
+		// is back (changeSettings).
+		with := in.Params
+		if slices.ContainsFunc(with, func(p string) bool { return strings.Contains(p, kube.MaskedValue) }) {
+			with = nil
+		}
+		if _, err := apps.Values(*in.Values, with); err != nil {
 			jsonError(w, http.StatusBadRequest, err.Error())
 			return in, false
 		}
@@ -464,17 +473,13 @@ func validValuesFile(f string) bool {
 // applyAppInput copies what a request sets onto the record; the fleet
 // is looked up in the cluster's fleets for its deploy label (R2-11).
 func (s *Server) applyAppInput(rec *apps.Record, in appInput, cluster string) error {
-	if in.Values != nil {
+	if in.Values != nil || in.Params != nil {
 		// The page shows credentials masked: one sent back as it was
-		// shown keeps the value saved (asked November 17, 2026).
-		v, err := restoreMasked(*in.Values, rec.Values)
-		if err != nil {
+		// shown keeps the value saved (asked November 17, 2026), where it
+		// is masked again (check-27).
+		if err := changeSettings(rec, in.Values, in.Params); err != nil {
 			return err
 		}
-		rec.Values = v
-	}
-	if in.Params != nil {
-		rec.Params = in.Params
 	}
 	if in.CreateNamespace != nil {
 		rec.CreateNamespace = *in.CreateNamespace
@@ -698,17 +703,17 @@ func (s *Server) putApp(w http.ResponseWriter, r *http.Request) {
 	if rec.Source.FromRepository() {
 		rec.Credential = ""
 	}
-	if err := s.applyAppInput(&rec, in, c.ID); err != nil {
-		jsonError(w, http.StatusBadRequest, err.Error())
-		return
-	}
 	if adopted != nil && in.Values != nil {
-		v, err := adoptedValues(adopted, rec.Values)
+		v, err := adoptedValues(adopted, *in.Values)
 		if err != nil {
 			jsonError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		rec.Values = v
+		in.Values = &v
+	}
+	if err := s.applyAppInput(&rec, in, c.ID); err != nil {
+		jsonError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 	if sourceChanged || (in.Source != nil && rec.Commit == "") {
 		// What runs may already be what the source renders: then the
@@ -742,7 +747,7 @@ func (s *Server) putApp(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordOn(r, audit.OutcomeOK, ActionAppSave, ns+"/"+name, detail)
 	if !in.Upgrade {
-		v := s.viewOf(rec)
+		v := s.viewOf(r.Context(), rec)
 		v.CredentialRemoved = credentialRemoved
 		b, _ := json.Marshal(v)
 		writeJSON(w, r, b)
@@ -809,7 +814,7 @@ func (s *Server) matchSource(ctx context.Context, c watson.Cluster, who watson.W
 		}
 		manifest = rendered.Manifest
 	}
-	if d := apps.Compare(rel.Manifest, manifest, "deployed", "source"); !d.Same {
+	if d := apps.Compare(rel.Manifest, manifest, "deployed", "source", append(releaseValues(rel), vals, ch.Values)...); !d.Same {
 		n := len(d.Changed) + len(d.Added) + len(d.Removed)
 		rec.SourceDiff = fmt.Sprintf("%d of its objects render differently at %s", n, apps.ShortDigest(co.Commit))
 		if ch.Metadata != nil && ch.Metadata.Version != rel.Chart.Metadata.Version {
@@ -1353,6 +1358,10 @@ func (s *Server) getAppDiff(w http.ResponseWriter, r *http.Request) {
 	// unnamed), or the source at its saved branch or tag, or at the branch
 	// or tag named for that side (asked October 30, 2026: either side may
 	// be a branch or tag, so two of the source's refs compare too).
+	// Each side also gives the values it was rendered with, whose
+	// credentials the diff masks wherever either manifest prints them
+	// (kube#5).
+	var values []map[string]any
 	side := func(which, refQ, kindQ string) (manifest, label string, ok bool) {
 		if q.Get(which) != "source" {
 			rev, err := s.revision(pc, ns, name, q.Get(which))
@@ -1360,6 +1369,7 @@ func (s *Server) getAppDiff(w http.ResponseWriter, r *http.Request) {
 				jsonError(w, http.StatusNotFound, err.Error())
 				return "", "", false
 			}
+			values = append(values, releaseValues(rev)...)
 			return rev.Manifest, fmt.Sprintf("revision %d", rev.Version), true
 		}
 		if rec == nil {
@@ -1398,6 +1408,7 @@ func (s *Server) getAppDiff(w http.ResponseWriter, r *http.Request) {
 			jsonError(w, http.StatusBadGateway, err.Error())
 			return "", "", false
 		}
+		values = append(values, vals, ch.Values)
 		if src.FromRepository() {
 			src.Ref = co.Version
 		}
@@ -1430,7 +1441,7 @@ func (s *Server) getAppDiff(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	d := apps.Compare(fromManifest, toManifest, fromLabel, toLabel)
+	d := apps.Compare(fromManifest, toManifest, fromLabel, toLabel, values...)
 	b, _ := json.Marshal(struct {
 		apps.Diff
 		From string `json:"from"`
@@ -1450,6 +1461,16 @@ func quoteDetail(s string) string { return strconv.Quote(s) }
 
 // releaseV1 is a release in the SDK's v1 format.
 type releaseV1 = release.Release
+
+// releaseValues are the values a revision was rendered with: what it was
+// installed with and its chart's defaults (kube#5).
+func releaseValues(rel *releaseV1) []map[string]any {
+	out := []map[string]any{rel.Config}
+	if rel.Chart != nil {
+		out = append(out, rel.Chart.Values)
+	}
+	return out
+}
 
 // --- Credentials (0.12.1, CR-11) ---
 

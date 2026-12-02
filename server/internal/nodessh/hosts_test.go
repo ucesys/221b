@@ -25,6 +25,7 @@ import (
 
 	"github.com/ucesys/221b/server/internal/automation"
 	"github.com/ucesys/221b/server/internal/db/dbtest"
+	"github.com/ucesys/221b/server/internal/hidden"
 	"github.com/ucesys/221b/server/internal/kv"
 )
 
@@ -114,6 +115,19 @@ func (h *sshHost) setKey() {
 	h.key = signer
 	h.mu.Unlock()
 	h.write("etc/ssh/ssh_host_ed25519_key.pub", strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey())))+" root@host\n")
+}
+
+// signer is the host's key, and useKey gives it one it had.
+func (h *sshHost) signer() ssh.Signer {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.key
+}
+
+func (h *sshHost) useKey(k ssh.Signer) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.key = k
 }
 
 func (h *sshHost) port() int { return h.ln.Addr().(*net.TCPAddr).Port }
@@ -237,6 +251,20 @@ type hostEnv struct {
 	login           string
 }
 
+// target is a host as a card shows it now.
+func (e hostEnv) target(name string) Target {
+	h, _, _ := e.svc.opts.Hosts.Get(context.Background(), "local", name)
+	h.Name = name
+	return h.Target()
+}
+
+// showing is the host as it is now, with the key to be trusted.
+func (e hostEnv) showing(name, fingerprint string) Target {
+	t := e.target(name)
+	t.Fingerprint = fingerprint
+	return t
+}
+
 // testStores are where a test keeps the hosts and the pairings: in
 // memory, as the settings ConfigMap's keys, or, when TEST_STORE is
 // "database", in the database's rows (TEST_DATABASE).
@@ -286,7 +314,7 @@ func (e hostEnv) trust(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := e.svc.TrustHost(ctx, "local", "backup-1", offer.Fingerprint, "Pat"); err != nil {
+	if _, _, err := e.svc.TrustHost(ctx, "local", e.showing("backup-1", offer.Fingerprint), "Pat"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -362,14 +390,11 @@ func TestAHostIsRegisteredUnderANameOfItsOwn(t *testing.T) {
 func TestAHostsKeyIsConfirmedBeforeAnyCredentialIsSent(t *testing.T) {
 	ctx := context.Background()
 	e := newHostEnv(t)
-	cred := Credential{User: bootUser, Password: bootPassword}
-	if _, _, err := e.svc.PairHost(ctx, "local", "backup-1", &cred, "Pat"); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "confirm the host's key first") {
+	cred := Credential{User: bootUser, Password: hidden.Bytes(bootPassword)}
+	if _, _, err := e.svc.PairHost(ctx, "local", e.target("backup-1"), &cred, "Pat"); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "confirm the host's key first") {
 		t.Fatalf("paired before the key was confirmed: %v", err)
 	}
-	if cred.Password != "" {
-		t.Fatal("the refused credential was not wiped")
-	}
-	if _, err := e.svc.CheckHost(ctx, "local", "backup-1", "Pat"); !errors.Is(err, ErrInvalid) {
+	if _, err := e.svc.CheckHost(ctx, "local", e.target("backup-1"), "Pat"); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("checked before the key was confirmed: %v", err)
 	}
 	offer, err := e.svc.ScanHost(ctx, "local", "backup-1")
@@ -385,15 +410,15 @@ func TestAHostsKeyIsConfirmedBeforeAnyCredentialIsSent(t *testing.T) {
 	if e.host.attempts != 0 {
 		t.Fatalf("the host was offered %d credentials before its key was trusted", e.host.attempts)
 	}
-	if _, _, err := e.svc.TrustHost(ctx, "local", "backup-1", "SHA256:something-else", "Pat"); !errors.Is(err, ErrInvalid) {
+	if _, _, err := e.svc.TrustHost(ctx, "local", e.showing("backup-1", "SHA256:something-else"), "Pat"); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("another fingerprint was trusted: %v", err)
 	}
-	h, again, err := e.svc.TrustHost(ctx, "local", "backup-1", offer.Fingerprint, "Pat")
+	h, again, err := e.svc.TrustHost(ctx, "local", e.showing("backup-1", offer.Fingerprint), "Pat")
 	if err != nil || again || h.Fingerprint != offer.Fingerprint || h.HostKey == "" || h.Offered != "" || h.TrustedBy != "Pat" {
 		t.Fatalf("trusted %+v %v %v", h, again, err)
 	}
 	// Trusting needs a key read just before.
-	if _, _, err := e.svc.TrustHost(ctx, "local", "backup-1", offer.Fingerprint, "Pat"); !errors.Is(err, ErrInvalid) {
+	if _, _, err := e.svc.TrustHost(ctx, "local", e.showing("backup-1", offer.Fingerprint), "Pat"); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("trusted twice from one reading: %v", err)
 	}
 }
@@ -408,16 +433,24 @@ func TestAPasswordPairsAHostAndIsKeptNowhere(t *testing.T) {
 	e := newHostEnv(t)
 	e.trust(t)
 	e.host.set(func(h *sshHost) { h.env = []string{"SUDO_PASSWORD=" + sudoPassword} })
-	cred := Credential{User: bootUser, Password: bootPassword, SudoPassword: sudoPassword}
-	h, steps, err := e.svc.PairHost(ctx, "local", "backup-1", &cred, "Pat")
+	cred := Credential{User: bootUser, Password: hidden.Bytes(bootPassword), SudoPassword: hidden.Bytes(sudoPassword)}
+	h, steps, err := e.svc.PairHost(ctx, "local", e.target("backup-1"), &cred, "Pat")
 	if err != nil {
 		t.Fatalf("pairing: %v\n%s", err, e.log.String())
 	}
 	if h.State != HostPaired || h.PairedBy != "Pat" || h.PairedAt == nil {
 		t.Fatalf("the host: %+v", h)
 	}
-	if cred.Password != "" || cred.SudoPassword != "" || cred.User != bootUser {
-		t.Fatalf("the credential was not wiped: %v", cred.Password != "")
+	// The credential may pair other hosts: its caller clears it.
+	was := []hidden.Bytes{cred.Password, cred.SudoPassword}
+	cred.Clear()
+	if len(cred.Password)+len(cred.SudoPassword) != 0 || cred.User != bootUser || cred.Size() != 0 {
+		t.Fatalf("the credential was not cleared: %d bytes of %s", cred.Size(), cred.User)
+	}
+	for _, v := range was {
+		if bytes.ContainsFunc(v, func(r rune) bool { return r != 0 }) {
+			t.Fatal("the credential's buffers were not cleared")
+		}
 	}
 	first := e.host.commands[0]
 	if !strings.HasPrefix(first, "sudo -S -k -p '' -- sh -c ") || strings.Contains(first, sudoPassword) || strings.Contains(first, bootPassword) {
@@ -447,7 +480,7 @@ func TestAPasswordPairsAHostAndIsKeptNowhere(t *testing.T) {
 
 // The credential prints as its user alone, whatever prints it.
 func TestACredentialPrintsAsItsUserAlone(t *testing.T) {
-	c := Credential{User: bootUser, Password: bootPassword, PrivateKey: "-----BEGIN OPENSSH PRIVATE KEY-----", Passphrase: passphrase, SudoPassword: sudoPassword}
+	c := Credential{User: bootUser, Password: hidden.Bytes(bootPassword), PrivateKey: hidden.Bytes("-----BEGIN OPENSSH PRIVATE KEY-----"), Passphrase: hidden.Bytes(passphrase), SudoPassword: hidden.Bytes(sudoPassword)}
 	var log bytes.Buffer
 	slog.New(slog.NewJSONHandler(&log, nil)).Info("pairing", "cred", c, "ptr", &c)
 	b, _ := json.Marshal(map[string]any{"c": c, "p": &c})
@@ -478,14 +511,14 @@ func TestAPrivateKeyPairsAHost(t *testing.T) {
 		cred Credential
 		want string
 	}{
-		{Credential{User: bootUser, PrivateKey: pemKey}, "has a passphrase"},
-		{Credential{User: bootUser, PrivateKey: pemKey, Passphrase: "wrong"}, "does not open"},
-		{Credential{User: bootUser, PrivateKey: "not a key " + bootPassword}, "not readable"},
-		{Credential{User: bootUser, PrivateKey: pemKey, Password: bootPassword}, "not both"},
+		{Credential{User: bootUser, PrivateKey: hidden.Bytes(pemKey)}, "has a passphrase"},
+		{Credential{User: bootUser, PrivateKey: hidden.Bytes(pemKey), Passphrase: hidden.Bytes("wrong")}, "does not open"},
+		{Credential{User: bootUser, PrivateKey: hidden.Bytes("not a key " + bootPassword)}, "not readable"},
+		{Credential{User: bootUser, PrivateKey: hidden.Bytes(pemKey), Password: hidden.Bytes(bootPassword)}, "not both"},
 		{Credential{User: "Not A User"}, "not a Unix user name"},
 	} {
 		cred := c.cred
-		_, _, err := e.svc.PairHost(ctx, "local", "backup-1", &cred, "Pat")
+		_, _, err := e.svc.PairHost(ctx, "local", e.target("backup-1"), &cred, "Pat")
 		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v", c.want, err)
 		}
@@ -493,8 +526,8 @@ func TestAPrivateKeyPairsAHost(t *testing.T) {
 			e.leaks(t, c.want, err.Error())
 		}
 	}
-	cred := Credential{User: bootUser, PrivateKey: pemKey, Passphrase: passphrase}
-	h, _, err := e.svc.PairHost(ctx, "local", "backup-1", &cred, "Pat")
+	cred := Credential{User: bootUser, PrivateKey: hidden.Bytes(pemKey), Passphrase: hidden.Bytes(passphrase)}
+	h, _, err := e.svc.PairHost(ctx, "local", e.target("backup-1"), &cred, "Pat")
 	if err != nil || h.State != HostPaired {
 		t.Fatalf("pairing with a key: %+v %v", h, err)
 	}
@@ -518,16 +551,16 @@ func TestAFailedPairingSaysWhyAndLeaksNothing(t *testing.T) {
 		want     string
 		noRecord bool
 	}{
-		{name: "passwords off", setup: func(h *sshHost) { h.password = false }, cred: Credential{User: bootUser, Password: bootPassword}, want: "takes no password to sign in"},
-		{name: "a wrong password", cred: Credential{User: bootUser, Password: "wrong-" + bootPassword}, want: "refused admin's password"},
-		{name: "a wrong sudo password", setup: func(h *sshHost) { h.env = []string{"SUDO_PASSWORD=" + sudoPassword} }, cred: Credential{User: bootUser, Password: bootPassword, SudoPassword: "x" + sudoPassword}, want: "sudo refused the password"},
-		{name: "requiretty", setup: func(h *sshHost) { h.env = []string{"SUDO_TTY=1"} }, cred: Credential{User: bootUser, Password: bootPassword}, want: "needs a terminal"},
+		{name: "passwords off", setup: func(h *sshHost) { h.password = false }, cred: Credential{User: bootUser, Password: hidden.Bytes(bootPassword)}, want: "takes no password to sign in"},
+		{name: "a wrong password", cred: Credential{User: bootUser, Password: hidden.Bytes("wrong-" + bootPassword)}, want: "refused admin's password"},
+		{name: "a wrong sudo password", setup: func(h *sshHost) { h.env = []string{"SUDO_PASSWORD=" + sudoPassword} }, cred: Credential{User: bootUser, Password: hidden.Bytes(bootPassword), SudoPassword: hidden.Bytes("x" + sudoPassword)}, want: "sudo refused the password"},
+		{name: "requiretty", setup: func(h *sshHost) { h.env = []string{"SUDO_TTY=1"} }, cred: Credential{User: bootUser, Password: hidden.Bytes(bootPassword)}, want: "needs a terminal"},
 		{name: "a host that echoes the password", setup: func(h *sshHost) {
 			h.env = []string{"SUDO_PASSWORD=" + sudoPassword}
-		}, cred: Credential{User: bootUser, Password: bootPassword, SudoPassword: sudoPassword}, want: ""},
+		}, cred: Credential{User: bootUser, Password: hidden.Bytes(bootPassword), SudoPassword: hidden.Bytes(sudoPassword)}, want: ""},
 		{name: "the script's step", setup: func(h *sshHost) {
 			h.env = []string{"SUDO_PASSWORD=" + sudoPassword, "OTHER_CA=/etc/ssh/other_ca.pub"}
-		}, cred: Credential{User: bootUser, Password: bootPassword, SudoPassword: sudoPassword}, want: "already trusts another SSH authority"},
+		}, cred: Credential{User: bootUser, Password: hidden.Bytes(bootPassword), SudoPassword: hidden.Bytes(sudoPassword)}, want: "already trusts another SSH authority"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newHostEnv(t)
@@ -540,7 +573,7 @@ func TestAFailedPairingSaysWhyAndLeaksNothing(t *testing.T) {
 				os.WriteFile(filepath.Join(e.host.bin, "sudo"), []byte("#!/bin/sh\nIFS= read -r pw\necho \"read $pw\"\necho \"sh: 1: $pw: not found\" >&2\nexit 1\n"), 0o755)
 			}
 			cred := c.cred
-			_, steps, err := e.svc.PairHost(ctx, "local", "backup-1", &cred, "Pat")
+			_, steps, err := e.svc.PairHost(ctx, "local", e.target("backup-1"), &cred, "Pat")
 			if err == nil || (c.want != "" && !strings.Contains(err.Error(), c.want)) {
 				t.Fatalf("got %v, want %q", err, c.want)
 			}
@@ -561,7 +594,7 @@ func TestTheSetupCommandAndTheCheck(t *testing.T) {
 	ctx := context.Background()
 	e := newHostEnv(t)
 	e.trust(t)
-	if _, err := e.svc.CheckHost(ctx, "local", "backup-1", "Pat"); err == nil || !strings.Contains(err.Error(), "run the setup command on it as root") {
+	if _, err := e.svc.CheckHost(ctx, "local", e.target("backup-1"), "Pat"); err == nil || !strings.Contains(err.Error(), "run the setup command on it as root") {
 		t.Fatalf("checked before the setup: %v", err)
 	}
 	if _, ok, _ := e.svc.opts.Pairings.Get(ctx, "local", "backup-1"); ok {
@@ -574,7 +607,7 @@ func TestTheSetupCommandAndTheCheck(t *testing.T) {
 	// Run as root on the host: the script between the markers.
 	script := strings.TrimSuffix(strings.TrimPrefix(cmd, "sudo sh <<'221B-SETUP'\n"), "\n221B-SETUP\n")
 	e.host.mustRun(script)
-	h, err := e.svc.CheckHost(ctx, "local", "backup-1", "Pat")
+	h, err := e.svc.CheckHost(ctx, "local", e.target("backup-1"), "Pat")
 	if err != nil || h.State != HostPaired {
 		t.Fatalf("the check: %+v %v", h, err)
 	}
@@ -604,8 +637,8 @@ func TestAChangedHostKeyRefusesEveryConnectionUntilTrustedAgain(t *testing.T) {
 	e := newHostEnv(t)
 	e.trust(t)
 	e.host.set(func(h *sshHost) { h.env = []string{"SUDO_PASSWORD=" + sudoPassword} })
-	cred := Credential{User: bootUser, Password: bootPassword, SudoPassword: sudoPassword}
-	if _, _, err := e.svc.PairHost(ctx, "local", "backup-1", &cred, "Pat"); err != nil {
+	cred := Credential{User: bootUser, Password: hidden.Bytes(bootPassword), SudoPassword: hidden.Bytes(sudoPassword)}
+	if _, _, err := e.svc.PairHost(ctx, "local", e.target("backup-1"), &cred, "Pat"); err != nil {
 		t.Fatal(err)
 	}
 	e.host.setKey()
@@ -623,26 +656,307 @@ func TestAChangedHostKeyRefusesEveryConnectionUntilTrustedAgain(t *testing.T) {
 		t.Fatalf("the host is not marked: %+v", h)
 	}
 	attempts := e.host.attempts
-	cred = Credential{User: bootUser, Password: bootPassword}
-	if _, _, err := e.svc.PairHost(ctx, "local", "backup-1", &cred, "Pat"); err == nil || !strings.Contains(err.Error(), "trusts it again") {
+	cred = Credential{User: bootUser, Password: hidden.Bytes(bootPassword)}
+	if _, _, err := e.svc.PairHost(ctx, "local", e.target("backup-1"), &cred, "Pat"); err == nil || !strings.Contains(err.Error(), "trusts it again") {
 		t.Fatalf("pairing a changed host: %v", err)
 	}
 	if e.host.attempts != attempts {
 		t.Fatal("a credential went to a host whose key changed")
 	}
-	if _, err := e.svc.CheckHost(ctx, "local", "backup-1", "Pat"); err == nil {
+	if _, err := e.svc.CheckHost(ctx, "local", e.target("backup-1"), "Pat"); err == nil {
 		t.Fatal("checked a changed host")
 	}
 	offer, err := e.svc.ScanHost(ctx, "local", "backup-1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, again, err := e.svc.TrustHost(ctx, "local", "backup-1", offer.Fingerprint, "Sam")
+	h, again, err := e.svc.TrustHost(ctx, "local", e.showing("backup-1", offer.Fingerprint), "Sam")
 	if err != nil || !again || h.Mismatch != "" || h.Fingerprint != e.host.fingerprint() {
 		t.Fatalf("trusted again: %+v %v %v", h, again, err)
 	}
+	// Another key may be another machine: it waits for its pairing, which
+	// needs an approval, and nothing connects to it before (owner-45).
+	if h.State != HostPending || h.PairedBy != "" || h.PairedAt != nil {
+		t.Fatalf("trusted again, it is still paired: %+v", h)
+	}
+	if _, err := e.svc.Exec(ctx, "local", "backup-1", "k", "true", false, strings.NewReader(""), io.Discard); err == nil || !strings.Contains(err.Error(), "pair it from the Nodes tab") || !errors.Is(err, ErrUnreachable) {
+		t.Fatalf("it is connected to before it is paired again: %v", err)
+	}
+	if h, err = e.svc.CheckHost(ctx, "local", e.target("backup-1"), "Sam"); err != nil || h.State != HostPaired || h.PairedBy != "Sam" {
+		t.Fatalf("paired again: %+v %v", h, err)
+	}
 	if code, err := e.svc.Exec(ctx, "local", "backup-1", "k", "true", false, strings.NewReader(""), io.Discard); err != nil || code != 0 {
-		t.Fatalf("after trusting again: %d %v", code, err)
+		t.Fatalf("after pairing again: %d %v", code, err)
+	}
+	// The key it was paired with, read and trusted once more, changes nothing.
+	if offer, err = e.svc.ScanHost(ctx, "local", "backup-1"); err != nil {
+		t.Fatal(err)
+	}
+	if h, again, err = e.svc.TrustHost(ctx, "local", e.showing("backup-1", offer.Fingerprint), "Pat"); err != nil || !again || h.State != HostPaired || h.PairedBy != "Sam" {
+		t.Fatalf("the same key trusted again: %+v %v %v", h, again, err)
+	}
+}
+
+// owner-50: a key is trusted only while the host is as it was approved and
+// still shows that key, which is read again, with no credential.
+func TestAKeyIsTrustedOnlyWhileTheHostShowsIt(t *testing.T) {
+	ctx := context.Background()
+	e := newHostEnv(t)
+	offer, err := e.svc.ScanHost(ctx, "local", "backup-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := e.showing("backup-1", offer.Fingerprint)
+	for what, change := range map[string]func(*Target){
+		"address":    func(x *Target) { x.Address = "127.0.0.2" },
+		"port":       func(x *Target) { x.Port++ },
+		"login user": func(x *Target) { x.LoginUser = "other" },
+	} {
+		x := asked
+		change(&x)
+		if _, _, err := e.svc.TrustHost(ctx, "local", x, "Pat"); !errors.Is(err, ErrConflict) {
+			t.Errorf("another %s: %v", what, err)
+		}
+	}
+	none := asked
+	none.Fingerprint = ""
+	if _, _, err := e.svc.TrustHost(ctx, "local", none, "Pat"); !errors.Is(err, ErrInvalid) {
+		t.Errorf("no key: %v", err)
+	}
+	if err := e.svc.CheckKey(ctx, "local", asked); err != nil {
+		t.Errorf("the key it shows: %v", err)
+	}
+	was := e.host.signer()
+	e.host.setKey()
+	if err := e.svc.CheckKey(ctx, "local", asked); !errors.Is(err, ErrOtherKey) {
+		t.Errorf("checked another key: %v", err)
+	}
+	if _, _, err := e.svc.TrustHost(ctx, "local", asked, "Pat"); !errors.Is(err, ErrOtherKey) || !strings.Contains(err.Error(), "shows another key now") {
+		t.Errorf("trusted while it shows another key: %v", err)
+	}
+	if h, _, _ := e.svc.opts.Hosts.Get(ctx, "local", "backup-1"); h.HostKey != "" || h.TrustedBy != "" || h.Offered == "" {
+		t.Fatalf("a key was pinned: %+v", h)
+	}
+	e.host.useKey(was)
+	if h, _, err := e.svc.TrustHost(ctx, "local", asked, "Pat"); err != nil || h.Fingerprint != offer.Fingerprint || fingerprintOf(h.HostKey) != offer.Fingerprint {
+		t.Fatalf("the key it shows again: %+v %v", h, err)
+	}
+	if e.host.attempts != 0 {
+		t.Fatalf("the host was offered %d credentials", e.host.attempts)
+	}
+}
+
+// owner-50: a host whose changed key waits for an approval is connected to
+// by nothing, even when it shows its old key again, until a key is trusted.
+func TestNothingConnectsWhileAChangedKeyWaits(t *testing.T) {
+	ctx := context.Background()
+	e := newHostEnv(t)
+	exec := func() error {
+		_, err := e.svc.Exec(ctx, "local", "backup-1", "k", "true", false, strings.NewReader(""), io.Discard)
+		return err
+	}
+	scan := func() string {
+		t.Helper()
+		offer, err := e.svc.ScanHost(ctx, "local", "backup-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return offer.Fingerprint
+	}
+	// A new host has no key to hold.
+	if err := e.svc.HoldHost(ctx, "local", e.showing("backup-1", scan())); err != nil {
+		t.Fatal(err)
+	}
+	e.trust(t)
+	e.host.set(func(h *sshHost) { h.env = []string{"SUDO_PASSWORD=" + sudoPassword} })
+	cred := Credential{User: bootUser, Password: hidden.Bytes(bootPassword), SudoPassword: hidden.Bytes(sudoPassword)}
+	if _, _, err := e.svc.PairHost(ctx, "local", e.target("backup-1"), &cred, "Pat"); err != nil {
+		t.Fatal(err)
+	}
+	// Its own key, asked about again, holds nothing.
+	if err := e.svc.HoldHost(ctx, "local", e.showing("backup-1", scan())); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec(); err != nil {
+		t.Fatalf("held by its own key: %v", err)
+	}
+	was := e.host.signer()
+	e.host.setKey()
+	changed := scan()
+	// Only a key it showed holds it.
+	if err := e.svc.HoldHost(ctx, "local", e.showing("backup-1", "SHA256:made-up")); !errors.Is(err, ErrInvalid) {
+		t.Errorf("held by a key it never showed: %v", err)
+	}
+	if err := e.svc.HoldHost(ctx, "local", e.showing("backup-1", changed)); err != nil {
+		t.Fatal(err)
+	}
+	e.host.useKey(was)
+	attempts := e.host.attempts
+	if err := exec(); err == nil || !strings.Contains(err.Error(), "nothing connects to it") || !errors.Is(err, ErrUnreachable) {
+		t.Fatalf("while its changed key waits: %v", err)
+	}
+	if _, err := e.svc.CheckHost(ctx, "local", e.target("backup-1"), "Pat"); err == nil {
+		t.Error("checked while its changed key waits")
+	}
+	if _, _, err := e.svc.PairHost(ctx, "local", e.target("backup-1"), &cred, "Pat"); err == nil {
+		t.Error("paired while its changed key waits")
+	}
+	if e.host.attempts != attempts {
+		t.Error("it was signed in to")
+	}
+	// The old key, approved again, gives it back as it was.
+	if h, again, err := e.svc.TrustHost(ctx, "local", e.showing("backup-1", scan()), "Sam"); err != nil || !again || h.Mismatch != "" || h.State != HostPaired || h.PairedBy != "Pat" {
+		t.Fatalf("its old key trusted again: %+v %v %v", h, again, err)
+	}
+	if err := exec(); err != nil {
+		t.Fatalf("after its approval: %v", err)
+	}
+}
+
+// owner-50: a backup brings back a host's pinned key and its pairing, and
+// not the key's approval: nothing connects to the host until its key is
+// trusted here, which then needs no pairing again.
+func TestARestoredKeyWaitsForItsApproval(t *testing.T) {
+	ctx := context.Background()
+	e := newHostEnv(t)
+	e.trust(t)
+	e.host.set(func(h *sshHost) { h.env = []string{"SUDO_PASSWORD=" + sudoPassword} })
+	cred := Credential{User: bootUser, Password: hidden.Bytes(bootPassword), SudoPassword: hidden.Bytes(sudoPassword)}
+	if _, _, err := e.svc.PairHost(ctx, "local", e.target("backup-1"), &cred, "Pat"); err != nil {
+		t.Fatal(err)
+	}
+	kept, _, _ := e.svc.opts.Hosts.Get(ctx, "local", "backup-1")
+	pairing, _, _ := e.svc.opts.Pairings.Get(ctx, "local", "backup-1")
+	if _, _, err := e.svc.RemoveHost(ctx, "local", "backup-1"); err != nil {
+		t.Fatal(err)
+	}
+	// A file that says it needs none is no approval either.
+	kept.Mismatch = ""
+	h, err := e.svc.RestoreHost(ctx, kept)
+	if err != nil || h.HostKey != kept.HostKey || h.State != HostPaired || !h.KeyRestored() {
+		t.Fatalf("restored: %+v %v", h, err)
+	}
+	if err := e.svc.opts.Pairings.Set(ctx, pairing); err != nil {
+		t.Fatal(err)
+	}
+	attempts := e.host.attempts
+	_, err = e.svc.Exec(ctx, "local", "backup-1", "k", "true", false, strings.NewReader(""), io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "came back from a backup") || !errors.Is(err, ErrUnreachable) {
+		t.Fatalf("a restored host is connected to: %v", err)
+	}
+	if _, err := e.svc.CheckHost(ctx, "local", e.target("backup-1"), "Pat"); err == nil {
+		t.Error("a restored host is checked")
+	}
+	if _, _, err := e.svc.PairHost(ctx, "local", e.target("backup-1"), &cred, "Pat"); err == nil {
+		t.Error("a restored host is paired again with no trust")
+	}
+	if e.host.attempts != attempts {
+		t.Error("it was signed in to")
+	}
+	if why := WhyNot(&h, &pairing, ""); !strings.Contains(why, "waits for an approval") {
+		t.Errorf("why not: %q", why)
+	}
+	if rows := HostRows([]Host{h}); rows[0].Status != "Key not approved" || rows[0].Errors != 1 {
+		t.Errorf("its row: %+v", rows[0])
+	}
+	offer, err := e.svc.ScanHost(ctx, "local", "backup-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h, again, err := e.svc.TrustHost(ctx, "local", e.showing("backup-1", offer.Fingerprint), "Sam"); err != nil || !again || h.State != HostPaired || h.KeyRestored() || h.TrustedBy != "Sam" {
+		t.Fatalf("trusted: %+v %v %v", h, again, err)
+	}
+	if code, err := e.svc.Exec(ctx, "local", "backup-1", "k", "true", false, strings.NewReader(""), io.Discard); err != nil || code != 0 {
+		t.Fatalf("after its approval: %d %v", code, err)
+	}
+}
+
+// A pairing is for the host as it was approved: with another address,
+// port, login user or pinned key it is refused, and nothing is sent.
+func TestAPairingIsForTheHostThatWasApproved(t *testing.T) {
+	ctx := context.Background()
+	e := newHostEnv(t)
+	e.trust(t)
+	cred := Credential{User: bootUser, Password: hidden.Bytes(bootPassword)}
+	was := e.target("backup-1")
+	for what, change := range map[string]func(*Target){
+		"address":    func(x *Target) { x.Address = "127.0.0.2" },
+		"port":       func(x *Target) { x.Port++ },
+		"login user": func(x *Target) { x.LoginUser = "other" },
+		"key":        func(x *Target) { x.Fingerprint = "SHA256:another" },
+	} {
+		x := was
+		change(&x)
+		if _, _, err := e.svc.PairHost(ctx, "local", x, &cred, "Pat"); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "nothing was sent to it") {
+			t.Errorf("another %s: %v", what, err)
+		}
+		if _, err := e.svc.CheckHost(ctx, "local", x, "Pat"); !errors.Is(err, ErrConflict) {
+			t.Errorf("another %s, checked: %v", what, err)
+		}
+	}
+	none := was
+	none.Fingerprint = ""
+	if _, _, err := e.svc.PairHost(ctx, "local", none, &cred, "Pat"); !errors.Is(err, ErrInvalid) {
+		t.Errorf("approved with no key: %v", err)
+	}
+	// Another key trusted after the approval.
+	e.host.setKey()
+	e.trust(t)
+	if _, _, err := e.svc.PairHost(ctx, "local", was, &cred, "Pat"); !errors.Is(err, ErrConflict) {
+		t.Errorf("another key trusted since: %v", err)
+	}
+	if e.host.attempts != 0 {
+		t.Fatalf("the host was offered %d credentials", e.host.attempts)
+	}
+	// And the pinned key is checked as it signs in, before the credential.
+	now := e.target("backup-1")
+	e.host.setKey()
+	if _, _, err := e.svc.PairHost(ctx, "local", now, &cred, "Pat"); err == nil || !strings.Contains(err.Error(), "host key other than the one pinned") {
+		t.Errorf("it shows another key: %v", err)
+	}
+	if e.host.attempts != 0 {
+		t.Fatalf("the host was offered %d credentials", e.host.attempts)
+	}
+}
+
+// What a host says back of its credential is nowhere: a name that holds
+// it is not taken, and an error that holds it has it blanked, and is
+// still the error it was.
+func TestWhatAHostSaysOfItsCredentialIsNowhere(t *testing.T) {
+	ctx := context.Background()
+	e := newHostEnv(t)
+	if _, err := e.svc.AddHost(ctx, Host{Cluster: "local", Name: "127.0.0.1", Address: "127.0.0.1", Port: e.host.port(), LoginUser: e.login}, "Pat"); err != nil {
+		t.Fatal(err)
+	}
+	offer, err := e.svc.ScanHost(ctx, "local", "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.svc.TrustHost(ctx, "local", e.showing("127.0.0.1", offer.Fingerprint), "Pat"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.host.bin, "uname"), []byte("#!/bin/sh\necho host-"+strings.ToLower(sudoPassword)+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e.host.set(func(h *sshHost) { h.env = []string{"SUDO_PASSWORD=" + sudoPassword} })
+	cred := Credential{User: bootUser, Password: hidden.Bytes(bootPassword), SudoPassword: hidden.Bytes(sudoPassword)}
+	h, steps, err := e.svc.PairHost(ctx, "local", e.target("127.0.0.1"), &cred, "Pat")
+	if err != nil || h.State != HostPaired || h.Name != "127.0.0.1" {
+		t.Fatalf("paired: %+v %v %v", h, steps, err)
+	}
+	if strings.Contains(strings.ToLower(e.log.String()), strings.ToLower(sudoPassword)) {
+		t.Fatalf("the log holds it: %s", e.log.String())
+	}
+	e.leaks(t, "a name that holds it", fmt.Sprint(h, steps))
+
+	secrets := cred.Secrets()
+	said := maskedError(fmt.Errorf("%w: ssh: disconnect, reason 2: %s: %w", ErrConflict, bootPassword, context.DeadlineExceeded), secrets)
+	if strings.Contains(fmt.Sprintf("%v %+v %#v", said, said, said), bootPassword) || !errors.Is(said, ErrConflict) || !errors.Is(said, context.DeadlineExceeded) || errors.Is(said, ErrNoHost) {
+		t.Fatalf("masked: %#v", said)
+	}
+	plain := errors.New("no route to host")
+	if maskedError(plain, secrets) != plain || maskedError(nil, secrets) != nil {
+		t.Fatal("an error that holds nothing is another one")
 	}
 }
 
@@ -692,7 +1006,7 @@ func TestAHostAddedUnderItsAddressTakesItsHostname(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := e.svc.TrustHost(ctx, "local", addr, offer.Fingerprint, "Pat"); err != nil {
+		if _, _, err := e.svc.TrustHost(ctx, "local", e.showing(addr, offer.Fingerprint), "Pat"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -703,7 +1017,7 @@ func TestAHostAddedUnderItsAddressTakesItsHostname(t *testing.T) {
 	}
 	e.host.mustRun(strings.TrimSuffix(strings.TrimPrefix(cmd, "sudo sh <<'221B-SETUP'\n"), "\n221B-SETUP\n"))
 	uname("DB-Primary")
-	h, err := e.svc.CheckHost(ctx, "local", "127.0.0.1", "Pat")
+	h, err := e.svc.CheckHost(ctx, "local", e.target("127.0.0.1"), "Pat")
 	if err != nil || h.Name != "db-primary" || h.Address != "127.0.0.1" || h.AutoName || h.State != HostPaired {
 		t.Fatalf("after the check: %+v %v", h, err)
 	}
@@ -724,7 +1038,7 @@ func TestAHostAddedUnderItsAddressTakesItsHostname(t *testing.T) {
 	for _, c := range []struct{ addr, hostname string }{{"localhost", "worker-1"}, {"127.0.0.1", "under_score"}} {
 		add(c.addr)
 		uname(c.hostname)
-		h, err := e.svc.CheckHost(ctx, "local", c.addr, "Pat")
+		h, err := e.svc.CheckHost(ctx, "local", e.target(c.addr), "Pat")
 		if err != nil || h.Name != c.addr || h.AutoName {
 			t.Fatalf("%s with the hostname %s: %+v %v", c.addr, c.hostname, h, err)
 		}
@@ -732,7 +1046,7 @@ func TestAHostAddedUnderItsAddressTakesItsHostname(t *testing.T) {
 	// A host named by hand keeps its name.
 	e.trust(t)
 	uname("other")
-	if h, err := e.svc.CheckHost(ctx, "local", "backup-1", "Pat"); err != nil || h.Name != "backup-1" {
+	if h, err := e.svc.CheckHost(ctx, "local", e.target("backup-1"), "Pat"); err != nil || h.Name != "backup-1" {
 		t.Fatalf("backup-1: %+v %v", h, err)
 	}
 	if len(renamed) != 1 {
@@ -774,8 +1088,8 @@ func TestAHostBehindAPortForwardPairs(t *testing.T) {
 	e := newHostEnv(t)
 	e.trust(t)
 	e.host.set(func(h *sshHost) { h.env = []string{"SUDO_PASSWORD=" + sudoPassword, "SSHD_PORT=22"} })
-	cred := Credential{User: bootUser, Password: bootPassword, SudoPassword: sudoPassword}
-	h, steps, err := e.svc.PairHost(ctx, "local", "backup-1", &cred, "Pat")
+	cred := Credential{User: bootUser, Password: hidden.Bytes(bootPassword), SudoPassword: hidden.Bytes(sudoPassword)}
+	h, steps, err := e.svc.PairHost(ctx, "local", e.target("backup-1"), &cred, "Pat")
 	if err != nil || h.State != HostPaired {
 		t.Fatalf("pairing behind a port forward: %+v %v %v", h, steps, err)
 	}
@@ -792,7 +1106,7 @@ func TestAFailedFirstCheckLeavesNoPairedBy(t *testing.T) {
 	ctx := context.Background()
 	e := newHostEnv(t)
 	e.trust(t)
-	if _, err := e.svc.CheckHost(ctx, "local", "backup-1", "Pat"); err == nil {
+	if _, err := e.svc.CheckHost(ctx, "local", e.target("backup-1"), "Pat"); err == nil {
 		t.Fatal("the check passed before the setup")
 	}
 	h, _, err := NewHosts(e.hosts).Get(ctx, "local", "backup-1")
@@ -866,8 +1180,8 @@ func TestTrustingAgainHoldsWhenThePairingCannotBeRead(t *testing.T) {
 	e := newHostEnvIn(t, &kv.Memory{}, pairings)
 	e.trust(t)
 	e.host.set(func(h *sshHost) { h.env = []string{"SUDO_PASSWORD=" + sudoPassword} })
-	cred := Credential{User: bootUser, Password: bootPassword, SudoPassword: sudoPassword}
-	if _, _, err := e.svc.PairHost(ctx, "local", "backup-1", &cred, "Pat"); err != nil {
+	cred := Credential{User: bootUser, Password: hidden.Bytes(bootPassword), SudoPassword: hidden.Bytes(sudoPassword)}
+	if _, _, err := e.svc.PairHost(ctx, "local", e.target("backup-1"), &cred, "Pat"); err != nil {
 		t.Fatal(err)
 	}
 	e.host.setKey()
@@ -876,10 +1190,13 @@ func TestTrustingAgainHoldsWhenThePairingCannotBeRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	pairings.down.Store(true)
-	h, again, err := e.svc.TrustHost(ctx, "local", "backup-1", offer.Fingerprint, "Sam")
+	h, again, err := e.svc.TrustHost(ctx, "local", e.showing("backup-1", offer.Fingerprint), "Sam")
 	pairings.down.Store(false)
 	if err != nil || !again || h.Fingerprint != e.host.fingerprint() {
 		t.Fatalf("trusted again with the pairing out of reach: %+v %v %v", h, again, err)
+	}
+	if _, err := e.svc.CheckHost(ctx, "local", e.target("backup-1"), "Sam"); err != nil {
+		t.Fatal(err)
 	}
 	if code, err := e.svc.Exec(ctx, "local", "backup-1", "k", "true", false, strings.NewReader(""), io.Discard); err != nil || code != 0 {
 		t.Fatalf("after trusting again: %d %v", code, err)
@@ -911,7 +1228,7 @@ func checkedAs(t *testing.T, e hostEnv, uname string) (Host, error) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := e.svc.TrustHost(ctx, "local", "127.0.0.1", offer.Fingerprint, "Pat"); err != nil {
+	if _, _, err := e.svc.TrustHost(ctx, "local", e.showing("127.0.0.1", offer.Fingerprint), "Pat"); err != nil {
 		t.Fatal(err)
 	}
 	cmd, err := e.svc.SetupCommand(ctx, "local", "127.0.0.1")
@@ -922,7 +1239,7 @@ func checkedAs(t *testing.T, e hostEnv, uname string) (Host, error) {
 	if err := os.WriteFile(filepath.Join(e.host.bin, "uname"), []byte("#!/bin/sh\n"+uname+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	return e.svc.CheckHost(ctx, "local", "127.0.0.1", "Pat")
+	return e.svc.CheckHost(ctx, "local", e.target("127.0.0.1"), "Pat")
 }
 
 // A host whose pairing cannot follow it to its hostname goes back to its
@@ -963,7 +1280,7 @@ func TestAPassphraseForAKeyWithNoneIsLeftAside(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cred := Credential{User: bootUser, PrivateKey: string(pem.EncodeToMemory(block)), Passphrase: passphrase}
+	cred := Credential{User: bootUser, PrivateKey: hidden.Bytes(string(pem.EncodeToMemory(block))), Passphrase: hidden.Bytes(passphrase)}
 	if methods, _, err := cred.auth(); err != nil || len(methods) != 1 {
 		t.Fatalf("a key with no passphrase, given one: %v", err)
 	}
@@ -998,8 +1315,8 @@ func TestASignInThatFailsBeforeThePasswordSaysWhy(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	cred := Credential{User: bootUser, Password: bootPassword}
-	_, _, err = e.svc.PairHost(ctx, "local", "backup-1", &cred, "Pat")
+	cred := Credential{User: bootUser, Password: hidden.Bytes(bootPassword)}
+	_, _, err = e.svc.PairHost(ctx, "local", e.target("backup-1"), &cred, "Pat")
 	if err == nil || strings.Contains(err.Error(), "takes no password") || !strings.Contains(err.Error(), "SSH to ") {
 		t.Fatalf("a dropped connection: %v", err)
 	}
@@ -1023,7 +1340,7 @@ func TestACheckOutOfTimeIsADeadline(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	_, err := e.svc.CheckHost(ctx, "local", "backup-1", "Pat")
+	_, err := e.svc.CheckHost(ctx, "local", e.target("backup-1"), "Pat")
 	if !errors.Is(err, context.DeadlineExceeded) || !strings.HasPrefix(err.Error(), "the console could not log in to backup-1 with its certificate: ") || strings.Contains(err.Error(), "unreachable: ") {
 		t.Fatalf("a check out of time: %v", err)
 	}
@@ -1039,8 +1356,8 @@ func TestAPasswordInsideAHostKeyStillPairs(t *testing.T) {
 	e.trust(t)
 	pw := strings.Fields(e.host.read("etc/ssh/ssh_host_ed25519_key.pub"))[1][24:34]
 	e.host.set(func(h *sshHost) { h.env = []string{"SUDO_PASSWORD=" + pw} })
-	cred := Credential{User: bootUser, Password: bootPassword, SudoPassword: pw}
-	h, steps, err := e.svc.PairHost(ctx, "local", "backup-1", &cred, "Pat")
+	cred := Credential{User: bootUser, Password: hidden.Bytes(bootPassword), SudoPassword: hidden.Bytes(pw)}
+	h, steps, err := e.svc.PairHost(ctx, "local", e.target("backup-1"), &cred, "Pat")
 	if err != nil || h.State != HostPaired {
 		t.Fatalf("pairing: %+v %v %v", h, steps, err)
 	}

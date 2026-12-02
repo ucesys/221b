@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchAudit, filterAudit, type AuditEvent, type AuditPage } from '../api/admin'
+import { setRouteForTests } from '../lib/router'
 import { download } from '../lib/xlsx'
 import { AdminAudit } from './AdminAudit'
 import type { AdminProps } from './AdminPage'
@@ -39,10 +40,23 @@ describe('the audit filter', () => {
 
 describe('the Audit log page', () => {
   const rows = () => screen.queryAllByRole('row').length - 1
-  beforeEach(() => vi.mocked(fetchAudit).mockResolvedValue(page))
+  beforeEach(() => {
+    vi.mocked(fetchAudit).mockResolvedValue(page)
+    window.history.replaceState(null, '', '#/admin/logs/audit')
+    setRouteForTests('#/admin/logs/audit')
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+        unobserve() {}
+      },
+    )
+  })
   afterEach(() => {
     cleanup()
     vi.clearAllMocks()
+    vi.unstubAllGlobals()
   })
 
   it('downloads what it shows from the Export menu every table has', async () => {
@@ -88,15 +102,33 @@ describe('the Audit log page', () => {
     expect(marks[0]!.textContent).toMatch(/^Restored from the backup of /)
   })
 
-  it('says when nothing matches, and shows the newest 500 at most', async () => {
-    const many = Array.from({ length: 600 }, (_, i) => event('settings.update', { detail: `change ${i}` }))
-    vi.mocked(fetchAudit).mockResolvedValue({ ...page, events: many, total: many.length })
+  // owner-4: the page showed the newest 500 of the 2,000 kept; every kept
+  // event is now within reach, 50 a page, the filters in the address.
+  it('says when nothing matches, and pages every kept event, not the newest 500', async () => {
+    const many = Array.from({ length: 2000 }, (_, i) => event('settings.update', { time: new Date(Date.UTC(2026, 9, 30) - i * 60_000).toISOString(), detail: `change ${i}` }))
+    vi.mocked(fetchAudit).mockResolvedValue({ ...page, events: many, total: many.length, kept: many.length })
     render(<AdminAudit {...({} as AdminProps)} />)
-    await waitFor(() => expect(rows()).toBe(500))
-    expect(screen.getByTestId('admin-audit')).toHaveProperty('textContent', expect.stringContaining('500 of 600 kept events shown (the newest 500'))
-    fireEvent.change(screen.getByTestId('audit-search'), { target: { value: 'change 599' } })
+    await waitFor(() => expect(rows()).toBe(50))
+    expect(screen.getByTestId('pager-range').textContent).toBe('1–50 of 2,000')
+    expect(screen.getByTestId('admin-audit').textContent).toContain('2000 kept events')
+    fireEvent.click(screen.getByTestId('pager-last'))
+    expect(screen.getByTestId('pager-range').textContent).toBe('1,951–2,000 of 2,000')
+    expect(screen.getByTestId('audit-table').textContent).toContain('change 1999')
+    fireEvent.change(screen.getByTestId('audit-search'), { target: { value: 'change 1999' } })
     expect(rows()).toBe(1)
+    expect(window.location.hash).toContain('q=change+1999')
     fireEvent.change(screen.getByTestId('audit-search'), { target: { value: 'nothing-like-this' } })
     expect(screen.getByTestId('admin-audit').textContent).toContain('No event matches.')
+  })
+
+  it('keeps the action and outcome in the address', async () => {
+    window.history.replaceState(null, '', '#/admin/logs/audit?action=backup&outcome=denied')
+    setRouteForTests('#/admin/logs/audit?action=backup&outcome=denied')
+    render(<AdminAudit {...({} as AdminProps)} />)
+    await waitFor(() => expect(rows()).toBe(1))
+    expect(screen.getByTestId('audit-table').querySelector('[data-action]')!.getAttribute('data-action')).toBe('backup.restore')
+    fireEvent.change(screen.getByTestId('audit-outcome'), { target: { value: '' } })
+    expect(rows()).toBe(2)
+    expect(window.location.hash).toBe('#/admin/logs/audit?action=backup')
   })
 })

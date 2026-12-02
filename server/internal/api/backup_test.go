@@ -321,7 +321,7 @@ func TestARestoreChecksWhatItBringsBack(t *testing.T) {
 	if err := srcStore.SetVariables(ctx, clusters.LocalID, "_all", automation.FleetVariables{Values: map[string]string{"MODE": "safe"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := srcStore.SetProfile(ctx, automation.RunProfile{ID: "deployer", Name: "deployer", Kind: automation.ProfileKubernetes, Namespace: "ops", ServiceAccount: "deployer"}); err != nil {
+	if err := srcStore.SetProfile(ctx, automation.RunProfile{ID: "deployer", Name: "deployer", Kind: automation.ProfileKubernetes, Namespace: "ops", ServiceAccount: "deployer"}, false); err != nil {
 		t.Fatal(err)
 	}
 	srv, c, _, _, _, _ := multiSetupWith(t, "ops@corp.example", nil, func(o *Options) {

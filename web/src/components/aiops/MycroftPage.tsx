@@ -38,13 +38,14 @@ export function MycroftPage({ lead, filter, tools, action, testId, children }: P
   )
 }
 
-/** A Mycroft table: the card that scrolls sideways when narrower, and the table as wide as the others. */
-export function MycroftTable({ label, testId, children }: { label: string; testId: string; children: ReactNode }): JSX.Element {
+/** A Mycroft table: the card that scrolls sideways when narrower, the table as wide as the others, and its pager (`foot`, a PagedFoot; owner-31). */
+export function MycroftTable({ label, testId, foot, children }: { label: string; testId: string; foot?: ReactNode; children: ReactNode }): JSX.Element {
   return (
     <section className="rk-card" style={{ overflowX: 'auto' }} aria-label={label}>
       <table className="tb-table" style={MYCROFT_TABLE} data-testid={testId}>
         {children}
       </table>
+      {foot}
     </section>
   )
 }

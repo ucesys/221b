@@ -53,6 +53,9 @@ describe('storage', () => {
     ])
     expect(t).toMatchObject({ volumes: 3, claims: 3, provisioned: 700 * GI, used: 60 * GI, pending: 1, waiting: 1, released: 1, available: 1 })
     expect(Math.round(t.usedPct)).toBe(60)
+    // web-lib-cut-19: a Lost claim's volume is gone; the claim still counts.
+    const lost = totals([pair({ state: 'lost', phase: 'Lost', tone: 'err', claim: 'db', namespace: 'x', volume: 'pv-gone', capacity: 50 * GI, requested: 50 * GI })])
+    expect(lost).toMatchObject({ volumes: 0, provisioned: 0, claims: 1, requested: 50 * GI })
   })
 
   it('lists the namespaces, with their quota, No claim first (ST-02)', () => {
@@ -76,6 +79,8 @@ describe('storage', () => {
     const pairs = [rwx, pair({ state: 'pending', phase: 'Pending', claim: 'p', namespace: 'web' }), pair({ claim: 'etcd', namespace: 'kube-system', nodes: ['cp-1'] })]
     expect(nodeKeysOf(rwx).sort()).toEqual(['w1', 'w2'])
     expect(nodeKeysOf(pairs[1]!)).toEqual([NO_NODE])
+    // web-lib-cut-18: a local volume no pod mounts is on its node.
+    expect(nodeKeysOf(pair({ state: 'available', phase: 'Available', volume: 'local-pv-1', source: { kind: 'local', text: '/mnt/disks/ssd1', node: 'w3' } }))).toEqual(['w3'])
     const withNodes = nodeEntries(pairs, [
       { name: 'cp-1', role: 'control-plane', cordoned: false },
       { name: 'w1', role: 'worker', cordoned: true },

@@ -25,6 +25,15 @@ import (
 // and model in Sherlock's settings. What this document keeps of it (its
 // name, context window, last test, limits, and that it was removed) is
 // the row 'default'.
+//
+// What a console of 0.13.0 does on these rows after a rollback breaks
+// nothing and loses no setting (step 0057): an agent on Model Auto has an
+// empty model and is_model_auto, as 0.13.0 sends any model it finds to the
+// provider (db#1); and a provider's models name it by its id with no key
+// that deletes them with its row, since 0.13.0 deletes the row 'default'
+// at almost every save of the providers (db#4). Models there for a
+// provider are models chosen for it: none are kept for one whose models
+// were not chosen.
 
 // aiScope holds the flags that are of no agent: one provider only, and
 // that the instructions from before Phase 12 were carried over.
@@ -108,21 +117,29 @@ func readProviders(ctx context.Context, q db.Querier) (Providers, bool, error) {
 	}); err != nil {
 		return ps, false, err
 	}
-	rows, err = q.Query(ctx, "SELECT ai_provider_id, model, tier FROM ai_provider_models ORDER BY ai_provider_id, position")
+	rows, err = q.Query(ctx, "SELECT ai_provider_id, model, tier, context_window FROM ai_provider_models ORDER BY ai_provider_id, position")
 	if err != nil {
 		return ps, false, err
 	}
 	var model, tier string
-	if _, err := pgx.ForEachRow(rows, []any{&id, &model, &tier}, func() error {
-		o := auto.Offered{Model: model, Tier: tier}
+	var window int
+	if _, err := pgx.ForEachRow(rows, []any{&id, &model, &tier, &window}, func() error {
+		o := auto.Offered{Model: model, Tier: tier, ContextWindow: window}
 		if id == DefaultProvider {
 			ps.DefaultOffered = append(ps.DefaultOffered, o)
 		} else if i, ok := at[id]; ok {
 			ps.List[i].Offered = append(ps.List[i].Offered, o)
+			ps.List[i].OfferedChosen = true
 		}
 		return nil
 	}); err != nil {
 		return ps, false, err
+	}
+	// The default provider's models outlive its row, which a console of
+	// 0.13.0 deletes (db#4): they are still chosen, and something is kept.
+	if len(ps.DefaultOffered) > 0 {
+		ps.DefaultOfferedChosen = true
+		found = true
 	}
 	return ps, found, nil
 }
@@ -158,8 +175,8 @@ func writeProviders(ctx context.Context, tx pgx.Tx, old, next Providers) error {
 			return err
 		}
 		for i, o := range p.Offered {
-			if _, err := tx.Exec(ctx, "INSERT INTO ai_provider_models (ai_provider_model_id, ai_provider_id, model, tier, position) VALUES ($1, $2, $3, $4, $5)",
-				db.NewID(), p.ID, o.Model, o.Tier, i); err != nil {
+			if _, err := tx.Exec(ctx, "INSERT INTO ai_provider_models (ai_provider_model_id, ai_provider_id, model, tier, position, context_window) VALUES ($1, $2, $3, $4, $5, $6)",
+				db.NewID(), p.ID, o.Model, o.Tier, i, o.ContextWindow); err != nil {
 				return err
 			}
 		}
@@ -201,6 +218,10 @@ func writeProviders(ctx context.Context, tx pgx.Tx, old, next Providers) error {
 			return err
 		}
 	}
+	// A provider's models go with it: no key takes them (db#4).
+	if _, err := tx.Exec(ctx, "DELETE FROM ai_provider_models WHERE NOT (ai_provider_id = ANY($1))", kept); err != nil {
+		return err
+	}
 	_, err := tx.Exec(ctx, "DELETE FROM ai_providers WHERE NOT (ai_provider_id = ANY($1))", kept)
 	return err
 }
@@ -232,11 +253,13 @@ func readAgents(ctx context.Context, q db.Querier) (Agents, bool, error) {
 	}
 	// A row is every agent's: only those an administrator chose something
 	// for are in the document.
-	rows, err := q.Query(ctx, `SELECT agent_id, is_enabled, coalesce(ai_provider_id, ''), model, daily_usd::float8, monthly_usd::float8, cluster_ids, tools,
-			context_window, compact_mode, baseline_tested, effort, floor_effort, floor_model,
-			(is_enabled IS NOT NULL OR ai_provider_id IS NOT NULL OR model <> '' OR daily_usd <> 0 OR monthly_usd <> 0 OR cluster_ids <> '{}'
+	// Model Auto is its own mark while the model is empty (db#1): a model a
+	// console of 0.13.0 set since is the agent's.
+	rows, err := q.Query(ctx, `SELECT agent_id, is_enabled, coalesce(ai_provider_id, ''), CASE WHEN is_model_auto AND model = '' THEN $1 ELSE model END,
+			daily_usd::float8, monthly_usd::float8, cluster_ids, tools, context_window, compact_mode, baseline_tested, effort, floor_effort, floor_model,
+			(is_enabled IS NOT NULL OR ai_provider_id IS NOT NULL OR model <> '' OR is_model_auto OR daily_usd <> 0 OR monthly_usd <> 0 OR cluster_ids <> '{}'
 				OR tools <> '{}' OR context_window <> 0 OR compact_mode <> '' OR effort <> '' OR floor_effort <> '' OR floor_model <> '')
-		FROM agents`)
+		FROM agents`, auto.Auto)
 	if err != nil {
 		return a, false, err
 	}
@@ -322,17 +345,22 @@ func writeAgents(ctx context.Context, tx pgx.Tx, old, next Agents) error {
 		if tools == nil {
 			tools = []string{}
 		}
+		// Model Auto is kept as its mark, with no model (db#1).
+		model, isAuto := s.Model, s.Model == auto.Auto
+		if isAuto {
+			model = ""
+		}
 		// An agent with nothing chosen keeps its row, at the defaults:
 		// its instructions, tests and spending point at it.
 		if _, err := tx.Exec(ctx, `INSERT INTO agents (agent_id, is_enabled, ai_provider_id, model, daily_usd, monthly_usd, cluster_ids, tools, context_window,
-				compact_mode, baseline_tested, effort, floor_effort, floor_model)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+				compact_mode, baseline_tested, effort, floor_effort, floor_model, is_model_auto)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 			ON CONFLICT (agent_id) DO UPDATE SET is_enabled = excluded.is_enabled, ai_provider_id = excluded.ai_provider_id, model = excluded.model,
 				daily_usd = excluded.daily_usd, monthly_usd = excluded.monthly_usd, cluster_ids = excluded.cluster_ids, tools = excluded.tools,
 				context_window = excluded.context_window, compact_mode = excluded.compact_mode, baseline_tested = excluded.baseline_tested,
-				effort = excluded.effort, floor_effort = excluded.floor_effort, floor_model = excluded.floor_model`,
-			id, s.On, provider, s.Model, s.DailyUSD, s.MonthlyUSD, clusters, tools, s.ContextWindow, s.Compact, next.BaselineTested[id], s.Effort, s.FloorEffort,
-			s.FloorModel); err != nil {
+				effort = excluded.effort, floor_effort = excluded.floor_effort, floor_model = excluded.floor_model, is_model_auto = excluded.is_model_auto`,
+			id, s.On, provider, model, s.DailyUSD, s.MonthlyUSD, clusters, tools, s.ContextWindow, s.Compact, next.BaselineTested[id], s.Effort, s.FloorEffort,
+			s.FloorModel, isAuto); err != nil {
 			return err
 		}
 	}

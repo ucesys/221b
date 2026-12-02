@@ -1,13 +1,16 @@
 import { useMemo, useState } from 'react'
 import { useView } from '../api/live'
+import { Loading } from './Loading'
 import type { StorageRow } from '../api/storage'
 import { compareNatural, fmtAge } from '../lib/format'
 import { peekLink } from '../lib/peek'
+import { noneText } from '../lib/loading'
 import { href } from '../lib/router'
 import { bytes, bytesTotal, comparePairs, pairPeek, provisionerName, provisionerNote, replicas, storageData, totals, usageTone } from '../lib/volumes'
 import { Drawer } from './Drawer'
 import { useWatsonApi } from './Watson'
 import { YamlView } from './YamlView'
+import { Paged } from './Paged'
 
 interface Props {
   name: string
@@ -37,7 +40,7 @@ function LayersIcon() {
  * provision; the default changes through Watson (ST-18).
  */
 export function StorageClassPanel({ name, now, onClose, onToast }: Props) {
-  const { rows, loaded } = useView<StorageRow>('storage')
+  const { rows, loaded, waiting, unasked } = useView<StorageRow>('storage')
   const data = useMemo(() => storageData(rows), [rows])
   const watson = useWatsonApi()
   const [tab, setTab] = useState('overview')
@@ -49,7 +52,9 @@ export function StorageClassPanel({ name, now, onClose, onToast }: Props) {
   if (!c || !group) {
     return (
       <Drawer label="Storage class details" kicker="StorageClass · cluster-scoped" title={name} onClose={onClose} width={640} testId="storage-class-panel">
-        <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>{loaded ? `No storage class named ${name}, or your role does not read classes.` : 'Reading the storage classes…'}</p>
+        <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>
+          {loaded ? `No storage class named ${name}, or your role does not read classes.` : waiting ? <Loading>Reading the storage classes…</Loading> : noneText({ loaded, unasked }, '', 'storage classes')}
+        </p>
       </Drawer>
     )
   }
@@ -250,35 +255,41 @@ export function StorageClassPanel({ name, now, onClose, onToast }: Props) {
             </a>{' '}
             <span style={{ color: 'var(--fg3)' }}>— the table filtered to this class, to sort, search and export.</span>
           </p>
-          <table className="rk-st-ev" aria-label={`Volumes and claims of ${c.name}`} data-testid="storage-class-volumes">
-            <thead>
-              <tr>
-                <th>Volume</th>
-                <th>Claim</th>
-                <th>Status</th>
-                <th className="rk-r">Capacity</th>
-                <th className="rk-r">Used</th>
-              </tr>
-            </thead>
-            <tbody>
-              {group.pairs.map((p) => (
-                <tr key={pairPeek(p)}>
-                  <td className="rk-mono">{p.state === 'pending' ? <span className="rk-dim">none yet</span> : p.volume}</td>
-                  <td className="rk-mono">
-                    <a {...(p.claim ? peekLink({ kind: 'claim', namespace: p.namespace!, name: p.claim }) : peekLink({ kind: 'volume', name: p.volume! }))}>{p.claim ? `${p.namespace}/${p.claim}` : p.wasClaim ? `was ${p.wasClaim}` : '—'}</a>
-                  </td>
-                  <td>
-                    <span className="rk-pill" data-tone={p.tone}>
-                      <span className="rk-dot" />
-                      {p.phase}
-                    </span>
-                  </td>
-                  <td className="rk-r rk-num">{bytes(p.state === 'pending' ? p.requested : p.capacity)}</td>
-                  <td className="rk-r rk-num">{p.usage ? `${Math.round(p.usage.pct)}%` : '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <Paged label={`Volumes and claims of ${c.name}`} rows={group.pairs} pageKeys={null} filters={c.name}>
+            {(shown) => (
+              <table className="rk-st-ev" aria-label={`Volumes and claims of ${c.name}`} data-testid="storage-class-volumes">
+                <thead>
+                  <tr>
+                    <th>Volume</th>
+                    <th>Claim</th>
+                    <th>Status</th>
+                    <th className="rk-r">Capacity</th>
+                    <th className="rk-r">Used</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.map((p) => (
+                    <tr key={pairPeek(p)}>
+                      <td className="rk-mono">{p.state === 'pending' ? <span className="rk-dim">none yet</span> : p.volume}</td>
+                      <td className="rk-mono">
+                        <a {...(p.claim ? peekLink({ kind: 'claim', namespace: p.namespace!, name: p.claim }) : peekLink({ kind: 'volume', name: p.volume! }))}>
+                          {p.claim ? `${p.namespace}/${p.claim}` : p.wasClaim ? `was ${p.wasClaim}` : '—'}
+                        </a>
+                      </td>
+                      <td>
+                        <span className="rk-pill" data-tone={p.tone}>
+                          <span className="rk-dot" />
+                          {p.phase}
+                        </span>
+                      </td>
+                      <td className="rk-r rk-num">{bytes(p.state === 'pending' ? p.requested : p.capacity)}</td>
+                      <td className="rk-r rk-num">{p.usage ? `${Math.round(p.usage.pct)}%` : '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </Paged>
         </>
       )}
       {tab === 'parameters' && (

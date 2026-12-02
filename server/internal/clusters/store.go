@@ -29,6 +29,18 @@ var ErrNotFound = errors.New("no such cluster connection")
 // read.
 var ErrConflict = errors.New("the connection was changed by someone else since it was read")
 
+// ErrUnreadable is a connection's record that the store holds and this
+// console cannot read (a newer console's format, or not a connection's):
+// what was answered, which a sync says once and does not read again until
+// it changes. Every other error of a read is one the store may answer
+// otherwise in a moment, and is read again at the next sync.
+var ErrUnreadable = errors.New("the connection's record cannot be read by this console")
+
+// ErrLocalUnread is an edit of the local cluster before its saved name
+// and environment could be read: saved, the installation's would replace
+// them, production among them (P3-09).
+var ErrLocalUnread = errors.New("The local cluster's saved name and environment could not be read yet, so it is not edited now. Try again in a moment.")
+
 // Store keeps connections: specs beside their credentials, which are
 // written and read by the server only (X-04, P3-07).
 type Store interface {
@@ -56,7 +68,9 @@ type Store interface {
 type TestKeeper interface {
 	// SaveTest keeps t as the connection's last test; ErrNotFound for a
 	// connection the store does not keep (the local cluster before its
-	// name was ever saved).
+	// name was ever saved), and ErrConflict for a test of a connection
+	// that is no longer the one saved (removed and made again, or given
+	// another server or credential while the test ran).
 	SaveTest(ctx context.Context, id string, t LastTest) error
 }
 
@@ -124,10 +138,18 @@ func (m *MemoryStore) withTest(id string, s Spec) Spec {
 func (m *MemoryStore) SaveTest(_ context.Context, id string, t LastTest) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.specs[id]; !ok {
+	now, ok := m.specs[id]
+	if !ok {
+		if t.of != nil {
+			return ErrConflict
+		}
 		return ErrNotFound
 	}
+	if t.of != nil && !sameConnection(*t.of, now) {
+		return ErrConflict
+	}
 	t.Result.Steps = append([]Step(nil), t.Result.Steps...)
+	t.of = nil
 	m.tests[id] = t
 	m.saves++
 	m.revs[id] = m.saves
@@ -312,7 +334,7 @@ func (s *SecretStore) Get(ctx context.Context, id string) (Spec, Credential, err
 	}
 	spec, err := UnmarshalSpec(sec.Data[keySpec])
 	if err != nil {
-		return Spec{}, Credential{}, fmt.Errorf("reading the connection Secret %s: %w", sec.Name, err)
+		return Spec{}, Credential{}, fmt.Errorf("reading the connection Secret %s: %w: %w", sec.Name, ErrUnreadable, err)
 	}
 	return spec, credentialOf(sec.Data), nil
 }
@@ -425,25 +447,60 @@ func (s *SecretStore) all(ctx context.Context) ([]corev1.Secret, error) {
 	return list.Items, nil
 }
 
+// AnnotationServer marks a connection's Secret, with a database, with the
+// API server its credential was written for (its scheme, host and port).
+// The Secret is written before the row commits: a read that finds it
+// written for another server than the row's has met a save that did not
+// finish, and pairs neither (Spec.Unsettled).
+const AnnotationServer = "221b.ucesys.com/server"
+
+// held is what a connection's Secret holds, as a store with a database
+// reads it: the credential, and what says which server it is for.
+type held struct {
+	Credential
+	// found says there is a Secret: none is an empty credential.
+	found bool
+	// server is the origin the credential was written for (the
+	// annotation); "" in a Secret written before it, or by hand.
+	server string
+	// record is the connection's record ("spec.json") a console from
+	// before the move left in it, or wrote since; nil when there is none.
+	record []byte
+}
+
 // credential reads a connection's credential from its Secret, and says
 // whether there is a Secret: none is an empty credential, and a Secret
 // that could not be asked for is an error.
-func (s *SecretStore) credential(ctx context.Context, id string) (Credential, bool, error) {
+func (s *SecretStore) credential(ctx context.Context, id string) (held, error) {
 	sec, err := s.secrets.Get(ctx, s.name(id), metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		return Credential{}, false, nil
+		return held{}, nil
 	}
 	if err != nil {
-		return Credential{}, false, fmt.Errorf("reading the connection Secret %s: %w", s.name(id), err)
+		return held{}, fmt.Errorf("reading the connection Secret %s: %w", s.name(id), err)
 	}
-	return credentialOf(sec.Data), true, nil
+	return held{Credential: credentialOf(sec.Data), found: true, server: sec.Annotations[AnnotationServer], record: sec.Data[keySpec]}, nil
+}
+
+// revisionOf is a connection's Secret's resourceVersion, read by its
+// name, and whether there is one.
+func (s *SecretStore) revisionOf(ctx context.Context, id string) (string, bool, error) {
+	sec, err := s.secrets.Get(ctx, s.name(id), metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("reading the connection Secret %s: %w", s.name(id), err)
+	}
+	return sec.ResourceVersion, true, nil
 }
 
 // putCredential writes a connection's Secret to hold the credential and
-// nothing else, making it when it is not there. A record a console
-// without the database left in it ("spec.json") goes: the database keeps
-// the connection now. One a newer console wrote is not saved over (P7-03).
-func (s *SecretStore) putCredential(ctx context.Context, id string, c Credential) error {
+// nothing else, marked with the API server it is for (AnnotationServer),
+// making it when it is not there. A record a console without the
+// database left in it ("spec.json") goes: the database keeps the
+// connection now. One a newer console wrote is not saved over (P7-03).
+func (s *SecretStore) putCredential(ctx context.Context, id, server string, c Credential) error {
 	name := s.name(id)
 	existing, err := s.secrets.Get(ctx, name, metav1.GetOptions{})
 	switch {
@@ -460,6 +517,10 @@ func (s *SecretStore) putCredential(ctx context.Context, id string, c Credential
 			existing.Labels[k] = v
 		}
 		existing.Labels[LabelCluster] = id
+		if existing.Annotations == nil {
+			existing.Annotations = map[string]string{}
+		}
+		existing.Annotations[AnnotationServer] = serverOrigin(server)
 		if _, err := s.secrets.Update(ctx, existing, metav1.UpdateOptions{}); err != nil {
 			return fmt.Errorf("updating the connection Secret %s: %w", name, err)
 		}
@@ -469,7 +530,7 @@ func (s *SecretStore) putCredential(ctx context.Context, id string, c Credential
 		for k, v := range s.labels {
 			labels[k] = v
 		}
-		sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: s.namespace, Labels: labels}, Type: corev1.SecretTypeOpaque, Data: dataOf(c)}
+		sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: s.namespace, Labels: labels, Annotations: map[string]string{AnnotationServer: serverOrigin(server)}}, Type: corev1.SecretTypeOpaque, Data: dataOf(c)}
 		if _, err := s.secrets.Create(ctx, sec, metav1.CreateOptions{}); err != nil {
 			return fmt.Errorf("creating the connection Secret %s: %w", name, err)
 		}
@@ -477,17 +538,4 @@ func (s *SecretStore) putCredential(ctx context.Context, id string, c Credential
 	default:
 		return fmt.Errorf("reading the connection Secret %s: %w", name, err)
 	}
-}
-
-// dropSpec takes "spec.json" out of a Secret as it was listed, in one
-// update over the version listed: a Secret written meanwhile is refused
-// by the API server and left for the next start. Every other key and the
-// labels stay.
-func (s *SecretStore) dropSpec(ctx context.Context, sec *corev1.Secret) error {
-	next := sec.DeepCopy()
-	delete(next.Data, keySpec)
-	if _, err := s.secrets.Update(ctx, next, metav1.UpdateOptions{}); err != nil {
-		return fmt.Errorf("taking the record out of the connection Secret %s: %w", sec.Name, err)
-	}
-	return nil
 }

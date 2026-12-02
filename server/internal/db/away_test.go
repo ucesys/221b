@@ -68,10 +68,6 @@ func everyCall(d *db.DB) map[string]func(ctx context.Context) error {
 			_, err := d.ForgetClaims(ctx, time.Now())
 			return err
 		},
-		"a copy's record": func(ctx context.Context) error {
-			_, err := d.Imported(ctx, "nothing")
-			return err
-		},
 		"the schema's version": func(ctx context.Context) error {
 			_, err := d.SchemaVersion(ctx)
 			return err

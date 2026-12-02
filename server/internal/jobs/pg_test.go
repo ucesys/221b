@@ -85,7 +85,8 @@ func TestJobsInTheDatabase(t *testing.T) {
 	delete(rec.Jobs, "added-1")
 	delete(rec.Handled, "backup")
 	rec.Spend["report"] = daySpend{Day: "2026-11-04"}
-	rec.Settings, rec.Next = Settings{}, 2
+	// What agents on their own read as is its default, said (owner-40).
+	rec.Settings, rec.Next = Settings{ReaderRole: ReaderViewer}, 2
 	saved(t, doc, other, JobsKey, rec)
 	if n, c := count(t, d, "jobs"), count(t, d, "schedule_claims"); n != 2 || c != 1 {
 		t.Fatalf("jobs has %d rows, schedule_claims %d", n, c)
@@ -152,29 +153,6 @@ func TestAScheduledTimeIsClaimedInTheDatabase(t *testing.T) {
 	}
 }
 
-// The copy from the ConfigMap of before fills schedule_claims with the
-// times the jobs handled, once.
-func TestTheTimesHandledBeforeAreClaims(t *testing.T) {
-	ctx := context.Background()
-	d := dbtest.Open(t)
-	cm := &kv.Memory{}
-	raw, _ := json.Marshal(jobsRecord{Handled: map[string]time.Time{"audit": day1.Add(2 * time.Hour)}, Jobs: map[string]Job{"audit": {ID: "audit", Kind: "audit", On: true}}})
-	_, _ = cm.SaveKey(ctx, JobsKey, raw, "")
-	doc := NewJobsPG(d)
-	for i, want := range []bool{true, false} {
-		if copied, err := doc.Import(ctx, cm, "test"); err != nil || copied != want {
-			t.Fatalf("copy %d: %v %v", i, copied, err)
-		}
-	}
-	if n := count(t, d, "schedule_claims"); n != 1 {
-		t.Fatalf("the copy made %d claims", n)
-	}
-	var rec jobsRecord
-	if _, err := loadJSON(ctx, doc, JobsKey, &rec); err != nil || !rec.Handled["audit"].Equal(day1.Add(2*time.Hour)) {
-		t.Fatalf("read back: %+v %v", rec.Handled, err)
-	}
-}
-
 // The runs likewise, with their findings, facts and proposals; a run that
 // comes in at the front and one that goes at the end leave the others'
 // rows alone, and any other order is kept too.
@@ -185,7 +163,7 @@ func TestJobRunsInTheDatabase(t *testing.T) {
 		return Run{ID: "r" + string(rune('0'+n)), Job: "audit", Kind: "audit", Label: "Audit", Started: day1.Add(time.Duration(n) * time.Hour), Status: StatusRunning}
 	}
 	full := Run{ID: "r1", Job: "audit", Kind: "audit", Label: "Nightly audit", Agent: "auditor",
-		Trigger: Trigger{Kind: TriggerSchedule, What: "every day at 02:00", SetBy: "alice@example.com", By: "bob@example.com", Slot: day1.Add(2 * time.Hour), Event: EventAlert, Key: "KubePodCrashLooping/web", Rebuild: true},
+		Trigger: Trigger{Kind: TriggerSchedule, What: "every day at 02:00", SetBy: "alice@example.com", By: "bob@example.com", BySubject: "oidc|bob", Slot: day1.Add(2 * time.Hour), Event: EventAlert, Key: "KubePodCrashLooping/web", Rebuild: true},
 		Subject: "web-1 is crash looping", Repeats: 3, LastSeen: day1.Add(4 * time.Hour), Severity: SeverityError, Fingerprint: "abc123", Ref: "case-7", Clusters: []string{"local", "prod"},
 		Model: "claude-opus-5-5", Started: day1.Add(2 * time.Hour), Ended: day1.Add(2*time.Hour + 3*time.Minute), Status: StatusOK, Note: "two clusters", Report: "All is not well.",
 		Findings: []Finding{
@@ -197,7 +175,8 @@ func TestJobRunsInTheDatabase(t *testing.T) {
 		Routed: Routed{Opened: 1, Seen: 2, Known: 3, Excepted: 4, Reopened: 5, Regression: 6, Verified: 7, Capped: 8, Invalid: 9, Ignored: 10, Expected: 11}, VerifiedCases: []string{"C-3", "C-4"},
 		NewChecks: []string{"pod-crash-loop"}, Proposals: []ProposalRef{{ID: "PC-1", Title: "Raise the memory limit", Resolves: []string{"C-12", "C-13"}, ResolvesTitles: map[string]string{"C-12": "web-1 restarts", "C-13": ""}}, {ID: "PC-2", Title: "Bad", Error: "it names no object"}},
 		FailedClusters: []string{"dev"}, LeftOut: &LeftOut{Count: 5, Severities: Counts{Critical: 1, Warning: 2, Info: 2}, Cap: 40}, NotRechecked: 2, Tokens: Tokens{In: 12000, Out: 800}, CostUSD: 0.75,
-		NotRouted: "the cases' ConfigMap was full", Reroute: true, Instance: "221b-0", Facts: []Fact{{Label: "Alert", Text: "KubePodCrashLooping", Href: "/alerts", Tone: "bad"}, {Label: "Since", Text: "02:00"}}, NoFindings: true}
+		NotRouted: "the cases' ConfigMap was full", Reroute: true, Instance: "221b-0", Facts: []Fact{{Label: "Alert", Text: "KubePodCrashLooping", Href: "/alerts", Tone: "bad"}, {Label: "Since", Text: "02:00"}}, NoFindings: true,
+		ModelPickWhy: "a nightly audit, on its schedule", ModelPickTier: "standard"}
 	rec := runsRecord{Next: 3, Runs: []Run{run(3), run(2), full}}
 	saved(t, doc, other, RunsKey, rec)
 	for table, want := range map[string]int{"job_runs": 3, "findings": 2, "job_run_facts": 2, "job_run_proposals": 2, "job_run_proposal_cases": 2} {

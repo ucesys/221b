@@ -25,7 +25,7 @@ LDFLAGS := -s -w -X $(PKG).Version=$(VERSION) -X $(PKG).Commit=$(COMMIT) -X $(PK
 UI_DIST := server/internal/ui/dist
 
 .DEFAULT_GOAL := build
-.PHONY: help build web ui server sim cli cli-release test test-go test-go-store test-web lint lint-go lint-web licenses image image-postgres postgres-lock postgres-packages postgres-rebuild image-postgres-wolfi postgres-wolfi-lock postgres-wolfi-packages postgres-wolfi-rebuild test-db chart-lint dev-sim e2e-sim screenshots sherlock-eval knowledge-eval clean
+.PHONY: help build web ui server sim cli cli-release test test-go test-go-store test-web test-hack lint lint-go lint-web licenses image image-postgres postgres-lock postgres-packages postgres-rebuild image-postgres-wolfi postgres-wolfi-lock postgres-wolfi-packages postgres-wolfi-rebuild test-db chart-lint dev-sim e2e-sim screenshots sherlock-eval knowledge-eval clean
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-11s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -59,7 +59,7 @@ cli-release: ## Build the 221b command for macOS, Linux and Windows into bin/cli
 sim: ## Build bin/221b-sim, the simulated API server for development and tests
 	cd server && CGO_ENABLED=0 $(GO) build -trimpath -o ../bin/221b-sim ./cmd/221b-sim
 
-test: test-go test-web ## Run the Go and browser unit tests
+test: test-go test-web test-hack ## Run the Go and browser unit tests, and the scripts' tests
 
 test-go:
 	cd server && $(GO) test -race -timeout 30m ./...
@@ -70,6 +70,9 @@ test-go-store: ## Run the tests of the packages whose records have moved with th
 
 test-web: web/node_modules
 	cd web && $(NPM) test
+
+test-hack: ## Run the tests of the hack/ scripts (hack/test): no network, no cluster
+	hack/test/run.sh
 
 lint: lint-go lint-web ## Check formatting, vet, types and lint
 
@@ -156,9 +159,11 @@ DEV_DB_FLAGS = -db-host $${dbaddr%:*} -db-port $${dbaddr\#\#*:} -db-user postgre
 # The records are in that database; the connections' credentials and the
 # other secrets are Secrets of the simulated cluster, in the namespace
 # 221b (P3-07), named after the release the console is told it is
-# (DB-97). The simulator serves the ConfigMaps of a release before 0.13,
-# empty: the first start copies nothing from them and deletes them.
-SIM_STORE = -release-namespace 221b -release-fullname k8s-console-221b
+# (DB-97). The console writes the sample cases, runs, known issue and
+# exception into a database that holds no case (-seed-sample-cases), for
+# a first look and the browser tests: the simulator serves no ConfigMap of
+# a release before 0.13, which 0.14.0 would refuse to start beside (DB-100).
+SIM_STORE = -release-namespace 221b -release-fullname k8s-console-221b -seed-sample-cases
 
 # Sherlock (Phase 5) talks to the simulator's fake Claude API; an
 # administrator turns it on in Settings with any key of the right shape.
@@ -180,7 +185,10 @@ E2E_PORT ?= 8080
 E2E_ARGS ?=
 
 # A second simulator on 7444 stands in for another cluster (P3-09); the
-# tests tell it which token to require.
+# tests tell it which token to require. When a test fails, what each of the
+# console's goroutines was doing at the end goes to bin/e2e-goroutines.log
+# (SIGQUIT), apart from its log: a request that never returned shows there
+# what it waits on.
 e2e-sim: build ## Run the browser end-to-end tests against a simulated cluster and a throwaway PostgreSQL in Docker (or DEV_DATABASE)
 	@$(DEV_DB_START); \
 	trap '$(DEV_DB_STOP)' EXIT INT TERM; \
@@ -191,7 +199,12 @@ e2e-sim: build ## Run the browser end-to-end tests against a simulated cluster a
 	bin/221b -api-server http://127.0.0.1:7443 -cluster-name simulated $(SIM_STORE) $(DEV_DB_FLAGS) $(SIM_SHERLOCK) $(SIM_WATSON) -health-interval 2s -log-format text -listen 127.0.0.1:$(E2E_PORT) $(SIM_AUTH) > bin/e2e-audit.log 2> bin/e2e-server.log & srv=$$!; \
 	trap 'kill $$sim $$sim2 $$srv 2>/dev/null; $(DEV_DB_STOP)' EXIT INT TERM; \
 	for i in $$(seq 600); do curl -fs http://127.0.0.1:$(E2E_PORT)/readyz >/dev/null && break; sleep 0.2; done; \
-	cd web && E2E_BASE_URL=http://127.0.0.1:$(E2E_PORT) E2E_MODE=sim E2E_SIM_URL=http://127.0.0.1:7443 E2E_OTHER_SIM_URL=http://127.0.0.1:7444 $(NPM) run e2e -- $(E2E_ARGS)
+	cd web && E2E_BASE_URL=http://127.0.0.1:$(E2E_PORT) E2E_MODE=sim E2E_SIM_URL=http://127.0.0.1:7443 E2E_OTHER_SIM_URL=http://127.0.0.1:7444 $(NPM) run e2e -- $(E2E_ARGS) || { \
+	  st=$$?; cd ..; n=$$(wc -c < bin/e2e-server.log); \
+	  kill -QUIT $$srv 2>/dev/null && wait $$srv; \
+	  tail -c +$$((n + 1)) bin/e2e-server.log > bin/e2e-goroutines.log; \
+	  head -c $$n bin/e2e-server.log > bin/e2e-server.log.tmp && mv bin/e2e-server.log.tmp bin/e2e-server.log; \
+	  echo "The console's goroutines when the tests ended are in bin/e2e-goroutines.log."; exit $$st; }
 
 screenshots: build ## Take the README's screenshots (docs/screenshots) against a simulated cluster
 	@$(DEV_DB_START); \

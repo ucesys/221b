@@ -20,7 +20,7 @@ func TestTheLogSaysAnOutageOnce(t *testing.T) {
 		t.Skip("an outage of half a minute")
 	}
 	away, cfg, _, _ := plantedDatabase(t)
-	c := newSimCluster(t, nil)
+	c := newSimCluster(t)
 	con := c.start(t, consoleOptions{database: &cfg})
 	if con.url == "" {
 		t.Fatalf("the console did not start with its database: %v\n%s", con.stopped(time.Second), con.logs.String())
@@ -32,6 +32,10 @@ func TestTheLogSaysAnOutageOnce(t *testing.T) {
 	}
 	before := len(con.logs.String())
 	away.Cut()
+	// An audit event of the outage, a sign-in's: one from before it may
+	// have been saved by now, and with none waiting no save is tried, and
+	// none fails.
+	con.signIn(browser())
 	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(time.Second) {
 		con.get(b, "/api/v1/home")
 		con.get(b, "/api/v1/jobs")
@@ -43,14 +47,19 @@ func TestTheLogSaysAnOutageOnce(t *testing.T) {
 		"reading Getting started's record failed", "the jobs cannot be read", "the hosts could not be read", "the proposals could not be read",
 		"the sources could not be read for their Wiki sync jobs", "the proposed changes could not be read to catch up with them"} {
 		if n := strings.Count(during, line); n > 1 {
-			t.Errorf("%q is said %d times in half a minute of the outage", line, n)
+			t.Errorf("%q is said %d times in half a minute of the outage:\n%s", line, n, linesWith(during, line))
 		}
+	}
+	if !strings.Contains(during, "saving the audit log failed") {
+		t.Errorf("no save of the audit log failed during the outage, with an event of it waiting:\n%s", during)
 	}
 	if n := strings.Count(during, "\n"); n > 25 {
 		t.Errorf("%d lines in half a minute of the outage:\n%s", n, during)
 	}
-	away.Back()
+	// Read before the database is back: what works again is said once, and
+	// it can be said before this test goes on.
 	back := len(con.logs.String())
+	away.Back()
 	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(200 * time.Millisecond) {
 		code, _, _ := con.get(b, "/api/v1/jobs")
 		con.get(b, "/api/v1/setup")
@@ -63,4 +72,15 @@ func TestTheLogSaysAnOutageOnce(t *testing.T) {
 			t.Fatalf("the log does not say the reads work again (%d):\n%s", code, after)
 		}
 	}
+}
+
+// linesWith are the lines of a log that hold text.
+func linesWith(log, text string) string {
+	var out strings.Builder
+	for line := range strings.Lines(log) {
+		if strings.Contains(line, text) {
+			out.WriteString(line)
+		}
+	}
+	return out.String()
 }

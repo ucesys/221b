@@ -82,13 +82,20 @@ export interface RunBrief {
   notFiled?: number
   costUSD: number
   model?: string
-  /** The provider its agent ran on, the highest effort a step ran at, and how Auto picked it (AI-48). */
+  /**
+   * The provider its agent ran on, the highest effort a step ran at, and how Auto picked it (AI-48).
+   * A run with a provider and no effort ran at its model's default (or on a provider that carries none, sherlock#14); one with neither ran no agent, or predates 0.13.2.
+   */
   provider?: string
   effort?: string
   pickBy?: string
   /** Why Auto picked its effort, and the step that moved its model up: the Runs table's Model and Effort columns. */
   pickWhy?: string
   movedUp?: MovedUp
+  /** Why Auto picked the model the run started on, when it did; pickBy and pickWhy are the effort's only (jobs#3). */
+  modelPickWhy?: string
+  /** The tier of the model Auto picked (light, standard, strong), for "Auto picked the standard model"; none on a run from before 0.14.0 (owner-6). */
+  modelPickTier?: string
   health?: RunHealth
   severities?: Severities
   /** What the run could not be used for (I-3): see RunLimits. */
@@ -97,18 +104,20 @@ export interface RunBrief {
   notRechecked?: number
 }
 
-/** A run's model moved up at one of its steps (AI-44): the step, from 1, the model before, and why. */
 /** A job's agent's model and effort as set now: model "auto" picks from autoFrom to autoTo; effort "" is the model's default, "auto" at least floorEffort. */
 export interface AgentSetup {
   model?: string
   defaultModel?: boolean
   autoFrom?: string
   autoTo?: string
+  /** The model is left to Auto on a provider with no tiered model: it answers on model, the provider's default (jobs#15). */
+  autoNoTier?: boolean
   provider?: string
   effort?: string
   floorEffort?: string
 }
 
+/** A run's model moved up at one of its steps (AI-44): the step, from 1, the model before, and why. */
 export interface MovedUp {
   step: number
   from: string
@@ -254,6 +263,9 @@ export interface Run {
   pickBy?: string
   pickWhy?: string
   movedUp?: MovedUp
+  /** Why Auto picked the model it started on (jobs#3), and that model's tier (owner-6). */
+  modelPickWhy?: string
+  modelPickTier?: string
 }
 
 /** One thing a run did, for its drawer (KN-28): a label, the value in words, where it leads. */
@@ -281,6 +293,8 @@ export interface ExternalState {
   detail?: string
   on: boolean
   when?: string
+  /** The schedule as it is kept (the backups' settings, ADR-81). */
+  spec?: ScheduleSpec
   next?: string
   lastAt?: string
   last?: string
@@ -320,6 +334,10 @@ export interface Job {
   manual: boolean
   /** Rebuild now is offered beside Run now: a Wiki sync gives Mycroft every item again (KN-29). */
   rebuild?: boolean
+  /** Turning it on, its schedule, its clusters and Run now are a SuperAdmin's; those who may edit jobs may pause it (Node facts, owner-44). */
+  superAdmin?: boolean
+  /** No agent does it: it spends no budget and makes no findings. */
+  noAI?: boolean
   whenText: string
   next?: string
   nextText?: string
@@ -331,11 +349,15 @@ export interface Job {
   setup?: AgentSetup
   /** Its agent is turned off ("the Summarizer is off"), the job on or paused: Run now is refused, and its scheduled and event runs fail, until the agent is on (JB-25). */
   agentOff?: string
+  /** A job whose runs work without its agent (Wiki sync, the Drift check), the agent off or unusable: what its runs still do ("the Mycroft is off. Its runs still read the source."). Run now is not refused (jobs#1, jobs#2). */
+  agentNote?: string
   /** Why its agent cannot work now otherwise: its provider, or the job's cluster. */
   unusable?: string
   external?: ExternalState
   where?: string
   link?: string
+  /** An external job whose schedule is set here, by a SuperAdmin: the backups to S3 (owner-2). */
+  setsSchedule?: boolean
 }
 
 export interface JobKind {
@@ -409,25 +431,36 @@ export async function removeJob(id: string): Promise<void> {
 }
 export const runJobNow = (id: string) => call<RunBrief>('/api/v1/jobs/' + enc(id) + '/run', post({}))
 export const rebuildJobNow = (id: string) => call<RunBrief>('/api/v1/jobs/' + enc(id) + '/rebuild', post({}))
-export const fetchJobRuns = (id: string, limit = 20) => call<{ runs: RunBrief[]; total: number }>(`/api/v1/jobs/${enc(id)}/runs?limit=${limit}`)
-export const describeJobSchedule = (s: ScheduleSpec) => call<{ description?: string; next?: string[]; error?: string }>('/api/v1/jobs/schedule', post(s))
+export const fetchJobRuns = (id: string, limit = 20, offset = 0) => call<{ runs: RunBrief[]; total: number }>(`/api/v1/jobs/${enc(id)}/runs?limit=${limit}${offset ? `&offset=${offset}` : ''}`)
+/** A schedule in words and its next times; with no time zone, in the zone the job runs it in. */
+export const describeJobSchedule = (s: ScheduleSpec, job = '') => call<{ description?: string; next?: string[]; error?: string }>(`/api/v1/jobs/schedule${job ? `?job=${encodeURIComponent(job)}` : ''}`, post(s))
 export const fetchJobsSettings = () => call<JobsSettings>('/api/v1/jobs/settings')
 export const saveJobsSettings = (s: JobsSettings) => call<JobsSettings>('/api/v1/jobs/settings', put(s))
+
+/** What started a run: a schedule, an event or a person (Run now, Rebuild now). */
+export type TriggerKind = 'schedule' | 'event' | 'manual'
 
 export interface RunQuery {
   job?: string
   status?: string
   ref?: string
-  mine?: boolean
+  /** The runs a schedule, an event or a person started (owner-5). */
+  trigger?: TriggerKind
+  /** The runs the person signed in started with Run now or Rebuild now, matched by their sign-in identity (owner-5). */
+  by?: 'me'
   limit?: number
+  /** The runs past the first this many (owner-4). */
+  offset?: number
 }
 export function fetchRuns(q: RunQuery = {}, background = false) {
   const p = new URLSearchParams()
   if (q.job) p.set('job', q.job)
   if (q.status) p.set('status', q.status)
   if (q.ref) p.set('ref', q.ref)
-  if (q.mine) p.set('mine', '1')
+  if (q.trigger) p.set('trigger', q.trigger)
+  if (q.by) p.set('by', q.by)
   if (q.limit) p.set('limit', String(q.limit))
+  if (q.offset) p.set('offset', String(q.offset))
   const qs = p.toString()
   return call<{ runs: RunBrief[]; total: number }>('/api/v1/runs' + (qs ? '?' + qs : ''), {}, background)
 }
@@ -451,6 +484,9 @@ const HEALTH_TONE: Record<RunHealth, 'ok' | 'warn' | 'err'> = { critical: 'err',
 
 /** A run's health in words, for the Health column (JR-01). */
 export const HEALTH_LABEL: Record<RunHealth, string> = { critical: 'Critical', warning: 'Warning', info: 'Info', none: 'None found', failed: 'Failed' }
+
+/** A run's health for a sort, best first: none found, info, warning, critical, then a failed run. */
+export const HEALTH_RANK: Record<RunHealth, number> = { none: 0, info: 1, warning: 2, critical: 3, failed: 4 }
 
 /** The tone a run's health takes. */
 export const healthTone = (h: RunHealth | undefined) => (h ? HEALTH_TONE[h] : undefined)

@@ -238,26 +238,3 @@ func (p *SpendPG) DeleteKey(ctx context.Context, _ string) error {
 		return err
 	})
 }
-
-// ImportID is the name the one-time copy is recorded under.
-func (p *SpendPG) ImportID() string { return SpendKey }
-
-// Import carries the sums from holds under SpendKey over, once, and says
-// whether it did.
-func (p *SpendPG) Import(ctx context.Context, from kv.Backend, source string) (bool, error) {
-	return p.d.ImportOnce(ctx, SpendKey, source, func(ctx context.Context, tx pgx.Tx) (int, error) {
-		b, _, err := from.LoadKey(ctx, SpendKey)
-		if errors.Is(err, kv.ErrNotFound) {
-			return 0, nil
-		}
-		if err != nil {
-			return 0, err
-		}
-		var s Spend
-		if err := json.Unmarshal(b, &s); err != nil {
-			// As the ledger reads it: not valid counts from zero.
-			return 0, nil
-		}
-		return carry(ctx, tx, s, p.now())
-	})
-}

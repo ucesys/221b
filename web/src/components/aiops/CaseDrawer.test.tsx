@@ -592,14 +592,14 @@ describe('one drawer for every case (CU-09, CU-10)', () => {
         related: [{ id: 'C-3', number: 3, title: 'Shop is slow' }],
         previous: { case: 'C-11', outcome: 'noAction', explanation: 'A one-off during the upgrade.', by: 'olivia', at: '2026-11-01T09:00:00Z' },
         suggestException: true,
-        ruleMeaning: 'a container has no CPU or memory limits',
+        ruleMeaning: 'a container has no vCPU or memory limits',
       }),
     )
     render(<CaseDrawer id="20" onClose={() => undefined} />)
     expect(txt(await screen.findByTestId('case-key'))).toContain('pod.no-limits')
     // The key's check is the validation rule, with what it means (build 14).
     expect(txt(screen.getByTestId('case-key').previousElementSibling!)).toBe('Validation rule')
-    expect(txt(screen.getByTestId('case-rule-meaning'))).toBe('a container has no CPU or memory limits')
+    expect(txt(screen.getByTestId('case-rule-meaning'))).toBe('a container has no vCPU or memory limits')
     expect(txt(screen.getByTestId('case-key'))).toContain('on shop/Deployment/web')
     expect(txt(screen.getByTestId('case-seen'))).toContain('×3')
     expect(txt(screen.getByTestId('case-seen-tag'))).toBe('seen ×3')
@@ -1204,6 +1204,20 @@ describe('one case for one failure (CF-117 to CF-119)', () => {
     expect(screen.queryByTestId('case-duplicate-of')).toBeNull()
   })
 
+  it('shows a merged case’s target once, with no empty Other cases (web-api-cut-8, web-components-cut-3)', async () => {
+    vi.mocked(api.fetchCase).mockResolvedValue(podCase({ status: 'closed', outcome: 'duplicate', duplicateOf: 'C-13', mergedInto: 'C-13', pending: false, mergeSuggestion: undefined, explanation: 'Merged into C-13' }))
+    const { unmount } = render(<CaseDrawer id="15" onClose={() => undefined} />)
+    expect(await screen.findByTestId('case-merged-into')).toBeTruthy()
+    expect(screen.queryByTestId('case-links')).toBeNull()
+    expect(screen.queryByTestId('case-reason')).toBeNull()
+    expect(txt(screen.getByTestId('case-closed')).match(/Merged into C-13/g)).toHaveLength(1)
+    unmount()
+    // With a reason, the reason alone.
+    vi.mocked(api.fetchCase).mockResolvedValue(podCase({ status: 'closed', outcome: 'duplicate', duplicateOf: 'C-13', mergedInto: 'C-13', pending: false, mergeSuggestion: undefined, explanation: 'Merged into C-13: same node' }))
+    render(<CaseDrawer id="15" onClose={() => undefined} />)
+    expect(txt(await screen.findByTestId('case-reason'))).toBe('same node')
+  })
+
   it('offers no merge to one who may not close the case, and none without a suggestion', async () => {
     vi.mocked(api.fetchCase).mockResolvedValue(podCase({ mayChange: false }))
     const { unmount } = render(<CaseDrawer id="15" onClose={() => undefined} />)
@@ -1234,6 +1248,22 @@ describe('one case for one failure (CF-117 to CF-119)', () => {
     expect(await screen.findByTestId('case-merged-into')).toBeTruthy()
   })
 
+  it('says why the server refused a merge past the target’s 200 alerts, in the form and from the suggestion (casework#9, issues#4)', async () => {
+    const full = 'C-13 holds 195 alerts and keeps 200 at most: 8 of the 12 alerts of C-15 do not fit; it stays open with them: merge it into a case with room'
+    vi.mocked(api.fetchCase).mockResolvedValue(podCase())
+    vi.mocked(api.mergeCase).mockRejectedValue(new CallError(full, 507))
+    render(<CaseDrawer id="15" onClose={() => undefined} onToast={() => undefined} />)
+    // One click from the analysis's suggestion: said in the footer.
+    fireEvent.click(await screen.findByTestId('case-merge-suggested'))
+    await waitFor(() => expect(txt(screen.getByTestId('case-drawer'))).toContain('8 of the 12 alerts of C-15 do not fit'))
+    // By hand: said in the form, which stays open.
+    fireEvent.click(screen.getByTestId('case-merge-open'))
+    fireEvent.change(screen.getByTestId('case-merge-into'), { target: { value: '13' } })
+    fireEvent.click(screen.getByTestId('case-merge-save'))
+    await waitFor(() => expect(txt(screen.getByTestId('case-merge-form'))).toContain('8 of the 12 alerts of C-15 do not fit'))
+    expect(screen.queryByTestId('case-merged-into')).toBeNull()
+  })
+
   it('lists the alerts attached to a node’s case (CF-117)', async () => {
     vi.mocked(api.fetchCase).mockResolvedValue(
       kase({
@@ -1254,5 +1284,12 @@ describe('one case for one failure (CF-117 to CF-119)', () => {
     const rows = screen.getAllByTestId('case-signal').map(txt)
     expect(rows[0]).toContain('Pod status Unknown: node r620-worker stopped reporting (shop/Pod/app-3) · same node · The console (alert safety net)')
     expect(rows[1]).toContain('pod:shop/app-4 · merged from C-15 · Olivia')
+  })
+
+  it('lists an attached alert with no time without a made-up one (issues#11, the screen of CaseSignal.at)', async () => {
+    vi.mocked(api.fetchCase).mockResolvedValue(kase({ id: 'C-13', number: 13, signalCount: 1, signals: [{ cluster: 'prod', key: 'pod:shop/app-5', by: 'Olivia', why: 'same node' }] }))
+    render(<CaseDrawer id="13" onClose={() => undefined} />)
+    await screen.findByTestId('case-signals')
+    expect(txt(screen.getByTestId('case-signal'))).toBe('pod:shop/app-5 · same node · Olivia')
   })
 })

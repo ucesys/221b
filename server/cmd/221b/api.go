@@ -47,6 +47,7 @@ func (w *wiring) wireAPI() error {
 		Repos:                   w.helmRepos, // Helm repositories (Phase 12, wave 5)
 		Credentials:             w.creds,     // Administration › Credentials (0.12.1)
 		ImageChecks:             images,
+		HideHelmSettings:        w.hideHelmSettings(),
 		SecretsReveal:           cfg.SecretsRead && cfg.SecretsReveal,
 		Sessions:                w.sessionsMgr,
 		SessionRecords:          w.sessionRecords,
@@ -75,9 +76,10 @@ func (w *wiring) wireAPI() error {
 		Store:                   w.store,
 		Cluster:                 w.cluster,
 		Settings:                w.shared,
+		Options:                 w.options(),
+		GeneralOptions:          w.generalOptions,
 		Clusters:                w.manager,
 		Auth:                    w.authSvc,
-		Installer:               installerOf(w.authCfg, w.localAccounts), // Star us on GitHub (CU-21)
 		Audit:                   w.auditLog,
 		Access:                  w.people,
 		Impersonation:           api.Impersonation{UserPrefix: cfg.ImpersonateUserPrefix, GroupPrefix: cfg.ImpersonateGroupPrefix},

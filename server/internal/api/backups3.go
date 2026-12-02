@@ -95,12 +95,11 @@ func (s *Server) putBackupS3(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusBadRequest, "the settings are not valid JSON: "+err.Error())
 		return
 	}
-	_, change, err := s.opts.BackupS3.Save(r.Context(), in.Settings, in.Keys, backupBy(r))
+	_, _, err := s.opts.BackupS3.Save(r.Context(), in.Settings, in.Keys, backupBy(r))
 	if err != nil {
 		jsonError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.record(r, backup.ActionS3Settings, "backup", change)
 	s.getBackupS3(w, r)
 }
 
@@ -192,7 +191,11 @@ func (s *Server) getBackupS3Objects(w http.ResponseWriter, r *http.Request) {
 	if list == nil {
 		list = []backup.Listed{}
 	}
-	out, _ := json.Marshal(map[string]any{"backups": list})
+	// Newest first by the time in the name, then by key (owner-4):
+	// ?limit=&offset= give a page, total counts every backup; without a
+	// limit, every one, as before.
+	limit, offset := pageArgs(r.URL.Query(), 0, 0)
+	out, _ := json.Marshal(map[string]any{"backups": pageSlice(list, limit, offset), "total": len(list)})
 	writeJSON(w, r, out)
 }
 

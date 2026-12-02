@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"sort"
 	"strconv"
 	"strings"
@@ -50,6 +51,11 @@ type Options struct {
 	// never reaches it (automation.NewMask); nil masks the whole output
 	// once it ended.
 	Mask func(w io.Writer, secrets []string) io.Writer
+	// NodeCIDRs are the chart's networkPolicy.nodeCIDRs (ParseNodeCIDRs),
+	// outside which the network policy lets the console open no SSH
+	// connection: a connection to an address outside them that fails says
+	// so (owner-1). Empty, the chart lists none and allows every address.
+	NodeCIDRs []netip.Prefix
 }
 
 // Service implements sessions.SSH.
@@ -161,7 +167,7 @@ func (s *Service) Dial(ctx context.Context, cluster, node string, owner sessions
 	if who == "" {
 		who = "console"
 	}
-	c, p, hostPort, err := s.connect(ctx, cluster, node, who+" via 221B session "+session)
+	c, p, hostPort, err := s.connect(ctx, cluster, node, who+" via 221B session "+session, false)
 	if err != nil {
 		return nil, "", err
 	}
@@ -173,8 +179,10 @@ func (s *Service) Dial(ctx context.Context, cluster, node string, owner sessions
 // connect opens an SSH connection to a paired node with a certificate
 // whose key ID is keyID: the pairing's login user and port, the pinned
 // host keys. A host is reached at its own address, and not at all while
-// it shows another key than the pinned one.
-func (s *Service) connect(ctx context.Context, cluster, node, keyID string) (*ssh.Client, Pairing, string, error) {
+// it shows another key than the pinned one, nor, but for pairing itself,
+// while its pairing is not approved: one whose key changed and was trusted
+// again is paired again first (owner-45).
+func (s *Service) connect(ctx context.Context, cluster, node, keyID string, pairing bool) (*ssh.Client, Pairing, string, error) {
 	p, ok, err := s.opts.Pairings.Get(ctx, cluster, node)
 	if err != nil {
 		return nil, p, "", fmt.Errorf("reading the pairings: %w", err)
@@ -190,7 +198,10 @@ func (s *Service) connect(ctx context.Context, cluster, node, keyID string) (*ss
 		return nil, p, "", fmt.Errorf("node %s is not paired for SSH: pair it first, from its Tools menu", node)
 	}
 	if isHost && host.Mismatch != "" {
-		return nil, p, "", hostKeyChanged(node)
+		return nil, p, "", host.keyWaits()
+	}
+	if isHost && host.State != HostPaired && !pairing {
+		return nil, p, "", fmt.Errorf("host %s is not paired for SSH, or another key was trusted for it since: pair it from the Nodes tab", node)
 	}
 	// Reading the key, never making one: a new authority cannot make a
 	// pairing work, and once made it keeps the backup's key from being put
@@ -253,7 +264,11 @@ func (s *Service) connect(ctx context.Context, cluster, node, keyID string) (*ss
 			return mismatch
 		},
 	}
-	c, err := s.dial(ctx, hostPort, cfg)
+	what := "node"
+	if isHost {
+		what = "host"
+	}
+	c, err := s.dial(ctx, hostPort, what, cfg)
 	if err != nil {
 		var ce connectError
 		if errors.As(err, &ce) {
@@ -279,10 +294,16 @@ func (e connectError) Unwrap() error { return e.error }
 // dial connects and shakes hands. NewClientConn has no deadline of its
 // own and does not see ctx: the socket carries both, or a machine that
 // takes the connection and says nothing would hold the caller for good.
-func (s *Service) dial(ctx context.Context, hostPort string, cfg *ssh.ClientConfig) (*ssh.Client, error) {
+// what ("node" or "host") names the machine in the network policy's hint:
+// a connect that fails to an address outside networkPolicy.nodeCIDRs
+// says that, not the bare "dial tcp …: i/o timeout" (owner-1).
+func (s *Service) dial(ctx context.Context, hostPort, what string, cfg *ssh.ClientConfig) (*ssh.Client, error) {
 	dialer := net.Dialer{Timeout: dialTimeout}
 	conn, err := dialer.DialContext(ctx, "tcp", hostPort)
 	if err != nil {
+		if hint := policyHint(s.opts.NodeCIDRs, hostPort, what, err); hint != nil {
+			err = hint
+		}
 		return nil, connectError{fmt.Errorf("connecting to %s: %w", hostPort, err)}
 	}
 	_ = conn.SetDeadline(time.Now().Add(s.opts.Handshake))
@@ -313,7 +334,12 @@ var ErrUnreachable = errors.New("unreachable")
 // connect wraps ErrUnreachable; a connection lost while the command runs
 // is an error with exit -1.
 func (s *Service) Exec(ctx context.Context, cluster, node, keyID, command string, asNobody bool, stdin io.Reader, out io.Writer) (int, error) {
-	c, p, _, err := s.connect(ctx, cluster, node, keyID)
+	return s.exec(ctx, cluster, node, keyID, command, asNobody, stdin, out, false)
+}
+
+// exec is Exec; pairing is the login that checks a pairing being made.
+func (s *Service) exec(ctx context.Context, cluster, node, keyID, command string, asNobody bool, stdin io.Reader, out io.Writer, pairing bool) (int, error) {
+	c, p, _, err := s.connect(ctx, cluster, node, keyID, pairing)
 	if err != nil {
 		return -1, fmt.Errorf("%w: %w", ErrUnreachable, err)
 	}

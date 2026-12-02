@@ -19,9 +19,12 @@ import './styles/app.css'
 import './styles/toolbox.css'
 import '@xterm/xterm/css/xterm.css'
 import { App } from './App'
+import { holdPresses } from './lib/heldPress'
 
 const root = document.getElementById('root')
 if (!root) throw new Error('missing #root')
+// A click is not lost when what loads in a drawer or dialog moves its button (check-20).
+holdPresses()
 createRoot(root).render(
   <StrictMode>
     <App />

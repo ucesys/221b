@@ -207,7 +207,8 @@ export function NewCaseDrawer({
           <button className="rk-btn" onClick={onClose} disabled={busy}>
             Cancel
           </button>
-          <button className="rk-btn" data-on disabled={busy || !ready} onClick={submit} data-testid="case-new-open">
+          {/* As wide for either label, which changes as what is like it comes: Cancel beside it stays put (check-20). */}
+          <button className="rk-btn" data-on disabled={busy || !ready} onClick={submit} style={{ minWidth: 190, justifyContent: 'center' }} data-testid="case-new-open">
             {anySimilar(similar) ? 'Open a new case anyway' : 'Open case'}
           </button>
         </span>

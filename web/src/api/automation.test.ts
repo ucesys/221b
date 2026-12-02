@@ -216,7 +216,7 @@ describe('the rest', () => {
 
 describe('Run as', () => {
   const profiles: RunProfile[] = [
-    { id: 'ops', name: 'ops', kind: 'ssh', privilege: 'full', fleets: ['web'] },
+    { id: 'ops', name: 'ops', kind: 'ssh', privilege: 'full', limited: true, fleets: [{ cluster: 'prod', fleet: 'web' }] },
     { id: 'read-only', name: 'nobody', kind: 'ssh', privilege: 'none', builtin: true },
     { id: 'login-user', name: 'ssh-paired account', kind: 'ssh', privilege: 'full', builtin: true },
     { id: 'as-the-person', name: 'login-user', kind: 'kubernetes', builtin: true },
@@ -229,14 +229,32 @@ describe('Run as', () => {
   }
 
   it('selects the profile that fits the script, built-ins first', () => {
-    expect(ids({ onCluster: false, dryRun: false, privilege: 'full', fleet: 'web', fp: elevated })).toEqual(['login-user', ['login-user', 'ops']])
-    expect(ids({ onCluster: false, dryRun: false, privilege: 'none', fleet: 'db', fp: elevated })).toEqual(['read-only', ['read-only', 'login-user']])
-    expect(ids({ onCluster: true, dryRun: false, privilege: '', fp: undefined })).toEqual(['as-the-person', ['as-the-person', 'sa']])
+    expect(ids({ cluster: 'prod', onCluster: false, dryRun: false, privilege: 'full', fleet: 'web', fp: elevated })).toEqual(['login-user', ['login-user', 'ops']])
+    expect(ids({ cluster: 'prod', onCluster: false, dryRun: false, privilege: 'none', fleet: 'db', fp: elevated })).toEqual(['read-only', ['read-only', 'login-user']])
+    expect(ids({ cluster: 'prod', onCluster: true, dryRun: false, privilege: '', fp: undefined })).toEqual(['as-the-person', ['as-the-person', 'sa']])
+  })
+
+  it('offers a limited profile on its own cluster’s fleet alone, and one limited to nothing nowhere (owner-56)', () => {
+    const at = (cluster: string, fleet: string, p: Partial<RunProfile>) =>
+      runProfilesFor([{ id: 'ops', name: 'ops', kind: 'ssh', privilege: 'full', ...p }], { cluster, onCluster: false, dryRun: false, privilege: 'full', fleet, fp: elevated }).options.length > 0
+    const web: Partial<RunProfile> = { limited: true, fleets: [{ cluster: 'prod', fleet: 'web' }] }
+    expect(at('prod', 'web', web)).toBe(true)
+    expect(at('staging', 'web', web)).toBe(false)
+    expect(at('prod', 'db', web)).toBe(false)
+    expect(at('prod', '_all', web)).toBe(false)
+    expect(at('prod', 'web', { fleets: web.fleets })).toBe(true)
+    expect(at('staging', 'web', { fleets: web.fleets })).toBe(false)
+    for (const p of [{ limited: true }, { limited: true, fleets: [] }, { limited: true, fleets: [{ cluster: '', fleet: 'web' }] }]) {
+      expect(at('prod', 'web', p)).toBe(false)
+      expect(at('', 'web', p)).toBe(false)
+      expect(at('prod', '_all', p)).toBe(false)
+    }
+    expect(at('staging', '_all', {})).toBe(true)
   })
 
   it('offers nobody alone to a dry run, and under a nobody ceiling only what fits', () => {
-    expect(ids({ onCluster: false, dryRun: true, privilege: 'full', fleet: 'web', fp: elevated })).toEqual(['read-only', ['read-only']])
-    expect(ids({ onCluster: false, dryRun: false, privilege: 'none', fleet: 'web', fp: undefined })).toEqual(['read-only', ['read-only']])
-    expect(ids({ onCluster: false, dryRun: false, privilege: 'full', fleet: 'web', fp: undefined })).toEqual(['login-user', ['login-user']])
+    expect(ids({ cluster: 'prod', onCluster: false, dryRun: true, privilege: 'full', fleet: 'web', fp: elevated })).toEqual(['read-only', ['read-only']])
+    expect(ids({ cluster: 'prod', onCluster: false, dryRun: false, privilege: 'none', fleet: 'web', fp: undefined })).toEqual(['read-only', ['read-only']])
+    expect(ids({ cluster: 'prod', onCluster: false, dryRun: false, privilege: 'full', fleet: 'web', fp: undefined })).toEqual(['login-user', ['login-user']])
   })
 })

@@ -4,28 +4,27 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/ucesys/221b/server/internal/audit"
 	"github.com/ucesys/221b/server/internal/auth"
-	"github.com/ucesys/221b/server/internal/clusters"
+	"github.com/ucesys/221b/server/internal/hidden"
 	"github.com/ucesys/221b/server/internal/roles"
+	"github.com/ucesys/221b/server/internal/watson"
 )
 
 // Secret editing (Phase 10, SE-01 to SE-06). An Admin or a SuperAdmin may
 // change a Secret's values: replace a key's value, add a key, remove one,
-// or make a Secret, each written as them, so Kubernetes decides. Seeing a
+// or make a Secret. Each waits for its approval in Watson, and is written
+// as whoever approves it, so Kubernetes decides (owner-45). Seeing a
 // value is another matter: only where the chart turned secrets.reveal on
 // does the server hand one to a browser, one key at a time, as the person
 // and audited; otherwise values are written blind, as before (X-01).
@@ -51,8 +50,9 @@ func (s *Server) secretsRoutes() {
 // ActionNamespaceCreate records a namespace made from the console.
 const ActionNamespaceCreate = "namespace.create"
 
-// postNamespace makes a namespace, as the person (Phase 10, NS-01):
-// Kubernetes decides who may.
+// postNamespace asks Watson for a namespace (Phase 10, NS-01; a card since
+// 0.14.0, owner-45): it is made once its card is approved, as the person
+// who approves it, and Kubernetes decides.
 func (s *Server) postNamespace(w http.ResponseWriter, r *http.Request) {
 	_, cl, ok := s.lookup(w, r)
 	if !ok {
@@ -78,17 +78,13 @@ func (s *Server) postNamespace(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if s.writeRefused(w, r, ActionNamespaceCreate, in.Name) {
+	if cl.Object("namespaces", "", in.Name) != nil {
+		s.recordOn(r, audit.OutcomeFailed, ActionNamespaceCreate, in.Name, "reason=\"it is there already\"")
+		jsonError(w, http.StatusConflict, "there is a namespace "+in.Name+" already")
 		return
 	}
-	if err := cl.CreateNamespace(r.Context(), s.person(r), in.Name, in.Labels); err != nil {
-		s.recordOn(r, refusedOr(err), ActionNamespaceCreate, in.Name, "")
-		jsonError(w, kubeStatus(err), err.Error())
-		return
-	}
-	s.recordOn(r, audit.OutcomeOK, ActionNamespaceCreate, in.Name, "labels="+strconv.Itoa(len(in.Labels)))
-	s.expectWrite(r)
-	w.WriteHeader(http.StatusCreated)
+	s.askCard(w, r, watson.ActionCard{Kind: watson.KindNamespaceCreate, Summary: "create namespace " + in.Name,
+		Request: watson.NamespaceRequest{Name: in.Name, Labels: in.Labels}}, nil, "Namespaces")
 }
 
 // secretsConfig says what the person may do with Secrets here.
@@ -111,7 +107,11 @@ type secretsConfig struct {
 
 // mayEditSecrets says whether the person holds a role that edits Secrets:
 // Admin or SuperAdmin (SE-02).
-func (s *Server) mayEditSecrets(r *http.Request) bool {
+func (s *Server) mayEditSecrets(r *http.Request) bool { return s.holdsAdmin(r) }
+
+// holdsAdmin says whether the person holds Admin, in any namespace, or
+// SuperAdmin; everyone does on a console without sign-in.
+func (s *Server) holdsAdmin(r *http.Request) bool {
 	if s.opts.Auth == nil {
 		return true
 	}
@@ -146,7 +146,7 @@ func (s *Server) getSecretsConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg := secretsConfig{Read: cl.SecretsRead(), Reveal: cl.SecretsRead() && s.opts.SecretsReveal, Edit: s.mayEditSecrets(r)}
 	if cfg.Edit {
-		cfg.Refused, cfg.ReadOnly = s.writeRefusal(r, clusterID(r))
+		cfg.Refused, cfg.ReadOnly = s.writeRefusal(r, clusterID(r), s.running(clusterID(r)))
 	}
 	// Given a namespace, Reveal says what holds there.
 	if ns := r.URL.Query().Get("namespace"); ns != "" && cfg.Reveal {
@@ -156,13 +156,23 @@ func (s *Server) getSecretsConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, r, b)
 }
 
-// secretReady checks the cluster, the names and the role.
-func (s *Server) secretReady(w http.ResponseWriter, r *http.Request, ns, name string) (Cluster, bool) {
+// secretReady checks the cluster, the names and the role, before anything
+// of the request is read, and records a role that does not allow action.
+func (s *Server) secretReady(w http.ResponseWriter, r *http.Request, action, ns, name string) (Cluster, bool) {
+	return s.secretReadyFor(w, r, action, ns, name, "")
+}
+
+// secretReadyFor is secretReady for what detail says was asked for, which
+// is in the records of its refusals.
+func (s *Server) secretReadyFor(w http.ResponseWriter, r *http.Request, action, ns, name, detail string) (Cluster, bool) {
 	_, cl, ok := s.lookup(w, r)
 	if !ok {
 		return nil, false
 	}
 	if !cl.SecretsRead() {
+		if detail != "" {
+			s.recordOn(r, audit.OutcomeDenied, action, ns+"/"+name, detail+" reason=\"secrets.read is off\"")
+		}
 		jsonError(w, http.StatusNotFound, "Secrets are not read: reading Secrets is off (secrets.read in the chart)")
 		return nil, false
 	}
@@ -171,17 +181,41 @@ func (s *Server) secretReady(w http.ResponseWriter, r *http.Request, ns, name st
 		return nil, false
 	}
 	if !s.mayEditSecrets(r) {
+		s.recordOn(r, audit.OutcomeDenied, action, strings.TrimSuffix(ns+"/"+name, "/"), strings.TrimSpace(detail+" reason=\"neither an Admin nor a SuperAdmin\""))
 		jsonError(w, http.StatusForbidden, "only Admins and SuperAdmins see or change a Secret's values")
 		return nil, false
 	}
 	return cl, true
 }
 
+// mayRevealHere says whether the person may be shown a secret value in the
+// namespace, a Secret's or a Helm value (owner-53): secrets.reveal is on,
+// and mayReveal. A refusal is recorded under action, and answered.
+func (s *Server) mayRevealHere(w http.ResponseWriter, r *http.Request, cl Cluster, ns, action, target, detail string) bool {
+	if !s.opts.SecretsReveal {
+		s.recordOn(r, audit.OutcomeDenied, action, target, detail+" reason=\"secrets.reveal is off\"")
+		jsonError(w, http.StatusForbidden, "this console does not show Secret values: whoever installed it can turn on secrets.reveal in the chart's values")
+		return false
+	}
+	allowed, err := s.mayReveal(r, cl, ns)
+	if err != nil {
+		s.recordOn(r, audit.OutcomeFailed, action, target, detail)
+		jsonError(w, http.StatusBadGateway, "asking Kubernetes what you may see failed: "+err.Error())
+		return false
+	}
+	if !allowed {
+		s.recordOn(r, audit.OutcomeDenied, action, target, detail+" reason=\"not an Admin in this namespace\"")
+		jsonError(w, http.StatusForbidden, "only an Admin of "+ns+" or a SuperAdmin sees a Secret's values there")
+		return false
+	}
+	return true
+}
+
 // getSecretValue hands one key's value to the browser (SE-03): as text
 // when it is text, else base64, and only where secrets.reveal is on.
 func (s *Server) getSecretValue(w http.ResponseWriter, r *http.Request) {
 	ns, name := r.PathValue("namespace"), r.PathValue("name")
-	cl, ok := s.secretReady(w, r, ns, name)
+	cl, ok := s.secretReady(w, r, ActionSecretReveal, ns, name)
 	if !ok {
 		return
 	}
@@ -190,20 +224,7 @@ func (s *Server) getSecretValue(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusBadRequest, "name the key to show")
 		return
 	}
-	if !s.opts.SecretsReveal {
-		s.recordOn(r, audit.OutcomeDenied, ActionSecretReveal, ns+"/"+name, "key="+strconv.Quote(key)+" reason=\"secrets.reveal is off\"")
-		jsonError(w, http.StatusForbidden, "this console does not show Secret values: whoever installed it can turn on secrets.reveal in the chart's values")
-		return
-	}
-	allowed, err := s.mayReveal(r, cl, ns)
-	if err != nil {
-		s.recordOn(r, audit.OutcomeFailed, ActionSecretReveal, ns+"/"+name, "key="+strconv.Quote(key))
-		jsonError(w, http.StatusBadGateway, "asking Kubernetes what you may see failed: "+err.Error())
-		return
-	}
-	if !allowed {
-		s.recordOn(r, audit.OutcomeDenied, ActionSecretReveal, ns+"/"+name, "key="+strconv.Quote(key)+" reason=\"not an Admin in this namespace\"")
-		jsonError(w, http.StatusForbidden, "only an Admin of "+ns+" or a SuperAdmin sees a Secret's values there")
+	if !s.mayRevealHere(w, r, cl, ns, ActionSecretReveal, ns+"/"+name, "key="+strconv.Quote(key)) {
 		return
 	}
 	sec, err := cl.GetSecret(r.Context(), s.person(r), ns, name)
@@ -235,66 +256,81 @@ func (s *Server) getSecretValue(w http.ResponseWriter, r *http.Request) {
 }
 
 // secretEdit is what the page sends: values to set (as typed; base64
-// when the key is in Base64) and keys to remove.
+// when the key is in Base64) and keys to remove. The values are read into
+// buffers of their own, which Watson clears (owner-45).
 type secretEdit struct {
-	Set    map[string]string `json:"set,omitempty"`
-	Base64 []string          `json:"base64,omitempty"`
-	Remove []string          `json:"remove,omitempty"`
+	Set    hidden.Map `json:"set"`
+	Base64 []string   `json:"base64"`
+	Remove []string   `json:"remove"`
 	// ResourceVersion, when given, is the one the page read: a Secret
-	// changed since is refused rather than overwritten.
-	ResourceVersion string `json:"resourceVersion,omitempty"`
+	// changed since is refused rather than overwritten. Without one, the
+	// change is made over the Secret as it is now; the card holds to that.
+	ResourceVersion string `json:"resourceVersion"`
 	// For a new Secret: its name and type.
-	Name string `json:"name,omitempty"`
-	Type string `json:"type,omitempty"`
+	Name string `json:"name"`
+	Type string `json:"type"`
 }
 
-func readSecretEdit(w http.ResponseWriter, r *http.Request) (secretEdit, bool) {
-	var in secretEdit
+// readSecretEdit reads a change. Nothing of what was sent is in its
+// refusals: a value may have been put in the wrong place.
+func readSecretEdit(w http.ResponseWriter, r *http.Request) (in secretEdit, ok bool) {
+	refuse := func(code int, why string) (secretEdit, bool) {
+		in.Set.Clear()
+		jsonError(w, code, why)
+		return secretEdit{}, false
+	}
 	if ct, _, _ := strings.Cut(r.Header.Get("Content-Type"), ";"); strings.TrimSpace(strings.ToLower(ct)) != "application/json" {
-		jsonError(w, http.StatusUnsupportedMediaType, "send the change as application/json")
-		return in, false
+		return refuse(http.StatusUnsupportedMediaType, "send the change as application/json")
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxSecretBody))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&in); err != nil {
-		jsonError(w, http.StatusBadRequest, "the change is not valid: "+err.Error())
-		return in, false
+	body, err := hidden.Read(r.Body, r.ContentLength, maxSecretBody)
+	if errors.Is(err, hidden.ErrTooLarge) {
+		return refuse(http.StatusRequestEntityTooLarge, "the change is too large: a Secret holds at most 1 MiB")
 	}
-	for k := range in.Set {
+	if err == nil {
+		err = hidden.Decode(body, &in, "set", "base64", "remove", "resourceVersion", "name", "type")
+	}
+	if err != nil {
+		return refuse(http.StatusBadRequest, "the change is not valid: send {set, base64, remove, resourceVersion} as JSON, with name and type for a new Secret; set has each key once, with text")
+	}
+	for _, k := range append(in.Set.Names(), in.Remove...) {
 		if len(validation.IsConfigMapKey(k)) > 0 {
-			jsonError(w, http.StatusBadRequest, "a key is letters, digits, dots, dashes and underscores: "+strconv.Quote(k))
-			return in, false
+			return refuse(http.StatusBadRequest, "a key is letters, digits, dots, dashes and underscores, up to 253 characters")
+		}
+	}
+	for _, k := range in.Remove {
+		if _, both := in.Set[k]; both {
+			return refuse(http.StatusBadRequest, "a key is set or removed, not both")
+		}
+	}
+	for _, k := range slices.Compact(slices.Sorted(slices.Values(in.Base64))) {
+		v, has := in.Set[k]
+		if !has {
+			return refuse(http.StatusBadRequest, "base64 names keys of set")
+		}
+		err := v.Base64()
+		in.Set[k] = v
+		if err != nil {
+			return refuse(http.StatusBadRequest, "the value of "+strconv.Quote(k)+" is not base64")
 		}
 	}
 	return in, true
 }
 
-// decodeSet turns the typed values into bytes.
-func decodeSet(in secretEdit) (map[string][]byte, error) {
-	out := map[string][]byte{}
-	b64 := map[string]bool{}
-	for _, k := range in.Base64 {
-		b64[k] = true
+// heldSet is what a card holds of a change: nil when it sets nothing.
+func heldSet(set hidden.Map) watson.Values {
+	if len(set) == 0 {
+		return nil
 	}
-	for k, v := range in.Set {
-		if b64[k] {
-			b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(v))
-			if err != nil {
-				return nil, fmt.Errorf("the value of %s is not base64: %w", strconv.Quote(k), err)
-			}
-			out[k] = b
-			continue
-		}
-		out[k] = []byte(v)
-	}
-	return out, nil
+	return set
 }
 
-// putSecret changes a Secret's keys (SE-04): the values set replace or
-// add keys, the keys removed go; everything else stays as it was.
+// putSecret asks Watson to change a Secret's keys (SE-04; a card since
+// 0.14.0, owner-45): the values set replace or add keys, the keys removed
+// go; everything else stays as it was. It is written once its card is
+// approved, over the version it was made over and no other.
 func (s *Server) putSecret(w http.ResponseWriter, r *http.Request) {
 	ns, name := r.PathValue("namespace"), r.PathValue("name")
-	cl, ok := s.secretReady(w, r, ns, name)
+	cl, ok := s.secretReady(w, r, ActionSecretUpdate, ns, name)
 	if !ok {
 		return
 	}
@@ -302,104 +338,87 @@ func (s *Server) putSecret(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	set, err := decodeSet(in)
-	if err != nil {
-		jsonError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if len(set)+len(in.Remove) == 0 {
+	held := false
+	defer func() {
+		if !held {
+			in.Set.Clear()
+		}
+	}()
+	target := ns + "/" + name
+	if len(in.Set)+len(in.Remove) == 0 {
 		jsonError(w, http.StatusBadRequest, "nothing to change")
 		return
 	}
-	if s.writeRefused(w, r, ActionSecretUpdate, ns+"/"+name) {
-		return
-	}
-	p := s.person(r)
-	sec, err := cl.GetSecret(r.Context(), p, ns, name)
+	sec, err := cl.GetSecret(r.Context(), s.person(r), ns, name)
 	if err != nil {
-		jsonError(w, kubeStatus(err), err.Error())
+		s.secretProblem(w, r, kubeStatus(err), ActionSecretUpdate, target, secretRefusal(err, "reading the Secret"))
 		return
 	}
-	if in.ResourceVersion != "" && sec.ResourceVersion != in.ResourceVersion {
-		jsonError(w, http.StatusConflict, "the Secret changed since you opened it: open it again and make the change on what is there now")
+	defer clearSecret(sec, nil)
+	var remove []string
+	for _, k := range slices.Compact(slices.Sorted(slices.Values(in.Remove))) {
+		if _, has := sec.Data[k]; has {
+			remove = append(remove, k)
+		}
+	}
+	switch {
+	case in.ResourceVersion != "" && sec.ResourceVersion != in.ResourceVersion:
+		s.secretProblem(w, r, http.StatusConflict, ActionSecretUpdate, target, "the Secret changed since you opened it: open it again and make the change on what is there now")
+		return
+	case sec.Immutable != nil && *sec.Immutable:
+		s.secretProblem(w, r, http.StatusConflict, ActionSecretUpdate, target, "the Secret is immutable: Kubernetes refuses to change it")
+		return
+	case len(in.Set)+len(remove) == 0:
+		jsonError(w, http.StatusBadRequest, "nothing to change: the Secret has none of the keys to remove")
 		return
 	}
-	if sec.Immutable != nil && *sec.Immutable {
-		jsonError(w, http.StatusConflict, "the Secret is immutable: Kubernetes refuses to change it")
-		return
-	}
-	if sec.Data == nil {
-		sec.Data = map[string][]byte{}
-	}
-	for _, k := range in.Remove {
-		delete(sec.Data, k)
-	}
-	for k, v := range set {
-		sec.Data[k] = v
-	}
-	sec.StringData = nil
-	detail := editDetail(set, in.Remove)
-	if _, err := cl.UpdateSecret(r.Context(), p, sec); err != nil {
-		s.recordOn(r, refusedOr(err), ActionSecretUpdate, ns+"/"+name, detail)
-		jsonError(w, kubeStatus(err), err.Error())
-		return
-	}
-	s.recordOn(r, audit.OutcomeOK, ActionSecretUpdate, ns+"/"+name, detail)
-	s.expectWrite(r)
-	w.WriteHeader(http.StatusNoContent)
+	held = true
+	s.askCard(w, r, watson.ActionCard{Kind: watson.KindSecretUpdate, Summary: "edit Secret " + target, Needs: watson.NeedsAdmin,
+		Request: watson.SecretRequest{Namespace: ns, Name: name, Set: in.Set.Names(), Remove: remove, Version: sec.ResourceVersion, UID: string(sec.UID)}}, heldSet(in.Set), "Namespaces: "+target)
 }
 
-// postSecret makes a Secret (SE-05): Opaque unless a type is given.
+// postSecret asks Watson for a Secret (SE-05; a card since 0.14.0,
+// owner-45): Opaque unless a type is given.
 func (s *Server) postSecret(w http.ResponseWriter, r *http.Request) {
 	ns := r.PathValue("namespace")
-	cl, ok := s.secretReady(w, r, ns, "")
-	if !ok {
+	if _, ok := s.secretReady(w, r, ActionSecretCreate, ns, ""); !ok {
 		return
 	}
 	in, ok := readSecretEdit(w, r)
 	if !ok {
 		return
 	}
-	if len(validation.IsDNS1123Subdomain(in.Name)) > 0 {
+	held := false
+	defer func() {
+		if !held {
+			in.Set.Clear()
+		}
+	}()
+	if in.Type == "" {
+		in.Type = string(corev1.SecretTypeOpaque)
+	}
+	switch {
+	case len(validation.IsDNS1123Subdomain(in.Name)) > 0:
 		jsonError(w, http.StatusBadRequest, "a Secret's name is lower-case letters, digits, dots and dashes")
 		return
-	}
-	set, err := decodeSet(in)
-	if err != nil {
-		jsonError(w, http.StatusBadRequest, err.Error())
+	case len(validation.IsQualifiedName(in.Type)) > 0:
+		jsonError(w, http.StatusBadRequest, "a Secret's type is a name, with a domain before it or not: Opaque, kubernetes.io/tls")
+		return
+	case len(in.Remove) > 0 || in.ResourceVersion != "":
+		jsonError(w, http.StatusBadRequest, "a new Secret has no version, nor keys to remove")
 		return
 	}
-	typ := corev1.SecretType(in.Type)
-	if typ == "" {
-		typ = corev1.SecretTypeOpaque
-	}
-	sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: in.Name, Namespace: ns}, Type: typ, Data: set}
-	detail := "type=" + strconv.Quote(string(typ)) + " " + editDetail(set, nil)
-	if s.writeRefused(w, r, ActionSecretCreate, ns+"/"+in.Name) {
-		return
-	}
-	if _, err := cl.CreateSecret(r.Context(), s.person(r), sec); err != nil {
-		s.recordOn(r, refusedOr(err), ActionSecretCreate, ns+"/"+in.Name, detail)
-		jsonError(w, kubeStatus(err), err.Error())
-		return
-	}
-	s.recordOn(r, audit.OutcomeOK, ActionSecretCreate, ns+"/"+in.Name, detail)
-	s.expectWrite(r)
-	w.WriteHeader(http.StatusCreated)
+	target := ns + "/" + in.Name
+	held = true
+	s.askCard(w, r, watson.ActionCard{Kind: watson.KindSecretCreate, Summary: "create Secret " + target, Needs: watson.NeedsAdmin,
+		Request: watson.SecretRequest{Namespace: ns, Name: in.Name, Type: in.Type, Set: in.Set.Names()}}, heldSet(in.Set), "Namespaces: "+ns)
 }
 
-// editDetail names the keys an edit touched, never their values.
-func editDetail(set map[string][]byte, removed []string) string {
-	keys := make([]string, 0, len(set))
-	for k := range set {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	out := "set=" + strconv.Quote(strings.Join(keys, ","))
-	if len(removed) > 0 {
-		r := append([]string(nil), removed...)
-		sort.Strings(r)
-		out += " removed=" + strconv.Quote(strings.Join(r, ","))
+// editDetail names the keys an edit touches, never their values.
+func editDetail(req watson.SecretRequest) string {
+	out := "set=" + strconv.Quote(strings.Join(req.Set, ","))
+	if len(req.Remove) > 0 {
+		out += " removed=" + strconv.Quote(strings.Join(req.Remove, ","))
 	}
 	return out
 }
@@ -416,22 +435,10 @@ func kubeStatus(err error) int {
 	return http.StatusBadGateway
 }
 
-// expectWrite tells the request's cluster store that the console just
+// expectWrite tells the connection's store that the console just
 // wrote there, so the change shows as soon as the watch reports it.
-func (s *Server) expectWrite(r *http.Request) {
-	var st Store = s.opts.Store
-	if s.opts.Clusters != nil {
-		id := r.PathValue("cluster")
-		if id == "" {
-			id = clusters.LocalID
-		}
-		ls, _, ok := s.opts.Clusters.Lookup(id)
-		if !ok || ls == nil {
-			return
-		}
-		st = ls
-	}
-	if e, ok := st.(interface{ ExpectWrite() }); ok {
+func (c conn) expectWrite() {
+	if e, ok := c.store.(interface{ ExpectWrite() }); ok {
 		e.ExpectWrite()
 	}
 }

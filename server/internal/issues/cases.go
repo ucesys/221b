@@ -533,7 +533,12 @@ func closeDuplicate(st *state, r *Case, original int, by Person, explanation str
 	if r.Kind() == CaseReport {
 		who = ", reported by " + r.Reporter.Label()
 	}
-	_ = addMessage(o, Message{At: now, Kind: FromSystem, Internal: true, Text: fmt.Sprintf("C-%d (%s%s) was closed as a duplicate of this case.", r.Number, clip(firstTitle(r), 120), who)})
+	// Once: a merge tried again after the original was saved finds it
+	// there, last.
+	text := fmt.Sprintf("C-%d (%s%s) was closed as a duplicate of this case.", r.Number, clip(firstTitle(r), 120), who)
+	if n := len(o.Messages); n == 0 || o.Messages[n-1].Kind != FromSystem || o.Messages[n-1].Text != text {
+		_ = addMessage(o, Message{At: now, Kind: FromSystem, Internal: true, Text: text})
+	}
 	o.Updated = now
 }
 
@@ -686,32 +691,110 @@ func (tx *Tx) CloseDuplicate(r *Case, original int, by Person, explanation strin
 }
 
 // Merge merges r into target (CF-119): r closes as a duplicate of it,
-// named merged; its alerts move to target, and its own alert, when an
-// alert opened it, is attached there too (own). target is counted seen
+// named merged; its alerts move to target, and its own alerts, the one
+// that opened it and the one about its object, are attached there too
+// (own). target is counted seen
 // again for each alert it takes. Both must be open; the caller audits.
-func (tx *Tx) Merge(r, target *Case, by Person, explanation string, own *Signal) error {
+// A merge whose alerts do not all fit in target (MaxSignals) is refused,
+// saying how many do not (casework#9, issues#4): an alert is never left
+// on neither case. It says how many of r's alerts target holds now: a
+// merge tried again after target was saved finds them there already.
+func (tx *Tx) Merge(r, target *Case, by Person, explanation string, own ...Signal) (int, error) {
 	if r.Number == target.Number {
-		return invalid("a case is not merged into itself")
+		return 0, invalid("a case is not merged into itself")
 	}
 	if !r.Status.Open() {
-		return invalid("C-%d is closed: only an open case is merged", r.Number)
+		return 0, invalid("C-%d is closed: only an open case is merged", r.Number)
 	}
 	if !target.Status.Open() {
-		return invalid("C-%d is closed: merge into an open case", target.Number)
+		return 0, invalid("C-%d is closed: merge into an open case", target.Number)
 	}
 	moved := append([]Signal(nil), r.Signals...)
-	if own != nil && !r.HasSignal(own.Cluster, own.Key) {
-		moved = append(moved, *own)
+	for _, g := range own {
+		if !r.HasSignal(g.Cluster, g.Key) && !slices.ContainsFunc(moved, func(x Signal) bool { return x.Cluster == g.Cluster && AlertKey(x.Key) == AlertKey(g.Key) }) {
+			moved = append(moved, g)
+		}
 	}
+	var fresh []Signal
+	held := 0
 	for _, g := range moved {
+		if k := AlertKey(g.Key); k != "" && target.HasSignal(g.Cluster, k) {
+			held++
+		}
+		if k := AlertKey(g.Key); k != "" && !target.HasSignal(g.Cluster, k) && !slices.ContainsFunc(fresh, func(x Signal) bool { return x.Cluster == g.Cluster && AlertKey(x.Key) == k }) {
+			fresh = append(fresh, g)
+		}
+	}
+	if room := MaxSignals - len(target.Signals); len(fresh) > room {
+		return 0, fmt.Errorf("%w: C-%d holds %d alerts and keeps %d at most: %d of the %d alerts of C-%d do not fit; it stays open with them: merge it into a case with room",
+			ErrFull, target.Number, len(target.Signals), MaxSignals, len(fresh)-max(room, 0), len(moved), r.Number)
+	}
+	for _, g := range fresh {
 		g.Why, g.At, g.ByKey, g.By = fmt.Sprintf("merged from C-%d", r.Number), tx.now, by.ID, by.Label()
 		AttachSignal(target, g, tx.now)
 	}
 	r.Signals = nil
+	// The safety net looks a node's case up by its key (CF-117): a target
+	// with none takes it (issues#2).
+	if target.CorrelationKey == "" {
+		target.CorrelationKey = r.CorrelationKey
+	}
+	// CloseCase clears MergedInto: it is set after it.
 	closeDuplicate(tx.st, r, target.Number, by, explanation, tx.now)
 	r.MergedInto = target.Number
 	target.Updated = tx.now
-	return nil
+	// The target is saved first: a write that races it fails the save
+	// before r is closed, so the merge is tried again whole, and an alert
+	// is never left on neither case (issues#3).
+	if !slices.Contains(tx.st.first, target.Number) {
+		tx.st.first = append(tx.st.first, target.Number)
+	}
+	return held + len(fresh), nil
+}
+
+// Unmerge moves back to a merged case about to be reopened the alerts
+// its merge moved to the target (casework#14); it says how many, and the
+// target's number. Call it before ReopenCase, which forgets the target.
+func (tx *Tx) Unmerge(r *Case) (int, int) { return tx.st.unmerge(r, tx.now) }
+
+// unmerge is Unmerge: the alerts the target holds "merged from C-n" go
+// back to C-n (as many as it keeps), and the target notes it. r is saved
+// before the target, so a save that fails between leaves an alert on
+// both, never on neither.
+func (st *state) unmerge(r *Case, now time.Time) (int, int) {
+	t := r.MergedInto
+	if t == 0 {
+		return 0, 0
+	}
+	o := st.report(t)
+	if o == nil {
+		return 0, t
+	}
+	why := fmt.Sprintf("merged from C-%d", r.Number)
+	var keep []Signal
+	back := 0
+	for _, g := range o.Signals {
+		if g.Why == why && !r.HasSignal(g.Cluster, g.Key) && len(r.Signals) < MaxSignals {
+			g.Why, g.At = fmt.Sprintf("moved back from C-%d", t), now
+			r.Signals = append(r.Signals, g)
+			back++
+			continue
+		}
+		keep = append(keep, g)
+	}
+	if back == 0 {
+		return 0, t
+	}
+	o.Signals, o.Updated = keep, now
+	alerts := "alerts"
+	if back == 1 {
+		alerts = "alert"
+	}
+	_ = addMessage(o, Message{At: now, Kind: FromSystem, Internal: true, Text: fmt.Sprintf("C-%d was reopened: %d %s merged from it moved back to it.", r.Number, back, alerts)})
+	if !slices.Contains(st.first, r.Number) {
+		st.first = append(st.first, r.Number)
+	}
+	return back, t
 }
 
 // LinkKnown closes r as a known issue a person chose: an agent-found
@@ -791,7 +874,7 @@ func (tx *Tx) Open(c Caller, in Opening) (*Case, error) {
 	r.PriorityBy = firstNonEmpty(in.PriorityBy, c.Label())
 	r.Key, r.Job, r.Run, r.Finding, r.Severity = in.Key, in.Job, in.Run, in.Finding, in.Severity
 	r.RegressionOf, r.PossibleDuplicateOf, r.Previous = in.RegressionOf, in.PossibleDuplicateOf, in.Previous
-	r.CorrelationKey = clip(strings.TrimSpace(in.CorrelationKey), MaxObject)
+	r.CorrelationKey = AlertKey(in.CorrelationKey)
 	if in.Source == CaseFinding {
 		if r.Priority <= 1 {
 			r.SLAFrom = ptr(now)

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/ucesys/221b/server/internal/audit"
+	"github.com/ucesys/221b/server/internal/options"
 )
 
 // Notifications (ADR-102): a new card is announced on the channels a
@@ -154,7 +155,7 @@ func (s *Store) urls(ctx context.Context) (map[string]string, string, error) {
 
 // Notifications are the settings as the page sees them.
 func (s *Store) Notifications(ctx context.Context) (NotifyView, error) {
-	set, _, err := loadJSON[NotifySettings](ctx, s.opts.Backend, NotifyKey)
+	set, err := s.notifySettings(ctx)
 	if err != nil {
 		return NotifyView{}, err
 	}
@@ -195,16 +196,81 @@ func newChannelID() string {
 	return "n" + hex.EncodeToString(b)
 }
 
+// checkedLink is the console's address as it is kept, or what is wrong
+// with it: the page's, All options' and a restore's alike.
+func checkedLink(link string) (string, error) {
+	link = strings.TrimRight(strings.TrimSpace(link), "/")
+	if link != "" {
+		u, err := url.Parse(link)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			return "", fmt.Errorf("%w: the console's address is its URL, such as https://221b.example.com", ErrInvalid)
+		}
+		if u.User != nil {
+			return "", fmt.Errorf("%w: the console's address is sent in every notification, so it has no user or password in it: give it as https://221b.example.com", ErrInvalid)
+		}
+	}
+	return link, nil
+}
+
+// plainLink is an address without the user and password it was saved with
+// before checkedLink refused them (check-18). One that still may hold them
+// is none.
+func plainLink(link string) string {
+	if scheme, rest, ok := strings.Cut(link, "://"); ok {
+		host := rest
+		if i := strings.IndexAny(rest, "/?#\\"); i >= 0 {
+			host = rest[:i]
+		}
+		link = scheme + "://" + rest[strings.LastIndex(host, "@")+1:]
+	}
+	if strings.Contains(link, "@") {
+		if _, err := checkedLink(link); err != nil {
+			return ""
+		}
+	}
+	return link
+}
+
+// notifySettings are the settings as they are kept, but for a user and a
+// password in the console's address.
+func (s *Store) notifySettings(ctx context.Context) (NotifySettings, error) {
+	set, _, err := loadJSON[NotifySettings](ctx, s.opts.Backend, NotifyKey)
+	set.Link = plainLink(set.Link)
+	return set, err
+}
+
+// SaveOptions saves the console's address, and no channel, as All options
+// and a restore do (owner-41).
+func (s *Store) SaveOptions(ctx context.Context, by options.Author, e options.Edit) error {
+	s.mu.Lock()
+	var was, link string
+	err := changeJSON(ctx, s.opts.Backend, NotifyKey, func(x *NotifySettings) error {
+		next, err := options.Patch(OptionGroup, notifyKept{Link: plainLink(x.Link)}, e)
+		if err != nil {
+			return err
+		}
+		was = plainLink(x.Link)
+		link, err = checkedLink(next.Link)
+		x.Link = link
+		return err
+	})
+	s.mu.Unlock()
+	if err == nil && s.opts.Audit != nil {
+		s.opts.Audit.Record(audit.Event{Time: s.now(), Action: audit.ActionCardNotify, Who: audit.Who{Subject: by.Subject, Email: by.Email, Name: by.Name}, From: by.From,
+			Target: "notifications", Outcome: audit.OutcomeOK, Detail: fmt.Sprintf("the console's address %q → %q", was, link)})
+	}
+	return err
+}
+
 // SaveNotifications saves the channels: an address given replaces the
 // one kept, ClearURL removes it, and a channel left out is removed with
 // its address. Only whether an address was set reaches the audit log.
 func (s *Store) SaveNotifications(ctx context.Context, in NotifyInput, by Person) (NotifyView, error) {
-	in.Link = strings.TrimRight(strings.TrimSpace(in.Link), "/")
-	if in.Link != "" {
-		if u, err := url.Parse(in.Link); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-			return NotifyView{}, fmt.Errorf("%w: the console's address is its URL, such as https://221b.example.com", ErrInvalid)
-		}
+	link, err := checkedLink(in.Link)
+	if err != nil {
+		return NotifyView{}, err
 	}
+	in.Link = link
 	if len(in.Channels) > MaxChannels {
 		return NotifyView{}, fmt.Errorf("%w: at most %d channels", ErrInvalid, MaxChannels)
 	}
@@ -309,16 +375,55 @@ type summary struct {
 	Expires time.Time `json:"expires"`
 }
 
+// notifyTitle is a card's title as the channels are told it, never a
+// command (cards#4): a chat's card is titled by the line the person sent
+// to Watson, and an agent may title its card by one of its commands; such
+// a card is said by the kinds of its actions ("1 kubectl command").
+func notifyTitle(c Card) string {
+	title := clean(c.Title, MaxTitle)
+	command := c.Source.Kind == SourceChat || c.Requester != nil
+	for _, a := range c.Actions {
+		line, _ := a.Args["command"].(string)
+		if f := strings.Fields(line); (a.Kind == KindKubectl || a.Kind == KindHelm) && len(f) >= 2 && strings.Contains(strings.ToLower(title), strings.ToLower(f[0]+" "+f[1])) {
+			command = true
+		}
+	}
+	if !command {
+		return title
+	}
+	count := map[string]int{}
+	var kinds []string
+	for _, a := range c.Actions {
+		if count[a.Kind] == 0 {
+			kinds = append(kinds, a.Kind)
+		}
+		count[a.Kind]++
+	}
+	parts := make([]string, len(kinds))
+	for i, k := range kinds {
+		switch n := count[k]; {
+		case k != KindKubectl && k != KindHelm:
+			parts[i] = k
+		case n == 1:
+			parts[i] = "1 " + k + " command"
+		default:
+			parts[i] = fmt.Sprintf("%d %s commands", n, k)
+		}
+	}
+	return strings.Join(parts, " and ")
+}
+
 // messageFor is a card's announcement. The title and the source's label
-// were scrubbed when the card was stored, and are again here; nothing
-// else of the card is said.
+// were scrubbed when the card was stored, and are again here, and a title
+// that is a command is said by the card's kinds of action; nothing else
+// of the card is said.
 func (s *Store) messageFor(c Card, link string) message {
 	info, _ := s.opts.Cluster(c.Cluster)
 	cluster := info.Name
 	if cluster == "" {
 		cluster = c.Cluster
 	}
-	sum := summary{ID: c.ID, Title: clean(c.Title, MaxTitle), Cluster: cluster, Agent: s.agentName(c.Agent), Source: clean(c.Source.Label, MaxTitle), Needed: c.Needed, Expires: c.Expires}
+	sum := summary{ID: c.ID, Title: notifyTitle(c), Cluster: cluster, Agent: s.agentName(c.Agent), Source: clean(c.Source.Label, MaxTitle), Needed: c.Needed, Expires: c.Expires}
 	people := "1 approval"
 	if c.Needed > 1 {
 		people = fmt.Sprintf("%d people's approval", c.Needed)
@@ -399,7 +504,7 @@ func (s *Store) send(ctx context.Context, addr string, body []byte) error {
 
 // notify announces a new card on every channel that is on.
 func (s *Store) notify(ctx context.Context, c Card) {
-	set, _, err := loadJSON[NotifySettings](ctx, s.opts.Backend, NotifyKey)
+	set, err := s.notifySettings(ctx)
 	if err != nil || !slices.ContainsFunc(set.Channels, func(ch Channel) bool { return ch.On }) {
 		return
 	}
@@ -436,7 +541,7 @@ func (s *Store) deliver(ctx context.Context, ch Channel, addr string, body []byt
 
 // TestChannel sends a test message to a channel.
 func (s *Store) TestChannel(ctx context.Context, id string, by Person) error {
-	set, _, err := loadJSON[NotifySettings](ctx, s.opts.Backend, NotifyKey)
+	set, err := s.notifySettings(ctx)
 	if err != nil {
 		return err
 	}

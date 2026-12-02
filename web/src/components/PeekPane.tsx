@@ -28,7 +28,7 @@ interface Props {
 export function PeekPane({ route, cluster, now, onToast }: Props) {
   const peek = parsePeek(route.params.get('peek'))
   const nodes = useView<NodeRow>(peek?.kind === 'node' ? 'nodes' : null)
-  const policies = useView<PolicyRow>(peek?.kind === 'policy' ? 'policies' : null)
+  const policies = useView<PolicyRow>(peek?.kind === 'policy' ? 'policies-brief' : null)
   const close = useCallback(() => navigate(withParams(route, { peek: undefined }), true), [route])
 
   // Links with data-peek open over the page as it is when clicked, not as
@@ -92,7 +92,7 @@ export function PeekPane({ route, cluster, now, onToast }: Props) {
           />
         )
       case 'policy':
-        return policies.loaded ? <PolicyPanel key={peek.key} keyOf={peek.key} m={modelOf(policies.rows)} now={now} onClose={close} onToast={onToast} /> : null
+        return policies.loaded || policies.unasked ? <PolicyPanel key={peek.key} keyOf={peek.key} m={modelOf(policies.rows)} unasked={policies.unasked} now={now} onClose={close} onToast={onToast} /> : null
     }
   }
 }

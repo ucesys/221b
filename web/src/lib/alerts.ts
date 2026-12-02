@@ -3,12 +3,14 @@
 // orders them into sections, writes their headers and context, and works
 // out the tiles, the tab's badge and the banners every other tab shows.
 
-import type { AlertEntry, AlertRow } from '../api/types'
+import type { AlertCount, AlertEntry, AlertRow } from '../api/types'
 import { fmtAge, fMem, minutesSince, nWord } from './format'
+import { dict } from './dict'
+import { hiddenText, hides } from './hidden'
 
 export type AlertKind = 'all' | 'pods' | 'nodes' | 'volumes'
 
-const SEV_RANK: Record<string, number> = { failed: 0, pending: 1, recovered: 2 }
+const SEV_RANK = dict<number>({ failed: 0, pending: 1, recovered: 2 })
 
 export function sevLabel(r: AlertRow): { label: string; tone: string } {
   switch (r.severity) {
@@ -78,7 +80,7 @@ export function contextOf(r: AlertRow, now: number): { text: string; mono: boole
     if (r.storageClass) parts.push(r.storageClass)
     if (r.capacity) parts.push(fMem(r.capacity) + (r.resizing && r.requested ? ` (expansion to ${fMem(r.requested)} requested)` : ''))
     if (r.accessModes?.length) parts.push(r.accessModes.join(', '))
-    return { text: parts.join(' · ') + (users ? '\nUsed by ' + users : '\nNo pod uses it.'), mono: true }
+    return { text: parts.join(' · ') + (users ? '\nUsed by ' + users : '\n' + (hides(r, 'pods') ? hiddenText('the pods that use it') : 'No pod uses it.')), mono: true }
   }
   return { text: (r.problems ?? []).map((p) => `${p.title}. ${p.summary}`).join('\n\n'), mono: false }
 }
@@ -202,7 +204,8 @@ export function badgeOf(rows: AlertRow[]): { count: number; tone: string } {
   for (const r of rows) {
     if (!isActive(r)) continue
     count++
-    if (!r.ack && ((r.kind === 'pod' && r.severity === 'failed') || (r.kind === 'node' && r.severity === 'error'))) err = true
+    // A volume with errors (a Lost claim) is red too, as its banner and the tab's name are (web-lib-cut-17).
+    if (!r.ack && ((r.kind === 'pod' && r.severity === 'failed') || ((r.kind === 'node' || r.kind === 'pvc') && r.severity === 'error'))) err = true
   }
   return { count, tone: err ? 'err' : count ? 'warn' : 'muted' }
 }
@@ -216,6 +219,22 @@ export function tabTone(rows: AlertRow[]): 'err' | 'warn' | undefined {
   const active = rows.filter(isActive)
   if (active.some((r) => !r.ack && (r.severity === 'failed' || r.severity === 'error'))) return 'err'
   return active.length ? 'warn' : undefined
+}
+
+/**
+ * The badge and the colour of the name from their count alone, for the pages
+ * that do not load the alerts (check-29). The server counts as badgeOf does
+ * (AlertCount in server/internal/live).
+ */
+export function badgeOfCount(c: AlertCount): { count: number; tone: string; name: 'err' | 'warn' | undefined } {
+  const active = c.failing ? 'err' : c.count ? 'warn' : undefined
+  return { count: c.count, tone: active ?? 'muted', name: active }
+}
+
+/** The count of the alerts here, as the server counts them. */
+export function countOf(rows: AlertRow[]): AlertCount {
+  const b = badgeOf(rows)
+  return { count: b.count, failing: b.tone === 'err' }
 }
 
 export interface AlertBanner {

@@ -100,6 +100,10 @@ type Hop struct {
 	S    string   `json:"s"`
 	Tone string   `json:"tone"`
 	Link *HopLink `json:"link,omitempty"`
+	// Plain is the step for someone who may not see nodes, when it names
+	// one that is asleep or shut down, or its mark; live.Redact gives it to
+	// them in its place.
+	Plain *HopPlain `json:"plain,omitempty"`
 }
 
 // Health is a short state with its tone, for the routes table.
@@ -336,19 +340,35 @@ func traceRoute(src Source, key, rest string, now time.Time) (any, bool) {
 	}
 	r.URL = scheme + host + strings.TrimPrefix(r.Path, "(default backend)")
 
-	// 1. Address.
+	asleep := asleepIn(src)
+
+	// 1. Address. One that is a sleeping node's is a warning, for requests
+	// are still sent to it.
 	var addrs []string
+	var down []notCounted
 	for _, a := range ing.Status.LoadBalancer.Ingress {
-		if a.IP != "" {
-			addrs = append(addrs, a.IP)
-		} else if a.Hostname != "" {
-			addrs = append(addrs, a.Hostname)
+		addr := a.IP
+		if addr == "" {
+			addr = a.Hostname
+		}
+		if addr == "" {
+			continue
+		}
+		addrs = append(addrs, addr)
+		if node := asleep.addresses[addr]; node != "" {
+			down = append(down, notCounted{addr, node, asleep.marks[node]})
 		}
 	}
 	if len(addrs) == 0 {
 		r.Hops = append(r.Hops, Hop{K: "Address", T: host, S: "no address", Tone: "err", D: "The Ingress has no address yet: no controller has admitted it."})
 	} else {
-		r.Hops = append(r.Hops, Hop{K: "Address", T: host, S: plural(len(addrs), "address", "addresses"), Tone: "ok", D: fmt.Sprintf("The Ingress publishes %s; DNS for %s is kept outside the cluster.", joinList(addrs), host)})
+		h := Hop{K: "Address", T: host, S: plural(len(addrs), "address", "addresses"), Tone: "ok", D: fmt.Sprintf("The Ingress publishes %s; DNS for %s is kept outside the cluster.", joinList(addrs), host)}
+		if len(down) > 0 {
+			h.Plain = &HopPlain{T: h.T, S: fmt.Sprintf("%s, %d may not answer", h.S, len(down)), D: fmt.Sprintf("%d of them may not answer now, and a request sent there then fails.\n%s", len(down), h.D)}
+			h.Tone, h.S = "warn", h.S+", "+onAsleep(down)
+			h.D = "A request sent to an address of a node that is asleep or shut down fails: " + namesOf(down) + ".\n" + h.D
+		}
+		r.Hops = append(r.Hops, h)
 	}
 
 	// 2. Ingress controller.
@@ -378,7 +398,9 @@ func traceRoute(src Source, key, rest string, now time.Time) (any, bool) {
 		}
 		ctl = controllerPods(src, cls)
 		ready := 0
-		var notReady []string
+		// notReady are all that are not ready, missing those that count.
+		var notReady, missing []string
+		var away []notCounted
 		nodes := map[string]bool{}
 		for _, p := range ctl {
 			if podReady(p) {
@@ -389,11 +411,17 @@ func traceRoute(src Source, key, rest string, now time.Time) (any, bool) {
 					st = "running, not ready"
 				}
 				notReady = append(notReady, p.Name+": "+st)
+				if mark := asleep.marks[p.Spec.NodeName]; mark != "" {
+					away = append(away, notCounted{p.Name, p.Spec.NodeName, mark})
+					continue
+				}
+				missing = append(missing, p.Name+": "+st)
 			}
 			if p.Spec.NodeName != "" {
 				nodes[p.Spec.NodeName] = true
 			}
 		}
+		total := len(ctl) - len(away)
 		owner := "pods"
 		if len(ctl) > 0 {
 			if o := controllerOf(src, ctl[0].Namespace, ctl[0].OwnerReferences); o != nil {
@@ -406,15 +434,31 @@ func traceRoute(src Source, key, rest string, now time.Time) (any, bool) {
 			nodeList = append(nodeList, n)
 		}
 		sort.Strings(nodeList)
+		// The step, and as someone who may not see nodes reads it.
+		step := func(tone, s, d, plain string) {
+			h := Hop{K: "Ingress controller", T: owner, S: s, Tone: tone, Link: link, D: d}
+			if len(away) > 0 {
+				h.Plain = &HopPlain{T: h.T, S: s, D: plain}
+				h.D = withAsleep(d, away, ready == 0)
+				if ready > 0 {
+					h.S += ", " + onAsleep(away)
+				}
+			}
+			r.Hops = append(r.Hops, h)
+		}
+		serves := fmt.Sprintf("%s on %s · class %s%s", owner, joinList(nodeList), cls.Name, def)
+		servesPlain := fmt.Sprintf("%s on %s · class %s%s", owner, plural(len(nodeList), "node", "nodes"), cls.Name, def)
 		switch {
 		case len(ctl) == 0:
 			r.Hops = append(r.Hops, Hop{K: "Ingress controller", T: cls.Name, S: "no controller", Tone: "err", Link: &HopLink{Kind: "ingressclass", Name: cls.Name}, D: fmt.Sprintf("Nothing runs the %s controller for class %s.", cls.Spec.Controller, cls.Name)})
 		case ready == 0:
-			r.Hops = append(r.Hops, Hop{K: "Ingress controller", T: owner, S: fmt.Sprintf("0 of %d ready", len(ctl)), Tone: "err", Link: link, D: "No controller pod is ready: " + strings.Join(notReady, "; ") + "."})
-		case ready < len(ctl):
-			r.Hops = append(r.Hops, Hop{K: "Ingress controller", T: owner, S: fmt.Sprintf("%d of %d ready", ready, len(ctl)), Tone: "warn", Link: link, D: fmt.Sprintf("%s on %s · class %s%s · %s", owner, joinList(nodeList), cls.Name, def, strings.Join(notReady, "; "))})
+			none := "No controller pod is ready: " + strings.Join(notReady, "; ") + "."
+			step("err", fmt.Sprintf("0 of %d ready", len(ctl)), none, none)
+		case ready < total:
+			why := " · " + strings.Join(missing, "; ")
+			step("warn", fmt.Sprintf("%d of %d ready", ready, total), serves+why, servesPlain+why)
 		default:
-			r.Hops = append(r.Hops, Hop{K: "Ingress controller", T: owner, S: fmt.Sprintf("%d of %d ready", ready, len(ctl)), Tone: "ok", Link: link, D: fmt.Sprintf("%s on %s · class %s%s", owner, joinList(nodeList), cls.Name, def)})
+			step("ok", fmt.Sprintf("%d of %d ready", ready, total), serves, servesPlain)
 		}
 	}
 
@@ -566,6 +610,13 @@ func traceRoute(src Source, key, rest string, now time.Time) (any, bool) {
 			default:
 				epHop.D = fmt.Sprintf("%s on target port %s.", plural(eps.ready, "ready endpoint", "ready endpoints"), sp.TargetPort.String())
 			}
+			if len(eps.away) > 0 {
+				epHop.Plain = &HopPlain{T: epHop.T, S: epHop.S, D: epHop.D}
+				epHop.D = withAsleep(epHop.D, eps.away, eps.ready == 0)
+				if eps.ready > 0 {
+					epHop.S = epHop.T + ", " + onAsleep(eps.away)
+				}
+			}
 			r.Hops = append(r.Hops, epHop)
 			// 7. Network policy: from a ready controller pod to the first
 			// backend pod, on its target port.
@@ -601,26 +652,50 @@ func traceRoute(src Source, key, rest string, now time.Time) (any, bool) {
 				}
 			}
 			// 8. Pods.
-			var lines []string
+			// plain are the lines that count, for someone who may not see
+			// nodes, and awayPlain those that do only when none is ready.
+			var lines, plain, awayPlain []string
+			var away []notCounted
 			ready := 0
 			for _, p := range eps.pods {
 				node := p.Spec.NodeName
+				mark := asleep.marks[node]
 				if node == "" {
 					node = "no node"
 				}
 				line := p.Name + " on " + node
+				bare := p.Name
 				if podReady(p) {
 					ready++
 				} else {
 					row := BuildPodRow(src, p, now)
 					line += " — " + row.Status
+					bare += " — " + row.Status
+					if mark != "" {
+						away = append(away, notCounted{p.Name, node, mark})
+						awayPlain = append(awayPlain, bare)
+						continue
+					}
 					if row.StatusTip != "" {
 						line += " (" + row.StatusTip + ")"
+						if !strings.Contains(row.StatusTip, node) {
+							bare += " (" + row.StatusTip + ")"
+						}
 					}
 				}
-				lines = append(lines, line)
+				lines, plain = append(lines, line), append(plain, bare)
 			}
+			total := len(eps.pods) - len(away)
 			pods := Hop{K: "Pods", T: plural(len(eps.pods), "pod", "pods"), S: fmt.Sprintf("%d ready", ready), D: strings.Join(lines, "\n")}
+			if len(away) > 0 {
+				pods.Plain = &HopPlain{T: plural(total, "pod", "pods"), S: pods.S, D: strings.Join(plain, "\n")}
+				if ready == 0 {
+					pods.Plain.T, pods.Plain.D = pods.T, strings.Join(append(plain, awayPlain...), "\n")
+				} else {
+					pods.S = fmt.Sprintf("%d of %d ready, %s", ready, total, onAsleep(away))
+				}
+				pods.D = strings.TrimPrefix(withAsleep(pods.D, away, ready == 0), "\n")
+			}
 			if len(eps.pods) > 0 {
 				pods.Link = &HopLink{Kind: "pod", Namespace: ns, Name: eps.pods[0].Name}
 			}
@@ -629,7 +704,7 @@ func traceRoute(src Source, key, rest string, now time.Time) (any, bool) {
 				pods.Tone, pods.D = "err", "No pod is behind the Service."
 			case ready == 0:
 				pods.Tone = "err"
-			case ready < len(eps.pods):
+			case ready < total:
 				pods.Tone = "warn"
 			default:
 				pods.Tone = "ok"
@@ -640,7 +715,13 @@ func traceRoute(src Source, key, rest string, now time.Time) (any, bool) {
 		stop("")
 	}
 
-	// The verdict: the first failing hop names the cause.
+	r.conclude()
+	return r, true
+}
+
+// conclude gives the route its verdict: the first failing hop names the
+// cause.
+func (r *TraceRow) conclude() {
 	r.Verdict, r.Tone = "Works", "ok"
 	for _, h := range r.Hops {
 		if h.Tone == "err" {
@@ -659,7 +740,6 @@ func traceRoute(src Source, key, rest string, now time.Time) (any, bool) {
 	if r.Tone == "ok" {
 		r.Text = fmt.Sprintf("Requests reach %s.", r.Endpoints.Text)
 	}
-	return r, true
 }
 
 func servicePortText(p corev1.ServicePort) string {
@@ -672,12 +752,16 @@ func servicePortText(p corev1.ServicePort) string {
 type endpoints struct {
 	ready, total int
 	pods         []*corev1.Pod
+	// away are the endpoints that are not ready on a node that is asleep
+	// or shut down; total has them only when none is ready.
+	away []notCounted
 }
 
 // endpointsOf counts a Service port's endpoints from its EndpointSlices,
 // and finds their pods.
 func endpointsOf(src Source, svc *corev1.Service, sp *corev1.ServicePort) endpoints {
 	var out endpoints
+	asleep := asleepIn(src)
 	seen := map[string]bool{}
 	for _, o := range src.ByIndex("endpointslices", kube.IndexSliceService, svc.Namespace+"/"+svc.Name) {
 		s, ok := o.(*discoveryv1.EndpointSlice)
@@ -699,17 +783,33 @@ func endpointsOf(src Source, svc *corev1.Service, sp *corev1.ServicePort) endpoi
 				continue
 			}
 			seen[k] = true
-			out.total++
-			if e.Conditions.Ready == nil || *e.Conditions.Ready {
-				out.ready++
+			what, node := k, ""
+			if e.NodeName != nil {
+				node = *e.NodeName
 			}
 			if e.TargetRef != nil && e.TargetRef.Kind == "Pod" {
+				what = e.TargetRef.Name
 				if p, _ := src.Object("pods", svc.Namespace, e.TargetRef.Name).(*corev1.Pod); p != nil {
 					out.pods = append(out.pods, p)
+					node = p.Spec.NodeName
 				}
+			}
+			mark := asleep.marks[node]
+			switch {
+			case e.Conditions.Ready == nil || *e.Conditions.Ready:
+				out.ready++
+				out.total++
+			case mark != "":
+				out.away = append(out.away, notCounted{what, node, mark})
+			default:
+				out.total++
 			}
 		}
 	}
+	if out.ready == 0 {
+		out.total += len(out.away)
+	}
+	sort.Slice(out.away, func(i, j int) bool { return out.away[i].what < out.away[j].what })
 	sort.Slice(out.pods, func(i, j int) bool { return out.pods[i].Name < out.pods[j].Name })
 	return out
 }

@@ -464,6 +464,13 @@ func (s Settings) AlertAfter() time.Duration {
 	return time.Duration(*s.CriticalAlertMinutes) * time.Minute
 }
 
+// The most each of Administration › AI › Cases takes.
+const (
+	maxSettingDays  = 3650
+	maxSettingCount = 500
+	maxAlertMinutes = 1440
+)
+
 func (s Settings) withDefaults() Settings {
 	d := DefaultSettings()
 	for _, f := range []struct {
@@ -488,13 +495,13 @@ func (s Settings) Validate() error {
 	for _, f := range []struct {
 		name      string
 		v, lo, hi int
-	}{{"keepAgentClosedDays", s.KeepAgentClosedDays, 1, 3650}, {"lookBackDays", s.LookBackDays, 1, 3650}, {"exceptionStaleDays", s.ExceptionStaleDays, 1, 3650},
-		{"exceptionsPerAgent", s.ExceptionsPerAgent, 1, 500}, {"newCasesPerRun", s.NewCasesPerRun, 1, 500}} {
+	}{{"keepAgentClosedDays", s.KeepAgentClosedDays, 1, maxSettingDays}, {"lookBackDays", s.LookBackDays, 1, maxSettingDays}, {"exceptionStaleDays", s.ExceptionStaleDays, 1, maxSettingDays},
+		{"exceptionsPerAgent", s.ExceptionsPerAgent, 1, maxSettingCount}, {"newCasesPerRun", s.NewCasesPerRun, 1, maxSettingCount}} {
 		if f.v < f.lo || f.v > f.hi {
 			return invalidf("%s is %d to %d", f.name, f.lo, f.hi)
 		}
 	}
-	if m := s.CriticalAlertMinutes; m != nil && (*m < 0 || *m > 1440) {
+	if m := s.CriticalAlertMinutes; m != nil && (*m < 0 || *m > maxAlertMinutes) {
 		return invalidf("criticalAlertMinutes is 0 (off) to 1440")
 	}
 	return nil

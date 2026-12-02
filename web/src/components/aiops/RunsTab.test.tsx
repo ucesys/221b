@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '../../api/jobs'
 import { setShowCosts } from '../../lib/costs'
-import type { Route } from '../../lib/router'
+import { setRouteForTests, type Route } from '../../lib/router'
 import { findingTitles } from './RunDetail'
 import { exportTable } from '../../lib/table'
 import { runColumns, RunsTab, runSummary } from './RunsTab'
@@ -82,8 +82,54 @@ describe('AIOps › Runs', () => {
     expect(rows[0]!.textContent).toContain('$0.31')
     expect(rows[1]!.textContent).toContain('Budget spent')
     expect(rows[1]!.textContent).toContain('budget of $10.00 is spent')
-    fireEvent.click(screen.getByTestId('runs-mine'))
-    await waitFor(() => expect(api.fetchRuns).toHaveBeenLastCalledWith({ status: '', mine: true, limit: 200 }, false))
+    expect(api.fetchRuns).toHaveBeenLastCalledWith({ status: '', limit: 500, offset: 0 }, false)
+  })
+
+  // --- Started by (owner-5): in the address, in place of "Jobs I set" ---
+  it('filters by who or what started a run, from the address, and keeps it as a run opens and closes', async () => {
+    const at = (by: string, ...path: string[]): Route => ({ cluster: 'local', view: 'aiops', tab: 'alerts', path: ['jobs', 'runs', ...path], params: new URLSearchParams(by ? { by } : {}) })
+    render(<RunsTab route={at('me')} />)
+    await screen.findAllByTestId('run-row')
+    expect(screen.queryByTestId('runs-mine')).toBeNull()
+    const box = screen.getByTestId('runs-started-by') as HTMLSelectElement
+    expect(box.value).toBe('me')
+    expect([...box.options].map((o) => o.text)).toEqual(['Started by anyone', 'Started by me', 'Started by a schedule', 'Started by an event'])
+    expect(api.fetchRuns).toHaveBeenLastCalledWith({ status: '', by: 'me', limit: 500, offset: 0 }, false)
+    fireEvent.change(box, { target: { value: 'schedule' } })
+    expect(window.location.hash).toBe('#/aiops/jobs/runs?by=schedule')
+    fireEvent.click((await screen.findAllByTestId('run-row'))[0]!)
+    expect(window.location.hash).toBe('#/aiops/jobs/runs/run-12?by=me')
+    cleanup()
+    render(<RunsTab route={at('event')} />)
+    await waitFor(() => expect(api.fetchRuns).toHaveBeenLastCalledWith({ status: '', trigger: 'event', limit: 500, offset: 0 }, false))
+    cleanup()
+    // An unknown choice in an old or hand-made link is Anyone.
+    render(<RunsTab route={at('jobs-i-set')} />)
+    await waitFor(() => expect(api.fetchRuns).toHaveBeenLastCalledWith({ status: '', limit: 500, offset: 0 }, false))
+    expect((screen.getByTestId('runs-started-by') as HTMLSelectElement).value).toBe('')
+  })
+
+  // --- The pager (owner-4) and the Status box, which is not in the address (check-10) ---
+  it('goes back to page 1 when Status changes', async () => {
+    const many = Array.from({ length: 120 }, (_, i): api.RunBrief => ({ ...brief, id: `run-${i}`, started: new Date(Date.parse(brief.started) - i * 60_000).toISOString() }))
+    vi.mocked(api.fetchRuns).mockResolvedValue({ runs: many, total: many.length })
+    window.history.replaceState(null, '', '#/aiops/jobs/runs?page=3')
+    setRouteForTests('#/aiops/jobs/runs?page=3')
+    try {
+      render(<RunsTab route={{ cluster: 'local', view: 'aiops', tab: 'alerts', path: ['jobs', 'runs'], params: new URLSearchParams('page=3') }} />)
+      await waitFor(() => expect(screen.getByTestId('pager-range').textContent).toBe('101–120 of 120'))
+      fireEvent.change(screen.getByTestId('runs-status'), { target: { value: 'failed' } })
+      await waitFor(() => expect(screen.getByTestId('pager-range').textContent).toBe('1–50 of 120'))
+      expect(window.location.hash).toBe('#/aiops/jobs/runs')
+      // Opening a run keeps the page (owner-31).
+      fireEvent.click(screen.getByTestId('pager-next'))
+      expect(window.location.hash).toBe('#/aiops/jobs/runs?page=2')
+      fireEvent.click(screen.getAllByTestId('run-row')[0]!)
+      expect(window.location.hash).toBe('#/aiops/jobs/runs/run-50?page=2')
+    } finally {
+      window.history.replaceState(null, '', '#/')
+      setRouteForTests('#/')
+    }
   })
 
   // --- Model and Effort columns (the owner, November 23; AI-48) ---
@@ -94,7 +140,7 @@ describe('AIOps › Runs', () => {
     const rows = await screen.findAllByTestId('run-row')
     expect(within(rows[0]!).getByTestId('run-agent-line').textContent).toBe('troubleshooter')
     expect(within(rows[0]!).getByTestId('run-model').textContent).toBe('Claude Opus 5.5on Anthropic · moved up from Claude Sonnet 5.5')
-    expect(within(rows[0]!).getByTestId('run-effort-cell').textContent).toBe('HighAuto: a P0 case')
+    expect(within(rows[0]!).getByTestId('run-effort-cell').textContent).toBe('HighAuto picked High: a P0 case')
     expect(within(rows[1]!).getByTestId('run-model').textContent).toBe('Claude Haiku 5.5')
     expect(within(rows[1]!).getByTestId('run-effort-cell').textContent).toBe('—')
     // Each sorts: by model, Haiku before Opus.
@@ -109,7 +155,7 @@ describe('AIOps › Runs', () => {
     const names = { agent: (id?: string) => id ?? '', cluster: (id: string) => id, job: (id?: string) => id ?? '' }
     const sheet = exportTable([auto, { ...brief, id: 'run-11' }], runColumns(true, names), Date.now())
     expect(sheet.head).toEqual(['Started', 'Ended', 'Job', 'Agent', 'Clusters', 'Model', 'Provider', 'Moved up from', 'Effort', 'Started by', 'Status', 'Health', 'Result', 'Cost (US$)'])
-    expect(sheet.rows[0]!.slice(5, 9)).toEqual(['claude-opus-5-5', 'Anthropic', 'claude-sonnet-5-5', 'High (Auto: a P0 case)'])
+    expect(sheet.rows[0]!.slice(5, 9)).toEqual(['claude-opus-5-5', 'Anthropic', 'claude-sonnet-5-5', 'High (Auto picked High: a P0 case)'])
     expect(sheet.rows[1]!.slice(5, 9)).toEqual(['claude-opus-5-5', '', '', ''])
   })
 
@@ -118,7 +164,7 @@ describe('AIOps › Runs', () => {
     render(<RunsTab route={route('run-12')} />)
     const detail = await screen.findByTestId('run-detail')
     expect(within(detail).getByTestId('run-model').textContent).toBe('Claude Opus 5.5 · Anthropic')
-    expect(within(detail).getByTestId('run-effort').textContent).toBe('high, picked: a P0 case')
+    expect(within(detail).getByTestId('run-effort').textContent).toBe('Auto picked High: a P0 case')
     expect(within(detail).getByTestId('run-moved-up').textContent).toContain('moved up from Claude Sonnet 5.5 at step 2')
     cleanup()
     // An old run: the model alone, no effort.
@@ -229,7 +275,7 @@ describe('AIOps › Runs', () => {
     })
     render(<RunsTab route={route()} />)
     const rows = await screen.findAllByTestId('run-row')
-    expect(screen.getByTestId('runs-table').querySelector('thead')!.textContent!.replace(/[↑↓]/g, '')).toBe('StartedEndedJobModelEffortStarted byStatusHealthResultCost')
+    expect([...screen.getByTestId('runs-table').querySelectorAll('[role="columnheader"]')].map((h) => h.textContent!.replace(/[↑↓]/g, '')).join('')).toBe('StartedEndedJobModelEffortStarted byStatusHealthResultCost')
     const status = (i: number) => within(rows[i]!).getByTestId('run-status-cell')
     const health = (i: number) => within(rows[i]!).queryByTestId('run-health-cell')
     expect(status(0).textContent).toBe('Done · 2 critical')
@@ -352,7 +398,7 @@ describe('AIOps › Runs since wave 6c (CF-33, CF-39, CF-40)', () => {
     expect(within(detail).queryByTestId('run-cost')).toBeNull()
     expect(within(detail).getByTestId('run-tokens').textContent).toBe('5,200 in, 800 out')
     const table = screen.getByTestId('runs-table')
-    expect([...table.querySelectorAll('th')].map((h) => h.textContent)).not.toContain('Cost')
+    expect([...table.querySelectorAll('[role="columnheader"]')].map((h) => h.textContent)).not.toContain('Cost')
     expect(table.textContent).not.toContain('$')
     expect(detail.textContent).not.toContain('$')
   })
@@ -364,5 +410,80 @@ describe('a run in a few words', () => {
     expect(runSummary(r)).toBe('34 findings, 1 proposed change not filed')
     expect(runSummary({ ...r, proposals: 2, notFiled: 0 })).toBe('34 findings, 2 proposed changes')
     expect(runSummary({ ...r, proposals: 1, notFiled: 2 })).toBe('34 findings, 1 proposed change, 2 proposed changes not filed')
+  })
+})
+
+describe('the Runs list’s filters (web-components-cut-1)', () => {
+  beforeAll(() => {
+    Element.prototype.scrollTo = () => {}
+  })
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+  })
+  it('keeps the filtered list when the answer for the filters before comes late', async () => {
+    let slow: (v: { runs: api.RunBrief[]; total: number }) => void = () => {}
+    vi.mocked(api.fetchRuns).mockImplementation((q) => (q?.status ? Promise.resolve({ runs: [{ ...brief, id: 'run-failed', label: 'Only the failed one', status: 'failed' }], total: 1 }) : new Promise((res) => (slow = res))))
+    render(<RunsTab route={route()} />)
+    fireEvent.change(screen.getByTestId('runs-status'), { target: { value: 'failed' } })
+    const shown = () => screen.queryAllByTestId('run-row').map((r) => r.textContent?.includes('Only the failed one'))
+    await waitFor(() => expect(shown()).toEqual([true]))
+    slow({ runs: [brief, { ...brief, id: 'run-11' }], total: 2 })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(shown()).toEqual([true])
+  })
+})
+
+describe('the Runs table’s column hints (web-components-cut-6)', () => {
+  beforeAll(() => {
+    Element.prototype.scrollTo = () => {}
+  })
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+  })
+  it('are in their headings’ tooltips', async () => {
+    vi.mocked(api.fetchRuns).mockResolvedValue({ runs: [brief], total: 1 })
+    render(<RunsTab route={route()} />)
+    const head = await within(await screen.findByTestId('runs-table')).findByRole('button', { name: /^Effort/ })
+    expect(head.getAttribute('title')).toBe('Sort by effort\n\nThe highest effort a step ran at, and why Auto picked it')
+  })
+})
+
+// owner-4: the Runs tab asked for the newest 200 of the 400 runs kept, so
+// runs 201 to 400 could not be reached. It now reads every page the server
+// gives (?offset=) and pages them 50 at a time, the oldest on the last page.
+describe('every run kept, paged (owner-4)', () => {
+  beforeAll(() => {
+    Element.prototype.scrollTo = () => {}
+  })
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+    vi.unstubAllGlobals()
+  })
+  it('reads all 400 runs in the server’s pages and reaches the oldest', async () => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+        unobserve() {}
+      },
+    )
+    window.history.replaceState(null, '', '#/aiops/jobs/runs')
+    const all = Array.from({ length: 400 }, (_, i) => ({ ...brief, id: `run-${400 - i}`, label: `Run ${400 - i}`, started: new Date(Date.UTC(2026, 10, 20) - i * 60_000).toISOString() }))
+    // The server's pages of at most 300 here, to see the second asked for.
+    vi.mocked(api.fetchRuns).mockImplementation((q) => Promise.resolve({ runs: all.slice(q?.offset ?? 0, (q?.offset ?? 0) + 300), total: all.length }))
+    render(<RunsTab route={route()} />)
+    await waitFor(() => expect(screen.getByTestId('pager-range').textContent).toBe('1–50 of 400'))
+    expect(vi.mocked(api.fetchRuns).mock.calls.map((c) => c[0]?.offset ?? 0)).toEqual([0, 300])
+    expect(screen.getAllByTestId('run-row')).toHaveLength(50)
+    // Newest first, whatever an earlier test left the sort at.
+    const started = () => screen.getByTestId('runs-table').querySelector('[role="columnheader"][aria-colindex="1"]')!
+    while (started().getAttribute('aria-sort') !== 'descending') fireEvent.click(within(started() as HTMLElement).getByRole('button'))
+    fireEvent.click(screen.getByTestId('pager-last'))
+    expect(screen.getByTestId('pager-range').textContent).toBe('351–400 of 400')
+    expect(screen.getByTestId('runs-table').textContent).toContain('Run 1')
   })
 })

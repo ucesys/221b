@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { changeGroups, changeUser, deleteUser, endSessions, fetchUsers, refreshLdap, setSuperRoles, useAdmin, type LocalGroup, type SuperRole, type UserRow } from '../api/admin'
 import { USER_COLUMNS, userTerms } from '../columns/admin'
-import { holdingParts, joinable, passwordProblem, ROLE_NAME, SOURCE_NAME, SUPER_ROLES } from '../lib/admin'
+import { holdingParts, isKubeRole, joinable, onlyReporter, passwordProblem, ROLE_NAME, SOURCE_NAME, SUPER_ROLES } from '../lib/admin'
 import { fmtAge, fmtClock, fmtTs, localTimes, nWord } from '../lib/format'
 import { navigate, authHref } from '../lib/router'
 import { useTable } from '../lib/useTable'
@@ -16,6 +16,7 @@ import { ExportMenu } from './ExportMenu'
 import { PlusIcon } from './Icons'
 import { SearchBox } from './SearchBox'
 import { Select } from './Select'
+import { keepPage } from '../lib/usePager'
 
 type SourceFilter = 'all' | 'ldap' | 'local' | 'oidc'
 
@@ -48,9 +49,9 @@ export function UsersPage({ route, now, cluster, onToast }: AdminProps) {
 
   const open = (id: string) => {
     const u = all.find((x) => x.id === id)
-    if (u) navigate(authHref('users', selected?.id === id ? [] : [u.username]), true)
+    if (u) navigate(keepPage(authHref('users', selected?.id === id ? [] : [u.username])), true)
   }
-  const close = () => navigate(authHref('users'), true)
+  const close = () => navigate(keepPage(authHref('users')), true)
   const done = (m: string) => {
     setCreating(false)
     setAdding(null)
@@ -112,7 +113,7 @@ export function UsersPage({ route, now, cluster, onToast }: AdminProps) {
       <section className="rk-card" aria-label="Users" style={{ overflow: 'hidden' }}>
         <div className="rk-tbar">
           <h2 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>Users</h2>
-          <span className="rk-count">{table.shown.length}</span>
+          {!loaded.loading && <span className="rk-count">{table.shown.length}</span>}
           <SearchBox rows={rows} terms={userTerms} value={table.query} onChange={table.setQuery} placeholder="Search people" label="Search people" />
           {sources.length > 1 && (
             <div className="rk-seg" role="group" aria-label="Source">
@@ -144,9 +145,10 @@ export function UsersPage({ route, now, cluster, onToast }: AdminProps) {
           selected={selected?.id ?? null}
           onOpen={open}
           now={now}
-          empty={loaded.loading ? 'Loading the users…' : 'No one matches.'}
+          empty={loaded.loading ? '' : 'No one matches.'}
           rowAttr="user"
           rowHeight={52}
+          filters={source}
         />
       </section>
       {selected && data && <UserDrawer user={selected} groups={data.groups} lastSuperAdmin={isLastSuperAdmin(selected, data.users)} now={now} onClose={close} onChanged={done} onAdd={() => setAdding(selected.username)} />}
@@ -367,13 +369,16 @@ function UserDrawer({
               )}
               {p.via && <span style={{ color: 'var(--fg3)' }}>{p.via}</span>}
               <span style={{ flex: '1 1 auto' }} />
-              <a className="rk-link" href={authHref('roles', [h.role])}>
-                Open in Roles
-              </a>
+              {/* The Roles page lists the four Kubernetes roles; Reporter binds nothing there (web-api#8). */}
+              {isKubeRole(h.role) && (
+                <a className="rk-link" href={authHref('roles', [h.role])}>
+                  Open in Roles
+                </a>
+              )}
             </div>
           )
         })}
-        <span className="rk-fhint">Plus the nodes, for everyone who signs in.</span>
+        <span className="rk-fhint">{onlyReporter(user.holdings) ? 'Reporter is all they hold, so they are kept on the report page: no console, and no nodes.' : 'Plus the nodes, for everyone who signs in.'}</span>
       </Card>
       {local && (
         <Card title="Super role" label="Super role">

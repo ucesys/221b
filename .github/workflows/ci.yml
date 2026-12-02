@@ -16,7 +16,10 @@ on:
   pull_request:
   push:
     branches: [main]
-    tags: ['v*']
+    # The tags release.yml makes a release of, and no other: an image of
+    # a tag such as v0.14.0-rc1 would come with no database image, chart
+    # or release (workflows-cut-6).
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
   workflow_dispatch:
 
 permissions:
@@ -109,9 +112,10 @@ jobs:
       - name: Install
         working-directory: web
         run: npm ci --no-fund 2>&1 | tee -a "$RUNNER_TEMP/ci.log"
-      - name: Type check and lint
+      - name: Type check, lint and format
+        # What make lint-web runs (hack/test/ci_web_lint_test.sh).
         working-directory: web
-        run: (npm run typecheck && npm run lint) 2>&1 | tee -a "$RUNNER_TEMP/ci.log"
+        run: (npm run typecheck && npm run lint && npm run format:check) 2>&1 | tee -a "$RUNNER_TEMP/ci.log"
       - name: Unit tests
         working-directory: web
         run: npm test 2>&1 | tee -a "$RUNNER_TEMP/ci.log"
@@ -205,6 +209,13 @@ jobs:
           hack/annotate.sh "Browser test failures" "$RUNNER_TEMP/failures.log" 14000
           hack/annotate.sh "Browser tests" "$RUNNER_TEMP/ci.log" 4000
           hack/annotate.sh "Server log" bin/e2e-server.log 2000
+      - name: The console's goroutines when the tests ended
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-goroutines-${{ matrix.browser }}-${{ matrix.shard }}
+          path: bin/e2e-goroutines.log
+          if-no-files-found: ignore
 
   # Outside contributors sign off each commit (Developer Certificate of
   # Origin, CONTRIBUTING.md); this repository's own branches are the
@@ -251,7 +262,10 @@ jobs:
       - name: The database's backup container
         run: hack/check-db-backup.sh 2>&1 | tee -a "$RUNNER_TEMP/ci.log"
       - name: Shell scripts
-        run: shellcheck -x --severity=warning hack/*.sh deploy/postgres/*.sh 2>&1 | tee -a "$RUNNER_TEMP/ci.log"
+        run: shellcheck -x --severity=warning hack/*.sh hack/test/*.sh deploy/postgres/*.sh 2>&1 | tee -a "$RUNNER_TEMP/ci.log"
+      # The scripts' own tests (hack/test), with fakes for what they call.
+      - name: The scripts' tests
+        run: hack/test/run.sh 2>&1 | tee -a "$RUNNER_TEMP/ci.log"
       - name: Report
         if: failure()
         run: hack/annotate.sh "Chart" "$RUNNER_TEMP/ci.log"
@@ -263,6 +277,10 @@ jobs:
     permissions:
       contents: read
       packages: read
+    # The prebuilt the gates tested, by digest (empty when this job built
+    # its own): publish publishes that and nothing else (workflows#9).
+    outputs:
+      prebuilt: ${{ steps.build.outputs.prebuilt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -273,6 +291,7 @@ jobs:
         # checked and tested below instead of building again. A pull
         # request is tested as its merge commit, whose tree is the branch's
         # while the branch is up to date with its base.
+        id: build
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ACTOR: ${{ github.actor }}
@@ -286,7 +305,12 @@ jobs:
           version="ci-${GITHUB_SHA::12}"
           [[ "$GITHUB_REF" == refs/tags/v* ]] && version="${GITHUB_REF_NAME#v}"
           if [[ "$GITHUB_REF" != refs/tags/v* ]] && docker pull -q "$pre" >/dev/null 2>&1 && [ "$(docker image inspect "$pre" --format '{{index .Config.Labels "dev.221b.tree"}}')" = "$tree" ]; then
-            echo "::notice title=Prebuilt image::$pre was built from this tree; it is tested instead of a new build."
+            # The digest of what was pulled: the tag can be pushed again
+            # while the gates run, and publish takes this one by digest.
+            prebuilt=$(docker image inspect "$pre" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep -m1 "^$IMAGE@sha256:" || true)
+            [[ "$prebuilt" == "$IMAGE@sha256:"* ]] || { echo "::error::No digest for the prebuilt $pre"; exit 1; }
+            echo "prebuilt=$prebuilt" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Prebuilt image::$pre ($prebuilt) was built from this tree; it is tested instead of a new build."
             docker tag "$pre" "$IMAGE:ci"
           else
             pins=()
@@ -354,7 +378,8 @@ jobs:
             echo "::warning title=Vulnerability findings in the console's image::$(sed ':a;N;$!ba;s/\n/%0A/g' "$RUNNER_TEMP/findings-grype.txt")"
           fi
           if [ -s "$RUNNER_TEMP/findings-grype-db.txt" ]; then
-            echo "::warning title=Vulnerability findings in the database's image, $(wc -l < "$RUNNER_TEMP/findings-grype-db.txt")::$(head -40 "$RUNNER_TEMP/findings-grype-db.txt" | sed ':a;N;$!ba;s/\n/%0A/g')"
+            # No comma in a title: a workflow command's property ends there.
+            echo "::warning title=Vulnerability findings in the database's image ($(wc -l < "$RUNNER_TEMP/findings-grype-db.txt"))::$(head -40 "$RUNNER_TEMP/findings-grype-db.txt" | sed ':a;N;$!ba;s/\n/%0A/g')"
           fi
           if [ "$code" -ne 0 ]; then exit "$code"; fi
           if [ "$dbcode" -ne 0 ]; then exit "$dbcode"; fi
@@ -502,9 +527,10 @@ jobs:
           hack/annotate.sh "Scale" "$RUNNER_TEMP/ci.log" 4000
 
   # helm upgrade from each of the two newest releases before this commit,
-  # then a rollback and an upgrade again, keeping everything the console
-  # stored (P7-03). The releases' images are pulled from the registry; their
-  # charts come from their tags.
+  # then a second upgrade to the same build, keeping everything the console
+  # stored (P7-03). No rollback: none is supported (owner-32). The
+  # releases' images are pulled from the registry; their charts come from
+  # their tags.
   upgrade:
     name: Upgrade from earlier releases
     needs: image
@@ -533,11 +559,15 @@ jobs:
             [ "$(git rev-list -n 1 "$tag")" = "$here" ] && continue
             git merge-base --is-ancestor "$tag" HEAD || continue
             # A release whose image was never published (0.7.0) cannot be
-            # installed, so nobody upgrades from it.
-            if ! docker manifest inspect "$IMAGE:${tag#v}" > /dev/null 2>&1; then
+            # installed, so nobody upgrades from it; a registry that cannot
+            # be asked stops the job rather than skip a source.
+            state=0
+            hack/published.sh docker manifest inspect "$IMAGE:${tag#v}" > /dev/null || state=$?
+            if [ "$state" = 1 ]; then
               echo "::notice title=Upgrade::$tag has no image $IMAGE:${tag#v}; skipped."
               continue
             fi
+            [ "$state" = 0 ] || exit 1
             from+=("$tag")
             [ "${#from[@]}" -lt 2 ] || break
           done < <(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true)
@@ -559,7 +589,7 @@ jobs:
       - name: Load the images
         if: steps.from.outputs.tags != ''
         run: gunzip -c bin/image.tar.gz | docker load
-      - name: Upgrade, roll back and upgrade again in kind
+      - name: Upgrade, and upgrade again, in kind
         if: steps.from.outputs.tags != ''
         env:
           TAGS: ${{ steps.from.outputs.tags }}
@@ -585,9 +615,10 @@ jobs:
     # hack/push-prebuilt.sh for this tree is published as it is. Every job must
     # pass, except that a pull request's image is published when only the
     # browser tests failed (Firefox times out on page.goto in CI); main and
-    # release tags still need them all.
+    # release tags still need them all. !cancelled(), not always(): a run
+    # cancelled while publish waits or runs publishes nothing.
     if: >-
-      always() &&
+      !cancelled() &&
       needs.go.result == 'success' && needs.web.result == 'success' && needs.chart.result == 'success' &&
       needs.image.result == 'success' && needs.e2e.result == 'success' && needs.upgrade.result == 'success' &&
       needs.ha.result == 'success' && needs.scale.result == 'success' &&
@@ -628,6 +659,7 @@ jobs:
         env:
           PR: ${{ github.event.pull_request.number }}
           GRYPE: ${{ steps.grype.outputs.cmd }}
+          PREBUILT: ${{ needs.image.outputs.prebuilt }}
         run: |
           mkdir -p bin
           # The commit built and tested: for a pull request its merge
@@ -661,20 +693,27 @@ jobs:
             echo "version=$version"
           } >> "$GITHUB_OUTPUT"
           # A release's image is never replaced: a rerun after it was
-          # published keeps it as it is, and only signs it again.
-          if [[ "$GITHUB_REF" == refs/tags/v* ]] && docker manifest inspect "$IMAGE:$version" >/dev/null 2>&1; then
-            echo "::notice title=Published::$IMAGE:$version exists already and is kept as it is; a release's image is never replaced"
-            exit 0
+          # published keeps it as it is, and only signs it again. A registry
+          # that cannot be asked stops the job (hack/published.sh).
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            state=0
+            hack/published.sh docker manifest inspect "$IMAGE:$version" > /dev/null || state=$?
+            if [ "$state" = 0 ]; then
+              echo "::notice title=Published::$IMAGE:$version exists already and is kept as it is; a release's image is never replaced"
+              exit 0
+            fi
+            [ "$state" = 1 ] || exit 1
           fi
-          # The build the image job tested, when it was pushed for this tree
-          # (hack/push-prebuilt.sh): published under these tags as it is,
-          # for linux/amd64 only. A release is always built here.
-          tree=$(git rev-parse 'HEAD^{tree}')
-          pre="$IMAGE:prebuilt-${tree::12}"
-          if [[ "$GITHUB_REF" != refs/tags/v* ]] && docker pull -q "$pre" >/dev/null 2>&1 \
-            && [ "$(docker image inspect "$pre" --format '{{index .Config.Labels "dev.221b.tree"}}')" = "$tree" ]; then
-            docker buildx imagetools create "${tags[@]}" "$pre" 2>&1 | tee -a "$RUNNER_TEMP/ci.log"
-            echo "::notice title=Published::${refs[*]} (the prebuilt $pre, linux/amd64)"
+          # The build the image job tested, when it took one pushed for this
+          # tree (hack/push-prebuilt.sh): published under these tags as it
+          # is, for linux/amd64 only, by the digest the gates tested. The
+          # mutable prebuilt- tag is not looked up again: a build pushed to
+          # it while the gates ran was tested by none (workflows#9). A
+          # release is always built here.
+          if [[ "$GITHUB_REF" != refs/tags/v* ]] && [ -n "$PREBUILT" ]; then
+            [[ "$PREBUILT" == "$IMAGE@sha256:"* ]] || { echo "::error::The image job's prebuilt is no digest of $IMAGE: $PREBUILT"; exit 1; }
+            docker buildx imagetools create "${tags[@]}" "$PREBUILT" 2>&1 | tee -a "$RUNNER_TEMP/ci.log"
+            echo "::notice title=Published::${refs[*]} (the prebuilt $PREBUILT the gates tested, linux/amd64)"
             exit 0
           fi
           pins=()
@@ -690,6 +729,8 @@ jobs:
               --build-arg VERSION="$version" --build-arg COMMIT="$sha" \
               --label org.opencontainers.image.revision="$GITHUB_SHA" \
               -t "$IMAGE:$version-arm64" --push . 2>&1 | tee -a "$RUNNER_TEMP/ci.log"
+            # A tag just pushed can be unknown to the registry for a while.
+            hack/wait-image.sh "$IMAGE:$version-arm64" 2>&1 | tee -a "$RUNNER_TEMP/ci.log"
             # Named: the push is an index with an attestation beside the
             # image, and grype otherwise looks in it for the runner's platform.
             "$GRYPE" "registry:$IMAGE:$version-arm64" --platform linux/arm64 --fail-on high 2>&1 | tee -a "$RUNNER_TEMP/ci.log"
@@ -729,6 +770,33 @@ jobs:
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.digest.outputs.digest }}
+          push-to-registry: true
+      - name: The console's image's linux/arm64 manifest
+        # Its SBOM is attested to that manifest: syft, given the index,
+        # reads the runner's platform alone, so the index's SBOM is
+        # linux/amd64's (workflows-cut-3). Nothing for a single platform.
+        id: arm64
+        env:
+          REF: ${{ env.IMAGE }}@${{ steps.digest.outputs.digest }}
+        run: |
+          echo "arm64=$(hack/platform-digest.sh "$REF" linux/arm64)" >> "$GITHUB_OUTPUT"
+          printf 'platform: linux/arm64\n' > "$RUNNER_TEMP/syft-arm64.yaml"
+      - uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        if: ${{ steps.arm64.outputs.arm64 != '' }}
+        with:
+          image: ${{ env.IMAGE }}@${{ steps.arm64.outputs.arm64 }}
+          config: ${{ runner.temp }}/syft-arm64.yaml
+          format: spdx-json
+          output-file: bin/sbom-arm64.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: The console's image's SBOM attestation for linux/arm64
+        if: ${{ steps.arm64.outputs.arm64 != '' }}
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.arm64.outputs.arm64 }}
+          sbom-path: bin/sbom-arm64.spdx.json
           push-to-registry: true
       - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
       - name: Sign the image
@@ -788,6 +856,34 @@ jobs:
         with:
           subject-name: ${{ env.DB_IMAGE }}
           subject-digest: ${{ steps.dbdigest.outputs.digest }}
+          push-to-registry: true
+      - name: The database's image's linux/arm64 manifest
+        # Its SBOM is attested to that manifest: syft, given the index,
+        # reads the runner's platform alone, so the index's SBOM is
+        # linux/amd64's (workflows-cut-3). Nothing for a single platform.
+        id: dbarm64
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        env:
+          REF: ${{ env.DB_IMAGE }}@${{ steps.dbdigest.outputs.digest }}
+        run: |
+          echo "arm64=$(hack/platform-digest.sh "$REF" linux/arm64)" >> "$GITHUB_OUTPUT"
+          printf 'platform: linux/arm64\n' > "$RUNNER_TEMP/syft-arm64.yaml"
+      - uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') && steps.dbarm64.outputs.arm64 != '' }}
+        with:
+          image: ${{ env.DB_IMAGE }}@${{ steps.dbarm64.outputs.arm64 }}
+          config: ${{ runner.temp }}/syft-arm64.yaml
+          format: spdx-json
+          output-file: bin/sbom-postgres-arm64.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: The database's image's SBOM attestation for linux/arm64
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') && steps.dbarm64.outputs.arm64 != '' }}
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-name: ${{ env.DB_IMAGE }}
+          subject-digest: ${{ steps.dbarm64.outputs.arm64 }}
+          sbom-path: bin/sbom-postgres-arm64.spdx.json
           push-to-registry: true
       - name: Sign the database's image
         if: ${{ !startsWith(github.ref, 'refs/tags/v') }}

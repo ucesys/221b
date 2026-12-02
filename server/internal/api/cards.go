@@ -40,6 +40,7 @@ func (s *Server) cardsRoutes() {
 	s.handle("POST /api/v1/aiops/proposals/{id}/approve", "cases-proposal-approve", s.postProposalApprove)
 	s.handle("POST /api/v1/aiops/proposals/{id}/reject", "cases-proposal-reject", s.postProposalReject)
 	s.handle("POST /api/v1/aiops/proposals/{id}/recheck", "cases-proposal-recheck", s.postProposalRecheck)
+	s.handle("POST /api/v1/aiops/proposals/{id}/impact", "cases-proposal-impact", s.postProposalImpact)
 	s.handle("GET /api/v1/aiops/standing", "cases-standing", s.getStanding)
 	s.handle("POST /api/v1/aiops/standing", "cases-standing-add", s.postStanding)
 	s.handle("PUT /api/v1/aiops/standing/{id}", "cases-standing-save", s.putStanding)
@@ -232,8 +233,10 @@ func (s *Server) viewProposalWith(r *http.Request, c cards.Card, titles map[stri
 			}
 		}
 	}
-	if v.Plans == nil {
-		v.Plans = []cards.Plan{}
+	v.Plans = make([]cards.Plan, len(c.Plans))
+	for i, p := range c.Plans {
+		p.Unfetched, _ = p.Waits()
+		v.Plans[i] = p
 	}
 	return v
 }
@@ -364,12 +367,36 @@ func (s *Server) postProposalRecheck(w http.ResponseWriter, r *http.Request) {
 	if !s.cardsReady(w, r) {
 		return
 	}
-	c, err := s.opts.Cards.Recheck(r.Context(), r.PathValue("id"), s.cardPerson(r))
+	c, err := s.opts.Cards.Recheck(r.Context(), r.PathValue("id"), s.cardApprover(r), s.mayApproveCards(r))
 	if err != nil {
 		cardError(w, err)
 		return
 	}
 	writeValue(w, r, s.viewProposal(r, c))
+}
+
+// postProposalImpact works out the impact of an agent's proposal that
+// waits for it, for someone who may approve it: what that contacts, which
+// is not set up in 221B, is contacted at their word (owner-30).
+func (s *Server) postProposalImpact(w http.ResponseWriter, r *http.Request) {
+	r, ok := s.rereadSession(w, r)
+	if !ok {
+		return
+	}
+	if !s.mayApproveCards(r) {
+		jsonError(w, http.StatusForbidden, "Working out a proposed change's impact needs the approval permission (cases.approverRoles).")
+		return
+	}
+	c, err := s.opts.Cards.WorkOut(r.Context(), r.PathValue("id"), s.cardApprover(r))
+	switch {
+	case errors.Is(err, cards.ErrStale):
+		// Not worked out: the card still waits.
+		jsonError(w, http.StatusConflict, upperFirst(strings.TrimPrefix(err.Error(), cards.ErrStale.Error()+": ")))
+	case err == nil:
+		writeValue(w, r, s.viewProposal(r, c))
+	case !s.cardConflict(w, r, c, err):
+		cardError(w, err)
+	}
 }
 
 // ---------- standing approvals and notifications: a SuperAdmin's ----------
@@ -549,7 +576,16 @@ func (a watsonAction) Describe(ctx context.Context, cluster string, x cards.Acti
 	}
 	var ins watson.Inspection
 	if as, ok := a.reader(ctx); ok {
-		ins, err = a.s.opts.Watson.Inspect(ctx, cl, line, as)
+		switch asked := cards.AskedFrom(ctx); {
+		case cards.RequesterFrom(ctx) != nil || asked == cards.AskedByApprover:
+			ins, err = a.s.opts.Watson.Inspect(ctx, cl, line, as)
+		case asked == cards.AskedToWorkOut:
+			ins, err = a.s.opts.Watson.InspectAsked(ctx, cl, line)
+		default:
+			// An agent's own card: nothing that is not set up is
+			// contacted for it (owner-30).
+			ins, err = a.s.opts.Watson.InspectKnown(ctx, cl, line)
+		}
 	} else {
 		// Someone else rechecks the card: only its fingerprint is compared.
 		ins, err = a.s.opts.Watson.Fingerprint(ctx, cl, line)
@@ -723,17 +759,17 @@ func (s *Server) cardCondition(ctx context.Context, cluster string, c cards.Cond
 			return false, "", fmt.Errorf("the cluster %s is not connected", cluster)
 		}
 		var snap struct {
-			Cluster *struct {
-				Synced bool `json:"synced"`
-			} `json:"cluster"`
 			Views map[string]struct {
 				Rows []map[string]any `json:"rows"`
 			} `json:"views"`
 		}
-		if err := json.Unmarshal(st.Snapshot([]string{live.ViewAlerts}, nil), &snap); err != nil {
+		raw, complete := st.CompleteSnapshot([]string{live.ViewAlerts}, nil)
+		if err := json.Unmarshal(raw, &snap); err != nil {
 			return false, "", err
 		}
-		if snap.Cluster == nil || !snap.Cluster.Synced {
+		// Until every kind is listed, events and claims among them, an
+		// alert missing says nothing about whether it resolved (kube#7).
+		if !complete {
 			return false, "", errors.New("the console has not read the cluster yet")
 		}
 		key := str("key")

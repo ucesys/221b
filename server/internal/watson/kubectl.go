@@ -95,6 +95,8 @@ type Target struct {
 	// (HA-02): helm uninstall of an application with no release forgets
 	// its record only then.
 	mayForget bool
+	// fetch says where a card's chart may be fetched from (owner-30).
+	fetch fetchRule
 }
 
 // Discovery caches each cluster's API discovery, which kubectl and Helm

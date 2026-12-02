@@ -108,6 +108,8 @@ describe('One search across Mycroft (KN-35)', () => {
     expect(hits.map(findHref)).toEqual(['#/aiops/mycroft/known/KI-3', '#/aiops/mycroft/wiki/pages/runbook/checkout.md', '#/aiops/mycroft/exceptions/EX-4', 'https://wiki.example.com/shop'])
     expect(findHref({ kind: 'fix', id: 'F-2', title: '', text: '', score: 0 })).toBe('#/aiops/mycroft/fixes/F-2')
     expect(findHref({ kind: 'excerpt', title: '', text: '', score: 0 })).toBe('#/aiops/mycroft/sources')
+    // web-api#13: a note's or an uploaded document's excerpt, with no address, opens its own source.
+    expect(findHref({ kind: 'excerpt', title: 'Backups', source: 'added:note Backups.md', text: '', score: 0 })).toBe('#/aiops/mycroft/sources/added')
   })
 
   it('marks each word that starts with a term searched, whatever its case', () => {

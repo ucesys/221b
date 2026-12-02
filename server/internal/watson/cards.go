@@ -12,6 +12,7 @@ import (
 
 	"k8s.io/client-go/discovery"
 
+	"github.com/ucesys/221b/server/internal/apps"
 	"github.com/ucesys/221b/server/internal/audit"
 	"github.com/ucesys/221b/server/internal/kube"
 )
@@ -54,16 +55,32 @@ var ErrNotChange = errors.New("not a change")
 // fingerprint. An object that cannot be read for it is an error: a
 // fingerprint without it would prove nothing.
 func (s *Service) Inspect(ctx context.Context, cl Cluster, line string, as *kube.Person) (Inspection, error) {
-	return s.inspect(ctx, cl, line, as, true)
+	return s.inspect(ctx, cl, line, as, true, fetchAny)
+}
+
+// InspectKnown is Inspect for an agent's own card that nobody who may
+// approve it has asked about (owner-30): a chart is fetched only from a
+// source that is set up, and nothing else is contacted, not even to look
+// its name up. Then it returns the address as an apps.Elsewhere.
+func (s *Service) InspectKnown(ctx context.Context, cl Cluster, line string) (Inspection, error) {
+	return s.inspect(ctx, cl, line, nil, true, fetchKnown)
+}
+
+// InspectAsked is Inspect for such a card when someone who may approve it
+// asks for its impact: the chart is fetched from where it is, and one
+// that cannot be fetched, loaded and rendered is an error, for then the
+// impact is not worked out.
+func (s *Service) InspectAsked(ctx context.Context, cl Cluster, line string) (Inspection, error) {
+	return s.inspect(ctx, cl, line, nil, true, fetchMust)
 }
 
 // Fingerprint is Inspect without the targets and impact: what a card's
 // recheck compares, read with the console's account.
 func (s *Service) Fingerprint(ctx context.Context, cl Cluster, line string) (Inspection, error) {
-	return s.inspect(ctx, cl, line, nil, false)
+	return s.inspect(ctx, cl, line, nil, false, fetchAny)
 }
 
-func (s *Service) inspect(ctx context.Context, cl Cluster, line string, as *kube.Person, describe bool) (out Inspection, err error) {
+func (s *Service) inspect(ctx context.Context, cl Cluster, line string, as *kube.Person, describe bool, fetch fetchRule) (out Inspection, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("Watson failed reading what it acts on: %v", r)
@@ -77,8 +94,12 @@ func (s *Service) inspect(ctx context.Context, cl Cluster, line string, as *kube
 		return Inspection{}, fmt.Errorf("%w: %s reads, and runs without an approval", ErrNotChange, c.Name())
 	}
 	out = Inspection{Line: c.Line}
-	w, err := s.consoleCard(ctx, cl, c)
+	w, err := s.consoleCard(ctx, cl, c, fetch)
 	if err != nil {
+		return out, err
+	}
+	if err := w.pin.err; err != nil && (fetch == fetchMust || errors.As(err, new(apps.Elsewhere))) {
+		out.Targets = w.targets
 		return out, err
 	}
 	d, cs, guards, alert, refusal := w.disc, w.cs, w.guards, w.alert, w.refusal
@@ -149,13 +170,14 @@ type consoleView struct {
 	refusal string
 }
 
-// consoleCard works out a change's card with the console's account.
-func (s *Service) consoleCard(ctx context.Context, cl Cluster, c *Command) (*consoleView, error) {
+// consoleCard works out a change's card with the console's account, its
+// chart fetched as the rule says.
+func (s *Service) consoleCard(ctx context.Context, cl Cluster, c *Command, fetch fetchRule) (*consoleView, error) {
 	if cl.Config == nil {
 		return nil, errors.New("the cluster cannot be reached")
 	}
 	w := &consoleView{pin: &appPin{}}
-	t := Target{Config: cl.Config, Cluster: cl.ID, Apps: s.opts.Apps, Repos: s.opts.Repos, Credentials: s.opts.Credentials, pin: w.pin}
+	t := Target{Config: cl.Config, Cluster: cl.ID, Apps: s.opts.Apps, Repos: s.opts.Repos, Credentials: s.opts.Credentials, pin: w.pin, fetch: fetch}
 	d, err := s.disc.For(cl.ID, cl.Config)
 	if err != nil {
 		return nil, fmt.Errorf("cannot reach the cluster: %w", err)
@@ -196,7 +218,7 @@ func (s *Service) RunApproved(cl Cluster, approver Who, line, from, why string, 
 	// after a durable card upgraded the console's own release past it).
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	w, werr := s.consoleCard(ctx, cl, c)
+	w, werr := s.consoleCard(ctx, cl, c, fetchAny)
 	if werr != nil {
 		r := refuse("unchecked", "Refused: Watson could not work out what this change does now, so it ran nothing: %v", werr)
 		it.Status, it.Reason, it.Rule = StatusRefused, r.Message, r.Rule
@@ -304,7 +326,7 @@ func (s *Service) endedLocked(it *Item) {
 		return
 	}
 	cp := *it
-	cp.Lines, cp.Plan = nil, nil
+	cp.Lines, cp.shown, cp.Plan = nil, nil, nil
 	for _, f := range s.onFinish {
 		go f(cp)
 	}

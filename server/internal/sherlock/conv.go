@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -481,6 +482,9 @@ type Question struct {
 	// agents it hands work to included, and stops the run before a call
 	// once it says so (a job's budget, JB-10).
 	Meter Meter
+	// Run, in a job's run, is what Auto's rules weighed for the step: a
+	// task handed over in it is picked within them (AI-46).
+	Run *RunLimits
 
 	// agent is the agent resolved, for its prompt.
 	agent *Agent
@@ -537,7 +541,7 @@ func (s *Service) Ask(q Question) (*Conversation, error) {
 	}
 	c.msgs = append(c.msgs, question)
 	c.seq++
-	ans := &Msg{ID: c.seq, Role: "sherlock", Status: "thinking", At: now, Model: a.Model, Effort: a.Effort}
+	ans := &Msg{ID: c.seq, Role: "sherlock", Status: "thinking", At: now, Model: a.Model, Effort: s.clientOf(&a).EffortSent(a.Model, a.Effort)}
 	if a.ID != SherlockID {
 		ans.Agent = a.ID
 	}
@@ -614,6 +618,10 @@ type Completion struct {
 	CostUSD   float64
 	MaxTokens int
 	Cut       bool
+	// Provider is the provider it ran on, by name; Effort the effort it
+	// answered at ("" the model's default), and PickBy and PickWhy how
+	// Auto picked it, "" when it was set (jobs#12).
+	Provider, Effort, PickBy, PickWhy string
 }
 
 // CompleteMeasured is CompleteAs saying what the answer took, and whether
@@ -640,7 +648,7 @@ func (s *Service) CompleteMeasured(ctx context.Context, agent string, who audit.
 		blocks = []Block{{Type: "text", Text: a.Instructions}, {Type: "text", Text: system}}
 	}
 	req := Request{Model: a.Model, MaxTokens: s.maxTokens(&a), System: blocks,
-		Messages: []Message{{Role: "user", Content: []Block{{Type: "text", Text: scrub.Known(scrub.Text(text), a.Secrets)}}}}, OutputConfig: topEffort(&a)}
+		Messages: []Message{{Role: "user", Content: []Block{{Type: "text", Text: scrub.Known(scrub.Text(text), a.Secrets)}}}}, OutputConfig: topEffort(&a), Agent: a.ID}
 	resp, err := s.clientOf(&a).Stream(ctx, req, func(Delta) {})
 	cost := a.Price.Cost(resp.Usage)
 	s.opts.Ledger.AddFor(context.Background(), a.ID, a.Provider, cost, true)
@@ -651,7 +659,8 @@ func (s *Service) CompleteMeasured(ctx context.Context, agent string, who audit.
 	if a.ID != SherlockID {
 		agentNote = "agent " + a.ID
 	}
-	out := Completion{Model: a.Model, In: resp.Usage.Prompt(), Out: resp.Usage.OutputTokens, CostUSD: cost, MaxTokens: req.MaxTokens, Cut: resp.StopReason == "max_tokens"}
+	out := Completion{Model: a.Model, In: resp.Usage.Prompt(), Out: resp.Usage.OutputTokens, CostUSD: cost, MaxTokens: req.MaxTokens, Cut: resp.StopReason == "max_tokens",
+		Provider: a.ProviderName, Effort: a.Effort, PickBy: a.PickBy, PickWhy: a.PickWhy}
 	if err != nil {
 		s.record(q, a.Model, nil, resp.Usage, cost, audit.OutcomeFailed, strings.TrimPrefix(agentNote+"; "+err.Error(), "; "))
 		return out, errors.New(explain(err))
@@ -754,6 +763,9 @@ func (s *Service) answer(ctx context.Context, c *Conversation, ans *Msg, q Quest
 	if auto {
 		top = nil
 	}
+	// want is the effort this answer runs at: what Auto picked, or what
+	// is set ("" its model's default).
+	want := a.Effort
 	model := a.Price
 	client := s.clientOf(&a)
 	q.agent = &a
@@ -804,11 +816,14 @@ func (s *Service) answer(ctx context.Context, c *Conversation, ans *Msg, q Quest
 			ans.FirstAt = &t
 		}
 	}
+	// lead is the text written before view calls alone (withLead): the
+	// answer's, however the answer ends (sherlock#12).
+	lead := ""
 	finish := func(status, errText string) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		now := s.opts.Now()
-		text, cited := Cite(FixBlocks(answerOr(ans.Text, ans.Note), s.opts.CommandOK), c.known)
+		text, cited := Cite(FixBlocks(withLead(lead, answerOr(ans.Text, ans.Note)), s.opts.CommandOK), c.known)
 		ans.Text, ans.Refs, ans.Note = text, cited, ""
 		for i := range ans.Steps {
 			if ans.Steps[i].Status == "running" {
@@ -879,8 +894,6 @@ func (s *Service) answer(ctx context.Context, c *Conversation, ans *Msg, q Quest
 		s.record(q, a.Model, tools, total, cost, outcome, detail)
 	}()
 
-	// lead is the text written before view calls alone (withLead).
-	lead := ""
 	for round := 0; ; round++ {
 		err := ch.stop
 		if err == nil {
@@ -893,7 +906,8 @@ func (s *Service) answer(ctx context.Context, c *Conversation, ans *Msg, q Quest
 		}
 		if round >= s.opts.MaxRounds {
 			c.mu.Lock()
-			ans.Text = strings.TrimSpace(answerOr(ans.Text, ans.Note) + "\n\nI stopped after reading the cluster " + fmt.Sprint(s.opts.MaxRounds) + " times without reaching an answer. Ask a narrower question, naming the object.")
+			ans.Text = strings.TrimSpace(withLead(lead, answerOr(ans.Text, ans.Note)) + "\n\nI stopped after reading the cluster " + fmt.Sprint(s.opts.MaxRounds) + " times without reaching an answer. Ask a narrower question, naming the object.")
+			lead = ""
 			c.mu.Unlock()
 			outcome, detail = audit.OutcomeFailed, "too many tool rounds"
 			end("done", "")
@@ -901,11 +915,18 @@ func (s *Service) answer(ctx context.Context, c *Conversation, ans *Msg, q Quest
 		}
 		c.mu.Lock()
 		s.trimLocked(c)
+		if ctx.Err() == nil {
+			keepEffortLocked(c, a.Model, want, auto)
+		}
 		turn := -1
 		if k := len(c.starts); k > 0 {
 			turn = c.starts[k-1]
 		}
-		req := withHistoryCache(Request{Model: a.Model, MaxTokens: s.maxTokens(&a), System: system, Messages: lastRound(append([]Message(nil), c.history...), round, s.opts.MaxRounds), Tools: defs, OutputConfig: top, Agent: a.ID}, turn)
+		// The last round's note is kept in the history as it is sent: the
+		// reply is signed over it, and the next question replays it
+		// (sherlock#10).
+		c.history = lastRound(c.history, round, s.opts.MaxRounds)
+		req := withHistoryCache(Request{Model: a.Model, MaxTokens: s.maxTokens(&a), System: system, Messages: append([]Message(nil), c.history...), Tools: defs, OutputConfig: top, Agent: a.ID}, turn)
 		c.mu.Unlock()
 		// Each round's text starts afresh: the answer is the last round's.
 		var roundText strings.Builder
@@ -950,7 +971,7 @@ func (s *Service) answer(ctx context.Context, c *Conversation, ans *Msg, q Quest
 			}
 		}
 		if resp.StopReason != "tool_use" || len(calls) == 0 {
-			ans.Text = withLead(lead, ans.Text)
+			ans.Text, lead = withLead(lead, ans.Text), ""
 			if resp.StopReason == "max_tokens" {
 				ans.Text = strings.TrimSpace(ans.Text) + "\n\n(The answer was cut off at its length limit.)"
 			}
@@ -964,14 +985,20 @@ func (s *Service) answer(ctx context.Context, c *Conversation, ans *Msg, q Quest
 		// But text before view calls alone is kept as the answer's lead: a
 		// model that has written its answer and then opens a view answers
 		// after it with a line about the view only (F6, AI-51).
-		onlyUI := true
+		// A read of the view (view_state, which changes nothing) is a read
+		// like any other: the text before it stays a note, and it leaves
+		// the lead as it is (sherlock#13).
+		onlyUI, changes := true, false
 		for _, b := range calls {
 			onlyUI = onlyUI && IsUITool(b.Name)
+			if act, ok := uiAction(b.Name); ok && act.Changes {
+				changes = true
+			}
 		}
 		switch {
 		case !onlyUI:
 			lead = ""
-		case strings.TrimSpace(ans.Text) != "":
+		case changes && strings.TrimSpace(ans.Text) != "":
 			lead = strings.TrimSpace(strings.TrimSpace(lead) + "\n\n" + strings.TrimSpace(ans.Text))
 		}
 		if ans.Text != "" {
@@ -1050,7 +1077,14 @@ func (s *Service) pick(ctx context.Context, c *Conversation, ans *Msg, q Questio
 	applyChoice(a, ch)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	ans.Model, ans.Effort, ans.PickBy, ans.PickWhy, ans.PickCostUSD, ans.MovedUpFrom = a.Model, a.Effort, ch.By, ch.Why, ch.CostUSD, ch.MovedUpFrom
+	ans.Model, ans.Effort, ans.PickBy, ans.PickWhy, ans.PickCostUSD, ans.MovedUpFrom = a.Model, s.clientOf(a).EffortSent(a.Model, a.Effort), ch.By, ch.Why, ch.CostUSD, ch.MovedUpFrom
+	// Stopped, or started over (Reset cancels the answer under the lock),
+	// while the classifier was asked: the history is no longer this
+	// answer's (sherlock#8).
+	if ctx.Err() != nil {
+		c.changedLocked()
+		return
+	}
 	if a.Effort != "" && a.Effort != EffortInForce(Request{Messages: c.history}) {
 		c.history = append(c.history, EffortMessage(a.Effort))
 	}
@@ -1075,6 +1109,28 @@ func (s *Service) clip(t string) string {
 	return t[:cut] + fmt.Sprintf("\n…(cut: %d more characters; ask with a narrower filter)", len(t)-cut)
 }
 
+// keepEffortLocked makes the effort in force in the history the one an
+// answer runs at, want ("" its model's default), with an effort message
+// after the history when they differ: a trim may have cut the only one
+// Auto sent (sherlock#2), and an agent taken off Auto, to a fixed effort
+// or its model's default, has the last level Auto picked in force there
+// (ai#4, sherlock#4), which a fixed effort at the top level does not
+// undo. A history with none in force needs none: the top-level effort,
+// or none, is what runs, but under Auto, which sends none at the top.
+func keepEffortLocked(c *Conversation, model, want string, auto bool) {
+	inForce := EffortInForce(Request{Messages: c.history})
+	if inForce == "" && (!auto || want == "") {
+		return
+	}
+	level := want
+	if level == "" {
+		level = DefaultEffortOf(model)
+	}
+	if inForce != level {
+		c.history = append(c.history, EffortMessage(level))
+	}
+}
+
 // trimLocked drops the oldest questions and their answers while the
 // conversation is too long to send.
 func (s *Service) trimLocked(c *Conversation) {
@@ -1087,22 +1143,43 @@ func (s *Service) trimLocked(c *Conversation) {
 		}
 		return n
 	}
+	cut := false
 	for len(c.starts) > 1 && size() > s.opts.MaxHistory {
-		cut := c.starts[1]
-		c.history = append([]Message(nil), c.history[cut:]...)
+		at := c.starts[1]
+		c.history = append([]Message(nil), c.history[at:]...)
 		next := make([]int, 0, len(c.starts)-1)
 		for _, st := range c.starts[1:] {
-			next = append(next, st-cut)
+			next = append(next, st-at)
 		}
 		c.starts = next
+		cut = true
+	}
+	// The thinking kept was signed over the turns cut: replayed after
+	// them, the API refuses its signature, for good (sherlock#11). Its
+	// text and tool calls stay.
+	if cut {
+		for i, m := range c.history {
+			if !slices.ContainsFunc(m.Content, isThinking) {
+				continue
+			}
+			kept := slices.DeleteFunc(slices.Clone(m.Content), isThinking)
+			if len(kept) == 0 {
+				kept = []Block{{Type: "text", Text: "…"}}
+			}
+			c.history[i].Content = kept
+		}
 	}
 }
 
+// isThinking says a block is a model's thinking, plain or redacted.
+func isThinking(b Block) bool { return b.Type == "thinking" || b.Type == "redacted_thinking" }
+
 // repairLocked leaves the history as the API expects it after an answer
 // that stopped part way: every tool call answered, and the last turn the
-// assistant's.
+// assistant's. A history with no question, as after a start over, is
+// left as it is (sherlock#8).
 func (c *Conversation) repairLocked(status string) {
-	if len(c.history) == 0 {
+	if len(c.history) == 0 || len(c.starts) == 0 {
 		return
 	}
 	last := c.history[len(c.history)-1]

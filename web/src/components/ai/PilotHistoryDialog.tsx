@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { fetchPilot, type PilotEntry } from '../../api/ai'
+import { Loading } from '../Loading'
 import { usd } from '../../api/sherlock'
 import { useShowCosts } from '../../lib/costs'
 import { trapTab } from '../../lib/focus'
@@ -83,7 +84,7 @@ export function PilotHistoryDialog({ agentId, agentName, onClose, onCount }: Pro
           }
           trapTab(e)
         }}
-        style={{ position: 'relative', width: 'min(1100px, 96vw)', maxHeight: '90vh', padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 10, boxShadow: 'var(--shadow)', minHeight: 0, overflowWrap: 'anywhere' }}
+        style={{ position: 'relative', width: 'min(1100px, 96vw)', height: '90vh', padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 10, boxShadow: 'var(--shadow)', minHeight: 0, overflowWrap: 'anywhere' }}
       >
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
           <h2 id="pilot-history-title" style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>
@@ -111,7 +112,7 @@ export function PilotHistoryDialog({ agentId, agentName, onClose, onCount }: Pro
           {!entries ? (
             !error && (
               <p className="rk-fhint" style={{ margin: 0 }}>
-                Reading the pilot history…
+                <Loading>Reading the pilot history…</Loading>
               </p>
             )
           ) : !list.length ? (

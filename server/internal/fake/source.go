@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -28,6 +29,8 @@ type Source struct {
 	podUsage map[string]nodes.Usage
 	boots    map[string]time.Time
 	volumes  map[string]kube.VolumeStats
+	renewals map[string]time.Time
+	whole    map[string]*corev1.Endpoints
 	secrets  bool
 	polls    int
 	wantPods bool
@@ -38,12 +41,14 @@ type Source struct {
 // New returns a synced, connected source with the named nodes.
 func New(nodeNames ...string) *Source {
 	s := &Source{
-		info:     kube.Info{Name: "test", State: kube.StateConnected, Synced: true, Warnings: []string{}, Metrics: kube.MetricsUnknown, Uptime: kube.UptimeUnknown, Secrets: "read"},
+		info:     kube.Info{Name: "test", State: kube.StateConnected, Synced: true, Complete: true, Warnings: []string{}, Metrics: kube.MetricsUnknown, Uptime: kube.UptimeUnknown, Secrets: "read"},
 		objects:  map[string]map[string]runtime.Object{},
 		usage:    map[string]nodes.Usage{},
 		podUsage: map[string]nodes.Usage{},
 		boots:    map[string]time.Time{},
 		volumes:  map[string]kube.VolumeStats{},
+		renewals: map[string]time.Time{},
+		whole:    map[string]*corev1.Endpoints{},
 		secrets:  true,
 	}
 	for _, n := range nodeNames {
@@ -71,6 +76,16 @@ func (s *Source) Put(obj runtime.Object) {
 	k, ok := kindOf(obj)
 	if !ok {
 		panic("fake: no kind for " + obj.GetObjectKind().GroupVersionKind().String())
+	}
+	if e, ok := obj.(*corev1.Endpoints); ok {
+		s.mu.Lock()
+		s.whole[e.Namespace+"/"+e.Name] = e.DeepCopy()
+		s.mu.Unlock()
+	}
+	if l, ok := obj.(*coordinationv1.Lease); ok && l.Spec.RenewTime != nil {
+		s.mu.Lock()
+		s.renewals[l.Namespace+"/"+l.Name] = l.Spec.RenewTime.UTC()
+		s.mu.Unlock()
 	}
 	if k.Transform != nil {
 		t, err := k.Transform(obj)
@@ -180,6 +195,9 @@ func kindOf(obj runtime.Object) (kube.Kind, bool) {
 }
 
 func typeName(obj runtime.Object) string { return reflect.TypeOf(obj).String() }
+
+// Complete reports whether every kind is listed, as Info says.
+func (s *Source) Complete() bool { return s.Info().Complete }
 
 // Info returns the cluster details.
 func (s *Source) Info() kube.Info {
@@ -364,6 +382,21 @@ func metaOf(o runtime.Object) metav1.Object {
 		return &metav1.ObjectMeta{}
 	}
 	return m
+}
+
+// WholeEndpoints are Endpoints as they were put here, or nil.
+func (s *Source) WholeEndpoints(namespace, name string) *corev1.Endpoints {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.whole[namespace+"/"+name]
+}
+
+// LeaseRenewed is when a lease put here was last renewed.
+func (s *Source) LeaseRenewed(namespace, name string) (time.Time, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	at, ok := s.renewals[namespace+"/"+name]
+	return at, ok
 }
 
 // SetVolumeStats sets what the kubelets report about a mounted claim.

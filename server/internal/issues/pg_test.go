@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strconv"
 	"testing"
 
 	"github.com/ucesys/221b/server/internal/db/dbtest"
@@ -116,22 +117,7 @@ func TestCaseObjectsInTheDatabase(t *testing.T) {
 	if err := d.Pool().QueryRow(ctx, "SELECT (SELECT count(*) FROM case_messages) + (SELECT count(*) FROM case_people) + (SELECT count(*) FROM cases)").Scan(&n); err != nil || n != 1 {
 		t.Fatalf("%d rows left, want the plain case's: %v", n, err)
 	}
-	// What the case ConfigMaps held is copied once.
-	old := &kv.MemoryObjects{}
-	_, _ = old.Save(ctx, "12", CaseKey, raw, "")
-	_, _ = old.Save(ctx, "13", CaseKey, rawPlain, "")
-	fresh := NewCasesPG(dbtest.Open(t), nil)
-	if n, err := fresh.Import(ctx, old, "test"); err != nil || n != 2 {
-		t.Fatalf("copy: %d %v", n, err)
-	}
-	if n, err := fresh.Import(ctx, old, "test"); err != nil || n != 0 {
-		t.Fatalf("second copy: %d %v", n, err)
-	}
-	keys, _, err = fresh.Load(ctx, "12")
-	if err != nil {
-		t.Fatal(err)
-	}
-	sameAs(t, "the case, copied", keys[CaseKey], asKept(t, full))
+
 }
 
 // The index, the known issues and the settings are one set: every field
@@ -146,6 +132,11 @@ func TestIssueDocumentsInTheDatabase(t *testing.T) {
 	dbtest.Fill(&known)
 	var config configDoc
 	dbtest.Fill(&config)
+	// The targets are of P0 to P4 (Settings.Validate), each an option.
+	config.Settings.Targets = map[string]Target{}
+	for p := MinPriority; p <= MaxPriority; p++ {
+		config.Settings.Targets[strconv.Itoa(p)] = Target{ResponseMinutes: 100 + p, ResolveMinutes: 200 + p}
+	}
 	index := indexDoc{Next: 14, Archived: map[string]int{"2026-10": 3, "2026-11": 1}}
 	version := "0"
 	save := func(key string, doc any) {

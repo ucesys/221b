@@ -35,6 +35,16 @@ export function perNamespace(id: HeldRole): boolean {
   return id === 'admin' || id === 'viewer'
 }
 
+/** Whether Reporter is all a person holds: the server then keeps them on the report page, with no console and no nodes (IS-20). */
+export function onlyReporter(h: Pick<Holding, 'role'>[]): boolean {
+  return h.length > 0 && h.every((x) => x.role === 'reporter')
+}
+
+/** Whether a role is one of the four Kubernetes roles, which the Roles page lists; Reporter binds nothing in a cluster. */
+export function isKubeRole(id: HeldRole): id is RoleId {
+  return (KUBE_ROLES as HeldRole[]).includes(id)
+}
+
 /** The highest role a person holds, or null for none. */
 export function topRole(h: Holding[]): HeldRole | null {
   for (const r of ROLE_ORDER) if (h.some((x) => x.role === r)) return r
@@ -92,7 +102,8 @@ export function isRead(verbs: string[]): boolean {
 
 /** Splits a rule's verbs into a Read rule and a Write rule, so the page can list them apart; a rule with both becomes two. */
 export function splitRule(r: Pick<PermRule, 'group' | 'resource' | 'verbs' | 'flags' | 'scope' | 'resourceNames' | 'nonResource'>): PermRule[] {
-  const reads = r.verbs.filter((v) => v === 'get' || v === 'list' || v === 'watch')
+  // Every verb (*) reads too: the full SuperAdmin's rule has a Read row (web-lib-cut-25).
+  const reads = r.verbs.includes('*') ? ['get', 'list', 'watch'] : r.verbs.filter((v) => v === 'get' || v === 'list' || v === 'watch')
   const writes = r.verbs.filter((v) => !(v === 'get' || v === 'list' || v === 'watch'))
   const out: PermRule[] = []
   if (reads.length) out.push({ ...r, verbs: reads, kind: 'read' })
@@ -128,7 +139,7 @@ export function driftText(d: Drift): { tone: 'ok' | 'warn' | 'muted'; text: stri
 
 /** Names the sources' groups the way a person says them: "web-readers · Viewer · web". */
 export function groupChoice(g: LocalGroup): string {
-  return `${g.name} · ${ROLE_NAME[g.role]} · ${g.namespaces.join(', ') || 'no namespaces'}`
+  return `${g.name} · ${ROLE_NAME[g.role]} · ${isKubeRole(g.role) ? g.namespaces.join(', ') || 'no namespaces' : 'the report page'}`
 }
 
 /** What a person can do after joining groups: each group's role and namespaces, worked out from values (RB-43). */
@@ -142,6 +153,21 @@ export function afterJoining(user: Pick<UserRow, 'groups' | 'superRoles'>, join:
   return out
 }
 
+/**
+ * What the confirmation of joining a group says the person will be (RB-43):
+ * a Kubernetes role where the group's bindings are; Reporter (a group of
+ * role reporter, IS-20) only on the report page, with a warning when it
+ * would be all they hold (web-lib#12, web-api#8).
+ */
+export function joiningText(username: string, g: Pick<LocalGroup, 'role' | 'namespaces'>, after: Pick<Holding, 'role'>[]): string {
+  if (!isKubeRole(g.role)) {
+    const only = onlyReporter(after) ? ` Reporter will be all ${username} holds, so they are kept on the report page and no longer see the console, the nodes included.` : ''
+    return `${username} will be a Reporter: they may report problems and follow them on the report page. Nothing is bound in a cluster.${only}`
+  }
+  const where = g.namespaces.length ? `in ${g.namespaces.join(', ')}` : 'in no namespace yet'
+  return `${username} will be ${g.role === 'admin' ? 'an' : 'a'} ${ROLE_NAME[g.role]} ${where}, on every cluster that has the group’s bindings.`
+}
+
 /** The groups a local user may still join. */
 export function joinable(user: Pick<UserRow, 'groups'>, groups: LocalGroup[]): LocalGroup[] {
   return groups.filter((g) => !user.groups.includes(g.name))
@@ -149,7 +175,8 @@ export function joinable(user: Pick<UserRow, 'groups'>, groups: LocalGroup[]): L
 
 /** Why a local user's password is refused, or '' (RB-46): at least 12 characters and not the user name. */
 export function passwordProblem(password: string, username: string): string {
-  if (password.length < 12) return 'Use at least 12 characters.'
+  // Characters as the server counts them (runes), not UTF-16 units: an emoji is one (web-lib-cut-2).
+  if ([...password].length < 12) return 'Use at least 12 characters.'
   if (username && password.toLowerCase() === username.toLowerCase()) return 'The password cannot be the user name.'
   return ''
 }

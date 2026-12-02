@@ -53,7 +53,12 @@ type AWS struct {
 	Now                    func() time.Time
 }
 
-// Token makes a token for one sign-in.
+// Token makes a token for one sign-in, signed for the address the
+// connection dials (db.EndpointOf): RDS takes a token only at the endpoint
+// it was signed for, so the direct pool's connections to a listenerHost
+// (the migrations, the locks, the listener) are signed for it, and those
+// through an RDS Proxy at host for the proxy (db#10). Endpoint is the
+// address when ctx names none.
 func (a *AWS) Token(ctx context.Context) (db.Token, error) {
 	now := time.Now()
 	if a.Now != nil {
@@ -63,17 +68,43 @@ func (a *AWS) Token(ctx context.Context) (db.Token, error) {
 	if err != nil {
 		return db.Token{}, err
 	}
-	return db.Token{Value: awsv4.RDSAuthToken(a.Endpoint, a.Region, a.User, k, now), Expires: now.Add(awsv4.RDSTokenLife)}, nil
+	endpoint := db.EndpointOf(ctx)
+	if endpoint == "" {
+		endpoint = a.Endpoint
+	}
+	return db.Token{Value: awsv4.RDSAuthToken(endpoint, a.Region, a.User, k, now), Expires: now.Add(awsv4.RDSTokenLife)}, nil
 }
 
+// fetchTime bounds one fetch of a Cloud SQL login token from the
+// metadata server or Google's token endpoint.
+const fetchTime = 30 * time.Second
+
 // GCP is a Cloud SQL login token from ts, kept until a minute before it
-// expires (an hour, as Google gives them) and made again then.
+// expires (an hour, as Google gives them) and made again then. ts takes no
+// context, so it is asked in a goroutine of its own, and whoever waits
+// for it waits no longer than their own context allows (db#15): a slow
+// metadata server holds no probe and no connection past its time.
 func GCP(ts oauth2.TokenSource, now func() time.Time) db.TokenSource {
-	return db.Refreshing(db.TokenFunc(func(context.Context) (db.Token, error) {
-		t, err := ts.Token()
-		if err != nil {
-			return db.Token{}, err
+	return db.Refreshing(db.TokenFunc(func(ctx context.Context) (db.Token, error) {
+		type answer struct {
+			t   *oauth2.Token
+			err error
 		}
-		return db.Token{Value: t.AccessToken, Expires: t.Expiry}, nil
+		got := make(chan answer, 1)
+		go func() {
+			t, err := ts.Token()
+			got <- answer{t, err}
+		}()
+		fctx, cancel := context.WithTimeout(ctx, fetchTime)
+		defer cancel()
+		select {
+		case <-fctx.Done():
+			return db.Token{}, fmt.Errorf("asking for the Cloud SQL login token: %w", fctx.Err())
+		case a := <-got:
+			if a.err != nil {
+				return db.Token{}, a.err
+			}
+			return db.Token{Value: a.t.AccessToken, Expires: a.t.Expiry}, nil
+		}
 	}), now)
 }

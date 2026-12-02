@@ -4,7 +4,9 @@ import type { HopLink, NetFactsRow, NetworkRow, NodeNetRow, TraceRow } from '../
 import { Mono } from '../columns/cells'
 import { fmtAge, fmtTs, minutesSince, nWord } from '../lib/format'
 import { listText } from '../lib/rbac'
+import { noneText, unread } from '../lib/loading'
 import { navigate, withParams } from '../lib/router'
+import { SECOND_PAGE_KEYS } from '../lib/pager'
 import type { ColumnDef, Term } from '../lib/table'
 import { useTable } from '../lib/useTable'
 import { DataTable } from './DataTable'
@@ -211,11 +213,13 @@ export function NetworksTab({ cluster, now, onToast, route }: TabProps) {
     .filter(Boolean)
     .join(' · ')
   return (
-    <section className="rk-pane" aria-label="Networks" data-testid="networks-main" style={{ flex: '1 1 auto', minWidth: 0, padding: '20px 24px 32px', display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <section className="rk-pane" aria-label="Networks" data-testid="networks-main" {...unread(view)} style={{ flex: '1 1 auto', minWidth: 0, padding: '20px 24px 32px', display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
           <h1 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>Networks</h1>
-          <span style={{ fontSize: 12.5, color: 'var(--fg3)' }}>{summary}</span>
+          <span className="rk-known" style={{ fontSize: 12.5, color: 'var(--fg3)' }}>
+            {summary}
+          </span>
         </div>
       </div>
 
@@ -227,7 +231,7 @@ export function NetworksTab({ cluster, now, onToast, route }: TabProps) {
           )}
         </div>
         {!sel ? (
-          <p style={{ margin: 0, padding: '14px 16px', fontSize: 12.5, color: 'var(--fg3)' }}>{view.loaded ? 'No Ingress publishes anything in this cluster.' : 'Reading Ingresses…'}</p>
+          <p style={{ margin: 0, padding: '14px 16px', fontSize: 12.5, color: 'var(--fg3)' }}>{noneText(view, 'No Ingress publishes anything in this cluster.', 'Ingresses') || '\u00a0'}</p>
         ) : (
           <div style={{ padding: '12px 16px 14px', display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
@@ -295,7 +299,7 @@ export function NetworksTab({ cluster, now, onToast, route }: TabProps) {
           selected={sel?.key ?? null}
           onOpen={(k) => set({ route: k })}
           now={now}
-          empty="No Ingress publishes anything in this cluster."
+          empty={noneText(view, 'No Ingress publishes anything in this cluster.', 'Ingresses')}
           rowAttr="route"
         />
       </section>
@@ -349,6 +353,7 @@ export function NetworksTab({ cluster, now, onToast, route }: TabProps) {
           </span>
         </div>
         <DataTable<NodeNetRow>
+          pageKeys={SECOND_PAGE_KEYS.nodes}
           label="Node addresses"
           rows={nt.shown}
           cols={nt.cols}
@@ -358,7 +363,7 @@ export function NetworksTab({ cluster, now, onToast, route }: TabProps) {
           onSort={nt.onSort}
           onOpen={(k) => navigate(peekHref({ kind: 'node', name: k }))}
           now={now}
-          empty="No nodes."
+          empty={noneText(view, 'No nodes.', 'nodes')}
           rowAttr="netnode"
         />
       </section>

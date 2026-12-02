@@ -1,8 +1,9 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { itemsUrl, type ItemsPage, type SourceItem, type SourcesView } from '../../api/knowledge'
 import { fmtTs } from '../../lib/format'
-import { lastSyncedText, MycroftSources } from './MycroftSources'
+import { setRouteForTests } from '../../lib/router'
+import { lastSyncedText, MycroftSources, PAGE_POLL_MS } from './MycroftSources'
 import { MYCROFT_TABLE_MIN } from './mycroftTable'
 
 // AIOps › Mycroft › Sources (0.12.1): one row a source since
@@ -94,6 +95,7 @@ describe('AIOps › Mycroft › Sources', () => {
   afterEach(() => {
     cleanup()
     vi.unstubAllGlobals()
+    vi.useRealTimers()
   })
 
   it('lists one row a source: its kind, its items, on or off, and its last sync; a row opens the source', async () => {
@@ -165,7 +167,8 @@ describe('AIOps › Mycroft › Sources', () => {
     expect(within(rows[2]!).queryByTestId('sources-item-exclude')).toBeNull()
     expect(within(rows[1]!).queryByTestId('sources-item-exclude')).toBeNull()
     expect(within(rows[1]!).getByTestId('sources-item-remove')).toBeTruthy()
-    expect(screen.getByTestId('sources-count').textContent).toBe('1–3 of 3')
+    // They fit on one page, as any table's: no pager.
+    expect(screen.queryByTestId('pager')).toBeNull()
     expect(screen.getByTestId('sources-settings-link').getAttribute('href')).toBe('#/admin/ai/knowledge')
   })
 
@@ -182,9 +185,50 @@ describe('AIOps › Mycroft › Sources', () => {
     await waitFor(() => expect(itemCalls().at(-1)).toBe('/api/v1/knowledge/items?source=vendor&type=webPage&state=read&limit=50'))
     fireEvent.change(screen.getByTestId('sources-search'), { target: { value: 'old' } })
     await waitFor(() => expect(itemCalls().at(-1)).toBe('/api/v1/knowledge/items?source=vendor&type=webPage&state=read&q=old&limit=50'))
-    fireEvent.click(screen.getByTestId('sources-next'))
+    fireEvent.click(screen.getByTestId('pager-next'))
     await waitFor(() => expect(itemCalls().at(-1)).toBe('/api/v1/knowledge/items?source=vendor&type=webPage&state=read&q=old&offset=50&limit=50'))
-    expect(screen.getByTestId('sources-prev')).toHaveProperty('disabled', false)
+    expect(screen.getByTestId('pager-prev')).toHaveProperty('disabled', false)
+    expect(screen.getByTestId('pager-range').textContent).toBe('51–100 of 120')
+    // A filter goes back to page 1; the page and its size are the server's too (owner-31).
+    fireEvent.change(screen.getByTestId('sources-filter-state'), { target: { value: '' } })
+    await waitFor(() => expect(itemCalls().at(-1)).toBe('/api/v1/knowledge/items?source=vendor&type=webPage&q=old&limit=50'))
+    fireEvent.change(screen.getByTestId('pager-size'), { target: { value: '100' } })
+    await waitFor(() => expect(itemCalls().at(-1)).toBe('/api/v1/knowledge/items?source=vendor&type=webPage&q=old&limit=100'))
+  })
+
+  it('reads the page the address names, the last for one past the end, and with All every item in the server’s pages (owner-31)', async () => {
+    const at = (hash: string) => {
+      window.history.replaceState(null, '', hash)
+      setRouteForTests(hash)
+    }
+    const all = Array.from({ length: 320 }, (_, i): SourceItem => ({ ...note, id: `n${i}`, title: `Note ${i}` }))
+    stub({
+      items: (u) => {
+        const p = new URL(u, 'http://x').searchParams
+        const [offset, limit] = [Number(p.get('offset') ?? 0), Number(p.get('limit'))]
+        return page({ items: all.slice(offset, offset + limit), total: all.length, offset, limit })
+      },
+    })
+    try {
+      at('#/aiops/mycroft/sources/vendor?page=3')
+      render(<MycroftSources open="vendor" />)
+      expect((await screen.findAllByTestId('sources-item'))[0]!.dataset.id).toBe('n100')
+      expect(itemCalls()).toEqual(['/api/v1/knowledge/items?source=vendor&offset=100&limit=50'])
+      cleanup()
+      at('#/aiops/mycroft/sources/vendor?page=99')
+      render(<MycroftSources open="vendor" />)
+      await waitFor(() => expect(screen.getAllByTestId('sources-item').map((r) => r.dataset.id)).toHaveLength(20))
+      expect(itemCalls().at(-1)).toBe('/api/v1/knowledge/items?source=vendor&offset=300&limit=50')
+      cleanup()
+      calls = []
+      at('#/aiops/mycroft/sources/vendor?size=all')
+      render(<MycroftSources open="vendor" />)
+      await waitFor(() => expect(screen.getAllByTestId('sources-item')).toHaveLength(320))
+      expect(itemCalls()).toEqual(['/api/v1/knowledge/items?source=vendor&limit=200', '/api/v1/knowledge/items?source=vendor&offset=200&limit=200'])
+      expect(screen.queryByTestId('sources-first')).toBeNull()
+    } finally {
+      at('#/')
+    }
   })
 
   it('opens an item: its first excerpts, the pages that drew on it, and the original', async () => {
@@ -201,7 +245,8 @@ describe('AIOps › Mycroft › Sources', () => {
   it('asks Mycroft for a page from an item, whatever its source’s trust (KN-59)', async () => {
     stub({
       detail: () => ({ item: site, excerpts: ['First part.'], excerptCount: 1, pages: [], provenance: true }),
-      items: (_u, init) => (init?.method === 'POST' ? { run: 'r-1', pages: 1, text: '1 page change waits for review in AIOps › Inbox (run r-1).' } : page()),
+      items: (_u, init) =>
+        init?.method === 'POST' ? { source: 'vendor', id: '/blog/old.html', state: 'done', started: '2026-11-26T10:00:00Z', run: 'r-1', pages: 1, text: '1 page change waits for review in AIOps › Inbox (run r-1).' } : page(),
     })
     render(<MycroftSources open="vendor" />)
     fireEvent.click(within((await screen.findAllByTestId('sources-item'))[0]!).getByTestId('sources-item-open'))
@@ -211,6 +256,94 @@ describe('AIOps › Mycroft › Sources', () => {
     const sent = calls.find((c) => c.url === '/api/v1/knowledge/items/page')
     expect(sent?.init?.method).toBe('POST')
     expect(JSON.parse(String(sent?.init?.body))).toEqual({ source: 'vendor', id: '/blog/old.html' })
+  })
+
+  it('answers at once, says the page is being written and where it will appear, and follows it until it is done (web-api-out-3)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const asked = { source: 'vendor', id: '/blog/old.html', title: 'Old post', started: '2026-11-26T10:00:00Z', pages: 0 }
+    const writing = { ...asked, state: 'writing', text: 'Mycroft is writing pages from it. They will wait for review in AIOps › Inbox, as wiki changes; this says when they do.' }
+    let reads = 0
+    stub({
+      detail: () => ({ item: site, excerpts: ['First part.'], excerptCount: 1, pages: [], provenance: true }),
+      items: (u, init) => {
+        if (init?.method === 'POST') return new Response(JSON.stringify(writing), { status: 202 })
+        if (u.includes('items/page?')) {
+          reads++
+          return reads < 2 ? writing : { ...asked, state: 'done', run: 'r-2', pages: 1, finished: '2026-11-26T10:02:00Z', text: '1 page change waits for review in AIOps › Inbox (run r-2).' }
+        }
+        return page()
+      },
+    })
+    render(<MycroftSources open="vendor" />)
+    fireEvent.click(within((await screen.findAllByTestId('sources-item'))[0]!).getByTestId('sources-item-open'))
+    const drawer = await screen.findByTestId('sources-item-drawer')
+    fireEvent.click(await within(drawer).findByTestId('sources-item-write-page'))
+    const result = await within(drawer).findByTestId('sources-item-write-result')
+    expect(result.dataset.state).toBe('writing')
+    expect(result.textContent).toContain('wait for review in AIOps › Inbox')
+    expect(within(drawer).getByTestId('sources-item-write-inbox').getAttribute('href')).toBe('#/aiops/inbox')
+    // A second press is not offered while Mycroft writes.
+    expect(within(drawer).getByTestId('sources-item-write-page')).toHaveProperty('disabled', true)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(PAGE_POLL_MS)
+    })
+    expect(within(drawer).getByTestId('sources-item-write-result').dataset.state).toBe('writing')
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(PAGE_POLL_MS)
+    })
+    await waitFor(() => expect(within(drawer).getByTestId('sources-item-write-result').dataset.state).toBe('done'))
+    expect(within(drawer).getByTestId('sources-item-write-run').getAttribute('href')).toBe('#/aiops/inbox/knowledge/r-2')
+    expect(within(drawer).getByTestId('sources-item-write-page')).toHaveProperty('disabled', false)
+    expect(calls.filter((c) => c.url === '/api/v1/knowledge/items/page' && c.init?.method === 'POST')).toHaveLength(1)
+    // Done, it is read no more.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(PAGE_POLL_MS * 3)
+    })
+    expect(reads).toBe(2)
+  })
+
+  it('shows, when an item is opened again, why the page asked from it failed (web-api-out-3)', async () => {
+    const failed = { source: 'vendor', id: '/blog/old.html', state: 'failed', started: '2026-11-26T10:00:00Z', finished: '2026-11-26T10:01:00Z', pages: 0, text: 'Mycroft wrote no page: the provider does not answer' }
+    stub({ detail: () => ({ item: site, excerpts: ['First part.'], excerptCount: 1, pages: [], provenance: true, pageRequest: failed }) })
+    render(<MycroftSources open="vendor" />)
+    fireEvent.click(within((await screen.findAllByTestId('sources-item'))[0]!).getByTestId('sources-item-open'))
+    const drawer = await screen.findByTestId('sources-item-drawer')
+    const result = await within(drawer).findByTestId('sources-item-write-result')
+    expect(result.textContent).toContain('Mycroft wrote no page: the provider does not answer')
+    expect(result.dataset.tone).toBe('err')
+    expect(within(drawer).getByTestId('sources-item-write-page')).toHaveProperty('disabled', false)
+  })
+
+  it('opens the item the address names, to ask for its page again, and says when it is gone (owner-38)', async () => {
+    window.history.replaceState(null, '', '/#/aiops/mycroft/sources/vendor/x')
+    stub({ items: () => page({ items: [note], total: 80 }), detail: () => ({ item: site, excerpts: ['First part.'], excerptCount: 1, pages: [], provenance: true }) })
+    render(<MycroftSources open="vendor" item={site.id} />)
+    const drawer = await screen.findByTestId('sources-item-drawer')
+    expect(calls.some((c) => c.url.includes('items/detail?source=vendor&id=' + encodeURIComponent(site.id)))).toBe(true)
+    expect(await within(drawer).findByTestId('sources-item-write-page')).toHaveProperty('disabled', false)
+    fireEvent.click(within(drawer).getByRole('button', { name: /^Close/ }))
+    await waitFor(() => expect(window.location.hash).toBe('#/aiops/mycroft/sources/vendor'))
+    cleanup()
+    stub({ detail: () => new Response(JSON.stringify({ error: 'no item' }), { status: 404 }) })
+    render(<MycroftSources open="vendor" item="/gone.html" />)
+    expect((await screen.findByTestId('sources-item-gone')).textContent).toContain('“/gone.html” is not among the items')
+    expect(screen.queryByTestId('sources-item-drawer')).toBeNull()
+  })
+
+  it('says a source that is no longer there is gone, not empty (web-api-cut-9)', async () => {
+    stub({ items: () => page({ items: [], total: 0 }) })
+    render(<MycroftSources open="old-wiki" />)
+    expect((await screen.findByTestId('sources-gone')).textContent).toContain('There is no source “old-wiki”: it was removed')
+    expect(screen.queryByTestId('sources-items-table')).toBeNull()
+    expect(screen.getByTestId('sources-back').getAttribute('href')).toBe('#/aiops/mycroft/sources')
+  })
+
+  it('offers an Admin, who is no SuperAdmin, to write a page from an item (web-api#3, web-components#8)', async () => {
+    stub({ items: () => page({ mayExclude: false }), detail: () => ({ item: site, excerpts: ['First part.'], excerptCount: 1, pages: [], provenance: true }) })
+    render(<MycroftSources open="vendor" />)
+    fireEvent.click(within((await screen.findAllByTestId('sources-item'))[0]!).getByTestId('sources-item-open'))
+    const drawer = await screen.findByTestId('sources-item-drawer')
+    expect(await within(drawer).findByTestId('sources-item-write-page')).toBeTruthy()
   })
 
   it('excludes everything under an item with a reason, says which pages drew on it, and includes it again from Excluded', async () => {

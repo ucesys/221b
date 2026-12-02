@@ -269,6 +269,10 @@ func quotaApplies(q *corev1.ResourceQuota, spec *corev1.PodSpec) bool {
 			besteffort = false
 		}
 	}
+	// Pod-level requests or limits make a pod not BestEffort (kube#8).
+	if r := spec.Resources; r != nil && (len(r.Requests) > 0 || len(r.Limits) > 0) {
+		besteffort = false
+	}
 	terminating := spec.ActiveDeadlineSeconds != nil
 	match := func(scope corev1.ResourceQuotaScope, op corev1.ScopeSelectorOperator, values []string) bool {
 		switch scope {
@@ -334,7 +338,14 @@ type LimitsRow struct {
 	Items      []LimitItem `json:"items"`
 	AtDefaults []string    `json:"atDefaults"`
 	Created    *time.Time  `json:"created,omitempty"`
+	// Hidden are the kinds the row would say something of and the person
+	// may not list (check-21).
+	Hidden []string `json:"hidden,omitempty"`
 }
+
+// CutPods takes out the containers it names, for someone who may not list
+// the pods.
+func (r *LimitsRow) CutPods() { r.AtDefaults, r.Hidden = []string{}, []string{"pods"} }
 
 func rl(l corev1.ResourceList) map[string]string {
 	if len(l) == 0 {

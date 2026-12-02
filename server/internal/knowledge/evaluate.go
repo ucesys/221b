@@ -136,7 +136,8 @@ func evalMatch(q EvalQuestion, h Hit, names map[string]string) bool {
 		return strings.HasSuffix(strings.ToLower(h.Path), want) && (heading == "" || strings.Contains(strings.ToLower(h.Text), heading))
 	}
 	id, item, _ := strings.Cut(h.Source, ":")
-	if id != q.Source && names[src] != id {
+	// As typed: spaces and capitals aside (knowledge-cut-16).
+	if strings.ToLower(id) != src && names[src] != id {
 		return false
 	}
 	item, _, _ = strings.Cut(item, "#")

@@ -1,8 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { BACKUP_FORMAT, describeSchedule, fetchBackupFromS3, fetchBackupS3, partCount, restoreBackup, restoreParts, runBackupS3, saveBackupS3, testBackupS3, type BackupFile, type S3View } from '../api/admin'
+import { BACKUP_FORMAT, fetchBackupFromS3, fetchBackupS3, partCount, restoreBackup, restoreParts, runBackupS3, saveBackupS3, testBackupS3, type BackupFile, type S3View } from '../api/admin'
 import { AdminBackup } from './AdminBackup'
-import { AdminBackupS3, runLine } from './AdminBackupS3'
+import { AdminBackupS3, runLine, scheduleLine } from './AdminBackupS3'
 import type { AdminProps } from './AdminPage'
 
 const VIEW: S3View = {
@@ -34,7 +34,6 @@ vi.mock('../api/admin', async (orig) => {
       { name: 'Put a test object', ok: false, detail: 'S3 answered 403 AccessDenied' },
     ]),
     runBackupS3: vi.fn(async () => ({ started: '2026-11-05T10:00:00Z', by: 'ops@corp.example', ok: true, key: 'prod/221b-backup-2026-11-05-100000.json.gz', size: 1000 })),
-    describeSchedule: vi.fn(async (s: { kind: string }) => (s.kind === 'cron' ? { error: 'the cron expression "x" needs five fields' } : { description: `Words for ${s.kind}`, next: ['2026-11-06T02:00:00Z'] })),
     listBackupsS3: vi.fn(async () => [{ key: 'prod/221b-backup-2026-11-04-020000.json.gz.enc', size: 4096, modified: '2026-11-04T02:00:05Z', taken: '2026-11-04T02:00:00Z', encrypted: true }]),
     fetchBackupFromS3: vi.fn(async () => FILE),
     fetchBackupMeta: vi.fn(async () => ({
@@ -67,7 +66,7 @@ describe('the scheduled backups to S3', () => {
     expect(screen.getByTestId('s3-last').textContent).toBe('Last backup failed')
     expect(screen.getByTestId('s3-failure').textContent).toContain('403 AccessDenied')
     expect(screen.getByTestId('s3-next').textContent).toContain('Every day at 03:00, Europe/Berlin')
-    await waitFor(() => expect(screen.getByTestId('s3-sched-words').textContent).toContain('Words for daily'))
+    expect(screen.getByTestId('s3-sched-words').textContent).toMatch(/^Every day at 03:00, Europe\/Berlin · next /)
   })
 
   it('sends a key only once Replace… is pressed, and never shows one back', async () => {
@@ -90,18 +89,26 @@ describe('the scheduled backups to S3', () => {
     expect(document.body.textContent).not.toContain('very-secret')
   })
 
-  it('edits the schedule in its shapes, and says what is wrong with a cron expression', async () => {
+  // --- owner-2: the schedule is set with the Backup to S3 job in AIOps › Jobs ---
+  it('shows the schedule read-only with a link to its job, and a save keeps the schedule as it is saved now', async () => {
     render(<AdminBackupS3 onToast={vi.fn()} onRestore={vi.fn()} />)
-    await screen.findByTestId('s3-sched-kind')
-    fireEvent.change(screen.getByTestId('s3-sched-kind'), { target: { value: 'weekly' } })
-    fireEvent.click(screen.getByTestId('s3-day-fri'))
-    await waitFor(() => expect(describeSchedule).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'weekly', days: ['mon', 'fri'], at: '03:00', timeZone: 'Europe/Berlin' })))
-    fireEvent.change(screen.getByTestId('s3-sched-kind'), { target: { value: 'hours' } })
-    type('s3-sched-every', '6')
-    expect(screen.getByTestId('s3-sched-at')).toBeTruthy()
-    fireEvent.change(screen.getByTestId('s3-sched-kind'), { target: { value: 'cron' } })
-    type('s3-sched-cron', 'x')
-    await waitFor(() => expect(screen.getByTestId('s3-sched-error').textContent).toContain('five fields'))
+    await screen.findByTestId('s3-schedule')
+    for (const gone of ['s3-enabled', 's3-sched-kind', 's3-sched-at', 's3-sched-tz', 's3-sched-cron']) expect(screen.queryByTestId(gone)).toBeNull()
+    expect(screen.getByTestId('s3-sched-link').getAttribute('href')).toBe('#/aiops/jobs/backup-s3')
+    expect(screen.getByTestId('s3-sched-link').textContent).toBe('Set it in AIOps › Jobs › Backup to S3')
+    // The job set another schedule, and paused it, since the page loaded: the save keeps both.
+    vi.mocked(fetchBackupS3).mockResolvedValueOnce({ ...VIEW, settings: { ...VIEW.settings, enabled: false, schedule: { kind: 'hours', every: 6, at: '00:00', timeZone: 'America/Los_Angeles' } } })
+    type('s3-bucket', 'other-bucket')
+    fireEvent.click(screen.getByTestId('s3-save'))
+    await waitFor(() => expect(saveBackupS3).toHaveBeenCalledTimes(1))
+    const [settings] = vi.mocked(saveBackupS3).mock.calls[0]!
+    expect(settings).toMatchObject({ bucket: 'other-bucket', enabled: false, schedule: { kind: 'hours', every: 6, at: '00:00', timeZone: 'America/Los_Angeles' } })
+  })
+
+  it('says the schedule in a line: when and next, paused, or not yet', () => {
+    expect(scheduleLine(VIEW)).toMatch(/^Every day at 03:00, Europe\/Berlin · next /)
+    expect(scheduleLine({ ...VIEW, settings: { ...VIEW.settings, enabled: false } })).toBe('Every day at 03:00, Europe/Berlin · paused')
+    expect(scheduleLine({ ...VIEW, saved: false })).toBe('Set once the bucket is saved.')
   })
 
   it('tests the connection step by step, and runs a backup now', async () => {

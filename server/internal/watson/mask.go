@@ -2,7 +2,6 @@ package watson
 
 import (
 	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -109,30 +108,6 @@ func quoteHidden(v string) string {
 	return "'" + v + "'"
 }
 
-// MaskDetail is an audit event's detail as Watson writes it,
-// command="<line>" and what follows, with the line's parameters hidden
-// (MaskLine): what a start does to the events recorded before DB-74. A
-// detail of another shape is returned as it is.
-func MaskDetail(detail string) string {
-	rest, ok := strings.CutPrefix(detail, "command=")
-	if !ok {
-		return detail
-	}
-	q, err := strconv.QuotedPrefix(rest)
-	if err != nil {
-		return detail
-	}
-	line, err := strconv.Unquote(q)
-	if err != nil {
-		return detail
-	}
-	masked := MaskLine(line)
-	if masked == line {
-		return detail
-	}
-	return "command=" + strconv.Quote(masked) + rest[len(q):]
-}
-
 // maskParams hides the values of key=value parameters: one when literal,
 // else a list split at the commas helm splits at (not inside {…} or [...],
 // nor after a backslash).
@@ -221,11 +196,3 @@ func shellQuote(w string) string {
 		return `"` + strings.ReplaceAll(strings.ReplaceAll(w, `\`, `\\`), `"`, `\"`) + `"`
 	}
 }
-
-// MaskedLike are the LIKE patterns of an audit event's detail that may
-// hold a value MaskDetail hides.
-var MaskedLike = []string{"%--set%", "%--from-literal%", "%--password%", "%--token%", "%--kube-token%"}
-
-// MaskedImportID is the name the hiding of the parameters in the audit
-// events recorded before DB-74 is recorded under, once done.
-const MaskedImportID = "audit/watson-parameters"

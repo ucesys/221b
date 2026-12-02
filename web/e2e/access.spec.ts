@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs'
 import type { Browser, Page } from '@playwright/test'
 import { expect, test } from './test'
-import { E2E_DEV, E2E_PASSWORD } from './accounts'
+import { E2E_DEV, E2E_PASSWORD, signInEnded } from './accounts'
 import { cluster, inKind, nodeRows, podRows, snapshot } from './cluster'
 import type { Snapshot } from '../src/api/types'
 
@@ -27,6 +27,7 @@ async function signIn(browser: Browser, email: string, password: string): Promis
     await form.locator('input[name="password"]').fill(password)
     await form.getByTestId('signin-submit').click()
   }
+  await signInEnded(page)
   return page
 }
 

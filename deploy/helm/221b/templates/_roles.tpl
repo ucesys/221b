@@ -67,6 +67,49 @@ The release that installed the shared roles, when it is another one: renders
 {{- end -}}
 {{- end -}}
 
+{{/* Whether a string is a DNS label (RFC 1123), the form of a namespace's
+     name: renders "true" or nothing. */}}
+{{- define "b221.isDNSLabel" -}}
+{{- if and (kindIs "string" .) (le (len .) 63) (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .) -}}true{{- end -}}
+{{- end -}}
+
+{{/* Whether a name has white space at either end or a control character
+     anywhere (roles.Unclean): a header could change it on the way, so the
+     console refuses such a prefix and drops such a group. "true" or
+     nothing. */}}
+{{- define "b221.unclean" -}}
+{{- if or (ne . (trim .)) (regexMatch "\\p{Cc}" .) -}}true{{- end -}}
+{{- end -}}
+
+{{/* Fails for a listed group name the console would drop from everyone's
+     groups (roles.Prefixes.Reserved): one with white space at an end or a
+     control character, or one that already carries a source's prefix.
+     Takes a dict: name, where (the value's name), v (.Values). */}}
+{{- define "b221.listedName" -}}
+{{- $n := toString .name -}}
+{{- if include "b221.unclean" $n -}}
+{{- fail (printf "%s: the group name %q has white space at an end or a control character, and the console would drop it: write it without" .where $n) -}}
+{{- end -}}
+{{- range $p := list .v.auth.prefixes.local .v.auth.prefixes.ldap "221b-local:" "221b-ldap:" -}}
+{{- if and $p (hasPrefix $p $n) -}}
+{{- fail (printf "%s: the group name %q already carries the prefix %s, which the console adds itself, and would be dropped: write the name without it" $.where $n $p) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/* The install notes of an upgrade of the release that holds the shared
+     roles: a console of an earlier release that shares them, with
+     rbac.enforce strict, reads a role this one widened as allowing more
+     than its own and refuses every change until it is upgraded too (the
+     deploy review, finding 3). So the holder goes last. */}}
+{{- define "b221.sharedRolesUpgradeNote" -}}
+{{- if .Release.IsUpgrade }}
+These roles are shared by every console in this cluster: upgrade this release after the others that use them. A
+console of an earlier release with rbac.enforce strict reads a role a later release widened as allowing more than its
+own, and refuses every change until it is upgraded too (docs/upgrading.md, "Consoles that share roles").
+{{- end -}}
+{{- end -}}
+
 {{/* Whether a role entry (a map) names a group: renders "true" or nothing. */}}
 {{- define "b221.hasGroup" -}}
 {{- if and (kindIs "map" .) .group (kindIs "string" .group) -}}true{{- end -}}
@@ -139,6 +182,11 @@ name of what is wrong. Renders nothing.
 {{- if not (has $t.nodeShell.approval (list "always" "cluster")) -}}
 {{- fail (printf "toolbox.nodeShell.approval must be always or cluster, not %q" (toString $t.nodeShell.approval)) -}}
 {{- end -}}
+{{- /* A namespace's name: digits alone are one, quoted where it is
+       rendered (the deploy review, finding 8). */ -}}
+{{- if not (include "b221.isDNSLabel" (include "b221.toolboxNamespace" $)) -}}
+{{- fail (printf "toolbox.nodeShell.namespace %q is no namespace's name: lowercase letters, digits and '-', starting and ending with a letter or a digit, up to 63 characters" (include "b221.toolboxNamespace" $)) -}}
+{{- end -}}
 {{- if eq (include "b221.toolboxNamespace" $) $.Release.Namespace -}}
 {{- fail "toolbox.nodeShell.namespace must not be the console's own namespace: it runs at Pod Security privileged" -}}
 {{- end -}}
@@ -156,9 +204,17 @@ name of what is wrong. Renders nothing.
        auth.prefixes.local 221b: the local group superadmins is
        221b:superadmins (RB-17). The console refuses them at start too. */ -}}
 {{- $k8s := $v.auth.kubernetes | default dict -}}
-{{- range $k, $p := dict "auth.prefixes.local" $v.auth.prefixes.local "auth.prefixes.ldap" $v.auth.prefixes.ldap "auth.kubernetes.userPrefix" ($k8s.userPrefix | default "") "auth.kubernetes.groupPrefix" ($k8s.groupPrefix | default "") -}}
-{{- if ne (toString $p) (trim (toString $p)) -}}
-{{- fail (printf "%s %q has white space at an end" $k (toString $p)) -}}
+{{- $checked := dict "auth.prefixes.local" $v.auth.prefixes.local "auth.prefixes.ldap" $v.auth.prefixes.ldap -}}
+{{- /* The console is told auth.kubernetes's (IMPERSONATE_*) only with
+       sign-in on: with auth.mode none they are not read, and not checked
+       (the deploy review, finding 13). */ -}}
+{{- if ne $v.auth.mode "none" -}}
+{{- $_ := set $checked "auth.kubernetes.userPrefix" ($k8s.userPrefix | default "") -}}
+{{- $_ := set $checked "auth.kubernetes.groupPrefix" ($k8s.groupPrefix | default "") -}}
+{{- end -}}
+{{- range $k, $p := $checked -}}
+{{- if include "b221.unclean" (toString $p) -}}
+{{- fail (printf "%s %q has white space at an end or a control character" $k (toString $p)) -}}
 {{- end -}}
 {{- range $r := list "system:" "221b:" -}}
 {{- if and $p (or (hasPrefix $r (toString $p)) (hasPrefix (toString $p) $r)) -}}
@@ -195,8 +251,15 @@ name of what is wrong. Renders nothing.
 {{- fail (printf "auth.local.groups: %q needs at least one namespace" $g.name) -}}
 {{- end -}}
 {{- end -}}
-{{- /* Local users. */ -}}
-{{- range $u := $v.auth.local.users -}}
+{{- /* Local users: checked where the chart's users.yaml is what the
+       console reads (local sign-in, or LDAP's break-glass accounts, and no
+       auth.local.existingSecret in its place); in any other case the
+       values are not mounted and not read (the deploy review, finding
+       13). */ -}}
+{{- $logins := dict -}}
+{{- $users := list -}}
+{{- if and (include "b221.localUsers" .) (not $v.auth.local.existingSecret) -}}{{- $users = $v.auth.local.users | default list -}}{{- end -}}
+{{- range $u := $users -}}
 {{- $who := coalesce $u.username $u.email "an account" -}}
 {{- if not (or $u.username $u.email) -}}
 {{- fail "every entry of auth.local.users needs a username or an email" -}}
@@ -204,11 +267,24 @@ name of what is wrong. Renders nothing.
 {{- /* The name the console uses: the username, or else the email, in
        lower case (roles.ValidUsername, not strict). */ -}}
 {{- $login := lower (trim (toString (coalesce $u.username $u.email ""))) -}}
-{{- if or (gt (len $login) 254) (not (regexMatch "^[a-z0-9._@+-]+$" $login)) (has $login (list "." "..")) -}}
+{{- if has $login (list "." "..") -}}
+{{- fail (printf "auth.local.users: %q is no user name: a browser folds . and .. out of the account's address, so it could not be disabled or deleted in the console" $login) -}}
+{{- end -}}
+{{- if or (gt (len $login) 254) (not (regexMatch "^[a-z0-9._@+-]+$" $login)) -}}
 {{- fail (printf "auth.local.users: %s: a user's username, or its email when it has none, uses letters, digits, '.', '-', '_', '@' and '+', up to 254 characters" $who) -}}
 {{- end -}}
+{{- /* The console refuses two accounts of one name, and a hash that is
+       not its own kind, at start (auth.ValidateLocalUsers; the deploy
+       review, finding 6). */ -}}
+{{- if hasKey $logins $login -}}
+{{- fail (printf "auth.local.users: %s appears twice: a user's username, or its email when it has none, read in lower case, names one account" $login) -}}
+{{- end -}}
+{{- $_ := set $logins $login true -}}
 {{- if not $u.passwordHash -}}
 {{- fail (printf "auth.local.users: %s needs a passwordHash (make one with the hash-password command)" $who) -}}
+{{- end -}}
+{{- if not (hasPrefix "pbkdf2-sha256$" (toString $u.passwordHash)) -}}
+{{- fail (printf "auth.local.users: %s: passwordHash is not a pbkdf2-sha256 hash (a bcrypt hash of htpasswd is not one); make one with the hash-password command" $who) -}}
 {{- end -}}
 {{- range $g := ($u.groups | default list) -}}
 {{- if not (hasKey $names $g) -}}
@@ -256,6 +332,7 @@ name of what is wrong. Renders nothing.
 {{- if or (hasPrefix "system:" $g) (hasPrefix "221b:" $g) -}}
 {{- fail (printf "the group name %q is reserved: names that start with system: or 221b: are never accepted" $g) -}}
 {{- end -}}
+{{- include "b221.listedName" (dict "name" $g "where" "issues.reporterGroups" "v" $v) -}}
 {{- end -}}
 {{- /* Names no source may use. */ -}}
 {{- $reserved := list -}}
@@ -265,6 +342,7 @@ name of what is wrong. Renders nothing.
 {{- if or (hasPrefix "system:" $n) (hasPrefix "221b:" $n) -}}
 {{- fail (printf "the group name %q is reserved: names that start with system: or 221b: are never accepted" $n) -}}
 {{- end -}}
+{{- include "b221.listedName" (dict "name" $n "where" (printf "auth.%s.roles" $v.auth.mode) "v" $v) -}}
 {{- end -}}
 {{- /* LDAP. */ -}}
 {{- if eq $v.auth.mode "ldap" -}}
@@ -289,11 +367,35 @@ name of what is wrong. Renders nothing.
 {{- if not $l.groupSearch.baseDN -}}{{- fail "LDAP sign-in needs auth.ldap.groupSearch.baseDN" -}}{{- end -}}
 {{- if not (contains "{username}" $l.userSearch.filter) -}}{{- fail "auth.ldap.userSearch.filter must contain {username}" -}}{{- end -}}
 {{- if not (contains "{dn}" $l.groupSearch.filter) -}}{{- fail "auth.ldap.groupSearch.filter must contain {dn}" -}}{{- end -}}
+{{- /* How often the directory's people are read: a Go duration of a minute
+       or more, as the console requires at start (auth.LDAPFile.SyncEvery;
+       the deploy review, finding 7). 1d and 30s are refused, as are a
+       number and an empty string's other spellings. */ -}}
+{{- $si := toString ($l.syncInterval | default "1h") -}}
+{{- $part := "([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h)" -}}
+{{- $seconds := 0.0 -}}
+{{- if regexMatch (printf "^\\+?(%s)+$" $part) $si -}}
+{{- range $m := regexFindAll $part $si -1 -}}
+{{- $n := regexFind "^[0-9.]+" $m -}}
+{{- $unit := get (dict "h" 3600.0 "m" 60.0 "s" 1.0 "ms" 0.001 "us" 0.000001 "µs" 0.000001 "μs" 0.000001 "ns" 0.000000001) (trimPrefix $n $m) -}}
+{{- $seconds = addf $seconds (mulf (float64 $n) $unit) -}}
+{{- end -}}
+{{- end -}}
+{{- if lt $seconds 60.0 -}}
+{{- fail (printf "auth.ldap.syncInterval %q must be a duration of at least a minute, such as 1h or 30m (s, m and h; no d)" $si) -}}
+{{- end -}}
 {{- if not $lists -}}{{- fail "LDAP sign-in needs auth.ldap.roles: only members of a listed group may sign in" -}}{{- end -}}
 {{- end -}}
 {{- /* The console's namespaces are nobody's to be bound in: its own holds its
 Secrets, and the toolbox's runs at Pod Security privileged. */ -}}
 {{- range $s := (include "b221.bindingSpecs" . | fromJsonArray) -}}
+{{- /* A namespace's name, a DNS label: "" (an unset shell variable) would
+       be filled with the console's own namespace by Helm, and the lookup
+       below would find the list of namespaces (the deploy review, finding
+       4). A number is its digits (1234 is a name; hack review, finding 7). */ -}}
+{{- if not (include "b221.isDNSLabel" $s.namespace) -}}
+{{- fail (printf "the group %s lists %q as a namespace to be bound in, which is no namespace's name: lowercase letters, digits and '-', starting and ending with a letter or a digit, up to 63 characters" $s.group $s.namespace) -}}
+{{- end -}}
 {{- if eq $s.namespace $.Release.Namespace -}}
 {{- fail (printf "the group %s is bound as %s in %q, the console's own namespace, which holds its Secrets. Name other namespaces for it; a person who must manage the console holds superAdmin." $s.group $s.role $s.namespace) -}}
 {{- end -}}
@@ -319,7 +421,8 @@ Kubernetes sees it, the namespace and the object's name.
 {{- $specs := dict -}}
 {{- if or (eq .Values.auth.mode "local") (eq .Values.auth.mode "ldap") -}}
 {{- range $g := .Values.auth.local.groups -}}
-{{- range $ns := $g.namespaces -}}
+{{- range $n := $g.namespaces -}}
+{{- $ns := toString $n -}}
 {{- $subject := printf "%s%s" $.Values.auth.prefixes.local $g.name -}}
 {{- $name := printf "221b-%s-%s-%s" $g.role (include "b221.slug" (printf "local-%s" $g.name)) (printf "%s/%s/%s" $g.role $subject $ns | sha256sum | trunc 8) -}}
 {{- $_ := set $specs $name (dict "name" $name "role" $g.role "subject" $subject "group" $g.name "namespace" $ns) -}}
@@ -331,7 +434,8 @@ Kubernetes sees it, the namespace and the object's name.
 {{- range $role, $entries := $lists -}}
 {{- if has $role (list "viewer" "admin") -}}
 {{- range $e := $entries -}}
-{{- range $ns := ($e.namespaces | default list) -}}
+{{- range $n := ($e.namespaces | default list) -}}
+{{- $ns := toString $n -}}
 {{- $subject := printf "%s%s" $prefix $e.group -}}
 {{- $name := printf "221b-%s-%s-%s" $role (include "b221.slug" (printf "%s-%s" $.Values.auth.mode $e.group)) (printf "%s/%s/%s" $role $subject $ns | sha256sum | trunc 8) -}}
 {{- $_ := set $specs $name (dict "name" $name "role" $role "subject" $subject "group" $e.group "namespace" $ns) -}}
@@ -384,7 +488,9 @@ before, and so cannot be. Renders "true" or nothing.
 {{- $groups := list -}}
 {{- if or (eq $v.auth.mode "local") (eq $v.auth.mode "ldap") -}}
 {{- range $g := $v.auth.local.groups -}}
-{{- $groups = append $groups (dict "name" $g.name "role" $g.role "namespaces" $g.namespaces) -}}
+{{- $nss := list -}}
+{{- range $n := ($g.namespaces | default list) -}}{{- $nss = append $nss (toString $n) -}}{{- end -}}
+{{- $groups = append $groups (dict "name" $g.name "role" $g.role "namespaces" (ternary $nss $g.namespaces (not (empty $g.namespaces)))) -}}
 {{- end -}}
 {{- end -}}
 {{- $cfg := dict "lists" $lists "localGroups" $groups "rbacEnforce" $v.rbac.enforce -}}

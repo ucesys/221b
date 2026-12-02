@@ -76,15 +76,19 @@ describe('home', () => {
     expect(healthOf(cluster({ synced: false })).tone).toBe('info')
   })
 
-  it('shows CPU and memory requested and in use, of what the nodes can take', () => {
-    const cpu = resourceLine('CPU', cluster().cpu, true)
+  it('shows vCPU and memory requested and in use, of what the nodes can take', () => {
+    const cpu = resourceLine('vCPU', cluster().cpu, true)
     expect(cpu).toMatchObject({ reqPct: 25, usePct: 12.5, useTone: 'ok' })
-    expect(cpu.text).toBe('3 of 12 cores requested (25%) · 1.5 in use (13%)')
+    expect(cpu.text).toBe('3 of 12 vCPU requested (25%) · 1.5 in use (13%)')
     const mem = resourceLine('Memory', cluster().memory, true)
     expect(mem.useTone).toBe('warn')
     expect(mem.text).toBe('12Gi of 48Gi requested (25%) · 40Gi in use (83%)')
     // Without metrics-server, only what is requested.
-    expect(resourceLine('CPU', cluster().cpu, false)).toMatchObject({ usePct: null, text: '3 of 12 cores requested (25%)' })
+    expect(resourceLine('vCPU', cluster().cpu, false)).toMatchObject({ usePct: null, text: '3 of 12 vCPU requested (25%)' })
     expect(podLine(cluster()).text).toBe('30 of 330 (9%)')
+    // web-lib-cut-24: 300 completed Jobs' pods take no slot.
+    const jobs = podLine(cluster({ pods: { ...cluster().pods, total: 330, completed: 300 } }))
+    expect(jobs.text).toBe('30 of 330 (9%)')
+    expect(jobs.tip).toContain('300 completed, which take no slot')
   })
 })

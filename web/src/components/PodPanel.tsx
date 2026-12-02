@@ -1,8 +1,10 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { useDetails } from '../api/details'
+import { Loading } from './Loading'
 import type { ClusterInfo, ContainerDetail, ContainerRun, PodDetails, PodView, Tone as ToneKind } from '../api/types'
 import { Tone } from '../columns/cells'
-import { fCores, fMem, fmtAge, fmtTs, nWord } from '../lib/format'
+import { hiddenText, hides } from '../lib/hidden'
+import { fMem, fmtAge, fmtTs, fVCPU, nWord } from '../lib/format'
 import { apiPath, href } from '../lib/router'
 import { Card, Chips, Drawer, Facts } from './Drawer'
 import { EventsTable } from './EventsTable'
@@ -13,6 +15,7 @@ import { YamlView } from './YamlView'
 import { ToolsButton } from './toolbox/ToolsMenu'
 import { objectLink, peekLink } from '../lib/peek'
 import { podQuestion } from '../lib/sherlock'
+import { Paged } from './Paged'
 
 interface Props {
   podKey: string
@@ -28,9 +31,8 @@ interface Props {
 
 type DrawerTabId = 'overview' | 'containers' | 'environment' | 'volumes' | 'events' | 'logs' | 'yaml'
 
-function cores(milli: number): string {
-  return milli ? (milli < 1000 ? milli + 'm' : fCores(milli)) : '—'
-}
+/** As Kubernetes writes a small amount: "250m", "1.5", and "—" for none. */
+const vcpu = (milli: number, unit = false) => fVCPU(milli, { small: true, unit })
 
 function runText(s: ContainerRun | null, now: number): { text: string; tone: ToneKind; sub: string } {
   if (!s) return { text: 'not started', tone: 'muted', sub: '' }
@@ -60,8 +62,8 @@ function ContainerCard({ c, now, usage }: { c: ContainerDetail; now: number; usa
     ...(c.imageID ? ([['Image ID', c.imageID]] as [string, ReactNode][]) : []),
     ...(c.pullPolicy ? ([['Pull policy', c.pullPolicy]] as [string, ReactNode][]) : []),
     ['Ports', c.ports.length ? c.ports.map((p) => `${p.name ? p.name + ' ' : ''}${p.port}/${p.protocol}${p.hostPort ? ` (host ${p.hostPort})` : ''}`).join(', ') : 'none'],
-    ['Requests', `CPU ${cores(c.requests.cpu)} · memory ${c.requests.memory ? fMem(c.requests.memory) : '—'}`],
-    ['Limits', `CPU ${cores(c.limits.cpu)} · memory ${c.limits.memory ? fMem(c.limits.memory) : '—'}`],
+    ['Requests', `vCPU ${vcpu(c.requests.cpu)} · memory ${c.requests.memory ? fMem(c.requests.memory) : '—'}`],
+    ['Limits', `vCPU ${vcpu(c.limits.cpu)} · memory ${c.limits.memory ? fMem(c.limits.memory) : '—'}`],
     ['Probes', c.probes.length ? c.probes.join('\n') : 'none'],
     ['Security', c.securityContext.length ? c.securityContext.join(', ') : 'defaults'],
     ['Restarts', String(c.restarts)],
@@ -141,18 +143,22 @@ export function PodPanel({ podKey, row, gone, cluster, now, onClose, onToast }: 
   const head = d ?? row
   const status = head ? { tone: head.tone, text: head.status, tip: head.statusTip } : null
   const metrics = cluster?.metrics === 'available'
+  const eventsHidden = hides(d, 'events')
+  const claimsHidden = hides(d, 'persistent volume claims')
+  // What the last owner is of, which only its kind says.
+  const ownersHidden = d?.hidden?.filter((k) => !['events', 'services', 'secrets', 'persistent volume claims'].includes(k)) ?? []
 
   const tabs = [
     { id: 'overview', label: 'Overview' },
     { id: 'containers', label: 'Containers', count: d?.containers.length },
     { id: 'environment', label: 'Environment', count: envCount },
     { id: 'volumes', label: 'Volumes', count: d?.volumes.length },
-    { id: 'events', label: 'Events', count: d?.events.length },
+    { id: 'events', label: 'Events', count: eventsHidden ? undefined : d?.events.length },
     { id: 'logs', label: 'Logs' },
     { id: 'yaml', label: 'YAML' },
   ]
 
-  const usageLine = d?.usage ? `${cores(d.usage.cpuMilli)} CPU · ${fMem(d.usage.memoryBytes)} memory in use` : metrics ? 'no reading from metrics-server' : (cluster?.metricsMessage ?? 'usage not available')
+  const usageLine = d?.usage ? `${vcpu(d.usage.cpuMilli, true)} · ${fMem(d.usage.memoryBytes)} memory in use` : metrics ? 'no reading from metrics-server' : (cluster?.metricsMessage ?? 'usage not available')
 
   return (
     <Drawer
@@ -228,6 +234,7 @@ export function PodPanel({ podKey, row, gone, cluster, now, onClose, onToast }: 
                 </a>
               </span>
             )}
+            {hides(d, 'services') && <span>{hiddenText('Services')}</span>}
             {d && d.services.length > 0 && (
               <span>
                 {nWord(d.services.length, 'Service', 'Services')}{' '}
@@ -267,7 +274,7 @@ export function PodPanel({ podKey, row, gone, cluster, now, onClose, onToast }: 
       )}
       {!d && !details.error && (
         <p data-peek-loading="" style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>
-          Loading…
+          <Loading>Loading…</Loading>
         </p>
       )}
       {d && tab === 'overview' && (
@@ -309,8 +316,8 @@ export function PodPanel({ podKey, row, gone, cluster, now, onClose, onToast }: 
                   ['QoS class', d.qos || '—'],
                   ['Priority', `${d.priority}${d.priorityClass ? ` (${d.priorityClass})` : ''}`],
                   ['Service account', d.serviceAccount || 'default'],
-                  ['Controlled by', d.owners.length ? d.owners.map((o) => `${o.kind}/${o.name}`).join(' → ') : 'nothing: a bare pod'],
-                  ['Helm release', d.release || '—'],
+                  ['Controlled by', d.owners.length ? d.owners.map((o) => `${o.kind}/${o.name}`).join(' → ') + (ownersHidden.length ? ` · ${hiddenText(ownersHidden.join(', '))}` : '') : 'nothing: a bare pod'],
+                  ['Helm release', d.release || (hides(d, 'secrets') ? hiddenText('Secrets') : '—')],
                   ['Restart policy', d.restartPolicy],
                   ['Host network', d.hostNetwork ? 'yes' : 'no'],
                   ['In use', usageLine],
@@ -381,7 +388,7 @@ export function PodPanel({ podKey, row, gone, cluster, now, onClose, onToast }: 
                 label="Resources per container"
                 template="minmax(190px, 1.6fr) 90px 90px 100px 100px"
                 minWidth={570}
-                cols={[{ label: 'Container' }, { label: 'CPU req', right: true }, { label: 'CPU limit', right: true }, { label: 'Mem req', right: true }, { label: 'Mem limit', right: true }]}
+                cols={[{ label: 'Container' }, { label: 'vCPU req', right: true }, { label: 'vCPU limit', right: true }, { label: 'Mem req', right: true }, { label: 'Mem limit', right: true }]}
               >
                 {d.containers.map((c) => (
                   <TR key={c.name}>
@@ -391,8 +398,8 @@ export function PodPanel({ podKey, row, gone, cluster, now, onClose, onToast }: 
                         {c.init && <span className="rk-tag">{c.sidecar ? 'sidecar' : 'init'}</span>}
                       </span>
                     </span>
-                    <span className="rk-r rk-num">{cores(c.requests.cpu)}</span>
-                    <span className="rk-r rk-num">{cores(c.limits.cpu)}</span>
+                    <span className="rk-r rk-num">{vcpu(c.requests.cpu)}</span>
+                    <span className="rk-r rk-num">{vcpu(c.limits.cpu)}</span>
                     <span className="rk-r rk-num">{c.requests.memory ? fMem(c.requests.memory) : '—'}</span>
                     <span className="rk-r rk-num">{c.limits.memory ? fMem(c.limits.memory) : '—'}</span>
                   </TR>
@@ -456,55 +463,59 @@ export function PodPanel({ podKey, row, gone, cluster, now, onClose, onToast }: 
               {c.env.length === 0 && c.envFrom.length === 0 ? (
                 <p style={{ margin: 0, padding: '0 16px 12px', fontSize: 12.5, color: 'var(--fg3)' }}>No environment variables set by the pod.</p>
               ) : (
-                <ScrollBox label={`Environment of ${c.name}`}>
-                  <Table label={`Environment of ${c.name}`} template="minmax(180px, 1fr) minmax(260px, 2fr)" minWidth={440} cols={[{ label: 'Name' }, { label: 'Value' }]}>
-                    {c.env.map((e) => (
-                      <TR key={e.name}>
-                        <span className="rk-mono" style={{ fontSize: 12 }}>
-                          {e.name}
-                        </span>
-                        <span>
-                          {e.source === 'Secret' ? (
-                            <span className="rk-chip" title="Taken from a Secret; 221B never shows Secret values (X-01)">
-                              from Secret <em>{e.from}</em> key <em>{e.key}</em>
-                              {e.optional ? ' (optional)' : ''}
-                            </span>
-                          ) : e.source === 'ConfigMap' ? (
-                            <span className="rk-chip">
-                              from ConfigMap <em>{e.from}</em> key <em>{e.key}</em>
-                              {e.optional ? ' (optional)' : ''}
-                            </span>
-                          ) : e.source === 'field' ? (
-                            <span className="rk-chip">
-                              field <em>{e.from}</em>
-                            </span>
-                          ) : e.source === 'resource' ? (
-                            <span className="rk-chip">
-                              resource <em>{e.from}</em>
-                            </span>
-                          ) : (
+                <Paged label={`Environment of ${c.name}`} rows={c.env} pageKeys={null} filters={c.name}>
+                  {(env) => (
+                    <ScrollBox label={`Environment of ${c.name}`}>
+                      <Table label={`Environment of ${c.name}`} template="minmax(180px, 1fr) minmax(260px, 2fr)" minWidth={440} cols={[{ label: 'Name' }, { label: 'Value' }]}>
+                        {env.map((e) => (
+                          <TR key={e.name}>
                             <span className="rk-mono" style={{ fontSize: 12 }}>
-                              {e.value ?? ''}
+                              {e.name}
                             </span>
-                          )}
-                        </span>
-                      </TR>
-                    ))}
-                    {c.envFrom.map((f, i) => (
-                      <TR key={'from' + i}>
-                        <span className="rk-mono" style={{ fontSize: 12, color: 'var(--fg3)' }}>
-                          {f.prefix ? f.prefix + '*' : 'every key'}
-                        </span>
-                        <span>
-                          <span className="rk-chip" title={f.source === 'Secret' ? 'Every key of the Secret becomes a variable; values are never shown' : 'Every key of the ConfigMap becomes a variable'}>
-                            all keys of {f.source} <em>{f.name}</em>
-                            {f.optional ? ' (optional)' : ''}
-                          </span>
-                        </span>
-                      </TR>
-                    ))}
-                  </Table>
-                </ScrollBox>
+                            <span>
+                              {e.source === 'Secret' ? (
+                                <span className="rk-chip" title="Taken from a Secret; 221B never shows Secret values (X-01)">
+                                  from Secret <em>{e.from}</em> key <em>{e.key}</em>
+                                  {e.optional ? ' (optional)' : ''}
+                                </span>
+                              ) : e.source === 'ConfigMap' ? (
+                                <span className="rk-chip">
+                                  from ConfigMap <em>{e.from}</em> key <em>{e.key}</em>
+                                  {e.optional ? ' (optional)' : ''}
+                                </span>
+                              ) : e.source === 'field' ? (
+                                <span className="rk-chip">
+                                  field <em>{e.from}</em>
+                                </span>
+                              ) : e.source === 'resource' ? (
+                                <span className="rk-chip">
+                                  resource <em>{e.from}</em>
+                                </span>
+                              ) : (
+                                <span className="rk-mono" style={{ fontSize: 12 }}>
+                                  {e.value ?? ''}
+                                </span>
+                              )}
+                            </span>
+                          </TR>
+                        ))}
+                        {c.envFrom.map((f, i) => (
+                          <TR key={'from' + i}>
+                            <span className="rk-mono" style={{ fontSize: 12, color: 'var(--fg3)' }}>
+                              {f.prefix ? f.prefix + '*' : 'every key'}
+                            </span>
+                            <span>
+                              <span className="rk-chip" title={f.source === 'Secret' ? 'Every key of the Secret becomes a variable; values are never shown' : 'Every key of the ConfigMap becomes a variable'}>
+                                all keys of {f.source} <em>{f.name}</em>
+                                {f.optional ? ' (optional)' : ''}
+                              </span>
+                            </span>
+                          </TR>
+                        ))}
+                      </Table>
+                    </ScrollBox>
+                  )}
+                </Paged>
               )}
             </Card>
           ))}
@@ -512,6 +523,7 @@ export function PodPanel({ podKey, row, gone, cluster, now, onClose, onToast }: 
       )}
       {d && tab === 'volumes' && (
         <>
+          {claimsHidden && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>{hiddenText('volume claims')}</p>}
           {d.volumes.length === 0 && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>No volumes.</p>}
           {d.volumes.map((v) => (
             <Card key={v.name} label={`Volume ${v.name}`}>
@@ -557,7 +569,7 @@ export function PodPanel({ podKey, row, gone, cluster, now, onClose, onToast }: 
           ))}
         </>
       )}
-      {d && tab === 'events' && <EventsTable events={d.events} now={now} />}
+      {d && tab === 'events' && <EventsTable events={d.events} now={now} hidden={eventsHidden} />}
       {d && tab === 'logs' && <PodLogs namespace={ns} name={name} containers={d.containers} gone={deleted} onToast={onToast} />}
       {tab === 'yaml' && !deleted && <YamlView kind="pods" namespace={ns} name={name} onToast={onToast} />}
       {tab === 'yaml' && deleted && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>The pod is gone, so there is no YAML to read.</p>}

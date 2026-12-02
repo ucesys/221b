@@ -12,6 +12,7 @@ import (
 	"github.com/ucesys/221b/server/internal/issues"
 	"github.com/ucesys/221b/server/internal/jobs"
 	"github.com/ucesys/221b/server/internal/lessons"
+	"github.com/ucesys/221b/server/internal/options"
 )
 
 // --- What a person does to a case (CF-01 to CF-04, CF-12) ---
@@ -929,7 +930,7 @@ func (s *Service) Exception(ctx context.Context, id string, in ExceptionInput, c
 		return View{}, fmt.Errorf("%w: %s has no key to except", ErrInvalid, caseID(n))
 	}
 	e, err := s.o.Lessons.AddException(ctx, lessons.NewException{Cluster: k.Cluster, Resource: k.Object, Check: k.Check, Title: v.Case.Title, Detail: v.Text,
-		Finding: v.Case.Finding, Run: v.Case.Run, Job: v.Case.Job, Reason: reason, Expires: until, Case: caseID(n)}, lessons.Person(c.Person))
+		Finding: v.Case.Finding, Run: v.Case.Run, Job: v.Case.Job, Reason: reason, Expires: until, Case: caseID(n)}, lessonsPerson(c.Person))
 	if err != nil {
 		if errors.Is(err, lessons.ErrInvalid) {
 			return View{}, fmt.Errorf("%w: %s", ErrInvalid, strings.TrimPrefix(err.Error(), lessons.ErrInvalid.Error()+": "))
@@ -946,7 +947,7 @@ func (s *Service) Exception(ctx context.Context, id string, in ExceptionInput, c
 		return nil
 	})
 	if err != nil {
-		_, _ = s.o.Lessons.RemoveException(ctx, e.ID, lessons.Person(c.Person))
+		_, _ = s.o.Lessons.RemoveException(ctx, e.ID, lessonsPerson(c.Person))
 		return View{}, err
 	}
 	until2 := "permanent"
@@ -985,10 +986,13 @@ func (s *Service) Reopen(ctx context.Context, id, reason string, c Caller) (View
 		ex = v.Case.Exception
 	}
 	p := c.issue().Person
+	back, from := 0, 0
 	r, err := s.apply(ctx, n, c.actor(), func(tx *issues.Tx, r *issues.Case) error {
 		if r.Status.Open() {
 			return fmt.Errorf("%w: %s is still open", issues.ErrInvalid, caseID(n))
 		}
+		// A merged case takes back the alerts its merge moved (casework#14).
+		back, from = tx.Unmerge(r)
 		issues.ReopenCase(r, tx.Now())
 		return tx.Note(r, p, "Reopened: "+reason, true)
 	})
@@ -996,13 +1000,18 @@ func (s *Service) Reopen(ctx context.Context, id, reason string, c Caller) (View
 		return View{}, err
 	}
 	if ex != "" {
-		if _, err := s.o.Lessons.RemoveException(ctx, ex, lessons.Person(c.Person)); err != nil && !errors.Is(err, lessons.ErrInvalid) {
+		if _, err := s.o.Lessons.RemoveException(ctx, ex, lessonsPerson(c.Person)); err != nil && !errors.Is(err, lessons.ErrInvalid) {
 			s.o.Logger.Warn("the exception of a reopened case could not be removed", "case", caseID(n), "exception", ex, "err", err)
 		}
 	}
 	what := "Reopened: " + reason
 	if ex != "" {
 		what += "; the exception " + ex + " is removed"
+	}
+	if back > 0 {
+		alerts := fmt.Sprintf("%d %s", back, plural(back, "alert", "alerts"))
+		what += fmt.Sprintf("; its %s moved back from %s", alerts, caseID(from))
+		s.note(ctx, from, Event{At: s.now(), What: fmt.Sprintf("%s was reopened: its %s moved back to it", caseID(n), alerts), By: c.actor()})
 	}
 	s.note(ctx, n, Event{At: s.now(), What: what, By: c.actor()})
 	s.tellBy(n, c, "reopened it, now "+shownStatus(r))
@@ -1074,7 +1083,7 @@ func (s *Service) Offer(ctx context.Context, id string, in issues.Offer, c Calle
 		if !c.Approve {
 			return View{}, fmt.Errorf("%w: only those who may approve proposed changes remove an exception", ErrDenied)
 		}
-		if _, err := s.o.Lessons.RemoveException(ctx, offer.Exception, lessons.Person(c.Person)); err != nil && !errors.Is(err, lessons.ErrInvalid) {
+		if _, err := s.o.Lessons.RemoveException(ctx, offer.Exception, lessonsPerson(c.Person)); err != nil && !errors.Is(err, lessons.ErrInvalid) {
 			return View{}, err
 		}
 		what = fmt.Sprintf("The exception %s of %s removed; this case stays open", offer.Exception, caseID(end))
@@ -1175,6 +1184,15 @@ func (s *Service) Analyze(ctx context.Context, id string, c Caller) (View, error
 	if s.o.Jobs == nil || !s.o.Jobs.On(ctx, jobs.KindCase, s.event(info, false)) {
 		return View{}, fmt.Errorf("%w: turn the case analysis job on in AIOps › Jobs (it must cover %s)", ErrOff, v.Cluster)
 	}
+	// Its agent must be able to answer now (jobs#11): a run asked of an
+	// agent that is off only fails after this has said it started.
+	if r, ok := s.o.Jobs.(interface {
+		AgentReady(ctx context.Context, id string) error
+	}); ok {
+		if err := r.AgentReady(ctx, jobs.KindCase); err != nil {
+			return View{}, fmt.Errorf("%w: %s", ErrOff, err.Error())
+		}
+	}
 	s.note(ctx, n, Event{At: s.now(), What: "Asked the case analysis job to analyze it again", By: c.actor()})
 	s.record(audit.Event{Action: ActionAnalyze, Who: who(c.Person), Cluster: v.Cluster, Target: caseID(n), From: c.From, Outcome: audit.OutcomeOK, Detail: fmt.Sprintf("case %s: its analysis started again", caseID(n))})
 	s.startAnalysis(ctx, n, c.actor())
@@ -1221,12 +1239,11 @@ func (s *Service) SaveSLA(ctx context.Context, targets map[string]issues.Target,
 	if !c.Admin {
 		return nil, fmt.Errorf("%w: only a SuperAdmin sets the SLA", ErrDenied)
 	}
-	set, err := s.o.Issues.Settings(ctx)
-	if err != nil {
-		return nil, err
-	}
-	set.Targets = targets
-	out, err := s.o.Issues.SaveSettings(ctx, c.issue(), set)
+	// The targets alone, of the settings as they are.
+	out, err := s.o.Issues.EditSettings(ctx, c.issue(), func(set issues.Settings) (issues.Settings, error) {
+		set.Targets = targets
+		return set, nil
+	})
 	if err != nil {
 		return nil, s.fromIssues(err)
 	}
@@ -1248,16 +1265,31 @@ func (s *Service) Settings(ctx context.Context) (Settings, error) {
 
 // SaveSettings changes Administration › AI › Cases; a SuperAdmin's.
 func (s *Service) SaveSettings(ctx context.Context, in Settings, c Caller) (Settings, error) {
+	return s.editSettings(ctx, c, func(Settings) (Settings, error) { return in, nil })
+}
+
+// SaveOptions saves them as All options and a restore do (owner-41).
+func (s *Service) SaveOptions(ctx context.Context, by options.Author, e options.Edit) error {
+	c := Caller{Person: Person{Subject: by.Subject, Email: by.Email, Name: by.Name, From: by.From}, Admin: by.SuperAdmin}
+	_, err := s.editSettings(ctx, c, func(cur Settings) (Settings, error) { return options.Patch(OptionGroup, cur, e) })
+	return err
+}
+
+// editSettings is the one way they are saved: what change makes of them.
+func (s *Service) editSettings(ctx context.Context, c Caller, change func(Settings) (Settings, error)) (Settings, error) {
 	if !c.Admin {
 		return Settings{}, fmt.Errorf("%w: only a SuperAdmin changes Administration › AI › Cases", ErrDenied)
 	}
-	in.DuplicatesOfAgentCases = 0
-	if err := in.Validate(); err != nil {
-		return Settings{}, err
-	}
-	var before Settings
-	err := s.updateRecord(ctx, func(rec *record) error {
+	var before, in Settings
+	err := s.updateRecord(ctx, func(rec *record) (err error) {
 		before = rec.Settings
+		if in, err = change(before); err != nil {
+			return err
+		}
+		in.DuplicatesOfAgentCases = 0
+		if err := in.Validate(); err != nil {
+			return err
+		}
 		// Settings sent without the safety net's minutes keep them (CF-78).
 		if in.CriticalAlertMinutes == nil {
 			in.CriticalAlertMinutes = before.CriticalAlertMinutes
@@ -1303,4 +1335,9 @@ func bracketed(s string) string {
 		return ""
 	}
 	return " (" + s + ")"
+}
+
+// lessonsPerson is who does something, as the lessons name them.
+func lessonsPerson(p jobs.Person) lessons.Person {
+	return lessons.Person{Subject: p.Subject, Email: p.Email, Name: p.Name, From: p.From}
 }

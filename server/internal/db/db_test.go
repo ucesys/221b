@@ -116,14 +116,12 @@ func TestMigrate(t *testing.T) {
 		WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name NOT IN ('schema_migrations', 'imports')`).Scan(&tables); err != nil {
 		t.Fatal(err)
 	}
-	// The model's 73, 3 that hold what a script version's document kept in
-	// lists (step 0016), and the script versions a variable change touches
-	// (step 0018), who had approved a run's version (step 0019), and what
-	// a run request's values mean for its script (step 0020), and a
-	// provider's headers (step 0022), and the notes, parts, planned cases,
-	// checks and recordings of the agents' instructions and tests (step 0023).
-	if tables != 134 {
-		t.Errorf("the schema has %d tables; the data model has 134", tables)
+	// The tables docs/data-model.md lists, which TestTheDataModelIsTheSchema
+	// holds to the schema table by table: here only their number, which
+	// the page says too (db-cut-9: this comment named the 73 of step 0013
+	// and the few added up to 0023, long since outgrown).
+	if tables != 138 {
+		t.Errorf("the schema has %d tables; the data model has 138", tables)
 	}
 	// No bare "id" column anywhere, and every uuid or text key column that
 	// is a table's whole key ends in _id, scope or path.
@@ -280,15 +278,18 @@ func TestClaimOnce(t *testing.T) {
 // when it is rolled back; and a replica looks anyway every Poll.
 func TestNotifyAndPoll(t *testing.T) {
 	cfg := dbtest.Config(t)
-	a, b := dbtest.OpenConfig(t, cfg), dbtest.OpenConfig(t, cfg)
+	// The listener polls once an hour here, so what it hears is the notice
+	// and nothing else (db-cut-11: with the 200 ms of the tests' config, a
+	// poll answered for a notice lost or one delivered that was rolled
+	// back).
+	quiet := cfg
+	quiet.Poll = time.Hour
+	a, b := dbtest.OpenConfig(t, cfg), dbtest.OpenConfig(t, quiet)
 	ctx, cancel := context.WithCancel(ctxT(t))
 	defer cancel()
 	heard := make(chan struct{}, 64)
-	var others atomic.Int64
 	b.Subscribe("settings", func() { heard <- struct{}{} })
-	b.Subscribe("hosts", func() { others.Add(1) })
 	go b.Listen(ctx)
-	// The first call is the listener starting; then polls, every 200 ms.
 	wait := func(what string) {
 		t.Helper()
 		select {
@@ -297,35 +298,35 @@ func TestNotifyAndPoll(t *testing.T) {
 			t.Fatalf("nothing heard: %s", what)
 		}
 	}
+	// The first call is the listener starting.
 	wait("the listener starting")
-	wait("a poll")
-	drain := func() {
-		for {
-			select {
-			case <-heard:
-			default:
-				return
-			}
-		}
-	}
-	// A rolled back notice is not delivered: count what arrives in less
-	// than one poll.
+	// A rolled back notice is not delivered.
 	_ = a.Tx(ctx, func(tx pgx.Tx) error {
 		_ = a.Notify(ctx, tx, "settings")
 		return errors.New("rolled back")
 	})
-	wait("the next poll")
-	drain()
-	start := time.Now()
+	select {
+	case <-heard:
+		t.Fatal("a notice of a transaction rolled back was delivered")
+	case <-time.After(500 * time.Millisecond):
+	}
+	// A committed one is, with no poll to stand in for it.
 	if err := a.Tx(ctx, func(tx pgx.Tx) error { return a.Notify(ctx, tx, "settings") }); err != nil {
 		t.Fatal(err)
 	}
 	wait("a committed notice")
-	if took := time.Since(start); took > 150*time.Millisecond {
-		t.Logf("the notice took %s; it may have been a poll", took)
+	// And a lost notice is made up for by the poll: every topic is looked
+	// at every Poll.
+	var others atomic.Int64
+	c := dbtest.OpenConfig(t, cfg)
+	c.Subscribe("hosts", func() { others.Add(1) })
+	go c.Listen(ctx)
+	deadline := time.Now().Add(5 * time.Second)
+	for others.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
 	}
-	if others.Load() == 0 {
-		t.Error("the other topic was never polled")
+	if others.Load() < 2 {
+		t.Errorf("a topic nobody announced was looked at %d times in 5 s of 200 ms polls", others.Load())
 	}
 }
 
@@ -400,8 +401,7 @@ func TestScopes(t *testing.T) {
 }
 
 // A service's singleton document is a scope behind the kv.Backend it
-// already uses: conditional on the version read, first save included, and
-// copied from the old backend once.
+// already uses: conditional on the version read, first save included.
 func TestScopeKV(t *testing.T) {
 	d := dbtest.Open(t)
 	ctx := ctxT(t)
@@ -429,90 +429,14 @@ func TestScopeKV(t *testing.T) {
 	if b, _, err := s.LoadKey(ctx, "setup.json"); err != nil || !strings.Contains(string(b), `"c"`) {
 		t.Fatalf("read back %s: %v", b, err)
 	}
-	old := &kv.Memory{}
-	if _, err := old.SaveKey(ctx, "cases-mail.json", []byte(`{"host":"smtp.corp.example"}`), ""); err != nil {
+	if _, err := s.SaveKey(ctx, "cases-mail.json", []byte(`{"host":"smtp.corp.example"}`), ""); err != nil {
 		t.Fatal(err)
-	}
-	if _, err := old.SaveKey(ctx, "setup.json", []byte(`{"dismissed":["old"]}`), ""); err != nil {
-		t.Fatal(err)
-	}
-	copied, err := s.Import(ctx, old, "test")
-	if err != nil || len(copied) != 2 {
-		t.Fatalf("copied %v: %v", copied, err)
-	}
-	if b, _, _ := s.LoadKey(ctx, "cases-mail.json"); !strings.Contains(string(b), "smtp.corp.example") {
-		t.Fatalf("the copy holds %s", b)
-	}
-	if copied, err := s.Import(ctx, old, "test"); err != nil || len(copied) != 0 {
-		t.Fatalf("copied %v the second time: %v", copied, err)
 	}
 	if err := s.DeleteKey(ctx, "cases-mail.json"); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := s.LoadKey(ctx, "cases-mail.json"); !errors.Is(err, kv.ErrNotFound) {
 		t.Fatalf("after deleting: %v", err)
-	}
-}
-
-// A record set that only grows is copied from where the last copy stopped:
-// the first copy takes everything, a later one what is newer, and a copy
-// written down before the newest time was kept counts from when it was made.
-func TestImportNewer(t *testing.T) {
-	d := dbtest.Open(t)
-	ctx := ctxT(t)
-	base := time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
-	kept := []time.Time{base, base.Add(time.Second)}
-	run := func(id string) (int, time.Time) {
-		t.Helper()
-		var got time.Time
-		n, err := d.ImportNewer(ctx, id, "test", func(_ context.Context, _ pgx.Tx, since time.Time) (int, time.Time, error) {
-			got = since
-			n, newest := 0, time.Time{}
-			for _, at := range kept {
-				if at.After(newest) {
-					newest = at
-				}
-				if db.After(at, since) {
-					n++
-				}
-			}
-			return n, newest, nil
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return n, got
-	}
-	if n, since := run("log"); n != 2 || !since.IsZero() {
-		t.Fatalf("the first copy took %d since %v", n, since)
-	}
-	if n, since := run("log"); n != 0 || !since.Equal(kept[1]) {
-		t.Fatalf("the second copy took %d since %v", n, since)
-	}
-	// Less than a microsecond after the newest is the newest, as the
-	// database keeps it; a second later is new.
-	kept = append(kept, kept[1].Add(300*time.Nanosecond), base.Add(2*time.Second))
-	if n, _ := run("log"); n != 1 {
-		t.Fatalf("the copy after a rollback took %d", n)
-	}
-	if n, _ := run("log"); n != 0 {
-		t.Fatalf("the copy after that took %d", n)
-	}
-	var count int
-	var newest time.Time
-	if err := d.Pool().QueryRow(ctx, "SELECT record_count, newest_at FROM imports WHERE import_id = 'log'").Scan(&count, &newest); err != nil || count != 3 || !newest.Equal(base.Add(2*time.Second)) {
-		t.Fatalf("written down: %d records, the newest %v: %v", count, newest, err)
-	}
-	// A copy of nothing, or one from before the newest time was written
-	// down: what is later than the copy itself is new.
-	if _, err := d.Pool().Exec(ctx, "INSERT INTO imports (import_id, source, imported_at) VALUES ('old', 'test', $1)", base.Add(1500*time.Millisecond)); err != nil {
-		t.Fatal(err)
-	}
-	if n, since := run("old"); n != 1 || !since.Equal(base.Add(1500*time.Millisecond)) {
-		t.Fatalf("after an older copy: %d since %v", n, since)
-	}
-	if n, _ := run("old"); n != 0 {
-		t.Fatalf("after an older copy, the second time: %d", n)
 	}
 }
 
@@ -619,8 +543,7 @@ func TestPlaces(t *testing.T) {
 
 // A set of documents is at one version: a read of any key gives the set's
 // version, kept or not; a save of one moves it for all, so a save over
-// what was read of another before it is refused; the documents another
-// backend kept are copied once, together.
+// what was read of another before it is refused.
 func TestDocSet(t *testing.T) {
 	d := dbtest.Open(t)
 	ctx := ctxT(t)
@@ -676,19 +599,5 @@ func TestDocSet(t *testing.T) {
 	}
 	if _, v, err := set.LoadKey(ctx, "a.json"); !errors.Is(err, kv.ErrNotFound) || v == v2 {
 		t.Fatalf("after a key is removed: version %q, %v", v, err)
-	}
-	// What a ConfigMap held is copied once, every key in one transaction.
-	cm := &kv.Memory{}
-	_, _ = cm.SaveKey(ctx, "a.json", []byte(`{"n":7}`), "")
-	_, _ = cm.SaveKey(ctx, "b.json", []byte(`{"n":8}`), "")
-	fresh := &db.DocSet{DB: dbtest.Open(t), Name: "pair", Members: set.Members}
-	if copied, err := fresh.Import(ctx, cm, "test"); err != nil || fmt.Sprint(copied) != "[a.json b.json]" {
-		t.Fatalf("copy: %v %v", copied, err)
-	}
-	if copied, err := fresh.Import(ctx, cm, "test"); err != nil || len(copied) != 0 {
-		t.Fatalf("second copy: %v %v", copied, err)
-	}
-	if b, v, err := fresh.LoadKey(ctx, "b.json"); err != nil || string(b) != `{"n":8}` || v == "0" {
-		t.Fatalf("copied: %s at %q, %v", b, v, err)
 	}
 }

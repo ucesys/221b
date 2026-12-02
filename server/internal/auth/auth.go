@@ -94,9 +94,15 @@ type Config struct {
 	Directory Directory
 	// SyncInterval is how often the directory's groups are read again.
 	SyncInterval time.Duration
+	// SyncTimeout is how long one sync may take, as it stands now
+	// (owner-39, SyncTimeoutOption); nil is the default.
+	SyncTimeout func(ctx context.Context) time.Duration
 	// AccessTTL is how long a person's groups stand before the directory is
 	// asked again (RB-23).
 	AccessTTL time.Duration
+	// Automation says Automation is part of this console, which the
+	// browser is told (Me.Automation).
+	Automation bool
 	// ProxyWatch notices a proxy that is not trusted (SEC-30); nil makes
 	// one that logs here.
 	ProxyWatch *ProxyWatch
@@ -1165,6 +1171,9 @@ type Me struct {
 	// a forwarding header without being listed under auth.trustedProxies
 	// (SEC-30).
 	UntrustedProxy string `json:"untrustedProxy,omitempty"`
+	// Automation, for a SuperAdmin, says Automation is part of this
+	// console: its run profiles are a page of Administration (owner-56).
+	Automation bool `json:"automation,omitempty"`
 	// Version is the console's version (the chart's) and Build the short
 	// commit of a build that is not a release, for the account menu's last
 	// line (RB-58). Given to people signed in only: never with sign-in
@@ -1191,6 +1200,7 @@ func (s *Service) me(w http.ResponseWriter, r *http.Request) {
 	}
 	if sess.Admin {
 		me.UntrustedProxy = s.cfg.ProxyWatch.Peer()
+		me.Automation = s.cfg.Automation
 	}
 	if s.cfg.Mode != ModeNone {
 		me.Version, me.Build = version.Console(), version.Build()

@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -57,6 +58,13 @@ func multiSetup(t *testing.T, who string) (*httptest.Server, *http.Client, *clus
 	return srv, c, m, out
 }
 
+// testHash is the test users' password, hashed once: it takes seconds
+// under the race detector, and each of hundreds of set-ups needs it.
+var testHash = sync.OnceValue(func() string {
+	hash, _ := auth.HashPassword("correct horse battery staple")
+	return hash
+})
+
 // multiSetupWith is multiSetup with the fake authorizer refusing some
 // "resource/namespace" pairs to every person (P3-02).
 func multiSetupWith(t *testing.T, who string, deny map[string]bool, mods ...func(*Options)) (*httptest.Server, *http.Client, *clusters.Manager, *lockedBuffer, *source, *live.Store) {
@@ -87,7 +95,7 @@ func multiSetupWith(t *testing.T, who string, deny map[string]bool, mods ...func
 	// The audit log is written from the requests' goroutines and those
 	// they start, while the tests read it: a buffer with a lock.
 	var auditOut lockedBuffer
-	hash, _ := auth.HashPassword("correct horse battery staple")
+	hash := testHash()
 	svc, err := auth.New(auth.Config{
 		Mode: auth.ModeLocal,
 		Local: []auth.LocalUser{
@@ -448,6 +456,45 @@ func TestPeopleSeeWhatKubernetesAllows(t *testing.T) {
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("no fresh snapshot after the access changed: last %s %.200s", ev, data)
+		}
+	}
+}
+
+// A page takes a snapshot for all the person may see, unless it has heard
+// that Kubernetes could not be asked: so that comes first (check-28).
+func TestAStreamSaysFirstThatKubernetesCouldNotBeAsked(t *testing.T) {
+	srv, viewer, _, _, src, _ := multiSetupWith(t, "viewer@corp.example", nil)
+	src.away.Store(true)
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/events?views=pods", nil)
+	req.Header.Set("Accept-Encoding", "identity")
+	resp, err := viewer.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	br := bufio.NewReader(resp.Body)
+	if ev, data := readEvent(t, br); ev != "access" || !strings.Contains(data, "the API server is away") {
+		t.Fatalf("first event: %s %.200s", ev, data)
+	}
+	if ev, data := readEvent(t, br); ev != "snapshot" || strings.Contains(data, `"name":"shop"`) {
+		t.Fatalf("second event: %s %.300s", ev, data)
+	}
+	// Asked again, it says so, and the rows follow.
+	src.away.Store(false)
+	deadline := time.Now().Add(15 * time.Second)
+	for said := false; ; {
+		ev, data := readEvent(t, br)
+		switch {
+		case ev == "access":
+			said = data == `{"error":""}`
+		case ev == "snapshot" && strings.Contains(data, `"name":"shop"`):
+			if !said {
+				t.Fatal("the rows came before it was said that Kubernetes can be asked")
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no rows once Kubernetes could be asked: last %s %.200s", ev, data)
 		}
 	}
 }

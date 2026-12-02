@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { alertBannersShown, alertKeyOf, alertReason, badgeOf, bannersOf, byNode, contextOf, sectionsOf, sevLabel, tabTone, tilesOf } from './alerts'
+import { alertBannersShown, alertKeyOf, alertReason, badgeOf, badgeOfCount, bannersOf, byNode, contextOf, countOf, sectionsOf, sevLabel, tabTone, tilesOf } from './alerts'
 import type { AlertRow } from '../api/types'
 
 const now = Date.parse('2026-10-14T12:00:00Z')
@@ -95,6 +95,16 @@ describe('alerts', () => {
     expect(badgeOf(rows)).toEqual({ count: 4, tone: 'err' })
     expect(badgeOf([oom])).toEqual({ count: 0, tone: 'muted' })
     expect(badgeOf([pending])).toEqual({ count: 1, tone: 'warn' })
+    // web-lib-cut-17: a Lost claim is an error, red as its banner is; acknowledged, it is not.
+    const lost = { ...pending, key: 'pvc:web/data', kind: 'pvc', severity: 'error', name: 'data', status: 'Lost' } as AlertRow
+    expect(badgeOf([lost])).toEqual({ count: 1, tone: 'err' })
+    expect(badgeOf([{ ...lost, ack: { by: 'ann', at: ago(1) } } as AlertRow])).toEqual({ count: 1, tone: 'warn' })
+    // Their count alone says the same (check-29), as the server counts it (TestTheAlertsCountFollowsAcknowledgements).
+    for (const some of [rows, [], [oom], [pending], [lost], [{ ...lost, ack: { by: 'ann', at: ago(1) } } as AlertRow]]) {
+      expect(badgeOfCount(countOf(some))).toEqual({ ...badgeOf(some), name: tabTone(some) })
+    }
+    expect(countOf(rows)).toEqual({ count: 4, failing: true })
+    expect(countOf([pending])).toEqual({ count: 1, failing: false })
   })
 
   it('puts each pod under the node it runs on, the most pressing group first', () => {

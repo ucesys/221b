@@ -57,6 +57,11 @@ export interface KnowledgeSource {
   excluded?: Exclusion[]
   /** The web items of Added in Mycroft this web site was made from at the upgrade. */
   migratedFrom?: string[]
+  /** Its trust ('' or none: its kind's) and what it is about (KN-56, KN-57), as the server keeps them: lower case, the version major.minor. */
+  trust?: '' | TrustLevel
+  product?: string
+  productVersion?: string
+  followsClusterVersions?: boolean
   added?: string
   addedBy?: string
   /** The credential of Administration › Credentials it signs in with, by id (0.12.1, CR-11); none when absent, or a bucket's pod identity. */
@@ -431,7 +436,7 @@ const enc = encodeURIComponent
 
 export const fetchKnowledge = () => call<KnowledgeView>(base + 'settings')
 export const saveStaleDays = (staleDays: number) => call<KnowledgeView>(base + 'settings', { method: 'PUT', body: JSON.stringify({ staleDays }) })
-/** Sets a source's trust and what it is about (KN-56, KN-57). */
+/** Sets a source's trust and what it is about (KN-56, KN-57); the source comes back with them as kept (web-api#14). */
 export const saveSourceIndex = (id: string, s: SourceIndexSettings) => call<KnowledgeSource>(base + 'sources/' + enc(id) + '/index', { method: 'PUT', body: JSON.stringify(s) })
 /** Chooses the embedding model of the search, or none (KN-55). */
 export const saveEmbeddings = (e: EmbeddingSettings) => call<KnowledgeView>(base + 'embeddings', { method: 'PUT', body: JSON.stringify(e) })
@@ -867,17 +872,49 @@ export interface ItemDetail {
   pages: PageBrief[]
   /** Whether the wiki records which pages drew on the item. */
   provenance: boolean
+  /** The last page asked of Mycroft from it since the console started: being written, or how it ended (web-api-out-3). */
+  pageRequest?: PageRequestResult
 }
 
 export const fetchItemDetail = (source: string, id: string) => call<ItemDetail>(base + 'items/detail?source=' + enc(source) + '&id=' + enc(id))
-/** What asking Mycroft for a page from an item did (KN-59). */
+/** A page asked of Mycroft from an item (KN-59): being written, then done, with the run that waits for review if any, or failed, saying why (web-api-out-3). */
 export interface PageRequestResult {
+  source: string
+  id: string
+  title?: string
+  state: 'writing' | 'done' | 'failed'
+  started: string
+  finished?: string
   run?: string
   pages: number
   text: string
 }
-/** Has Mycroft write the wiki's pages from one item, whatever its source's trust (KN-59): they wait for review. */
+/**
+ * Has Mycroft write the wiki's pages from one item, whatever its source's trust (KN-59): they wait for review. It answers at once (202), Mycroft
+ * drafting in the background; asked again while it writes, it answers the request under way (web-api-out-3).
+ */
 export const writePage = (source: string, id: string) => call<PageRequestResult>(base + 'items/page', post({ source, id }))
+/** How the page asked of Mycroft from an item goes (web-api-out-3); 404 when the console that leads knows of none. */
+export const fetchPageRequest = (source: string, id: string) => call<PageRequestResult>(base + 'items/page?source=' + enc(source) + '&id=' + enc(id), {}, true)
+
+/** A failed page request, as AIOps › Inbox lists it (owner-38): which item, why, who asked and when. */
+export interface FailedPage {
+  id: string
+  source: string
+  sourceName: string
+  item: string
+  title: string
+  by: string
+  at: string
+  failed: string
+  /** One of the console's own sentences, never an error's text. */
+  why: string
+  mine: boolean
+}
+/** The failed page requests (owner-38): an Admin's or a SuperAdmin's, who may ask again. */
+export const fetchFailedPages = () => call<{ failed: FailedPage[] }>(base + 'items/page/failed', {}, true)
+/** Takes one off the Inbox, for everyone. */
+export const dismissFailedPage = (id: string) => call<{ dismissed: boolean }>(base + 'items/page/failed/' + enc(id) + '/dismiss', post({}))
 
 export interface ExcludeResult {
   exclusion: Exclusion

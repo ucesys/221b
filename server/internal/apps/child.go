@@ -36,6 +36,7 @@ const renderChildEnv = "RENDER_221B_CHART"
 const (
 	childFailed    = 1
 	childOverLimit = 3
+	childElsewhere = 4
 )
 
 // renderTimeout is how long a caller waits for one render.
@@ -67,6 +68,9 @@ type ReleaseOptions struct {
 	Previous map[string]any
 	// HideSecret leaves Secret objects out of the manifest.
 	HideSecret bool
+	// Alone renders nothing (Elsewhere) when the chart or a subchart, one
+	// that is off too, names a schema outside it (owner-30).
+	Alone bool
 }
 
 // renderRequest is what the child reads.
@@ -179,6 +183,8 @@ func renderOutside(ctx context.Context, ch *chart.Chart, vals map[string]any, o 
 			return Rendered{}, errors.New(msg)
 		case childOverLimit:
 			return Rendered{}, fmt.Errorf("%w: %s", ErrRenderLimit, msg)
+		case childElsewhere:
+			return Rendered{}, Elsewhere{Address: msg}
 		}
 		// Killed for its CPU time, or the runtime gave up for want of
 		// memory.
@@ -214,6 +220,11 @@ func RenderChartMain(in io.Reader, out io.Writer) int {
 		return childFailed
 	}
 	r, err := renderHere(context.Background(), req.Chart.chart(), req.Values, req.Opts)
+	var e Elsewhere
+	if errors.As(err, &e) {
+		fmt.Fprint(out, e.Address)
+		return childElsewhere
+	}
 	if errors.Is(err, ErrRenderLimit) {
 		fmt.Fprint(out, strings.TrimPrefix(err.Error(), ErrRenderLimit.Error()+": "))
 		return childOverLimit

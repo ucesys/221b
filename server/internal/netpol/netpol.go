@@ -50,7 +50,15 @@ func selector(s *metav1.LabelSelector) labels.Selector {
 // podSelector matches (an empty one matches every pod). Pods on the host's
 // network are never isolated.
 func Selects(p *networkingv1.NetworkPolicy, pod *corev1.Pod) bool {
-	return pod.Namespace == p.Namespace && !pod.Spec.HostNetwork && selector(&p.Spec.PodSelector).Matches(labels.Set(pod.Labels))
+	return Selector(p)(pod)
+}
+
+// Selector is Selects for many pods, with the policy's selector read once.
+func Selector(p *networkingv1.NetworkPolicy) func(*corev1.Pod) bool {
+	sel := selector(&p.Spec.PodSelector)
+	return func(pod *corev1.Pod) bool {
+		return pod.Namespace == p.Namespace && !pod.Spec.HostNetwork && sel.Matches(labels.Set(pod.Labels))
+	}
 }
 
 // Endpoint is one end of a connection.

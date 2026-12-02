@@ -3,8 +3,8 @@
 import { renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runSharedUI, type Conversation } from '../api/sherlock'
-import { setRouteForTests } from './router'
-import { setAnswering, WINDOW_ID } from './uiControl'
+import { navigate, setRouteForTests } from './router'
+import { runRequest, setAnswering, WINDOW_ID } from './uiControl'
 import { useSharedAnswering, useUIControl } from './uiWindow'
 
 const scope = '/api/v1/aiops/cases/12/sherlock'
@@ -63,6 +63,32 @@ describe('view actions from a shared conversation (SR-19)', () => {
     other.unmount()
     runSharedUI({ id: 'o1', window: WINDOW_ID, answer: 7, action: 'view_open', input: { tab: 'pods' }, hold: true }, 'local', reply)
     await vi.waitFor(() => expect(reply).toHaveBeenCalledWith('o1', { applied: false, held: true }))
+    main.unmount()
+  })
+})
+
+describe('a new conversation on a cluster (web-lib-cut-3)', () => {
+  afterEach(() => {
+    setAnswering('local', null)
+    window.location.hash = ''
+  })
+
+  const own = (id: string, busy: boolean): Conversation => ({ ...conv(busy), id })
+
+  it("does not take the old conversation's answer records for its own", async () => {
+    window.location.hash = '#/nodes'
+    setRouteForTests('#/nodes')
+    await new Promise((r) => setTimeout(r, 20))
+    const ask = { id: 'o1', window: WINDOW_ID, answer: 2, action: 'view_open', input: { tab: 'pods' } }
+    const main = renderHook(({ c }) => useUIControl('local', c), { initialProps: { c: own('c1', true) } })
+    expect((await runRequest(ask, 'local')).applied).toBe(true)
+    // The person moves during that answer: its next changes are dropped.
+    navigate('#/alerts', true)
+    expect(await runRequest(ask, 'local')).toMatchObject({ applied: false, dropped: true })
+    main.rerender({ c: own('c1', false) })
+    // The console restarts: a new conversation, whose answer is number 2 again.
+    main.rerender({ c: own('c2', true) })
+    expect(await runRequest({ ...ask, id: 'o2' }, 'local')).toMatchObject({ applied: true })
     main.unmount()
   })
 })

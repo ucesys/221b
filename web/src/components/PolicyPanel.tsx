@@ -1,14 +1,22 @@
 import { useState, type ReactNode } from 'react'
+import { useDetails } from '../api/details'
+import type { NetPolRow, PDBRow, PolicyNSRow } from '../api/types'
 import { fmtAge, fmtTs, nWord } from '../lib/format'
-import { shortReasons, type PolicyModel } from '../lib/policies'
+import { hiddenText, hides } from '../lib/hidden'
+import { type PolicyModel } from '../lib/policies'
 import { objectLink } from '../lib/peek'
-import { href } from '../lib/router'
+import { apiPath, href } from '../lib/router'
+import { usePagedRows } from '../lib/usePager'
 import { Card, Drawer, Facts } from './Drawer'
 import { WarnIcon } from './Icons'
+import { Loading } from './Loading'
+import { PagedFoot } from './Paged'
 import { YamlView } from './YamlView'
 
 interface Props {
   keyOf: string
+  /** Kubernetes could not be asked what the person may see (useView). */
+  unasked?: boolean
   m: PolicyModel
   now: number
   onClose: () => void
@@ -16,10 +24,11 @@ interface Props {
 }
 
 function List({ items, empty }: { items: { main: string; sub?: string; tone?: string; status?: string; link?: { href: string; 'data-peek'?: string } }[]; empty: string }) {
+  const list = usePagedRows(items, { pageKeys: null })
   if (!items.length) return <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>{empty}</p>
   return (
     <div>
-      {items.map((it) => (
+      {list.rows.map((it) => (
         <div key={it.main} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '8px 0', borderTop: '1px solid var(--line)' }} data-testid="panel-item">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, flex: '1 1 auto' }}>
             <span className="rk-mono" style={{ fontSize: 12.5, overflowWrap: 'anywhere' }}>
@@ -40,17 +49,32 @@ function List({ items, empty }: { items: { main: string; sub?: string; tone?: st
           )}
         </div>
       ))}
+      <PagedFoot label="Objects" list={list} inside />
     </div>
   )
 }
 
 /** The drawer of a policy object (P4-04 to P4-06): what it says, what it applies to, and its YAML. */
-export function PolicyPanel({ keyOf, m, now, onClose, onToast }: Props) {
+export function PolicyPanel({ keyOf, m, unasked = false, now, onClose, onToast }: Props) {
   const [tab, setTab] = useState<'overview' | 'yaml'>('overview')
   const i = keyOf.indexOf(':')
   const prefix = keyOf.slice(0, i)
   const rest = keyOf.slice(i + 1)
   const [ns = '', name = ''] = rest.includes('/') ? rest.split('/') : ['', rest]
+  // The names of its row, which the page does not have (check-29).
+  const brief = prefix === 'np' ? m.netpols.find((x) => x.key === keyOf) : prefix === 'pdb' ? m.pdbs.find((x) => x.key === keyOf) : prefix === 'ns' ? m.namespaces.find((x) => x.key === keyOf) : undefined
+  const path = prefix === 'ns' ? `policies/ns/${encodeURIComponent(rest)}` : `policies/${prefix}/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`
+  const details = useDetails<NetPolRow | PDBRow | PolicyNSRow>(brief ? apiPath(path) : null, `${brief?.names ?? ''} ${brief?.hidden?.join() ?? ''}`)
+  const whole = details.data?.key === keyOf ? details.data : null
+  const reading = whole ? null : details.error ? (
+    <p className="rk-callout" data-tone="warn" style={{ margin: 0, fontSize: 12.5 }}>
+      {details.error}
+    </p>
+  ) : (
+    <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>
+      <Loading>Loading…</Loading>
+    </p>
+  )
   let kind = ''
   let yaml: { kind: string; namespace?: string; name: string } | null = null
   let title = name
@@ -65,10 +89,11 @@ export function PolicyPanel({ keyOf, m, now, onClose, onToast }: Props) {
     const r = m.netpols.find((x) => x.key === keyOf)
     gone = !r
     if (r) {
+      const d = whole as NetPolRow | null
       facts = (
         <span className="rk-pill" data-tone="ok">
           <span className="rk-dot" />
-          {nWord(r.pods.length, 'pod selected', 'pods selected')}
+          {hides(r, 'pods') ? 'pods hidden' : nWord(r.pods, 'pod selected', 'pods selected')}
         </span>
       )
       body = (
@@ -84,7 +109,8 @@ export function PolicyPanel({ keyOf, m, now, onClose, onToast }: Props) {
             />
           </Card>
           <Card title="Pods it selects">
-            <List items={r.pods.map((p) => ({ main: p, link: objectLink('pods', [], { open: `${r.namespace}/${p}` }) }))} empty="No running pod has these labels." />
+            {reading}
+            {d && <List items={d.pods.map((p) => ({ main: p, link: objectLink('pods', [], { open: `${r.namespace}/${p}` }) }))} empty={hides(d, 'pods') ? hiddenText('pods') : 'No running pod has these labels.'} />}
           </Card>
         </>
       )
@@ -101,14 +127,15 @@ export function PolicyPanel({ keyOf, m, now, onClose, onToast }: Props) {
           {nWord(r.disruptionsAllowed, 'disruption allowed', 'disruptions allowed')}
         </span>
       )
-      const nodes = [...new Set(r.pods.map((p) => p.node).filter(Boolean))]
+      const d = whole as PDBRow | null
+      const nodes = [...new Set((d?.pods ?? []).map((p) => p.node).filter(Boolean))]
       body = (
         <>
-          {r.overlap.length > 0 && (
+          {d && d.overlap.length > 0 && (
             <div className="rk-callout" data-tone="warn">
               <WarnIcon />
               <span style={{ fontSize: 12.5 }}>
-                {nWord(r.overlap.length, 'pod has', 'pods have')} another budget too, so the eviction API refuses {r.overlap.length === 1 ? 'it' : 'them'}: {r.overlap.join(', ')}.
+                {nWord(d.overlap.length, 'pod has', 'pods have')} another budget too, so the eviction API refuses {d.overlap.length === 1 ? 'it' : 'them'}: {d.overlap.join(', ')}.
               </span>
             </div>
           )}
@@ -127,10 +154,13 @@ export function PolicyPanel({ keyOf, m, now, onClose, onToast }: Props) {
             />
           </Card>
           <Card title="Pods it selects">
-            <List
-              items={r.pods.map((p) => ({ main: p.name, sub: p.node ?? 'no node', status: p.ready ? 'ready' : 'not ready', tone: p.ready ? 'ok' : 'warn', link: objectLink('pods', [], { open: `${r.namespace}/${p.name}` }) }))}
-              empty="It selects no running pod."
-            />
+            {reading}
+            {d && (
+              <List
+                items={d.pods.map((p) => ({ main: p.name, sub: p.node ?? 'no node', status: p.ready ? 'ready' : 'not ready', tone: p.ready ? 'ok' : 'warn', link: objectLink('pods', [], { open: `${r.namespace}/${p.name}` }) }))}
+                empty={hides(d, 'pods') ? hiddenText('pods') : 'It selects no running pod.'}
+              />
+            )}
           </Card>
         </>
       )
@@ -200,7 +230,7 @@ export function PolicyPanel({ keyOf, m, now, onClose, onToast }: Props) {
             </Card>
           ))}
           <Card title="Containers at the defaults">
-            <List items={r.atDefaults.map((x) => ({ main: x }))} empty="No running container has exactly these requests and limits." />
+            <List items={r.atDefaults.map((x) => ({ main: x }))} empty={hides(r, 'pods') ? hiddenText('pods') : 'No running container has exactly these requests and limits.'} />
           </Card>
         </>
       )
@@ -289,6 +319,7 @@ export function PolicyPanel({ keyOf, m, now, onClose, onToast }: Props) {
     const r = m.namespaces.find((x) => x.name === rest)
     gone = !r
     if (r) {
+      const d = whole as PolicyNSRow | null
       facts = (
         <span className="rk-pill" data-tone={r.enforce === 'restricted' ? 'ok' : r.enforce === 'baseline' ? 'info' : 'muted'}>
           <span className="rk-dot" />
@@ -304,14 +335,15 @@ export function PolicyPanel({ keyOf, m, now, onClose, onToast }: Props) {
                 ['Enforce', r.enforce ? lv(r.enforce, r.enforceVersion) : 'none — the cluster’s default applies, usually privileged'],
                 ['Warn', lv(r.warn, r.warnVersion)],
                 ['Audit', lv(r.audit, r.auditVersion)],
-                ['Pods that fail baseline', r.baseline.fail.length ? `${r.baseline.fail.length} of ${r.pods}` : 'none'],
-                ['Pods that fail restricted', r.restricted.fail.length ? `${r.restricted.fail.length} of ${r.pods}` : 'none'],
+                ['Pods that fail baseline', r.baseline.fail ? `${r.baseline.fail} of ${r.pods}` : 'none'],
+                ['Pods that fail restricted', r.restricted.fail ? `${r.restricted.fail} of ${r.pods}` : 'none'],
               ]}
             />
           </Card>
           {(['baseline', 'restricted'] as const).map((lvl) => (
             <Card key={lvl} title={`If it enforced ${lvl}`}>
-              {r[lvl].warnings.length ? (
+              {reading}
+              {!d ? null : d[lvl].warnings.length ? (
                 <>
                   <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg2)' }}>The running pods keep running; kubectl label --dry-run=server would warn:</p>
                   <pre
@@ -319,9 +351,9 @@ export function PolicyPanel({ keyOf, m, now, onClose, onToast }: Props) {
                     style={{ margin: 0, padding: '10px 12px', fontSize: 11.5, whiteSpace: 'pre-wrap', background: 'var(--surface2)', border: '1px solid var(--line)', borderRadius: 8 }}
                     data-testid={`psa-warnings-${lvl}`}
                   >
-                    {r[lvl].warnings.map((w) => `Warning: ${w}`).join('\n')}
+                    {d[lvl].warnings.map((w) => `Warning: ${w}`).join('\n')}
                   </pre>
-                  <List items={r[lvl].fail.map((p) => ({ main: p.name, sub: p.detail, link: objectLink('pods', [], { open: `${r.name}/${p.name}` }) }))} empty="" />
+                  <List items={d[lvl].fail.map((p) => ({ main: p.name, sub: p.detail, link: objectLink('pods', [], { open: `${r.name}/${p.name}` }) }))} empty="" />
                 </>
               ) : (
                 <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }} data-testid={`psa-warnings-${lvl}`}>
@@ -329,7 +361,7 @@ export function PolicyPanel({ keyOf, m, now, onClose, onToast }: Props) {
                   {r.pods ? '' : ' (it has none)'}.
                 </p>
               )}
-              {r[lvl].fail.length > 0 && <span style={{ fontSize: 11.5, color: 'var(--fg3)' }}>Reasons: {shortReasons(r[lvl].fail)}</span>}
+              {r[lvl].fail > 0 && <span style={{ fontSize: 11.5, color: 'var(--fg3)' }}>Reasons: {r[lvl].reasons.join(', ')}</span>}
             </Card>
           ))}
         </>
@@ -377,7 +409,7 @@ export function PolicyPanel({ keyOf, m, now, onClose, onToast }: Props) {
         gone && (
           <div className="rk-callout" data-tone="warn" style={{ margin: '12px 20px 0' }}>
             <WarnIcon />
-            <span style={{ fontSize: 12.5 }}>This {kind || 'object'} isn’t in the cluster any more, or isn’t yours to see.</span>
+            <span style={{ fontSize: 12.5 }}>{unasked ? `It is not known yet whether you may see this ${kind || 'object'}.` : `This ${kind || 'object'} isn’t in the cluster any more, or isn’t yours to see.`}</span>
           </div>
         )
       }

@@ -1,6 +1,7 @@
 import { cleanup, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ACTIVE_EVERY, checkSession, useActivity } from './auth'
+import { navigate, tabHref } from '../lib/router'
+import { ACTIVE_EVERY, checkSession, signOut, useActivity } from './auth'
 
 const moved = (x: number) => Object.assign(new Event('pointermove'), { movementX: x, movementY: 0 })
 
@@ -68,5 +69,28 @@ describe('what counts as activity', () => {
   it('marks the check a failed stream makes', () => {
     checkSession()
     expect(asked[0]!.headers).toHaveProperty('X-221B-Background', '1')
+  })
+})
+
+// web-lib-cut-27: the tabs as the last person left them, kept for this
+// browser tab, opened for whoever signed in next.
+describe('signing out', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    window.location.hash = ''
+  })
+
+  it('forgets the tabs as they were left, and what the tab kept', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('{}', { status: 200 })),
+    )
+    navigate('#/pods?ns=payroll&q=salary', true)
+    expect(tabHref('pods')).toBe('#/pods?ns=payroll&q=salary')
+    sessionStorage.setItem('221b.app-draft', '{"repo":"x"}')
+    await signOut()
+    expect(tabHref('pods')).toBe('#/pods')
+    expect(sessionStorage.getItem('221b.tabs.last')).toBeNull()
+    expect(sessionStorage.getItem('221b.app-draft')).toBeNull()
   })
 })

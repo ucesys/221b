@@ -141,7 +141,15 @@ type sshView struct {
 	Principal   string                 `json:"principal"`
 	Fingerprint string                 `json:"caFingerprint,omitempty"`
 	Pairings    map[string]pairingView `json:"pairings"`
+	// NodeCIDRs, for an Admin or a SuperAdmin alone (owner-37), are the
+	// chart's networkPolicy.nodeCIDRs, outside which the
+	// console opens no SSH connection: the node and host drawers mark an
+	// address outside them (owner-1). Absent when the chart lists none.
+	NodeCIDRs []string `json:"nodeCIDRs,omitempty"`
 }
+
+// nodeCIDRs is what *nodessh.Service knows of networkPolicy.nodeCIDRs.
+type nodeCIDRs interface{ NodeCIDRs() []string }
 
 type pairingView struct {
 	LoginUser string    `json:"loginUser"`
@@ -223,6 +231,11 @@ func (s *Server) getToolbox(w http.ResponseWriter, r *http.Request) {
 		sv := &sshView{Enabled: s.opts.SSH != nil, Port: cfg.SSH.Port, LoginUser: cfg.SSH.LoginUser, Pairings: map[string]pairingView{}}
 		if s.opts.SSH != nil {
 			sv.Principal = s.opts.SSH.Principal()
+			// Every signed-in person reads this answer, but the network's
+			// ranges are for those who can do something about them.
+			if n, ok := s.opts.SSH.(nodeCIDRs); ok && s.holdsAdmin(r) {
+				sv.NodeCIDRs = n.NodeCIDRs()
+			}
 		}
 		// Only a node's menu reads the pairings.
 		if s.opts.SSH != nil && r.URL.Query().Get("nodes") != "" {
@@ -605,11 +618,15 @@ type sessionView struct {
 	// CLI is the command the owner runs for a port forward, and Token the
 	// forward's own credential, which the command asks for: apart, so the
 	// token stays out of shell histories and process lists (TB-20).
-	CLI         string   `json:"cli,omitempty"`
-	Token       string   `json:"token,omitempty"`
-	Watchers    []string `json:"watchers,omitempty"`
-	Recorded    bool     `json:"recorded"`
-	Interactive bool     `json:"interactive"`
+	CLI      string   `json:"cli,omitempty"`
+	Token    string   `json:"token,omitempty"`
+	Watchers []string `json:"watchers,omitempty"`
+	Recorded bool     `json:"recorded"`
+	// Unrecorded is since when the session goes on without its transcript,
+	// and UnrecordedWhy why (owner-29).
+	Unrecorded    *time.Time `json:"unrecorded,omitempty"`
+	UnrecordedWhy string     `json:"unrecordedWhy,omitempty"`
+	Interactive   bool       `json:"interactive"`
 	// CanExtend says Extend would move the hard limit (TB-22).
 	CanExtend   bool `json:"canExtend"`
 	IdleSeconds int  `json:"idleSeconds"`
@@ -637,6 +654,10 @@ func (s *Server) sessionViewOf(r *http.Request, ss sessions.Session, who session
 	if !ss.Ended.IsZero() {
 		t := ss.Ended
 		v.Ended = &t
+	}
+	if !ss.Unrecorded.IsZero() {
+		t := ss.Unrecorded
+		v.Unrecorded, v.UnrecordedWhy = &t, ss.UnrecordedWhy
 	}
 	if ss.Req.Tool == tb.ToolForward {
 		f := ss.Forward
@@ -803,9 +824,14 @@ func (s *Server) getSessionTranscript(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
-	s.recordOn(r, audit.OutcomeOK, sessions.ActionTranscript, "session "+id, "")
+	// A transcript of a part of the session says so (owner-29).
+	name, detail := "session-"+id+".cast", ""
+	if s.opts.Sessions.Incomplete(clusterID(r), id) {
+		name, detail = "session-"+id+"-incomplete.cast", "transcript=incomplete"
+	}
+	s.recordOn(r, audit.OutcomeOK, sessions.ActionTranscript, "session "+id, detail)
 	w.Header().Set("Content-Type", "application/x-asciicast")
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", "session-"+id+".cast"))
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name))
 	http.ServeContent(w, r, "", time.Time{}, f)
 }
 

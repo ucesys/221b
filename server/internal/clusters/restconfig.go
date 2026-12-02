@@ -8,11 +8,13 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
+	"github.com/ucesys/221b/server/internal/kube"
 	"github.com/ucesys/221b/server/internal/version"
 )
 
 // RestConfig builds the client configuration for a connection from its
-// spec and credential.
+// spec and credential. What its API server says of a Secret's write is kept
+// to its own words (kube.HideSecretWords).
 func RestConfig(s Spec, c Credential) (*rest.Config, error) {
 	// What the connection lacks is said whole: a connection whose Secret
 	// is gone lacks its CA certificate as well as its token, and both
@@ -45,6 +47,9 @@ func RestConfig(s Spec, c Credential) (*rest.Config, error) {
 		}
 		if cfg.ExecProvider != nil || cfg.AuthProvider != nil {
 			return nil, errors.New("the kubeconfig signs in through a plugin, which the console cannot run")
+		}
+		if im := cfg.Impersonate; im.UserName != "" || len(im.Groups) > 0 || im.UID != "" || len(im.Extra) > 0 {
+			return nil, errors.New("the kubeconfig acts as another user (as:), which the console cannot do beside reading as each person")
 		}
 		// Files would be read on the console's machine: its own token, sent
 		// to whatever server the kubeconfig names.
@@ -102,7 +107,7 @@ func RestConfig(s Spec, c Credential) (*rest.Config, error) {
 	}
 	cfg.UserAgent = "221b/" + version.Version
 	cfg.QPS, cfg.Burst = 50, 100
-	return cfg, nil
+	return kube.HideSecretWords(cfg), nil
 }
 
 // lacks names what a connection needs to sign in that its credential

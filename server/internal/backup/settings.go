@@ -114,7 +114,16 @@ func (s S3Settings) Normalize() S3Settings {
 
 // Validate says what is wrong with settings, as the page shows it.
 func (s S3Settings) Validate() error {
-	if !bucketRE.MatchString(s.Bucket) || strings.Contains(s.Bucket, "..") {
+	return s.validate(false)
+}
+
+// validate is Validate; notSetUp takes settings with no bucket while the
+// backups are off, as All options leaves them when the destination is
+// reset. The page always names one.
+func (s S3Settings) validate(notSetUp bool) error {
+	if notSetUp && s.Bucket == "" && !s.Enabled {
+		// Nothing is sent anywhere.
+	} else if !bucketRE.MatchString(s.Bucket) || strings.Contains(s.Bucket, "..") {
 		return errors.New("the bucket's name is 3 to 63 lowercase letters, digits, dots and dashes")
 	}
 	if len(s.Prefix) > 512 || strings.Contains(s.Prefix, "//") {

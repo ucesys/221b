@@ -21,6 +21,16 @@ import (
 // none carries a credential or a host key: an approved host is paired in
 // the Add host flow.
 
+// DriftSourceID is the source's id of the drift check's proposals.
+const DriftSourceID = "drift"
+
+// What differs about a host.
+const (
+	driftAddress    = "address"
+	driftAnswering  = "answering"
+	driftDocumented = "documented"
+)
+
 // proposalTTL is how long a proposal waits.
 const proposalTTL = 24 * time.Hour
 
@@ -32,7 +42,9 @@ type DriftResult struct {
 	Differences []string `json:"differences"`
 	Proposals   int      `json:"proposals"`
 	// NotProposed are the differences an open known issue or an active
-	// exception covers, each with which (KN-31).
+	// exception covers, each with which (KN-31), and those a person
+	// decided that are as they were, each with what was decided and when
+	// (owner-36).
 	NotProposed []string `json:"notProposed,omitempty"`
 	Text        string   `json:"text"`
 }
@@ -49,12 +61,13 @@ func knownHosts(hosts []ConsoleHost) (byName map[string]ConsoleHost, byAddr map[
 }
 
 // proposeInventory proposes, for each changed document that lists hosts
-// or groups of them the console lacks, adding them: the hosts with the
-// labels the document gives them, and the groups as fleets of those
-// labels (Mycroft's first import, GS-11), in one card per document.
+// or groups the console lacks, adding them: the hosts, without labels
+// (hosts have none: a host is in a fleet that lists it, owner-17 and
+// owner-24), and the groups as fleets of the labels the document gives
+// them (Mycroft's first import, GS-11), in one card per document.
 //
 // A group is checked against the cluster first (KN-30): one whose labels
-// select no node or host, counting the hosts the same card adds, is not
+// select no Kubernetes node is not
 // proposed, nor one that selects the same nodes as a fleet the console
 // has; a proposed fleet says its members now. A host or a group an open
 // known issue or an active exception covers is not proposed either
@@ -96,8 +109,6 @@ func (s *Service) proposeInventory(ctx context.Context, changed []readItem, m *M
 		}
 		var actions []ProposalAction
 		var names, groups []string
-		// added are the labels of the hosts this card adds, by name.
-		added := map[string]map[string]string{}
 		for _, h := range st.Hosts {
 			if _, ok := byName[strings.ToLower(h.Name)]; ok {
 				continue
@@ -115,14 +126,8 @@ func (s *Service) proposeInventory(ctx context.Context, changed []readItem, m *M
 			if h.Address != "" {
 				args["address"] = h.Address
 			}
-			impact := "Adds " + h.Name + " as a pending host"
-			if len(h.Labels) > 0 {
-				args["labels"] = h.Labels
-				impact += ", labeled " + strings.Join(labelList(h.Labels), ", ")
-			}
-			actions = append(actions, ProposalAction{Kind: "host.add", Args: args, Impact: impact + "; it is paired afterwards in the Add host flow, with its own credential and key approval.", Risk: "low"})
+			actions = append(actions, ProposalAction{Kind: "host.add", Args: args, Impact: "Adds " + h.Name + " as a pending host; it is paired afterwards in the Add host flow, with its own credential and key approval.", Risk: "low"})
 			names = append(names, h.Name)
-			added[h.Name] = h.Labels
 		}
 		for _, f := range st.Fleets {
 			if !listsFleets || fleets[strings.ToLower(f.Name)] {
@@ -130,12 +135,12 @@ func (s *Service) proposeInventory(ctx context.Context, changed []readItem, m *M
 			}
 			labels := labelList(f.Labels)
 			where := fmt.Sprintf("“%s” in %s", f.Name, st.Title)
-			members, more := selected(labelled, f.Labels), selected(added, f.Labels)
-			if len(members) == 0 && len(more) == 0 {
+			members := selected(labelled, f.Labels)
+			if len(members) == 0 {
 				left = append(left, where+": "+absentWords(labelled, f.Labels))
 				continue
 			}
-			if o := sameFleet(have, members); o != "" && len(more) == 0 {
+			if o := sameFleet(have, members); o != "" {
 				left = append(left, fmt.Sprintf("%s: same nodes as the fleet %s", where, o))
 				continue
 			}
@@ -144,7 +149,7 @@ func (s *Service) proposeInventory(ctx context.Context, changed []readItem, m *M
 				continue
 			}
 			actions = append(actions, ProposalAction{Kind: "fleet.create", Args: map[string]any{"name": f.Name, "labels": labels, "taints": []string{}},
-				Impact: "Adds the fleet " + f.Name + " of the nodes and hosts labeled " + strings.Join(labels, ", ") + "; " + nowWords(members, more) + "; nothing on them changes.", Risk: "low"})
+				Impact: "Adds the fleet " + f.Name + " of the nodes labeled " + strings.Join(labels, ", ") + "; " + MembersWords(members) + "; nothing on them changes.", Risk: "low"})
 			groups = append(groups, f.Name)
 		}
 		if len(actions) == 0 {
@@ -177,19 +182,14 @@ func (s *Service) proposeInventory(ctx context.Context, changed []readItem, m *M
 
 // ---------- the cluster's members (KN-30) ----------
 
-// labelsOf are the labels of a cluster's nodes and hosts by name: a
-// node's when a host has its name too.
+// labelsOf are the labels of a cluster's Kubernetes nodes by name. A host
+// outside Kubernetes has none, and is in no fleet of labels.
 func labelsOf(hosts []ConsoleHost, cluster string) map[string]map[string]string {
 	out := map[string]map[string]string{}
-	node := map[string]bool{}
 	for _, h := range hosts {
-		if h.Cluster != cluster || node[h.Name] {
-			continue
+		if h.Cluster == cluster && h.Kind == "node" {
+			out[h.Name] = h.Labels
 		}
-		if _, ok := out[h.Name]; ok && h.Kind != "node" {
-			continue
-		}
-		out[h.Name], node[h.Name] = h.Labels, h.Kind == "node"
 	}
 	return out
 }
@@ -215,7 +215,7 @@ func hasAll(labels, want map[string]string) bool {
 	return true
 }
 
-// absentWords says why labels select nothing: the labels no node or host
+// absentWords says why labels select nothing: the labels no node
 // carries, or that none carries them together.
 func absentWords(labelled map[string]map[string]string, want map[string]string) string {
 	var absent []string
@@ -266,26 +266,6 @@ func MembersWords(names []string) string {
 	out := fmt.Sprintf("%d %s now: %s", len(names), plural(len(names), "node", "nodes"), strings.Join(shown, ", "))
 	if len(names) > len(shown) {
 		out += fmt.Sprintf(" +%d more", len(names)-len(shown))
-	}
-	return out
-}
-
-// nowWords is a proposed fleet's members: now, and with the hosts its
-// card adds.
-func nowWords(members, more []string) string {
-	if len(more) == 0 {
-		return MembersWords(members)
-	}
-	all := slices.Concat(members, more)
-	sort.Strings(all)
-	all = slices.Compact(all)
-	shown := all
-	if len(shown) > maxMembers {
-		shown = shown[:maxMembers]
-	}
-	out := fmt.Sprintf("%s; %d with the hosts this card adds: %s", MembersWords(members), len(all), strings.Join(shown, ", "))
-	if len(all) > len(shown) {
-		out += fmt.Sprintf(" +%d more", len(all)-len(shown))
 	}
 	return out
 }
@@ -454,35 +434,16 @@ func (s *Service) Drift(ctx context.Context) (DriftResult, error) {
 		return DriftResult{}, err
 	}
 	s.mu.RLock()
-	m := s.manifest
+	m, read := s.manifest, s.fromStore
 	s.mu.RUnlock()
 	byName, _ := knownHosts(hosts)
 	now := s.o.Now().UTC()
-	var res DriftResult
-	settle := s.settler(ctx)
-	propose := func(key, title, reasoning string, st *ItemState, args map[string]any, h ConsoleHost, rule string) {
-		// A difference an open known issue or an active exception covers
-		// is reported, not proposed (KN-31).
-		if why := settle.why(h.Cluster, hostObject(h), rule); why != "" {
-			res.NotProposed = append(res.NotProposed, title+": "+why)
-			return
-		}
-		res.Differences = append(res.Differences, title)
-		ev := []Evidence{{Kind: "fact", Text: reasoning, At: now}}
-		label := "the console"
-		if st != nil {
-			ref := st.ref()
-			label = fmt.Sprintf("“%s”%s", st.Title, versionWords(st.Version))
-			ev = append(ev, Evidence{Kind: "page", Text: fmt.Sprintf("“%s”%s, %s", st.Title, versionWords(st.Version), ref.Date.Format("2006-01-02")), Ref: st.URL, At: ref.Date})
-		}
-		p := Proposal{Agent: MycroftID, Source: ProposalSource{Kind: "knowledge", ID: "drift", Label: "Drift check against " + label}, Cluster: DefaultCluster, Title: title, Reasoning: reasoning,
-			Evidence: ev, Actions: []ProposalAction{{Kind: "record", Args: args, Impact: "Records the difference for a person to settle: in the document, or in the console.", Risk: "low"}},
-			Condition: Condition{Kind: "none", Args: map[string]any{}}, DedupKey: "drift:" + key, Expires: now.Add(proposalTTL)}
-		if _, err := s.o.Proposer.Propose(ctx, p); err == nil {
-			res.Proposals++
-		} else {
-			s.o.Logger.Warn("a drift proposal could not be made", "err", err)
-		}
+	var found []difference
+	add := func(dedup, title, reasoning string, st *ItemState, h ConsoleHost, name, field, document, console, rule string, off bool) {
+		found = append(found, difference{
+			driftRow: driftRow{ID: driftID(h.Cluster, name, field, document, console), Cluster: h.Cluster, Kind: h.Kind, Name: name, Field: field, Document: document, Console: console},
+			dedup:    dedup, title: title, reasoning: reasoning, rule: rule, st: st, h: h, off: off,
+		})
 	}
 	named := map[string]bool{}
 	keys := make([]string, 0, len(m.Items))
@@ -496,26 +457,29 @@ func (s *Service) Drift(ctx context.Context) (DriftResult, error) {
 		if st.Gone || st.Source == ConsoleSourceID {
 			continue
 		}
-		if x, ok := set.source(st.Source); !ok || x.Off {
+		x, ok := set.source(st.Source)
+		if !ok {
 			continue
 		}
 		for _, h := range st.Hosts {
-			listing = true
 			name := strings.ToLower(h.Name)
-			named[name] = true
+			if !x.Off {
+				listing = true
+				named[name] = true
+			}
 			ch, ok := byName[name]
 			if !ok {
 				continue
 			}
 			if h.Address != "" && ch.Address != "" && h.Address != ch.Address {
-				propose("address:"+name, fmt.Sprintf("%s: the document's address differs", h.Name),
+				add("address:"+name, fmt.Sprintf("%s: the document's address differs", h.Name),
 					fmt.Sprintf("“%s” gives %s the address %s; the console reaches it at %s.", st.Title, h.Name, h.Address, ch.Address), st,
-					map[string]any{"record": "host", "name": h.Name, "cluster": ch.Cluster, "field": "address", "document": h.Address, "console": ch.Address}, ch, RuleAddressDiffers)
+					ch, h.Name, driftAddress, h.Address, ch.Address, RuleAddressDiffers, x.Off)
 			}
 			if !ch.Answering {
-				propose("answering:"+name, fmt.Sprintf("%s is listed but not answering", h.Name),
+				add("answering:"+name, fmt.Sprintf("%s is listed but not answering", h.Name),
 					fmt.Sprintf("“%s” lists %s, and the console's last check of it got no answer.", st.Title, h.Name), st,
-					map[string]any{"record": "host", "name": h.Name, "cluster": ch.Cluster, "field": "answering", "document": "listed", "console": "not answering"}, ch, RuleHostUnreachable)
+					ch, h.Name, driftAnswering, "listed", "not answering", RuleHostUnreachable, x.Off)
 			}
 		}
 	}
@@ -525,9 +489,73 @@ func (s *Service) Drift(ctx context.Context) (DriftResult, error) {
 			if named[strings.ToLower(h.Name)] || h.Kind != "host" {
 				continue
 			}
-			propose("unnamed:"+strings.ToLower(h.Name), fmt.Sprintf("%s is in no document", h.Name),
+			add("unnamed:"+strings.ToLower(h.Name), fmt.Sprintf("%s is in no document", h.Name),
 				fmt.Sprintf("The console knows %s in %s, and no document Mycroft reads names it.", h.Name, h.Cluster), nil,
-				map[string]any{"record": "host", "name": h.Name, "cluster": h.Cluster, "field": "documented", "document": "not named", "console": "known"}, h, RuleHostUnlisted)
+				h, h.Name, driftDocumented, "not named", "known", RuleHostUnlisted, false)
+		}
+	}
+	var res DriftResult
+	// A difference an open known issue or an active exception covers is
+	// reported, not proposed (KN-31).
+	settle := s.settler(ctx)
+	covered := make([]string, len(found))
+	var propose []difference
+	for i, d := range found {
+		if d.off {
+			continue
+		}
+		if covered[i] = settle.why(d.h.Cluster, hostObject(d.h), d.rule); covered[i] == "" {
+			propose = append(propose, d)
+		}
+	}
+	// One a person decided is not proposed again while it stays as it was
+	// (owner-36). One kept and not found is gone, where this check could
+	// see it: the wiki was read, a document lists hosts, and the cluster's
+	// nodes were read.
+	nodes := map[string]bool{}
+	for _, h := range hosts {
+		if h.Kind == "node" {
+			nodes[h.Cluster] = true
+		}
+	}
+	looked := func(r driftRow) bool {
+		return read && (r.Kind != "node" || nodes[r.Cluster]) && (r.Field != driftDocumented || listing)
+	}
+	if err := s.driftTurn(ctx, found, propose, looked, now); err != nil {
+		return DriftResult{}, err
+	}
+	for i, d := range found {
+		switch {
+		case d.off:
+			continue
+		case covered[i] != "":
+			res.NotProposed = append(res.NotProposed, d.title+": "+covered[i])
+			continue
+		}
+		// As it is now: it may have been decided since the check began.
+		r, ok, err := s.drifts.get(ctx, d.ID)
+		if err != nil {
+			return DriftResult{}, fmt.Errorf("reading what was decided on a difference: %w", err)
+		}
+		if ok && r.Decision != "" {
+			res.NotProposed = append(res.NotProposed, d.title+": "+r.words())
+			continue
+		}
+		res.Differences = append(res.Differences, d.title)
+		ev := []Evidence{{Kind: "fact", Text: d.reasoning, At: now}}
+		label := "the console"
+		if d.st != nil {
+			ref := d.st.ref()
+			label = fmt.Sprintf("“%s”%s", d.st.Title, versionWords(d.st.Version))
+			ev = append(ev, Evidence{Kind: "page", Text: fmt.Sprintf("“%s”%s, %s", d.st.Title, versionWords(d.st.Version), ref.Date.Format("2006-01-02")), Ref: d.st.URL, At: ref.Date})
+		}
+		p := Proposal{Agent: MycroftID, Source: ProposalSource{Kind: "knowledge", ID: DriftSourceID, Label: "Drift check against " + label}, Cluster: DefaultCluster, Title: d.title, Reasoning: d.reasoning,
+			Evidence: ev, Actions: []ProposalAction{{Kind: "record", Args: d.args(), Impact: "Records the difference for a person to settle: in the document, or in the console.", Risk: "low"}},
+			Condition: Condition{Kind: "none", Args: map[string]any{}}, DedupKey: "drift:" + d.dedup, Expires: now.Add(proposalTTL)}
+		if _, err := s.o.Proposer.Propose(ctx, p); err == nil {
+			res.Proposals++
+		} else {
+			s.o.Logger.Warn("a drift proposal could not be made", "err", err)
 		}
 	}
 	settle.done(ctx)
@@ -542,6 +570,6 @@ func (s *Service) Drift(ctx context.Context) (DriftResult, error) {
 	if len(res.NotProposed) > 0 {
 		res.Text += "\n\nNot proposed:\n- " + strings.Join(res.NotProposed, "\n- ")
 	}
-	s.audit(audit.Event{Action: ActionSync, Who: audit.Who{Name: "drift check"}, Target: "drift", Outcome: audit.OutcomeOK, Detail: fmt.Sprintf("drift check: %d differences, %d proposals, %d not proposed (a known issue or an exception covers them)", len(res.Differences), res.Proposals, len(res.NotProposed))})
+	s.audit(audit.Event{Action: ActionSync, Who: audit.Who{Name: "drift check"}, Target: "drift", Outcome: audit.OutcomeOK, Detail: fmt.Sprintf("drift check: %d differences, %d proposals, %d not proposed (a known issue or an exception covers them, or a person decided them before)", len(res.Differences), res.Proposals, len(res.NotProposed))})
 	return res, nil
 }

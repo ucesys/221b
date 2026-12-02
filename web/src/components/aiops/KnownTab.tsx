@@ -10,6 +10,7 @@
 // an operator makes one active again from its drawer.
 import { useEffect, useState } from 'react'
 import { acceptKnown, addKnownUpdate, createKnown, fetchKnownIssue, fetchReport, fetchServices, followKnownIssue, saveKnown, triageReport, type KnownInput, type KnownStatus, type OpKnown } from '../../api/issues'
+import { Loading } from '../Loading'
 import { caseHref } from '../../api/casework'
 import { useIssueMe, useShared, type CasesAccess } from '../../lib/cases'
 import { fmtTs } from '../../lib/format'
@@ -22,6 +23,8 @@ import { useAllKnown } from './count'
 import { errText, firstLine, KNOWN_STATUS, knownTone, Tag, who } from './parts'
 import { SERVICES } from './parts'
 import { EmptyRow, MycroftPage, MycroftTable } from './MycroftPage'
+import { keepPage, usePagedRows } from '../../lib/usePager'
+import { Paged, PagedFoot } from '../Paged'
 
 type Show = 'open' | 'resolved' | 'drafts' | 'inactive' | 'all'
 
@@ -49,8 +52,10 @@ export function KnownTab({ route, access, onToast }: { route: Route; access: Cas
   const show: Show = p === 'resolved' || p === 'drafts' || p === 'inactive' || p === 'all' ? p : 'open'
   const id = route.path[1] ?? ''
   const [now] = useState(() => Date.now())
-  const { sort, onSort, shown: rows } = useSorted('mycroft-known', KNOWN_SORT, knownShown(known.value ?? [], show), { col: 'updated', dir: 'desc' }, now)
+  const { sort, onSort, shown } = useSorted('mycroft-known', KNOWN_SORT, knownShown(known.value ?? [], show), { col: 'updated', dir: 'desc' }, now)
   const th = (col: string, label: string) => <SortTh col={col} label={label} sort={sort} onSort={onSort} />
+  // Show is in the address; opening one and closing it keep the page (owner-31).
+  const list = usePagedRows(shown, { filters: `${sort.col}:${sort.dir}`, selected: id || null, rowKey: (k) => k.id })
   const svc = (s: string) => services.value?.find((x) => x.id === s)?.name ?? s
   const from = Number(route.params.get('from') ?? '') || 0
   return (
@@ -75,7 +80,7 @@ export function KnownTab({ route, access, onToast }: { route: Route; access: Cas
       }
     >
       {known.error && <p className="tb-err">{known.error}</p>}
-      <MycroftTable label="Known issues" testId="known-table">
+      <MycroftTable label="Known issues" testId="known-table" foot={<PagedFoot label="Known issues" list={list} />}>
         <thead>
           <tr>
             {th('id', 'Known issue')}
@@ -90,15 +95,20 @@ export function KnownTab({ route, access, onToast }: { route: Route; access: Cas
           </tr>
         </thead>
         <tbody>
-          {known.value !== null && rows.length === 0 && (
+          {known.value === null && !known.error && (
+            <EmptyRow cols={9}>
+              <Loading />
+            </EmptyRow>
+          )}
+          {known.value !== null && shown.length === 0 && (
             <EmptyRow cols={9}>
               {show === 'drafts' ? 'No proposed known issue waits.' : show === 'resolved' ? 'Nothing resolved yet.' : show === 'inactive' ? 'No inactive known issue.' : show === 'all' ? 'No known issues yet.' : 'No known issue is open.'}
             </EmptyRow>
           )}
-          {rows.map((k) => (
-            <tr key={k.id} className="cs-row" aria-selected={id === k.id} onClick={() => navigate(aiopsHref('known', [k.id], show === 'open' ? {} : { show }))} data-testid={`known-row-${k.id}`}>
+          {list.rows.map((k) => (
+            <tr key={k.id} className="cs-row" aria-selected={id === k.id} onClick={() => navigate(keepPage(aiopsHref('known', [k.id], show === 'open' ? {} : { show })))} data-testid={`known-row-${k.id}`}>
               <td className="rk-mono">
-                <a href={aiopsHref('known', [k.id])} onClick={(e) => e.stopPropagation()}>
+                <a href={keepPage(aiopsHref('known', [k.id], show === 'open' ? {} : { show }))} onClick={(e) => e.stopPropagation()}>
                   {k.id}
                 </a>
               </td>
@@ -142,7 +152,7 @@ export function KnownTab({ route, access, onToast }: { route: Route; access: Cas
           id={id}
           from={from}
           operator={access.operator}
-          onClose={() => navigate(aiopsHref('known', [], show === 'open' ? {} : { show }))}
+          onClose={() => navigate(keepPage(aiopsHref('known', [], show === 'open' ? {} : { show })))}
           onSaved={(k, created) => {
             known.reload()
             if (created) navigate(aiopsHref('known', [k.id]), true)
@@ -342,7 +352,11 @@ export function KnownDrawer({ id, from, operator, onClose, onSaved, onToast }: D
     ) : undefined
   return (
     <Drawer label="Known issue" kicker={kicker} title={title} copy={false} onClose={onClose} width={760} testId="known-drawer" footer={footer} facts={k && <Tag tone={knownTone(k.status)}>{KNOWN_STATUS[k.status]}</Tag>}>
-      {!d && !err && <p className="tb-hint">Loading…</p>}
+      {!d && !err && (
+        <p className="tb-hint">
+          <Loading>Loading…</Loading>
+        </p>
+      )}
       {!operator && err && <p className="tb-err">{err}</p>}
       {k?.draft && (
         <p className="rk-banner" data-tone="info" style={{ margin: 0 }}>
@@ -389,7 +403,7 @@ export function KnownDrawer({ id, from, operator, onClose, onSaved, onToast }: D
           <fieldset className="cs-lbl" style={{ border: 0, padding: 0, margin: 0 }}>
             <legend style={{ padding: 0, marginBottom: 4 }}>Services</legend>
             <span className="cs-checks">
-              {(services.value ?? []).length === 0 && <span className="tb-hint">No services are defined yet.</span>}
+              {services.value?.length === 0 && <span className="tb-hint">No services are defined yet.</span>}
               {(services.value ?? []).map((s) => (
                 <label key={s.id} className="cs-inline">
                   <input type="checkbox" checked={d.services.includes(s.id)} onChange={(e) => set({ services: e.target.checked ? [...d.services, s.id] : d.services.filter((x) => x !== s.id) })} data-testid={`known-service-${s.id}`} />
@@ -458,17 +472,21 @@ export function KnownDrawer({ id, from, operator, onClose, onSaved, onToast }: D
         <div className="cs-sec" data-testid="known-updates">
           <span className="rk-h">Updates</span>
           {(k.updates ?? []).length === 0 && <span className="tb-hint">None yet.</span>}
-          <ol className="cs-msgs">
-            {[...(k.updates ?? [])].reverse().map((u, i) => (
-              <li key={i} className="cs-msg">
-                <span className="cs-meta">
-                  {fmtTs(u.at)} · {who(u.by)}
-                  {u.status ? ` · ${KNOWN_STATUS[u.status]}` : ''}
-                </span>
-                <span className="cs-text">{u.text}</span>
-              </li>
-            ))}
-          </ol>
+          <Paged label="Updates" rows={[...(k.updates ?? [])].reverse()} pageKeys={null} own filters={k.id}>
+            {(updates) => (
+              <ol className="cs-msgs">
+                {updates.map((u, i) => (
+                  <li key={i} className="cs-msg">
+                    <span className="cs-meta">
+                      {fmtTs(u.at)} · {who(u.by)}
+                      {u.status ? ` · ${KNOWN_STATUS[u.status]}` : ''}
+                    </span>
+                    <span className="cs-text">{u.text}</span>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </Paged>
           {operator && (
             <form
               style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
@@ -519,13 +537,17 @@ export function KnownDrawer({ id, from, operator, onClose, onSaved, onToast }: D
           {(k.cases ?? []).length === 0 ? (
             <span className="tb-hint">None.</span>
           ) : (
-            <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }} data-testid="known-linked">
-              {k.cases!.map((id) => (
-                <a key={id} className="rk-link rk-mono" href={caseHref(id)}>
-                  {id}
-                </a>
-              ))}
-            </span>
+            <Paged label="Cases closed as it" rows={k.cases!} pageKeys={null} own filters={k.id}>
+              {(cases) => (
+                <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }} data-testid="known-linked">
+                  {cases.map((id) => (
+                    <a key={id} className="rk-link rk-mono" href={caseHref(id)}>
+                      {id}
+                    </a>
+                  ))}
+                </span>
+              )}
+            </Paged>
           )}
         </div>
       )}

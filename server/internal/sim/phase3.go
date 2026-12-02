@@ -116,7 +116,10 @@ func (s *Sim) createSecret(w http.ResponseWriter, r *http.Request) {
 		}
 		sec.StringData = nil
 	}
-	s.storeLocked(&sec, watch.Added)
+	// A server dry run answers the Secret and makes none.
+	if !dryRun(r) {
+		s.storeLocked(&sec, watch.Added)
+	}
 	out, _ := json.Marshal(&sec)
 	s.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
@@ -138,9 +141,16 @@ func (s *Sim) updateSecret(w http.ResponseWriter, r *http.Request) {
 		status(w, http.StatusNotFound, "NotFound", fmt.Sprintf("secrets %q not found", r.PathValue("name")))
 		return
 	}
+	if sec.ResourceVersion != "" && sec.ResourceVersion != old.ResourceVersion {
+		s.mu.Unlock()
+		status(w, http.StatusConflict, "Conflict", fmt.Sprintf("secrets %q: the object has been modified", r.PathValue("name")))
+		return
+	}
 	sec.TypeMeta = metav1.TypeMeta{Kind: "Secret", APIVersion: "v1"}
 	sec.Namespace, sec.Name, sec.UID, sec.CreationTimestamp = old.Namespace, old.Name, old.UID, old.CreationTimestamp
-	s.storeLocked(&sec, watch.Modified)
+	if !dryRun(r) {
+		s.storeLocked(&sec, watch.Modified)
+	}
 	out, _ := json.Marshal(&sec)
 	s.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")

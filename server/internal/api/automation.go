@@ -94,6 +94,7 @@ func (s *Server) recordAutomation(r *http.Request, action, cluster, target, outc
 	if s.opts.Audit == nil {
 		return
 	}
+	recorded(r)
 	w := s.watsonWho(r)
 	s.opts.Audit.Record(audit.Event{Action: action, Who: w.Audit, Cluster: cluster, Target: target, Outcome: outcome, Detail: detail, From: fromAddr(r)})
 }
@@ -102,7 +103,7 @@ func automationStatus(err error) int {
 	switch {
 	case errors.Is(err, automation.ErrNotFound):
 		return http.StatusNotFound
-	case errors.Is(err, automation.ErrExists), errors.Is(err, automation.ErrInUse), errors.Is(err, automation.ErrBusy):
+	case errors.Is(err, automation.ErrExists), errors.Is(err, automation.ErrInUse), errors.Is(err, automation.ErrBusy), errors.Is(err, automation.ErrLimited):
 		return http.StatusConflict
 	case errors.Is(err, automation.ErrInvalid):
 		return http.StatusBadRequest
@@ -499,19 +500,18 @@ func (s *Server) automationFleetList(ctx context.Context, w http.ResponseWriter,
 		for _, h := range list {
 			if !known[h.Name] {
 				hosts[h.Name] = h
-				nodes = append(nodes, fleets.Node{Name: h.Name})
+				nodes = append(nodes, fleets.Node{Name: h.Name, Host: true})
 			}
 		}
 	}
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].Name < nodes[j].Name })
-	paired := map[string]string{}
-	stale := map[string]bool{}
+	paired := map[string]*nodessh.Pairing{}
+	authority := ""
 	if s.opts.SSH != nil && out.Off == "" {
-		fp := s.opts.SSH.Fingerprint()
+		authority = s.opts.SSH.Fingerprint()
 		if list, err := s.opts.SSH.List(ctx, c.ID); err == nil {
-			for _, p := range list {
-				paired[p.Node] = p.LoginUser
-				stale[p.Node] = p.CAFinger != "" && fp != "" && p.CAFinger != fp
+			for i := range list {
+				paired[list[i].Node] = &list[i]
 			}
 		} else {
 			jsonError(w, http.StatusServiceUnavailable, "the SSH pairings could not be read: "+err.Error())
@@ -525,20 +525,12 @@ func (s *Server) automationFleetList(ctx context.Context, w http.ResponseWriter,
 	}
 	member := func(n fleets.Node) automationNode {
 		an := automationNode{Name: n.Name}
-		user, ok := paired[n.Name]
-		h, isHost := hosts[n.Name]
-		an.Host = isHost
-		switch {
-		case isHost && h.Mismatch != "":
-			an.Why = "its host key changed: check it and trust it again from the Nodes tab"
-		case isHost && (!ok || h.State != nodessh.HostPaired):
-			an.Why = "a host not paired yet: pair it from the Nodes tab"
-		case !ok:
-			an.Why = "not paired for SSH: pair it from its Tools menu"
-		case stale[n.Name]:
-			an.Why = "paired with another authority: pair it again"
-		default:
-			an.Paired, an.LoginUser = true, user
+		var host *nodessh.Host
+		if h, ok := hosts[n.Name]; ok {
+			an.Host, host = true, &h
+		}
+		if an.Why = nodessh.WhyNot(host, paired[n.Name], authority); an.Why == "" {
+			an.Paired, an.LoginUser = true, paired[n.Name].LoginUser
 		}
 		return an
 	}
@@ -890,7 +882,7 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request, in runRequest,
 		jsonError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	config, err := automation.ForRun(configs, in.Config, v.Header, in.DryRun, fleet.ID, fleet.Params)
+	config, err := automation.ForRun(configs, in.Config, v.Header, in.DryRun, list.Cluster, fleet.ID, fleet.Params)
 	if err != nil {
 		refuse(automationStatus(err), err.Error())
 		return
@@ -1230,7 +1222,11 @@ func (s *Server) postAutomationCancel(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.recordAutomation(r, audit.ActionAutomationRun, "", strconv.Itoa(id), audit.OutcomeStopped, fmt.Sprintf("run %d cancelled", id))
+	cluster, script := "", strconv.Itoa(id)
+	if run, _, found, err := s.opts.Automation.Get(r.Context(), id); err == nil && found {
+		cluster, script = run.Cluster, run.Script
+	}
+	s.recordAutomation(r, audit.ActionAutomationRun, cluster, script, audit.OutcomeStopped, fmt.Sprintf("run %d cancelled", id))
 	answerJSON(w, r, map[string]bool{"cancelled": true})
 }
 

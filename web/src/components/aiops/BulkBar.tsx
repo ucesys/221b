@@ -35,6 +35,7 @@ import {
   type Outcome,
 } from '../../api/casework'
 import { nWord } from '../../lib/format'
+import { Loading } from '../Loading'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { Select } from '../Select'
 import { CLOSE_HINT } from './CaseDrawer'
@@ -408,11 +409,10 @@ function CloseDialog({ cases, busy, err, onCancel, onRun }: { cases: CaseBrief[]
               data-testid="inbox-bulk-text"
             />
           </label>
-          {prefilled && (
-            <span className="tb-hint" style={{ fontSize: 12 }} data-testid="inbox-bulk-prefilled">
-              Filled in from the changes run from the picked cases that finished done: edit it to say what was done.
-            </span>
-          )}
+          {/* It comes once the cases are read: its place is kept from the start (check-20). */}
+          <span className="tb-hint" aria-hidden={!prefilled} style={{ fontSize: 12, visibility: prefilled ? undefined : 'hidden' }} data-testid={prefilled ? 'inbox-bulk-prefilled' : undefined}>
+            Filled in from the changes run from the picked cases that finished done: edit it to say what was done.
+          </span>
           <span className="rk-h" style={{ fontSize: 12 }}>
             Root-cause analysis
           </span>
@@ -478,15 +478,19 @@ function CloseDialog({ cases, busy, err, onCancel, onRun }: { cases: CaseBrief[]
             </label>
           </span>
           {knownHow === 'link' ? (
-            knownErr ? (
-              <span className="tb-err">{knownErr}</span>
-            ) : known === null ? (
-              <span className="tb-hint">Loading…</span>
-            ) : known.length === 0 ? (
-              <span className="tb-hint">No known issue is open: make one.</span>
-            ) : (
-              <Select label="Known issue" value={pick} options={[['', 'Choose…'], ...known.map((k): [string, string] => [k.id, `${k.id}: ${k.title}`])]} onChange={setPick} testId="inbox-bulk-known-pick" width="100%" />
-            )
+            <span style={{ display: 'flex', alignItems: 'center', minHeight: 34 }}>
+              {knownErr ? (
+                <span className="tb-err">{knownErr}</span>
+              ) : known === null ? (
+                <span className="tb-hint">
+                  <Loading>Loading…</Loading>
+                </span>
+              ) : known.length === 0 ? (
+                <span className="tb-hint">No known issue is open: make one.</span>
+              ) : (
+                <Select label="Known issue" value={pick} options={[['', 'Choose…'], ...known.map((k): [string, string] => [k.id, `${k.id}: ${k.title}`])]} onChange={setPick} testId="inbox-bulk-known-pick" width="100%" />
+              )}
+            </span>
           ) : (
             <>
               <label className="cs-lbl">

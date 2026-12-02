@@ -200,6 +200,18 @@ test.describe('on a phone', () => {
       await cleanup()
     }
   })
+
+  test('Select by label spans the window less its gutters (owner-13)', async ({ page }) => {
+    await open(page, '#/storage')
+    await page.getByTestId('storage-labels').click()
+    const menu = page.getByRole('group', { name: 'Select by label' })
+    await expect(menu).toBeVisible()
+    const box = (await menu.boundingBox())!
+    const vw = await page.evaluate(() => document.documentElement.clientWidth)
+    expect(box.x).toBeGreaterThanOrEqual(15.5)
+    expect(box.x + box.width).toBeLessThanOrEqual(vw - 15.5)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
+  })
 })
 
 test('a person bound to some namespaces sees only their claims, and their own namespaces, nodes and classes in the sidebar (ST-20)', async ({ page, browser }) => {

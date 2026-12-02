@@ -2,6 +2,7 @@ import { useEffect, useRef, type KeyboardEvent, type PointerEvent, type ReactNod
 import type { Pane } from '../lib/sherlock'
 import { AssistantsIcon, CloseIcon, ListIcon, MaximizeIcon, MinimizeIcon, PopInIcon, PopOutIcon, RestoreIcon, SearchIcon } from './Icons'
 import { tabLabel, type SessionView } from '../api/toolbox'
+import { unread, type Reading } from '../lib/loading'
 import { tabState } from './toolbox/SessionPanes'
 
 export type DockMode = 'open' | 'max' | 'min'
@@ -38,6 +39,8 @@ export interface DockSessions {
   /** The sessions with a tab, and how many are open in all. */
   tabs: SessionView[]
   open: number
+  /** Whether they are there, or may still come. */
+  reading: Reading
   /** assistants, sessions, or a session's id. */
   active: string
   onActive: (a: string) => void
@@ -253,7 +256,7 @@ export function Dock(p: Props) {
                 )}
               </button>
             )}
-            <button className="tb-stab" aria-current={active === 'sessions'} onClick={() => ss.onActive('sessions')} data-testid="dock-tab-sessions">
+            <button className="tb-stab" aria-current={active === 'sessions'} {...unread(ss.reading)} onClick={() => ss.onActive('sessions')} data-testid="dock-tab-sessions">
               <ListIcon />
               Sessions
               <span className="rk-cnt">{ss.open}</span>

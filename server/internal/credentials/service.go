@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -22,8 +23,9 @@ import (
 // SecretStore keeps the credentials' secrets: one key each of the Secret
 // <release>-credentials, read and written with its version
 // (kube.SecretKey), "secret-<id>" each credential's secret part. The key
-// "index" held the list without secrets before 0.13: it is read only by
-// the one-time copy into the database (CopyList, DB-61).
+// "index" held the list without secrets before 0.13: 0.13
+// copied it into the database, and since 0.14.0 it is only looked for,
+// never read as the list (DB-100).
 type SecretStore interface {
 	LoadKey(ctx context.Context, key string) (b []byte, version string, found bool, err error)
 	SaveKeyIf(ctx context.Context, key string, b []byte, version string) error
@@ -131,7 +133,9 @@ func (s *Service) fits(ctx context.Context, key string, n int) error {
 		return nil
 	}
 	if total-cur+n > SecretBudget {
-		return invalid("the credentials would take over %d KiB, more than their Secret can hold: remove the credentials no longer used, or shorten long private CAs and descriptions", SecretBudget>>10)
+		// The Secret holds the secrets alone since 0.13: their CAs and
+		// descriptions are in the database (credentials-cut-7).
+		return invalid("the credentials' secrets would take over %d KiB, more than their Secret can hold: remove the credentials no longer used, whose secrets leave it", SecretBudget>>10)
 	}
 	return nil
 }
@@ -290,10 +294,14 @@ func (s *Service) secret(ctx context.Context, id string) (Secret, error) {
 		return sec, err
 	}
 	if err := json.Unmarshal(b, &sec); err != nil {
-		return Secret{}, fmt.Errorf("the secret of the credential %s cannot be read", id)
+		return Secret{}, fmt.Errorf("the secret of the credential %s %w", id, errUnreadable)
 	}
 	return sec, nil
 }
+
+// errUnreadable is a secret kept that does not read: the text of the
+// error, which may quote it, is not passed on.
+var errUnreadable = errors.New("cannot be read")
 
 // List is every credential, by name.
 func (s *Service) List(ctx context.Context) ([]Credential, error) {
@@ -376,58 +384,128 @@ func (s *Service) add(ctx context.Context, c Credential, sec Secret) error {
 // Update changes a credential (CR-05): its secret is replaced when sec is
 // given, and kept otherwise; a new kind needs its secret. The new secret
 // is what every use of it sends from then on.
-func (s *Service) Update(ctx context.Context, id string, c Credential, sec *Secret, by string) (Credential, error) {
-	old, err := s.Get(ctx, id)
-	if err != nil {
+func (s *Service) Update(ctx context.Context, id string, in Credential, sec *Secret, by string) (Credential, error) {
+	// A name another credential has is refused before anything is
+	// written (credentials#3); the list's own refusal still holds for one
+	// taken meanwhile.
+	if list, err := s.o.Repo.List(ctx); err != nil {
 		return Credential{}, err
+	} else if slices.ContainsFunc(list, func(o Credential) bool { return o.ID != id && strings.EqualFold(o.Name, strings.TrimSpace(in.Name)) }) {
+		return Credential{}, errTaken(strings.TrimSpace(in.Name))
 	}
-	have, err := s.secret(ctx, id)
-	if err != nil {
-		return Credential{}, err
-	}
-	next := have
-	if sec != nil {
-		next = sec.trimmed()
-	} else if c.Kind != old.Kind && c.Kind != KindNone {
-		return Credential{}, invalid("a credential of another kind needs its secret: give it")
-	}
-	next = keep(c.Kind, next)
-	// The host key is written and never read back (CR-02): not given, an
-	// SSH key keeps its own.
-	if c.Kind == KindSSH && old.Kind == KindSSH && strings.TrimSpace(c.HostKey) == "" {
-		c.HostKey = old.HostKey
-	}
-	if err := c.Check(next); err != nil {
-		return Credential{}, err
-	}
-	c.ID, c.Created, c.CreatedBy, c.From, c.Set = id, old.Created, old.CreatedBy, old.From, next.parts()
-	c.Changed, c.ChangedBy = s.o.Now().UTC(), by
-	resetTest := sec != nil || c.Kind != old.Kind || c.Endpoint != old.Endpoint || c.SendAs != old.SendAs || c.CAPEM != old.CAPEM
-	if next != have {
-		if err := s.saveSecret(ctx, id, next); err != nil {
-			return Credential{}, err
-		}
-	}
+	// Everything is read, checked and written under the credential's own
+	// lock, its secret too: two edits of one credential take turns, and
+	// the row never says one kind while the secret holds another's
+	// (credentials-unver-7).
+	var (
+		have, put Secret // the secret before the edit, and the one it writes
+		wrote     bool   // whether put may have been written
+		edited    Credential
+	)
 	saved, err := s.o.Repo.Update(ctx, id, func(cur *Credential) error {
-		// A pinned certificate is set by Trust alone, and kept while the
-		// endpoint's host is the same (CR-16), and the last test while
-		// nothing it went by changed: the ones kept now, not the ones read
-		// before, which a Trust, a Forget or a Test may have changed.
-		c.PinnedCert, c.LastTest = nil, nil
-		if hostOf(c.Endpoint) == hostOf(cur.Endpoint) {
-			c.PinnedCert = cur.PinnedCert
+		old, c := *cur, in
+		now, err := s.secret(ctx, id)
+		if err != nil {
+			return err
 		}
+		// Run again after a deadlock, it finds the secret its first run
+		// wrote: have is still the one from before, which the edit goes by
+		// and a refusal puts back (check-11). Another edit's is not it.
+		if !wrote || now != put {
+			have, wrote = now, false
+		}
+		next := have
+		if sec != nil {
+			next = sec.trimmed()
+		} else if c.Kind != old.Kind && c.Kind != KindNone {
+			return invalid("a credential of another kind needs its secret: give it")
+		}
+		next = keep(c.Kind, next)
+		// The host key is written and never read back (CR-02): not given,
+		// an SSH key keeps its own.
+		if c.Kind == KindSSH && old.Kind == KindSSH && strings.TrimSpace(c.HostKey) == "" {
+			c.HostKey = old.HostKey
+		}
+		if err := c.Check(next); err != nil {
+			return err
+		}
+		c.ID, c.Created, c.CreatedBy, c.From, c.Set = id, old.Created, old.CreatedBy, old.From, next.parts()
+		c.Changed, c.ChangedBy = s.o.Now().UTC(), by
+		// A pinned certificate is set by Trust alone, and kept while the
+		// endpoint's host is the same (CR-16); the last test is kept while
+		// nothing it went by changed: everything but the name, the
+		// description and the expiry (credentials-cut-2).
+		c.PinnedCert, c.LastTest = nil, nil
+		if sameEndpointHost(c.Endpoint, old.Endpoint) {
+			c.PinnedCert = old.PinnedCert
+		}
+		resetTest := sec != nil || c.Kind != old.Kind || c.Endpoint != old.Endpoint || c.SendAs != old.SendAs || c.CAPEM != old.CAPEM ||
+			c.Username != old.Username || c.Region != old.Region || c.HostKey != old.HostKey || c.AppID != old.AppID || c.InstallationID != old.InstallationID ||
+			c.TokenURL != old.TokenURL || c.ClientID != old.ClientID || c.Scope != old.Scope || c.CertPEM != old.CertPEM
 		if !resetTest {
-			c.LastTest = cur.LastTest
+			c.LastTest = old.LastTest
+		}
+		edited = c
+		edited.Name = old.Name
+		if next != now {
+			// A save that fails may have been written all the same.
+			put, wrote = next, true
+			if err := s.saveSecret(ctx, id, next); err != nil {
+				return err
+			}
 		}
 		*cur = c
 		return nil
 	})
+	if err != nil && wrote {
+		// The edit is refused after its secret was written (a name taken
+		// meanwhile, a database error, a request cancelled): the secret
+		// goes back to what it was (credentials#3).
+		if rerr := s.putBack(ctx, id, edited, have, put); rerr != nil {
+			s.o.Logger.Error("a refused edit's secret could not be put back: give the credential's secret again", "credential", edited.Name, "err", rerr)
+		}
+	}
 	s.forget(id)
 	if err != nil {
 		return Credential{}, err
 	}
 	return saved, nil
+}
+
+// putBackWithin is how long a refused edit has to put the secret back.
+const putBackWithin = 15 * time.Second
+
+// putBack puts a refused edit's secret back to what it was, also when the
+// request was cancelled, which is often why it was refused (check-11). It
+// leaves the secret of another edit, saved since, and the new one when the
+// row was saved after all: a commit whose answer did not come back.
+func (s *Service) putBack(ctx context.Context, id string, edited Credential, have, put Secret) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), putBackWithin)
+	defer cancel()
+	now, err := s.secret(ctx, id)
+	if err != nil || now != put {
+		return err
+	}
+	if list, err := s.o.Repo.List(ctx); err == nil {
+		for _, c := range list {
+			if c.ID == id && c.ChangedBy == edited.ChangedBy && c.Changed.Truncate(time.Microsecond).Equal(edited.Changed.Truncate(time.Microsecond)) {
+				return nil
+			}
+		}
+	}
+	return s.saveSecret(ctx, id, have)
+}
+
+// sameEndpointHost says whether two endpoints are on one host and port,
+// with or without a scheme (credentials#12: a scheme-less endpoint has no
+// host for url.Parse).
+func sameEndpointHost(a, b string) bool {
+	ea, err := ParseEndpoint(a)
+	if err != nil {
+		return false
+	}
+	eb, err := ParseEndpoint(b)
+	return err == nil && (ea.onHostOf(eb) || eb.onHostOf(ea))
 }
 
 // UsedBy is each credential's uses, by id.
@@ -551,6 +629,39 @@ func (s *Service) SecretValues(ctx context.Context, id string) []string {
 	return out
 }
 
+// CleanCertificates takes out of every credential's certificate and
+// private CA what is not a certificate: a private key pasted with its
+// certificate before 0.14.0, which was kept, shown and backed up in clear
+// (credentials#2). It says which credentials it changed, by id; the
+// secrets and everything else stay as they are. It runs at each start.
+func CleanCertificates(ctx context.Context, list Repo) ([]string, error) {
+	creds, err := list.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var changed []string
+	for _, c := range creds {
+		_, a := certificatesOnly(c.CertPEM)
+		_, b := certificatesOnly(c.CAPEM)
+		if len(a)+len(b) == 0 {
+			continue
+		}
+		_, err := list.Update(ctx, c.ID, func(cur *Credential) error {
+			cur.CertPEM, _ = certificatesOnly(cur.CertPEM)
+			cur.CAPEM, _ = certificatesOnly(cur.CAPEM)
+			return nil
+		})
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return changed, err
+		}
+		changed = append(changed, c.ID)
+	}
+	return changed, nil
+}
+
 // UnnamedSecrets are the ids of the secrets the Secret keeps that no
 // credential of the list names (a database restored to an earlier time,
 // a write cut short, a credential an older console made after the move):
@@ -572,15 +683,55 @@ func (s *Service) RemoveUnnamedSecret(ctx context.Context, id string) error {
 	if id == "" || strings.ContainsAny(id, "/ ") {
 		return fmt.Errorf("%w: no secret %q", ErrNotFound, id)
 	}
+	// The key is read first, then whether anything names it, and removed
+	// only as it was read: a restore that brings its credential back
+	// meanwhile adds the row before it writes the secret, so a secret
+	// changed since it was read is looked at again, never removed
+	// (credentials-unver-8).
+	for range 10 {
+		_, version, found, err := s.o.Secrets.LoadKey(ctx, secretKey(id))
+		if err != nil {
+			return fmt.Errorf("reading the credentials' Secret: %w", err)
+		} else if !found {
+			return fmt.Errorf("%w: no secret %q in the credentials' Secret", ErrNotFound, id)
+		}
+		if err := s.unnamed(ctx, id); err != nil {
+			return err
+		}
+		if del, ok := s.o.Secrets.(keyDeleter); ok {
+			err = del.DeleteKeyIf(ctx, secretKey(id), version)
+		} else {
+			err = s.o.Secrets.SaveKeyIf(ctx, secretKey(id), []byte{}, version)
+		}
+		if !conflict(err) {
+			if err != nil {
+				return fmt.Errorf("removing the secret: %w", err)
+			}
+			return nil
+		}
+	}
+	return errors.New("the credentials' Secret kept changing: try again")
+}
+
+// unnamed says why no secret of an id may be removed, nil when none.
+func (s *Service) unnamed(ctx context.Context, id string) error {
 	if c, err := s.o.Repo.Get(ctx, id); err == nil {
 		return fmt.Errorf("%w: the credential %s names this secret; remove the credential in Administration › Credentials instead", ErrInUse, c.Name)
 	} else if !errors.Is(err, ErrNotFound) {
 		return err
 	}
-	if _, _, found, err := s.o.Secrets.LoadKey(ctx, secretKey(id)); err != nil {
-		return fmt.Errorf("reading the credentials' Secret: %w", err)
-	} else if !found {
-		return fmt.Errorf("%w: no secret %q in the credentials' Secret", ErrNotFound, id)
+	// Until the list of before 0.13 is copied, any secret may be a
+	// credential's, and an application, a repository or a source may name
+	// one whose record is not here (credentials#4).
+	named, settled, err := namedSecrets(ctx, s.o.Repo, s.o.Secrets, nil)
+	if err != nil {
+		return err
 	}
-	return s.saveSecret(ctx, id, Secret{})
+	if !settled {
+		return fmt.Errorf("%w: the credentials' list of before 0.13 is not copied into the database yet, and may name this secret; the log of the start says why the copy failed, and the next start tries again", ErrInUse)
+	}
+	if named[id] {
+		return fmt.Errorf("%w: an application, a Helm repository or a source names a credential of this id; restore the credential, or choose another there first", ErrInUse)
+	}
+	return nil
 }

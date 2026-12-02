@@ -26,7 +26,9 @@ db_values
 proxy=""
 cleanup() {
   local code=$?
-  [ -n "$proxy" ] && kill "$proxy" 2>/dev/null
+  # Not "[ -n ] && kill": under set -e a proxy already gone ended the trap
+  # here, with status 1, before the diagnostics and the cluster's deletion.
+  if [ -n "$proxy" ]; then kill "$proxy" 2>/dev/null || true; fi
   if [ "$code" -ne 0 ]; then
     {
       kubectl get nodes --no-headers | awk '{print $2}' | sort | uniq -c
@@ -80,7 +82,11 @@ for _ in $(seq 240); do
   [ "$ready" -gt "$NODES" ] && [ "$running" -ge "$PODS" ] && break
   sleep 5
 done
-[ "$ready" -gt "$NODES" ] && [ "$running" -ge "$PODS" ]
+# One check, not a list: under set -e "[ A ] && [ B ]" passes when A fails.
+if ! { [ "$ready" -gt "$NODES" ] && [ "$running" -ge "$PODS" ]; }; then
+  echo "kwok did not come up: $ready nodes Ready (want more than $NODES), $running of $PODS pods Running" >&2
+  exit 1
+fi
 notice "kwok" "$NODES nodes and $PODS pods running $(( $(date +%s) - start ))s after creation."
 endstep
 

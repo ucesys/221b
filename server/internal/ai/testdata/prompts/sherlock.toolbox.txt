@@ -1,6 +1,6 @@
 ## cluster_overview
 
-A summary of the cluster: its version, nodes ready and not, CPU and memory requested and in use, pods, namespaces and the alerts on now. Start here for broad questions.
+A summary of the cluster: its version, nodes ready and not, vCPU and memory requested and in use, pods, namespaces and the alerts on now. Start here for broad questions.
 
 {"additionalProperties":false,"properties":{},"required":[],"type":"object"}
 
@@ -12,7 +12,7 @@ What needs attention: pods failing to start or pending (with the scheduler's rea
 
 ## list_nodes
 
-Nodes with role, status, problems, taints, zone, kubelet version, pods, and CPU and memory requested, allocatable and in use (millicores and bytes).
+Nodes with role, status, problems, taints, zone, kubelet version, pods, and vCPU and memory requested, allocatable and in use (thousandths of a vCPU and bytes).
 
 {"additionalProperties":false,"properties":{"limit":{"description":"At most this many (default 60).","type":"integer"},"query":{"description":"Only nodes whose row contains this text (a name, label, taint or status).","type":"string"},"with_labels":{"description":"Include each node's labels.","type":"boolean"}},"required":[],"type":"object"}
 
@@ -24,13 +24,13 @@ One node in full: conditions, problems, taints, labels, capacity and allocatable
 
 ## list_pods
 
-Pods with status, readiness, restarts, last termination reason, node, owner, age, and CPU and memory in use (from metrics-server).
+Pods with status, readiness, restarts, last termination reason, node, owner, age, and vCPU and memory in use (from metrics-server).
 
 {"additionalProperties":false,"properties":{"limit":{"description":"At most this many (default 60).","type":"integer"},"namespace":{"description":"Only this namespace.","type":"string"},"node":{"description":"Only pods on this node.","type":"string"},"query":{"description":"Only pods whose row contains this text.","type":"string"},"status":{"description":"Only pods whose status contains this (Running, Pending, CrashLoopBackOff, …).","type":"string"}},"required":[],"type":"object"}
 
 ## get_pod
 
-One pod in full: containers and their states, last termination, environment (references, never Secret values), volumes, conditions, scheduling, owner chain, usage and recent events.
+One pod in full: containers and their states, last termination, environment (references, never Secret values), volumes, conditions, scheduling, owner chain, usage and recent events; hidden names the kinds the person may not list, which are not none.
 
 {"additionalProperties":false,"properties":{"name":{"description":"The pod's name.","type":"string"},"namespace":{"description":"The pod's namespace.","type":"string"}},"required":["namespace","name"],"type":"object"}
 
@@ -48,13 +48,13 @@ Kubernetes events, newest first, with count, first and last seen.
 
 ## list_objects
 
-Everything a namespace holds, by kind (Deployments, StatefulSets, Jobs, ConfigMaps, Secrets by key name only, PVCs, Ingresses, NetworkPolicies, Roles, …), each with its status.
+Everything a namespace holds, by kind (Deployments, StatefulSets, Jobs, ConfigMaps, Secrets by key name only, PVCs, Ingresses, NetworkPolicies, Roles, …), each with its status and one line of details; Endpoints, EndpointSlices, NetworkPolicies, PVCs, Roles, RoleBindings, disruption budgets, Leases and Events also have their own fields, and linked has what is around them that the person may list (pods, space used, bindings, whether a role exists). What is absent there is not known or not theirs to see, never none or zero.
 
 {"additionalProperties":false,"properties":{"kind":{"description":"Only this kind.","type":"string"},"limit":{"description":"At most this many (default 80).","type":"integer"},"namespace":{"description":"The namespace.","type":"string"},"query":{"description":"Only objects whose row contains this text.","type":"string"}},"required":["namespace"],"type":"object"}
 
 ## get_object
 
-One object in full by kind: replicas and rollout, schedule, rules, capacity, keys and sizes (never values), conditions, labels, annotations, owner chain, events, its Helm release, and the pods it controls.
+One object in full by kind: replicas and rollout, schedule, rules, capacity, keys and sizes (never values), conditions, labels, annotations, owner chain, events, its Helm release, and the pods it controls. related has the rest for some kinds, as far as the person may list it: every address of Endpoints and EndpointSlices, a NetworkPolicy's rules in words and its pods, a PVC's volume, space used and pods, a Role's or RoleBinding's rules, subjects and bindings, what a disruption budget means for a drain now, and a Lease's renewal; hidden, here and in related, names the kinds they may not list, which are not none.
 
 {"additionalProperties":false,"properties":{"kind":{"description":"The kind, such as Deployment or PersistentVolumeClaim.","type":"string"},"name":{"description":"Its name.","type":"string"},"namespace":{"description":"Its namespace.","type":"string"}},"required":["kind","namespace","name"],"type":"object"}
 
@@ -72,7 +72,7 @@ Services with type, cluster IP, external addresses (or why a LoadBalancer is pen
 
 ## get_service
 
-One Service in full: ports, endpoints with the pods and nodes behind them, Ingresses that publish it, events, and why a LoadBalancer has no address.
+One Service in full: ports, endpoints with the pods and nodes behind them, Ingresses that publish it, events, and why a LoadBalancer has no address; hidden names the kinds the person may not list, which are not none.
 
 {"additionalProperties":false,"properties":{"name":{"description":"Its name.","type":"string"},"namespace":{"description":"Its namespace.","type":"string"}},"required":["namespace","name"],"type":"object"}
 
@@ -84,15 +84,15 @@ Helm releases with status, chart, app version, revision and when last updated.
 
 ## get_helm_release
 
-One Helm release: its history with each revision's status and description (a failed upgrade says why), and its resources with their state. Values and notes are not shown.
+One Helm release: its history with each revision's status and description (a failed upgrade says why), its resources with their state and its pods, where the person may list them (hidden otherwise, which is not none). Values and notes are not shown.
 
 {"additionalProperties":false,"properties":{"name":{"description":"The release's name.","type":"string"},"namespace":{"description":"Its namespace.","type":"string"}},"required":["namespace","name"],"type":"object"}
 
 ## top
 
-The pods or nodes using the most CPU or memory now, from metrics-server.
+The pods or nodes using the most vCPU or memory now, from metrics-server.
 
-{"additionalProperties":false,"properties":{"by":{"description":"Sort by CPU or memory.","enum":["cpu","memory"],"type":"string"},"limit":{"description":"How many (default 15).","type":"integer"},"namespace":{"description":"Only pods in this namespace.","type":"string"},"of":{"description":"Pods or nodes.","enum":["pods","nodes"],"type":"string"}},"required":["of","by"],"type":"object"}
+{"additionalProperties":false,"properties":{"by":{"description":"Sort by vCPU or memory.","enum":["cpu","memory"],"type":"string"},"limit":{"description":"How many (default 15).","type":"integer"},"namespace":{"description":"Only pods in this namespace.","type":"string"},"of":{"description":"Pods or nodes.","enum":["pods","nodes"],"type":"string"}},"required":["of","by"],"type":"object"}
 
 ## list_fleets
 
@@ -108,7 +108,7 @@ The storage classes: provisioner, reclaim policy, binding mode, whether they all
 
 ## list_volumes
 
-Persistent volumes and the claims that hold them, as pairs: status and, when not healthy, why (provisioning failed and the provisioner's message, no such class, waits for a pod, no volume matches, Released, Lost, resizing), capacity or the size requested, usage from the kubelets, access modes, class, reclaim policy, the Helm release, and the pods that mount each with their state and node.
+Persistent volumes and the claims that hold them, as pairs: status and, when not healthy, why (provisioning failed and the provisioner's message, no such class, waits for a pod, no volume matches, Released, Lost, resizing), capacity or the size requested, usage from the kubelets, access modes, class, reclaim policy, the Helm release, and the pods that mount each with their state and node; a pair's hidden says pods when the person may not list them, so none shown is not none.
 
 {"additionalProperties":false,"properties":{"class":{"description":"Only this storage class (an empty string: volumes made by hand).","type":"string"},"limit":{"description":"How many (default 60).","type":"integer"},"namespace":{"description":"Only claims in this namespace.","type":"string"},"needs_attention":{"description":"Only what needs attention: claims pending with a warning or naming a class that does not exist, lost claims, Released or Failed volumes, volumes 85% full or more.","type":"boolean"},"query":{"description":"Only rows whose text contains this.","type":"string"}},"required":[],"type":"object"}
 
@@ -126,7 +126,7 @@ Whether the NetworkPolicies let a pod connect to another pod (or to the pods beh
 
 ## list_policies
 
-Policies by section: netpol (NetworkPolicies and the plugin), pdb (disruption budgets and how many pods each lets go), drain (whether each node can be drained now and what blocks it), quota (quotas used against hard and rollouts they would stall), limits (LimitRanges), psa (Pod Security levels per namespace and the pods a stricter level rejects), webhooks (admission webhooks: failure policy, timeout, reachability), priority (priority classes).
+Policies by section: netpol (NetworkPolicies and the plugin), pdb (disruption budgets and how many pods each lets go), drain (whether each node can be drained now and what blocks it), quota (quotas used against hard and rollouts they would stall), limits (LimitRanges), psa (Pod Security levels per namespace and the pods a stricter level rejects), webhooks (admission webhooks: failure policy, timeout, reachability), priority (priority classes). A row's hidden names what the person may not list: that part is left out, so its 0 or empty list is not none.
 
 {"additionalProperties":false,"properties":{"namespace":{"description":"Only this namespace.","type":"string"},"query":{"description":"Only rows containing this text (a node, a name).","type":"string"},"section":{"description":"Which section.","enum":["netpol","pdb","drain","quota","limits","psa","webhooks","priority"],"type":"string"}},"required":["section"],"type":"object"}
 
@@ -150,7 +150,7 @@ A review of how the cluster is set up, as counted findings with examples and adv
 
 ## node_facts
 
-Facts the console collected from paired nodes over SSH: operating system, family and version, kernel, package manager, init system, CPU, memory, disks, when collected. Only for a SuperAdmin, as Automation is.
+Facts the console collected from paired nodes over SSH: operating system, family and version, kernel, package manager, init system, vCPU (cpu.cores), processor model, memory, disks, when collected. Only for a SuperAdmin, as Automation is.
 
 {"additionalProperties":false,"properties":{"node":{"description":"Only this node.","type":"string"}},"required":[],"type":"object"}
 

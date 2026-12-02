@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -35,29 +36,55 @@ const BetaMidConversationEffort = "mid-conversation-output-config-2026-07-01"
 // The effort levels, lowest first.
 var effortLevels = []string{"low", "medium", "high", "xhigh", "max"}
 
-// effortModel is what a Claude model takes: its levels, and whether it
-// takes a change of effort mid-conversation (the beta).
+// effortModel is what a Claude model takes: its levels, whether it takes
+// a change of effort mid-conversation (the beta), and the level it runs
+// at when none is sent ("" is high, the API's default).
 type effortModel struct {
 	prefix     string
 	levels     []string
 	perMessage bool
+	def        string
 }
 
 // effortModels are the Claude models known to take effort, by the prefix
 // of their id; the first that matches answers. A model not here is sent
 // no effort, so no request is refused for it.
 var effortModels = []effortModel{
-	{"claude-fable-5", effortLevels, true},
-	{"claude-mythos-5", effortLevels, true},
-	{"claude-opus-5", effortLevels, true},
-	{"claude-sonnet-5-5", effortLevels, true},
-	{"claude-haiku-5-5", effortLevels, true},
-	{"claude-sonnet-5", effortLevels, false},
-	{"claude-opus-4-8", effortLevels, false},
-	{"claude-opus-4-7", effortLevels, false},
-	{"claude-opus-4-6", []string{"low", "medium", "high", "max"}, false},
-	{"claude-sonnet-4-6", []string{"low", "medium", "high", "max"}, false},
-	{"claude-opus-4-5", []string{"low", "medium", "high"}, false},
+	// Claude Fable 5.1 and 5.2, and Mythos 5.1 and 5.2, take the change
+	// mid-conversation; Fable 5 and Mythos 5 themselves do not, and are
+	// refused it with a 400 (sherlock#6).
+	{"claude-fable-5-1", effortLevels, true, ""},
+	{"claude-fable-5-2", effortLevels, true, ""},
+	{"claude-mythos-5-1", effortLevels, true, ""},
+	{"claude-mythos-5-2", effortLevels, true, ""},
+	{"claude-fable-5", effortLevels, false, ""},
+	{"claude-mythos-5", effortLevels, false, ""},
+	{"claude-opus-5-5", effortLevels, true, "medium"},
+	{"claude-opus-5", effortLevels, true, ""},
+	{"claude-sonnet-5-5", effortLevels, true, ""},
+	{"claude-haiku-5-5", effortLevels, true, "medium"},
+	{"claude-sonnet-5", effortLevels, false, ""},
+	{"claude-opus-4-8", effortLevels, false, ""},
+	{"claude-opus-4-7", effortLevels, false, ""},
+	{"claude-opus-4-6", []string{"low", "medium", "high", "max"}, false, ""},
+	{"claude-sonnet-4-6", []string{"low", "medium", "high", "max"}, false, ""},
+	{"claude-opus-4-5", []string{"low", "medium", "high"}, false, ""},
+}
+
+// DefaultEffortOf is the level a model runs at when it is sent no effort:
+// a Claude model's own default (medium for Claude Opus 5.5 and Haiku
+// 5.5, high for the others); for a model of another kind, medium, which
+// an OpenAI-compatible server reads as its chat template's thinking on,
+// its default. An effort message of that level is what undoes an earlier
+// one in a conversation.
+func DefaultEffortOf(model string) string {
+	if e, ok := effortOf(model); ok {
+		if e.def != "" {
+			return e.def
+		}
+		return "high"
+	}
+	return "medium"
 }
 
 // claudeModel strips the prefixes a gateway or a cloud puts before a
@@ -194,17 +221,93 @@ func claudeEffort(req Request, perMessage bool) Request {
 // openAIThinking is what an OpenAI-compatible server is told of the
 // effort: enable_thinking off at low and on above, in the chat template's
 // arguments that vLLM and SGLang read; nothing when no effort is set, and
-// nothing to OpenAI's own API and Azure's, which refuse arguments they do
-// not know.
+// nothing to the APIs known to refuse arguments they do not know
+// (strictAPI). A server that refuses it anyway is asked again without it
+// (Client.Stream, sherlock#7).
 func openAIThinking(base string, req Request) (map[string]any, bool) {
 	e := EffortInForce(req)
-	if e == "" || !slices.Contains(effortLevels, e) {
-		return nil, false
-	}
-	if u, err := url.Parse(base); err == nil && (u.Host == "api.openai.com" || strings.HasSuffix(u.Host, ".openai.azure.com")) {
+	if e == "" || !slices.Contains(effortLevels, e) || strictAPI(base) {
 		return nil, false
 	}
 	return map[string]any{"enable_thinking": e != "low"}, true
+}
+
+// openAIOwn says an endpoint is OpenAI's own API or Azure's (Azure OpenAI,
+// Azure AI Services, Foundry), on any port: they take
+// max_completion_tokens, and refuse arguments they do not know.
+func openAIOwn(base string) bool {
+	u, err := url.Parse(base)
+	if err != nil {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	return h == "api.openai.com" || strings.HasSuffix(h, ".openai.azure.com") || strings.HasSuffix(h, ".cognitiveservices.azure.com") ||
+		strings.HasSuffix(h, ".services.ai.azure.com")
+}
+
+// strictAPI says an endpoint is an API known to refuse a request argument
+// it does not know: OpenAI's and Azure's, Google's (Vertex AI's
+// OpenAI-compatible endpoint for its other models) and Mistral's.
+func strictAPI(base string) bool {
+	if openAIOwn(base) {
+		return true
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	return h == "googleapis.com" || strings.HasSuffix(h, ".googleapis.com") || h == "api.mistral.ai"
+}
+
+// CarriesEffort says a provider's requests can carry an effort at all:
+// not Amazon Bedrock's Converse, nor an OpenAI-compatible API that
+// refuses the chat template's arguments (strictAPI).
+func CarriesEffort(p Provider) bool {
+	switch p.Kind {
+	case KindBedrock:
+		return false
+	case KindOpenAI:
+		return !strictAPI(p.Endpoint)
+	}
+	return true
+}
+
+// EffortSent is the effort a request of a model at a level carries on
+// the client's provider, as an answer records it (sherlock#14): the
+// nearest level a Claude model takes, none for one that takes none; the
+// level on an OpenAI-compatible server that reads the chat template's
+// arguments; none on Bedrock, OpenAI's and Azure's APIs, or a server that
+// refused them.
+func (c *Client) EffortSent(model, level string) string {
+	if level == "" {
+		return ""
+	}
+	p := c.provider()
+	switch {
+	case !CarriesEffort(p):
+		return ""
+	case p.Kind == KindOpenAI:
+		if c.refusesKwargs(p.Endpoint) || !slices.Contains(effortLevels, level) {
+			return ""
+		}
+		return level
+	}
+	return EffortFor(model, level)
+}
+
+// TakesChoice says an OpenAI-compatible endpoint may be Auto's
+// classifier: one that takes vLLM's constrained choice (structured_outputs)
+// and the chat template's arguments ChooseOne sends. OpenAI's own API,
+// Azure's, Google's and Mistral's refuse them (sherlock#9).
+func TakesChoice(endpoint string) bool { return !strictAPI(endpoint) }
+
+// withoutEffort is a request with no effort, at the top level or in its
+// messages.
+func withoutEffort(req Request) Request {
+	req.OutputConfig = nil
+	req.Messages = withoutEffortMessages(req.Messages)
+	return req
 }
 
 // ChooseOne asks an OpenAI-compatible model for one word of choices (the
@@ -226,6 +329,9 @@ func (c *Client) ChooseOne(ctx context.Context, model, system, text string, choi
 	})
 	if err != nil {
 		return "", Usage{}, err
+	}
+	if l := c.logger(); l.Enabled(ctx, slog.LevelDebug) {
+		l.Debug("a request to the model's API", "agent", "", "purpose", "Auto's classifier", "provider", p.Name(), "kind", string(p.Kind), "model", model, "effort", readSentEffort(body), "betas", "")
 	}
 	addr := strings.TrimSuffix(p.Endpoint, "/")
 	if !strings.HasSuffix(addr, "/chat/completions") {
@@ -301,6 +407,14 @@ func DayShare(total Caps, s Spend, a *Agent) float64 {
 	return share
 }
 
+// RunLimits are what Auto's rules weigh for a step of a job's run
+// (AI-46): Urgent says an open P0 or P1 case is what it is about, and
+// DayShare is the share of the job's day budget spent.
+type RunLimits struct {
+	Urgent   bool
+	DayShare float64
+}
+
 // Chooser picks an agent's effort and model for a conversation's message,
 // or for a task handed to it (AI-45): package ai's Auto.
 type Chooser interface {
@@ -315,11 +429,17 @@ type ChooseInput struct {
 	// first message; MovedUp says it was moved up already.
 	Model   string
 	MovedUp bool
-	// DayShare is the share of the day's budget spent (DayShare).
+	// DayShare is the share of the day's budget spent (DayShare); for a
+	// task handed over in a job's run, the most of that and the job's.
 	DayShare float64
-	// Inherit, set in a job's run, is the effort of the agent that handed
-	// the task: picked by rules, never by the classifier (the owner).
+	// InRun says the task is handed over in a job's run: picked by rules,
+	// never by the classifier (the owner), from Inherit, the effort of the
+	// agent that handed it ("" is its model's default).
+	InRun   bool
 	Inherit string
+	// Urgent, in a job's run, says an open P0 or P1 case is what the run
+	// is about: only then may a task handed over in it get xhigh or max.
+	Urgent bool
 	// Single says one request outside a conversation and a run (Complete):
 	// the defaults, no classifier.
 	Single bool

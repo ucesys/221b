@@ -12,6 +12,8 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/jackc/pgx/v5"
 
@@ -45,10 +47,6 @@ import (
 // acknowledged alerts would go with it, and hosts and fleets would lose
 // their cluster (the keys of steps 0001, 0004 and 0035). It is a row with
 // only its id again, as it was before the connection was made.
-
-// ImportID is the name the one-time copy of the connections out of their
-// Secrets is recorded under.
-const ImportID = "secret/clusters"
 
 // Topic is what a save or a removal announces, so the other replicas
 // sync at once (db.Subscribe) and not at their next tick.
@@ -210,15 +208,32 @@ var saveTestSQL = func() string {
 	return "UPDATE clusters SET " + strings.Join(sets, ", ") + " WHERE cluster_id = $1 AND is_kept"
 }()
 
+// saveTestOfSQL is saveTestSQL held to the connection the test went to
+// (sameConnection): a row removed and made again, or given another
+// server, check or credential since, is not written.
+var saveTestOfSQL = func() string {
+	n := len(db.Columns(&testRow{})) + 2
+	marks := make([]string, 5)
+	for i := range marks {
+		marks[i] = "$" + strconv.Itoa(n+i)
+	}
+	return saveTestSQL + " AND created_at = " + marks[0] + " AND server_url = " + marks[1] + " AND ca_mode = " + marks[2] + " AND auth_method = " + marks[3] + " AND cred_set_at IS NOT DISTINCT FROM " + marks[4]
+}()
+
 // SaveTest keeps a connection's last test (DB-64): its row's columns and
 // its steps, in one transaction, and tells the other replicas. It never
-// touches the spec, and ErrNotFound is a connection with no kept row.
+// touches the spec; ErrNotFound is a connection with no kept row, and
+// ErrConflict a test of a connection that is no longer the one saved.
 func (s *PGStore) SaveTest(ctx context.Context, id string, t LastTest) error {
 	r := t.Result
 	row := testRow{At: nullable(t.At), By: t.By, Tone: r.Tone, Summary: r.Summary, Error: r.Error, Version: r.Version, Nodes: r.Nodes, NodesMore: r.NodesMore, Who: r.Who, Impersonate: r.Impersonate}
+	sql, args := saveTestSQL, append([]any{id}, db.Fields(&row)...)
+	if of := t.of; of != nil {
+		sql, args = saveTestOfSQL, append(args, of.Added.UTC(), of.Server, of.CA, of.Auth, nullable(of.Cred.Set))
+	}
 	found := false
 	err := s.db.Tx(ctx, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, saveTestSQL, append([]any{id}, db.Fields(&row)...)...)
+		tag, err := tx.Exec(ctx, sql, args...)
 		if err != nil {
 			return err
 		}
@@ -239,12 +254,18 @@ func (s *PGStore) SaveTest(ctx context.Context, id string, t LastTest) error {
 		return fmt.Errorf("keeping the test of the connection %s: %w", id, err)
 	}
 	if !found {
+		if t.of != nil {
+			return ErrConflict
+		}
 		return ErrNotFound
 	}
 	return nil
 }
 
-// readTests puts each connection's last test into its spec.
+// readTests puts each connection's last test into its spec. Its two
+// statements, and the read of the rows before them, run on one snapshot
+// (db.Snapshot): a test kept meanwhile never shows its summary over
+// another test's steps.
 func readTests(ctx context.Context, q db.Querier, specs []Spec) error {
 	if len(specs) == 0 {
 		return nil
@@ -312,7 +333,7 @@ func read(ctx context.Context, q db.Querier, where string, args ...any) ([]Spec,
 // not a connection.
 func (s *PGStore) List(ctx context.Context) ([]Spec, error) {
 	var specs []Spec
-	if err := s.db.Do(ctx, func(q db.Querier) (err error) {
+	if err := s.db.Snapshot(ctx, func(q db.Querier) (err error) {
 		if specs, _, err = read(ctx, q, ""); err != nil {
 			return err
 		}
@@ -331,7 +352,7 @@ func (s *PGStore) List(ctx context.Context) ([]Spec, error) {
 // be asked for is an error, so nothing takes "not asked" for "empty".
 func (s *PGStore) Get(ctx context.Context, id string) (Spec, Credential, error) {
 	var specs []Spec
-	if err := s.db.Do(ctx, func(q db.Querier) (err error) {
+	if err := s.db.Snapshot(ctx, func(q db.Querier) (err error) {
 		if specs, _, err = read(ctx, q, "AND cluster_id = $1", id); err != nil {
 			return err
 		}
@@ -343,13 +364,24 @@ func (s *PGStore) Get(ctx context.Context, id string) (Spec, Credential, error) 
 		return Spec{}, Credential{}, ErrNotFound
 	}
 	spec := specs[0]
-	cred, found, err := s.secrets.credential(ctx, id)
+	// The local cluster signs in as the console itself and never had a
+	// credential kept: its row is read without its Secret, so a Secrets
+	// API that fails never hides its saved name and environment.
+	if spec.Local {
+		return spec, Credential{}, nil
+	}
+	h, err := s.secrets.credential(ctx, id)
 	if err != nil {
 		return Spec{}, Credential{}, err
 	}
-	// The local cluster signs in as the console itself and never had a
-	// credential kept.
-	if !found && !spec.Local {
+	cred, found := h.Credential, h.found
+	// A credential written for another server than the row's is of a save
+	// that did not finish: paired, it would go to a server it is not for.
+	if why := unsettled(spec, h); why != "" {
+		spec.Unsettled = why
+		return spec, Credential{}, nil
+	}
+	if !found {
 		if _, said := s.said.LoadOrStore(id, true); !said {
 			s.log.Warn("a connection of the database has no Secret, so nothing to sign in with: edit the connection and give its credential again", "cluster", id, "secret", s.secrets.name(id))
 		}
@@ -357,6 +389,54 @@ func (s *PGStore) Get(ctx context.Context, id string) (Spec, Credential, error) 
 		s.said.Delete(id)
 	}
 	return spec, cred, nil
+}
+
+// errSecrets ends a transaction whose Secret could not be written, read
+// or listed: the Secrets API's own error is kept apart and returned after
+// the transaction, so that its words ("connection reset", a deadline) are
+// never taken for the database's (db.Tx turns those into ErrUnavailable).
+var errSecrets = errors.New("the connection Secrets could not be written")
+
+// secretsErr is the error of a transaction that ended with errSecrets:
+// the Secrets API's own, kept in kept; any other error as it is.
+func secretsErr(err, kept error) error {
+	if kept != nil && errors.Is(err, errSecrets) {
+		return kept
+	}
+	return err
+}
+
+// unsettled says why a row and the credential its Secret holds do not go
+// together, or "": the Secret was written for another API server
+// (AnnotationServer) by a save whose row never committed, or it holds a
+// record for another server (recordFor), which a console from before the
+// move wrote with that credential after a rollback.
+func unsettled(spec Spec, h held) string {
+	if !h.found {
+		return ""
+	}
+	if h.server != "" && h.server != serverOrigin(spec.Server) {
+		return fmt.Sprintf("Its credential was written for %s, and the connection is saved for %s: a save did not finish. Edit the connection and give its credential again.", h.server, spec.Server)
+	}
+	if other := recordFor(spec, h.record); other != "" {
+		return fmt.Sprintf("Its Secret holds a record of the connection for %s, which a console from before 0.13 wrote with its credential after a rollback, and the database's is for %s. Edit the connection and give its credential again.", other, spec.Server)
+	}
+	return ""
+}
+
+// recordFor is the server of a record a Secret holds when it is another
+// server than the row's (by scheme, host and port), or "": the credential
+// beside such a record is that server's, not the row's. A record this
+// console cannot read says nothing here, and is left as it is.
+func recordFor(spec Spec, record []byte) string {
+	if record == nil {
+		return ""
+	}
+	rec, err := UnmarshalSpec(record)
+	if err != nil || rec.ID != spec.ID || serverOrigin(rec.Server) == serverOrigin(spec.Server) {
+		return ""
+	}
+	return rec.Server
 }
 
 // Save writes the row, then the Secret when a credential is given, then
@@ -370,7 +450,9 @@ func (s *PGStore) Save(ctx context.Context, spec Spec, c *Credential) error {
 	if spec.ID == "" {
 		return errors.New("a connection is saved under its identifier, and this one has none")
 	}
+	var secretErr error
 	err := s.db.Tx(ctx, func(tx pgx.Tx) error {
+		secretErr = nil
 		if spec.RowVersion > 0 {
 			var now int
 			err := tx.QueryRow(ctx, "SELECT version FROM clusters WHERE cluster_id = $1 AND is_kept FOR UPDATE", spec.ID).Scan(&now)
@@ -392,8 +474,12 @@ func (s *PGStore) Save(ctx context.Context, spec Spec, c *Credential) error {
 		}
 		// Safe to do again: the transaction is run again when another one
 		// changed the same row first.
-		return s.secrets.putCredential(ctx, spec.ID, *c)
+		if secretErr = s.secrets.putCredential(ctx, spec.ID, spec.Server, *c); secretErr != nil {
+			return errSecrets
+		}
+		return nil
 	})
+	err = secretsErr(err, secretErr)
 	if errors.Is(err, ErrConflict) {
 		return err
 	}
@@ -408,7 +494,13 @@ func (s *PGStore) Save(ctx context.Context, spec Spec, c *Credential) error {
 // the removal that deleted it and never answered is made again.
 func (s *PGStore) Delete(ctx context.Context, id string) error {
 	found := false
+	// The Secret as it was, to put back when the removal does not commit
+	// after the Secret went: a removal said to have failed keeps the
+	// connection whole, its credential with it.
+	var gone *corev1.Secret
+	var secretErr error
 	err := s.db.Tx(ctx, func(tx pgx.Tx) error {
+		secretErr = nil
 		tag, err := tx.Exec(ctx, emptySQL, id)
 		if err != nil {
 			return err
@@ -424,12 +516,26 @@ func (s *PGStore) Delete(ctx context.Context, id string) error {
 		if err := s.db.Notify(ctx, tx, Topic); err != nil {
 			return err
 		}
+		was, err := s.secrets.secrets.Get(ctx, s.secrets.name(id), metav1.GetOptions{})
+		if err != nil && !apierrors.IsNotFound(err) {
+			secretErr = fmt.Errorf("reading the connection Secret %s: %w", s.secrets.name(id), err)
+			return errSecrets
+		}
 		if err := s.secrets.Delete(ctx, id); err != nil && !errors.Is(err, ErrNotFound) {
-			return err
+			secretErr = err
+			return errSecrets
+		}
+		// A try run again after its Secret went keeps the first one's.
+		if was != nil && was.Name != "" {
+			gone = was
 		}
 		return nil
 	})
+	err = secretsErr(err, secretErr)
 	if err != nil {
+		if gone != nil {
+			s.putBack(ctx, gone)
+		}
 		return fmt.Errorf("removing the connection %s: %w", id, err)
 	}
 	if !found {
@@ -437,6 +543,19 @@ func (s *PGStore) Delete(ctx context.Context, id string) error {
 	}
 	s.said.Delete(id)
 	return nil
+}
+
+// putBack makes a Secret a removal deleted again, as it was, when the
+// removal did not commit. Its request may be what ended: it is given a
+// moment of its own.
+func (s *PGStore) putBack(ctx context.Context, sec *corev1.Secret) {
+	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	again := sec.DeepCopy()
+	again.ResourceVersion, again.UID, again.CreationTimestamp = "", "", metav1.Time{}
+	if _, err := s.secrets.secrets.Create(pctx, again, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+		s.log.Error("a removal that did not commit deleted the connection's Secret, and it could not be made again: the connection has nothing to sign in with until it is edited", "secret", sec.Name, "err", err)
+	}
 }
 
 // Revisions is each connection's revision: its row's version, the time of
@@ -448,7 +567,7 @@ func (s *PGStore) Delete(ctx context.Context, id string) error {
 func (s *PGStore) Revisions(ctx context.Context) (map[string]string, error) {
 	var specs []Spec
 	var versions []int
-	if err := s.db.Do(ctx, func(q db.Querier) (err error) {
+	if err := s.db.Snapshot(ctx, func(q db.Querier) (err error) {
 		if specs, versions, err = read(ctx, q, ""); err != nil {
 			return err
 		}
@@ -469,7 +588,16 @@ func (s *PGStore) Revisions(ctx context.Context) (map[string]string, error) {
 		if spec.Tested != nil {
 			tested = strconv.FormatInt(spec.Tested.At.UnixMicro(), 10)
 		}
-		out[spec.ID] = strconv.Itoa(versions[i]) + "/" + tested + "/" + secrets[spec.ID]
+		secret, listed := secrets[spec.ID]
+		if !listed && !spec.Local {
+			// Not listed: the Secrets are listed by their label, and one
+			// made again by hand may have none. Get reads it by its name,
+			// so its revision is read the same way.
+			if secret, _, err = s.secrets.revisionOf(ctx, spec.ID); err != nil {
+				return nil, err
+			}
+		}
+		out[spec.ID] = strconv.Itoa(versions[i]) + "/" + tested + "/" + secret
 	}
 	return out, nil
 }
@@ -498,7 +626,13 @@ func (s *PGStore) Unmatched(ctx context.Context) (noSecret, noRow []string, err 
 	for _, spec := range specs {
 		name := s.secrets.name(spec.ID)
 		of[name] = true
-		if !have[name] && !spec.Local {
+		if have[name] || spec.Local {
+			continue
+		}
+		// Not listed by its label: looked for by its name, as Get reads it.
+		if _, found, err := s.secrets.revisionOf(ctx, spec.ID); err != nil {
+			return nil, nil, err
+		} else if !found {
 			noSecret = append(noSecret, spec.ID)
 		}
 	}
@@ -510,130 +644,4 @@ func (s *PGStore) Unmatched(ctx context.Context) (noSecret, noRow []string, err 
 	sort.Strings(noSecret)
 	sort.Strings(noRow)
 	return noSecret, noRow, nil
-}
-
-// --- The one-time copy out of the Secrets, and what leaves them (DB-64) ---
-
-// CopyFromSecrets copies the connections their Secrets keep under
-// "spec.json" into the database, once, and says how many it copied: each
-// becomes a kept row, an older format migrated as it is read
-// (UnmarshalSpec). The credentials are not read into anything here. A
-// connection the database already keeps stays as the database has it. A
-// Secret whose record cannot be read (a newer console's format, or not a
-// connection's), or is of another connection than its name says, is
-// skipped, and said: it has no row, so nothing is ever taken out of it.
-// Secrets that cannot be listed are an error: nothing is recorded, and
-// the copy is tried again.
-func CopyFromSecrets(ctx context.Context, d *db.DB, from *SecretStore, log *slog.Logger) (int, error) {
-	if log == nil {
-		log = slog.Default()
-	}
-	n := 0
-	_, err := d.ImportOnce(ctx, ImportID, "secret", func(ctx context.Context, tx pgx.Tx) (int, error) {
-		n = 0
-		secs, err := from.all(ctx)
-		if err != nil {
-			return 0, err
-		}
-		for i := range secs {
-			raw, has := secs[i].Data[keySpec]
-			if !has {
-				continue
-			}
-			// The error's text may quote what the key holds: it is not passed on.
-			spec, err := UnmarshalSpec(raw)
-			if err != nil || spec.ID == "" || from.name(spec.ID) != secs[i].Name {
-				log.Warn("a connection's Secret is not copied into the database: its record cannot be read by this console, or is of another connection; the Secret is left as it is", "secret", secs[i].Name)
-				continue
-			}
-			var kept bool
-			switch err := tx.QueryRow(ctx, "SELECT is_kept FROM clusters WHERE cluster_id = $1 FOR UPDATE", spec.ID).Scan(&kept); {
-			case errors.Is(err, pgx.ErrNoRows):
-			case err != nil:
-				return 0, err
-			case kept:
-				continue
-			}
-			if err := write(ctx, tx, spec); err != nil {
-				return 0, err
-			}
-			n++
-		}
-		if n > 0 {
-			if err := d.Notify(ctx, tx, Topic); err != nil {
-				return 0, err
-			}
-		}
-		return n, nil
-	})
-	if err != nil {
-		n = 0
-	}
-	return n, err
-}
-
-// DropSpecs takes "spec.json" out of the connections' Secrets once the
-// database keeps the connections: out of each Secret that still holds it
-// and whose connection has a kept row, in one update over the version
-// listed, every other key and every label as they were. It says how many
-// it changed. No Secret is deleted, and no key of a credential is
-// touched: the local cluster's Secret, which held nothing else, is left
-// with no keys. A Secret with no kept row is left whole, and said: its
-// record could not be read at the copy, or a console from before the move
-// wrote it since. One that fails does not stop the others.
-func DropSpecs(ctx context.Context, d *db.DB, from *SecretStore, log *slog.Logger) (int, error) {
-	if log == nil {
-		log = slog.Default()
-	}
-	secs, err := from.all(ctx)
-	if err != nil {
-		return 0, err
-	}
-	var with []*corev1.Secret
-	for i := range secs {
-		if _, has := secs[i].Data[keySpec]; has {
-			with = append(with, &secs[i])
-		}
-	}
-	if len(with) == 0 {
-		return 0, nil
-	}
-	kept := map[string]bool{}
-	if err := d.Do(ctx, func(q db.Querier) error {
-		rows, err := q.Query(ctx, "SELECT cluster_id FROM clusters WHERE is_kept")
-		if err != nil {
-			return err
-		}
-		var id string
-		_, err = pgx.ForEachRow(rows, []any{&id}, func() error {
-			kept[from.name(id)] = true
-			return nil
-		})
-		return err
-	}); err != nil {
-		return 0, err
-	}
-	n := 0
-	var failed, left []string
-	for _, sec := range with {
-		if err := ctx.Err(); err != nil {
-			return n, fmt.Errorf("%d of the connections' Secrets still hold their record: %w", len(with)-n-len(left), err)
-		}
-		if !kept[sec.Name] {
-			left = append(left, sec.Name)
-			continue
-		}
-		if err := from.dropSpec(ctx, sec); err != nil {
-			failed = append(failed, err.Error())
-			continue
-		}
-		n++
-	}
-	if len(left) > 0 {
-		log.Warn("connection Secrets that hold a record and are of no connection of the database are left as they are, and are not read", "secrets", left)
-	}
-	if len(failed) > 0 {
-		return n, errors.New(strings.Join(failed, "; "))
-	}
-	return n, nil
 }

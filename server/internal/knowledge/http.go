@@ -34,7 +34,13 @@ type handler struct {
 	s      *Service
 	caller func(*http.Request) (Caller, bool)
 	mux    *http.ServeMux
+	// patterns are the routes, as the mux has them.
+	patterns []string
 }
+
+// Patterns are the routes the handler serves, for the test that each one
+// has its kind of approval (docs/approvals.md).
+func (h *handler) Patterns() []string { return h.patterns }
 
 // Handler serves the API; caller says who a request is from, false when
 // nobody is signed in.
@@ -42,6 +48,7 @@ func (s *Service) Handler(caller func(*http.Request) (Caller, bool)) http.Handle
 	h := &handler{s: s, caller: caller, mux: http.NewServeMux()}
 	route := func(pattern string, fn func(w http.ResponseWriter, r *http.Request, c Caller)) {
 		method, path, _ := strings.Cut(pattern, " ")
+		h.patterns = append(h.patterns, method+" "+Prefix+path)
 		h.mux.HandleFunc(method+" "+Prefix+path, func(w http.ResponseWriter, r *http.Request) {
 			c, ok := h.caller(r)
 			if !ok {
@@ -56,6 +63,7 @@ func (s *Service) Handler(caller func(*http.Request) (Caller, bool)) http.Handle
 	route("PUT embeddings", h.putEmbeddings)
 	route("PUT sources/{id}/index", h.putSourceIndex)
 	route("POST items/page", h.postItemPage)
+	route("GET items/page", h.getItemPage)
 	route("POST evaluate", h.postEvaluate)
 	route("POST sources", h.postSource)
 	route("PUT sources/{id}", h.putSource)
@@ -92,6 +100,9 @@ func (s *Service) Handler(caller func(*http.Request) (Caller, bool)) http.Handle
 	route("GET sources", h.getSources)
 	route("GET items", h.getItems)
 	route("GET items/detail", h.getItem)
+	// The failed page requests, for the Inbox (owner-38).
+	route("GET items/page/failed", h.getFailedPages)
+	route("POST items/page/failed/{id}/dismiss", h.postDismissFailedPage)
 	route("POST sources/{id}/exclusions", h.postExclusion)
 	route("DELETE sources/{id}/exclusions", h.deleteExclusion)
 	route("POST rewrite", h.postRewrite)
@@ -107,6 +118,7 @@ func (s *Service) Handler(caller func(*http.Request) (Caller, bool)) http.Handle
 	route("POST drafts/{id}/approve", h.postApprove)
 	route("POST drafts/{id}/reject", h.postReject)
 	// The webhook: a token, not a session.
+	h.patterns = append(h.patterns, "POST "+Prefix+"hook/{target}")
 	h.mux.HandleFunc("POST "+Prefix+"hook/{target}", h.postHook)
 	return h
 }
@@ -216,12 +228,45 @@ func (h *handler) postItemPage(w http.ResponseWriter, r *http.Request, c Caller)
 	if !decode(w, r, maxBody, &in) {
 		return
 	}
+	// Mycroft drafts in the background: the answer comes at once, the
+	// draft being written (web-api-out-3).
 	res, err := h.s.WritePage(r.Context(), c, in.Source, in.ID)
 	if err != nil {
 		fail(w, err)
 		return
 	}
+	writeJSON(w, http.StatusAccepted, res)
+}
+
+// getItemPage says how the page asked of Mycroft from an item goes
+// (web-api-out-3).
+func (h *handler) getItemPage(w http.ResponseWriter, r *http.Request, c Caller) {
+	q := r.URL.Query()
+	res, err := h.s.PageRequest(c, q.Get("source"), q.Get("id"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+// getFailedPages lists the failed page requests (owner-38).
+func (h *handler) getFailedPages(w http.ResponseWriter, r *http.Request, c Caller) {
+	list, err := h.s.FailedPages(r.Context(), c)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"failed": list})
+}
+
+// postDismissFailedPage takes one off the Inbox (owner-38).
+func (h *handler) postDismissFailedPage(w http.ResponseWriter, r *http.Request, c Caller) {
+	if err := h.s.DismissFailedPage(r.Context(), c, r.PathValue("id")); err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"dismissed": true})
 }
 
 // postEvaluate measures the search with questions (KN-60).
@@ -798,7 +843,7 @@ func (h *handler) getSearch(w http.ResponseWriter, r *http.Request, c Caller) {
 		return
 	}
 	q := r.URL.Query()
-	writeJSON(w, http.StatusOK, map[string]any{"hits": h.s.Search(q.Get("q"), q.Get("kind"), 20)})
+	writeJSON(w, http.StatusOK, map[string]any{"hits": h.s.SearchContext(r.Context(), q.Get("q"), q.Get("kind"), 20)})
 }
 
 func (h *handler) getDrafts(w http.ResponseWriter, r *http.Request, c Caller) {

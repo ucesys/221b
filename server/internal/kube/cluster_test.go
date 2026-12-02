@@ -28,7 +28,7 @@ func start(t *testing.T, o sim.Options) (*kube.Cluster, *httptest.Server, chan k
 	srv := httptest.NewServer(s)
 	t.Cleanup(srv.Close)
 	cl, err := kube.New(&rest.Config{Host: srv.URL}, kube.Options{
-		Name: "sim", Mode: kube.ModeURL, HealthInterval: 200 * time.Millisecond, KubeletStats: true,
+		Name: "sim", Mode: kube.ModeURL, HealthInterval: 200 * time.Millisecond, KubeletStats: true, SecretsRead: true,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	if err != nil {
@@ -139,7 +139,8 @@ func firstPod(t *testing.T, cl *kube.Cluster, node string) string {
 }
 
 func TestTransformsKeepTheCacheSmall(t *testing.T) {
-	cl, _, _ := start(t, sim.Options{Nodes: 4, Pods: 20})
+	// Large enough for the simulator to have Endpoints.
+	cl, _, _ := start(t, sim.Options{Nodes: 8, Pods: 120})
 	for _, n := range cl.NodeNames() {
 		for _, p := range cl.PodsOn(n) {
 			if p.ManagedFields != nil || p.Spec.Containers[0].LivenessProbe == nil || p.Spec.Containers[0].Image == "" {
@@ -147,21 +148,53 @@ func TestTransformsKeepTheCacheSmall(t *testing.T) {
 			}
 		}
 	}
-	// Secrets are cached as summaries: keys and sizes, never values.
+	// Secrets are cached as summaries: keys and sizes, never values. The
+	// planted Secret must be among them, or this checks nothing
+	// (kube-cut-8).
+	waitFor(t, "the Secrets", func() bool { return cl.Count("secrets", "default") > 0 })
+	planted := false
 	for _, o := range cl.Objects("secrets", "default") {
 		sum, ok := o.(*kube.SecretSummary)
 		if !ok {
 			t.Fatalf("secret cached as %T", o)
 		}
-		if sum.Name == "planted-secret" && (len(sum.Keys) != 1 || sum.Keys[0].Key != "token" || sum.Keys[0].Bytes != len(sim.PlantedSecretValue)) {
-			t.Fatalf("planted secret summary %+v", sum.Keys)
+		if b, _ := json.Marshal(sum); strings.Contains(string(b), sim.PlantedSecretValue) {
+			t.Fatalf("the cache holds a Secret's value: %s", sum.Name)
 		}
+		if sum.Name == "planted-secret" {
+			planted = true
+			if len(sum.Keys) != 1 || sum.Keys[0].Key != "token" || sum.Keys[0].Bytes != len(sim.PlantedSecretValue) {
+				t.Fatalf("planted secret summary %+v", sum.Keys)
+			}
+		}
+	}
+	if !planted {
+		t.Fatal("the planted Secret is not in the cache")
 	}
 	// The long tail is metadata only; what the analysis tabs read is kept
 	// whole, without managed fields.
-	for _, o := range cl.Objects("leases", "") {
+	waitFor(t, "the autoscalers, leases and Endpoints", func() bool {
+		return cl.Count("horizontalpodautoscalers", "") > 0 && cl.Count("leases", "kube-node-lease") > 0 && cl.Count("endpoints", "") > 0
+	})
+	for _, o := range cl.Objects("horizontalpodautoscalers", "") {
 		if _, ok := o.(*metav1.PartialObjectMetadata); !ok {
-			t.Fatalf("lease cached as %T", o)
+			t.Fatalf("autoscaler cached as %T", o)
+		}
+	}
+	// Leases and Endpoints are summaries: what is shown of them, with a
+	// lease's renewal beside the cache (owner-47).
+	for _, o := range cl.Objects("leases", "kube-node-lease") {
+		l, ok := o.(*kube.LeaseSummary)
+		if !ok || l.Holder != l.Name || l.Seconds != 40 || l.ManagedFields != nil {
+			t.Fatalf("lease cached as %T %+v", o, o)
+		}
+		if at, ok := cl.LeaseRenewed(l.Namespace, l.Name); !ok || at.IsZero() {
+			t.Fatalf("the renewal of %s is not known", l.Name)
+		}
+	}
+	for _, o := range cl.Objects("endpoints", "") {
+		if e, ok := o.(*kube.EndpointsSummary); !ok || e.ManagedFields != nil || e.Total == 0 || len(e.IPs) == 0 {
+			t.Fatalf("Endpoints cached as %T %+v", o, o)
 		}
 	}
 	for _, o := range cl.Objects("roles", "") {
@@ -239,7 +272,7 @@ func TestMetricsUnavailable(t *testing.T) {
 		t.Fatalf("metrics state before the first poll: %q", cl.Info().Metrics)
 	}
 	pollUntil(t, cl, "metrics state", func() bool { return cl.Info().Metrics == kube.MetricsUnavailable })
-	if !strings.Contains(cl.Info().MetricsMessage, "metrics-server is not installed") {
+	if !strings.Contains(cl.Info().MetricsMessage, "metrics-server is not installed, so vCPU and memory in use are not shown") {
 		t.Fatalf("message %q", cl.Info().MetricsMessage)
 	}
 	if _, ok := cl.Usage("cp-1"); ok {

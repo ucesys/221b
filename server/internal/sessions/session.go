@@ -61,6 +61,12 @@ const (
 	ActionExtend   = "session.extend"
 	// ActionTranscript is a transcript downloaded.
 	ActionTranscript = "session.transcript"
+	// ActionUnrecorded is a session that goes on without its transcript,
+	// which could not be started or written (owner-29).
+	ActionUnrecorded = "session.unrecorded"
+	// ActionRefuse is a terminal that did not open, or ended, as its
+	// recording failed (check-26).
+	ActionRefuse = "session.refuse"
 )
 
 // Who is a person, as sessions need them.
@@ -152,9 +158,15 @@ type Session struct {
 	Notes     []string
 	Forward   ForwardStats
 	Watchers  []string
-	// Recorded says a transcript is kept.
+	// Recorded says a transcript is kept, of a part of the session when
+	// Unrecorded is set.
 	Recorded bool
-	Rev      int
+	// Unrecorded is since when the session goes on without its
+	// transcript, which could not be started or written, and
+	// UnrecordedWhy why, as everyone who may see it reads it (owner-29).
+	Unrecorded    time.Time
+	UnrecordedWhy string
+	Rev           int
 
 	token   string
 	limit   time.Duration
@@ -185,6 +197,8 @@ type Manager struct {
 	mu   sync.Mutex
 	all  map[string]*Session
 	subs map[*Sub]struct{}
+	// rec is how the transcripts are kept.
+	rec recording
 }
 
 // Options configure the manager.
@@ -198,6 +212,9 @@ type Options struct {
 	// SSH pairs nodes and opens SSH sessions (Phase 11, ADR-72); without
 	// it the SSH tools fail with a message.
 	SSH SSH
+	// RefuseUnrecorded says whether a terminal whose recording failed is
+	// refused (RefuseOption), asked when one fails; nil is no.
+	RefuseUnrecorded func(ctx context.Context) bool
 	// History keeps the records of ended sessions; nil keeps them in
 	// memory.
 	History History
@@ -258,7 +275,7 @@ func New(o Options) *Manager {
 	if o.PodCheck <= 0 {
 		o.PodCheck = 5 * time.Second
 	}
-	return &Manager{opts: o, all: map[string]*Session{}, subs: map[*Sub]struct{}{}}
+	return &Manager{opts: o, all: map[string]*Session{}, subs: map[*Sub]struct{}{}, rec: newRecording(o.Now)}
 }
 
 // Config is the toolbox values the manager runs with.
@@ -617,8 +634,8 @@ func (m *Manager) made(ctx context.Context, s *Session, c Created, err error) bo
 }
 
 // remove deletes what a session made, as the person who made it (TB-29,
-// TB-31).
-func (m *Manager) remove(ctx context.Context, s *Session, o Created) {
+// TB-31), and says what came of it, for the session's record.
+func (m *Manager) remove(ctx context.Context, s *Session, o Created) string {
 	var err error
 	switch o.Kind {
 	case "Job":
@@ -628,14 +645,17 @@ func (m *Manager) remove(ctx context.Context, s *Session, o Created) {
 	}
 	if err != nil {
 		m.opts.Logger.Warn("could not remove what a session made; its deadline will", "session", s.ID, "kind", o.Kind, "name", o.Namespace+"/"+o.Name, "err", err)
+		return fmt.Sprintf(" not_removed=%q", o.Kind+" "+o.Namespace+"/"+o.Name)
 	}
+	return fmt.Sprintf(" removed=%q", o.Kind+" "+o.Namespace+"/"+o.Name)
 }
 
 // removeLate removes what appeared after the session's end took its list.
 func (m *Manager) removeLate(s *Session, o Created) {
 	ctx, cancel := context.WithTimeout(context.Background(), removeWithin)
 	defer cancel()
-	m.remove(ctx, s, o)
+	// The record of its end was written before this was there.
+	m.record(ActionEnd, s, s.Owner, audit.OutcomeOK, "after its end:"+m.remove(ctx, s, o))
 }
 
 func (m *Manager) note(s *Session, n string) {
@@ -658,39 +678,57 @@ func (m *Manager) deadline(limit time.Duration, approver string) time.Duration {
 }
 
 // live marks a session started: its hard limit counts from now. Where
-// transcripts are kept, a terminal opens only with one: one that cannot
-// be made fails the session, and one that can no longer be written ends
-// it, rather than run unrecorded while it says Recorded (the toolbox
-// review, finding 14).
+// transcripts are kept, a terminal is recorded; one whose transcript
+// cannot be made, or can no longer be written, opens or goes on all the
+// same, unrecorded, and says so (owner-29), never Recorded. With
+// RefuseOption it does not open, or ends (check-26).
 func (m *Manager) live(s *Session) bool {
 	now := m.opts.Now()
 	var cast *transcript
+	var failed error
 	if m.opts.Config.Transcripts == toolbox.TranscriptsPVC && Interactive(s.Req.Tool) {
-		// Made outside the lock: a stalled volume must not freeze every
-		// session's terminal.
-		t, err := newTranscript(m.opts.Config.TranscriptDir, s, now)
-		if err != nil {
-			m.opts.Logger.Warn("transcript not kept: the session is not opened", "session", s.ID, "err", err)
-			m.end(s, EndFailed, fmt.Sprintf("The transcript could not be kept (%v), and this console records every terminal: the session was not opened unrecorded.", err), Who{})
+		// Made outside the lock, and within openWithin: a stalled volume
+		// must freeze no terminal.
+		cast, failed = m.rec.open(m.opts.Config.TranscriptDir, s, now)
+		if failed != nil && m.refuses() {
+			m.refuse(s, RefusedStart, failed)
 			return false
 		}
-		t.onFail = func(err error) {
-			m.opts.Logger.Warn("the transcript could not be written: the session ends", "session", s.ID, "err", err)
-			m.end(s, EndFailed, fmt.Sprintf("The transcript could not be written (%v): the session ended, so that nothing runs unrecorded.", err), Who{})
-		}
-		cast = t
+		now = m.opts.Now()
 	}
+	ok, notice, viewers := m.started(s, cast, failed, now)
+	if !ok {
+		return false
+	}
+	switch {
+	case failed != nil:
+		m.sayUnrecorded(s, WhyNotStarted, failed, notice, viewers)
+	case cast != nil:
+		cast.onFailure(func(err error, at time.Time) {
+			m.unrecorded(s, WhyNotWritten, at, err)
+			if m.refuses() {
+				m.refuse(s, RefusedGoOn, err)
+			}
+		})
+	}
+	return true
+}
+
+// started marks a session live, recorded by cast or, with a transcript
+// that failed, unrecorded from the start, with the notice to give its
+// viewers (unrecordedLocked); false when it ended meanwhile.
+func (m *Manager) started(s *Session, cast *transcript, failed error, now time.Time) (ok bool, notice []byte, viewers []*Viewer) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if s.State != StateStarting {
 		if cast != nil {
 			// Ended meanwhile: the empty transcript goes, off the lock.
 			go func() {
-				cast.close()
+				_, _ = cast.close()
 				_ = os.Remove(TranscriptPath(m.opts.Config.TranscriptDir, s.Cluster, s.ID))
 			}()
 		}
-		return false
+		return false, nil, nil
 	}
 	s.State, s.Started, s.LastActive, s.Ends = StateLive, now, now, now.Add(s.limit)
 	s.MaxEnds = s.Ends
@@ -700,7 +738,10 @@ func (m *Manager) live(s *Session) bool {
 	s.cast, s.Recorded = cast, cast != nil
 	m.changedLocked(s)
 	m.record(ActionOpen, s, s.Owner, audit.OutcomeOK, fmt.Sprintf("approved_by=%q pod=%s/%s container=%s limit=%s", s.Approver, s.Ns, s.Pod, s.Container, s.limit))
-	return true
+	if failed != nil {
+		notice, viewers = m.unrecordedLocked(s, WhyNotStarted, now)
+	}
+	return true, notice, viewers
 }
 
 // terminal runs an interactive shell until it exits or the session ends.
@@ -909,19 +950,26 @@ func (m *Manager) end(s *Session, by, note string, who Who) {
 		fwd.Close()
 	}
 	if cast != nil {
-		cast.close()
+		// What was still to be written may have failed: the record says so
+		// too.
+		if at, err := cast.close(); err != nil {
+			m.unrecorded(s, WhyNotWritten, at, err)
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), removeWithin)
 	defer cancel()
+	cleaned := ""
 	if debug != "" {
 		// An ephemeral container cannot be removed: its main process
 		// stops at this mark, and the container with it.
+		cleaned = fmt.Sprintf(" stopped=%q", "debug container "+s.Req.Namespace+"/"+s.Req.Pod+"/"+debug)
 		if err := s.backend.Exec(ctx, s.Req.Namespace, s.Req.Pod, debug, StopDebug(s.ID), false, nil, io.Discard, io.Discard, nil); err != nil {
 			m.opts.Logger.Warn("could not stop the debug container; its deadline will", "session", s.ID, "container", s.Req.Namespace+"/"+s.Req.Pod+"/"+debug, "err", err)
+			cleaned = " not_" + strings.TrimSpace(cleaned)
 		}
 	}
 	for _, o := range objects {
-		m.remove(ctx, s, o)
+		cleaned += m.remove(ctx, s, o)
 	}
 	actor := s.Owner
 	if who.Name != "" {
@@ -940,6 +988,9 @@ func (m *Manager) end(s *Session, by, note string, who Who) {
 	m.mu.Lock()
 	exit, out, forward, rec := s.Exit, s.ring.String(), s.Forward, recordOf(s)
 	m.mu.Unlock()
+	if !rec.Unrecorded.IsZero() {
+		detail += " unrecorded_since=" + rec.Unrecorded.UTC().Format(time.RFC3339)
+	}
 	if exit != nil {
 		detail += fmt.Sprintf(" exit=%d", *exit)
 	}
@@ -951,7 +1002,7 @@ func (m *Manager) end(s *Session, by, note string, who Who) {
 	if s.Req.Tool == toolbox.ToolForward {
 		detail += fmt.Sprintf(" connections=%d bytes_in=%d bytes_out=%d", forward.Total, forward.BytesIn, forward.BytesOut)
 	}
-	m.record(ActionEnd, s, actor, outcome, detail)
+	m.record(ActionEnd, s, actor, outcome, detail+cleaned)
 	m.opts.History.Add(rec)
 }
 
@@ -1005,6 +1056,12 @@ func (w *termWriter) Write(p []byte) (int, error) {
 	if cast != nil {
 		cast.event("o", b)
 	}
+	m.deliver(s, viewers, b)
+	return len(p), nil
+}
+
+// deliver sends what a terminal shows to those attached to it.
+func (m *Manager) deliver(s *Session, viewers []*Viewer, b []byte) {
 	for _, v := range viewers {
 		select {
 		case v.Out <- b:
@@ -1024,7 +1081,6 @@ func (w *termWriter) Write(p []byte) (int, error) {
 			m.drop(s, v)
 		}
 	}
-	return len(p), nil
 }
 
 // drop lets a viewer go that cannot keep up: it is told so, and reconnects.
@@ -1489,6 +1545,20 @@ func (m *Manager) Recorded(cluster, id string, who Who) (recorded, visible bool)
 		}
 	}
 	return true, who.Admin
+}
+
+// Incomplete says whether a session's transcript is known to hold only a
+// part of it (owner-29), from the session or its record.
+func (m *Manager) Incomplete(cluster, id string) bool {
+	if s, ok := m.Get(id); ok {
+		return s.Cluster == cluster && s.Incomplete()
+	}
+	for _, r := range m.opts.History.List() {
+		if r.ID == id && r.Cluster == cluster {
+			return r.Recorded && !r.Unrecorded.IsZero()
+		}
+	}
+	return false
 }
 
 // Token checks a port forward's token, in constant time.

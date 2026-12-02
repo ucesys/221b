@@ -106,13 +106,8 @@ describe('picked nodes on the Nodes page', () => {
     expect(screen.queryByTestId('fleet-nodebar')).toBeNull()
   })
 
-  it("collects the picked nodes' facts and says which answered", async () => {
-    facts.mockReturnValue({
-      nodes: [
-        { cluster: 'local', node: 'n1', at: '' },
-        { cluster: 'local', node: 'n3', at: '', error: 'timed out' },
-      ],
-    })
+  it("asks Watson for the picked nodes' facts and says which are skipped (owner-45)", async () => {
+    facts.mockReturnValue({ id: 'c1', status: 'pending', command: 'read the facts of n1, n3', action: { kind: 'facts.collect', request: { nodes: ['n1', 'n3'] } } })
     const toast = vi.fn()
     nodes(true, { available: false }, toast)
     pick(0)
@@ -120,8 +115,8 @@ describe('picked nodes on the Nodes page', () => {
     pick(2)
     const collect = screen.getByTestId('fleet-nodebar-facts') as HTMLButtonElement
     fireEvent.click(collect)
-    expect(collect.textContent).toBe('Collecting…')
-    await waitFor(() => expect(toast).toHaveBeenCalledWith('Collected facts from 1 of 3 nodes. 1 did not answer. 1 skipped: not paired for SSH, or in no fleet.'))
+    expect(collect.textContent).toBe('Asking…')
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('read the facts of n1, n3: the card is in Watson. Read it and approve it there. 1 skipped: not paired for SSH, or in no fleet.'))
     expect(facts).toHaveBeenCalledWith({ nodes: ['n1', 'n2', 'n3'] })
     expect(collect.textContent).toBe('Collect facts')
   })

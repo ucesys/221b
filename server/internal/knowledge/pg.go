@@ -99,7 +99,8 @@ func pgSaveScope(ctx context.Context, tx pgx.Tx, scope string, v any) error {
 
 // ---------- the settings ----------
 
-// settingsKept is what the scope "knowledge" holds.
+// settingsKept is the knowledge's options, rows of options (owner-40),
+// with what the scope "knowledge" holds.
 type settingsKept struct {
 	Store     StoreSettings `json:"store"`
 	StaleDays int           `json:"staleDays,omitempty"`
@@ -110,13 +111,13 @@ type settingsKept struct {
 
 // NewSettingsPG keeps the sources and where the wiki is kept in d.
 func NewSettingsPG(d *db.DB) *db.Doc[Settings] {
-	return &db.Doc[Settings]{DB: d, Key: SettingsKey, Read: readSettings, Write: writeSettings}
+	return &db.Doc[Settings]{DB: d, Key: SettingsKey, Read: readSettings, Write: writeSettings, Lock: OptionGroup.Lock}
 }
 
 func readSettings(ctx context.Context, q db.Querier) (Settings, bool, error) {
 	var set Settings
 	var kept settingsKept
-	found, err := pgLoadScope(ctx, q, knowledgeScope, &kept)
+	found, err := OptionGroup.Read(ctx, q, &kept)
 	if err != nil {
 		return set, false, err
 	}
@@ -184,8 +185,8 @@ func readSettings(ctx context.Context, q db.Querier) (Settings, bool, error) {
 
 func writeSettings(ctx context.Context, tx pgx.Tx, old, next Settings) error {
 	was, now := settingsKept{old.Store, old.StaleDays, old.Migrated, old.Embeddings}, settingsKept{next.Store, next.StaleDays, next.Migrated, next.Embeddings}
-	if !pgSame(was, now) {
-		if err := pgSaveScope(ctx, tx, knowledgeScope, now); err != nil {
+	if !pgSame(was, now) || OptionGroup.Editing(ctx) {
+		if err := OptionGroup.Write(ctx, tx, now); err != nil {
 			return err
 		}
 	}

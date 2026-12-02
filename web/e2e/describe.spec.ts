@@ -1,7 +1,7 @@
 // P1-13: every value in the table matches `kubectl describe node`. Runs on
 // the kind cluster only, where kubectl can describe the same nodes.
 import { expect, test } from './test'
-import { fCores } from '../src/lib/format'
+import { fVCPU } from '../src/lib/format'
 import { inKind, kubectl, nodeRows, snapshot } from './cluster'
 
 test.skip(!inKind, 'needs kubectl and a real cluster')
@@ -72,9 +72,9 @@ test('the table matches kubectl describe node', async ({ page, request }) => {
     // And the screen shows those numbers.
     const cells = page.locator(`[data-node="${name}"] > span`)
     // Node, role, status, then the CPU cells; the pods cell comes after memory.
-    await expect(cells.nth(3)).toContainText(fCores(row.cpu.requested))
-    await expect(cells.nth(4)).toHaveText(fCores(row.cpu.allocatable))
-    await expect(cells.nth(5)).toHaveText(fCores(Math.max(0, row.cpu.allocatable - row.cpu.requested)))
+    await expect(cells.nth(3)).toContainText(fVCPU(row.cpu.requested))
+    await expect(cells.nth(4)).toHaveText(fVCPU(row.cpu.allocatable))
+    await expect(cells.nth(5)).toHaveText(fVCPU(Math.max(0, row.cpu.allocatable - row.cpu.requested)))
     await expect(cells.nth(9)).toHaveText(`${row.pods.running} / ${row.pods.capacity}`)
   }
 })

@@ -104,7 +104,8 @@ func (s *Service) SourceSummaries(ctx context.Context, c Caller) (SourcesView, e
 func lastSync(st Status, x Source) *SourceSync {
 	var best *SyncResult
 	consider := func(r *SyncResult) {
-		if r == nil || r.Finished.IsZero() || (r.Source != "" && r.Source != x.ID) {
+		// A page asked of Mycroft read no source (knowledge-cut-8).
+		if r == nil || r.Finished.IsZero() || strings.HasPrefix(r.By, pageRequestBy) || (r.Source != "" && r.Source != x.ID) {
 			return
 		}
 		if best == nil || r.Finished.After(best.Finished) {
@@ -120,7 +121,8 @@ func lastSync(st Status, x Source) *SourceSync {
 		if !ok || ss.LastRead.IsZero() {
 			return nil
 		}
-		return &SourceSync{At: ss.LastRead.UTC()}
+		// Its last read's error is its own (web-api-out-2).
+		return &SourceSync{At: ss.LastRead.UTC(), Failed: ss.Error != "", Error: ss.Error}
 	}
 	out := &SourceSync{At: best.Finished.UTC(), Every: best.Source == ""}
 	name := x.Name
@@ -133,8 +135,10 @@ func lastSync(st Status, x Source) *SourceSync {
 	}
 	// A source that could not be read is an error of the sync's that
 	// starts with its name (SyncWith).
+	// An item of it that could not be read (“title” could not be read…)
+	// is not the source (knowledge-cut-8).
 	for _, e := range best.Errors {
-		if rest, ok := strings.CutPrefix(e, name+": "); ok {
+		if rest, ok := strings.CutPrefix(e, name+": "); ok && !strings.HasPrefix(rest, "“") {
 			out.Failed, out.Error = true, rest
 			break
 		}

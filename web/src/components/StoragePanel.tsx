@@ -1,7 +1,9 @@
 import { useState, type ReactNode } from 'react'
 import { useDetails } from '../api/details'
+import { Loading } from './Loading'
 import { detailsPath, useStorageScope, type Seg, type StorageDetails, type StorageEvent, type StorageHop } from '../api/storage'
 import type { ClusterInfo } from '../api/types'
+import { EventType } from '../columns/cells'
 import { agoText } from '../lib/alerts'
 import { fmtAge, fmtMinutes, minutesSince, nWord } from '../lib/format'
 import { peekLink } from '../lib/peek'
@@ -13,6 +15,8 @@ import { useSherlockApi } from './Sherlock'
 import { ToolsButton } from './toolbox/ToolsMenu'
 import { useWatsonApi } from './Watson'
 import { YamlView } from './YamlView'
+import { Paged } from './Paged'
+import { hiddenText, hides } from '../lib/hidden'
 
 export type StorageTarget = { kind: 'claim'; namespace: string; name: string } | { kind: 'volume'; name: string }
 
@@ -125,35 +129,45 @@ export function EventsTable({ events, now }: { events: StorageEvent[]; now: numb
   if (!events.length) return <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>No events: Kubernetes keeps them for an hour.</p>
   return (
     <div style={{ overflowX: 'auto' }}>
-      <table className="rk-st-ev" aria-label="Events about this claim and its pods" data-testid="storage-events">
-        <thead>
-          <tr>
-            <th>Reason</th>
-            <th>Message</th>
-            <th className="rk-r">Count</th>
-            <th className="rk-r">First seen</th>
-            <th className="rk-r">Last seen</th>
-            <th>Reported by</th>
-          </tr>
-        </thead>
-        <tbody>
-          {events.map((e, i) => (
-            <tr key={i} data-reason={e.reason}>
-              <td>
-                <span className="rk-st-rsn" data-tone={e.tone === 'warn' ? undefined : e.tone}>
-                  {e.reason}
-                </span>
-                {e.pod && <span className="rk-dim"> pod {e.pod}</span>}
-              </td>
-              <td>{e.message}</td>
-              <td className="rk-r rk-num">×{e.count}</td>
-              <td className="rk-r rk-num">{agoText(e.first, now)}</td>
-              <td className="rk-r rk-num">{agoText(e.last, now)}</td>
-              <td className="rk-mono">{e.reportedBy}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <Paged label="Events about this claim and its pods" rows={events} pageKeys={null}>
+        {(shown) => (
+          <table className="rk-st-ev" aria-label="Events about this claim and its pods" data-testid="storage-events">
+            <thead>
+              <tr>
+                <th>Type</th>
+                <th>Reason</th>
+                <th>Message</th>
+                <th className="rk-r">Count</th>
+                <th className="rk-r">First seen</th>
+                <th className="rk-r">Last seen</th>
+                <th>Reported by</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((e, i) => (
+                <tr key={i} data-reason={e.reason}>
+                  <td>
+                    <span className="rk-st-type">
+                      <EventType type={e.type} />
+                    </span>
+                  </td>
+                  <td>
+                    <span className="rk-st-rsn" data-tone={e.tone === 'warn' ? undefined : e.tone}>
+                      {e.reason}
+                    </span>
+                    {e.pod && <span className="rk-dim"> pod {e.pod}</span>}
+                  </td>
+                  <td>{e.message}</td>
+                  <td className="rk-r rk-num">×{e.count}</td>
+                  <td className="rk-r rk-num">{agoText(e.first, now)}</td>
+                  <td className="rk-r rk-num">{agoText(e.last, now)}</td>
+                  <td className="rk-mono">{e.reportedBy}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Paged>
     </div>
   )
 }
@@ -204,18 +218,21 @@ export function StoragePanel({ target, clusterId, now, onClose, onToast }: Props
   if (!data || !p) {
     return (
       <Drawer label={label} kicker={isClaim ? `Volume claim in ${target.namespace}` : 'Volume'} title={target.name} onClose={onClose} testId="storage-panel">
-        <p style={{ margin: 0, fontSize: 12.5, color: d.error ? 'var(--err)' : 'var(--fg3)' }}>{d.error || 'Reading the claim and its volume…'}</p>
+        <p style={{ margin: 0, fontSize: 12.5, color: d.error ? 'var(--err)' : 'var(--fg3)' }}>{d.error || <Loading>Reading the claim and its volume…</Loading>}</p>
       </Drawer>
     )
   }
   const ns = p.namespace ?? ''
   const warnings = data.events.filter((e) => e.type === 'Warning').length
   const pods = p.pods ?? []
+  const podsHidden = hides(p, 'pods')
+  const eventsHidden = hides(data, 'events')
+  const eventsNote = eventsHidden && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>Your role does not list all of its events{data.events.length ? '; these are the ones it lists' : ''}.</p>
   const volumeYaml = !!p.volume && p.state !== 'pending' && (scope?.volumes ?? true)
   const tabs = [
     { id: 'overview', label: 'Overview' },
-    ...(isClaim ? [{ id: 'pods', label: 'Pods', count: pods.length }] : []),
-    { id: 'events', label: 'Events', count: data.events.length },
+    ...(isClaim ? [{ id: 'pods', label: 'Pods', count: podsHidden ? undefined : pods.length }] : []),
+    { id: 'events', label: 'Events', count: eventsHidden ? undefined : data.events.length },
     ...(isClaim ? [{ id: 'claim-yaml', label: 'Claim YAML' }] : []),
     ...(volumeYaml ? [{ id: 'volume-yaml', label: 'Volume YAML' }] : []),
   ]
@@ -432,10 +449,11 @@ export function StoragePanel({ target, clusterId, now, onClose, onToast }: Props
                 <h3>
                   Events{' '}
                   <span className="rk-cnt" data-tone={warnings ? 'warn' : undefined}>
-                    {data.events.length}
+                    {eventsHidden ? '—' : data.events.length}
                   </span>
                 </h3>
-                <EventsTable events={data.events} now={now} />
+                {eventsNote}
+                {(!eventsHidden || data.events.length > 0) && <EventsTable events={data.events} now={now} />}
               </section>
               {sherlock.available && (
                 <div className="rk-st-chips" data-testid="storage-questions">
@@ -460,8 +478,9 @@ export function StoragePanel({ target, clusterId, now, onClose, onToast }: Props
               </section>
               <section className="rk-card rk-st-card" aria-label="Recent events">
                 <h3>
-                  Recent events <span className="rk-cnt">{data.events.length}</span>
+                  Recent events <span className="rk-cnt">{eventsHidden ? '—' : data.events.length}</span>
                 </h3>
+                {eventsNote}
                 <div className="rk-steps">
                   {data.events.slice(0, 2).map((e, i) => (
                     <span key={i} data-status={e.type === 'Warning' ? 'now' : 'done'}>
@@ -480,62 +499,67 @@ export function StoragePanel({ target, clusterId, now, onClose, onToast }: Props
       )}
       {tab === 'pods' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {pods.length === 0 && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>No pod mounts this claim.</p>}
+          {pods.length === 0 && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>{podsHidden ? hiddenText('pods') : 'No pod mounts this claim.'}</p>}
           {pods.length > 0 && (
-            <table className="rk-st-ev" aria-label="Pods that mount the claim" data-testid="storage-pods">
-              <thead>
-                <tr>
-                  <th>Pod</th>
-                  <th>Mount</th>
-                  <th>Status</th>
-                  <th>Node</th>
-                </tr>
-              </thead>
-              <tbody>
-                {pods.map((x) => (
-                  <tr key={x.name}>
-                    <td>
-                      <a className="rk-mono rk-st-a" {...peekLink({ kind: 'pod', namespace: ns, name: x.name })}>
-                        {x.name}
-                      </a>
-                    </td>
-                    <td>
-                      {x.mountPath && <span className="rk-mono">{x.mountPath}</span>}
-                      {x.mountPath && ' · '}
-                      {x.readOnly ? 'read-only' : 'read-write'}
-                      {x.subPath && (
-                        <>
-                          {' '}
-                          · subPath <span className="rk-mono">{x.subPath}</span>
-                        </>
-                      )}
-                      {x.container && (
-                        <>
-                          {' '}
-                          · container <span className="rk-mono">{x.container}</span>
-                        </>
-                      )}
-                      {x.note && (
-                        <span className="rk-st-reason" data-tone="warn">
-                          {x.note}
-                        </span>
-                      )}
-                    </td>
-                    <td>
-                      <span className="rk-pill" data-tone={x.tone}>
-                        <span className="rk-dot" />
-                        {x.status}
-                      </span>
-                    </td>
-                    <td className="rk-mono">{x.node ?? '—'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <Paged label="Pods that mount the claim" rows={pods} pageKeys={null} filters={`${ns}/${p.claim ?? p.volume}`}>
+              {(shown) => (
+                <table className="rk-st-ev" aria-label="Pods that mount the claim" data-testid="storage-pods">
+                  <thead>
+                    <tr>
+                      <th>Pod</th>
+                      <th>Mount</th>
+                      <th>Status</th>
+                      <th>Node</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shown.map((x) => (
+                      <tr key={x.name}>
+                        <td>
+                          <a className="rk-mono rk-st-a" {...peekLink({ kind: 'pod', namespace: ns, name: x.name })}>
+                            {x.name}
+                          </a>
+                        </td>
+                        <td>
+                          {x.mountPath && <span className="rk-mono">{x.mountPath}</span>}
+                          {x.mountPath && ' · '}
+                          {x.readOnly ? 'read-only' : 'read-write'}
+                          {x.subPath && (
+                            <>
+                              {' '}
+                              · subPath <span className="rk-mono">{x.subPath}</span>
+                            </>
+                          )}
+                          {x.container && (
+                            <>
+                              {' '}
+                              · container <span className="rk-mono">{x.container}</span>
+                            </>
+                          )}
+                          {x.note && (
+                            <span className="rk-st-reason" data-tone="warn">
+                              {x.note}
+                            </span>
+                          )}
+                        </td>
+                        <td>
+                          <span className="rk-pill" data-tone={x.tone}>
+                            <span className="rk-dot" />
+                            {x.status}
+                          </span>
+                        </td>
+                        <td className="rk-mono">{x.node ?? '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </Paged>
           )}
         </div>
       )}
-      {tab === 'events' && <EventsTable events={data.events} now={now} />}
+      {tab === 'events' && eventsNote}
+      {tab === 'events' && (!eventsHidden || data.events.length > 0) && <EventsTable events={data.events} now={now} />}
       {tab === 'claim-yaml' && isClaim && <YamlView kind="persistentvolumeclaims" namespace={ns} name={p.claim!} onToast={onToast} />}
       {tab === 'volume-yaml' && p.volume && <YamlView kind="persistentvolumes" name={p.volume} onToast={onToast} />}
       {asking && isClaim && (
@@ -555,7 +579,7 @@ export function StoragePanel({ target, clusterId, now, onClose, onToast }: Props
               : reclaim === 'Retain'
                 ? `Reclaim policy Retain: the volume ${p.volume ?? ''} and its data stay, Released, until someone reuses or deletes it.`
                 : 'The claim has no volume yet: nothing else is deleted.'}
-            {pods.some((x) => x.status === 'Running') ? ' A pod that mounts it keeps it until the pod goes: the claim is deleted when no pod uses it.' : ''}
+            {podsHidden || pods.some((x) => x.status === 'Running') ? ' A pod that mounts it keeps it until the pod goes: the claim is deleted when no pod uses it.' : ''}
           </p>
           {fromSet && (
             <p style={{ margin: 0 }}>

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { fetchJobsSettings, saveJobsSettings, type JobsSettings as Settings } from '../../api/jobs'
+import { Loading } from '../Loading'
 import { fmtTs } from '../../lib/format'
 import { Select } from '../Select'
 import { Unsaved } from '../../lib/unsaved'
@@ -56,7 +57,7 @@ export function JobsSettings() {
   if (!draft || !saved) {
     return (
       <p className={error ? 'rk-t' : 'rk-fhint'} data-tone={error ? 'err' : undefined} style={{ margin: 0 }} data-testid="jobs-settings">
-        {error || 'Loading…'}
+        {error || <Loading />}
       </p>
     )
   }

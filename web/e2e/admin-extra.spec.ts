@@ -30,18 +30,21 @@ test('Logs › Audit log lists what was recorded, searched by words and narrowed
   const audit = page.getByTestId('admin-audit')
   await expect(audit).toBeVisible()
   const table = audit.getByTestId('audit-table')
-  await expect(table.locator('tr[data-action="settings.update"]').first()).toBeVisible()
+  await expect(table.locator('[data-action="settings.update"]').first()).toBeVisible()
   await audit.getByTestId('audit-search').fill('settings')
-  await expect(table.locator('tbody tr').first()).toContainText('settings')
+  await expect(table.locator('[role="row"][data-key]').first()).toContainText('settings')
   await audit.getByTestId('audit-search').fill('nothing-like-this-zzz')
   await expect(audit).toContainText('No event matches.')
   await audit.getByTestId('audit-search').fill('')
   await audit.getByTestId('audit-action').selectOption('settings.update')
-  await expect(table.locator('tbody tr').first()).toBeVisible()
-  await expect(table.locator('tbody tr[data-action]:not([data-action="settings.update"])')).toHaveCount(0)
+  await expect(table.locator('[role="row"][data-key]').first()).toBeVisible()
+  await expect(table.locator('[data-action]:not([data-action="settings.update"])')).toHaveCount(0)
   await audit.getByTestId('audit-outcome').selectOption('denied')
   await audit.getByTestId('audit-action').selectOption('')
-  await expect(table.locator('tbody tr[data-outcome="ok"]')).toHaveCount(0)
+  // The filters are in the address (owner-4), and the table is a DataTable.
+  await expect(page).toHaveURL(/outcome=denied/)
+  await expect(audit.getByRole('grid', { name: 'Audit log' })).toBeVisible()
+  await expect(table.locator('[data-outcome="ok"]')).toHaveCount(0)
 })
 
 test('a backup downloads gzipped with each secret sealed or a placeholder, and a restore of it brings the settings back', async ({ page, request }) => {
@@ -126,4 +129,33 @@ test("a role's See every permission opens Permissions on that role alone, and Fu
   await expect(page.getByTestId('role-filter-admin')).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByTestId('role-filter-clear')).toBeVisible()
   await expect(page.locator('[data-role-summary]').first()).not.toContainText(/\bFull\b/)
+})
+
+// owner-2: the backups' schedule is set with the Backup to S3 job in AIOps ›
+// Jobs, kept in the backups' settings, and shown read-only on Administration ›
+// Backup with a link to the job.
+test('the backup schedule is set in its job, and the Backup page shows it with a link there (owner-2)', async ({ page, request }) => {
+  const settings = { enabled: false, bucket: 'e2e-backups', prefix: '221b/', region: 'us-east-1', credentials: 'identity', schedule: { kind: 'daily', at: '03:00', timeZone: 'UTC' }, retention: { mode: 'count', count: 14 }, sse: 'AES256' }
+  const saved = await request.put('/api/v1/admin/backup/s3', { data: { settings, keys: {} }, headers: SAME })
+  expect(saved.status(), await saved.text()).toBe(200)
+  await page.goto('/#/aiops/jobs/backup-s3', { waitUntil: 'domcontentloaded' })
+  const box = page.getByTestId('job-backup-schedule')
+  await expect(box).toBeVisible()
+  await box.getByTestId('job-backup-sched-at').fill('02:30')
+  await box.getByTestId('job-backup-sched-tz').fill('America/Los_Angeles')
+  await expect(box.getByTestId('job-backup-sched-words')).toContainText('Every day at 02:30, America/Los_Angeles')
+  await box.getByTestId('job-backup-sched-save').click()
+  await expect(page.getByTestId('job-external-when')).toHaveText('Every day at 02:30, America/Los_Angeles')
+  await expect(box).toContainText('No changes.')
+  // Kept where it was: the backups' settings.
+  const view = (await (await request.get('/api/v1/admin/backup/s3')).json()) as { settings: { schedule: unknown; bucket: string; enabled: boolean } }
+  expect(view.settings).toMatchObject({ bucket: 'e2e-backups', enabled: false, schedule: { kind: 'daily', at: '02:30', timeZone: 'America/Los_Angeles' } })
+  await openAdmin(page, 'backup')
+  const card = page.getByTestId('admin-backup-s3')
+  await expect(card.getByTestId('s3-sched-words')).toHaveText('Every day at 02:30, America/Los_Angeles · paused')
+  await expect(card.getByTestId('s3-enabled')).toHaveCount(0)
+  await expect(card.getByTestId('s3-sched-kind')).toHaveCount(0)
+  await card.getByTestId('s3-sched-link').click()
+  await expect(page).toHaveURL(/#\/aiops\/jobs\/backup-s3$/)
+  await expect(page.getByTestId('job-backup-schedule')).toBeVisible()
 })

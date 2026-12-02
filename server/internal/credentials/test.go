@@ -1,12 +1,17 @@
 package credentials
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,9 +56,20 @@ func TestTarget(c Credential, typed string) string {
 	if strings.Contains(typed, "://") {
 		return typed
 	}
+	// git@host:org/repo.git, as git writes an SSH address
+	// (credentials-cut-5).
+	if m := scpLike.FindStringSubmatch(typed); m != nil && strings.Contains(typed, "@") {
+		user, _, _ := strings.Cut(typed, "@")
+		return "ssh://" + user + "@" + m[1] + "/" + m[2]
+	}
 	first, _, _ := strings.Cut(typed, "/")
-	if strings.Contains(first, ".") && !strings.HasSuffix(first, ".git") || strings.Contains(first, ":") {
-		// A host: the endpoint's scheme goes with it.
+	// A host: the endpoint's own, or for what is not a bucket's
+	// credential a name with a dot or a port. A bucket's name may have
+	// dots (credentials-cut-5).
+	host := strings.EqualFold(first, ep.Host) ||
+		!forBucket(c.Kind) && (strings.Contains(first, ".") && !strings.HasSuffix(first, ".git") || strings.Contains(first, ":"))
+	if host {
+		// The endpoint's scheme goes with it.
 		return base.Scheme + "://" + typed
 	}
 	return base.String() + "/" + strings.TrimLeft(typed, "/")
@@ -74,23 +90,59 @@ func (s *Service) RunTest(ctx context.Context, id, typed, by string) (Test, erro
 	}
 	t := s.test(ctx, c, sec, TestTarget(c, typed))
 	t.By = by
-	if err := s.NoteTest(ctx, id, t); err != nil {
+	if err := s.noteTestOf(ctx, c, t); err != nil {
 		s.o.Logger.Warn("a credential's test could not be kept", "credential", c.Name, "err", err)
 	}
 	return t, nil
 }
 
-func (s *Service) test(ctx context.Context, c Credential, sec Secret, target string) Test {
+// errChangedMeanwhile is a credential changed while it was tested.
+var errChangedMeanwhile = errors.New("changed while it was tested")
+
+// noteTestOf keeps a test of the credential c as it was read, unless an
+// edit, a Trust or a Forget changed it while the test ran: the result is
+// of the credential as it was, and is not kept over the change
+// (credentials-cut-3).
+func (s *Service) noteTestOf(ctx context.Context, c Credential, t Test) error {
+	was := c
+	was.LastTest = nil
+	before, _ := json.Marshal(was)
+	_, err := s.o.Repo.Update(ctx, c.ID, func(cur *Credential) error {
+		now := *cur
+		now.LastTest = nil
+		if after, _ := json.Marshal(now); string(after) != string(before) {
+			return errChangedMeanwhile
+		}
+		cur.LastTest = &t
+		return nil
+	})
+	if errors.Is(err, ErrNotFound) || errors.Is(err, errChangedMeanwhile) {
+		return nil
+	}
+	return err
+}
+
+func (s *Service) test(ctx context.Context, c Credential, sec Secret, target string) (t Test) {
 	ctx, cancel := context.WithTimeout(ctx, testTimeout)
 	defer cancel()
-	t := Test{At: s.o.Now().UTC(), Target: target}
+	t = Test{At: s.o.Now().UTC(), Target: target}
+	// The address is kept and shown as asked, but for a secret typed in
+	// it (credentials-unver-10), in the text that names it too.
+	defer func() { t.Target, t.Text = redact(t.Target, sec.values()), redact(t.Text, sec.values()) }()
 	if !c.Covers(target) {
 		t.Text = fmt.Sprintf("%s is not under the endpoint %s: the credential is never sent there.", target, c.Endpoint)
 		return t
 	}
 	use, err := s.resolve(ctx, c, sec)
 	if err != nil {
-		t.Text = redact(err.Error(), sec.values())
+		t.Text = err.Error()
+		// A GitHub App's or an OAuth2 client's token is fetched over TLS
+		// first: a certificate it failed on is shown, so it can be trusted
+		// (credentials#14).
+		if c.Kind == KindGitHubApp || c.Kind == KindOAuth2 {
+			s.noteCertificate(ctx, &Use{CAPEM: c.CAPEM, Pin: c.PinnedCert.Fingerprint()}, target, &t)
+		}
+		t.Text = redact(t.Text, sec.values())
 		return t
 	}
 	t.Method = use.Text()
@@ -99,9 +151,13 @@ func (s *Service) test(ctx context.Context, c Credential, sec Secret, target str
 	case KindAccessKey:
 		s.testBucket(ctx, c, use, target, &t)
 	case KindSSH:
-		testSSH(ctx, use, target, &t)
+		s.testSSH(ctx, use, target, &t)
 	default:
-		s.testHTTP(ctx, c, use, target, &t)
+		if strings.HasPrefix(target, "oci://") {
+			s.testRegistry(ctx, use, target, &t)
+		} else {
+			s.testHTTP(ctx, c, use, target, &t)
+		}
 	}
 	if c.Kind != KindSSH {
 		s.noteCertificate(ctx, use, target, &t)
@@ -110,15 +166,39 @@ func (s *Service) test(ctx context.Context, c Credential, sec Secret, target str
 	return t
 }
 
-// redact takes the secret values out of a test's text; nothing else is
-// changed, so the text can say how the credential was sent.
+// redact takes the secret values out of a test's text, in every form an
+// address may carry them (escaped for a query or a path, and escaped
+// again, as a login redirect's next= does); nothing else is changed, so
+// the text can say how the credential was sent.
 func redact(text string, secrets []string) string {
+	var forms []string
 	for _, v := range secrets {
-		if len(v) >= 4 {
-			text = strings.ReplaceAll(text, v, "[REDACTED]")
+		if len(v) < 4 {
+			continue
+		}
+		q := url.QueryEscape(v)
+		for _, f := range []string{v, q, url.PathEscape(v), url.QueryEscape(q), url.PathEscape(q)} {
+			if !slices.Contains(forms, f) {
+				forms = append(forms, f)
+			}
 		}
 	}
+	// The longest first: one form may hold another.
+	slices.SortStableFunc(forms, func(a, b string) int { return len(b) - len(a) })
+	for _, f := range forms {
+		text = strings.ReplaceAll(text, f, "[REDACTED]")
+	}
 	return text
+}
+
+// redirectHost is the host a redirect goes to, a relative one resolved
+// against the request: never its path or query, which may carry the
+// request (a login's next=) and the credential with it.
+func redirectHost(res *http.Response) string {
+	if loc, err := res.Location(); err == nil && loc.Host != "" {
+		return loc.Host
+	}
+	return "another address"
 }
 
 // testHTTP asks the address with the credential on, a git repository's
@@ -157,7 +237,7 @@ func (s *Service) testHTTP(ctx context.Context, c Credential, use *Use, target s
 	t.OK = res.StatusCode/100 == 2
 	t.Text = fmt.Sprintf("Sent %s to %s; it answered %s.", t.Method, u.Host, res.Status)
 	if res.StatusCode/100 == 3 {
-		t.Text += " It redirects elsewhere (" + hostOf(res.Header.Get("Location")) + "); the credential does not follow."
+		t.Text += " It redirects elsewhere (" + redirectHost(res) + "); the credential does not follow."
 	}
 	if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
 		if sug, why := suggest(res.Header.Values("WWW-Authenticate"), use.Method); sug != "" {
@@ -165,6 +245,146 @@ func (s *Service) testHTTP(ctx context.Context, c Credential, use *Use, target s
 			t.Text += " " + why
 		}
 	}
+}
+
+// testRegistry asks an OCI registry's API (https://HOST/v2/) with the
+// credential, as Helm does (credentials#15): a token as Bearer, then the
+// registry's challenge answered, Basic with the user and password (or
+// the token, as the user "token"), or the token service its Bearer
+// challenge names, which the registry's credential goes to (CR-04).
+func (s *Service) testRegistry(ctx context.Context, use *Use, target string, t *Test) {
+	u, err := url.Parse(target)
+	if err != nil || u.Host == "" {
+		t.Text = "Name the registry to test, as oci://HOST/ORG."
+		return
+	}
+	api := "https://" + u.Host + "/v2/"
+	user, secret := "", ""
+	switch use.Method {
+	case SendBasic:
+		user, secret = use.Username, use.Token
+	case SendBearer:
+		user, secret = "token", use.Token
+	case MethodNone:
+	default:
+		t.Text = "An OCI registry takes a user and password, or a token sent as Basic or Bearer."
+		return
+	}
+	get := func(raw, auth string) (*http.Response, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("User-Agent", "221b-credential-test")
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		return s.useClient(use, raw).Do(req)
+	}
+	first := ""
+	if use.Method == SendBearer {
+		first = "Bearer " + secret
+	}
+	res, err := get(api, first)
+	if err != nil {
+		t.Text = "Sent " + t.Method + " to " + u.Host + "'s registry API, which could not be reached: " + reachText(err)
+		return
+	}
+	res.Body.Close()
+	via := ""
+	if res.StatusCode == http.StatusUnauthorized && secret != "" {
+		scheme, params := parseChallenge(res.Header.Get("WWW-Authenticate"))
+		auth := ""
+		switch scheme {
+		case "basic":
+			auth = "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+secret))
+		case "bearer":
+			realm, err := url.Parse(params["realm"])
+			if err != nil || realm.Scheme != "https" || realm.Host == "" {
+				t.Status = res.StatusCode
+				t.Text = "Sent " + t.Method + " to " + u.Host + "'s registry API; its token service is not an https:// address."
+				return
+			}
+			q := realm.Query()
+			for _, k := range []string{"service", "scope"} {
+				if v := params[k]; v != "" {
+					q.Set(k, v)
+				}
+			}
+			realm.RawQuery = q.Encode()
+			tres, err := get(realm.String(), "Basic "+base64.StdEncoding.EncodeToString([]byte(user+":"+secret)))
+			if err != nil {
+				t.Text = "Sent the credential to " + realm.Host + ", the registry's token service, which could not be reached: " + reachText(err)
+				return
+			}
+			b, _ := io.ReadAll(io.LimitReader(tres.Body, 64<<10))
+			tres.Body.Close()
+			var out struct {
+				Token       string `json:"token"`
+				AccessToken string `json:"access_token"`
+			}
+			if tres.StatusCode/100 != 2 || json.Unmarshal(b, &out) != nil || out.Token+out.AccessToken == "" {
+				t.Status = tres.StatusCode
+				t.Text = fmt.Sprintf("Sent the credential as Basic to %s, the registry's token service; it answered %s.", realm.Host, tres.Status)
+				return
+			}
+			tok := out.Token
+			if tok == "" {
+				tok = out.AccessToken
+			}
+			auth, via = "Bearer "+tok, " through its token service at "+realm.Host
+		}
+		if auth != "" {
+			if res, err = get(api, auth); err != nil {
+				t.Text = "Sent " + t.Method + " to " + u.Host + "'s registry API, which could not be reached: " + reachText(err)
+				return
+			}
+			res.Body.Close()
+		}
+	}
+	t.Status = res.StatusCode
+	t.OK = res.StatusCode/100 == 2
+	t.Text = fmt.Sprintf("Sent %s to %s's registry API%s; it answered %s.", t.Method, u.Host, via, res.Status)
+}
+
+// useClient is the service's client for an address with the use's TLS:
+// all of it on the endpoint's host, the private CA alone elsewhere (a
+// registry's token service), since the pin is the endpoint's
+// (credentials#10).
+func (s *Service) useClient(use *Use, target string) *http.Client {
+	if use.ep.sameHost(target) {
+		return withTLS(s.o.HTTP, use.TLS())
+	}
+	return withTLS(s.o.HTTP, (&Use{CAPEM: use.CAPEM}).TLS())
+}
+
+// parseChallenge reads a WWW-Authenticate challenge: its scheme, in lower
+// case, and its parameters (realm, service, scope).
+func parseChallenge(h string) (string, map[string]string) {
+	scheme, rest, _ := strings.Cut(strings.TrimSpace(h), " ")
+	params := map[string]string{}
+	for rest = strings.TrimSpace(rest); rest != ""; {
+		k, v, ok := strings.Cut(rest, "=")
+		if !ok {
+			break
+		}
+		k = strings.ToLower(strings.TrimSpace(k))
+		v = strings.TrimSpace(v)
+		if strings.HasPrefix(v, `"`) {
+			end := strings.Index(v[1:], `"`)
+			if end < 0 {
+				params[k] = v[1:]
+				break
+			}
+			params[k], rest = v[1:1+end], v[2+end:]
+		} else {
+			val, after, _ := strings.Cut(v, ",")
+			params[k], rest = strings.TrimSpace(val), after
+		}
+		rest = strings.TrimLeft(strings.TrimSpace(rest), ",")
+		rest = strings.TrimSpace(rest)
+	}
+	return strings.ToLower(scheme), params
 }
 
 // suggest reads a 401's WWW-Authenticate: the way of sending it asks for
@@ -216,7 +436,7 @@ func (s *Service) testBucket(ctx context.Context, c Credential, use *Use, target
 	creds := func(context.Context) (awsv4.Credentials, error) {
 		return awsv4.Credentials{AccessKeyID: use.AccessKeyID, SecretAccessKey: use.SecretAccessKey, SessionToken: use.SessionToken}, nil
 	}
-	client, err := s3.New(s3.Config{Endpoint: endpoint, Region: use.Region, Bucket: bucket, PathStyle: endpoint != "", Credentials: creds, HTTP: s.clientFor(c), Now: s.o.Now})
+	client, err := s3.New(s3.Config{Endpoint: endpoint, Region: use.Region, Bucket: bucket, PathStyle: endpoint != "", Credentials: creds, HTTP: s.clientFor(c, target), Now: s.o.Now})
 	if err != nil {
 		t.Text = err.Error()
 		return
@@ -232,7 +452,7 @@ func (s *Service) testBucket(ctx context.Context, c Credential, use *Use, target
 
 // testSSH connects to the host, checks its key against the one saved, and
 // signs in with the private key.
-func testSSH(ctx context.Context, use *Use, target string, t *Test) {
+func (s *Service) testSSH(ctx context.Context, use *Use, target string, t *Test) {
 	u, err := url.Parse(target)
 	if err != nil || u.Host == "" {
 		t.Text = "Name the SSH host to test, as ssh://git@host."
@@ -251,14 +471,34 @@ func testSSH(ctx context.Context, use *Use, target string, t *Test) {
 		t.Text = err.Error()
 		return
 	}
-	hk, err := ParseHostKey(use.HostKey)
+	saved, err := ParseHostKeys(use.HostKey)
 	if err != nil {
 		t.Text = err.Error()
 		return
 	}
-	cfg := &ssh.ClientConfig{User: user, Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)}, HostKeyCallback: ssh.FixedHostKey(hk), Timeout: 15 * time.Second}
-	d := net.Dialer{Timeout: 15 * time.Second, Control: guardedControl}
-	conn, err := d.DialContext(ctx, "tcp", host)
+	// The server is asked for the types of key saved: one with several
+	// host keys shows another first otherwise, which would be taken for a
+	// mismatch (credentials#13); any key saved is accepted
+	// (credentials-cut-4).
+	var algos []string
+	for _, k := range saved {
+		for _, a := range algorithmsOf(k.Type()) {
+			if !slices.Contains(algos, a) {
+				algos = append(algos, a)
+			}
+		}
+	}
+	accept := func(_ string, _ net.Addr, key ssh.PublicKey) error {
+		for _, k := range saved {
+			if bytes.Equal(k.Marshal(), key.Marshal()) {
+				return nil
+			}
+		}
+		return errors.New("ssh: host key mismatch")
+	}
+	cfg := &ssh.ClientConfig{User: user, Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)}, HostKeyCallback: accept, HostKeyAlgorithms: algos, Timeout: 15 * time.Second}
+	// The service's dialer: the guarded one, or a test's.
+	conn, err := s.o.Dial(ctx, "tcp", host)
 	if err != nil {
 		t.Text = "Could not reach " + host + ": " + err.Error()
 		return
@@ -282,4 +522,13 @@ func testSSH(ctx context.Context, use *Use, target string, t *Test) {
 	sc.Close()
 	t.OK = true
 	t.Text = "The host key of " + host + " matched, and the server accepted the key for " + user + "."
+}
+
+// algorithmsOf names the signature algorithms a host key type is used
+// with: an RSA key signs with SHA-2 today (as nodessh asks).
+func algorithmsOf(keyType string) []string {
+	if keyType == ssh.KeyAlgoRSA {
+		return []string{ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSA}
+	}
+	return []string{keyType}
 }

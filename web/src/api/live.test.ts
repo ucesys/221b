@@ -1,8 +1,9 @@
 import { act, renderHook } from '@testing-library/react'
 import { createElement, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { noneText, unread } from '../lib/loading'
 import { row } from '../test/rows'
-import { LiveContext, LiveStore, applyMeta, applyRefresh, applyRows, applySnapshot, initialState, useLiveMeta, useView, type LiveState } from './live'
+import { LiveContext, LiveStore, applyMeta, applyRefresh, applyRows, applySnapshot, initialState, useAlertCount, useLiveMeta, useView, type LiveState } from './live'
 import type { ClusterInfo, NodeRow } from './types'
 
 const cluster: ClusterInfo = {
@@ -251,5 +252,216 @@ describe('the event stream', () => {
     act(() => void vi.advanceTimersByTime(30))
     expect(FakeEventSource.made[2]!.url).toBe('/events?views=services')
     stop()
+  })
+
+  it('waits for the first rows of what is shown, and for nothing once they are there (owner-54)', () => {
+    const { store, hook, stop } = mount(['nodes'])
+    const waits = () => [store.waiting(), hook.result.current.v[0]!.waiting, hook.result.current.v[0]!.loaded]
+    act(() => void vi.advanceTimersByTime(30))
+    expect(waits()).toEqual([true, true, false])
+    const first = FakeEventSource.made[0]!
+    act(() => {
+      first.dispatchEvent(new Event('open'))
+      first.send('snapshot', { at: '', refreshedAt: null, cluster, settings, unscheduled: 0, views: { nodes: { version: 1, rows: [row('a')] } } })
+    })
+    expect(waits()).toEqual([false, false, true])
+    // The stream stays open, and brings changes and refreshes: nothing waits for them.
+    act(() => {
+      first.send('rows', { view: 'nodes', version: 2, at: '', upserts: [row('b')] })
+      first.send('refresh', { at: '', versions: { nodes: 2 } })
+      vi.advanceTimersByTime(60_000)
+    })
+    expect(waits()).toEqual([false, false, true])
+    // It breaks and comes back: the rows stay.
+    act(() => void first.dispatchEvent(new Event('error')))
+    expect(waits()).toEqual([false, false, true])
+    // Another view is waited for until its own rows come, and left, it is not.
+    const off = store.want('pods')
+    act(() => void vi.advanceTimersByTime(30))
+    expect(waits()).toEqual([true, false, true])
+    off()
+    act(() => void vi.advanceTimersByTime(30))
+    expect(waits()).toEqual([false, false, true])
+    hook.unmount()
+    stop()
+    expect(store.waiting()).toBe(false)
+  })
+
+  it('waits no more once the stream has failed, until it opens again (owner-54)', () => {
+    const { store, hook, stop } = mount(['nodes'])
+    const waits = () => [store.waiting(), hook.result.current.v[0]!.waiting, hook.result.current.v[0]!.loaded]
+    act(() => void vi.advanceTimersByTime(30))
+    const first = FakeEventSource.made[0]!
+    act(() => void first.dispatchEvent(new Event('error')))
+    expect(waits()).toEqual([false, false, false])
+    act(() => void vi.advanceTimersByTime(30_000))
+    expect(waits()).toEqual([false, false, false])
+    act(() => void first.dispatchEvent(new Event('open')))
+    expect(waits()).toEqual([true, true, false])
+    act(() => first.send('snapshot', { at: '', refreshedAt: null, cluster, settings, unscheduled: 0, views: { nodes: { version: 1, rows: [] } } }))
+    expect(waits()).toEqual([false, false, true])
+    hook.unmount()
+    stop()
+  })
+
+  it('does not take rows for all of them while Kubernetes cannot be asked what may be seen (check-28)', () => {
+    const { store, hook, stop } = mount(['nodes', 'pods'])
+    act(() => void vi.advanceTimersByTime(30))
+    const snapshot = { at: '2026-10-12T12:00:00Z', refreshedAt: null, cluster: { ...cluster, synced: true }, settings, unscheduled: 0, views: { nodes: { version: 1, rows: [row('a')] }, pods: { version: 1, rows: [] } } }
+    const first = FakeEventSource.made[0]!
+    const states = () => hook.result.current.v.map((v) => ({ rows: v.rows.length, loaded: v.loaded, waiting: v.waiting, unasked: v.unasked }))
+    act(() => {
+      first.send('access', { error: 'Kubernetes could not be asked what you may see.' })
+    })
+    // Its rows are still to come.
+    expect(states()).toEqual([
+      { rows: 0, loaded: false, waiting: true, unasked: false },
+      { rows: 0, loaded: false, waiting: true, unasked: false },
+    ])
+    act(() => first.send('snapshot', snapshot))
+    expect(states()).toEqual([
+      { rows: 1, loaded: false, waiting: false, unasked: true },
+      { rows: 0, loaded: false, waiting: false, unasked: true },
+    ])
+    expect(noneText(hook.result.current.v[1]!, 'No pods.', 'pods')).toBe('It is not known yet which pods you may see.')
+    expect(unread(hook.result.current.v[1]!)).toEqual({ 'aria-busy': undefined, 'data-unread': '' })
+    // Nothing is loading: the banner says what is wrong.
+    expect(store.waiting()).toBe(false)
+    act(() => first.send('access', { error: '' }))
+    expect(states().map((s) => s.loaded)).toEqual([true, true])
+    expect(noneText(hook.result.current.v[1]!, 'No pods.', 'pods')).toBe('No pods.')
+
+    // From a server of before, which said it after the rows; a later snapshot of the same stream ends nothing.
+    act(() => first.send('access', { error: 'away' }))
+    act(() => first.send('snapshot', { ...snapshot, views: { nodes: { version: 2, rows: [] }, pods: { version: 1, rows: [] } } }))
+    expect(states().map((s) => s.unasked)).toEqual([true, true])
+    // Another stream says nothing of it when Kubernetes can be asked again.
+    act(() => first.send('rows', { view: 'nodes', version: 9, at: '2026-10-12T12:00:09Z' }))
+    act(() => void vi.advanceTimersByTime(200))
+    const second = FakeEventSource.made[1]!
+    expect(states().map((s) => s.unasked)).toEqual([true, true])
+    act(() => second.send('snapshot', snapshot))
+    expect(hook.result.current.meta.accessError).toBe('')
+    expect(states().map((s) => s.loaded)).toEqual([true, true])
+    stop()
+  })
+
+  it('does not take the rows of a cluster still listing what it has for all of them (owner-54)', () => {
+    const { store, hook, stop } = mount(['nodes'])
+    const waits = () => [store.waiting(), hook.result.current.v[0]!.waiting, hook.result.current.v[0]!.loaded]
+    act(() => void vi.advanceTimersByTime(30))
+    const es = FakeEventSource.made[0]!
+    act(() => {
+      es.dispatchEvent(new Event('open'))
+      es.send('snapshot', { at: '', refreshedAt: null, cluster: { ...cluster, synced: false }, settings, unscheduled: 0, views: { nodes: { version: 0, rows: [] } } })
+    })
+    expect(waits()).toEqual([true, true, false])
+    // One that cannot be reached is not waited for: the banner says so.
+    act(() => es.send('meta', { at: '', cluster: { ...cluster, synced: false, state: 'disconnected' } }))
+    expect(waits()).toEqual([false, false, false])
+    act(() => es.send('meta', { at: '', cluster }))
+    expect(waits()).toEqual([false, false, true])
+    // Away after it was listed, its last rows stand.
+    act(() => es.send('meta', { at: '', cluster: { ...cluster, state: 'disconnected' } }))
+    expect(waits()).toEqual([false, false, true])
+    hook.unmount()
+    stop()
+  })
+
+  describe('the alerts’ count (check-29)', () => {
+    const failed = { key: 'pod:web/a', kind: 'pod', severity: 'failed', name: 'a', namespace: 'web', status: 'CrashLoopBackOff', events: [] }
+    const snapshot = (views: Record<string, unknown>, more = {}) => ({ at: '', refreshedAt: null, cluster, settings, unscheduled: 0, views, ...more })
+
+    function page(want: 'alerts' | 'count' | 'none') {
+      const store = new LiveStore('/events')
+      const wrapper = ({ children }: { children: ReactNode }) => createElement(LiveContext.Provider, { value: store }, children)
+      const hook = renderHook(
+        (p: { want: string }) => {
+          useView(p.want === 'alerts' ? 'alerts' : null)
+          return useAlertCount(p.want !== 'none')
+        },
+        { wrapper, initialProps: { want } },
+      )
+      return { store, hook, stop: store.start(), count: () => hook.result.current }
+    }
+    const last = () => FakeEventSource.made.at(-1)!
+    const settle = () => act(() => void vi.advanceTimersByTime(30))
+
+    it('opens the stream for no rows on a page that shows none, never for the nodes', () => {
+      const { hook, stop, count } = page('none')
+      settle()
+      expect(last().url).toBe('/events?views=')
+      act(() => last().send('snapshot', snapshot({})))
+      expect(count()).toBeNull()
+      hook.unmount()
+      stop()
+    })
+
+    it('asks for the count alone where only that shows, and follows it', () => {
+      const { hook, stop, count } = page('count')
+      settle()
+      expect(last().url).toBe('/events?views=&count=alerts')
+      expect(count()).toBeNull()
+      act(() => last().send('snapshot', snapshot({}, { alerts: { count: 2, failing: true } })))
+      expect(count()).toEqual({ count: 2, failing: true })
+      act(() => last().send('meta', { at: '', alerts: { count: 0, failing: false } }))
+      expect(count()).toEqual({ count: 0, failing: false })
+      // Other news leaves it as it is.
+      act(() => last().send('meta', { at: '', unscheduled: 1 }))
+      expect(count()).toEqual({ count: 0, failing: false })
+      // Nor is it known while Kubernetes cannot be asked what the person may see.
+      act(() => last().send('access', { error: 'It could not be asked.' }))
+      expect(count()).toBeNull()
+      act(() => last().send('access', {}))
+      expect(count()).toEqual({ count: 0, failing: false })
+      // While the cluster is listing again, it is not known.
+      act(() => last().send('meta', { at: '', cluster: { ...cluster, synced: false } }))
+      expect(count()).toBeNull()
+      hook.unmount()
+      stop()
+    })
+
+    it('keeps the count from one page to the next, and forgets it on one without', () => {
+      const { hook, stop, count } = page('alerts')
+      settle()
+      expect(last().url).toBe('/events?views=alerts')
+      act(() => last().send('snapshot', snapshot({ alerts: { version: 1, rows: [failed] } })))
+      expect(count()).toEqual({ count: 1, failing: true })
+      hook.rerender({ want: 'count' })
+      settle()
+      expect(last().url).toBe('/events?views=&count=alerts')
+      expect(count()).toEqual({ count: 1, failing: true })
+      act(() => last().send('snapshot', snapshot({}, { alerts: { count: 3, failing: false } })))
+      expect(count()).toEqual({ count: 3, failing: false })
+      hook.rerender({ want: 'alerts' })
+      settle()
+      expect(last().url).toBe('/events?views=alerts')
+      expect(count()).toEqual({ count: 3, failing: false })
+      act(() => last().send('snapshot', snapshot({ alerts: { version: 2, rows: [] } })))
+      expect(count()).toEqual({ count: 0, failing: false })
+      hook.rerender({ want: 'none' })
+      settle()
+      expect(last().url).toBe('/events?views=')
+      hook.rerender({ want: 'count' })
+      settle()
+      expect(count()).toBeNull()
+      hook.unmount()
+      stop()
+    })
+
+    it('counts the alerts here where another part of the page loads them', () => {
+      const { store, hook, stop, count } = page('count')
+      const drawer = store.want('alerts')
+      settle()
+      expect(last().url).toBe('/events?views=alerts')
+      act(() => last().send('snapshot', snapshot({ alerts: { version: 1, rows: [failed] } })))
+      expect(count()).toEqual({ count: 1, failing: true })
+      drawer()
+      settle()
+      expect(last().url).toBe('/events?views=&count=alerts')
+      expect(count()).toEqual({ count: 1, failing: true })
+      hook.unmount()
+      stop()
+    })
   })
 })

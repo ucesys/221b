@@ -1,13 +1,43 @@
 import { useEffect, useMemo, useState } from 'react'
-import { endedWords, endSession, fBytes, fetchSessionHistory, fetchSessions, fetchToolbox, NODE_TOOLS, POD_TOOLS, tabLabel, toolLabel, transcriptHref, type SessionRecord, type SessionView, type ToolboxInfo } from '../../api/toolbox'
+import {
+  endedWords,
+  endSession,
+  fBytes,
+  fetchSessionHistory,
+  fetchSessions,
+  fetchToolbox,
+  NODE_TOOLS,
+  POD_TOOLS,
+  tabLabel,
+  toolLabel,
+  transcriptHref,
+  unrecordedWords,
+  type SessionRecord,
+  type SessionView,
+  type ToolboxInfo,
+} from '../../api/toolbox'
 import { fmtTs } from '../../lib/format'
+import { Loading } from '../Loading'
 import type { AdminProps } from '../AdminPage'
 import { ConfirmDialog } from '../ConfirmDialog'
+import { SECOND_PAGE_KEYS } from '../../lib/pager'
+import { usePagedRows } from '../../lib/usePager'
+import { PagedFoot } from '../Paged'
 
 function minutesBetween(a?: string, b?: string): string {
   if (!a || !b) return '—'
   const m = Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / 60_000))
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`
+}
+
+/** Says that a session is not recorded, since when and why (owner-29). */
+function Unrecorded({ s }: { s: { recorded?: boolean; unrecorded?: string; unrecordedWhy?: string } }) {
+  if (!s.unrecorded) return null
+  return (
+    <span className="tb-sub rk-t" data-tone="err" data-testid="admin-session-unrecorded">
+      {unrecordedWords(s)}. {s.unrecordedWhy}
+    </span>
+  )
 }
 
 /**
@@ -42,6 +72,9 @@ export function AdminSessions({ route, cluster, onToast }: AdminProps) {
   }, [c, tick])
   const match = (s: { summary: string; owner: string; approver?: string; reason?: string }) => !q || [s.summary, s.owner, s.approver ?? '', s.reason ?? ''].join(' ').toLowerCase().includes(q.toLowerCase())
   const rows = useMemo(() => (history ?? []).filter(match), [history, q]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Two tables on one page: the open sessions keep their page under keys of their own (owner-31).
+  const livePaged = usePagedRows((live ?? []).filter(match), { pageKeys: SECOND_PAGE_KEYS.live, filters: q })
+  const historyPaged = usePagedRows(rows, { filters: q })
   return (
     <section className="rk-card" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 14 }} data-testid="admin-sessions">
       {ending && (
@@ -69,7 +102,7 @@ export function AdminSessions({ route, cluster, onToast }: AdminProps) {
         Open now
       </h3>
       {live === null ? (
-        <p className="tb-hint">Loading…</p>
+        !err && <Loading />
       ) : live.filter(match).length === 0 ? (
         <p className="tb-hint" style={{ margin: 0 }}>
           None.
@@ -88,12 +121,13 @@ export function AdminSessions({ route, cluster, onToast }: AdminProps) {
             </tr>
           </thead>
           <tbody>
-            {live.filter(match).map((s) => (
+            {livePaged.rows.map((s) => (
               <tr key={s.id}>
                 <td>
                   <span className="rk-mono">{tabLabel(s)}</span>
                   <span className="tb-sub">{s.summary}</span>
                   {s.request.reason && <span className="tb-sub">“{s.request.reason}”</span>}
+                  <Unrecorded s={s} />
                 </td>
                 <td>{s.owner}</td>
                 <td>{s.approver || '—'}</td>
@@ -110,11 +144,12 @@ export function AdminSessions({ route, cluster, onToast }: AdminProps) {
           </tbody>
         </table>
       )}
+      <PagedFoot label="Open sessions" list={livePaged} />
       <h3 className="rk-h" style={{ margin: 0 }}>
         History
       </h3>
       {history === null ? (
-        <p className="tb-hint">Loading…</p>
+        !err && <Loading />
       ) : rows.length === 0 ? (
         <p className="tb-hint" style={{ margin: 0 }}>
           {q ? 'No session matches.' : 'No session has ended here yet.'}
@@ -134,13 +169,14 @@ export function AdminSessions({ route, cluster, onToast }: AdminProps) {
             </tr>
           </thead>
           <tbody>
-            {rows.map((r) => (
+            {historyPaged.rows.map((r) => (
               <tr key={r.id}>
                 <td style={{ whiteSpace: 'nowrap' }}>{fmtTs(r.ended)}</td>
                 <td>
                   {toolLabel(r.tool)}
                   <span className="tb-sub rk-mono">{r.node ? `node ${r.node}` : `${r.namespace}/${r.pod}${r.container ? ' · ' + r.container : ''}`}</span>
                   {r.reason && <span className="tb-sub">“{r.reason}”</span>}
+                  <Unrecorded s={r} />
                 </td>
                 <td>{r.owner}</td>
                 <td>{r.approver || '—'}</td>
@@ -154,7 +190,7 @@ export function AdminSessions({ route, cluster, onToast }: AdminProps) {
                 <td>
                   {r.recorded && (
                     <a className="rk-btn" href={transcriptHref(c, r.id)} download>
-                      Transcript
+                      {r.unrecorded ? 'Transcript (incomplete)' : 'Transcript'}
                     </a>
                   )}
                 </td>
@@ -163,6 +199,7 @@ export function AdminSessions({ route, cluster, onToast }: AdminProps) {
           </tbody>
         </table>
       )}
+      <PagedFoot label="Ended sessions" list={historyPaged} />
     </section>
   )
 }
@@ -220,7 +257,7 @@ export function AdminToolbox({ route, cluster }: AdminProps) {
     }
   }, [c])
   if (err) return <p className="tb-err">{err}</p>
-  if (!info) return <p className="tb-hint">Loading…</p>
+  if (!info) return <Loading />
   const tools = [...POD_TOOLS, ...NODE_TOOLS]
   const who: Record<string, string> = {
     shell: info.values && (info.values as { adminExec?: boolean }).adminExec ? 'SuperAdmin; Admin in its namespaces' : 'SuperAdmin (Admin with rbac.roles.admin.exec)',

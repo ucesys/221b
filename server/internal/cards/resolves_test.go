@@ -170,3 +170,48 @@ func TestTheStoreTellsOfEachCardStateCF29(t *testing.T) {
 		t.Error("a card not applied has a time it was applied")
 	}
 }
+
+// retriedAdd runs a proposal's transaction twice, as a database does
+// that retries it: the first time over the changes that wait, the second
+// over the changes as another replica left them, the one with the same
+// key no longer waiting.
+type retriedAdd struct {
+	Changes
+	key string
+}
+
+func (r retriedAdd) Add(ctx context.Context, add func(open []Card, next int) (*Card, []Card, error)) error {
+	return r.Changes.Add(ctx, func(open []Card, next int) (*Card, []Card, error) {
+		_, _, _ = add(open, next)
+		var rest []Card
+		for _, c := range open {
+			if c.DedupKey != r.key {
+				rest = append(rest, c)
+			}
+		}
+		return add(rest, next)
+	})
+}
+
+// A proposal's transaction tried again starts afresh: the cases of a card
+// it replaced on the first try, and does not replace on the second, are
+// not kept (cards-cut-8).
+func TestARetriedProposalKeepsOnlyTheCasesOfWhatItReplaces(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	old := restart("dev-1", "same")
+	old.Resolves = []string{"C-9"}
+	if _, err := w.st.Propose(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	w.exec.set("v2")
+	w.st.changes = retriedAdd{Changes: w.st.changes, key: "same"}
+	id, err := w.st.Propose(ctx, restart("dev-1", "same"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := w.st.Get(ctx, id)
+	if len(c.Resolves) != 0 || len(c.ResolvesBy) != 0 || c.Replaces != "" {
+		t.Fatalf("it resolves %v (%v), replaces %q", c.Resolves, c.ResolvesBy, c.Replaces)
+	}
+}

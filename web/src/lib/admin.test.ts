@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Drift, LocalGroup, PermRole, UserRow } from '../api/admin'
-import { afterJoining, matrixOf, roleTotalsText, driftText, groupChoice, holdingText, isRead, joinable, passwordProblem, permTotals, roleRank, splitRule, topRole, totalsText, usernameProblem } from './admin'
+import { afterJoining, joiningText, onlyReporter, matrixOf, roleTotalsText, driftText, groupChoice, holdingText, isRead, joinable, passwordProblem, permTotals, roleRank, splitRule, topRole, totalsText, usernameProblem } from './admin'
 
 const groups: LocalGroup[] = [
   { name: 'web-readers', role: 'viewer', namespaces: ['web'], members: 1 },
@@ -49,6 +49,11 @@ describe('permissions', () => {
       ['write', ['patch', 'delete']],
     ])
     expect(splitRule({ group: '', resource: 'pods', verbs: ['get'], scope: 'bound', flags: [] })).toHaveLength(1)
+    // web-lib-cut-25: every verb is a read and a change.
+    expect(splitRule({ group: '*', resource: '*', verbs: ['*'], scope: 'all', flags: [] }).map((p) => [p.kind, p.verbs])).toEqual([
+      ['read', ['get', 'list', 'watch']],
+      ['write', ['*']],
+    ])
     expect(isRead(['get', 'watch'])).toBe(true)
     expect(isRead(['get', 'delete'])).toBe(false)
     expect(isRead([])).toBe(false)
@@ -79,6 +84,14 @@ describe('local users', () => {
   it('offers only the groups a person is not in', () => {
     expect(joinable(bob, groups).map((g) => g.name)).toEqual(['checkout-ops'])
     expect(groupChoice(groups[1]!)).toBe('checkout-ops · Admin · checkout, web')
+    // A Reporter group has no namespaces (web-lib#12).
+    expect(groupChoice({ name: 'staff', role: 'reporter', namespaces: [], members: 0 })).toBe('staff · Reporter · the report page')
+    expect(joiningText('ann', { role: 'viewer', namespaces: ['web'] }, [{ role: 'viewer' }])).toBe('ann will be a Viewer in web, on every cluster that has the group’s bindings.')
+    expect(joiningText('ann', { role: 'admin', namespaces: [] }, [{ role: 'admin' }])).toBe('ann will be an Admin in no namespace yet, on every cluster that has the group’s bindings.')
+    expect(joiningText('ann', { role: 'reporter', namespaces: [] }, [{ role: 'viewer' }, { role: 'reporter' }])).toBe('ann will be a Reporter: they may report problems and follow them on the report page. Nothing is bound in a cluster.')
+    expect(onlyReporter([{ role: 'reporter' }])).toBe(true)
+    expect(onlyReporter([{ role: 'reporter' }, { role: 'viewer' }])).toBe(false)
+    expect(onlyReporter([])).toBe(false)
   })
 
   it('checks names and passwords as the server does (RB-16, RB-17, RB-46)', () => {
@@ -96,6 +109,9 @@ describe('local users', () => {
     expect(passwordProblem('alicealicealice', 'alice')).toBe('')
     expect(passwordProblem('ALICE', 'alice')).toContain('12')
     expect(passwordProblem('a-long-enough-password', 'alice')).toBe('')
+    // web-lib-cut-2: six emoji are 12 UTF-16 units but 6 characters, which the server refuses.
+    expect(passwordProblem('🔑🔑🔑🔑🔑🔑', 'alice')).toContain('12')
+    expect(passwordProblem('🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑', 'alice')).toBe('')
   })
 })
 

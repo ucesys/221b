@@ -147,6 +147,10 @@ type Completion struct {
 	CostUSD   float64
 	MaxTokens int
 	Cut       bool
+	// Provider is the provider it ran on, by name; Effort the effort it
+	// answered at, and PickBy and PickWhy how Auto picked it: for the run
+	// of the Wiki sync job that asked (jobs#12).
+	Provider, Effort, PickBy, PickWhy string
 }
 
 // MeasuredCompleter is a Completer that also says what an answer took
@@ -262,8 +266,11 @@ type Service struct {
 	manifestMu sync.Mutex
 	// syncMu lets one sync run at a time; syncing says one runs.
 	syncMu sync.Mutex
-	// bg counts the first reads running in the background.
-	bg      sync.WaitGroup
+	// bg counts the first reads running in the background, and the
+	// page requests Mycroft drafts.
+	bg sync.WaitGroup
+	// pages are the page requests asked of Mycroft (web-api-out-3).
+	pages   pageRequests
 	syncing atomic.Bool
 	runSeq  atomic.Int64
 
@@ -275,6 +282,10 @@ type Service struct {
 	store    Store
 	storeFor string
 	pulled   time.Time
+	// fromStore says the copy was read from the store at least once: the
+	// copy on disk alone may be partial or empty, and never stands for
+	// the wiki in the shared index (knowledge#3).
+	fromStore bool
 	// dbStore is the wiki's store in the database (DB-96).
 	dbStore *DBStore
 
@@ -296,6 +307,13 @@ type Service struct {
 	// covers are the known issues and the exceptions that keep a
 	// difference from being proposed, once SetCovers gives them (KN-31).
 	covers atomic.Pointer[Covers]
+	// drifts are the differences the drift checks proposed, with what
+	// was decided on each (owner-36).
+	drifts driftBook
+	// asks are the page requests kept for the Inbox, and askEnds how those
+	// ended that could not be kept yet (owner-38).
+	asks    askBook
+	askEnds askEnds
 
 	// pending are uploaded documents read but not yet given to Mycroft.
 	pendingMu sync.Mutex
@@ -310,6 +328,9 @@ type Service struct {
 	// webMigrated says the web pages added in Mycroft were made web
 	// sites (KN-46).
 	webMigrated atomic.Bool
+	// excerptsMigrated says the items an earlier release cut at 24
+	// chunks were marked to be read again (knowledge#13).
+	excerptsMigrated atomic.Bool
 
 	// fixes are the console's fixes, from Options or SetFixes (KN-33).
 	fixes atomic.Pointer[Fixes]
@@ -322,9 +343,14 @@ type Service struct {
 	indexMu      sync.Mutex
 	indexRunning bool
 	indexDirty   bool
+	// embedRunning and embedDirty are the same for the embeddings' passes,
+	// which run apart from the Syncs (knowledge#6).
+	embedRunning bool
+	embedDirty   bool
 	sourcesSaved atomic.Bool
-	// docs is how many documents the copy of the wiki gives the search.
-	docs atomic.Int64
+	// docs is how many documents the copy of the wiki gives the search,
+	// pageDocs how many of them are approved pages.
+	docs, pageDocs atomic.Int64
 	// embedded is the leader's last pass of embeddings (KN-55).
 	embedded embedState
 }
@@ -366,8 +392,10 @@ func New(o Options) *Service {
 	}
 	s := &Service{o: o, kv: o.Backend, limits: o.Limits.withDefaults(), files: map[string]File{}, manifest: newManifest(), index: NewIndex(nil, nil, 0, o.Now()), pending: map[string]pendingDoc{}}
 	s.dbStore = o.WikiStore
+	s.drifts, s.asks = &memoryDrifts{}, &memoryAsks{}
 	if o.Database != nil {
 		s.pg = NewPGIndex(o.Database, o.Logger)
+		s.drifts, s.asks = pgDrifts{o.Database}, pgAsks{o.Database}
 	}
 	s.SetFixes(o.Fixes)
 	// Runs are numbered from the clock, so a restart does not reuse one.

@@ -160,6 +160,12 @@ func (s *Service) ImportCases(ctx context.Context, objs map[string]map[string]st
 		}
 		added++
 	}
+	// A case merged into one restored after it is keyed now (DB-98).
+	if r, ok := s.cases.(interface{ RelinkMerged(context.Context) error }); ok && added > 0 {
+		if err := r.RelinkMerged(ctx); err != nil {
+			return added, kept, err
+		}
+	}
 	if _, err := s.Reindex(ctx); err != nil {
 		return added, kept, err
 	}

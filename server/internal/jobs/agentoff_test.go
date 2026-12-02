@@ -19,6 +19,16 @@ type checkingAgents struct {
 	broken map[string]string
 }
 
+// Usable answers as the console's does: an agent off or broken cannot
+// be used, in the same words, so the view's "unusable" stays empty only
+// because the view leaves it out for an agent that is off (jobs-cut-2).
+func (c *checkingAgents) Usable(agent, _ string) string {
+	if why, ok := c.off[agent]; ok {
+		return why
+	}
+	return c.broken[agent]
+}
+
 func (c *checkingAgents) Available(_ context.Context, agent string) error {
 	if why, ok := c.off[agent]; ok {
 		return AgentOff(why)
@@ -76,7 +86,7 @@ func TestRunByHandIsRefusedWhileTheAgentIsOff(t *testing.T) {
 	if v.AgentOff != "the Summarizer is off" || v.Unusable != "" {
 		t.Fatalf("the paused digest's view: agentOff %q, unusable %q", v.AgentOff, v.Unusable)
 	}
-	if v = on(t, w.s, KindDigest, Change{}); !v.On || v.AgentOff != "the Summarizer is off" {
+	if v = on(t, w.s, KindDigest, Change{}); !v.On || v.AgentOff != "the Summarizer is off" || v.Unusable != "" {
 		t.Fatalf("turning it on while its agent is off: %+v", v)
 	}
 	if v, _ = w.s.Get(ctx, KindAudit); v.AgentOff != "" {
@@ -112,5 +122,40 @@ func TestAScheduledRunOfAnAgentOffFailsWithTheNote(t *testing.T) {
 	rs := runs(t, w.s)
 	if len(rs) != 1 || rs[0].Status != StatusFailed || !strings.Contains(rs[0].Note, "the Auditor is off") {
 		t.Fatalf("the scheduled run: %+v", rs)
+	}
+}
+
+// jobs#1, jobs#2: a kind whose runs work without their agent (a Wiki
+// sync, which reads and indexes; the drift check, which asks no model)
+// runs by hand and when its source is saved while the agent is off, and
+// its row says what its runs do instead of saying they fail; Rebuild
+// now, all the agent's work, is still refused.
+func TestAKindThatWorksWithoutItsAgentRunsWhileItIsOff(t *testing.T) {
+	w := setup(t)
+	ran := make(chan struct{}, 4)
+	w.kinds.Register(Kind{ID: "wiki-sync-a", Label: "Wiki sync: A", Agent: "mycroft", AgentName: "Mycroft", Schedulable: true, Rebuild: true,
+		WithoutAgent: "Its runs still read the source.",
+		Run:          func(context.Context, *RunEnv) (Outcome, error) { ran <- struct{}{}; return Outcome{}, nil }})
+	agents := &checkingAgents{fakeAgents: w.agents, off: map[string]string{"mycroft": "the Mycroft is off"}, broken: map[string]string{}}
+	w.s.SetAgents(agents)
+	ctx := context.Background()
+	bob := Person{Email: "bob"}
+	if _, err := w.s.Start(ctx, "wiki-sync-a", "Source added by ann", bob); err != nil {
+		t.Fatalf("a source saved with Mycroft off: %v", err)
+	}
+	w.s.Wait()
+	if _, err := w.s.RunNow(ctx, "wiki-sync-a", bob); err != nil {
+		t.Fatalf("Run now with Mycroft off: %v", err)
+	}
+	w.s.Wait()
+	if len(ran) != 2 {
+		t.Fatalf("%d runs, not 2", len(ran))
+	}
+	if _, err := w.s.RebuildNow(ctx, "wiki-sync-a", bob); !errors.Is(err, ErrNoAgent) {
+		t.Fatalf("Rebuild now with Mycroft off: %v", err)
+	}
+	v, err := w.s.Get(ctx, "wiki-sync-a")
+	if err != nil || v.AgentOff != "" || v.Unusable != "" || v.AgentNote != "the Mycroft is off. Its runs still read the source." {
+		t.Fatalf("the row: off %q, unusable %q, note %q, %v", v.AgentOff, v.Unusable, v.AgentNote, err)
 	}
 }

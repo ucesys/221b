@@ -33,20 +33,21 @@ type ConnectOptions struct {
 const serviceAccountToken = "/var/run/secrets/kubernetes.io/serviceaccount/token"
 
 // RestConfig builds the client configuration. Inside a pod with no kubeconfig
-// or context given, it uses the pod's ServiceAccount.
+// or context given, it uses the pod's ServiceAccount. What Kubernetes says
+// of a Secret's write is kept to its own words (HideSecretWords).
 func RestConfig(o ConnectOptions) (*rest.Config, Mode, error) {
 	switch {
 	case o.APIServer != "":
 		if o.Kubeconfig != "" || o.Context != "" {
 			return nil, "", errors.New("give either an API server URL or a kubeconfig, not both")
 		}
-		return &rest.Config{Host: o.APIServer}, ModeURL, nil
+		return HideSecretWords(&rest.Config{Host: o.APIServer}), ModeURL, nil
 	case o.Kubeconfig == "" && o.Context == "" && inCluster():
 		cfg, err := rest.InClusterConfig()
 		if err != nil {
 			return nil, "", fmt.Errorf("reading the in-cluster configuration: %w", err)
 		}
-		return cfg, ModeInCluster, nil
+		return HideSecretWords(cfg), ModeInCluster, nil
 	default:
 		rules := clientcmd.NewDefaultClientConfigLoadingRules()
 		if o.Kubeconfig != "" {
@@ -57,7 +58,7 @@ func RestConfig(o ConnectOptions) (*rest.Config, Mode, error) {
 		if err != nil {
 			return nil, "", fmt.Errorf("reading the kubeconfig: %w", err)
 		}
-		return cfg, ModeKubeconfig, nil
+		return HideSecretWords(cfg), ModeKubeconfig, nil
 	}
 }
 

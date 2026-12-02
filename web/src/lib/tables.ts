@@ -27,6 +27,8 @@ export interface TableHandle {
 }
 
 const tables = new Map<string, TableHandle>()
+/** Every mounted table of an id, the latest last: when it unmounts, the one before it is the id's again (web-lib-cut-9). */
+const mounted = new Map<string, TableHandle[]>()
 const order: string[] = []
 
 // A search Sherlock asked of a table that is not on screen yet: the page
@@ -47,6 +49,7 @@ export function queueQuery(id: string, q: string): void {
 /** Registers a table while it is mounted; the latest one with an id wins. */
 export function registerTable(h: TableHandle): () => void {
   tables.set(h.id, h)
+  mounted.set(h.id, [...(mounted.get(h.id) ?? []), h])
   const ask = queued.get(h.id)
   if (ask) {
     queued.delete(h.id)
@@ -56,11 +59,18 @@ export function registerTable(h: TableHandle): () => void {
   if (i >= 0) order.splice(i, 1)
   order.push(h.id)
   return () => {
-    if (tables.get(h.id) === h) {
-      tables.delete(h.id)
-      const j = order.indexOf(h.id)
-      if (j >= 0) order.splice(j, 1)
+    const left = (mounted.get(h.id) ?? []).filter((x) => x !== h)
+    if (left.length) mounted.set(h.id, left)
+    else mounted.delete(h.id)
+    if (tables.get(h.id) !== h) return
+    const prev = left[left.length - 1]
+    if (prev) {
+      tables.set(h.id, prev)
+      return
     }
+    tables.delete(h.id)
+    const j = order.indexOf(h.id)
+    if (j >= 0) order.splice(j, 1)
   }
 }
 
@@ -127,6 +137,9 @@ const highlightListeners = new Set<() => void>()
 
 /** The rows array a table shows, by its table id, so DataTable knows which table it draws. */
 export const tableOfRows = new WeakMap<object, string>()
+
+/** The search text that left a table's rows, so the pager goes back to page 1 when it changes (owner-4). */
+export const queryOfRows = new WeakMap<object, string>()
 
 export const HIGHLIGHT_MS = 4000
 

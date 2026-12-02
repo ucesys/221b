@@ -48,10 +48,14 @@ describe('Administration › Settings › Watson: standing approvals', () => {
   })
 
   it('says why one is refused, such as on production', async () => {
-    vi.mocked(api.fetchStanding).mockResolvedValue([{ id: 's1', name: 'Labels', on: true, clusters: ['dev-1'], actions: ['host.label'], perHour: 5, by: { key: 'sam', name: 'Sam' } }])
+    vi.mocked(api.fetchStanding).mockResolvedValue([{ id: 's1', name: 'Fleets', on: true, clusters: ['dev-1'], actions: ['fleet.update'], perHour: 5, by: { key: 'sam', name: 'Sam' } }])
     vi.mocked(api.saveStanding).mockRejectedValue(new Error('prod-eu is a production cluster, where a standing approval is never allowed'))
     render(<StandingApprovals />)
     expect((await screen.findByTestId('standing-row')).textContent).toContain('5 an hour')
+    // Only actions Watson runs are named: hosts have no labels (check-12).
+    const hint = screen.getByTestId('standing-approvals').textContent
+    expect(hint).toContain('host.add, host.remove, fleet.create, fleet.update, automation.params')
+    expect(hint).not.toContain('host.label')
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
     fireEvent.click(screen.getByTestId('standing-save'))
     expect((await screen.findByTestId('standing-error')).textContent).toContain('production')

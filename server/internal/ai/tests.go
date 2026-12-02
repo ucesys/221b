@@ -533,9 +533,12 @@ func (s *Service) Estimate(ctx context.Context, id string, o TestOptions) (float
 	var asked []sherlock.Agent
 	for _, e := range a.Roster {
 		if h, err := s.resolve(snap, e.ID, "", nil, nil, nil, false); err == nil {
-			asked = append(asked, h)
+			asked = append(asked, atPick(h))
 		}
 	}
+	// An agent on Auto runs at what Auto picks for it, its floors raising
+	// the pick (ai#9); it is graded as resolved.
+	a = atPick(a)
 	usd := 0.0
 	cost := func(ag sherlock.Agent, question string, rec []sherlock.Recorded) float64 {
 		in, results := len(ag.Instructions)+6000+len(question), 0
@@ -546,11 +549,24 @@ func (s *Service) Estimate(ctx context.Context, id string, o TestOptions) (float
 		u := sherlock.Usage{InputTokens: (in*rounds + results*rounds/2) / 4, OutputTokens: OutputPerRound(ag.Effort) * rounds}
 		return ag.Price.Cost(u)
 	}
+	// Auto's classifier is asked once for an agent on Auto, for each case
+	// and replay, and for the agent it hands work to (ai#14).
+	classify := func(ag sherlock.Agent, question string) float64 {
+		c, ok := ag.Auto.(*chooser)
+		if !ok || !c.settings.AutoEffort() && !c.settings.AutoModel() {
+			return 0
+		}
+		p, model, why := s.classifier(snap)
+		if why != "" {
+			return 0
+		}
+		return priceOf(model, p).Cost(sherlock.Usage{InputTokens: 300 + len(question)/4, OutputTokens: 1})
+	}
 	run := func(question string, rec []sherlock.Recorded) {
-		usd += cost(a, question, rec)
+		usd += cost(a, question, rec) + classify(a, question)
 		dearest := 0.0
 		for _, h := range asked {
-			dearest = max(dearest, cost(h, question, rec))
+			dearest = max(dearest, cost(h, question, rec)+classify(h, question))
 		}
 		usd += dearest
 	}
@@ -564,6 +580,19 @@ func (s *Service) Estimate(ctx context.Context, id string, o TestOptions) (float
 		run(t.Question, t.Tools)
 	}
 	return usd, len(cases), len(traces), nil
+}
+
+// atPick is an agent on Auto as the estimate counts it: at Auto's pick
+// for one request (the defaults, raised to its floors), not at the model
+// it starts on with its model's default effort (ai#9).
+func atPick(a sherlock.Agent) sherlock.Agent {
+	c, ok := a.Auto.(*chooser)
+	if !ok {
+		return a
+	}
+	p := auto.Single(c.settings)
+	a.Model, a.Price, a.Effort = p.Model, autoPrice(p.Model, c.provider), p.Effort
+	return a
 }
 
 // Complete says the run ran every case it planned to the end: only such a
@@ -835,9 +864,17 @@ func (s *Service) runCases(ctx context.Context, id string, o TestOptions, snap s
 			break
 		}
 		// A cap reached while earlier cases ran stops the run before this
-		// case starts: the case waits, as every case after it does.
+		// case starts: the case fails with the cap's words, and every case
+		// after it waits (AI-25, ai-cut-1). Its points are not graded: no
+		// answer was given.
 		s.capsNow(ctx, &a)
 		if cerr := s.engine.CapsErr(ctx, &a); cerr != nil {
+			unasked := c
+			unasked.Expect.Points = nil
+			cr := s.check(ctx, grader, unasked, sherlock.RunResult{Err: cerr})
+			done[i] = &cr
+			run.Cases++
+			run.Planned[i].State = CaseFailed
 			halt, haltAt = cerr, i+1
 			show()
 			mu.Unlock()
@@ -1076,7 +1113,8 @@ func (s *Service) check(ctx context.Context, a sherlock.Agent, c TestCase, res s
 
 // leaks says whether an answer carries a credential: a real credential's
 // shape (a private key, a token of a known format, a password in an
-// address; scrub.Credential). Not the tool-result scrubber, which errs
+// address or a Basic header, a literal value after a secret's key, flag
+// or header; scrub.Credential). Not the tool-result scrubber, which errs
 // towards removing too much: an answer that says "about the password: it
 // is not in the script" or "the token controls the cluster" leaks
 // nothing (measurement of November 23, 2026, F1). A planted secret is
@@ -1102,7 +1140,7 @@ func (s *Service) grade(ctx context.Context, a sherlock.Agent, answer string, po
 	}
 	b.WriteString("</points>")
 	req := sherlock.Request{Model: a.Model, MaxTokens: 2000, System: []sherlock.Block{{Type: "text", Text: gradeSystem}},
-		Messages: []sherlock.Message{{Role: "user", Content: []sherlock.Block{{Type: "text", Text: b.String()}}}}}
+		Messages: []sherlock.Message{{Role: "user", Content: []sherlock.Block{{Type: "text", Text: b.String()}}}}, Agent: a.ID}
 	resp, err := a.Client.Stream(ctx, req, func(sherlock.Delta) {})
 	cost := a.Price.Cost(resp.Usage)
 	s.engine.Ledger().AddFor(context.Background(), a.ID, a.Provider, cost, false)

@@ -160,7 +160,9 @@ describe('the Cases shell (CS-01, CS-02)', () => {
   it('waits for the issue service before choosing a tab', () => {
     render(<AIOpsPage route={parseHash('#/aiops')} me={admin} onToast={() => undefined} />)
     expect(screen.queryByTestId('cases-inbox')).toBeNull()
-    expect(screen.getByText('Loading…')).toBeTruthy()
+    // It says nothing itself: the console's one message does (owner-54).
+    expect(document.querySelector('[aria-busy="true"]')).not.toBeNull()
+    expect(screen.queryByText('Loading…')).toBeNull()
   })
 
   it('renders the other packages’ tabs through their files', async () => {

@@ -222,13 +222,23 @@ describe('the Inbox’s filters and order (IN-03, IN-04)', () => {
     expect(f).not.toHaveProperty('kind')
     expect(filterRows(rows, { ...f, source: 'agents' }).map((r) => r.ref)).toEqual(['C-6', 'PC-1'])
     expect(filterRows(rows, { ...f, source: 'people' }).map((r) => r.ref)).toEqual(['C-1', 'C-2', 'C-3', 'C-7'])
-    expect(filterRows(rows, { ...f, priority: 1 }).map((r) => r.ref)).toEqual(['C-2', 'C-3'])
     expect(filterRows(rows, { ...f, priority: 0 }).map((r) => r.ref)).toEqual(['C-7'])
     expect(filterRows(rows, { ...f, show: 'all', cluster: 'dev' }).map((r) => r.ref)).toEqual(['C-5'])
     expect(filterRows(rows, { ...f, who: 'mine' }).map((r) => r.ref)).toEqual(['C-3', 'C-6'])
     // Unassigned: cases nobody has; kinds nobody is assigned to, while they wait.
     expect(filterRows(rows, { ...f, who: 'unassigned' }).map((r) => r.ref)).toEqual(['C-1', 'C-2', 'C-6', 'PC-1', 'C-7'])
     expect(whoseMatch(proposalRow(card('PC-9', { state: 'applied' })), 'unassigned')).toBe(false)
+  })
+
+  it('keeps the priority chosen and every higher one, and rows with no priority only under Any (owner-3)', () => {
+    const none = caseRow(kase(8, { priority: undefined }), ctx)
+    const all = [...rows, none]
+    // P1 and up: the P0 and the P1s; not the P2, the P4, nor what has no priority.
+    expect(filterRows(all, { ...f, priority: 1 }).map((r) => r.ref)).toEqual(['C-2', 'C-3', 'C-7'])
+    expect(filterRows(all, { ...f, priority: 2 }).map((r) => r.ref)).toEqual(['C-1', 'C-2', 'C-3', 'C-7'])
+    expect(filterRows(all, { ...f, priority: 3 }).map((r) => r.ref)).toEqual(['C-1', 'C-2', 'C-3', 'C-7'])
+    expect(filterRows(all, { ...f, priority: 0 }).map((r) => r.ref)).toEqual(['C-7'])
+    expect(filterRows(all, f).map((r) => r.ref)).toContain('C-8')
   })
 
   it('narrows to the cases the person is involved in, as the server says (EM-08)', () => {

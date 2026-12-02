@@ -561,13 +561,15 @@ export interface Case extends CaseBrief {
 }
 
 /** An alert attached to a case as its evidence (CF-117). */
+/** An alert attached to a case. A reporter's and a follower's views of a case have none, nor its correlationKey (casework#2, issues#1). */
 export interface CaseSignal {
   cluster: string
   /** The console's key of the alert: "pod:shop/web-1". */
   key: string
   name?: string
   object?: string
-  at: string
+  /** When it was attached; a list row's alerts carry none (issues#11: no made-up time). */
+  at?: string
   byKey?: string
   by?: string
   /** "same node", "merged from C-14". */

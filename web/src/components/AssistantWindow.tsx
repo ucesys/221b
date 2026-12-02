@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useSherlock } from '../api/sherlock'
-import { sendToWatson, useWatson, WatsonError } from '../api/watson'
+import { sendToWatson, useWatson, WatsonError, watsonShows } from '../api/watson'
 import { onPop, post, useAnnounce, windowHash, type Pane } from '../lib/sherlock'
 import { navigate } from '../lib/router'
 import { PopInIcon } from './Icons'
@@ -28,8 +28,8 @@ export function AssistantWindow({ cluster, clusterName, onToast }: Props) {
   const watson = useWatson(cluster)
   const win = useAnnounce(cluster)
   const hasS = !!sherlock.status?.enabled
-  // Watson shows only beside Sherlock, as in the main window.
-  const hasW = hasS && !!watson.status?.available
+  // Watson shows as in the main window: beside Sherlock, or with a page's card.
+  const hasW = watsonShows(hasS, watson)
   const [pane, setPane] = useState<Pane>('watson')
   const [fill, setFill] = useState('')
   const [watsonFill, setWatsonFill] = useState('')

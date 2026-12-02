@@ -1,10 +1,11 @@
 // Secret editing (Phase 10, SE-01 to SE-06): what the person may do with
 // Secrets here, one value shown on request where the chart allows it, and
-// the edits, written as the person.
+// the changes they ask Watson for, approved there (owner-45).
 
 import { useEffect, useState } from 'react'
 import { apiPath } from '../lib/router'
 import { unauthorized } from './auth'
+import type { WatsonItem } from './watson'
 
 export interface SecretsConfig {
   read: boolean
@@ -68,7 +69,6 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
     throw new SecretsError('The console did not answer. Check the connection and try again.', 0)
   }
   if (unauthorized(res)) throw new SecretsError('Your session has ended; sign in again.', 401)
-  if (res.status === 204 || res.status === 201) return undefined as T
   const data = (await res.json().catch(() => null)) as (T & { error?: string }) | null
   if (!res.ok) throw new SecretsError(data?.error || `The console answered ${res.status}.`, res.status)
   return data as T
@@ -94,7 +94,18 @@ export function useSecretsConfig(cluster: string): SecretsConfig | null {
 }
 
 export const revealSecretValue = (ns: string, name: string, key: string) => call<SecretValue>('GET', apiPath(`secrets/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/value`) + '?key=' + encodeURIComponent(key))
-export const updateSecret = (ns: string, name: string, edit: SecretEdit) => call<void>('PUT', apiPath(`secrets/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`), edit)
-export const createSecret = (ns: string, edit: SecretEdit) => call<void>('POST', apiPath(`secrets/${encodeURIComponent(ns)}`), edit)
-/** Makes a namespace, as the person (Phase 10, NS-01). */
-export const createNamespace = (name: string, labels?: Record<string, string>) => call<void>('POST', apiPath('namespaces'), labels && Object.keys(labels).length ? { name, labels } : { name })
+/**
+ * One masked Helm value, as people are shown one (owner-53): of a
+ * release's values at the revision seen, or of an application's as saved
+ * when it was seen. The place goes in the address, the value never does.
+ */
+export const revealHelmValue = (cluster: string, of: 'release' | 'application', ns: string, name: string, place: string, seen: string) =>
+  call<{ path: string; value: string }>(
+    'GET',
+    apiPath(`${of === 'release' ? 'helm' : 'apps'}/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/value`, cluster) + `?path=${encodeURIComponent(place)}&${of === 'release' ? 'revision' : 'updated'}=${encodeURIComponent(seen)}`,
+  )
+/** Asks Watson for an edit, or for a new Secret: its card, which names the keys alone. */
+export const updateSecret = (ns: string, name: string, edit: SecretEdit) => call<WatsonItem>('PUT', apiPath(`secrets/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`), edit)
+export const createSecret = (ns: string, edit: SecretEdit) => call<WatsonItem>('POST', apiPath(`secrets/${encodeURIComponent(ns)}`), edit)
+/** Asks Watson for a namespace (Phase 10, NS-01; owner-45): its card, approved there. */
+export const createNamespace = (name: string, labels?: Record<string, string>) => call<WatsonItem>('POST', apiPath('namespaces'), labels && Object.keys(labels).length ? { name, labels } : { name })

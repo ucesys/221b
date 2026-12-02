@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WikiPage, WikiState } from '../../api/knowledge'
 import { aiHref, parseHash, type Route } from '../../lib/router'
-import { KnowledgeTab, PAGE_ROWS, pageHref, pagesShown, wikiRoute } from './KnowledgeTab'
+import { KnowledgeTab, pageHref, pagesShown, wikiRoute } from './KnowledgeTab'
 
 const pages: WikiPage[] = [
   { path: 'pages/application/shop.md', title: 'Application: shop', kind: 'application', updated: '2026-10-01T00:00:00Z', stale: true },
@@ -106,12 +106,13 @@ describe('AIOps › Mycroft › Wiki', () => {
     render(<KnowledgeTab route={route(['wiki', 'pages', 'runbook', 'svc-003.md'])} />)
     const toggles = await screen.findAllByTestId('knowledge-group-toggle')
     expect(toggles.map((t) => t.textContent)).toEqual(['▸Applications 200', '▾Runbooks 100'])
-    // Only the group holding the open page is unfolded, and it shows its first rows.
-    expect(screen.getAllByTestId('knowledge-page-link')).toHaveLength(PAGE_ROWS)
-    fireEvent.click(screen.getByTestId('knowledge-group-more'))
+    // Only the group holding the open page is unfolded, a page of it, by the shared pager (check-26).
+    expect(screen.getAllByTestId('knowledge-page-link')).toHaveLength(50)
+    expect(screen.getByTestId('pager-range').textContent).toBe('1–50 of 100')
+    fireEvent.change(screen.getByTestId('pager-size'), { target: { value: 'all' } })
     expect(screen.getAllByTestId('knowledge-page-link')).toHaveLength(100)
     fireEvent.click(toggles[0]!)
-    expect(screen.getAllByTestId('knowledge-page-link')).toHaveLength(100 + PAGE_ROWS)
+    expect(screen.getAllByTestId('knowledge-page-link')).toHaveLength(100 + 50)
     fireEvent.click(screen.getByTestId('knowledge-stale-only'))
     expect(screen.getAllByTestId('knowledge-page-link').map((l) => l.textContent)).toEqual(['svc-050', 'svc-100', 'svc-200', 'svc-250', 'svc-000', 'svc-150'])
     expect(pagesShown(many, '', false, 'updated')[0]!.updated).toBe('2026-10-28T00:00:00Z')
@@ -145,7 +146,20 @@ describe('AIOps › Mycroft › Wiki', () => {
     expect(wikiRoute(parseHash('#/aiops/knowledge/pages/system/db.md'))).toEqual({ view: 'pages', page: 'pages/system/db.md' })
   })
 
-  // The bug (MY-02): an answer with no pages left "Loading…" for good.
+  it('counts the pages and the drafts once they are read, and not before (owner-54)', async () => {
+    stub({ pages: () => ({ pages: [], connected: true }) })
+    render(<KnowledgeTab route={route(['wiki'])} />)
+    const pages = screen.getByTestId('knowledge-view-pages')
+    const drafts = screen.getByTestId('knowledge-view-drafts')
+    // Its style hides the number (app.css).
+    expect(pages.hasAttribute('data-unread')).toBe(true)
+    expect(drafts.hasAttribute('data-unread')).toBe(true)
+    await screen.findByTestId('knowledge-empty')
+    await waitFor(() => expect([pages, drafts].some((b) => b.hasAttribute('data-unread'))).toBe(false))
+    expect(pages.textContent).toBe('Pages 0')
+  })
+
+  // The bug (MY-02): an answer with no pages left it loading for good.
   it('ends the loading on any answer: no store says so and offers the setup to a SuperAdmin', async () => {
     stub({ wiki: () => state({ store: '', maySetup: true, pages: 0, excerpts: 0, added: [] }), pages: () => ({ pages: null, connected: false }) })
     render(<KnowledgeTab route={route(['wiki'])} />)
@@ -153,7 +167,7 @@ describe('AIOps › Mycroft › Wiki', () => {
     const banner = await screen.findByTestId('wiki-no-store')
     expect(banner.textContent).toContain('Administration › AI › Knowledge')
     expect(within(banner).getByTestId('wiki-setup').getAttribute('href')).toBe(aiHref('knowledge'))
-    expect(screen.queryByText('Loading…')).toBeNull()
+    expect(document.querySelector('[data-loading]')).toBeNull()
     cleanup()
     // Not a SuperAdmin: told who sets it up.
     stub({ wiki: () => state({ store: '', pages: 0 }), pages: () => ({ pages: [], connected: false }) })

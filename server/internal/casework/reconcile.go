@@ -54,17 +54,19 @@ func (s *Service) reconcile(ctx context.Context) ([]string, error) {
 	for _, l := range lines {
 		open[l.Number] = l.Open()
 	}
-	// A closed case's conversation and commands.
+	// A closed case's conversation and commands; a merged case keeps its
+	// conversation (CF-119).
 	for _, l := range lines {
 		if l.Open() || l.ClosedAt == nil || l.ClosedAt.Before(since) {
 			continue
 		}
 		chat, commands, err := s.leftOpen(ctx, l.Number)
+		chat = chat && l.MergedInto == 0
 		if err != nil || !chat && commands == 0 {
 			continue
 		}
 		s.endTrouble(ctx, l.Number)
-		if chat, commands, err = s.leftOpen(ctx, l.Number); err != nil || chat || commands > 0 {
+		if chat, commands, err = s.leftOpen(ctx, l.Number); err != nil || chat && l.MergedInto == 0 || commands > 0 {
 			errs = append(errs, fmt.Errorf("%s is closed, and its conversation and commands could not be let go of", caseID(l.Number)))
 			continue
 		}

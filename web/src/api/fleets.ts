@@ -1,5 +1,7 @@
 import { unauthorized } from './auth'
-import type { Fleet } from './types'
+import { call, post } from './call'
+import type { Fleet, NodeRow, Snapshot } from './types'
+import { savingFleets } from '../lib/heldFleets'
 import { apiPath } from '../lib/router'
 
 /** What a kubelet is configured to keep from pods, as it says now. */
@@ -26,10 +28,11 @@ export async function fetchKubelet(cluster: string, node: string): Promise<Kubel
 
 /**
  * Replaces a cluster's fleets on the server (P4-01), which keeps them with
- * the console's settings; every open console sees the change. Rejects with
- * the server's message.
+ * the console's settings; every open console sees the change, and this one
+ * at once (lib/heldFleets). Rejects with the server's message.
  */
 export async function saveFleets(cluster: string, fleets: Fleet[]): Promise<Fleet[]> {
+  const answered = savingFleets(cluster)
   let res: Response
   try {
     res = await fetch(apiPath('fleets', cluster), {
@@ -51,5 +54,30 @@ export async function saveFleets(cluster: string, fleets: Fleet[]): Promise<Flee
     }
     throw new Error(msg)
   }
-  return ((await res.json()) as { fleets: Fleet[] }).fleets
+  const saved = ((await res.json()) as { fleets: Fleet[] }).fleets
+  answered(saved)
+  return saved
+}
+
+/** A cluster's nodes and fleets, as they are now: what a fleet copied to it is made beside (owner-57). */
+export async function fetchClusterFleets(cluster: string, background = false): Promise<{ nodes: NodeRow[]; fleets: Fleet[] }> {
+  const snap = await call<Snapshot>(apiPath('snapshot', cluster) + '?views=nodes', {}, background)
+  if (!snap.cluster?.synced || !snap.views.nodes) throw new Error('The cluster’s nodes are not read yet. Try again in a moment.')
+  return { nodes: snap.views.nodes.rows as NodeRow[], fleets: snap.settings?.fleets?.[cluster] ?? [] }
+}
+
+/**
+ * Adds a copy of another cluster's fleet to a cluster (owner-57). The
+ * server adds it to the fleets there are when it is saved, so one saved
+ * meanwhile stays, and refuses a name one of them has. It gives it its id,
+ * and records what it is a copy of.
+ */
+export async function copyFleet(cluster: string, fleet: Fleet, from: { cluster: string; fleet: string }): Promise<Fleet> {
+  const answered = savingFleets(cluster)
+  const { fleets, added } = await call<{ fleets: Fleet[]; added: Fleet }>(apiPath('fleets/copy', cluster), post({ fleet, from }))
+  answered(
+    fleets,
+    fleets.filter((f) => f.id !== added.id),
+  )
+  return added
 }

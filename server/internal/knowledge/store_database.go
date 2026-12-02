@@ -2,7 +2,6 @@ package knowledge
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -10,7 +9,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/ucesys/221b/server/internal/db"
-	"github.com/ucesys/221b/server/internal/kv"
 )
 
 // --- The wiki's store in the database (DB-96) ---
@@ -20,8 +18,8 @@ import (
 // console's database, every file a row of wiki_files and a run's page
 // changes that wait for review rows of wiki_stages and wiki_staged_files
 // (step 0050). It replaces the temporary ConfigMap store (CF-57), whose
-// ConfigMap <release>-wiki the first start copies in once (Import) and the
-// console then deletes with the other ConfigMaps of before (DB-72).
+// ConfigMap <release>-wiki 0.13 copied in once and deleted; 0.14.0 copies
+// nothing, and a start refuses beside one that 0.13 never copied (DB-100).
 
 // DefaultWikiStoreBytes is the most the database store holds, the approved
 // files and the staged changes together: 256 MiB, room for tens of
@@ -31,15 +29,6 @@ const DefaultWikiStoreBytes = 256 << 20
 
 // ErrStoreFull is a write the wiki's store refused for want of room.
 var ErrStoreFull = errors.New("the wiki's store in the database is full")
-
-// WikiImportID is the name the copy of the ConfigMap store is recorded
-// under in imports.
-const WikiImportID = "wiki-store"
-
-// WikiKey is the one key of the ConfigMap <release>-wiki a release before
-// 0.13 kept the wiki in (CF-57): every file of the wiki and the staged
-// runs, in one JSON document. Only the one-time copy reads it.
-const WikiKey = "wiki.json"
 
 // DBStore keeps the wiki in the console's database. Every replica reads
 // the same rows; a write takes one lock for the whole store, so a version
@@ -242,73 +231,4 @@ func (s *DBStore) Check(ctx context.Context) (StoreCheck, error) {
 		out.Warnings = append(out.Warnings, fmt.Sprintf("The wiki's store in the database is nearly full: %d MiB of its %d MiB used. Delete pages or uploads no longer needed, or move the wiki to Git or S3.", (used+(1<<20)-1)>>20, s.limit>>20))
 	}
 	return out, nil
-}
-
-// cmWiki is the document the ConfigMap store of before kept under
-// WikiKey.
-type cmWiki struct {
-	Files map[string]struct {
-		Body    string `json:"body"`
-		Version string `json:"version"`
-	} `json:"files"`
-	// Staged are the runs' page changes waiting for review, by run and
-	// path.
-	Staged map[string]map[string]string `json:"staged,omitempty"`
-}
-
-// Import copies the wiki the ConfigMap store of a release before 0.13
-// kept under WikiKey into the database, once, recorded as WikiImportID:
-// every file, at the version it had there (so a run staged over it
-// publishes as it would have; a file with none gets a new one), and every
-// staged run. It says how many files and runs it copied, and whether it ran (not
-// when the copy is recorded already). The room is not checked: what the
-// ConfigMap held fits.
-func (s *DBStore) Import(ctx context.Context, from kv.Backend, source string) (int, bool, error) {
-	raw, _, err := from.LoadKey(ctx, WikiKey)
-	if errors.Is(err, kv.ErrNotFound) {
-		raw, err = nil, nil
-	}
-	if err != nil {
-		return 0, false, err
-	}
-	var w cmWiki
-	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &w); err != nil {
-			return 0, false, fmt.Errorf("the ConfigMap wiki store cannot be read: %w", err)
-		}
-	}
-	n := 0
-	ran, err := s.d.ImportOnce(ctx, WikiImportID, source, func(ctx context.Context, tx pgx.Tx) (int, error) {
-		n = 0
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext('wiki-store'))"); err != nil {
-			return 0, err
-		}
-		paths := make([]string, 0, len(w.Files))
-		for p := range w.Files {
-			paths = append(paths, p)
-		}
-		sort.Strings(paths)
-		for _, p := range paths {
-			version := w.Files[p].Version
-			if version == "" {
-				version = db.NewID()
-			}
-			if err := putAt(ctx, tx, p, []byte(w.Files[p].Body), version); err != nil {
-				return 0, err
-			}
-			n++
-		}
-		for run, st := range w.Staged {
-			bodies := map[string][]byte{}
-			for p, body := range st {
-				bodies[p] = []byte(body)
-			}
-			if err := stage(ctx, tx, run, bodies); err != nil {
-				return 0, err
-			}
-			n++
-		}
-		return n, nil
-	})
-	return n, ran, err
 }

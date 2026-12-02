@@ -6,7 +6,7 @@
 // shell; port forwards are not simulated.
 import type { Page } from '@playwright/test'
 import { expect, test } from './test'
-import { consoleNode, healthyWorkers, inKind, snapshot, podRows } from './cluster'
+import { consoleNode, healthyWorkers, inKind, nodeRows, snapshot, podRows } from './cluster'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -68,6 +68,26 @@ test('a shell opens from its dialog and runs in the dock', async ({ page }) => {
   await expect(page.getByTestId('session-pane')).toContainText(/Ended by its owner|ended/i, { timeout: 10_000 })
 })
 
+test('a session that went on without its transcript says so in Administration › Sessions (owner-29)', async ({ page }) => {
+  // The simulator keeps no transcripts: the page is given two sessions' records.
+  const record = { cluster: 'local', tool: 'shell', summary: 'shell', namespace: 'shop', pod: 'web-1', owner: 'Ada', created: '2026-11-30T10:00:00Z', ended: '2026-11-30T11:00:00Z', endedBy: 'owner', recorded: true }
+  await page.route(/\/api\/v1\/sessions\?history=/, (r) =>
+    r.fulfill({
+      json: [
+        { ...record, id: 'part', unrecorded: '2026-11-30T10:42:00Z', unrecordedWhy: 'Its transcript could not be written.' },
+        { ...record, id: 'whole' },
+      ],
+    }),
+  )
+  await page.goto('/#/admin/sessions')
+  const history = page.getByTestId('admin-sessions-history')
+  await expect(history).toBeVisible({ timeout: 20_000 })
+  await expect(history.getByTestId('admin-session-unrecorded')).toHaveCount(1)
+  await expect(history.getByTestId('admin-session-unrecorded')).toContainText('its transcript is incomplete. Its transcript could not be written.')
+  await expect(history.getByRole('link', { name: 'Transcript (incomplete)' })).toHaveCount(1)
+  await expect(history.getByRole('link', { name: 'Transcript', exact: true })).toHaveCount(1)
+})
+
 test('the pod menu: tools, a port forward with the pod’s ports, and Delete', async ({ page }) => {
   await page.goto('/#/pods', { waitUntil: 'domcontentloaded' })
   const btn = page.locator('[data-testid^="tools-pod-"]').first()
@@ -102,6 +122,11 @@ async function approveCard(page: Page, text: string) {
   await card.getByTestId('watson-approve').click()
 }
 
+/** Waits until the latest run of a card that says text is done. */
+async function ranDone(page: Page, text: string) {
+  await expect(page.getByTestId('watson').locator('[data-testid=watson-ran]').filter({ hasText: text }).last().getByTestId('watson-status')).toContainText(/done/, { timeout: 30_000 })
+}
+
 test('a node’s menu cordons it through a card the person approves (reversed on October 28, 2026)', async ({ page, request }) => {
   // A worker, not the console's own when there is another: kind has two.
   const skip = await consoleNode()
@@ -123,19 +148,16 @@ test('a node’s menu cordons it through a card the person approves (reversed on
   await expect(page.getByText(/the card is in Watson/)).toBeVisible({ timeout: 10_000 })
   await approveCard(page, `kubectl ${verb} ${node}`)
   // Approved, the card becomes a run with its result.
-  await expect(
-    page
-      .getByTestId('watson')
-      .locator('[data-testid=watson-ran]')
-      .filter({ hasText: `kubectl ${verb} ${node}` })
-      .last()
-      .getByTestId('watson-status'),
-  ).toContainText(/done/, { timeout: 30_000 })
-  // Put the node back as it was, the same way: a card, approved.
+  await ranDone(page, `kubectl ${verb} ${node}`)
+  // Put the node back as it was, the same way: a card, approved, and run.
+  // Ended with the approval still on its way, the test left kind's spare
+  // worker cordoned for the tests after it, which need one (CI, Dec 2).
   const back = await page.request.post('/api/v1/watson/actions', { data: { action: undo, node }, headers: SAME })
   expect(back.status(), await back.text()).toBe(202)
   expect(((await back.json()) as { status: string }).status).toBe('pending')
   await approveCard(page, `kubectl ${undo} ${node}`)
+  await ranDone(page, `kubectl ${undo} ${node}`)
+  await expect.poll(async () => nodeRows(await snapshot(request)).find((r) => r.name === node)?.cordoned, { timeout: 15_000 }).toBe(undo === 'cordon')
 })
 
 test('a node shell asks no second person off production, and Esc cancels its dialog', async ({ page }) => {

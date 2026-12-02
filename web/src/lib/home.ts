@@ -1,10 +1,10 @@
 // What the home page says about each cluster: its health in a word, and
-// how much of its CPU, memory and pod room is taken.
+// how much of its vCPU, memory and pod room is taken.
 
 import type { HomeCluster, HomeUse } from '../api/home'
 import type { Tone } from '../api/types'
 import { stateOf } from '../api/clusters'
-import { fCores, fMem, pct, pctTxt } from './format'
+import { fMem, fVCPU, pct, pctTxt } from './format'
 
 export interface Health {
   tone: Tone
@@ -114,10 +114,10 @@ function tone(p: number): 'ok' | 'warn' | 'err' {
   return p >= 90 ? 'err' : p >= 75 ? 'warn' : 'ok'
 }
 
-/** CPU or memory: requested and in use, of what the nodes can take. */
-export function resourceLine(label: 'CPU' | 'Memory', u: HomeUse, metrics: boolean): UseLine {
-  const f = label === 'CPU' ? (v: number) => fCores(v) : (v: number) => fMem(v)
-  const unit = label === 'CPU' ? ' cores' : ''
+/** vCPU or memory: requested and in use, of what the nodes can take. */
+export function resourceLine(label: 'vCPU' | 'Memory', u: HomeUse, metrics: boolean): UseLine {
+  const f = label === 'vCPU' ? (v: number) => fVCPU(v) : (v: number) => fMem(v)
+  const unit = label === 'vCPU' ? ' vCPU' : ''
   const reqPct = pct(u.requested, u.allocatable)
   // metrics-server reads whole machines, so in use is a share of them.
   const usePct = metrics && u.usedNodes > 0 ? pct(u.used, u.capacity || u.allocatable) : null
@@ -127,8 +127,10 @@ export function resourceLine(label: 'CPU' | 'Memory', u: HomeUse, metrics: boole
   return { label, reqPct, usePct, useTone: tone(worst), text, tip }
 }
 
-/** Pods: how many of the room the nodes have for them. */
+/** Pods: how many of the room the nodes have for them. A completed pod takes no slot (web-lib-cut-24), as the node's Pods section says. */
 export function podLine(c: HomeCluster): UseLine {
-  const p = pct(c.pods.total, c.pods.capacity)
-  return { label: 'Pods', reqPct: 0, usePct: p, useTone: tone(p), text: `${c.pods.total} of ${c.pods.capacity} (${pctTxt(p)})`, tip: `Pods: ${c.pods.total} on nodes that take ${c.pods.capacity}; ${c.pods.running} running` }
+  const held = Math.max(0, c.pods.total - c.pods.completed)
+  const p = pct(held, c.pods.capacity)
+  const done = c.pods.completed ? `; ${c.pods.completed} completed, which take no slot` : ''
+  return { label: 'Pods', reqPct: 0, usePct: p, useTone: tone(p), text: `${held} of ${c.pods.capacity} (${pctTxt(p)})`, tip: `Pods: ${held} on nodes that take ${c.pods.capacity}; ${c.pods.running} running${done}` }
 }

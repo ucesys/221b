@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { deleteStanding, fetchStanding, saveStanding, type Standing } from '../api/cards'
+import { Loading } from './Loading'
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 const list = (s: string) =>
@@ -129,9 +130,10 @@ export function StandingApprovals() {
       <h3 className="rk-h">Standing approvals for proposed changes</h3>
       <p className="rk-fhint" style={{ margin: 0 }}>
         A narrow class of proposed change, approved as it arrives, outside production only: for example, restarting a crash-looping pod in development, at most 3 an hour. Watson checks each card again first, its changes run as you, and the
-        audit log names the standing approval. Actions are a kubectl or helm command’s first words, such as kubectl rollout restart, or a console action: host.label, fleet.update, automation.params.
+        audit log names the standing approval. Actions are a kubectl or helm command’s first words, such as kubectl rollout restart, or a console action: host.add, host.remove, fleet.create, fleet.update, automation.params.
       </p>
       {err && <p className="tb-err">{err}</p>}
+      {!items && !err && <Loading />}
       {items && items.length === 0 && !editing && (
         <p className="tb-hint" style={{ margin: 0 }}>
           None set.

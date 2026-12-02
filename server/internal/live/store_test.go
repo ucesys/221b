@@ -9,6 +9,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -647,10 +648,6 @@ func TestFilteredSubscribersSeeTheirNamespacesOnly(t *testing.T) {
 	if snap.Counts[ViewPods] != 1 || snap.Counts[ViewNamespaces] != 1 || snap.Counts[ViewNodes] != 0 {
 		t.Fatalf("filtered counts: %+v", snap.Counts)
 	}
-	if snap.Views[ViewPods].Version != full.Views[ViewPods].Version {
-		t.Fatal("versions differ by filter")
-	}
-
 	// A change in kube-system reaches the unfiltered browser only; one in
 	// web reaches both. Usage follows the rows.
 	src.Put(pod("kube-system", "proxy", "a"))
@@ -676,7 +673,7 @@ func TestFilteredSubscribersSeeTheirNamespacesOnly(t *testing.T) {
 	if podsAll == nil || len(podsAll.Upserts) != 2 || len(podsAll.Usage) != 2 {
 		t.Fatalf("unfiltered change: %+v", podsAll)
 	}
-	if podsSome == nil || len(podsSome.Upserts) != 1 || rowName(t, podsSome.Upserts[0]) != "cart" || len(podsSome.Usage) != 1 || podsSome.Version != podsAll.Version {
+	if podsSome == nil || len(podsSome.Upserts) != 1 || rowName(t, podsSome.Upserts[0]) != "cart" || len(podsSome.Usage) != 1 || podsSome.Version != snap.Views[ViewPods].Version+1 {
 		t.Fatalf("filtered change: %+v", podsSome)
 	}
 	for _, m := range gotSome.meta {
@@ -887,6 +884,69 @@ func TestRowsNameNothingInHiddenNamespaces(t *testing.T) {
 	check("the network facts", ViewNetworks, views.NetFactsRow{Key: "facts:cluster", Policies: 2, PendingLBs: []string{"other-ns/lb", "web/lb"}, PolicyNS: []string{"other-ns", "web"}}, "web/lb", `"policies":2`)
 }
 
+// owner-55: a route names a sleeping node and its mark only to someone who
+// may see nodes; for anyone else its verdict is the same.
+func TestARouteNamesASleepingNodeOnlyToThoseWhoMaySeeNodes(t *testing.T) {
+	src := fake.New("awake")
+	n := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "sleepy-node", Annotations: map[string]string{"nodepower/status": "asleep"}}}
+	n.Status.Addresses = []corev1.NodeAddress{{Type: corev1.NodeInternalIP, Address: "10.9.0.7"}}
+	n.Status.Conditions = []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionUnknown}}
+	src.Put(n)
+	ing := &networkingv1.Ingress{ObjectMeta: metav1.ObjectMeta{Namespace: "web", Name: "shop"}, Spec: networkingv1.IngressSpec{DefaultBackend: &networkingv1.IngressBackend{Service: &networkingv1.IngressServiceBackend{Name: "shop"}}}}
+	ing.Status.LoadBalancer.Ingress = []networkingv1.IngressLoadBalancerIngress{{IP: "10.9.0.7"}}
+	src.Put(ing)
+	s := New(src, Options{Cluster: "local"})
+	s.Notify(listed())
+	s.Process()
+	verdicts := map[string]bool{}
+	for name, c := range map[string]struct {
+		f    Filter
+		sees bool
+	}{
+		"the console itself":         {nil, true},
+		"someone who may see nodes":  {&someNodes{onlyNamespaces{in: map[string]bool{"web": true}}}, true},
+		"someone with the namespace": {&onlyNamespaces{in: map[string]bool{"web": true}}, false},
+	} {
+		sub, start, _ := s.Subscribe([]string{ViewNetworks}, c.f)
+		s.Unsubscribe(sub)
+		found := false
+		for _, raw := range decodeSnapshot(t, start).Views[ViewNetworks].Rows {
+			var r views.TraceRow
+			if !strings.HasPrefix(string(raw), `{"key":"route:`) || json.Unmarshal(raw, &r) != nil {
+				continue
+			}
+			found = true
+			verdicts[r.Verdict+r.Tone] = true
+			addr := r.Hops[0]
+			if addr.Tone != "warn" || !strings.HasPrefix(addr.S, "1 address, 1 ") {
+				t.Errorf("%s: the address: %+v", name, addr)
+			}
+			for _, mark := range []string{"sleepy-node", "nodepower", "asleep", "sleeping"} {
+				if strings.Contains(string(raw), mark) != c.sees {
+					t.Errorf("%s, %q: %s", name, mark, raw)
+				}
+			}
+			if !c.sees && strings.Contains(string(raw), `"plain"`) {
+				t.Errorf("%s gets both: %s", name, raw)
+			}
+		}
+		if !found {
+			t.Errorf("%s sees no route", name)
+		}
+	}
+	if len(verdicts) != 1 {
+		t.Errorf("the verdicts differ: %v", verdicts)
+	}
+	// A row with no such step is not decoded, and one that cannot be is
+	// not sent.
+	f := &onlyNamespaces{in: map[string]bool{"web": true}}
+	for row, want := range map[string]string{`{"key":"route:a",  "t":1}`: `{"key":"route:a",  "t":1}`, `{"key":"route:a","hops":[{"plain":{]}`: ""} {
+		if got := string(Redact(ViewNetworks, []byte(row), f)); got != want {
+			t.Errorf("%s became %s", row, got)
+		}
+	}
+}
+
 // A write made through the console goes out as soon as the watch reports
 // it, not a refresh later; a change after the window waits for the tick.
 func TestAWriteMadeHereGoesOutAtOnce(t *testing.T) {
@@ -916,5 +976,68 @@ func TestAWriteMadeHereGoesOutAtOnce(t *testing.T) {
 	}
 	if len(rows[0].Upserts) == 0 || !strings.Contains(string(rows[0].Upserts[0]), "made-here") {
 		t.Fatalf("rows %+v", rows[0])
+	}
+}
+
+// rightsTo is a filter for someone who may list in web what it names.
+type rightsTo struct{ kinds map[string]bool }
+
+func (f *rightsTo) Allow(view, key string) bool {
+	resource, ns, cluster := Scope(view, key)
+	return !cluster && ns == "web" && f.kinds[resource]
+}
+func (f *rightsTo) AllowNamespace(string) bool { return f.kinds["pods"] }
+func (f *rightsTo) AllowCluster(string) bool   { return false }
+
+// owner-47: the space used of a claim changes only while a pod mounts it,
+// so to someone who may not list pods it is not sent, and nothing is when
+// only that changed. Their versions follow on, so there is no gap.
+func TestAChangeOfWhatIsHiddenNamesNoRow(t *testing.T) {
+	src := fake.New("a")
+	src.Put(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "web"}})
+	user := pod("web", "db-0", "a")
+	user.Status.Phase = corev1.PodRunning
+	user.Spec.Volumes = []corev1.Volume{{Name: "d", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "data"}}}}
+	src.Put(user)
+	claim := func(class string) *corev1.PersistentVolumeClaim {
+		return &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Namespace: "web", Name: "data"}, Spec: corev1.PersistentVolumeClaimSpec{StorageClassName: &class}, Status: corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimBound}}
+	}
+	src.Put(claim("one"))
+	used := func(n int64) {
+		src.SetVolumeStats("web", "data", kube.VolumeStats{UsedBytes: n, CapacityBytes: 100})
+	}
+	used(10)
+	s := New(src, Options{})
+	s.Notify(listed())
+	s.Process()
+	const view = "ns:web"
+	whole, startWhole, _ := s.Subscribe([]string{view}, &rightsTo{map[string]bool{"persistentvolumeclaims": true, "pods": true}})
+	defer s.Unsubscribe(whole)
+	cut, startCut, _ := s.Subscribe([]string{view}, &rightsTo{map[string]bool{"persistentvolumeclaims": true}})
+	defer s.Unsubscribe(cut)
+	if !strings.Contains(string(startWhole), `"usage":{"used":10`) || strings.Contains(string(startCut), `"used"`) || strings.Contains(string(startCut), "db-0") {
+		t.Fatalf("snapshots:\n%s\n%s", startWhole, startCut)
+	}
+	change := func() (w, c []Rows) {
+		ch := kube.Change{}
+		ch.Mark(view, kube.AllRows)
+		s.Notify(ch)
+		s.Process()
+		return take(t, whole).rows, take(t, cut).rows
+	}
+	used(20)
+	w, c := change()
+	if len(w) != 1 || len(w[0].Upserts) != 1 {
+		t.Fatalf("with the right: %+v", w)
+	}
+	if len(c) != 0 {
+		t.Fatalf("without it: %+v", c)
+	}
+	// What they may see still comes, with the next version.
+	src.Put(claim("two"))
+	used(30)
+	w, c = change()
+	if len(c) != 1 || len(c[0].Upserts) != 1 || c[0].Version != decodeSnapshot(t, startCut).Views[view].Version+1 || len(w) != 1 || !strings.Contains(string(c[0].Upserts[0]), `"class":"two"`) || strings.Contains(string(c[0].Upserts[0]), `"used"`) {
+		t.Fatalf("a change they may see: %+v", c)
 	}
 }

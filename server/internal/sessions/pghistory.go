@@ -37,7 +37,8 @@ type PGHistory struct {
 }
 
 const historyColumns = `toolbox_session_id, cluster_id, kind, summary, namespace, pod, container, node, owner, owner_user, approved_by, reason,
-	created_at, started_at, ended_at, ended_by, end_note, exit_code, is_recorded, byte_count, connection_count, watched_by, card_key, ends_at`
+	created_at, started_at, ended_at, ended_by, end_note, exit_code, is_recorded, byte_count, connection_count, watched_by, card_key, ends_at,
+	unrecorded_at, unrecorded_reason`
 
 func historyTime(t time.Time) *time.Time {
 	if t.IsZero() {
@@ -56,10 +57,10 @@ func insertRecords(ctx context.Context, q db.Querier, list []Record) (int, error
 			watchers = []string{}
 		}
 		tag, err := q.Exec(ctx, "INSERT INTO toolbox_sessions ("+historyColumns+`, state)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, 'ended')
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, 'ended')
 			ON CONFLICT (toolbox_session_id) DO NOTHING`,
 			r.ID, r.Cluster, r.Tool, r.Summary, r.Namespace, r.Pod, r.Container, r.Node, r.Owner, r.OwnerUser, r.Approver, r.Reason,
-			r.Created.UTC(), historyTime(r.Started), historyTime(r.Ended), r.EndedBy, r.EndNote, r.Exit, r.Recorded, r.Bytes, r.Conns, watchers, r.Card, historyTime(r.Ends))
+			r.Created.UTC(), historyTime(r.Started), historyTime(r.Ended), r.EndedBy, r.EndNote, r.Exit, r.Recorded, r.Bytes, r.Conns, watchers, r.Card, historyTime(r.Ends), historyTime(r.Unrecorded), r.UnrecordedWhy)
 		if err != nil {
 			return n, err
 		}
@@ -134,11 +135,14 @@ func (h *PGHistory) List() []Record {
 		}
 		list, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (Record, error) {
 			var r Record
-			var started, ended, ends *time.Time
+			var started, ended, ends, unrecorded *time.Time
 			err := row.Scan(&r.ID, &r.Cluster, &r.Tool, &r.Summary, &r.Namespace, &r.Pod, &r.Container, &r.Node, &r.Owner, &r.OwnerUser, &r.Approver, &r.Reason,
-				&r.Created, &started, &ended, &r.EndedBy, &r.EndNote, &r.Exit, &r.Recorded, &r.Bytes, &r.Conns, &r.Watchers, &r.Card, &ends)
+				&r.Created, &started, &ended, &r.EndedBy, &r.EndNote, &r.Exit, &r.Recorded, &r.Bytes, &r.Conns, &r.Watchers, &r.Card, &ends, &unrecorded, &r.UnrecordedWhy)
 			if ends != nil {
 				r.Ends = ends.UTC()
+			}
+			if unrecorded != nil {
+				r.Unrecorded = unrecorded.UTC()
 			}
 			r.Created = r.Created.UTC()
 			if started != nil {
@@ -163,31 +167,4 @@ func (h *PGHistory) List() []Record {
 		out = append(out, h.unsaved[i])
 	}
 	return append(out, h.last...)
-}
-
-// Import copies the records another history kept (DB-17). The records
-// only grow, so every start copies those that ended after the newest of
-// the last copy: none as a rule, and after a rollback to a release without
-// a database the sessions that ended meanwhile.
-func (h *PGHistory) Import(ctx context.Context, from History, source string) (int, error) {
-	return h.DB.ImportNewer(ctx, HistoryKey, source, func(ctx context.Context, tx pgx.Tx, since time.Time) (int, time.Time, error) {
-		var newest time.Time
-		var later []Record
-		for _, r := range from.List() {
-			if r.Ended.After(newest) {
-				newest = r.Ended
-			}
-			if db.After(r.Ended, since) {
-				later = append(later, r)
-			}
-		}
-		if len(later) == 0 {
-			return 0, newest, nil
-		}
-		n, err := insertRecords(ctx, tx, later)
-		if err != nil {
-			return 0, newest, err
-		}
-		return n, newest, h.trim(ctx, tx)
-	})
 }

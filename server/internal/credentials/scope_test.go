@@ -37,6 +37,9 @@ func TestDotSegmentsAndEncodedSeparatorsAreUnderNoEndpoint(t *testing.T) {
 		for _, tail := range []string{
 			"/ucesys/../other/x", "/ucesys/%2e%2e/other/x", "/ucesys/%2E%2E/other", "/ucesys/.%2e/other",
 			"/ucesys/./x", "/ucesys/..", "/ucesys%2F..%2Fother", "/ucesys/x%2fy", "/ucesys%5C..%5Cother", `/ucesys/x\..\y`,
+			// Tomcat drops a segment's ;parameters before it normalizes
+			// (credentials#8).
+			"/ucesys/..;/other/x", "/ucesys/..;jsessionid=x/other", "/ucesys/..;/..;/x", "/ucesys/.;/x", "/ucesys/%2e%2e;/other", "/ucesys/..%3B/other", "/ucesys/..;a=b;c/other",
 		} {
 			target := scheme + "://" + host + tail
 			if e.Covers(target) {
@@ -47,7 +50,7 @@ func TestDotSegmentsAndEncodedSeparatorsAreUnderNoEndpoint(t *testing.T) {
 			t.Errorf("%s no longer covers its own", ep)
 		}
 	}
-	for _, ep := range []string{"https://github.com/ucesys/../other", "https://github.com/ucesys/%2e%2e", "https://github.com/a%2Fb", "https://github.com/a%5cb", "git@github.com:ucesys/../x", "oci://ghcr.io/org/./x"} {
+	for _, ep := range []string{"https://github.com/ucesys/../other", "https://github.com/ucesys/%2e%2e", "https://github.com/a%2Fb", "https://github.com/a%5cb", "git@github.com:ucesys/../x", "oci://ghcr.io/org/./x", "https://github.com/ucesys/..;/other", "https://github.com/ucesys/.;x"} {
 		if _, err := ParseEndpoint(ep); !errors.Is(err, ErrInvalid) {
 			t.Errorf("the endpoint %s: %v", ep, err)
 		}
@@ -62,7 +65,7 @@ func TestDotSegmentsAndEncodedSeparatorsAreUnderNoEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, raw := range []string{"https://github.com/ucesys/../other", "https://github.com/ucesys/%2e%2e/other", "https://github.com/ucesys%2F..%2Fother", "https://github.com/ucesys%5C..%5Cother"} {
+	for _, raw := range []string{"https://github.com/ucesys/../other", "https://github.com/ucesys/%2e%2e/other", "https://github.com/ucesys%2F..%2Fother", "https://github.com/ucesys%5C..%5Cother", "https://github.com/ucesys/..;/other"} {
 		req, _ := http.NewRequest(http.MethodGet, raw, nil)
 		if err := u.Apply(req); !errors.Is(err, ErrOutside) || req.Header.Get("Authorization") != "" {
 			t.Errorf("signed %s: %v", raw, err)
@@ -144,26 +147,31 @@ func TestAPinFollowsTheCredentialAsItIsNow(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 
-	// A Forget between a change's read and its write stays forgotten.
+	// A Forget made while a change runs takes its turn (the change reads
+	// and writes under the credential's lock, credentials-unver-7), and
+	// stays forgotten.
 	mem := &hookedSecret{MemorySecret: &MemorySecret{}}
 	s = open(t, Options{Secrets: mem, HTTP: pinService(t).o.HTTP, Dial: pinService(t).o.Dial})
 	c = token(t, s, "self-signed", srv.URL, SendAs{}, "tok-1")
 	if _, _, err := s.Trust(ctx, c.ID, "", fp, "ann"); err != nil {
 		t.Fatal(err)
 	}
+	var forgot sync.WaitGroup
 	mem.mu.Lock()
 	mem.key, mem.hook = secretKey(c.ID), func() {
-		if _, err := s.Forget(ctx, c.ID); err != nil {
-			t.Error(err)
-		}
+		forgot.Go(func() {
+			if _, err := s.Forget(ctx, c.ID); err != nil {
+				t.Error(err)
+			}
+		})
 	}
 	mem.mu.Unlock()
-	got, err := s.Update(ctx, c.ID, Credential{Name: "self-signed", Kind: KindToken, Endpoint: srv.URL, Description: "renamed"}, nil, "bob")
-	if err != nil {
+	if _, err := s.Update(ctx, c.ID, Credential{Name: "self-signed", Kind: KindToken, Endpoint: srv.URL, Description: "renamed"}, nil, "bob"); err != nil {
 		t.Fatal(err)
 	}
-	if kept, _ := s.Get(ctx, c.ID); got.PinnedCert != nil || kept.PinnedCert != nil {
-		t.Fatalf("the forgotten pin came back: %+v", kept.PinnedCert)
+	forgot.Wait()
+	if kept, _ := s.Get(ctx, c.ID); kept.PinnedCert != nil || kept.Description != "renamed" {
+		t.Fatalf("the forgotten pin came back: %+v", kept)
 	}
 	// A pin trusted meanwhile is kept by a change on the same host.
 	if _, _, err := s.Trust(ctx, c.ID, "", fp, "ann"); err != nil {
@@ -263,6 +271,12 @@ func TestTheCredentialsSecretStaysUnderItsBound(t *testing.T) {
 	}
 	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "more than their Secret can hold") || len(made) < 50 || len(made) > 56 {
 		t.Fatalf("%d made: %v", len(made), err)
+	}
+	// What it says to do frees room in the Secret, which holds the
+	// secrets alone: not CAs or descriptions, which are in the list
+	// (credentials-cut-7).
+	if strings.Contains(err.Error(), "CA") || strings.Contains(err.Error(), "description") {
+		t.Fatalf("the refusal says to shorten what is not in the Secret: %v", err)
 	}
 	if total, _, _ := mem.Sizes(ctx, ""); total > SecretBudget {
 		t.Fatalf("%d bytes kept", total)

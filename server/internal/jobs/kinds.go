@@ -338,6 +338,8 @@ func (s *Service) runDigest(ctx context.Context, env *RunEnv) (Outcome, error) {
 %s
 
 %s%s`, strings.Join(names, ", "), env.Instructions(), Quote("audit-log", strings.Join(events, "\n")), Quote("runs", strings.Join(runs, "\n")), withBreak(env.Keys(ctx, cluster)), OutputFormat)
+	// One step about every cluster the digest covers (jobs#6).
+	env.SetAbout(env.Clusters)
 	p, err := env.AskParsed(ctx, cluster, task, "the digest")
 	if err != nil {
 		return Outcome{}, err

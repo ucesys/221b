@@ -63,3 +63,28 @@ func TestACardNamesWhoDidWhatCF35(t *testing.T) {
 		t.Errorf("a standing approval: %+v", a)
 	}
 }
+
+// A person whose user name is "system" is a person: what they decide is
+// theirs, and what the console decided on its own is not (cards-cut-4).
+func TestAUserNamedSystemIsAPerson(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	w.fire("pod:shop/web-7f9", true)
+	sys := Approver{Person: Person{Key: "system", Name: "Sys Admin"}}
+	id, _ := w.st.Propose(ctx, restart("dev-1", "a"))
+	if _, err := w.st.Approve(ctx, id, sys, ""); err != nil {
+		t.Fatal(err)
+	}
+	c := waitState(t, w.st, id, Applied)
+	if d := c.Decider(); d == nil || *d != (Actor{Name: "Sys Admin", Kind: ActorPerson}) || c.History[len(c.History)-1].Actor.Kind != ActorPerson {
+		t.Fatalf("decided by %+v", d)
+	}
+	other, _ := w.st.Propose(ctx, restart("dev-1", "b"))
+	if _, err := w.st.Reject(ctx, other, SystemPerson, "Case C-1 was closed as fixed"); err != nil {
+		t.Fatal(err)
+	}
+	mine, _ := w.st.List(ctx, Filter{Mine: &sys.Person})
+	if len(mine) != 1 || mine[0].ID != id {
+		t.Fatalf("theirs: %+v", mine)
+	}
+}

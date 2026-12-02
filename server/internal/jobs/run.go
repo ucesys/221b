@@ -49,6 +49,22 @@ type RunEnv struct {
 	steps     int
 	pickModel string
 	movedUp   *MovedUp
+	// modelPickWhy is why Auto picked the model the run started on, and
+	// modelPickTier that model's tier (owner-6).
+	modelPickWhy  string
+	modelPickTier string
+	// about are the clusters the run's steps are about when each step
+	// names one but reads them all (the daily digest, SetAbout).
+	about []string
+}
+
+// SetAbout says the run's steps are about these clusters, whichever one
+// each names: Auto's rules read a step as one on a production cluster
+// when any of them is (jobs#6).
+func (e *RunEnv) SetAbout(clusters []string) {
+	e.mu.Lock()
+	e.about = slices.Clone(clusters)
+	e.mu.Unlock()
 }
 
 // clusterEnv is a cluster's environment, as its connection marks it.
@@ -66,7 +82,10 @@ func (s *Service) clusterEnv(id string) string {
 // production, the job's kind and the share of its day budget spent. mu
 // is held.
 func (e *RunEnv) autoStep(cluster string) *AutoStep {
-	in := auto.RunInput{Trigger: e.Trigger.Kind, CasePriority: -1, Kind: e.Kind.ID, Production: e.s.clusterEnv(cluster) == "production"}
+	in := auto.RunInput{Trigger: e.Trigger.Kind, CasePriority: -1, Kind: e.Kind.ID, Production: e.s.clusterEnv(cluster) == "production", Button: buttonOf(e.Trigger)}
+	for _, c := range e.about {
+		in.Production = in.Production || e.s.clusterEnv(c) == "production"
+	}
 	if e.Event != nil {
 		in.Event = e.Event.Kind
 		if e.Event.CasePriority != nil {
@@ -79,21 +98,58 @@ func (e *RunEnv) autoStep(cluster string) *AutoStep {
 	return &AutoStep{Input: in, Model: e.pickModel, MovedUp: e.movedUp != nil}
 }
 
+// buttonOf is the button a person pressed to start a run by hand, for
+// Auto's reason ("started with Rebuild now", owner-6); "" for a run they
+// started otherwise (a knowledge source added) or none started.
+func buttonOf(t Trigger) string {
+	switch {
+	case t.Kind != TriggerManual:
+		return ""
+	case t.Rebuild:
+		return auto.ButtonRebuild
+	case strings.HasPrefix(t.What, "Run now"):
+		return auto.ButtonRun
+	}
+	return ""
+}
+
 // noteStep keeps what a step ran with; mu is held.
 func (e *RunEnv) noteStep(res AgentResult) {
 	e.steps++
 	if res.Provider != "" {
+		// A step on another provider than the run's earlier ones starts
+		// the run's model afresh: the old one is not that provider's
+		// (jobs#5).
+		if e.provider != "" && res.Provider != e.provider {
+			e.pickModel = ""
+		}
 		e.provider = res.Provider
 	}
-	if res.PickBy != "" && e.pickModel == "" {
-		e.pickModel = res.Model
+	// Which half Auto picked (jobs#3); a runner that says neither picked
+	// both, as before.
+	effortPicked, modelPicked := res.EffortPicked, res.ModelPicked
+	if res.PickBy != "" && !effortPicked && !modelPicked {
+		effortPicked, modelPicked = true, true
 	}
-	if res.MovedUpFrom != "" && e.movedUp == nil {
+	if res.PickBy == "" {
+		effortPicked, modelPicked = false, false
+	}
+	if modelPicked && e.pickModel == "" {
+		e.pickModel, e.modelPickWhy, e.modelPickTier = res.Model, res.PickWhy, res.ModelTier
+	}
+	// A step that made no call (refused at a cap) moved nothing up
+	// (cmd-221b#11): a step that ran was picked.
+	if res.MovedUpFrom != "" && res.PickBy != "" && e.movedUp == nil {
 		e.movedUp = &MovedUp{Step: e.steps, From: res.MovedUpFrom, Why: res.PickWhy}
 		e.pickModel = res.Model
 	}
+	// The effort's pick is kept only for an effort Auto picked: a fixed
+	// one is not shown as Auto's (jobs#3).
 	if res.Effort != "" && (e.effort == "" || auto.Rank(res.Effort) > auto.Rank(e.effort)) {
-		e.effort, e.pickBy, e.pickWhy = res.Effort, res.PickBy, res.PickWhy
+		e.effort, e.pickBy, e.pickWhy = res.Effort, "", ""
+		if effortPicked {
+			e.pickBy, e.pickWhy = res.PickBy, res.PickWhy
+		}
 	}
 }
 
@@ -169,7 +225,8 @@ func (e *RunEnv) Ask(ctx context.Context, cluster, task string) (AgentResult, er
 	if err != nil {
 		return AgentResult{}, err
 	}
-	if e.s.o.Agents == nil {
+	agents := e.s.agentsFor(ctx)
+	if agents == nil {
 		return AgentResult{}, errors.New("the agents are not running on this console")
 	}
 	if e.Kind.Agent == "" {
@@ -179,7 +236,7 @@ func (e *RunEnv) Ask(ctx context.Context, cluster, task string) (AgentResult, er
 	e.mu.Lock()
 	step := e.autoStep(cluster)
 	e.mu.Unlock()
-	res := e.s.o.Agents.Run(ctx, AgentRequest{Agent: e.Kind.Agent, Cluster: cluster, Task: task, Job: e.Job.ID, RunID: e.RunID, Label: e.Kind.Label, SetBy: e.Job.SetBy, Reader: e.settings,
+	res := agents.Run(ctx, AgentRequest{Agent: e.Kind.Agent, Cluster: cluster, Task: task, Job: e.Job.ID, RunID: e.RunID, Label: e.Kind.Label, SetBy: e.Job.SetBy, Reader: e.settings,
 		ForReporters: e.Kind.ForReporters, Meter: m, Auto: step})
 	e.mu.Lock()
 	e.noteStep(res)
@@ -252,6 +309,22 @@ func (e *RunEnv) Spend(model string, t Tokens, usd float64) error {
 	e.tokens.Out += t.Out
 	if model != "" {
 		e.model = model
+	}
+	return e.budgetErr()
+}
+
+// SpendStep is Spend of a call that says what it ran with (a Wiki sync's
+// call to Mycroft, jobs#12): its provider, its effort and Auto's pick go
+// on the run as an Ask's step's do.
+func (e *RunEnv) SpendStep(res AgentResult) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.noteStep(res)
+	e.cost += res.CostUSD
+	e.tokens.In += res.Tokens.In
+	e.tokens.Out += res.Tokens.Out
+	if res.Model != "" {
+		e.model = res.Model
 	}
 	return e.budgetErr()
 }
@@ -434,7 +507,7 @@ func (s *Service) execute(ctx context.Context, j Job, k Kind, trig Trigger, ev *
 		return r, Outcome{}, fmt.Errorf("%w: %s", ErrBudget, r.Note)
 	}
 	env := &RunEnv{Job: j, Kind: k, Trigger: trig, Event: ev, Clusters: s.covered(j, ev), Started: now, s: s, settings: rec.Settings, daySpent: d.USD}
-	r := Run{Job: j.ID, Kind: k.ID, Label: labelOf(j, k), Agent: k.Agent, Trigger: trig, Clusters: env.Clusters, Started: now, Status: StatusRunning, Instance: s.instance, NoFindings: k.NoFindings}
+	r := Run{Job: j.ID, Kind: k.ID, Label: labelOf(j, k), Agent: k.Agent, Trigger: trig, Clusters: slices.Clone(env.Clusters), Started: now, Status: StatusRunning, Instance: s.instance, NoFindings: k.NoFindings}
 	if ev != nil {
 		r.Subject, r.Ref, r.LastSeen = ev.Key, ev.Ref, now
 		if ev.Kind == EventAlert {
@@ -471,7 +544,9 @@ func (s *Service) execute(ctx context.Context, j Job, k Kind, trig Trigger, ev *
 	// An audit reads only the clusters its identity can read (JB-23): the
 	// others are said, and none counts as read.
 	blind := s.blind(rctx, k, env)
-	env.Clusters = slices.DeleteFunc(env.Clusters, func(c string) bool { return slices.Contains(blind, c) })
+	// A copy: the run keeps every cluster it covered (jobs#9), and
+	// DeleteFunc compacts in place.
+	env.Clusters = slices.DeleteFunc(slices.Clone(env.Clusters), func(c string) bool { return slices.Contains(blind, c) })
 	switch {
 	case len(blind) > 0 && len(env.Clusters) == 0:
 		rerr = errNoAccess
@@ -506,7 +581,7 @@ func (s *Service) execute(ctx context.Context, j Job, k Kind, trig Trigger, ev *
 	r.Ended = s.o.Now().UTC()
 	env.mu.Lock()
 	r.Model, r.Tokens, r.CostUSD = env.model, env.tokens, round(env.cost)
-	r.Provider, r.Effort, r.PickBy, r.PickWhy, r.MovedUp = env.provider, env.effort, env.pickBy, env.pickWhy, env.movedUp
+	r.Provider, r.Effort, r.PickBy, r.PickWhy, r.MovedUp, r.ModelPickWhy, r.ModelPickTier = env.provider, env.effort, env.pickBy, env.pickWhy, env.movedUp, env.modelPickWhy, env.modelPickTier
 	notes := append([]string(nil), env.notes...)
 	env.mu.Unlock()
 	switch {
@@ -586,7 +661,7 @@ var errNoAccess = errors.New("the agents' identity cannot read the clusters")
 // cannot read (JB-23): asked before the run, of kinds whose agent's
 // findings go into cases. A cluster the answer is unknown for is read.
 func (s *Service) blind(ctx context.Context, k Kind, env *RunEnv) []string {
-	rc, ok := s.o.Agents.(ReadChecker)
+	rc, ok := s.agents().(ReadChecker)
 	if !ok || k.Agent == "" || len(k.Checks) == 0 {
 		return nil
 	}
@@ -857,7 +932,7 @@ func (s *Service) Run(ctx context.Context) {
 func (s *Service) Tick(ctx context.Context) {
 	if !s.leads() {
 		s.mu.Lock()
-		s.seen = nil
+		s.seen, s.armed = nil, nil
 		s.mu.Unlock()
 		return
 	}
@@ -1175,15 +1250,36 @@ func (s *Service) watchAlerts(ctx context.Context, rec jobsRecord, read func() [
 	}
 	if !wanted {
 		s.mu.Lock()
-		s.seen = nil
+		s.seen, s.armed = nil, nil
 		s.mu.Unlock()
 		return
+	}
+	// A cluster's alerts fire only once a look noted them all (kube#13):
+	// a cluster not listed yet, at a start or a failover, reads as having
+	// none, and arming with that would fire every standing alert at the
+	// next look. Its readiness is asked before the read: a cluster ready
+	// then has every alert in it. One that is not (its connection
+	// restarted, say) is armed again once it is.
+	ready := map[string]bool{}
+	if s.o.AlertsReady != nil {
+		for _, c := range s.clusters() {
+			ready[c.ID] = s.o.AlertsReady(c.ID)
+		}
 	}
 	alerts := read()
 	cur := map[string]string{}
 	var fire []Alert
 	s.mu.Lock()
 	first := s.seen == nil
+	if first || s.armed == nil {
+		s.armed = map[string]bool{}
+	}
+	armed := func(cluster string) bool {
+		if s.o.AlertsReady == nil {
+			return !first
+		}
+		return s.armed[cluster]
+	}
 	for _, a := range alerts {
 		if a.JobAck {
 			continue
@@ -1197,12 +1293,15 @@ func (s *Service) watchAlerts(ctx context.Context, rec jobsRecord, read func() [
 			continue
 		}
 		cur[k] = sev
-		if prev, ok := s.seen[k]; !first && (!ok || severityRank[sev] > severityRank[prev]) {
+		if prev, ok := s.seen[k]; armed(a.Cluster) && (!ok || severityRank[sev] > severityRank[prev]) {
 			a.Severity = sev
 			fire = append(fire, a)
 		}
 	}
 	s.seen = cur
+	for c, ok := range ready {
+		s.armed[c] = ok
+	}
 	s.mu.Unlock()
 	loc, err := time.LoadLocation(s.o.TimeZone)
 	if err != nil {
@@ -1229,12 +1328,33 @@ type RunFilter struct {
 	Job    string
 	Status string
 	Ref    string
-	// SetBy keeps the runs of jobs whose trigger the person set.
-	SetBy string
-	Limit int
+	// Trigger keeps the runs a schedule, an event or a person started
+	// (TriggerSchedule, TriggerEvent, TriggerManual); By, when set, those
+	// the person started with Run now or Rebuild now (owner-5).
+	Trigger string
+	By      *Person
+	Limit   int
+	// Offset skips the first runs that match, for a page past the first
+	// (owner-4); total still counts them all.
+	Offset int
 }
 
-// Runs lists the runs, newest first.
+// StartedBy says a run is one the person started: their Run now or
+// Rebuild now, matched by their sign-in subject; a run from before step
+// 0058 keeps only the label, and is matched by it (owner-5).
+func (r Run) StartedBy(p Person) bool {
+	switch {
+	case r.Trigger.By == "":
+		return false
+	case r.Trigger.BySubject != "":
+		return r.Trigger.BySubject == p.Subject
+	}
+	return r.Trigger.By == p.Label()
+}
+
+// Runs lists the runs, newest first: in the order they are kept, each put
+// first when it starts (by its position in the database), so the pages of
+// the list are in one order and never overlap.
 func (s *Service) Runs(ctx context.Context, f RunFilter) ([]RunBrief, int, error) {
 	rec, err := s.loadRuns(ctx)
 	if err != nil {
@@ -1246,11 +1366,11 @@ func (s *Service) Runs(ctx context.Context, f RunFilter) ([]RunBrief, int, error
 	out := []RunBrief{}
 	total := 0
 	for _, r := range rec.Runs {
-		if f.Job != "" && r.Job != f.Job || f.Status != "" && r.Status != f.Status || f.Ref != "" && r.Ref != f.Ref || f.SetBy != "" && r.Trigger.SetBy != f.SetBy {
+		if f.Job != "" && r.Job != f.Job || f.Status != "" && r.Status != f.Status || f.Ref != "" && r.Ref != f.Ref || f.Trigger != "" && r.Trigger.Kind != f.Trigger || f.By != nil && !r.StartedBy(*f.By) {
 			continue
 		}
 		total++
-		if len(out) < f.Limit {
+		if total > f.Offset && len(out) < f.Limit {
 			out = append(out, brief(r))
 		}
 	}

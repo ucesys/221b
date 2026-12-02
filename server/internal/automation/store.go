@@ -51,6 +51,9 @@ var (
 	ErrExists   = errors.New("a script of that name exists")
 	ErrFull     = errors.New("automation's records are full")
 	ErrInvalid  = errors.New("not valid")
+	// ErrLimited is a save that would lift a run profile's limit to fleets
+	// without saying so.
+	ErrLimited = errors.New("the limit stays")
 	// ErrOwnWork is a person approving a version they wrote or submitted.
 	ErrOwnWork = errors.New("someone else must approve it")
 	// ErrBusy is a run whose nodes another run has, or a change a newer
@@ -328,20 +331,6 @@ type Store struct {
 	decideIn func(ctx context.Context, cluster string, id int, approve bool, comment string, who Who) (VariableChange, error)
 }
 
-// RunsKeys are the keys that may live apart from the scripts, so neither
-// presses on the other's 1 MiB: the runs and the nodes' facts.
-var RunsKeys = []string{RunsKey, FactsKey}
-
-// SetRunsBackend keeps the runs and the facts in b from now on; what the
-// first backend still holds of them moves there with the next save.
-func (st *Store) SetRunsBackend(b kv.Backend) {
-	routes := map[string]kv.Backend{}
-	for _, k := range RunsKeys {
-		routes[k] = b
-	}
-	st.backend = &kv.Routed{Default: st.backend, Routes: routes}
-}
-
 // NewStore keeps the records in b; now is the clock (nil: time.Now).
 func NewStore(b kv.Backend, now func() time.Time) *Store {
 	if now == nil {
@@ -446,13 +435,6 @@ func (st *Store) inRows(key string) bool {
 	b := st.backend
 	for {
 		switch x := b.(type) {
-		case *kv.Routed:
-			if r, ok := x.Routes[key]; ok && r != nil {
-				b = r
-			} else {
-				b = x.Default
-			}
-			continue
 		case *kv.Keyed:
 			if r, ok := x.Keys[key]; ok && r != nil {
 				b = r
@@ -461,7 +443,7 @@ func (st *Store) inRows(key string) bool {
 			}
 			continue
 		}
-		_, rows := b.(interface{ ImportID() string })
+		_, rows := b.(interface{ KeptInRows() bool })
 		return rows
 	}
 }

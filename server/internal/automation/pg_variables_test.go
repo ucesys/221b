@@ -109,21 +109,17 @@ func TestVariablesInTheDatabase(t *testing.T) {
 	}
 }
 
-// A ConfigMap's document from before 0.13, with nodes' own values under
-// their fleets, is copied as the nodes' own.
-func TestVariablesCopiedFromAConfigMap(t *testing.T) {
+// A whole document with nodes' own values under their fleets, as a
+// release before 0.13 wrote it, is kept as the nodes' own.
+func TestVariablesSavedWholeKeepNodesOwnValues(t *testing.T) {
 	d := dbtest.Open(t)
 	ctx := context.Background()
-	old := &kv.Memory{}
 	raw, _ := json.Marshal(variablesRecord{Clusters: map[string]map[string]FleetVariables{"c": {
 		"gpu": {Values: map[string]string{"MODE": "fast"}, Nodes: map[string]map[string]string{"n2": {"MODE": "slow"}}, NodeReboot: map[string]int{"n2": 30}},
 	}}})
-	if _, err := old.SaveKey(ctx, VariablesKey, raw, ""); err != nil {
-		t.Fatal(err)
-	}
 	doc := NewVariablesPG(d)
-	if copied, err := doc.Import(ctx, old, "test"); err != nil || !copied {
-		t.Fatalf("copied %v: %v", copied, err)
+	if _, err := doc.SaveKey(ctx, VariablesKey, raw, ""); err != nil {
+		t.Fatal(err)
 	}
 	st := NewStore(&kv.Keyed{Keys: map[string]kv.Backend{VariablesKey: doc}, Rest: &kv.Memory{}}, nil)
 	kept, err := st.Variables(ctx, "c")
@@ -131,7 +127,7 @@ func TestVariablesCopiedFromAConfigMap(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(kept["gpu"].Nodes) != 0 || kept["gpu"].Values["MODE"] != "fast" || kept[AllNodes].Nodes["n2"]["MODE"] != "slow" || kept[AllNodes].NodeReboot["n2"] != 30 {
-		t.Fatalf("copied as %+v", kept)
+		t.Fatalf("kept as %+v", kept)
 	}
 	var minutes int
 	if err := d.Pool().QueryRow(ctx, "SELECT reboot_minutes FROM hosts WHERE cluster_id = 'c' AND name = 'n2'").Scan(&minutes); err != nil || minutes != 30 {

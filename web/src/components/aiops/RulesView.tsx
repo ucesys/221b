@@ -23,6 +23,7 @@
 // the cases read the list.
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { CallError } from '../../api/call'
+import { Loading } from '../Loading'
 import { CASE_STATUS, CASE_TYPE_IDS, caseHref, caseTypeText, OUTCOMES, type CaseStatus, type Outcome } from '../../api/casework'
 import { exceptionHref } from '../../api/lessons'
 import {
@@ -60,6 +61,8 @@ import { knownHref, ROUTING } from './FindingParts'
 import { rulesHref, runHref } from './jobsRoute'
 import { errText, Tag } from './parts'
 import { EmptyRow, MycroftPage, MycroftTable } from './MycroftPage'
+import { keepPage, usePagedRows } from '../../lib/usePager'
+import { Paged, PagedFoot } from '../Paged'
 
 /** The list's address, where a closed drawer goes back to. */
 const LIST = rulesHref
@@ -230,7 +233,7 @@ export const RULE_SORT: SortCol<RuleRow>[] = [
 /** A row's id as a link to its drawer, without opening the row's own drawer twice. */
 function RuleLink({ id, testId }: { id: string; testId?: string }) {
   return (
-    <a className="rk-link rk-mono" href={ruleHref(id)} onClick={(e) => e.stopPropagation()} data-testid={testId}>
+    <a className="rk-link rk-mono" href={keepPage(ruleHref(id))} onClick={(e) => e.stopPropagation()} data-testid={testId}>
       {id}
     </a>
   )
@@ -240,7 +243,7 @@ function RuleLink({ id, testId }: { id: string; testId?: string }) {
 function CountLink({ id, n, section, testId }: { id: string; n: number; section: string; testId: string }) {
   if (!n) return <span data-testid={testId}>0</span>
   return (
-    <a className="rk-link" href={`${ruleHref(id)}/${section}`} onClick={(e) => e.stopPropagation()} data-testid={testId}>
+    <a className="rk-link" href={keepPage(`${ruleHref(id)}/${section}`)} onClick={(e) => e.stopPropagation()} data-testid={testId}>
       {n}
     </a>
   )
@@ -342,6 +345,8 @@ export function RulesView({ open, section = '', onToast, onCount }: { open: stri
   const rows = useMemo(() => rowsShown(all ?? [], show, job, q), [all, show, job, q])
   const { sort, onSort, shown } = useSorted('mycroft-rules', RULE_SORT, rows, { col: 'id', dir: 'asc' }, now)
   const th = (col: string, label: string) => <SortTh col={col} label={label} sort={sort} onSort={onSort} />
+  // A page at a time; opening a rule and closing it keep the page (owner-31).
+  const paged = usePagedRows(shown, { filters: `${sort.col}:${sort.dir}\n${show}\n${job}\n${q}`, selected: open || null, rowKey: (r) => r.id })
   const may = !!page?.mayChange
   const jobs = page?.jobs ?? []
   const controls = (page?.rules ?? []).some((r) => r.control)
@@ -394,14 +399,14 @@ export function RulesView({ open, section = '', onToast, onCount }: { open: stri
           {error}
         </p>
       )}
-      {all === null && !error && <p className="rk-fhint">Loading…</p>}
+      {all === null && !error && <Loading />}
       {open && all && !openOne && (
         <p className="rk-fhint" style={{ margin: 0 }}>
           There is no validation rule {open}.
         </p>
       )}
       {all && (
-        <MycroftTable label="Validation rules" testId="rules-table">
+        <MycroftTable label="Validation rules" testId="rules-table" foot={<PagedFoot label="Validation rules" list={paged} />}>
           <thead>
             <tr>
               {th('id', 'Validation rule')}
@@ -425,10 +430,10 @@ export function RulesView({ open, section = '', onToast, onCount }: { open: stri
                 {show === 'suggested' ? 'No suggested rules waiting.' : show === 'found' ? 'None: every finding named a rule on the list.' : 'No rules match.'}
               </EmptyRow>
             )}
-            {shown.map((r) => {
+            {paged.rows.map((r) => {
               const at = openOne === r
               return (
-                <tr key={`${r.kind}:${r.id}`} className="cs-row" aria-selected={at} aria-current={at ? 'true' : undefined} onClick={() => navigate(ruleHref(r.id))} data-testid="rule-row" data-id={r.id} data-kind={r.kind}>
+                <tr key={`${r.kind}:${r.id}`} className="cs-row" aria-selected={at} aria-current={at ? 'true' : undefined} onClick={() => navigate(keepPage(ruleHref(r.id)))} data-testid="rule-row" data-id={r.id} data-kind={r.kind}>
                   <td>
                     <RuleLink id={r.id} />
                     {r.kind === 'rule' && r.also.length > 0 && (
@@ -484,7 +489,7 @@ export function RulesView({ open, section = '', onToast, onCount }: { open: stri
           </tbody>
         </MycroftTable>
       )}
-      {openOne && page && <RowDrawer key={`${openOne.kind}:${openOne.id}:${openOne.rule?.updated ?? ''}`} row={openOne} page={page} may={may} section={section} onClose={() => navigate(LIST)} act={act} onForm={setForm} />}
+      {openOne && page && <RowDrawer key={`${openOne.kind}:${openOne.id}:${openOne.rule?.updated ?? ''}`} row={openOne} page={page} may={may} section={section} onClose={() => navigate(keepPage(LIST))} act={act} onForm={setForm} />}
       {form && page && (
         <RuleForm
           state={form}
@@ -748,19 +753,23 @@ function BehindLists({ b, jobs, names, at, showIds }: { b: Partial<Behind>; jobs
         {cases.length === 0 ? (
           <span className="tb-hint">None.</span>
         ) : (
-          <ul style={listStyle}>
-            {cases.map((c) => (
-              <li key={c.id} data-testid="rule-case" data-open={c.open ? 'true' : 'false'}>
-                <a className="rk-link rk-mono" href={caseHref(c.id)}>
-                  {c.id}
-                </a>{' '}
-                <Tag tone={c.open ? 'warn' : 'muted'} testId="rule-case-status">
-                  {statusText(c)}
-                </Tag>{' '}
-                P{c.priority} · {c.title || '—'}
-              </li>
-            ))}
-          </ul>
+          <Paged label="Cases" rows={cases} pageKeys={null}>
+            {(rows) => (
+              <ul style={listStyle}>
+                {rows.map((c) => (
+                  <li key={c.id} data-testid="rule-case" data-open={c.open ? 'true' : 'false'}>
+                    <a className="rk-link rk-mono" href={caseHref(c.id)}>
+                      {c.id}
+                    </a>{' '}
+                    <Tag tone={c.open ? 'warn' : 'muted'} testId="rule-case-status">
+                      {statusText(c)}
+                    </Tag>{' '}
+                    P{c.priority} · {c.title || '—'}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Paged>
         )}
       </Section>
       {exceptions.length > 0 && (
@@ -1139,7 +1148,7 @@ export function InboxSuggestionDrawer({ id, onClose, onDone, onToast }: { id: st
     return (
       <Drawer label="Suggested rule" kicker="Suggested by the housekeeping" title={id} onClose={onClose} width={720} testId="rule-drawer">
         <p className={error ? 'rk-t' : 'rk-fhint'} data-tone={error ? 'err' : undefined} role={error ? 'alert' : undefined} style={{ margin: 0 }} data-testid="rules-error">
-          {error || (page ? `There is no suggested rule ${id} any more: it was promoted or dismissed.` : 'Loading…')}
+          {error || (page ? `There is no suggested rule ${id} any more: it was promoted or dismissed.` : <Loading>Loading…</Loading>)}
         </p>
       </Drawer>
     )

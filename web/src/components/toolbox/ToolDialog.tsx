@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { fmtTs } from '../../lib/format'
+import { useLoading } from '../../lib/loading'
 import { COMMAND_TOOLS, debugContainerProfile, debugContainerProfiles, fetchToolbox, HOST_TOOLS, requestSession, ToolboxError, type ToolboxInfo, type ToolName, type ToolRequest } from '../../api/toolbox'
 import type { PodDetails } from '../../api/types'
 import { apiPath } from '../../lib/router'
@@ -46,6 +47,7 @@ export function ToolDialog({ cluster, clusterName, open, onClose, onSent }: Prop
   const [loadErr, setLoadErr] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
+  useLoading(!info && !loadErr, { said: true })
   const pre = open.prefill ?? {}
   const [container, setContainer] = useState(pre.container ?? '')
   const [shell, setShell] = useState(pre.shell ?? 'auto')

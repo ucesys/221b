@@ -3,9 +3,10 @@
 // is signed in, which the console's pages share.
 import { useCallback, useSyncExternalStore } from 'react'
 import type { Me } from '../api/types'
-import { CallError } from '../api/call'
+import { CallError, inBackground } from '../api/call'
 import { fetchIssueMe, type IssueMe, type OpKnown } from '../api/issues'
 import type { AIOpsTab } from './router'
+import { dict } from './dict'
 
 // ---------- who is signed in, as the issue service sees them ----------
 
@@ -13,6 +14,11 @@ let issueMe: IssueMe | null = null
 let issueMeAsked = false
 let issueMeSettled = false
 const meListeners = new Set<() => void>()
+
+let issueMeRetry: ReturnType<typeof setTimeout> | undefined
+
+/** How long after a failed who-am-I the issue service is asked again, while a page shows what it allows. */
+export const ISSUE_ME_RETRY = 30_000
 
 function askIssueMe() {
   if (issueMeAsked) return
@@ -25,9 +31,19 @@ function askIssueMe() {
       issueMeSettled = true
       for (const fn of meListeners) fn()
     },
-    () => {
+    (err: unknown) => {
       issueMeSettled = true
       for (const fn of meListeners) fn()
+      // Off (404) or refused, the answer stands. Unreachable, the database
+      // or the leader away (5xx): asked again while a page shows it, so
+      // nothing has to be reloaded once the cause has cleared (web-lib#9).
+      if (err instanceof CallError && err.status >= 400 && err.status < 500) return
+      issueMeAsked = false
+      clearTimeout(issueMeRetry)
+      issueMeRetry = setTimeout(() => {
+        issueMeRetry = undefined
+        if (meListeners.size > 0) askIssueMe()
+      }, ISSUE_ME_RETRY)
     },
   )
 }
@@ -56,6 +72,8 @@ const readSettled = () => issueMeSettled
 
 /** For tests: says who the issue service sees, or forgets it. */
 export function setIssueMeForTests(m: IssueMe | null, asked = m !== null): void {
+  clearTimeout(issueMeRetry)
+  issueMeRetry = undefined
   issueMe = m
   issueMeAsked = asked
   issueMeSettled = asked
@@ -82,6 +100,8 @@ export interface CasesAccess {
   console: boolean
   /** A SuperAdmin: the only one who reads and keeps the validation rules (CF-93). */
   superAdmin: boolean
+  /** An Admin or a SuperAdmin: who asks Mycroft for a page, and sees the requests that failed (owner-38). */
+  asksPages?: boolean
   /** The tabs offered, in order. */
   tabs: AIOpsTab[]
 }
@@ -102,7 +122,7 @@ export function casesAccess(me: Me | null, im: IssueMe | null): CasesAccess {
   if (approver || operator || console || reporter) tabs.push('inbox')
   if (console) tabs.push('jobs')
   if (console || operator || reporter) tabs.push('mycroft')
-  return { show: tabs.length > 0, approver, operator, reporter, console, superAdmin: !!me && me.admin, tabs }
+  return { show: tabs.length > 0, approver, operator, reporter, console, superAdmin: !!me && me.admin, asksPages: !!me && (me.admin || (me.roles ?? []).includes('admin')), tabs }
 }
 
 // ---------- what waits for a person (CS-03, CS-04, IB-01 to IB-03) ----------
@@ -124,7 +144,7 @@ export const INBOX_KINDS: { id: InboxKind; label: string; plural: string }[] = [
 
 // The groups' names before the Inbox was one table, which old links and
 // Administration › Approvals' address still use: ?kind=approvals.
-const OLD_KINDS: Record<string, InboxKind> = { approvals: 'approval', proposals: 'proposal', cases: 'case', reports: 'case' }
+const OLD_KINDS = dict<InboxKind>({ approvals: 'approval', proposals: 'proposal', cases: 'case', reports: 'case' })
 
 /** The kind an address asks for, old group names too; null for none or one unknown. */
 export function inboxKindOf(v: string | null): InboxKind | null {
@@ -197,7 +217,8 @@ interface Shared<T> {
   away: boolean
   listeners: Set<() => void>
   timer?: ReturnType<typeof setInterval>
-  load: () => void
+  /** Reads the list; background unless a person opened what shows it. */
+  load: (background?: boolean) => void
   /** Starts the reading with the first listener and stops it with the last. */
   subscribe: (fn: () => void, every: number) => () => void
   snapshot: { value: T | null; error: string; away: boolean }
@@ -208,7 +229,12 @@ const shared = new Map<string, Shared<unknown>>()
 /**
  * A list several parts of the page show (the top bar's count and the
  * Inbox), read once for all of them and again every `every` ms while any
- * shows it; reload reads it at once, after a change.
+ * shows it; reload reads it at once, after a change. Only the first
+ * reading, when a page that shows the list opens, is the person's: the
+ * timer's and the reloads are the page's own (the background header,
+ * P3-01), also before the list has loaded once and from a loader that does
+ * not hand the flag on (inBackground), so a tab left open idles out
+ * (web-lib#3).
  */
 export function useShared<T>(key: string | null, load: (background: boolean) => Promise<T>, every = 30_000): { value: T | null; error: string; away: boolean; reload: () => void } {
   const live = key ? entryFor(key, load) : null
@@ -234,6 +260,8 @@ export function reloadShared(key: string): void {
 function entryFor<T>(key: string, load: (background: boolean) => Promise<T>): Shared<T> {
   let e = shared.get(key) as Shared<T> | undefined
   if (e) return e
+  let asked = 0
+  let answered = 0
   const made: Shared<T> = {
     value: null,
     error: '',
@@ -241,9 +269,16 @@ function entryFor<T>(key: string, load: (background: boolean) => Promise<T>): Sh
     listeners: new Set(),
     snapshot: EMPTY as { value: T | null; error: string; away: boolean },
     subscribe: () => () => undefined,
-    load: () => {
-      load(made.value !== null).then(
+    load: (background = true) => {
+      // Readings may answer out of order (a reload after a change while
+      // the timer's is slow): an older answer never overwrites a newer
+      // one (web-lib-cut-32).
+      const n = ++asked
+      const reading = background ? inBackground(() => load(true)) : load(false)
+      reading.then(
         (v) => {
+          if (n < answered) return
+          answered = n
           made.value = v
           made.error = ''
           made.away = false
@@ -251,6 +286,8 @@ function entryFor<T>(key: string, load: (background: boolean) => Promise<T>): Sh
           for (const fn of made.listeners) fn()
         },
         (err: unknown) => {
+          if (n < answered) return
+          answered = n
           made.error = err instanceof Error ? err.message : String(err)
           made.away = err instanceof CallError && err.databaseAway
           made.snapshot = { value: made.value, error: made.error, away: made.away }
@@ -262,8 +299,8 @@ function entryFor<T>(key: string, load: (background: boolean) => Promise<T>): Sh
   made.subscribe = (fn, every) => {
     made.listeners.add(fn)
     if (made.listeners.size === 1) {
-      made.load()
-      made.timer = setInterval(made.load, every)
+      made.load(made.value !== null)
+      made.timer = setInterval(() => made.load(), every)
     }
     return () => {
       made.listeners.delete(fn)

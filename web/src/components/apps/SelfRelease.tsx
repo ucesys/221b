@@ -3,7 +3,7 @@
 // an adopted application's few values reset the rest to the chart's
 // defaults and took the console down).
 
-import type { AppView } from '../../api/apps'
+import { anyMasked, type AppView } from '../../api/apps'
 
 /** The callout at the top of the panel of the release that runs this console. */
 export function SelfReleaseCallout() {
@@ -19,16 +19,16 @@ export function SelfReleaseCallout() {
   )
 }
 
-/** Where the application's values file came from, and how masked credentials save. */
-export function ValuesOriginNote({ app }: { app: Pick<AppView, 'adoptedRevision' | 'valuesMasked'> }) {
-  const masked = app.valuesMasked ?? []
-  if (!app.adoptedRevision && masked.length === 0) return null
+/** Where the application's values file came from, and that some of it, or of the parameters, is masked (owner-52); a masked value saved as it is keeps what it hid. */
+export function ValuesOriginNote({ app }: { app: Pick<AppView, 'adoptedRevision' | 'valuesMasked' | 'params'> }) {
+  const masked = !!app.valuesMasked?.length || anyMasked(app.params)
+  if (!app.adoptedRevision && !masked) return null
   return (
     <p className="rk-hint" style={{ margin: 0 }} data-testid="app-values-origin">
       {app.adoptedRevision
         ? `These values came from the release: its own values (helm get values) at revision ${app.adoptedRevision}, when the console took it over, with any typed then laid over them. A Redeploy deploys exactly what is here, so keep every value the release needs. `
         : ''}
-      {masked.length > 0 ? `Credentials show masked (${masked.join(', ')}): leave a masked value as it is to keep it, or type over it to change it.` : ''}
+      {masked ? 'Credentials and secrets are masked.' : ''}
     </p>
   )
 }

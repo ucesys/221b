@@ -43,7 +43,8 @@ type CoverCase struct {
 //
 // Since CF-117 an alert attached to a case as its evidence is listed
 // under Alerts too, and Keys are the open cases by their correlation key
-// ("node:prod/worker-3"), which the safety net looks a node's case up by.
+// ("node:prod/worker-3"), which the safety net looks a node's case up by:
+// both whatever cluster the case itself is on, since they name their own.
 type AlertCovers struct {
 	Objects map[string][]CoverCase `json:"objects"`
 	Alerts  map[string][]CoverCase `json:"alerts"`
@@ -87,23 +88,30 @@ func (s *Service) AlertCovers(ctx context.Context, cluster string) (AlertCovers,
 	out := AlertCovers{Objects: map[string][]CoverCase{}, Alerts: map[string][]CoverCase{}, Keys: map[string][]CoverCase{}}
 	open := map[int]CoverCase{}
 	for _, l := range lines {
-		if !l.Open() || l.Cluster != cluster {
+		if !l.Open() {
 			continue
 		}
 		c := CoverCase{ID: caseID(l.Number), Number: l.Number, Title: l.Title, Priority: l.Priority}
-		open[l.Number] = c
-		if o, err := jobs.NormalizeObject(l.Object); err == nil && alertObjects[o.Kind] {
-			k := strings.ToLower(o.String())
-			out.Objects[k] = append(out.Objects[k], c)
-		}
-		if l.CorrelationKey != "" {
+		// The alerts attached to it (CF-117), and the key of the node it
+		// groups them under, name their cluster: a case on another cluster,
+		// or on none, covers them as well, such as one they were merged
+		// into (casework#7, issues#2).
+		if l.CorrelationKey != "" && strings.HasPrefix(l.CorrelationKey, issues.NodeKey(cluster, "")) {
 			out.Keys[l.CorrelationKey] = append(out.Keys[l.CorrelationKey], c)
 		}
-		// The alerts attached to it (CF-117).
 		for _, id := range l.Signals {
 			if cl, key, ok := strings.Cut(id, "/"); ok && cl == cluster && !slices.ContainsFunc(out.Alerts[key], func(y CoverCase) bool { return y.Number == c.Number }) {
 				out.Alerts[key] = append(out.Alerts[key], c)
 			}
+		}
+		// What it is about, and the alert runs' findings, on its own.
+		if l.Cluster != cluster {
+			continue
+		}
+		open[l.Number] = c
+		if o, err := jobs.NormalizeObject(l.Object); err == nil && alertObjects[o.Kind] {
+			k := strings.ToLower(o.String())
+			out.Objects[k] = append(out.Objects[k], c)
 		}
 	}
 	if ar, ok := s.o.Jobs.(alertRuns); ok {

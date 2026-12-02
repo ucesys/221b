@@ -17,6 +17,11 @@ Check again
 Review
 Run now
 Rebuild now
+Started by
+Write a page from it
+Ask again…
+Dismiss
+Save schedule
 Pause
 New exception
 Make active again

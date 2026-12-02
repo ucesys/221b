@@ -4,11 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"maps"
 	"os"
 	"runtime/debug"
 	"runtime/metrics"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -60,12 +58,6 @@ func (w *wiring) gauges() []api.Gauge {
 		metricsUp = 1
 	}
 	gauges := w.databaseGauges()
-	for _, o := range w.stored {
-		sizes := o.Sizes()
-		for _, key := range slices.Sorted(maps.Keys(sizes)) {
-			gauges = append(gauges, api.Gauge{Name: "b221_configmap_bytes", Help: "Bytes each key of the console's ConfigMaps holds, as last read or saved; Kubernetes keeps at most 1 MiB in one ConfigMap.", Labels: fmt.Sprintf("configmap=%q,key=%q", o.Name, key), Value: float64(sizes[key])})
-		}
-	}
 	unsaved := 0.0
 	if spendUnsaved != "" {
 		unsaved = 1

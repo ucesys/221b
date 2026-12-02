@@ -64,10 +64,10 @@ describe('pod columns', () => {
   it('exports the last termination reason beside the restarts (P2-03)', () => {
     const cols = visibleColumns(POD_COLUMNS, defaultHidden(POD_COLUMNS), false)
     const t = exportTable(rows, cols, now)
-    expect(t.head.slice(0, 8)).toEqual(['Pod', 'Namespace', 'Status', 'Ready', 'Restarts', 'Last restart', 'Last termination', 'CPU requested (cores)'])
+    expect(t.head.slice(0, 8)).toEqual(['Pod', 'Namespace', 'Status', 'Ready', 'Restarts', 'Last restart', 'Last termination', 'vCPU requested'])
     expect(t.rows[1]!.slice(2, 7)).toEqual(['CrashLoopBackOff', '1/1', 6, fmtTs('2026-10-13T11:59:00Z'), 'Error, exit 1'])
-    expect(t.json[0]).toMatchObject({ Pod: 'web-1', 'CPU in use (cores)': 0.12 })
-    expect(t.json[1]).toMatchObject({ 'CPU in use (cores)': null, Node: 'worker-1' })
+    expect(t.json[0]).toMatchObject({ Pod: 'web-1', 'vCPU in use': 0.12 })
+    expect(t.json[1]).toMatchObject({ 'vCPU in use': null, Node: 'worker-1' })
   })
 
   it('offers names, namespaces, statuses, nodes and labels to the search', () => {

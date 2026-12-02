@@ -4,6 +4,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"io"
 	corev1 "k8s.io/api/core/v1"
 	"log/slog"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"reflect"
@@ -53,6 +55,7 @@ import (
 	"github.com/ucesys/221b/server/internal/mail"
 	"github.com/ucesys/221b/server/internal/nodes"
 	"github.com/ucesys/221b/server/internal/nodessh"
+	"github.com/ucesys/221b/server/internal/options"
 	"github.com/ucesys/221b/server/internal/roles"
 	"github.com/ucesys/221b/server/internal/sessions"
 	"github.com/ucesys/221b/server/internal/settings"
@@ -67,6 +70,8 @@ type Store interface {
 	Snapshot(views []string, f live.Filter) []byte
 	Row(view, key string) ([]byte, bool)
 	Subscribe(views []string, f live.Filter) (*live.Sub, []byte, error)
+	SubscribeCounting(views []string, f live.Filter) (*live.Sub, []byte, error)
+	Restart(*live.Sub) []byte
 	Unsubscribe(*live.Sub)
 	Stats() (views []live.ViewStats, subscribers int, recomputes uint64)
 	Delays() live.Histogram
@@ -78,15 +83,21 @@ type Cluster interface {
 	views.Source
 	PodUsageOf(namespace, name string) (nodes.Usage, bool)
 	ObjectYAML(ctx context.Context, p kube.Person, k kube.Kind, namespace, name string) (string, error)
+	// Endpoints reads one Endpoints object whole, live, as the person.
+	Endpoints(ctx context.Context, p kube.Person, namespace, name string) (*corev1.Endpoints, error)
 	Logs(ctx context.Context, p kube.Person, namespace, name string, o kube.LogOptions) (io.ReadCloser, error)
 	CanI(ctx context.Context, p kube.Person, verb, group, resource, namespace string) (bool, error)
 	CanIName(ctx context.Context, p kube.Person, verb, group, resource, namespace, name string) (bool, error)
 	// Secret editing (Phase 10): live, as the person, never cached.
 	GetSecret(ctx context.Context, p kube.Person, namespace, name string) (*corev1.Secret, error)
-	UpdateSecret(ctx context.Context, p kube.Person, sec *corev1.Secret) (*corev1.Secret, error)
-	CreateSecret(ctx context.Context, p kube.Person, sec *corev1.Secret) (*corev1.Secret, error)
-	// CreateNamespace makes a namespace, as the person (Phase 10).
-	CreateNamespace(ctx context.Context, p kube.Person, name string, labels map[string]string) error
+	// NewestRelease is the record of a release's newest revision.
+	NewestRelease(ctx context.Context, p kube.Person, namespace, name string) (*corev1.Secret, error)
+	// dry has Kubernetes try a write.
+	UpdateSecret(ctx context.Context, p kube.Person, sec *corev1.Secret, dry bool) error
+	CreateSecret(ctx context.Context, p kube.Person, sec *corev1.Secret, dry bool) error
+	// CreateNamespace makes a namespace, as the person (Phase 10), or asks
+	// what Kubernetes would say (dry).
+	CreateNamespace(ctx context.Context, p kube.Person, name string, labels map[string]string, dry bool) error
 }
 
 // Settings reads and changes the shared settings; *settings.Service
@@ -96,6 +107,8 @@ type Settings interface {
 	Update(ctx context.Context, s settings.Settings) (settings.State, error)
 	// UpdateFleets replaces a cluster's fleets (P4-01).
 	UpdateFleets(ctx context.Context, cluster string, list []fleets.Fleet) (settings.State, error)
+	// AddFleet adds one to a cluster's fleets as they are (owner-57).
+	AddFleet(ctx context.Context, cluster string, f fleets.Fleet, newID func(name string, there func(id string) bool) string) (settings.State, fleets.Fleet, error)
 	// UpdateAcks changes a cluster's acknowledged alerts.
 	UpdateAcks(ctx context.Context, cluster string, change func([]acks.Ack) []acks.Ack) (settings.State, error)
 	// UpdateSherlock replaces Sherlock's settings (P5-05).
@@ -126,6 +139,9 @@ type SSHInfo interface {
 // P3-08); *clusters.Manager implements it.
 type Clusters interface {
 	Lookup(id string) (*live.Store, clusters.Client, bool)
+	// Conn is a connection as one read, for what may change its cluster:
+	// its client, mode and fingerprint go together (owner-35).
+	Conn(id string) (clusters.Conn, bool)
 	List() []clusters.Summary
 	Summary(id string) (clusters.Summary, bool)
 	Add(ctx context.Context, d clusters.Draft) (clusters.Summary, error)
@@ -150,11 +166,6 @@ type Options struct {
 	Store    Store
 	Clusters Clusters
 	Auth     Auth
-	// Installer says whether a person installed the console: a SuperAdmin
-	// the Helm values name or the first-run page created, whom the Star us
-	// on GitHub dialog asks
-	// (CU-21); nil asks nobody.
-	Installer Installer
 	// Audit records the settings changes; nil records nothing.
 	Audit *audit.Log
 	// SSH is the SSH tools' authority and pairings (Phase 11); nil leaves
@@ -170,6 +181,11 @@ type Options struct {
 	Cluster Cluster
 	// Settings serves /api/v1/settings; nil leaves the path unserved.
 	Settings Settings
+	// Options is every option of the console; nil leaves All options out.
+	// GeneralOptions is the group of the general ones, its defaults those
+	// the console started with; nil is settings.GeneralOptions.
+	Options        *options.Registry
+	GeneralOptions *options.Group
 	// Sherlock answers questions (Phase 5); nil leaves it out.
 	Sherlock *sherlock.Service
 	// SherlockKeys holds the Claude API key.
@@ -247,6 +263,10 @@ type Options struct {
 	// Roles configure the Roles and Permissions pages and the check of the
 	// deployed roles (RB-36, RB-41 to RB-44).
 	Roles RolesOptions
+	// HideHelmSettings says whether the settings people see in Helm
+	// values and notes are hidden from Sherlock and the agents
+	// (sherlocktools.HideHelmOption), read for each request; nil hides them.
+	HideHelmSettings func(ctx context.Context) bool
 	// SecretsReveal lets an Admin or SuperAdmin see a Secret's values, one
 	// key at a time and audited (Phase 10, secrets.reveal); off, values
 	// are only ever written.
@@ -397,7 +417,8 @@ type Server struct {
 	leaderChecks time.Duration
 	// patterns are the mux's, for the test that every route is either
 	// forwarded or listed as local (ADR-70).
-	patterns []string
+	patterns  []string
+	endpoints []Endpoint
 	// roleCheck asks RunRoleChecks for a check now.
 	roleCheck chan struct{}
 
@@ -413,6 +434,8 @@ type Server struct {
 	backups *backup.Registry
 	// setup is Getting started's (Phase 12).
 	setup setupState
+	// star is the star banner's (CU-21).
+	star starState
 }
 
 type reqKey struct {
@@ -458,6 +481,8 @@ func New(o Options) *Server {
 		o.ProxyWatch = auth.NewProxyWatch(o.Logger, o.Now)
 	}
 	s := &Server{opts: o, mux: http.NewServeMux(), reqs: map[reqKey]uint64{}, allowedHosts: map[string]bool{}, leaderChecks: leaderChecks, roleCheck: make(chan struct{}, 1)}
+	s.useRules()
+	s.addSharedOptions(cmp.Or(o.GeneralOptions, settings.GeneralOptions))
 	if s.backups = o.Backup; s.backups == nil {
 		s.backups = backup.NewRegistry()
 	}
@@ -484,6 +509,9 @@ func New(o Options) *Server {
 		s.data("yaml/{kind}/{name}", "yaml", s.yaml)
 		s.data("yaml/{kind}/{namespace}/{name}", "yaml", s.yaml)
 		s.data("netcheck", "netcheck", s.netCheck)
+		// The open row of Policies, whole (check-29).
+		s.data("policies/ns/{name}", "policy", s.policy)
+		s.data("policies/{kind}/{namespace}/{name}", "policy", s.policy)
 		// The Storage tab's scope and drawers (ST-13, ST-20).
 		s.data("storage", "storage", s.storageScope)
 		s.data("storage/claims/{namespace}/{name}", "storage-claim", s.storageClaim)
@@ -499,19 +527,24 @@ func New(o Options) *Server {
 		s.handle("DELETE /api/v1/clusters/{cluster}", "cluster-remove", s.removeCluster)
 		s.handle("POST /api/v1/clusters/{cluster}/test", "cluster-test", s.testCluster)
 	}
+	// --- Star 221B on GitHub (CU-21): a banner for every SuperAdmin.
+	s.handle("GET /api/v1/star-prompt", "star-prompt", s.getStarPrompt)
+	s.handle("POST /api/v1/star-prompt/never", "star-prompt-never", s.postStarNever)
 	if o.Settings != nil {
 		s.handle("GET /api/v1/settings", "settings", s.getSettings)
 		s.handle("PUT /api/v1/settings", "settings-update", s.putSettings)
 		// --- Show costs (Phase 12, wave 6c, CF-40).
+		if s.opts.Options != nil {
+			s.optionsRoutes()
+		}
 		s.handle("GET /api/v1/settings/ui", "settings-ui", s.getUISettings)
 		s.handle("PUT /api/v1/settings/ui", "settings-ui-update", s.putUISettings)
-		// --- Star us on GitHub (0.13.2, CU-21).
-		s.handle("GET /api/v1/star-prompt", "star-prompt", s.getStarPrompt)
-		s.handle("POST /api/v1/star-prompt/never", "star-prompt-never", s.postStarNever)
 		s.handle("PUT /api/v1/fleets", "fleets-update", s.putFleets)
 		s.handle("POST /api/v1/alerts/ack", "alert-ack", s.postAck)
 		s.handle("POST /api/v1/clusters/{cluster}/alerts/ack", "alert-ack", s.postAck)
 		s.handle("PUT /api/v1/clusters/{cluster}/fleets", "fleets-update", s.putFleets)
+		s.handle("POST /api/v1/fleets/copy", "fleets-copy", s.postFleetCopy)
+		s.handle("POST /api/v1/clusters/{cluster}/fleets/copy", "fleets-copy", s.postFleetCopy)
 	}
 	if o.Sherlock != nil && o.Settings != nil {
 		for _, base := range []string{"/api/v1/", "/api/v1/clusters/{cluster}/"} {
@@ -550,6 +583,7 @@ func New(o Options) *Server {
 		}
 	}
 	s.secretsRoutes()
+	s.helmRevealRoutes()
 	if o.Credentials != nil {
 		s.credentialsRoutes()
 		// What names a credential, for its Used by (CR-06).
@@ -568,6 +602,7 @@ func New(o Options) *Server {
 		o.Watson.SetReread(s.rereadWho)
 		o.Watson.SetAppAccess(s.watsonAppAccess)
 		o.Watson.SetRules(s.watsonRules)
+		o.Watson.SetActionHooks(s.actionHooks())
 	}
 	if o.Automation != nil && o.AutomationStore != nil {
 		s.automationRoutes()
@@ -640,8 +675,26 @@ func New(o Options) *Server {
 // the tests that ask every route something.
 func (s *Server) Patterns() []string { return slices.Clone(s.patterns) }
 
+// Endpoint is a route with the name it is registered under.
+type Endpoint struct{ Pattern, Name string }
+
+// Endpoints are all the routes, those a service registers under its own
+// prefix among them: for the test that each one that changes something has
+// its kind of approval (docs/approvals.md).
+func (s *Server) Endpoints() []Endpoint { return slices.Clone(s.endpoints) }
+
+// served adds the routes a service registers in its own handler.
+func (s *Server) served(name string, h http.Handler) {
+	if p, ok := h.(interface{ Patterns() []string }); ok {
+		for _, pattern := range p.Patterns() {
+			s.endpoints = append(s.endpoints, Endpoint{pattern, name})
+		}
+	}
+}
+
 func (s *Server) handle(pattern, route string, h http.HandlerFunc) {
 	s.patterns = append(s.patterns, pattern)
+	s.endpoints = append(s.endpoints, Endpoint{pattern, route})
 	s.mux.Handle(pattern, s.observe(route, h))
 }
 
@@ -710,6 +763,14 @@ func (s *Server) access(r *http.Request, cl Cluster) *access.Access {
 	return s.opts.Access.For(clusterID(r), cl, p)
 }
 
+// rightsVersion counts the changes to what a person may see.
+func rightsVersion(a *access.Access) uint64 {
+	if a == nil {
+		return 0
+	}
+	return a.Version()
+}
+
 // prepareTimeout bounds the reviews before a snapshot or a stream.
 const prepareTimeout = 15 * time.Second
 
@@ -726,6 +787,30 @@ func (s *Server) prepare(ctx context.Context, a *access.Access, cl Cluster, name
 	ctx, cancel := context.WithTimeout(ctx, prepareTimeout)
 	defer cancel()
 	return a.Prepare(ctx, pairs, 0)
+}
+
+// refresh asks again, for a page that stays open, about what the person
+// may see of the views: also the answers past half their age, before they
+// run out (access.Refresh). It is no error that one still standing could
+// not be asked again; due says that some are still to be asked.
+func (s *Server) refresh(ctx context.Context, a *access.Access, cl Cluster, names []string) (due bool, err error) {
+	if a == nil {
+		return false, nil
+	}
+	pairs := access.Pairs(names, namespaceNames(cl))
+	if !a.Due(pairs) {
+		return false, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, prepareTimeout)
+	defer cancel()
+	_, err = a.Refresh(ctx, pairs, 0)
+	return a.Due(pairs), err
+}
+
+// spread is a period of about d, from three quarters of it to a quarter
+// more, so that what many streams do every d is not done at once.
+func spread(d time.Duration) time.Duration {
+	return d*3/4 + rand.N(d/2+1)
 }
 
 // namespaceNames lists the namespaces in the cache.
@@ -842,7 +927,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if s.forwardToLeader(w, r, forwarded) {
 		return
 	}
-	s.mux.ServeHTTP(w, r)
+	// An option changed in the request says who changed it, and is refused
+	// when they may not (options.Group).
+	s.mux.ServeHTTP(w, r.WithContext(options.WithAuthor(r.Context(), s.author(r))))
+}
+
+// author is who a request is from, for the options it changes.
+func (s *Server) author(r *http.Request) options.Author {
+	who := whoOf(r)
+	return options.Author{Subject: who.Subject, Email: who.Email, Name: who.Name, From: fromAddr(r), SuperAdmin: s.isSuperAdmin(r)}
 }
 
 // securityHeaders go on every answer.
@@ -956,12 +1049,14 @@ func (s *Server) observe(route string, h http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sw := &statusWriter{ResponseWriter: w}
 		start := time.Now()
+		r = watchAttempt(r)
 		h(sw, r)
 		sw.sendHeld()
 		code := sw.code
 		if code == 0 {
 			code = http.StatusOK
 		}
+		s.recordAttempt(r, route, code)
 		s.reqMu.Lock()
 		s.reqs[reqKey{route, code}]++
 		s.reqMu.Unlock()
@@ -999,10 +1094,11 @@ func (s *Server) quietRoute(route string, make bool) *db.Quiet {
 }
 
 // viewsOf reads the views a request asks for: ?views=nodes,pods. Without
-// any, it is the nodes.
+// views= it is the nodes; with an empty one it is none, for a page that
+// shows the cluster's state and no rows (check-29).
 func viewsOf(r *http.Request) ([]string, error) {
 	q := r.URL.Query().Get("views")
-	if q == "" {
+	if !r.URL.Query().Has("views") {
 		return []string{live.ViewNodes}, nil
 	}
 	var out []string
@@ -1224,6 +1320,13 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusBadRequest, "Sherlock's and Watson's settings are not changed here: use their own pages")
 		return
 	}
+	// Ask to star 221B on GitHub is no longer a setting (CU-21, 0.14.0):
+	// every SuperAdmin is asked in a banner until they tick Never show
+	// again. The stored value stays as it was, for a rollback to 0.13.2.
+	if in.StarPrompt != nil {
+		jsonError(w, http.StatusBadRequest, "starPrompt is no longer a setting: every SuperAdmin is asked to star 221B in a banner, until they tick Never show again")
+		return
+	}
 	if err := in.Validate(); err != nil {
 		jsonError(w, http.StatusBadRequest, err.Error())
 		return
@@ -1236,19 +1339,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.opts.Logger.Info("settings changed from a browser", "refresh", st.Refresh(), "from", r.RemoteAddr, "user", sess.User.Username)
-	detail := fmt.Sprintf("refresh %s", st.Refresh())
-	if f := st.TimeFormat; f != nil {
-		detail += fmt.Sprintf(", time format %s %s", f.Date, f.Clock)
-	}
-	if b := st.AlertBanners; b != nil && *b {
-		detail += ", alert banners shown"
-	}
-	if !st.ChecksImages() {
-		detail += ", newer images not checked"
-	}
-	if before.AsksForStar() != st.AsksForStar() {
-		detail += map[bool]string{true: ", asking to star 221B on GitHub on", false: ", asking to star 221B on GitHub off"}[st.AsksForStar()]
-	}
+	detail := generalDetail(st)
 	detail += changedByCluster("fleets", before.Fleets, st.Fleets) + changedByCluster("acknowledged alerts", before.Acks, st.Acks)
 	s.record(r, audit.ActionSettings, "settings", detail)
 	b, _ := json.Marshal(st)
@@ -1302,6 +1393,7 @@ func (s *Server) writeAudit(r *http.Request, cluster, outcome, action, target, d
 	if s.opts.Audit == nil {
 		return
 	}
+	recorded(r)
 	sess, _ := auth.SessionFrom(r.Context())
 	s.opts.Audit.Record(audit.Event{Action: action, Who: audit.Who{Subject: sess.User.Subject, Email: sess.User.Email, Name: sess.User.Name}, Cluster: cluster, Target: target, Detail: detail, Outcome: outcome, From: fromAddr(r)})
 }
@@ -1352,7 +1444,9 @@ func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 // events streams the rows of the views asked for (?views=nodes,pods) as
 // Server-Sent Events: one "snapshot" event, then a "rows" event per change
 // of a view, a "meta" event per change of the cluster details or settings
-// and a "refresh" event per refresh tick.
+// and a "refresh" event per refresh tick. With ?count=alerts, how many
+// alerts the person has comes with the snapshot and the meta events, in
+// place of the alerts (check-29).
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	st, cl, ok := s.lookup(w, r)
 	if !ok {
@@ -1367,8 +1461,14 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	// as the answers age, so a change in their RBAC reaches them. When
 	// Kubernetes cannot be asked (the API server is away, or the console's
 	// account may not ask), nothing is shown and the stream says why.
+	// A count of the alerts asks what the alerts do.
+	counting := r.URL.Query().Get("count") == live.ViewAlerts
+	asked := names
+	if counting {
+		asked = append(slices.Clone(names), live.ViewAlerts)
+	}
 	a := s.access(r, cl)
-	_, prepareErr := s.prepare(r.Context(), a, cl, names)
+	_, prepareErr := s.prepare(r.Context(), a, cl, asked)
 	if prepareErr != nil {
 		s.opts.Logger.Warn("asking what a person may see failed", "cluster", clusterID(r), "user", a.Person().User, "err", prepareErr)
 	}
@@ -1416,7 +1516,12 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		return flush()
 	}
 
-	sub, snap, err := st.Subscribe(names, filterOf(a))
+	rights := rightsVersion(a)
+	subscribe := st.Subscribe
+	if counting {
+		subscribe = st.SubscribeCounting
+	}
+	sub, snap, err := subscribe(names, filterOf(a))
 	if err != nil {
 		jsonError(w, http.StatusBadRequest, err.Error())
 		return
@@ -1426,33 +1531,55 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	if _, err := io.WriteString(out, "retry: 3000\n\n"); err != nil {
 		return
 	}
-	if err := write("snapshot", snap); err != nil {
-		return
-	}
 	accessEvent := func(err error) error {
 		b, _ := json.Marshal(accessState(err))
 		return write("access", b)
 	}
+	// Before the rows, so that the page does not take those the person may
+	// not see yet for all there are.
 	if prepareErr != nil {
 		if err := accessEvent(prepareErr); err != nil {
 			return
 		}
 	}
+	if err := write("snapshot", snap); err != nil {
+		return
+	}
 	beat := time.NewTicker(s.opts.Heartbeat)
 	defer beat.Stop()
-	// The person's access is asked again as it ages, or when namespaces
-	// appear; a change sends a fresh snapshot. While Kubernetes cannot be
-	// asked, it is tried again sooner.
+	// The person's access is asked again before it runs out, or when
+	// namespaces appear; a change sends a fresh snapshot. While Kubernetes
+	// cannot be asked, it is tried again sooner. The questions are asked
+	// beside the stream, which goes on sending rows meanwhile, and at times
+	// spread apart, so that pages opened together do not all ask at once.
 	var recheck <-chan time.Time
 	var recheckTicker *time.Ticker
+	period := s.opts.AccessRecheck
+	if prepareErr != nil {
+		period = min(period, 5*time.Second)
+	}
+	type recheckResult struct {
+		due bool
+		err error
+	}
+	rechecked := make(chan recheckResult, 1)
+	checking := false
+	recheckNow := func() {
+		checking = true
+		go func() {
+			due, err := s.refresh(r.Context(), a, cl, asked)
+			rechecked <- recheckResult{due, err}
+		}()
+	}
 	if a != nil {
-		every := s.opts.AccessRecheck
-		if prepareErr != nil {
-			every = min(every, 5*time.Second)
-		}
-		recheckTicker = time.NewTicker(every)
+		recheckTicker = time.NewTicker(spread(period))
 		defer recheckTicker.Stop()
 		recheck = recheckTicker.C
+		// Answers already past half their age, as when another page of the
+		// person's has just closed, are asked again now, not a period later.
+		if prepareErr == nil {
+			recheckNow()
+		}
 	}
 	// A replica that stops leading stops reading the clusters, and its
 	// figures freeze: ending the stream makes the browser reopen it, which
@@ -1490,29 +1617,42 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case <-recheck:
-			changed, err := s.prepare(r.Context(), a, cl, names)
+			if !checking {
+				recheckNow()
+			}
+		case res := <-rechecked:
+			checking = false
+			err := res.err
 			if (err == nil) != (prepareErr == nil) {
 				// Kubernetes can be asked again, or no longer: the browser hears.
 				if werr := accessEvent(err); werr != nil {
 					return
 				}
-				if err == nil {
-					recheckTicker.Reset(s.opts.AccessRecheck)
-				} else {
-					recheckTicker.Reset(min(s.opts.AccessRecheck, 5*time.Second))
+				period = s.opts.AccessRecheck
+				if err != nil {
+					period = min(period, 5*time.Second)
 				}
 			}
+			// Answers left unasked are tried again soon, before they run out.
+			next := period
+			if res.due {
+				next = min(next, 5*time.Second)
+			}
+			recheckTicker.Reset(spread(next))
 			if err != nil && prepareErr == nil {
 				s.opts.Logger.Warn("asking what a person may see failed", "cluster", clusterID(r), "user", a.Person().User, "err", err)
 			}
 			prepareErr = err
-			if changed {
+			// What changed may have been asked by another tab, or a drawer,
+			// of the same person (check-21).
+			if now := rightsVersion(a); now != rights {
+				rights = now
 				sub.Resync()
 			}
 		case <-sub.Wake():
 			events, resync := sub.Take()
 			if resync {
-				if err := write("snapshot", st.Snapshot(names, filterOf(a))); err != nil {
+				if err := write("snapshot", st.Restart(sub)); err != nil {
 					return
 				}
 				continue

@@ -88,7 +88,7 @@ type Evidence struct {
 
 // Action is one thing Watson would do once a person approves.
 type Action struct {
-	// Kind is kubectl, helm, host.add, host.label, host.remove,
+	// Kind is kubectl, helm, host.add, host.remove,
 	// fleet.create, fleet.update, automation.params or record.
 	Kind   string         `json:"kind"`
 	Args   map[string]any `json:"args"`

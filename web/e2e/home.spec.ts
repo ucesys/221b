@@ -21,7 +21,7 @@ test('the console opens on the home page, with each cluster’s health and use',
   await expect(card.getByTestId('home-alerts')).toHaveText(/^\d+Alerts?$/)
   await expect(card.getByTestId('home-storage')).toHaveText(/^\d+\/\d+Claims bound$/)
   await expect(card.getByTestId('home-storage')).toHaveAttribute('href', /#\/c\/local\/storage$|#\/storage$/)
-  await expect(card.getByTestId('home-cpu-text')).toContainText(/ of [\d.]+ cores requested \(/)
+  await expect(card.getByTestId('home-cpu-text')).toContainText(/ of [\d.]+ vCPU requested \(/)
   await expect(card.getByTestId('home-memory-text')).toContainText(/requested \(/)
   await expect(card.getByTestId('home-podroom-text')).toContainText(/^\d+ of \d+/)
 

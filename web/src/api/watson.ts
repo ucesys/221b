@@ -55,6 +55,37 @@ export interface WatsonItem {
   rev: number
   /** A Toolbox card's request and, once open, its session (TB-36). */
   session?: { tool: string; summary: string; request: unknown; needsTwo?: boolean; minutes?: number; reason?: string; sessionId?: string }
+  /** A card of Watson's own kinds (owner-45): what is asked for. The values it may hold are never in it. */
+  action?: WatsonAction
+}
+
+/** What a page asks of Watson that is neither a command nor a session. */
+export interface WatsonAction {
+  kind: 'namespace.create' | 'secret.create' | 'secret.update' | 'facts.collect' | 'host.pair' | 'host.trust' | 'host.remove'
+  summary: string
+  request: unknown
+  /** The role that asks for it and approves it. */
+  needs?: 'Admin' | 'SuperAdmin'
+  /** It holds values in the server's memory, for this many minutes. */
+  holds?: boolean
+  minutes?: number
+}
+
+/**
+ * Whether Watson's panel shows: beside Sherlock, where Sherlock is on; and,
+ * where it is off, while there is a card a page asked for (a namespace, a
+ * Secret, facts, hosts), which can be approved nowhere else (owner-45).
+ */
+export function watsonShows(sherlockOn: boolean, state: WatsonState): boolean {
+  return !!state.status?.available && (sherlockOn || state.items.some((x) => x.action))
+}
+
+/** Whether a card has ended, however it did. */
+export const cardEnded = (it: WatsonItem) => it.status !== 'pending' && it.status !== 'queued' && it.status !== 'running'
+
+/** What a page says once Watson has the change it asked for. */
+export function askedText(it: WatsonItem): string {
+  return it.status === 'refused' ? it.reason || 'Watson refused it.' : `${it.command}: the card is in Watson. Read it and approve it there.`
 }
 
 export interface WatsonStatus {

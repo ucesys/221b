@@ -36,6 +36,44 @@ func MaskValues(v map[string]any) map[string]any {
 	return out
 }
 
+// showValues is MaskValues as people see it (owner-52).
+func showValues(v map[string]any) map[string]any {
+	if v == nil {
+		return nil
+	}
+	var masked []string
+	out, _ := k8s.ShowValues(v, "", &masked).(map[string]any)
+	return out
+}
+
+// shownWriter is output that people see otherwise than Sherlock and the
+// agents. Output that is no such writer gets only what they may see.
+type shownWriter interface {
+	writeBoth(text, shown []byte)
+}
+
+// writeShown writes what is to be printed, and to a shownWriter what
+// people see of it beside it, where that differs.
+func writeShown(out io.Writer, format output.Format, p, people output.Writer) error {
+	both, ok := out.(shownWriter)
+	if !ok {
+		return format.Write(out, p)
+	}
+	var text, shown bytes.Buffer
+	if err := format.Write(&text, p); err != nil {
+		return err
+	}
+	if err := format.Write(&shown, people); err != nil {
+		return err
+	}
+	if bytes.Equal(text.Bytes(), shown.Bytes()) {
+		_, err := out.Write(text.Bytes())
+		return err
+	}
+	both.writeBoth(text.Bytes(), shown.Bytes())
+	return nil
+}
+
 // Helm commands through the Helm SDK (P6-03). The output follows the helm
 // CLI's own printers (helm.sh/helm/v4/pkg/cmd, Apache License 2.0), which
 // the SDK does not export: the same columns, time formats and wording.
@@ -170,7 +208,9 @@ func helm(ctx context.Context, c *Command, t Target, out, errOut io.Writer) erro
 			p.defaults = rel.Chart.Values
 		}
 		rel.Chart = nil
-		return format.Write(out, p)
+		people := p
+		people.people = true
+		return writeShown(out, format, p, people)
 	case "helm history":
 		cfg, err := helmConfig(ctx, c, t, errOut, ns)
 		if err != nil {
@@ -217,7 +257,7 @@ func helm(ctx context.Context, c *Command, t Target, out, errOut io.Writer) erro
 		if err != nil {
 			return err
 		}
-		return format.Write(out, valuesWriter{vals: MaskValues(vals), all: g.AllValues})
+		return writeShown(out, format, valuesWriter{vals: MaskValues(vals), all: g.AllValues}, valuesWriter{vals: showValues(vals), all: g.AllValues})
 	case "helm rollback":
 		cfg, err := helmConfig(ctx, c, t, errOut, ns)
 		if err != nil {
@@ -401,6 +441,8 @@ type statusPrinter struct {
 	showMetadata bool
 	// defaults are the chart's values when the chart is not printed.
 	defaults map[string]any
+	// people prints what people see (owner-52).
+	people bool
 }
 
 func (s statusPrinter) WriteJSON(out io.Writer) error { return output.EncodeJSON(out, s.redacted()) }
@@ -420,13 +462,17 @@ func (s statusPrinter) redacted() *release.Release {
 		info.Resources = nil
 		r.Info = &info
 	}
-	r.Config = MaskValues(r.Config)
+	mask := MaskValues
+	if s.people {
+		mask = showValues
+	}
+	r.Config = mask(r.Config)
 	// The rendered manifest and hooks can hold Secrets.
 	r.Manifest = "(hidden by 221B: the rendered manifest can hold Secrets)"
 	r.Hooks = nil
 	if r.Chart != nil {
 		ch := *r.Chart
-		ch.Values = MaskValues(ch.Values)
+		ch.Values = mask(ch.Values)
 		r.Chart = &ch
 	}
 	return &r
@@ -438,6 +484,9 @@ func (s statusPrinter) notes() string {
 	defaults := s.defaults
 	if s.rel.Chart != nil {
 		defaults = s.rel.Chart.Values
+	}
+	if s.people {
+		return k8s.ShowNotes(s.rel.Info.Notes, s.rel.Config, defaults, s.rel.Manifest)
 	}
 	return k8s.MaskNotes(s.rel.Info.Notes, s.rel.Config, defaults, s.rel.Manifest)
 }

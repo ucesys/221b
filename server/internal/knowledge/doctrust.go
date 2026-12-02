@@ -127,19 +127,15 @@ func (s *Service) SetDocumentTrust(ctx context.Context, c Caller, source, name, 
 	// (keepTrust).
 	s.manifestMu.Lock()
 	defer s.manifestMu.Unlock()
-	found, note := false, false
+	found, note, pending := false, false, false
 	var was string
 	s.pendingMu.Lock()
 	if p, ok := s.pending[source+"/"+name]; ok {
-		found, note = true, p.kind == AddText
+		found, note, pending = true, p.kind == AddText, true
 		if p.setTrust {
 			was = p.trust
 		} else {
 			was = s.entryTrust(source, name)
-		}
-		if !note {
-			p.trust, p.setTrust = level, true
-			s.pending[source+"/"+name] = p
 		}
 	}
 	s.pendingMu.Unlock()
@@ -172,9 +168,21 @@ func (s *Service) SetDocumentTrust(ctx context.Context, c Caller, source, name, 
 		if err := store.Write(ctx, []Change{{Path: ManifestPath, Body: m.encode()}}, fmt.Sprintf("Mycroft: the trust of %s is %s", name, trustName(x, level))); err != nil {
 			return DocumentTrust{}, err
 		}
+		// Written: it is audited, and the copy catches up at its next
+		// read when this one fails (knowledge-cut-7).
 		if err := s.Refresh(ctx); err != nil {
-			return DocumentTrust{}, err
+			s.o.Logger.Warn("reading the wiki after a document's trust was set failed; the next read catches up", "err", err)
 		}
+	}
+	// The upload that waits to be read takes it once the manifest has it
+	// (knowledge-cut-7).
+	if pending {
+		s.pendingMu.Lock()
+		if p, ok := s.pending[source+"/"+name]; ok && p.kind != AddText {
+			p.trust, p.setTrust = level, true
+			s.pending[source+"/"+name] = p
+		}
+		s.pendingMu.Unlock()
 	}
 	if was != level {
 		s.audit(audit.Event{Action: ActionIndexSettings, Who: c.who(), Target: itemKey(source, name), Outcome: audit.OutcomeOK, From: c.From,

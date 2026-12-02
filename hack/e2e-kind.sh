@@ -103,7 +103,7 @@ kind create cluster --name "$CLUSTER" --image "${KIND_NODE_IMAGE[$MINOR]}" --con
 load_images "$CLUSTER"
 kubectl version
 GATEWAY=$(docker network inspect kind -f '{{range .IPAM.Config}}{{.Gateway}} {{end}}' | tr ' ' '\n' | grep -E '^[0-9]+([.][0-9]+){3}$' | head -1)
-echo "the fake Claude API is at http://$GATEWAY:7445/claude for the cluster"
+echo "the fake Claude API is at http://$GATEWAY:7445/claude for the cluster, and the browser tests' git repository at https://$GATEWAY:7446"
 docker exec "$CLUSTER-control-plane" curl -fsS -o /dev/null "http://$GATEWAY:7445/claude/requests"
 endstep
 
@@ -132,7 +132,7 @@ helm install "$RELEASE" "$ROOT/deploy/helm/221b" -n "$NS" \
   --set "auth.admins[0]=$E2E_USER" \
   --set auth.kubernetes.accessTTL=10s \
   --set localCluster.mode=write --set toolbox.ssh.enabled=true \
-  --set sherlock.apiURL="http://$GATEWAY:7445/claude" --set 'networkPolicy.outboundPorts={443,7445}' \
+  --set sherlock.apiURL="http://$GATEWAY:7445/claude" --set 'networkPolicy.outboundPorts={443,7445,7446}' \
   "${DB_VALUES[@]}" \
   --wait --timeout "$HELM_TIMEOUT"
 # helm waits for both. The database's member is Ready once Patroni has made
@@ -178,10 +178,23 @@ rm -f "$COOKIES"; touch "$COOKIES"
 laptop=$(names "http://127.0.0.1:$KUBECONFIG_PORT")
 signin "$BASE_URL"
 incluster=$(names "$BASE_URL")
-docker rm -f 221b-kubeconfig 221b-kubeconfig-db > /dev/null
+docker rm -f 221b-kubeconfig > /dev/null
 echo "kubeconfig: $laptop"
 echo "in-cluster: $incluster"
-[ -n "$laptop" ] && [ "$laptop" = "$incluster" ]
+# One check, not a list: under set -e "[ A ] && [ B ]" passes when A fails.
+if ! { [ -n "$laptop" ] && [ "$laptop" = "$incluster" ]; }; then
+  echo "the kubeconfig instance shows the nodes '$laptop', the in-cluster one '$incluster': they must be the same, and some" >&2
+  exit 1
+fi
+endstep
+
+step "What an admission webhook says of a Secret goes nowhere (X-01, check-23)"
+# The whole console in a Go test, on the PostgreSQL above, against this
+# cluster's API server, which asks a webhook in the same test. It quotes
+# the values of the Secrets it is asked about.
+(cd "$ROOT/server" && TEST_DATABASE="127.0.0.1:$KUBECONFIG_DB_PORT" TEST_KIND_KUBECONFIG="$WORK/kubeconfig" TEST_KIND_HOST="$GATEWAY" \
+  go test -count=1 -timeout 10m -run '^TestARealWebhooksWordsOnASecretAreNowhere$' ./cmd/221b)
+docker rm -f 221b-kubeconfig-db > /dev/null
 endstep
 
 step "Open it through kubectl port-forward: the sign-in page, then the app (P3-01)"
@@ -245,7 +258,7 @@ read -r -a e2e_args <<< "${E2E_ARGS:-}"
   E2E_MODE=kind E2E_BASE_URL=$BASE_URL E2E_NAMESPACE=$NS E2E_IMAGE=$IMAGE \
     E2E_CONTROL_PLANE=$CLUSTER-control-plane E2E_METRICS_MANIFEST=$METRICS_MANIFEST \
     E2E_USER=$E2E_USER E2E_VIEWER=$E2E_VIEWER E2E_DEV=$E2E_DEV E2E_DEV_KUBE=$E2E_DEV_KUBE E2E_VIEWER_KUBE=$E2E_VIEWER_KUBE E2E_PASSWORD=$E2E_PASSWORD \
-    E2E_CLAUDE_URL=http://127.0.0.1:7445/claude \
+    E2E_CLAUDE_URL=http://127.0.0.1:7445/claude E2E_GIT_ADDRESS=$GATEWAY:7446 \
     npx playwright test "${e2e_args[@]}" 2>&1 | tee "$WORK/playwright.log"
 )
 endstep
@@ -415,8 +428,8 @@ kubectl -n "$NS" delete secret "$FULLNAME-cluster-local" --ignore-not-found
 # Sign-ins are kept one per Secret (P7-02); the chart does not own them
 # either, and they would let a reinstall keep its sessions.
 kubectl -n "$NS" delete secret -l app.kubernetes.io/component=session --ignore-not-found
-# The AIOps cases are ConfigMaps the console makes, one per case (ADR-128),
-# and the backup key (kept on purpose, BK-15) and the credentials of the
+# No case is a ConfigMap since 0.13 (a release before kept one each,
+# ADR-128); any left is deleted. The backup key (kept on purpose, BK-15) and the credentials of the
 # knowledge sources and Helm repositories, and Administration › Credentials
 # (<release>-credentials, 0.12.1), are Secrets it makes: records
 # of its own, which outlive the release like its connections. So is the

@@ -53,7 +53,11 @@ jobs:
   release:
     name: Release
     runs-on: ubuntu-24.04
-    timeout-minutes: 140
+    # Up to 125 minutes of waiting for CI's image (that step's own limit),
+    # then the rest of the release: the database's image for two
+    # platforms, the packages' copy, the chart and the 221b command. 140
+    # left 20 minutes after a long wait (workflows-cut-4).
+    timeout-minutes: 260
     permissions:
       contents: write
       packages: write
@@ -101,23 +105,47 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Wait for CI to publish the console's image
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+        with:
+          cosign-release: ${{ env.COSIGN_VERSION }}
+      - name: Wait for CI to publish the console's image, signed and attested
         # The image exists only when every gate of CI's run for this tag
         # passed, so nothing names an image that never comes. Those gates
         # ran the database's image built from the same commit and lock for
-        # linux/amd64; this job builds the one it publishes (below). A
-        # failed run can be rerun within the wait; past it, rerun this job.
+        # linux/amd64; this job builds the one it publishes (below). CI's
+        # publish job tags the image before it signs it and attests its
+        # provenance and SBOM, so the wait goes on until all three are
+        # there and are ci.yml's at this tag (workflows#12): a signing that
+        # failed holds the release back rather than let its notes say the
+        # image is signed. A failed run can be rerun within the wait; past
+        # it, rerun this job. The step has its own limit, so that the job's
+        # leaves the rest of the release its time (workflows-cut-4).
+        timeout-minutes: 125
         env:
           VERSION: ${{ steps.version.outputs.version }}
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ACTOR: ${{ github.actor }}
         run: |
           echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin >/dev/null
-          for _ in $(seq 240); do
-            docker manifest inspect "ghcr.io/ucesys/221b:$VERSION" > /dev/null 2>&1 && exit 0
+          image="ghcr.io/ucesys/221b:$VERSION"
+          deadline=$((SECONDS + 7200))
+          state=1
+          while :; do
+            state=0
+            hack/published.sh docker manifest inspect "$image" > /dev/null || state=$?
+            if [ "$state" = 0 ] && hack/verify-image.sh "$image" ci.yml > "$RUNNER_TEMP/verify.log" 2>&1; then
+              cat "$RUNNER_TEMP/verify.log"
+              exit 0
+            fi
+            [ "$SECONDS" -lt "$deadline" ] || break
             sleep 30
           done
-          echo "::error::ghcr.io/ucesys/221b:$VERSION was not published within two hours: CI's run for this tag has not passed."
+          if [ "$state" = 0 ]; then
+            echo "::error::$image is published but not signed and attested by CI's publish job at this tag ($(tail -1 "$RUNNER_TEMP/verify.log")): rerun CI's publish job for the tag, then this job."
+          else
+            echo "::error::$image was not published within two hours: CI's run for this tag has not passed."
+          fi
           exit 1
       - uses: anchore/scan-action/download-grype@27805bf3b4e84b4a5c980df22ed233c00390a439 # v7.4.2
         id: grype
@@ -135,15 +163,26 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           GRYPE: ${{ steps.grype.outputs.cmd }}
         run: |
+          # The SBOM step below writes into bin/, which only a build here
+          # makes: a rerun of a release whose image is published already
+          # failed there with ENOENT (workflows#7).
+          mkdir -p bin
           ref="$DB_IMAGE:$VERSION"
           # A release's image is never replaced: a rerun after it was
-          # published keeps it as it is, and only signs it again.
-          if docker buildx imagetools inspect "$ref" > /dev/null 2>&1; then
+          # published keeps it as it is, and only signs it again. A registry
+          # that cannot be asked stops the job (hack/published.sh).
+          state=0
+          hack/published.sh docker buildx imagetools inspect "$ref" > /dev/null || state=$?
+          [ "$state" -lt 2 ] || exit 1
+          if [ "$state" = 0 ]; then
             echo "::notice title=Published::$ref exists already and is kept as it is; a release's image is never replaced"
           else
             export DB_LABELS="org.opencontainers.image.revision=$GITHUB_SHA
           org.opencontainers.image.version=$VERSION"
             hack/wolfi-postgres.sh publish "$ref-candidate"
+            # The registry may not serve a tag just pushed for a while
+            # (ghcr.io answered MANIFEST_UNKNOWN 40 s after it for 0.13.2).
+            hack/wait-image.sh "$ref-candidate"
             for platform in linux/amd64 linux/arm64; do
               "$GRYPE" "registry:$ref-candidate" --platform "$platform" --fail-on high
             done
@@ -174,9 +213,34 @@ jobs:
           subject-name: ${{ env.DB_IMAGE }}
           subject-digest: ${{ steps.db.outputs.digest }}
           push-to-registry: true
-      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - name: The database's image's linux/arm64 manifest
+        # Its SBOM is attested to that manifest: syft, given the index,
+        # reads the runner's platform alone, so the index's SBOM is
+        # linux/amd64's (workflows-cut-3). Nothing for a single platform.
+        id: dbarm64
+        env:
+          REF: ${{ env.DB_IMAGE }}@${{ steps.db.outputs.digest }}
+        run: |
+          echo "arm64=$(hack/platform-digest.sh "$REF" linux/arm64)" >> "$GITHUB_OUTPUT"
+          printf 'platform: linux/arm64\n' > "$RUNNER_TEMP/syft-arm64.yaml"
+      - uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        if: ${{ steps.dbarm64.outputs.arm64 != '' }}
         with:
-          cosign-release: ${{ env.COSIGN_VERSION }}
+          image: ${{ env.DB_IMAGE }}@${{ steps.dbarm64.outputs.arm64 }}
+          config: ${{ runner.temp }}/syft-arm64.yaml
+          syft-version: ${{ env.SYFT_VERSION }}
+          format: spdx-json
+          output-file: bin/sbom-postgres-arm64.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: The database's image's SBOM attestation for linux/arm64
+        if: ${{ steps.dbarm64.outputs.arm64 != '' }}
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-name: ${{ env.DB_IMAGE }}
+          subject-digest: ${{ steps.dbarm64.outputs.arm64 }}
+          sbom-path: bin/sbom-postgres-arm64.spdx.json
+          push-to-registry: true
       - name: Sign the database's image
         # Keyless, as the console's image: the certificate names this
         # workflow and the tag.
@@ -194,16 +258,26 @@ jobs:
         # keylessly by this workflow: a rebuild checks that signature
         # (this workflow, at a version tag) and then trusts only the key
         # inside. Checked here as a rebuild checks it. Never replaced: a
-        # rerun keeps the copy pushed, since a new key would not match it.
+        # rerun keeps the copy pushed, since a new key would not match it,
+        # and signs it when the run that pushed it did not.
         id: packages
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           ref="$PACKAGES:$VERSION"
           hack/wolfi-postgres.sh tools
-          if bin/tools/crane digest "$ref" > /dev/null 2>&1; then
+          state=0
+          digest=$(hack/published.sh bin/tools/crane digest "$ref") || state=$?
+          [ "$state" -lt 2 ] || exit 1
+          if [ "$state" = 0 ]; then
             echo "::notice title=Packages::$ref exists already and is kept as it is"
-            digest=$(bin/tools/crane digest "$ref")
+            # The copy is tagged before it is signed: a run whose signing
+            # failed left it unsigned, and only signing it again finishes
+            # the release (workflows#8). Only a copy of this tree's lock is.
+            if ! hack/wolfi-postgres.sh verify "$digest"; then
+              echo "::notice title=Packages::$PACKAGES@$digest has no signature of this workflow; signing it"
+              hack/wolfi-postgres.sh sign "$digest"
+            fi
           else
             keys="$RUNNER_TEMP/packages-key"
             hack/wolfi-postgres.sh keygen "$keys" "221b-packages-$VERSION"
@@ -228,7 +302,11 @@ jobs:
           mkdir -p bin "$RUNNER_TEMP/pushed"
           echo "$TOKEN" | helm registry login ghcr.io -u "$ACTOR" --password-stdin
           # A release's chart is never replaced: a rerun keeps the one pushed.
-          if helm show chart "$CHARTS/221b" --version "$VERSION" >/dev/null 2>&1; then
+          # A registry that cannot be asked stops the job (hack/published.sh).
+          state=0
+          hack/published.sh helm show chart "$CHARTS/221b" --version "$VERSION" > /dev/null || state=$?
+          [ "$state" -lt 2 ] || exit 1
+          if [ "$state" = 0 ]; then
             echo "::notice title=Chart::$CHARTS/221b:$VERSION exists already and is kept as it is"
           else
             helm package deploy/helm/221b -d "$RUNNER_TEMP"
@@ -286,7 +364,6 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           {
-            cat "$RUNNER_TEMP/notes.md"
             echo
             echo "## Install"
             echo
@@ -299,5 +376,8 @@ jobs:
             echo "The images are \`ghcr.io/ucesys/221b:$VERSION\` and the bundled database's \`ghcr.io/ucesys/221b-postgres:$VERSION\` (PostgreSQL and Patroni from Wolfi's packages, for linux/amd64 and linux/arm64). The packages it was built from are kept in \`$PACKAGES:$VERSION\` (\`${{ steps.packages.outputs.digest }}\`), to build it again: [docs/database.md](https://github.com/${{ github.repository }}/blob/$TAG/docs/database.md#building-an-old-release-again). Upgrading from an earlier release: [docs/upgrading.md](https://github.com/${{ github.repository }}/blob/$TAG/docs/upgrading.md)."
             echo
             echo "The images, the copy of the packages and the chart are signed with cosign, keyless, and carry build provenance (and the images an SBOM); the command's \`SHA256SUMS\` is signed, with its bundle attached. How to check them: [docs/releasing.md](https://github.com/${{ github.repository }}/blob/$TAG/docs/releasing.md#verify-a-release)."
-          } > "$RUNNER_TEMP/release.md"
+          } > "$RUNNER_TEMP/tail.md"
+          # GitHub takes up to 125,000 characters: longer notes are cut after
+          # a whole entry, with a link to the rest in the changelog.
+          hack/release-notes.sh "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP/tail.md" "https://github.com/${{ github.repository }}/blob/$TAG/CHANGELOG.md" > "$RUNNER_TEMP/release.md"
           gh release create "$TAG" "bin/221b-$VERSION.tgz" bin/cli/* bin/sbom-221b-command.spdx.json --repo "${{ github.repository }}" --title "221B $VERSION" --notes-file "$RUNNER_TEMP/release.md" --verify-tag

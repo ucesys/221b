@@ -48,7 +48,10 @@ const RecoveredWindow = time.Hour
 // state of a node.
 type AlertEntry struct {
 	// Source is "event", "condition" or "state".
-	Source  string     `json:"source"`
+	Source string `json:"source"`
+	// Type is an event's type, as Kubernetes gives it; empty for a
+	// condition or a state, which have none (owner-49).
+	Type    string     `json:"type,omitempty"`
 	Reason  string     `json:"reason"`
 	Message string     `json:"message"`
 	Tone    string     `json:"tone"`
@@ -68,6 +71,34 @@ type AlertProblem struct {
 	Title    string `json:"title"`
 	Severity string `json:"severity"`
 	Summary  string `json:"summary"`
+}
+
+// CutPods takes out of a claim's alert what its pods say, for someone who
+// may not list them: the pods, their nodes and their events, and what
+// those make of it (check-21). It says whether there is still an alert. An
+// acknowledgement of the alert as the pods make it goes with them.
+func (a *AlertRow) CutPods() bool {
+	a.Users, a.Hidden = nil, []string{"pods"}
+	a.Events = slices.DeleteFunc(slices.Clone(a.Events), func(e AlertEntry) bool { return e.Pod != "" })
+	lost := a.Severity == SevError
+	if len(a.Events) == 0 && !lost {
+		return false
+	}
+	if before := a.Severity; !lost {
+		a.Severity = claimSeverity(a.StatusTone, false)
+		if a.Severity != before {
+			a.Ack = nil
+		}
+	}
+	return true
+}
+
+// claimSeverity is how bad the alert of a claim that is not lost is.
+func claimSeverity(tone string, usersUnwell bool) string {
+	if tone == "ok" && !usersUnwell {
+		return SevRecovered
+	}
+	return SevWarning
 }
 
 // AlertUser is a pod that mounts a volume.
@@ -128,6 +159,9 @@ type AlertRow struct {
 	Users        []AlertUser `json:"users,omitempty"`
 
 	Events []AlertEntry `json:"events"`
+	// Hidden says "pods" of a claim's alert to someone who may not list
+	// them.
+	Hidden []string `json:"hidden,omitempty"`
 
 	// Ack says who acknowledged the alert as it is now, if anyone did.
 	Ack *AlertAck `json:"ack,omitempty"`
@@ -260,7 +294,7 @@ func warnings(src Source, uids ...string) []AlertEntry {
 
 func eventEntry(e *corev1.Event) AlertEntry {
 	ev := eventOf(e)
-	return AlertEntry{Source: "event", Reason: ev.Reason, Message: ev.Message, Tone: "warn", Count: ev.Count, First: ev.First, Last: ev.Last, ReportedBy: ev.Source}
+	return AlertEntry{Source: "event", Type: ev.Type, Reason: ev.Reason, Message: ev.Message, Tone: "warn", Count: ev.Count, First: ev.First, Last: ev.Last, ReportedBy: ev.Source}
 }
 
 // sortEntries orders entries newest first.
@@ -536,16 +570,9 @@ func countText(n int, one, many string) string {
 // the pod rather than the claim.
 var attachMount = regexp.MustCompile(`Attach|Mount`)
 
-// ClaimsOf names the volume claims a pod mounts.
-func ClaimsOf(p *corev1.Pod) []string {
-	var out []string
-	for _, v := range p.Spec.Volumes {
-		if v.PersistentVolumeClaim != nil {
-			out = append(out, v.PersistentVolumeClaim.ClaimName)
-		}
-	}
-	return out
-}
+// ClaimsOf names the volume claims a pod mounts, generic ephemeral
+// volumes' too (kube#11).
+func ClaimsOf(p *corev1.Pod) []string { return kube.PodClaims(p) }
 
 // volumeList is a list of volumes in a message, as in
 // `unmounted volumes=[data logs]`.
@@ -610,7 +637,7 @@ func claimAlert(src Source, c *corev1.PersistentVolumeClaim, now time.Time) (Ale
 		// Kubernetes names a volume as the pod does, or by the claim.
 		names := []string{c.Name}
 		for _, v := range p.Spec.Volumes {
-			if v.PersistentVolumeClaim != nil && v.PersistentVolumeClaim.ClaimName == c.Name {
+			if claim, ok := kube.VolumeClaim(p, v); ok && claim == c.Name {
 				names = append(names, v.Name)
 			}
 		}
@@ -638,12 +665,9 @@ func claimAlert(src Source, c *corev1.PersistentVolumeClaim, now time.Time) (Ale
 	}
 	sortEntries(events)
 	a.Events = events
-	a.Severity = SevWarning
-	switch {
-	case c.Status.Phase == corev1.ClaimLost:
+	a.Severity = claimSeverity(a.StatusTone, usersUnwell)
+	if c.Status.Phase == corev1.ClaimLost {
 		a.Severity = SevError
-	case a.StatusTone == "ok" && !usersUnwell:
-		a.Severity = SevRecovered
 	}
 	return a, true
 }

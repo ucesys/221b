@@ -18,6 +18,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/yaml"
 )
 
 const planted = "PLANTED-SECRET-VALUE-9f8e7d6c5b4a"
@@ -288,6 +289,58 @@ func TestMaskValuesCoversListFormsNamesAndURLs(t *testing.T) {
 		}
 	}
 	if !slices.Contains(masked, "env.DB_PASSWORD") || !slices.Contains(masked, "database.url") {
+		t.Errorf("masked %v", masked)
+	}
+}
+
+// Names with auth in them are credentials' again, as in 0.13.2, while
+// Kubernetes' authorization settings show, in Helm values and in the
+// objects the Apps diffs compare (check-2).
+func TestAuthNamesAreMaskedAndAuthorizationSettingsShow(t *testing.T) {
+	var vals map[string]any
+	if err := yaml.Unmarshal([]byte(`
+TS_AUTHKEY: fake-auth-1
+authkey: fake-auth-2
+authorization: fake-auth-3
+proxy:
+  authorization: [fake-auth-4]
+kubelet:
+  authorization:
+    mode: Webhook
+    webhook: {cacheAuthorizedTTL: 5m0s, url: fake-auth-5}
+    header: fake-auth-6
+    pin: 987654
+    modes: [Node, RBAC]
+    type: "https://app:fake-auth-7@example.com"
+    credentials: {type: fake-auth-8}
+  authorization-mode: Node,RBAC
+tokenAuthentication: {mode: fake-auth-9}
+env:
+- {name: Authorization, value: fake-auth-10}
+- {name: AUTHORIZATION_MODE, value: RBAC-only}
+args: [--authorization-mode, AlwaysAllow, --authkey, fake-auth-11]
+author: alice
+`), &vals); err != nil {
+		t.Fatal(err)
+	}
+	var masked []string
+	for way, out := range map[string]any{"values": MaskValues(vals, "", &masked), "objects": MaskObjects([]map[string]any{vals}, "")[0]} {
+		text, err := ToYAML(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, hidden := range []string{"fake-auth", "987654"} {
+			if strings.Contains(text, hidden) {
+				t.Errorf("%s: kept %q:\n%s", way, hidden, text)
+			}
+		}
+		for _, keep := range []string{"mode: Webhook", "cacheAuthorizedTTL: 5m0s", "- Node", "Node,RBAC", "RBAC-only", "AlwaysAllow", "author: alice"} {
+			if !strings.Contains(text, keep) {
+				t.Errorf("%s: lost %q:\n%s", way, keep, text)
+			}
+		}
+	}
+	if !slices.Contains(masked, "kubelet.authorization.header") || slices.Contains(masked, "kubelet.authorization.mode") {
 		t.Errorf("masked %v", masked)
 	}
 }

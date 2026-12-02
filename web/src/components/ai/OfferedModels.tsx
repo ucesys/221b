@@ -43,14 +43,19 @@ interface Props {
 export function OfferedModels({ value, chosen, defaultModel, listed, onChange }: Props) {
   const [name, setName] = useState('')
   const has = (m: string) => value.some((o) => o.model === m)
-  const rows: { model: string; offered: boolean; tier: Tier; context?: number }[] = [
-    ...value.map((o) => ({ model: o.model, offered: true, tier: o.tier ?? '' })),
+  const rows: { model: string; offered: boolean; tier: Tier; window?: number; context?: number }[] = [
+    ...value.map((o) => ({ model: o.model, offered: true, tier: o.tier ?? '', window: o.contextWindow })),
     ...(defaultModel && !has(defaultModel) ? [{ model: defaultModel, offered: true, tier: '' as Tier }] : []),
     ...(listed ?? []).filter((m) => !has(m.id) && m.id !== defaultModel).map((m) => ({ model: m.id, offered: false, tier: '' as Tier })),
   ].map((r) => ({ ...r, context: listed?.find((m) => m.id === r.model)?.contextWindow }))
   const at = (m: string) => value.findIndex((o) => o.model === m)
-  const set = (m: string, tier: Tier) => (has(m) ? onChange(value.map((o) => (o.model === m ? { ...o, tier } : o))) : onChange([...value, { model: m, tier }]))
-  const toggle = (m: string, on: boolean) => onChange(on ? [...value, { model: m }] : value.filter((o) => o.model !== m))
+  // A model offered from the endpoint's list takes the window it lists (ai#7), as the default model's field does.
+  const listedWindow = (m: string) => listed?.find((x) => x.id === m)?.contextWindow
+  const newOffer = (m: string, tier?: Tier): OfferedModel => ({ model: m, ...(tier ? { tier } : {}), ...(listedWindow(m) ? { contextWindow: listedWindow(m) } : {}) })
+  const set = (m: string, tier: Tier) => (has(m) ? onChange(value.map((o) => (o.model === m ? { ...o, tier } : o))) : onChange([...value, newOffer(m, tier)]))
+  const toggle = (m: string, on: boolean) => onChange(on ? [...value, newOffer(m)] : value.filter((o) => o.model !== m))
+  const setWindow = (m: string, w: number | undefined) =>
+    onChange(has(m) ? value.map((o) => (o.model === m ? { model: o.model, ...(o.tier ? { tier: o.tier } : {}), ...(w ? { contextWindow: w } : {}) } : o)) : [...value, { model: m, ...(w ? { contextWindow: w } : {}) }])
   const up = (m: string) => {
     const i = at(m)
     if (i < 1) return
@@ -82,9 +87,32 @@ export function OfferedModels({ value, chosen, defaultModel, listed, onChange }:
                 <input type="checkbox" checked={r.offered} disabled={isDefault} onChange={(e) => toggle(r.model, e.target.checked)} data-testid="provider-offered-check" />
                 <span className="rk-mono">{r.model}</span>
                 {isDefault && <span className="rk-fhint"> · the default model, always offered</span>}
-                {r.context ? <span className="rk-fhint"> · {r.context.toLocaleString('en')} tokens</span> : null}
+                {r.context && (!r.offered || isDefault) ? <span className="rk-fhint"> · {r.context.toLocaleString('en')} tokens</span> : null}
                 {unlisted && <span className="rk-fhint"> · not listed by the provider</span>}
               </label>
+              {/* Each offered model's context window (ai#7): what Auto sizes an agent by; the default model's is the field above. */}
+              {r.offered && !isDefault && (
+                <span style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <span className="rk-field" style={{ width: 120 }}>
+                    <input
+                      type="number"
+                      min={1024}
+                      step={1024}
+                      value={r.window ?? ''}
+                      placeholder="Window not known"
+                      aria-label={`Context window of ${r.model} (tokens)`}
+                      title="Its context window in tokens, as its server is set (vLLM’s --max-model-len); empty is not known"
+                      onChange={(e) => setWindow(r.model, Math.max(0, Math.round(Number(e.target.value) || 0)) || undefined)}
+                      data-testid="provider-offered-window"
+                    />
+                  </span>
+                  {!r.window && r.context ? (
+                    <button type="button" className="rk-link" style={{ fontSize: 12 }} onClick={() => setWindow(r.model, r.context)} data-testid="provider-offered-use-window">
+                      Use the listed {r.context.toLocaleString('en')}
+                    </button>
+                  ) : null}
+                </span>
+              )}
               <Select label={`Tier of ${r.model}`} value={r.tier} options={TIERS.map((t) => [t.id, t.label] as [string, string])} onChange={(v) => set(r.model, v as Tier)} disabled={!r.offered} testId="provider-offered-tier" width={130} />
               <button
                 type="button"

@@ -1,6 +1,6 @@
 // The accounts the end-to-end suite signs in with: the simulated provider's
 // (make e2e-sim) or the local accounts the chart in kind is installed with.
-import type { Browser, Page } from '@playwright/test'
+import { expect, type Browser, type Page } from '@playwright/test'
 
 export const E2E_USER = process.env.E2E_USER ?? 'admin@corp.example'
 export const E2E_PASSWORD = process.env.E2E_PASSWORD ?? 'password'
@@ -34,6 +34,21 @@ export async function approveConsoleChanges(browser: Browser): Promise<void> {
   }
 }
 
+/**
+ * Waits for a sign-in that was just sent to end: the console's page signed
+ * in, or the words that refuse it (the simulated provider's or the
+ * console's). A test that goes somewhere before then cancels the sign-in
+ * on its way back to the console, and is left signed out.
+ */
+export async function signInEnded(page: Page): Promise<void> {
+  await expect(
+    page
+      .getByTestId('cluster')
+      .or(page.getByText(/Wrong email or password|You cannot sign in/i))
+      .first(),
+  ).toBeVisible({ timeout: 30_000 })
+}
+
 /** A new browser context signed in as someone, through the simulated provider or the local form. */
 export async function signInAs(browser: Browser, email: string, password: string = E2E_PASSWORD): Promise<Page> {
   const context = await browser.newContext({ storageState: undefined })
@@ -52,5 +67,6 @@ export async function signInAs(browser: Browser, email: string, password: string
     await form.locator('input[name="password"]').fill(password)
     await form.getByTestId('signin-submit').click()
   }
+  await signInEnded(page)
   return page
 }

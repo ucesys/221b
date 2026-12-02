@@ -1,11 +1,12 @@
 // The Inbox as one table and Sherlock in Cases (Phase 12, IB-08 to IB-13,
 // IN-01 to IN-10; wave 6): every kind in one table (findings are cases
 // now), pending first, its filters in the address (Source: People |
-// Agents too) and each row opening its drawer; a proposed change that
-// someone else approved first refused with who and when, objects linked
-// with their age; Sherlock and Watson in the dock over Cases, told which
-// page and which item are open, the conversation scrolling in its pane;
-// and the top bar's bell, which is the Inbox's (CF-80).
+// Agents too; Priority as a threshold, owner-3) and each row opening its
+// drawer; a proposed change that someone else approved first refused with
+// who and when, objects linked with their age; Sherlock and Watson in the
+// dock over Cases, told which page and which item are open, the
+// conversation scrolling in its pane; and the top bar's bell, which is the
+// Inbox's (CF-80).
 import type { Page, Route } from '@playwright/test'
 import { expect, test } from './test'
 import { cluster, inKind, podRows, snapshot } from './cluster'
@@ -141,6 +142,37 @@ test('the Inbox is one table of every kind, pending first, with its filters in t
   await expect(page.locator(`[data-inbox-row="case:${c.number}"]`)).toHaveAttribute('aria-selected', 'true')
 })
 
+test('the Priority filter keeps the priority chosen and every higher one: P1 and up shows P0 and P1, not P2 (IN-04, owner-3)', async ({ page }) => {
+  const tag = `prio-${Date.now()}`
+  const made: number[] = []
+  for (const priority of [0, 1, 2]) {
+    const res = await page.request.post('/api/v1/aiops/cases', { headers: SAME, data: { title: `${tag} at P${priority}`, cluster: 'local', priority } })
+    expect(res.status(), await res.text()).toBe(201)
+    made.push(((await res.json()) as { number: number }).number)
+  }
+  try {
+    const row = (p: number) => page.locator(`[data-inbox-row="case:${made[p]}"]`)
+    await page.goto(`/#/aiops/inbox?q=${tag}`)
+    for (const p of [0, 1, 2]) await expect(row(p)).toBeVisible()
+    const priority = page.getByTestId('inbox-priority')
+    await expect(priority.locator('option')).toHaveText(['Any priority', 'P0 only', 'P1 and up', 'P2 and up', 'P3 and up'])
+    await priority.selectOption('1')
+    await expect(page).toHaveURL(/[?&]priority=1(&|$)/)
+    await expect(row(0)).toBeVisible()
+    await expect(row(1)).toBeVisible()
+    await expect(row(2)).toHaveCount(0)
+    await priority.selectOption('0')
+    await expect(row(0)).toBeVisible()
+    await expect(row(1)).toHaveCount(0)
+    await priority.selectOption('2')
+    for (const p of [0, 1, 2]) await expect(row(p)).toBeVisible()
+    await priority.selectOption('')
+    await expect(page).not.toHaveURL(/priority=/)
+  } finally {
+    for (const n of made) await page.request.post(`/api/v1/aiops/cases/C-${n}/close`, { headers: SAME, data: { outcome: 'noAction', explanation: 'e2e: done' } })
+  }
+})
+
 test('a proposed change someone else approved first is refused with who and when, and links its object with its age (IB-06, IB-08)', async ({ page }) => {
   await page.goto('/#/nodes')
   await expect(page.getByTestId('cluster-state')).toHaveText('Connected')
@@ -256,6 +288,73 @@ test('the bell stands for what waits in the Inbox, in every area, and opens it; 
   await expect(page).toHaveURL(/#\/alerts/)
 })
 
+test('a page asked of Mycroft that fails is in the Inbox, with a link to ask again, until it is dismissed (owner-38)', async ({ page }) => {
+  test.setTimeout(120_000)
+  await page.goto('/#/aiops/inbox')
+  await expect(page.getByTestId('inbox-bell')).toBeVisible()
+  const api = (path: string, method = 'GET', body?: unknown) =>
+    page.evaluate(
+      async ([p, m, b]) => {
+        const r = await fetch(p as string, { method: m as string, headers: { 'Content-Type': 'application/json' }, body: b === undefined ? undefined : JSON.stringify(b) })
+        return { status: r.status, body: await r.text() }
+      },
+      [path, method, body] as const,
+    )
+  // No key: Mycroft's model cannot answer.
+  await api('/api/v1/sherlock/config', 'PUT', { ...ON, clusters: {} })
+  await api('/api/v1/sherlock/key', 'DELETE')
+  const title = 'E2E okapi restarts'
+  const added = await api('/api/v1/knowledge/add', 'POST', { kind: 'text', title, text: 'The okapi service is restarted on Thursdays.' })
+  expect(added.status, added.body).toBe(202)
+  type Item = { id: string; source: string; title: string }
+  let item: Item | undefined
+  try {
+    await expect
+      .poll(
+        async () => {
+          const list = JSON.parse((await api('/api/v1/knowledge/items?source=added')).body) as { items?: Item[] }
+          item = list.items?.find((x) => x.title === title)
+          if (!item) return 0
+          const d = JSON.parse((await api(`/api/v1/knowledge/items/detail?source=added&id=${encodeURIComponent(item.id)}`)).body) as { excerptCount?: number }
+          return d.excerptCount ?? 0
+        },
+        { timeout: 60_000 },
+      )
+      .toBeGreaterThan(0)
+    await expect.poll(async () => (await api('/api/v1/knowledge/items/page', 'POST', { source: 'added', id: item!.id })).status, { timeout: 60_000 }).toBe(202)
+    const failed = async () => ((JSON.parse((await api('/api/v1/knowledge/items/page/failed')).body) as { failed: { id: string; title: string }[] }).failed ?? []).find((x) => x.title === title)
+    await expect.poll(failed, { timeout: 60_000 }).toBeTruthy()
+    const id = (await failed())!.id
+
+    await page.reload()
+    const row = page.locator(`[data-inbox-row="knowledge:${id}"]`)
+    await expect(row).toContainText(`No page written from ${title}`, { timeout: 20_000 })
+    await row.click()
+    await expect(page).toHaveURL(new RegExp(`#/aiops/inbox/knowledge/${id}`))
+    const drawer = page.getByTestId('failed-page')
+    await expect(drawer.getByTestId('failed-page-why')).toContainText('model did not answer')
+    await expect(drawer).not.toContainText('Thursdays')
+    // Ask again opens the item, where Write a page from it is.
+    await drawer.getByTestId('failed-page-again').click()
+    const source = page.getByTestId('sources-item-drawer')
+    await expect(source).toContainText(title, { timeout: 20_000 })
+    await expect(source.getByTestId('sources-item-write-page')).toBeEnabled()
+    await source
+      .getByRole('button', { name: /^Close/ })
+      .last()
+      .click()
+    await expect(page).toHaveURL(/#\/aiops\/mycroft\/sources\/added$/)
+    // Dismissed, it is gone, and stays gone.
+    await page.goto(`/#/aiops/inbox/knowledge/${id}`)
+    await page.getByTestId('failed-page-dismiss').click()
+    await expect(row).toHaveCount(0)
+    expect(await failed()).toBeUndefined()
+    await expect.poll(async () => (await cluster.auditLog()).some((r) => r.action === 'knowledge.page.dismiss'), { timeout: 15_000 }).toBe(true)
+  } finally {
+    if (item) await api(`/api/v1/knowledge/added/${encodeURIComponent(item.id)}`, 'DELETE')
+  }
+})
+
 test('Sherlock is in the dock over Cases and is told the page and the item open; Open in Watson fills Watson’s box (IB-10 to IB-13)', async ({ page }) => {
   await page.goto('/#/nodes')
   await expect(page.getByTestId('cluster-state')).toHaveText('Connected')
@@ -307,7 +406,7 @@ for (const width of [1440, 800]) {
       // The page as it is once its list is read: narrower than 900 px the
       // page scrolls as a whole, so the list's rows lengthen it on their own.
       if (hash === '#/nodes') await expect(page.getByRole('grid').first().getByRole('row').nth(1)).toBeVisible()
-      else await expect(page.getByTestId('inbox-shown')).not.toHaveText('Loading…')
+      else await expect(page.getByTestId('cases-inbox').locator('[data-unread]')).toHaveCount(0)
       const height = () => page.evaluate(() => document.scrollingElement!.scrollHeight)
       const before = await height()
       for (let i = 0; i < 4; i++) {

@@ -21,13 +21,13 @@ import (
 // take turns, so of two people approving one change from two replicas at
 // once one approves it and the other is told it is decided.
 //
-// The changes are still one document for what saves them whole (the
-// one-time copy from the ConfigMap of before, a clean start's filter):
-// CardsPG is that document too (db.Doc), and such a save takes the turn
-// of every write here, which take a shared turn of it (db.ShareDoc).
+// The changes are still one document for what saves them whole (a clean
+// start's filter, a restore): CardsPG is that document too (db.Doc), and
+// such a save takes the turn of every write here, which take a shared
+// turn of it (db.ShareDoc).
 
 // CardsPG keeps the proposed changes in the database: the repository the
-// store uses, and the document the copy and the clean start save.
+// store uses, and the document the clean start saves.
 type CardsPG struct {
 	*db.Doc[record]
 }
@@ -195,8 +195,7 @@ func cloneCard(c Card) Card {
 
 // ChatsPG keeps the waiting changes' conversations with Sherlock in the
 // database: one conversation read and written at a time, each joined to
-// its change's row (DB-57, DB-79). It is also the document the one-time
-// copy saves.
+// its change's row (DB-57, DB-79).
 type ChatsPG struct {
 	*db.Doc[chatsRecord]
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   addProvider,
+  endpointOf,
   fetchAI,
   fetchModelsFor,
   kindLabel,
@@ -10,6 +11,7 @@ import {
   saveClassifier,
   saveProvider,
   saveProviderKey,
+  strictAPI,
   testProvider,
   tokensText,
   tryProvider,
@@ -21,6 +23,7 @@ import {
   type ProviderView,
 } from '../../api/ai'
 import type { ProviderAuth } from '../../api/sherlock'
+import { Loading } from '../Loading'
 import { fmtTs } from '../../lib/format'
 import { Drawer } from '../Drawer'
 import { currentRoute, navigate, withParams } from '../../lib/router'
@@ -62,7 +65,7 @@ export function ProvidersSection({ onToast, initial }: { onToast?: (msg: string)
   if (!ov)
     return (
       <p className={error ? 'rk-t' : 'rk-fhint'} data-tone={error ? 'err' : undefined} style={{ margin: 0 }}>
-        {error || 'Loading the providers…'}
+        {error || <Loading />}
       </p>
     )
   return (
@@ -109,7 +112,8 @@ export function ProvidersSection({ onToast, initial }: { onToast?: (msg: string)
  */
 export function ClassifierChoice({ ov, onChange, onError, onToast }: { ov: AIOverview; onChange: (o: AIOverview) => void; onError: (e: string) => void; onToast?: (msg: string) => void }) {
   const [busy, setBusy] = useState(false)
-  const choices = ov.providers.filter((p) => p.kind === 'openai' && p.id !== 'default')
+  // What the server takes (checkClassifier): an OpenAI-compatible provider with a default model, on a server that takes vLLM's constrained choice (web-api-cut-7).
+  const choices = ov.providers.filter((p) => p.kind === 'openai' && p.id !== 'default' && !!p.model && !strictAPI(endpointOf(p)))
   const set = async (id: string) => {
     setBusy(true)
     onError('')
@@ -129,7 +133,12 @@ export function ClassifierChoice({ ov, onChange, onError, onToast }: { ov: AIOve
         <Select
           label="Auto’s classifier"
           value={ov.classifier || ''}
-          options={[['', 'Off'], ...choices.map((p) => [p.id, `${p.name}${p.model ? ` · ${p.model}` : ''}`] as [string, string])]}
+          options={[
+            ['', 'Off'],
+            // The provider saved stays an option when it is no longer one to choose (its kind changed, or it is gone), so that the select shows it and Off can be chosen (web-api#4).
+            ...(ov.classifier && !choices.some((p) => p.id === ov.classifier) ? [[ov.classifier, `${ov.providers.find((p) => p.id === ov.classifier)?.name ?? ov.classifier} (not used)`] as [string, string]] : []),
+            ...choices.map((p) => [p.id, `${p.name}${p.model ? ` · ${p.model}` : ''}`] as [string, string]),
+          ]}
           onChange={(v) => void set(v)}
           disabled={busy}
           testId="classifier-provider"
@@ -142,7 +151,7 @@ export function ClassifierChoice({ ov, onChange, onError, onToast }: { ov: AIOve
       </span>
       {ov.classifierOff && (
         <span className="rk-t" data-tone="warn" style={{ fontSize: 12.5 }} data-testid="classifier-off">
-          Not used now: {ov.classifierOff}.
+          Not used now: {ov.classifierOff.replace(/\.$/, '')}.
         </span>
       )}
     </div>
@@ -378,7 +387,7 @@ export function providerFromForm(f: FormState): AIProvider {
   // A9: the models it offers, once a SuperAdmin chose them.
   if (f.offeredChosen) {
     out.offeredChosen = true
-    out.offered = (f.offered ?? []).map((o) => (o.tier ? { model: o.model, tier: o.tier } : { model: o.model }))
+    out.offered = (f.offered ?? []).map((o) => ({ model: o.model, ...(o.tier ? { tier: o.tier } : {}), ...(o.contextWindow ? { contextWindow: o.contextWindow } : {}) }))
   }
   return out
 }
@@ -417,9 +426,16 @@ function ProviderDrawer({ seed, ov, onClose, onSaved }: { seed: ProviderView | n
   const [startKey] = useState(formKey)
   useUnsaved(formKey !== startKey, 'the provider drawer')
   const tested = test?.r?.ok && test.form === formKey
-  // A9: the models it offers, from the endpoint's list the default model's field fetched.
+  // A9: the models it offers, from the endpoint's list the default model's field fetched; another kind, endpoint or region drops it (web-components#4).
   const [listed, setListed] = useState<ListedModel[] | null>(null)
-  const offered = f.offeredChosen ? (f.offered ?? []) : offeredStart(seed, f.kind, listed)
+  const listFrom = `${f.kind} ${f.endpoint ?? ''} ${f.region ?? ''}`
+  const [listedFrom, setListedFrom] = useState(listFrom)
+  if (listedFrom !== listFrom) {
+    setListedFrom(listFrom)
+    setListed(null)
+  }
+  // None chosen: what the server offers for the kind in the form, the saved provider's own only while its kind is unchanged (web-api-sweep-2).
+  const offered = f.offeredChosen ? (f.offered ?? []) : offeredStart((seed?.kind || 'anthropic') === f.kind ? seed : null, f.kind, listed)
   const runTest = async () => {
     setTest({ busy: true })
     try {
@@ -535,7 +551,8 @@ function ProviderDrawer({ seed, ov, onClose, onSaved }: { seed: ProviderView | n
             onChange={(id) => {
               const next = PRESETS.find((x) => x.id === id)!
               setPreset(id)
-              setF({ id: f.id, name: f.name, headersText: '', ...next.p, kind: next.p.kind, model: next.models[0] ?? f.model, priceIn: f.priceIn, priceOut: f.priceOut })
+              // The offered models chosen stay chosen, shown as they will be saved (web-components#2): those the new endpoint does not list say so once it lists.
+              setF({ id: f.id, name: f.name, headersText: '', ...next.p, kind: next.p.kind, model: next.models[0] ?? f.model, priceIn: f.priceIn, priceOut: f.priceOut, offered: f.offered, offeredChosen: f.offeredChosen })
             }}
             testId="provider-kind"
             width="100%"
@@ -632,7 +649,7 @@ function ProviderDrawer({ seed, ov, onClose, onSaved }: { seed: ProviderView | n
           onChange={(model, listed) => set({ model: model || undefined, ...(listed?.contextWindow ? { contextWindow: listed.contextWindow } : {}) })}
           load={() => fetchModelsFor(providerFromForm(f), seed?.id)}
           auto={!!seed}
-          from={`${f.kind} ${f.endpoint ?? ''} ${f.region ?? ''}`}
+          from={listFrom}
           suggestions={models}
           onList={setListed}
           testId="provider-model"

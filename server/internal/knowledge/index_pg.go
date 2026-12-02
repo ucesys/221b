@@ -1,6 +1,7 @@
 package knowledge
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -39,6 +41,41 @@ type PGIndex struct {
 	syncMu sync.Mutex
 	// feat is what extensions the database has (KN-54).
 	feat featureCache
+	// tries are the attempts at the indexes made beside the tables.
+	tries indexTries
+	// pages is how many approved pages it holds, as last counted
+	// (pagesFresh), for the search to know it lacks some (knowledge#4).
+	pagesMu sync.Mutex
+	pagesAt time.Time
+	pagesN  int
+}
+
+// pagesFresh is how long a count of the index's pages stands.
+const pagesFresh = 10 * time.Second
+
+// pages is how many approved pages the index holds, counted at most every
+// pagesFresh.
+func (x *PGIndex) pages(ctx context.Context) (int, error) {
+	x.pagesMu.Lock()
+	defer x.pagesMu.Unlock()
+	if !x.pagesAt.IsZero() && time.Since(x.pagesAt) < pagesFresh {
+		return x.pagesN, nil
+	}
+	n := 0
+	if err := x.d.Do(ctx, func(q db.Querier) error {
+		return q.QueryRow(ctx, "SELECT count(*) FROM knowledge_documents WHERE kind = 'page'").Scan(&n)
+	}); err != nil {
+		return 0, err
+	}
+	x.pagesAt, x.pagesN = time.Now(), n
+	return n, nil
+}
+
+// forgetPages has the next search count the pages again.
+func (x *PGIndex) forgetPages() {
+	x.pagesMu.Lock()
+	x.pagesAt = time.Time{}
+	x.pagesMu.Unlock()
 }
 
 // NewPGIndex keeps the index in d.
@@ -57,6 +94,14 @@ type indexDoc struct {
 	reviewed                                                            bool
 	passages                                                            []string
 	hash                                                                string
+	// raw is an excerpt's file, which its hash is of with its tags: one
+	// whose tags alone changed is tagged again in place (knowledge-cut-5).
+	raw string
+}
+
+// tagHash is an excerpt's hash with the tags given.
+func (d indexDoc) tagHash(product, version string) string {
+	return hashOf([]byte(d.raw + "\x00" + product + "\x00" + version))
 }
 
 // docsOf are the documents of a copy of the wiki: its approved pages (a
@@ -81,15 +126,27 @@ func docsOf(files map[string]File, m *Manifest, sources map[string]Source) []ind
 			if json.Unmarshal(f.Body, &e) != nil || len(e.Chunks) == 0 || e.Source == "" {
 				continue
 			}
+			// Not yet read since its source was added again (check-17).
+			if st := m.Items[e.Key]; st != nil && sources[e.Source].former(st.LastSeen) {
+				continue
+			}
 			d := indexDoc{path: f.Path, kind: "excerpt", source: e.Source, itemKey: e.Key, title: e.Title, heading: e.Heading, version: e.Version, url: e.URL, date: e.Date, passages: e.Chunks}
 			// Its tags (KN-56): a change of its source's settings indexes
 			// it again.
 			d.product, d.productVersion = tagsOf(e, sources[e.Source])
-			d.hash = hashOf([]byte(string(f.Body) + "\x00" + d.product + "\x00" + d.productVersion))
+			d.raw = string(f.Body)
+			d.hash = d.tagHash(d.product, d.productVersion)
 			out = append(out, d)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].path < out[j].path })
+	// The pages first: a pass stopped half way has written them, which
+	// the search answers before any excerpt (db-out-2).
+	sort.Slice(out, func(i, j int) bool {
+		if pi, pj := out[i].kind == "page", out[j].kind == "page"; pi != pj {
+			return pi
+		}
+		return out[i].path < out[j].path
+	})
 	return out
 }
 
@@ -102,6 +159,12 @@ type IndexSync struct {
 	Written, Deleted, Kept int
 	// Skipped are the excerpts of a source the settings no longer hold.
 	Skipped int
+	// Failed are the documents the database refused, left as they were
+	// and logged: the next Sync tries them again (knowledge#2).
+	Failed int
+	// Retagged are the documents whose tags alone changed, tagged again
+	// in place (knowledge-cut-5).
+	Retagged int
 }
 
 // Sync makes the index hold the documents given, and only them. sources
@@ -109,16 +172,19 @@ type IndexSync struct {
 func (x *PGIndex) Sync(ctx context.Context, docs []indexDoc, sources map[string]bool) (IndexSync, error) {
 	x.syncMu.Lock()
 	defer x.syncMu.Unlock()
+	defer x.forgetPages()
 	var res IndexSync
-	have := map[string]string{}
+	type row struct{ hash, product, version string }
+	have := map[string]row{}
 	rows := map[string]bool{}
 	err := x.d.Do(ctx, func(q db.Querier) error {
-		r, err := q.Query(ctx, "SELECT path, content_hash FROM knowledge_documents")
+		r, err := q.Query(ctx, "SELECT path, content_hash, product, product_version FROM knowledge_documents")
 		if err != nil {
 			return err
 		}
-		var p, h string
-		if _, err := pgx.ForEachRow(r, []any{&p, &h}, func() error { have[p] = h; return nil }); err != nil {
+		var p string
+		var h row
+		if _, err := pgx.ForEachRow(r, []any{&p, &h.hash, &h.product, &h.version}, func() error { have[p] = h; return nil }); err != nil {
 			return err
 		}
 		r, err = q.Query(ctx, "SELECT knowledge_source_id FROM knowledge_sources")
@@ -132,18 +198,37 @@ func (x *PGIndex) Sync(ctx context.Context, docs []indexDoc, sources map[string]
 		return res, err
 	}
 	want := map[string]bool{}
-	var write []indexDoc
+	var write, retag []indexDoc
 	for _, d := range docs {
 		if d.kind == "excerpt" && (!rows[d.source] || (sources != nil && !sources[d.source])) {
 			res.Skipped++
 			continue
 		}
 		want[d.path] = true
-		if have[d.path] == d.hash {
+		h, ok := have[d.path]
+		switch {
+		case ok && h.hash == d.hash:
 			res.Kept++
-			continue
+		case ok && d.kind == "excerpt" && d.raw != "" && h.hash == d.tagHash(h.product, h.version):
+			// Its tags alone changed: tagged again in place, its passages
+			// and their embeddings kept (knowledge-cut-5, db-cut-5).
+			retag = append(retag, d)
+		default:
+			write = append(write, d)
 		}
-		write = append(write, d)
+	}
+	if len(retag) > 0 {
+		if err := x.d.Tx(ctx, func(tx pgx.Tx) error {
+			b := &pgx.Batch{}
+			for _, d := range retag {
+				b.Queue("UPDATE knowledge_documents SET product = $2, product_version = $3, content_hash = $4, indexed_at = now() WHERE path = $1",
+					d.path, pgText(d.product), pgText(d.productVersion), d.hash)
+			}
+			return tx.SendBatch(ctx, b).Close()
+		}); err != nil {
+			return res, err
+		}
+		res.Retagged = len(retag)
 	}
 	var gone []string
 	for p := range have {
@@ -164,33 +249,69 @@ func (x *PGIndex) Sync(ctx context.Context, docs []indexDoc, sources map[string]
 		n := min(syncBatch, len(write))
 		part := write[:n]
 		write = write[n:]
-		if err := x.d.Tx(ctx, func(tx pgx.Tx) error {
-			b := &pgx.Batch{}
-			for _, d := range part {
-				id := db.NewID()
-				var src *string
-				if d.kind == "excerpt" {
-					s := d.source
-					src = &s
-				}
-				b.Queue("DELETE FROM knowledge_documents WHERE path = $1", d.path)
-				b.Queue(`INSERT INTO knowledge_documents (knowledge_document_id, path, kind, knowledge_source_id, item_key, title, heading, page_kind, item_version, url, dated_at,
-						product, product_version, is_reviewed, content_hash, indexed_at)
-					VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, now())`,
-					id, d.path, d.kind, src, d.itemKey, d.title, d.heading, d.pageKind, d.version, d.url, pgAtOrNone(d.date), d.product, d.productVersion, d.reviewed, d.hash)
-				for i, body := range d.passages {
-					b.Queue(`INSERT INTO knowledge_passages (knowledge_passage_id, knowledge_document_id, position, body, squashed, search)
-						VALUES ($1, $2, $3, $4, $5, setweight(to_tsvector('english', $6), 'A') || setweight(to_tsvector('english', $4), 'D'))`,
-						db.NewID(), id, i, body, squash(body), strings.TrimSpace(d.title+" "+d.heading))
-				}
-			}
-			return tx.SendBatch(ctx, b).Close()
-		}); err != nil {
+		err := x.write(ctx, part)
+		if err == nil {
+			res.Written += n
+			continue
+		}
+		if ctx.Err() != nil {
 			return res, err
 		}
-		res.Written += n
+		// One document the database refuses never stops the index
+		// (knowledge#2, db#2): the batch is written again a document at
+		// a time, and one refused is left as it was, logged, and tried
+		// again at the next Sync.
+		for _, d := range part {
+			if err := x.write(ctx, []indexDoc{d}); err != nil {
+				if ctx.Err() != nil {
+					return res, err
+				}
+				x.log.Warn("a document of the knowledge index could not be written; the others are", "path", d.path, "err", err)
+				res.Failed++
+				continue
+			}
+			res.Written++
+		}
 	}
 	return res, nil
+}
+
+// write writes documents in one transaction, each in place of the one of
+// its path.
+func (x *PGIndex) write(ctx context.Context, docs []indexDoc) error {
+	return x.d.Tx(ctx, func(tx pgx.Tx) error {
+		b := &pgx.Batch{}
+		for _, d := range docs {
+			id := db.NewID()
+			var src *string
+			if d.kind == "excerpt" {
+				s := d.source
+				src = &s
+			}
+			title, heading := pgText(d.title), pgText(d.heading)
+			b.Queue("DELETE FROM knowledge_documents WHERE path = $1", d.path)
+			b.Queue(`INSERT INTO knowledge_documents (knowledge_document_id, path, kind, knowledge_source_id, item_key, title, heading, page_kind, item_version, url, dated_at,
+					product, product_version, is_reviewed, content_hash, indexed_at)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, now())`,
+				id, d.path, d.kind, src, pgText(d.itemKey), title, heading, pgText(d.pageKind), pgText(d.version), pgText(d.url), pgAtOrNone(d.date), pgText(d.product), pgText(d.productVersion), d.reviewed, d.hash)
+			for i, body := range d.passages {
+				body = pgText(body)
+				b.Queue(`INSERT INTO knowledge_passages (knowledge_passage_id, knowledge_document_id, position, body, squashed, search)
+					VALUES ($1, $2, $3, $4, $5, setweight(to_tsvector('english', $6), 'A') || setweight(to_tsvector('english', $4), 'D'))`,
+					db.NewID(), id, i, body, squash(body), strings.TrimSpace(title+" "+heading))
+			}
+		}
+		return tx.SendBatch(ctx, b).Close()
+	})
+}
+
+// pgText is a text as PostgreSQL's text takes it: without NUL, which it
+// refuses (SQLSTATE 22021), and valid UTF-8 (knowledge#2, db#2).
+func pgText(s string) string {
+	if strings.IndexByte(s, 0) < 0 && utf8.ValidString(s) {
+		return s
+	}
+	return strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "\uFFFD")
 }
 
 // squash is a text's letters and digits alone, in lower case.
@@ -221,9 +342,10 @@ type IndexQuery struct {
 	// Modes are the ways of searching (KN-54): ModeKeyword, ModeFuzzy,
 	// ModeSemantic; none is all three.
 	Modes []string
-	// Vector is the query's embedding by Model, for semantic search.
+	// Vector is the query's embedding, for semantic search, and By the
+	// model and the provider that made it.
 	Vector []float32
-	Model  string
+	By     EmbeddingSettings
 	// Follow are the sources kept to the versions in Minors (KN-56): a
 	// passage of theirs of another version is left out; none of a version
 	// is kept.
@@ -302,6 +424,10 @@ func (x *PGIndex) keyword(ctx context.Context, q IndexQuery) ([]string, error) {
 	return out, err
 }
 
+// optionalTimeout bounds the fuzzy and the semantic ranking each, within
+// the search's searchTimeout (knowledge#14).
+const optionalTimeout = 3 * time.Second
+
 // rrfK is reciprocal rank fusion's constant: a passage's score from one
 // ranking is 1/(rrfK + its rank).
 const rrfK = 60
@@ -326,19 +452,32 @@ func (x *PGIndex) Search(ctx context.Context, q IndexQuery) ([]indexHit, error) 
 		fuse(ranked)
 	}
 	f := x.features(ctx)
-	if q.mode(ModeFuzzy) {
-		ranked, err := x.fuzzy(ctx, q, f)
+	// The fuzzy and semantic rankings are optional (knowledge#14, db#6):
+	// each has a time of its own within the search's, and one that fails
+	// or runs out of it is left out, logged, and what the others ranked
+	// answers. Only when nothing ranked does the search fail.
+	var failed error
+	ranked := q.mode(ModeKeyword)
+	optional := func(name string, rank func(context.Context) ([]string, error)) {
+		octx, cancel := context.WithTimeout(ctx, optionalTimeout)
+		defer cancel()
+		list, err := rank(octx)
 		if err != nil {
-			return nil, err
+			x.log.Warn("a ranking of the knowledge search failed; the others answer", "ranking", name, "err", err)
+			failed = cmp.Or(failed, err)
+			return
 		}
-		fuse(ranked)
+		ranked = true
+		fuse(list)
+	}
+	if q.mode(ModeFuzzy) {
+		optional(ModeFuzzy, func(c context.Context) ([]string, error) { return x.fuzzy(c, q, f) })
 	}
 	if q.mode(ModeSemantic) && f.vector {
-		ranked, err := x.semantic(ctx, q)
-		if err != nil {
-			return nil, err
-		}
-		fuse(ranked)
+		optional(ModeSemantic, func(c context.Context) ([]string, error) { return x.semantic(c, q) })
+	}
+	if !ranked && failed != nil {
+		return nil, failed
 	}
 	return x.hits(ctx, score, q.Limit, q.Weight)
 }

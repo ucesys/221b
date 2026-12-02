@@ -1,10 +1,10 @@
 // The Nodes tab, as P1-13 to P1-17 describe it.
 import { readFileSync } from 'node:fs'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { expect, test } from './test'
 import { NODE_COLUMNS, nodeTerms } from '../src/columns/nodes'
-import { compareNatural, fCores, fMem, pct } from '../src/lib/format'
-import { free, toneRank } from '../src/lib/nodes'
+import { compareNatural, fMem, fVCPU, pct } from '../src/lib/format'
+import { NODE_NAME_MAX, fGB, free, nodeNameWidth, toneRank } from '../src/lib/nodes'
 import { defaultHidden, exportTable, matchesQuery, queryWords, visibleColumns } from '../src/lib/table'
 import { inKind, kubectl, kubectlYAML, nodeRows, snapshot, stableYAML } from './cluster'
 import { readSheet } from './xlsx'
@@ -48,12 +48,15 @@ test('shows the role, allocatable and free resources of every node', async ({ pa
     const cells = page.locator(`[data-node="${r.name}"] > span`)
     await expect(cells.nth(1)).toHaveText(r.role === 'control-plane' ? 'master' : 'worker')
     // Name, role, status, then the resources (Problems left the table at the Phase 10.1 review).
-    await expect(cells.nth(3)).toContainText(fCores(r.cpu.requested))
-    await expect(cells.nth(4)).toHaveText(fCores(r.cpu.allocatable))
-    await expect(cells.nth(5)).toHaveText(fCores(free(r.cpu)))
-    await expect(cells.nth(6)).toContainText(fMem(r.memory.requested))
-    await expect(cells.nth(7)).toHaveText(fMem(r.memory.allocatable))
-    await expect(cells.nth(8)).toHaveText(fMem(free(r.memory)))
+    // The amounts are in vCPU and GB, as the headings say, the requested ones with their bar and their percentage in its tooltip (owner-26, owner-42).
+    await expect(cells.nth(3)).toHaveText(fVCPU(r.cpu.requested))
+    expect(await cells.nth(3).locator('.rk-meter').getAttribute('title')).toContain(`vCPU requested ${fVCPU(r.cpu.requested)} of ${fVCPU(r.cpu.allocatable, { unit: true })} (`)
+    await expect(cells.nth(4)).toHaveText(fVCPU(r.cpu.allocatable))
+    await expect(cells.nth(5)).toHaveText(fVCPU(free(r.cpu)))
+    await expect(cells.nth(6)).toHaveText(fGB(r.memory.requested))
+    expect(await cells.nth(6).locator('.rk-meter').getAttribute('title')).toContain(`Memory requested ${fGB(r.memory.requested)} of ${fGB(r.memory.allocatable)} GB (`)
+    await expect(cells.nth(7)).toHaveText(fGB(r.memory.allocatable))
+    await expect(cells.nth(8)).toHaveText(fGB(free(r.memory)))
     // Pods come and go on a real cluster: the figure is the one the server has now.
     await expect
       .poll(async () => {
@@ -193,6 +196,221 @@ test('narrows the nodes by label and taint, and keeps that in the link (P2-09)',
   await expect(page.locator('[data-node]')).toHaveCount(rows.length)
 })
 
+/** A menu inside the window, 16 px from its sides, the page not scrolling sideways (owner-13). */
+async function insideWindow(page: Page, menu: Locator) {
+  await expect(menu).toBeVisible()
+  const box = (await menu.boundingBox())!
+  const vw = await page.evaluate(() => document.documentElement.clientWidth)
+  expect(box.x).toBeGreaterThanOrEqual(15.5)
+  expect(box.x + box.width).toBeLessThanOrEqual(vw - 15.5)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
+  return { box, vw }
+}
+
+for (const width of [1280, 390]) {
+  test.describe(`${width} px wide`, () => {
+    test.use({ viewport: { width, height: 844 } })
+
+    test(`the label-and-taint menu stays inside the window (owner-13)`, async ({ page }) => {
+      const button = page.getByRole('button', { name: /^Select nodes by label and taint/ })
+      // The button last in the toolbar, at its right, where a menu from its left edge, 640 px wide (or the window less 32 px), would leave the window.
+      await button.evaluate((el) => {
+        const picker = el.closest('.rk-dd')!.parentElement as HTMLElement
+        picker.style.order = '99'
+        picker.style.marginLeft = 'auto'
+      })
+      const b = (await button.boundingBox())!
+      expect(b.x + Math.min(640, width - 32)).toBeGreaterThan(width - 16)
+      await button.click()
+      const { box, vw } = await insideWindow(page, page.getByRole('group', { name: 'Select nodes by label and taint' }))
+      if (width === 1280) expect(box.width).toBeGreaterThanOrEqual(640)
+      // On a phone it spans the window less the gutters.
+      else expect(Math.abs(box.width - (vw - 32))).toBeLessThan(1)
+      // The chips still work in it, and Done closes it.
+      await page.getByRole('button', { name: 'Done', exact: true }).click()
+      await expect(page.getByRole('group', { name: 'Select nodes by label and taint' })).toHaveCount(0)
+    })
+
+    if (width === 1280)
+      test('vCPU and Memory (GB) head Requested, Allocatable and Free (owner-22, owner-26, owner-42)', async ({ page }) => {
+        await expect(page.locator('[data-node]').first()).toBeVisible()
+        await expect(page.locator('.rk-ghg .rk-thl')).toHaveText(['vCPU', 'Memory (GB)'])
+        for (const [col, text, name] of [
+          ['cpu', 'Requested', 'vCPU requested'],
+          ['cpuAlloc', 'Allocatable', 'vCPU allocatable'],
+          ['cpuFree', 'Free', 'vCPU free'],
+          ['memory', 'Requested', 'Memory requested (GB)'],
+          ['memAlloc', 'Allocatable', 'Memory allocatable (GB)'],
+          ['memFree', 'Free', 'Memory free (GB)'],
+        ]) {
+          const head = page.locator(`.rk-gh [data-col="${col}"]`)
+          await expect(head).toHaveText(text!)
+          await expect(head).toHaveAttribute('aria-label', new RegExp(`^${name!.replace(/[()]/g, '\\$&')}: `))
+        }
+      })
+  })
+}
+
+// owner-22, owner-26 to owner-28: the default columns at a laptop's width and two wider ones, in both densities.
+for (const width of [1280, 1600, 1920]) {
+  test.describe(`${width} px wide`, () => {
+    test.use({ viewport: { width, height: 844 } })
+
+    test('the default columns fit without a sideways scroll, nothing cut, and Node is no wider than its names need', async ({ page }) => {
+      await expect(page.locator('[data-node]').first()).toBeVisible()
+      const names = await shownNames(page)
+      for (const density of ['comfortable', 'compact']) {
+        await page.evaluate((d) => {
+          document.querySelector('.rk')!.setAttribute('data-density', d)
+          // Headless Chromium and Firefox hide the 11 px scrollbars that WebKit shows here, and Chrome and Edge
+          // show on Windows: where the pane has none, it is given its width, so every browser tells.
+          const pane = document.querySelector('main[aria-label="Nodes"]') as HTMLElement
+          pane.style.paddingRight = `${Math.max(0, 11 - (pane.offsetWidth - pane.clientWidth))}px`
+        }, density)
+        // Sorted by each column in turn: a heading must fit with its arrow too. The density changes no width, so once.
+        for (const sorted of density === 'compact' ? ['memory'] : ['cpu', 'cpuAlloc', 'cpuFree', 'memory', 'memAlloc', 'memFree', 'pods', 'reserved', 'age', 'role', 'status']) {
+          await page.locator(`.rk-gh [data-col="${sorted}"]`).click()
+          const fits = await page.evaluate(() => {
+            const card = document.querySelector('[aria-label="Node list"] .rk-card') as HTMLElement
+            // A heading or a cell cut with an ellipsis is wider inside than out; the name and Reserved may be.
+            const cut = [...card.querySelectorAll<HTMLElement>('.rk-ghg .rk-thl, .rk-gh .rk-th, [data-node] > span')]
+              .filter((el) => el.scrollWidth > el.clientWidth + 0.5)
+              .map((el) => el.dataset.col ?? (el.parentElement!.className === 'rk-ghg' ? el.textContent! : String([...el.parentElement!.children].indexOf(el))))
+              .filter((c) => !['0', 'name', '10'].includes(c))
+            return { scroll: card.scrollWidth, width: card.clientWidth, cut: [...new Set(cut)] }
+          })
+          expect(fits.scroll, `${density}, sorted by ${sorted}`).toBe(fits.width)
+          expect(fits.cut, `${density}, sorted by ${sorted}`).toEqual([])
+        }
+        // Node takes none of a wider window's spare width, whatever the window: no more than its longest name needs.
+        const node = await page.evaluate(() => {
+          const cells = [...document.querySelectorAll<HTMLElement>('[data-node] > span:first-child')]
+          const heads = [...document.querySelectorAll<HTMLElement>('.rk-gh .rk-thc')].map((h) => h.getBoundingClientRect())
+          const card = document.querySelector('[aria-label="Node list"] .rk-card') as HTMLElement
+          return {
+            widths: [...new Set(cells.map((c) => Math.round(c.getBoundingClientRect().width)))],
+            cutNames: cells
+              .map((c) => c.querySelector('.rk-pname') as HTMLElement)
+              .filter((n) => n.scrollWidth > n.clientWidth + 0.5)
+              .map((n) => n.getAttribute('title')!),
+            titles: cells.map((c) => c.querySelector('.rk-pname')!.getAttribute('title')),
+            spare: Math.abs(heads.at(-1)!.right - (card.getBoundingClientRect().left + card.clientLeft + card.clientWidth)),
+          }
+        })
+        expect(node.widths, density).toHaveLength(1)
+        expect(node.widths[0]!).toBeGreaterThanOrEqual(128)
+        expect(node.widths[0]!).toBeLessThanOrEqual(nodeNameWidth(names.map((name) => ({ name }))))
+        expect([...node.titles].sort()).toEqual([...names].sort())
+        // The other columns take the spare width: none is left at the right.
+        expect(node.spare).toBeLessThan(1)
+        if (width > 1280) {
+          expect(node.widths[0]!).toBe(nodeNameWidth(names.map((name) => ({ name }))))
+          // Only a name the column at its widest is too narrow for, as kind's
+          // 221b-e2e-control-plane, may be cut; its title has it whole.
+          expect(
+            node.cutNames.filter((name) => nodeNameWidth([{ name }]) < NODE_NAME_MAX),
+            `${density}: names cut`,
+          ).toEqual([])
+        }
+      }
+    })
+  })
+}
+
+/** What the Nodes table shows of its columns, in px from the left of the page (owner-43). */
+async function columnContents(page: Page) {
+  return page.evaluate(() => {
+    const box = (n: Node) => {
+      const r = document.createRange()
+      r.selectNodeContents(n)
+      const b = r.getBoundingClientRect()
+      return { left: b.left, right: b.right }
+    }
+    const heads = [...document.querySelectorAll<HTMLElement>('.rk-gh .rk-th')]
+    const rows = [...document.querySelectorAll<HTMLElement>('[data-node]')]
+    const cols = heads.map((h, i) => {
+      // The heading's text alone: the arrow's place beside it is empty until the column is sorted.
+      const head = box(h.firstChild!)
+      const cells = rows.map((r) => r.children[i] as HTMLElement).filter((c) => c.scrollWidth <= c.clientWidth)
+      const at = cells.map((c) => box(c))
+      const numbers = cells.map((c) => c.querySelector('.rk-meter > .rk-num') ?? c.querySelector('.rk-num') ?? c).map((n) => box(n).right)
+      return { id: h.dataset.col!, left: Math.min(head.left, ...at.map((b) => b.left)), right: Math.max(head.right, ...at.map((b) => b.right)), head: head.right, numbers: Math.max(...numbers) }
+    })
+    const lines = [...document.querySelectorAll<HTMLElement>('.rk-ghg .rk-thl')].map((g) => {
+      const b = g.getBoundingClientRect()
+      return { text: g.textContent!, shown: g.innerText, left: b.left, right: b.right, cut: g.scrollWidth > g.clientWidth + 0.5 }
+    })
+    const card = document.querySelector('[aria-label="Node list"] .rk-card') as HTMLElement
+    return { cols, lines, scroll: card.scrollWidth - card.clientWidth }
+  })
+}
+
+const GROUP_COLS: Record<string, string[]> = { vCPU: ['cpu', 'cpuAlloc', 'cpuFree'], 'Memory (GB)': ['memory', 'memAlloc', 'memFree'] }
+
+// owner-43: each group's columns together, and the groups clearly apart.
+for (const width of [1280, 1600, 1920]) {
+  test.describe(`${width} px wide`, () => {
+    test.use({ viewport: { width, height: 844 } })
+
+    test('the vCPU and Memory groups stand apart, their columns together and their numbers under the headings (owner-43)', async ({ page }) => {
+      await expect(page.locator('[data-node]').first()).toBeVisible()
+      for (const density of ['comfortable', 'compact']) {
+        await page.evaluate((d) => {
+          document.querySelector('.rk')!.setAttribute('data-density', d)
+          // As above: every browser gets an 11 px scrollbar.
+          const pane = document.querySelector('main[aria-label="Nodes"]') as HTMLElement
+          pane.style.paddingRight = `${Math.max(0, 11 - (pane.offsetWidth - pane.clientWidth))}px`
+        }, density)
+        for (const sorted of density === 'compact' ? ['cpuFree'] : ['cpu', 'cpuAlloc', 'cpuFree', 'memory', 'memAlloc', 'memFree', 'pods']) {
+          await page.locator(`.rk-gh [data-col="${sorted}"]`).click()
+          const { cols, lines, scroll } = await columnContents(page)
+          const what = `${density}, sorted by ${sorted}`
+          expect(scroll, what).toBe(0)
+          const groupOf = (id: string) => Object.entries(GROUP_COLS).find(([, ids]) => ids.includes(id))?.[0]
+          const inside: number[] = []
+          const around: number[] = []
+          for (let i = 1; i < cols.length; i++) {
+            const [a, b] = [groupOf(cols[i - 1]!.id), groupOf(cols[i]!.id)]
+            if (!a && !b) continue
+            ;(a === b ? inside : around).push(cols[i]!.left - cols[i - 1]!.right)
+          }
+          expect([inside.length, around.length], what).toEqual([4, 3])
+          // At 1280 px with room to spare for nothing; from 1600 px the gaps take most of the spare width.
+          expect(Math.min(...around), what).toBeGreaterThanOrEqual(Math.max(...inside) + 8)
+          if (width > 1280) expect(Math.min(...around), what).toBeGreaterThanOrEqual(2.5 * Math.max(...inside))
+          // Numbers end where their heading's text does, and a group's line starts and ends with its columns.
+          for (const c of cols.filter((x) => groupOf(x.id))) expect(Math.abs(c.head - c.numbers), `${what}: ${c.id}`).toBeLessThanOrEqual(1)
+          for (const l of lines) {
+            const own = cols.filter((c) => groupOf(c.id) === l.text)
+            expect(Math.abs(l.left - own[0]!.left), `${what}: ${l.text}'s line starts`).toBeLessThanOrEqual(1)
+            expect(Math.abs(l.right - own.at(-1)!.right), `${what}: ${l.text}'s line ends`).toBeLessThanOrEqual(1)
+          }
+          // Shown in capitals, but vCPU as it is written.
+          expect(lines.map((l) => l.shown)).toEqual(['vCPU', 'MEMORY (GB)'])
+        }
+      }
+
+      // With one column of each group: the gaps stay, and the heading fits.
+      await page.getByRole('button', { name: /^Columns/ }).click()
+      for (const name of ['vCPU: Requested', 'vCPU: Allocatable', 'Memory: Requested', 'Memory: Allocatable']) await page.getByRole('checkbox', { name }).uncheck()
+      await page.keyboard.press('Escape')
+      await expect(page.locator('.rk-gh [data-col="cpu"]')).toHaveCount(0)
+      const one = await columnContents(page)
+      expect(one.scroll).toBe(0)
+      expect(one.lines.map((l) => [l.text, l.cut])).toEqual([
+        ['vCPU', false],
+        ['Memory (GB)', false],
+      ])
+      const i = one.cols.findIndex((c) => c.id === 'cpuFree')
+      expect(one.cols.slice(i, i + 2).map((c) => c.id)).toEqual(['cpuFree', 'memFree'])
+      for (const l of one.lines) expect(l.right - Math.max(...one.cols.filter((c) => GROUP_COLS[l.text]!.includes(c.id)).map((c) => c.right))).toBeLessThanOrEqual(1)
+      expect(one.lines[1]!.left - one.lines[0]!.right).toBeGreaterThanOrEqual(29)
+      expect(one.lines[0]!.left - one.cols[i - 1]!.right).toBeGreaterThanOrEqual(29)
+      expect(one.cols[i + 2]!.left - one.lines[1]!.right).toBeGreaterThanOrEqual(29)
+    })
+  })
+}
+
 test('hides taints, zone, labels and kubelet until picked, and remembers the choice', async ({ page }) => {
   for (const col of DEFAULT_HIDDEN) await expect(page.locator(`.rk-gh [data-col="${col}"]`)).toHaveCount(0)
   const menuButton = page.getByRole('button', { name: /^Columns/ })
@@ -297,7 +515,7 @@ test('exports what is on screen as CSV, with the columns shown', async ({ page }
   expect(text.startsWith('\uFEFF')).toBe(true)
   const lines = text.slice(1).split('\r\n').filter(Boolean)
   expect(lines[0]).toBe(
-    'Node,Role,Status,CPU requested (cores),CPU requested %,CPU in use (cores),CPU allocatable (cores),CPU free (cores),Memory requested (GiB),Memory requested %,Memory in use (GiB),Memory allocatable (GiB),Memory free (GiB),Pods,Pod capacity,CPU reserved (cores),Memory reserved (GiB),Zone,Joined',
+    'Node,Role,Status,vCPU requested,vCPU requested %,vCPU in use,vCPU allocatable,vCPU free,Memory requested (GB),Memory requested %,Memory in use (GB),Memory allocatable (GB),Memory free (GB),Pods,Pod capacity,vCPU reserved,Memory reserved (GB),Zone,Joined',
   )
   expect(lines.length - 1).toBe(names.length)
   expect(lines.slice(1).map((l) => l.split(',')[0])).toEqual(names)
@@ -318,7 +536,7 @@ test('opens node details with Enter and closes them with Escape', async ({ page,
 
   // Status first, then taints and labels, the resources, then the system (the Actions section went on October 30, 2026: the Tools menu has cordon and drain).
   // Facts and Variables come once the console has answered for them.
-  await expect.poll(async () => (await panel.locator('h3').allTextContents()).filter((h) => h !== 'Problems')).toEqual(['Status', 'CPU', 'Memory', 'Pods', 'Taints', 'Labels', 'System', 'Facts', 'Variables'])
+  await expect.poll(async () => (await panel.locator('h3').allTextContents()).filter((h) => h !== 'Problems')).toEqual(['Status', 'vCPU', 'Memory', 'Pods', 'Taints', 'Labels', 'System', 'Facts', 'Variables'])
   await expect(panel.getByTestId('node-status')).toContainText(target.status)
   await expect(panel.getByTestId('node-status')).toContainText('worker')
   await expect(panel.getByRole('region', { name: 'Taints' })).toBeVisible()
@@ -328,9 +546,9 @@ test('opens node details with Enter and closes them with Escape', async ({ page,
   await expect(panel.locator('dt', { hasText: /^Internal IP$/ }).locator('+ dd')).toHaveText(target.internalIP)
   await expect(panel).toContainText(target.kubelet)
   // Resources as plain sections, not tiles.
-  const cpu = panel.getByTestId('resource-cpu')
+  const cpu = panel.getByTestId('resource-vcpu')
   await expect(cpu.locator('dt')).toHaveText(['Total on the node', 'Reserved for the system', 'Reserved for Kubernetes', 'Allocatable', 'Requested', 'Free to schedule', 'In use', 'Limits'])
-  await expect(cpu.locator('dt', { hasText: 'Free to schedule' }).locator('+ dd')).toContainText(fCores(free(target.cpu)))
+  await expect(cpu.locator('dt', { hasText: 'Free to schedule' }).locator('+ dd')).toContainText(fVCPU(free(target.cpu)))
   await expect(panel.getByTestId('resource-memory').locator('dt', { hasText: 'Allocatable' }).locator('+ dd')).toContainText(fMem(target.memory.allocatable))
   await expect(panel.getByTestId('resource-pods').locator('dt', { hasText: 'Capacity' }).locator('+ dd')).toContainText(String(target.pods.capacity))
   await expect(panel.locator('.rk-card')).toHaveCount(0)
@@ -367,6 +585,36 @@ test('opens node details with Enter and closes them with Escape', async ({ page,
   await expect(page.locator('.rk-gh [data-col="cpuAlloc"]')).toBeVisible()
 })
 
+test('marks a node whose address is outside networkPolicy.nodeCIDRs, which keeps SSH from it (owner-1)', async ({ page, request }) => {
+  const target = nodeRows(await snapshot(request)).find((r) => r.role === 'worker')!
+  // The console is told the chart's list while SSH is on (SSH_NODE_CIDRS);
+  // the simulator's console has none, so the page is given one.
+  let cidrs = ['203.0.113.0/24']
+  await page.route(/\/api\/v1\/(clusters\/[^/]+\/)?toolbox(\?|$)/, async (route) => {
+    const res = await route.fetch()
+    const body = (await res.json()) as { ssh?: Record<string, unknown> }
+    expect(res.status(), JSON.stringify(body)).toBe(200)
+    expect(body.ssh?.enabled).toBe(true)
+    await route.fulfill({ response: res, json: { ...body, ssh: { ...body.ssh, nodeCIDRs: cidrs } } })
+  })
+  // A new page: what the old one read of the toolbox is not kept.
+  await page.reload()
+  await expect(page.getByTestId('cluster-state')).toHaveText('Connected')
+  await page.locator(`[data-node="${target.name}"]`).click()
+  const panel = page.getByTestId('node-panel')
+  await expect(panel.getByTestId('ssh-policy-note')).toHaveText(
+    `SSH blocked by the network policy: ${target.internalIP} is outside networkPolicy.nodeCIDRs. Add ${target.internalIP}/32 to it, or the node's subnet; the console opens no SSH connection outside that list.`,
+  )
+  // Inside the list, nothing is said.
+  cidrs = [`${target.internalIP}/32`]
+  const asked = page.waitForResponse(/\/api\/v1\/(clusters\/[^/]+\/)?toolbox(\?|$)/)
+  await page.reload()
+  await asked
+  await expect(panel.getByRole('heading', { level: 2 })).toHaveText(target.name)
+  await expect(panel.getByTestId('node-status')).toBeVisible()
+  await expect(panel.getByTestId('ssh-policy-note')).toHaveCount(0)
+})
+
 test('sends security headers', async ({ request }) => {
   const res = await request.get('/')
   const h = res.headers()
@@ -375,6 +623,23 @@ test('sends security headers', async ({ request }) => {
   expect(h['x-content-type-options']).toBe('nosniff')
   expect(h['x-frame-options']).toBe('DENY')
   expect(h['referrer-policy']).toBe('no-referrer')
+})
+
+test("sends the app's files compressed, and never a page (check-29)", async ({ page, request }) => {
+  const html = await (await request.get('/')).text()
+  const script = /<script type="module"[^>]* src="([^"]+)"/.exec(html)![1]!
+  const gz = await request.get(script, { headers: { 'Accept-Encoding': 'gzip' } })
+  expect(gz.headers()).toMatchObject({ 'content-encoding': 'gzip', 'content-type': 'text/javascript; charset=utf-8', vary: 'Accept-Encoding', 'cache-control': 'public, max-age=31536000, immutable' })
+  const plain = await request.get(script, { headers: { 'Accept-Encoding': 'identity' } })
+  expect(plain.headers()['content-encoding']).toBeUndefined()
+  expect(plain.headers()).toMatchObject({ 'content-type': 'text/javascript; charset=utf-8', vary: 'Accept-Encoding' })
+  expect(plain.headers().etag).not.toBe(gz.headers().etag)
+  expect((await plain.body()).equals(await gz.body())).toBe(true)
+  expect(Number(gz.headers()['content-length'])).toBeLessThan(Number(plain.headers()['content-length']) / 3)
+  expect((await request.get(gz.url() + '.gz')).status()).toBe(404)
+  for (const at of ['/', '/report']) expect((await request.get(at, { headers: { 'Accept-Encoding': 'gzip' } })).headers()['content-encoding'], at).toBeUndefined()
+  // The browser runs what it unpacked.
+  await expect(page.locator('[data-node]').first()).toBeVisible()
 })
 
 test.describe('on a phone', () => {
@@ -399,7 +664,7 @@ test.describe('on a phone', () => {
   })
 })
 
-test('the fleets beside the table filter it, and an administrator keeps them there (R2-02, R2-11)', async ({ page, request }) => {
+test('the fleets beside the table filter it, show their descriptions, and an administrator keeps them there (R2-02, R2-11, owner-9)', async ({ page, request }) => {
   const names = nodeRows(await snapshot(request))
     .map((r) => r.name)
     .sort(compareNatural)
@@ -422,17 +687,23 @@ test('the fleets beside the table filter it, and an administrator keeps them the
     await editor.getByTestId('fleet-save').click()
     await expect(editor).toContainText('key=value')
     await editor.getByTestId('fleet-deploy').fill('fleet=edge')
+    await editor.getByTestId('fleet-desc').fill('The one node at the edge')
     await editor.getByTestId('fleet-save').click()
     await expect(editor).toHaveCount(0)
-    await expect(aside).toContainText('deploys to fleet=edge')
+    // Under the name, the description; not the labels, nor the deploy label, which the editor keeps (owner-9).
+    await expect(aside.getByTestId('node-fleet-desc')).toHaveText('The one node at the edge')
+    await expect(aside).not.toContainText('deploys to')
     const saved = (await (await request.get('/api/v1/settings')).json()) as { fleets?: Record<string, { id: string; deploy?: string }[]> }
     expect(saved.fleets?.local?.find((f) => f.id === 'one')?.deploy).toBe('fleet=edge')
     // A new fleet from here.
     await aside.getByTestId('node-fleet-new').click()
     await page.getByTestId('fleet-editor').getByTestId('fleet-name').fill('Everything')
-    await page.getByTestId('fleet-editor').locator('[data-label^="kubernetes.io/os="]').first().click()
+    await page.getByTestId('fleet-editor').getByTestId('fleet-labels-input').fill('kubernetes.io/os=')
+    await page.getByTestId('fleet-editor').getByTestId('fleet-labels-suggestions').locator('[data-suggestion^="kubernetes.io/os="]').first().click()
     await page.getByTestId('fleet-editor').getByTestId('fleet-save').click()
     await expect(aside.getByTestId('node-fleet-count')).toHaveCount(2)
+    // A fleet without a description has no line under its name.
+    await expect(aside.getByTestId('node-fleet-desc')).toHaveCount(1)
   } finally {
     await put([])
   }
@@ -493,9 +764,9 @@ test("the Node heading picks every node in view, the bar collects their facts, a
   await expect(all).not.toBeChecked()
   await all.check()
   await expect(bar).toContainText(`Picked ${names.length} nodes`)
-  // Collect facts says how it went, whatever this console's Automation allows.
+  // Collect facts asks Watson and says so (owner-45), whatever this console's Automation allows.
   await bar.getByTestId('fleet-nodebar-facts').click()
-  await expect(page.locator('.rk-toast')).toContainText(/Collected facts from \d+ of \d+ nodes|Could not collect facts/, { timeout: 30_000 })
+  await expect(page.locator('.rk-toast')).toContainText(/the card is in Watson|Could not ask for the facts/, { timeout: 30_000 })
   await all.uncheck()
   await expect(bar).toHaveCount(0)
 

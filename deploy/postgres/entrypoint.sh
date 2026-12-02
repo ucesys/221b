@@ -93,9 +93,11 @@ postgresql:
   data_dir: '${PGDATA}'
   pgpass: /run/patroni/pgpass
   # The knowledge index's extensions in the console's database, on the
-  # primary (extensions.sh, KN-51).
+  # primary (extensions.sh, KN-51): whenever a member starts or restarts
+  # (patronictl restart) as the primary, or becomes it.
   callbacks:
     on_start: /usr/local/bin/extensions.sh
+    on_restart: /usr/local/bin/extensions.sh
     on_role_change: /usr/local/bin/extensions.sh
   parameters:
     # Where post-bootstrap.sh, PGHOST and kubectl exec psql look: Debian's

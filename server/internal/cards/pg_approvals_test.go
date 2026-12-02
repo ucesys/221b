@@ -80,15 +80,5 @@ func TestNotificationChannelsInTheDatabase(t *testing.T) {
 	if got, _ = roundTrip(t, b, NotifyKey, doc, v); !reflect.DeepEqual(got, doc) {
 		t.Fatalf("after a change: %+v", got)
 	}
-	// What the ConfigMap held is copied once.
-	cm := &kv.Memory{}
-	raw, _ := json.Marshal(NotifySettings{Channels: []Channel{{ID: "n1", Kind: "teams", Name: "Old"}}})
-	_, _ = cm.SaveKey(context.Background(), NotifyKey, raw, "")
-	other := NewNotifyPG(dbtest.Open(t))
-	if copied, err := other.Import(context.Background(), cm, "test"); err != nil || !copied {
-		t.Fatalf("copy: %v %v", copied, err)
-	}
-	if copied, err := other.Import(context.Background(), cm, "test"); err != nil || copied {
-		t.Fatalf("second copy: %v %v", copied, err)
-	}
+
 }

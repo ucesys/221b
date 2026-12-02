@@ -37,6 +37,30 @@ func TestRuleMatching(t *testing.T) {
 	}
 }
 
+// web-lib-cut-26: a rule limited to names allows no create of the
+// resource, whose name the API server does not know when it decides, and
+// no deletecollection; a create of a named object's subresource it does.
+func TestNamedRulesCoverNoCreate(t *testing.T) {
+	core := []string{""}
+	named := r(core, []string{"configmaps", "pods/exec"}, []string{"create", "deletecollection", "update"}, "app")
+	for name, c := range map[string]struct {
+		req  Request
+		want bool
+	}{
+		"create":           {Request{Verb: "create", Resource: "configmaps"}, false},
+		"deletecollection": {Request{Verb: "deletecollection", Resource: "configmaps"}, false},
+		"update":           {Request{Verb: "update", Resource: "configmaps"}, true},
+		"create pods/exec": {Request{Verb: "create", Resource: "pods", Subresource: "exec"}, true},
+	} {
+		if ok, _ := RuleCovers(named, c.req); ok != c.want {
+			t.Errorf("%s: covers %v, want %v", name, ok, c.want)
+		}
+	}
+	if level, _ := RolesCover([]rbacv1.PolicyRule{named}, Request{Verb: "create", Resource: "configmaps"}); level != "" {
+		t.Errorf("create configmaps: %q", level)
+	}
+}
+
 func TestPowers(t *testing.T) {
 	core := []string{""}
 	rbacG := []string{rbacv1.GroupName}

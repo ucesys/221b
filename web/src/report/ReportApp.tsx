@@ -11,6 +11,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { signOut, useActivity } from '../api/auth'
 import { readJSON } from '../lib/storage'
 import { takeHandoff } from '../lib/reportLink'
+import { LoadingMessage } from '../components/Loading'
 import {
   addMessage,
   fetchIssueMe,
@@ -79,6 +80,7 @@ export function ReportApp() {
   const [reports, setReports] = useState<Report[] | null>(null)
   const [reportsError, setReportsError] = useState('')
   const [known, setKnown] = useState<Known[] | null>(null)
+  const [knownError, setKnownError] = useState('')
   const [notices, setNotices] = useState<Notice[]>([])
   const since = useRef(new Date().toISOString())
 
@@ -97,7 +99,14 @@ export function ReportApp() {
           },
           (e) => setReportsError(errorText(e)),
         ),
-        fetchKnown(background).then(setKnown, () => setKnown((k) => k ?? [])),
+        // What was read before stays; that there is none is never said of what could not be read (check-28).
+        fetchKnown(background).then(
+          (k) => {
+            setKnown(k)
+            setKnownError('')
+          },
+          (e) => setKnownError(errorText(e)),
+        ),
       ]),
     [],
   )
@@ -297,12 +306,14 @@ export function ReportApp() {
         </div>
         <KnownPanel
           known={known}
+          error={knownError}
           onFollow={async (id, on) => {
             const k = await followKnown(id, on)
             setKnown((list) => (list ?? []).map((x) => (x.id === k.id ? k : x)))
           }}
         />
       </main>
+      <LoadingMessage />
     </div>
   )
 }

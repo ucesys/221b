@@ -33,6 +33,16 @@ type ReleaseRow struct {
 	PodsReady  int    `json:"podsReady"`
 	PodsFailed int    `json:"podsFailed"`
 	Group      string `json:"group"`
+	// Hidden says "pods" to someone who may not list them, whose counts
+	// are then 0 (CutPods).
+	Hidden []string `json:"hidden,omitempty"`
+}
+
+// CutPods takes a release's pods out of its row, for someone who may not
+// list them: whoever may read Helm's record may not be allowed to
+// (check-21).
+func (r *ReleaseRow) CutPods() {
+	r.Pods, r.PodsReady, r.PodsFailed, r.Hidden = 0, 0, 0, []string{"pods"}
 }
 
 // addOnCharts are charts that run cluster add-ons rather than
@@ -184,17 +194,40 @@ type ReleaseDetails struct {
 	Notes string `json:"notes"`
 	// Values are the user-supplied values of the latest revision, with
 	// credentials masked, as YAML; MaskedValues names what was masked.
-	Values       string            `json:"values"`
-	MaskedValues []string          `json:"maskedValues"`
-	History      []Revision        `json:"history"`
-	Resources    []ReleaseResource `json:"resources"`
-	PodRows      []PodRow          `json:"podRows"`
+	Values       string   `json:"values"`
+	MaskedValues []string `json:"maskedValues"`
+	// MaskedAt are the places of the masked values (kube.MaskedPlaces), by
+	// which people may ask to see one (owner-53); only for people.
+	MaskedAt  []string          `json:"maskedAt,omitempty"`
+	History   []Revision        `json:"history"`
+	Resources []ReleaseResource `json:"resources"`
+	PodRows   []PodRow          `json:"podRows"`
 	// Usage is CPU and memory in use by pod key, when metrics-server has
 	// readings; the API fills it in.
 	Usage map[string]nodes.Usage `json:"usage,omitempty"`
 	// Self says this is the release that runs this console; the API
 	// fills it in.
 	Self bool `json:"self,omitempty"`
+	// shown are the values and notes as people see them (ShowPeople), and
+	// values the masked ones that Values is made of.
+	shown  *kube.ShownRelease
+	values json.RawMessage
+}
+
+// ShowPeople makes the values and the notes what people see (owner-52):
+// BuildReleaseDetails gives them as Sherlock and the agents may get them.
+func (d *ReleaseDetails) ShowPeople() {
+	if d.shown != nil {
+		d.values = d.shown.Values
+		d.Values, d.MaskedValues, d.Notes = valuesYAML(d.values), d.shown.Masked, d.shown.Notes
+		if d.MaskedValues == nil {
+			d.MaskedValues = []string{}
+		}
+	}
+	var v any
+	if json.Unmarshal(d.values, &v) == nil {
+		d.MaskedAt = kube.MaskedPlaces(v)
+	}
 }
 
 // Revision is one line of a release's history.
@@ -219,9 +252,12 @@ type ReleaseResource struct {
 	Tone      string `json:"tone,omitempty"`
 	Details   string `json:"details,omitempty"`
 	Watched   bool   `json:"watched"`
+	// Hidden says the person may not list its kind there.
+	Hidden bool `json:"hidden,omitempty"`
 }
 
-// BuildReleaseDetails computes the Helm tab's data for a release.
+// BuildReleaseDetails computes the Helm tab's data for a release, whole:
+// Cut leaves of it what a person may see.
 func BuildReleaseDetails(src Source, namespace, name string, now time.Time) (ReleaseDetails, bool) {
 	row, ok := BuildReleaseRow(src, namespace, name, now)
 	if !ok {
@@ -237,7 +273,7 @@ func BuildReleaseDetails(src Source, namespace, name string, now time.Time) (Rel
 	if d.MaskedValues == nil {
 		d.MaskedValues = []string{}
 	}
-	d.Values = valuesYAML(latest.Values)
+	d.Values, d.values, d.shown = valuesYAML(latest.Values), latest.Values, latest.Shown
 	for _, r := range revs {
 		d.History = append(d.History, Revision{
 			Revision: r.Revision, Updated: r.Deployed, Status: r.Status, Tone: releaseTone(r.Status),
@@ -270,6 +306,52 @@ func BuildReleaseDetails(src Source, namespace, name string, now time.Time) (Rel
 		d.PodRows = append(d.PodRows, BuildPodRow(src, p, now))
 	}
 	return d, true
+}
+
+// resourceNeed is the right to list one of a release's resources, where
+// its kind lives: a manifest may give a cluster-scoped object a namespace.
+// ok is false for a kind the console does not watch, of which it says
+// nothing.
+func resourceNeed(r ReleaseResource) (n Need, ok bool) {
+	k, ok := kube.KindOf(r.Kind)
+	if !ok {
+		return Need{}, false
+	}
+	if !k.Namespaced {
+		return Need{Resource: k.Resource}, true
+	}
+	return Need{Resource: k.Resource, Namespace: r.Namespace}, true
+}
+
+// Needs lists what Cut will ask about.
+func (d *ReleaseDetails) Needs() []Need {
+	out := []Need{{Resource: "pods", Namespace: d.Namespace}}
+	seen := map[Need]bool{out[0]: true}
+	for _, r := range d.Resources {
+		if n, ok := resourceNeed(r); ok && !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// Cut leaves of the release what someone may see who may list the Secrets
+// of its namespace, where Helm keeps its record (check-21). That names its
+// resources; of one whose kind they may not list, only its name stays, and
+// whether it exists goes too. The pods and their counts need the right to
+// list pods; a pod's owner and release are the release's own.
+func (d *ReleaseDetails) Cut(can Can) {
+	if !can("pods", d.Namespace) {
+		d.PodRows = []PodRow{}
+		d.CutPods()
+	}
+	for i := range d.Resources {
+		r := &d.Resources[i]
+		if n, ok := resourceNeed(*r); ok && !can(n.Resource, n.Namespace) {
+			r.Status, r.Tone, r.Details, r.Hidden = "—", "muted", "", true
+		}
+	}
 }
 
 // valuesYAML renders values as YAML the way helm get values does.

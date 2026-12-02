@@ -125,10 +125,20 @@ describe('renamed Automation pages', () => {
   it('open from the names a saved link still uses', () => {
     expect(parseHash('#/parameters?fleet=web').tab).toBe('variables')
     expect(parseHash('#/parameters?fleet=web').params.get('fleet')).toBe('web')
-    expect(parseHash('#/configurations').tab).toBe('run-profiles')
     expect(parseHash('#/c/dev/executions').tab).toBe('run-history')
     expect(parseHash('#/c/dev/executions').cluster).toBe('dev')
     expect(parseHash('#/automation/params').tab).toBe('variables')
+  })
+
+  it('Run profiles is Administration › Auth’s, and its old addresses open it there (owner-56)', () => {
+    expect(TABS.map((t) => t.id)).not.toContain('run-profiles')
+    for (const old of ['#/run-profiles', '#/configurations', '#/admin/run-profiles', '#/admin/auth/run-profiles', '#/run-profiles/x?y='])
+      expect(parseHash(old), old).toMatchObject({ view: 'admin', cluster: 'local', path: ['auth', 'run-profiles'] })
+    for (const old of ['#/c/dev/run-profiles', '#/c/dev/configurations']) {
+      expect(parseHash(old), old).toMatchObject({ view: 'admin', cluster: 'dev', path: ['auth', 'run-profiles'] })
+      expect(withParams(parseHash(old), {})).toBe('#/c/dev/admin/auth/run-profiles')
+    }
+    expect(authHref('run-profiles')).toBe('#/admin/auth/run-profiles')
   })
 })
 

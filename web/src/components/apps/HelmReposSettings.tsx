@@ -15,11 +15,14 @@ import {
   type RepoTest,
 } from '../../api/apps'
 import type { PinnedWith } from '../../api/certificates'
+import { Loading } from '../Loading'
 import { CertificateResult, PinnedCertNote } from '../CertificateTrust'
 import { fetchCredentials } from '../../api/credentials'
 import { fmtTs } from '../../lib/format'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { CredentialPicker } from '../CredentialPicker'
+import { usePagedRows } from '../../lib/usePager'
+import { PagedFoot } from '../Paged'
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -56,6 +59,7 @@ const blank: Draft = { name: '', kind: 'git', url: '', credential: null, default
  */
 export function HelmReposSettings({ onToast }: { onToast?: (msg: string) => void }) {
   const [list, setList] = useState<HelmRepository[] | null>(null)
+  const paged = usePagedRows(list ?? []) // owner-31
   const [mayEdit, setMayEdit] = useState(false)
   const [migration, setMigration] = useState<RepoMigration | null>(null)
   const [error, setError] = useState('')
@@ -127,7 +131,7 @@ export function HelmReposSettings({ onToast }: { onToast?: (msg: string) => void
           {error}
         </p>
       )}
-      {!list && !error && <p className="rk-fhint">Loading…</p>}
+      {!list && !error && <Loading />}
       {list && list.length === 0 && (
         <p className="rk-fhint" style={{ margin: 0 }} data-testid="helm-repos-empty">
           No repositories yet{mayEdit ? ': add one.' : '; a SuperAdmin adds them.'}
@@ -146,7 +150,7 @@ export function HelmReposSettings({ onToast }: { onToast?: (msg: string) => void
               </tr>
             </thead>
             <tbody>
-              {list.map((r) => (
+              {paged.rows.map((r) => (
                 <tr key={r.name} data-testid="helm-repo-row" data-repo={r.name}>
                   <td style={td} className="rk-mono">
                     {r.name}
@@ -199,6 +203,7 @@ export function HelmReposSettings({ onToast }: { onToast?: (msg: string) => void
           </table>
         </div>
       )}
+      <PagedFoot label="Repositories" list={paged} />
       {mayEdit && !editing && (
         <button className="rk-btn" data-primary="true" style={{ alignSelf: 'flex-start' }} onClick={() => setEditing({ draft: blank })} data-testid="helm-repo-add">
           Add repository

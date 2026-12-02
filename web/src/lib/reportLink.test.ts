@@ -16,6 +16,10 @@ describe('links into the report page (CS-15 to CS-19, ADR-89)', () => {
     expect(reportHref('')).toBe('/report')
     expect(reportHref('/report', { mine: true })).toBe('/report/mine')
     expect(reportHref('/report', { forUser: 'bob smith' })).toBe('/report?for=bob%20smith')
+    // web-lib-cut-29: an address with a query keeps it, after the path.
+    expect(reportHref('https://help.example.com/report?tenant=eu', { mine: true })).toBe('https://help.example.com/report/mine?tenant=eu')
+    expect(reportHref('https://help.example.com/report/?tenant=eu', { forUser: 'bob' })).toBe('https://help.example.com/report?tenant=eu&for=bob')
+    expect(reportHref('https://help.example.com/report?tenant=eu#top', { text: 'Hangs' })).toBe('https://help.example.com/report?tenant=eu#text=Hangs')
   })
 
   it('hands text over in this browser, the fragment naming it, never in the query', () => {
@@ -69,6 +73,15 @@ describe('what is handed over', () => {
     expect(s).not.toContain('kubectl')
     expect(s).not.toContain('hunter2')
     expect(s).toContain('It is not fixed yet')
+  })
+
+  // web-lib-cut-28: a cut through an emoji left half of it, and the link threw URIError.
+  it('cuts a summary between characters, never inside one', () => {
+    const answer = 'x'.repeat(1198) + '🔥🔥 and more'
+    const s = sherlockSummary('prod', 'Why?', answer)
+    expect(() => encodeURIComponent(s)).not.toThrow()
+    expect(() => reportHref('https://help.example.com/report', { text: s })).not.toThrow()
+    expect(() => reportHref('https://help.example.com/report', { text: 'y'.repeat(3999) + '🔥' })).not.toThrow()
   })
 
   it('names the screen, the error, the page and the time for an error screen', () => {

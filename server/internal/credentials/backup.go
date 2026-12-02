@@ -3,6 +3,7 @@ package credentials
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -32,9 +33,20 @@ func (s *Service) Export(ctx context.Context, seal func(string) string) ([]Backu
 	out := make([]BackupEntry, 0, len(list))
 	for _, c := range list {
 		sec, err := s.secret(ctx, c.ID)
-		if err != nil {
+		if errors.Is(err, errUnreadable) {
+			// One secret that does not read does not fail the backup: its
+			// credential goes without it, and a restore lists it to give
+			// again (credentials-unver-6). A Secret that cannot be read at
+			// all still fails it.
+			s.o.Logger.Warn("a credential's secret cannot be read: the backup holds the credential without it", "credential", c.Name)
+			sec = Secret{}
+		} else if err != nil {
 			return nil, err
 		}
+		// Never a private key kept by an earlier release beside a
+		// certificate (credentials#2).
+		c.CertPEM, _ = certificatesOnly(c.CertPEM)
+		c.CAPEM, _ = certificatesOnly(c.CAPEM)
 		e := BackupEntry{Credential: c}
 		if !sec.empty() {
 			b, _ := json.Marshal(sec)
@@ -64,6 +76,8 @@ func (s *Service) Import(ctx context.Context, list []BackupEntry, check func(str
 			continue
 		}
 		c := e.Credential
+		c.CertPEM, _ = certificatesOnly(c.CertPEM)
+		c.CAPEM, _ = certificatesOnly(c.CAPEM)
 		if taken(have, c.Name) {
 			// Restored under its own id, which what the backup restores
 			// with it names, and a name of its own.
@@ -71,6 +85,11 @@ func (s *Service) Import(ctx context.Context, list []BackupEntry, check func(str
 			note("credential %s: one of that name is here already; the backup's is restored as %s", e.Name, c.Name)
 		}
 		var sec Secret
+		if len(e.Set) > 0 && e.Secret == "" {
+			// Backed up without the secret it had: one that could not be
+			// read then (credentials-unver-6).
+			note("credential %s: its secret is not in the backup; give it again in Administration › Credentials", e.Name)
+		}
 		if len(e.Set) > 0 || e.Secret != "" {
 			v, err := open(e.Secret, "the secret of the credential "+e.Name, "Administration › Credentials › "+c.Name)
 			if err == nil && v != "" {
@@ -96,17 +115,13 @@ func taken(have []Credential, name string) bool {
 	return slices.ContainsFunc(have, func(c Credential) bool { return strings.EqualFold(c.Name, name) })
 }
 
-// What a name taken by another credential becomes, by what brought the
-// credential in: a backup's restore, or the copy of the list out of its
-// Secret at the first start with a database (DB-61).
-const (
-	restoredSuffix = "restored"
-	copiedSuffix   = "copied at upgrade"
-)
+// What a name taken by another credential becomes when a backup's restore
+// brings the credential in.
+const restoredSuffix = "restored"
 
 // suffixedName is a name no credential has, saying what brought it in:
-// "GitHub (restored)", "GitHub (restored 2)", "GitHub (copied at
-// upgrade)", within the 100 characters a name may have.
+// "GitHub (restored)", "GitHub (restored 2)", within the 100 characters a
+// name may have.
 func suffixedName(have []Credential, name, why string) string {
 	for n := 1; ; n++ {
 		suffix := " (" + why + ")"

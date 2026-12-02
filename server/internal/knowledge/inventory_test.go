@@ -197,6 +197,7 @@ func TestDriftRespectsKnownIssuesAndExceptionsKN31(t *testing.T) {
 	f2 := newFixture(t)
 	f2.s.o.ReadNew = true
 	f2.s.o.Console = fleetConsole{console: f2.console}
+	f2.console.hosts = append(f2.console.hosts, ConsoleHost{Cluster: "local", Name: "node-b", Kind: "node", Answering: true, Labels: map[string]string{"role": "backup"}})
 	covers2 := &fakeCovers{exceptions: covers.exceptions, known: map[string]string{"Host/backup-2": "KI-1"}}
 	f2.s.SetCovers(covers2)
 	f2.model.reply = func(text string) string {

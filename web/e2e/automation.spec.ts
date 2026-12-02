@@ -2,6 +2,9 @@ import { E2E_ADMIN2, signInAs } from './accounts'
 import { inKind } from './cluster'
 import { expect, test } from './test'
 
+// The Inbox asks for every decision (?limit=, owner-4): a stand-in answers the list with any query.
+const APPROVALS = /\/api\/v1\/admin\/approvals(\?.*)?$/
+
 // The Automation area (AU-01) and a script from its first save to review
 // (AU-02, AU-05).
 test('Automation is an area of its own, and Nodes stays in the area it was opened from', async ({ page }) => {
@@ -11,7 +14,8 @@ test('Automation is an area of its own, and Nodes stays in the area it was opene
   await page.getByTestId('area-automation').click()
   await expect(page.getByTestId('area-automation')).toHaveAttribute('aria-pressed', 'true')
   await expect(page).toHaveURL(/#\/scripts/)
-  for (const name of ['Nodes', 'Scripts', 'Variables', 'Run profiles', 'Run history']) await expect(views.getByRole('link', { name, exact: true })).toBeVisible()
+  await expect(views.getByRole('link', { name: 'Run profiles' })).toHaveCount(0)
+  for (const name of ['Nodes', 'Scripts', 'Variables', 'Run history']) await expect(views.getByRole('link', { name, exact: true })).toBeVisible()
   await views.getByRole('link', { name: 'Nodes', exact: true }).click()
   await expect(page).toHaveURL(/#\/nodes/)
   await expect(page.getByTestId('area-automation')).toHaveAttribute('aria-pressed', 'true')
@@ -148,14 +152,15 @@ test("a node's details show what its Kubernetes agent keeps from pods, read-only
   const memory = page.getByTestId('resource-memory')
   for (const k of ['Total on the node', 'Reserved for the system', 'Reserved for Kubernetes', 'Eviction threshold', 'Allocatable', 'Requested', 'Free to schedule']) await expect(memory.locator('dt', { hasText: k })).toBeVisible()
   await expect(page.getByTestId('node-agent')).toContainText('Read-only')
-  await expect(page.getByTestId('resource-cpu').locator('input, select, textarea, button')).toHaveCount(0)
+  await expect(page.getByTestId('resource-vcpu').locator('input, select, textarea, button')).toHaveCount(0)
 })
 
-test('Run profiles lists who a script runs as, and a new one can be made and removed', async ({ page }) => {
-  const views = page.getByRole('navigation', { name: 'Views' })
+test('Run profiles is in Administration › Auth, after Users, and a new one can be made, limited, edited and removed (owner-56)', async ({ page }) => {
   await page.goto('/#/scripts')
-  await views.getByRole('link', { name: 'Run profiles', exact: true }).click()
-  await expect(page).toHaveURL(/#\/run-profiles/)
+  await page.getByTestId('admin-link').click()
+  await expect(page.getByTestId('admin-auth').getByRole('group', { name: 'Auth', exact: true }).getByRole('button')).toHaveText(['Roles', 'Permissions', 'Users', 'Run profiles'])
+  await page.getByTestId('auth-run-profiles').click()
+  await expect(page).toHaveURL(/#\/admin\/auth\/run-profiles$/)
   const table = page.getByTestId('profiles-table')
   for (const [id, name, kind] of [
     ['read-only', 'nobody', 'ssh'],
@@ -166,9 +171,8 @@ test('Run profiles lists who a script runs as, and a new one can be made and rem
     await expect(table.locator(`[data-id="${id}"]`).getByTestId('config-kind')).toHaveText(kind)
   }
   await expect(table.locator('th', { hasText: 'Connects as' })).toHaveCount(0)
-  // The fleets' ceilings come before the table.
-  const above = await page.getByTestId('config-ceilings').evaluate((el, t) => !!(el.compareDocumentPosition(t!) & Node.DOCUMENT_POSITION_FOLLOWING), await table.elementHandle())
-  expect(above).toBe(true)
+  // The ceilings are one cluster's, and set on Variables.
+  await expect(page.getByText('Fleet ceilings')).toHaveCount(0)
   const id = `e2e-${Date.now()}`
   await page.getByTestId('config-new').click()
   await page.getByTestId('config-id').fill(id)
@@ -177,9 +181,54 @@ test('Run profiles lists who a script runs as, and a new one can be made and rem
   await page.getByTestId('config-save').click()
   const row = table.locator(`[data-id="${id}"]`)
   await expect(row).toContainText('elevated')
+  await expect(row.getByTestId('config-fleets')).toHaveText('all')
+  // Limited to a fleet, with the keyboard: every fleet is a choice of its own.
+  const fleet = `e2e-limit-${Date.now()}`
+  const before = ((await (await page.request.get('/api/v1/settings')).json()) as { fleets?: { local?: unknown[] } }).fleets?.local ?? []
+  const fleets = async (list: unknown[]) => expect((await page.request.put('/api/v1/fleets', { data: { fleets: list }, headers: { 'Sec-Fetch-Site': 'same-origin' } })).status()).toBe(200)
+  await fleets([...before, { id: fleet, name: fleet, color: 0, labels: ['e2e=limit'], taints: [] }])
+  try {
+    await page.reload()
+    await row.getByTestId('config-edit').click()
+    await page.getByTestId('config-every-fleet').focus()
+    await page.keyboard.press('ArrowDown')
+    await expect(page.getByTestId('config-some-fleets')).toBeChecked()
+    await expect(page.getByTestId('config-save')).toBeDisabled()
+    await page.getByTestId('config-limit-cluster').getByRole('checkbox', { name: fleet }).press('Space')
+    await page.getByTestId('config-desc').fill('one fleet')
+    await page.getByTestId('config-save').click()
+    await expect(row.getByTestId('config-fleets')).toContainText(`${fleet} (`)
+    await expect(row.getByTestId('config-fleets')).not.toContainText('reaches')
+  } finally {
+    await fleets(before)
+  }
+  // Its fleet is removed: it reaches nothing, and says so.
+  await page.reload()
+  await expect(row.getByTestId('config-fleets')).toContainText('the fleet was removed, so it reaches nothing')
+  await expect(row.getByTestId('config-reaches-nothing')).toBeVisible()
+  const saved = ((await (await page.request.get('/api/v1/automation/run-profiles')).json()) as { profiles: { id: string; limited?: boolean; fleets?: unknown }[] }).profiles.find((p) => p.id === id)
+  expect(saved).toMatchObject({ limited: true, fleets: [{ cluster: 'local', fleet }] })
+  // A page opened before it was limited lifts nothing.
+  const stale = await page.request.put(`/api/v1/automation/run-profiles/${id}`, { data: { name: id, kind: 'ssh', privilege: 'full', limited: false }, headers: { 'Sec-Fetch-Site': 'same-origin' } })
+  expect(stale.status()).toBe(409)
+  await row.getByTestId('config-edit').click()
+  await page.getByTestId('config-every-fleet').check()
+  await page.getByTestId('config-save').click()
+  await expect(row.getByTestId('config-fleets')).toHaveText('all')
   await row.getByTestId('config-delete').click()
   await page.getByTestId('confirm-ok').click()
   await expect(row).toHaveCount(0)
+})
+
+test('the Run profiles description is as wide as the page at 1280 and 1920 px (owner-56)', async ({ page }) => {
+  for (const width of [1280, 1920]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/#/admin/auth/run-profiles')
+    await expect(page.getByTestId('profiles-table')).toBeVisible()
+    const wide = (await page.getByTestId('admin-auth').boundingBox())!.width
+    for (const p of await page.getByTestId('profiles-about').locator('p').all()) expect(Math.abs((await p.boundingBox())!.width - wide), `at ${width} px`).toBeLessThan(1)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `at ${width} px`).toBeLessThanOrEqual(0)
+  }
 })
 
 test('a script on the cluster runs through Watson and its output says so', async ({ page }) => {
@@ -202,6 +251,7 @@ kubectl get pods -A
   await expect(page.getByTestId('run-dialog')).toBeVisible()
   await expect(page.getByTestId('run-nodes')).toHaveCount(0)
   await expect(page.getByTestId('run-config').locator('option:checked')).toHaveText('login-user')
+  await expect(page.getByTestId('run-profiles-link')).toHaveAttribute('href', '#/admin/auth/run-profiles')
   await page.getByTestId('run-start').click()
   await expect(page.getByTestId('confirm')).toContainText('not a dry run')
   await page.getByTestId('confirm-ok').click()
@@ -352,6 +402,54 @@ test('Sherlock is offered on a script, and says so when it is off', async ({ pag
   await expect(page.getByTestId('script-sherlock-error')).toContainText(/Sherlock/)
 })
 
+// check-20: the script's details above the button come with the check's
+// answer, after the drawer opens and after each change of the text. An
+// answer between the press and the release of a click moved the button
+// away, and the click was lost with no message. Here the answer is held
+// back, and let come between the two: the click must work.
+test('a click on Write with Sherlock works while the script’s details come above it', async ({ page }) => {
+  let hold: (() => void) | null = null
+  const params = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `PARAM_${i}`, required: true }))
+  let answer = { header: { describe: 'x', privilege: 'nobody', dryRun: true, params: params(1) }, findings: [] as unknown[] }
+  await page.route('**/api/v1/automation/check', async (r) => {
+    await new Promise<void>((go) => (hold = go))
+    await r.fulfill({ json: answer })
+  })
+  let asks = 0
+  await page.route('**/api/v1/automation/sherlock/draft', (r) => {
+    asks++
+    return r.fulfill({ status: 409, json: { error: 'Sherlock is off here.' } })
+  })
+  await page.goto('/#/scripts')
+  await page.getByTestId('script-new').click()
+  await page.getByTestId('script-sherlock-request').fill('keep chrony running')
+  const button = page.getByTestId('script-sherlock-draft')
+  const details = page.getByTestId('script-header')
+  // The press, the answer, and the release where the press was.
+  const click = async (shown: string) => {
+    await expect.poll(() => hold !== null).toBe(true)
+    const at = (await button.boundingBox())!
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2)
+    await page.mouse.down()
+    hold!()
+    hold = null
+    await expect(details).toContainText(shown)
+    expect((await button.boundingBox())!.y).toBe(at.y)
+    await page.mouse.up()
+  }
+  // As the drawer opens.
+  await click('PARAM_0')
+  await expect(page.getByTestId('script-sherlock-error')).toContainText('Sherlock is off here.')
+  expect(asks).toBe(1)
+  // As the text changes, to one with many more parameters than fit.
+  answer = { ...answer, header: { ...answer.header, params: params(12) } }
+  await page.getByTestId('script-text').fill('#!/bin/sh\necho many\n')
+  await click('PARAM_11')
+  await expect.poll(() => asks).toBe(2)
+  // The details stay within their place, and scroll there.
+  expect(await details.evaluate((e) => [e.scrollHeight > e.clientHeight, e.scrollWidth <= e.clientWidth])).toEqual([true, true])
+})
+
 test('Save says what it needs, and the editor numbers its lines', async ({ page }) => {
   await page.goto('/#/scripts')
   await page.getByTestId('script-new').click()
@@ -447,8 +545,8 @@ test('a fleet can be started from Variables, and it opens there', async ({ page 
   await page.getByTestId('params-fleet-new').click()
   const editor = page.getByTestId('fleet-editor')
   await editor.getByTestId('fleet-name').fill(name)
-  await editor.getByTestId('fleet-text').fill('kubernetes.io/os=linux')
-  await editor.getByTestId('fleet-text-add').click()
+  await editor.getByTestId('fleet-labels-input').fill('kubernetes.io/os=linux')
+  await editor.getByTestId('fleet-labels-input').press('Enter')
   await editor.getByTestId('fleet-save').click()
   await expect(editor).toHaveCount(0)
   await expect(page.getByTestId('params-scopes').getByTestId('params-scope').filter({ hasText: name })).toHaveAttribute('aria-pressed', 'true')
@@ -526,8 +624,11 @@ test('Scripts filter by state with a row of buttons, as Nodes does by role', asy
 test('the Automation pages old names still open them', async ({ page }) => {
   await page.goto('/#/parameters')
   await expect(page.getByTestId('params-scopes')).toBeVisible()
-  await page.goto('/#/configurations')
-  await expect(page.getByTestId('profiles-table')).toBeVisible()
+  for (const old of ['configurations', 'run-profiles']) {
+    await page.goto(`/#/${old}`)
+    await expect(page.getByTestId('profiles-table')).toBeVisible()
+    await expect(page).toHaveURL(/#\/admin\/auth\/run-profiles$/)
+  }
   await page.goto('/#/executions')
   await expect(page.getByRole('heading', { name: 'Run history' })).toBeVisible()
 })
@@ -559,7 +660,7 @@ test('Approvals lists what waits on top, then what was decided, each opening wit
   await page.goto('/#/aiops/inbox?show=all')
   await expect(page.getByRole('grid', { name: 'Inbox' })).toBeVisible()
   // Pending approvals come before decided ones (IN-03); no Kind filter (CF-38), so the approvals' rows are read.
-  await expect(page.getByText('Loading the Inbox…')).toHaveCount(0)
+  await expect(page.getByTestId('cases-inbox').locator('[data-unread]')).toHaveCount(0)
   // What the person asked for themselves waits too, for someone else, and says for whom (IN-11).
   const waits = (x: string) => x === 'Pending' || x.startsWith('Waiting for ')
   const states = await page.locator('[data-inbox-row^="approval:"]').getByTestId('inbox-row-status').allTextContents()
@@ -596,7 +697,7 @@ test('Approvals lists what waits on top, then what was decided, each opening wit
   }
   // A row opens with who asked; one waiting is reviewed where it lives.
   const at = new Date().toISOString()
-  await page.route('**/api/v1/admin/approvals', (route) => route.fulfill({ json: { items: [{ kind: 'script', state: 'pending', what: `${name} v1`, requestedBy: 'Bea', requestedAt: at, script: name, version: 1 }] } }))
+  await page.route(APPROVALS, (route) => route.fulfill({ json: { items: [{ kind: 'script', state: 'pending', what: `${name} v1`, requestedBy: 'Bea', requestedAt: at, script: name, version: 1 }] } }))
   await page.reload()
   const row = page.locator(`[data-inbox-row="approval:script-${name}-v1"]`)
   await expect(row.getByTestId('inbox-row-status')).toHaveText('Pending')
@@ -606,7 +707,7 @@ test('Approvals lists what waits on top, then what was decided, each opening wit
   await expect(drawer).toContainText('Requested by')
   await expect(drawer).toContainText('Bea')
   await expect(drawer.getByTestId('approval-script-review')).toHaveText('Review')
-  await page.unroute('**/api/v1/admin/approvals')
+  await page.unroute(APPROVALS)
   await page.request.delete(`/api/v1/automation/scripts/${name}`, { headers: SAME })
 })
 
@@ -689,7 +790,7 @@ test('a decided version opens in place in the Inbox, under All', async ({ page }
   await page.keyboard.press('Escape')
   // Someone else rejected it: the list is the server's, with one row made up.
   const decidedAt = new Date().toISOString()
-  await page.route('**/api/v1/admin/approvals', (route) =>
+  await page.route(APPROVALS, (route) =>
     route.fulfill({
       json: {
         items: [{ kind: 'script', state: 'rejected', what: `${name} v1`, requestedBy: 'Ada Admin', requestedAt: decidedAt, approvedBy: 'Bea', approvedAt: decidedAt, script: name, version: 1, comment: 'pin the version', mine: true }],
@@ -710,7 +811,7 @@ test('a decided version opens in place in the Inbox, under All', async ({ page }
   await page.keyboard.press('Escape')
   await expect(drawer).toHaveCount(0)
   await expect(page).toHaveURL(/#\/aiops\/inbox\?show=all$/)
-  await page.unroute('**/api/v1/admin/approvals')
+  await page.unroute(APPROVALS)
   await page.request.delete(`/api/v1/automation/scripts/${name}`, { headers: SAME })
 })
 
@@ -754,7 +855,7 @@ test('a fleet sets how long its rebooted nodes have, and a node its own', async 
 
 test('the bell says what waits for you and opens it in the Inbox; the gear opens Administration (IN-07, CF-80)', async ({ page }) => {
   const at = new Date().toISOString()
-  await page.route('**/api/v1/admin/approvals', (route) => route.fulfill({ json: { items: [{ kind: 'script', state: 'pending', what: 'someone-else v1', requestedBy: 'Bea', requestedAt: at, script: 'someone-else', version: 1 }] } }))
+  await page.route(APPROVALS, (route) => route.fulfill({ json: { items: [{ kind: 'script', state: 'pending', what: 'someone-else v1', requestedBy: 'Bea', requestedAt: at, script: 'someone-else', version: 1 }] } }))
   await page.route('**/api/v1/aiops/proposals**', (route) => route.fulfill({ json: { proposals: [], waiting: 0, mayApprove: true } }))
   await page.goto('/#/scripts')
   // No yellow i: the bell, coloured and with no number, stands for what waits (CF-80).
@@ -774,7 +875,7 @@ test('the bell says what waits for you and opens it in the Inbox; the gear opens
   await expect(bell).toHaveAttribute('data-state', /^(p01|waiting)$/)
   await page.getByTestId('admin-link').click()
   await expect(page).toHaveURL(/#\/(c\/[^/]+\/)?admin\//)
-  await page.unroute('**/api/v1/admin/approvals')
+  await page.unroute(APPROVALS)
   await page.unroute('**/api/v1/aiops/proposals**')
 })
 
@@ -808,4 +909,36 @@ test('Run history lists the run requests with the runs, filtered by state, a rej
   } finally {
     await page.unroute('**/api/v1/automation/history')
   }
+})
+
+// --- owner-31: the tables that are not a DataTable page by the shared pager ---
+test('Run history is paged, with the page in the address, from the first for each state', async ({ page }) => {
+  const entries = Array.from({ length: 120 }, (_, i) => {
+    const at = new Date(Date.now() - (i + 1) * 60_000).toISOString()
+    return {
+      kind: 'run',
+      state: i % 2 ? 'failed' : 'succeeded',
+      at,
+      run: { id: 900 - i, script: 'paged-script', version: 1, cluster: 'local', fleet: 'all', dryRun: true, by: { name: 'Pager', subject: 'pager' }, state: i % 2 ? 'failed' : 'succeeded', nodes: [], started: at, ended: at },
+    }
+  })
+  await page.route('**/api/v1/automation/history*', (r) => r.fulfill({ json: { entries, total: entries.length } }))
+  await page.goto('/#/run-history?page=3')
+  const rows = page.getByTestId('run-row')
+  await expect(rows).toHaveCount(20)
+  await expect(page.getByTestId('pager-range')).toHaveText('101–120 of 120')
+  await page.getByTestId('pager-first').click()
+  await expect(rows).toHaveCount(50)
+  await expect(page).toHaveURL(/#\/run-history$/)
+  // The next page starts at its top, from the pager under this one.
+  await page.getByTestId('pager-next').click()
+  await expect(page).toHaveURL(/#\/run-history\?page=2$/)
+  await expect(rows.first()).toBeInViewport()
+  await page.getByTestId('runs-state').selectOption('failed')
+  await expect(page.getByTestId('pager-range')).toHaveText('1–50 of 60')
+  await expect(page).toHaveURL(/#\/run-history$/)
+  await page.getByTestId('pager-size').selectOption('all')
+  await expect(rows).toHaveCount(60)
+  await page.reload()
+  await expect(rows).toHaveCount(120)
 })

@@ -1,19 +1,22 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { fetchRuns, HEALTH_LABEL, healthTone, mergedNote, runStatus, usd, type RunBrief } from '../../api/jobs'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { readAllPages } from '../../api/paging'
+import { Loading } from '../Loading'
+import { fetchRuns, HEALTH_LABEL, HEALTH_RANK, healthTone, mergedNote, runStatus, usd, type RunBrief, type RunQuery } from '../../api/jobs'
 import { useShowCosts } from '../../lib/costs'
 import { fmtTs } from '../../lib/format'
-import { navigate, type Route } from '../../lib/router'
+import { navigate, withParams, type Route } from '../../lib/router'
 import type { ColumnDef, Term } from '../../lib/table'
 import { useTable } from '../../lib/useTable'
-import { SortTh } from '../automation/SortTh'
 import { ColumnsMenu } from '../ColumnsMenu'
+import { DataTable } from '../DataTable'
 import { Drawer } from '../Drawer'
 import { ExportMenu } from '../ExportMenu'
 import { Select } from '../Select'
 import { pathId, runHref, runsHref, scheduleHref } from './jobsRoute'
 import { refLink, RunDetail } from './RunDetail'
-import { runEffort, runModel, SaidCell, saidText } from './modelEffort'
+import { runEffort, runEffortRank, runModel, SaidCell, saidText } from './modelEffort'
 import { useRunNames, type RunNames } from './runNames'
+import { keepPage } from '../../lib/usePager'
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -29,6 +32,26 @@ const STATUSES: [string, string][] = [
   ['cancelled', 'Cancelled'],
   ['noAccess', 'Cannot read the cluster'],
 ]
+
+/**
+ * Started by (owner-5): anyone, the person signed in (their Run now or
+ * Rebuild now), a schedule or an event; ?by= in the address. Each choice
+ * says the filter's name, as the Inbox's "From anyone" does: the label is
+ * for screen readers.
+ */
+export const STARTED_BY: [string, string][] = [
+  ['', 'Started by anyone'],
+  ['me', 'Started by me'],
+  ['schedule', 'Started by a schedule'],
+  ['event', 'Started by an event'],
+]
+
+/** The runs query a Started by choice asks for; an unknown one is Anyone. */
+export function startedByQuery(by: string): Pick<RunQuery, 'trigger' | 'by'> {
+  if (by === 'me') return { by: 'me' }
+  if (by === 'schedule' || by === 'event') return { trigger: by }
+  return {}
+}
 
 /** A run's status, as a pill: a run done takes the tone of what it found, "Done · 2 critical" (JR-01); "Done, with errors" when a cluster did not answer (W-2). */
 export function StatusPill({ run, testId }: { run: Pick<RunBrief, 'status' | 'health' | 'severities' | 'failedClusters'>; testId?: string }) {
@@ -72,7 +95,9 @@ export function runSummary(r: RunBrief): string {
 export function RunsTab({ route, onToast }: { route: Route; onToast?: (msg: string) => void }) {
   const open = pathId(route.path, 'runs')
   const [status, setStatus] = useState('')
-  const [mine, setMine] = useState(false)
+  // Started by is in the address, as the Inbox's filters are (owner-5); the run opened and closed keeps it, and the page (owner-31).
+  const startedBy = STARTED_BY.some(([v]) => v && v === route.params.get('by')) ? (route.params.get('by') ?? '') : ''
+  const keep = startedBy ? `?by=${startedBy}` : ''
   const [runs, setRuns] = useState<RunBrief[] | null>(null)
   const costs = useShowCosts()
   const names = useRunNames()
@@ -82,18 +107,26 @@ export function RunsTab({ route, onToast }: { route: Route; onToast?: (msg: stri
   const columns = useMemo(() => runColumns(costs, names), [costs, names])
   const rows = useMemo(() => runs ?? [], [runs])
   const table = useTable<RunBrief>({ id: 'aiops-runs', columns, rows, terms: runTerms, now, defaultSort: { col: 'started', dir: 'desc' } })
+  // Only the latest request's answer is shown: a slow one for the filters before is dropped (web-components-cut-1).
+  const asked = useRef(0)
   const load = useCallback(
     (background = false) => {
-      fetchRuns({ status, mine, limit: 200 }, background).then(
-        (r) => {
-          setRuns(r.runs ?? [])
-          setTotal(r.total)
+      const n = ++asked.current
+      // Every run kept, in the server's pages (owner-4); the table pages them.
+      readAllPages(
+        (offset) => fetchRuns({ status, ...startedByQuery(startedBy), limit: 500, offset }, background),
+        (r) => r.runs,
+      ).then(
+        ({ first, rows }) => {
+          if (n !== asked.current) return
+          setRuns(rows)
+          setTotal(first.total)
           setError('')
         },
-        (e: unknown) => setError(errorText(e)),
+        (e: unknown) => n === asked.current && setError(errorText(e)),
       )
     },
-    [status, mine],
+    [status, startedBy],
   )
   useEffect(() => {
     load()
@@ -107,9 +140,7 @@ export function RunsTab({ route, onToast }: { route: Route; onToast?: (msg: stri
           Runs
         </h2>
         <Select label="Status" value={status} options={STATUSES} onChange={setStatus} testId="runs-status" />
-        <label className="rk-tcheck" style={{ color: 'var(--fg)' }}>
-          <input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} data-testid="runs-mine" /> Jobs I set
-        </label>
+        <Select label="Started by" value={startedBy} options={STARTED_BY} onChange={(v) => navigate(withParams(route, { by: v || undefined }), true)} testId="runs-started-by" />
       </div>
       <p style={{ margin: 0, color: 'var(--fg2)', lineHeight: 1.5, fontSize: 13 }}>
         Each run of a job: what started it, the agent's report, what it found and proposed, and what it cost. Runs are read-only; a change one proposes waits in the Inbox. The oldest runs are let go as new ones come.
@@ -119,6 +150,7 @@ export function RunsTab({ route, onToast }: { route: Route; onToast?: (msg: stri
           {error}
         </p>
       )}
+      {!runs && !error && <Loading />}
       {runs && runs.length === 0 && !error && (
         <p className="rk-fhint" style={{ margin: 0 }} data-testid="runs-empty">
           No runs yet. Jobs are set in{' '}
@@ -135,27 +167,25 @@ export function RunsTab({ route, onToast }: { route: Route; onToast?: (msg: stri
             <ColumnsMenu cols={columns} hidden={table.hidden} defaults={table.defaults} onChange={table.setHidden} compact={false} />
             <ExportMenu onExport={(fmt) => table.exportRows(fmt, undefined, 'runs', onToast ?? (() => undefined))} disabled={!table.shown.length} what="the runs in view" />
           </div>
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 760, fontSize: 13 }} data-testid="runs-table">
-              <thead>
-                <tr>
-                  {table.cols.map((c) => (
-                    <SortTh key={c.id} col={c.id} label={c.label} sort={table.sort} onSort={table.onSort} />
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {table.shown.map((r) => (
-                  <tr key={r.id} style={{ background: r.id === open ? 'var(--accent-weak)' : undefined, cursor: 'pointer' }} onClick={() => navigate(runHref(r.id))} data-testid="run-row">
-                    {table.cols.map((c) => (
-                      <td key={c.id} style={td}>
-                        {c.cell(r, now)}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          {/* Every run kept, 50 a page by default (owner-4): the pager under the table. */}
+          <div data-testid="runs-table">
+            <DataTable<RunBrief>
+              label="Runs"
+              rows={table.shown}
+              cols={table.cols}
+              rowKey={(r) => r.id}
+              rowLabel={(r, on) => `${fmtTs(r.started)}, ${r.label}, ${runStatus(r)[0]}${on ? ', open' : ''}`}
+              sort={table.sort}
+              onSort={table.onSort}
+              selected={open}
+              onOpen={(id) => navigate(keepPage(runHref(id) + keep))}
+              now={now}
+              empty="No run matches."
+              rowAttr="run"
+              rowTestId="run-row"
+              rowHeight={54}
+              filters={status}
+            />
             {total > runs.length && (
               <p className="rk-fhint">
                 The newest {runs.length} of {total} runs.
@@ -165,15 +195,13 @@ export function RunsTab({ route, onToast }: { route: Route; onToast?: (msg: stri
         </>
       )}
       {open && (
-        <Drawer label="Run" kicker="Run" title={runs?.find((r) => r.id === open)?.label ?? open} facts={open} onClose={() => navigate(runsHref)} width={860} copy={false} testId="run-drawer">
+        <Drawer label="Run" kicker="Run" title={runs?.find((r) => r.id === open)?.label ?? open} facts={open} onClose={() => navigate(keepPage(runsHref + keep))} width={860} copy={false} testId="run-drawer">
           <RunDetail id={open} onToast={onToast} />
         </Drawer>
       )}
     </section>
   )
 }
-
-const td: React.CSSProperties = { padding: '9px 10px', borderBottom: '1px solid var(--line)', verticalAlign: 'top' }
 
 const time = (t?: string) => (t ? Date.parse(t) : null)
 const runTerms = (r: RunBrief): Term[] => [{ kind: 'job', text: r.label }]
@@ -189,7 +217,7 @@ export function runColumns(costs: boolean, names: RunNames): ColumnDef<RunBrief>
     {
       id: 'started',
       label: 'Started',
-      width: '',
+      width: 'minmax(140px, auto)',
       min: 140,
       defaultDir: 'desc',
       sortValue: (r) => time(r.started),
@@ -203,7 +231,7 @@ export function runColumns(costs: boolean, names: RunNames): ColumnDef<RunBrief>
     {
       id: 'ended',
       label: 'Ended',
-      width: '',
+      width: 'minmax(140px, auto)',
       min: 140,
       defaultDir: 'desc',
       sortValue: (r) => time(r.ended),
@@ -217,19 +245,20 @@ export function runColumns(costs: boolean, names: RunNames): ColumnDef<RunBrief>
     {
       id: 'job',
       label: 'Job',
-      width: '',
+      width: 'minmax(180px, 2fr)',
       min: 160,
       sortValue: (r) => r.label,
       cell: (r) => (
-        <>
-          <strong>{r.label}</strong>
-          <br />
-          <span style={{ color: 'var(--fg2)', fontSize: 12 }}>
+        <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+          <strong style={{ overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.label}>
+            {r.label}
+          </strong>
+          <span style={{ color: 'var(--fg2)', fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {/* The agent alone: the Model and Effort columns say what it ran with. */}
             <span data-testid="run-agent-line">{r.agent ? names.agent(r.agent) : 'no agent'}</span>
             {r.clusters?.length ? ` · ${r.clusters.map(names.cluster).join(', ')}` : ''}
           </span>
-        </>
+        </span>
       ),
       export: (r) => [
         { head: 'Job', cell: r.label },
@@ -241,10 +270,14 @@ export function runColumns(costs: boolean, names: RunNames): ColumnDef<RunBrief>
       id: 'model',
       label: 'Model',
       hint: 'The model the run ran on, on its provider, and the model it moved up from',
-      width: '',
+      width: 'minmax(130px, 1fr)',
       min: 130,
       sortValue: (r) => runModel(r).text.replace('—', ''),
-      cell: (r) => <SaidCell said={runModel(r)} testId="run-model" />,
+      cell: (r) => (
+        <span title={saidText(runModel(r))} style={{ minWidth: 0, overflow: 'hidden' }}>
+          <SaidCell said={runModel(r)} testId="run-model" />
+        </span>
+      ),
       export: (r) => [
         { head: 'Model', cell: r.model ?? '' },
         { head: 'Provider', cell: r.provider ?? '' },
@@ -255,16 +288,21 @@ export function runColumns(costs: boolean, names: RunNames): ColumnDef<RunBrief>
       id: 'effort',
       label: 'Effort',
       hint: 'The highest effort a step ran at, and why Auto picked it',
-      width: '',
+      width: 'minmax(100px, 1fr)',
       min: 90,
-      sortValue: (r) => r.effort ?? '',
-      cell: (r) => <SaidCell said={runEffort(r)} testId="run-effort-cell" />,
+      // By level, not as text (web-api-cut-2).
+      sortValue: (r) => runEffortRank(r),
+      cell: (r) => (
+        <span title={saidText(runEffort(r))} style={{ minWidth: 0, overflow: 'hidden' }}>
+          <SaidCell said={runEffort(r)} testId="run-effort-cell" />
+        </span>
+      ),
       export: (r) => [{ head: 'Effort', cell: saidText(runEffort(r)) }],
     },
     {
       id: 'by',
       label: 'Started by',
-      width: '',
+      width: 'minmax(160px, 1.5fr)',
       min: 160,
       sortValue: (r) => r.trigger.what,
       cell: (r) => {
@@ -289,7 +327,7 @@ export function runColumns(costs: boolean, names: RunNames): ColumnDef<RunBrief>
     {
       id: 'status',
       label: 'Status',
-      width: '',
+      width: 'minmax(110px, auto)',
       min: 100,
       sortValue: (r) => runStatus(r)[0],
       cell: (r) => <StatusPill run={r} testId="run-status-cell" />,
@@ -298,19 +336,24 @@ export function runColumns(costs: boolean, names: RunNames): ColumnDef<RunBrief>
     {
       id: 'health',
       label: 'Health',
-      width: '',
+      width: 'minmax(90px, auto)',
       min: 90,
-      sortValue: (r) => (r.health ? HEALTH_LABEL[r.health] : null),
+      // By how bad, not as text (web-components-cut-2).
+      sortValue: (r) => (r.health ? HEALTH_RANK[r.health] : null),
       cell: (r) => <HealthPill run={r} />,
       export: (r) => [{ head: 'Health', cell: r.health ? HEALTH_LABEL[r.health] : '' }],
     },
     {
       id: 'result',
       label: 'Result',
-      width: '',
+      width: 'minmax(160px, 1.5fr)',
       min: 160,
       sortValue: (r) => runSummary(r),
-      cell: (r) => <span style={{ color: r.status === 'ok' ? undefined : 'var(--fg2)' }}>{runSummary(r)}</span>,
+      cell: (r) => (
+        <span style={{ color: r.status === 'ok' ? undefined : 'var(--fg2)', overflow: 'hidden', textOverflow: 'ellipsis' }} title={runSummary(r)}>
+          {runSummary(r)}
+        </span>
+      ),
       export: (r) => [{ head: 'Result', cell: runSummary(r) }],
     },
   ]
@@ -318,7 +361,7 @@ export function runColumns(costs: boolean, names: RunNames): ColumnDef<RunBrief>
     cols.push({
       id: 'cost',
       label: 'Cost',
-      width: '',
+      width: 'minmax(70px, auto)',
       min: 70,
       right: true,
       defaultDir: 'desc',

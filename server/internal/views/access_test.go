@@ -1,12 +1,14 @@
 package views_test
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 
 	"github.com/ucesys/221b/server/internal/fake"
 	"github.com/ucesys/221b/server/internal/views"
@@ -67,6 +69,12 @@ func TestAccessRowsAndFindings(t *testing.T) {
 		src.Put(&corev1.ServiceAccount{ObjectMeta: meta(ns, name, nil)})
 	}
 
+	// web-lib#4: bindings made for Kubernetes' groups of everyone.
+	src.Put(&rbacv1.ClusterRoleBinding{ObjectMeta: meta("", "all-sa-admin", nil), RoleRef: ref("ClusterRole", "cluster-admin"), Subjects: []rbacv1.Subject{{Kind: "Group", Name: "system:serviceaccounts"}}})
+	src.Put(&rbacv1.RoleBinding{ObjectMeta: meta("web", "signed-in-view", nil), RoleRef: ref("ClusterRole", "view"), Subjects: []rbacv1.Subject{{Kind: "Group", Name: "system:authenticated"}}})
+	src.Put(&rbacv1.ClusterRoleBinding{ObjectMeta: meta("", "anon-secrets", nil), RoleRef: ref("ClusterRole", "secret-reader"), Subjects: []rbacv1.Subject{{Kind: "User", Name: "system:anonymous"}, {Kind: "Group", Name: "system:serviceaccounts:web"}}})
+	src.Put(&rbacv1.ClusterRoleBinding{ObjectMeta: meta("", "system:discovery", defaults), RoleRef: ref("ClusterRole", "system:discovery"), Subjects: []rbacv1.Subject{{Kind: "Group", Name: "system:authenticated"}}})
+
 	rows := accessRows(t, src)
 	find := func(key string) views.BindingRow {
 		b, ok := rows[key].(views.BindingRow)
@@ -84,6 +92,19 @@ func TestAccessRowsAndFindings(t *testing.T) {
 	}
 	if got := sev(find("binding:ClusterRoleBinding/cluster-admin")); got != "info: system:masters bypasses RBAC" {
 		t.Errorf("masters: %s", got)
+	}
+	for key, want := range map[string]string{
+		"binding:ClusterRoleBinding/all-sa-admin":     "high: Every ServiceAccount has cluster-admin everywhere",
+		"binding:RoleBinding/web/signed-in-view":      "medium: Everyone signed in has view in web",
+		"binding:ClusterRoleBinding/anon-secrets":     "high: Anyone without signing in has secret-reader everywhere | high: Every ServiceAccount in web has secret-reader everywhere",
+		"binding:ClusterRoleBinding/system:discovery": "",
+	} {
+		if got := sev(find(key)); got != want {
+			t.Errorf("%s: %s", key, got)
+		}
+	}
+	if f := find("binding:ClusterRoleBinding/all-sa-admin").Findings[0]; f.Command != "kubectl delete clusterrolebinding all-sa-admin" || !strings.Contains(f.Text, "Kubernetes puts them in system:serviceaccounts by itself") {
+		t.Errorf("all-sa-admin: %+v", f)
 	}
 	if got := sev(find("binding:ClusterRoleBinding/ci")); got != "high: ServiceAccount default/ci has cluster-admin" {
 		t.Errorf("ci: %s", got)
@@ -153,4 +174,42 @@ func keys(m map[string]any) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// A ServiceAccount's pods show the status their own rows do, whatever
+// their state, without the rest of those rows being worked out: of every
+// pod in the cluster, that was most of the time the Access tab took with
+// 150,000 pods, 1.1 of 1.3 seconds (check-22).
+func TestAServiceAccountsPodsShowTheirStatus(t *testing.T) {
+	src := fake.New("worker-1", "worker-2")
+	src.Update("nodes", "", "worker-2", func(o runtime.Object) {
+		o.(*corev1.Node).Status.Conditions = []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionUnknown}}
+	})
+	src.Put(&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Namespace: "web", Name: "default"}})
+	running, lost, crashing, pending, going, done := pod("web", "a-running", "worker-1"), pod("web", "b-lost", "worker-2"), pod("web", "c-crashing", "worker-1"), pod("web", "d-pending", ""), pod("web", "e-going", "worker-1"), pod("web", "f-done", "worker-1")
+	crashing.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "main", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}}}}
+	pending.Status = corev1.PodStatus{Phase: corev1.PodPending}
+	deleted := ts(0)
+	going.DeletionTimestamp = &deleted
+	done.Status.Phase = corev1.PodSucceeded
+	var want []views.SAPod
+	for _, p := range []*corev1.Pod{running, lost, crashing, pending, going, done} {
+		src.Put(p)
+		if r := views.BuildPodRow(src, p, now); !r.Done {
+			want = append(want, views.SAPod{Name: r.Name, Status: r.Status, Tone: r.Tone})
+		}
+	}
+	row, ok := views.BuildAccess(src, views.SAKey("web", "default"), now)
+	if !ok {
+		t.Fatal("no row for the ServiceAccount")
+	}
+	if got := row.(views.SARow).Pods; !reflect.DeepEqual(got, want) || len(got) != 5 || got[1].Status != "Unknown" {
+		t.Errorf("pods %+v, want what their rows say: %+v", got, want)
+	}
+
+	big := bigCluster(1, 1, 300)
+	allocs := testing.AllocsPerRun(5, func() { views.BuildAccess(big, views.SAKey("team-0000", "app"), now) })
+	if allocs > 1000 {
+		t.Errorf("the row of an account with 100 pods takes %.0f allocations: each pod's whole row is built", allocs)
+	}
 }

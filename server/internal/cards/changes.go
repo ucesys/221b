@@ -12,8 +12,7 @@ import (
 // store does with them, each operation reading and writing the changes it
 // names and no other. Two implementations: CardsPG, the model's tables,
 // where every console keeps them; and kvChanges, one JSON document of a
-// kv.Backend, kept in memory by the tests and read once from the
-// ConfigMap of before by the copy.
+// kv.Backend, kept in memory by the tests.
 type Changes interface {
 	// All returns every change kept, oldest first, with the number the
 	// last change was given.

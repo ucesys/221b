@@ -1,5 +1,5 @@
 // AIOps › Mycroft's sub-tabs share one column and one page layout
-// (CF-55): at 1440px the Sources (0.12.1), Known issues, Exceptions and Fixes tables are as
+// (CF-55): at 1440px the Sources (0.12.1; and an opened source's items, KN-50), Known issues, Exceptions and Fixes tables are as
 // wide as each other and start at the same left edge, whatever they hold
 // (an empty one keeps its header), and the Wiki sits in the same column.
 // Each page's intro line spans the column, as on Jobs. Validation rules,
@@ -33,6 +33,14 @@ test('the Mycroft tables are one width and start at one left edge at 1440px, and
     const bar = (await page.getByTestId('mycroft-toolbar').boundingBox())!
     expect(Math.abs(lead.width - bar.width), `${sub}'s intro spans the column`).toBeLessThanOrEqual(2)
   }
+  // The items of a source opened from the list are the table the Sources tab had before KN-50: measured too (web-components-cut-12).
+  await page.getByTestId('mycroft-sub-sources').click()
+  await page.getByTestId('sources-row-open').first().click()
+  const items = page.getByTestId('sources-items-table')
+  await expect(items).toBeVisible({ timeout: 20_000 })
+  await expect(items.locator('thead th').first()).toBeVisible()
+  const itemsBox = (await items.boundingBox())!
+  boxes.push({ sub: 'a source’s items', x: itemsBox.x, width: itemsBox.width })
   const first = boxes[0]!
   for (const b of boxes.slice(1)) {
     expect(Math.abs(b.width - first.width), `${b.sub} is as wide as ${first.sub}`).toBeLessThanOrEqual(2)

@@ -3,8 +3,11 @@ import {
   ALL_CLUSTERS,
   AUTO,
   EFFORTS,
+  endpointOf,
   modelLabel,
+  strictAPI,
   tieredOf,
+  tierModel,
   backToDraft,
   discardDraft,
   estimateTest,
@@ -38,6 +41,7 @@ import {
   type TestRun,
 } from '../../api/ai'
 import { usd } from '../../api/sherlock'
+import { Loading } from '../Loading'
 import { copyText } from '../../lib/clipboard'
 import { fmtTs } from '../../lib/format'
 import { Card, Drawer } from '../Drawer'
@@ -71,7 +75,7 @@ export const TOOL_LABELS: Record<string, string> = {
   get_service: 'Service details',
   list_helm_releases: 'Helm releases',
   get_helm_release: 'Helm release history',
-  top: 'Top (CPU and memory in use)',
+  top: 'Top (vCPU and memory in use)',
   list_fleets: 'Fleets',
   list_storage_classes: 'Storage classes',
   list_volumes: 'Volumes and claims',
@@ -146,10 +150,12 @@ export function AgentDrawer({ agent, ov, onClose, onSaved, onToast }: Props) {
   const [error, setError] = useState('')
   const [confirmSingle, setConfirmSingle] = useState(false)
   const sherlock = agent.id === 'sherlock'
-  const providerId = set.provider || 'default'
+  // An agent that names no provider is on the provider marked default, which Make default may have moved off the built-in one (web-api#1).
+  const defaultId = ov.providers.find((p) => p.default)?.id ?? 'default'
+  const providerId = set.provider || defaultId
   const provider = ov.providers.find((p) => p.id === providerId)
   const author = ov.agents.find((a) => a.id === 'automationAuthor')
-  const sameAsAuthor = agent.id === 'scriptReviewer' && (author?.providerId ?? 'default') === providerId && !ov.singleProvider
+  const sameAsAuthor = agent.id === 'scriptReviewer' && (author?.providerId ?? defaultId) === providerId && !ov.singleProvider
   const changed = canon(set) !== canon({ ...agent.settings, ...(sherlock ? { sherlockClusters: agent.clusters ?? [], viewControl: ov.viewControl } : {}) })
   useUnsaved(changed, 'the agent drawer')
   const tools = set.tools ?? agent.tools
@@ -158,10 +164,13 @@ export function AgentDrawer({ agent, ov, onClose, onSaved, onToast }: Props) {
   const autoModel = set.model === AUTO
   const autoEffort = set.effort === AUTO
   const tiered = tieredOf(provider)
-  const standard = tiered.find((o) => o.tier === 'standard')?.model ?? tiered[0]?.model
+  // The defaults' model: the standard tier's, or the next tier up, else down, as the server picks it (web-api-cut-4).
+  const standard = tierModel(tiered, 'standard')
   // The model saved is one its provider no longer offers (A9): it keeps answering on it until changed.
   const offersAll = provider?.offersAll ?? !provider?.offeredChosen
   const notOffered = !!set.model && set.model !== AUTO && !offersAll && !(provider?.offers ?? []).some((o) => o.model === set.model)
+  // The window its provider gives the model it offers (ai#7): what the agent is sized for while its own field is empty.
+  const offeredWindow = (provider?.offers ?? []).find((o) => o.model === set.model)?.contextWindow
   const save = async () => {
     setBusy(true)
     setError('')
@@ -221,7 +230,10 @@ export function AgentDrawer({ agent, ov, onClose, onSaved, onToast }: Props) {
                 const keepsAuto = tieredOf(next).length > 0
                 const keepsModel = !!set.model && set.model !== AUTO && ((next?.offersAll ?? !next?.offeredChosen) || (next?.offers ?? []).some((o) => o.model === set.model))
                 const model = autoModel ? (keepsAuto ? AUTO : undefined) : keepsModel ? set.model : undefined
-                setSet({ ...set, provider: v === 'default' ? undefined : v, model, ...(model === AUTO ? {} : { floorModel: undefined }), ...(model ? {} : { contextWindow: undefined }) })
+                // The default provider is kept as none, as the server keeps it; any other, the built-in one too, by its id.
+                // Auto's lowest model is one of the provider's own tiered models: the old provider's is dropped (web-api#5).
+                const floorModel = model === AUTO && tieredOf(next).some((o) => o.model === set.floorModel) ? set.floorModel : undefined
+                setSet({ ...set, provider: v === defaultId ? undefined : v, model, floorModel, ...(model ? {} : { contextWindow: undefined }) })
               }}
               testId="agent-provider"
               width={200}
@@ -232,15 +244,17 @@ export function AgentDrawer({ agent, ov, onClose, onSaved, onToast }: Props) {
             provider={provider}
             defaultText={`${provider?.model || ov.defaultModel} on ${provider?.name ?? 'the default provider'}`}
             value={set.model ?? ''}
-            onChange={(model, listed) =>
+            onChange={(model, listed, typed) =>
               setSet({
                 ...set,
                 model: model || undefined,
-                contextWindow: !model || model === AUTO ? undefined : listed?.contextWindow || set.contextWindow,
+                // A window is a model's: another model picked from the list brings its own or none (web-api#2); one typed keeps what was typed beside it.
+                contextWindow: !model || model === AUTO ? undefined : listed?.contextWindow || (typed || model === set.model ? set.contextWindow : undefined),
                 ...(model === AUTO ? {} : { floorModel: undefined }),
               })
             }
             load={() => fetchModels(providerId)}
+            suggestions={anthropic ? ov.models.map((m) => m.id) : []}
             testId="agent-model"
           />
           {/* --- Effort (phase-13.1-ai, AI-43): beside the model. --- */}
@@ -250,7 +264,7 @@ export function AgentDrawer({ agent, ov, onClose, onSaved, onToast }: Props) {
               label="Effort"
               value={set.effort ?? ''}
               options={EFFORTS.map((e) => [e.id, e.label] as [string, string])}
-              onChange={(v) => setSet({ ...set, effort: (v || undefined) as Effort | undefined, ...(v === AUTO || autoModel ? {} : { floorEffort: undefined }) })}
+              onChange={(v) => setSet({ ...set, effort: (v || undefined) as Effort | undefined, ...(v === AUTO ? {} : { floorEffort: undefined }) })}
               testId="agent-effort"
               width={150}
             />
@@ -264,7 +278,7 @@ export function AgentDrawer({ agent, ov, onClose, onSaved, onToast }: Props) {
                   min={0}
                   step={1024}
                   value={set.contextWindow ?? ''}
-                  placeholder="Not known"
+                  placeholder={offeredWindow ? `${offeredWindow.toLocaleString('en')}, its provider’s` : 'Not known'}
                   onChange={(e) => setSet({ ...set, contextWindow: Math.max(0, Math.round(Number(e.target.value) || 0)) || undefined })}
                   data-testid="agent-context"
                 />
@@ -288,8 +302,11 @@ export function AgentDrawer({ agent, ov, onClose, onSaved, onToast }: Props) {
               Auto picks {autoEffort ? 'the effort for every message' : ''}
               {autoEffort && autoModel ? ' and ' : ''}
               {autoModel ? 'the model when a conversation or a run starts, moving it up once at most' : ''}: a job’s run by what started it (a P0 or P1 case, a production cluster, an alert, a schedule), a conversation by the classifier (
-              {ov.classifier ? (ov.providers.find((p) => p.id === ov.classifier)?.name ?? ov.classifier) : `off: medium${autoModel && standard ? ` on ${modelLabel(standard)}` : ''}`}). Never xhigh or max without an open P0 or P1 case; one
-              level lower past 80% of the day’s budget. Each pick is shown with the run or the answer.
+              {/* A classifier chosen but not used (classifierOff) is off for the agent too (web-api-cut-1). */}
+              {ov.classifier && !ov.classifierOff
+                ? (ov.providers.find((p) => p.id === ov.classifier)?.name ?? ov.classifier)
+                : `${ov.classifier ? `not used, ${ov.classifierOff!.replace(/\.$/, '')}` : 'off'}: medium${autoModel && standard ? ` on ${modelLabel(standard)}` : ''}`}
+              ). Never xhigh or max without an open P0 or P1 case; one level lower past 80% of the day’s budget. Each pick is shown with the run or the answer.
             </span>
             <div className="rk-frow" style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
               {autoEffort && (
@@ -332,7 +349,14 @@ export function AgentDrawer({ agent, ov, onClose, onSaved, onToast }: Props) {
         )}
         {!!set.effort && set.effort !== AUTO && !anthropic && (
           <span className="rk-fhint" data-testid="agent-effort-hint">
-            {provider?.kind === 'openai' ? 'On an OpenAI-compatible provider, Low turns the model’s thinking off and any other level on.' : 'Sent where the model takes it; a model that takes no effort is sent none.'}
+            {/* What is sent, as the server's sherlock.CarriesEffort says it (web-api-cut-6). */}
+            {provider?.kind === 'bedrock'
+              ? 'Amazon Bedrock carries no effort: none is sent, and the model answers at its own.'
+              : provider?.kind === 'openai' && strictAPI(endpointOf(provider))
+                ? 'This API (OpenAI’s, Azure’s, Google’s or Mistral’s) refuses arguments it does not know: no effort is sent, and the model answers at its own.'
+                : provider?.kind === 'openai'
+                  ? 'On an OpenAI-compatible provider, Low turns the model’s thinking off and any other level on.'
+                  : 'Sent where the model takes it; a model that takes no effort is sent none.'}
           </span>
         )}
         <ContextLine agent={agent} />
@@ -432,7 +456,7 @@ export function AgentDrawer({ agent, ov, onClose, onSaved, onToast }: Props) {
           0 means no cap of its own. Its spend counts toward the total limits and its provider’s too, set in Administration › AI › Limits.{costs ? ` Spent: ${usd(agent.spend.dayUSD)} today, ${usd(agent.spend.monthUSD)} this month.` : ''}
         </p>
         {/* --- AI-28, AI-39: the total and the provider's limits stop every agent under them, whatever its own cap says. --- */}
-        {overallHints(set, ov, costs ? usd : undefined, set.provider ? ov.providers.find((p) => p.id === set.provider) : ov.providers.find((p) => p.default)).map((h) => (
+        {overallHints(set, ov, costs ? usd : undefined, provider).map((h) => (
           <p
             key={h.which}
             className="rk-callout"
@@ -555,10 +579,20 @@ export function ContextLine({ agent }: { agent: AgentView }) {
     )
   const total = f.instructions + f.tools
   const whole = f.whole.instructions + f.whole.tools
-  const of = f.window ? ` of ${agent.model}’s ${tokensText(f.window)} (${Math.round((100 * total) / f.window)}%)` : ''
+  // An agent on Auto is sized for the smallest window of the models Auto may put it on, set on its provider; it has no field of its own (web-api-cut-5).
+  const auto = agent.settings.model === AUTO && !agent.autoNoTier
+  const pct = f.window ? ` (${Math.round((100 * total) / f.window)}%)` : ''
+  const of = !f.window ? '' : auto ? ` of ${tokensText(f.window)}, the smallest window of the models Auto may pick${pct}` : ` of ${agent.model}’s ${tokensText(f.window)}${pct}`
   const parts = [`Instructions and tools: ${sizeText(f)}${of}.`]
   const tone = !f.compact && f.window && whole > f.share * f.window ? 'warn' : undefined
-  if (!f.window) parts.push(agent.defaultModel ? 'The model’s context window is not known: set it on its provider, in Administration › AI › Providers.' : 'The model’s context window is not known: set it above.')
+  if (!f.window)
+    parts.push(
+      auto
+        ? 'The context windows of the models Auto may pick are not known: set them on its provider, in Administration › AI › Providers.'
+        : agent.defaultModel || agent.autoNoTier
+          ? 'The model’s context window is not known: set it on its provider, in Administration › AI › Providers.'
+          : 'The model’s context window is not known: set it above.',
+    )
   if (agent.id === 'sherlock') {
     if (f.compact && f.mode === 'always') parts.push(`Sherlock answers in its compact form, as chosen; its whole form is ${sizeText(f.whole)}.`)
     else if (f.compact) parts.push(`Its whole form, ${sizeText(f.whole)}, takes more than ${Math.round(f.share * 100)}% of the context, so Sherlock answers in its compact form.`)
@@ -666,7 +700,7 @@ function InstructionsCard({ agent, ov, onToast }: { agent: AgentView; ov: AIOver
       <Card title="Instructions">
         {
           <p className={error ? 'rk-t' : 'rk-fhint'} data-tone={error ? 'err' : undefined} style={{ margin: 0 }}>
-            {error || 'Loading the instructions…'}
+            {error || <Loading>Loading the instructions…</Loading>}
           </p>
         }
       </Card>
@@ -951,6 +985,7 @@ function InstructionsCard({ agent, ov, onToast }: { agent: AgentView; ov: AIOver
       {panel === 'test' && (
         <TestPanel
           id={agent.id}
+          models={testModels(agent, ov)}
           onStarted={() => {
             // The run shows in its dialog at once; closing it leaves the run going.
             setPanel('')
@@ -1342,17 +1377,35 @@ function UntestedConfirm({
   )
 }
 
-/** The cost of a test first, then the test, which runs in the background. */
-function TestPanel({ id, onStarted }: { id: string; onStarted: () => void }) {
+/** The models a test may run on (AI-48): those the agent's provider offers, its own model first. */
+export function testModels(agent: AgentView, ov: AIOverview): string[] {
+  const p = ov.providers.find((x) => x.id === agent.providerId)
+  const own = agent.model && agent.model !== AUTO ? [agent.model] : []
+  return [...new Set([...own, ...(p?.offers ?? []).map((o) => o.model)])]
+}
+
+/**
+ * The cost of a test first, then the test, which runs in the background.
+ * It may run at an effort and on a model of its own (AI-48, web-api#12):
+ * to measure the lowest effort and model whose answers still pass, Auto
+ * off; such a run is not kept as the draft's test.
+ */
+function TestPanel({ id, models, onStarted }: { id: string; models: string[]; onStarted: () => void }) {
   const costs = useShowCosts()
   const [replays, setReplays] = useState(10)
+  const [effort, setEffort] = useState('')
+  const [model, setModel] = useState('')
   const [est, setEst] = useState<{ estimateUSD: number; cases: number; replays: number } | null>(null)
   const [error, setError] = useState('')
+  const at = { effort, model }
   useEffect(() => {
-    estimateTest(id, replays)
-      .then(setEst)
+    estimateTest(id, replays, false, { effort, model })
+      .then((v) => {
+        setEst(v)
+        setError('')
+      })
       .catch((e: Error) => setError(e.message))
-  }, [id, replays])
+  }, [id, replays, effort, model])
   return (
     <div className="rk-callout" data-tone="info" style={{ margin: 0, fontSize: 12.5, display: 'flex', flexDirection: 'column', gap: 8 }} data-testid="ins-test-panel">
       <span>The draft answers the recorded test cases with their recorded tool results, and the latest real questions again, side by side with what was answered; nothing reads the cluster, and nothing proposed is filed.</span>
@@ -1371,11 +1424,26 @@ function TestPanel({ id, onStarted }: { id: string; onStarted: () => void }) {
         />
         conversations
       </label>
+      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+        <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          At the effort
+          <Select label="The test's effort" value={effort} options={[['', 'The agent’s own'], ...EFFORTS.filter((e) => e.id && e.id !== AUTO).map((e) => [e.id, e.label] as [string, string])]} onChange={setEffort} testId="ins-test-effort" />
+        </label>
+        <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          on the model
+          <Select label="The test's model" value={model} options={[['', 'The agent’s own'], ...models.map((m) => [m, modelLabel(m)] as [string, string])]} onChange={setModel} testId="ins-test-model" />
+        </label>
+      </div>
+      {(effort || model) && (
+        <span className="rk-fhint" data-testid="ins-test-at">
+          A run at an effort or on a model of its own measures them: it runs with Auto off, and is not kept as the draft’s test.
+        </span>
+      )}
       <span data-testid="ins-test-estimate">
         {error || (est ? `${est.cases} recorded cases and ${est.replays} replays${costs ? `: about ${usd(est.estimateUSD)}, charged to this agent` : ', charged to this agent'}.` : costs ? 'Working out the cost…' : 'Counting the cases…')}
       </span>
       <span>
-        <button className="rk-btn" data-primary="true" disabled={!est} onClick={() => void startTest(id, replays).then(onStarted, (e: Error) => setError(e.message))} data-testid="ins-test-run">
+        <button className="rk-btn" data-primary="true" disabled={!est} onClick={() => void startTest(id, replays, false, at).then(onStarted, (e: Error) => setError(e.message))} data-testid="ins-test-run">
           Run the test
         </button>
       </span>

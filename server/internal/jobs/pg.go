@@ -27,7 +27,8 @@ const (
 	runsScope = "job-runs"
 )
 
-// jobsKept is what the scope "jobs" holds.
+// jobsKept is the jobs' own settings, rows of options (owner-40), with
+// what the scope "jobs" holds.
 type jobsKept struct {
 	Settings Settings `json:"settings"`
 	Next     int      `json:"next,omitempty"`
@@ -98,7 +99,7 @@ type JobsPG struct {
 
 // NewJobsPG keeps the jobs in d.
 func NewJobsPG(d *db.DB) *JobsPG {
-	return &JobsPG{&db.Doc[jobsRecord]{DB: d, Key: JobsKey, Read: readJobs, Write: writeJobs}}
+	return &JobsPG{&db.Doc[jobsRecord]{DB: d, Key: JobsKey, Read: readJobs, Write: writeJobs, Lock: OptionGroup.Lock}}
 }
 
 // keptClaims is how long a job's claims are kept before the newest it
@@ -136,7 +137,7 @@ func (p *JobsPG) ClaimSlot(ctx context.Context, job string, slot time.Time, by s
 func readJobs(ctx context.Context, q db.Querier) (jobsRecord, bool, error) {
 	var rec jobsRecord
 	var kept jobsKept
-	found, err := loadScope(ctx, q, jobsScope, &kept)
+	found, err := OptionGroup.Read(ctx, q, &kept)
 	if err != nil {
 		return rec, false, err
 	}
@@ -225,8 +226,8 @@ func jobRowOf(rec jobsRecord, id string) jobRow {
 }
 
 func writeJobs(ctx context.Context, tx pgx.Tx, old, next jobsRecord) error {
-	if !same(old.Settings, next.Settings) || old.Next != next.Next {
-		if err := saveScope(ctx, tx, jobsScope, jobsKept{Settings: next.Settings, Next: next.Next}); err != nil {
+	if !same(old.Settings, next.Settings) || old.Next != next.Next || OptionGroup.Editing(ctx) {
+		if err := OptionGroup.Write(ctx, tx, jobsKept{Settings: next.Settings, Next: next.Next}); err != nil {
 			return err
 		}
 	}
@@ -280,9 +281,8 @@ func writeJobs(ctx context.Context, tx pgx.Tx, old, next jobsRecord) error {
 			day, spend.USD, spend.Stopped)
 	}
 	// The times handled are claims (DB-80): a time newer than the last
-	// claimed is a claim (the copy from the ConfigMap of before), and a
-	// job whose time is forgotten (its schedule restored, the job gone)
-	// loses its claims.
+	// claimed is a claim (a whole save, a restore), and a job whose time
+	// is forgotten (its schedule restored, the job gone) loses its claims.
 	for _, id := range order {
 		was, had := old.Handled[id]
 		now, has := next.Handled[id]
@@ -301,9 +301,7 @@ func writeJobs(ctx context.Context, tx pgx.Tx, old, next jobsRecord) error {
 
 // NewRunsPG keeps the jobs' runs in d.
 func NewRunsPG(d *db.DB) *db.Doc[runsRecord] {
-	// Automation's runs are runs.json too, in another ConfigMap: each is
-	// copied under a name of its own (the fifth cluster test, F2).
-	return &db.Doc[runsRecord]{DB: d, Key: RunsKey, ImportAs: "jobs/" + RunsKey, Read: readRuns, Write: writeRuns}
+	return &db.Doc[runsRecord]{DB: d, Key: RunsKey, Read: readRuns, Write: writeRuns}
 }
 
 func readRuns(ctx context.Context, q db.Querier) (runsRecord, bool, error) {
@@ -392,7 +390,7 @@ func readRuns(ctx context.Context, q db.Querier) (runsRecord, bool, error) {
 			report, routed_opened, routed_seen, routed_known, routed_excepted, routed_reopened, routed_regression, routed_verified, routed_capped, routed_invalid,
 			routed_ignored, routed_expected, verified_case_ids, new_checks, failed_cluster_ids, has_left_out, left_out_count, left_out_cap, left_out_critical,
 			left_out_warning, left_out_info, not_rechecked, tokens_in, tokens_out, cost_usd::float8, not_routed, is_reroute, instance, is_without_findings,
-			ai_provider_name, effort, pick_method, pick_why, moved_up_step, moved_up_from_model, moved_up_why
+			ai_provider_name, effort, pick_method, pick_why, moved_up_step, moved_up_from_model, moved_up_why, model_pick_why, trigger_by_subject, model_pick_tier
 		FROM job_runs ORDER BY position DESC`)
 	if err != nil {
 		return rec, false, err
@@ -408,7 +406,7 @@ func readRuns(ctx context.Context, q db.Querier) (runsRecord, bool, error) {
 		&r.Status, &r.Note, &r.Report, &r.Routed.Opened, &r.Routed.Seen, &r.Routed.Known, &r.Routed.Excepted, &r.Routed.Reopened, &r.Routed.Regression, &r.Routed.Verified,
 		&r.Routed.Capped, &r.Routed.Invalid, &r.Routed.Ignored, &r.Routed.Expected, &verified, &newChecks, &failed, &hasLeftOut, &lo.Count, &lo.Cap, &lo.Severities.Critical,
 		&lo.Severities.Warning, &lo.Severities.Info, &r.NotRechecked, &r.Tokens.In, &r.Tokens.Out, &r.CostUSD, &r.NotRouted, &r.Reroute, &r.Instance, &r.NoFindings,
-		&r.Provider, &r.Effort, &r.PickBy, &r.PickWhy, &mu.Step, &mu.From, &mu.Why}, func() error {
+		&r.Provider, &r.Effort, &r.PickBy, &r.PickWhy, &mu.Step, &mu.From, &mu.Why, &r.ModelPickWhy, &r.Trigger.BySubject, &r.ModelPickTier}, func() error {
 		x := r
 		x.Trigger.Slot, x.LastSeen, x.Started, x.Ended = timeOf(slot), timeOf(lastSeen), timeOf(started), timeOf(ended)
 		x.Clusters, x.VerifiedCases, x.NewChecks, x.FailedClusters = listOf(clusters), listOf(verified), listOf(newChecks), listOf(failed)
@@ -451,15 +449,15 @@ func queueRun(b *pgx.Batch, r Run, position int64) {
 			report, routed_opened, routed_seen, routed_known, routed_excepted, routed_reopened, routed_regression, routed_verified, routed_capped, routed_invalid,
 			routed_ignored, routed_expected, verified_case_ids, new_checks, failed_cluster_ids, has_left_out, left_out_count, left_out_cap, left_out_critical,
 			left_out_warning, left_out_info, not_rechecked, tokens_in, tokens_out, cost_usd, not_routed, is_reroute, instance, is_without_findings,
-			ai_provider_name, effort, pick_method, pick_why, moved_up_step, moved_up_from_model, moved_up_why)
+			ai_provider_name, effort, pick_method, pick_why, moved_up_step, moved_up_from_model, moved_up_why, model_pick_why, trigger_by_subject, model_pick_tier)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33,
-			$34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, $63)`,
+			$34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, $63, $64, $65, $66)`,
 		id, r.ID, position, r.Job, r.Kind, r.Label, agent, r.Trigger.Kind, r.Trigger.What, r.Trigger.SetBy, r.Trigger.By, atOrNone(r.Trigger.Slot), r.Trigger.Event,
 		r.Trigger.Key, r.Trigger.Rebuild, r.Subject, r.Repeats, atOrNone(r.LastSeen), r.Severity, r.Fingerprint, r.Ref, list(r.Clusters), r.Model, at(r.Started),
 		atOrNone(r.Ended), r.Status, r.Note, r.Report, r.Routed.Opened, r.Routed.Seen, r.Routed.Known, r.Routed.Excepted, r.Routed.Reopened, r.Routed.Regression,
 		r.Routed.Verified, r.Routed.Capped, r.Routed.Invalid, r.Routed.Ignored, r.Routed.Expected, list(r.VerifiedCases), list(r.NewChecks), list(r.FailedClusters),
 		r.LeftOut != nil, lo.Count, lo.Cap, lo.Severities.Critical, lo.Severities.Warning, lo.Severities.Info, r.NotRechecked, r.Tokens.In, r.Tokens.Out, r.CostUSD,
-		r.NotRouted, r.Reroute, r.Instance, r.NoFindings, r.Provider, r.Effort, r.PickBy, r.PickWhy, mu.Step, mu.From, mu.Why)
+		r.NotRouted, r.Reroute, r.Instance, r.NoFindings, r.Provider, r.Effort, r.PickBy, r.PickWhy, mu.Step, mu.From, mu.Why, r.ModelPickWhy, r.Trigger.BySubject, r.ModelPickTier)
 	for i, f := range r.Findings {
 		var k Key
 		if f.Key != nil {

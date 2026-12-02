@@ -52,6 +52,10 @@ type Options struct {
 	Node func(cluster, node string) (NodeState, bool)
 	// MaxParallel bounds the nodes a batch runs at once.
 	MaxParallel int
+	// FactsParallel is how many nodes' facts are read at once
+	// (FactsParallelOption), asked for as each reading starts; nil is the
+	// default.
+	FactsParallel func() int
 	// RecheckRetry is how long a production run waits before it reads the
 	// scripts again, when they could not be read at a batch's check, and
 	// the first wait before the save of a run's end is tried again.
@@ -91,7 +95,9 @@ func (e *Engine) isHost(cluster, node string) bool {
 // Engine runs scripts on nodes, on the leader.
 type Engine struct {
 	opts Options
-	mu   sync.Mutex
+	// reads lets so many nodes' facts be read at once (factsParallel).
+	reads gate
+	mu    sync.Mutex
 	// active are the runs this console is running; outputs the full
 	// output of the newest runs, by run and node.
 	active  map[int]*activeRun
@@ -932,7 +938,9 @@ func (e *Engine) node(ctx context.Context, a *activeRun, node string, ro Rollout
 		if len(header.Facts) > 0 {
 			f := e.askFacts(ctx, r.Cluster, node, KeyID(r))
 			if ctx.Err() == nil || f.Error == "" {
-				_ = e.opts.Store.saveFacts(context.WithoutCancel(ctx), []NodeFacts{f})
+				// What is kept of a read that failed are the older facts; the
+				// script gets only what the node said now.
+				_, _ = e.opts.Store.saveFacts(context.WithoutCancel(ctx), []NodeFacts{f})
 			}
 			e.command(r, node, "facts", outcomeOf(f.Error != ""))
 			for _, k := range header.Facts {

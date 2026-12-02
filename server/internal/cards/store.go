@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ucesys/221b/server/internal/apps"
 	"github.com/ucesys/221b/server/internal/audit"
 	"github.com/ucesys/221b/server/internal/cardid"
 	"github.com/ucesys/221b/server/internal/db"
@@ -53,7 +54,9 @@ type Executor interface {
 	// Describe reads what the action would do now: what it does in words,
 	// its targets, impact and their fingerprint. RequesterFrom(ctx) is the
 	// person who asked for the card in a chat, nil for an agent's own: what
-	// the card shows of the cluster is read as them.
+	// the card shows of the cluster is read as them. For an agent's own,
+	// AskedFrom(ctx) says what it may contact: an apps.Elsewhere is what it
+	// may not (owner-30).
 	Describe(ctx context.Context, cluster string, a Action) (Plan, error)
 	// Apply carries out action i of an approved card, as by.
 	Apply(ctx context.Context, c Card, i int, by Approver) (Result, error)
@@ -139,7 +142,10 @@ type Store struct {
 	applying sync.Map
 	// sent is each channel's last delivery, on this replica.
 	sent sync.Map
-	wg   sync.WaitGroup
+	// resolved is when this replica's sweep first found a waiting card's
+	// alert resolved, since it last found it firing (cards#8).
+	resolved sync.Map
+	wg       sync.WaitGroup
 	// memSecrets stands in for the Secret without one.
 	memSecrets memorySecret
 	// onChange hears each card whose state changed (CF-29), set once
@@ -175,6 +181,7 @@ func New(o Options) *Store {
 	}
 	s := &Store{opts: o, execs: map[string]Executor{}, records: map[string]Record{}, changes: changesIn(o.Backend), convs: conversationsIn(o.Backend)}
 	s.execs[KindRecord] = recordExecutor{s}
+	s.records[RecordHost] = hostDiffRecord()
 	return s
 }
 
@@ -229,9 +236,28 @@ func (s *Store) executor(kind string) Executor {
 	return s.execs[kind]
 }
 
-// Wait waits for the actions and notifications under way, for shutdown
-// and tests.
+// Wait waits for the actions and notifications under way, for tests.
 func (s *Store) Wait() { s.wg.Wait() }
+
+// Drain waits, until ctx ends, for the actions and notifications under
+// way, and says whether they all ended: what a stopping console does once
+// Watson has drained, before it closes the audit log and the database, so
+// an approved card's results are saved and audited rather than failed by
+// the next leader's sweep (cards#12).
+func (s *Store) Drain(ctx context.Context) bool {
+	done := make(chan struct{})
+	go func() {
+		s.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-ctx.Done():
+		s.opts.Logger.Warn("the proposals' actions under way had not ended when the console stopped", "err", ctx.Err())
+		return false
+	}
+}
 
 func (s *Store) now() time.Time { return s.opts.Now().UTC() }
 
@@ -301,7 +327,8 @@ const againText = "proposed again "
 // is: the same steps under the same condition, for cases the card names,
 // acting on objects that read as they did when the card was proposed. A step that cannot be read
 // now says nothing against it. A card whose own plan could not be read is
-// never the same: nobody can approve it, and the new proposal replaces it.
+// never the same: nobody can approve it, and the new proposal replaces it,
+// unless both only wait to contact the same address for their impact.
 func sameChange(x, c Card) bool {
 	if len(x.Actions) != len(c.Actions) || len(x.Plans) != len(x.Actions) || len(c.Plans) != len(c.Actions) {
 		return false
@@ -328,6 +355,13 @@ func sameChange(x, c Card) bool {
 		b := c.Actions[i]
 		if a.Kind != b.Kind || !same(a.Args, b.Args) {
 			return false
+		}
+		// Both wait to contact the same address (owner-30): nothing was
+		// read for either, so the card that waits is kept.
+		if at, ok := x.Plans[i].Waits(); ok {
+			if again, ok := c.Plans[i].Waits(); ok && again == at {
+				continue
+			}
 		}
 		was, now := x.Plans[i].Fingerprint, c.Plans[i].Fingerprint
 		if was == "" || (now != "" && now != was) {
@@ -370,6 +404,7 @@ func (s *Store) changeCards(ctx context.Context, edit func(*record) error) error
 }
 
 func addEvent(c *Card, at time.Time, what, by string, a Actor) {
+	what, by, a.Name = pgText(what), pgText(by), pgText(a.Name)
 	c.Updated = at
 	c.LastBy, c.LastAt = &a, &at
 	c.History = append(c.History, Event{At: at, What: what, By: by, Actor: &a})
@@ -448,11 +483,39 @@ func (s *Store) ProposeFor(ctx context.Context, p Proposal, requester Person, wa
 // hostKeyRE is an SSH public key, which never goes on a card.
 var hostKeyRE = regexp.MustCompile(`(?:ssh-(?:rsa|dss|ed25519)|ecdsa-sha2-nistp[0-9]+|sk-ssh-ed25519@openssh\.com) AAAA[A-Za-z0-9+/]+=*`)
 
-// clean is free text as a card keeps it: no credential, no host key, cut
-// to max.
+// clean is free text as a card keeps it: text the database takes, no
+// credential, no host key, cut to max.
 func clean(s string, max int) string {
-	s = strings.TrimSpace(scrub.Text(hostKeyRE.ReplaceAllString(s, scrub.Redacted)))
+	s = strings.TrimSpace(scrub.Text(hostKeyRE.ReplaceAllString(pgText(s), scrub.Redacted)))
 	return audit.Clip(s, max)
+}
+
+// pgText is text as the database's text columns take it, which refuse a
+// NUL byte and invalid UTF-8 (SQLSTATE 22021): each such byte is U+FFFD,
+// as the audit log keeps it (cards#9). A chat's question cut inside a
+// character, or a termination message with a NUL in the evidence, would
+// otherwise lose the whole proposal.
+func pgText(s string) string {
+	s = strings.ToValidUTF8(s, "\uFFFD")
+	return strings.ReplaceAll(s, "\x00", "\uFFFD")
+}
+
+// hasNUL says whether a value holds a NUL byte anywhere, which a JSON
+// column refuses (\u0000).
+func hasNUL(v any) bool {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, e := range x {
+			if strings.Contains(k, "\x00") || hasNUL(e) {
+				return true
+			}
+		}
+	case []any:
+		return slices.ContainsFunc(x, hasNUL)
+	case string:
+		return strings.Contains(x, "\x00")
+	}
+	return false
 }
 
 // secretArg names the arguments a card never carries: a credential or a
@@ -491,13 +554,13 @@ func noSecrets(v any, path string) error {
 
 // check validates a proposal and cleans its text.
 func (s *Store) check(p *Proposal, now time.Time) error {
-	p.Agent, p.Cluster = strings.TrimSpace(p.Agent), strings.TrimSpace(p.Cluster)
+	p.Agent, p.Cluster = strings.TrimSpace(pgText(p.Agent)), strings.TrimSpace(pgText(p.Cluster))
 	p.Title = clean(p.Title, MaxTitle)
 	p.Reasoning = clean(p.Reasoning, MaxReasoning)
 	p.Source.Label, p.Source.SetBy = clean(p.Source.Label, MaxTitle), clean(p.Source.SetBy, 120)
 	p.Source.Job = clean(p.Source.Job, 120)
-	p.Source.ID = audit.Clip(strings.TrimSpace(p.Source.ID), 120)
-	p.DedupKey = audit.Clip(strings.TrimSpace(p.DedupKey), 300)
+	p.Source.ID = audit.Clip(strings.TrimSpace(pgText(p.Source.ID)), 120)
+	p.DedupKey = audit.Clip(strings.TrimSpace(pgText(p.DedupKey)), 300)
 	switch {
 	case p.Agent == "":
 		return fmt.Errorf("%w: name the agent", ErrInvalid)
@@ -519,7 +582,7 @@ func (s *Store) check(p *Proposal, now time.Time) error {
 	}
 	for i := range p.Evidence {
 		e := &p.Evidence[i]
-		e.Kind, e.Text, e.Ref = audit.Clip(strings.TrimSpace(e.Kind), 20), clean(e.Text, MaxText), clean(e.Ref, 400)
+		e.Kind, e.Text, e.Ref = audit.Clip(strings.TrimSpace(pgText(e.Kind)), 20), clean(e.Text, MaxText), clean(e.Ref, 400)
 	}
 	for i := range p.Actions {
 		a := &p.Actions[i]
@@ -537,6 +600,11 @@ func (s *Store) check(p *Proposal, now time.Time) error {
 		}
 		if err := noSecrets(map[string]any(a.Args), ""); err != nil {
 			return fmt.Errorf("action %d: %w", i+1, err)
+		}
+		// The arguments are what runs: one with a NUL byte is refused, not
+		// changed (cards#9).
+		if hasNUL(map[string]any(a.Args)) {
+			return fmt.Errorf("%w: action %d's arguments hold a NUL byte", ErrInvalid, i+1)
 		}
 		e := s.executor(a.Kind)
 		if e == nil {
@@ -656,7 +724,7 @@ func firstNonEmpty(v ...string) string {
 
 // checkCondition validates a condition, and names an alert by its key.
 func checkCondition(c *Condition) error {
-	str := func(k string) string { v, _ := c.Args[k].(string); return strings.TrimSpace(v) }
+	str := func(k string) string { v, _ := c.Args[k].(string); return strings.TrimSpace(pgText(v)) }
 	switch c.Kind {
 	case "", ConditionNone:
 		c.Kind, c.Args = ConditionNone, nil
@@ -718,12 +786,12 @@ func (s *Store) propose(ctx context.Context, p Proposal, requester *Person, wats
 	for i, a := range p.Actions {
 		pl, err := s.executor(a.Kind).Describe(withRequester(ctx, requester), p.Cluster, a)
 		if err != nil {
-			pl.Fingerprint, pl.Unread = "", clean(err.Error(), MaxText)
+			pl.unread(err)
 		}
 		if pl.Summary == "" {
 			pl.Summary = a.Kind
 		}
-		plans[i] = pl
+		plans[i] = validPlan(pl)
 	}
 	c := Card{Proposal: p, State: Queued, Created: now, Updated: now, Requester: requester, Production: info.Production, Needed: needed(info, requester), Plans: plans, WatsonItem: watsonItem}
 	if s.opts.ModelOf != nil {
@@ -743,8 +811,12 @@ func (s *Store) propose(ctx context.Context, p Proposal, requester *Person, wats
 	addEvent(&c, now, what, p.Source.SetBy, proposer)
 	var replaced []Card
 	var kept *Card
+	resolves, resolvesBy := slices.Clone(c.Resolves), maps.Clone(c.ResolvesBy)
 	err := s.changes.Add(ctx, func(open []Card, next int) (*Card, []Card, error) {
+		// A transaction tried again starts afresh: what it took over from
+		// a card it replaced the first time is not kept (cards-cut-8).
 		replaced, kept = nil, nil
+		c.Resolves, c.ResolvesBy = slices.Clone(resolves), maps.Clone(resolvesBy)
 		// The same change an agent proposed waits already: it is kept,
 		// with the approvals it has, and says it was proposed again
 		// (CF-110). Replacing it took a first approval away each time the
@@ -762,7 +834,17 @@ func (s *Store) propose(ctx context.Context, p Proposal, requester *Person, wats
 				}
 			}
 		}
-		if len(open) >= MaxOpen {
+		// What waits once it is added: the cards it replaces wait no more
+		// (cards-cut-2).
+		waiting := len(open)
+		if c.DedupKey != "" {
+			for _, x := range open {
+				if x.DedupKey == c.DedupKey || keyedBefore(x, c.DedupKey) {
+					waiting--
+				}
+			}
+		}
+		if waiting >= MaxOpen {
 			return nil, nil, fmt.Errorf("%w: %d proposed changes wait already; decide some first", ErrFull, len(open))
 		}
 		c.ID = cardid.Of(next)
@@ -807,16 +889,24 @@ func (s *Store) propose(ctx context.Context, p Proposal, requester *Person, wats
 	return c, nil
 }
 
+// announceWithin is how long the channels have to be told of a new card,
+// and how long the standing approvals have to be tried on it.
+var announceWithin = 2 * time.Minute
+
 // announce tells the channels of a new card, and tries the standing
-// approvals on it, after the request that proposed it.
+// approvals on it, after the request that proposed it. Each has its own
+// time (cards-cut-7): ten channels that do not answer, 15 seconds each,
+// used to leave the standing approvals none.
 func (s *Store) announce(c Card) {
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		nctx, cancel := context.WithTimeout(context.Background(), announceWithin)
+		s.notify(nctx, c)
+		cancel()
+		sctx, cancel := context.WithTimeout(context.Background(), announceWithin)
 		defer cancel()
-		s.notify(ctx, c)
-		s.tryStanding(ctx, c)
+		s.tryStanding(sctx, c)
 	}()
 }
 
@@ -926,14 +1016,27 @@ func DecidedText(c Card) string {
 		}
 		return "already rejected"
 	case Expired:
-		return "it expired at " + at(c.Updated)
+		return "it expired at " + at(endedAt(c, "expired: "))
 	case Replaced:
 		if c.ReplacedBy != "" {
-			return "a newer proposed change, " + c.ReplacedBy + ", replaced it at " + at(c.Updated)
+			return "a newer proposed change, " + c.ReplacedBy + ", replaced it at " + at(endedAt(c, replacedText))
 		}
-		return "a newer proposed change replaced it at " + at(c.Updated)
+		return "a newer proposed change replaced it at " + at(endedAt(c, replacedText))
 	}
 	return "it is " + c.State
+}
+
+// endedAt is when a card's history says it ended: its last line that
+// starts with what, or when none does, when it was last changed. Its
+// last change alone is not the end: a case linked or unlinked since moves
+// it on (cards-cut-5).
+func endedAt(c Card, what string) time.Time {
+	for i := len(c.History) - 1; i >= 0; i-- {
+		if strings.HasPrefix(c.History[i].What, what) {
+			return c.History[i].At
+		}
+	}
+	return c.Updated
 }
 
 // Approve approves a card for a person (or a standing approval): every
@@ -965,7 +1068,16 @@ func (s *Store) approve(ctx context.Context, id string, by Approver, comment, st
 		return c, err
 	}
 	need := needed(info, c.Requester)
-	rc := s.recheck(ctx, c)
+	if i, address, ok := c.Waits(); ok {
+		why := waitsText(i, address)
+		s.record(audit.ActionCardRecheck, c, by.Person, audit.OutcomeDenied, "not approved: "+why)
+		return c, fmt.Errorf("%w: %s", ErrStale, why)
+	}
+	asked := AskedByApprover
+	if standing != "" {
+		asked = AskedByNobody
+	}
+	rc := s.recheck(withAsked(ctx, asked), c)
 	c, err = s.edit(ctx, id, func(x *Card) error {
 		x.Recheck = &rc
 		return nil
@@ -1033,7 +1145,14 @@ func (s *Store) apply(c Card, by Approver) {
 	var results []Result
 	state, reason := Applied, ""
 	for i, a := range c.Actions {
-		r, err := s.executor(a.Kind).Apply(ctx, c, i, by)
+		var r Result
+		var err error
+		if e := s.executor(a.Kind); e == nil {
+			// Gone since the re-check (cards#11): fail cleanly.
+			err = fmt.Errorf("Watson does not run %q on this console", a.Kind)
+		} else {
+			r, err = e.Apply(ctx, c, i, by)
+		}
 		r.Action, r.At = i, s.now()
 		r.Summary, r.Detail = clean(r.Summary, MaxText), clean(r.Detail, 4*MaxText)
 		if err != nil {
@@ -1048,13 +1167,11 @@ func (s *Store) apply(c Card, by Approver) {
 			break
 		}
 	}
-	saveCtx, cancelSave := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancelSave()
 	// A new leader's sweep may have failed the card while this replica
 	// still ran it (W-11, ADR-149): that state stays, and what was done is
 	// kept on the card with a note, so its state never flips twice.
 	late := ""
-	out, err := s.edit(saveCtx, c.ID, func(x *Card) error {
+	out, err := s.saveResult(c.ID, func(x *Card) error {
 		late = ""
 		if x.State != Approved {
 			late = x.State
@@ -1067,7 +1184,7 @@ func (s *Store) apply(c Card, by Approver) {
 		return nil
 	})
 	if err != nil {
-		s.opts.Logger.Warn("a proposal's result could not be saved", "proposal", c.ID, "err", err)
+		s.opts.Logger.Error("a proposal's result could not be saved", "proposal", c.ID, "err", err)
 		out = c
 	}
 	var names []string
@@ -1086,9 +1203,42 @@ func (s *Store) apply(c Card, by Approver) {
 	if late != "" {
 		detail = fmt.Sprintf("the actions finished %s after the card was marked %s, which it stays; approved by %s; %s", state, late, strings.Join(names, ", "), strings.Join(done, "; "))
 	}
+	if err != nil {
+		// The card still says approved, and the sweep fails it as stopped
+		// mid-run: the log says what was done, and that the card does not.
+		detail += "; the result could not be saved on the card (" + err.Error() + "), which the console fails as stopped while it ran"
+	}
 	s.record(audit.ActionCardApply, out, by.Person, outcome, detail)
 	if err == nil {
 		s.changed(out)
+	}
+}
+
+// How long apply keeps trying to save a card's result, and its first
+// wait; tests make them short.
+var (
+	saveWithin  = 3 * time.Minute
+	saveBackoff = time.Second
+)
+
+// saveResult saves what an approved card's actions did, trying again
+// while the database is away (a failover just as a helm upgrade ends),
+// for up to saveWithin: the card stays in s.applying meanwhile, so this
+// replica's sweep leaves it alone, and its audit record and onChange wait
+// for the save (cards#15). A card gone is not tried again.
+func (s *Store) saveResult(id string, edit func(*Card) error) (Card, error) {
+	until := time.Now().Add(saveWithin)
+	wait := saveBackoff
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		out, err := s.edit(ctx, id, edit)
+		cancel()
+		if err == nil || errors.Is(err, ErrNotFound) || !time.Now().Add(wait).Before(until) {
+			return out, err
+		}
+		s.opts.Logger.Warn("a proposal's result could not be saved; trying again", "proposal", id, "in", wait, "err", err)
+		time.Sleep(wait)
+		wait = min(2*wait, 15*time.Second)
 	}
 }
 
@@ -1120,14 +1270,20 @@ func (s *Store) Reject(ctx context.Context, id string, by Person, reason string)
 	return c, nil
 }
 
-// Recheck checks a card again on a person's request, and keeps the result.
-func (s *Store) Recheck(ctx context.Context, id string, by Person) (Card, error) {
+// Recheck checks a card again on a person's request, and keeps the
+// result. mayApprove says they hold the approval permission: only for
+// someone who may approve this card is an address that is not set up in
+// 221B contacted, and only once its impact is worked out (owner-30).
+func (s *Store) Recheck(ctx context.Context, id string, by Approver, mayApprove bool) (Card, error) {
 	c, err := s.Get(ctx, id)
 	if err != nil {
 		return c, err
 	}
 	if c.State != Queued {
 		return c, fmt.Errorf("%w: it is %s", ErrState, c.State)
+	}
+	if _, err := s.may(c, by, ""); mayApprove && err == nil {
+		ctx = withAsked(ctx, AskedByApprover)
 	}
 	rc := s.recheck(ctx, c)
 	c, err = s.edit(ctx, id, func(x *Card) error {
@@ -1141,18 +1297,46 @@ func (s *Store) Recheck(ctx context.Context, id string, by Person) (Card, error)
 	if !rc.OK {
 		outcome, detail = audit.OutcomeDenied, rc.Why
 	}
-	s.record(audit.ActionCardRecheck, c, by, outcome, detail)
+	s.record(audit.ActionCardRecheck, c, by.Person, outcome, detail)
 	return c, nil
+}
+
+// validPlan is what Watson read as the database takes it (cards#9).
+func validPlan(p Plan) Plan {
+	p.Summary, p.Fingerprint, p.Unread, p.Warning = pgText(p.Summary), pgText(p.Fingerprint), pgText(p.Unread), pgText(p.Warning)
+	for i := range p.Targets {
+		p.Targets[i] = pgText(p.Targets[i])
+	}
+	for i := range p.Impact {
+		p.Impact[i] = pgText(p.Impact[i])
+	}
+	return p
 }
 
 // recheck tests that a card's condition still holds and that its targets
 // have not changed since it was proposed (design: Re-checked at
-// approval).
+// approval), its text as the database takes it (cards#9): it names what
+// Watson read, and the errors it met.
 func (s *Store) recheck(ctx context.Context, c Card) Recheck {
+	rc := s.recheckOf(ctx, c)
+	rc.Why = pgText(rc.Why)
+	for i := range rc.Checked {
+		rc.Checked[i] = pgText(rc.Checked[i])
+	}
+	for i := range rc.Warnings {
+		rc.Warnings[i] = pgText(rc.Warnings[i])
+	}
+	return rc
+}
+
+func (s *Store) recheckOf(ctx context.Context, c Card) Recheck {
 	rc := Recheck{At: s.now(), OK: true}
 	fail := func(format string, a ...any) Recheck {
 		rc.OK, rc.Why = false, fmt.Sprintf(format, a...)
 		return rc
+	}
+	if i, address, ok := c.Waits(); ok {
+		return fail("%s.", waitsText(i, address))
 	}
 	switch c.Condition.Kind {
 	case ConditionAlert, ConditionVersion:
@@ -1175,6 +1359,13 @@ func (s *Store) recheck(ctx context.Context, c Card) Recheck {
 		rc.Checked = append(rc.Checked, upper(conditionText(c.Condition))+": it still does.")
 	}
 	for i, a := range c.Actions {
+		e := s.executor(a.Kind)
+		if e == nil {
+			// Its kind is not run here: toolbox SSH or Automation turned off
+			// since it was proposed, or a card restored from another console
+			// (cards#11).
+			return fail("Watson does not run %q on this console, so action %d cannot be checked or run here; reject this card.", a.Kind, i+1)
+		}
 		var was Plan
 		if i < len(c.Plans) {
 			was = c.Plans[i]
@@ -1187,8 +1378,12 @@ func (s *Store) recheck(ctx context.Context, c Card) Recheck {
 			return fail("Watson could not read what action %d acts on when it was proposed (%s), so it cannot tell whether that changed since. Reject this card; the agent proposes it again.", i+1, strings.TrimSuffix(why, "."))
 		}
 		dctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		now, err := s.executor(a.Kind).Describe(withRequester(dctx, c.Requester), c.Cluster, a)
+		now, err := e.Describe(withRequester(dctx, c.Requester), c.Cluster, a)
 		cancel()
+		var elsewhere apps.Elsewhere
+		if errors.As(err, &elsewhere) {
+			return fail("Checking action %d would contact %s, which is not set up in 221B: that is done only for someone who may approve this change.", i+1, elsewhere.Address)
+		}
 		if err != nil {
 			return fail("Watson could not read what action %d acts on now: %v. Try again in a moment.", i+1, err)
 		}
@@ -1274,10 +1469,22 @@ func (s *Store) Sweep(ctx context.Context) {
 			cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			holds, why, err := s.condition()(cctx, c.Cluster, c.Condition)
 			cancel()
-			if err == nil && !holds {
+			switch {
+			case err != nil:
+			case holds:
+				s.resolved.Delete(c.ID)
+			default:
+				// A crash-looping pod reads as recovered, or leaves the Alerts
+				// tab, while it runs between two crashes: the card expires only
+				// once its alert has stayed resolved for alertSettle (cards#8).
+				first, _ := s.resolved.LoadOrStore(c.ID, now)
+				if now.Sub(first.(time.Time)) < alertSettle {
+					continue
+				}
 				if why == "" {
 					why = "it is no longer firing"
 				}
+				s.resolved.Delete(c.ID)
 				_, _ = s.expire(ctx, c.ID, "its alert resolved: "+strings.TrimSuffix(why, "."))
 			}
 		case c.State == Approved && now.Sub(c.Updated) > 5*time.Minute:
@@ -1298,7 +1505,25 @@ func (s *Store) Sweep(ctx context.Context) {
 			}
 		}
 	}
+	// What the sweep remembers of cards that no longer wait goes.
+	waiting := map[string]bool{}
+	for _, c := range rec.Cards {
+		if c.State == Queued {
+			waiting[c.ID] = true
+		}
+	}
+	s.resolved.Range(func(k, _ any) bool {
+		if !waiting[k.(string)] {
+			s.resolved.Delete(k)
+		}
+		return true
+	})
 }
+
+// alertSettle is how long a waiting card's alert stays resolved, sweep
+// after sweep, before the card expires (cards#8): longer than a crash
+// loop's runs between two crashes, and its longest back-off (5 minutes).
+const alertSettle = 6 * time.Minute
 
 // Run sweeps the cards every so often while this replica leads.
 func (s *Store) Run(ctx context.Context, every time.Duration) {
@@ -1454,13 +1679,19 @@ func (s *Store) Export(ctx context.Context, seal func(string) string) (Backup, e
 	if err != nil {
 		return Backup{}, err
 	}
-	n, _, err := loadJSON[NotifySettings](ctx, s.opts.Backend, NotifyKey)
+	n, err := s.notifySettings(ctx)
 	if err != nil {
 		return Backup{}, err
 	}
 	out := Backup{Next: rec.Next, Cards: rec.Cards, Standing: st.Standing}
 	if len(n.Channels) > 0 || n.Link != "" {
-		urls, _, _ := s.urls(ctx)
+		// Without the addresses the backup would hold every channel with
+		// none, and a restore would bring them back on with nowhere to send
+		// (cards#14): the backup fails, as for the other reads.
+		urls, _, err := s.urls(ctx)
+		if err != nil {
+			return Backup{}, err
+		}
 		nb := &NotifyBackup{Link: n.Link}
 		for _, ch := range n.Channels {
 			b := ChannelBackup{Channel: ch}
@@ -1485,12 +1716,14 @@ func (s *Store) Import(ctx context.Context, b Backup, open func(inFile, name, wh
 	n := 0
 	var notes []string
 	if len(b.Cards) > 0 || b.Next > 0 {
+		left := 0
 		err := s.changeCards(ctx, func(rec *record) error {
-			n = 0
+			n, left = 0, 0
 			have := map[string]bool{}
 			for _, c := range rec.Cards {
 				have[c.ID] = true
 			}
+			added := map[string]bool{}
 			for _, c := range b.Cards {
 				// A backup made before CF-56 names its cards c<n>: each comes
 				// back as PC-<n>.
@@ -1499,26 +1732,47 @@ func (s *Store) Import(ctx context.Context, b Backup, open func(inFile, name, wh
 					continue
 				}
 				have[c.ID] = true
+				added[c.ID] = true
 				rec.Cards = append(rec.Cards, c)
-				n++
 			}
 			rec.Next = max(rec.Next, b.Next)
 			sort.SliceStable(rec.Cards, func(i, j int) bool { return rec.Cards[i].Created.Before(rec.Cards[j].Created) })
+			// The newest decided changes are kept, keepFinished of them, as
+			// everywhere: what is restored is counted after (cards-cut-1).
+			keepRecent(rec)
+			for _, c := range rec.Cards {
+				if added[c.ID] {
+					n++
+				}
+			}
+			left = len(added) - n
 			return nil
 		})
 		if err != nil {
 			return 0, nil, err
 		}
+		if left > 0 {
+			notes = append(notes, fmt.Sprintf("proposed changes: %d decided changes of the backup are older than the newest %d kept, and were not restored", left, keepFinished))
+		}
 	}
 	if len(b.Standing) > 0 {
 		k := 0
+		var off []string
 		err := s.changeStanding(ctx, func(rec *standingRecord) error {
-			k = 0
+			k, off = 0, nil
 			for _, x := range b.Standing {
 				if x.ID == "" {
 					continue
 				}
-				x.Applied = nil
+				// A backup file can be edited: what it says a SuperAdmin set,
+				// and whom its changes run as, is not taken on its word. It
+				// comes back off, running as nobody, until a SuperAdmin saves it
+				// on again, which checks it and makes it run as them
+				// (cards-cut-10).
+				if x.On {
+					off = append(off, x.Name)
+				}
+				x.On, x.RunAs, x.Applied = false, RunAs{}, nil
 				if i := slices.IndexFunc(rec.Standing, func(y Standing) bool { return y.ID == x.ID }); i >= 0 {
 					rec.Standing[i] = x
 				} else {
@@ -1532,14 +1786,32 @@ func (s *Store) Import(ctx context.Context, b Backup, open func(inFile, name, wh
 			return n, notes, err
 		}
 		n += k
+		for _, name := range off {
+			notes = append(notes, fmt.Sprintf("standing approvals: %q is restored switched off; a SuperAdmin checks it and turns it on in Administration › Settings › Watson, and its changes then run as them", name))
+		}
 	}
 	if b.Notify != nil {
-		urls, version, _ := s.urls(ctx)
+		// Read as none, the addresses kept here would be written over with
+		// the file's (cards#14).
+		urls, version, err := s.urls(ctx)
+		if err != nil {
+			return n, notes, err
+		}
 		next := maps.Clone(urls)
 		if next == nil {
 			next = map[string]string{}
 		}
-		set := NotifySettings{Link: b.Notify.Link}
+		link, err := checkedLink(b.Notify.Link)
+		if err != nil {
+			// What the page refuses, a file does not bring back.
+			cur, lerr := s.notifySettings(ctx)
+			if lerr != nil {
+				return n, notes, lerr
+			}
+			link = cur.Link
+			notes = append(notes, "notifications: the console's address in the backup was not restored: "+err.Error())
+		}
+		set := NotifySettings{Link: link}
 		for _, ch := range b.Notify.Channels {
 			set.Channels = append(set.Channels, ch.Channel)
 			if ch.URL == "" || urls[ch.ID] != "" {
@@ -1565,7 +1837,7 @@ func (s *Store) Import(ctx context.Context, b Backup, open func(inFile, name, wh
 			}
 		}
 		s.mu.Lock()
-		err := changeJSON(ctx, s.opts.Backend, NotifyKey, func(x *NotifySettings) error {
+		err = changeJSON(ctx, s.opts.Backend, NotifyKey, func(x *NotifySettings) error {
 			*x = set
 			return nil
 		})

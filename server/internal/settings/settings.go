@@ -69,11 +69,12 @@ type Settings struct {
 	// CF-40): a SuperAdmin's switch, Administration › AI › Agents › Show costs. The
 	// budgets are kept all the same. A State says it as showCosts.
 	HideCosts bool `json:"hideCosts,omitempty"`
-	// StarPrompt says whether the console asks the people who installed
-	// it, the SuperAdmins the Helm values name and the first-run page's,
-	// to star 221B on GitHub, in a dialog at sign-in (0.13.2, CU-21); nil
-	// is true. Never show this again turns it off, and a SuperAdmin turns
-	// it on again in Administration › Settings › General.
+	// StarPrompt was 0.13.2's switch, whether its dialog asked the
+	// installers to star 221B on GitHub (CU-21). Since 0.14.0 every
+	// SuperAdmin is asked in a banner until they say never, each for
+	// themselves: the value is ignored and never written, kept as it was
+	// stored for a rollback to 0.13.2, and neither the settings API nor
+	// the browsers see it (State.MarshalJSON).
 	StarPrompt *bool `json:"starPrompt,omitempty"`
 }
 
@@ -82,10 +83,6 @@ func (s Settings) ShowsCosts() bool { return !s.HideCosts }
 
 // ShowsFleets says whether the Fleets tab shows.
 func (s Settings) ShowsFleets() bool { return s.FleetsPage == nil || *s.FleetsPage }
-
-// AsksForStar says whether the installers are asked to star 221B on
-// GitHub (CU-21).
-func (s Settings) AsksForStar() bool { return s.StarPrompt == nil || *s.StarPrompt }
 
 // ChecksImages says whether newer images are looked for (HA-23).
 func (s Settings) ChecksImages() bool { return s.ImageChecks == nil || *s.ImageChecks }
@@ -398,13 +395,16 @@ type State struct {
 }
 
 // MarshalJSON says showCosts besides the settings, always, so that every
-// page that reads the settings reads it (CF-40).
+// page that reads the settings reads it (CF-40), and leaves out 0.13.2's
+// star switch, which is no setting any more (CU-21).
 func (s State) MarshalJSON() ([]byte, error) {
 	type plain State
+	p := plain(s)
+	p.StarPrompt = nil
 	return json.Marshal(struct {
 		plain
 		ShowCosts bool `json:"showCosts"`
-	}{plain(s), s.ShowsCosts()})
+	}{p, s.ShowsCosts()})
 }
 
 // ForAnyone is the settings without what belongs to a cluster or to the
@@ -464,6 +464,7 @@ type Service struct {
 
 	mu      sync.Mutex
 	current State
+	rules   Rules
 	// loaded and version are what storage last held, to notice changes
 	// made elsewhere cheaply; newer says it was a newer 221B's format.
 	loaded  []byte
@@ -529,9 +530,8 @@ func (s *Service) Update(ctx context.Context, in Settings) (State, error) {
 		if next.ImageChecks == nil {
 			next.ImageChecks = cur.ImageChecks
 		}
-		if next.StarPrompt == nil {
-			next.StarPrompt = cur.StarPrompt
-		}
+		// 0.13.2's switch stays as it was stored (CU-21).
+		next.StarPrompt = cur.StarPrompt
 		// Show costs has its own route, a SuperAdmin's (CF-40).
 		next.HideCosts = cur.HideCosts
 		*cur = next
@@ -568,12 +568,26 @@ func (s *Service) RenameNode(ctx context.Context, cluster, from, to string) (Sta
 	})
 }
 
+// InvalidError is a refusal of what would be saved; it says what Validate
+// says.
+type InvalidError struct{ Err error }
+
+func (e *InvalidError) Error() string { return e.Err.Error() }
+func (e *InvalidError) Unwrap() error { return e.Err }
+
+// Edit is the one way the settings are changed but by a restore: edit
+// changes them as they are, so a save of some leaves another's of the
+// others. It may be called more than once.
+func (s *Service) Edit(ctx context.Context, edit func(*Settings) error) (State, error) {
+	return s.change(ctx, edit)
+}
+
 // UpdateWatson replaces the Watson settings.
 func (s *Service) UpdateWatson(ctx context.Context, w Watson) (State, error) {
-	if err := w.Validate(); err != nil {
-		return State{}, err
-	}
 	return s.change(ctx, func(cur *Settings) error {
+		if err := w.Validate(); err != nil {
+			return &InvalidError{err}
+		}
 		cur.Watson = &w
 		return nil
 	})
@@ -587,24 +601,69 @@ func (s *Service) UpdateCosts(ctx context.Context, show bool) (State, error) {
 	})
 }
 
-// UpdateStarPrompt turns asking the installers to star 221B on GitHub on
-// or off (CU-21).
-func (s *Service) UpdateStarPrompt(ctx context.Context, on bool) (State, error) {
+// UpdateSherlock replaces the Sherlock settings.
+func (s *Service) UpdateSherlock(ctx context.Context, sh Sherlock) (State, error) {
+	return s.EditSherlock(ctx, func(cur *Sherlock) error { *cur = sh; return nil })
+}
+
+// EditSherlock is the one way Sherlock's settings are changed but by a
+// restore: edit changes them as they are, so that the limits, the default
+// provider and where Sherlock is on, saved at once, are all kept. Sherlock
+// is on only on clusters there are (Rules).
+func (s *Service) EditSherlock(ctx context.Context, edit func(*Sherlock) error) (State, error) {
 	return s.change(ctx, func(cur *Settings) error {
-		cur.StarPrompt = &on
+		sh := cur.SherlockOrDefault()
+		before := maps.Clone(sh.Clusters)
+		sh.Clusters = maps.Clone(sh.Clusters)
+		if err := edit(&sh); err != nil {
+			return err
+		}
+		// A save of something else keeps them as they are: a cluster whose
+		// connection is not back yet after a restore is not turned off by a
+		// new limit.
+		if has := s.Rules().HasCluster; has != nil && !maps.Equal(before, sh.Clusters) {
+			on := map[string]bool{}
+			for id, v := range sh.Clusters {
+				if v && has(id) {
+					on[id] = true
+				}
+			}
+			sh.Clusters = on
+		}
+		if err := sh.Validate(); err != nil {
+			return &InvalidError{err}
+		}
+		cur.Sherlock = &sh
 		return nil
 	})
 }
 
-// UpdateSherlock replaces the Sherlock settings.
-func (s *Service) UpdateSherlock(ctx context.Context, sh Sherlock) (State, error) {
-	if err := sh.Validate(); err != nil {
-		return State{}, err
-	}
-	return s.change(ctx, func(cur *Settings) error {
-		cur.Sherlock = &sh
-		return nil
-	})
+// Rules are the checks of a save that depend on the console it runs in.
+type Rules struct {
+	// ProviderLocked says the chart fixed the default provider
+	// (sherlock.lockProvider): no save changes it, a restore's neither.
+	ProviderLocked bool
+	// HasCluster says whether there is a cluster of that id; nil takes any.
+	// A restore's clusters are not held to it: their connections are
+	// restored after the settings.
+	HasCluster func(id string) bool
+}
+
+// ErrProviderLocked refuses a change of a provider the chart fixes.
+var ErrProviderLocked = errors.New("the chart fixes Sherlock's provider (sherlock.lockProvider); change it there")
+
+// SetRules gives the service its rules.
+func (s *Service) SetRules(r Rules) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rules = r
+}
+
+// Rules are the rules in force.
+func (s *Service) Rules() Rules {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.rules
 }
 
 // UpdateAcks changes one cluster's acknowledged alerts: change gets the
@@ -657,6 +716,32 @@ func (s *Service) UpdateFleets(ctx context.Context, cluster string, list []fleet
 	})
 }
 
+// AddFleet adds a fleet to a cluster's as they are when it is saved, and
+// changes none of them (owner-57): one saved meanwhile stays, and a name
+// that one of them has is refused. newID makes its id from its name; there
+// says which ids they have. It may be called more than once.
+func (s *Service) AddFleet(ctx context.Context, cluster string, f fleets.Fleet, newID func(name string, there func(id string) bool) string) (State, fleets.Fleet, error) {
+	st, err := s.change(ctx, func(cur *Settings) error {
+		was := cur.Fleets[cluster]
+		f = fleets.Clean([]fleets.Fleet{f})[0]
+		f.ID = newID(f.Name, func(id string) bool {
+			return slices.ContainsFunc(was, func(x fleets.Fleet) bool { return x.ID == id })
+		})
+		list := append(slices.Clone(was), f)
+		if err := fleets.Validate(list); err != nil {
+			return &InvalidError{err}
+		}
+		all := maps.Clone(cur.Fleets)
+		if all == nil {
+			all = map[string][]fleets.Fleet{}
+		}
+		all[cluster] = list
+		cur.Fleets = all
+		return nil
+	})
+	return st, f, err
+}
+
 // saveAttempts bounds the retries of a change that keeps meeting another
 // replica's saves.
 const saveAttempts = 5
@@ -693,11 +778,15 @@ func (s *Service) change(ctx context.Context, edit func(*Settings) error) (State
 		} else {
 			in = s.defaults
 		}
+		provider := in.SherlockOrDefault().Provider
 		if err := edit(&in); err != nil {
 			return State{}, err
 		}
+		if s.Rules().ProviderLocked && !reflect.DeepEqual(provider, in.SherlockOrDefault().Provider) {
+			return State{}, ErrProviderLocked
+		}
 		if err := in.Validate(); err != nil {
-			return State{}, err
+			return State{}, &InvalidError{err}
 		}
 		out := encode(in, extra)
 		next, err := s.storage.Save(ctx, out, version)

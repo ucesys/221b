@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ClusterInfo, Me } from '../api/types'
 import { setPref } from '../lib/prefs'
@@ -266,5 +266,20 @@ describe('the area switch (CF-88)', () => {
     bar(viewer, '#/admin/settings/general')
     expect(screen.queryByTestId('area-automation')).toBeNull()
     expect(screen.getByTestId('area-kubernetes').getAttribute('aria-pressed')).toBe('true')
+  })
+})
+
+// web-lib#5: two tabs of one browser in different areas rewrote the
+// last area to each other for ever.
+describe('the last area, kept for the next page (web-lib#5)', () => {
+  it('is written when this tab moves, not when another tab writes its own', () => {
+    bar(admin, '#/aiops/inbox')
+    expect(localStorage.getItem('221b.last-area')).toBe(JSON.stringify('aiops'))
+    // Another tab, on a cluster tab, writes kubernetes.
+    localStorage.setItem('221b.last-area', JSON.stringify('kubernetes'))
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: '221b.last-area' }))
+    })
+    expect(localStorage.getItem('221b.last-area')).toBe(JSON.stringify('kubernetes'))
   })
 })

@@ -4,7 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"strconv"
+	"slices"
+	"sort"
 	"strings"
 
 	"github.com/ucesys/221b/server/internal/audit"
@@ -22,8 +23,13 @@ func (s *Server) auditRoutes() {
 // auditPage is what the page reads.
 type auditPage struct {
 	Events []audit.Event `json:"events"`
-	// Total counts the events kept, before the filter and the limit.
+	// Total counts the events the filters keep, before the limit and the
+	// offset: what a pager counts its pages from (owner-4). Until 0.14 it
+	// counted the events kept, which Kept does now; a client that sends no
+	// filter reads the same number in both.
 	Total int `json:"total"`
+	// Kept counts the events kept, before the filters.
+	Kept int `json:"kept"`
 	// Stored says whether events outlast a restart: without the settings
 	// ConfigMap (a laptop) they are kept in memory.
 	Stored bool `json:"stored"`
@@ -66,15 +72,18 @@ func (s *Server) getAudit(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	words := strings.Fields(strings.ToLower(q.Get("q")))
 	action, outcome := q.Get("action"), q.Get("outcome")
-	limit := 500
-	if n, err := strconv.Atoi(q.Get("limit")); err == nil && n > 0 {
-		limit = min(n, 5000)
-	}
+	// 500 by default, as before; at most 5,000, more than are kept.
+	limit, offset := pageArgs(q, 500, 5000)
+	// Newest first, the same order every time, so pages never overlap: by
+	// time, then as the store lists them (its id, in the database).
+	all = slices.Clone(all)
+	sort.SliceStable(all, func(i, j int) bool { return all[i].Time.After(all[j].Time) })
 	seen := map[string]bool{}
-	page := auditPage{Events: []audit.Event{}, Total: len(all), Actions: []string{}}
+	page := auditPage{Events: []audit.Event{}, Kept: len(all), Actions: []string{}}
 	if s.opts.Audit != nil {
 		page.Stored, page.Dropped = s.opts.Audit.Stored(), s.opts.Audit.Dropped()
 	}
+	var matched []audit.Event
 	for _, e := range all {
 		if !seen[e.Action] {
 			seen[e.Action] = true
@@ -89,10 +98,10 @@ func (s *Server) getAudit(w http.ResponseWriter, r *http.Request) {
 		if !matchesAudit(e, words) {
 			continue
 		}
-		if len(page.Events) < limit {
-			page.Events = append(page.Events, e)
-		}
+		matched = append(matched, e)
 	}
+	page.Total = len(matched)
+	page.Events = append(page.Events, pageSlice(matched, limit, offset)...)
 	b, _ := json.Marshal(page)
 	writeJSON(w, r, b)
 }

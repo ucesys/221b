@@ -59,6 +59,7 @@ func (s *Service) SetJobs(ctx context.Context, js *jobs.Service) {
 	s.syncKinds(ctx)
 	s.migrateJobs(ctx)
 	s.migrateWebSites(ctx)
+	s.migrateCutExcerpts(ctx)
 	go func() {
 		t := time.NewTicker(syncKindsEvery)
 		defer t.Stop()
@@ -71,6 +72,7 @@ func (s *Service) SetJobs(ctx context.Context, js *jobs.Service) {
 			s.syncKinds(ctx)
 			s.migrateJobs(ctx)
 			s.migrateWebSites(ctx)
+			s.migrateCutExcerpts(ctx)
 		}
 	}()
 }
@@ -145,7 +147,7 @@ func (s *Service) syncKind(x Source) jobs.Kind {
 	k := jobs.Kind{ID: SyncJobID(x.ID), Label: "Wiki sync: " + x.Name, Agent: MycroftID, AgentName: "Mycroft", Order: 61, On: syncOnAtFirst(x),
 		Proposes:    "Changes to the wiki's pages, which wait for review in AIOps › Inbox, and the hosts and fleets its documents list that the console lacks, as proposed changes there. A run makes no findings, and nothing it makes changes anything.",
 		Budget:      SyncBudget,
-		Schedulable: true, Single: true, NoFindings: true, Rebuild: true,
+		Schedulable: true, Single: true, NoFindings: true, Rebuild: true, WithoutAgent: syncWithoutMycroft,
 		Run: func(ctx context.Context, env *jobs.RunEnv) (jobs.Outcome, error) { return s.runSync(ctx, env, id) }}
 	nightly := &schedule.Spec{Kind: schedule.Daily, At: "01:00"}
 	changed := " An item unchanged since it was last read is not read again or sent to Mycroft."
@@ -222,7 +224,10 @@ func (s *Service) runSync(ctx context.Context, env *jobs.RunEnv, id string) (job
 	}
 	req := SyncRequest{Full: full, Rebuild: env.Trigger.Rebuild, Source: id, By: fmt.Sprintf("%s, %s", env.RunID, env.Trigger.What), Who: who,
 		Spend: func(c Completion) error {
-			return env.Spend(c.Model, jobs.Tokens{In: c.In, Out: c.Out}, c.CostUSD)
+			// With the provider and effort it ran at, as a step of Ask's
+			// is (jobs#12).
+			return env.SpendStep(jobs.AgentResult{Model: c.Model, Tokens: jobs.Tokens{In: c.In, Out: c.Out}, CostUSD: c.CostUSD,
+				Provider: c.Provider, Effort: c.Effort, PickBy: c.PickBy, PickWhy: c.PickWhy})
 		}}
 	res, err := s.syncWhenFree(ctx, req)
 	if err != nil {
@@ -234,6 +239,10 @@ func (s *Service) runSync(ctx context.Context, env *jobs.RunEnv, id string) (job
 	}
 	if res.failed {
 		return out, errors.New(res.Errors[0])
+	}
+	// The manifest and excerpts not all written fail the run (knowledge#12).
+	if res.writeErr != nil {
+		return out, res.writeErr
 	}
 	return out, nil
 }
@@ -389,7 +398,8 @@ func (s *Service) sourceSaved(ctx context.Context, c Caller, x Source, create, r
 		what = "Source added by " + c.label()
 	}
 	if _, err := js.Start(ctx, SyncJobID(x.ID), what, c.person()); err != nil && !errors.Is(err, jobs.ErrRunning) {
-		s.o.Logger.Warn("a source's first read could not start; its job reads it at its next run", "source", x.ID, "err", err)
+		// Its job may be paused: no run of it comes by itself (jobs#1).
+		s.o.Logger.Warn("a source's first read could not start; Run now on its Wiki sync job in AIOps › Jobs reads it", "source", x.ID, "job", SyncJobID(x.ID), "err", err)
 	}
 }
 

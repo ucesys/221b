@@ -1,6 +1,13 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { gridTemplate, type ColumnDef, type SortState } from '../lib/table'
-import { currentHighlight, onHighlight, tableOfRows } from '../lib/tables'
+import { columnNameWithUnit, columnPads, gridTemplate, type ColumnDef, type SortState } from '../lib/table'
+import { DEFAULT_PAGE_KEYS, pageOf, type PageKeys } from '../lib/pager'
+import { useRoute } from '../lib/router'
+import { useLoading } from '../lib/loading'
+import { currentHighlight, onHighlight, queryOfRows, tableOfRows } from '../lib/tables'
+import { scrollParent, usePageTop } from '../lib/scroll'
+import { filterSignature, useOpenedRow, usePager } from '../lib/usePager'
+import { Caps } from './Caps'
+import { Pager } from './Pager'
 
 interface Props<R> {
   /** Names the table for assistive technology: "Nodes", "Pods". */
@@ -16,14 +23,28 @@ interface Props<R> {
   onOpen?: (key: string) => void
   compact?: boolean
   now: number
-  /** Shown instead of rows when there are none. */
+  /** Shown instead of rows when there are none; '' while the first rows load, which says nothing of them and shows as loading (owner-54). */
   empty: string
   /** A data attribute on each row, for tests: data-<rowAttr>=key. */
   rowAttr?: string
+  /** A data-testid on each row, for a table that had one on its rows before it was a DataTable. */
+  rowTestId?: string
   /** A fixed row height in px; rows must not wrap. */
   rowHeight?: number
   /** Rendered after the rows, inside the card. */
   footer?: ReactNode
+  /**
+   * The address keys the pager keeps the page and its size under (owner-4):
+   * ?page=&size= by default. A page that uses one of them for its own names
+   * others; null keeps them in the table, for a table in a drawer.
+   */
+  pageKeys?: PageKeys | null
+  /**
+   * The page's own filters that are not in the address (a Select's or a
+   * switch's state), as one string: the table goes back to its first page
+   * when it changes, as it does for those in the address (check-10).
+   */
+  filters?: string
 }
 
 /** Rows above and below the visible range that are rendered anyway. */
@@ -34,20 +55,6 @@ const MIN_WINDOW = 40
 
 /** Tables up to this many rows are rendered whole; longer ones are windowed. */
 const WINDOW_FROM = 100
-
-/**
- * Finds the element that scrolls the table: a pane, or the window. The
- * table's own card scrolls sideways only, so the search starts above it.
- */
-function scrollParent(el: HTMLElement | null): HTMLElement | Window {
-  let p = el?.closest('.rk-card')?.parentElement ?? el?.parentElement ?? null
-  while (p && p !== document.body) {
-    const o = getComputedStyle(p).overflowY
-    if (o === 'auto' || o === 'scroll') return p
-    p = p.parentElement
-  }
-  return window
-}
 
 /**
  * Renders only the rows in view plus a margin, so a table of 15,000 pods
@@ -117,9 +124,26 @@ function neighbour(row: HTMLElement, dir: 1 | -1): HTMLElement | null {
   return el instanceof HTMLElement && el.classList.contains('rk-gr') ? el : null
 }
 
+/** A cell's padding where it is not the usual (a tight column, owner-22; a group with a gap, owner-43), and its grid column where the table has gaps. */
+function cellStyle<R>(c: ColumnDef<R>, at?: number): React.CSSProperties | undefined {
+  if (!c.tight && !c.groupGap && !at) return undefined
+  const [left, right] = columnPads(c)
+  return { ...(c.tight || c.groupGap ? { paddingLeft: left, paddingRight: right } : {}), gridColumn: at }
+}
+
+/** The arrow's place, as wide as it is in every browser (9.6 px, or 10 where widths are rounded), so sorting moves no heading. */
+const ARROW: React.CSSProperties = { minWidth: 10 }
+
+/** A heading's padding. In a group with a gap the sorted heading's arrow (ARROW px wide) is the padding at its right. */
+function headStyle<R>(c: ColumnDef<R>): React.CSSProperties | undefined {
+  const pad = c.groupGap ? { paddingLeft: 0, paddingRight: 0, gap: 0 } : cellStyle(c)
+  return c.head ? { ...pad, paddingLeft: 4 } : pad
+}
+
 const Row = memo(function Row<R>({
   r,
   cols,
+  cellStyles,
   rowKey,
   index,
   label,
@@ -128,12 +152,14 @@ const Row = memo(function Row<R>({
   onJump,
   now,
   rowAttr,
+  rowTestId,
   style,
   highlighted = false,
 }: {
   highlighted?: boolean
   r: R
   cols: ColumnDef<R>[]
+  cellStyles: (React.CSSProperties | undefined)[]
   rowKey: string
   index: number
   label: string
@@ -142,9 +168,11 @@ const Row = memo(function Row<R>({
   onJump: (edge: 'first' | 'last') => void
   now: number
   rowAttr?: string
+  rowTestId?: string
   style?: React.CSSProperties
 }) {
   const attrs: Record<string, string> = rowAttr ? { [`data-${rowAttr}`]: rowKey } : {}
+  if (rowTestId) attrs['data-testid'] = rowTestId
   return (
     <div
       className="rk-gr"
@@ -213,7 +241,7 @@ const Row = memo(function Row<R>({
       {...attrs}
     >
       {cols.map((c, i) => (
-        <span key={c.id} role={i === 0 ? 'rowheader' : 'gridcell'} aria-colindex={i + 1} className={c.right ? 'rk-r rk-cell' : 'rk-cell'}>
+        <span key={c.id} role={i === 0 ? 'rowheader' : 'gridcell'} aria-colindex={i + 1} className={c.right ? 'rk-r rk-cell' : 'rk-cell'} style={cellStyles[i]}>
           {c.cell(r, now)}
         </span>
       ))}
@@ -222,6 +250,7 @@ const Row = memo(function Row<R>({
 }) as <R>(props: {
   r: R
   cols: ColumnDef<R>[]
+  cellStyles: (React.CSSProperties | undefined)[]
   rowKey: string
   index: number
   label: string
@@ -230,6 +259,7 @@ const Row = memo(function Row<R>({
   onJump: (edge: 'first' | 'last') => void
   now: number
   rowAttr?: string
+  rowTestId?: string
   style?: React.CSSProperties
   highlighted?: boolean
 }) => ReactNode
@@ -237,34 +267,66 @@ const Row = memo(function Row<R>({
 /**
  * A sortable grid of rows with a fixed height each. Rows are focusable: Enter
  * opens one, the arrow keys move between rows and into a row's links, and
- * Home and End jump to the ends. Only the rows in view are rendered.
+ * Home and End jump to the ends of the page. A table longer than 50 rows is
+ * paged (owner-4): the rows are sorted and filtered first, and a page is a
+ * slice of them. Only the rows in view are rendered.
  */
-export function DataTable<R>({ label, rows, cols, rowKey, rowLabel, sort, onSort, selected = null, onOpen, compact = false, now, empty, rowAttr, rowHeight = 37, footer }: Props<R>) {
+export function DataTable<R>({
+  label,
+  rows,
+  cols,
+  rowKey,
+  rowLabel,
+  sort,
+  onSort,
+  selected = null,
+  onOpen,
+  compact = false,
+  now,
+  empty,
+  rowAttr,
+  rowTestId,
+  rowHeight = 37,
+  footer,
+  pageKeys = DEFAULT_PAGE_KEYS,
+  filters: own = '',
+}: Props<R>) {
   const container = useRef<HTMLDivElement>(null)
-  const { template, minWidth } = useMemo(() => gridTemplate(cols, compact), [cols, compact])
-  const windowed = rows.length > WINDOW_FROM
-  const [winFirst, winLast] = useWindow(windowed ? rows.length : 0, rowHeight, container)
-  const [first, last] = windowed ? [winFirst, winLast] : [0, rows.length]
+  const loading = rows.length === 0 && !empty
+  useLoading(loading)
+  const { template, minWidth, place } = useMemo(() => gridTemplate(cols, compact), [cols, compact])
+  const cellStyles = useMemo(() => cols.map((c, i) => cellStyle(c, place?.[i])), [cols, place])
+  const route = useRoute()
+  // The sort, the search and the page's own filters, in the address or not:
+  // when one changes, the table goes back to its first page.
+  const filters = `${sort.col}:${sort.dir}\n${queryOfRows.get(rows as object) ?? ''}\n${filterSignature(route.params, pageKeys, selected)}\n${own}`
+  const pager = usePager(rows.length, pageKeys, filters)
+  const [start, end] = pager.range
+  const all = rows
+  const paged = useMemo(() => (start === 0 && end === all.length ? all : all.slice(start, end)), [all, start, end])
+  const windowed = paged.length > WINDOW_FROM
+  const [winFirst, winLast] = useWindow(windowed ? paged.length : 0, rowHeight, container)
+  const [first, last] = windowed ? [winFirst, winLast] : [0, paged.length]
   const groups = useMemo(() => {
-    const out: { label: string; start: number; end: number }[] = []
+    const out: { label: string; unit?: string; start: number; end: number; first: ColumnDef<R> }[] = []
     cols.forEach((c, i) => {
       if (!c.group) return
       const g = out[out.length - 1]
       if (g && g.label === c.group && g.end === i - 1) g.end = i
-      else out.push({ label: c.group, start: i, end: i })
+      else out.push({ label: c.group, unit: c.groupUnit, start: i, end: i, first: c })
     })
     return out
   }, [cols])
-  const shown = rows.slice(first, last)
+  const shown = paged.slice(first, last)
   const above = first * rowHeight
-  const below = Math.max(0, rows.length - last) * rowHeight
+  const below = Math.max(0, paged.length - last) * rowHeight
 
   // Scrolls the first or last row into view, then focuses it once it is
   // rendered. The latest rows are read through a ref, so the callback is
   // stable and rows are not re-rendered for it.
-  const latest = useRef({ rows, rowKey, rowHeight })
+  const latest = useRef({ rows: paged, rowKey, rowHeight })
   useEffect(() => {
-    latest.current = { rows, rowKey, rowHeight }
+    latest.current = { rows: paged, rowKey, rowHeight }
   })
   const jump = useCallback((edge: 'first' | 'last') => {
     const { rows, rowKey, rowHeight } = latest.current
@@ -287,8 +349,8 @@ export function DataTable<R>({ label, rows, cols, rowKey, rowLabel, sort, onSort
     requestAnimationFrame(() => focus(6))
   }, [])
 
-  // A row Sherlock highlights (P6U-05): scrolled into view and marked for a
-  // few seconds, without taking focus (P6U-09).
+  // A row Sherlock highlights (P6U-05): its page opened, scrolled into view
+  // and marked for a few seconds, without taking focus (P6U-09).
   const hl = useSyncExternalStore(onHighlight, currentHighlight, () => null)
   const tableId = tableOfRows.get(rows as object)
   const hlIndex = hl && tableId && hl.table === tableId ? rows.indexOf(hl.row as R) : -1
@@ -299,17 +361,23 @@ export function DataTable<R>({ label, rows, cols, rowKey, rowLabel, sort, onSort
     const el = container.current
     if (!el) return
     const { rowHeight } = latest.current
+    const hlPage = pageOf(hlIndex, pager.size)
+    if (hlPage !== pager.page) pager.setPage(hlPage)
+    const onPage = pager.size === 'all' ? hlIndex : hlIndex - (hlPage - 1) * pager.size
     const sp = scrollParent(el)
     const viewTop = sp === window ? 0 : (sp as HTMLElement).getBoundingClientRect().top
     const viewHeight = sp === window ? window.innerHeight : (sp as HTMLElement).clientHeight
-    const rowTop = el.getBoundingClientRect().top + hlIndex * rowHeight - viewTop
+    const rowTop = el.getBoundingClientRect().top + onPage * rowHeight - viewTop
     if (rowTop < 0 || rowTop + rowHeight > viewHeight) sp.scrollBy({ top: rowTop - viewHeight / 3 })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hlSeq])
 
+  usePageTop(pager.page, () => container.current?.closest('.rk-card'))
+  useOpenedRow(rows, rowKey, selected, pager)
+
   return (
     <div className="rk-card" style={{ overflowX: 'auto' }}>
-      <div className="rk-grid" style={{ ['--cols' as string]: template, minWidth }} role="grid" aria-label={label} aria-rowcount={rows.length + 1} aria-colcount={cols.length} data-total={rows.length}>
+      <div className="rk-grid" style={{ ['--cols' as string]: template, minWidth }} role="grid" aria-label={label} aria-rowcount={rows.length + 1} aria-colcount={cols.length} aria-busy={loading || undefined} data-total={rows.length}>
         {groups.length > 0 && (
           <div className="rk-ghg" aria-hidden="true">
             {groups.map((g) => (
@@ -317,18 +385,19 @@ export function DataTable<R>({ label, rows, cols, rowKey, rowLabel, sort, onSort
                 key={g.label}
                 className="rk-thl"
                 style={{
-                  gridColumn: `${g.start + 1} / ${g.end + 2}`,
+                  gridColumn: `${place?.[g.start] ?? g.start + 1} / ${(place?.[g.end] ?? g.end + 1) + 1}`,
                   fontSize: 11,
                   fontWeight: 600,
                   letterSpacing: '.05em',
                   textTransform: 'uppercase',
                   color: 'var(--fg3)',
                   borderBottom: '1px solid var(--line2)',
-                  margin: '6px 10px 0',
+                  // Its line starts and ends with its columns' contents.
+                  margin: `6px ${columnPads(g.first)[1]}px 0 ${columnPads(g.first)[0]}px`,
                   padding: '0 0 4px',
                 }}
               >
-                {g.label}
+                <Caps text={g.unit ? `${g.label} (${g.unit})` : g.label} />
               </span>
             ))}
           </div>
@@ -338,19 +407,19 @@ export function DataTable<R>({ label, rows, cols, rowKey, rowLabel, sort, onSort
             const on = c.id === sort.col
             const name = c.sortName ?? c.label.toLowerCase()
             return (
-              <div key={c.id} role="columnheader" aria-colindex={i + 1} aria-sort={on ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'} className="rk-thc">
+              <div key={c.id} role="columnheader" aria-colindex={i + 1} aria-sort={on ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'} className="rk-thc" style={place && { gridColumn: place[i] }}>
                 {c.head?.()}
                 <button
                   className={c.right ? 'rk-th rk-r' : 'rk-th'}
-                  style={c.head ? { paddingLeft: 4 } : undefined}
+                  style={headStyle(c)}
                   data-active={on}
                   data-col={c.id}
                   title={(on ? 'Sorted by ' : 'Sort by ') + name + (c.hint ? '\n\n' + c.hint : '')}
-                  aria-label={`${c.group ? c.group + ' ' : ''}${c.label}: ${on ? `sorted ${sort.dir === 'asc' ? 'ascending' : 'descending'}` : 'sort'}`}
+                  aria-label={`${columnNameWithUnit(c)}: ${on ? `sorted ${sort.dir === 'asc' ? 'ascending' : 'descending'}` : 'sort'}`}
                   onClick={() => onSort(c.id)}
                 >
                   {c.label}
-                  <span className="rk-arrow" aria-hidden="true">
+                  <span className="rk-arrow" aria-hidden="true" style={c.groupGap ? ARROW : undefined}>
                     {on ? (sort.dir === 'asc' ? '↑' : '↓') : ''}
                   </span>
                 </button>
@@ -367,14 +436,16 @@ export function DataTable<R>({ label, rows, cols, rowKey, rowLabel, sort, onSort
                 key={k}
                 r={r}
                 cols={cols}
+                cellStyles={cellStyles}
                 rowKey={k}
-                index={first + i}
+                index={start + first + i}
                 label={rowLabel(r, selected === k)}
                 selected={selected === k}
                 onOpen={onOpen}
                 onJump={jump}
                 now={now}
                 rowAttr={rowAttr}
+                rowTestId={rowTestId}
                 style={{ height: rowHeight }}
                 highlighted={k === hlKey}
               />
@@ -383,7 +454,8 @@ export function DataTable<R>({ label, rows, cols, rowKey, rowLabel, sort, onSort
           {below > 0 && <div style={{ height: below }} aria-hidden="true" />}
         </div>
       </div>
-      {rows.length === 0 && <p style={{ margin: 0, padding: '28px 16px', textAlign: 'center', fontSize: 12.5, color: 'var(--fg3)' }}>{empty}</p>}
+      {rows.length === 0 && <p style={{ margin: 0, padding: '28px 16px', textAlign: 'center', fontSize: 12.5, color: 'var(--fg3)' }}>{empty || '\u00a0'}</p>}
+      {pager.shown && <Pager label={label} total={rows.length} pager={pager} />}
       {footer}
     </div>
   )

@@ -79,7 +79,7 @@ func TestAChangeIsWrittenWithoutTheOthers(t *testing.T) {
 		{"a command logged", func() error {
 			return w.st.LogCommands(ctx, id, []Command{{ID: "w1", Line: "kubectl get pods -n shop", By: "Pat", At: w.clock.Now(), Status: "running"}}, pat)
 		}, []string{"change_commands " + id + " 0"}},
-		{"a check", func() error { _, err := w.st.Recheck(ctx, id, pat); return err }, nil},
+		{"a check", func() error { _, err := w.st.Recheck(ctx, id, Approver{Person: pat}, true); return err }, nil},
 	}
 	for _, s := range steps {
 		was := xmins(t, d)

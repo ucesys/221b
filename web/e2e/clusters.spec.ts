@@ -4,7 +4,7 @@
 // signs in apart to see the menu without Edit, Add or Remove (P3-03).
 import type { APIRequestContext, Browser, Page } from '@playwright/test'
 import { expect, test } from './test'
-import { E2E_PASSWORD, E2E_VIEWER } from './accounts'
+import { E2E_PASSWORD, E2E_VIEWER, signInEnded } from './accounts'
 import { cluster, inKind } from './cluster'
 
 const NAME = 'second'
@@ -35,6 +35,7 @@ async function signIn(browser: Browser, email: string, password: string): Promis
     await form.locator('input[name="password"]').fill(password)
     await form.getByTestId('signin-submit').click()
   }
+  await signInEnded(page)
   return page
 }
 

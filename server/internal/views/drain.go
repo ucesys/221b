@@ -345,6 +345,15 @@ type PDBRow struct {
 	Overlap []string   `json:"overlap"`
 	Release string     `json:"release,omitempty"`
 	Created *time.Time `json:"created,omitempty"`
+	// Hidden are the kinds the row would say something of and the person
+	// may not list (check-21).
+	Hidden []string `json:"hidden,omitempty"`
+}
+
+// CutPods takes out the pods it selects, for someone who may not list
+// them; its own status counts the ones it expects.
+func (r *PDBRow) CutPods() {
+	r.Pods, r.Overlap, r.Hidden = []PDBPod{}, []string{}, []string{"pods"}
 }
 
 // PDBPod is a pod a budget selects.

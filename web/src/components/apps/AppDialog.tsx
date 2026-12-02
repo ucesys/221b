@@ -31,6 +31,7 @@ import type { WatsonItem } from '../../api/watson'
 import type { AppRow } from '../../columns/apps'
 import { trapTab } from '../../lib/focus'
 import { layer } from '../../lib/layer'
+import { useLoading } from '../../lib/loading'
 
 /** What the dialog does (HA-05, HA-10 to HA-13). */
 export type DialogMode = 'create' | 'source' | 'switch' | 'upgrade' | 'install' | 'values'
@@ -202,6 +203,7 @@ export function AppDialog({ cluster, mode, row, namespaces = [], onClose, onDone
   const [repository, setRepository] = useState(app?.source.repository ?? '')
   const [chart, setChart] = useState(app?.source.kind === 'oci' ? `${app.source.repo}/${app.source.chart ?? ''}` : (app?.source.chart ?? ''))
   const [helmRepos, setHelmRepos] = useState<HelmRepository[] | null>(null)
+  const [reposFailed, setReposFailed] = useState(false)
   const [chartsOf, setChartsOf] = useState<{ repository: string; list: ChartInfo[] }>({ repository: '', list: [] })
   const charts = chartsOf.repository === repository ? chartsOf.list : []
   const [versions, setVersions] = useState<string[]>([])
@@ -284,12 +286,14 @@ export function AppDialog({ cluster, mode, row, namespaces = [], onClose, onDone
 
   // The repositories, once a repository's chart is asked for; a Helm repository's charts once one is chosen.
   useEffect(() => {
-    if (!repoKind || helmRepos || (mode !== 'create' && mode !== 'source')) return
+    if (!repoKind || helmRepos || reposFailed || (mode !== 'create' && mode !== 'source')) return
     fetchHelmRepos().then(
       (v) => setHelmRepos(v.repositories ?? []),
-      (e: unknown) => (setHelmRepos([]), setError(e instanceof Error ? e.message : String(e))),
+      (e: unknown) => (setReposFailed(true), setError(e instanceof Error ? e.message : String(e))),
     )
-  }, [repoKind, helmRepos, mode])
+  }, [repoKind, helmRepos, reposFailed, mode])
+  // What the dialog opens with says it where it is, so only the pointer shows for it.
+  useLoading((kind === 'helm' && (mode === 'create' || mode === 'source') && !helmRepos && !reposFailed) || (loadingRefs && (mode === 'switch' || mode === 'upgrade')), { said: true })
   useEffect(() => {
     if (kind !== 'helm' || !repository) return
     fetchRepoCharts(repository).then(
@@ -511,7 +515,7 @@ export function AppDialog({ cluster, mode, row, namespaces = [], onClose, onDone
               >
                 <label className="rk-field">
                   <select value={repository} onChange={(e) => (setRepository(e.target.value), setChart(''), setRef(''), setVersions([]))} data-testid="app-repository">
-                    <option value="">{helmRepos ? 'Choose a repository…' : 'Loading…'}</option>
+                    <option value="">{helmRepos ? 'Choose a repository…' : reposFailed ? 'The repositories could not be read' : 'Loading…'}</option>
                     {(helmRepos ?? [])
                       .filter((r) => r.kind === 'helm')
                       .map((r) => (

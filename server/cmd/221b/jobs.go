@@ -10,16 +10,14 @@ import (
 	"sync"
 	"time"
 
-	"k8s.io/client-go/rest"
-
 	"github.com/ucesys/221b/server/internal/acks"
 	"github.com/ucesys/221b/server/internal/ai"
+	"github.com/ucesys/221b/server/internal/ai/auto"
 	"github.com/ucesys/221b/server/internal/api"
 	"github.com/ucesys/221b/server/internal/audit"
 	"github.com/ucesys/221b/server/internal/auth"
 	"github.com/ucesys/221b/server/internal/clusters"
 	"github.com/ucesys/221b/server/internal/config"
-	"github.com/ucesys/221b/server/internal/db"
 	"github.com/ucesys/221b/server/internal/investigate"
 	"github.com/ucesys/221b/server/internal/issues"
 	"github.com/ucesys/221b/server/internal/jobs"
@@ -34,18 +32,16 @@ import (
 )
 
 // Jobs (Phase 12, JB-01 to JB-24): the agents on their own. Their jobs,
-// runs and findings live in a ConfigMap of their own (<release>-runs);
-// the issue service's investigator is the report triage job's; the
-// backups to S3 show as a job; the agents read as the reader identity.
+// runs and findings are kept in the database (DB-42); the issue service's
+// investigator is the report triage job's; the backups to S3 show as a
+// job; the agents read as the reader identity.
 
-// jobsWiring is the jobs and the investigator, with the ConfigMap they are
-// kept in, for the metrics.
+// jobsWiring is the jobs and the investigator.
 type jobsWiring struct {
-	svc    *jobs.Service
-	inv    *investigate.Investigator
-	stored *kv.Limited
-	// backend is what the jobs read and write through: their ConfigMap,
-	// with the keys the database keeps routed to it.
+	svc *jobs.Service
+	inv *investigate.Investigator
+	// backend is what the jobs read and write through: their keys, where
+	// the database keeps them.
 	backend kv.Backend
 
 	mu     sync.Mutex
@@ -56,25 +52,13 @@ type jobsWiring struct {
 // whose kind is report triage. The agents and the backups' kind come
 // later, once the console has them.
 //
-// moved keeps the jobs and their runs in the database (Phase 13) and is
-// given the one-time copy's source and nothing else: <release>-runs, the
-// ConfigMap a release before 0.13 kept them in, nil when the flags name
-// none. A caller that gives no moved (a test) keeps them in memory.
-func openJobs(ctx context.Context, cfg config.Config, restCfg *rest.Config, manager *clusters.Manager, auditLog *audit.Log, leads func() bool, moved func(kv.Backend) kv.Backend, log *slog.Logger) (*jobsWiring, error) {
+// moved keeps the jobs and their runs in the database (Phase 13). A
+// caller that gives no moved (a test) keeps them in memory.
+func openJobs(cfg config.Config, manager *clusters.Manager, auditLog *audit.Log, leads func() bool, moved func() kv.Backend, log *slog.Logger) *jobsWiring {
 	w := &jobsWiring{}
-	var backend kv.Backend
-	cm, err := openSource(ctx, restCfg, sourceRef(cfg, objRuns))
-	if err != nil {
-		return nil, fmt.Errorf("the jobs' ConfigMap: %w", err)
-	}
-	if cm != nil {
-		w.stored = limited(cm, objRuns, log.With("component", "storage"))
-		backend = w.stored
-	}
+	var backend kv.Backend = &kv.Memory{}
 	if moved != nil {
-		backend = moved(backend)
-	} else if backend == nil {
-		backend = &kv.Memory{}
+		backend = moved()
 	}
 	w.backend = backend
 	w.svc = jobs.New(jobs.Options{
@@ -87,7 +71,13 @@ func openJobs(ctx context.Context, cfg config.Config, restCfg *rest.Config, mana
 			}
 			return out
 		},
-		Alerts:    alertsOf(manager),
+		Alerts: alertsOf(manager),
+		// A cluster's alerts fire once it has listed every kind they are
+		// made of (kube#13).
+		AlertsReady: func(id string) bool {
+			st, _, ok := manager.Lookup(id)
+			return ok && st != nil && st.Complete(live.ViewAlerts)
+		},
 		CommandOK: func(line string) error { _, err := watson.Parse(line); return err },
 		Leads:     leads,
 		Audit:     auditLog,
@@ -113,7 +103,7 @@ func openJobs(ctx context.Context, cfg config.Config, restCfg *rest.Config, mana
 		Logger:    log.With("component", "investigate"),
 	})
 	jobs.Register(w.inv.Kind())
-	return w, nil
+	return w
 }
 
 // investigator is the issue service's investigator: the report triage job.
@@ -138,21 +128,23 @@ func (w *jobsWiring) setIssues(s *issues.Service) {
 }
 
 // alertRows are a cluster's Alerts tab as the console sees it; ok is
-// false when the cluster is not served here.
-func alertRows(manager *clusters.Manager, cluster string) ([]views.AlertRow, bool) {
+// false when the cluster is not served here, and complete says the rows
+// were built once the cluster had listed every kind (kube#14).
+func alertRows(manager *clusters.Manager, cluster string) (rows []views.AlertRow, ok, complete bool) {
 	st, _, ok := manager.Lookup(cluster)
 	if !ok || st == nil {
-		return nil, false
+		return nil, false, false
 	}
 	var snap struct {
 		Views map[string]struct {
 			Rows []views.AlertRow `json:"rows"`
 		} `json:"views"`
 	}
-	if json.Unmarshal(st.Snapshot([]string{live.ViewAlerts}, nil), &snap) != nil {
-		return nil, false
+	raw, complete := st.CompleteSnapshot([]string{live.ViewAlerts}, nil)
+	if json.Unmarshal(raw, &snap) != nil {
+		return nil, false, false
 	}
-	return snap.Views[live.ViewAlerts].Rows, true
+	return snap.Views[live.ViewAlerts].Rows, true, complete
 }
 
 // alertsOf reads every cluster's Alerts tab, as the console sees it,
@@ -166,7 +158,7 @@ func alertsOf(manager *clusters.Manager) func(ctx context.Context) []jobs.Alert 
 			if ctx.Err() != nil {
 				break
 			}
-			rows, ok := alertRows(manager, c.ID)
+			rows, ok, _ := alertRows(manager, c.ID)
 			if !ok {
 				continue
 			}
@@ -207,8 +199,11 @@ type alertAcker struct {
 }
 
 func (a alertAcker) Ack(ctx context.Context, in jobs.AlertAck) (bool, error) {
+	// The list is pruned against the Alerts rows only when they were built
+	// from every kind: before, an alert missing may only not be read yet,
+	// and its acknowledgement would go for good (kube#14).
 	var current func(key string) (string, bool)
-	if rows, ok := alertRows(a.manager, in.Cluster); ok {
+	if rows, ok, complete := alertRows(a.manager, in.Cluster); ok && complete {
 		now := map[string]string{}
 		for _, r := range rows {
 			if r.Severity != views.SevRecovered {
@@ -253,7 +248,7 @@ func (a agentRunner) Usable(agent, cluster string) string { return a.ai.Usable(a
 // SetupOf is an agent's model and effort as set now, for the jobs' list.
 func (a agentRunner) SetupOf(ctx context.Context, agent string) (jobs.AgentSetup, bool) {
 	st, ok := a.ai.SetupOf(ctx, agent)
-	return jobs.AgentSetup{Model: st.Model, DefaultModel: st.DefaultModel, AutoFrom: st.AutoFrom, AutoTo: st.AutoTo, Provider: st.Provider, Effort: st.Effort, FloorEffort: st.FloorEffort}, ok
+	return jobs.AgentSetup{Model: st.Model, DefaultModel: st.DefaultModel, AutoFrom: st.AutoFrom, AutoTo: st.AutoTo, AutoNoTier: st.AutoNoTier, Provider: st.Provider, Effort: st.Effort, FloorEffort: st.FloorEffort}, ok
 }
 
 // Available says whether an agent can answer at all (JB-25): one turned
@@ -320,6 +315,9 @@ func (a agentRunner) Run(ctx context.Context, req jobs.AgentRequest) jobs.AgentR
 		// The run's budget holds within the agent's rounds and its
 		// hand-overs (JB-10).
 		Meter: req.Meter,
+		// A task handed over in the run is picked within the limits the
+		// step's rules weighed (AI-46, ai#6).
+		Run: runLimits(req.Auto),
 	}
 	agent, err := a.ai.Agent(req.Agent, q)
 	if err != nil {
@@ -327,13 +325,39 @@ func (a agentRunner) Run(ctx context.Context, req jobs.AgentRequest) jobs.AgentR
 	}
 	// A run's step is picked by rules alone (the owner, November 22), from
 	// what started the run and what the step is about (AI-45).
+	var pick auto.Pick
 	movedFrom := ""
 	if req.Auto != nil {
-		_, movedFrom = a.ai.PickRun(ctx, &agent, req.Auto.Input, req.Auto.Model, req.Auto.MovedUp)
+		pick, movedFrom = a.ai.PickRun(ctx, &agent, req.Auto.Input, req.Auto.Model, req.Auto.MovedUp)
 	}
-	res := a.engine.RunAgent(ctx, agent, q, req.Task)
+	r := stepResult(agent, a.engine.RunAgent(ctx, agent, q, req.Task), movedFrom)
+	// Which half Auto picked, for the run's record (jobs#3).
+	r.EffortPicked, r.ModelPicked = r.PickBy != "" && pick.AutoEffort, r.PickBy != "" && pick.AutoModel
+	if r.ModelPicked {
+		r.ModelTier = pick.Tier
+	}
+	return r
+}
+
+// stepResult is what a step of a run came to. A step refused before its
+// first call (a cap reached) was not picked, and moved nothing up
+// (cmd-221b#11).
+func stepResult(agent sherlock.Agent, res sherlock.RunResult, movedFrom string) jobs.AgentResult {
+	if res.PickBy == "" {
+		movedFrom = ""
+	}
 	return jobs.AgentResult{Text: res.Text, Model: res.Model, Tokens: jobs.Tokens{In: res.Usage.Prompt(), Out: res.Usage.OutputTokens}, CostUSD: res.CostUSD, Tools: res.Tools, Err: res.Err,
 		Provider: agent.ProviderName, Effort: res.Effort, PickBy: res.PickBy, PickWhy: res.PickWhy, MovedUpFrom: movedFrom}
+}
+
+// runLimits are the limits Auto's rules weigh for a step of a run
+// (AI-46), for the tasks handed over in it: an open P0 or P1 case, and
+// the share of the job's day budget spent.
+func runLimits(step *jobs.AutoStep) *sherlock.RunLimits {
+	if step == nil {
+		return nil
+	}
+	return &sherlock.RunLimits{Urgent: step.Input.Urgent(), DayShare: step.Input.DayShare}
 }
 
 // --- One flow for findings and cases (Phase 12, wave 6, CF-05) ---
@@ -376,18 +400,12 @@ func (w *wiring) wireJobs(ctx context.Context) error {
 	// their runs in <release>-runs; the report triage job is the issue
 	// service's investigator.
 	// The jobs and their runs are rows of the database (DB-42).
-	jobsW, err := openJobs(ctx, cfg, w.restCfg, w.manager, w.auditLog, w.elector.IsLeader, func(b kv.Backend) kv.Backend {
+	jobsW := openJobs(cfg, w.manager, w.auditLog, w.elector.IsLeader, func() kv.Backend {
 		w.inDatabase = append(w.inDatabase, "jobs")
-		return w.inTables(ctx, b, func(d *db.DB) map[string]movedDoc {
-			return map[string]movedDoc{jobs.JobsKey: jobs.NewJobsPG(d), jobs.RunsKey: jobs.NewRunsPG(d)}
-		})
+		b := keptIn(map[string]kv.Backend{jobs.JobsKey: jobs.NewJobsPG(w.database), jobs.RunsKey: jobs.NewRunsPG(w.database)})
+		w.seedRuns(ctx, b)
+		return b
 	}, log)
-	if err != nil {
-		return err
-	}
-	if jobsW.stored != nil {
-		w.stored = append(w.stored, jobsW.stored)
-	}
 	w.jobsW = jobsW
 	return nil
 }

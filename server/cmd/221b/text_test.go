@@ -26,7 +26,7 @@ func TestThePagesThatNeedTheDatabaseSayOnlyThatItIsUnavailable(t *testing.T) {
 		"a timeout (2)": "i/o timeout", "a refusal": "connection refused", "a reset": "connection reset", "the driver": "pgconn", "the driver (2)": "pgx"} {
 		needles[what] = s
 	}
-	c := newSimCluster(t, nil)
+	c := newSimCluster(t)
 	con := c.start(t, consoleOptions{database: &cfg})
 	if con.url == "" {
 		t.Fatalf("the console did not start with its database: %v\n%s", con.stopped(time.Second), con.logs.String())

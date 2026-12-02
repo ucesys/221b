@@ -1,10 +1,13 @@
 package knowledge
 
 import (
+	"encoding/json"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Documents cut by section (phase-13.1-ai, part B, KN-52). A document
@@ -59,7 +62,21 @@ func blocksOf(text string) []block {
 		cur.Reset()
 	}
 	fenced := false
-	for i := 0; i < len(lines); i++ {
+	// YAML front matter (KN-56) is text, never a heading: its last line
+	// over the closing --- would be a setext one (knowledge-cut-9).
+	start := 0
+	if len(lines) > 0 && strings.TrimPrefix(lines[0], "\ufeff") == "---" {
+		for j := 1; j < len(lines) && j < 200; j++ {
+			if strings.TrimSpace(lines[j]) == "---" {
+				for _, l := range lines[:j+1] {
+					cur.WriteString(l + "\n")
+				}
+				start = j + 1
+				break
+			}
+		}
+	}
+	for i := start; i < len(lines); i++ {
 		l := lines[i]
 		if fenceLine.MatchString(l) {
 			fenced = !fenced
@@ -98,14 +115,29 @@ func cutSections(text string) []section {
 	blocks := blocksOf(text)
 	var out []section
 	group(blocks, nil, &out)
-	// Anchors unique in the document.
-	seen := map[string]int{}
+	// Anchors unique in the document: a repeated one numbered, past any
+	// a heading of its own took ("Notes", "Notes", "Notes 2":
+	// knowledge-cut-3).
+	taken := map[string]bool{}
 	for i := range out {
-		a := anchorOf(out[i].Path)
-		seen[a]++
-		if n := seen[a]; n > 1 {
-			a += "-" + strconv.Itoa(n)
+		taken[anchorOf(out[i].Path)] = true
+	}
+	used, seen := map[string]bool{}, map[string]int{}
+	for i := range out {
+		base := anchorOf(out[i].Path)
+		a := base
+		if used[a] {
+			for n := seen[base] + 1; ; n++ {
+				a = base + "-" + strconv.Itoa(n)
+				if !used[a] && !taken[a] {
+					seen[base] = n
+					break
+				}
+			}
+		} else {
+			seen[base] = 1
 		}
+		used[a] = true
 		out[i].Anchor = a
 	}
 	return out
@@ -165,10 +197,36 @@ func joinBlocks(bs []block) string {
 }
 
 func emit(path []string, text string, out *[]section) {
-	if strings.TrimSpace(text) == "" {
+	// Nothing but headings is no section (knowledge-cut-4).
+	if strings.TrimSpace(text) == "" || onlyHeadings(text) {
 		return
 	}
 	*out = append(*out, section{Path: path, Text: strings.TrimSpace(text)})
+}
+
+// onlyHeadings says a text holds headings and blank lines alone.
+func onlyHeadings(text string) bool {
+	for _, b := range blocksOf(text) {
+		rest := b.text
+		if b.level > 0 {
+			lines := strings.SplitN(rest, "\n", 2)
+			rest = ""
+			if len(lines) == 2 {
+				rest = lines[1]
+			}
+			// A setext heading's underline.
+			if l := strings.SplitN(rest, "\n", 2); setextHeader.MatchString(l[0]) {
+				rest = ""
+				if len(l) == 2 {
+					rest = l[1]
+				}
+			}
+		}
+		if strings.TrimSpace(rest) != "" {
+			return false
+		}
+	}
+	return true
 }
 
 // emitParts cuts a text too large for one section at paragraphs (or, a
@@ -183,6 +241,11 @@ func emitParts(path []string, text string, out *[]section) {
 				cut = sectionBytes
 				for cut > 0 && (para[cut]&0xC0) == 0x80 {
 					cut--
+				}
+				// No letter's start in it (not UTF-8): at the size
+				// (knowledge-cut-19).
+				if cut == 0 {
+					cut = sectionBytes
 				}
 			}
 			if cur.Len() > 0 {
@@ -235,7 +298,14 @@ func anchorOf(path []string) string {
 		}
 		s := strings.Trim(b.String(), "-")
 		if len(s) > 60 {
-			s = strings.Trim(s[:60], "-")
+			// On a letter's boundary: a letter cut in two is written to
+			// the manifest as U+FFFD, and its excerpt's path is the raw
+			// key's (knowledge#5).
+			cut := 60
+			for cut > 0 && !utf8.RuneStart(s[cut]) {
+				cut--
+			}
+			s = strings.Trim(s[:cut], "-")
 		}
 		if s == "" {
 			s = "section"
@@ -292,8 +362,8 @@ func seeSections(m *Manifest, source, doc string, now time.Time) {
 // now (secs; none when it is short enough to be one item): it returns the
 // sections that changed, to be read, and the keys of those it no longer
 // has, whose excerpts are emptied.
-func readSections(m *Manifest, x Source, it Item, doc *ItemState, secs []section, rebuild bool, now time.Time) ([]readItem, []string) {
-	var read []readItem
+func readSections(m *Manifest, x Source, it Item, doc *ItemState, secs []section, rebuild bool, now time.Time) ([]readItem, []string, []readItem) {
+	var read, same []readItem
 	var gone []string
 	have := map[string]bool{}
 	for _, sec := range secs {
@@ -311,11 +381,13 @@ func readSections(m *Manifest, x Source, it Item, doc *ItemState, secs []section
 		// A section that reads as it did is not read again, whatever its
 		// document's version.
 		st.Version = it.Version
+		ri := readItem{source: x, item: Item{ID: id, Title: st.Title, Version: it.Version, Modified: it.Modified, URL: it.URL, By: it.By, Corrects: it.Corrects, Type: it.Type, Check: it.Check}, key: key, text: sec.Text, doc: itemKey(x.ID, it.ID)}
 		if st.Hash == h && !rebuild {
+			same = append(same, ri)
 			continue
 		}
 		st.Hash, st.LastRead = h, now
-		read = append(read, readItem{source: x, item: Item{ID: id, Title: st.Title, Version: it.Version, Modified: it.Modified, URL: it.URL, By: it.By, Corrects: it.Corrects, Type: it.Type, Check: it.Check}, key: key, text: sec.Text, doc: itemKey(x.ID, it.ID)})
+		read = append(read, ri)
 	}
 	for _, st := range sectionsOf(m, x.ID, it.ID) {
 		key := itemKey(x.ID, st.ID)
@@ -325,5 +397,46 @@ func readSections(m *Manifest, x Source, it Item, doc *ItemState, secs []section
 		}
 	}
 	doc.Sections = len(secs)
-	return read, gone
+	return read, gone, same
+}
+
+// excerptOf is the excerpt the wiki holds of an item.
+func excerptOf(files map[string]File, key string) (Excerpt, bool) {
+	var e Excerpt
+	f, ok := files[excerptPath(key)]
+	if !ok || json.Unmarshal(f.Body, &e) != nil {
+		return e, false
+	}
+	return e, true
+}
+
+// strayExcerpts are the excerpts of a source, of a document's sections
+// alone when doc is given, kept at a path that is not their key's: those
+// of a section whose heading 0.14.0's earlier builds cut inside a letter
+// (knowledge#5), whose key the manifest holds with U+FFFD. Nothing else
+// empties them; a sync of their source, or the document's removal, does.
+func strayExcerpts(files map[string]File, source, doc string) []string {
+	var out []string
+	prefix := ExcerptsDir + source + "/"
+	for p, f := range files {
+		if !strings.HasPrefix(p, prefix) || !strings.Contains(string(f.Body), "\uFFFD") && !strings.Contains(string(f.Body), "\\ufffd") {
+			continue
+		}
+		var e Excerpt
+		if json.Unmarshal(f.Body, &e) != nil || len(e.Chunks) == 0 || excerptPath(e.Key) == p {
+			continue
+		}
+		if doc != "" && !strings.HasPrefix(e.Key, itemKey(source, doc)+"#") {
+			continue
+		}
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// emptyExcerpt is an excerpt emptied, of its key.
+func emptyExcerpt(key string) []byte {
+	b, _ := json.Marshal(Excerpt{Key: key, Chunks: []string{}})
+	return b
 }

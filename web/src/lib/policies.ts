@@ -1,18 +1,20 @@
 // The Policies tab's model (P4-04 to P4-06): the rows the server sends,
 // sorted by kind, and what to review across them.
 
-import type { CNIRow, DrainRow, HookRow, LimitsRow, NetPolRow, NoClassRow, PDBRow, PolicyNSRow, PolicyRow, PriorityRow, QuotaRow, RolloutRow, FindingSeverity } from '../api/types'
-import { nWord } from './format'
+import type { CNIRow, DrainBrief, HookRow, LimitsRow, NetPolBrief, NoClassRow, PDBBrief, PolicyNSBrief, PolicyRow, PriorityRow, QuotaRow, RolloutRow, FindingSeverity } from '../api/types'
+import { fVCPU, nWord } from './format'
 import type { Tab } from './router'
 import { listText } from './rbac'
+import { dict } from './dict'
+import { hides } from './hidden'
 
 export interface PolicyModel {
   cni?: CNIRow
   noClass?: NoClassRow
-  namespaces: PolicyNSRow[]
-  netpols: NetPolRow[]
-  pdbs: PDBRow[]
-  drains: DrainRow[]
+  namespaces: PolicyNSBrief[]
+  netpols: NetPolBrief[]
+  pdbs: PDBBrief[]
+  drains: DrainBrief[]
   quotas: QuotaRow[]
   rollouts: RolloutRow[]
   limits: LimitsRow[]
@@ -32,16 +34,16 @@ export function modelOf(rows: PolicyRow[]): PolicyModel {
         m.noClass = r as NoClassRow
         break
       case 'ns':
-        m.namespaces.push(r as PolicyNSRow)
+        m.namespaces.push(r as PolicyNSBrief)
         break
       case 'np':
-        m.netpols.push(r as NetPolRow)
+        m.netpols.push(r as NetPolBrief)
         break
       case 'pdb':
-        m.pdbs.push(r as PDBRow)
+        m.pdbs.push(r as PDBBrief)
         break
       case 'drain':
-        m.drains.push(r as DrainRow)
+        m.drains.push(r as DrainBrief)
         break
       case 'quota':
         m.quotas.push(r as QuotaRow)
@@ -99,20 +101,25 @@ export interface PolicyFinding {
 }
 
 /** Namespaces an application runs in: not Kubernetes' own. */
-export function appNamespaces(m: PolicyModel): PolicyNSRow[] {
+export function appNamespaces(m: PolicyModel): PolicyNSBrief[] {
   return m.namespaces.filter((n) => !n.system)
 }
 
+/** App namespaces with pods a policy could isolate, and policies the person may list: others are neither open nor isolated (check-21). */
+function policedNamespaces(m: PolicyModel): PolicyNSBrief[] {
+  return appNamespaces(m).filter((n) => n.pods - n.hostNetwork > 0 && !hides(n, 'network policies'))
+}
+
 /** App namespaces with pods any pod can reach: none of their pods is isolated for ingress. */
-export function openNamespaces(m: PolicyModel): PolicyNSRow[] {
-  return appNamespaces(m).filter((n) => n.pods - n.hostNetwork > 0 && n.isolatedIn === 0)
+export function openNamespaces(m: PolicyModel): PolicyNSBrief[] {
+  return policedNamespaces(m).filter((n) => n.isolatedIn === 0)
 }
 
-export function isolatedNamespaces(m: PolicyModel): PolicyNSRow[] {
-  return appNamespaces(m).filter((n) => n.pods - n.hostNetwork > 0 && n.isolatedIn > 0)
+export function isolatedNamespaces(m: PolicyModel): PolicyNSBrief[] {
+  return policedNamespaces(m).filter((n) => n.isolatedIn > 0)
 }
 
-export function enforced(n: PolicyNSRow): boolean {
+export function enforced(n: PolicyNSBrief): boolean {
   return n.enforce === 'baseline' || n.enforce === 'restricted'
 }
 
@@ -157,19 +164,16 @@ export function findings(m: PolicyModel): PolicyFinding[] {
       title: `Draining ${d.node} is blocked`,
       text: d.why,
       command: d.command,
-      path: [
-        { text: `node ${d.node}`, link: { tab: 'nodes', params: { open: d.node } } },
-        ...d.blockers.filter((b) => b.budget).map((b) => ({ text: `PodDisruptionBudget ${b.namespace}/${b.budget}`, open: `pdb:${b.namespace}/${b.budget}` })),
-      ],
+      path: [{ text: `node ${d.node}`, link: { tab: 'nodes', params: { open: d.node } } }, ...d.blockers.map((b) => ({ text: `PodDisruptionBudget ${b}`, open: `pdb:${b}` }))],
     })
   }
-  for (const b of m.pdbs.filter((x) => x.overlap.length)) {
+  for (const b of m.pdbs.filter((x) => x.overlaps)) {
     out.push({
       id: `pdb-overlap-${b.key}`,
       section: 'pdb',
       severity: 'medium',
-      title: `${nWord(b.overlap.length, 'pod', 'pods')} of ${b.namespace}/${b.name} ${b.overlap.length === 1 ? 'has' : 'have'} more than one budget`,
-      text: `${listText(b.overlap.slice(0, 5))}${b.overlap.length > 5 ? ' and more' : ''} ${b.overlap.length === 1 ? 'is' : 'are'} selected by another budget too. The eviction API refuses pods with more than one budget, so a drain stops at them.`,
+      title: `${nWord(b.overlaps, 'pod', 'pods')} of ${b.namespace}/${b.name} ${b.overlaps === 1 ? 'has' : 'have'} more than one budget`,
+      text: `${listText(b.overlap.slice(0, 5))}${b.overlaps > 5 ? ' and more' : ''} ${b.overlaps === 1 ? 'is' : 'are'} selected by another budget too. The eviction API refuses pods with more than one budget, so a drain stops at them.`,
       path: [{ text: `PodDisruptionBudget ${b.namespace}/${b.name}`, open: b.key }],
     })
   }
@@ -187,7 +191,7 @@ export function findings(m: PolicyModel): PolicyFinding[] {
       ],
     })
   }
-  for (const n of appNamespaces(m).filter((x) => !x.enforce && x.pods > 0 && x.baseline.fail.length === 0)) {
+  for (const n of appNamespaces(m).filter((x) => !x.enforce && x.pods > 0 && x.baseline.fail === 0)) {
     out.push({
       id: `psa-${n.name}`,
       section: 'psa',
@@ -206,7 +210,7 @@ export function findings(m: PolicyModel): PolicyFinding[] {
       severity: 'info',
       title: `${listText(priv.map((n) => n.name))} ${priv.length === 1 ? 'allows' : 'allow'} privileged pods on purpose`,
       text:
-        priv.map((n) => `${n.name}: ${n.baseline.fail.length ? `${nWord(n.baseline.fail.length, 'pod fails', 'pods fail')} baseline (${shortReasons(n.baseline.fail)})` : 'every pod passes baseline'}`).join('. ') +
+        priv.map((n) => `${n.name}: ${n.baseline.fail ? `${nWord(n.baseline.fail, 'pod fails', 'pods fail')} baseline (${n.baseline.reasons.join(', ')})` : 'every pod passes baseline'}`).join('. ') +
         '. Limit who can create pods in these namespaces.',
       path: priv.map((n) => ({ text: `namespace ${n.name}`, link: { tab: 'namespaces', path: [n.name] } })),
     })
@@ -246,11 +250,6 @@ export function findings(m: PolicyModel): PolicyFinding[] {
   return out.sort((a, b) => order[a.severity] - order[b.severity])
 }
 
-/** The union of reasons, first seen first. */
-export function shortReasons(pods: { reasons: string[] }[]): string {
-  return [...new Set(pods.flatMap((p) => p.reasons))].join(', ')
-}
-
 /** "1 high · 2 medium". */
 export function countsText(fs: PolicyFinding[]): string {
   const sev: FindingSeverity[] = ['high', 'medium', 'low', 'info']
@@ -272,8 +271,7 @@ export function sectionSub(s: Section, m: PolicyModel, fs: PolicyFinding[]): str
     case 'overview':
       return countsText(fs)
     case 'netpol': {
-      const app = appNamespaces(m).filter((n) => n.pods - n.hostNetwork > 0)
-      return `${nWord(m.netpols.length, 'policy', 'policies')} · ${isolatedNamespaces(m).length} of ${app.length} app namespaces isolated`
+      return `${nWord(m.netpols.length, 'policy', 'policies')} · ${isolatedNamespaces(m).length} of ${policedNamespaces(m).length} app namespaces isolated`
     }
     case 'pdb': {
       const blocked = m.drains.filter((d) => d.verdict === 'blocked').length
@@ -296,17 +294,17 @@ export function sectionSub(s: Section, m: PolicyModel, fs: PolicyFinding[]): str
   }
 }
 
-export const PSA_TONE: Record<string, string> = { restricted: 'ok', baseline: 'info', privileged: 'warn', '': 'muted' }
-export const PSA_RANK: Record<string, number> = { '': 0, privileged: 1, baseline: 2, restricted: 3 }
+export const PSA_TONE = dict<string>({ restricted: 'ok', baseline: 'info', privileged: 'warn', '': 'muted' })
+export const PSA_RANK = dict<number>({ '': 0, privileged: 1, baseline: 2, restricted: 3 })
 
 /** The level stricter than the one enforced: what a tightening would check. */
-export function nextLevel(n: PolicyNSRow): 'baseline' | 'restricted' | null {
+export function nextLevel(n: PolicyNSBrief): 'baseline' | 'restricted' | null {
   if (!n.enforce || n.enforce === 'privileged') return 'baseline'
   if (n.enforce === 'baseline') return 'restricted'
   return null
 }
 
-export const VERDICT: Record<DrainRow['verdict'], { text: string; tone: string }> = {
+export const VERDICT: Record<DrainBrief['verdict'], { text: string; tone: string }> = {
   blocked: { text: 'Blocked', tone: 'err' },
   waits: { text: 'Waits, then drains', tone: 'info' },
   clean: { text: 'Drains cleanly', tone: 'ok' },
@@ -314,12 +312,13 @@ export const VERDICT: Record<DrainRow['verdict'], { text: string; tone: string }
 
 /** "minAvailable 1" etc. */
 export function qtyNice(resource: string, q: string): string {
-  return resource.endsWith('cpu') ? cpuText(q) : q
+  return resource.endsWith('cpu') ? vcpuText(q) : q
 }
 
-function cpuText(q: string): string {
+/** "500m" → "0.5 vCPU", "40" → "40 vCPU", with two decimals at most, whatever its size. */
+function vcpuText(q: string): string {
   const m = /^(\d+(?:\.\d+)?)(m?)$/.exec(q)
   if (!m) return q
-  const cores = m[2] === 'm' ? Number(m[1]) / 1000 : Number(m[1])
-  return `${Math.round(cores * 100) / 100} ${cores === 1 ? 'core' : 'cores'}`
+  const n = m[2] === 'm' ? Number(m[1]) / 1000 : Number(m[1])
+  return fVCPU(Math.round(n * 100) * 10, { unit: true, dp: 2 })
 }

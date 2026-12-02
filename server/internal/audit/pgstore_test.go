@@ -90,48 +90,6 @@ func TestPGStoreTrim(t *testing.T) {
 	}
 }
 
-// The ConfigMap's events are copied once, in their order; a second start
-// copies nothing, also when the first copy's events were trimmed since, and
-// a later one copies what the ConfigMap got since.
-func TestPGStoreImportsOnce(t *testing.T) {
-	s := pgStore(t)
-	ctx := context.Background()
-	old := &MemoryStore{}
-	for i := range 3 {
-		old.Add(eventAt(i, "old"))
-	}
-	if n, err := s.Import(ctx, old, "configmap consoles/221b-audit"); err != nil || n != 3 {
-		t.Fatalf("copied %d: %v", n, err)
-	}
-	list, err := s.List(ctx)
-	if err != nil || len(list) != 3 || list[0].Time.Second() != 2 || list[2].Time.Second() != 0 {
-		t.Fatalf("after the copy: %+v %v", list, err)
-	}
-	if _, err := s.Trim(ctx, eventAt(59, "").Time); err != nil {
-		t.Fatal(err)
-	}
-	if n, err := s.Import(ctx, old, "configmap consoles/221b-audit"); err != nil || n != 0 {
-		t.Fatalf("copied %d the second time: %v", n, err)
-	}
-	if list, _ := s.List(ctx); len(list) != 0 {
-		t.Fatalf("%d events came back", len(list))
-	}
-	// A console rolled back to a release without a database went on writing
-	// to the ConfigMap: the next start with one copies those events, and
-	// only those, once.
-	old.Add(eventAt(3, "rolled back"))
-	old.Add(eventAt(4, "rolled back"))
-	if n, err := s.Import(ctx, old, "configmap consoles/221b-audit"); err != nil || n != 2 {
-		t.Fatalf("copied %d after the rollback: %v", n, err)
-	}
-	if n, err := s.Import(ctx, old, "configmap consoles/221b-audit"); err != nil || n != 0 {
-		t.Fatalf("copied %d the time after: %v", n, err)
-	}
-	if list, _ := s.List(ctx); len(list) != 2 || list[0].Time.Second() != 4 {
-		t.Fatalf("after the rollback: %+v", list)
-	}
-}
-
 // A zero byte or text that is not UTF-8 in any field, which PostgreSQL
 // refuses, does not hold up the queue: the text is saved made valid, and
 // the events after it are saved too (the review of the auth package,

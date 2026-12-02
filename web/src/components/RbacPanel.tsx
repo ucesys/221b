@@ -2,14 +2,18 @@ import { useState } from 'react'
 import type { BindingRow, RoleRow, SARow } from '../api/types'
 import { fmtAge, fmtTs, nWord } from '../lib/format'
 import { purpose, roleStatus, ruleText, SEV_TEXT, SEV_TONE, sourceText, subjectKey, subjectText } from '../lib/rbac'
+import { noneText, type Reading } from '../lib/loading'
 import { href } from '../lib/router'
 import { Card, Drawer, Facts } from './Drawer'
 import { WarnIcon } from './Icons'
+import { Paged } from './Paged'
 import { YamlView } from './YamlView'
 
 interface Props {
   /** "binding:…" or "role:…", as the access view keys them. */
   keyOf: string
+  /** Whether the roles and bindings are all there. */
+  reading: Reading
   roles: RoleRow[]
   bindings: BindingRow[]
   sas: SARow[]
@@ -42,7 +46,7 @@ function Item({ main, sub, action, testId }: { main: string; sub?: string; actio
 }
 
 /** The drawer of a role or a binding (P4-03): what it grants, to whom, and its YAML. */
-export function RbacPanel({ keyOf, roles, bindings, now, onClose, onOpen, onToast }: Props) {
+export function RbacPanel({ keyOf, reading, roles, bindings, now, onClose, onOpen, onToast }: Props) {
   const [tab, setTab] = useState<'overview' | 'yaml'>('overview')
   const binding = bindings.find((b) => b.key === keyOf)
   const role = roles.find((r) => r.key === keyOf)
@@ -186,7 +190,7 @@ export function RbacPanel({ keyOf, roles, bindings, now, onClose, onOpen, onToas
                   sub={
                     roleOfBinding
                       ? [purpose(roleOfBinding), `${nWord(roleOfBinding.rules.length, 'rule', 'rules')}${roleOfBinding.powers.length ? ' · ' + roleOfBinding.powers.join(', ') : ''}`].filter(Boolean).join('\n')
-                      : 'not in the cluster'
+                      : noneText(reading, 'not in the cluster', 'roles')
                   }
                   action={
                     roleOfBinding && (
@@ -199,19 +203,25 @@ export function RbacPanel({ keyOf, roles, bindings, now, onClose, onOpen, onToas
               </Card>
             </div>
             <Card title="Subjects">
-              {binding.subjects.map((s) => (
-                <Item
-                  key={subjectKey(s)}
-                  main={subjectText(s)}
-                  sub={s.kind === 'Group' ? 'members come from the identity provider' : s.kind === 'User' ? 'a person or a client certificate' : s.missing ? 'this ServiceAccount doesn’t exist' : `ServiceAccount in ${s.namespace}`}
-                  action={
-                    <a className="rk-link" href={href('access', [], { id: subjectKey(s) })} style={{ fontSize: 12.5, textDecoration: 'none', whiteSpace: 'nowrap' }}>
-                      Open in Access
-                    </a>
-                  }
-                  testId="rbac-subject"
-                />
-              ))}
+              <Paged label="Subjects" rows={binding.subjects} pageKeys={null} filters={keyOf}>
+                {(subjects) => (
+                  <div>
+                    {subjects.map((s) => (
+                      <Item
+                        key={subjectKey(s)}
+                        main={subjectText(s)}
+                        sub={s.kind === 'Group' ? 'members come from the identity provider' : s.kind === 'User' ? 'a person or a client certificate' : s.missing ? 'this ServiceAccount doesn’t exist' : `ServiceAccount in ${s.namespace}`}
+                        action={
+                          <a className="rk-link" href={href('access', [], { id: subjectKey(s) })} style={{ fontSize: 12.5, textDecoration: 'none', whiteSpace: 'nowrap' }}>
+                            Open in Access
+                          </a>
+                        }
+                        testId="rbac-subject"
+                      />
+                    ))}
+                  </div>
+                )}
+              </Paged>
               {!binding.subjects.length && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>The binding names no subject.</p>}
             </Card>
           </div>
@@ -232,26 +242,38 @@ export function RbacPanel({ keyOf, roles, bindings, now, onClose, onOpen, onToas
               />
             </Card>
             <Card title="Bound by">
-              {boundBy.map((b) => (
-                <Item
-                  key={b.key}
-                  main={`${b.kind} ${b.namespace ? b.namespace + '/' : ''}${b.name}`}
-                  sub={b.subjects.map(subjectText).join(', ') + (b.namespace ? `\nin ${b.namespace}` : '\nin every namespace')}
-                  action={
-                    <button className="rk-link" onClick={() => onOpen(b.key)}>
-                      Open
-                    </button>
-                  }
-                />
-              ))}
-              {!boundBy.length && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>No binding uses this role.</p>}
+              <Paged label="Bound by" rows={boundBy} pageKeys={null} filters={keyOf}>
+                {(bound) => (
+                  <div>
+                    {bound.map((b) => (
+                      <Item
+                        key={b.key}
+                        main={`${b.kind} ${b.namespace ? b.namespace + '/' : ''}${b.name}`}
+                        sub={b.subjects.map(subjectText).join(', ') + (b.namespace ? `\nin ${b.namespace}` : '\nin every namespace')}
+                        action={
+                          <button className="rk-link" onClick={() => onOpen(b.key)}>
+                            Open
+                          </button>
+                        }
+                      />
+                    ))}
+                  </div>
+                )}
+              </Paged>
+              {!boundBy.length && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>{noneText(reading, 'No binding uses this role.', 'bindings')}</p>}
             </Card>
           </div>
           <Card title="Rules">
-            {role.rules.map((r, i) => {
-              const t = ruleText(r)
-              return <Item key={i} main={t.main} sub={t.sub} testId="rbac-rule" />
-            })}
+            <Paged label="Rules" rows={role.rules} pageKeys={null} filters={keyOf}>
+              {(rules) => (
+                <div>
+                  {rules.map((r, i) => {
+                    const t = ruleText(r)
+                    return <Item key={i} main={t.main} sub={t.sub} testId="rbac-rule" />
+                  })}
+                </div>
+              )}
+            </Paged>
             {!role.rules.length && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>No rules: it grants nothing.</p>}
           </Card>
         </div>

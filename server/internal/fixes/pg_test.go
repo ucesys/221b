@@ -102,15 +102,5 @@ func TestFixesInTheDatabase(t *testing.T) {
 	if err := d.Pool().QueryRow(ctx, "SELECT (SELECT count(*) FROM fix_cases) + (SELECT count(*) FROM fixes)").Scan(&cases); err != nil || cases != 0 {
 		t.Fatalf("%d rows left of fixes that are gone: %v", cases, err)
 	}
-	// What the ConfigMap held is copied once.
-	cm := &kv.Memory{}
-	raw, _ = json.Marshal(record{Next: 3, Items: []Fix{plain(1), full}})
-	_, _ = cm.SaveKey(ctx, Key, raw, "")
-	fresh := NewPG(dbtest.Open(t))
-	if copied, err := fresh.Import(ctx, cm, "test"); err != nil || !copied {
-		t.Fatalf("copy: %v %v", copied, err)
-	}
-	if copied, err := fresh.Import(ctx, cm, "test"); err != nil || copied {
-		t.Fatalf("second copy: %v %v", copied, err)
-	}
+
 }

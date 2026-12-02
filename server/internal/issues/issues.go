@@ -13,7 +13,9 @@ package issues
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ucesys/221b/server/internal/cardid"
 )
@@ -330,12 +332,13 @@ type Case struct {
 // Signal is an alert attached to a case as its evidence (CF-117): the
 // alert by its cluster and key, its name and object as they were, when
 // and by whom it was attached, and why ("same node", "merged from C-14").
+// A list row names it by its cluster and key alone, without a time.
 type Signal struct {
 	Cluster string    `json:"cluster"`
 	Key     string    `json:"key"`
 	Name    string    `json:"name,omitempty"`
 	Object  string    `json:"object,omitempty"`
-	At      time.Time `json:"at"`
+	At      time.Time `json:"at,omitzero"`
 	ByKey   string    `json:"byKey,omitempty"`
 	By      string    `json:"by,omitempty"`
 	Why     string    `json:"why,omitempty"`
@@ -343,6 +346,24 @@ type Signal struct {
 
 // MaxSignals bounds the alerts one case keeps attached.
 const MaxSignals = 200
+
+// MaxAlertKey bounds an alert's key as a case keeps it, in characters:
+// the longest a Kubernetes object's key takes ("pod:" with a namespace of
+// 63 and a name of 253) fits well.
+const MaxAlertKey = 512
+
+// AlertKey is an alert's key, or a correlation key, as a case keeps it:
+// trimmed, and neither scrubbed nor cut (casework#12, issues#5), so that
+// it reads as the alert's own when it is looked up; "" for one longer
+// than MaxAlertKey, which is no alert's. A key names a Kubernetes object,
+// never a secret, though a name can look like one ("sk-inference-…").
+func AlertKey(k string) string {
+	k = strings.TrimSpace(k)
+	if utf8.RuneCountInString(k) > MaxAlertKey {
+		return ""
+	}
+	return k
+}
 
 // ID is how a case's line names a signal: cluster/key.
 func (g Signal) ID() string { return g.Cluster + "/" + g.Key }
@@ -352,6 +373,7 @@ func NodeKey(cluster, node string) string { return "node:" + cluster + "/" + nod
 
 // HasSignal says whether a case holds an alert as its evidence.
 func (r *Case) HasSignal(cluster, key string) bool {
+	key = AlertKey(key)
 	for _, x := range r.Signals {
 		if x.Cluster == cluster && x.Key == key {
 			return true
@@ -360,14 +382,49 @@ func (r *Case) HasSignal(cluster, key string) bool {
 	return false
 }
 
-// AttachSignal attaches an alert to a case as its evidence, and counts
-// it as the case seen again (CF-117); false when the case holds it
-// already, or holds MaxSignals.
-func AttachSignal(r *Case, g Signal, now time.Time) bool {
-	if r.HasSignal(g.Cluster, g.Key) || len(r.Signals) >= MaxSignals {
-		return false
+// Attach is what AttachSignal did with an alert.
+type Attach int
+
+const (
+	// SignalAttached is an alert attached.
+	SignalAttached Attach = iota
+	// SignalHeld is an alert the case held already: it covers it.
+	SignalHeld
+	// SignalFull is an alert not attached because the case holds
+	// MaxSignals: it does not cover it.
+	SignalFull
+	// SignalRefused is an alert not attached because its key is empty or
+	// longer than MaxAlertKey: no alert's.
+	SignalRefused
+)
+
+func (a Attach) String() string {
+	switch a {
+	case SignalAttached:
+		return "attached"
+	case SignalHeld:
+		return "held"
+	case SignalFull:
+		return "full"
 	}
-	g.Key, g.Name, g.Object, g.Why = clip(g.Key, MaxShort), clip(g.Name, MaxShort), clip(g.Object, MaxObject), clip(g.Why, MaxShort)
+	return "refused"
+}
+
+// AttachSignal attaches an alert to a case as its evidence, and counts
+// it as the case seen again (CF-117); SignalHeld when the case holds it
+// already, SignalFull when it holds MaxSignals (casework#10, issues#6):
+// the caller then looks after the alert itself.
+func AttachSignal(r *Case, g Signal, now time.Time) Attach {
+	if g.Key = AlertKey(g.Key); g.Key == "" {
+		return SignalRefused
+	}
+	if r.HasSignal(g.Cluster, g.Key) {
+		return SignalHeld
+	}
+	if len(r.Signals) >= MaxSignals {
+		return SignalFull
+	}
+	g.Name, g.Object, g.Why = clip(g.Name, MaxShort), clip(g.Object, MaxObject), clip(g.Why, MaxShort)
 	if g.At.IsZero() {
 		g.At = now
 	}
@@ -378,7 +435,7 @@ func AttachSignal(r *Case, g Signal, now time.Time) bool {
 	r.Seen.Count++
 	r.Seen.Last = now
 	r.Updated = now
-	return true
+	return SignalAttached
 }
 
 // AppliedChange is a change applied to fix a case (CF-29): the card, its

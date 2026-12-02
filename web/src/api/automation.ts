@@ -412,6 +412,12 @@ export const retryRun = (cluster: string, id: number) => call<RunStart>(apiPath(
 
 // ---------- configurations ----------
 
+/** One cluster's fleet (owner-56): a fleet's id is unique only within its cluster. With no cluster it is a limit's fleet no cluster has, and reaches nothing. */
+export interface FleetRef {
+  cluster: string
+  fleet: string
+}
+
 export interface RunProfile {
   id: string
   name: string
@@ -420,17 +426,45 @@ export interface RunProfile {
   privilege?: 'none' | 'full'
   namespace?: string
   serviceAccount?: string
-  fleets?: string[]
+  /** It reaches the fleets below alone, and nothing when there are none (everyFleet). */
+  limited?: boolean
+  fleets?: FleetRef[]
   builtin?: boolean
   /** Runs in the last seven days. */
   runs?: number
 }
 
-export const fetchProfiles = () => call<{ profiles: RunProfile[] }>('/api/v1/automation/run-profiles')
-export const saveProfile = (c: RunProfile) =>
-  call<RunProfile>(`/api/v1/automation/run-profiles/${encodeURIComponent(c.id)}`, {
+/** A cluster and its fleets, which a run profile can be limited to. */
+export interface ProfileCluster {
+  id: string
+  name: string
+  fleets: { id: string; name: string }[]
+}
+
+/** Whether a run profile has no limit. Nothing else takes an empty list of fleets for every fleet. */
+export const everyFleet = (c: Pick<RunProfile, 'limited' | 'fleets'>) => !c.limited && !c.fleets?.length
+
+/** Whether a run profile may be used on a cluster's fleet, as the server says it (Reaches). */
+export const reaches = (c: Pick<RunProfile, 'limited' | 'fleets'>, cluster: string, fleet: string) => everyFleet(c) || (!!cluster && !fleet.startsWith('_') && !!c.fleets?.some((f) => f.cluster === cluster && f.fleet === fleet))
+
+/** A replica of the release before answers the fleets by their ids alone, which here are fleets of no cluster. */
+const limitOf = (c: RunProfile): RunProfile => ({ ...c, limited: !everyFleet(c), fleets: (c.fleets as (FleetRef | string)[] | undefined)?.map((f) => (typeof f === 'string' ? { cluster: '', fleet: f } : f)) })
+
+export const fetchProfiles = () =>
+  call<{ profiles: RunProfile[]; clusters?: ProfileCluster[] }>('/api/v1/automation/run-profiles').then((r) => ({
+    profiles: r.profiles.map(limitOf),
+    clusters: r.clusters ?? [],
+  }))
+
+/**
+ * Saves a run profile. It says whether the profile is limited, which the
+ * server asks of every save; lift says the person lifts the limit their
+ * page showed, and without it the server lifts none.
+ */
+export const saveProfile = ({ id, name, kind, desc, privilege, namespace, serviceAccount, limited, fleets }: RunProfile, lift = false) =>
+  call<RunProfile>(`/api/v1/automation/run-profiles/${encodeURIComponent(id)}`, {
     method: 'PUT',
-    body: JSON.stringify(c),
+    body: JSON.stringify({ name, kind, desc, privilege, namespace, serviceAccount, limited: !everyFleet({ limited, fleets }), fleets: fleets ?? [], lift }),
   })
 export const deleteProfile = (id: string) =>
   call<void>(`/api/v1/automation/run-profiles/${encodeURIComponent(id)}`, {
@@ -439,7 +473,7 @@ export const deleteProfile = (id: string) =>
 
 // ---------- facts ----------
 
-export { collectFacts, fetchFacts, refreshFacts, type NodeFacts } from './facts'
+export { collectFacts, fetchFacts, refreshFacts, type FactsAnswer, type NodeFacts } from './facts'
 
 // ---------- parameter changes ----------
 
@@ -583,9 +617,12 @@ export interface AdminRequest {
 /** What waits for this person, first, then what was decided, newest first. */
 export interface Approvals {
   items: ApprovalRow[]
+  /** How many decisions there are (owner-4); absent from a server before 0.14. */
+  total?: number
 }
 
-export const fetchApprovals = (background = false) => call<Approvals>('/api/v1/admin/approvals', {}, background)
+/** Every decision, not the newest 200 (owner-4): the server's largest page holds them all; a server before 0.14 answers its 200. */
+export const fetchApprovals = (background = false) => call<Approvals>('/api/v1/admin/approvals?limit=5000', {}, background)
 
 /** Approves or rejects a console change that waits for a second SuperAdmin; whoever asked may only reject (withdraw) it. */
 export const decideRequest = (id: string, approve: boolean, comment = '') => call<unknown>(`/api/v1/admin/requests/${encodeURIComponent(id)}/${approve ? 'approve' : 'reject'}`, post({ comment }))
@@ -800,6 +837,7 @@ export function runProfilesFor(
     onCluster: boolean
     dryRun: boolean
     privilege: Privilege | ''
+    cluster: string
     fleet?: string
     fp?: FleetVariables
   },
@@ -809,7 +847,7 @@ export function runProfilesFor(
     .filter((c) =>
       o.onCluster
         ? c.kind === 'kubernetes'
-        : c.kind === 'ssh' && (o.dryRun ? c.id === 'read-only' : (!c.fleets?.length || c.fleets.includes(o.fleet ?? '')) && (o.privilege !== 'full' || c.privilege === 'full') && (c.id === fitId || allows(o.fp, c.privilege ?? ''))),
+        : c.kind === 'ssh' && (o.dryRun ? c.id === 'read-only' : reaches(c, o.cluster, o.fleet ?? '') && (o.privilege !== 'full' || c.privilege === 'full') && (c.id === fitId || allows(o.fp, c.privilege ?? ''))),
     )
     .sort((a, b) => Number(!!b.builtin) - Number(!!a.builtin))
   return { options, fit: options.find((c) => c.id === fitId) ?? options[0] }

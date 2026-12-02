@@ -86,12 +86,12 @@ test('works without metrics-server and marks usage as unavailable', async ({ pag
   const node = healthyWorkers(await snapshot(request))[0]!.name
   await row(page, node).click()
   const panel = page.getByTestId('node-panel')
-  const used = panel.getByTestId('resource-cpu').locator('dt', { hasText: 'In use' }).locator('+ dd')
+  const used = panel.getByTestId('resource-vcpu').locator('dt', { hasText: 'In use' }).locator('+ dd')
   await expect(used).not.toHaveText('—', { timeout: inKind ? 120_000 : 20_000 })
 
   await cluster.metricsServer(false)
   try {
-    await expect(panel.getByRole('region', { name: 'CPU resources' })).toContainText('metrics-server is not installed', { timeout: 40_000 })
+    await expect(panel.getByRole('region', { name: 'vCPU resources' })).toContainText('metrics-server is not installed', { timeout: 40_000 })
     await expect(used).toHaveText('—')
     await expect(page.locator('[data-node]').first()).toBeVisible()
   } finally {

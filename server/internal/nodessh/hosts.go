@@ -57,8 +57,11 @@ type Host struct {
 	// Offered is the key the host showed when last asked, waiting for a
 	// SuperAdmin to confirm its fingerprint; only that key can be pinned.
 	Offered string `json:"offered,omitempty"`
-	// Mismatch is the fingerprint of a key the host presented that is not
-	// the pinned one: every connection is refused until it is re-trusted.
+	// Mismatch is the fingerprint of a key that waits for an approval:
+	// every connection is refused until a key is trusted. It is another
+	// one than the pinned one, which the host presented or someone asked
+	// to trust (HoldHost), or the pinned one itself, which came back from
+	// a backup (KeyRestored).
 	Mismatch string     `json:"mismatch,omitempty"`
 	PairedBy string     `json:"pairedBy,omitempty"`
 	PairedAt *time.Time `json:"pairedAt,omitempty"`
@@ -66,6 +69,36 @@ type Host struct {
 	// logs in to it, it takes the host's own name (uname -n) when no node
 	// or host has that (asked November 5, 2026).
 	AutoName bool `json:"autoName,omitempty"`
+}
+
+// Target is a host as a pairing was asked for and approved: its address,
+// its login and the fingerprint of its pinned key. Nothing is sent to a
+// host that is not all of that any more (owner-45).
+type Target struct {
+	Name, Address, LoginUser, Fingerprint string
+	Port                                  int
+}
+
+// Target is the host as it is now.
+func (x Host) Target() Target {
+	return Target{Name: x.Name, Address: x.Address, Port: x.Port, LoginUser: x.LoginUser, Fingerprint: x.Fingerprint}
+}
+
+// KeyRestored says the host's pinned key came back from a backup and was
+// not approved here since, so nothing connects to the host (owner-50).
+func (x Host) KeyRestored() bool { return x.Mismatch != "" && x.Mismatch == x.Fingerprint }
+
+// OfferedFingerprint is the fingerprint of the key the host showed when
+// its key was last read, or "".
+func (x Host) OfferedFingerprint() string { return fingerprintOf(x.Offered) }
+
+// keyWaits says why nothing connects to a host whose key waits for an
+// approval.
+func (x Host) keyWaits() error {
+	if x.KeyRestored() {
+		return fmt.Errorf("host %s came back from a backup, and its key was not approved here since: nothing connects to it until a SuperAdmin checks the key and trusts it again from the Nodes tab", x.Name)
+	}
+	return hostKeyChanged(x.Name)
 }
 
 // Hosts keeps the hosts in the key-value storage, with the last list read
@@ -119,8 +152,8 @@ func (h *Hosts) OnRead(fn func(map[string]Host)) {
 func HostRows(list []Host) []nodes.Row {
 	out := make([]nodes.Row, 0, len(list))
 	for _, x := range list {
-		out = append(out, nodes.HostRow(x.Name, nil, x.AddedAt, nodes.Host{Address: x.Address, Port: x.Port, LoginUser: x.LoginUser, State: x.State,
-			Fingerprint: x.Fingerprint, KeyChanged: x.Mismatch != "", AddedBy: x.AddedBy, TrustedBy: x.TrustedBy, TrustedAt: x.TrustedAt, PairedBy: x.PairedBy, PairedAt: x.PairedAt}))
+		out = append(out, nodes.HostRow(x.Name, x.AddedAt, nodes.Host{Address: x.Address, Port: x.Port, LoginUser: x.LoginUser, State: x.State,
+			Fingerprint: x.Fingerprint, KeyChanged: x.Mismatch != "", KeyRestored: x.KeyRestored(), AddedBy: x.AddedBy, TrustedBy: x.TrustedBy, TrustedAt: x.TrustedAt, PairedBy: x.PairedBy, PairedAt: x.PairedAt}))
 	}
 	return out
 }
@@ -313,9 +346,11 @@ func (h *Hosts) Add(ctx context.Context, x Host, isNode func(cluster, name strin
 }
 
 // Restore brings a host back from a backup as it was registered: its
-// pinned key comes with it (a public key, confirmed when it was pinned)
-// and its fingerprint is worked out again; it stays paired only with a
-// pinned key. A host or a node of that name here keeps its place.
+// pinned key comes with it (a public key) and its fingerprint is worked
+// out again; it stays paired only with a pinned key. A file is no
+// approval (owner-50), so the key waits for one here: nothing connects to
+// the host until it is trusted again (KeyRestored). A host or a node of
+// that name here keeps its place.
 func (h *Hosts) Restore(ctx context.Context, x Host, isNode func(cluster, name string) bool) (Host, error) {
 	if err := x.Validate(); err != nil {
 		return Host{}, err
@@ -328,6 +363,7 @@ func (h *Hosts) Restore(ctx context.Context, x Host, isNode func(cluster, name s
 		if x.Fingerprint = fingerprintOf(x.HostKey); x.Fingerprint == "" {
 			return Host{}, fmt.Errorf("%w: the pinned host key is not a public key", ErrInvalid)
 		}
+		x.Mismatch = x.Fingerprint
 	} else {
 		x.Fingerprint, x.TrustedBy, x.TrustedAt = "", "", nil
 	}

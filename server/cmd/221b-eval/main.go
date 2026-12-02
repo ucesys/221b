@@ -60,6 +60,7 @@ func main() {
 	only := flag.String("only", "", "run only the cases whose id contains this")
 	ui := flag.Bool("ui", true, "also run the UI tasks and the planted instructions (P6U-19)")
 	uiMin := flag.Int("ui-min", 90, "fail unless at least this per cent of the UI tasks end in the right view")
+	requireAnswers := flag.Bool("require-answers", false, "fail unless every case and UI task ends with a finished answer and no error, right or wrong (the fake API's run, which grades nothing)")
 	flag.Parse()
 	c := &client{base: strings.TrimSuffix(*console, "/"), http: &http.Client{Timeout: 30 * time.Second}}
 	// The console builds its views as they are first asked for, so the
@@ -148,9 +149,42 @@ func main() {
 			os.Exit(2)
 		}
 	}
-	if passed < *min || uiFailed {
+	failed := passed < *min || uiFailed
+	if *requireAnswers {
+		if u := unanswered(results, uiResults); len(u) > 0 {
+			fmt.Printf("%d of %d conversations did not finish with an answer:\n", len(u), len(results)+len(uiResults))
+			for _, line := range u {
+				fmt.Println("      " + line)
+			}
+			failed = true
+		}
+	}
+	if failed {
 		os.Exit(1)
 	}
+}
+
+// unanswered lists the cases and UI tasks whose conversation did not end
+// with a finished answer: a request refused, a timeout, an answer that
+// ended in an error. Whether the answer was right is not asked: the fake
+// API's run grades nothing, but every conversation must go through
+// (workflows#15).
+func unanswered(results []result, uiResults []uiResult) []string {
+	var out []string
+	why := func(status, err string) string {
+		return strings.TrimSpace(strings.TrimSpace("status "+status) + " " + err)
+	}
+	for _, r := range results {
+		if r.Error != "" || r.Status != "done" {
+			out = append(out, r.ID+": "+why(r.Status, r.Error))
+		}
+	}
+	for _, r := range uiResults {
+		if r.Error != "" || r.AnswerError != "" || r.Status != "done" {
+			out = append(out, r.ID+": "+why(r.Status, strings.TrimSpace(r.Error+" "+r.AnswerError)))
+		}
+	}
+	return out
 }
 
 type client struct {

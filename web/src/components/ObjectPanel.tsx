@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react'
 import { useDetails } from '../api/details'
+import { Loading } from './Loading'
 import type { ClusterInfo, ObjectDetails, ObjectRow, PodView } from '../api/types'
 import { Tone } from '../columns/cells'
 import { POD_COLUMNS, podLabel, podTerms } from '../columns/pods'
 import { fMem, fmtAge, fmtTs, localTimes, nWord } from '../lib/format'
+import { hiddenText, hides } from '../lib/hidden'
 import { kindNameOf, WORKLOAD_KINDS } from '../lib/kinds'
 import { apiPath, href, navigate } from '../lib/router'
 import { useTable } from '../lib/useTable'
@@ -15,8 +17,10 @@ import { ExportMenu } from './ExportMenu'
 import { WarnIcon } from './Icons'
 import { SearchBox } from './SearchBox'
 import { SecretData, SecretDelete } from './SecretData'
+import { ObjectSections } from './ObjectSections'
 import { ScrollBox, Table, TR } from './Table'
 import { YamlView } from './YamlView'
+import { Paged } from './Paged'
 
 interface Props {
   /** The kind as the rows carry it: "Deployment". */
@@ -59,15 +63,26 @@ export function ObjectPanel({ kind, namespace: ns, name, row, gone, cluster, now
   const podTable = useTable<PodView>({ id: 'object-pods', columns: POD_COLUMNS, rows: pods, terms: podTerms, now, defaultSort: { col: 'name', dir: 'asc' } })
   const ready = pods.filter((p) => p.tone === 'ok' && !p.done).length
   const failing = pods.filter((p) => p.tone === 'err').length
+  const podsHidden = hides(d, 'pods')
+  const eventsHidden = hides(d, 'events')
+  // What the last owner is of, which only its kind says.
+  const ownersHidden = d?.hidden?.filter((k) => k !== 'pods' && k !== 'events' && k !== 'secrets') ?? []
 
-  const tabs = [{ id: 'details', label: 'Details' }, ...(workload ? [{ id: 'pods', label: 'Pods', count: d?.pods.length }] : []), { id: 'events', label: 'Events', count: d?.events.length }, { id: 'yaml', label: 'YAML' }]
+  const tabs = [
+    { id: 'details', label: 'Details' },
+    ...(workload ? [{ id: 'pods', label: 'Pods', count: podsHidden ? undefined : d?.pods.length }] : []),
+    { id: 'events', label: 'Events', count: eventsHidden ? undefined : d?.events.length },
+    { id: 'yaml', label: 'YAML' },
+  ]
 
   const facts: [string, string][] = [
     ...(d?.facts ?? []).map((f) => [f.label, localTimes(f.value)] as [string, string]),
     ['Namespace', ns],
     ...(head ? ([['Created', `${fmtTs(head.created)} · ${fmtAge(head.created, now)} ago`]] as [string, string][]) : []),
-    ...(d ? ([['Controlled by', d.owners.length ? d.owners.map((o) => `${o.kind}/${o.name}`).join(' → ') : 'nothing: created directly']] as [string, string][]) : []),
-    ...(d && !d.facts.some((f) => f.label === 'Helm release') ? ([['Helm release', d.release || '—']] as [string, string][]) : []),
+    ...(d
+      ? ([['Controlled by', d.owners.length ? d.owners.map((o) => `${o.kind}/${o.name}`).join(' → ') + (ownersHidden.length ? ` · ${hiddenText(ownersHidden.join(', '))}` : '') : 'nothing: created directly']] as [string, string][])
+      : []),
+    ...(d && !d.facts.some((f) => f.label === 'Helm release') ? ([['Helm release', d.release || (hides(d, 'secrets') ? hiddenText('Secrets') : '—')]] as [string, string][]) : []),
     ...(head ? ([['API version', head.apiVersion]] as [string, string][]) : []),
   ]
 
@@ -120,7 +135,7 @@ export function ObjectPanel({ kind, namespace: ns, name, row, gone, cluster, now
                 </a>
               </span>
             )}
-            {workload && d && (
+            {workload && d && !podsHidden && (
               <span>
                 Pods{' '}
                 <span className="rk-t rk-num" data-tone={failing ? 'err' : pods.length && ready < pods.length ? 'warn' : pods.length ? 'ok' : 'muted'} style={{ fontWeight: 500 }}>
@@ -154,7 +169,7 @@ export function ObjectPanel({ kind, namespace: ns, name, row, gone, cluster, now
       )}
       {!d && !details.error && (
         <p data-peek-loading="" style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>
-          Loading…
+          <Loading>Loading…</Loading>
         </p>
       )}
       {d && tab === 'details' && (
@@ -187,6 +202,7 @@ export function ObjectPanel({ kind, namespace: ns, name, row, gone, cluster, now
               </Card>
             )}
           </div>
+          <ObjectSections d={d} now={now} />
           {d.keys && (
             <Card title={`Keys · ${nWord(d.keys.length, 'key', 'keys')}`} pad={false} label="Keys">
               {kind === 'Secret' ? (
@@ -194,18 +210,22 @@ export function ObjectPanel({ kind, namespace: ns, name, row, gone, cluster, now
               ) : d.keys.length === 0 ? (
                 <p style={{ margin: 0, padding: '0 16px 12px', fontSize: 12.5, color: 'var(--fg3)' }}>No data.</p>
               ) : (
-                <ScrollBox label="Keys">
-                  <Table label="Keys" template="minmax(200px, 1fr) 110px" minWidth={310} cols={[{ label: 'Key' }, { label: 'Size', right: true }]}>
-                    {d.keys.map((k) => (
-                      <TR key={k.key}>
-                        <span className="rk-mono" style={{ fontSize: 12 }}>
-                          {k.key}
-                        </span>
-                        <span className="rk-r rk-num">{fBytes(k.bytes)}</span>
-                      </TR>
-                    ))}
-                  </Table>
-                </ScrollBox>
+                <Paged label="Keys" rows={d.keys} pageKeys={null} filters={`${kind}/${ns}/${name}`}>
+                  {(keys) => (
+                    <ScrollBox label="Keys">
+                      <Table label="Keys" template="minmax(200px, 1fr) 110px" minWidth={310} cols={[{ label: 'Key' }, { label: 'Size', right: true }]}>
+                        {keys.map((k) => (
+                          <TR key={k.key}>
+                            <span className="rk-mono" style={{ fontSize: 12 }}>
+                              {k.key}
+                            </span>
+                            <span className="rk-r rk-num">{fBytes(k.bytes)}</span>
+                          </TR>
+                        ))}
+                      </Table>
+                    </ScrollBox>
+                  )}
+                </Paged>
               )}
               {kind !== 'Secret' && (
                 <p style={{ margin: 0, padding: '0 16px 12px', fontSize: 11.5, color: 'var(--fg3)' }} data-testid="keys-note">
@@ -241,7 +261,8 @@ export function ObjectPanel({ kind, namespace: ns, name, row, gone, cluster, now
           </div>
         </>
       )}
-      {d && tab === 'pods' && (
+      {d && tab === 'pods' && podsHidden && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>{hiddenText('pods')}</p>}
+      {d && tab === 'pods' && !podsHidden && (
         <>
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px 12px' }}>
             <span style={{ fontSize: 12, color: 'var(--fg3)' }}>
@@ -255,6 +276,7 @@ export function ObjectPanel({ kind, namespace: ns, name, row, gone, cluster, now
             </div>
           </div>
           <DataTable<PodView>
+            pageKeys={null}
             label={`Pods of ${name}`}
             rows={podTable.shown}
             cols={podTable.cols}
@@ -270,7 +292,7 @@ export function ObjectPanel({ kind, namespace: ns, name, row, gone, cluster, now
           <p style={{ margin: 0, fontSize: 11.5, color: 'var(--fg3)' }}>Pods whose owners lead to this {kind}, through its ReplicaSets or Jobs. Click a pod for its containers, events and logs.</p>
         </>
       )}
-      {d && tab === 'events' && <EventsTable events={d.events} now={now} />}
+      {d && tab === 'events' && <EventsTable events={d.events} now={now} hidden={eventsHidden} />}
       {tab === 'yaml' && !deleted && <YamlView kind={kindName} namespace={ns} name={name} onToast={onToast} />}
       {tab === 'yaml' && deleted && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>The {kind} is gone, so there is no YAML to read.</p>}
     </Drawer>

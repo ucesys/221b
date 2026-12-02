@@ -3,11 +3,35 @@
 // the prototype's nodesView. The columns are in columns/nodes.tsx.
 
 import type { NodeRow, Taint, Tone } from '../api/types'
-import { fCores, fMem, nWord, pct, pctTxt } from './format'
+import { fMem, fVCPU, nWord, pct, pctTxt, trimNum } from './format'
+import { dict } from './dict'
 
 export type RoleFilter = 'all' | 'control-plane' | 'worker' | 'host'
 
 export const toneRank: Record<Tone, number> = { err: 3, warn: 2, info: 1, muted: 0, ok: 0 }
+
+/** The Node column's narrowest and widest, in px (owner-28). */
+export const NODE_NAME_MIN = 128
+export const NODE_NAME_MAX = 260
+
+/** What the column holds beside the name: its padding (20), the pick box (18), the copy icon (26), the Tools icon (26) and the gaps between them (8). */
+const NODE_NAME_REST = 98
+
+/** A character of a name: monospace at 12.5 px, 7.5 px wide in most browsers and 8 px where widths are rounded (Chromium on Linux). */
+const NODE_NAME_CHAR = 8
+
+/**
+ * The Node column's width for these nodes: the longest name with its box
+ * and icons, within its narrowest and widest (owner-28). Worked out from
+ * the lengths, the names being monospace: each row is a grid of its own,
+ * so max-content would give each its own width, and nothing is measured,
+ * so 15,000 rows cost nothing.
+ */
+export function nodeNameWidth(rows: readonly { name: string }[]): number {
+  let longest = 0
+  for (const r of rows) if (r.name.length > longest) longest = r.name.length
+  return Math.min(NODE_NAME_MAX, Math.max(NODE_NAME_MIN, NODE_NAME_REST + longest * NODE_NAME_CHAR))
+}
 
 /** What the kubelet keeps from pods: capacity less allocatable. */
 export function reserved(res: { allocatable: number; capacity: number }): number {
@@ -23,12 +47,34 @@ export function usedPct(res: { allocatable: number; capacity: number; used?: num
   return pct(res.used ?? 0, res.capacity || res.allocatable)
 }
 
-/** A node's reservation in words: "4 cores · 16 GiB", or "none". */
+const GB = 1024 ** 3
+
+/**
+ * Bytes as a number of GB, without the unit: the Nodes table says it in the
+ * group's heading (owner-26). 1 GB is 1024³ bytes, Kubernetes' Gi and how
+ * memory is sold, so the numbers match the manifests. An amount too small
+ * to show says so instead of 0.
+ */
+export function fGB(bytes: number): string {
+  const gb = bytes / GB
+  if (gb > 0 && gb < 0.005) return '<0.01'
+  return trimNum(gb, gb < 10 ? 2 : gb < 1000 ? 1 : 0)
+}
+
+/** A node's reservation as the Nodes table says it, in the units of its other columns: "4 vCPU · 16 GB", or "none" (owner-26, owner-42). */
+export function reservedUnits(r: { cpu: { allocatable: number; capacity: number }; memory: { allocatable: number; capacity: number } }): string {
+  const cpu = reserved(r.cpu)
+  const memory = reserved(r.memory)
+  if (!cpu && !memory) return 'none'
+  return [cpu ? fVCPU(cpu, { unit: true }) : '', memory ? `${fGB(memory)} GB` : ''].filter(Boolean).join(' · ')
+}
+
+/** A node's reservation as the Fleets pages say it: "4 vCPU · 16Gi", or "none". */
 export function reservedText(r: { cpu: { allocatable: number; capacity: number }; memory: { allocatable: number; capacity: number } }): string {
   const cpu = reserved(r.cpu)
   const memory = reserved(r.memory)
   if (!cpu && !memory) return 'none'
-  return [cpu ? `${fCores(cpu)} cores` : '', memory ? fMem(memory) : ''].filter(Boolean).join(' · ')
+  return [cpu ? fVCPU(cpu, { unit: true }) : '', memory ? fMem(memory) : ''].filter(Boolean).join(' · ')
 }
 
 /** Allocatable less requested: what the scheduler can still place. */
@@ -68,17 +114,21 @@ export interface Facets {
   taints: { id: string; key: string; value: string; effect: string; count: number }[]
 }
 
+/** A host outside Kubernetes has no labels or taints (owner-17): the facets treat it so, whatever its row holds. */
+const facetLabels = (r: NodeRow): Record<string, string> => (r.host ? {} : r.labels)
+const facetTaints = (r: NodeRow): NodeRow['taints'] => (r.host ? [] : r.taints)
+
 export function nodeFacets(rows: NodeRow[]): Facets {
   const labels = new Map<string, Map<string, number>>()
   const taints = new Map<string, { id: string; key: string; value: string; effect: string; count: number }>()
   for (const r of rows) {
-    for (const [k, v] of Object.entries(r.labels)) {
+    for (const [k, v] of Object.entries(facetLabels(r))) {
       if (isSystemLabel(k) || k.startsWith('node-role.kubernetes.io/')) continue
       const m = labels.get(k) ?? new Map<string, number>()
       m.set(v, (m.get(v) ?? 0) + 1)
       labels.set(k, m)
     }
-    for (const t of r.taints) {
+    for (const t of facetTaints(r)) {
       const id = taintId(t)
       const e = taints.get(id) ?? { id, key: t.key, value: t.value ?? '', effect: t.effect, count: 0 }
       e.count++
@@ -114,10 +164,10 @@ export function facetMatch(r: NodeRow, f: FacetSelection): boolean {
     byKey.set(k, [...(byKey.get(k) ?? []), v])
   }
   for (const [k, values] of byKey) {
-    const have = r.labels[k]
+    const have = facetLabels(r)[k]
     if (have === undefined || !values.includes(have)) return false
   }
-  return f.taints.every((id) => r.taints.some((t) => taintId(t) === id))
+  return f.taints.every((id) => facetTaints(r).some((t) => taintId(t) === id))
 }
 
 /** "zone=a or zone=b, dedicated=analytics:NoSchedule" */
@@ -154,11 +204,11 @@ export function roleTag(r: NodeRow): { text: string; title: string } {
   return { text: 'worker', title: r.roles.length ? `Worker (${r.roles.join(', ')})` : 'Worker' }
 }
 
+/** A requested amount with its bar: `text` is the amount, in the unit of the column's group; the percentages are in `tip` (owner-26, owner-27). */
 export interface Meter {
   reqPct: number
   usePct: number
   text: string
-  sub: string
   tip: string
 }
 
@@ -168,10 +218,10 @@ export function cpuMeter(r: NodeRow): Meter {
   return {
     reqPct: req,
     usePct: use ?? 0,
-    text: pctTxt(req),
-    sub: fCores(r.cpu.requested),
+    text: fVCPU(r.cpu.requested),
     tip:
-      `CPU requested ${fCores(r.cpu.requested)} of ${fCores(r.cpu.allocatable)} cores (${pctTxt(req)}); ${fCores(free(r.cpu))} free to schedule` + (use == null ? '; in use unknown' : `; in use ${fCores(r.cpu.used ?? 0)} (${pctTxt(use)})`),
+      `vCPU requested ${fVCPU(r.cpu.requested)} of ${fVCPU(r.cpu.allocatable, { unit: true })} (${pctTxt(req)}); ${fVCPU(free(r.cpu))} free to schedule` +
+      (use == null ? '; in use unknown' : `; in use ${fVCPU(r.cpu.used ?? 0)} (${pctTxt(use)})`),
   }
 }
 
@@ -181,9 +231,10 @@ export function memoryMeter(r: NodeRow): Meter {
   return {
     reqPct: req,
     usePct: use ?? 0,
-    text: pctTxt(req),
-    sub: fMem(r.memory.requested),
-    tip: `Memory requested ${fMem(r.memory.requested)} of ${fMem(r.memory.allocatable)} (${pctTxt(req)}); ${fMem(free(r.memory))} free to schedule` + (use == null ? '; in use unknown' : `; in use ${fMem(r.memory.used)} (${pctTxt(use)})`),
+    text: fGB(r.memory.requested),
+    tip:
+      `Memory requested ${fGB(r.memory.requested)} of ${fGB(r.memory.allocatable)} GB (${pctTxt(req)}); ${fGB(free(r.memory))} GB free to schedule` +
+      (use == null ? '; in use unknown' : `; in use ${fGB(r.memory.used ?? 0)} GB (${pctTxt(use)})`),
   }
 }
 
@@ -191,7 +242,10 @@ export function memoryMeter(r: NodeRow): Meter {
 export function taintNote(r: NodeRow): string {
   if (!r.taints.length) return 'No taints — any pod can be scheduled here.'
   if (r.cordoned) return 'Cordoned: no new pods land here. Pods already running stay until the node is drained.'
-  if (r.role === 'control-plane') return 'The control-plane taint keeps ordinary workloads off this node; only pods that tolerate it — control-plane components, DaemonSets and a few add-ons — run here.'
+  // Only when the node carries it: a control plane may run without it, or with other taints (web-lib-cut-20).
+  const cp = r.taints.some((t) => t.key === 'node-role.kubernetes.io/control-plane' || t.key === 'node-role.kubernetes.io/master')
+  if (cp && r.taints.length === 1) return 'The control-plane taint keeps ordinary workloads off this node; only pods that tolerate it — control-plane components, DaemonSets and a few add-ons — run here.'
+  if (cp) return 'The control-plane taint and the others keep ordinary workloads off this node; only pods that tolerate them all can be scheduled here.'
   return 'Only pods that tolerate these taints can be scheduled here.'
 }
 
@@ -217,14 +271,15 @@ export interface ResourceSection {
   noteTone: Tone
 }
 
+const UNITS = dict<number>({ '': 1, Ki: 1024, Mi: 1024 ** 2, Gi: 1024 ** 3, Ti: 1024 ** 4, k: 1e3, K: 1e3, M: 1e6, G: 1e9, T: 1e12 })
+
 /** A Kubernetes quantity in the unit the rows use: millicores or bytes. Percentages and the unreadable are 0. */
 export function quantity(text: string | undefined, kind: 'cpu' | 'memory'): number {
   const m = /^([0-9.]+)([a-zA-Z]*)$/.exec(text ?? '')
   if (!m) return 0
   const n = Number(m[1])
   if (kind === 'cpu') return m[2] === 'm' ? n : n * 1000
-  const unit: Record<string, number> = { '': 1, Ki: 1024, Mi: 1024 ** 2, Gi: 1024 ** 3, Ti: 1024 ** 4, k: 1e3, K: 1e3, M: 1e6, G: 1e9, T: 1e12 }
-  return n * (unit[m[2]!] ?? 0)
+  return n * (UNITS[m[2]!] ?? 0)
 }
 
 /** What the kubelet keeps from pods, as the node details list it. */
@@ -251,10 +306,10 @@ function reservedLines(kind: 'cpu' | 'memory', res: { allocatable: number; capac
   return lines
 }
 
-/** The CPU, Memory and Pods sections of the node details. */
+/** The vCPU, Memory and Pods sections of the node details. */
 export function resourceSections(r: NodeRow, metrics: boolean, metricsNote: string, kubelet?: KubeletReserve): ResourceSection[] {
   const usage = metrics && r.cpu.used != null && r.memory.used != null
-  const noUsage = metrics && !usage ? 'metrics-server has no reading for this node.' : metricsNote || 'CPU and memory in use are not available.'
+  const noUsage = metrics && !usage ? 'metrics-server has no reading for this node.' : metricsNote || 'vCPU and memory in use are not available.'
   const cR = pct(r.cpu.requested, r.cpu.allocatable)
   const cU = usage ? usedPct(r.cpu) : 0
   const cL = pct(r.cpu.limits, r.cpu.allocatable)
@@ -268,21 +323,22 @@ export function resourceSections(r: NodeRow, metrics: boolean, metricsNote: stri
   if (p.unready) notReady.push(`${p.unready} failing readiness checks`)
   return [
     {
-      label: 'CPU',
+      label: 'vCPU',
       reqPct: cR,
       usePct: cU,
       useTone: cU > 85 ? 'err' : 'ok',
       lines: [
-        { k: 'Total on the node', v: `${fCores(r.cpu.capacity)} cores` },
-        ...reservedLines('cpu', r.cpu, kubelet, fCores),
-        { k: 'Allocatable', v: `${fCores(r.cpu.allocatable)} cores`, sub: 'pods may have this' },
-        { k: 'Requested', v: fCores(r.cpu.requested), sub: pctTxt(cR) },
-        { k: 'Free to schedule', v: fCores(free(r.cpu)), sub: pctTxt(100 - Math.min(100, cR)) },
-        { k: 'In use', v: usage ? fCores(r.cpu.used ?? 0) : '—', sub: usage ? `${pctTxt(cU)} of the machine` : '', tone: cU > 85 ? 'err' : undefined },
-        { k: 'Limits', v: fCores(r.cpu.limits), sub: pctTxt(cL), tone: cL > 100 ? 'warn' : undefined },
+        { k: 'Total on the node', v: fVCPU(r.cpu.capacity, { unit: true }) },
+        ...reservedLines('cpu', r.cpu, kubelet, fVCPU),
+        { k: 'Allocatable', v: fVCPU(r.cpu.allocatable, { unit: true }), sub: 'pods may have this' },
+        { k: 'Requested', v: fVCPU(r.cpu.requested), sub: pctTxt(cR) },
+        { k: 'Free to schedule', v: fVCPU(free(r.cpu)), sub: pctTxt(100 - Math.min(100, cR)) },
+        { k: 'In use', v: usage ? fVCPU(r.cpu.used ?? 0) : '—', sub: usage ? `${pctTxt(cU)} of the machine` : '', tone: cU > 85 ? 'err' : undefined },
+        { k: 'Limits', v: fVCPU(r.cpu.limits), sub: pctTxt(cL), tone: cL > 100 ? 'warn' : undefined },
       ],
-      note: !usage ? noUsage : cL > 100 ? `CPU limits are overcommitted (${pctTxt(cL)} of allocatable) — expect throttling under load.` : '',
-      noteTone: !usage ? 'muted' : 'warn',
+      // Limits come from the pods, not from metrics: their note shows without metrics too (web-lib-cut-21).
+      note: cL > 100 ? `vCPU limits are overcommitted (${pctTxt(cL)} of allocatable) — expect throttling under load.${!usage ? ' ' + noUsage : ''}` : !usage ? noUsage : '',
+      noteTone: cL > 100 ? 'warn' : 'muted',
     },
     {
       label: 'Memory',
@@ -298,7 +354,14 @@ export function resourceSections(r: NodeRow, metrics: boolean, metricsNote: stri
         { k: 'In use', v: usage ? fMem(r.memory.used) : '—', sub: usage ? `${pctTxt(mU)} of the machine` : '', tone: mU > 85 ? 'err' : undefined },
         { k: 'Limits', v: fMem(r.memory.limits), sub: pctTxt(mL), tone: mL > 100 ? 'warn' : undefined },
       ],
-      note: !usage ? '' : mL > 100 ? `Memory limits exceed allocatable (${pctTxt(mL)}) — pods can be OOM-killed if they all grow at once.` : mR > 75 ? `Less than ${pctTxt(100 - mR)} of memory is left for new requests.` : '',
+      note:
+        mL > 100
+          ? `Memory limits exceed allocatable (${pctTxt(mL)}) — pods can be OOM-killed if they all grow at once.`
+          : mR >= 100
+            ? 'No memory is left for new requests: the pods ask for all of it, or more.'
+            : mR > 75
+              ? `Less than ${pctTxt(100 - mR)} of memory is left for new requests.`
+              : '',
       noteTone: 'warn',
     },
     {

@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"reflect"
 
 	"github.com/jackc/pgx/v5"
@@ -22,25 +21,22 @@ import (
 //
 // It is for a service that edits its whole document in many places, until
 // that service is given a repository of its own. The document is small
-// (the ConfigMap it came from held 1 MiB at most), so reading it whole
-// costs little; what a Doc does not give is a query or a write that
+// (it was born in a ConfigMap, which held 1 MiB at most), so reading it
+// whole costs little; what a Doc does not give is a query or a write that
 // touches one record without reading the others.
 type Doc[T any] struct {
 	DB *DB
 	// Key is the key the service knows the document by.
 	Key string
-	// ImportAs is the name the one-time copy is recorded under when it is
-	// not Key. Two record sets whose ConfigMaps name their key alike (the
-	// jobs' and Automation's runs.json) would otherwise share one record
-	// of having been copied, and the second would never be copied. A
-	// document with ImportAs is copied only into a database that does not
-	// hold it yet: the name may be new to a database that holds the
-	// records already, and what it holds is newer than the ConfigMap.
-	ImportAs string
 	// Read returns the document and whether anything is kept at all.
 	Read func(ctx context.Context, q Querier) (T, bool, error)
 	// Write changes the rows from old to new, inside tx.
 	Write func(ctx context.Context, tx pgx.Tx, old, new T) error
+	// Lock, when given, is run in a save's transaction before Read: it
+	// locks the rows against a writer that does not take the turn below (a
+	// replica of the release before), so what Read finds is what is saved
+	// over.
+	Lock func(ctx context.Context, tx pgx.Tx) error
 }
 
 // notSaved is the version of a document nothing is kept of.
@@ -88,6 +84,11 @@ func (d *Doc[T]) SaveKey(ctx context.Context, _ string, b []byte, version string
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", lockKey("doc/"+d.Key)); err != nil {
 			return err
 		}
+		if d.Lock != nil {
+			if err := d.Lock(ctx, tx); err != nil {
+				return err
+			}
+		}
 		old, found, err := d.Read(ctx, tx)
 		if err != nil {
 			return err
@@ -129,8 +130,8 @@ func LockDoc(ctx context.Context, tx pgx.Tx, key string) error {
 
 // ShareDoc makes tx take a shared turn of the document known by key, for
 // as long as tx lasts: what a repository takes to write one record of a
-// document that is also saved whole (SaveKey, LockDoc, the one-time copy
-// and a clean start do). Shared turns do not wait for each other, and a
+// document that is also saved whole (SaveKey, LockDoc and a clean start
+// do). Shared turns do not wait for each other, and a
 // whole save waits for them all and they for it; two writes of one record
 // take turns by the lock of its row (SELECT … FOR UPDATE) or by LockName.
 func ShareDoc(ctx context.Context, tx pgx.Tx, key string) error {
@@ -160,43 +161,10 @@ func (d *Doc[T]) DeleteKey(ctx context.Context, _ string) error {
 	})
 }
 
-// Import copies the document another backend kept, once (DB-17), and says
-// whether it copied.
-func (d *Doc[T]) Import(ctx context.Context, from kv.Backend, source string) (bool, error) {
-	copied := false
-	_, err := d.DB.ImportOnce(ctx, d.ImportID(), source, func(ctx context.Context, tx pgx.Tx) (int, error) {
-		if d.ImportAs != "" {
-			if _, held, err := d.Read(ctx, tx); err != nil || held {
-				return 0, err
-			}
-		}
-		b, _, err := from.LoadKey(ctx, d.Key)
-		if errors.Is(err, kv.ErrNotFound) {
-			return 0, nil
-		}
-		if err != nil {
-			return 0, err
-		}
-		var doc, none T
-		if err := json.Unmarshal(b, &doc); err != nil {
-			// What cannot be read was not readable before either.
-			return 0, nil
-		}
-		copied = true
-		return 1, d.Write(ctx, tx, none, doc)
-	})
-	return copied, err
-}
-
-// ImportID is the name the one-time copy is recorded under in the imports
-// table. It is one record set's alone: the console does not start when
-// two of its record sets would share one.
-func (d *Doc[T]) ImportID() string {
-	if d.ImportAs != "" {
-		return d.ImportAs
-	}
-	return d.Key
-}
+// KeptInRows says the document is kept as rows of the model's tables,
+// not in memory: what a service that bounds a document's size only where
+// it is kept whole asks (automation's inRows).
+func (d *Doc[T]) KeptInRows() bool { return true }
 
 // Diff walks two lists of records matched by key, and calls add for a
 // record only in next, remove for one only in old, and change for one in

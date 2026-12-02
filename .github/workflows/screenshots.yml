@@ -103,16 +103,14 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: screenshots
-          path: docs/screenshots
+          path: ${{ runner.temp }}/screenshots
       - name: Commit them
+        # Onto the branch's head as it is when they are pushed, tried again
+        # when the branch moves meanwhile (workflows#14); the token goes to
+        # each fetch and push, not to the checkout on disk.
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add docs/screenshots
-          if git diff --cached --quiet; then echo 'No changes.'; exit 0; fi
-          git commit -m 'docs: refresh the README screenshots' -m "Taken by the Screenshots workflow from ${GITHUB_SHA::7} against the simulated cluster."
-          # The token goes to this one push, not to the checkout on disk.
-          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
-          git -c http.extraheader="AUTHORIZATION: basic $auth" push "https://github.com/${GITHUB_REPOSITORY}.git" "HEAD:${GITHUB_REF_NAME}"
+          hack/commit-screenshots.sh "$RUNNER_TEMP/screenshots" "$GITHUB_REF_NAME"

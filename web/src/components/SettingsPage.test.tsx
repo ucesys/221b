@@ -4,10 +4,11 @@ import * as issues from '../api/issues'
 import * as mailApi from '../api/mail'
 import * as settingsApi from '../api/settings'
 import type { Settings } from '../api/types'
-import { parseHash } from '../lib/router'
+import { parseHash, setRouteForTests } from '../lib/router'
+import { runRequest, setAnswering, setUIMe } from '../lib/uiControl'
 import { sectionOf, SettingsPanel } from './SettingsPage'
 
-vi.mock('../api/issues', async (original) => ({ ...(await original<typeof import('../api/issues')>()), fetchIssueSettings: vi.fn(), saveIssueSettings: vi.fn() }))
+vi.mock('../api/issues', async (original) => ({ ...(await original<typeof import('../api/issues')>()), fetchIssueSettings: vi.fn(), saveIssueSettings: vi.fn(), patchIssueSettings: vi.fn() }))
 vi.mock('../api/settings', async (original) => ({ ...(await original<typeof import('../api/settings')>()), saveSettings: vi.fn() }))
 vi.mock('../api/setup', async (original) => ({ ...(await original<typeof import('../api/setup')>()), useSetup: () => ({ view: null, error: '', reload: () => undefined, set: () => undefined }) }))
 vi.mock('../api/mail', async (original) => ({ ...(await original<typeof import('../api/mail')>()), fetchMail: vi.fn(), saveMail: vi.fn(), testMail: vi.fn() }))
@@ -42,7 +43,7 @@ describe('Settings (0.12.1)', () => {
 
   it('lists Settings’ own pages, and no Email, Credentials or AI page among them (CU-18)', () => {
     render(<SettingsPanel route={parseHash('#/admin/settings')} settings={settings} refreshedAt={null} />)
-    expect(screen.getAllByTestId('settings-section').map((a) => a.getAttribute('data-section'))).toEqual(['start', 'general', 'watson', 'repositories'])
+    expect(screen.getAllByTestId('settings-section').map((a) => a.getAttribute('data-section'))).toEqual(['start', 'general', 'watson', 'repositories', 'options'])
     expect(screen.getByRole('navigation', { name: 'Settings pages' })).toBeTruthy()
   })
 
@@ -71,6 +72,26 @@ describe('Settings (0.12.1)', () => {
     await waitFor(() => expect(window.location.hash).toBe('#/admin/settings/general'))
   })
 
+  // web-lib#10: the rewrite of the Email section's address after Sherlock
+  // opened it counted as the person's move, and Sherlock's next change of
+  // the same answer was dropped.
+  it("takes the rewrite after Sherlock opened the Email section as Sherlock's", async () => {
+    setUIMe({ mode: 'oidc', user: { subject: 's', username: 'sam' }, admin: true, roles: ['superAdmin'], method: 'oidc', sessionIdleSeconds: 0 })
+    setRouteForTests('#/admin/settings')
+    const ask = (action: string, input: unknown) => ({ id: 'e1', window: 'w', answer: 31, action, input })
+    try {
+      setAnswering('local', 31)
+      expect(await runRequest(ask('view_admin', { page: 'email' }), 'local')).toMatchObject({ applied: true })
+      expect(window.location.hash).toBe('#/admin/settings/general/email')
+      render(<SettingsPanel route={parseHash(window.location.hash)} settings={settings} refreshedAt={null} />)
+      await waitFor(() => expect(window.location.hash).toBe('#/admin/settings/general'))
+      expect(await runRequest(ask('view_admin', { page: 'watson' }), 'local')).toMatchObject({ applied: true })
+    } finally {
+      setAnswering('local', null)
+      setUIMe(null)
+    }
+  })
+
   // Administration › Settings › Repositories (0.12.1, RP-01): Applications before; its old address leads there.
   it('names Repositories, and the old address of Applications leads there', () => {
     render(<SettingsPanel route={parseHash('#/admin/settings/apps')} settings={settings} refreshedAt={null} />)
@@ -78,30 +99,32 @@ describe('Settings (0.12.1)', () => {
     expect(screen.getAllByTestId('settings-section').map((a) => a.getAttribute('data-section'))).not.toContain('apps')
   })
 
-  it('sets the company or IT name in General, kept in the issue settings with their other values', async () => {
+  // check-18: it sends the name alone, so it cannot undo someone else's change of the others.
+  it('sets the company or IT name in General, and sends none of the other issue settings', async () => {
     vi.mocked(settingsApi.saveSettings).mockResolvedValue(settings)
-    vi.mocked(issues.saveIssueSettings).mockImplementation(async (s) => s)
+    vi.mocked(issues.patchIssueSettings).mockImplementation(async (s) => ({ ...issueSettings, ...s }))
     render(<SettingsPanel route={parseHash('#/admin/settings')} settings={settings} refreshedAt={null} />)
     const field = await screen.findByTestId('settings-company')
     expect((field as HTMLInputElement).value).toBe('Example IT')
     fireEvent.change(field, { target: { value: ' Acme IT ' } })
     fireEvent.click(screen.getByTestId('settings-save'))
-    await waitFor(() => expect(issues.saveIssueSettings).toHaveBeenCalledWith({ ...issueSettings, company: 'Acme IT' }))
+    await waitFor(() => expect(issues.patchIssueSettings).toHaveBeenCalledWith({ company: 'Acme IT' }))
+    expect(issues.saveIssueSettings).not.toHaveBeenCalled()
   })
 
-  it('has Ask to star 221B on GitHub, a switch on by default, saved with the settings (CU-21)', async () => {
+  // CU-21 (0.14.0, the owner): every SuperAdmin is asked in a banner, each
+  // until they say never; the console-wide switch is gone from General.
+  it('has no Star 221B on GitHub switch, and a save sends no starPrompt (CU-21)', async () => {
     vi.mocked(settingsApi.saveSettings).mockResolvedValue(settings)
-    render(<SettingsPanel route={parseHash('#/admin/settings')} settings={{ ...settings, starPrompt: false }} refreshedAt={null} />)
-    const sw = (await screen.findByTestId('settings-star-prompt')) as HTMLInputElement
-    expect(sw.getAttribute('role')).toBe('switch')
-    expect(sw.checked).toBe(false)
-    expect(sw.closest('label')!.textContent).toBe('Ask to star 221B on GitHub')
-    fireEvent.click(sw)
-    fireEvent.click(screen.getByTestId('settings-save'))
-    await waitFor(() => expect(settingsApi.saveSettings).toHaveBeenCalledWith(expect.objectContaining({ refreshSeconds: 10, starPrompt: true })))
-    cleanup()
     render(<SettingsPanel route={parseHash('#/admin/settings')} settings={settings} refreshedAt={null} />)
-    expect(((await screen.findByTestId('settings-star-prompt')) as HTMLInputElement).checked).toBe(true)
+    const fleets = await screen.findByTestId('settings-fleets-page')
+    expect(screen.queryByTestId('settings-star-prompt')).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Star 221B on GitHub' })).toBeNull()
+    expect(screen.getByTestId('settings-page').textContent).not.toMatch(/star 221B/i)
+    fireEvent.click(within(fleets).getByRole('button', { name: 'Hide' }))
+    fireEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(settingsApi.saveSettings).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(settingsApi.saveSettings).mock.calls[0]![0]).not.toHaveProperty('starPrompt')
   })
 
   it('leaves the field out without the issue service', async () => {
@@ -112,14 +135,14 @@ describe('Settings (0.12.1)', () => {
   })
 
   it('has one Save for the page, saving only what changed, the email with the rest (CU-16)', async () => {
-    vi.mocked(issues.saveIssueSettings).mockImplementation(async (s) => s)
+    vi.mocked(issues.patchIssueSettings).mockImplementation(async (s) => ({ ...issueSettings, ...s }))
     vi.mocked(mailApi.saveMail).mockImplementation(async (m) => ({ ...mail, ...m, state: 'notTested', on: false }))
     render(<SettingsPanel route={parseHash('#/admin/settings')} settings={settings} refreshedAt={null} />)
     fireEvent.change(await screen.findByTestId('settings-company'), { target: { value: 'Acme IT' } })
     expect(screen.getAllByTestId('save-bar')).toHaveLength(1)
     expect(screen.queryByTestId('email-save')).toBeNull()
     fireEvent.click(screen.getByTestId('settings-save'))
-    await waitFor(() => expect(issues.saveIssueSettings).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(issues.patchIssueSettings).toHaveBeenCalledTimes(1))
     expect(settingsApi.saveSettings).not.toHaveBeenCalled()
     expect(mailApi.saveMail).not.toHaveBeenCalled()
     // The email alone: its password goes only when one is typed.
@@ -129,7 +152,7 @@ describe('Settings (0.12.1)', () => {
     fireEvent.click(screen.getByTestId('settings-save'))
     await waitFor(() => expect(mailApi.saveMail).toHaveBeenCalledTimes(1))
     expect(vi.mocked(mailApi.saveMail).mock.calls[0]![0]).not.toHaveProperty('password')
-    expect(issues.saveIssueSettings).toHaveBeenCalledTimes(1)
+    expect(issues.patchIssueSettings).toHaveBeenCalledTimes(1)
     expect(await screen.findByText('Saved. Send a test email to turn email on.')).toBeTruthy()
   })
 
@@ -161,7 +184,7 @@ describe('Settings (0.12.1)', () => {
   })
 
   it('asks Save or discard? on leaving the page with changes (CU-16)', async () => {
-    vi.mocked(issues.saveIssueSettings).mockImplementation(async (s) => s)
+    vi.mocked(issues.patchIssueSettings).mockImplementation(async (s) => ({ ...issueSettings, ...s }))
     render(<SettingsPanel route={parseHash('#/admin/settings')} settings={settings} refreshedAt={null} />)
     fireEvent.change(await screen.findByTestId('settings-company'), { target: { value: 'Acme IT' } })
     const sla = () => screen.getAllByTestId('settings-section').find((a) => a.getAttribute('data-section') === 'watson')!
@@ -176,7 +199,7 @@ describe('Settings (0.12.1)', () => {
     fireEvent.click(sla())
     fireEvent.click(await screen.findByTestId('leave-save'))
     await waitFor(() => expect(window.location.hash).toBe('#/admin/settings/watson'))
-    expect(issues.saveIssueSettings).toHaveBeenCalledTimes(1)
+    expect(issues.patchIssueSettings).toHaveBeenCalledTimes(1)
   })
 
   it('leaves without asking when nothing changed, and Discard leaves the changes behind', async () => {
@@ -190,6 +213,6 @@ describe('Settings (0.12.1)', () => {
     fireEvent.click(to('watson'))
     fireEvent.click(await screen.findByTestId('confirm-ok'))
     expect(window.location.hash).toBe('#/admin/settings/watson')
-    expect(issues.saveIssueSettings).not.toHaveBeenCalled()
+    expect(issues.patchIssueSettings).not.toHaveBeenCalled()
   })
 })

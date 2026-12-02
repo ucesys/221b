@@ -14,6 +14,7 @@ import { useEffect, useState } from 'react'
 import { proposalId } from '../../api/cards'
 import { CASE_TYPE_IDS, CASE_TYPES, SHOWN_STATUS, type ShownStatus } from '../../api/casework'
 import type { CasesAccess, InboxKind, Who } from '../../lib/cases'
+import { unread } from '../../lib/loading'
 import { aiopsHref, navigate, tabHref, type Route } from '../../lib/router'
 import { useTable } from '../../lib/useTable'
 import { ColumnsMenu } from '../ColumnsMenu'
@@ -28,14 +29,14 @@ import { InboxPicks, type InboxPicking } from './InboxPicks'
 import { approvalId, filterRows, INBOX_COLUMNS, pendingByKind, rowLabel, rowTerms, type InboxFilter, type InboxRow, type Origin, type Show } from './inboxRows'
 import { KnownDrawer } from './KnownTab'
 import { NewReport } from './NewReport'
-import { isPriority, PRIORITIES, PRIORITY } from './parts'
+import { isPriority, PRIORITY_FILTERS } from './parts'
 import { ProposalDrawer } from './ProposalDrawer'
 import { InboxSuggestionDrawer } from './RulesView'
 import { COUNT_UNKNOWN, INBOX_AWAY, kindsFor, useInbox } from './useInbox'
 
 export { kindsFor }
 
-/** The filters an address asks for: ?show=all&source=agents&who=mine&priority=0&type=security&status=waiting&cluster=prod&from=Pat&q=; an old ?kind= is let go. ?involved=me is ?who=involved (EM-08). */
+/** The filters an address asks for: ?show=all&source=agents&who=mine&priority=0&type=security&status=waiting&cluster=prod&from=Pat&q=; an old ?kind= is let go. ?involved=me is ?who=involved (EM-08). ?priority=N is PN and up (owner-3); ?priority=4 is Any, as every row with a priority is P4 or higher. */
 export function filterOf(p: URLSearchParams): InboxFilter {
   const who = p.get('involved') === 'me' ? 'involved' : p.get('who')
   const raw = p.get('priority')
@@ -45,7 +46,7 @@ export function filterOf(p: URLSearchParams): InboxFilter {
   return {
     show: p.get('show') === 'all' ? 'all' : 'pending',
     who: who === 'mine' || who === 'unassigned' || who === 'involved' ? who : 'all',
-    priority: isPriority(priority) ? priority : null,
+    priority: isPriority(priority) && priority < 4 ? priority : null,
     cluster: p.get('cluster') ?? '',
     source: source === 'people' || source === 'agents' ? source : null,
     type: p.get('type') || null,
@@ -140,7 +141,7 @@ export function InboxTab({ route, access, onToast, alerts, clusterName }: { rout
   // The compiler keeps these while the rows and the filters stay the same.
   const rows = inbox.rows
   const counts = pendingByKind(rows, f.who)
-  const total = kinds.reduce((n, k) => n + counts[k], 0)
+  const total = Object.values(counts).reduce((n, v) => n + v, 0)
   const kept = filterRows(rows, f)
   const clusters = clustersOf(rows)
   const froms = fromsOf(rows)
@@ -148,10 +149,10 @@ export function InboxTab({ route, access, onToast, alerts, clusterName }: { rout
 
   // Out of what Pending or All lists, before the other filters.
   const listed = f.show === 'all' ? rows.length : total
-  const shownText = !inbox.loaded ? 'Loading…' : table.shown.length < listed ? `Showing ${table.shown.length} of ${listed}` : ''
+  const shownText = !inbox.loaded ? '' : table.shown.length < listed ? `Showing ${table.shown.length} of ${listed}` : ''
   // The database away (DB-15): what waits is not known, so the table never says that nothing does.
   const empty = !inbox.loaded
-    ? 'Loading the Inbox…'
+    ? ''
     : inbox.away
       ? INBOX_AWAY
       : f.show === 'pending' && !f.type && !f.status && f.who === 'all' && f.priority === null && !f.cluster && !f.source && !f.from && !table.query
@@ -194,7 +195,7 @@ export function InboxTab({ route, access, onToast, alerts, clusterName }: { rout
   const reload = (k?: InboxKind) => inbox.reload(k)
   return (
     <div className="cs-col cs-col-inbox" data-testid="cases-inbox">
-      <section aria-label="Inbox" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <section aria-label="Inbox" {...unread({ loaded: inbox.loaded, waiting: true })} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px 12px' }}>
           <div className="rk-seg" role="group" aria-label="Show" data-testid="inbox-show">
             {(['pending', 'all'] as Show[]).map((s) => (
@@ -251,13 +252,7 @@ export function InboxTab({ route, access, onToast, alerts, clusterName }: { rout
               </button>
             ))}
           </div>
-          <Select
-            label="Priority"
-            value={f.priority === null ? '' : String(f.priority)}
-            options={[['', 'Any priority'], ...PRIORITIES.map((p): [string, string] => [String(p), PRIORITY[p]!])]}
-            onChange={(v) => set({ priority: v || undefined })}
-            testId="inbox-priority"
-          />
+          <Select label="Priority" value={f.priority === null ? '' : String(f.priority)} options={PRIORITY_FILTERS} onChange={(v) => set({ priority: v || undefined })} testId="inbox-priority" />
           {kinds.includes('case') && (
             <Select label="Type" value={f.type ?? ''} options={[['', 'Any type'], ...CASE_TYPE_IDS.map((t): [string, string] => [t, CASE_TYPES[t]])]} onChange={(v) => set({ type: v || undefined })} testId="inbox-type" />
           )}
@@ -330,6 +325,7 @@ export function InboxTab({ route, access, onToast, alerts, clusterName }: { rout
           id={openId}
           run={inbox.knowledge?.runs.find((r) => r.id === openId)}
           request={inbox.knowledge?.requests.find((r) => r.id === openId)}
+          failed={inbox.failedPages?.find((r) => r.id === openId)}
           loaded={inbox.loaded}
           onClose={close}
           onChanged={() => reload('knowledge')}

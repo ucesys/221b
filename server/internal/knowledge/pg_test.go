@@ -53,21 +53,6 @@ func rowsIn(t *testing.T, d *db.DB, table string) (n int) {
 	return n
 }
 
-// copiedOnce copies a ConfigMap's document into a new database, twice.
-func copiedOnce[T any](t *testing.T, doc *db.Doc[T], v T) {
-	t.Helper()
-	ctx := context.Background()
-	cm := &kv.Memory{}
-	raw, _ := json.Marshal(v)
-	_, _ = cm.SaveKey(ctx, doc.Key, raw, "")
-	if copied, err := doc.Import(ctx, cm, "test"); err != nil || !copied {
-		t.Fatalf("copy: %v %v", copied, err)
-	}
-	if copied, err := doc.Import(ctx, cm, "test"); err != nil || copied {
-		t.Fatalf("second copy: %v %v", copied, err)
-	}
-}
-
 // Every field of a source is a column and comes back as a ConfigMap gives
 // it, with its addresses and exclusions; the sources keep their order; a
 // source that goes takes what hangs from it; where the wiki is kept is
@@ -101,14 +86,14 @@ func TestKnowledgeSettingsInTheDatabase(t *testing.T) {
 	// One changes, the order changes, one goes.
 	full.Off, full.PinnedCert, full.Excluded = false, nil, full.Excluded[:1]
 	set.Sources = []Source{full, set.Sources[0]}
-	set.StaleDays = 0
+	// No days is the default, said (owner-40).
+	set.StaleDays = DefaultStaleDays
 	keptAs(t, b, SettingsKey, set)
 	set.Sources = nil
 	keptAs(t, b, SettingsKey, set)
 	if n := rowsIn(t, d, "knowledge_sources") + rowsIn(t, d, "knowledge_source_addresses") + rowsIn(t, d, "source_exclusions"); n != 0 {
 		t.Fatalf("%d rows left of sources that are gone", n)
 	}
-	copiedOnce(t, NewSettingsPG(dbtest.Open(t)), Settings{Sources: []Source{full}, Store: StoreSettings{Kind: StoreGit, URL: "https://git.example/wiki.git"}})
 }
 
 // The syncs' state: each source's last read, the last sync whole and the
@@ -140,7 +125,6 @@ func TestKnowledgeStatusInTheDatabase(t *testing.T) {
 	if n := rowsIn(t, d, "knowledge_syncs") + rowsIn(t, d, "knowledge_sync_batches") + rowsIn(t, d, "knowledge_source_reads"); n != 0 {
 		t.Fatalf("%d rows left", n)
 	}
-	copiedOnce(t, NewStatusPG(dbtest.Open(t)), st)
 }
 
 // Mycroft's runs with their page changes and decisions, the page requests
@@ -206,7 +190,6 @@ func TestKnowledgeDraftsInTheDatabase(t *testing.T) {
 			t.Errorf("%s has %d rows left", table, n)
 		}
 	}
-	copiedOnce(t, NewDraftsPG(dbtest.Open(t)), doc)
 }
 
 // xminOf is the transaction that last wrote each row a query names, by a

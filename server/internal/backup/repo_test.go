@@ -31,11 +31,11 @@ func TestRepoSettings(t *testing.T) {
 			}
 			in := DefaultSettings()
 			in.Enabled, in.Bucket, in.Prefix, in.Since, in.By = true, "backups", "221b/", at(9, 0), "ada@corp.example"
-			if err := r.SaveSettings(ctx, in); err != nil {
+			if err := saveS3(r, in); err != nil {
 				t.Fatal(err)
 			}
 			in.Bucket = "backups-2"
-			if err := r.SaveSettings(ctx, in); err != nil {
+			if err := saveS3(r, in); err != nil {
 				t.Fatal(err)
 			}
 			if set, saved, err := r.Settings(ctx); err != nil || !saved || !reflect.DeepEqual(set, in) {
@@ -45,7 +45,7 @@ func TestRepoSettings(t *testing.T) {
 			// once saved: it is not read back as SSE-S3 (the owner,
 			// 2026-11-23: a MinIO without KMS refused SSE-S3 after saving).
 			in.SSE = ""
-			if err := r.SaveSettings(ctx, in); err != nil {
+			if err := saveS3(r, in); err != nil {
 				t.Fatal(err)
 			}
 			if set, _, err := r.Settings(ctx); err != nil || set.SSE != "" {
@@ -112,43 +112,7 @@ func TestRepoRuns(t *testing.T) {
 	}
 }
 
-// What the ConfigMap held is copied once: the settings, the runs and the
-// newest time handled, so a time already run is not run again.
-func TestPGRepoImport(t *testing.T) {
-	ctx := context.Background()
-	old := NewKVRepo(&kv.Memory{})
-	set := DefaultSettings()
-	set.Enabled, set.Bucket = true, "backups"
-	if err := old.SaveSettings(ctx, set); err != nil {
-		t.Fatal(err)
-	}
-	if ok, _ := old.Claim(ctx, at(2, 0), nil); !ok {
-		t.Fatal("no claim")
-	}
-	done := Run{Started: at(2, 0), Ended: at(2, 1), Slot: at(2, 0), By: ScheduledBy, OK: true}
-	if err := old.AddRun(ctx, done); err != nil {
-		t.Fatal(err)
-	}
-	// 03:00 was claimed and its run never recorded: only the time is known.
-	if ok, _ := old.Claim(ctx, at(3, 0), nil); !ok {
-		t.Fatal("no claim")
-	}
-	r := NewPGRepo(dbtest.Open(t))
-	if ran, err := r.Import(ctx, old, "test"); err != nil || !ran {
-		t.Fatalf("first import: %v %v", ran, err)
-	}
-	if ran, err := r.Import(ctx, old, "test"); err != nil || ran {
-		t.Fatalf("second import: %v %v", ran, err)
-	}
-	if got, saved, err := r.Settings(ctx); err != nil || !saved || got.Bucket != "backups" {
-		t.Fatalf("settings %+v %v %v", got, saved, err)
-	}
-	st, err := r.Status(ctx)
-	want := Status{Handled: at(3, 0), Recent: []Run{done}, LastOK: &done}
-	if err != nil || !reflect.DeepEqual(st, want) {
-		t.Fatalf("got  %+v\nwant %+v (%v)", st, want, err)
-	}
-	if ok, err := r.Claim(ctx, at(3, 0), nil); err != nil || ok {
-		t.Fatalf("03:00 was claimed again after the import: %v %v", ok, err)
-	}
+// saveS3 saves in whatever was there.
+func saveS3(r Repo, in S3Settings) error {
+	return r.EditSettings(context.Background(), func(S3Settings, bool) (S3Settings, error) { return in, nil })
 }

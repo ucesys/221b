@@ -219,12 +219,13 @@ func (s *Service) uploadRows(x Source) []UploadItem {
 		seen[p.name] = true
 	}
 	s.pendingMu.Unlock()
+	pages := pagesByDocument(m, source)
 	for _, st := range m.documents(source) {
 		if seen[st.ID] || st.Gone {
 			continue
 		}
 		state, why := stateOf(st)
-		it := UploadItem{Source: source, ID: st.ID, Type: typeOf(SourceUpload, st), Title: st.Title, By: st.By, At: st.Modified, State: state, LastRead: st.LastRead, Pages: st.Pages, Corrects: st.Corrects, Reported: st.Reported, Trust: st.Trust, SourceTrust: x.trustLevel()}
+		it := UploadItem{Source: source, ID: st.ID, Type: typeOf(SourceUpload, st), Title: st.Title, By: st.By, At: st.Modified, State: state, LastRead: st.LastRead, Pages: pages[st.ID], Corrects: st.Corrects, Reported: st.Reported, Trust: st.Trust, SourceTrust: x.trustLevel()}
 		if it.At.IsZero() {
 			it.At = st.LastRead
 		}
@@ -257,11 +258,9 @@ func (s *Service) RemoveUpload(ctx context.Context, c Caller, source, name strin
 	if x, ok := set.source(source); !ok || x.Kind != SourceUpload {
 		return RemoveResult{}, wrapf(ErrNotFound, "no source of uploaded documents %q", source)
 	}
-	var pages []string
+	// Its sections' pages too, a long document's (knowledge#10).
 	s.mu.RLock()
-	if st := s.manifest.Items[itemKey(source, name)]; st != nil {
-		pages = slices.Clone(st.Pages)
-	}
+	pages := docPages(s.manifest, source, name)
 	s.mu.RUnlock()
 	if err := s.removeDocument(ctx, c, source, name); err != nil {
 		return RemoveResult{}, err
@@ -443,8 +442,9 @@ func (s *Service) allItems(set Settings) []SourceItem {
 		default:
 			parents := parentsOf(m, x.ID, nil)
 			matched := map[int]bool{}
+			pages := pagesByDocument(m, x.ID)
 			for _, st := range m.documents(x.ID) {
-				it := SourceItem{Source: x.ID, SourceName: x.Name, Kind: x.Kind, Type: typeOf(x.Kind, st), ID: st.ID, Title: st.Title, URL: st.URL, By: st.By, At: st.Modified, LastRead: st.LastRead, Pages: len(st.Pages), Path: RelPath(x, st.ID), key: itemKey(x.ID, st.ID)}
+				it := SourceItem{Source: x.ID, SourceName: x.Name, Kind: x.Kind, Type: typeOf(x.Kind, st), ID: st.ID, Title: st.Title, URL: st.URL, By: st.By, At: st.Modified, LastRead: st.LastRead, Pages: len(pages[st.ID]), Path: RelPath(x, st.ID), key: itemKey(x.ID, st.ID)}
 				if it.At.IsZero() {
 					it.At = st.LastRead
 				}
@@ -533,6 +533,23 @@ type ItemDetail struct {
 	// Provenance says the pages are as the manifest records them: every
 	// page Mycroft drafted from an item, kept as the item's pages.
 	Provenance bool `json:"provenance"`
+	// PageRequest is the last page asked of Mycroft from it since the
+	// console started: being written, or how it ended (web-api-out-3).
+	PageRequest *PageRequestResult `json:"pageRequest,omitempty"`
+}
+
+// heldUnder is the source whose items hold an item listed under source.
+// A web page added in Mycroft before 0.12.1 is listed under the web site
+// made of it (KN-46), but kept under Added in Mycroft until the site's
+// first read reads it again (web-api-out-1).
+func heldUnder(set Settings, m *Manifest, source, id string) string {
+	if m.Items[itemKey(source, id)] != nil {
+		return source
+	}
+	if x, ok := set.source(source); ok && slices.Contains(x.MigratedFrom, id) {
+		return AddedSourceID
+	}
+	return source
 }
 
 // detailExcerpts is how many excerpts the details give.
@@ -558,19 +575,21 @@ func (s *Service) Item(ctx context.Context, c Caller, source, id string) (ItemDe
 		return ItemDetail{}, wrapf(ErrNotFound, "no item %q in %q", id, source)
 	}
 	d := ItemDetail{Item: *found, Excerpts: []string{}, Pages: []PageBrief{}, Provenance: true}
+	if r, ok := s.pages.of(source, id); ok {
+		d.PageRequest = &r
+	}
 	if found.key == "" {
 		return d, nil
 	}
 	s.mu.RLock()
-	var pages []string
-	if st := s.manifest.Items[found.key]; st != nil {
-		pages = slices.Clone(st.Pages)
-	}
-	// A long document's excerpts are its sections' (KN-52).
+	// A long document's pages and excerpts are its sections' too (KN-52,
+	// knowledge#10), under the source that holds it (web-api-out-1).
+	held := heldUnder(set, s.manifest, source, id)
+	pages := docPages(s.manifest, held, id)
 	paths := []string{excerptPath(found.key)}
-	for _, sec := range sectionsOf(s.manifest, source, id) {
+	for _, sec := range sectionsOf(s.manifest, held, id) {
 		if !sec.Gone {
-			paths = append(paths, excerptPath(itemKey(source, sec.ID)))
+			paths = append(paths, excerptPath(itemKey(held, sec.ID)))
 		}
 	}
 	var bodies [][]byte

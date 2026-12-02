@@ -42,7 +42,11 @@ func (f *fakeSettings) Current() settings.State {
 	return settings.State{Settings: settings.Settings{Sherlock: &sh}}
 }
 
-func (f *fakeSettings) UpdateSherlock(_ context.Context, sh settings.Sherlock) (settings.State, error) {
+func (f *fakeSettings) EditSherlock(_ context.Context, edit func(*settings.Sherlock) error) (settings.State, error) {
+	sh := f.Current().SherlockOrDefault()
+	if err := edit(&sh); err != nil {
+		return settings.State{}, err
+	}
 	if err := sh.Validate(); err != nil {
 		return settings.State{}, err
 	}

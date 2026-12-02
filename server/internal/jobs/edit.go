@@ -1,8 +1,10 @@
 package jobs
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -107,8 +109,15 @@ func (s *Service) Update(ctx context.Context, id string, c Change, by Person) (V
 		}
 		kind, before = k, j
 		if k.External != nil {
-			if c.When != nil || c.Clusters != nil || c.Budget != nil || c.Name != nil || c.Task != nil || c.MinPriority != nil {
-				return fmt.Errorf("%w: %s is set in %s; here it can only be run or paused", ErrInvalid, k.Label, k.External.Where)
+			if c.When != nil && k.External.SetSchedule == nil || c.Clusters != nil || c.Budget != nil || c.Name != nil || c.Task != nil || c.MinPriority != nil {
+				what := "run or paused"
+				if k.External.SetSchedule != nil {
+					what = "run, paused or given its schedule"
+				}
+				return fmt.Errorf("%w: %s is set in %s; here it can only be %s", ErrInvalid, k.Label, k.External.Where, what)
+			}
+			if c.When != nil && (c.When.Schedule == nil || c.When.Event != "") {
+				return fmt.Errorf("%w: %s runs on a schedule only; pause it to stop it", ErrInvalid, k.Label)
 			}
 			return errUnchanged
 		}
@@ -168,6 +177,11 @@ func (s *Service) Update(ctx context.Context, id string, c Change, by Person) (V
 			p := *c.MinPriority
 			j.MinPriority = &p
 		}
+		// Checked here, on the job as it is kept: a change that leaves it
+		// as it was (the page sends every field) is anyone's.
+		if err := k.mayChange(before, j, by); err != nil {
+			return err
+		}
 		if err := s.check(j, k); err != nil {
 			return err
 		}
@@ -184,9 +198,14 @@ func (s *Service) Update(ctx context.Context, id string, c Change, by Person) (V
 		return nil
 	})
 	if err != nil {
-		return View{}, err
+		return View{}, s.denied(ActionJob, id, kind, by, err)
 	}
 	if kind.External != nil {
+		if c.When != nil {
+			if err := s.externalSchedule(ctx, id, kind, *c.When.Schedule, by); err != nil {
+				return View{}, err
+			}
+		}
 		if c.On != nil {
 			if err := kind.External.SetOn(ctx, *c.On, by); err != nil {
 				return View{}, fmt.Errorf("%w: %v", ErrInvalid, err)
@@ -197,6 +216,60 @@ func (s *Service) Update(ctx context.Context, id string, c Change, by Person) (V
 	}
 	s.record(audit.Event{Action: ActionJob, Who: who(by), Target: id, From: by.From, Outcome: audit.OutcomeOK, Detail: s.describeChange(kind, before, after)})
 	return s.Get(ctx, id)
+}
+
+// mayChange refuses the changes to a job that Kind.SuperAdmin leaves to
+// SuperAdmins: what decides whether, when and on what it runs.
+func (k Kind) mayChange(before, after Job, by Person) error {
+	switch {
+	case after.On && !before.On:
+		return k.mayStart(by, "turns %s on")
+	case !sameWhen(before.When, after.When),
+		before.SkipOverlap != after.SkipOverlap, before.CatchUp != after.CatchUp:
+		return k.mayStart(by, "sets when %s runs")
+	case !slices.Equal(before.Clusters, after.Clusters):
+		return k.mayStart(by, "sets the clusters %s covers")
+	}
+	return nil
+}
+
+// sameWhen says whether two triggers are one, as they are kept: an empty
+// list of days and none are the same, and no text of one field reads as
+// another's.
+func sameWhen(a, b When) bool {
+	x, errA := json.Marshal(a)
+	y, errB := json.Marshal(b)
+	return errA == nil && errB == nil && bytes.Equal(x, y)
+}
+
+// denied audits a change or a run refused for who asked (Kind.SuperAdmin),
+// and returns err.
+func (s *Service) denied(action, id string, k Kind, by Person, err error) error {
+	if errors.Is(err, ErrDenied) {
+		s.record(audit.Event{Action: action, Who: who(by), Target: id, From: by.From, Outcome: audit.OutcomeDenied, Detail: k.Label + ": " + err.Error()})
+	}
+	return err
+}
+
+// externalSchedule sets an external job's schedule where the job keeps
+// it (owner-2: the backups' settings), checked first, and audits the
+// change with its old and new words.
+func (s *Service) externalSchedule(ctx context.Context, id string, k Kind, sp schedule.Spec, by Person) error {
+	sp.Kind, sp.Cron, sp.TimeZone = strings.TrimSpace(sp.Kind), strings.TrimSpace(sp.Cron), strings.TrimSpace(sp.TimeZone)
+	sc, err := schedule.Parse(sp)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	before := ""
+	if st, err := k.External.State(ctx); err == nil {
+		before = st.When
+	}
+	if err := k.External.SetSchedule(ctx, sp, by); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	s.record(audit.Event{Action: ActionJob, Who: who(by), Target: id, From: by.From, Outcome: audit.OutcomeOK,
+		Detail: fmt.Sprintf("%s when %s → %s (kept in %s's settings)", k.Label, firstNonEmpty(before, "none"), sc.Describe(), k.External.Where)})
+	return nil
 }
 
 func who(p Person) audit.Who { return audit.Who{Subject: p.Subject, Email: p.Email, Name: p.Name} }
@@ -263,6 +336,10 @@ func (s *Service) Add(ctx context.Context, kindID string, by Person) (View, erro
 	}
 	if k.External != nil {
 		return View{}, fmt.Errorf("%w: %s is set in %s", ErrInvalid, k.Label, k.External.Where)
+	}
+	// One job on a schedule alone (Node facts): there is no event to name.
+	if !k.AddMore() && len(k.Events) == 0 {
+		return View{}, fmt.Errorf("%w: there is one %s job; set its schedule and clusters, or pause it", ErrInvalid, k.Label)
 	}
 	if !k.AddMore() {
 		return View{}, fmt.Errorf("%w: %s runs once for each %s, by its own job; another would never run", ErrInvalid, k.Label, k.Events[0])
@@ -341,10 +418,13 @@ func (s *Service) RunNow(ctx context.Context, id string, by Person) (RunBrief, e
 		w := describeWhen(j.When)
 		return RunBrief{}, fmt.Errorf("%w: %s cannot be run by hand; it runs %s", ErrInvalid, k.Label, strings.ToLower(w[:1])+w[1:])
 	}
+	if err := k.mayStart(by, "runs %s"); err != nil {
+		return RunBrief{}, s.denied(ActionRun, id, k, by, err)
+	}
 	if err := s.agentReady(ctx, j, k); err != nil {
 		return RunBrief{}, err
 	}
-	return s.start(ctx, j, k, Trigger{Kind: TriggerManual, What: "Run now by " + by.Label(), SetBy: j.SetBy, By: by.Label()})
+	return s.start(ctx, j, k, Trigger{Kind: TriggerManual, What: "Run now by " + by.Label(), SetBy: j.SetBy, By: by.Label(), BySubject: by.Subject})
 }
 
 // RebuildNow starts a run that redoes everything, by hand (KN-29): a
@@ -362,10 +442,15 @@ func (s *Service) RebuildNow(ctx context.Context, id string, by Person) (RunBrie
 	if !k.Rebuild || k.Run == nil {
 		return RunBrief{}, fmt.Errorf("%w: %s has nothing to rebuild; use Run now", ErrInvalid, k.Label)
 	}
-	if err := s.agentReady(ctx, j, k); err != nil {
+	if err := k.mayStart(by, "runs %s"); err != nil {
+		return RunBrief{}, s.denied(ActionRun, id, k, by, err)
+	}
+	// Rebuilding is giving the agent every item again: it must answer,
+	// whatever the kind's runs do without it.
+	if err := s.agentAnswers(ctx, j, k); err != nil {
 		return RunBrief{}, err
 	}
-	return s.start(ctx, j, k, Trigger{Kind: TriggerManual, What: "Rebuild now by " + by.Label(), SetBy: j.SetBy, By: by.Label(), Rebuild: true})
+	return s.start(ctx, j, k, Trigger{Kind: TriggerManual, What: "Rebuild now by " + by.Label(), SetBy: j.SetBy, By: by.Label(), BySubject: by.Subject, Rebuild: true})
 }
 
 // Start starts a run of a job at once, by hand as by, saying what
@@ -385,10 +470,13 @@ func (s *Service) Start(ctx context.Context, id, what string, by Person) (RunBri
 	if k.Run == nil || k.External != nil {
 		return RunBrief{}, fmt.Errorf("%w: %s cannot be started here", ErrInvalid, k.Label)
 	}
+	if err := k.mayStart(by, "runs %s"); err != nil {
+		return RunBrief{}, s.denied(ActionRun, id, k, by, err)
+	}
 	if err := s.agentReady(ctx, j, k); err != nil {
 		return RunBrief{}, err
 	}
-	return s.start(ctx, j, k, Trigger{Kind: TriggerManual, What: what, SetBy: j.SetBy, By: by.Label()})
+	return s.start(ctx, j, k, Trigger{Kind: TriggerManual, What: what, SetBy: j.SetBy, By: by.Label(), BySubject: by.Subject})
 }
 
 // start runs a job by hand in the background, and returns the run once
@@ -438,6 +526,11 @@ func (s *Service) SetOn(ctx context.Context, id string, on bool, by Person, why 
 			return errUnchanged
 		}
 		kind, before = k, j
+		if on {
+			if err := k.mayStart(by, "turns %s on"); err != nil {
+				return err
+			}
+		}
 		now := s.o.Now().UTC()
 		if on && !j.On {
 			j.Since = now
@@ -452,7 +545,7 @@ func (s *Service) SetOn(ctx context.Context, id string, on bool, by Person, why 
 		return nil
 	})
 	if err != nil || !changed {
-		return err
+		return s.denied(ActionJob, id, kind, by, err)
 	}
 	if before.On != after.On {
 		s.record(audit.Event{Action: ActionJob, Who: who(by), Target: id, From: by.From, Outcome: audit.OutcomeOK, Detail: s.describeChange(kind, before, after) + " (" + why + ")"})
@@ -492,10 +585,15 @@ func (s *Service) Drop(ctx context.Context, id string, by Person, why string) (b
 }
 
 // Preview reads a schedule back as it is edited: in words, and its next
-// three times, or what is wrong with it.
-func (s *Service) Preview(sp schedule.Spec) (string, []string, error) {
+// three times, or what is wrong with it. With no time zone it is read in
+// the zone it will run in: the jobs', or UTC for a job that keeps its
+// schedule elsewhere (id; the backups: check-9).
+func (s *Service) Preview(sp schedule.Spec, id string) (string, []string, error) {
 	if strings.TrimSpace(sp.TimeZone) == "" {
 		sp.TimeZone = s.o.TimeZone
+		if k, ok := s.o.Kinds.Kind(id); ok && k.External != nil {
+			sp.TimeZone = "UTC"
+		}
 	}
 	sc, err := schedule.Parse(sp)
 	if err != nil {

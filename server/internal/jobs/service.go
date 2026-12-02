@@ -11,12 +11,14 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ucesys/221b/server/internal/ai/auto"
 	"github.com/ucesys/221b/server/internal/audit"
 	"github.com/ucesys/221b/server/internal/db"
 	"github.com/ucesys/221b/server/internal/kv"
+	"github.com/ucesys/221b/server/internal/options"
 	"github.com/ucesys/221b/server/internal/schedule"
 )
 
@@ -90,10 +92,15 @@ type AgentResult struct {
 	PickBy      string
 	PickWhy     string
 	MovedUpFrom string
-	Tokens      Tokens
-	CostUSD     float64
-	Tools       []string
-	Err         error
+	// EffortPicked and ModelPicked say which Auto picked, the effort or
+	// the model; PickBy and PickWhy are the pick's (jobs#3). ModelTier is
+	// the tier of the model Auto picked, "" for none (owner-6).
+	EffortPicked, ModelPicked bool
+	ModelTier                 string
+	Tokens                    Tokens
+	CostUSD                   float64
+	Tools                     []string
+	Err                       error
 }
 
 // AgentRunner runs agents on their own; cmd/221b gives the console's, over
@@ -137,9 +144,12 @@ type AgentSetup struct {
 	DefaultModel bool   `json:"defaultModel,omitempty"`
 	AutoFrom     string `json:"autoFrom,omitempty"`
 	AutoTo       string `json:"autoTo,omitempty"`
-	Provider     string `json:"provider,omitempty"`
-	Effort       string `json:"effort,omitempty"`
-	FloorEffort  string `json:"floorEffort,omitempty"`
+	// AutoNoTier says the model is left to Auto on a provider with no
+	// tiered model: it answers on Model, the provider's default (jobs#15).
+	AutoNoTier  bool   `json:"autoNoTier,omitempty"`
+	Provider    string `json:"provider,omitempty"`
+	Effort      string `json:"effort,omitempty"`
+	FloorEffort string `json:"floorEffort,omitempty"`
 }
 
 // AgentsPath is where a person turns an agent on.
@@ -204,6 +214,10 @@ type Options struct {
 	// Alerts lists every cluster's alerts now, for the alert jobs; nil
 	// watches none.
 	Alerts func(ctx context.Context) []Alert
+	// AlertsReady says whether a cluster has listed every kind its
+	// alerts are made of (kube#13): until then its alerts are noted, and
+	// none fires. Nil takes every cluster as ready.
+	AlertsReady func(cluster string) bool
 	// CommandOK says whether Watson runs a command line a proposal holds.
 	CommandOK func(line string) error
 	// Acker keeps the acknowledgements of the alerts the alert runs
@@ -238,6 +252,10 @@ type Options struct {
 	MaxRuns int
 	// RunTimeout bounds one run; 30 minutes.
 	RunTimeout time.Duration
+	// AgentsWait is how long a run that asks before the console gave the
+	// service its agents (SetAgents, at start-up) waits for them; a
+	// minute (jobs#10).
+	AgentsWait time.Duration
 }
 
 // Service keeps the jobs and runs them.
@@ -253,6 +271,12 @@ type Service struct {
 	// claims claims the scheduled times where the jobs are kept in the
 	// database (DB-80); nil claims them in the jobs' record.
 	claims Claims
+	// agentsAt are the agents (Options.Agents, or SetAgents'), read and
+	// set at once (jobs#10).
+	agentsAt atomic.Pointer[agentsRef]
+	// agentsSet is closed once the agents are set.
+	agentsSet  chan struct{}
+	agentsOnce sync.Once
 
 	mu sync.Mutex
 	// sem holds each job's run under way on this replica; queued counts
@@ -263,7 +287,10 @@ type Service struct {
 	active map[string]*activeRun
 	// seen are the alerts the watcher knew at its last look, with their
 	// severity.
-	seen  map[string]string
+	seen map[string]string
+	// armed are the clusters a look noted every alert of, so a new one
+	// there fires (kube#13).
+	armed map[string]bool
 	swept time.Time
 	// rerouted is when the runs not routed were last tried again (W-8).
 	rerouted time.Time
@@ -306,14 +333,53 @@ func New(o Options) *Service {
 	if o.TimeZone == "" {
 		o.TimeZone = "UTC"
 	}
+	if o.AgentsWait <= 0 {
+		o.AgentsWait = time.Minute
+	}
 	tag := make([]byte, 6)
 	_, _ = rand.Read(tag)
 	base, cancel := context.WithCancel(context.Background())
-	return &Service{o: o, instance: hex.EncodeToString(tag), claims: claimsIn(o.Backend), sem: map[string]chan struct{}{}, queued: map[string]int{}, active: map[string]*activeRun{}, base: base, cancel: cancel}
+	s := &Service{o: o, instance: hex.EncodeToString(tag), claims: claimsIn(o.Backend), sem: map[string]chan struct{}{}, queued: map[string]int{}, active: map[string]*activeRun{}, base: base, cancel: cancel,
+		agentsSet: make(chan struct{})}
+	if o.Agents != nil {
+		s.SetAgents(o.Agents)
+	}
+	return s
 }
 
-// SetAgents gives the service its agents, once the console has them.
-func (s *Service) SetAgents(a AgentRunner) { s.o.Agents = a }
+// SetAgents gives the service its agents, once the console has them:
+// at start-up, while a queued run may already read them (jobs#10).
+func (s *Service) SetAgents(a AgentRunner) {
+	s.agentsAt.Store(&agentsRef{a})
+	s.agentsOnce.Do(func() { close(s.agentsSet) })
+}
+
+// agentsFor are the agents for a run's call: those set, or, before they
+// are, those set within Options.AgentsWait; nil when none came.
+func (s *Service) agentsFor(ctx context.Context) AgentRunner {
+	if a := s.agents(); a != nil {
+		return a
+	}
+	t := time.NewTimer(s.o.AgentsWait)
+	defer t.Stop()
+	select {
+	case <-s.agentsSet:
+	case <-ctx.Done():
+	case <-t.C:
+	}
+	return s.agents()
+}
+
+// agentsRef holds the agents for agentsAt.
+type agentsRef struct{ AgentRunner }
+
+// agents are the service's agents, nil before SetAgents.
+func (s *Service) agents() AgentRunner {
+	if r := s.agentsAt.Load(); r != nil {
+		return r.AgentRunner
+	}
+	return nil
+}
 
 // SetObjects gives the service the check of the findings' objects.
 func (s *Service) SetObjects(f ObjectCheck) { s.o.Objects = f }
@@ -503,6 +569,11 @@ type RunBrief struct {
 	// moved up: the Runs table's Model and Effort columns say them.
 	PickWhy string   `json:"pickWhy,omitempty"`
 	MovedUp *MovedUp `json:"movedUp,omitempty"`
+	// ModelPickWhy is why Auto picked its model (jobs#3), and
+	// ModelPickTier the tier of the model it picked, "" for none or a run
+	// from before step 0059 (owner-6).
+	ModelPickWhy  string `json:"modelPickWhy,omitempty"`
+	ModelPickTier string `json:"modelPickTier,omitempty"`
 	// NotRouted says why its findings were not routed into cases (W-8).
 	NotRouted string `json:"notRouted,omitempty"`
 	// Health is the worst of what it found, or failed, and Severities its
@@ -519,7 +590,10 @@ type RunBrief struct {
 func brief(r Run) RunBrief {
 	b := RunBrief{ID: r.ID, Job: r.Job, Label: r.Label, Agent: r.Agent, Trigger: r.Trigger, Subject: r.Subject, Repeats: r.Repeats, Ref: r.Ref, Clusters: r.Clusters,
 		Started: r.Started, Ended: r.Ended, Status: r.Status, Note: r.Note, Findings: len(r.Findings), Open: r.Open(), Routed: r.Routed, NotRouted: r.NotRouted, CostUSD: r.CostUSD, Model: r.Model,
-		FailedClusters: r.FailedClusters, LeftOut: r.LeftOut, NotRechecked: r.NotRechecked, Provider: r.Provider, Effort: r.Effort, PickBy: r.PickBy, PickWhy: r.PickWhy, MovedUp: r.MovedUp}
+		FailedClusters: r.FailedClusters, LeftOut: r.LeftOut, NotRechecked: r.NotRechecked, Provider: r.Provider, Effort: r.Effort, PickBy: r.PickBy, PickWhy: r.PickWhy, MovedUp: r.MovedUp, ModelPickWhy: r.ModelPickWhy, ModelPickTier: r.ModelPickTier}
+	// Who pressed Run now is shown by their label; the sign-in subject
+	// is only matched (owner-5).
+	b.Trigger.BySubject = ""
 	for _, p := range r.Proposals {
 		if p.ID == "" {
 			b.NotFiled++
@@ -551,6 +625,11 @@ type View struct {
 	Manual      bool `json:"manual"`
 	// Rebuild says Rebuild now is offered beside Run now (KN-29).
 	Rebuild bool `json:"rebuild,omitempty"`
+	// SuperAdmin says turning it on, its schedule, its clusters and Run
+	// now are a SuperAdmin's (Kind.SuperAdmin); NoAI that no agent does
+	// it, so it spends no budget and makes no findings.
+	SuperAdmin bool `json:"superAdmin,omitempty"`
+	NoAI       bool `json:"noAI,omitempty"`
 	// WhenText is what starts it, in plain words (JB-05).
 	WhenText string    `json:"whenText"`
 	Next     time.Time `json:"next,omitzero"`
@@ -573,11 +652,17 @@ type View struct {
 	// Unusable says why its agent cannot work now otherwise: its provider
 	// cannot answer, or it does not work on the job's cluster.
 	Unusable string `json:"unusable,omitempty"`
-	// External is a job run elsewhere (the backups to S3), with where it
-	// is set.
-	External *ExternalState `json:"external,omitempty"`
-	Where    string         `json:"where,omitempty"`
-	Link     string         `json:"link,omitempty"`
+	// AgentNote, for a kind whose runs work without their agent
+	// (Kind.WithoutAgent), says its agent cannot answer now and what its
+	// runs do meanwhile; AgentOff and Unusable are empty then (jobs#2).
+	AgentNote string `json:"agentNote,omitempty"`
+	// External is a job run elsewhere (the backups to S3), with where the
+	// rest of it is set; SetsSchedule says its schedule is set here, by a
+	// SuperAdmin (owner-2).
+	External     *ExternalState `json:"external,omitempty"`
+	Where        string         `json:"where,omitempty"`
+	Link         string         `json:"link,omitempty"`
+	SetsSchedule bool           `json:"setsSchedule,omitempty"`
 }
 
 // describeWhen says what starts a job in plain words.
@@ -618,7 +703,8 @@ var nextEvent = map[string]string{EventAlert: "On the next alert", EventReport: 
 // view builds a job's row.
 func (s *Service) view(ctx context.Context, rec jobsRecord, runs []Run, j Job, k Kind) View {
 	v := View{Job: j, Label: k.Label, Agent: k.Agent, AgentName: k.AgentName, Does: k.Does, Events: k.Events, Schedulable: k.Schedulable, Manual: k.Schedulable || k.Run != nil && slices.Contains(k.Events, EventAlert),
-		BuiltinTask: k.Task, Reads: k.Reads, Proposes: k.Proposes, Rebuild: k.Rebuild && k.Run != nil}
+		BuiltinTask: k.Task, Reads: k.Reads, Proposes: k.Proposes, Rebuild: k.Rebuild && k.Run != nil,
+		SuperAdmin: k.SuperAdmin, NoAI: k.Agent == "" && k.NoFindings && k.External == nil}
 	if j.Name != "" {
 		v.Label = j.Name
 	}
@@ -628,7 +714,7 @@ func (s *Service) view(ctx context.Context, rec jobsRecord, runs []Run, j Job, k
 	v.WhenText = describeWhen(j.When)
 	now := s.o.Now()
 	if k.External != nil {
-		v.Where, v.Link, v.Manual = k.External.Where, k.External.Link, true
+		v.Where, v.Link, v.Manual, v.SetsSchedule = k.External.Where, k.External.Link, true, k.External.SetSchedule != nil
 		if st, err := k.External.State(ctx); err == nil {
 			v.External = &st
 			v.On = st.On
@@ -675,25 +761,49 @@ func (s *Service) view(ctx context.Context, rec jobsRecord, runs []Run, j Job, k
 		}
 	}
 	if k.Agent != "" {
-		if s.o.Agents == nil {
+		if agents := s.agents(); agents == nil {
 			v.Unusable = "The agents are not running on this console."
 		} else {
-			if ad, ok := s.o.Agents.(AgentDescriber); ok {
+			if ad, ok := agents.(AgentDescriber); ok {
 				if st, ok := ad.SetupOf(ctx, k.Agent); ok {
 					v.Setup = &st
 				}
 			}
-			if ac, ok := s.o.Agents.(AgentChecker); ok {
+			if ac, ok := agents.(AgentChecker); ok {
 				if err := ac.Available(ctx, k.Agent); errors.Is(err, ErrAgentOff) {
 					v.AgentOff = err.Error()
+				} else if err != nil && k.WithoutAgent != "" {
+					v.AgentNote = strings.TrimRight(strings.TrimSpace(err.Error()), ".") + ". " + k.WithoutAgent
 				}
 			}
-			if cl := s.covered(j, nil); v.AgentOff == "" && len(cl) > 0 {
-				v.Unusable = s.o.Agents.Usable(k.Agent, cl[0])
+			if cl := s.covered(j, nil); v.AgentOff == "" && v.AgentNote == "" && len(cl) > 0 {
+				v.Unusable = agents.Usable(k.Agent, cl[0])
+			}
+			// A kind whose runs work without their agent is not shown as
+			// failing (jobs#2).
+			if k.WithoutAgent != "" && v.AgentOff != "" {
+				v.AgentNote = strings.TrimRight(v.AgentOff, ".") + ". " + k.WithoutAgent
+				v.AgentOff = ""
 			}
 		}
 	}
 	return v
+}
+
+// AgentReady says whether a job's agent can answer now, for a run a
+// person starts outside Run now (a case's "Analyze again", jobs#11):
+// nil, or why not in the words of agentReady (ErrNoAgent), or
+// ErrNotFound for no such job.
+func (s *Service) AgentReady(ctx context.Context, id string) error {
+	rec, err := s.loadJobs(ctx)
+	if err != nil {
+		return err
+	}
+	j, k, ok := s.job(rec, id)
+	if !ok {
+		return fmt.Errorf("%w: there is no job %q", ErrNotFound, id)
+	}
+	return s.agentReady(ctx, j, k)
 }
 
 // agentReady refuses a run asked by hand of a job whose agent cannot
@@ -702,10 +812,20 @@ func (s *Service) view(ctx context.Context, rec jobsRecord, runs []Run, j Job, k
 // runs are not asked: they run and fail with the note, as nobody is at
 // the screen to read a refusal.
 func (s *Service) agentReady(ctx context.Context, j Job, k Kind) error {
-	if k.Agent == "" || s.o.Agents == nil {
+	// A kind whose runs work without their agent runs (jobs#1, jobs#2).
+	if k.WithoutAgent != "" {
 		return nil
 	}
-	ac, ok := s.o.Agents.(AgentChecker)
+	return s.agentAnswers(ctx, j, k)
+}
+
+// agentAnswers is agentReady whatever the kind: Rebuild now, which is all
+// its agent's work, asks it.
+func (s *Service) agentAnswers(ctx context.Context, j Job, k Kind) error {
+	ac, ok := s.agents().(AgentChecker)
+	if k.Agent == "" {
+		return nil
+	}
 	if !ok {
 		return nil
 	}
@@ -765,6 +885,19 @@ func (s *Service) Settings(ctx context.Context) (Settings, error) {
 // SaveSettings changes who may edit jobs and what agents on their own
 // read with, and says what changed.
 func (s *Service) SaveSettings(ctx context.Context, in Settings, by Person) (Settings, error) {
+	return s.editSettings(ctx, by, func(Settings) (Settings, error) { return in, nil })
+}
+
+// SaveOptions saves them as All options and a restore do (owner-41).
+func (s *Service) SaveOptions(ctx context.Context, by options.Author, e options.Edit) error {
+	_, err := s.editSettings(ctx, Person{Subject: by.Subject, Email: by.Email, Name: by.Name, From: by.From},
+		func(cur Settings) (Settings, error) { return options.Patch(OptionGroup, cur, e) })
+	return err
+}
+
+// checked is the settings as they are kept, or what is wrong with them: a
+// page's, All options' and a restore's alike.
+func (in Settings) checked() (Settings, error) {
 	var editors []string
 	for _, e := range in.Editors {
 		switch e {
@@ -789,11 +922,24 @@ func (s *Service) SaveSettings(ctx context.Context, in Settings, by Person) (Set
 	if role == ReaderSuperViewer {
 		group = ""
 	}
+	in.Editors, in.ReaderRole, in.ReaderGroup = editors, role, group
+	return in, nil
+}
+
+// editSettings is the one way they are saved: what change makes of them.
+func (s *Service) editSettings(ctx context.Context, by Person, change func(Settings) (Settings, error)) (Settings, error) {
 	var before, saved Settings
 	err := s.updateJobs(ctx, func(rec *jobsRecord) error {
 		before = rec.Settings
-		rec.Settings = Settings{Editors: editors, ReaderRole: role, ReaderGroup: group, SetBy: by.Label(), SetAt: s.o.Now().UTC()}
-		saved = rec.Settings
+		in, err := change(before)
+		if err != nil {
+			return err
+		}
+		if saved, err = in.checked(); err != nil {
+			return err
+		}
+		saved.SetBy, saved.SetAt = by.Label(), s.o.Now().UTC()
+		rec.Settings = saved
 		return nil
 	})
 	if err != nil {

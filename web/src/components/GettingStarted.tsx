@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { dismissSteps, leftText, nextStep, progressText, shortWhere, useSetup, type SetupStep, type SetupView } from '../api/setup'
+import { Loading } from './Loading'
 import { settingsHref } from '../lib/router'
 
 // Getting started (Phase 12, GS-01 to GS-06): the checklist of setting the
@@ -81,7 +82,7 @@ export function GettingStartedSection({ onToast }: { onToast?: (msg: string) => 
   if (!view) {
     return (
       <p className="rk-fhint" style={{ margin: 0 }} role={error ? 'alert' : undefined}>
-        {error || 'Checking the console…'}
+        {error || <Loading />}
       </p>
     )
   }

@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { DEFAULT_GRACE, GRACE_CHOICES, REFRESH_CHOICES, refreshLabel, saveSettings } from '../api/settings'
+import { useLiveWaiting } from '../api/live'
+import { Loading } from './Loading'
 import type { Settings } from '../api/types'
 import { DEFAULT_TIME_FORMAT, fmtClock, fmtTs, setTimeFormat, type TimeFormat } from '../lib/format'
 import { adminHref, aiHref, navigate, settingsHref, type AIPage, type Route, type SettingsPage } from '../lib/router'
-import { fetchIssueSettings, saveIssueSettings } from '../api/issues'
+import { followUp } from '../lib/uiControl'
+import { fetchIssueSettings, patchIssueSettings } from '../api/issues'
+import { AllOptions } from './AllOptions' // Every option (0.14.0, owner-41)
 import { IssueSettings } from './IssueSettings'
 import { SLASettings } from './SLASettings'
 import { CasesSettings } from './CasesSettings' // One flow for findings and cases (Phase 12, wave 6)
@@ -86,6 +90,8 @@ const AREAS: Record<Area, { nav: string; groups: { label?: string; sections: Sec
           // --- Repositories (0.12.1, RP-01): Settings › Applications before;
           // its old address leads here.
           { id: 'repositories', label: 'Repositories', hint: 'Git, Helm and OCI repositories applications and sources come from' },
+          // --- Every option of the console (0.14.0, owner-41): last, after their own pages.
+          { id: 'options', label: 'All options', hint: 'Every option, its default, who changed it' },
         ],
       },
     ],
@@ -125,7 +131,7 @@ interface Props {
  * SuperAdmins: AI has the agents' Providers, Agents, Limits and Knowledge
  * and AIOps' SLA, Issues, Cases and Jobs; Credentials is one page;
  * Settings has Getting started, General (the refresh rate, kept on the
- * server, times, alerts, email), Watson and Repositories. Each page has
+ * server, times, alerts, email), Watson, Repositories and All options. Each page has
  * one Save, and leaving one with changes asks first. The theme is
  * personal and lives in the account menu. The frame, with Back and
  * Escape, is the Administration area's.
@@ -146,7 +152,8 @@ export function SettingsPanel({ route, settings, refreshedAt, onToast }: Props) 
   useEffect(() => {
     if (!askedEmail) return
     document.getElementById('settings-email')?.scrollIntoView?.({ block: 'start' })
-    navigate(settingsHref('general'), true)
+    // After Sherlock's view_admin {page: 'email'}, the rewrite is its own (web-lib#10).
+    followUp(() => navigate(settingsHref('general'), true))
   }, [askedEmail])
 
   // Leaving a page with changes not saved asks first (CU-16): Save (where
@@ -227,6 +234,7 @@ export function SettingsPanel({ route, settings, refreshedAt, onToast }: Props) 
           {section === 'knowledge' && <KnowledgeSection onToast={onToast} focus={route.path[2]} />}
           {section === 'watson' && <WatsonSettings open />}
           {section === 'repositories' && <HelmReposSettings onToast={onToast} />}
+          {section === 'options' && <AllOptions />}
           {section === 'issues' && <IssueSettings open />}
           {section === 'jobs' && <JobsSettings />}
           {section === 'sla' && <SLASettings />}
@@ -301,10 +309,6 @@ function General({ settings, refreshedAt }: Omit<Props, 'route'>) {
   const [imagesDraft, setImagesDraft] = useState<boolean | undefined>(undefined)
   const currentImages = settings?.imageChecks ?? true
   const pickedImages = imagesDraft ?? currentImages
-  // Ask to star 221B on GitHub (CU-21): on by default; the dialog's Never show this again turns it off.
-  const [starDraft, setStarDraft] = useState<boolean | undefined>(undefined)
-  const currentStar = settings?.starPrompt ?? true
-  const pickedStar = starDraft ?? currentStar
   // The company or IT name on the report page (IS-29): the issue service's
   // setting, kept where it was, set here since 0.12.1. Without the issue
   // service the field is not shown.
@@ -321,8 +325,7 @@ function General({ settings, refreshedAt }: Omit<Props, 'route'>) {
     }
   }, [])
   const companyChanged = company !== null && companyDraft !== undefined && companyDraft.trim() !== company
-  const settingsChanged =
-    (draft !== undefined && draft !== settings?.refreshSeconds) || formatDraft !== undefined || graceDraft !== undefined || bannersDraft !== undefined || fleetsDraft !== undefined || imagesDraft !== undefined || starDraft !== undefined
+  const settingsChanged = (draft !== undefined && draft !== settings?.refreshSeconds) || formatDraft !== undefined || graceDraft !== undefined || bannersDraft !== undefined || fleetsDraft !== undefined || imagesDraft !== undefined
   // Email (EM-11) is saved by the same bar (CU-16).
   const mail = useMailForm()
   const changed = settingsChanged || companyChanged || mail.changed
@@ -339,9 +342,15 @@ function General({ settings, refreshedAt }: Omit<Props, 'route'>) {
     const why = (err: unknown) => (err instanceof Error ? err.message : String(err))
     if (settingsChanged && picked !== undefined) {
       try {
-        await saveSettings({ refreshSeconds: picked, timeFormat: pickedFormat, pendingGraceSeconds: pickedGrace, alertBanners: pickedBanners, fleetsPage: pickedFleets, imageChecks: pickedImages, starPrompt: pickedStar })
+        await saveSettings({
+          refreshSeconds: picked,
+          timeFormat: pickedFormat,
+          pendingGraceSeconds: pickedGrace,
+          alertBanners: pickedBanners,
+          fleetsPage: pickedFleets,
+          imageChecks: pickedImages,
+        })
         setDraft(undefined)
-        setStarDraft(undefined)
         setBannersDraft(undefined)
         setFleetsDraft(undefined)
         setImagesDraft(undefined)
@@ -353,9 +362,8 @@ function General({ settings, refreshedAt }: Omit<Props, 'route'>) {
     }
     if (companyChanged) {
       try {
-        // Read again just before, so Administration › AI › Issues' other values stay as they are now.
-        const current = await fetchIssueSettings()
-        const s = await saveIssueSettings({ ...current, company: companyDraft.trim() })
+        // The name alone, so a change of Administration › AI › Issues or its SLA made meanwhile stays (check-18).
+        const s = await patchIssueSettings({ company: companyDraft.trim() })
         setCompany(s.company)
         setCompanyDraft(undefined)
       } catch (err) {
@@ -408,7 +416,7 @@ function General({ settings, refreshedAt }: Omit<Props, 'route'>) {
               {refreshedAt ? ` · last refresh ${fmtClock(refreshedAt, { seconds: true })}` : ''}. {kept}
             </>
           ) : (
-            'Loading the settings from the server…'
+            <SettingsWait />
           )}
         </p>
       </section>
@@ -417,7 +425,6 @@ function General({ settings, refreshedAt }: Omit<Props, 'route'>) {
       <BannersSection picked={pickedBanners} disabled={!settings || busy} onPick={(b) => setBannersDraft(b === currentBanners ? undefined : b)} />
       <FleetsPageSection picked={pickedFleets} disabled={!settings || busy} onPick={(b) => setFleetsDraft(b === currentFleets ? undefined : b)} />
       <ImageChecksSection picked={pickedImages} disabled={!settings || busy} onPick={(b) => setImagesDraft(b === currentImages ? undefined : b)} />
-      <StarPromptSection picked={pickedStar} disabled={!settings || busy} onPick={(b) => setStarDraft(b === currentStar ? undefined : b)} />
       {company !== null && (
         <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }} aria-label="Company or IT name">
           <h3 className="rk-h">Company or IT name</h3>
@@ -447,7 +454,6 @@ function General({ settings, refreshedAt }: Omit<Props, 'route'>) {
           setBannersDraft(undefined)
           setFleetsDraft(undefined)
           setImagesDraft(undefined)
-          setStarDraft(undefined)
           setCompanyDraft(undefined)
           mail.undo()
           setError('')
@@ -458,6 +464,11 @@ function General({ settings, refreshedAt }: Omit<Props, 'route'>) {
       />
     </>
   )
+}
+
+/** While the settings are on their way: loading, until the stream that brings them fails. */
+function SettingsWait() {
+  return useLiveWaiting() ? <Loading /> : 'Waiting for the settings from the server…'
 }
 
 /** Whether the alerts show as banners at the top of every tab but Alerts. */
@@ -495,23 +506,6 @@ function FleetsPageSection({ picked, disabled, onPick }: { picked: boolean; disa
       </div>
       <p className="rk-fhint" style={{ margin: 0 }}>
         For everyone: the Fleets tab, with every node against every label and taint. Fleets are made, changed and deleted from the Nodes tab’s fleet list either way, and filter the nodes there.
-      </p>
-    </section>
-  )
-}
-
-/** Whether the people who installed the console are asked to star 221B on GitHub (CU-21): a switch, on by default. */
-function StarPromptSection({ picked, disabled, onPick }: { picked: boolean; disabled: boolean; onPick: (b: boolean) => void }) {
-  return (
-    <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }} aria-label="Star 221B on GitHub">
-      <h3 className="rk-h">Star 221B on GitHub</h3>
-      <label style={{ display: 'flex', gap: 8, alignItems: 'center', alignSelf: 'flex-start', fontSize: 13 }}>
-        <input type="checkbox" role="switch" checked={picked} disabled={disabled} onChange={(e) => onPick(e.target.checked)} data-testid="settings-star-prompt" />
-        Ask to star 221B on GitHub
-      </label>
-      <p className="rk-fhint" style={{ margin: 0 }}>
-        At sign-in, a dialog asks the SuperAdmins who installed the console (those the Helm values name, and the one the first-run page created) to star 221B on GitHub, until one of them ticks Never show this again. The console never calls
-        GitHub and keeps nothing about it.
       </p>
     </section>
   )

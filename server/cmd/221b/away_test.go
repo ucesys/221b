@@ -132,7 +132,7 @@ func TestARunningConsoleDoesNotWaitForADatabaseThatIsAway(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			away, cfg, _, needles := plantedDatabase(t)
-			c := newSimCluster(t, nil)
+			c := newSimCluster(t)
 			con := c.start(t, consoleOptions{database: &cfg})
 			if con.url == "" {
 				t.Fatalf("the console did not start with its database: %v\n%s", con.stopped(time.Second), con.logs.String())
@@ -254,12 +254,16 @@ func TestARunningConsoleDoesNotWaitForADatabaseThatIsAway(t *testing.T) {
 				}
 			}
 			// A person signs in during the outage, and lands on a home page
-			// that answers.
+			// that answers. The account's hash is cheap (localUsers), so
+			// what this takes is what the console waits for, and the limit
+			// is under the shortest time a call waits for a database that
+			// is away (two seconds, db.DB.waiting and the probe's).
 			other := browser()
 			begun = time.Now()
 			signed := con.signIn(other)
-			if !strings.HasPrefix(signed, "s1.") || time.Since(begun) > 3*time.Second {
-				t.Errorf("a sign-in during the outage took %s and gave a cookie of %d characters", time.Since(begun), len(signed))
+			signedIn := time.Since(begun)
+			if !strings.HasPrefix(signed, "s1.") || signedIn > 1500*time.Millisecond {
+				t.Errorf("a sign-in during the outage took %s and gave a cookie of %d characters", signedIn, len(signed))
 			}
 			if code, body, took := con.get(other, "/api/v1/home"); code != http.StatusOK || !strings.Contains(body, `"id":"local"`) || took > 3*time.Second {
 				t.Errorf("the home page after a sign-in during the outage: %d in %s: %.300s", code, took, body)
@@ -322,8 +326,8 @@ func TestARunningConsoleDoesNotWaitForADatabaseThatIsAway(t *testing.T) {
 				t.Errorf("the log does not say when the database left and came back")
 			}
 			noSecretIn(t, con, cookie, signed, con.cookie(other), c.sessionKey(t))
-			t.Logf("%s: planted %v; the first request after it went took %s; /metrics said so %s after it went; after that the slowest home page took %s, the slowest scrape %s, the slowest page that needs the database %s; it was back %s after it returned; %d answers searched",
-				name, needles, first.Round(time.Millisecond), found.Round(time.Millisecond), slowestHome.Round(time.Millisecond), slowestMetrics.Round(time.Millisecond), slowestNeeds.Round(time.Millisecond), back.Round(time.Millisecond), seen.n)
+			t.Logf("%s: planted %v; the first request after it went took %s; /metrics said so %s after it went; after that the slowest home page took %s, the slowest scrape %s, the slowest page that needs the database %s; a sign-in %s; it was back %s after it returned; %d answers searched",
+				name, needles, first.Round(time.Millisecond), found.Round(time.Millisecond), slowestHome.Round(time.Millisecond), slowestMetrics.Round(time.Millisecond), slowestNeeds.Round(time.Millisecond), signedIn.Round(time.Millisecond), back.Round(time.Millisecond), seen.n)
 		})
 	}
 }

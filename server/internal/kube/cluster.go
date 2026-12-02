@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	admissionv1 "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -60,8 +62,13 @@ type Info struct {
 	State   string    `json:"state"`
 	Since   time.Time `json:"since"`
 	Message string    `json:"message,omitempty"`
-	// Synced is true once every kind has been listed at least once.
+	// Synced is true once the core kinds (nodes, pods and namespaces)
+	// have been listed: the screens are built from then on.
 	Synced bool `json:"synced"`
+	// Complete is true once every kind has been listed, or refused (one
+	// the console may not read, or the cluster does not serve). Until
+	// then a missing alert, event or claim says nothing (kube#7).
+	Complete bool `json:"complete"`
 	// Warnings are problems reading the cluster that do not stop the
 	// console, such as a missing permission.
 	Warnings []string `json:"warnings"`
@@ -132,6 +139,7 @@ type Cluster struct {
 	clientCfg      *rest.Config   // as the clients use it, for per-person clients (P3-02)
 	rest           rest.Interface // the core API, for /version, metrics and the node proxy
 	cs             *kubernetes.Clientset
+	reviews        *kubernetes.Clientset // asks what people may do, within a limit of its own (reviewQPS)
 	people         personClients
 	mc             metadata.Interface
 	kinds          []Kind
@@ -142,10 +150,13 @@ type Cluster struct {
 	wantPodUsage   atomic.Bool
 	watching       atomic.Bool
 
-	mu                 sync.RWMutex
-	info               Info
-	usage              map[string]nodes.Usage
-	podUsage           map[string]nodes.Usage
+	mu       sync.RWMutex
+	info     Info
+	usage    map[string]nodes.Usage
+	podUsage map[string]nodes.Usage
+	// podMisses counts the polls in a row whose read of pod usage ran out
+	// of time (kube#10).
+	podMisses          int
 	boots              map[string]bootEntry
 	bootForbiddenUntil time.Time
 	// volumes is what the kubelets report about mounted claims (ST-08),
@@ -155,6 +166,11 @@ type Cluster struct {
 	volumesAt   time.Time
 	volumesFrom string
 	watchErrs   map[string]watchErr
+	// renewals are when the leases were renewed, by "namespace/name",
+	// beside the cache (noteRenewal); renewMu guards them alone, since
+	// every renewal of every node takes it.
+	renewMu     sync.Mutex
+	renewals    map[string]renewal
 	notify      func(Change)
 	events      map[string]uint64
 	healthFails int
@@ -163,6 +179,9 @@ type Cluster struct {
 type watchErr struct {
 	msg string
 	at  time.Time
+	// refused is a kind the console may not list, or the cluster does not
+	// serve: it will not be listed, and counts as settled (kube#7).
+	refused bool
 }
 
 // New prepares a Cluster. Nothing talks to the API server until Run.
@@ -183,9 +202,16 @@ func New(cfg *rest.Config, o Options) (*Cluster, error) {
 		c.ContentType = "application/json"
 		c.AcceptContentTypes = "application/json"
 	}
+	c.WarningHandlerWithContext = quietWarnings{next: warningsOf(cfg)}
 	cs, err := kubernetes.NewForConfig(c)
 	if err != nil {
 		return nil, fmt.Errorf("creating the Kubernetes client: %w", err)
+	}
+	rcfg := rest.CopyConfig(c)
+	rcfg.QPS, rcfg.Burst, rcfg.RateLimiter = reviewQPS, reviewBurst, nil
+	reviews, err := kubernetes.NewForConfig(rcfg)
+	if err != nil {
+		return nil, fmt.Errorf("creating the client for access reviews: %w", err)
 	}
 	mcfg := rest.CopyConfig(c)
 	if !o.Protobuf {
@@ -210,8 +236,10 @@ func New(cfg *rest.Config, o Options) (*Cluster, error) {
 		clientCfg:      c,
 		rest:           cs.CoreV1().RESTClient(),
 		cs:             cs,
+		reviews:        reviews,
 		mc:             mc,
 		informers:      map[string]cache.SharedIndexInformer{},
+		renewals:       map[string]renewal{},
 		healthInterval: o.HealthInterval,
 		kubeletStats:   o.KubeletStats,
 		secretsRead:    o.SecretsRead,
@@ -248,6 +276,41 @@ func New(cfg *rest.Config, o Options) (*Cluster, error) {
 	return cl, nil
 }
 
+// quietWarnings passes the API server's warnings on, but for the
+// deprecation of v1 Endpoints, which the console watches on purpose (a
+// Service's endpoints as kubectl shows them): logged at every watch, it
+// says nothing anyone can act on (kube-cut-6), and for every warning on a
+// request that carries a Secret's values: an admission webhook writes its
+// own, and could quote one, which would be logged (owner-45).
+type quietWarnings struct {
+	next rest.WarningHandlerWithContext
+}
+
+func (q quietWarnings) HandleWarningHeaderWithContext(ctx context.Context, code int, agent, text string) {
+	if strings.Contains(text, "v1 Endpoints is deprecated") || ctx.Value(unsaid{}) != nil {
+		return
+	}
+	q.next.HandleWarningHeaderWithContext(ctx, code, agent, text)
+}
+
+// warningsOf is the warning handler a configuration names, or client-go's
+// logger.
+func warningsOf(cfg *rest.Config) rest.WarningHandlerWithContext {
+	switch {
+	case cfg.WarningHandlerWithContext != nil:
+		return cfg.WarningHandlerWithContext
+	case cfg.WarningHandler != nil:
+		return withoutContext{cfg.WarningHandler}
+	}
+	return rest.WarningLogger{}
+}
+
+type withoutContext struct{ h rest.WarningHandler }
+
+func (w withoutContext) HandleWarningHeaderWithContext(_ context.Context, code int, agent, text string) {
+	w.h.HandleWarningHeader(code, agent, text)
+}
+
 // newInformer builds the informer of one kind: a typed list-and-watch for
 // kinds with bodies the screens read, a metadata-only one for the rest.
 func (c *Cluster) newInformer(k Kind) (cache.SharedIndexInformer, error) {
@@ -277,8 +340,15 @@ func (c *Cluster) newInformer(k Kind) (cache.SharedIndexInformer, error) {
 		indexers[name] = f
 	}
 	inf := cache.NewSharedIndexInformerWithOptions(c.patient(lw), k.New(), cache.SharedIndexInformerOptions{ObjectDescription: k.Name, Indexers: indexers})
-	if k.Transform != nil {
-		if err := inf.SetTransform(k.Transform); err != nil {
+	transform := k.Transform
+	if k.Name == "leases" {
+		transform = func(obj any) (any, error) {
+			c.noteRenewal(obj)
+			return k.Transform(obj)
+		}
+	}
+	if transform != nil {
+		if err := inf.SetTransform(transform); err != nil {
 			return nil, err
 		}
 	}
@@ -319,6 +389,8 @@ func (c *Cluster) clientFor(k Kind) (rest.Interface, error) {
 		return c.cs.AdmissionregistrationV1().RESTClient(), nil
 	case "storage.k8s.io":
 		return c.cs.StorageV1().RESTClient(), nil
+	case "coordination.k8s.io":
+		return c.cs.CoordinationV1().RESTClient(), nil
 	}
 	return nil, fmt.Errorf("no client for API group %q", k.Group)
 }
@@ -385,17 +457,16 @@ func (c *Cluster) Run(ctx context.Context) {
 
 // RunWatches starts the informers, which list every kind and keep the
 // cache current until ctx is done, and returns at once; Ready says when
-// the core kinds are listed. A second call does nothing: a stopped
+// the core kinds are listed, Complete when every kind is. A second call does nothing: a stopped
 // informer cannot start again, so a replica that must stop watching
 // restarts instead (ADR-70).
 func (c *Cluster) RunWatches(ctx context.Context) {
 	if !c.watching.CompareAndSwap(false, true) {
 		return
 	}
-	var core, all []cache.InformerSynced
+	var core []cache.InformerSynced
 	for name, inf := range c.informers {
 		go inf.RunWithContext(ctx)
-		all = append(all, inf.HasSynced)
 		for _, k := range coreKinds {
 			if k == name {
 				core = append(core, inf.HasSynced)
@@ -411,11 +482,48 @@ func (c *Cluster) RunWatches(ctx context.Context) {
 		c.mu.Unlock()
 		c.log.Info("nodes, pods and namespaces listed", "nodes", c.Count("nodes", ""), "pods", c.Count("pods", ""), "namespaces", c.Count("namespaces", ""))
 		c.emit(c.everything())
-		if cache.WaitForCacheSync(ctx.Done(), all...) {
-			c.log.Info("every kind listed", "kinds", len(c.informers), "objects", c.totalObjects())
-			c.emit(c.everything())
+		// Every other kind is listed, or refused: a kind the console may
+		// not read never syncs, and must not keep the cluster from being
+		// complete (kube#7).
+		t := time.NewTicker(100 * time.Millisecond)
+		defer t.Stop()
+		for !c.settled() {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
 		}
+		c.mu.Lock()
+		c.info.Complete = true
+		c.mu.Unlock()
+		c.log.Info("every kind listed", "kinds", len(c.informers), "objects", c.totalObjects())
+		c.emit(c.everything())
 	}()
+}
+
+// settled says whether every kind has been listed or refused.
+func (c *Cluster) settled() bool {
+	for name, inf := range c.informers {
+		if inf.HasSynced() {
+			continue
+		}
+		c.mu.RLock()
+		e, ok := c.watchErrs[name]
+		c.mu.RUnlock()
+		if !ok || !e.refused {
+			return false
+		}
+	}
+	return true
+}
+
+// Complete reports whether every kind has been listed, or refused: until
+// then what the cache lacks may only not be listed yet (kube#7).
+func (c *Cluster) Complete() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.info.Complete
 }
 
 // Watching says whether the informers were started.
@@ -464,6 +572,7 @@ func (c *Cluster) Poll(ctx context.Context) {
 		c.mu.Lock()
 		had := len(c.podUsage) > 0
 		c.podUsage = map[string]nodes.Usage{}
+		c.podMisses = 0
 		c.mu.Unlock()
 		if had {
 			c.emit(Change{Views: map[string][]string{"pods": {UsageOnly}}})
@@ -475,7 +584,7 @@ func (c *Cluster) Poll(ctx context.Context) {
 func (c *Cluster) WantPodUsage(want bool) { c.wantPodUsage.Store(want) }
 
 func (c *Cluster) loop(ctx context.Context, every time.Duration, f func(context.Context)) {
-	f(ctx)
+	c.safely(ctx, f)
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
@@ -483,9 +592,21 @@ func (c *Cluster) loop(ctx context.Context, every time.Duration, f func(context.
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			f(ctx)
+			c.safely(ctx, f)
 		}
 	}
+}
+
+// safely runs one round of a poller: whatever a cluster answers, a round
+// that panics is logged and the next one runs, and the console goes on
+// (kube#6).
+func (c *Cluster) safely(ctx context.Context, f func(context.Context)) {
+	defer func() {
+		if p := recover(); p != nil {
+			c.log.Error("a check of the cluster failed; it runs again at the next round", "panic", fmt.Sprint(p))
+		}
+	}()
+	f(ctx)
 }
 
 // Info returns the cluster and connection details.
@@ -508,7 +629,8 @@ func (c *Cluster) Info() Info {
 	return info
 }
 
-// Ready reports whether every kind has been listed.
+// Ready reports whether the core kinds (nodes, pods and namespaces) have
+// been listed; Complete says when every kind has.
 func (c *Cluster) Ready() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -700,6 +822,9 @@ func (c *Cluster) changed(k Kind, old, obj any) {
 	c.events[k.Name]++
 	delete(c.watchErrs, k.Name)
 	c.mu.Unlock()
+	if old != nil && obj != nil && c.onlyRenewed(old, obj) {
+		return
+	}
 	ch := Change{}
 	oldMeta, newMeta := asMeta(old), asMeta(obj)
 	ns := ""
@@ -709,6 +834,11 @@ func (c *Cluster) changed(k Kind, old, obj any) {
 		ns = oldMeta.GetNamespace()
 	}
 	added, removed := oldMeta == nil, newMeta == nil
+	if removed && k.Name == "leases" && oldMeta != nil && c.Object("leases", ns, oldMeta.GetName()) == nil {
+		c.renewMu.Lock()
+		delete(c.renewals, ns+"/"+oldMeta.GetName())
+		c.renewMu.Unlock()
+	}
 	switch k.Name {
 	case "nodes":
 		for _, m := range []metav1.Object{oldMeta, newMeta} {
@@ -975,7 +1105,8 @@ func (c *Cluster) watchError(resource string) cache.WatchErrorHandlerWithContext
 		}
 		msg := describeWatchError(resource, err)
 		c.mu.Lock()
-		c.watchErrs[resource] = watchErr{msg: msg, at: time.Now()}
+		refused := apierrors.IsForbidden(err) || apierrors.IsNotFound(err) || apierrors.IsUnauthorized(err)
+		c.watchErrs[resource] = watchErr{msg: msg, at: time.Now(), refused: refused}
 		c.mu.Unlock()
 		if apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) {
 			c.log.Error("cannot watch the cluster", "resource", resource, "err", err)
@@ -1081,15 +1212,15 @@ func (c *Cluster) readMetrics(ctx context.Context) {
 		state = MetricsUnavailable
 		switch {
 		case apierrors.IsNotFound(err):
-			msg = "metrics-server is not installed, so CPU and memory in use are not shown."
+			msg = "metrics-server is not installed, so vCPU and memory in use are not shown."
 		case apierrors.IsServiceUnavailable(err):
-			msg = "metrics-server is not responding, so CPU and memory in use are not shown."
+			msg = "metrics-server is not responding, so vCPU and memory in use are not shown."
 		case apierrors.IsForbidden(err):
-			msg = "Not allowed to read node metrics, so CPU and memory in use are not shown."
+			msg = "Not allowed to read node metrics, so vCPU and memory in use are not shown."
 		case errors.Is(err, context.DeadlineExceeded) || apierrors.IsTimeout(err):
-			msg = "metrics-server did not answer in time, so CPU and memory in use are not shown."
+			msg = "metrics-server did not answer in time, so vCPU and memory in use are not shown."
 		default:
-			msg = "CPU and memory in use are not available: " + shortError(err)
+			msg = "vCPU and memory in use are not available: " + shortError(err)
 		}
 		usage = map[string]nodes.Usage{}
 	}
@@ -1105,9 +1236,9 @@ func (c *Cluster) readMetrics(ctx context.Context) {
 	c.mu.Unlock()
 	if prevState != state {
 		if state == MetricsAvailable {
-			c.log.Info("reading CPU and memory in use from metrics-server")
+			c.log.Info("reading vCPU and memory in use from metrics-server")
 		} else {
-			c.log.Info("CPU and memory in use unavailable", "reason", msg)
+			c.log.Info("vCPU and memory in use unavailable", "reason", msg)
 		}
 	}
 	if changed {
@@ -1122,8 +1253,25 @@ func (c *Cluster) readPodMetrics(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	raw, err := c.rest.Get().AbsPath("/apis/metrics.k8s.io/v1beta1/pods").SetHeader("Accept", "application/json").Do(ctx).Raw()
-	// Out of time, or stopped: that says nothing about the pods.
+	// Out of time, or stopped: that says nothing about the pods, and the
+	// last figures stand. Not for ever: after podStale polls in a row out
+	// of time they are cleared, so old figures are not shown as current
+	// (kube#10).
 	if ctx.Err() != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return
+		}
+		c.mu.Lock()
+		c.podMisses++
+		stale := c.podMisses >= podStale && len(c.podUsage) > 0
+		if stale {
+			c.podUsage = map[string]nodes.Usage{}
+		}
+		c.mu.Unlock()
+		if stale {
+			c.log.Info("pod vCPU and memory in use cleared: metrics-server has not answered in time for several refreshes")
+			c.emit(Change{Views: map[string][]string{"pods": {UsageOnly}}})
+		}
 		return
 	}
 	usage := map[string]nodes.Usage{}
@@ -1148,11 +1296,16 @@ func (c *Cluster) readPodMetrics(ctx context.Context) {
 	c.mu.Lock()
 	changed := !sameUsage(c.podUsage, usage)
 	c.podUsage = usage
+	c.podMisses = 0
 	c.mu.Unlock()
 	if changed {
 		c.emit(Change{Views: map[string][]string{"pods": {UsageOnly}}})
 	}
 }
+
+// podStale is how many polls in a row may run out of time before the pods'
+// usage read last is cleared.
+const podStale = 3
 
 func parseUsage(u map[string]string) (nodes.Usage, bool) {
 	cpu, cerr := resource.ParseQuantity(u["cpu"])
@@ -1168,7 +1321,9 @@ func sameUsage(a, b map[string]nodes.Usage) bool {
 		return false
 	}
 	for k, v := range a {
-		if b[k] != v {
+		// A key missing on one side differs, zero usage or not
+		// (kube-cut-7).
+		if w, ok := b[k]; !ok || w != v {
 			return false
 		}
 	}
@@ -1240,8 +1395,18 @@ func unreachable(err error) string {
 	case errors.Is(err, context.DeadlineExceeded) || os.IsTimeout(err):
 		return "It did not answer within 5 seconds."
 	}
-	msg := shortError(err)
-	return strings.ToUpper(msg[:1]) + msg[1:] + "."
+	msg := strings.TrimSpace(shortError(err))
+	if msg == "" {
+		// An error with no text, as client-go makes of a status with an
+		// empty body (kube#6).
+		var status apierrors.APIStatus
+		if errors.As(err, &status) && status.Status().Code != 0 {
+			return fmt.Sprintf("It answered with an error (HTTP %d) and no reason.", status.Status().Code)
+		}
+		return "It answered with an error and no reason."
+	}
+	r, size := utf8.DecodeRuneInString(msg)
+	return string(unicode.ToUpper(r)) + msg[size:] + "."
 }
 
 // shortError trims long client errors to their last, most useful part.
@@ -1250,19 +1415,35 @@ func shortError(err error) string {
 	if i := strings.LastIndex(s, ": "); i > 0 && len(s) > 160 {
 		s = s[i+2:]
 	}
-	if len(s) > 240 {
-		s = s[:240] + "…"
-	}
+	// Cut at a character, never inside one (kube-cut-4).
+	s = cut(s, 240)
 	return s
 }
 
 // podClaims names the volume claims a pod mounts.
-func podClaims(p *corev1.Pod) []string {
+func podClaims(p *corev1.Pod) []string { return PodClaims(p) }
+
+// PodClaims names the volume claims a pod mounts, generic ephemeral
+// volumes' too.
+func PodClaims(p *corev1.Pod) []string {
 	var out []string
 	for _, v := range p.Spec.Volumes {
-		if v.PersistentVolumeClaim != nil {
-			out = append(out, v.PersistentVolumeClaim.ClaimName)
+		if claim, ok := VolumeClaim(p, v); ok {
+			out = append(out, claim)
 		}
 	}
 	return out
+}
+
+// VolumeClaim names the claim a pod's volume mounts: a
+// PersistentVolumeClaim volume's, or the one Kubernetes makes for a
+// generic ephemeral volume, named <pod>-<volume> (kube#11).
+func VolumeClaim(p *corev1.Pod, v corev1.Volume) (string, bool) {
+	switch {
+	case v.PersistentVolumeClaim != nil:
+		return v.PersistentVolumeClaim.ClaimName, true
+	case v.Ephemeral != nil:
+		return p.Name + "-" + v.Name, true
+	}
+	return "", false
 }

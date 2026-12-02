@@ -358,7 +358,7 @@ func (s *Service) emptyExcluded(ctx context.Context, x Source, e Exclusion) (int
 	s.manifestMu.Lock()
 	defer s.manifestMu.Unlock()
 	s.mu.RLock()
-	m := s.manifest.clone()
+	m, files := s.manifest.clone(), s.files
 	s.mu.RUnlock()
 	parents := parentsOf(m, x.ID, nil)
 	var writes []Change
@@ -371,7 +371,11 @@ func (s *Service) emptyExcluded(ctx context.Context, x Source, e Exclusion) (int
 		st.Gone = true
 		// Read again in whole if it is included again: its excerpt is
 		// emptied now.
-		wasRead := st.Hash != ""
+		// One Mycroft never had is read again next time, its hash let go,
+		// yet its excerpt is kept: the wiki's file says (knowledge-cut-18).
+		key := itemKey(x.ID, st.ID)
+		_, has := files[excerptPath(key)]
+		wasRead := st.Hash != "" || has
 		st.Hash, st.Version = "", ""
 		if st.Skipped != "" || !wasRead {
 			// A record of an item never read holds no excerpt.
@@ -380,7 +384,6 @@ func (s *Service) emptyExcluded(ctx context.Context, x Source, e Exclusion) (int
 		if st.Of == "" {
 			n++
 		}
-		key := itemKey(x.ID, st.ID)
 		b, _ := json.Marshal(Excerpt{Key: key, Chunks: []string{}})
 		writes = append(writes, Change{Path: excerptPath(key), Body: b})
 		for _, p := range st.Pages {

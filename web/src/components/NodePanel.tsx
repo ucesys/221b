@@ -1,16 +1,26 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { fetchFacts, fetchFleets, nodeParams, refreshFacts, type NodeFacts, type ResolvedParam } from '../api/automation'
+import { fetchMe } from '../api/auth'
+import { CallError } from '../api/call'
 import { fetchKubelet, type KubeletView } from '../api/fleets'
+import { fetchToolbox } from '../api/toolbox'
 import type { NodeRow, Tone } from '../api/types'
+import { cardEnded } from '../api/watson'
+import { isSuperAdmin } from '../lib/adminAccess'
+import { outsideCIDRs } from '../lib/cidrs'
 import { clampPct, fmtAge, fmtTs, localTimes, nWord } from '../lib/format'
 import { effectTone, isSystemLabel, resourceSections, roleTag, taintNote, type ResourceSection } from '../lib/nodes'
 import { href, useRoute } from '../lib/router'
+import { Caps } from './Caps'
+import { FactsNote, type FactsReading } from './FactsNote'
 import { CloseIcon } from './Icons'
 import { HostPanel } from './HostPanel'
 import { ToolsButton } from './toolbox/ToolsMenu'
 import { CopyName } from './CopyName'
 import { AskSherlock } from './Sherlock'
+import { useWatsonApi } from './Watson'
 import { YamlView } from './YamlView'
+import { Paged } from './Paged'
 
 interface Props {
   r: NodeRow
@@ -60,7 +70,9 @@ export function Section({ title, count, aside, children, label, wide, ruled }: {
       aria-label={label ?? title}
     >
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-        <h3 className="rk-h">{title}</h3>
+        <h3 className="rk-h">
+          <Caps text={title} />
+        </h3>
         {count !== undefined && <span style={{ fontSize: 11.5, color: 'var(--fg3)' }}>{count}</span>}
         {aside && <span style={{ flex: '1 1 auto' }} />}
         {aside}
@@ -118,33 +130,85 @@ export function useNodeParams(node: string): { list: ResolvedParam[]; fleets: st
   return read?.key === key ? read : null
 }
 
-/** What the node said about itself when Automation last asked, for a SuperAdmin. */
+/**
+ * Says when the console's network policy keeps SSH from a node or host
+ * (owner-1): its address is outside networkPolicy.nodeCIDRs, which the
+ * console is told while SSH is on, and tells an Admin or a SuperAdmin
+ * (owner-37). Nothing with no list (every address, or not theirs to see),
+ * for a host given by a name, or while the toolbox cannot be read.
+ */
+export function SSHPolicyNote({ address, what }: { address: string; what: 'node' | 'host' }) {
+  const { cluster } = useRoute()
+  const [read, setRead] = useState<{ cluster: string; cidrs: string[] } | null>(null)
+  useEffect(() => {
+    let gone = false
+    fetchToolbox(cluster, [], true).then(
+      (i) => !gone && setRead({ cluster, cidrs: i.ssh?.enabled && !i.ssh.off ? (i.ssh.nodeCIDRs ?? []) : [] }),
+      () => undefined,
+    )
+    return () => {
+      gone = true
+    }
+  }, [cluster])
+  const add = read?.cluster === cluster ? outsideCIDRs(address, read.cidrs) : null
+  if (!add) return null
+  return (
+    <p className="rk-callout" data-tone="warn" style={{ margin: 0, fontSize: 12 }} data-testid="ssh-policy-note">
+      SSH blocked by the network policy: {address} is outside networkPolicy.nodeCIDRs. Add {add} to it, or the {what}&apos;s subnet; the console opens no SSH connection outside that list.
+    </p>
+  )
+}
+
+/** What the node said about itself when it was last read (Refresh, the job Node facts, a script that asks), for a SuperAdmin. */
 export function FactsSection({ node }: { node: string }) {
   const { cluster } = useRoute()
   const [allowed, setAllowed] = useState(false)
   const [facts, setFacts] = useState<NodeFacts | null>(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
+  // How this node stands for reading them, when that was read, or why the
+  // facts could not be loaded (owner-44): never the node's shown before it.
+  const key = `${cluster}/${node}`
+  const [read, setRead] = useState<{ key: string; reading: FactsReading; now: number; error?: string } | null>(null)
+  // Refresh asks Watson (owner-45), for this node; the facts are read again once its card ends.
+  const watson = useWatsonApi()
+  const [asked, setAsked] = useState<{ key: string; id: string } | null>(null)
+  const card = asked?.key === key ? watson.card?.(asked.id) : undefined
+  const ended = card && cardEnded(card) ? card.id : ''
+  const waiting = !!card && !ended
   useEffect(() => {
     let gone = false
-    fetchFacts(cluster)
+    fetchFacts(cluster, node)
       .then((f) => {
         if (gone) return
         setAllowed(true)
+        setRead({ key, reading: { ssh: f.ssh, job: f.job }, now: Date.now() })
         setFacts(f.nodes.find((n) => n.node === node) ?? null)
       })
-      .catch(() => {})
+      .catch(async (e: unknown) => {
+        // Refused (not a SuperAdmin) or no Automation here: no facts to show. Any other failure is said to whoever may see them.
+        if (e instanceof CallError && (e.status === 403 || e.status === 404)) return
+        const me = await fetchMe()
+        if (gone || (me && !isSuperAdmin(me))) return
+        setAllowed(true)
+        setFacts(null)
+        setRead({ key, reading: {}, now: Date.now(), error: e instanceof Error ? e.message : String(e) })
+      })
     return () => {
       gone = true
     }
-  }, [cluster, node])
+  }, [cluster, key, node, ended])
   if (!allowed) return null
+  const loaded = read?.key === key ? read : null
   const shown = facts?.node === node ? facts : null
   const refresh = () => {
     setBusy(true)
     setErr('')
     refreshFacts(cluster, [node])
-      .then((f) => setFacts(f.nodes.find((n) => n.node === node) ?? null))
+      .then((it) => {
+        setAsked({ key, id: it.id })
+        watson.asked?.(it, true)
+      })
       .catch((e: unknown) => setErr(e instanceof Error ? e.message : String(e)))
       .finally(() => setBusy(false))
   }
@@ -154,11 +218,22 @@ export function FactsSection({ node }: { node: string }) {
       wide
       ruled
       aside={
-        <button className="rk-btn" onClick={refresh} disabled={busy} data-testid="node-facts-refresh">
-          {busy ? 'Asking…' : 'Refresh'}
+        <button className="rk-btn" onClick={refresh} disabled={busy || waiting} title="Asks Watson to read them over SSH, once its card is approved" data-testid="node-facts-refresh">
+          {busy ? 'Asking…' : waiting ? 'Waiting in Watson…' : 'Refresh'}
         </button>
       }
     >
+      {loaded?.error && (
+        <p className="rk-t" data-tone="err" role="alert" style={{ margin: 0, fontSize: 12 }} data-testid="node-facts-load-error">
+          The facts could not be loaded: {loaded.error}
+        </p>
+      )}
+      {err && (
+        <p className="rk-t" data-tone="err" role="alert" style={{ margin: 0, fontSize: 12 }} data-testid="node-facts-error">
+          {err}
+        </p>
+      )}
+      {loaded && (!loaded.error || shown) && <FactsNote facts={shown} reading={loaded.reading} now={loaded.now} />}
       <dl className="rk-kv" data-testid="node-facts">
         {Object.entries(shown?.facts ?? {})
           .sort(([a], [b]) => a.localeCompare(b))
@@ -169,9 +244,6 @@ export function FactsSection({ node }: { node: string }) {
             </div>
           ))}
       </dl>
-      <p style={{ margin: 0, fontSize: 11.5, color: 'var(--fg3)' }} data-testid="node-facts-note">
-        {err || (shown?.error ? `The node did not answer: ${shown.error}` : shown ? `Read from the node ${fmtTs(shown.at)}, over SSH as nobody.` : 'Not collected yet. A node must be paired for SSH.')}
-      </p>
     </Section>
   )
 }
@@ -218,7 +290,7 @@ function KubeNodePanel({ r, metrics, metricsNote, uptimeNote, now, onClose, onTo
     ['Kernel', r.kernel || '—'],
     ['Kubelet', r.kubelet || '—'],
     ['Runtime', r.runtime || '—'],
-    ...(kubelet?.config?.reservedSystemCPUs ? [['Reserved CPUs', kubelet.config.reservedSystemCPUs] as [string, string]] : []),
+    ...(kubelet?.config?.reservedSystemCPUs ? [['Reserved vCPU IDs', kubelet.config.reservedSystemCPUs] as [string, string]] : []),
     ...(kubelet?.config ? [['Limits enforced on', kubelet.config.enforceNodeAllocatable?.join(', ') || 'none'] as [string, string]] : []),
     ['Architecture', r.arch || '—'],
     ['Joined', `${fmtTs(r.created)} · ${fmtAge(r.created, now)} ago`],
@@ -308,6 +380,7 @@ function KubeNodePanel({ r, metrics, metricsNote, uptimeNote, now, onClose, onTo
                 </span>
               ))}
             </div>
+            {r.internalIP && <SSHPolicyNote address={r.internalIP} what="node" />}
           </Section>
           {r.problems.length > 0 && (
             <section style={{ display: 'flex', flexDirection: 'column', gap: 8, gridColumn: '1 / -1' }} aria-label="Problems">
@@ -407,24 +480,28 @@ function KubeNodePanel({ r, metrics, metricsNote, uptimeNote, now, onClose, onTo
               {params.list.length === 0 ? (
                 <p style={{ margin: 0, fontSize: 12, color: 'var(--fg3)' }}>No variables reach this node yet.</p>
               ) : (
-                <table className="tb-table" data-testid="node-params">
-                  <thead>
-                    <tr>
-                      <th>Variable</th>
-                      <th>Value</th>
-                      <th>From</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {params.list.map((p) => (
-                      <tr key={p.name}>
-                        <td className="rk-mono">{p.name}</td>
-                        <td className="rk-mono">{p.conflict ? <span style={{ color: 'var(--err)' }}>conflict</span> : p.value}</td>
-                        <td>{p.conflict ? p.conflict.join(' and ') : p.source === 'node' ? 'this node' : p.from}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <Paged label="Variables" rows={params.list} pageKeys={null} filters={r.name}>
+                  {(list) => (
+                    <table className="tb-table" data-testid="node-params">
+                      <thead>
+                        <tr>
+                          <th>Variable</th>
+                          <th>Value</th>
+                          <th>From</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {list.map((p) => (
+                          <tr key={p.name}>
+                            <td className="rk-mono">{p.name}</td>
+                            <td className="rk-mono">{p.conflict ? <span style={{ color: 'var(--err)' }}>conflict</span> : p.value}</td>
+                            <td>{p.conflict ? p.conflict.join(' and ') : p.source === 'node' ? 'this node' : p.from}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </Paged>
               )}
             </Section>
           )}

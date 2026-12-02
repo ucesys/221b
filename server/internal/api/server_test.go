@@ -53,16 +53,23 @@ type source struct {
 	hold bool
 	// full keeps Secrets with their values, by "namespace/name", for the
 	// live reads of Secret editing (Phase 10); the cache holds summaries.
-	full map[string]*corev1.Secret
+	full       map[string]*corev1.Secret
+	secretSays func(p kube.Person, sec *corev1.Secret, dry bool) error
 	// deny, when set, is what the fake authorizer refuses a person:
 	// "resource/namespace" pairs; nil allows everything. accessMu guards
 	// it and readAs, which the handlers' goroutines touch.
 	accessMu sync.Mutex
 	deny     map[string]bool
+	// canI, when set, may fail the question about a resource.
+	canI func(resource string) error
+	// away makes every access review fail, as when the API server is away.
+	away atomic.Bool
 	// asked counts the access reviews made.
 	asked atomic.Int64
-	// readAs records who the live reads were made as.
+	// readAs records who the live reads were made as, and wrote who wrote
+	// what: no dry run is there.
 	readAs []kube.Person
+	wrote  []string
 	// restCfg is the cluster Watson talks to, when a test gives one.
 	restCfg *rest.Config
 }
@@ -85,6 +92,18 @@ func (s *source) readBy(p kube.Person) {
 	s.readAs = append(s.readAs, p)
 }
 
+func (s *source) wroteAs(p kube.Person, what string) {
+	s.accessMu.Lock()
+	defer s.accessMu.Unlock()
+	s.wrote = append(s.wrote, p.User+": "+what)
+}
+
+func (s *source) writes() []string {
+	s.accessMu.Lock()
+	defer s.accessMu.Unlock()
+	return append([]string(nil), s.wrote...)
+}
+
 func (s *source) readers() []kube.Person {
 	s.accessMu.Lock()
 	defer s.accessMu.Unlock()
@@ -98,6 +117,14 @@ func (s *source) CanI(_ context.Context, p kube.Person, verb, _, resource, names
 	s.asked.Add(1)
 	if p.Nobody() {
 		return true, nil
+	}
+	if s.canI != nil {
+		if err := s.canI(resource); err != nil {
+			return false, err
+		}
+	}
+	if s.away.Load() {
+		return false, errors.New("the API server is away")
 	}
 	return !s.denied(resource, namespace) && !s.denied(verb+" "+resource, namespace), nil
 }
@@ -114,10 +141,12 @@ func (s *source) CanIName(ctx context.Context, p kube.Person, verb, group, resou
 
 // putSecret keeps a Secret with its values and in the cache, as a summary.
 func (s *source) putSecret(sec *corev1.Secret) {
+	s.accessMu.Lock()
 	if s.full == nil {
 		s.full = map[string]*corev1.Secret{}
 	}
 	s.full[sec.Namespace+"/"+sec.Name] = sec.DeepCopy()
+	s.accessMu.Unlock()
 	s.Put(sec.DeepCopy())
 }
 
@@ -126,52 +155,120 @@ func (s *source) GetSecret(_ context.Context, p kube.Person, namespace, name str
 	if s.denied("secrets", namespace) && !p.Nobody() {
 		return nil, apierrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, name, errors.New("RBAC: no"))
 	}
-	sec := s.full[namespace+"/"+name]
+	sec := s.secret(namespace, name)
 	if sec == nil {
 		return nil, apierrors.NewNotFound(schema.GroupResource{Resource: "secrets"}, name)
 	}
-	return sec.DeepCopy(), nil
+	return sec, nil
 }
 
-func (s *source) UpdateSecret(_ context.Context, p kube.Person, sec *corev1.Secret) (*corev1.Secret, error) {
-	if s.denied("secrets", sec.Namespace) && !p.Nobody() {
-		return nil, apierrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, sec.Name, errors.New("RBAC: no"))
+// NewestRelease lists a release's records, live, as the person.
+func (s *source) NewestRelease(_ context.Context, p kube.Person, namespace, name string) (*corev1.Secret, error) {
+	s.readBy(p)
+	if (s.denied("secrets", namespace) || s.denied("list secrets", namespace)) && !p.Nobody() {
+		return nil, apierrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, name, errors.New("RBAC: no"))
 	}
-	cur := s.full[sec.Namespace+"/"+sec.Name]
+	s.accessMu.Lock()
+	defer s.accessMu.Unlock()
+	var items []corev1.Secret
+	for _, sec := range s.full {
+		if sec.Namespace == namespace && sec.Labels["owner"] == "helm" && sec.Labels["name"] == name {
+			items = append(items, *sec.DeepCopy())
+		}
+	}
+	if sec := kube.NewestRecord(items); sec != nil {
+		return sec, nil
+	}
+	return nil, apierrors.NewNotFound(schema.GroupResource{Resource: "releases"}, name)
+}
+
+// secret is a copy of a Secret as it is.
+func (s *source) secret(namespace, name string) *corev1.Secret {
+	s.accessMu.Lock()
+	defer s.accessMu.Unlock()
+	return s.full[namespace+"/"+name].DeepCopy()
+}
+
+// tried is what a write's admission says, when a test sets secretSays: to
+// what it is given, dry or not.
+func (s *source) tried(p kube.Person, sec *corev1.Secret, dry bool) error {
+	s.accessMu.Lock()
+	says := s.secretSays
+	s.accessMu.Unlock()
+	if says == nil {
+		return nil
+	}
+	return says(p, sec, dry)
+}
+
+func (s *source) onSecret(f func(p kube.Person, sec *corev1.Secret, dry bool) error) {
+	s.accessMu.Lock()
+	defer s.accessMu.Unlock()
+	s.secretSays = f
+}
+
+func (s *source) UpdateSecret(_ context.Context, p kube.Person, sec *corev1.Secret, dry bool) error {
+	if (s.denied("secrets", sec.Namespace) || s.denied("update secrets", sec.Namespace)) && !p.Nobody() {
+		return apierrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, sec.Name, errors.New("RBAC: no"))
+	}
+	cur := s.secret(sec.Namespace, sec.Name)
 	if cur == nil {
-		return nil, apierrors.NewNotFound(schema.GroupResource{Resource: "secrets"}, sec.Name)
+		return apierrors.NewNotFound(schema.GroupResource{Resource: "secrets"}, sec.Name)
 	}
 	if cur.ResourceVersion != sec.ResourceVersion {
-		return nil, apierrors.NewConflict(schema.GroupResource{Resource: "secrets"}, sec.Name, errors.New("the object has been modified"))
+		return apierrors.NewConflict(schema.GroupResource{Resource: "secrets"}, sec.Name, errors.New("the object has been modified"))
+	}
+	if err := s.tried(p, sec, dry); err != nil || dry {
+		return err
 	}
 	next := sec.DeepCopy()
 	next.ResourceVersion = cur.ResourceVersion + "1"
+	s.wroteAs(p, "secret "+sec.Namespace+"/"+sec.Name)
 	s.putSecret(next)
-	return next.DeepCopy(), nil
+	return nil
 }
 
-func (s *source) CreateSecret(_ context.Context, p kube.Person, sec *corev1.Secret) (*corev1.Secret, error) {
-	if s.denied("secrets", sec.Namespace) && !p.Nobody() {
-		return nil, apierrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, sec.Name, errors.New("RBAC: no"))
+func (s *source) CreateSecret(_ context.Context, p kube.Person, sec *corev1.Secret, dry bool) error {
+	if (s.denied("secrets", sec.Namespace) || s.denied("create secrets", sec.Namespace)) && !p.Nobody() {
+		return apierrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, sec.Name, errors.New("RBAC: no"))
 	}
-	if s.full[sec.Namespace+"/"+sec.Name] != nil {
-		return nil, apierrors.NewAlreadyExists(schema.GroupResource{Resource: "secrets"}, sec.Name)
+	if s.secret(sec.Namespace, sec.Name) != nil {
+		return apierrors.NewAlreadyExists(schema.GroupResource{Resource: "secrets"}, sec.Name)
+	}
+	if err := s.tried(p, sec, dry); err != nil || dry {
+		return err
 	}
 	next := sec.DeepCopy()
 	next.ResourceVersion = "1"
+	s.wroteAs(p, "secret "+sec.Namespace+"/"+sec.Name)
 	s.putSecret(next)
-	return next.DeepCopy(), nil
+	return nil
 }
 
-func (s *source) CreateNamespace(_ context.Context, p kube.Person, name string, labels map[string]string) error {
+func (s *source) CreateNamespace(_ context.Context, p kube.Person, name string, labels map[string]string, dry bool) error {
 	if s.denied("namespaces", "") && !p.Nobody() {
 		return apierrors.NewForbidden(schema.GroupResource{Resource: "namespaces"}, name, errors.New("RBAC: no"))
 	}
 	if s.Object("namespaces", "", name) != nil {
 		return apierrors.NewAlreadyExists(schema.GroupResource{Resource: "namespaces"}, name)
 	}
+	if dry {
+		return nil
+	}
+	s.wroteAs(p, "namespace "+name)
 	s.Put(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels}})
 	return nil
+}
+
+func (s *source) Endpoints(_ context.Context, p kube.Person, namespace, name string) (*corev1.Endpoints, error) {
+	s.readBy(p)
+	if !p.Nobody() && s.denied("get endpoints", namespace) {
+		return nil, apierrors.NewForbidden(schema.GroupResource{Resource: "endpoints"}, name, errors.New("RBAC: no"))
+	}
+	if e := s.WholeEndpoints(namespace, name); e != nil {
+		return e, nil
+	}
+	return nil, apierrors.NewNotFound(schema.GroupResource{Resource: "endpoints"}, name)
 }
 
 func (s *source) ObjectYAML(ctx context.Context, p kube.Person, k kube.Kind, namespace, name string) (string, error) {

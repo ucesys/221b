@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useActivity, useMe } from './api/auth'
 import { useClusters, type ClusterSummary } from './api/clusters'
-import { LiveContext, useLiveMeta, useLiveStore, useView } from './api/live'
+import { LiveContext, useAlertCount, useLiveMeta, useLiveStore, useLiveWaiting, useView } from './api/live'
 import type { AccessRow, PolicyRow } from './api/types'
 import { useAlerts } from './api/acks'
 import { AccessTab } from './components/AccessTab'
@@ -24,31 +24,38 @@ import { PodsTab } from './components/PodsTab'
 import { ServicesTab } from './components/ServicesTab'
 import { AdminPageView } from './components/AdminPage'
 import { TipLayer } from './components/TipLayer'
+import { LoadingMessage } from './components/Loading'
 import { Toast } from './components/Toast'
 import { TopBar, type Theme } from './components/TopBar'
 import { StarPrompt } from './components/StarPrompt'
-import { alertBannersShown, badgeOf, bannersOf, tabTone } from './lib/alerts'
+import { alertBannersShown, badgeOf, badgeOfCount, bannersOf, tabTone } from './lib/alerts'
+import { aiopsTabOf, alertsOn, areaOf } from './lib/alertsShown'
+import { casesAccess, useIssueMe, useIssueMeSettled } from './lib/cases'
+import { usePref } from './lib/prefs'
 import { accessBadge } from './lib/rbac'
 import { findings as policyFindings, flagOf as policyFlag, modelOf as policyModel } from './lib/policies'
-import { apiPath, clusterHref, clusterPageHref, currentRoute, FIRST_TAB, HOME, href, LOCAL, navigate, TABS, isAutomationTab, useRoute, withParams, aiHref } from './lib/router'
+import { apiPath, clusterHref, clusterPageHref, currentRoute, FIRST_TAB, HOME, href, LOCAL, navigate, TABS, isAutomationTab, useRoute, withParams, aiHref, AIOPS_TABS, type Area } from './lib/router'
 import { askSherlock, useSherlock } from './api/sherlock'
-import { sendToWatson, useWatson, WatsonError, type Send } from './api/watson'
+import { askedText, sendToWatson, useWatson, WatsonError, watsonShows, type Send, type WatsonItem } from './api/watson'
 import { canPopOut, clusterTroubleshootQuestion, focusPopup, onPop, opensHere, popOut, post, reviewQuestion, usePopped, WINDOW_VIEWS, type Pane } from './lib/sherlock'
 import { openTarget, SherlockContext, SherlockPane } from './components/Sherlock'
 import { Dock, PoppedOutFab, type DockMode } from './components/Dock'
 import { autoRunReads, WatsonContext, watsonOff, WatsonPane } from './components/Watson'
 import { askContext, useUIControl } from './lib/uiWindow'
-import { setToolOpener, WINDOW_ID } from './lib/uiControl'
+import { followUp, setToolOpener, useAnswering, WINDOW_ID } from './lib/uiControl'
 import type { ToolName } from './api/toolbox'
 import { ViewAnnouncer } from './components/ViewAnnouncer'
 import { AssistantWindow } from './components/AssistantWindow'
 import { readJSON, writeJSON } from './lib/storage'
+import { useLoading } from './lib/loading'
 import { runToolAction, shownSessions, useSessions } from './api/toolbox'
 import { ToolboxContext, type OpenTool, type ToolboxApi } from './components/toolbox/context'
 import { ToolDialog } from './components/toolbox/ToolDialog'
 import { SessionPane, SessionsPane } from './components/toolbox/SessionPanes'
 import { setTimeFormat } from './lib/format'
-import { setShowCosts } from './lib/costs'
+import { setShowCosts, useShowCostsFrom } from './lib/costs'
+import { fetchUISettings } from './api/settings'
+import { inBackground } from './api/call'
 // --- Cases (Phase 12) ---
 import { AIOpsPage } from './components/aiops/AIOpsPage'
 import { useOpenAIOpsItem } from './lib/aiopsItem'
@@ -102,8 +109,13 @@ function Console() {
 }
 
 /** Sherlock's and Watson's own window: the panels alone, in the console's theme. */
+// What the costs switch says, for Sherlock's own window, read as the page's own (CF-40).
+const readUISettings = () => inBackground(() => fetchUISettings())
+
 function AssistantShell() {
   const route = useRoute()
+  // This window gets no console settings: costs follow the switch all the same (web-lib-cut-30).
+  useShowCostsFrom(readUISettings)
   const { clusters } = useClusters()
   const [theme] = useState<Theme>(initialTheme)
   const [toast, setToast] = useState('')
@@ -206,21 +218,33 @@ function Shell() {
     if (route.cluster === c.id) navigate(HOME)
   }
 
+  // A tab's rows come with the stream (owner-54). The other pages say themselves what they load.
+  useLoading(useLiveWaiting() && view === 'tabs', { of: [route.cluster, tab, ...route.path].join('/') })
+
   // Every tab shows what the Alerts tab has (P4-07), and the bar counts it.
-  const alerts = useAlerts()
-  const alertBadge = badgeOf(alerts.rows)
-  const alertTab = alerts.loaded ? tabTone(alerts.rows) : undefined
+  // Administration and AIOps load the count alone, where they show it (check-29).
+  // Until the person is known, they are taken to have what they ask for, so the stream is not opened twice.
+  const access = casesAccess(me, useIssueMe())
+  const known = useIssueMeSettled() && me !== null
+  const [lastArea] = usePref<Area>('221b.last-area', 'kubernetes')
+  const area = areaOf({ view: route.view, tab: view === 'tabs' ? tab : null }, { automation: me?.admin ?? true, aiops: !known || access.show }, { last: lastArea, nodes: 'kubernetes' })
+  const loads = alertsOn({ view, area, aiops: aiopsTabOf(route.path[0], known ? access.tabs : AIOPS_TABS.map((t) => t.id)) })
+  const alerts = useAlerts(loads === 'alerts')
+  // Asked for beside the alerts too, for the count to stay from one page to the next.
+  const alertCount = useAlertCount(loads !== 'none')
+  const alertBadge = alerts.loaded ? { ...badgeOf(alerts.rows), name: tabTone(alerts.rows) } : badgeOfCount(alertCount ?? { count: 0, failing: false })
+  const alertsKnown = alerts.loaded || alertCount !== null
   const fleetDefs = live.settings?.fleets?.[route.cluster] ?? []
   // The Access tab counts its findings while it is open (P4-03).
-  const access = useView<AccessRow>(tab === 'access' && view === 'tabs' ? 'access' : null)
-  const accessCount = accessBadge(access.rows.flatMap((r) => ('findings' in r ? r.findings : [])))
-  const policies = useView<PolicyRow>(tab === 'policies' && view === 'tabs' ? 'policies' : null)
+  const accessRows = useView<AccessRow>(tab === 'access' && view === 'tabs' ? 'access' : null)
+  const accessCount = accessBadge(accessRows.rows.flatMap((r) => ('findings' in r ? r.findings : [])))
+  const policies = useView<PolicyRow>(tab === 'policies' && view === 'tabs' ? 'policies-brief' : null)
   const policyCount = policyFlag(policies.loaded ? policyFindings(policyModel(policies.rows)) : [])
   const counts = {
     ...live.counts,
     fleets: fleetDefs.length,
-    ...(alerts.loaded ? { alerts: alertBadge.count } : {}),
-    ...(access.loaded ? { access: accessCount.count } : {}),
+    ...(alertsKnown ? { alerts: alertBadge.count } : {}),
+    ...(accessRows.loaded ? { access: accessCount.count } : {}),
     ...(policies.loaded ? { policies: policyCount.count } : {}),
   }
   const common = { cluster: live.cluster, now, onToast: setToast, route }
@@ -247,7 +271,8 @@ function Shell() {
   const watsonOn = sherlockOn && !!watson.status?.available
   // Both leave the main window together, for one window of their own.
   const sherlockDocked = sherlockOn && !popped
-  const watsonDocked = watsonOn && !popped
+  // But for the cards the pages ask for, which are approved nowhere else.
+  const watsonDocked = watsonShows(sherlockOn, watson) && !popped
   // The Toolbox's sessions (Phase 9) are tabs in the dock: those of the
   // person, and others' they open from the list (TB-08, TB-09).
   const [dockTab, setDockTab] = useState('assistants')
@@ -353,16 +378,29 @@ function Shell() {
         })
         .catch((e: unknown) => setToast(e instanceof WatsonError ? e.message : String(e)))
     },
+    card: (id: string) => watson.items.find((x) => x.id === id),
+    asked: (it: WatsonItem, over?: boolean) => {
+      setToast(askedText(it))
+      if (popped) focusPopup()
+      else {
+        setDockTab('assistants')
+        setDock({ ...dock, mode: over ? 'max' : dock.mode === 'min' ? 'open' : dock.mode, pane: 'watson' })
+      }
+    },
   }
   // --- Sherlock and Watson in Cases (Phase 12, IB-11 to IB-13) ---
   // The dock follows the cluster of the item open in Cases: the page's
   // address moves to that cluster, which is then the last one used.
   const aiopsItem = useOpenAIOpsItem()
   const itemCluster = view === 'aiops' ? (aiopsItem?.cluster ?? '') : ''
+  // Not while Sherlock answers: the dock would move to the other cluster
+  // and close the answer's stream. It follows once the answer is done, and
+  // a move after Sherlock's own navigation is Sherlock's (web-lib#10).
+  const answering = useAnswering()
   useEffect(() => {
-    if (!itemCluster || itemCluster === route.cluster || !clusters.some((c) => c.id === itemCluster)) return
-    navigate(withParams({ ...currentRoute(), cluster: itemCluster }, {}), true)
-  }, [itemCluster, route.cluster, clusters])
+    if (answering || !itemCluster || itemCluster === route.cluster || !clusters.some((c) => c.id === itemCluster)) return
+    followUp(() => navigate(withParams({ ...currentRoute(), cluster: itemCluster }, {}), true))
+  }, [answering, itemCluster, route.cluster, clusters])
   // Open in Watson: Watson's pane on that cluster, the command in its box.
   const [watsonFill, setWatsonFill] = useState<WatsonFill | null>(null)
   useEffect(
@@ -482,8 +520,9 @@ function Shell() {
   // Sherlock may open a tool's dialog, filled in, for the person to send (TB-42).
   const toolsOff = toolboxApi.available ? null : (toolboxApi.off ?? 'The tools are off here.')
   useEffect(() => {
-    setToolOpener((a) => {
+    setToolOpener((a, open) => {
       if (toolsOff) return toolsOff
+      if (!open) return null
       setToolDialog({
         tool: a.tool as ToolName,
         pod: a.pod,
@@ -524,7 +563,7 @@ function Shell() {
             <TopBar
               cluster={live.cluster}
               counts={counts}
-              labelTones={{ alerts: alertTab }}
+              labelTones={{ alerts: alertBadge.name }}
               tones={{
                 alerts: alertBadge.tone,
                 access: accessCount.tone,
@@ -544,6 +583,8 @@ function Shell() {
             />
             {/* On every page while the console's database is away (DB-15). */}
             <DatabaseBanner />
+            {/* Star 221B on GitHub (CU-21): every SuperAdmin, until they tick Never show again; the server says whom it asks. */}
+            {me?.admin && <StarPrompt />}
             {view !== 'home' && view !== 'admin' && view !== 'aiops' && (
               <Banners
                 cluster={live.cluster}
@@ -630,6 +671,7 @@ function Shell() {
                     ? {
                         tabs: tabSessions,
                         open: openSessions,
+                        reading: sessions,
                         active: dockTab === 'assistants' || dockTab === 'sessions' || shown.some((x) => x.id === dockTab) ? dockTab : 'assistants',
                         onActive: (a) => {
                           if (a !== 'assistants' && a !== 'sessions' && !tabsHere.opened.includes(a) && !shown.find((x) => x.id === a)?.mine)
@@ -651,7 +693,7 @@ function Shell() {
                         render: (a, controls) => {
                           const one = shown.find((x) => x.id === a)
                           if (one) return <SessionPane key={one.id} cluster={route.cluster} session={one} admin={!!watson.status?.admin} dark={theme === 'dark'} controls={controls} onToast={setToast} />
-                          return <SessionsPane cluster={route.cluster} sessions={shown} admin={!!watson.status?.admin} controls={controls} onOpen={showSession} onToast={setToast} />
+                          return <SessionsPane cluster={route.cluster} sessions={shown} reading={sessions} admin={!!watson.status?.admin} controls={controls} onOpen={showSession} onToast={setToast} />
                         },
                       }
                     : undefined
@@ -680,8 +722,7 @@ function Shell() {
               />
             )}
             {toast && <Toast message={toast} onDone={clearToast} />}
-            {/* Star us on GitHub (CU-21): the server says whom it asks, a SuperAdmin the values name or the first-run page's. */}
-            {me?.admin && <StarPrompt />}
+            <LoadingMessage />
             <TipLayer />
           </div>
         </ToolboxContext.Provider>

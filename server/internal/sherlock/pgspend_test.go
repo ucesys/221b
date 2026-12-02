@@ -99,9 +99,9 @@ func TestTheLedgerOverTheDatabase(t *testing.T) {
 	}
 }
 
-// The sums a ConfigMap held are carried over once, and a backup put back
-// replaces this month's: both read back as they were, and what is spent
-// after counts on top.
+// The sums a ledger's document holds are carried over when it is put back,
+// and a backup put back replaces this month's: both read back as they
+// were, and what is spent after counts on top.
 func TestTheSpendCarriedOver(t *testing.T) {
 	d := dbtest.Open(t)
 	ctx := context.Background()
@@ -119,8 +119,13 @@ func TestTheSpendCarriedOver(t *testing.T) {
 	if _, _, err := pg.LoadKey(ctx, SpendKey); !errors.Is(err, kv.ErrNotFound) {
 		t.Fatalf("before anything is spent: %v", err)
 	}
-	if copied, err := pg.Import(ctx, old, "configmap"); err != nil || !copied {
-		t.Fatalf("copying: %v %v", copied, err)
+	// Put back as a backup puts the document back.
+	doc, _, err := old.LoadKey(ctx, SpendKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pg.SaveKey(ctx, SpendKey, doc, ""); err != nil {
+		t.Fatal(err)
 	}
 	l := NewLedger(nil, clock, nil)
 	l.UseRows(pg)
@@ -135,10 +140,6 @@ func TestTheSpendCarriedOver(t *testing.T) {
 	}
 	if got, want := asJSON(l.Now(ctx)), asJSON(was.Now(ctx)); got != want || l.Now(ctx).MonthUSD != 4.75 {
 		t.Fatalf("spent after\n%s\nthe ConfigMap's\n%s", got, want)
-	}
-	// Once: the ConfigMap's sums are not counted again at the next start.
-	if copied, err := pg.Import(ctx, old, "configmap"); err != nil || copied {
-		t.Fatalf("copying again: %v %v", copied, err)
 	}
 	// A backup holds the document; put back, it replaces the ledger here.
 	backup, _, err := pg.LoadKey(ctx, SpendKey)

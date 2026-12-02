@@ -16,10 +16,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
 	listersv1 "k8s.io/client-go/listers/core/v1"
-	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
-
-	"github.com/ucesys/221b/server/internal/version"
 )
 
 // Labels and key of the session Secrets.
@@ -41,9 +38,11 @@ const (
 // ago, is read from the API server. It needs get, list, watch, create,
 // update and delete on Secrets in that namespace.
 //
-// With a database the sessions are rows of auth_sessions (DB-66) and this
-// store is not run: it is then only what reads the Secrets for the
-// one-time copy (All) and empties them after it (Empty).
+// The console keeps the sessions as rows of auth_sessions (DB-66) and
+// runs no such store: this one is a release before 0.13's, kept as the
+// second shared store package auth's tests run their sessions over. A
+// start reads a release's session Secrets of before only to refuse to
+// start beside one the database holds no copy of (DB-100).
 type SessionStore struct {
 	secrets   corev1client.SecretInterface
 	namespace string
@@ -58,22 +57,9 @@ type SessionStore struct {
 	missed map[string]time.Time
 }
 
-// NewSessionStore makes the store in the namespace with the name prefix
-// (the chart's full name) and labels every Secret carries.
-func NewSessionStore(cfg *rest.Config, namespace, prefix string, labels map[string]string) (*SessionStore, error) {
-	c := rest.CopyConfig(cfg)
-	c.ContentType, c.AcceptContentTypes = "application/json", "application/json"
-	if c.UserAgent == "" {
-		c.UserAgent = "221b/" + version.Version
-	}
-	cs, err := kubernetes.NewForConfig(c)
-	if err != nil {
-		return nil, fmt.Errorf("creating the client for the session Secrets: %w", err)
-	}
-	return NewSessionStoreFor(cs, namespace, prefix, labels), nil
-}
-
-// NewSessionStoreFor makes the store over a client, for tests.
+// NewSessionStoreFor makes the store over a client, for tests, in the
+// namespace with the name prefix (the chart's full name) and labels every
+// Secret carries.
 func NewSessionStoreFor(cs kubernetes.Interface, namespace, prefix string, labels map[string]string) *SessionStore {
 	all := map[string]string{"app.kubernetes.io/component": sessionComponent}
 	for k, v := range labels {
@@ -263,116 +249,4 @@ func (s *SessionStore) List(context.Context) (map[string][]byte, error) {
 		}
 	}
 	return out, nil
-}
-
-// All reads every session Secret from the API server, not from the cache,
-// which need not be running, and returns the records by key: what the
-// one-time copy into the database reads (DB-66). A Secret that holds no
-// record, one emptied after the copy, is not among them.
-func (s *SessionStore) All(ctx context.Context) (map[string][]byte, error) {
-	out := map[string][]byte{}
-	head := s.prefix + "-session-"
-	opts := metav1.ListOptions{LabelSelector: "app.kubernetes.io/component=" + sessionComponent, Limit: 500}
-	for {
-		list, err := s.secrets.List(ctx, opts)
-		if err != nil {
-			return nil, away(fmt.Errorf("listing the session Secrets: %w", err))
-		}
-		for _, sec := range list.Items {
-			key, ok := strings.CutPrefix(sec.Name, head)
-			if !ok {
-				continue
-			}
-			if b, ok := sec.Data[sessionKey]; ok {
-				out[key] = b
-			}
-		}
-		if list.Continue == "" {
-			return out, nil
-		}
-		opts.Continue = list.Continue
-	}
-}
-
-// Empty takes the record out of a session's Secret and leaves the Secret,
-// with no keys: the session is a row of the database from then on, and
-// the console deletes no Secret because a record set moved (DB-61). An
-// emptied Secret is no session to any console: one from before the move
-// reads it as a session that ended. It reports whether it emptied one; a
-// Secret already empty, or gone, is not an error.
-func (s *SessionStore) Empty(ctx context.Context, key string) (bool, error) {
-	name := s.name(key)
-	for range 3 {
-		cur, err := s.secrets.Get(ctx, name, metav1.GetOptions{})
-		if apierrors.IsNotFound(err) {
-			return false, nil
-		}
-		if err != nil {
-			return false, away(fmt.Errorf("reading the session Secret: %w", err))
-		}
-		if _, ok := cur.Data[sessionKey]; !ok {
-			return false, nil
-		}
-		// Over the version read: a console from before the move may be
-		// writing the session's last activity.
-		cur.Data = map[string][]byte{}
-		_, err = s.secrets.Update(ctx, cur, metav1.UpdateOptions{})
-		if apierrors.IsConflict(err) {
-			continue
-		}
-		if apierrors.IsNotFound(err) {
-			return false, nil
-		}
-		if err != nil {
-			return false, away(fmt.Errorf("emptying the session Secret: %w", err))
-		}
-		return true, nil
-	}
-	return false, fmt.Errorf("emptying the session Secret: it kept changing")
-}
-
-// DeleteEmpty deletes this release's session Secrets that hold no data:
-// what the move left of the sessions copied into the database (DB-66),
-// once the copy is recorded, which the caller checks. It is the one case
-// of a Secret deleted because a record set moved (DB-61). A Secret is
-// taken by its labels, app.kubernetes.io/component=session and the
-// release's app.kubernetes.io/instance, and its name; one with data (a
-// session a console from before the move started since) is left until it
-// expires and is emptied, and one written between the list and the delete
-// is left (the delete is held to the version listed). With no instance
-// label given nothing is deleted. It says how many it deleted.
-func (s *SessionStore) DeleteEmpty(ctx context.Context) (int, error) {
-	instance := s.labels["app.kubernetes.io/instance"]
-	if instance == "" {
-		return 0, nil
-	}
-	head := s.prefix + "-session-"
-	opts := metav1.ListOptions{LabelSelector: "app.kubernetes.io/component=" + sessionComponent + ",app.kubernetes.io/instance=" + instance, Limit: 500}
-	n := 0
-	for {
-		list, err := s.secrets.List(ctx, opts)
-		if err != nil {
-			return n, away(fmt.Errorf("listing the session Secrets: %w", err))
-		}
-		for _, sec := range list.Items {
-			if !strings.HasPrefix(sec.Name, head) || len(sec.Data) > 0 || len(sec.StringData) > 0 ||
-				sec.Labels["app.kubernetes.io/component"] != sessionComponent || sec.Labels["app.kubernetes.io/instance"] != instance {
-				continue
-			}
-			uid, version := sec.UID, sec.ResourceVersion
-			err := s.secrets.Delete(ctx, sec.Name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &version}})
-			switch {
-			case err == nil:
-				n++
-			case apierrors.IsNotFound(err), apierrors.IsConflict(err):
-				// Gone already, or written since it was listed: left.
-			default:
-				return n, away(fmt.Errorf("deleting an empty session Secret: %w", err))
-			}
-		}
-		if list.Continue == "" {
-			return n, nil
-		}
-		opts.Continue = list.Continue
-	}
 }

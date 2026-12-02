@@ -2,9 +2,12 @@
 clusterName: ""
 
 localCluster:
-  # What Watson may do in the cluster the console runs in (Phase 6): read
-  # runs reads only and refuses every change; write lets changes run once
-  # someone approves them. Other clusters set this per connection.
+  # What may change the cluster the console runs in (Phase 6): read runs
+  # reads only and refuses every change, Watson's and the console's own
+  # (a Secret's edit, a new Secret, a new namespace: RB-36), so on a
+  # default install nobody edits a Secret here through the console; write
+  # lets changes run once someone approves them, and those edits as the
+  # person's own RBAC allows. Other clusters set this per connection.
   mode: read
   # With sign-in on, a change runs as the person who approved it, so their
   # own RBAC decides, and the console needs nothing more than impersonation.
@@ -58,7 +61,7 @@ allowedHosts: []
 # nodes.
 replicaCount: 1
 # What the replicas do with the clusters (ADR-70). Only the leader reads
-# them: it lists and watches every cluster, reads CPU and memory in use
+# them: it lists and watches every cluster, reads vCPU and memory in use
 # from metrics-server and the kubelets, checks each connection and the
 # deployed roles, and answers every data request. The other replicas sign
 # people in and pass everything else to it, so Kubernetes sees one reader
@@ -71,7 +74,7 @@ replicaCount: 1
 replicas:
   warmStandby: true
 
-# How often every open console is updated: the server reads CPU and memory
+# How often every open console is updated: the server reads vCPU and memory
 # in use from metrics-server, rebuilds the rows that changed and sends every
 # browser the same update at the same moment. Nodes and pods are watched,
 # so the rate adds no load there. This is the starting value; the Settings
@@ -242,11 +245,9 @@ auth:
   # SuperAdmins that are not made in the console. Usernames (the username
   # claim, an email for local accounts) and groups. With LDAP, list the
   # directory's SuperAdmin groups under auth.ldap.roles.superAdmin instead.
-  # The SuperAdmins named in these values (here, in the roles' superAdmin
-  # groups and in auth.local.users) are the console's installers, as is the
-  # SuperAdmin the first-run page creates in local mode: a dialog
-  # at sign-in asks them to star 221B on GitHub, until one ticks Never show
-  # this again (Administration > Settings > General turns it on again).
+  # Every SuperAdmin, named here or made in the console, sees a banner
+  # asking to star 221B on GitHub until they tick Never show again, each
+  # for themselves (CU-21).
   admins: []
   adminGroups: []
   # A session ends after this long without activity, and this long after
@@ -360,8 +361,8 @@ agents:
   # easiest from a file:
   #   helm upgrade … --set-file agents.troubleshooter.instructions=troubleshooter.md
   # The agents' providers, models, budgets and versions of instructions are
-  # kept in the database; <release>-ai is where a release before 0.13 kept
-  # them, copied once at the first start with the database.
+  # kept in the database (<release>-ai is where a release before 0.13 kept
+  # them, which 0.13 copied; 0.14.0 upgrades only from 0.13.x).
   sherlock:
     instructions: ""
   troubleshooter:
@@ -396,13 +397,25 @@ secrets:
   # (its connections' credentials and the other secrets), and SuperAdmin,
   # whose definitions both read every Secret (make people SuperViewers to
   # withhold Secrets).
+  # On, it is more than reading for the full Admin (rbac.roles.admin
+  # template full): its role then also holds create, update and delete on
+  # every Secret of its namespaces, TLS and ServiceAccount-token Secrets
+  # and other applications' among them (Helm's rollback deletes its oldest
+  # record, RB-12). Off, the Admin holds nothing on Secrets.
   read: true
   # Let Admins and SuperAdmins see a Secret's values (Phase 10): on the
   # Namespaces tab a Secret's keys gain a Reveal button, which shows one
   # value at a time, read live as the person and written to the audit
   # log; the cache, exports, logs and Sherlock still never hold a value.
-  # Off, Admins and SuperAdmins can still edit a Secret, but blind: they
-  # type new values without seeing the old ones.
+  # The same people then also see one masked value at a time of a
+  # release's Helm values, which Helm keeps in a Secret, and of an
+  # application's (0.14.0): this switch is for both.
+  # Off, Admins and SuperAdmins edit a Secret blind: they type new values
+  # without seeing the old ones. Either way they edit or make a Secret
+  # only on a connection that allows changes: not in the console's own
+  # cluster while localCluster.mode is read (the default), where the
+  # Namespaces tab offers no Edit or New Secret, nor where rbac.enforce
+  # strict refuses changes.
   reveal: false
 
 automation:
@@ -412,8 +425,8 @@ automation:
   # toolbox.ssh.enabled is on too, since it reaches nodes only through
   # their SSH pairings. Its records are kept in the database
   # (<release>-automation and -automation-runs are where a release before
-  # 0.13 kept them, copied once and deleted at the first start, with this
-  # off too: turned on later, they are there).
+  # 0.13 kept them, which 0.13 copied with this off too: turned on later,
+  # they are there).
   enabled: true
   # runIdentities are the service accounts, by name, that Kubernetes scripts
   # and hooks may run as. Each adds impersonate on that name to the console's
@@ -428,7 +441,7 @@ issues:
   # told how it stands until it is resolved. Its API is /api/issues/v1/
   # (docs/issues-api.yaml). Its reports, known issues, services and
   # settings are kept in the database (<release>-issues held them before
-  # 0.13, and is copied once). Since Phase 12's wave
+  # 0.13, which copied them). Since Phase 12's wave
   # 5 a report is a case, and every case (reported, from a finding or an
   # alert, or opened by hand) is kept there: false turns off the report
   # page and the issue API only, and Cases keep working.
@@ -464,7 +477,7 @@ cases:
   # The agents' proposals (Phase 12, ADR-99 to ADR-102): every change an
   # agent wants, asked in a chat or on its own, waits as a durable Watson
   # card in AIOps › Inbox and the cluster's Watson panel, in the database
-  # (<release>-proposals held them before 0.13, and is copied once), until
+  # (<release>-proposals held them before 0.13, which copied them), until
   # people approve or reject it, it expires (24
   # hours, or when its alert resolves), or a newer one replaces it.
   # The roles that may approve proposals, of superAdmin, superViewer,
@@ -481,12 +494,13 @@ cases:
   # --- One flow for findings and cases (Phase 12, wave 6, CF-20, CF-23) ---
   # Every case is a row of the database. A release before 0.13 kept each
   # in a ConfigMap of its own, <release>-case-<n> (labels
-  # app.kubernetes.io/instance=<release> and 221b.io/case=<n>), which the
-  # first start with the database copies and deletes. So the console's
-  # Role still grants list, get and delete on ConfigMaps in its namespace
-  # (DB-72): Kubernetes cannot grant by a name it does not know, and the
-  # console lists only those with its labels. Keep the console in a
-  # namespace of its own.
+  # app.kubernetes.io/instance=<release> and 221b.io/case=<n>), which 0.13
+  # copied and deleted. A start still looks for them, and refuses to start
+  # beside one never copied (DB-100: 0.14.0 upgrades only from 0.13.x), so
+  # the console's Role grants list and get on ConfigMaps in its namespace:
+  # Kubernetes cannot grant by a name it does not know, and the console
+  # lists only those with its labels. It deletes none. Keep the console in
+  # a namespace of its own.
   #
   # The clean start: 0.12.0 changed what a case and a finding are, without
   # a migration. Set token to any new text (the date, say) and the leader
@@ -520,8 +534,8 @@ cases:
   # they open a case by hand or from a finding, change its priority,
   # complete it with an RCA, which goes to Knowledge, and reopen it. The
   # console-wide roles and those who may edit jobs read them. The cases
-  # are kept in the database (<release>-casework, which the chart still
-  # creates empty, held them before 0.13 and is copied once); opening one starts the Troubleshooter when the case analysis
+  # are kept in the database (<release>-casework held them before 0.13,
+  # which copied them); opening one starts the Troubleshooter when the case analysis
   # job is on in Cases › Jobs. Nothing to set here.
 
 jobs:
@@ -550,9 +564,11 @@ jobs:
 #   external  one you run: a managed service, your own Patroni or
 #             CloudNativePG cluster, a central database platform.
 # There is no mode without a database: none, which kept the records in
-# ConfigMaps, was removed in 0.13.0 and is refused. A release that had no
-# database (0.12, or none) gets the bundled one at its upgrade, and the
-# first start copies its ConfigMaps and Secrets in (docs/upgrading.md).
+# ConfigMaps, was removed in 0.13.0 and is refused. A release before 0.13
+# upgrades to 0.13.2 first, whose first start copies its ConfigMaps and
+# Secrets in, and then to this release: an upgrade straight from 0.12 is
+# refused, by the chart where it can see the cluster and by the console at
+# its start (DB-100, docs/upgrading.md).
 # Moving between bundled and external later is a migration (a backup export
 # restored into the new one), so the chart refuses to flip the mode of an
 # installed release unless allowModeChange says the data was moved.
@@ -588,7 +604,17 @@ database:
       digest: ""
       pullPolicy: ""
     storage:
+      # The data volume's size at install. It cannot change later (a
+      # StatefulSet's claim template is fixed, and the chart refuses an
+      # upgrade that changes it): to give the database more room, expand
+      # its claims (Storage › Expand, or kubectl patch pvc).
       size: 10Gi
+      # The size the 80 % warning of Administration › AI › Knowledge
+      # measures the database against (KN-58). Empty: the capacity the
+      # cluster reports for the first member's claim at each install and
+      # upgrade (after an expansion, the next helm upgrade takes it up),
+      # else size. Set it when that is not the volume's real size.
+      volumeSize: ""
       # Empty uses the cluster's default class.
       storageClass: ""
     resources:
@@ -668,11 +694,12 @@ database:
     # The read-write endpoint: for CloudNativePG the cluster's -rw Service,
     # for Patroni the primary's Service or a load balancer that follows it.
     host: ""
-    # The size of the volume the database's data is on, a quantity such as
-    # 100Gi, when it is known: Administration › AI › Knowledge warns when
+    # The size of the volume the database's data is on, a quantity with a
+    # unit such as 100Gi or 500G (a bare number would be bytes, and 100GB
+    # is refused), when it is known: Administration › AI › Knowledge warns when
     # the database holds 80 % of it (the knowledge index has no cap of its
-    # own, KN-58). Empty: no warning. The bundled database's is its
-    # storage.size.
+    # own, KN-58). Empty: no warning. The bundled database's is
+    # database.bundled.storage.volumeSize, or its claim's capacity.
     volumeSize: ""
     port: 5432
     # Made beforehand, owned by the user below; the console makes its
@@ -722,8 +749,13 @@ database:
     # Most connections all the console's replicas open between them.
     maxConnections: 20
     # A direct address for the listener and the locks when host is a pooler
-    # in transaction mode (PgBouncer), which keeps neither.
+    # in transaction mode (PgBouncer), which keeps neither; and its port,
+    # where the server listens on another than the pooler (PgBouncer on
+    # 6432 before PostgreSQL on 5432; 0 is port). With listenerHost set,
+    # the console prepares no named statement through the pooler, so any
+    # PgBouncer version in transaction mode works.
     listenerHost: ""
+    listenerPort: 0
     # The database's addresses, for the network policy. Empty allows any
     # address on the port.
     egressCIDRs: []
@@ -763,7 +795,7 @@ knowledge:
   # Knowledge (Confluence spaces, git repositories of runbooks, uploaded
   # documents, and what the console knows), and the wiki it keeps in a git
   # repository or an S3 bucket. Its records are in the database
-  # (<release>-knowledge held them before 0.13, and is copied once), every
+  # (<release>-knowledge held them before 0.13, which copied them), every
   # credential in the Secret <release>-knowledge. A live source (Administration › AI › Knowledge,
   # mode Live) is never copied: its pages are fetched when an agent
   # troubleshoots, so its hosts must be reachable too (egressCIDRs below).
@@ -794,8 +826,8 @@ knowledge:
   # bucket, the wiki is kept in the console's database (DB-96), 256 MiB at
   # most (pages, excerpts and the changes waiting for review together); a
   # write past that is refused whole. The temporary ConfigMap store of
-  # before (<release>-wiki, CF-57) is copied in once and deleted, and
-  # knowledge.configMapStore is gone.
+  # before (<release>-wiki, CF-57) is not copied: a start refuses beside
+  # one 0.13 never copied (DB-100), and knowledge.configMapStore is gone.
 
 # --- Helm repositories (Phase 12, wave 5, ADR-123 to ADR-125) ---
 helmRepositories:
@@ -940,6 +972,9 @@ rbac:
   # two consoles they outlive either one:
   #   helm install 221b-roles <chart> --set rbac.shared=only
   #   helm install console-a <chart> --set rbac.shared=none ...
+  # Upgrade the release that installs them last: a console of an earlier
+  # release with rbac.enforce strict refuses every change while the roles
+  # allow more than its own (docs/upgrading.md).
   shared: auto
   # Creates the console's own ClusterRole and Role, and the four roles for
   # people (Viewer, SuperViewer, Admin, SuperAdmin; ClusterRoles named
@@ -960,16 +995,18 @@ rbac:
   # secrets.read is on. With sign-in it may impersonate any user name
   # (Kubernetes cannot narrow that by rule, so the server alone decides
   # which name it sends; guard its token), only the groups listed in auth,
-  # and create access reviews. A Role on the ConfigMaps of before 0.13
-  # (read once for the copy into the database, then deleted: DB-72), the
-  # temporary wiki store's ConfigMap and its Secrets. It has no right on roles or
+  # and create access reviews. A Role in its own namespace: get and list
+  # on the ConfigMaps (those of before 0.13 are looked for at every
+  # start, DB-100), and no other right on them, and its Secrets. It has no right on roles or
   # bindings, and no other writes, except Watson's with sign-in off and
   # localCluster.mode write (see localCluster.writeClusterRole).
   create: true
   # Which definition of the two roles that can change things is installed.
   # full: Admin may do the namespaced changes Watson supports and forward
   # ports (the Toolbox), and with admin.exec open shells and start debug
-  # pods, whose shell is an exec; SuperAdmin may do everything. readOnly: the role exists, with no write verb, so
+  # pods, whose shell is an exec; with secrets.read it also creates,
+  # updates and deletes every Secret of its namespaces; SuperAdmin may do
+  # everything. readOnly: the role exists, with no write verb, so
   # nobody can change anything through the console; the read-only
   # SuperAdmin lists and watches everything and gets everything except
   # the subresources that run a command or proxy to one (pods/exec,
@@ -1059,7 +1096,11 @@ networkPolicy:
   # nodes on toolbox.ssh.port. List the nodes' CIDRs to allow nothing
   # else; empty allows any address on that port. Hosts outside Kubernetes
   # (Automation's "Add host", docs/automation.md) are reached the same
-  # way: their addresses must be inside these CIDRs too.
+  # way: their addresses must be inside these CIDRs too. The console is
+  # given the list (SSH_NODE_CIDRS): an SSH connection to an address
+  # outside it that fails says "192.168.1.32 is outside
+  # networkPolicy.nodeCIDRs: add 192.168.1.32/32 to it, or the node's
+  # subnet", and the node's or host's details on the Nodes tab say so.
   nodeCIDRs: []
   # The SSH ports of hosts outside Kubernetes whose sshd does not listen
   # on toolbox.ssh.port, allowed to the same addresses.

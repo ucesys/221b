@@ -84,9 +84,10 @@ const backup: api.Job = {
   nextText: 'Paused',
   running: false,
   spentToday: 0,
-  external: { ready: true, on: false, detail: 's3://backups/221b/', lastAt: '2026-11-05T02:00:00Z', last: '18234 bytes, kept 14', lastOk: true },
+  external: { ready: true, on: false, detail: 's3://backups/221b/', spec: { kind: 'daily', at: '03:00', timeZone: 'UTC' }, lastAt: '2026-11-05T02:00:00Z', last: '18234 bytes, kept 14', lastOk: true },
   where: 'Administration › Backup',
   link: '#/admin/backup',
+  setsSchedule: true,
 }
 
 const view = (mayEdit = true): api.JobsView => ({
@@ -140,7 +141,7 @@ describe('AIOps › Jobs', () => {
     expect(b.textContent).toContain('When an alert fires, warning and above')
     expect(b.textContent).toContain('Never')
     expect(within(b).getByTestId('job-state').textContent).toBe('Paused')
-    expect(c.textContent).toContain('Set in Administration › Backup · s3://backups/221b/')
+    expect(c.textContent).toContain('Its bucket set in Administration › Backup · s3://backups/221b/')
     expect(within(c).queryByTestId('job-agent')).toBeNull()
     expect(c.textContent).toContain('18234 bytes, kept 14')
     expect(c.textContent).toContain('None')
@@ -203,6 +204,18 @@ describe('AIOps › Jobs', () => {
     expect(screen.queryByTestId('job-rebuild-now')).toBeNull()
   })
 
+  it('says in its dialog why a Rebuild now was refused (web-components#10)', async () => {
+    const v = view()
+    vi.mocked(api.fetchJobs).mockResolvedValue({ ...v, jobs: v.jobs.map((j) => (j.id === 'nightly-audit' ? { ...j, rebuild: true } : j)) })
+    vi.mocked(api.rebuildJobNow).mockRejectedValue(new Error('The Wiki sync runs on the Mycroft, which is off: turn it on in Administration › AI › Agents.'))
+    render(<JobsTab route={route('nightly-audit')} />)
+    await screen.findByTestId('job-panel')
+    fireEvent.click(within(screen.getByTestId('job-actions')).getByTestId('job-rebuild-now'))
+    fireEvent.click(screen.getByTestId('confirm-ok'))
+    const dialog = screen.getByTestId('job-rebuild-text').closest('[role="alertdialog"]') as HTMLElement
+    await waitFor(() => expect(within(dialog).getByRole('alert').textContent).toContain('which is off'))
+  })
+
   it('says in the header whether the job runs and when, keeps its actions in the footer, and its tabs apart from them', async () => {
     render(<JobsTab route={route('nightly-audit')} />)
     const drawer = await screen.findByTestId('job-drawer')
@@ -219,10 +232,54 @@ describe('AIOps › Jobs', () => {
   it('shows the backup to S3 as set elsewhere, with Run now and Resume', async () => {
     render(<JobsTab route={route('backup-s3')} />)
     const panel = await screen.findByTestId('job-panel')
-    expect(within(panel).getByTestId('job-external').textContent).toContain('Administration › Backup')
+    expect(within(panel).getByTestId('job-external').textContent).toContain('Its bucket, credentials, retention and encryption are set in Administration › Backup; here it runs now, pauses and takes its schedule.')
     expect(within(panel).queryByTestId('job-form')).toBeNull()
     expect(screen.getByTestId('job-toggle').textContent).toBe('Resume')
     expect(screen.getByTestId('job-run-now')).toBeTruthy()
+  })
+
+  // --- owner-2: the backups' schedule is set in their job's drawer, by a SuperAdmin ---
+  it('sets the backups’ schedule from the Backup to S3 job’s drawer, a SuperAdmin only', async () => {
+    vi.mocked(api.updateJob).mockImplementation(async (_id, c) => ({
+      ...backup,
+      when: c.when!,
+      whenText: 'Every day at 02:30, America/Los_Angeles',
+      external: { ...backup.external!, spec: c.when!.schedule, when: 'Every day at 02:30, America/Los_Angeles' },
+    }))
+    render(<JobsTab route={route('backup-s3')} />)
+    const box = await screen.findByTestId('job-backup-schedule')
+    expect((within(box).getByTestId('job-backup-sched-at') as HTMLInputElement).value).toBe('03:00')
+    expect((within(box).getByTestId('job-backup-sched-save') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.change(within(box).getByTestId('job-backup-sched-at'), { target: { value: '02:30' } })
+    fireEvent.change(within(box).getByTestId('job-backup-sched-tz'), { target: { value: 'America/Los_Angeles' } })
+    await waitFor(() => expect(api.describeJobSchedule).toHaveBeenLastCalledWith({ kind: 'daily', at: '02:30', timeZone: 'America/Los_Angeles' }, 'backup-s3'))
+    expect(box.textContent).toContain('Not saved yet.')
+    fireEvent.click(within(box).getByTestId('job-backup-sched-save'))
+    await waitFor(() => expect(api.updateJob).toHaveBeenCalledWith('backup-s3', { when: { schedule: { kind: 'daily', at: '02:30', timeZone: 'America/Los_Angeles' } } }))
+    await waitFor(() => expect(screen.getByTestId('job-external-when').textContent).toBe('Every day at 02:30, America/Los_Angeles'))
+    expect(screen.getByTestId('job-backup-schedule').textContent).toContain('No changes.')
+    cleanup()
+    // A job editor who is not a SuperAdmin runs it and reads the schedule; its Pause is off, and says why (owner-33).
+    vi.mocked(api.fetchJobs).mockResolvedValue({ ...view(), admin: false })
+    render(<JobsTab route={route('backup-s3')} />)
+    const read = await screen.findByTestId('job-backup-schedule')
+    expect((within(read).getByTestId('job-backup-sched-at') as HTMLInputElement).disabled).toBe(true)
+    expect(within(read).queryByTestId('job-backup-sched-save')).toBeNull()
+    expect(within(read).getByTestId('job-backup-sched-readonly').textContent).toBe('Only a SuperAdmin sets the backups’ schedule.')
+    expect((screen.getByTestId('job-toggle') as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByTestId('job-toggle-why').textContent).toBe('Only a SuperAdmin pauses and resumes it.')
+    expect((screen.getByTestId('job-run-now') as HTMLButtonElement).disabled).toBe(false)
+    cleanup()
+    // Their other jobs' is on.
+    render(<JobsTab route={route('nightly-audit')} />)
+    expect(((await screen.findByTestId('job-toggle')) as HTMLButtonElement).disabled).toBe(false)
+    expect(screen.queryByTestId('job-toggle-why')).toBeNull()
+    cleanup()
+    // Not set up yet: no schedule to set, and the way there.
+    vi.mocked(api.fetchJobs).mockResolvedValue({ ...view(), jobs: [{ ...backup, external: { ready: false, on: false, when: 'Not set up: save a bucket in Administration › Backup' } }] })
+    render(<JobsTab route={route('backup-s3')} />)
+    expect((await screen.findByTestId('job-external-when')).textContent).toBe('Not set up: save a bucket in Administration › Backup')
+    expect(screen.queryByTestId('job-backup-schedule')).toBeNull()
   })
 
   it('lets someone who may not edit read, not change', async () => {
@@ -286,6 +343,20 @@ describe('AIOps › Jobs', () => {
     fireEvent.click(await screen.findByTestId('job-history-row'))
     expect((await screen.findByTestId('run-report')).textContent).toContain('All fine.')
     expect(screen.getByTestId('run-cost').textContent).toBe('$0.42')
+  })
+
+  it('lists every run kept of a job, 50 a page, read in the server’s pages (owner-31)', async () => {
+    const all = Array.from({ length: 620 }, (_, i): api.RunBrief => ({ ...audit.last!, id: `run-${i}` }))
+    vi.mocked(api.fetchJobRuns).mockImplementation((_id, limit = 20, offset = 0) => Promise.resolve({ runs: all.slice(offset, offset + limit), total: all.length }))
+    render(<JobsTab route={route('nightly-audit')} />)
+    fireEvent.click(await screen.findByTestId('job-tab-history'))
+    expect(await screen.findAllByTestId('job-history-row')).toHaveLength(50)
+    expect(vi.mocked(api.fetchJobRuns).mock.calls).toEqual([
+      ['nightly-audit', 500, 0],
+      ['nightly-audit', 500, 500],
+    ])
+    fireEvent.click(screen.getByTestId('pager-last'))
+    expect(screen.getAllByTestId('job-history-row')).toHaveLength(20)
   })
 })
 
@@ -365,6 +436,66 @@ describe("a job's schedule beside the browser's time (R2-16)", () => {
 })
 
 // --- A job whose agent is off (JB-25, the owner, November 23) ---
+describe('AIOps › Jobs: a job whose start is a SuperAdmin’s (owner-44)', () => {
+  const facts: api.Job = {
+    ...audit,
+    id: 'node-facts',
+    kind: 'node-facts',
+    when: { schedule: { kind: 'daily', at: '04:00', timeZone: 'UTC' } },
+    budget: {},
+    minPriority: 3,
+    on: false,
+    label: 'Node facts',
+    agent: undefined,
+    agentName: undefined,
+    builtinTask: undefined,
+    superAdmin: true,
+    noAI: true,
+    last: undefined,
+    spentToday: 0,
+  }
+  const show = async (job: api.Job, admin: boolean) => {
+    vi.mocked(api.fetchJobs).mockResolvedValue({ ...view(), jobs: [job], admin })
+    vi.mocked(api.describeJobSchedule).mockResolvedValue({ description: 'Every day at 04:00, UTC', next: [] })
+    render(<JobsTab route={route(job.id)} />)
+    return screen.findByTestId('job-panel')
+  }
+  const disabled = (id: string) => (screen.getByTestId(id) as HTMLButtonElement | HTMLInputElement).disabled
+  const starts = ['job-scheduled', 'job-all-clusters', 'job-some-clusters', 'job-skip', 'job-catch-up']
+  beforeAll(() => {
+    Element.prototype.scrollTo = () => {}
+  })
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+  })
+
+  it('lets a job editor pause it and name it, not turn it on, run it or set when and on what it runs', async () => {
+    await show(facts, false)
+    for (const id of ['job-toggle', 'job-run-now', ...starts]) expect(disabled(id), id).toBe(true)
+    expect(screen.getByTestId('job-toggle').textContent).toBe('Turn on')
+    expect(screen.getByTestId('job-start-why').textContent).toBe('Only a SuperAdmin turns it on or runs it; you may pause it.')
+    expect(screen.getByTestId('job-set-why').textContent).toBe('Only a SuperAdmin sets when Node facts runs and on which clusters.')
+    expect(disabled('job-name')).toBe(false)
+    cleanup()
+    vi.mocked(api.updateJob).mockResolvedValue({ ...facts, on: false })
+    await show({ ...facts, on: true }, false)
+    expect(disabled('job-run-now')).toBe(true)
+    expect(disabled('job-toggle')).toBe(false)
+    fireEvent.click(screen.getByTestId('job-toggle'))
+    await waitFor(() => expect(vi.mocked(api.updateJob)).toHaveBeenCalledWith('node-facts', { on: false }))
+    await waitFor(() => expect(disabled('job-toggle')).toBe(true))
+  })
+
+  it('lets a SuperAdmin turn it on, run it and set it, with no budget, priority or instructions, as it has no agent', async () => {
+    const panel = await show(facts, true)
+    for (const id of ['job-toggle', 'job-run-now', ...starts]) expect(disabled(id), id).toBe(false)
+    for (const id of ['job-start-why', 'job-set-why', 'job-runUSD', 'job-dayUSD', 'job-min-priority-field', 'job-task']) expect(screen.queryByTestId(id), id).toBeNull()
+    expect(panel.textContent).not.toContain('instructions of its own')
+    expect(panel.textContent).not.toContain('A job stops when either is spent')
+  })
+})
+
 describe('AIOps › Jobs: a job whose agent is off, and a failed last run', () => {
   const digest: api.Job = {
     ...audit,
@@ -391,6 +522,17 @@ describe('AIOps › Jobs: a job whose agent is off, and a failed last run', () =
   afterEach(() => {
     cleanup()
     vi.clearAllMocks()
+  })
+
+  it('says on the row and in the drawer what a job that runs without its agent still does (jobs#1, jobs#2)', async () => {
+    const wiki: api.Job = { ...digest, id: 'wiki-sync', label: 'Wiki sync', agent: 'mycroft', agentName: 'Mycroft', on: true, agentOff: undefined, agentNote: 'the Mycroft is off. Its runs still read the source.' }
+    vi.mocked(api.fetchJobs).mockResolvedValue({ ...view(), jobs: [failed, digest, wiki] })
+    render(<JobsTab route={route('wiki-sync')} onToast={vi.fn()} />)
+    const note = await screen.findByTestId('job-agent-note')
+    expect(note.textContent).toBe('The Mycroft is off. Its runs still read the source.')
+    const drawer = await screen.findByTestId('job-drawer')
+    expect(within(drawer).getByTestId('job-agent-note-callout').textContent).toContain('Its runs still read the source.')
+    expect(within(drawer).queryByTestId('job-agent-off-callout')).toBeNull()
   })
 
   it('shows Run now’s refusal in the drawer, and no “started”', async () => {
@@ -423,6 +565,19 @@ describe('AIOps › Jobs: a job whose agent is off, and a failed last run', () =
     await waitFor(() => expect(toast).toHaveBeenCalledWith('Daily digest resumed. The Summarizer is off: its runs fail until it is turned on in Administration › AI › Agents.'))
     // On, it cannot run: the state says so.
     expect(within(row).getByTestId('job-state').textContent).toBe('On, cannot run')
+  })
+
+  it('offers the link to turn the agent on to a SuperAdmin alone (web-components-cut-10)', async () => {
+    // A SuperViewer sees the jobs, may edit none, and may not open Administration › AI.
+    vi.mocked(api.fetchJobs).mockResolvedValue({ ...view(false), jobs: [failed, digest] })
+    render(<JobsTab route={route('daily-digest')} />)
+    const rows = await screen.findAllByTestId('job-row')
+    const off = within(rows.find((r) => r.dataset.job === 'daily-digest')!).getByTestId('job-agent-off')
+    expect(off.textContent).toBe('The Summarizer is off: a SuperAdmin turns it on in Administration › AI › Agents')
+    expect(within(off).queryByRole('link')).toBeNull()
+    const callout = await screen.findByTestId('job-agent-off-callout')
+    expect(callout.textContent).toContain('until a SuperAdmin turns it on in Administration › AI › Agents › Summarizer.')
+    expect(within(callout).queryByRole('link')).toBeNull()
   })
 
   it('shows a failed last run’s reason on the row and in the drawer, linked to the run', async () => {

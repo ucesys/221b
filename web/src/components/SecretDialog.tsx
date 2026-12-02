@@ -3,9 +3,11 @@ import { createPortal } from 'react-dom'
 import { createSecret } from '../api/secrets'
 import { trapTab } from '../lib/focus'
 import { layer } from '../lib/layer'
+import { useWatsonApi } from './Watson'
 
-/** Makes a Secret in a namespace (SE-05): a name, a type and its keys, written as the person. */
-export function SecretDialog({ namespace, reveal, onClose, onDone }: { namespace: string; reveal: boolean; onClose: () => void; onDone: (name: string) => void }) {
+/** Asks Watson for a Secret in a namespace (SE-05, owner-45): a name, a type and its keys. It is made once its card is approved. */
+export function SecretDialog({ namespace, reveal, onClose }: { namespace: string; reveal: boolean; onClose: () => void; onDone?: (name: string) => void }) {
+  const watson = useWatsonApi()
   const [name, setName] = useState('')
   const [type, setType] = useState('Opaque')
   const [rows, setRows] = useState<{ key: string; value: string }[]>([{ key: '', value: '' }])
@@ -30,9 +32,12 @@ export function SecretDialog({ namespace, reveal, onClose, onDone }: { namespace
     setBusy(true)
     setError('')
     createSecret(namespace, { name: name.trim(), type: type.trim() || 'Opaque', set })
-      .then(() => {
+      .then((it) => {
+        // Watson has the values: they leave the page.
+        setRows([{ key: '', value: '' }])
         setBusy(false)
-        onDone(name.trim())
+        onClose()
+        watson.asked?.(it)
       })
       .catch((e: unknown) => {
         setBusy(false)
@@ -119,14 +124,15 @@ export function SecretDialog({ namespace, reveal, onClose, onDone }: { namespace
           </p>
         )}
         <p className="rk-hint" style={{ margin: 0 }}>
-          Written as you: Kubernetes decides whether you may create a Secret in {namespace}. The console keeps no copy of the values.
+          This asks Watson. The card there names the keys, never their values, and shows a server dry run. The Secret is created once someone approves the card, as that person, and Kubernetes decides. Until then the values wait in the
+          server’s memory alone; when the card expires they are gone and must be entered again.
         </p>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
           <button className="rk-btn" onClick={onClose} disabled={busy}>
             Cancel
           </button>
           <button className="rk-btn" data-on="true" onClick={submit} disabled={busy || !name.trim()} aria-busy={busy} data-testid="secret-create">
-            {busy ? 'Creating…' : 'Create'}
+            {busy ? 'Sending…' : 'Send to Watson'}
           </button>
         </div>
       </div>

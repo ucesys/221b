@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { fetchTestRun, stopTest, type CaseExpect, type CaseResult, type CaseState, type RunState, type TestRun } from '../../api/ai'
+import { Loading } from '../Loading'
 import { usd } from '../../api/sherlock'
 import { useShowCosts } from '../../lib/costs'
 import { trapTab } from '../../lib/focus'
@@ -170,7 +171,7 @@ export function TestDialog({ agentId, agentName, draftRev, onClose, onEnded }: P
           }
           trapTab(e)
         }}
-        style={{ position: 'relative', width: 'min(1100px, 96vw)', maxHeight: '90vh', padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 10, boxShadow: 'var(--shadow)', minHeight: 0, overflowWrap: 'anywhere' }}
+        style={{ position: 'relative', width: 'min(1100px, 96vw)', height: '90vh', padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 10, boxShadow: 'var(--shadow)', minHeight: 0, overflowWrap: 'anywhere' }}
       >
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
           <h2 id="test-dialog-title" style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>
@@ -197,7 +198,7 @@ export function TestDialog({ agentId, agentName, draftRev, onClose, onEnded }: P
           </button>
         </div>
         <p className="rk-fhint" style={{ margin: 0, fontSize: 12.5 }} aria-live="polite" data-testid="test-dialog-progress">
-          {run ? `${progressText(run)}${costs ? ` · ${usd(run.costUSD)} of about ${usd(run.estimate)}` : ''} · started ${fmtTs(run.at)}${run.by ? ` by ${run.by}` : ''}` : error ? '' : 'Reading the test run…'}
+          {run ? `${progressText(run)}${costs ? ` · ${usd(run.costUSD)} of about ${usd(run.estimate)}` : ''} · started ${fmtTs(run.at)}${run.by ? ` by ${run.by}` : ''}` : error ? '' : <Loading>Reading the test run…</Loading>}
         </p>
         {run && running && <span className="rk-fhint">Closing this does not stop the tests; the drawer shows their progress.</span>}
         {run && run.rev > 0 && draftRev !== undefined && run.rev !== draftRev && (

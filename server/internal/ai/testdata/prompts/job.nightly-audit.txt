@@ -25,8 +25,8 @@ The validation rules: give each finding, as its "check", one of these rule ids o
 - pod.root-user: a container runs as root
 - pod.host-path: a container mounts a host path or the runtime's socket
 - pod.privilege-escalation: a container may gain privileges or adds dangerous capabilities
-- pod.no-limits: a container has no CPU or memory limits
-- pod.no-requests: a container has no CPU or memory requests
+- pod.no-limits: a container has no vCPU or memory limits
+- pod.no-requests: a container has no vCPU or memory requests
 - pod.no-probes: a container has no readiness or liveness probe
 - image.latest-tag: an image uses the latest tag or none
 - psa.level-missing: a namespace has no Pod Security level

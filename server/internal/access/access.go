@@ -166,17 +166,37 @@ func (a *Access) allowed(p Pair) bool {
 // leaves the pair unknown, which denies it: a verdict past its age stops
 // allowing, and the error comes back after the others ran.
 func (a *Access) Prepare(ctx context.Context, pairs []Pair, parallel int) (changed bool, err error) {
+	return a.ask(ctx, pairs, parallel, a.ttl)
+}
+
+// Refresh is Prepare for a page that stays open: it also asks again about
+// the verdicts past half their age, while they still stand, so that they
+// are answered anew before they run out. Those it has to know (unknown,
+// or past their age) are asked first. A review that fails, or is not
+// reached in time, leaves a verdict within its age as it was, to be asked
+// again later, and is no error; one past its age stops allowing, as with
+// Prepare. No verdict stands longer than it did before.
+func (a *Access) Refresh(ctx context.Context, pairs []Pair, parallel int) (changed bool, err error) {
+	return a.ask(ctx, pairs, parallel, a.ttl/2)
+}
+
+// ask asks about the pairs whose verdicts are unknown or as old as after,
+// those it has to know first.
+func (a *Access) ask(ctx context.Context, pairs []Pair, parallel int, after time.Duration) (changed bool, err error) {
 	now := a.now()
 	a.mu.RLock()
 	var ask []Pair
+	needed := map[Pair]bool{}
 	seen := map[Pair]bool{}
 	for _, p := range pairs {
 		if seen[p] {
 			continue
 		}
 		seen[p] = true
-		if v, ok := a.verdicts[p]; !ok || now.Sub(v.at) >= a.ttl {
+		v, ok := a.verdicts[p]
+		if !ok || now.Sub(v.at) >= after {
 			ask = append(ask, p)
+			needed[p] = !ok || now.Sub(v.at) >= a.ttl
 		}
 	}
 	a.mu.RUnlock()
@@ -184,6 +204,9 @@ func (a *Access) Prepare(ctx context.Context, pairs []Pair, parallel int) (chang
 		return false, nil
 	}
 	sort.Slice(ask, func(i, j int) bool {
+		if needed[ask[i]] != needed[ask[j]] {
+			return needed[ask[i]]
+		}
 		if ask[i].Namespace != ask[j].Namespace {
 			return ask[i].Namespace < ask[j].Namespace
 		}
@@ -216,18 +239,29 @@ func (a *Access) Prepare(ctx context.Context, pairs []Pair, parallel int) (chang
 	wg.Wait()
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	// Ages are judged as the answers come: another stream of the person may
+	// have been answered meanwhile.
+	end := a.now()
 	for _, ans := range answers {
+		old, had := a.verdicts[ans.pair]
 		if ans.err != nil {
+			if had && end.Sub(old.at) < a.ttl {
+				// It stands for the rest of its age, and is asked again.
+				continue
+			}
 			if err == nil {
 				err = ans.err
 			}
-			if old, had := a.verdicts[ans.pair]; had {
+			if had {
 				delete(a.verdicts, ans.pair)
 				changed = changed || old.allowed
 			}
 			continue
 		}
-		old, had := a.verdicts[ans.pair]
+		// An answer asked before a newer one came does not replace it.
+		if had && old.at.After(now) {
+			continue
+		}
 		if !had || old.allowed != ans.allowed {
 			changed = true
 		}
@@ -241,12 +275,17 @@ func (a *Access) Prepare(ctx context.Context, pairs []Pair, parallel int) (chang
 }
 
 // Stale reports whether any of the pairs needs asking again.
-func (a *Access) Stale(pairs []Pair) bool {
+func (a *Access) Stale(pairs []Pair) bool { return a.older(pairs, a.ttl) }
+
+// Due reports whether Refresh would ask about any of the pairs.
+func (a *Access) Due(pairs []Pair) bool { return a.older(pairs, a.ttl/2) }
+
+func (a *Access) older(pairs []Pair, age time.Duration) bool {
 	now := a.now()
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	for _, p := range pairs {
-		if v, ok := a.verdicts[p]; !ok || now.Sub(v.at) >= a.ttl {
+		if v, ok := a.verdicts[p]; !ok || now.Sub(v.at) >= age {
 			return true
 		}
 	}

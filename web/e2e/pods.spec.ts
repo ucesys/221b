@@ -1,6 +1,7 @@
 // The Pods tab and the pod details, as P2-03, P2-04 and P2-09 describe them.
 import { readFileSync } from 'node:fs'
 import type { Page } from '@playwright/test'
+import { addNodes, manyName } from './many'
 import { expect, test } from './test'
 import type { PodRow } from '../src/api/types'
 import { allNodesReady, cluster, consoleNode, healthyWorkers, inKind, kubectlYAML, podCrashing, podRows, snapshot, stableYAML } from './cluster'
@@ -294,7 +295,7 @@ test('searches with suggestions, and exports the pods on screen as CSV', async (
   const got = JSON.parse(readFileSync(await json.path(), 'utf8')) as Record<string, unknown>[]
   expect(got.length).toBe(running.length)
   expect(got[0]).toHaveProperty('Pod')
-  expect(got[0]).toHaveProperty('CPU requested (cores)')
+  expect(got[0]).toHaveProperty('vCPU requested')
 })
 
 test('the Columns menu and the Export menu are the same on every table', async ({ page }) => {
@@ -308,7 +309,14 @@ test('the Columns menu and the Export menu are the same on every table', async (
       .click()
     const menu = page.getByRole('group', { name: 'Columns to show' })
     await expect(menu).toBeVisible()
-    await expect(menu.getByText('The first column always shows')).toBeVisible()
+    // The first column has no box: it always shows (owner-14: no text says so).
+    const first = ((await page.locator('.rk-gh').first().getByRole('columnheader').first().locator('button.rk-th').getAttribute('aria-label')) ?? '').replace(/: [^:]*$/, '')
+    expect(first).not.toBe('')
+    await expect(menu.getByRole('checkbox').first()).toBeVisible()
+    await expect(menu.getByRole('checkbox', { name: first, exact: true })).toHaveCount(0)
+    await expect(menu).not.toContainText('The first column always shows')
+    await expect(menu.getByRole('button', { name: 'Select all' })).toBeVisible()
+    await expect(menu.getByRole('button', { name: 'Clear all' })).toBeVisible()
     await expect(menu.getByRole('button', { name: 'Reset to default' })).toBeVisible()
     await page.keyboard.press('Escape')
     await page
@@ -316,6 +324,8 @@ test('the Columns menu and the Export menu are the same on every table', async (
       .first()
       .click()
     const exp = page.getByRole('group', { name: 'Export format' })
+    // The formats alone, with no heading (owner-15).
+    await expect(exp).not.toContainText('The rows and columns on screen')
     await expect(exp.getByRole('button', { name: 'Excel' })).toBeVisible()
     await expect(exp.getByRole('button', { name: 'CSV' })).toBeVisible()
     await expect(exp.getByRole('button', { name: 'JSON' })).toBeVisible()
@@ -339,6 +349,52 @@ test.describe('on a phone', () => {
     const box = await page.getByTestId('pod-panel').boundingBox()
     expect(box!.x + box!.width).toBeLessThanOrEqual(390.5)
   })
+
+  test('the label-and-taint menu spans the window less its gutters (owner-13)', async ({ page }) => {
+    await open(page)
+    await page.getByRole('button', { name: /^Select nodes by label and taint/ }).click()
+    const menu = page.getByRole('group', { name: 'Select nodes by label and taint' })
+    await expect(menu).toBeVisible()
+    const box = (await menu.boundingBox())!
+    const vw = await page.evaluate(() => document.documentElement.clientWidth)
+    expect(Math.abs(box.x - 16)).toBeLessThan(1)
+    expect(Math.abs(box.x + box.width - (vw - 16))).toBeLessThan(1)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
+  })
 })
+
+// check-26: the list beside the table is paged where it is long, and its page stays as a box is ticked.
+for (const width of [1280, 390])
+  test(`the nodes to filter by are paged, and stay where they are as one is ticked, at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 })
+    await addNodes(page, 120)
+    await open(page)
+    const aside = page.getByRole('complementary', { name: 'Pod filters' })
+    const pager = aside.getByRole('navigation', { name: 'Nodes: pages' })
+    await expect(page.getByTestId('node-list').locator('.rk-frow')).toHaveCount(50)
+    await pager.getByTestId('pager-last').click()
+    const range = await pager.getByTestId('pager-range').textContent()
+    const box = page
+      .getByTestId('node-list')
+      .locator('.rk-frow', { hasText: manyName(119) })
+      .getByRole('checkbox')
+    await box.uncheck()
+    await expect(page).toHaveURL(/node=/)
+    await expect(pager.getByTestId('pager-range')).toHaveText(range!)
+    await expect(box).not.toBeChecked()
+    // Select all is for every page, and says so.
+    const all = aside.locator('label', { hasText: 'Select all' }).first()
+    expect(await all.getAttribute('title')).toMatch(/^All 1\d\d, on every page$/)
+    await all.getByRole('checkbox').check()
+    await expect(page).not.toHaveURL(/node=/)
+    await expect(box).toBeChecked()
+    // The pager fits in the list, and the page in the window.
+    const inside = (await aside.boundingBox())!
+    const nav = (await pager.boundingBox())!
+    expect(nav.x).toBeGreaterThanOrEqual(inside.x)
+    const size = (await pager.getByTestId('pager-size').boundingBox())!
+    expect(size.x + size.width).toBeLessThanOrEqual(inside.x + inside.width)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
+  })
 
 export type { PodRow }

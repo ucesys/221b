@@ -1,5 +1,5 @@
 import { useMemo, type ReactNode } from 'react'
-import { useView } from '../api/live'
+import { rowKey, useView } from '../api/live'
 import type { AccessRow, BindingRow, NamespaceRow, RoleRow, SARow } from '../api/types'
 import { BINDING_COLUMNS, bindingTerms, GRANT_COLUMNS, grantTerms, IdentityName, ROLE_COLUMNS, roleTerms, Sev, WHO_COLUMNS, whoTerms, type BindingView, type GrantView, type RoleView, type WhoView } from '../columns/access'
 import { fmtAge, nWord } from '../lib/format'
@@ -9,8 +9,8 @@ import {
   AC_RES,
   AC_VERBS,
   acResource,
-  asArgs,
   canICommand,
+  canIListCommand,
   canText,
   check,
   flagOf,
@@ -35,15 +35,21 @@ import {
   type ReviewItem,
 } from '../lib/rbac'
 import { href, navigate, withParams } from '../lib/router'
+import { noneText, unread, type Reading } from '../lib/loading'
+import { SECOND_PAGE_KEYS } from '../lib/pager'
+import { usePagedGroups } from '../lib/usePager'
 import { useTable } from '../lib/useTable'
 import { DataTable } from './DataTable'
 import { ExportMenu } from './ExportMenu'
 import { CopyIcon, SearchIcon, ShieldIcon, WarnIcon } from './Icons'
+import { Paged, PagedFoot } from './Paged'
 import { RbacPanel } from './RbacPanel'
 import { Select } from './Select'
 import type { TabProps } from './tabs'
 import { objectLink } from '../lib/peek'
 import { copyText } from '../lib/clipboard'
+import { dict } from '../lib/dict'
+import { hiddenText, hides } from '../lib/hidden'
 
 type KindFilter = 'all' | 'users' | 'groups' | 'sas'
 const KIND_OF: Record<KindFilter, string | null> = { all: null, users: 'User', groups: 'Group', sas: 'ServiceAccount' }
@@ -102,10 +108,13 @@ export function AccessTab({ cluster, now, onToast, route }: TabProps) {
 
   return (
     <>
-      <Aside ids={ids} items={items} sel={sel} showSys={showSys} route={route} set={set} loaded={view.loaded} />
-      <section className="rk-pane" aria-label="Access Control" style={{ flex: '999 1 640px', minWidth: 0, padding: '20px 24px 32px', display: 'flex', flexDirection: 'column', gap: 16 }} data-testid="access-main">
+      <Aside ids={ids} items={items} sel={sel} showSys={showSys} route={route} set={set} reading={view} />
+      <section className="rk-pane" aria-label="Access Control" {...unread(view)} style={{ flex: '999 1 640px', minWidth: 0, padding: '20px 24px 32px', display: 'flex', flexDirection: 'column', gap: 16 }} data-testid="access-main">
+        {view.unasked && <Unasked identity={!!selId} />}
         {selId ? (
-          <IdentityPage id={selId} bindings={bindings} roles={roleIdx} items={items} namespaces={namespaces} now={now} route={route} set={set} onToast={onToast} cluster={cluster?.name} />
+          <div className="rk-known" style={{ display: 'contents' }}>
+            <IdentityPage id={selId} bindings={bindings} roles={roleIdx} items={items} namespaces={namespaces} now={now} route={route} set={set} onToast={onToast} cluster={cluster?.name} />
+          </div>
         ) : (
           <Overview
             roles={roles}
@@ -120,12 +129,36 @@ export function AccessTab({ cluster, now, onToast, route }: TabProps) {
             onToast={onToast}
             cluster={cluster?.name}
             clusterName={cluster?.name ?? 'the cluster'}
-            loaded={view.loaded}
+            reading={view}
           />
         )}
       </section>
-      {open && <RbacPanel keyOf={open} roles={roles} bindings={bindings} sas={sas} now={now} onClose={() => set({ open: undefined })} onOpen={(k) => set({ open: k })} onToast={onToast} />}
+      {open && (view.loaded || (view.unasked && view.rows.some((x) => rowKey(x) === open))) && (
+        <RbacPanel keyOf={open} reading={view} roles={roles} bindings={bindings} sas={sas} now={now} onClose={() => set({ open: undefined })} onOpen={(k) => set({ open: k })} onToast={onToast} />
+      )}
     </>
+  )
+}
+
+/**
+ * Why the page holds back while Kubernetes cannot be asked which roles and
+ * bindings the person may see (check-28): an identity's page could leave
+ * some out and read as less access than there is, so it is hidden whole;
+ * the overview shows the rows it has, without their counts.
+ */
+function Unasked({ identity }: { identity: boolean }) {
+  return (
+    <div className="rk-callout" data-tone="warn" role="status" data-testid="access-unasked">
+      <WarnIcon />
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+        <strong style={{ fontSize: 12.5, fontWeight: 600 }}>{identity ? 'This page is hidden for now' : 'Counts are hidden for now'}</strong>
+        <span style={{ fontSize: 12.5, color: 'var(--fg2)' }}>
+          {identity
+            ? 'Kubernetes can’t be asked right now which roles and bindings you may see, so this page could leave some out and show less access than this identity has. 221B keeps asking, and the page comes back by itself when Kubernetes answers.'
+            : 'Kubernetes can’t be asked right now which roles and bindings you may see, so the lists below may leave some out. 221B keeps asking, and the counts come back by themselves when Kubernetes answers.'}
+        </span>
+      </div>
+    </div>
   )
 }
 
@@ -136,9 +169,9 @@ function identityFromKey(key: string): Identity | null {
   return { key, kind: s.kind, name: s.name, namespace: s.namespace, exists: s.kind !== 'ServiceAccount', system: s.name.startsWith('system:'), bindings: [] }
 }
 
-const SEV_RANK: Record<string, number> = { high: 0, medium: 1, low: 2 }
+const SEV_RANK = dict<number>({ high: 0, medium: 1, low: 2 })
 
-function Aside({ ids, items, sel, showSys, route, set, loaded }: { ids: Identity[]; items: ReviewItem[]; sel: string; showSys: boolean; route: TabProps['route']; set: (c: Record<string, string | undefined>) => void; loaded: boolean }) {
+function Aside({ ids, items, sel, showSys, route, set, reading }: { ids: Identity[]; items: ReviewItem[]; sel: string; showSys: boolean; route: TabProps['route']; set: (c: Record<string, string | undefined>) => void; reading: Reading }) {
   const p = route.params
   const query = p.get('q') ?? ''
   const kind = (['all', 'users', 'groups', 'sas'].includes(p.get('kind') ?? '') ? p.get('kind') : 'all') as KindFilter
@@ -157,11 +190,27 @@ function Aside({ ids, items, sel, showSys, route, set, loaded }: { ids: Identity
     return !i.exists ? 1.5 : 9
   }
   const linkTo = (key: string) => withParams(route, { id: key || undefined, scope: undefined, open: undefined })
+  // A page at a time (check-26), which stays as an identity is opened.
+  const groups = GROUPS.map(([k, title]) => ({
+    k,
+    title,
+    rows: shown.filter((i) => i.kind === k).sort((a, b) => rank(a) - rank(b) || (a.namespace ?? '').localeCompare(b.namespace ?? '') || a.name.localeCompare(b.name)),
+  })).filter((g) => g.rows.length > 0)
+  const paged = usePagedGroups(groups, { pageKeys: null, own: true, filters: JSON.stringify([query, kind, showSys]), selected: sel || null, rowKey: (i) => i.key })
   return (
-    <aside className="rk-pane" aria-label="Identities" data-testid="access-aside" style={{ flex: '1 1 320px', maxWidth: '100%', display: 'flex', flexDirection: 'column', background: 'var(--surface)', borderRight: '1px solid var(--line)' }}>
+    <aside
+      className="rk-pane"
+      aria-label="Identities"
+      data-testid="access-aside"
+      {...unread(reading)}
+      style={{ flex: '1 1 320px', maxWidth: '100%', display: 'flex', flexDirection: 'column', background: 'var(--surface)', borderRight: '1px solid var(--line)' }}
+    >
       <div style={{ padding: '14px 16px 12px', display: 'flex', flexDirection: 'column', gap: 10, borderBottom: '1px solid var(--line)' }}>
         <h2 className="rk-h">
-          Identities <span style={{ fontWeight: 500, letterSpacing: 0 }}>{pool.length}</span>
+          Identities{' '}
+          <span className="rk-known" style={{ fontWeight: 500, letterSpacing: 0 }}>
+            {pool.length}
+          </span>
         </h2>
         <label className="rk-field">
           <SearchIcon />
@@ -200,52 +249,53 @@ function Aside({ ids, items, sel, showSys, route, set, loaded }: { ids: Identity
             <ShieldIcon />
             Review and tables
           </span>
-          <span style={{ fontSize: 11.5, color: 'var(--fg3)' }}>{loaded ? reviewText(items) : 'Reading roles and bindings…'}</span>
+          <span style={{ fontSize: 11.5, color: 'var(--fg3)' }}>{noneText(reading, reviewText(items), 'roles and bindings')}</span>
         </a>
-        {GROUPS.map(([k, title]) => {
-          const rows = shown.filter((i) => i.kind === k).sort((a, b) => rank(a) - rank(b) || (a.namespace ?? '').localeCompare(b.namespace ?? '') || a.name.localeCompare(b.name))
-          if (!rows.length) return null
-          return (
-            <div key={k}>
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, padding: '14px 16px 6px', borderTop: '1px solid var(--line)' }}>
-                <h3 className="rk-h">{title}</h3>
-                <span style={{ fontSize: 11, color: 'var(--fg3)' }}>{rows.length}</span>
-              </div>
-              {rows.map((i) => {
-                const f = flagOf(i.key, items)
-                return (
-                  <a
-                    key={i.key}
-                    className="rk-rrow"
-                    href={linkTo(i.key)}
-                    data-sel={sel === i.key}
-                    aria-current={sel === i.key ? 'page' : undefined}
-                    data-identity={i.key}
-                    style={{ display: 'flex', flexDirection: 'column', gap: 3, padding: '9px 16px', borderTop: '1px solid var(--line)', textDecoration: 'none', color: 'inherit' }}
-                  >
-                    <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                      <span className="rk-mono" style={{ fontSize: 12.5, fontWeight: 500, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {i.kind === 'ServiceAccount' && <span style={{ color: 'var(--fg3)', fontWeight: 400 }}>{i.namespace}/</span>}
-                        {i.name}
-                      </span>
-                      <span style={{ flex: '1 1 auto' }} />
-                      {f ? (
-                        <Sev f={f} />
-                      ) : !i.exists ? (
-                        <span className="rk-t" data-tone="warn" title="This ServiceAccount doesn’t exist" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 500 }}>
-                          <span className="rk-dot" />
-                          missing
+        <div>
+          {paged.groups.map(({ group: { k, title, rows: all }, rows }) => {
+            return (
+              <div key={k}>
+                <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, padding: '14px 16px 6px', borderTop: '1px solid var(--line)' }}>
+                  <h3 className="rk-h">{title}</h3>
+                  <span style={{ fontSize: 11, color: 'var(--fg3)' }}>{all.length}</span>
+                </div>
+                {rows.map((i) => {
+                  const f = flagOf(i.key, items)
+                  return (
+                    <a
+                      key={i.key}
+                      className="rk-rrow"
+                      href={linkTo(i.key)}
+                      data-sel={sel === i.key}
+                      aria-current={sel === i.key ? 'page' : undefined}
+                      data-identity={i.key}
+                      style={{ display: 'flex', flexDirection: 'column', gap: 3, padding: '9px 16px', borderTop: '1px solid var(--line)', textDecoration: 'none', color: 'inherit' }}
+                    >
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                        <span className="rk-mono" style={{ fontSize: 12.5, fontWeight: 500, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {i.kind === 'ServiceAccount' && <span style={{ color: 'var(--fg3)', fontWeight: 400 }}>{i.namespace}/</span>}
+                          {i.name}
                         </span>
-                      ) : null}
-                    </span>
-                    <span style={{ fontSize: 11.5, color: 'var(--fg3)', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{summary(i)}</span>
-                  </a>
-                )
-              })}
-            </div>
-          )
-        })}
-        {loaded && !shown.length && <p style={{ margin: 0, padding: '24px 16px', fontSize: 12.5, color: 'var(--fg3)', borderTop: '1px solid var(--line)' }}>No identity matches.</p>}
+                        <span style={{ flex: '1 1 auto' }} />
+                        {f ? (
+                          <Sev f={f} />
+                        ) : !i.exists ? (
+                          <span className="rk-t" data-tone="warn" title="This ServiceAccount doesn’t exist" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 500 }}>
+                            <span className="rk-dot" />
+                            missing
+                          </span>
+                        ) : null}
+                      </span>
+                      <span style={{ fontSize: 11.5, color: 'var(--fg3)', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{summary(i)}</span>
+                    </a>
+                  )
+                })}
+              </div>
+            )
+          })}
+        </div>
+        <PagedFoot label="Identities" list={paged} />
+        {reading.loaded && !shown.length && <p style={{ margin: 0, padding: '24px 16px', fontSize: 12.5, color: 'var(--fg3)', borderTop: '1px solid var(--line)' }}>No identity matches.</p>}
       </div>
       <p style={{ margin: 'auto 0 0', padding: '10px 16px 14px', fontSize: 11.5, lineHeight: 1.5, color: 'var(--fg3)', borderTop: '1px solid var(--line)' }}>
         Kubernetes keeps no list of users or groups. They appear here because a binding names them; the identity provider decides who belongs to a group.
@@ -267,23 +317,23 @@ interface OverviewProps {
   onToast: (m: string) => void
   cluster?: string
   clusterName: string
-  loaded: boolean
+  reading: Reading
 }
 
-function Overview({ roles, bindings, ids, items, roleIdx, namespaces, now, route, set, onToast, cluster, loaded }: OverviewProps) {
+function Overview({ roles, bindings, ids, items, roleIdx, namespaces, now, route, set, onToast, cluster, reading }: OverviewProps) {
   return (
     <>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
           <h1 style={{ margin: 0, fontSize: 19, fontWeight: 600, letterSpacing: '-.01em' }}>Access Control</h1>
-          <span style={{ fontSize: 12.5, color: 'var(--fg3)' }} data-testid="access-counts">
+          <span className="rk-known" style={{ fontSize: 12.5, color: 'var(--fg3)' }} data-testid="access-counts">
             {nWord(bindings.length, 'binding', 'bindings')} · {nWord(roles.length, 'role', 'roles')} · {nWord(ids.length, 'identity', 'identities')}
           </span>
         </div>
       </div>
-      <ReviewCard items={items} onToast={onToast} open={(k) => set({ open: k })} loaded={loaded} />
+      <ReviewCard items={items} onToast={onToast} open={(k) => set({ open: k })} loaded={reading.loaded} />
       <WhoCanCard bindings={bindings} ids={ids} items={items} roleIdx={roleIdx} namespaces={namespaces} now={now} route={route} set={set} onToast={onToast} cluster={cluster} />
-      <TablesCard roles={roles} bindings={bindings} items={items} now={now} route={route} set={set} onToast={onToast} cluster={cluster} />
+      <TablesCard roles={roles} bindings={bindings} items={items} now={now} route={route} set={set} onToast={onToast} cluster={cluster} reading={reading} />
     </>
   )
 }
@@ -312,33 +362,43 @@ function ReviewCard({ items, onToast, open, loaded }: { items: ReviewItem[]; onT
         <h2 className="rk-h">Review</h2>
         <span style={{ fontSize: 12.5, color: 'var(--fg3)' }}>{loaded ? reviewText(items) : ''}</span>
       </div>
-      {items.map((f, i) => (
-        <FindingBlock
-          key={f.binding.key + f.title + i}
-          f={f}
-          onToast={onToast}
-          path={
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              <button className="rk-chip rk-chipbtn" onClick={() => open(f.binding.key)} title="Open the binding">
-                {f.binding.kind} {f.binding.namespace ? f.binding.namespace + '/' : ''}
-                {f.binding.name}
-              </button>
-              <span style={{ color: 'var(--fg3)' }}>→</span>
-              <button className="rk-chip rk-chipbtn" onClick={() => open(f.binding.roleKind === 'ClusterRole' ? `role:ClusterRole/${f.binding.roleName}` : `role:Role/${f.binding.namespace}/${f.binding.roleName}`)} title="Open the role">
-                {f.binding.roleKind} {f.binding.roleName}
-              </button>
-              {f.subject && (
-                <>
-                  <span style={{ color: 'var(--fg3)' }}>→</span>
-                  <a className="rk-chip rk-chipbtn" href={href('access', [], { id: subjectKey(f.subject) })} style={{ textDecoration: 'none' }}>
-                    {subjectText(f.subject)}
-                  </a>
-                </>
-              )}
-            </div>
-          }
-        />
-      ))}
+      <Paged label="Review" rows={items} pageKeys={null} own>
+        {(items) => (
+          <div>
+            {items.map((f, i) => (
+              <FindingBlock
+                key={f.binding.key + f.title + i}
+                f={f}
+                onToast={onToast}
+                path={
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <button className="rk-chip rk-chipbtn" onClick={() => open(f.binding.key)} title="Open the binding">
+                      {f.binding.kind} {f.binding.namespace ? f.binding.namespace + '/' : ''}
+                      {f.binding.name}
+                    </button>
+                    <span style={{ color: 'var(--fg3)' }}>→</span>
+                    <button
+                      className="rk-chip rk-chipbtn"
+                      onClick={() => open(f.binding.roleKind === 'ClusterRole' ? `role:ClusterRole/${f.binding.roleName}` : `role:Role/${f.binding.namespace}/${f.binding.roleName}`)}
+                      title="Open the role"
+                    >
+                      {f.binding.roleKind} {f.binding.roleName}
+                    </button>
+                    {f.subject && (
+                      <>
+                        <span style={{ color: 'var(--fg3)' }}>→</span>
+                        <a className="rk-chip rk-chipbtn" href={href('access', [], { id: subjectKey(f.subject) })} style={{ textDecoration: 'none' }}>
+                          {subjectText(f.subject)}
+                        </a>
+                      </>
+                    )}
+                  </div>
+                }
+              />
+            ))}
+          </div>
+        )}
+      </Paged>
       {loaded && !items.length && <p style={{ margin: 0, padding: '14px 16px', fontSize: 12.5, color: 'var(--fg3)' }}>Nothing to review: no broad, stale or personal access was found.</p>}
     </section>
   )
@@ -395,7 +455,7 @@ function WhoCanCard({
             <ExportMenu onExport={(f) => table.exportRows(f, cluster, `who-can-${verb}-${res.replace('/', '-')}`, onToast)} disabled={!rows.length} what="these results" />
           </span>
         </div>
-        <p style={{ margin: 0, fontSize: 12.5, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'baseline' }} data-testid="who-answer">
+        <p className="rk-known" style={{ margin: 0, fontSize: 12.5, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'baseline' }} data-testid="who-answer">
           <strong style={{ fontWeight: 600 }}>{can.length ? `${canText(can.length)} ${verb} ${res}${where}` : `Nobody${showSys ? '' : ' outside Kubernetes’ own components'} can ${verb} ${res}${where}.`}</strong>
           {rows.length > can.length && <span style={{ color: 'var(--fg3)' }}>· {nWord(rows.length - can.length, 'more only for objects it names', 'more only for objects they name')}</span>}
           {hidden > 0 && (
@@ -422,6 +482,7 @@ function WhoCanCard({
           now={now}
           empty=""
           rowAttr="who"
+          pageKeys={SECOND_PAGE_KEYS.who}
         />
       )}
     </section>
@@ -437,7 +498,9 @@ function TablesCard({
   set,
   onToast,
   cluster,
+  reading,
 }: {
+  reading: Reading
   roles: RoleRow[]
   bindings: BindingRow[]
   items: ReviewItem[]
@@ -486,7 +549,7 @@ function TablesCard({
         </label>
         <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
           <input type="checkbox" checked={withDefaults} onChange={(e) => set({ defaults: e.target.checked ? '1' : undefined })} data-testid="tbl-defaults" />
-          Kubernetes, kubeadm and RKE2 defaults ({withDefaults ? 'shown' : hiddenDefaults})
+          Kubernetes, kubeadm and RKE2 defaults <span className="rk-known">({withDefaults ? 'shown' : hiddenDefaults})</span>
         </label>
         <span style={{ marginLeft: 'auto' }}>
           {tbl === 'bindings' ? (
@@ -507,7 +570,7 @@ function TablesCard({
           onSort={bt.onSort}
           onOpen={(k) => set({ open: k })}
           now={now}
-          empty={tq ? `Nothing matches “${tq}”.` : 'No bindings.'}
+          empty={noneText(reading, tq ? `Nothing matches “${tq}”.` : 'No bindings.', 'roles and bindings')}
           rowAttr="binding"
         />
       ) : (
@@ -521,7 +584,7 @@ function TablesCard({
           onSort={rt.onSort}
           onOpen={(k) => set({ open: k })}
           now={now}
-          empty={tq ? `Nothing matches “${tq}”.` : 'No roles.'}
+          empty={noneText(reading, tq ? `Nothing matches “${tq}”.` : 'No roles.', 'roles and bindings')}
           rowAttr="role"
         />
       )}
@@ -579,7 +642,7 @@ function IdentityPage({
   const grantRows = useMemo<GrantView[]>(() => grants.map((g) => ({ ...g, key: g.binding.key + (g.via ?? ''), created: g.binding.created })), [grants])
   const gt = useTable<GrantView>({ id: 'access-grants', columns: GRANT_COLUMNS, rows: grantRows, terms: grantTerms, now, defaultSort: { col: 'how', dir: 'asc' } })
   const sections = [...new Set(AC_RES.map((r) => r.section))]
-  const listCmd = `kubectl auth can-i --list ${asArgs(id)}${scope !== '*' ? ` -n ${scope}` : ''}`
+  const listCmd = canIListCommand(id, scope, namespaces)
   return (
     <>
       <a className="rk-link" href={withParams(route, { id: undefined, scope: undefined, open: undefined })} style={{ fontSize: 12.5, textDecoration: 'none' }} data-testid="access-back">
@@ -638,18 +701,27 @@ function IdentityPage({
           </span>
         </div>
       ))}
+      {hides(id.sa, 'pods') && (
+        <p style={{ margin: 0, fontSize: 12, color: 'var(--fg3)' }} data-testid="identity-pods">
+          {hiddenText('the pods that use it')}
+        </p>
+      )}
       {id.sa && id.sa.pods.length > 0 && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }} data-testid="identity-pods">
-          <span style={{ fontSize: 12, color: 'var(--fg3)' }}>Pods using it</span>
-          {id.sa.pods.map((pod) => (
-            <a key={pod.name} className="rk-chip" {...objectLink('pods', [], { open: `${id.namespace}/${pod.name}` })} style={{ textDecoration: 'none' }} title={pod.status}>
-              <span className="rk-t" data-tone={pod.tone}>
-                <span className="rk-dot" />
-              </span>
-              {pod.name}
-            </a>
-          ))}
-        </div>
+        <Paged label="Pods using it" rows={id.sa.pods} pageKeys={null} own filters={id.key}>
+          {(pods) => (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }} data-testid="identity-pods">
+              <span style={{ fontSize: 12, color: 'var(--fg3)' }}>Pods using it</span>
+              {pods.map((pod) => (
+                <a key={pod.name} className="rk-chip" {...objectLink('pods', [], { open: `${id.namespace}/${pod.name}` })} style={{ textDecoration: 'none' }} title={pod.status}>
+                  <span className="rk-t" data-tone={pod.tone}>
+                    <span className="rk-dot" />
+                  </span>
+                  {pod.name}
+                </a>
+              ))}
+            </div>
+          )}
+        </Paged>
       )}
       <section className="rk-card" aria-label="Effective permissions" style={{ overflow: 'hidden', flex: 'none' }} data-testid="identity-matrix">
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '12px 16px', borderBottom: '1px solid var(--line)' }}>
@@ -716,6 +788,7 @@ function IdentityPage({
           </span>
         </div>
         <DataTable<GrantView>
+          pageKeys={null}
           label={`Bindings of ${id.name}`}
           rows={gt.shown}
           cols={gt.cols}

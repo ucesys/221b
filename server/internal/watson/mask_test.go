@@ -46,14 +46,6 @@ func TestALineIsRecordedWithItsParametersHidden(t *testing.T) {
 			t.Errorf("MaskLine twice: %q, then %q", got, again)
 		}
 	}
-	if got := MaskDetail(`command="helm upgrade shop -n web --app --set 'pw=s3cret'" kind=change from="Helm1"`); got != `command="helm upgrade shop -n web --app --set 'pw=***'" kind=change from="Helm1"` {
-		t.Fatalf("MaskDetail: %s", got)
-	}
-	for _, d := range []string{`kind=change`, `command="kubectl get pods" kind=read`, `command="unclosed`} {
-		if got := MaskDetail(d); got != d {
-			t.Fatalf("MaskDetail(%q) = %q", d, got)
-		}
-	}
 }
 
 // A parameter before the verb is never quoted back in a refusal, which is

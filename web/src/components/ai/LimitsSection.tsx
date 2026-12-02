@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { fetchAI, saveLimits, type AIOverview, type Caps } from '../../api/ai'
+import { Loading } from '../Loading'
 import { usd } from '../../api/sherlock'
 import { useShowCosts } from '../../lib/costs'
 import { aiHref } from '../../lib/router'
@@ -42,7 +43,7 @@ export function LimitsSection({ onToast }: { onToast?: (msg: string) => void }) 
   if (!ov)
     return (
       <p className={error ? 'rk-t' : 'rk-fhint'} data-tone={error ? 'err' : undefined} style={{ margin: 0 }}>
-        {error || 'Loading the limits…'}
+        {error || <Loading />}
       </p>
     )
   const savedTotal: Caps = { dailyUSD: ov.dailyUSD, monthlyUSD: ov.monthlyUSD }

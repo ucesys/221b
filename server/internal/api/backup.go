@@ -502,7 +502,7 @@ func (s *Server) registerBackupParts() {
 			return 1, nil
 		}})
 	r.Register(backup.Part{Name: "sshHosts", Label: "Hosts outside Kubernetes", Order: 90,
-		How:    "missing here are added with their pinned host keys; a host or node of the same name here keeps its place",
+		How:    "missing here are added with their pinned host keys, and nothing connects to one until its key is trusted again, with an approval; a host or node of the same name here keeps its place",
 		Export: func(ctx context.Context, env *backup.Env) (any, error) { return s.rawKV(ctx, nodessh.HostsKey) },
 		Restore: func(ctx context.Context, raw json.RawMessage, env *backup.Env) (int, error) {
 			return helper(env, "sshHosts", func(rep *restoreReport) { s.restoreHosts(requestOf(ctx), raw, rep) })
@@ -858,14 +858,23 @@ func (s *Server) restoreHosts(r *http.Request, raw json.RawMessage, rep *restore
 	}
 	sort.Strings(keys)
 	n := 0
+	var wait []string
 	for _, k := range keys {
 		h, err := s.opts.Hosts.RestoreHost(r.Context(), list[k])
 		if err != nil {
 			note("host %s is not restored: %v", k, err)
 			continue
 		}
-		s.recordHost(r, audit.ActionHostAdd, h.Cluster, h.Name, audit.OutcomeOK, fmt.Sprintf("restored: host %s at %s port %d, login user %s, %s", h.Name, h.Address, h.Port, h.LoginUser, h.State))
+		state := h.State
+		if h.KeyRestored() {
+			state += ", its key to be approved"
+			wait = append(wait, h.Name)
+		}
+		s.recordHost(r, audit.ActionHostAdd, h.Cluster, h.Name, audit.OutcomeOK, fmt.Sprintf("restored: host %s at %s port %d, login user %s, %s", h.Name, h.Address, h.Port, h.LoginUser, state))
 		n++
+	}
+	if len(wait) > 0 {
+		note("nothing connects to %s until you trust its key again, from its details on the Nodes tab, and that is approved in Watson: approvals are never restored", someOf(wait, "hosts"))
 	}
 	rep.Restored["sshHosts"] = n
 }
@@ -981,6 +990,7 @@ func (s *Server) restorable(in settings.Settings) error {
 	if err := in.Validate(); err != nil {
 		return err
 	}
+	// Said of the backup here, and refused by the settings as any save is.
 	if in.Sherlock != nil && s.opts.SherlockProviderLocked && !reflect.DeepEqual(s.sherlockSettings().Provider, in.Sherlock.Provider) {
 		return errors.New("the chart fixes Sherlock's provider (sherlock.lockProvider), and the backup's differs; change it there")
 	}
@@ -1353,13 +1363,30 @@ func (s *Server) restoreAutomation(r *http.Request, a backupAutomation, env *bac
 	if drafts > 0 {
 		note("%d Automation scripts came back as drafts; submit each for review, since approvals are never restored", drafts)
 	}
+	had := backupFleets(env)
 	for _, p := range a.Profiles {
 		if p.Builtin {
 			continue
 		}
-		if err := st.SetProfile(ctx, p); err != nil {
+		// Before owner-56 a limit named fleets by their ids alone, whatever
+		// the cluster, and nothing said limited. Each is of the clusters
+		// that had it in this file, and of no cluster that is here and was
+		// not there. A file of since says limited, and its fleets of no
+		// cluster stay so: a fleet of that id made later is not theirs.
+		var left []string
+		if !p.Limited {
+			left = p.Carry(func(fleet string) []string { return clustersWithFleet(had, fleet) })
+		}
+		for _, fleet := range left {
+			note("Automation run profile %s: its limit names the fleet %q, which no cluster has in this backup: it reaches nothing there. Pick the fleets again under Administration › Auth › Run profiles", p.ID, fleet)
+		}
+		kept, err := st.RestoreProfile(ctx, p)
+		if err != nil {
 			note("Automation run profile %s: %v", p.ID, err)
 			continue
+		}
+		if kept {
+			note("Automation run profile %s: it reaches every fleet in this backup and is limited to fleets here. A restore lifts no limit, so it keeps the one it has here: change it under Administration › Auth › Run profiles", p.ID)
 		}
 		n++
 	}
@@ -1429,7 +1456,10 @@ func (s *Server) restoreAutomation(r *http.Request, a backupAutomation, env *bac
 				n++
 				continue
 			}
-			if err := st.SetVariablesFor(ctx, cluster, fleet, next, nodes); err != nil {
+			// Over the variables as they are now: one saved since they
+			// were read stays, and one this would change that moved is
+			// left and said (ErrBusy).
+			if err := st.SetVariablesFrom(ctx, cluster, fleet, before, next); err != nil {
 				note("Automation parameters of fleet %s: %v", fleet, err)
 				continue
 			}
@@ -1438,6 +1468,28 @@ func (s *Server) restoreAutomation(r *http.Request, a backupAutomation, env *bac
 		}
 	}
 	rep.Restored["automation"] = n
+}
+
+// backupFleets are each cluster's fleets in the file being restored,
+// whether its settings are restored too or not.
+func backupFleets(env *backup.Env) map[string][]fleets.Fleet {
+	var in struct {
+		Fleets map[string][]fleets.Fleet `json:"fleets"`
+	}
+	if raw := env.Part("settings"); raw == nil || json.Unmarshal(raw, &in) != nil {
+		return nil
+	}
+	return in.Fleets
+}
+
+func clustersWithFleet(all map[string][]fleets.Fleet, id string) []string {
+	var out []string
+	for cluster, list := range all {
+		if cluster != "" && slices.ContainsFunc(list, func(f fleets.Fleet) bool { return f.ID == id }) {
+			out = append(out, cluster)
+		}
+	}
+	return out
 }
 
 // fleetName is how a fleet reads on the page.

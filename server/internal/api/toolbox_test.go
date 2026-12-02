@@ -24,6 +24,7 @@ import (
 	"github.com/ucesys/221b/server/internal/clusters"
 	"github.com/ucesys/221b/server/internal/kube"
 	"github.com/ucesys/221b/server/internal/nodessh"
+	"github.com/ucesys/221b/server/internal/roles"
 	"github.com/ucesys/221b/server/internal/sessions"
 	"github.com/ucesys/221b/server/internal/sim"
 	tb "github.com/ucesys/221b/server/internal/toolbox"
@@ -121,8 +122,12 @@ func (sshStub) List(context.Context, string) ([]nodessh.Pairing, error) {
 	return []nodessh.Pairing{{Node: "worker-001", LoginUser: "ops", Port: 22, Principal: "221b-superadmins", CAFinger: "SHA256:x", HostKeys: []string{"ssh-ed25519 AAAAsecret"}}}, nil
 }
 
+// The chart's networkPolicy.nodeCIDRs, as *nodessh.Service gives them.
+func (sshStub) NodeCIDRs() []string { return []string{"192.168.1.0/24"} }
+
 // The page is told this console's principal, for new pairings, and what
-// each pairing recorded, which its sessions use; never a host key.
+// each pairing recorded, which its sessions use; never a host key. It is
+// told networkPolicy.nodeCIDRs too, to mark a node outside them (owner-1).
 func TestToolboxSaysThePrincipals(t *testing.T) {
 	cfg := tb.Default()
 	cfg.SSH.Enabled = true
@@ -144,7 +149,8 @@ func TestToolboxSaysThePrincipals(t *testing.T) {
 	}
 	var v struct {
 		SSH struct {
-			Principal string `json:"principal"`
+			Principal string   `json:"principal"`
+			NodeCIDRs []string `json:"nodeCIDRs"`
 			Pairings  map[string]struct {
 				Principal string `json:"principal"`
 			} `json:"pairings"`
@@ -155,6 +161,62 @@ func TestToolboxSaysThePrincipals(t *testing.T) {
 	}
 	if v.SSH.Principal != "221b-superadmins-ns.console" || v.SSH.Pairings["worker-001"].Principal != "221b-superadmins" || strings.Contains(b, "AAAAsecret") {
 		t.Fatalf("%s", b)
+	}
+	if len(v.SSH.NodeCIDRs) != 1 || v.SSH.NodeCIDRs[0] != "192.168.1.0/24" {
+		t.Fatalf("the node CIDRs: %s", b)
+	}
+}
+
+// The toolbox's answer gives networkPolicy.nodeCIDRs to Admins and
+// SuperAdmins alone; everyone else who signs in gets the rest of it, with
+// no range in it (owner-37).
+func TestOnlyAdminsGetTheNodeCIDRs(t *testing.T) {
+	cfg := tb.Default()
+	cfg.SSH.Enabled = true
+	var opts Options
+	_, _, m, _, local, store := multiSetupWith(t, "ops@corp.example", nil, func(o *Options) {
+		o.Watson = watson.New(watson.Options{Audit: o.Audit, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+		o.Sessions = sessions.New(sessions.Options{Config: cfg, Audit: o.Audit, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+		o.SSH = sshStub{}
+		opts = *o
+	})
+	simSrv := httptest.NewServer(sim.New(sim.Options{Nodes: 6, Pods: 60, Seed: 7}))
+	t.Cleanup(simSrv.Close)
+	local.restCfg = &rest.Config{Host: simSrv.URL}
+	if err := m.SetLocal(context.Background(), clusters.Spec{Name: "Here", Env: clusters.EnvStaging, Mode: clusters.ModeWrite, Server: simSrv.URL, Auth: clusters.AuthInCluster, CA: clusters.CAPEM}, local, store); err != nil {
+		t.Fatal(err)
+	}
+	s := New(opts)
+	for name, c := range map[string]struct {
+		sess *auth.Session
+		want bool
+	}{
+		"a SuperAdmin":             {&auth.Session{Admin: true}, true},
+		"a SuperAdmin by role":     {&auth.Session{Roles: []roles.ID{roles.SuperAdmin}}, true},
+		"an Admin":                 {&auth.Session{Roles: []roles.ID{roles.Admin}}, true},
+		"an Admin and Viewer":      {&auth.Session{Roles: []roles.ID{roles.Viewer, roles.Admin}}, true},
+		"a Viewer":                 {&auth.Session{Roles: []roles.ID{roles.Viewer}}, false},
+		"a SuperViewer":            {&auth.Session{Roles: []roles.ID{roles.SuperViewer}}, false},
+		"no role":                  {&auth.Session{}, false},
+		"no session":               {nil, false},
+		"anyone, sign-in off":      {&auth.Session{Method: "none", Roles: []roles.ID{roles.Viewer}}, false},
+		"anyone an Admin, like it": {&auth.Session{Method: "none", Roles: []roles.ID{roles.Admin}}, true},
+	} {
+		for _, path := range []string{"/api/v1/toolbox", "/api/v1/toolbox?nodes=worker-001"} {
+			ctx := context.Background()
+			if c.sess != nil {
+				ctx = auth.WithSession(ctx, *c.sess)
+			}
+			rec := httptest.NewRecorder()
+			s.getToolbox(rec, httptest.NewRequest(http.MethodGet, path, nil).WithContext(ctx))
+			b := rec.Body.String()
+			if rec.Code != http.StatusOK || !strings.Contains(b, "221b-superadmins-ns.console") {
+				t.Fatalf("%s, %s: %d %s", name, path, rec.Code, b)
+			}
+			if got := strings.Contains(b, "nodeCIDRs") && strings.Contains(b, "192.168.1.0/24"); got != c.want || !c.want && strings.Contains(b, "192.168.") {
+				t.Errorf("%s, %s: given the ranges: %v", name, path, got)
+			}
+		}
 	}
 }
 

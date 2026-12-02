@@ -12,7 +12,7 @@ interface Props {
   what?: string
 }
 
-/** The Export menu every table has: the rows and columns on screen, as Excel, CSV or JSON. Its button is an icon, named Export for screen readers. */
+/** The Export menu every table has: every row the filters keep, with the columns on screen in their order, as Excel, CSV or JSON. Its button is an icon, named Export for screen readers; the menu lists the formats alone. */
 export function ExportMenu({ onExport, disabled, what = 'the rows in view' }: Props) {
   const [open, setOpen] = useState(false)
   const [place, setPlace] = useState<React.CSSProperties>({})
@@ -64,7 +64,6 @@ export function ExportMenu({ onExport, disabled, what = 'the rows in view' }: Pr
         <>
           <button className="rk-ddcatch" tabIndex={-1} aria-hidden="true" onClick={() => setOpen(false)} />
           <div ref={menu} className="rk-ddmenu" data-align="right" role="group" aria-label="Export format" style={{ minWidth: 200, ...place }}>
-            <div className="rk-ddhead">The rows and columns on screen, in this order</div>
             {EXPORT_FORMATS.map((f) => (
               <button key={f.id} className="rk-ddopt" onClick={() => pick(f.id)}>
                 {icons[f.id]}

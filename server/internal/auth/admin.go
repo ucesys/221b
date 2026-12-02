@@ -167,11 +167,17 @@ func (s *Service) holdings(src roles.Source, u User, supers []roles.ID) []holdin
 	// Reporter (IS-20) is not one of the four and comes last.
 	order := append(roles.All, roles.Reporter)
 	slices.SortStableFunc(out, func(a, b holding) int { return slices.Index(order, a.Role) - slices.Index(order, b.Role) })
+	if out == nil {
+		// A list, never null: the Users page reads its length (web-lib#7).
+		return []holding{}
+	}
 	return out
 }
 
 func (s *Service) accountRow(a Account, on map[string]bool, self string) UserRow {
-	u := User{Username: a.Username, Email: a.Email, Groups: a.Groups}
+	// The subject is the one a sign-in gives (auth.go), which auth.admins
+	// may name (web-lib#7).
+	u := User{Subject: "local:" + a.Username, Username: a.Username, Email: a.Email, Groups: a.Groups}
 	row := UserRow{ID: "local:" + a.Username, Username: a.Username, Name: a.Name, Email: a.Email, Source: "local", Status: "active", LastSignIn: ptr(a.LastSignIn),
 		Holdings: s.holdings(roles.Local, u, a.Super), Groups: append([]string{}, a.Groups...), SuperRoles: append([]roles.ID{}, a.Super...), Managed: a.Managed,
 		KubeName: s.cfg.Prefixes.User(roles.Local, a.Username), SignedIn: on["local:"+a.Username], Self: a.Username == self}
@@ -208,7 +214,7 @@ func (s *Service) usersView(self Session) usersResponse {
 		st, list := s.people.snapshot()
 		out.LDAP = &ldapRow{URL: st.URL, State: st.State, Message: st.Message, LastSync: ptr(st.Last), NextSync: ptr(st.Next), People: st.People, Groups: st.Groups, Errors: st.Errors, Running: st.Running}
 		for _, d := range list {
-			u := User{Username: d.Username, Email: d.Email, Groups: d.Groups}
+			u := User{Subject: "ldap:" + d.Username, Username: d.Username, Email: d.Email, Groups: d.Groups}
 			row := UserRow{ID: "ldap:" + d.Username, Username: d.Username, Name: d.Name, Email: d.Email, Source: "ldap", Status: "active", StatusNote: d.Note, LastSignIn: ptr(d.SignedIn),
 				Holdings: s.holdings(roles.LDAP, u, nil), Groups: append([]string{}, d.Groups...), SuperRoles: []roles.ID{}, KubeName: s.cfg.Prefixes.User(roles.LDAP, d.Username),
 				SignedIn: on["ldap:"+d.Username], Self: self.Method == string(ModeLDAP) && self.User.Username == d.Username}
@@ -628,7 +634,7 @@ func (s *Service) SyncDirectoryAsync() {
 // syncDirectory reads the members of the listed groups and merges them into
 // the list the Users page shows (RB-24). A failure keeps the old list.
 func (s *Service) syncDirectory(ctx context.Context) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, s.syncTimeout(ctx))
 	defer cancel()
 	next := s.now().Add(s.cfg.SyncInterval)
 	// Every group that lets a person in: the role lists, and the admin

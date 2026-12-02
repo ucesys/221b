@@ -1,0 +1,146 @@
+// One masked Helm value, shown on a click (owner-53): where the chart
+// turned secrets.reveal on, to a SuperAdmin or an Admin of the namespace,
+// as a Secret's Reveal is (SE-03).
+
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { fetchSecretsConfig, revealHelmValue } from '../../api/secrets'
+
+/** How long an uncovered value shows before it is masked again. */
+export const SHOWN_FOR = 30_000
+
+/** A place (a JSON pointer, /db/users/0) as the list of masked values writes it: db.users[0]. */
+export function placeName(place: string): string {
+  return place
+    .slice(1)
+    .split('/')
+    .map((p) => p.replace(/~1/g, '/').replace(/~0/g, '~'))
+    .reduce((path, p) => (path !== '' && /^\d+$/.test(p) ? `${path}[${p}]` : path === '' ? p : `${path}.${p}`), '')
+}
+
+export interface MaskedValuesProps {
+  cluster: string
+  /** What the values are of, and which of them the person sees: the release's revision, or when the application was saved. */
+  of: 'release' | 'application'
+  seen: string
+  namespace: string
+  name: string
+  /** The places of the masked values. */
+  places: string[] | undefined
+}
+
+/**
+ * The masked values, each with a button that shows that one value beside
+ * its name, live and audited. One shows at a time; it is masked again by a
+ * second click, after a while, and when the panel closes or shows other
+ * values. It is kept in this list alone: the text above keeps its
+ * placeholders, so saving it changes nothing.
+ */
+export function MaskedValues(p: MaskedValuesProps) {
+  // Other values start anew, with nothing shown.
+  return <Places key={JSON.stringify([p.cluster, p.of, p.namespace, p.name, p.seen])} {...p} />
+}
+
+function Places({ cluster, of, seen, namespace, name, places }: MaskedValuesProps) {
+  const [may, setMay] = useState(false)
+  const [shown, setShown] = useState<{ place: string; value: string } | null>(null)
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState<{ place: string; text: string } | null>(null)
+  // The answer wanted now: one that comes after another click, or once the
+  // list is gone, is dropped unseen.
+  const asked = useRef(0)
+  const uid = useId()
+  const any = !!places?.length
+
+  useEffect(() => {
+    if (!any) return
+    let live = true
+    fetchSecretsConfig(cluster, namespace).then(
+      (c) => live && setMay(c.reveal && c.edit),
+      () => live && setMay(false),
+    )
+    return () => {
+      live = false
+    }
+  }, [cluster, namespace, any])
+
+  const hide = useCallback(() => {
+    asked.current++
+    setShown(null)
+    setBusy('')
+  }, [])
+  useEffect(() => {
+    if (!shown) return
+    const t = setTimeout(hide, SHOWN_FOR)
+    return () => clearTimeout(t)
+  }, [shown, hide])
+  useEffect(
+    () => () => {
+      asked.current++
+    },
+    [],
+  )
+
+  if (!any || !may) return null
+
+  const click = (place: string) => {
+    const again = shown?.place === place
+    hide()
+    setError(null)
+    if (again) return
+    const mine = asked.current
+    setBusy(place)
+    revealHelmValue(cluster, of, namespace, name, place, seen).then(
+      (v) => {
+        if (asked.current !== mine) return
+        setBusy('')
+        setShown({ place, value: v.value })
+      },
+      (e: unknown) => {
+        if (asked.current !== mine) return
+        setBusy('')
+        setError({ place, text: e instanceof Error ? e.message : String(e) })
+      },
+    )
+  }
+
+  return (
+    <section aria-label="Masked values" data-testid={`masked-${of}`}>
+      <h4 className="rk-h" style={{ margin: '0 0 6px', fontSize: 12 }}>
+        Masked values
+      </h4>
+      <ul tabIndex={0} aria-label="Masked values" style={{ margin: 0, padding: 0, listStyle: 'none', maxHeight: 260, overflow: 'auto' }}>
+        {places!.map((place, i) => {
+          const label = placeName(place)
+          const value = shown?.place === place ? shown.value : null
+          const id = `${uid}-${i}`
+          return (
+            <li key={place} data-place={place} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '4px 12px', padding: '3px 0', fontSize: 12 }}>
+              <span className="rk-mono" style={{ overflowWrap: 'anywhere' }}>
+                {label}
+              </span>
+              <button className="rk-link" aria-label={`${value === null ? 'Reveal' : 'Hide'} ${label}`} aria-expanded={value !== null} aria-controls={id} aria-busy={busy === place} onClick={() => click(place)}>
+                {busy === place ? 'Reading…' : value === null ? 'Reveal' : 'Hide'}
+              </button>
+              <span id={id} style={{ flexBasis: value === null ? undefined : '100%', minWidth: 0 }}>
+                {value !== null && (
+                  <code
+                    className="rk-mono"
+                    style={{ display: 'block', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 160, overflow: 'auto', background: 'var(--sunken)', padding: '4px 6px', borderRadius: 6 }}
+                    data-testid="masked-value"
+                  >
+                    {value}
+                  </code>
+                )}
+              </span>
+              {error?.place === place && (
+                <span className="rk-t" data-tone="err" role="alert" style={{ flexBasis: '100%' }}>
+                  {error.text}
+                </span>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+    </section>
+  )
+}

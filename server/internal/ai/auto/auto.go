@@ -64,11 +64,13 @@ func TierRank(t string) int { return slices.Index(Tiers, t) }
 // not pick it) or one of Tiers.
 func ValidTier(t string) bool { return t == "" || TierRank(t) >= 0 }
 
-// Offered is a model a provider offers its agents, with its tier for Auto;
-// "" is none.
+// Offered is a model a provider offers its agents, with its tier for Auto
+// ("" is none) and its context window in tokens, from the endpoint's list
+// or set by hand (0 is not known; ai#7).
 type Offered struct {
-	Model string `json:"model"`
-	Tier  string `json:"tier,omitempty"`
+	Model         string `json:"model"`
+	Tier          string `json:"tier,omitempty"`
+	ContextWindow int    `json:"contextWindow,omitempty"`
 }
 
 // Ladder is what Auto picks among on one provider: its offered models, in
@@ -85,6 +87,11 @@ func (l Ladder) Rank(model string) int {
 		}
 	}
 	return -1
+}
+
+// Has says the ladder offers a model, with a tier or none.
+func (l Ladder) Has(model string) bool {
+	return model != "" && slices.ContainsFunc(l, func(o Offered) bool { return o.Model == model })
 }
 
 // Empty says it has no model with a tier: Auto cannot pick the model.
@@ -132,13 +139,17 @@ const (
 var Claude = Ladder{{Model: Haiku, Tier: Light}, {Model: Sonnet, Tier: Standard}, {Model: Opus, Tier: Strong}}
 
 // Label names a model for people: "Claude Opus 5.5" for claude-opus-5-5,
-// any other name as it is.
+// "Claude Sonnet 4" for claude-sonnet-4-20250514 (its date left out,
+// ai-cut-3), any other name as it is.
 func Label(model string) string {
 	rest, ok := strings.CutPrefix(model, "claude-")
 	if !ok {
 		return model
 	}
 	parts := strings.Split(rest, "-")
+	if n := len(parts); n > 2 && len(parts[n-1]) == 8 && strings.Trim(parts[n-1], "0123456789") == "" {
+		parts = parts[:n-1]
+	}
 	if len(parts) < 2 || len(parts) > 3 || parts[0] == "" {
 		return model
 	}
@@ -184,7 +195,22 @@ type Pick struct {
 	Model  string `json:"model,omitempty"`
 	Effort string `json:"effort,omitempty"`
 	By     string `json:"by,omitempty"`
-	Why    string `json:"why,omitempty"`
+	// Why is the reason, as the page puts it after "Auto picked Medium: "
+	// (owner-6): for a run's step, what the run is about and what started
+	// it ("a nightly audit, started with Run now"), then what the limits
+	// changed ("; the day's budget is 85% spent: one level lower").
+	Why string `json:"why,omitempty"`
+	// About and Start are those two parts of a run's step's reason, apart
+	// (owner-6); either may be "". Tier is the tier of Model on the
+	// agent's ladder when Auto picked it ("" for none): the page says "the
+	// standard model".
+	About string `json:"about,omitempty"`
+	Start string `json:"start,omitempty"`
+	Tier  string `json:"tier,omitempty"`
+	// AutoEffort and AutoModel say which of the two Auto picked; the
+	// other is as it is set (jobs#3).
+	AutoEffort bool `json:"-"`
+	AutoModel  bool `json:"-"`
 }
 
 // BudgetShare is the share of the day's budget spent above which Auto
@@ -216,6 +242,10 @@ type RunInput struct {
 	Production bool `json:"production,omitempty"`
 	// Kind is the job's kind (nightly-audit, alert-diagnosis, …).
 	Kind string `json:"kind,omitempty"`
+	// Button is what a person pressed to start a run by hand: ButtonRun or
+	// ButtonRebuild; "" for a start by hand from elsewhere (a knowledge
+	// source added, KN-28).
+	Button string `json:"button,omitempty"`
 	// DayShare is the share of the job's day budget spent.
 	DayShare float64 `json:"dayShare,omitempty"`
 }
@@ -226,50 +256,87 @@ const (
 	kindAudit  = "nightly-audit"
 )
 
+// The buttons that start a run by hand (RunInput.Button).
+const (
+	ButtonRun     = "Run now"
+	ButtonRebuild = "Rebuild now"
+)
+
 // Rules is the pick for one step of a job's run, from what started it and
 // what the step is about (AI-45), with the limits and the floor applied.
 // A setting that is fixed stays as it is set.
 func Rules(s Settings, in RunInput) Pick {
-	effort, tier, why := rule(in)
-	p := Pick{Effort: effort, Model: s.Ladder.Of(tier), By: ByRules, Why: why}
-	return finish(s, p, Limits{Urgent: in.CasePriority == 0 || in.CasePriority == 1, DayShare: in.DayShare})
+	effort, tier, about, start := rule(in)
+	p := Pick{Effort: effort, Model: s.Ladder.Of(tier), By: ByRules, Why: Reason(about, start), About: about, Start: start}
+	p = finish(s, p, Limits{Urgent: in.Urgent(), DayShare: in.DayShare})
+	if p.AutoModel {
+		p.Tier = s.Ladder.Tier(p.Model)
+	}
+	return p
 }
 
-// rule is the table of the rules: the effort, the tier and why.
-func rule(in RunInput) (string, string, string) {
+// Reason is a run's step's reason from its two parts: what the run is
+// about and what started it, "a nightly audit, started with Run now"
+// (owner-6), either alone when the other is "".
+func Reason(about, start string) string {
+	if about != "" && start != "" {
+		return about + ", " + start
+	}
+	return about + start
+}
+
+// Tier is the tier a model has on the ladder; "" for a model it does
+// not have, or has with no tier.
+func (l Ladder) Tier(model string) string {
+	if r := l.Rank(model); r >= 0 {
+		return Tiers[r]
+	}
+	return ""
+}
+
+// Urgent says an open P0 or P1 case is what the run is about (AI-46).
+func (in RunInput) Urgent() bool { return in.CasePriority == 0 || in.CasePriority == 1 }
+
+// rule is the table of the rules: the effort, the tier, and the reason in
+// two parts, what the run is about and what started it (owner-6). A run an
+// event started is about the event, which says what started it too.
+func rule(in RunInput) (effort, tier, about, start string) {
 	switch {
 	case in.CasePriority == 0:
-		return XHigh, Strong, "a P0 case"
+		return XHigh, Strong, "a P0 case", ""
 	case in.CasePriority == 1:
-		return High, Strong, "a P1 case"
+		return High, Strong, "a P1 case", ""
 	case in.Event == "alert" && in.Production:
-		return High, Standard, "an alert on a production cluster"
+		return High, Standard, "an alert on a production cluster", ""
 	case in.Event == "alert":
-		return Medium, Standard, "an alert"
+		return Medium, Standard, "an alert", ""
 	case in.Event == "case" && in.CasePriority > 1:
-		return Medium, Standard, fmt.Sprintf("a P%d case", in.CasePriority)
+		return Medium, Standard, fmt.Sprintf("a P%d case", in.CasePriority), ""
 	case in.Event == "case" || in.Event == "report":
-		return Medium, Standard, "a problem report"
+		return Medium, Standard, "a problem report", ""
 	case in.Event == "source":
-		return Low, Light, "a knowledge source changed"
+		return Low, Light, "a knowledge source changed", ""
 	}
-	what := "a schedule"
+	start = "on its schedule"
 	if in.Trigger == "manual" {
-		what = "Run now"
+		start = "started by hand"
+		if in.Button != "" {
+			start = "started with " + in.Button
+		}
 	}
 	switch {
 	case in.Kind == kindDigest && in.Production:
-		return Low, Standard, what + ", a summary, on a production cluster"
+		return Low, Standard, "a daily digest of a production cluster", start
 	case in.Kind == kindDigest:
-		return Low, Light, what + ", a summary"
+		return Low, Light, "a daily digest", start
 	case in.Kind == kindAudit && in.Production:
-		return Medium, Standard, what + ", an audit of a production cluster"
+		return Medium, Standard, "a nightly audit of a production cluster", start
 	case in.Kind == kindAudit:
-		return Medium, Standard, what + ", an audit"
+		return Medium, Standard, "a nightly audit", start
 	case in.Production:
-		return Medium, Standard, what + " on a production cluster"
+		return Medium, Standard, "a run on a production cluster", start
 	}
-	return Low, Standard, what
+	return Low, Standard, "", start
 }
 
 // TierOf is the tier an effort level starts a conversation on: low
@@ -298,7 +365,9 @@ type Turn struct {
 	Level  string
 	Failed string
 	// Model is the model the conversation started on with Auto; "" on its
-	// first message. MovedUp says it was moved up already.
+	// first message. MovedUp says it was moved up already. A model the
+	// agent's ladder does not offer (its provider changed) is taken as
+	// none: the message is picked as a first one.
 	Model   string
 	MovedUp bool
 }
@@ -309,6 +378,9 @@ type Turn struct {
 // the strongest above it) when a later message is high, never down. moved says this message moved it. The limits and the floor
 // apply; a setting that is fixed stays as it is set.
 func Conversation(s Settings, t Turn, l Limits) (p Pick, moved bool) {
+	if !s.Ladder.Has(t.Model) {
+		t.Model, t.MovedUp = "", false
+	}
 	p = Pick{By: ByClassifier, Effort: t.Level, Why: "the classifier said " + t.Level}
 	if t.Level == "" || Rank(t.Level) < 0 || Rank(t.Level) > Rank(High) {
 		p = Pick{By: ByFixed, Effort: DefaultEffort, Why: firstOf(t.Failed, "no classifier") + ": the defaults"}
@@ -332,45 +404,48 @@ func Conversation(s Settings, t Turn, l Limits) (p Pick, moved bool) {
 	return finish(s, p, l), moved
 }
 
-// finish applies the limits Auto never crosses, then the floor, then the
-// settings that are fixed.
+// finish applies the limits Auto never crosses, then the floor, to what
+// is left to Auto; a setting that is fixed stays as it is set, and the
+// pick's reason names no change to it (ai#15).
 func finish(s Settings, p Pick, l Limits) Pick {
-	if r := Rank(p.Effort); r > Rank(High) && !l.Urgent {
-		p.Effort = High
-		p.Why += "; no xhigh or max without an open P0 or P1 case"
-	}
-	if l.DayShare >= BudgetShare && Rank(p.Effort) > 0 {
-		p.Effort = Levels[Rank(p.Effort)-1]
-		p.Why += fmt.Sprintf("; the day's budget is %d%% spent: one level lower", int(l.DayShare*100))
-	}
-	if f := Rank(s.FloorEffort); f >= 0 && Rank(p.Effort) < f {
-		p.Effort = s.FloorEffort
-		p.Why += "; raised to the agent's floor"
-	}
-	if f := s.Ladder.Rank(s.FloorModel); f >= 0 && s.Ladder.Rank(p.Model) >= 0 && s.Ladder.Rank(p.Model) < f {
-		p.Model = s.FloorModel
-		p.Why += "; raised to the agent's floor model"
-	}
-	if !s.AutoEffort() {
+	if s.AutoEffort() {
+		if r := Rank(p.Effort); r > Rank(High) && !l.Urgent {
+			p.Effort = High
+			p.Why += "; no xhigh or max without an open P0 or P1 case"
+		}
+		if l.DayShare >= BudgetShare && Rank(p.Effort) > 0 {
+			p.Effort = Levels[Rank(p.Effort)-1]
+			p.Why += fmt.Sprintf("; the day's budget is %d%% spent: one level lower", int(l.DayShare*100))
+		}
+		if f := Rank(s.FloorEffort); f >= 0 && Rank(p.Effort) < f {
+			p.Effort = s.FloorEffort
+			p.Why += "; raised to the agent's floor"
+		}
+	} else {
 		p.Effort = s.Effort
 	}
 	if !s.AutoModel() {
 		p.Model = s.Model
+	} else if f := s.Ladder.Rank(s.FloorModel); f >= 0 && s.Ladder.Rank(p.Model) >= 0 && s.Ladder.Rank(p.Model) < f {
+		p.Model = s.FloorModel
+		p.Why += "; raised to the agent's floor model"
 	}
+	p.AutoEffort, p.AutoModel = s.AutoEffort(), s.AutoModel()
 	return p
 }
 
 // Inherited is the pick for a task handed to an agent in a job's run: the
 // effort the run's rules gave the agent that handed it, on the tier that
 // effort starts a conversation on, never the classifier (the owner: a
-// job's run is picked by rules alone). The day's budget was weighed when
-// the run's step was picked.
-func Inherited(s Settings, effort string) Pick {
+// job's run is picked by rules alone), within the run's limits l: the
+// effort of the agent that handed it may be one an administrator fixed,
+// so it says nothing of the case the run is about (ai#6).
+func Inherited(s Settings, effort string, l Limits) Pick {
 	p := Pick{Effort: effort, Model: s.Ladder.Of(TierOf(effort)), By: ByRules, Why: "handed work in a job's run at " + effort}
 	if Rank(effort) < 0 {
 		p = Pick{Effort: DefaultEffort, Model: s.Ladder.Of(DefaultTier), By: ByRules, Why: "handed work in a job's run: the defaults"}
 	}
-	return finish(s, p, Limits{Urgent: Rank(effort) > Rank(High)})
+	return finish(s, p, l)
 }
 
 // Single is the pick for one request outside a conversation and a run

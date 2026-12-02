@@ -6,6 +6,8 @@ import { useSorted, type SortCol } from '../../lib/useSorted'
 import { SortTh } from './SortTh'
 import { PencilIcon, PlusIcon, SearchIcon } from '../Icons'
 import { Pill } from './parts'
+import { PagedFoot } from '../Paged'
+import { usePagedRows } from '../../lib/usePager'
 
 // ---------- scripts ----------
 
@@ -150,6 +152,8 @@ export function ScriptsSection({
   const groups = parseGroups(route.params.get('group'))
   const picked = index.scripts.filter((s) => inState(s, state) && inGroups(s, groups) && (!q || s.name.includes(q.toLowerCase()) || s.describe.toLowerCase().includes(q.toLowerCase()) || s.group.toLowerCase().includes(q.toLowerCase())))
   const { sort, onSort, shown } = useSorted('scripts', SCRIPT_SORT, picked, { col: 'name', dir: 'asc' }, now)
+  // A page at a time (owner-31); a script opens over it by ?script=&version=, which keeps the page.
+  const list = usePagedRows(shown, { filters: `${sort.col}:${sort.dir}\n${q}` })
   const th = (col: string, label: string) => <SortTh col={col} label={label} sort={sort} onSort={onSort} />
   return (
     <>
@@ -210,11 +214,12 @@ export function ScriptsSection({
               </tr>
             </thead>
             <tbody>
-              {shown.map((s) => (
+              {list.rows.map((s) => (
                 <ScriptRow key={s.name} s={s} production={production} onEdit={onEdit} onRun={onRun} onOpenRun={onOpenRun} />
               ))}
             </tbody>
           </table>
+          <PagedFoot label="Scripts" list={list} />
         </section>
       )}
     </>

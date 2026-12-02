@@ -1,4 +1,5 @@
-import { usePref } from '../lib/prefs'
+import { areaOf } from '../lib/alertsShown'
+import { getPref, usePref } from '../lib/prefs'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { signOut } from '../api/auth'
 import { copyText } from '../lib/clipboard'
@@ -379,14 +380,11 @@ export function TopBar({ cluster, counts, tones, labelTones, tab, stream, update
     .filter(Boolean)
     .join(' ')
 
-  // Automation is an area of its own, a SuperAdmin's (AU-01, AU-13). Nodes
-  // is in both, and stays in the area it was opened from.
+  // The area Nodes was last opened from, and the last one a tab or an AIOps
+  // page was in, which areaOf reads.
   const [nodesArea, setNodesArea] = usePref<Area>('221b.nodes-area', 'kubernetes')
-  // The pages with no tab, such as Administration, keep the area the person
-  // came from, Cases too (CF-88): the last area a tab or a Cases page was in.
   const [lastArea, setLastArea] = usePref<Area>('221b.last-area', 'kubernetes')
   const automationOn = me?.admin === true
-  // Cases is the third area (CS-01), for whoever has something in it.
   const issueMe = useIssueMe()
   const cases = casesAccess(me, issueMe)
   // --- Top bar (Phase 12, wave 5, IN-07; CF-80): what is pending in the
@@ -394,26 +392,27 @@ export function TopBar({ cluster, counts, tones, labelTones, tab, stream, update
   const casesCount = useInboxCounts(cases)
   const bell = bellOf(casesCount)
   // --- end top bar ---
-  const area: Area =
-    route.view === 'aiops'
-      ? 'aiops'
-      : tab === null
-        ? (lastArea === 'automation' && automationOn) || (lastArea === 'aiops' && cases.show)
-          ? lastArea
-          : 'kubernetes'
-        : !automationOn
-          ? 'kubernetes'
-          : isAutomationTab(tab)
-            ? 'automation'
-            : tab === 'nodes'
-              ? nodesArea
-              : 'kubernetes'
+  const area = areaOf({ view: route.view, tab }, { automation: automationOn, aiops: cases.show }, { last: lastArea, nodes: nodesArea })
+  // Each is written when this tab's own area changes, not when another
+  // tab's write arrives: two tabs in different areas wrote theirs back to
+  // each other for ever (web-lib#5).
+  const wroteNodes = useRef<Area | null>(null)
+  const wroteLast = useRef<Area | null>(null)
+  // Away from where it is written, the next arrival writes it again.
   useEffect(() => {
-    if (tab && tab !== 'nodes' && area !== nodesArea && area !== 'aiops') setNodesArea(area)
-  }, [tab, area, nodesArea, setNodesArea])
+    if (!tab || tab === 'nodes' || area === 'aiops') wroteNodes.current = null
+    else if (wroteNodes.current !== area) {
+      wroteNodes.current = area
+      if (area !== getPref<Area>('221b.nodes-area', 'kubernetes')) setNodesArea(area)
+    }
+  }, [tab, area, setNodesArea])
   useEffect(() => {
-    if ((tab !== null || route.view === 'aiops') && area !== lastArea) setLastArea(area)
-  }, [tab, route.view, area, lastArea, setLastArea])
+    if (tab === null && route.view !== 'aiops') wroteLast.current = null
+    else if (wroteLast.current !== area) {
+      wroteLast.current = area
+      if (area !== getPref<Area>('221b.last-area', 'kubernetes')) setLastArea(area)
+    }
+  }, [tab, route.view, area, setLastArea])
   // The Helm tab needs Secrets; without them there is nothing to show.
   const tabs = TABS.filter((t) => (area === 'automation' ? t.id === 'nodes' || isAutomationTab(t.id) : !isAutomationTab(t.id) && (t.id !== 'helm' || cluster?.secrets !== 'off') && (t.id !== 'fleets' || settings?.fleetsPage !== false)))
   const ids = tabs.map((t) => t.id)

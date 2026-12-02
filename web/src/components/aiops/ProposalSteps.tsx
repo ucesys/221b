@@ -216,7 +216,12 @@ export function StepLine({ a, plan, n, of, cluster }: { a: CardAction; plan?: Ca
           {l}
         </span>
       ))}
-      {plan?.unread && (
+      {plan?.unfetched && (
+        <span style={{ fontSize: 12.5, color: 'var(--warn)', paddingLeft: of > 1 ? 18 : 0, overflowWrap: 'anywhere' }} data-testid="proposal-unfetched">
+          Its impact is not worked out yet: that would contact <span className="rk-mono">{plan.unfetched}</span>, which is not set up in 221B, so nothing was contacted there.
+        </span>
+      )}
+      {plan?.unread && !plan.unfetched && (
         <span className="tb-err" style={{ fontSize: 12.5, paddingLeft: of > 1 ? 18 : 0 }}>
           Watson could not read its target when it was proposed: {plan.unread}
         </span>

@@ -31,5 +31,8 @@ describe('lineDiff', () => {
   it('handles an empty side', () => {
     expect(lineDiff('', 'a').added).toBe(1)
     expect(lineDiff('a', '').removed).toBe(1)
+    // web-lib-cut-16: an empty side has no lines, so nothing is removed or added on it.
+    expect(lineDiff('', 'a\nb')).toEqual({ text: ['@@ -0,0 +1,2 @@', '+a', '+b'].join('\n'), added: 2, removed: 0 })
+    expect(lineDiff('a', '')).toEqual({ text: ['@@ -1,1 +0,0 @@', '-a'].join('\n'), added: 0, removed: 1 })
   })
 })

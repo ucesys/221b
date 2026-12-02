@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -268,8 +269,26 @@ type Client struct {
 
 	mu      sync.Mutex
 	clients map[string]*http.Client
-	aws     *awsCreds
-	google  *googleToken
+	// noKwargs are the endpoints that refused the chat template's
+	// arguments (sherlock#7).
+	noKwargs map[string]bool
+	aws      *awsCreds
+	google   *googleToken
+}
+
+func (c *Client) refusesKwargs(endpoint string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.noKwargs[endpoint]
+}
+
+func (c *Client) refuseKwargs(endpoint string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.noKwargs == nil {
+		c.noKwargs = map[string]bool{}
+	}
+	c.noKwargs[endpoint] = true
 }
 
 func (c *Client) logger() *slog.Logger {
@@ -278,6 +297,23 @@ func (c *Client) logger() *slog.Logger {
 	}
 	return slog.Default()
 }
+
+// mergeBetas is anthropic-beta's value for lists of betas, each comma-
+// separated: every beta once, in the order given.
+func mergeBetas(lists ...string) string {
+	var out []string
+	for _, l := range lists {
+		for _, b := range strings.Split(l, ",") {
+			if b = strings.TrimSpace(b); b != "" && !slices.Contains(out, b) {
+				out = append(out, b)
+			}
+		}
+	}
+	return strings.Join(out, ",")
+}
+
+// readSentEffort is sentEffort, for the tests to count.
+var readSentEffort = sentEffort
 
 // sentEffort says what effort a request's body carries, as sent: the
 // top-level output_config.effort, the effort messages' (in order), an
@@ -371,9 +407,21 @@ func (c *Client) Stream(ctx context.Context, req Request, onDelta func(Delta)) (
 	if wait <= 0 {
 		wait = time.Second
 	}
+	// A server that refused the chat template's arguments is sent no
+	// effort again: they are all an OpenAI-compatible server is told of it
+	// (sherlock#7).
+	if p.Kind == KindOpenAI && c.refusesKwargs(p.Endpoint) {
+		req = withoutEffort(req)
+	}
 	for attempt := 0; ; attempt++ {
 		resp, started, err := c.once(ctx, p, req, onDelta)
 		var ae *APIError
+		if err != nil && !started && errors.As(err, &ae) && ae.kwargsRefused && p.Kind == KindOpenAI {
+			c.logger().Warn("the provider refuses the chat template's arguments: its requests are sent no effort", "provider", p.Name())
+			c.refuseKwargs(p.Endpoint)
+			req = withoutEffort(req)
+			continue
+		}
 		if err != nil && !started && attempt < c.Retries && errors.As(err, &ae) && ae.Retryable() {
 			select {
 			case <-ctx.Done():
@@ -427,16 +475,24 @@ func (c *Client) once(ctx context.Context, p Provider, req Request, onDelta func
 	} else {
 		hr.Header.Set("Accept", "text/event-stream")
 	}
-	betas := ""
 	if p.Kind == KindAnthropic {
 		hr.Header.Set("anthropic-version", APIVersion)
-		if betas = betasOf(req); betas != "" {
+	}
+	for k, v := range p.Headers {
+		hr.Header.Set(k, v)
+	}
+	// The provider's own betas (the 1M context, say) go with those the
+	// request needs, never in their place (sherlock#5).
+	betas := ""
+	if p.Kind == KindAnthropic {
+		if betas = mergeBetas(hr.Header.Get("anthropic-beta"), betasOf(req)); betas != "" {
 			hr.Header.Set("anthropic-beta", betas)
 		}
 	}
-	c.logger().Debug("a request to the model's API", "agent", req.Agent, "provider", p.Name(), "kind", string(p.Kind), "model", req.Model, "effort", sentEffort(body), "betas", betas)
-	for k, v := range p.Headers {
-		hr.Header.Set(k, v)
+	// The body is read for the effort only when the line is written
+	// (sherlock-cut-4).
+	if l := c.logger(); l.Enabled(ctx, slog.LevelDebug) {
+		l.Debug("a request to the model's API", "agent", req.Agent, "provider", p.Name(), "kind", string(p.Kind), "model", req.Model, "effort", readSentEffort(body), "betas", betas)
 	}
 	if err := c.authorize(ctx, p, hr, body); err != nil {
 		return Response{}, false, err
@@ -454,6 +510,8 @@ func (c *Client) once(ctx context.Context, p Provider, req Request, onDelta func
 		b, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
 		e := apiError(res.StatusCode, b)
 		e.Provider = p.Name()
+		e.kwargsRefused = p.Kind == KindOpenAI && (res.StatusCode == http.StatusBadRequest || res.StatusCode == http.StatusUnprocessableEntity) &&
+			bytes.Contains(body, []byte(`"chat_template_kwargs"`)) && bytes.Contains(b, []byte("chat_template_kwargs"))
 		return Response{}, false, e
 	}
 	out, started, err := read(res.Body, onDelta)

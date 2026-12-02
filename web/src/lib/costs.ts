@@ -4,7 +4,7 @@
 // where budgets are set; the budgets are still enforced. The console-wide
 // settings the shell loads carry it (showCosts); this keeps the last value
 // read, for every part of the page.
-import { useSyncExternalStore } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 
 let shown = true
 const listeners = new Set<() => void>()
@@ -40,4 +40,30 @@ export function useShowCosts(): boolean {
 export function hideAmounts(text: string, shownNow = shown): string {
   if (shownNow) return text
   return text.replace(/(\s+(of|at|up to|over|about))?\s*(US)?\$\s?\d[\d,]*(\.\d+)?/g, '')
+}
+
+/**
+ * For a window that does not get the console's settings (Sherlock's own
+ * window): costs are hidden until the setting is read, then follow it,
+ * read again every `every` ms (web-lib-cut-30). Before, that window showed
+ * every dollar amount whatever the setting said.
+ */
+export function useShowCostsFrom(read: () => Promise<{ showCosts: boolean }>, every = 60_000): void {
+  useEffect(() => {
+    let gone = false
+    setShowCosts(false)
+    const load = () =>
+      read().then(
+        (s) => {
+          if (!gone) setShowCosts(s.showCosts)
+        },
+        () => undefined,
+      )
+    void load()
+    const t = setInterval(() => void load(), every)
+    return () => {
+      gone = true
+      clearInterval(t)
+    }
+  }, [read, every])
 }

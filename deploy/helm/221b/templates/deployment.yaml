@@ -7,6 +7,11 @@
 {{- if and (eq .Values.auth.mode "oidc") (or (not .Values.auth.oidc.issuer) (not .Values.auth.oidc.clientID)) }}
 {{- fail "OIDC sign-in needs auth.oidc.issuer and auth.oidc.clientID" }}
 {{- end }}
+{{- /* The console refuses an issuer without its scheme at start (auth.New;
+       the deploy review, finding 7). */}}
+{{- if and (eq .Values.auth.mode "oidc") (not (or (hasPrefix "https://" (toString .Values.auth.oidc.issuer)) (hasPrefix "http://" (toString .Values.auth.oidc.issuer)))) }}
+{{- fail (printf "auth.oidc.issuer %q is not a URL: give it with its scheme, such as https://login.microsoftonline.com/<tenant>/v2.0" (toString .Values.auth.oidc.issuer)) }}
+{{- end }}
 {{- if and (eq .Values.auth.mode "oidc") (not .Values.auth.oidc.clientSecret) (not .Values.auth.oidc.existingSecret) }}
 {{- fail "OIDC sign-in needs the client secret: auth.oidc.clientSecret, or auth.oidc.existingSecret naming a Secret with the key client-secret" }}
 {{- end }}
@@ -17,7 +22,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ include "b221.fullname" . }}
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Release.Namespace | quote }}
   labels:
     {{- include "b221.labels" . | nindent 4 }}
   annotations:
@@ -151,9 +156,16 @@ spec:
               value: /etc/221b/db-ca/ca.crt
             - name: DB_POLL_INTERVAL
               value: {{ .Values.database.pollInterval | quote }}
-            # The knowledge index warns at 80 % of the volume (KN-58).
+            # The knowledge index warns at 80 % of the volume (KN-58): the
+            # claim's capacity, or storage.volumeSize, or storage.size.
             - name: DB_VOLUME_SIZE
-              value: {{ .Values.database.bundled.storage.size | quote }}
+              value: {{ include "b221.dbVolumeSize" . | quote }}
+            {{- if not .Values.database.bundled.storage.volumeSize }}
+            # And the claim, whose capacity the console reads at start, so an
+            # expansion counts before the next upgrade (cmd-221b#13).
+            - name: DB_VOLUME_CLAIM
+              value: {{ printf "data-%s-0" (include "b221.dbName" .) | quote }}
+            {{- end }}
             {{- else if eq $dbMode "external" }}
             {{- $e := .Values.database.external }}
             # The database (Phase 13): one the operator runs.
@@ -197,6 +209,10 @@ spec:
             - name: DB_LISTENER_HOST
               value: {{ . | quote }}
             {{- end }}
+            {{- if and $e.listenerHost $e.listenerPort }}
+            - name: DB_LISTENER_PORT
+              value: {{ $e.listenerPort | quote }}
+            {{- end }}
             - name: DB_POLL_INTERVAL
               value: {{ .Values.database.pollInterval | quote }}
             {{- with $e.volumeSize }}
@@ -220,8 +236,7 @@ spec:
               value: {{ (($knowledge.refresh | default dict).s3 | default "5m") | quote }}
             # Automation (Phase 11 part 2): on with automation.enabled, and
             # runs only where toolbox.ssh.enabled is on too. A values file
-            # from before the setting has no automation block: on. Its
-            # ConfigMaps of before are copied and deleted either way.
+            # from before the setting has no automation block: on.
             {{- $automation := .Values.automation | default dict }}
             - name: AUTOMATION
               value: {{ ternary "false" "true" (eq (toString (dig "enabled" true $automation)) "false") | quote }}
@@ -247,7 +262,8 @@ spec:
               value: {{ join "," ((.Values.cases | default dict).approverRoles | default (list "superAdmin" "admin")) | quote }}
             # The release that runs this console: Watson's cards for it say
             # so, and refuse an upgrade that drops its values. Its name is
-            # also the label the cases' ConfigMaps of before carry.
+            # also the label the cases' ConfigMaps of before 0.13 carry,
+            # which a start looks for (DB-100).
             - name: SELF_RELEASE
               value: {{ printf "%s/%s" .Release.Namespace .Release.Name | quote }}
             {{- with (dig "cleanStart" dict (.Values.cases | default dict)) }}
@@ -348,6 +364,14 @@ spec:
             # The Toolbox's values (Phase 9).
             - name: TOOLBOX_CONFIG_FILE
               value: /etc/221b/toolbox/toolbox.json
+            {{- if and (include "b221.sshOn" .) .Values.networkPolicy.enabled .Values.networkPolicy.nodeCIDRs }}
+            # networkPolicy.nodeCIDRs, outside which the network policy lets
+            # the console open no SSH connection: an SSH error to an address
+            # outside them says so, and the Nodes tab marks such a node
+            # (owner-1). Not passed when the list is empty (every address).
+            - name: SSH_NODE_CIDRS
+              value: {{ join "," .Values.networkPolicy.nodeCIDRs | quote }}
+            {{- end }}
             {{- if include "b221.localUsers" . }}
             - name: LOCAL_USERS_FILE
               value: /etc/221b/auth/users.yaml

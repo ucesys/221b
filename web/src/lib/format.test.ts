@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { clockInBrowser, compareNatural, compareValues, fCores, fMem, fmtAge, fmtClock, fmtMinutes, fmtTs, localTimes, setTimeFormat, nWord, pct, pctTxt, round, trimNum } from './format'
+import { clockInBrowser, compareNatural, compareValues, fMem, fmtAge, fmtClock, fmtMinutes, fmtTs, fVCPU, localTimes, setTimeFormat, nWord, pct, pctTxt, round, trimNum } from './format'
 
 describe('numbers', () => {
   it('trims trailing zeros', () => {
@@ -8,11 +8,15 @@ describe('numbers', () => {
     expect(trimNum(0.125, 2)).toBe('0.13')
   })
 
-  it('shows millicores as cores', () => {
-    expect(fCores(6900)).toBe('6.9')
-    expect(fCores(250)).toBe('0.25')
-    expect(fCores(15800)).toBe('15.8')
-    expect(fCores(0)).toBe('0')
+  it('shows vCPU: one formatter, the unit without a plural, small amounts as Kubernetes writes them (owner-42)', () => {
+    expect(fVCPU(6900)).toBe('6.9')
+    expect(fVCPU(250)).toBe('0.25')
+    expect(fVCPU(15800)).toBe('15.8')
+    expect(fVCPU(0)).toBe('0')
+    expect([0, 500, 1000, 88000].map((m) => fVCPU(m, { unit: true }))).toEqual(['0 vCPU', '0.5 vCPU', '1 vCPU', '88 vCPU'])
+    expect([0, 250, 1000, 1500, 15840].map((m) => fVCPU(m, { small: true }))).toEqual(['—', '250m', '1', '1.5', '15.8'])
+    expect(fVCPU(250, { small: true, unit: true })).toBe('250m vCPU')
+    expect(fVCPU(12340, { dp: 2 })).toBe('12.34')
   })
 
   it('shows bytes as Mi, Gi or Ti', () => {
@@ -21,6 +25,13 @@ describe('numbers', () => {
     expect(fMem(250 * 1024 ** 3)).toBe('250Gi')
     expect(fMem(2 * 1024 ** 4)).toBe('2Ti')
     expect(fMem(null)).toBe('—')
+    // web-lib#15: a 1,900-byte certificate, a 200 KB key and a 300 KB backup read "0Mi".
+    expect(fMem(1900)).toBe('2Ki')
+    expect(fMem(200_000)).toBe('195Ki')
+    expect(fMem(300 * 1024)).toBe('300Ki')
+    expect(fMem(512)).toBe('512B')
+    expect(fMem(0)).toBe('0Mi')
+    expect(fMem(1024 * 1024)).toBe('1Mi')
   })
 
   it('shows percentages, with <1% for tiny shares', () => {

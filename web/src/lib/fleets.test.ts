@@ -1,5 +1,36 @@
 import { describe, expect, it } from 'vitest'
-import { fixCommand, fleetOf, has, joinCommands, joinNotes, labelValueOf, leaveCommands, leaveNotes, missing, newId, nextColor, ownLabels, parseReq, reservedGroups, reservedLine, reqText, withLabel } from './fleets'
+import {
+  capText,
+  fixCommand,
+  fleetOf,
+  has,
+  joinCommands,
+  joinNotes,
+  labelValueOf,
+  leaveCommands,
+  leaveNotes,
+  managedKey,
+  matching,
+  metaText,
+  missing,
+  mxColumns,
+  mxHas,
+  newId,
+  nextColor,
+  nodeChange,
+  NODES_PER_LINE,
+  ownLabels,
+  parseReq,
+  reqText,
+  reservedGroups,
+  reservedLine,
+  rowsOf,
+  selectorText,
+  suggestions,
+  TOPOLOGY_LABELS,
+  topologyNotes,
+  withLabel,
+} from './fleets'
 import type { Fleet, FleetRow, NodeRow } from '../api/types'
 import { row } from '../test/rows'
 
@@ -112,6 +143,32 @@ describe('fleets', () => {
     expect(labelValueOf('***')).toBe('fleet')
   })
 
+  // web-lib#13: k3s and RKE2 set node-role labels to "true", kubeadm to "".
+  it('picks the role value the nodes carry, so a role column selects them', () => {
+    const cp = (name: string, v: string): NodeRow => ({ ...row(name), labels: { 'node-role.kubernetes.io/control-plane': v } })
+    const rke2 = [cp('cp-1', 'true'), cp('cp-2', 'true'), row('w-1')]
+    const roles = mxColumns(rke2).filter((c) => c.kind === 'r')
+    const control = roles.find((c) => c.key === 'node-role.kubernetes.io/control-plane')!
+    expect(control.fx).toBe('node-role.kubernetes.io/control-plane=true')
+    expect(control.main).toBe('Control plane')
+    expect(rke2.filter((n) => mxHas(n, control)).map((n) => n.name)).toEqual(['cp-1', 'cp-2'])
+    // A fleet saved from the pick takes them, as the server's membership does.
+    expect(rke2.filter((n) => has({ labels: [control.fx], taints: [] }, n)).map((n) => n.name)).toEqual(['cp-1', 'cp-2'])
+    // Nodes of both kinds: one column per value.
+    const mixed = mxColumns([cp('a', ''), cp('b', 'true')]).filter((c) => c.key === 'node-role.kubernetes.io/control-plane')
+    expect(mixed.map((c) => [c.fx, c.main])).toEqual([
+      ['node-role.kubernetes.io/control-plane=', 'Control plane'],
+      ['node-role.kubernetes.io/control-plane=true', 'Control plane (true)'],
+    ])
+    // No node with the role: the column stays, for the empty value.
+    expect(mxColumns([row('w-1')]).find((c) => c.key === 'node-role.kubernetes.io/worker')!.fx).toBe('node-role.kubernetes.io/worker=')
+  })
+
+  it('writes a selector that asks for an empty value as k=, not a bare key (web-lib-cut-23)', () => {
+    expect(selectorText(['node-role.kubernetes.io/control-plane=', 'pool=gpu'])).toBe('node-role.kubernetes.io/control-plane=,pool=gpu')
+    expect(selectorText(['zone=a', 'zone=b'])).toBe('zone in (a,b)')
+  })
+
   it('reads typed requirements', () => {
     expect(parseReq('pool=gpu')).toEqual({ label: 'pool=gpu' })
     expect(parseReq(' edge ')).toEqual({ label: 'edge=' })
@@ -133,5 +190,120 @@ describe('fleets', () => {
     expect(newId('***', [])).toBe('fleet')
     expect(nextColor([fleet('a', 0), fleet('b', 1)])).toBe(2)
     expect(reqText(gpu)).toContain('taint nvidia.com/gpu=true:NoSchedule')
+  })
+
+  it('puts a label or taint on a fleet’s nodes, or takes it off, from checked fields only (owner-11)', () => {
+    const t = { key: 'dedicated', value: 'db', effect: 'NoSchedule' }
+    const ns = [
+      { name: 'w1', labels: { tier: 'db', pool: 'cpu' }, taints: [t] },
+      { name: 'w2', labels: { tier: 'db' }, taints: [] },
+      { name: 'h1', labels: { tier: 'db' }, taints: [], host: {} },
+    ] as unknown as NodeRow[]
+    // The nodes that lack it, named; a node with another value is overwritten; hosts are left out.
+    const add = nodeChange('add', 'l', 'pool=gpu', 'f', ns, [])
+    expect(add).toMatchObject({ nodes: ['w1', 'w2'], hosts: ['h1'], commands: ['kubectl label nodes w1 w2 pool=gpu --overwrite'] })
+    expect(add.refused).toBeUndefined()
+    expect(nodeChange('add', 'l', 'tier=db', 'f', ns, []).commands).toEqual([])
+    expect(nodeChange('remove', 'l', 'pool=cpu', 'f', ns, [])).toMatchObject({ nodes: ['w1'], commands: ['kubectl label nodes w1 pool-'] })
+    expect(nodeChange('add', 't', 'dedicated=db:NoSchedule', 'f', ns, []).commands).toEqual(['kubectl taint nodes w2 dedicated=db:NoSchedule'])
+    expect(nodeChange('remove', 't', 'dedicated=db:NoSchedule', 'f', ns, []).commands).toEqual(['kubectl taint nodes w1 dedicated:NoSchedule-'])
+    expect(nodeChange('add', 't', 'x=y:NoExecute', 'f', ns, []).notes.join(' ')).toContain('evicts the pods')
+    // The other fleets a node leaves are named.
+    const rows = rowsOf([{ id: 'cpu', name: 'CPU', color: 0, labels: ['pool=cpu'], taints: [] }], ns)
+    expect(rows[0]!.members).toEqual(['w1'])
+    expect(nodeChange('add', 'l', 'pool=gpu', 'f', ns, rows).notes[0]).toBe('w1: pool changes from cpu to gpu, so it leaves CPU.')
+    // Refused: what Kubernetes manages, and what it would not take.
+    for (const [kind, id] of [
+      ['l', 'kubernetes.io/hostname=w9'],
+      ['l', 'kubernetes.io/os=linux'],
+      ['l', 'node.kubernetes.io/instance-type=big'],
+      ['l', 'topology.k8s.io/zone=a'],
+      ['t', 'node.kubernetes.io/unschedulable:NoSchedule'],
+      ['l', 'bad key=x'],
+      ['l', 'k=a b'],
+      ['l', 'k=' + 'v'.repeat(64)],
+      ['t', 'k=v:Sometimes'],
+    ] as const) {
+      const c = nodeChange('add', kind, id, 'f', ns, [])
+      expect(c.refused, id).toBeTruthy()
+      expect(c.commands, id).toEqual([])
+    }
+    // A host row known by its role alone is left out too (owner-17).
+    expect(nodeChange('add', 'l', 'pool=gpu', 'f', [{ name: 'h2', role: 'host', labels: {}, taints: [] }] as unknown as NodeRow[], [])).toMatchObject({ hosts: ['h2'], commands: [] })
+    expect(managedKey('kubernetes.io/arch')).toContain('Kubernetes manages')
+  })
+
+  it('refuses the keys Watson refuses: the table of TestManagedLabelIsTheFleetEditorsRule (owner-34)', () => {
+    const managed: Record<string, boolean> = {
+      team: false,
+      'example.com/kubernetes.io': false,
+      'notkubernetes.io/x': false,
+      'node-role.kubernetes.io/worker': false,
+      'topology.kubernetes.io/zone': false,
+      'topology.kubernetes.io/region': false,
+      'topology.kubernetes.io/zones': true,
+      'topology.kubernetes.io/rack': true,
+      'topology.k8s.io/zone': true,
+      'x.topology.kubernetes.io/zone': true,
+      'failure-domain.beta.kubernetes.io/zone': true,
+      'failure-domain.beta.kubernetes.io/region': true,
+      'kubernetes.io/hostname': true,
+      'kubernetes.io/arch': true,
+      'node.kubernetes.io/instance-type': true,
+      'k8s.io/x': true,
+    }
+    for (const [key, want] of Object.entries(managed)) expect(!!managedKey(key), key).toBe(want)
+    // Their taints are still refused.
+    for (const key of TOPOLOGY_LABELS) expect(managedKey(key, 'taint'), key).toContain('a taint Kubernetes manages')
+  })
+
+  it('sets, changes and removes a zone or region, and warns what that can do (owner-34)', () => {
+    const ns = [
+      { name: 'w1', labels: { 'topology.kubernetes.io/zone': 'a' }, taints: [] },
+      { name: 'w2', labels: {}, taints: [] },
+    ] as unknown as NodeRow[]
+    const zone = 'Changing topology.kubernetes.io/zone can change where new pods run, and volumes tied to a zone may stop matching their node.'
+    const add = nodeChange('add', 'l', 'topology.kubernetes.io/zone=b', 'f', ns, [])
+    expect(add.refused).toBeUndefined()
+    expect(add.nodes).toEqual(['w1', 'w2'])
+    expect(add.notes).toContain(zone)
+    const off = nodeChange('remove', 'l', 'topology.kubernetes.io/zone=a', 'f', ns, [])
+    expect(off.commands).toEqual(['kubectl label nodes w1 topology.kubernetes.io/zone-'])
+    expect(off.notes).toContain(zone)
+    expect(nodeChange('add', 'l', 'topology.kubernetes.io/region=r', 'f', ns, []).notes).toContain(zone.replace('/zone', '/region').replace('a zone', 'a region'))
+    // Nothing changes, or another label: no warning.
+    expect(nodeChange('add', 'l', 'topology.kubernetes.io/zone=a', 'f', [ns[0]!], []).notes).toEqual([])
+    expect(topologyNotes(['zone=a', 'x.topology.kubernetes.io/zone=a'])).toEqual([])
+    expect(nodeChange('add', 't', 'topology.kubernetes.io/zone=a:NoSchedule', 'f', ns, []).refused).toBeTruthy()
+  })
+
+  it('names at most 50 nodes a line, more lines after (owner-11)', () => {
+    const ns = Array.from({ length: 2 * NODES_PER_LINE + 1 }, (_, i) => ({ name: `n${i}`, labels: {}, taints: [] }))
+    const lines = nodeChange('add', 'l', 'pool=gpu', 'f', ns, []).commands
+    expect(lines.map((l) => l.split(' ').length - 4)).toEqual([50, 50, 1])
+    expect(lines[2]).toBe('kubectl label nodes n100 pool=gpu')
+    expect(nodeChange('remove', 'l', 'pool=gpu', 'f', ns, []).commands).toEqual([])
+  })
+
+  it('suggests the cluster’s labels and taints with their nodes, not those in the filter, and the hostname only when typed (owner-11)', () => {
+    const ns = [
+      { name: 'a', labels: { 'kubernetes.io/hostname': 'a', pool: 'gpu' }, taints: [{ key: 'd', value: '', effect: 'NoExecute' }] },
+      { name: 'b', labels: { 'kubernetes.io/hostname': 'b', pool: 'gpu' }, taints: [] },
+    ] as unknown as NodeRow[]
+    const ls = suggestions('l', ns)
+    expect(ls.find((s) => s.id === 'pool=gpu')!.nodes).toEqual(['a', 'b'])
+    expect(matching(ls, '', []).map((s) => s.id)).toEqual(['pool=gpu'])
+    expect(matching(ls, 'host', []).map((s) => s.id)).toEqual(['kubernetes.io/hostname=a', 'kubernetes.io/hostname=b'])
+    expect(matching(ls, 'pool', ['pool=gpu'])).toEqual([])
+    expect(suggestions('t', ns)).toEqual([{ id: 'd:NoExecute', text: 'd', effect: 'NoExecute', nodes: ['a'] }])
+  })
+})
+
+describe('capacity (owner-42)', () => {
+  const stats = { nodes: 3, cpu: 96000, memory: 376.8 * 1024 ** 3, cpuReq: 71000, memoryReq: 241 * 1024 ** 3, pods: 20, cordoned: 0, errors: 0, warnings: 0 }
+
+  it('is in vCPU', () => {
+    expect(metaText(stats)).toBe('96 vCPU · 376.8Gi · 74% of vCPU and 64% of memory requested · 20 pods')
+    expect(capText(stats)).toMatchObject({ text: '96 vCPU · 74% requested', tip: '71 of 96 vCPU requested' })
   })
 })

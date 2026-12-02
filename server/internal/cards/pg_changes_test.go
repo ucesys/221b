@@ -146,16 +146,11 @@ func TestCardsInTheDatabase(t *testing.T) {
 			t.Errorf("%s has %d rows of cards that are gone", table, n)
 		}
 	}
-	// What the ConfigMap held is copied once.
-	cm := &kv.Memory{}
+	// A whole document saved into a database that holds none reads back.
 	raw, _ = json.Marshal(record{Next: 3, Cards: []Card{plainCard(1), fullCard()}})
-	_, _ = cm.SaveKey(ctx, CardsKey, raw, "")
 	fresh := NewCardsPG(dbtest.Open(t))
-	if copied, err := fresh.Import(ctx, cm, "test"); err != nil || !copied {
-		t.Fatalf("copy: %v %v", copied, err)
-	}
-	if copied, err := fresh.Import(ctx, cm, "test"); err != nil || copied {
-		t.Fatalf("second copy: %v %v", copied, err)
+	if _, err := fresh.SaveKey(ctx, CardsKey, raw, ""); err != nil {
+		t.Fatal(err)
 	}
 	got, _, err := fresh.LoadKey(ctx, CardsKey)
 	if err != nil {
@@ -165,7 +160,7 @@ func TestCardsInTheDatabase(t *testing.T) {
 	_ = json.Unmarshal(got, &back)
 	_ = json.Unmarshal(raw, &want)
 	if !reflect.DeepEqual(back, want) {
-		t.Fatalf("copied %+v, want %+v", back, want)
+		t.Fatalf("saved whole %+v, want %+v", back, want)
 	}
 }
 
@@ -356,22 +351,6 @@ func TestAConversationOfAChangeWithNoRowIsNotKept(t *testing.T) {
 	if back = save(); len(back.Chats) != 2 || len(back.Chats["PC-9"].Messages) != 3 || len(back.Chats["PC-9"].Messages[1].Hands) != 1 {
 		t.Fatalf("once the change has a row: %+v", back.Chats["PC-9"])
 	}
-	// What a ConfigMap held is copied whole when the cards are copied first.
-	cm := &kv.Memory{}
-	rawCards, _ := json.Marshal(record{Next: 10, Cards: []Card{plainCard(2), plainCard(9)}})
-	rawChats, _ := json.Marshal(rec)
-	_, _ = cm.SaveKey(ctx, CardsKey, rawCards, "")
-	_, _ = cm.SaveKey(ctx, ChatsKey, rawChats, "")
-	fresh := dbtest.Open(t)
-	if copied, err := NewCardsPG(fresh).Import(ctx, cm, "test"); err != nil || !copied {
-		t.Fatalf("copying the cards: %v %v", copied, err)
-	}
-	if copied, err := NewChatsPG(fresh).Import(ctx, cm, "test"); err != nil || !copied {
-		t.Fatalf("copying the conversations: %v %v", copied, err)
-	}
-	if rowsOf(t, fresh, "chats") != 2 || rowsOf(t, fresh, "chat_messages") != 6 {
-		t.Fatalf("copied %d conversations with %d messages", rowsOf(t, fresh, "chats"), rowsOf(t, fresh, "chat_messages"))
-	}
 }
 
 // worldOn is a test's world with its cards kept in the database d,
@@ -455,7 +434,7 @@ func TestAChangeKeepsItsRowThroughItsLife(t *testing.T) {
 		t.Fatal(err)
 	}
 	talks("a command was logged")
-	if c, err := w.st.Recheck(ctx, id, pat); err != nil || c.Recheck == nil {
+	if c, err := w.st.Recheck(ctx, id, Approver{Person: pat}, true); err != nil || c.Recheck == nil {
 		t.Fatalf("recheck: %+v %v", c, err)
 	}
 	talks("a recheck")

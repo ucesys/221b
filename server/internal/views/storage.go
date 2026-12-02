@@ -128,6 +128,62 @@ type StoragePair struct {
 	Nodes   []string     `json:"nodes,omitempty"`
 	Usage   *VolumeUsage `json:"usage,omitempty"`
 	Created time.Time    `json:"created"`
+	// Hidden says "pods" to someone who may not list the namespace's.
+	Hidden []string `json:"hidden,omitempty"`
+	// Cuts are what the row says instead to someone who may not list its
+	// pods, volumes or both, where that differs; only Cut reads them.
+	Cuts []PairCut `json:"cuts,omitempty"`
+}
+
+// PairSays is what a claim's row says that its pods or its volume may
+// decide. Its reason can name a pod, and that it waits for one says that
+// none is there (check-21).
+type PairSays struct {
+	Reason       *Diagnosis `json:"reason,omitempty"`
+	Attention    bool       `json:"attention,omitempty"`
+	Tone         string     `json:"tone"`
+	Class        string     `json:"class"`
+	ClassMissing bool       `json:"classMissing,omitempty"`
+	Capacity     int64      `json:"capacity,omitempty"`
+	VolumeMode   string     `json:"volumeMode,omitempty"`
+}
+
+// PairCut is what a row says to someone who may not list its pods, its
+// volume or either.
+type PairCut struct {
+	NoPods    bool     `json:"noPods,omitempty"`
+	NoVolumes bool     `json:"noVolumes,omitempty"`
+	Says      PairSays `json:"says"`
+}
+
+func (p *StoragePair) says(s PairSays) {
+	p.Reason, p.Attention, p.Tone = s.Reason, s.Attention, s.Tone
+	p.Class, p.ClassMissing, p.Capacity, p.VolumeMode = s.Class, s.ClassMissing, s.Capacity, s.VolumeMode
+}
+
+// Cut leaves of a pair what someone may see who may list its claim, or its
+// volume when it has none (ST-11, ST-20, check-21): the pods that mount
+// the claim, their nodes and the space used need the right to list the
+// namespace's pods, for the space is known only while a running pod mounts
+// it; what only the volume says needs volumes, and where it is attached
+// needs VolumeAttachments. The names of the volume and the class in the
+// claim's own spec stay.
+func (p *StoragePair) Cut(pods, volumes, attachments bool) {
+	for _, c := range p.Cuts {
+		if c.NoPods == !pods && c.NoVolumes == !volumes {
+			p.says(c.Says)
+		}
+	}
+	p.Cuts = nil
+	if !pods {
+		p.Pods, p.Nodes, p.Usage, p.Hidden = nil, nil, nil, []string{"pods"}
+	}
+	if !volumes {
+		p.Reclaim, p.Source, p.VolumeLabels, p.WasClaim = "", nil, nil, ""
+	}
+	if !volumes || !attachments {
+		p.Attached = nil
+	}
 }
 
 // Diagnosis is the reason line under a row's status, and the cause of the
@@ -413,43 +469,18 @@ func accessModes(ms []corev1.PersistentVolumeAccessMode) []string {
 // claimPair builds the row of a claim, with its volume when it has one.
 func (ix *storageIndex) claimPair(c *corev1.PersistentVolumeClaim) StoragePair {
 	p := StoragePair{Namespace: c.Namespace, Claim: c.Name, Volume: c.Spec.VolumeName, ClaimLabels: c.Labels, Release: objectRelease(c), Created: c.CreationTimestamp.Time.UTC()}
-	if c.Spec.StorageClassName != nil {
-		p.Class = *c.Spec.StorageClassName
-	}
 	p.Requested = quantity(c.Spec.Resources.Requests)
-	p.Capacity = quantity(c.Status.Capacity)
 	p.AccessModes = accessModes(c.Spec.AccessModes)
 	if len(c.Status.AccessModes) > 0 {
 		p.AccessModes = accessModes(c.Status.AccessModes)
 	}
-	if c.Spec.VolumeMode != nil {
-		p.VolumeMode = string(*c.Spec.VolumeMode)
-	}
 	pv := ix.volumes[c.Spec.VolumeName]
 	if pv != nil {
 		ix.addVolume(&p, pv)
-		if p.Class == "" {
-			p.Class = pv.Spec.StorageClassName
-		}
-	}
-	cls := ix.classes[p.Class]
-	if p.Class != "" && cls == nil && ix.classesKnown {
-		p.ClassMissing = true
 	}
 	p.Owner = claimOwner(ix.src, c)
-	for _, cond := range c.Status.Conditions {
-		if (cond.Type == corev1.PersistentVolumeClaimResizing || cond.Type == corev1.PersistentVolumeClaimFileSystemResizePending) && cond.Status == corev1.ConditionTrue {
-			p.Resizing = true
-		}
-	}
-	if p.Capacity > 0 && p.Requested > p.Capacity && c.Status.Phase == corev1.ClaimBound {
-		p.Resizing = true
-	}
+	p.Resizing = claimResizing(c)
 	pods := ix.mounts[c.Namespace+"/"+c.Name]
-	for _, pod := range pods {
-		p.Pods = append(p.Pods, ix.storagePod(pod, c, cls))
-	}
-	p.Nodes = podNodes(p.Pods)
 	switch c.Status.Phase {
 	case corev1.ClaimBound:
 		p.State, p.Phase, p.Tone = StateBound, "Bound", "ok"
@@ -463,40 +494,113 @@ func (ix *storageIndex) claimPair(c *corev1.PersistentVolumeClaim) StoragePair {
 	if p.Resizing {
 		p.Phase, p.Tone = "Resizing", "warn"
 	}
-	events := eventsFor(ix.src, string(c.UID))
-	p.Reason, p.Attention = diagnoseClaim(c, pv, cls, p.ClassMissing, events, pods, ix.now)
+	// Usage, while a running pod mounts it (ST-08).
+	p.Usage = claimUsage(ix.stats, c, pods)
+	says := ix.claimSays(c, &p, pv, pods, true)
+	for _, cut := range []PairCut{{NoPods: true}, {NoVolumes: true}, {NoPods: true, NoVolumes: true}} {
+		v, ps := pv, pods
+		if cut.NoVolumes {
+			v = nil
+		}
+		if cut.NoPods {
+			ps = nil
+		}
+		if cut.Says = ix.claimSays(c, &p, v, ps, !cut.NoPods); !cut.Says.same(says) {
+			p.Cuts = append(p.Cuts, cut)
+		}
+	}
+	p.says(says)
+	for _, pod := range pods {
+		p.Pods = append(p.Pods, ix.storagePod(pod, c, ix.classes[p.Class]))
+	}
+	p.Nodes = podNodes(p.Pods)
+	return p
+}
+
+func (s PairSays) same(o PairSays) bool {
+	if (s.Reason == nil) != (o.Reason == nil) || s.Reason != nil && *s.Reason != *o.Reason {
+		return false
+	}
+	s.Reason, o.Reason = nil, nil
+	return s == o
+}
+
+// claimSays is what the row of a claim says, knowing its volume and its
+// pods or not: pv is nil when there is none or it is not to be known, and
+// podsKnown says whether pods are all it has. p is the pair so far, with
+// the state and the tone of the claim's own phase.
+func (ix *storageIndex) claimSays(c *corev1.PersistentVolumeClaim, p *StoragePair, pv *corev1.PersistentVolume, pods []*corev1.Pod, podsKnown bool) PairSays {
+	s := PairSays{Tone: p.Tone, Capacity: quantity(c.Status.Capacity)}
+	if c.Spec.StorageClassName != nil {
+		s.Class = *c.Spec.StorageClassName
+	}
+	if c.Spec.VolumeMode != nil {
+		s.VolumeMode = string(*c.Spec.VolumeMode)
+	}
+	if pv != nil {
+		if s.Class == "" {
+			s.Class = pv.Spec.StorageClassName
+		}
+		if has := quantity(pv.Spec.Capacity); has > 0 {
+			s.Capacity = has
+		}
+		if s.VolumeMode == "" && pv.Spec.VolumeMode != nil {
+			s.VolumeMode = string(*pv.Spec.VolumeMode)
+		}
+	}
+	cls := ix.classes[s.Class]
+	s.ClassMissing = s.Class != "" && cls == nil && ix.classesKnown
+	s.Reason, s.Attention = diagnoseClaim(c, pv, cls, s.ClassMissing, eventsFor(ix.src, string(c.UID)), pods, podsKnown)
 	// ADR-64: a claim the Alerts tab raises needs attention here too. Its
 	// rule also counts the attach and mount warnings of the pods that mount
 	// the claim; a Bound claim with no reason line and whose pods are well
 	// is never raised, so only the others are asked about.
-	if !p.Attention && (p.State != StateBound || p.Resizing || p.Reason != nil || anyUnwell(pods, ix.now)) {
-		if a, ok := claimAlert(ix.src, c, ix.now); ok && a.Severity != SevRecovered {
-			p.Attention = true
-			if p.Reason == nil && len(a.Events) > 0 {
+	if !s.Attention && (p.State != StateBound || p.Resizing || s.Reason != nil || anyUnwell(pods, ix.now)) {
+		if a, ok := claimAlert(ix.src, c, ix.now); ok && (podsKnown || a.CutPods()) && a.Severity != SevRecovered {
+			s.Attention = true
+			if s.Reason == nil && len(a.Events) > 0 {
 				e := a.Events[0]
 				text := e.Reason
 				if e.Pod != "" {
 					text = e.Pod[strings.Index(e.Pod, "/")+1:] + " · " + e.Reason
 				}
-				p.Reason = &Diagnosis{Text: text + " · " + shortCause(e.Message), Tone: "warn"}
+				s.Reason = &Diagnosis{Text: text + " · " + shortCause(e.Message), Tone: "warn"}
 			}
 		}
 	}
-	if p.Reason != nil && p.Reason.Tone == "info" && p.State == StatePending {
-		p.Tone = "info"
+	if s.Reason != nil && s.Reason.Tone == "info" && p.State == StatePending {
+		s.Tone = "info"
 	}
-	// Usage, while a running pod mounts it (ST-08).
-	if p.State == StateBound && p.VolumeMode != string(corev1.PersistentVolumeBlock) && ix.stats != nil && anyRunning(pods) {
-		if st, ok := ix.stats.VolumeStats(c.Namespace, c.Name); ok && st.CapacityBytes > 0 {
-			u := VolumeUsage{Used: st.UsedBytes, Capacity: st.CapacityBytes, Available: st.AvailableBytes, InodesUsed: st.InodesUsed, Inodes: st.Inodes, Node: st.Node}
-			u.Pct = float64(st.UsedBytes) * 100 / float64(st.CapacityBytes)
-			p.Usage = &u
-			if u.Pct >= NearlyFull {
-				p.Attention = true
-			}
+	if podsKnown && p.Usage != nil && p.Usage.Pct >= NearlyFull {
+		s.Attention = true
+	}
+	return s
+}
+
+// claimResizing says whether a claim is being resized: its conditions say
+// so, or it asks for more than it has.
+func claimResizing(c *corev1.PersistentVolumeClaim) bool {
+	for _, cond := range c.Status.Conditions {
+		if (cond.Type == corev1.PersistentVolumeClaimResizing || cond.Type == corev1.PersistentVolumeClaimFileSystemResizePending) && cond.Status == corev1.ConditionTrue {
+			return true
 		}
 	}
-	return p
+	has, asks := quantity(c.Status.Capacity), quantity(c.Spec.Resources.Requests)
+	return has > 0 && asks > has && c.Status.Phase == corev1.ClaimBound
+}
+
+// claimUsage is what the kubelet reports of a bound filesystem claim while
+// a running pod mounts it; nil otherwise.
+func claimUsage(stats volumeStatser, c *corev1.PersistentVolumeClaim, pods []*corev1.Pod) *VolumeUsage {
+	block := c.Spec.VolumeMode != nil && *c.Spec.VolumeMode == corev1.PersistentVolumeBlock
+	if c.Status.Phase != corev1.ClaimBound || block || stats == nil || !anyRunning(pods) {
+		return nil
+	}
+	st, ok := stats.VolumeStats(c.Namespace, c.Name)
+	if !ok || st.CapacityBytes <= 0 {
+		return nil
+	}
+	return &VolumeUsage{Used: st.UsedBytes, Capacity: st.CapacityBytes, Available: st.AvailableBytes, InodesUsed: st.InodesUsed, Inodes: st.Inodes, Node: st.Node, Pct: float64(st.UsedBytes) * 100 / float64(st.CapacityBytes)}
 }
 
 // volumePair builds the row of a volume no claim holds: Released,
@@ -654,10 +758,10 @@ func (ix *storageIndex) storagePod(p *corev1.Pod, c *corev1.PersistentVolumeClai
 	status, tone, _ := podStatus(p, ix.now)
 	sp := StoragePod{Name: p.Name, Node: p.Spec.NodeName, Status: status, Tone: tone}
 	for _, v := range p.Spec.Volumes {
-		if v.PersistentVolumeClaim == nil || v.PersistentVolumeClaim.ClaimName != c.Name {
+		if claim, ok := kube.VolumeClaim(p, v); !ok || claim != c.Name {
 			continue
 		}
-		sp.ReadOnly = v.PersistentVolumeClaim.ReadOnly
+		sp.ReadOnly = v.PersistentVolumeClaim != nil && v.PersistentVolumeClaim.ReadOnly
 	mounts:
 		for _, ct := range append(append([]corev1.Container{}, p.Spec.InitContainers...), p.Spec.Containers...) {
 			for _, m := range ct.VolumeMounts {
@@ -709,7 +813,7 @@ func (ix *storageIndex) storagePod(p *corev1.Pod, c *corev1.PersistentVolumeClai
 // volume controller reports when it cannot make a volume.
 const provisioningFailed = "ProvisioningFailed"
 
-func diagnoseClaim(c *corev1.PersistentVolumeClaim, pv *corev1.PersistentVolume, cls *storagev1.StorageClass, classMissing bool, events []Event, pods []*corev1.Pod, now time.Time) (*Diagnosis, bool) {
+func diagnoseClaim(c *corev1.PersistentVolumeClaim, pv *corev1.PersistentVolume, cls *storagev1.StorageClass, classMissing bool, events []Event, pods []*corev1.Pod, podsKnown bool) (*Diagnosis, bool) {
 	warned := false
 	var failed *Event
 	for i, e := range events {
@@ -758,6 +862,8 @@ func diagnoseClaim(c *corev1.PersistentVolumeClaim, pv *corev1.PersistentVolume,
 		return &Diagnosis{Text: "no class named " + class + " · nothing will provision it", Tone: "err"}, true
 	case failed != nil:
 		return &Diagnosis{Text: "provisioning failed · " + shortCause(failed.Message), Tone: "err"}, true
+	case cls != nil && cls.VolumeBindingMode != nil && *cls.VolumeBindingMode == storagev1.VolumeBindingWaitForFirstConsumer && !podsKnown:
+		return &Diagnosis{Text: "not bound yet · the class binds on first use", Tone: "info"}, warned
 	case cls != nil && cls.VolumeBindingMode != nil && *cls.VolumeBindingMode == storagev1.VolumeBindingWaitForFirstConsumer && !anyScheduled(pods):
 		return &Diagnosis{Text: "waits for a pod · the class binds on first use", Tone: "info"}, warned
 	case c.Spec.StorageClassName != nil && class == "":

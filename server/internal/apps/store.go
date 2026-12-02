@@ -79,7 +79,7 @@ func (s *SecretStore) name(cluster, namespace, name string) string {
 // list lists this console's application Secrets: the label marks an
 // application Secret, and the name says whose, since another release in
 // the namespace labels its own the same way (the fourteenth cluster test's
-// N1; the one-time copy reads this list).
+// N1).
 func (s *SecretStore) list(ctx context.Context) (*corev1.SecretList, error) {
 	list, err := s.secrets.List(ctx, metav1.ListOptions{LabelSelector: LabelComponent + "=" + ComponentValue})
 	if err != nil {

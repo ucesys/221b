@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"reflect"
 	"regexp"
@@ -85,6 +86,12 @@ type Spec struct {
 	// ErrConflict (DB-92). Not in the spec's JSON: the browser has it as
 	// Summary.EditVersion and gives it back as Draft.EditVersion.
 	RowVersion int `json:"-"`
+	// Unsettled says why the connection's credential cannot be used with
+	// its saved server, as a store that reads them apart finds it (a
+	// Secret written for another server by a save that did not finish);
+	// "" when it can. Such a connection is read with no credential, does
+	// not start, and is put right by editing it with its credential.
+	Unsettled string `json:"-"`
 }
 
 // LastTest is a connection's last test as it is kept with the
@@ -94,6 +101,25 @@ type LastTest struct {
 	Result TestResult
 	At     time.Time
 	By     string
+	// of is the connection the test went to, as it was read for it: a
+	// store keeps the test only while that is still the connection (the
+	// same one, made at the same time, with the same server, check and
+	// credential), else ErrConflict. nil holds to nothing.
+	of *Spec
+}
+
+// sameConnection says whether a saved connection is still the one a test
+// read: made at the same time (not removed and made again), with the same
+// server, certificate check, sign-in method and credential.
+func sameConnection(was, now Spec) bool {
+	return sameTime(was.Added, now.Added) && was.Server == now.Server && was.CA == now.CA && was.Auth == now.Auth && sameTime(was.Cred.Set, now.Cred.Set)
+}
+
+// sameTime says whether two times are one, as a database that keeps
+// microseconds reads them back.
+func sameTime(a, b time.Time) bool {
+	d := a.Sub(b)
+	return d < time.Microsecond && d > -time.Microsecond
 }
 
 // CredInfo is what a saved credential says about itself (X-04: the
@@ -190,6 +216,10 @@ var (
 	reserved = map[string]bool{"local": true, "new": true, "test": true}
 )
 
+// ValidEnv says whether env is an environment a cluster can be tagged
+// with.
+func ValidEnv(env string) bool { return envs[env] }
+
 // Slug makes a connection ID from its name: lowercase letters, digits and
 // dashes.
 func Slug(name string) string {
@@ -254,6 +284,35 @@ func ServerURL(server string) (*url.URL, error) {
 		return nil, errors.New("The API server address starts with https://, for example https://k8s-api.example.internal:6443.")
 	}
 	return u, nil
+}
+
+// serverOrigin is what of an API server address a credential is for:
+// its scheme, host and port, the port filled in; "" when it is no
+// address. Two addresses with one origin are the same server, whatever
+// their paths.
+func serverOrigin(server string) string {
+	u, err := ServerURL(server)
+	if err != nil {
+		return ""
+	}
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"https": "443", "http": "80"}[u.Scheme]
+	}
+	return u.Scheme + "://" + net.JoinHostPort(strings.ToLower(u.Hostname()), port)
+}
+
+// credField is the editor's field of a sign-in method's credential.
+func credField(auth string) string {
+	switch auth {
+	case AuthKubeconfig:
+		return "kubeconfig"
+	case AuthCert:
+		return "certPem"
+	case AuthOIDC:
+		return "issuer"
+	}
+	return "token"
 }
 
 // CredentialCheck is what a credential says about itself before it is
@@ -334,6 +393,12 @@ func CheckCredential(auth string, c Credential, server string, now time.Time) (C
 		}
 		if user != nil && user.AuthProvider != nil {
 			return CredentialCheck{}, server, invalid("kubeconfig", fmt.Sprintf("Context %s signs in through the %s auth provider, which the console can’t run. Use a token or a client certificate for it instead.", name, user.AuthProvider.Name))
+		}
+		// The console reads as each person by impersonating them itself
+		// (P3-02): a user that acts as another would put whoever it names
+		// under the console's own reads, and beside every person's.
+		if user != nil && (user.Impersonate != "" || len(user.ImpersonateGroups) > 0 || user.ImpersonateUID != "" || len(user.ImpersonateUserExtra) > 0) {
+			return CredentialCheck{}, server, invalid("kubeconfig", fmt.Sprintf("Context %s acts as another user (as:, as-groups:), which the console cannot do beside reading as each person. Use a kubeconfig whose user signs in as itself.", name))
 		}
 		// A file reference is refused even beside an inline token or
 		// certificate: client-go prefers the file, and on the console's

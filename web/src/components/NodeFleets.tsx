@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { saveFleets } from '../api/fleets'
 import type { Fleet, FleetRow, Me, NodeRow } from '../api/types'
-import { fleetOf, reqText, reservedGroups, reservedLine } from '../lib/fleets'
+import { fleetOf, reservedGroups, reservedLine } from '../lib/fleets'
 import { href } from '../lib/router'
+import { FleetCopy } from './FleetCopy'
 import { FleetEditor, type EditorSeed } from './FleetEditor'
 import { PlusIcon } from './Icons'
 
@@ -14,6 +15,9 @@ function Pencil() {
     </svg>
   )
 }
+
+/** The line under a fleet's name: its description, on one line, the whole of it in the title (owner-9). */
+const DESC_LINE: React.CSSProperties = { display: 'block', fontFamily: 'var(--font)', fontSize: 11.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }
 
 interface Props {
   cluster: string
@@ -36,12 +40,19 @@ interface Props {
  * changes and deletes them here with the same editor as the Fleets tab.
  */
 export function NodeFleets({ cluster, fleets, defs, nodes, sel, onSel, loaded, me, now, fleetsPage, onToast }: Props) {
-  const byName = new Map(nodes.map((n) => [n.name, n]))
-  const heldBy = (members: string[]) => reservedLine(reservedGroups(members, byName))
   const admin = me?.admin ?? true
   const [editor, setEditor] = useState<EditorSeed | null>(null)
+  // The fleet being copied, with the cluster it is of, whatever cluster is opened meanwhile.
+  const [copying, setCopying] = useState<{ fleet: Fleet; from: string } | null>(null)
   const none = fleets.find((r) => r.kind === 'none')
-  const list = fleets.filter((r) => r.kind === 'fleet').sort((a, b) => a.order - b.order)
+  const list = useMemo(() => fleets.filter((r) => r.kind === 'fleet').sort((a, b) => a.order - b.order), [fleets])
+  // What all the nodes keep from pods, and each fleet's: read from them
+  // again only when they change, not at each refresh (check-23).
+  const held = useMemo(() => {
+    const byName = new Map(nodes.map((n) => [n.name, n]))
+    const of = (members: string[]) => reservedLine(reservedGroups(members, byName))
+    return { all: of([...byName.keys()]), fleets: new Map(list.map((f) => [f.key, of(f.members)])) }
+  }, [nodes, list])
   const pick = (f: FleetRow, checked: boolean) => onSel(checked ? sel.filter((s) => s !== f.id) : [...sel.filter((s) => s !== 'none'), f.id!])
   return (
     <aside
@@ -52,7 +63,10 @@ export function NodeFleets({ cluster, fleets, defs, nodes, sel, onSel, loaded, m
     >
       <div style={{ padding: '14px 14px 10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, borderBottom: '1px solid var(--line)' }}>
         <h2 className="rk-h">
-          Fleets <span style={{ fontWeight: 500, letterSpacing: 0, textTransform: 'none' }}>{list.length}</span>
+          Fleets{' '}
+          <span className="rk-known" style={{ fontWeight: 500, letterSpacing: 0, textTransform: 'none' }}>
+            {list.length}
+          </span>
         </h2>
         {admin && (
           <button className="rk-btn" onClick={() => setEditor({ fleet: null })} style={{ height: 26 }} data-testid="node-fleet-new">
@@ -68,7 +82,7 @@ export function NodeFleets({ cluster, fleets, defs, nodes, sel, onSel, loaded, m
             <span className="rk-cnt">{nodes.length}</span>
           </span>
           <span className="rk-fl-def" style={{ fontSize: 11 }} data-testid="node-fleet-reserved">
-            {heldBy(nodes.map((n) => n.name))}
+            {held.all}
           </span>
         </button>
         {list.map((f) => {
@@ -93,12 +107,13 @@ export function NodeFleets({ cluster, fleets, defs, nodes, sel, onSel, loaded, m
                     {f.members.length}
                   </span>
                 </span>
-                <span className="rk-fl-def" style={{ fontSize: 11 }}>
-                  {reqText(fleetOf(f))}
-                  {f.deploy ? ` · deploys to ${f.deploy}` : ''}
-                </span>
+                {f.desc?.trim() && (
+                  <span className="rk-fl-def" style={DESC_LINE} title={f.desc} data-testid="node-fleet-desc">
+                    {f.desc}
+                  </span>
+                )}
                 <span className="rk-fl-def" style={{ fontSize: 11 }} data-testid="node-fleet-reserved">
-                  {heldBy(f.members)}
+                  {held.fleets.get(f.key)}
                 </span>
               </button>
               {admin && (
@@ -155,8 +170,13 @@ export function NodeFleets({ cluster, fleets, defs, nodes, sel, onSel, loaded, m
             setEditor(null)
             onSel(undefined)
           }}
+          onCopy={(f) => {
+            setEditor(null)
+            setCopying({ fleet: f, from: cluster })
+          }}
         />
       )}
+      {copying && admin && <FleetCopy fleet={copying.fleet} from={copying.from} onClose={() => setCopying(null)} onToast={onToast} />}
     </aside>
   )
 }

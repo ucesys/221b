@@ -242,51 +242,28 @@ file from before has no agents block; a key that is no agent is refused.
 
 
 {{/*
---- The ConfigMaps of before (DB-72, ADR-167) ---
+--- The records of before 0.13 (DB-100; the owner, November 27, 2026) ---
 
-A release before 0.13 kept its records in ConfigMaps this chart made. The
-console copies them into the database at its first start and then deletes
-each one whose record sets are all copied. Helm must never delete one
-first: a ConfigMap the chart stops rendering is deleted by helm upgrade
-unless the live object carries helm.sh/resource-policy keep, and 0.12
-made them without it. So this release renders each one while it is in
-the cluster, with keep, which the upgrade from 0.12 adds to it before the
-console starts; once the console has deleted it, nothing renders it, and
-Helm neither deletes it nor makes it again (a keep on the live object, or
-no object, is all Helm's deletion looks at). Where the chart cannot see
-the cluster (helm template, a dry run on the client, a GitOps tool that
-renders with helm template) it renders every one, as 0.12 did, with keep,
-so that whatever applies the output deletes none first; such a tool makes
-one again, empty, after the console deleted it, and the console deletes
-it again at its next start (docs/upgrading.md).
-
-b221.clusterSeen is "true" when lookup sees the cluster, as in _roles.tpl.
-b221.copySource renders one, given (list . suffix). Every one is copied
-and deleted whatever is turned on (Automation's with automation.enabled
-false too, decided on November 21, 2026).
+A release before 0.13 kept its records in ConfigMaps and Secrets; 0.13
+copied them into the database at its first start. 0.14.0 copies nothing
+and upgrades only from 0.13.x: a release on 0.12 or earlier goes through
+0.13.2 first. Where lookup can tell that the installed release is before
+0.13 (its Deployment carries no 221b.io/database-mode, which every 0.13
+chart sets, and its settings ConfigMap of before, <fullname>, is there),
+the upgrade fails here, before anything changes. lookup is empty under
+helm template and GitOps tools, so this is extra: the console's own
+check at start is the guard. The chart renders no ConfigMap of before
+(ADR-167 is withdrawn).
 */}}
-{{- define "b221.clusterSeen" -}}
-{{- if lookup "v1" "Namespace" "" "kube-system" -}}true{{- end -}}
+{{- define "b221.refuseBefore013" -}}
+{{- $d := lookup "apps/v1" "Deployment" .Release.Namespace (include "b221.fullname" .) -}}
+{{- if $d -}}
+{{- if not (get ($d.metadata.annotations | default dict) "221b.io/database-mode") -}}
+{{- if lookup "v1" "ConfigMap" .Release.Namespace (include "b221.fullname" .) -}}
+{{- fail "this release kept its records in ConfigMaps (before 0.13); upgrade to 0.13.2 first and let it start once, then upgrade to 0.14.0; roll back with helm rollback (docs/upgrading.md)" -}}
 {{- end -}}
-
-{{- define "b221.copySource" -}}
-{{- $ := index . 0 -}}
-{{- $name := printf "%s%s" (include "b221.fullname" $) (index . 1) -}}
-{{- $there := lookup "v1" "ConfigMap" $.Release.Namespace $name -}}
-{{- if or $there (ne (include "b221.clusterSeen" $) "true") }}
----
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: {{ $name }}
-  namespace: {{ $.Release.Namespace }}
-  labels:
-    {{- include "b221.labels" $ | nindent 4 }}
-  annotations:
-    # Kept by helm upgrade until the console has copied it into the
-    # database and deleted it (DB-72).
-    helm.sh/resource-policy: keep
-{{- end }}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 
 {{/* --- The database (Phase 13) --- */}}
@@ -336,14 +313,59 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | 
 {{- .Values.database.bundled.tls.secretName | default (printf "%s-tls" (include "b221.dbName" .)) -}}
 {{- end -}}
 
+{{/* Fails unless a size is a quantity with a binary or decimal suffix
+     (10Gi, 500G), more than zero: what DB_VOLUME_SIZE needs to mean what
+     was meant. A bare number is bytes, 500m is half a byte, and 100GB is
+     no quantity at all, which turned the 80 % warning off (the deploy
+     review, finding 15). Takes a list: the value's name, the value. */}}
+{{- define "b221.checkSize" -}}
+{{- $what := index . 0 -}}
+{{- $size := toString (index . 1) -}}
+{{- $bytes := 0.0 -}}
+{{- if regexMatch "^([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)$" $size -}}
+{{- $n := regexFind "^[0-9.]+" $size -}}
+{{- $unit := get (dict "Ki" 1024.0 "Mi" 1048576.0 "Gi" 1073741824.0 "Ti" 1099511627776.0 "Pi" 1125899906842624.0 "Ei" 1152921504606846976.0 "k" 1000.0 "M" 1000000.0 "G" 1000000000.0 "T" 1000000000000.0 "P" 1000000000000000.0 "E" 1000000000000000000.0) (trimPrefix $n $size) -}}
+{{- $bytes = mulf (float64 $n) $unit -}}
+{{- end -}}
+{{- /* More than zero, and within what an int64 of bytes holds. */ -}}
+{{- if or (le $bytes 0.0) (ge $bytes 9000000000000000000.0) -}}
+{{- fail (printf "%s %q is not a size: write a number with a unit, such as 100Gi or 500G (a bare number is bytes, m is a thousandth, and GB is no unit)" $what $size) -}}
+{{- end -}}
+{{- end -}}
+
+{{/* The bundled database's first member's data claim, as the cluster has
+     it, or nothing (helm template, or before the first install). */}}
+{{- define "b221.dbDataClaim" -}}
+{{- toJson (lookup "v1" "PersistentVolumeClaim" .Release.Namespace (printf "data-%s-0" (include "b221.dbName" .)) | default dict) -}}
+{{- end -}}
+
+{{/* The bundled database's StatefulSet as the cluster has it, or nothing. */}}
+{{- define "b221.dbStatefulSet" -}}
+{{- toJson (lookup "apps/v1" "StatefulSet" .Release.Namespace (include "b221.dbName" .) | default dict) -}}
+{{- end -}}
+
+{{/* The size of the bundled database's volume, for the 80 % warning
+     (KN-58, DB_VOLUME_SIZE): storage.volumeSize when set; else the
+     capacity the cluster reports for the first member's claim, which is
+     the size after an expansion and that of a kept claim used again;
+     else storage.size, the claim template's (the deploy review, finding
+     2). */}}
+{{- define "b221.dbVolumeSize" -}}
+{{- $st := .Values.database.bundled.storage -}}
+{{- $claim := include "b221.dbDataClaim" . | fromJson -}}
+{{- $capacity := dig "status" "capacity" "storage" "" $claim -}}
+{{- $st.volumeSize | default $capacity | default $st.size -}}
+{{- end -}}
+
 {{/* What cannot work is refused when the chart is rendered. */}}
 {{- define "b221.validateDatabase" -}}
+{{- include "b221.refuseBefore013" . -}}
 {{- $mode := include "b221.dbMode" . -}}
 {{- if not (and .Values.database .Values.database.bundled .Values.database.external) -}}
 {{- fail "the values have no database block: they were kept from a release before 0.13 (helm upgrade --reuse-values), which had no database. The console now keeps its records in PostgreSQL and does not run without it: upgrade with --reset-then-reuse-values, or with your values file, so the chart's defaults (database.mode=bundled) apply (docs/upgrading.md)" -}}
 {{- end -}}
 {{- if eq $mode "none" -}}
-{{- fail "database.mode=none was removed in 0.13.0: the console keeps its records in PostgreSQL and does not run without it. Remove database.mode to get the bundled database (the default), or set database.mode=external with database.external.host for one you run; the records in the ConfigMaps are copied in at the first start (docs/upgrading.md)" -}}
+{{- fail "database.mode=none was removed in 0.13.0: the console keeps its records in PostgreSQL and does not run without it. Remove database.mode to get the bundled database (the default), or set database.mode=external with database.external.host for one you run (docs/upgrading.md)" -}}
 {{- end -}}
 {{- if not (has $mode (list "bundled" "external")) -}}
 {{- fail (printf "database.mode must be bundled or external, not %q" $mode) -}}
@@ -374,12 +396,29 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | 
 {{- if and (eq $e.sslMode "disable") (not $e.allowInsecure) -}}
 {{- fail "database.external.sslMode=disable sends the password and every record in the clear; set database.external.allowInsecure=true if that is meant" -}}
 {{- end -}}
+{{- with $e.volumeSize -}}
+{{- include "b221.checkSize" (list "database.external.volumeSize" .) -}}
+{{- end -}}
 {{- if lt (int $e.maxConnections) (mul 2 (int .Values.replicaCount)) -}}
 {{- fail (printf "database.external.maxConnections=%d leaves a replica fewer than 2 connections; give %d or more" (int $e.maxConnections) (mul 2 (int .Values.replicaCount))) -}}
 {{- end -}}
 {{- end -}}
 {{- if eq $mode "bundled" -}}
 {{- $b := .Values.database.bundled -}}
+{{- include "b221.checkSize" (list "database.bundled.storage.size" $b.storage.size) -}}
+{{- with $b.storage.volumeSize -}}
+{{- include "b221.checkSize" (list "database.bundled.storage.volumeSize" .) -}}
+{{- end -}}
+{{- /* A StatefulSet's claim template cannot change: an upgrade with
+       another storage.size would fail at the StatefulSet after Helm had
+       updated the rest (the deploy review, finding 2). */ -}}
+{{- $sts := include "b221.dbStatefulSet" . | fromJson -}}
+{{- range $t := (dig "spec" "volumeClaimTemplates" list $sts) -}}
+{{- $made := dig "spec" "resources" "requests" "storage" "" $t -}}
+{{- if and (eq (dig "metadata" "name" "" $t) "data") $made (ne (toString $made) (toString $b.storage.size)) -}}
+{{- fail (printf "database.bundled.storage.size is %s, but the database's StatefulSet was made with %s, and Kubernetes does not let a StatefulSet's claim size change: set database.bundled.storage.size back to %s. To give the database more room, expand its claims (Storage > Expand, or kubectl patch pvc data-%s-0), and the 80 %% warning follows the claim's capacity from the console's next start, unless database.bundled.storage.volumeSize names the size by hand" (toString $b.storage.size) (toString $made) (toString $made) (include "b221.dbName" $)) -}}
+{{- end -}}
+{{- end -}}
 {{- if not (has $b.synchronous (list "quorum" "off")) -}}
 {{- fail (printf "database.bundled.synchronous must be quorum or off, not %q" (toString $b.synchronous)) -}}
 {{- end -}}
@@ -406,10 +445,11 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | 
 a migration. The Deployment says which it has. After a rollback to a
 revision from before the database it says nothing, so the bundled
 database's Secret, which is kept through a rollback as its volumes are,
-is asked too. A release that has no database (a 0.12 release, whose
-Deployment has no annotation, or one of mode none, which 0.13 builds
-before DB-69 had) gets one: bundled, the default, with nothing to ask, or
-external, unless a bundled database's Secret says one was there. */ -}}
+is asked too. A release that has no database (one of mode none, which
+0.13 builds before DB-69 had; a 0.12 release whose settings ConfigMap is
+there is refused first, b221.refuseBefore013) gets one: bundled, the
+default, with nothing to ask, or external, unless a bundled database's
+Secret says one was there. */ -}}
 {{- $was := "" -}}
 {{- $d := lookup "apps/v1" "Deployment" .Release.Namespace (include "b221.fullname" .) -}}
 {{- if $d -}}
