@@ -2,6 +2,10 @@
 
 What changed in each release of 221B, for people who use it and people who install it. Versions follow [semantic versioning](https://semver.org/): while the major version is 0, a minor version (0.7.0) may change behaviour and chart values, and a patch version (0.7.1) only fixes. [docs/upgrading.md](docs/upgrading.md) says how to upgrade and what each upgrade changes.
 
+## 0.14.1 (unreleased)
+
+### Upgrading
+
 ## 0.14.0 (2026-12-02)
 
 The hardening release: fixes from the code reviews of November 24 and 25 across the server, the browser app, the chart, the scripts and the workflows, and what the owner asked for since. It upgrades only from 0.13.x, and supports no rollback.
