@@ -21,6 +21,10 @@ const DIRECT_STORE = '127.0.0.1:7491'
 const DIRECT_TOKEN = 'e2e-fake-prometheus-token-not-a-secret'
 
 test.skip(inKind, "the simulated Prometheus is the simulator's")
+test.beforeEach(async ({ request }) => {
+  const view = (await (await request.get('/api/v1/admin/metrics/sources')).json()) as { enabled: boolean }
+  test.skip(!view.enabled, 'metrics are off in this run (metrics-off.spec.ts is its test)')
+})
 test.describe.configure({ mode: 'serial' })
 
 let direct: ChildProcess | undefined

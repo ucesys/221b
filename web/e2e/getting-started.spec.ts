@@ -123,8 +123,10 @@ test('the step Metrics is third of ten, says what each cluster has, and leads to
   expect(metrics.title).toBe('Metrics: a Prometheus for each cluster')
   expect(metrics.link).toBe('#/admin/observability')
   // For each cluster, what was found and what is missing: the simulated
-  // cluster is named.
-  await expect(step(page, 'metrics').getByTestId('setup-detail')).toContainText(inKind ? /metrics source|Prometheus|none/ : /simulated/)
+  // cluster is named. With the chart's metrics off, the step says so
+  // instead (MX-04).
+  const on = ((await (await page.request.get('/api/v1/admin/metrics/sources')).json()) as { enabled: boolean }).enabled
+  await expect(step(page, 'metrics').getByTestId('setup-detail')).toContainText(!on ? 'Metrics are off in the chart (metrics.enabled)' : inKind ? /metrics source|Prometheus|none/ : /simulated/)
   test.skip(metrics.state !== 'open', 'the step is not open here')
   await step(page, 'metrics').getByTestId('setup-dismiss').click()
   await expect(step(page, 'metrics')).toHaveAttribute('data-state', 'dismissed')

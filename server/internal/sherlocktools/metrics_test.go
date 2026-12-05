@@ -340,7 +340,7 @@ func TestTheOptionHidesApplicationMetrics(t *testing.T) {
 	if got := strings.Join(metricNames(t, text), ","); failed || got != "kube_pod_container_status_restarts_total,kube_pod_info" {
 		t.Errorf("listed with the option on: %s (%s)", got, text)
 	}
-	if !strings.Contains(text, `__name__=~\"node_.*|kube_.*|kubelet_.*|container_.*|machine_.*\"`) || !strings.Contains(text, `"selectors"`) {
+	if !strings.Contains(text, `__name__=~\"container_.*|kube_.*|kubelet_.*|machine_.*|node_.*\"`) || !strings.Contains(text, `"selectors"`) {
 		t.Errorf("the selector does not ask for the catalogue's alone: %s", text)
 	}
 	shown := metricsBox(t, promscope.Grant{All: true}, false)

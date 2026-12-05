@@ -13,6 +13,10 @@ const SAME = { 'Sec-Fetch-Site': 'same-origin' }
 const OTHER_SIM = process.env.E2E_OTHER_SIM_URL ?? 'http://127.0.0.1:7444'
 
 test.skip(inKind, 'the second simulator is the place without a Prometheus')
+test.beforeEach(async ({ request }) => {
+  const view = (await (await request.get('/api/v1/admin/metrics/sources')).json()) as { enabled: boolean }
+  test.skip(!view.enabled, 'metrics are off in this run (metrics-off.spec.ts is its test)')
+})
 
 async function connect(request: APIRequestContext, id: string, mode: 'read' | 'write') {
   const other = await cluster.other()

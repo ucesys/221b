@@ -58,15 +58,17 @@ function wrong(table: Locator): Promise<string[]> {
 
 test.afterAll(({ request }) => sherlockOff(request))
 
-// The Alerts tab is Observability's since MX-34: it reads each cluster's
-// alerts from its snapshot, and an alert's events are in the drawer its row opens.
+// The Alerts tab is Observability's since MX-34: it reads every cluster's
+// alerts from /api/v1/observability/alerts, and an alert's events are in the drawer its row opens.
 test('the Alerts cards’ types fit beside long reasons, messages and reporters', async ({ page }) => {
   await setDock(page, true)
-  await page.route(/\/api\/v1\/snapshot\?views=alerts/, async (route) => {
+  // The page reads every cluster's alerts in one request since MX-34.
+  await page.route(/\/api\/v1\/observability\/alerts\?/, async (route) => {
     const res = await route.fetch()
-    const snap = (await res.json()) as { views: Record<string, { rows: object[] }> }
-    snap.views.alerts?.rows.push({ key: 'pod:web/long-types', kind: 'pod', severity: 'error', namespace: 'web', name: 'long-types', status: 'Failing', statusTone: 'err', since: EVENTS[0]!.first, events: EVENTS })
-    await route.fulfill({ response: res, json: snap })
+    const answer = (await res.json()) as { alerts: object[] }
+    const row = { key: 'pod:web/long-types', kind: 'pod', severity: 'error', namespace: 'web', name: 'long-types', status: 'Failing', statusTone: 'err', since: EVENTS[0]!.first, events: EVENTS }
+    answer.alerts.push({ cluster: 'local', key: row.key, kind: 'pod', objectKind: 'Pod', namespace: 'web', name: 'long-types', severity: 'error', row })
+    await route.fulfill({ response: res, json: answer })
   })
   await page.goto('/#/observability/alerts?q=long-types&open=' + encodeURIComponent('local/pod:web/long-types'))
   const table = page.getByTestId('alert-drawer').getByRole('table', { name: 'Events about long-types' })
