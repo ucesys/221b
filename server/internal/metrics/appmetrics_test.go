@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 
 // fakeLister answers the series of an object and the metadata of some.
 type fakeLister struct {
+	mu       sync.Mutex
 	sets     []map[string]string
 	meta     map[string]Metadata
 	matched  []string
@@ -36,7 +38,9 @@ func (f *fakeLister) Metadata(ctx context.Context, s Scoper, metric string) ([]M
 	if _, err := scopeMatch(ctx, s, metric); err != nil {
 		return nil, err
 	}
+	f.mu.Lock()
 	f.metaAsks = append(f.metaAsks, metric)
+	f.mu.Unlock()
 	if m, ok := f.meta[metric]; ok {
 		return []Metadata{m}, nil
 	}
