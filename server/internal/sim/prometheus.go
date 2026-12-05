@@ -398,7 +398,10 @@ func (s *Sim) proxyBackend(ns, name string, sp *corev1.ServicePort) http.Handler
 	return nil
 }
 
-// operatorList serves the operator's resources, read only.
+// operatorList serves the operator's resources, read only, and a watch of
+// them for the console's cache, which lists and watches its monitors: the
+// objects never change, so a watch sends what a streaming list asks for
+// (each object, then the bookmark that ends them) and nothing more.
 func (s *Sim) operatorList(resource string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ns := r.PathValue("ns")
@@ -411,8 +414,43 @@ func (s *Sim) operatorList(resource string) http.HandlerFunc {
 		if items == nil {
 			items = []any{}
 		}
-		kind := map[string]string{"prometheuses": "PrometheusList", "servicemonitors": "ServiceMonitorList", "podmonitors": "PodMonitorList"}[resource]
-		writeJSON(w, map[string]any{"apiVersion": "monitoring.coreos.com/v1", "kind": kind, "metadata": map[string]any{"resourceVersion": "1"}, "items": items})
+		kind := map[string]string{"prometheuses": "Prometheus", "servicemonitors": "ServiceMonitor", "podmonitors": "PodMonitor"}[resource]
+		if q := r.URL.Query(); q.Get("watch") == "true" || q.Get("watch") == "1" {
+			operatorWatch(w, r, kind, items)
+			return
+		}
+		writeJSON(w, map[string]any{"apiVersion": "monitoring.coreos.com/v1", "kind": kind + "List", "metadata": map[string]any{"resourceVersion": "1"}, "items": items})
+	}
+}
+
+// operatorWatch is the watch of resources that never change: with
+// sendInitialEvents (a streaming list) each as ADDED and the bookmark that
+// ends them, then nothing until the client or its timeout ends it.
+func operatorWatch(w http.ResponseWriter, r *http.Request, kind string, items []any) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+	timeout := 10 * time.Minute
+	if t, err := strconv.Atoi(r.URL.Query().Get("timeoutSeconds")); err == nil && t > 0 {
+		timeout = time.Duration(t) * time.Second
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	if r.URL.Query().Get("sendInitialEvents") == "true" {
+		for _, it := range items {
+			b, _ := json.Marshal(map[string]any{"type": "ADDED", "object": it})
+			w.Write(append(b, '\n'))
+		}
+		b, _ := json.Marshal(map[string]any{"type": "BOOKMARK", "object": map[string]any{"apiVersion": "monitoring.coreos.com/v1", "kind": kind,
+			"metadata": map[string]any{"resourceVersion": "1", "annotations": map[string]any{"k8s.io/initial-events-end": "true"}}}})
+		w.Write(append(b, '\n'))
+	}
+	flusher.Flush()
+	select {
+	case <-r.Context().Done():
+	case <-time.After(timeout):
 	}
 }
 

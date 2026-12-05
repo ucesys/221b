@@ -12,6 +12,7 @@ import (
 
 	"github.com/ucesys/221b/server/internal/clusters"
 	"github.com/ucesys/221b/server/internal/credentials"
+	"github.com/ucesys/221b/server/internal/kube"
 	"github.com/ucesys/221b/server/internal/metrics"
 	"github.com/ucesys/221b/server/internal/platform"
 )
@@ -80,6 +81,13 @@ type metricSourceRow struct {
 	// saved one's or else the proposed one's, to apply by hand where the
 	// chart does not.
 	Manifest string `json:"manifest,omitempty"`
+	// Monitors are the Prometheus Operator's monitors of the cluster that
+	// honour their targets' labels, the namespace among them (the trap
+	// "The scoping trusts the namespace label"); MonitorsState says whether
+	// they could be listed (kube.Monitors…) and MonitorsText why not.
+	Monitors      []platform.LabelMonitor `json:"monitors"`
+	MonitorsState string                  `json:"monitorsState"`
+	MonitorsText  string                  `json:"monitorsText,omitempty"`
 }
 
 type metricCandidate struct {
@@ -216,7 +224,32 @@ func (s *Server) metricSourceRow(ctx context.Context, c clusters.Summary) (metri
 	case from == metrics.FromNone && row.Proposed != nil:
 		row.Manifest = metrics.Manifest(row.Proposed.Source, who)
 	}
+	row.Monitors, row.MonitorsState, row.MonitorsText = s.labelMonitors(c.ID, src, row.Proposed)
 	return row, nil
+}
+
+// labelMonitors lists a cluster's monitors that honour their targets'
+// labels, from its cache: kube-state-metrics and the kubelet are expected
+// there in the exporters' namespaces, which the scoping trusts with the
+// node and volume families too: the source's (or, before one is saved,
+// the proposed store's) and kube-system.
+func (s *Server) labelMonitors(cluster string, src metrics.Source, proposed *metricCandidate) ([]platform.LabelMonitor, string, string) {
+	cl := s.clusterOf(cluster)
+	if cl == nil {
+		return []platform.LabelMonitor{}, "not-running", "The connection to this cluster is not running, so its monitors cannot be listed."
+	}
+	state, text := kube.MonitorsListed, ""
+	if m, ok := cl.(interface{ MonitorsState() (string, string) }); ok {
+		state, text = m.MonitorsState()
+	}
+	exporters := []string{"kube-system"}
+	switch {
+	case src.Kind == metrics.KindProxy:
+		exporters = append(exporters, src.Namespace)
+	case proposed != nil:
+		exporters = append(exporters, proposed.Namespace)
+	}
+	return platform.HonouringMonitors(cl, exporters), state, text
 }
 
 // metricState sums a cluster's source up.

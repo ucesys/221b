@@ -29,8 +29,11 @@ func (w *wiring) wireLocalCluster() error {
 		HealthInterval: cfg.HealthInterval,
 		KubeletStats:   cfg.KubeletStats,
 		SecretsRead:    cfg.SecretsRead,
-		Protobuf:       w.mode != kube.ModeURL,
-		Logger:         log.With("component", "cluster"),
+		// The monitors that honour labels, read while metrics are on
+		// (the chart grants their reading with metrics.enabled).
+		Monitors: cfg.MetricsEnabled,
+		Protobuf: w.mode != kube.ModeURL,
+		Logger:   log.With("component", "cluster"),
 	})
 	if err != nil {
 		return err
@@ -75,7 +78,7 @@ func (w *wiring) wireClusters(ctx context.Context) error {
 		}
 		appStore = w.applications(ctx, as)
 	}
-	manager := clusters.New(connStore, clusters.Options{Refresh: cfg.Refresh, HealthInterval: cfg.HealthInterval, KubeletStats: cfg.KubeletStats, SecretsRead: cfg.SecretsRead, Logger: log.With("component", "clusters"), Activity: w.activity})
+	manager := clusters.New(connStore, clusters.Options{Refresh: cfg.Refresh, HealthInterval: cfg.HealthInterval, KubeletStats: cfg.KubeletStats, SecretsRead: cfg.SecretsRead, Monitors: cfg.MetricsEnabled, Logger: log.With("component", "clusters"), Activity: w.activity})
 	// SetLocal runs the local cluster's watches, pollers and store as the
 	// role says, like every other connection's.
 	if err := manager.SetLocal(ctx, localSpec(cfg, w.restCfg, w.mode), w.cluster, w.store); err != nil {

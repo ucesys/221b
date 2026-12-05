@@ -22,17 +22,23 @@
 # namespace, by that name and no other, is expected; without it nothing on
 # services/proxy is. In every namespace any other grant on services/proxy
 # fails: one without a resource name, for another Service, for the same
-# Service written another way, or a verb besides get.
-#   hack/check-rbac.sh [--no-secrets] [--no-signin] [--metrics monitoring/prometheus-server:80] system:serviceaccount:221b:k8s-console-221b
+# Service written another way, or a verb besides get. The Prometheus
+# Operator's ServiceMonitors and PodMonitors are listed and watched, never
+# got or written (Administration › Observability lists those that honour
+# labels); with --metrics-off the chart was installed with
+# metrics.enabled=false and they are not granted at all.
+#   hack/check-rbac.sh [--no-secrets] [--no-signin] [--metrics monitoring/prometheus-server:80 | --metrics-off] system:serviceaccount:221b:k8s-console-221b
 set -euo pipefail
 secrets=yes
 connections=yes
 people=yes
 metrics=
+monitors=yes
 while [ $# -gt 1 ]; do
   case $1 in
     --no-secrets) secrets=no ;;
     --no-signin) people=no ;;
+    --metrics-off) monitors=no ;;
     --metrics)
       metrics=$2
       shift
@@ -44,6 +50,9 @@ while [ $# -gt 1 ]; do
   esac
   shift
 done
+if [ -n "$metrics" ] && [ "$monitors" = no ]; then
+  echo "--metrics and --metrics-off do not go together: with metrics off the chart grants no source"; exit 2
+fi
 SA=$1
 # system:serviceaccount:<namespace>:<name>: the ConfigMap is named after
 # the ServiceAccount, in its namespace.
@@ -95,6 +104,15 @@ for kind in nodes.metrics.k8s.io pods.metrics.k8s.io; do
   expect no watch "$kind" --all-namespaces
 done
 expect yes get nodes --subresource=proxy
+# The Prometheus Operator's monitors (Phase 14): listed and watched while
+# metrics are on, never got one by one or written.
+for kind in servicemonitors.monitoring.coreos.com podmonitors.monitoring.coreos.com; do
+  expect "$monitors" list "$kind" --all-namespaces
+  expect "$monitors" watch "$kind" --all-namespaces
+  for verb in get create update patch delete; do
+    expect no "$verb" "$kind" --all-namespaces
+  done
+done
 # The ConfigMaps of before 0.13 (DB-100), the temporary wiki store's too
 # (DB-96): read, never written or deleted.
 expect yes get "configmaps/$NAME" -n "$NS"
@@ -223,6 +241,9 @@ if [ "$secrets" = yes ]; then
 fi
 if [ "$people" = yes ]; then
   allowed_kinds+=(users groups subjectaccessreviews.authorization.k8s.io)
+fi
+if [ "$monitors" = yes ]; then
+  allowed_kinds+=(servicemonitors.monitoring.coreos.com podmonitors.monitoring.coreos.com)
 fi
 allowed="^($(IFS='|'; echo "${allowed_kinds[*]}"))$"
 namespaces=(default kube-system "$NS")

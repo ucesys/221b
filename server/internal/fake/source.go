@@ -191,7 +191,16 @@ func kindOf(obj runtime.Object) (kube.Kind, bool) {
 		}
 		return kube.Kind{}, false
 	}
-	return kube.KindOf(gvk.Kind)
+	if k, ok := kube.KindOf(gvk.Kind); ok {
+		return k, true
+	}
+	// The Prometheus Operator's monitors, cached beside the kinds.
+	for _, k := range kube.MonitorKinds {
+		if k.Kind == gvk.Kind {
+			return k, true
+		}
+	}
+	return kube.Kind{}, false
 }
 
 func typeName(obj runtime.Object) string { return reflect.TypeOf(obj).String() }

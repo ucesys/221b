@@ -607,7 +607,7 @@ print(" ".join(sorted(out)))'
 }
 # What it reads, plus, with sign-in, the people it reads as (users and
 # groups, impersonated) and the reviews of their access it creates.
-WANT_READ='admissionregistration.k8s.io/mutatingwebhookconfigurations admissionregistration.k8s.io/validatingwebhookconfigurations apps/controllerrevisions apps/daemonsets apps/deployments apps/replicasets apps/statefulsets authorization.k8s.io/subjectaccessreviews autoscaling/horizontalpodautoscalers batch/cronjobs batch/jobs configmaps coordination.k8s.io/leases discovery.k8s.io/endpointslices endpoints events groups limitranges metrics.k8s.io/nodes metrics.k8s.io/pods namespaces networking.k8s.io/ingressclasses networking.k8s.io/ingresses networking.k8s.io/networkpolicies nodes nodes/proxy persistentvolumeclaims persistentvolumes pods pods/log policy/poddisruptionbudgets rbac.authorization.k8s.io/clusterrolebindings rbac.authorization.k8s.io/clusterroles rbac.authorization.k8s.io/rolebindings rbac.authorization.k8s.io/roles resourcequotas scheduling.k8s.io/priorityclasses secrets serviceaccounts services storage.k8s.io/storageclasses storage.k8s.io/volumeattachments users'
+WANT_READ='admissionregistration.k8s.io/mutatingwebhookconfigurations admissionregistration.k8s.io/validatingwebhookconfigurations apps/controllerrevisions apps/daemonsets apps/deployments apps/replicasets apps/statefulsets authorization.k8s.io/subjectaccessreviews autoscaling/horizontalpodautoscalers batch/cronjobs batch/jobs configmaps coordination.k8s.io/leases discovery.k8s.io/endpointslices endpoints events groups limitranges metrics.k8s.io/nodes metrics.k8s.io/pods monitoring.coreos.com/podmonitors monitoring.coreos.com/servicemonitors namespaces networking.k8s.io/ingressclasses networking.k8s.io/ingresses networking.k8s.io/networkpolicies nodes nodes/proxy persistentvolumeclaims persistentvolumes pods pods/log policy/poddisruptionbudgets rbac.authorization.k8s.io/clusterrolebindings rbac.authorization.k8s.io/clusterroles rbac.authorization.k8s.io/rolebindings rbac.authorization.k8s.io/roles resourcequotas scheduling.k8s.io/priorityclasses secrets serviceaccounts services storage.k8s.io/storageclasses storage.k8s.io/volumeattachments users'
 read_only_resources() { [ "$(granted "$out")" = "$WANT_READ" ]; }
 # Read-only, but for the access reviews it creates to ask what a person may see.
 read_only_verbs() {
@@ -1156,6 +1156,10 @@ metrics_source() {
   for f in "$out" "$WORK/chart-metrics-reuse.yaml" "$o"; do
     ! grep -q 'services/proxy' "$f" && ! grep -q 'METRICS_SOURCE' "$f" || return 1
   done
+  # The operator's monitors are listed and watched while metrics are on,
+  # never read one by one or written; with metrics off they are not granted.
+  [ "$(cluster_role "$out" | grep -A1 '"servicemonitors", "podmonitors"' | tail -1 | tr -d ' ')" = 'verbs:["list","watch"]' ] &&
+    cluster_role "$WORK/chart-metrics-reuse.yaml" | grep -q 'monitoring.coreos.com' && ! grep -q 'monitoring.coreos.com' "$o" || return 1
   [ "$(metrics_env "$out" ENABLED)" = '"true"' ] && [ "$(metrics_env "$WORK/chart-metrics-reuse.yaml" ENABLED)" = '"true"' ] &&
     [ "$(metrics_env "$o" ENABLED)" = '"false"' ] &&
     [ "$(grep -E '^kind: ' "$m" | sort | uniq -c | awk '{ printf "%s=%s ", $3, $1 }')" = "ClusterRole=6 ClusterRoleBinding=4 ConfigMap=3 Deployment=1 Lease=1 Namespace=1 NetworkPolicy=2 Role=2 RoleBinding=2 Secret=2 Service=1 ServiceAccount=1 " ] &&
