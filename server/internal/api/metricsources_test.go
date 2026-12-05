@@ -282,8 +282,14 @@ func TestMetricSourcesWithMetricsOff(t *testing.T) {
 			var tv metricTestView
 			_ = json.Unmarshal([]byte(got), &tv)
 			if enabled {
-				if !tv.OK || tv.Recorded || row.State != "untested" {
+				// The chart's source is no saved row: its test is kept in
+				// this replica's memory, and the row shows it.
+				if !tv.OK || !tv.Recorded || row.State != "untested" {
 					t.Errorf("on: %+v, state %s", tv, row.State)
+				}
+				_, got = send(t, c, http.MethodGet, base+"/local", "")
+				if row = rowOf(t, got); row.State != "ready" || row.Source.Test == nil || !row.Source.Test.OK {
+					t.Errorf("after its test: %+v", row)
 				}
 				return
 			}

@@ -41,6 +41,9 @@ type Service struct {
 	mu     sync.Mutex
 	gates  map[string]*gate
 	caches map[string]*cache
+	// chartTest is the last test of the chart's source: it is set by the
+	// chart, not saved, so its test is kept in this replica's memory.
+	chartTest *LastTest
 }
 
 // New makes the service.
@@ -94,9 +97,34 @@ func (s *Service) Effective(ctx context.Context, cluster string) (Source, string
 		return saved, FromSaved, nil
 	}
 	if c, ok := s.ChartSource(cluster); ok {
+		c.Test = s.chartLastTest()
 		return c, FromChart, nil
 	}
 	return Source{Cluster: cluster, Kind: KindNone}, FromNone, nil
+}
+
+// NoteChartTest keeps the last test of the chart's source, when src is it:
+// the chart's source is no saved row, so its test is kept in this
+// replica's memory, and a restart forgets it.
+func (s *Service) NoteChartTest(cluster string, src Source, t LastTest) bool {
+	c, ok := s.ChartSource(cluster)
+	if !ok || !SameReach(c, src) {
+		return false
+	}
+	s.mu.Lock()
+	s.chartTest = &t
+	s.mu.Unlock()
+	return true
+}
+
+func (s *Service) chartLastTest() *LastTest {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.chartTest == nil {
+		return nil
+	}
+	t := *s.chartTest
+	return &t
 }
 
 // Client asks a cluster's store, reached as its source says; cfg is the

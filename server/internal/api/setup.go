@@ -343,7 +343,10 @@ func (s *Server) setupMetrics(ctx context.Context, _ setupRecord) (bool, string)
 			away = append(away, name)
 			continue
 		}
-		src, _, err := m.Effective(ctx, c.ID)
+		src, from, err := m.Effective(ctx, c.ID)
+		if err == nil && from == metrics.FromChart {
+			src = s.testChartSource(ctx, c.ID, src)
+		}
 		switch {
 		case err != nil:
 			failing = append(failing, name)

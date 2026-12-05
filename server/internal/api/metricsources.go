@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/ucesys/221b/server/internal/clusters"
 	"github.com/ucesys/221b/server/internal/credentials"
@@ -512,6 +513,9 @@ func (s *Server) postMetricSourceTest(w http.ResponseWriter, r *http.Request) {
 			v.Recorded = true
 		}
 	}
+	if from == metrics.FromChart && m.Enabled() && m.NoteChartTest(cluster, src, res.LastTest(s.opts.Now(), repoBy(r))) {
+		v.Recorded = true
+	}
 	outcome := "passed"
 	if !res.OK {
 		outcome = "failed at " + res.FailedStep
@@ -519,6 +523,35 @@ func (s *Server) postMetricSourceTest(w http.ResponseWriter, r *http.Request) {
 	s.record(r, ActionMetricSourceTest, cluster, metricAudit(src)+": "+outcome)
 	b, _ := json.Marshal(v)
 	writeJSON(w, r, b)
+}
+
+// chartTestAge is how long the console's own test of the chart's source
+// stands before Getting started asks it again.
+const chartTestAge = 10 * time.Minute
+
+// testChartSource tests the chart's source of a cluster as the console
+// itself, when it was not tested lately: Getting started's step Metrics
+// counts a source whose test passes, and the chart's source is set by the
+// chart, never saved by a person who would test it (MX-39). It reads only:
+// the Service, a review of the console's own right, and the store's GETs.
+func (s *Server) testChartSource(ctx context.Context, cluster string, src metrics.Source) metrics.Source {
+	if src.Test != nil && s.opts.Now().Sub(src.Test.At) < chartTestAge {
+		return src
+	}
+	conn := s.running(cluster)
+	if conn.cl == nil {
+		return src
+	}
+	env := metrics.TestEnv{Objects: conn.cl}
+	if sc, err := s.MetricsScoperFor(ctx, cluster, kube.Person{}, src); err == nil {
+		env.Scoper = sc
+	}
+	res := s.opts.Metrics.TestSource(ctx, src, conn.cfg, env)
+	lt := res.LastTest(s.opts.Now(), "the console")
+	if s.opts.Metrics.NoteChartTest(cluster, src, lt) {
+		src.Test = &lt
+	}
+	return src
 }
 
 // metricCredentialUses are the credentials the metrics sources name, for

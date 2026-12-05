@@ -260,3 +260,29 @@ func TestGettingStartedMetricsOff(t *testing.T) {
 		}
 	}
 }
+
+// The chart's source is set by the chart and never saved, so no person
+// tests it from its row: Getting started's step Metrics has the console
+// test it itself, with its own account, and the step is done once it
+// passes (MX-39). The result stands ten minutes on this replica.
+func TestGettingStartedTestsTheChartsSource(t *testing.T) {
+	rec := newPromRecorder(t)
+	met := metrics.New(metrics.Options{Enabled: true, Chart: metrics.Source{Cluster: "local", Kind: metrics.KindDirect, Address: rec.srv.URL}})
+	srv, ops, _, _, _, _ := multiSetupWith(t, "ops@corp.example", nil, func(o *Options) { o.Metrics = met })
+	var v SetupView
+	aiJSON(t, ops, http.MethodGet, srv.URL+"/api/v1/setup", "", 200, &v)
+	if st := stepOf(v, "metrics"); st.State != StepDone || st.Detail != "Here has a metrics source that passes its test." {
+		t.Fatalf("the chart's source, tested by the console: %+v", st)
+	}
+	src, from, err := met.Effective(context.Background(), "local")
+	if err != nil || from != metrics.FromChart || src.Test == nil || !src.Test.OK || src.Test.By != "the console" {
+		t.Fatalf("the chart's source after the test: %s %+v %v", from, src.Test, err)
+	}
+	if len(rec.queries()) == 0 {
+		t.Fatal("the store was not asked")
+	}
+	aiJSON(t, ops, http.MethodGet, srv.URL+"/api/v1/setup", "", 200, &v)
+	if again := rec.queries(); len(again) != 0 {
+		t.Errorf("the chart's source was tested again within ten minutes: %v", again)
+	}
+}
