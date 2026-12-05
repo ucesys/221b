@@ -169,6 +169,8 @@ type wiring struct {
 	// alertHistoryEvery is how often the recorder looks; 0 is its 30 s (a
 	// test sets it).
 	alertHistoryEvery time.Duration
+	// planned knows of the changes under way (planned.go, MX-14).
+	planned plannedChanges
 
 	// The jobs, the cases, Mycroft's knowledge and the proposed changes.
 	jobsW            *jobsWiring
@@ -380,6 +382,7 @@ func serve(parent context.Context, args []string, h *hooks) error {
 	go w.jobsW.svc.Run(ctx)
 	// The history of alerts is kept whether or not an alert job is on.
 	w.startAlertHistory(ctx)
+	w.startPlanned(ctx)
 	// The deployed roles are compared with the shipped ones every five
 	// minutes, for the Permissions page, the audit log and rbac.enforce;
 	// on the leader only, and at once when a replica becomes it.
