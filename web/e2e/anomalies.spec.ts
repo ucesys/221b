@@ -97,7 +97,9 @@ async function retireSignature(request: APIRequestContext, id: string) {
 /**
  * A webhook channel switched on for early warnings, pointing at the
  * simulator's message sink. NEEDS PART E: its channel field `earlyWarnings`
- * (is_early_warning_enabled) and its sink, POST and GET /sim/webhook/{name}.
+ * (is_early_warning_enabled), saved through Settings › Watson's
+ * notifications as E's own tests do, and its sink, POST and GET
+ * /sim/webhook/{name}, which answers {"messages": [...]}.
  */
 async function sinkChannel(request: APIRequestContext, name: string): Promise<void> {
   await request.delete(`${SIM}/sim/webhook/${name}`)
@@ -210,6 +212,8 @@ test('a channel switched on for early warnings got one message (MX-22)', async (
     expect(await sinkMessages(request, 'e2e-early')).toHaveLength(1)
     const text = JSON.stringify(await sinkMessages(request, 'e2e-early'))
     expect(text).toContain(CHECK)
+    // Each message's body is {"event":"early-warning","text","earlyWarning","link"} (part E).
+    expect(text).toContain('early-warning')
     // The message holds no sample of the store beyond the sentence (part E's rule).
     expect(text).not.toContain('192.0.2.')
   } finally {
