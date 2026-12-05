@@ -45,7 +45,12 @@ async function withNoProvider(page: Page) {
   // A SuperAdmin's five tabs, Alerts with its count.
   await expect(tabs(page)).toHaveText([/^Alerts\d*$/, 'Anomalies', 'Timeline', 'Signatures', 'Activity'])
   await expect(page.getByTestId('observability-alerts')).toBeVisible()
-  await expect(page.getByTestId('sherlock-dock')).toHaveCount(0)
+  // No Sherlock: neither its pane nor its button. Watson's panel may still
+  // show without an AI provider, where earlier specs left a card that asks
+  // for an action (watsonShows): it is not an AI provider.
+  await expect(page.getByTestId('sherlock')).toHaveCount(0)
+  await expect(page.getByTestId('sherlock-fab')).toHaveCount(0)
+  if (await page.getByTestId('sherlock-dock').count()) await expect(page.getByTestId('sherlock-dock')).toHaveAttribute('data-pane', 'watson')
   // The tabs of later phases say what they will hold, with no rows.
   for (const [id, title] of [
     ['anomalies', 'Anomalies'],
