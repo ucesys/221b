@@ -58,9 +58,7 @@ async function withNoProvider(page: Page) {
   await expect(anomalies.getByRole('heading', { level: 1 })).toHaveText('Anomalies')
   await expect(anomalies).not.toContainText('Not built yet')
   // The tabs of later phases say what they will hold, with no rows.
-  for (const [id, title] of [
-    ['timeline', 'Timeline'],
-  ] as const) {
+  for (const [id, title] of [['timeline', 'Timeline']] as const) {
     await page.locator(`[data-observability-tab=${id}]`).click()
     await expect(page).toHaveURL(new RegExp(`#/observability/${id}$`))
     const tab = page.getByTestId(`observability-${id}`)

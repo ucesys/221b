@@ -77,9 +77,7 @@ describe('the Observability area (MX-33)', () => {
   })
 
   it('says on Timeline what it will hold, with no rows and no AI provider needed', () => {
-    for (const [tab, title] of [
-      ['timeline', 'Timeline'],
-    ] as const) {
+    for (const [tab, title] of [['timeline', 'Timeline']] as const) {
       show(`#/observability/${tab}`, viewer)
       const page = screen.getByTestId(`observability-${tab}`)
       expect(page.getAttribute('data-planned')).toBe('')
