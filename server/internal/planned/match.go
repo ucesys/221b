@@ -1,0 +1,191 @@
+package planned
+
+import (
+	"strings"
+
+	"github.com/ucesys/221b/server/internal/firetest"
+)
+
+// The kinds a place names besides Kubernetes' own: a Helm release.
+const kindRelease = "Release"
+
+// ref names a pod's controller.
+type ref struct{ kind, name string }
+
+// place is what a change is on: a pod, a workload, a node or a Helm
+// release. A name of "" is every one of its kind in the namespace (kubectl
+// rollout restart deployment -n shop). A pod's place carries its node and
+// its controllers, nearest first, so that its siblings know of it.
+type place struct {
+	kind, ns, name string
+	node           string
+	owners         []ref
+}
+
+// top is a pod's topmost controller: its workload.
+func (p place) top() (ref, bool) {
+	if len(p.owners) == 0 {
+		return ref{}, false
+	}
+	return p.owners[len(p.owners)-1], true
+}
+
+// subject is the object asked about, completed from the cluster's cache:
+// a pod's controllers and node, and the Helm release it belongs to.
+type subject struct {
+	obj            firetest.Object
+	kind, ns, name string
+	node           string
+	owners         []ref
+	release        string
+}
+
+func (s subject) top() (ref, bool) {
+	if len(s.owners) == 0 {
+		return ref{}, false
+	}
+	return s.owners[len(s.owners)-1], true
+}
+
+// candidate is a change found on a subject: where it is (rank 0 the
+// object itself, 1 its workload or a sibling, 2 its node) and on what.
+type candidate struct {
+	rank    int
+	on      firetest.Object
+	onNode  bool
+	sibling bool
+	change  Change
+}
+
+// with is c's change as the Detector answers it: on what it was found.
+func (c candidate) with(ch Change) candidate {
+	ch.On, ch.OnNode = c.on, c.onNode
+	c.change = ch
+	return c
+}
+
+func workloadObject(cluster, ns string, r ref) firetest.Object {
+	return firetest.Object{Cluster: cluster, Kind: r.kind, Namespace: ns, Name: r.name}
+}
+
+func nodeObject(cluster, name string) firetest.Object {
+	return firetest.Object{Cluster: cluster, Kind: "Node", Name: name, Node: name}
+}
+
+// match says whether a change on p is a change on s, and where.
+func (p place) match(s subject) (candidate, bool) {
+	cluster := s.obj.Cluster
+	switch p.kind {
+	case "":
+		return candidate{}, false
+	case "Pod":
+		if s.kind == "Pod" && s.ns == p.ns && (p.name == "" || p.name == s.name) {
+			return candidate{rank: 0, on: s.obj}, true
+		}
+		// A sibling: a pod of the same workload. When one is deleted on
+		// purpose, its peers drop their connections to it.
+		if pt, ok := p.top(); ok && s.ns == p.ns {
+			if st, ok := s.top(); ok && st == pt {
+				return candidate{rank: 1, on: workloadObject(cluster, s.ns, st), sibling: true}, true
+			}
+			if s.kind == pt.kind && s.name == pt.name {
+				return candidate{rank: 0, on: s.obj, sibling: true}, true
+			}
+		}
+	case "Node":
+		if s.kind == "Node" && s.name == p.name {
+			return candidate{rank: 0, on: s.obj}, true
+		}
+		if s.node != "" && s.node == p.name {
+			return candidate{rank: 2, on: nodeObject(cluster, p.name), onNode: true}, true
+		}
+	case kindRelease:
+		if s.release != "" && s.release == p.name && s.ns == p.ns {
+			if st, ok := s.top(); ok {
+				return candidate{rank: 1, on: workloadObject(cluster, s.ns, st)}, true
+			}
+			return candidate{rank: 0, on: s.obj}, true
+		}
+	default:
+		if s.ns != p.ns {
+			return candidate{}, false
+		}
+		if s.kind == p.kind && (p.name == "" || p.name == s.name) {
+			return candidate{rank: 0, on: s.obj}, true
+		}
+		for _, o := range s.owners {
+			if o.kind == p.kind && (p.name == "" || p.name == o.name) {
+				return candidate{rank: 1, on: workloadObject(cluster, s.ns, o)}, true
+			}
+		}
+	}
+	return candidate{}, false
+}
+
+// kindOf is the Kubernetes kind a kubectl TYPE, a Watson target's kind or
+// a case's object names, for the kinds a change on a pod's workload or
+// node is made through; "" for any other.
+func kindOf(t string) string {
+	t = strings.ToLower(strings.TrimSpace(t))
+	if i := strings.IndexByte(t, '.'); i >= 0 {
+		t = t[:i]
+	}
+	switch t {
+	case "po", "pod", "pods":
+		return "Pod"
+	case "deploy", "deployment", "deployments":
+		return "Deployment"
+	case "sts", "statefulset", "statefulsets":
+		return "StatefulSet"
+	case "ds", "daemonset", "daemonsets":
+		return "DaemonSet"
+	case "rs", "replicaset", "replicasets":
+		return "ReplicaSet"
+	case "job", "jobs":
+		return "Job"
+	case "cj", "cronjob", "cronjobs":
+		return "CronJob"
+	case "no", "node", "nodes":
+		return "Node"
+	case "release":
+		return kindRelease
+	}
+	return ""
+}
+
+// targetPlace reads a target as Watson's plans name one: "deployment
+// shop/web", "node worker-002", "release shop/web"; false for one that is
+// not on a pod, a workload, a node or a release (a host, a fleet).
+func targetPlace(t string) (place, bool) {
+	k, rest, ok := strings.Cut(strings.TrimSpace(t), " ")
+	kind := kindOf(k)
+	if !ok || kind == "" {
+		return place{}, false
+	}
+	rest = strings.TrimSpace(rest)
+	if ns, name, ok := strings.Cut(rest, "/"); ok && kind != "Node" {
+		return place{kind: kind, ns: ns, name: name}, name != ""
+	}
+	if kind != "Node" || rest == "" {
+		return place{}, false
+	}
+	return place{kind: kind, name: rest}, true
+}
+
+// caseObjectPlace reads a case's object as the console writes it:
+// "shop/Pod/web-1", "Node/worker-002", "shop/StatefulSet/engine"; false
+// for an object in words.
+func caseObjectPlace(o string) (place, bool) {
+	parts := strings.Split(strings.TrimSpace(o), "/")
+	switch len(parts) {
+	case 2:
+		if kindOf(parts[0]) == "Node" && parts[1] != "" {
+			return place{kind: "Node", name: parts[1]}, true
+		}
+	case 3:
+		if k := kindOf(parts[1]); k != "" && k != "Node" && k != kindRelease && parts[0] != "" && parts[2] != "" {
+			return place{kind: k, ns: parts[0], name: parts[2]}, true
+		}
+	}
+	return place{}, false
+}
