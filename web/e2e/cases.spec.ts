@@ -33,7 +33,7 @@ test.afterAll(async ({ browser }) => {
 
 test('Cases is the third area, with its tabs, no count on the switch, and kept in Administration (CS-01, CS-02, CS-04, CF-88)', async ({ page }) => {
   const n = await file(page, `The intranet is slow today, case ${Date.now()}`)
-  await page.goto('/#/alerts')
+  await page.goto('/#/pods')
   await expect(page.getByTestId('cluster-state')).toHaveText('Connected')
   const cases = page.getByTestId('area-cases')
   await expect(cases).toBeVisible()
@@ -64,9 +64,9 @@ test('Cases is the third area, with its tabs, no count on the switch, and kept i
   await expect(cases).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByTestId('area-kubernetes')).toHaveAttribute('aria-pressed', 'false')
   await expect(page.getByTestId('cases-nav')).toBeVisible()
-  // Back to Kubernetes, where the cluster's tabs are.
+  // Back to Kubernetes, where the cluster's tabs are: Nodes first since Alerts moved to Observability (MX-34).
   await page.getByTestId('area-kubernetes').click()
-  await expect(page.locator('.rk-tab[data-tab=alerts]')).toBeVisible()
+  await expect(page.locator('.rk-tab[data-tab=nodes]')).toHaveAttribute('aria-current', 'page')
   // And Administration keeps Kubernetes now.
   await page.getByTestId('admin-link').click()
   await expect(page.getByTestId('admin-page')).toBeVisible()

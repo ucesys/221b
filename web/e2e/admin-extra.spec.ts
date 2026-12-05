@@ -1,5 +1,6 @@
-// Administration › Audit log and Administration › Backup (asked October
-// 30, 2026): the events the console kept, searched and narrowed; a backup
+// The audit log, Observability › Activity's since MX-37, and Administration
+// › Backup (asked October 30, 2026): the events the console kept, searched
+// and narrowed; a backup
 // file with no credential in clear in it, and a restore of the settings
 // from it; a backup sealed with another key (ADR-137).
 import { readFileSync } from 'node:fs'
@@ -20,13 +21,18 @@ test.afterEach(async ({ request }) => {
   await request.put('/api/v1/settings', { data: { refreshSeconds: 3 }, headers: SAME })
 })
 
-test('Logs › Audit log lists what was recorded, searched by words and narrowed by action', async ({ page, request }) => {
+test('Activity › Audit log lists what was recorded, searched by words and narrowed by action', async ({ page, request }) => {
   const r = await request.put('/api/v1/settings', { data: { refreshSeconds: 4 }, headers: SAME })
   expect(r.status(), await r.text()).toBe(200)
-  await openAdmin(page, 'logs')
-  await expect(page.getByTestId('logs-sessions')).toHaveAttribute('aria-pressed', 'true')
+  await page.goto('/', { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('cluster-state')).toHaveText('Connected')
+  await page.getByTestId('area-observability').click()
+  await page.locator('[data-observability-tab=activity]').click()
+  await expect(page.getByTestId('logs-audit')).toHaveAttribute('aria-pressed', 'true')
+  await page.getByTestId('logs-sessions').click()
+  await expect(page).toHaveURL(/#\/observability\/activity\/sessions/)
   await page.getByTestId('logs-audit').click()
-  await expect(page).toHaveURL(/#\/admin\/logs\/audit/)
+  await expect(page).toHaveURL(/#\/observability\/activity\/audit/)
   const audit = page.getByTestId('admin-audit')
   await expect(audit).toBeVisible()
   const table = audit.getByTestId('audit-table')

@@ -280,12 +280,12 @@ test('the bell stands for what waits in the Inbox, in every area, and opens it; 
   await page.getByTestId('inbox-bell').click()
   await expect(page).toHaveURL(/#\/aiops\/inbox$/)
   // The simulator has alerts going on: the Inbox says how many, and opens
-  // the Alerts tab. A kind cluster has none.
+  // Observability › Alerts on the cluster (MX-34). A kind cluster has none.
   if (inKind) return
   const link = page.getByTestId('inbox-alerts')
   await expect(link).toHaveText(/^\d+ alerts? now$/)
   await link.click()
-  await expect(page).toHaveURL(/#\/alerts/)
+  await expect(page).toHaveURL(/#\/observability\/alerts\?cluster=local$/)
 })
 
 test('a page asked of Mycroft that fails is in the Inbox, with a link to ask again, until it is dismissed (owner-38)', async ({ page }) => {

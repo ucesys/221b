@@ -3,7 +3,8 @@
 // opens the case's drawer. New Case on a crash-looping pod opens a case
 // about it; back on the Alerts tab the alert names that case. Since CF-84
 // the case names the alert by its reason and links it on the Alerts tab,
-// saying it is still going.
+// saying it is still going. The Alerts tab is Observability's since MX-34:
+// an alert's buttons are in the drawer its row opens.
 import type { APIRequestContext, Page } from '@playwright/test'
 import { expect, test } from './test'
 import type { AlertCovers } from '../src/api/casework'
@@ -13,8 +14,9 @@ const SAME = { 'Sec-Fetch-Site': 'same-origin' }
 // The console's own cluster, as the Alerts tab's route names it.
 const LOCAL = 'local'
 
-async function open(page: Page) {
-  await page.goto('/#/alerts')
+/** Observability › Alerts with the alert's drawer open. */
+async function open(page: Page, key: string) {
+  await page.goto('/#/observability/alerts?show=all&open=' + encodeURIComponent(`${LOCAL}/${key}`))
   await expect(page.getByTestId('cluster-state')).toHaveText('Connected')
 }
 
@@ -45,8 +47,8 @@ test('an alert an open case covers shows the case in place of New case, and open
   let opened = ''
   try {
     await closeCovering(request, key, object)
-    await open(page)
-    const card = page.locator(`[data-alert="${key}"]`)
+    await open(page, key)
+    const card = page.getByTestId('alert-drawer').locator(`[data-alert="${key}"]`)
     await expect(card).toHaveAttribute('data-severity', 'failed', { timeout: 60_000 })
     // No open case covers it: New Case.
     await expect(card.getByTestId('alert-new-case')).toBeVisible()
@@ -58,11 +60,11 @@ test('an alert an open case covers shows the case in place of New case, and open
     // to Error between restarts), links it on its cluster's
     // Alerts tab filtered to the pod, and says it is still going (CF-84).
     await expect(page.getByTestId('case-alert-name')).toHaveText(/CrashLoopBackOff|Error/)
-    await expect(page.getByTestId('case-alert-link')).toHaveAttribute('href', `#/alerts?q=${name}`)
+    await expect(page.getByTestId('case-alert-link')).toHaveAttribute('href', `#/observability/alerts?q=${name}&cluster=${LOCAL}`)
     await expect(page.getByTestId('case-alert-state')).toHaveText('still going', { timeout: 15_000 })
 
     // Back on the Alerts tab, the alert names its case instead.
-    await open(page)
+    await open(page, key)
     const link = card.getByTestId('alert-case-link')
     await expect(link).toHaveText(opened, { timeout: 15_000 })
     await expect(link).toHaveAttribute('data-case', opened)
@@ -73,7 +75,7 @@ test('an alert an open case covers shows the case in place of New case, and open
     // Closed, the case no longer covers it: New Case again.
     await closeCovering(request, key, object)
     opened = ''
-    await open(page)
+    await open(page, key)
     await expect(card.getByTestId('alert-new-case')).toBeVisible({ timeout: 15_000 })
   } finally {
     if (opened) await request.post(`/api/v1/aiops/cases/${opened}/close`, { headers: SAME, data: { outcome: 'noAction', explanation: 'e2e: done' } })

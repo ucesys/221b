@@ -71,7 +71,7 @@ test('Administration has seven tabs, AI has the agents’ and AIOps’ pages, an
   await open(page)
   await page.getByTestId('admin-link').click()
   await expect(page.getByTestId('admin-page')).toBeVisible()
-  await expect(page.locator('[data-admin-page]')).toHaveText(['Auth', 'AI', /^Credentials/, 'Settings', 'Logs', 'Toolbox', 'Backup'])
+  await expect(page.locator('[data-admin-page]')).toHaveText(['Auth', 'AI', /^Credentials/, 'Settings', 'Observability', 'Toolbox', 'Backup'])
   await page.locator('[data-admin-page=ai]').click()
   await expect(page).toHaveURL(/#\/admin\/ai$/)
   await expect(page.getByTestId('settings-group')).toHaveText(['Agents', 'AIOps'])

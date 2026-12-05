@@ -114,7 +114,8 @@ test('the editor reports a bad address and a wrong token at the step that fails;
   await editor.locator('[aria-label="Environment"] [data-value=staging]').click()
   await editor.getByTestId('cluster-description').fill('Added by the end-to-end suite')
   await editor.getByTestId('cluster-save').click()
-  await expect(page).toHaveURL(new RegExp(`#/c/${id}/alerts$`))
+  // It opens on its first tab, Nodes since Alerts moved to Observability (MX-34).
+  await expect(page).toHaveURL(new RegExp(`#/c/${id}/nodes$`))
   await expect(page.getByTestId('cluster')).toContainText(id)
   await expect(page.getByTestId('cluster-state')).toHaveText('Disconnected', { timeout: 30_000 })
   await expect(page.getByTestId('banner-link')).toHaveText('About the connection')
@@ -125,7 +126,7 @@ test('the editor reports a bad address and a wrong token at the step that fails;
   await expect(homeCard.getByRole('link', { name: 'See its connection' })).toHaveAttribute('href', `#/c/${id}/cluster`)
   await expect(page.locator('[data-testid=home-card][data-cluster=local]')).toBeVisible()
   await page.goBack({ waitUntil: 'commit' })
-  await expect(page).toHaveURL(new RegExp(`#/c/${id}/alerts$`))
+  await expect(page).toHaveURL(new RegExp(`#/c/${id}/nodes$`))
   await page.getByTestId('banner-link').click()
   const card = page.getByTestId('cluster-page')
   await expect(card).toBeVisible()

@@ -58,22 +58,18 @@ function wrong(table: Locator): Promise<string[]> {
 
 test.afterAll(({ request }) => sherlockOff(request))
 
+// The Alerts tab is Observability's since MX-34: it reads each cluster's
+// alerts from its snapshot, and an alert's events are in the drawer its row opens.
 test('the Alerts cards’ types fit beside long reasons, messages and reporters', async ({ page }) => {
   await setDock(page, true)
-  await page.addInitScript((events) => {
-    const add = EventSource.prototype.addEventListener as (this: EventSource, type: string, fn: (e: Event) => void) => void
-    EventSource.prototype.addEventListener = function (this: EventSource, type: string, fn: unknown) {
-      const call = fn as (e: Event) => void
-      if (type !== 'snapshot' || !/\/api\/v1\/events(\?|$)/.test(this.url)) return add.call(this, type, call)
-      add.call(this, type, (e) => {
-        const snap = JSON.parse((e as MessageEvent<string>).data) as { views: Record<string, { rows: object[] }> }
-        snap.views.alerts?.rows.push({ key: 'pod:web/long-types', kind: 'pod', severity: 'error', namespace: 'web', name: 'long-types', status: 'Failing', statusTone: 'err', since: events[0]!.first, events })
-        call(new MessageEvent('snapshot', { data: JSON.stringify(snap) }))
-      })
-    } as typeof EventSource.prototype.addEventListener
-  }, EVENTS)
-  await page.goto('/#/alerts?q=long-types')
-  const table = page.getByRole('table', { name: 'Events about long-types' })
+  await page.route(/\/api\/v1\/snapshot\?views=alerts/, async (route) => {
+    const res = await route.fetch()
+    const snap = (await res.json()) as { views: Record<string, { rows: object[] }> }
+    snap.views.alerts?.rows.push({ key: 'pod:web/long-types', kind: 'pod', severity: 'error', namespace: 'web', name: 'long-types', status: 'Failing', statusTone: 'err', since: EVENTS[0]!.first, events: EVENTS })
+    await route.fulfill({ response: res, json: snap })
+  })
+  await page.goto('/#/observability/alerts?q=long-types&open=' + encodeURIComponent('local/pod:web/long-types'))
+  const table = page.getByTestId('alert-drawer').getByRole('table', { name: 'Events about long-types' })
   await expect(table.getByTestId('alert-event').first()).toBeVisible()
   expect(await wrong(table)).toEqual([])
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)

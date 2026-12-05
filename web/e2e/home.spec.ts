@@ -25,12 +25,16 @@ test('the console opens on the home page, with each cluster’s health and use',
   await expect(card.getByTestId('home-memory-text')).toContainText(/requested \(/)
   await expect(card.getByTestId('home-podroom-text')).toContainText(/^\d+ of \d+/)
 
-  // Its alerts' figure leads to its Alerts tab, the first tab.
-  const tabs = page.getByRole('navigation', { name: 'Views' }).getByRole('link')
-  await expect(tabs.first()).toHaveText(/^Alerts/)
+  // Its alerts' figure leads into Observability › Alerts with this cluster chosen (MX-34).
+  await expect(card.getByTestId('home-alerts')).toHaveAttribute('href', '#/observability/alerts?cluster=local')
   await card.getByTestId('home-alerts').click()
-  await expect(page).toHaveURL(/#\/alerts$/)
-  await expect(page.locator('[data-tab=alerts]')).toHaveAttribute('aria-current', 'page')
+  await expect(page).toHaveURL(/#\/observability\/alerts\?cluster=local$/)
+  await expect(page.locator('[data-observability-tab=alerts]')).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByTestId('alert-cluster-filter')).toHaveValue('local')
+  // Its name opens the cluster on its first tab: Nodes, since Alerts moved.
+  await page.goto('/#/')
+  await card.getByTestId('home-open').click()
+  await expect(page).toHaveURL(/#\/nodes$/)
 
   // The logo leads back home from any tab.
   await page.goto('/#/pods')
@@ -44,7 +48,7 @@ test('the console opens on the home page, with each cluster’s health and use',
 test('a link with no tab opens the cluster on its first tab', async ({ page }) => {
   await page.goto('/#/c/local')
   await expect(page.getByTestId('cluster-state')).toHaveText('Connected')
-  await expect(page.locator('[data-tab=alerts]')).toHaveAttribute('aria-current', 'page')
+  await expect(page.locator('[data-tab=nodes]')).toHaveAttribute('aria-current', 'page')
 })
 
 test('the home page needs a session, like every other page', async ({ browser }) => {

@@ -173,7 +173,7 @@ for (const width of WIDTHS) {
         await held
         await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'the audit log is away' }) })
       })
-      await page.goto('/#/admin/logs/audit')
+      await page.goto('/#/observability/activity/audit')
       await expectShown(page)
       fail()
       await expect(page.getByText('the audit log is away')).toBeVisible()
@@ -305,7 +305,8 @@ for (const width of WIDTHS) {
         } as typeof EventSource.prototype.addEventListener
       })
       await setDock(page, false)
-      for (const tab of ['alerts', 'nodes', 'fleets', 'namespaces', 'pods', 'storage', 'helm', 'services', 'networks', 'access', 'policies']) {
+      // Alerts is Observability's since MX-34 and reads each cluster's snapshot, not this stream.
+      for (const tab of ['nodes', 'fleets', 'namespaces', 'pods', 'storage', 'helm', 'services', 'networks', 'access', 'policies']) {
         await page.goto('about:blank')
         await page.goto(`/#/${tab}`)
         await expect(page.getByText('Nothing can be shown to you yet')).toBeVisible()

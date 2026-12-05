@@ -25,6 +25,17 @@ async function open(page: Page, hash = '#/nodes') {
   await expect(page.getByTestId('cluster-state')).toHaveText('Connected')
 }
 
+/** Observability › Alerts with the first alert's drawer open, where its Troubleshoot is (MX-34). */
+async function firstAlert(page: Page) {
+  await open(page, '#/observability/alerts')
+  const row = page.getByTestId('alert-row').first()
+  await expect(row).toBeVisible({ timeout: 45_000 })
+  await row.locator('[role=gridcell]').first().click()
+  const drawer = page.getByTestId('alert-drawer')
+  await expect(drawer.getByTestId('alert')).toBeVisible()
+  return drawer
+}
+
 const dock = (page: Page) => page.getByTestId('sherlock-dock')
 const lastAnswer = (page: Page) => page.getByTestId('sherlock-answer').last()
 
@@ -61,11 +72,12 @@ test.afterAll(async ({ browser }) => {
 })
 
 test('Sherlock stays away until an administrator turns it on, and the key is never shown again (P5-05)', async ({ page }) => {
-  await open(page, '#/alerts')
-  await expect(page.getByTestId('alert').first()).toBeVisible({ timeout: 45_000 })
+  const alert = await firstAlert(page)
   // Watson docks on its own; Sherlock is not there.
   await expect(page.getByTestId('sherlock')).toHaveCount(0)
-  await expect(page.getByTestId('alert-troubleshoot')).toHaveCount(0)
+  await expect(alert.getByTestId('alert-troubleshoot')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(alert).toHaveCount(0)
 
   // Phase 12: the key is the default provider's, under Administration › AI ›
   // Providers; Sherlock is turned on per cluster in its drawer under Agents.
@@ -97,7 +109,10 @@ test('Sherlock stays away until an administrator turns it on, and the key is nev
   await expect(drawer).toHaveCount(0)
   await page.keyboard.press('Escape')
   await expect(dock(page)).toBeVisible()
-  await expect(page.getByTestId('alert-troubleshoot').first()).toBeVisible()
+  // Back on Observability › Alerts, an alert's drawer offers Troubleshoot now.
+  await expect(page).toHaveURL(/#\/observability\/alerts/)
+  await page.getByTestId('alert-row').first().locator('[role=gridcell]').first().click()
+  await expect(page.getByTestId('alert-drawer').getByTestId('alert-troubleshoot')).toBeVisible()
   await expect.poll(async () => (await cluster.auditLog()).filter((r) => r.action === 'ai.key' || r.action === 'ai.settings').length, { timeout: 15_000 }).toBeGreaterThanOrEqual(2)
   expect(JSON.stringify(await cluster.auditLog())).not.toContain(KEY)
 })
@@ -235,13 +250,13 @@ test('the round button stays clear of what a drawer has at the bottom right', as
 })
 
 test('Troubleshoot on an alert asks for a report, and Ask Sherlock in a drawer asks about what it shows (P5-01, Phase 6 review)', async ({ page }) => {
-  await open(page, '#/alerts')
-  const button = page.getByTestId('alert').getByTestId('alert-troubleshoot').first()
+  const drawer = await firstAlert(page)
+  const button = drawer.getByTestId('alert-troubleshoot')
   const q = (await button.getAttribute('data-question'))!
   expect(q).toMatch(/^Troubleshooting report for (pod|node|volume claim) /)
   await expect(button).toHaveText('Troubleshoot')
   // It replaced Ask Sherlock on the alerts.
-  await expect(page.getByTestId('alert').getByTestId('ask-sherlock')).toHaveCount(0)
+  await expect(drawer.getByTestId('ask-sherlock')).toHaveCount(0)
   await button.click()
   await expect(page.getByTestId('sherlock-question').last()).toHaveText(q)
   await done(page)
@@ -397,7 +412,7 @@ test('a command in an answer goes to Watson, with Sherlock’s reason, and runs 
 })
 
 test('Sherlock moves to a window of its own, with Watson, and back, and the main window asks there (P5-08, Phase 6 review)', async ({ page, context }) => {
-  await open(page, '#/alerts')
+  await open(page, '#/observability/alerts')
   if (await page.getByTestId('sherlock-new').count()) await page.getByTestId('sherlock-new').click()
   const [popup] = await Promise.all([context.waitForEvent('page'), page.locator('[data-testid=dock-popout]:visible').click()])
   await popup.waitForLoadState('domcontentloaded')
@@ -409,8 +424,9 @@ test('Sherlock moves to a window of its own, with Watson, and back, and the main
   await expect(page.getByTestId('sherlock')).toHaveCount(0)
   await expect(page.getByTestId('watson')).toHaveCount(0)
 
-  // Asked in the main window, answered in the other.
-  const button = page.getByTestId('alert').getByTestId('alert-troubleshoot').first()
+  // Asked in the main window, answered in the other: the alert's Troubleshoot, in the drawer its row opens.
+  await page.getByTestId('alert-row').first().locator('[role=gridcell]').first().click()
+  const button = page.getByTestId('alert-drawer').getByTestId('alert-troubleshoot')
   const q = (await button.getAttribute('data-question'))!
   await button.click()
   await expect(popup.getByTestId('sherlock-question').last()).toHaveText(q)
@@ -439,7 +455,7 @@ test('Sherlock moves to a window of its own, with Watson, and back, and the main
 })
 
 test('Sherlock answers through an OpenAI-compatible gateway set on the Settings page, and a home card asks to troubleshoot the cluster, or audit it when healthy (Phase 6 review)', async ({ page }) => {
-  await open(page, '#/alerts')
+  await open(page)
   // The fake's address as the console reaches it: the default provider's.
   const cfg = (await page.evaluate(async () => (await fetch('/api/v1/sherlock/config')).json())) as { provider: { endpoint: string } }
   const base = cfg.provider.endpoint.replace(/\/$/, '')
@@ -470,8 +486,7 @@ test('Sherlock answers through an OpenAI-compatible gateway set on the Settings 
 
     // An alert's Troubleshoot asks for a report, answered through the gateway.
     await cluster.resetClaude()
-    await open(page, '#/alerts')
-    await page.getByTestId('alert').getByTestId('alert-troubleshoot').first().click()
+    await (await firstAlert(page)).getByTestId('alert-troubleshoot').click()
     await done(page)
     await expect(lastAnswer(page)).toHaveAttribute('data-status', 'done')
     await expect(lastAnswer(page).getByTestId('sherlock-meta')).toContainText('gpt-5')
