@@ -152,6 +152,10 @@ type Service struct {
 	skipTo  int
 	cacheMu sync.Mutex
 	cache   *state
+	// saves counts the states a save put in cache: a read remembers
+	// what it read only when no save came while it read, so a slow read
+	// of the records before a save cannot hide that save.
+	saves uint64
 
 	listenMu  sync.Mutex
 	listeners []func(Event)

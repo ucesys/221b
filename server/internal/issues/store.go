@@ -472,7 +472,7 @@ func (s *Service) loadCase(ctx context.Context, n int) (*Case, []byte, string, e
 // reads is read again, so a change never starts from a mix.
 func (s *Service) load(ctx context.Context, fresh bool) (*state, error) {
 	s.cacheMu.Lock()
-	cached := s.cache
+	cached, saves := s.cache, s.saves
 	s.cacheMu.Unlock()
 	if cached != nil && !fresh && s.now().Sub(cached.at) < readFresh {
 		return s.bind(ctx, cached.clone()), nil
@@ -485,7 +485,7 @@ func (s *Service) load(ctx context.Context, fresh bool) (*state, error) {
 		}
 		if same || try == 4 {
 			sort.SliceStable(st.index.Lines, func(i, j int) bool { return st.index.Lines[i].Number < st.index.Lines[j].Number })
-			s.remember(st)
+			s.rememberRead(st, saves)
 			return s.bind(ctx, st.clone()), nil
 		}
 	}
@@ -561,6 +561,18 @@ func (s *Service) bind(ctx context.Context, st *state) *state {
 func (s *Service) remember(st *state) {
 	s.cacheMu.Lock()
 	s.cache = st.clone()
+	s.saves++
+	s.cacheMu.Unlock()
+}
+
+// rememberRead keeps a state read as the last one, unless a save put its
+// own in cache since the read began (saves was s.saves then): the read
+// may have found the records from before that save.
+func (s *Service) rememberRead(st *state, saves uint64) {
+	s.cacheMu.Lock()
+	if s.saves == saves {
+		s.cache = st.clone()
+	}
 	s.cacheMu.Unlock()
 }
 
