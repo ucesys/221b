@@ -273,6 +273,10 @@ type Options struct {
 	// values and notes are hidden from Sherlock and the agents
 	// (sherlocktools.HideHelmOption), read for each request; nil hides them.
 	HideHelmSettings func(ctx context.Context) bool
+	// HideAppMetrics says whether the metric tools read only the
+	// catalogue's metrics (sherlocktools.HideAppMetricsOption, MX-08),
+	// read for each call; nil reads them all, as the option's default.
+	HideAppMetrics func(ctx context.Context) bool
 	// SecretsReveal lets an Admin or SuperAdmin see a Secret's values, one
 	// key at a time and audited (Phase 10, secrets.reveal); off, values
 	// are only ever written.

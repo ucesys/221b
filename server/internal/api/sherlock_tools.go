@@ -14,9 +14,9 @@ import (
 )
 
 // Sherlock's tools are package sherlocktools (A-2); here they are given
-// the console's API, called in-process as the person asking, and the two
-// reads that do not go through it: the home page's summary and the cached
-// events.
+// the console's API, called in-process as the person asking, and the
+// reads that do not go through it: the home page's summary, the cached
+// events and the cluster's metrics store (metrictools.go).
 
 func (s *Server) toolboxFor(r *http.Request, cluster string, cl Cluster) *sherlocktools.Toolbox {
 	sess, ok := auth.SessionFrom(r.Context())
@@ -32,6 +32,10 @@ func (s *Server) newToolbox(cluster string, cl Cluster, sess auth.Session, hasSe
 		Events: func(ctx context.Context, namespace string) []*corev1.Event {
 			return s.toolEvents(ctx, cluster, cl, s.toolPerson(sess, hasSess), namespace)
 		},
+		Metrics: func(ctx context.Context) (sherlocktools.Metrics, error) {
+			return s.toolMetrics(ctx, cluster, sess, hasSess)
+		},
+		HideAppMetrics: s.hidesAppMetrics,
 	}, cluster, sess, hasSess)
 }
 
