@@ -615,7 +615,7 @@ export function AlertsTab({ route, now, onToast, clusters, alerts, chosen, onCho
         The cluster’s home page and each pod’s and node’s drawer in the Kubernetes area still show their own alerts, and lead here. Their history, and what was active at a past moment, come with the history of alerts.
       </p>
       {openItem && (
-        <Drawer label="Alert" kicker={`${objectText(openItem.r).kind} on ${openItem.clusterName}`} title={openItem.r.name} onClose={() => set({ open: undefined })} width={760} testId="alert-drawer">
+        <Drawer label="Alert" kicker={`${objectText(openItem.r).kind} on ${openItem.clusterName}`} title={openItem.r.name} onClose={() => set({ open: undefined })} width={960} testId="alert-drawer">
           <AlertCard
             r={openItem.r}
             now={now}

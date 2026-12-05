@@ -262,7 +262,7 @@ export function AdminAudit({ onToast, now, lead, clusters = [] }: AdminProps & {
     <section style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-testid="admin-audit">
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px 12px' }}>
         {lead}
-        <label className="rk-field" style={{ width: 150 }}>
+        <label className="rk-field" style={{ width: 140 }}>
           <select value={since} onChange={(e) => set({ since: e.target.value || undefined })} aria-label="When" data-testid="audit-since">
             <option value="">Everything kept</option>
             {WINDOWS.map((w) => (
@@ -274,7 +274,7 @@ export function AdminAudit({ onToast, now, lead, clusters = [] }: AdminProps & {
         </label>
         <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: 'var(--fg3)' }}>
           Who
-          <span className="rk-field" style={{ width: 130 }}>
+          <span className="rk-field" style={{ width: 120 }}>
             <select value={who} onChange={(e) => set({ who: e.target.value || undefined })} aria-label="Who" data-testid="audit-who">
               <option value="">Anyone</option>
               <option value="person">People</option>
@@ -285,7 +285,7 @@ export function AdminAudit({ onToast, now, lead, clusters = [] }: AdminProps & {
         </label>
         <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: 'var(--fg3)' }}>
           What
-          <span className="rk-field" style={{ width: 190 }}>
+          <span className="rk-field" style={{ width: 170 }}>
             <select
               value={whatValue}
               onChange={(e) => {
@@ -313,7 +313,7 @@ export function AdminAudit({ onToast, now, lead, clusters = [] }: AdminProps & {
             </select>
           </span>
         </label>
-        <label className="rk-field" style={{ width: 130 }}>
+        <label className="rk-field" style={{ width: 120 }}>
           <select value={outcome} onChange={(e) => set({ outcome: e.target.value || undefined })} aria-label="How it ended" data-testid="audit-outcome">
             <option value="">any outcome</option>
             <option value="ok">ok</option>
@@ -324,7 +324,7 @@ export function AdminAudit({ onToast, now, lead, clusters = [] }: AdminProps & {
         </label>
         <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: 'var(--fg3)' }}>
           Cluster
-          <span className="rk-field" style={{ width: 150 }}>
+          <span className="rk-field" style={{ width: 140 }}>
             <select value={cluster} onChange={(e) => set({ cluster: e.target.value || undefined })} aria-label="Cluster" data-testid="audit-cluster">
               <option value="">All clusters</option>
               {clusterOptions.map((c) => (
@@ -335,7 +335,7 @@ export function AdminAudit({ onToast, now, lead, clusters = [] }: AdminProps & {
             </select>
           </span>
         </label>
-        <span className="rk-field" style={{ width: 240 }}>
+        <span className="rk-field" style={{ width: 200 }}>
           <input value={table.query} onChange={(e) => table.setQuery(e.target.value)} placeholder="Search people, actions, objects" aria-label="Find an event" data-testid="audit-search" />
         </span>
         <span style={{ flex: '1 1 auto' }} />

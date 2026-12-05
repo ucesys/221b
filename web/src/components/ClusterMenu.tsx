@@ -3,7 +3,7 @@ import { clusterList, envOf, stateOf, useClusters, type ClusterSummary } from '.
 import type { StreamState } from '../api/live'
 import type { ClusterInfo, Me } from '../api/types'
 import { connection } from '../lib/connection'
-import { clusterHref, clusterPageHref, navigate, type Route } from '../lib/router'
+import { clusterHref, clusterPageHref, navigate, withParams, type Route } from '../lib/router'
 import { Chevron, PlusIcon, SlidersIcon } from './Icons'
 
 interface Props {
@@ -41,9 +41,15 @@ export function ClusterMenu({ cluster, stream, route, me, onEdit }: Props) {
   const conn = connection(cluster, stream)
   // The connection's name is the one people gave it; the stream's is the
   // installation's, until the connection list has answered.
-  const name = here?.name ?? cluster?.name ?? (route.cluster === 'local' ? '—' : route.cluster)
-  const version = cluster?.version ?? here?.version ?? ''
-  const env = here ? envOf(here.env) : null
+  const own = here?.name ?? cluster?.name ?? (route.cluster === 'local' ? '—' : route.cluster)
+  // Observability is across clusters (MX-33): the button names the cluster
+  // its filter chose, or all of them, as every screen of the area draws it.
+  const across = route.view === 'observability'
+  const chosen = across ? (route.params.get('cluster') ?? '') : ''
+  const all = across && !chosen
+  const name = all ? `All clusters · ${clusters.length}` : across ? (clusters.find((c) => c.id === chosen)?.name ?? chosen) : own
+  const version = all || (across && chosen !== route.cluster) ? '' : (cluster?.version ?? here?.version ?? '')
+  const env = all ? null : here ? envOf(here.env) : null
   const admin = me?.admin ?? false
   const tip = [name, env ? env.label : '', version ? 'Kubernetes ' + version : ''].filter(Boolean).join(' · ') + '\n' + conn.tip + '\nSwitch clusters' + (admin ? ' or edit their connections' : '')
 
@@ -55,6 +61,8 @@ export function ClusterMenu({ cluster, stream, route, me, onEdit }: Props) {
     setOpen(false)
     // From the home page, a cluster opens on its first tab.
     if (route.view === 'home') return navigate(clusterHref(c.id, route.tab))
+    // In Observability a cluster is the filter's choice, and the dock goes with it.
+    if (across) return navigate(withParams({ ...route, cluster: c.id }, { cluster: c.id, open: undefined }))
     if (c.id === route.cluster) return
     const params: Record<string, string> = {}
     for (const [k, v] of route.params.entries()) params[k] = v
@@ -114,11 +122,26 @@ export function ClusterMenu({ cluster, stream, route, me, onEdit }: Props) {
               <span style={{ flex: '1 1 auto' }}>Clusters</span>
               <span className="rk-cnt">{clusters.length}</span>
             </div>
+            {across && (
+              <button
+                className="rk-ddopt"
+                role="menuitem"
+                aria-current={all ? 'page' : undefined}
+                onClick={() => {
+                  setOpen(false)
+                  navigate(withParams(route, { cluster: undefined, open: undefined }))
+                }}
+                data-testid="cluster-all"
+              >
+                <span style={{ flex: '1 1 auto', fontWeight: 600 }}>All clusters</span>
+                <span className="rk-cnt">{clusters.length}</span>
+              </button>
+            )}
             {clusters.map((c) => {
               const e = envOf(c.env)
               const s = stateOf(c)
               const sub = clusterSub(c)
-              const cur = c.id === route.cluster
+              const cur = across ? c.id === chosen : c.id === route.cluster
               return (
                 <div key={c.id} className="rk-clrow" data-testid="cluster-row" data-cluster={c.id}>
                   <button className="rk-ddopt rk-clpick" role="menuitem" aria-current={cur ? 'page' : undefined} aria-label={`Switch to ${c.name}${cur ? ' (open now)' : ''}`} title={`${c.server}\n${s.text}`} onClick={() => pick(c)}>

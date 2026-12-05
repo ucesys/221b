@@ -31,6 +31,17 @@ vi.mock('../api/setup', async (original) => ({
   },
 }))
 let across: ClusterAlerts[] = []
+vi.mock('../api/clusters', async (original) => ({
+  ...(await original<typeof import('../api/clusters')>()),
+  useClusters: () => ({
+    clusters: [
+      { id: 'local', name: 'Here', env: 'production', state: 'connected' },
+      { id: 'dev', name: 'dev', env: 'development', state: 'connected' },
+    ],
+    loaded: true,
+    error: '',
+  }),
+}))
 vi.mock('../lib/observability', async (original) => ({
   ...(await original<typeof import('../lib/observability')>()),
   useObservedClusters: () => [
@@ -356,6 +367,36 @@ describe('the Observability area (MX-33, MX-34)', () => {
     expect(count.textContent).toBe('2')
     expect(count.getAttribute('data-tone')).toBe('err')
     expect(document.querySelector('[data-observability-tab=alerts]')!.getAttribute('data-tone')).toBe('err')
+  })
+
+  it('names all clusters on the cluster button, or the one its filter chose, and a cluster picked there is the filter’s', () => {
+    window.history.replaceState(null, '', '#/observability/alerts')
+    bar(admin, '#/observability/alerts')
+    const button = screen.getByTestId('cluster')
+    expect(button.querySelector('.rk-clname')!.textContent).toBe('All clusters · 2')
+    expect(screen.queryByTestId('cluster-version')).toBeNull()
+    act(() => {
+      button.click()
+    })
+    expect(screen.getByTestId('cluster-all').getAttribute('aria-current')).toBe('page')
+    act(() => {
+      ;(screen.getAllByTestId('cluster-row')[1]!.querySelector('button') as HTMLButtonElement).click()
+    })
+    expect(window.location.hash).toBe('#/c/dev/observability/alerts?cluster=dev')
+    cleanup()
+    bar(admin, '#/c/dev/observability/alerts?cluster=dev')
+    expect(screen.getByTestId('cluster').querySelector('.rk-clname')!.textContent).toBe('dev')
+    act(() => {
+      screen.getByTestId('cluster').click()
+    })
+    act(() => {
+      screen.getByTestId('cluster-all').click()
+    })
+    expect(window.location.hash).toBe('#/c/dev/observability/alerts')
+    cleanup()
+    // Elsewhere it names the cluster open, as before.
+    bar(admin, '#/nodes')
+    expect(screen.getByTestId('cluster').querySelector('.rk-clname')!.textContent).toBe('Here')
   })
 
   it('keeps Observability selected in Administration after coming from it', () => {
