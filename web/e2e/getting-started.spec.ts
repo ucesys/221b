@@ -1,4 +1,4 @@
-// Getting started (Phase 12, GS-01 to GS-10): the checklist a SuperAdmin
+// Getting started (Phase 12, GS-01 to GS-10; MX-39): the checklist a SuperAdmin
 // sees on the home page and in Settings, each step checked against the
 // console as it is and ticking itself, each linking to its screen, and
 // dismissed and brought back with an audit record; and Sherlock's setup
@@ -70,7 +70,7 @@ test('the checklist is the console as it is, and a step ticks itself once done (
   const nav = page.getByTestId('settings-section')
   await expect(nav.first()).toHaveAttribute('data-section', 'start')
   await expect(nav.first()).toContainText(/Getting started\s*(\d+ steps? left|Every step done or dismissed)/)
-  await expect(page.getByTestId('setup-step')).toHaveCount(9)
+  await expect(page.getByTestId('setup-step')).toHaveCount(10)
   await expect(page.getByTestId('setup-step').first()).toContainText('Sign-in')
   // The simulator signs people in through OIDC, kind with the chart's
   // local users; either way the cluster is connected.
@@ -113,9 +113,30 @@ test('the home page shows what is next, and a step leads to its screen (GS-02, G
   if (/^#\/admin\/(ai|settings)\//.test(next.link)) await expect(page.getByTestId('settings-page')).toBeVisible()
 })
 
+test('the step Metrics is third of ten, says what each cluster has, and leads to Metrics sources (MX-39)', async ({ page }) => {
+  await page.goto('/#/admin/settings/start')
+  await expect(page.getByTestId('setup-step')).toHaveCount(10)
+  await expect(page.getByTestId('setup-step').nth(2)).toHaveAttribute('data-step', 'metrics')
+  const view = await checklist(page)
+  const metrics = view.steps.find((s) => s.id === 'metrics')!
+  expect(metrics.n).toBe(3)
+  expect(metrics.title).toBe('Metrics: a Prometheus for each cluster')
+  expect(metrics.link).toBe('#/admin/observability')
+  // For each cluster, what was found and what is missing: the simulated
+  // cluster is named.
+  await expect(step(page, 'metrics').getByTestId('setup-detail')).toContainText(inKind ? /metrics source|Prometheus|none/ : /simulated/)
+  test.skip(metrics.state !== 'open', 'the step is not open here')
+  await step(page, 'metrics').getByTestId('setup-dismiss').click()
+  await expect(step(page, 'metrics')).toHaveAttribute('data-state', 'dismissed')
+  await step(page, 'metrics').getByTestId('setup-restore').click()
+  await expect(step(page, 'metrics')).toHaveAttribute('data-state', 'open')
+  await step(page, 'metrics').getByTestId('setup-open').click()
+  await expect(page).toHaveURL(/#\/admin\/observability$/)
+})
+
 test('a step is dismissed and brought back, each audited (GS-04)', async ({ page }) => {
   await page.goto('/#/admin/settings/start')
-  await expect(page.getByTestId('setup-step')).toHaveCount(9)
+  await expect(page.getByTestId('setup-step')).toHaveCount(10)
   const view = await checklist(page)
   const open = view.steps.filter((s) => s.state === 'open')
   test.skip(open.length === 0, 'no step is open here')
@@ -146,7 +167,7 @@ test('Sherlock’s setup skill answers what is next from the checklist (GS-07, G
   const answer = page.getByTestId('sherlock-answer').last()
   await expect(answer).toHaveAttribute('data-status', 'done', { timeout: 30_000 })
   const next = view.steps.find((s) => s.id === view.next)!
-  await expect(answer.getByTestId('sherlock-text')).toContainText(`Next is step ${next.n} of 9, ${next.title}.`)
+  await expect(answer.getByTestId('sherlock-text')).toContainText(`Next is step ${next.n} of 10, ${next.title}.`)
   await expect(answer.getByTestId('sherlock-steps')).toContainText('Read Getting started')
   // Its link opens the step's screen.
   await expect(answer.getByTestId('sherlock-console-link').first()).toHaveAttribute('href', next.link)
