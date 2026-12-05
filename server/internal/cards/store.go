@@ -154,6 +154,10 @@ type Store struct {
 	// forget drops a decided proposal's from Sherlock's memory, set once
 	// with SetForget, guarded by emu.
 	forget func(session string) int
+	// channelsNamed says which signatures in pilot or live name each of
+	// the channels given, set once with SetChannelUses, guarded by emu;
+	// nil: none is known (earlywarning.go).
+	channelsNamed func(ctx context.Context, ids []string) (map[string][]string, error)
 }
 
 // New makes a store.
@@ -1830,6 +1834,14 @@ func (s *Store) Import(ctx context.Context, b Backup, open func(inFile, name, wh
 			}
 			next[ch.ID] = addr
 		}
+		// A channel kept now that a signature in pilot or live names stays,
+		// with its address, though the backup has it not (the M2 contract).
+		kept, keptNotes, err := s.keepNamed(ctx, set.Channels, urls, next)
+		if err != nil {
+			return n, notes, err
+		}
+		set.Channels = kept
+		notes = append(notes, keptNotes...)
 		if !mapsEqual(urls, next) {
 			raw, _ := json.Marshal(next)
 			if err := s.secrets().SaveKeyIf(ctx, urlsKey, raw, version); err != nil {

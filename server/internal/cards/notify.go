@@ -40,12 +40,17 @@ const MaxChannels = 10
 // urlsKey is the Secret's key that holds the addresses, by channel.
 const urlsKey = "notify-urls"
 
-// Channel is one place new cards are announced.
+// Channel is one place new cards are announced, and early warnings told
+// (earlywarning.go).
 type Channel struct {
 	ID   string `json:"id"`
 	Kind string `json:"kind"`
 	Name string `json:"name"`
-	On   bool   `json:"on"`
+	// On tells it of the proposed changes that wait for approval.
+	On bool `json:"on"`
+	// EarlyWarnings tells it of early warnings (Phase 14 M2): of each whose
+	// signature names it, and of each whose signature names no channel.
+	EarlyWarnings bool `json:"earlyWarnings"`
 }
 
 // NotifySettings are the channels, and the console's address the links
@@ -264,7 +269,9 @@ func (s *Store) SaveOptions(ctx context.Context, by options.Author, e options.Ed
 
 // SaveNotifications saves the channels: an address given replaces the
 // one kept, ClearURL removes it, and a channel left out is removed with
-// its address. Only whether an address was set reaches the audit log.
+// its address, unless a signature in pilot or live names it
+// (ErrChannelNamed). Only whether an address was set reaches the audit
+// log.
 func (s *Store) SaveNotifications(ctx context.Context, in NotifyInput, by Person) (NotifyView, error) {
 	link, err := checkedLink(in.Link)
 	if err != nil {
@@ -281,6 +288,7 @@ func (s *Store) SaveNotifications(ctx context.Context, in NotifyInput, by Person
 	next := map[string]string{}
 	set := NotifySettings{Link: in.Link, Channels: []Channel{}}
 	var notes []string
+	ids := map[string]bool{}
 	for _, ch := range in.Channels {
 		ch.Name = strings.TrimSpace(ch.Name)
 		ch.URL = strings.TrimSpace(ch.URL)
@@ -293,6 +301,10 @@ func (s *Store) SaveNotifications(ctx context.Context, in NotifyInput, by Person
 		if ch.ID == "" {
 			ch.ID = newChannelID()
 		}
+		if ids[ch.ID] {
+			return NotifyView{}, fmt.Errorf("%w: the channel %s is given twice", ErrInvalid, ch.ID)
+		}
+		ids[ch.ID] = true
 		addr := urls[ch.ID]
 		switch {
 		case ch.URL != "":
@@ -305,13 +317,18 @@ func (s *Store) SaveNotifications(ctx context.Context, in NotifyInput, by Person
 			addr = ""
 			notes = append(notes, ch.Name+": address removed")
 		}
-		if ch.On && addr == "" {
+		if (ch.On || ch.EarlyWarnings) && addr == "" {
 			return NotifyView{}, fmt.Errorf("%w: give %s's address before turning it on", ErrInvalid, ch.Name)
 		}
 		if addr != "" {
 			next[ch.ID] = addr
 		}
 		set.Channels = append(set.Channels, ch.Channel)
+	}
+	// A channel a signature in pilot or live names stays: asked before
+	// anything is written, so that its address is not lost either.
+	if err := s.refuseNamed(ctx, set.Channels); err != nil {
+		return NotifyView{}, err
 	}
 	if !mapsEqual(urls, next) {
 		b, _ := json.Marshal(next)
@@ -330,7 +347,7 @@ func (s *Store) SaveNotifications(ctx context.Context, in NotifyInput, by Person
 	}
 	var names []string
 	for _, ch := range set.Channels {
-		names = append(names, fmt.Sprintf("%s (%s, on=%v)", ch.Name, ch.Kind, ch.On))
+		names = append(names, fmt.Sprintf("%s (%s, on=%v, early warnings=%v)", ch.Name, ch.Kind, ch.On, ch.EarlyWarnings))
 	}
 	if s.opts.Audit != nil {
 		detail := "channels: " + strings.Join(names, ", ")
@@ -557,9 +574,13 @@ func (s *Store) TestChannel(ctx context.Context, id string, by Person) error {
 	if urls[id] == "" {
 		return fmt.Errorf("%w: %s has no address", ErrInvalid, ch.Name)
 	}
-	m := message{Text: "A test message from 221B, sent by " + by.Name + ": proposed changes that wait for approval are announced here."}
+	// It says what the channel is told, and links to where that is listed.
+	m := message{Text: "A test message from 221B, sent by " + by.Name + ": " + toldHere(ch)}
 	if set.Link != "" {
 		m.Link = set.Link + "/#/aiops/inbox"
+		if ch.EarlyWarnings && !ch.On {
+			m.Link = set.Link + "/" + anomaliesPath
+		}
 	}
 	err = s.deliver(ctx, ch, urls[id], payload(ch.Kind, m, true), "a test")
 	if s.opts.Audit != nil {

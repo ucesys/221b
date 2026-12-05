@@ -253,6 +253,7 @@ func (s *Sim) routes() {
 	s.watsonRoutes(m)
 	s.toolboxRoutes(m)
 	s.prometheusRoutes(m)
+	webhookRoutes(m) // the channels' messages (webhook.go)
 	if s.oidc != nil {
 		m.Handle("/oidc/", s.oidc)
 	}

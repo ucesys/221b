@@ -155,21 +155,25 @@ describe('Metrics sources', () => {
     expect(screen.getByTestId('metrics-source-state').textContent).toBe('Metrics off')
   })
 
-  it('has its sections, Early warnings and Logs with nothing to set yet', async () => {
+  it('has its sections, Logs with nothing to set yet, and Early warnings from its own answer', async () => {
     expect(sectionOf(['observability'])).toBe('sources')
     expect(sectionOf(['observability', 'history'])).toBe('history')
+    expect(sectionOf(['observability', 'early-warnings'])).toBe('early-warnings')
     expect(sectionOf(['observability', 'nonsense'])).toBe('sources')
-    render(<AdminObservability path={['observability', 'early-warnings']} onToast={vi.fn()} />)
+    render(<AdminObservability path={['observability', 'logs']} onToast={vi.fn()} />)
     const page = screen.getByTestId('admin-observability')
     expect(screen.getAllByTestId('observability-section').map((a) => a.getAttribute('data-section'))).toEqual(['sources', 'logs', 'early-warnings', 'history'])
-    expect(screen.getByTestId('observability-early-warnings').textContent).toContain('nothing to set here yet')
+    expect(screen.getByTestId('observability-logs').textContent).toContain('later iteration')
     expect(within(page).queryAllByRole('textbox')).toHaveLength(0)
     expect(within(page.querySelector('section')!).queryAllByRole('button')).toHaveLength(0)
     expect(calls).toHaveLength(0)
-    cleanup()
-    render(<AdminObservability path={['observability', 'logs']} onToast={vi.fn()} />)
-    expect(screen.getByTestId('observability-logs').textContent).toContain('later iteration')
     expect(screen.getByTestId('admin-observability-activity').getAttribute('href')).toBe('#/observability/activity')
+    cleanup()
+    const early = { at: '2026-12-05T10:00:00Z', link: '', channels: [], live: 0, pilot: 0, silent: [], signatures: [], clusters: [], seriesCap: 5000, maxNamespaces: 50 }
+    serve((_m, url) => (url.endsWith('/early-warnings') ? { body: early } : {}))
+    render(<AdminObservability path={['observability', 'early-warnings']} onToast={vi.fn()} />)
+    expect((await screen.findByTestId('early-warnings-no-channels')).textContent).toContain('Settings › Watson')
+    expect(calls.map((c) => c.url)).toEqual(['/api/v1/admin/observability/early-warnings'])
   })
 })
 

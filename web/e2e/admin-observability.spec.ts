@@ -121,11 +121,10 @@ test('History sets the days of the history with its Save bar, and says how far b
   await days.fill(was)
   await page.getByTestId('history-save').click()
   await expect(page.getByTestId('save-bar')).toContainText('Saved.')
-  // Early warnings come with the watch: its place says so, with nothing to set.
+  // Early warnings has a page of its own (M2, admin-early-warnings.spec.ts).
   await page.locator('[data-testid=observability-section][data-section=early-warnings]').click()
   await expect(page).toHaveURL(/#\/admin\/observability\/early-warnings$/)
-  await expect(page.getByTestId('observability-early-warnings')).toContainText('There is nothing to set here yet.')
-  await expect(page.getByTestId('admin-observability').locator('section').getByRole('button')).toHaveCount(0)
+  await expect(page.getByTestId('admin-early-warnings')).toContainText('Namespaces whose constant metrics are watched')
 })
 
 test('someone who is not a SuperAdmin is refused the page and its API (MX-36)', async ({ browser, request }) => {

@@ -230,6 +230,7 @@ own	PUT /api/issues/v1/services/{id}
 own	PUT /api/issues/v1/settings
 own	PUT /api/v1/admin/backup/s3
 own	PUT /api/v1/admin/metrics/sources/{cluster}
+own	PUT /api/v1/admin/observability/early-warnings
 own	PUT /api/v1/admin/options/{set}
 own	PUT /api/v1/admin/users/{username}/super
 own	PUT /api/v1/ai/agents/{id}
