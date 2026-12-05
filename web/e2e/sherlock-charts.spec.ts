@@ -18,6 +18,11 @@ const SAME = { 'Sec-Fetch-Site': 'same-origin' }
 test.skip(inKind, "the simulated Prometheus is the simulator's")
 test.describe.configure({ mode: 'serial' })
 
+test.beforeEach(async ({ request }) => {
+  const view = (await (await request.get('/api/v1/admin/metrics/sources')).json()) as { enabled: boolean }
+  test.skip(!view.enabled, 'metrics are off in this run (metrics-off.spec.ts is its test)')
+})
+
 test.afterAll(async ({ browser }) => {
   // Sherlock off and no source saved, as the other specs expect.
   const page = await browser.newPage()
