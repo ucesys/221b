@@ -40,6 +40,10 @@ func (s *Server) metricSourcesRoutes() {
 	s.handle("POST /api/v1/admin/metrics/sources/{cluster}/confirm", "metric-source-confirm", s.postMetricSourceConfirm)
 	s.handle("POST /api/v1/admin/metrics/sources/{cluster}/test", "metric-source-test", s.postMetricSourceTest)
 	s.handle("DELETE /api/v1/admin/metrics/sources/{cluster}", "metric-source-remove", s.deleteMetricSource)
+	// The Role a proxy source needs, applied through Watson (metricsrole.go).
+	s.handle("POST /api/v1/admin/metrics/sources/{cluster}/role", "metric-source-role", s.postMetricSourceRole)
+	// What History's option sets (observabilityhistory.go).
+	s.handle("GET /api/v1/admin/observability/history", "observability-history", s.getObservabilityHistory)
 }
 
 // metricSourcesView is the page: whether the chart lets the console ask
@@ -88,6 +92,12 @@ type metricSourceRow struct {
 	Monitors      []platform.LabelMonitor `json:"monitors"`
 	MonitorsState string                  `json:"monitorsState"`
 	MonitorsText  string                  `json:"monitorsText,omitempty"`
+	// MayApply says the dialog may offer Apply through Watson for the
+	// Role, where a Prometheus is there and only the permission is
+	// missing; ApplyRefused says why not, where the chart's values or the
+	// connection allow no change, and the manifest is shown to copy.
+	MayApply     bool   `json:"mayApply"`
+	ApplyRefused string `json:"applyRefused,omitempty"`
 }
 
 type metricCandidate struct {
@@ -139,7 +149,7 @@ func (s *Server) getMetricSources(w http.ResponseWriter, r *http.Request) {
 	sort.SliceStable(list, func(i, j int) bool { return strings.ToLower(list[i].Name) < strings.ToLower(list[j].Name) })
 	v := metricSourcesView{Enabled: s.opts.Metrics.Enabled(), Clusters: []metricSourceRow{}}
 	for _, c := range list {
-		row, err := s.metricSourceRow(r.Context(), c)
+		row, err := s.requestRow(r, c)
 		if err != nil {
 			jsonError(w, http.StatusBadGateway, err.Error())
 			return
@@ -159,7 +169,7 @@ func (s *Server) getMetricSource(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusNotFound, "no cluster "+fmt.Sprintf("%q", r.PathValue("cluster")))
 		return
 	}
-	row, err := s.metricSourceRow(r.Context(), c)
+	row, err := s.requestRow(r, c)
 	if err != nil {
 		jsonError(w, http.StatusBadGateway, err.Error())
 		return
@@ -214,10 +224,7 @@ func (s *Server) metricSourceRow(ctx context.Context, c clusters.Summary) (metri
 		row.Found = "Nothing found"
 	}
 	row.State, row.StateText = metricState(m.Enabled(), src, from, row.Proposed)
-	who := ""
-	if c.LastTest != nil {
-		who = c.LastTest.Who
-	}
+	who := accountOf(c)
 	switch {
 	case src.Kind == metrics.KindProxy:
 		row.Manifest = metrics.Manifest(src, who)
@@ -250,6 +257,18 @@ func (s *Server) labelMonitors(cluster string, src metrics.Source, proposed *met
 		exporters = append(exporters, proposed.Namespace)
 	}
 	return platform.HonouringMonitors(cl, exporters), state, text
+}
+
+// requestRow is a cluster's row for the request's person: with whether
+// the Role may be applied through Watson.
+func (s *Server) requestRow(r *http.Request, c clusters.Summary) (metricSourceRow, error) {
+	row, err := s.metricSourceRow(r.Context(), c)
+	if err != nil {
+		return row, err
+	}
+	row.ApplyRefused = s.applyRefusal(r, c)
+	row.MayApply = row.ApplyRefused == ""
+	return row, nil
 }
 
 // metricState sums a cluster's source up.
@@ -342,7 +361,7 @@ func (s *Server) saveMetricSource(w http.ResponseWriter, r *http.Request, src me
 	}
 	s.record(r, ActionMetricSourceSave, saved.Cluster, metricAudit(saved))
 	c, _ := s.metricCluster(saved.Cluster)
-	row, err := s.metricSourceRow(r.Context(), c)
+	row, err := s.requestRow(r, c)
 	if err != nil {
 		jsonError(w, http.StatusBadGateway, err.Error())
 		return
@@ -487,11 +506,7 @@ func (s *Server) postMetricSourceTest(w http.ResponseWriter, r *http.Request) {
 	}
 	res := m.TestSource(r.Context(), src, conn.cfg, env)
 	v := metricTestView{TestResult: res}
-	who := ""
-	if c.LastTest != nil {
-		who = c.LastTest.Who
-	}
-	v.Manifest = metrics.Manifest(src, who)
+	v.Manifest = metrics.Manifest(src, accountOf(c))
 	if from == metrics.FromSaved && metrics.SameReach(saved, src) && src.Kind != metrics.KindNone && m.Enabled() {
 		if err := m.Repo().NoteTest(r.Context(), cluster, saved.Version, res.LastTest(s.opts.Now(), repoBy(r))); err == nil {
 			v.Recorded = true

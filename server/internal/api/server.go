@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	"log/slog"
 	"math/rand/v2"
 	"net"
@@ -99,6 +100,10 @@ type Cluster interface {
 	// CreateNamespace makes a namespace, as the person (Phase 10), or asks
 	// what Kubernetes would say (dry).
 	CreateNamespace(ctx context.Context, p kube.Person, name string, labels map[string]string, dry bool) error
+	// ApplyMetricsRole makes the Role and RoleBinding a metrics source
+	// needs, as the person (Phase 14, MX-02), or asks what Kubernetes
+	// would say (dry).
+	ApplyMetricsRole(ctx context.Context, p kube.Person, role *rbacv1.Role, binding *rbacv1.RoleBinding, dry bool) error
 }
 
 // Settings reads and changes the shared settings; *settings.Service

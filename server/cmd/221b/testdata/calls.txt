@@ -17,6 +17,7 @@ card	internal/api Server.keysShown -> internal/api.HostsService.CheckKey x1
 script	internal/api Server.launchRun -> internal/automation.Engine.Start x1
 card	internal/api Server.pairOne -> internal/api.HostsService.CheckHost x1
 card	internal/api Server.pairOne -> internal/api.HostsService.PairHost x1
+card	internal/api Server.planMetricsRole -> internal/api.Cluster.ApplyMetricsRole x1
 card	internal/api Server.planNamespace -> internal/api.Cluster.CreateNamespace x1
 card	internal/api Server.planSecret -> internal/api.Cluster.CreateSecret x1
 card	internal/api Server.planSecret -> internal/api.Cluster.UpdateSecret x1
@@ -26,6 +27,7 @@ card	internal/api Server.postToolAction -> internal/watson.Service.Submit x1
 card	internal/api Server.postWatsonCommands -> internal/watson.Service.Submit x1
 card	internal/api Server.runFacts -> internal/automation.Engine.CollectFacts x1
 card	internal/api Server.runHostRemove -> internal/api.HostsService.RemoveHost x1
+card	internal/api Server.runMetricsRole -> internal/api.Cluster.ApplyMetricsRole x1
 card	internal/api Server.runNamespace -> internal/api.Cluster.CreateNamespace x1
 card	internal/api Server.runSecret -> internal/api.Cluster.CreateSecret x1
 card	internal/api Server.runSecret -> internal/api.Cluster.UpdateSecret x1
@@ -69,6 +71,10 @@ own	internal/clusters SecretStore.putCredential -> k8s.io/client-go/kubernetes/t
 reads	internal/clusters permission -> k8s.io/client-go/kubernetes/typed/authorization/v1.SelfSubjectAccessReviewInterface.Create x1
 reads	internal/clusters whoAmI -> k8s.io/client-go/kubernetes/typed/authentication/v1.SelfSubjectReviewInterface.Create x1
 own	internal/credentials Service.testSSH -> golang.org/x/crypto/ssh.NewClientConn x1
+step	internal/kube Cluster.ApplyMetricsRole -> k8s.io/client-go/kubernetes/typed/rbac/v1.RoleBindingInterface.Create x1
+step	internal/kube Cluster.ApplyMetricsRole -> k8s.io/client-go/kubernetes/typed/rbac/v1.RoleBindingInterface.Update x1
+step	internal/kube Cluster.ApplyMetricsRole -> k8s.io/client-go/kubernetes/typed/rbac/v1.RoleInterface.Create x1
+step	internal/kube Cluster.ApplyMetricsRole -> k8s.io/client-go/kubernetes/typed/rbac/v1.RoleInterface.Update x1
 reads	internal/kube Cluster.CanIName -> k8s.io/client-go/kubernetes/typed/authorization/v1.SubjectAccessReviewInterface.Create x1
 step	internal/kube Cluster.CreateNamespace -> k8s.io/client-go/kubernetes/typed/core/v1.NamespaceInterface.Create x1
 step	internal/kube Cluster.CreateSecret -> k8s.io/client-go/kubernetes/typed/core/v1.SecretInterface.Create x1

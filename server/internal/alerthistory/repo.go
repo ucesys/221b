@@ -68,10 +68,18 @@ func later(a, b time.Time) time.Time {
 type Memory struct {
 	mu   sync.Mutex
 	rows []Alert
+	// since is when it began to keep the history (Kept).
+	since *time.Time
 }
 
 // NewMemory is an empty history in memory.
-func NewMemory() *Memory { return &Memory{} }
+func NewMemory() *Memory { return NewMemorySince(time.Now()) }
+
+// NewMemorySince is an empty history in memory, kept since a moment.
+func NewMemorySince(t time.Time) *Memory {
+	t = t.UTC()
+	return &Memory{since: &t}
+}
 
 func (m *Memory) Look(_ context.Context, cluster string, at time.Time, decide func(open []Alert) Changes) error {
 	m.mu.Lock()

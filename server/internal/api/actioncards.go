@@ -41,6 +41,7 @@ func (s *Server) cardActions() map[string]cardAction {
 		watson.KindHostTrust:       {plan: s.planHosts, state: s.hostsState, run: s.runHostTrust},
 		watson.KindHostRemove:      {plan: s.planHostRemove, state: s.hostRemoveState, run: s.runHostRemove},
 		watson.KindSecretUpdate:    {plan: s.planSecret, state: s.secretState, run: s.runSecret, rights: s.secretRights},
+		watson.KindMetricsRole:     {plan: s.planMetricsRole, state: s.metricsRoleState, run: s.runMetricsRole},
 	}
 }
 

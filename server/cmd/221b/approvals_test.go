@@ -447,7 +447,7 @@ func fullName(fn *types.Func) string {
 // doers are the functions of this module that write, connect, run
 // something or make a card: a new call of one is a new way to start it.
 var doers = []string{
-	"internal/kube.Cluster.CreateNamespace", "internal/kube.Cluster.CreateSecret", "internal/kube.Cluster.UpdateSecret",
+	"internal/kube.Cluster.CreateNamespace", "internal/kube.Cluster.CreateSecret", "internal/kube.Cluster.UpdateSecret", "internal/kube.Cluster.ApplyMetricsRole",
 	"internal/nodessh.Service.Dial", "internal/nodessh.Service.Exec", "internal/nodessh.Service.exec", "internal/nodessh.Service.connect", "internal/nodessh.Service.dial",
 	"internal/nodessh.Service.ScanHost", "internal/nodessh.Service.readKey", "internal/nodessh.Service.shownKey", "internal/nodessh.Service.CheckKey",
 	"internal/nodessh.Service.TrustHost", "internal/nodessh.Service.PairHost", "internal/nodessh.Service.CheckHost", "internal/nodessh.Service.RemoveHost",

@@ -35,6 +35,9 @@ const (
 	KindHostPair        = "host.pair"
 	KindHostTrust       = "host.trust"
 	KindHostRemove      = "host.remove"
+	// KindMetricsRole makes the Role a metrics source read through the
+	// service proxy needs, and its RoleBinding (Phase 14, MX-02).
+	KindMetricsRole = "metrics.role"
 )
 
 // Who may ask for a card and approve it, beside Kubernetes, which decides
@@ -78,6 +81,18 @@ type SecretRequest struct {
 	// Version and UID are the Secret's, as the change was made over it.
 	Version string `json:"version,omitempty"`
 	UID     string `json:"uid,omitempty"`
+}
+
+// MetricsRoleRequest lets the account a connection signs in as get
+// services/proxy for one Service, by "<service>:<port>" (Phase 14, MX-02):
+// the Role and RoleBinding of a metrics source's manifest.
+type MetricsRoleRequest struct {
+	Namespace string `json:"namespace"`
+	Service   string `json:"service"`
+	Port      int    `json:"port"`
+	// Subject is the account, as the API server names it:
+	// "system:serviceaccount:<namespace>:<name>", or a user.
+	Subject string `json:"subject"`
 }
 
 // FactsRequest reads the facts of nodes with the one fixed script.

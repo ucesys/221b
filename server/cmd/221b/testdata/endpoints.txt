@@ -74,6 +74,7 @@ own	POST /api/v1/admin/backup/s3/test
 own	POST /api/v1/admin/ldap/refresh
 own	POST /api/v1/admin/metrics/sources/{cluster}/confirm
 reads	POST /api/v1/admin/metrics/sources/{cluster}/test
+card	POST /api/v1/admin/metrics/sources/{cluster}/role
 own	POST /api/v1/admin/requests/{id}/{decision}
 own	POST /api/v1/admin/restore
 own	POST /api/v1/admin/users
