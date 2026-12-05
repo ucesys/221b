@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Observability · Anomalies</title>
+<link rel="stylesheet" href="observability.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap">
+</head>
+<body>
+<div style="min-height: 100vh">
+<header class="top" id="top">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0a6e69" stroke-width="1.8" stroke-linejoin="round" role="img" aria-label="221B"><path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7L12 2.5Z"/><circle cx="12" cy="12" r="3"/></svg>
+<button class="btn mono" aria-label="Cluster filter: all clusters">All clusters · 4</button>
+<nav class="seg" aria-label="Areas"><a href="#top">Kubernetes</a><a href="#top">Automation</a><a class="on" href="Anomalies.html">Observability</a><a href="#top">AIOps</a></nav>
+<nav aria-label="Observability tabs" style="display: flex; flex-wrap: wrap; gap: 22px; margin-left: 10px">
+<a class="tab" href="Alerts.html">Alerts <span class="cnt">12</span></a>
+<a class="tab on" href="Anomalies.html" aria-current="page">Anomalies <span class="cnt">4</span></a>
+<a class="tab" href="Timeline.html">Timeline</a>
+<a class="tab" href="Signatures.html">Signatures</a>
+<a class="tab" href="Activity.html">Activity</a>
+</nav>
+<span class="dim" style="margin-left: auto; display: flex; align-items: center; gap: 10px"><span>Live</span><span aria-hidden="true" style="width: 30px; height: 30px; border-radius: 50%; background: #e1f0ee; color: #0a6e69; display: inline-flex; align-items: center; justify-content: center; font-weight: 600; font-size: 11px">AA</span></span>
+</header>
+<main style="padding: 18px 24px 40px; max-width: 1500px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px"><h1>Anomalies</h1><span class="dim">Everything that comes from metrics, for nodes, workloads and applications, across clusters</span></div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+<div class="seg" role="group" aria-label="Show"><button class="on" aria-pressed="true">Needs attention 4</button><button aria-pressed="false">All 7</button></div>
+<button class="btn"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.3 1.6"/></svg>As of: now</button>
+<label><span class="dim">Type </span><select style="font: inherit; min-height: 32px; border: 1px solid #c9cfd6; border-radius: 8px; background: #fff; padding: 0 8px"><option>Any type</option><option>Early warning</option><option>Anomaly</option><option>Trend</option></select></label>
+<label><span class="dim">Namespace </span><select style="font: inherit; min-height: 32px; border: 1px solid #c9cfd6; border-radius: 8px; background: #fff; padding: 0 8px"><option>Any namespace</option></select></label>
+<label style="display: flex; align-items: center; gap: 6px"><input type="checkbox" checked>Show unconfirmed</label>
+<label style="display: flex; align-items: center; gap: 6px"><input type="checkbox" checked>Show recorded during a change</label>
+<input style="font: inherit; min-height: 30px; border: 1px solid #c9cfd6; border-radius: 8px; padding: 0 10px; width: 240px" type="search" placeholder="Search objects, metrics, signatures" aria-label="Search">
+<span style="margin-left: auto"></span><button class="btn">Columns</button><button class="btn">Export</button>
+</div>
+<div class="card box"><table aria-label="Anomalies">
+<thead><tr><th>Type</th><th>Shape</th><th>What it says</th><th>Object</th><th>Cluster</th><th>Since</th><th>State</th><th>Case</th></tr></thead>
+<tbody>
+<tr><td><span class="pill err">Early warning</span></td><td><svg width="72" height="22" viewBox="0 0 72 22" fill="none" aria-hidden="true"><polyline points="0,19 44,19 46,5 72,5" stroke="#b52c22" stroke-width="1.6" stroke-linejoin="round"/></svg></td><td><a href="EarlyWarning.html"><b>Fabric drops went from 0 to 3 at 14:02</b></a><br><span class="dim"><span class="mono">engine.fabric-drop</span> · followed by loss of the executor in 4 of 5 past occurrences</span></td><td><span class="mono">analytics / engine-executor-3</span><br><span class="dim">Pod · node w-07</span></td><td style="white-space: nowrap">lakehouse-prod</td><td style="white-space: nowrap">7m</td><td><span class="pill info">Waiting for the outcome</span><br><span class="dim">holds until 14:32 · told #ops-early-warnings</span></td><td style="white-space: nowrap"><a href="#top">C-52</a></td></tr>
+<tr><td><span class="pill warn">Trend</span></td><td><svg width="72" height="22" viewBox="0 0 72 22" fill="none" aria-hidden="true"><polyline points="0,18 10,14 20,16 30,11 40,13 50,8 60,10 72,4" stroke="#8a4b00" stroke-width="1.6" stroke-linejoin="round"/></svg></td><td><b>Memory floor rising 0.6 GiB an hour; reaches the 8 GiB limit in 5 to 7 hours</b><br><span class="dim"><span class="mono">workload.memory-floor</span> · since the 09:10 rollout of engine revision 41 · all 6 replicas</span></td><td><span class="mono">analytics / engine-executor</span><br><span class="dim">StatefulSet</span></td><td style="white-space: nowrap">lakehouse-prod</td><td style="white-space: nowrap">2h 59m</td><td><span class="pill info">Diagnosed</span><br><span class="dim">arrives 16:10 to 18:10</span></td><td style="white-space: nowrap"><a href="#top">C-51</a></td></tr>
+<tr><td><span class="pill warn">Anomaly</span></td><td><svg width="72" height="22" viewBox="0 0 72 22" fill="none" aria-hidden="true"><polyline points="0,14 8,8 16,15 24,7 32,12 40,4 72,4" stroke="#8a4b00" stroke-width="1.6" stroke-linejoin="round"/></svg></td><td><b>Active threads flat at 200 for 25 minutes</b><br><span class="dim">flat top at the highest value in 14 days · latency p99 rose with it</span></td><td><span class="mono">shop / checkout</span><br><span class="dim">Deployment</span></td><td style="white-space: nowrap">lakehouse-prod</td><td style="white-space: nowrap">28m</td><td><span class="pill mut">Confirmed by a second sign</span><br><span class="dim">diagnosis running</span></td><td style="white-space: nowrap">—</td></tr>
+<tr><td><span class="pill warn">Early warning</span></td><td><svg width="72" height="22" viewBox="0 0 72 22" fill="none" aria-hidden="true"><polyline points="0,17 20,15 40,11 56,7 72,3" stroke="#8a4b00" stroke-width="1.6" stroke-linejoin="round"/></svg></td><td><b>Connection tracking table at 91% of its limit</b><br><span class="dim"><span class="mono">node.conntrack-near-limit</span> · built in · 2 of 2 past occurrences followed</span></td><td><span class="mono">w-07</span><br><span class="dim">Node</span></td><td style="white-space: nowrap">lakehouse-prod</td><td style="white-space: nowrap">14m</td><td><span class="pill info">Waiting for the outcome</span><br><span class="dim">joined C-52: same node</span></td><td style="white-space: nowrap"><a href="#top">C-52</a></td></tr>
+<tr><td><span class="pill mut">Anomaly · unconfirmed</span></td><td><svg width="72" height="22" viewBox="0 0 72 22" fill="none" aria-hidden="true"><polyline points="0,15 30,15 34,8 72,7" stroke="#5b636e" stroke-width="1.6" stroke-linejoin="round"/></svg></td><td>CPU throttling three times the same hour last week<br><span class="dim">level shift · no second sign yet · raises nothing</span></td><td><span class="mono">batch / report-runner</span><br><span class="dim">CronJob</span></td><td style="white-space: nowrap">lakehouse-dev</td><td style="white-space: nowrap">11m</td><td><span class="dim">Unconfirmed</span></td><td style="white-space: nowrap">—</td></tr>
+<tr><td><span class="pill mut">Anomaly · unconfirmed</span></td><td><svg width="72" height="22" viewBox="0 0 72 22" fill="none" aria-hidden="true"><polyline points="0,19 60,19 62,12 72,12" stroke="#5b636e" stroke-width="1.6" stroke-linejoin="round"/></svg></td><td><span class="mono">minio_heal_objects_errors_total</span> changed from 0<br><span class="dim">first change in 14 days · no signature covers it · asked once whether it is a credible sign</span></td><td><span class="mono">storage / minio</span><br><span class="dim">StatefulSet</span></td><td style="white-space: nowrap">lakehouse-prod</td><td style="white-space: nowrap">4m</td><td><span class="dim">Verdict pending</span></td><td style="white-space: nowrap">—</td></tr>
+<tr><td><span class="pill mut">Recorded during a change</span></td><td><svg width="72" height="22" viewBox="0 0 72 22" fill="none" aria-hidden="true"><polyline points="0,19 30,19 32,10 72,10" stroke="#5b636e" stroke-width="1.6" stroke-linejoin="round"/></svg></td><td>Fabric drops on 5 of 6 executors at 12:20<br><span class="dim"><span class="mono">engine.fabric-drop</span> · rolling restart started through Watson at 12:18 · raised nothing</span></td><td><span class="mono">analytics / engine-executor</span><br><span class="dim">StatefulSet</span></td><td style="white-space: nowrap">lakehouse-prod</td><td style="white-space: nowrap">1h 49m</td><td><span class="dim">Counts for nothing in the score</span></td><td style="white-space: nowrap">—</td></tr>
+</tbody></table></div>
+<p class="dim" style="margin: 0">Early warnings, confirmed anomalies and trends arriving within a day need someone. Unconfirmed anomalies and firings recorded during a planned change are listed here and raise nothing.</p>
+</main>
+</div>
+</body>
+</html>

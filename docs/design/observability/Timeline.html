@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Observability · Timeline</title>
+<link rel="stylesheet" href="observability.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap">
+</head>
+<body>
+<div style="min-height: 100vh">
+<header class="top" id="top">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0a6e69" stroke-width="1.8" stroke-linejoin="round" role="img" aria-label="221B"><path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7L12 2.5Z"/><circle cx="12" cy="12" r="3"/></svg>
+<button class="btn mono" aria-label="Cluster filter: all clusters">All clusters · 4</button>
+<nav class="seg" aria-label="Areas"><a href="#top">Kubernetes</a><a href="#top">Automation</a><a class="on" href="Anomalies.html">Observability</a><a href="#top">AIOps</a></nav>
+<nav aria-label="Observability tabs" style="display: flex; flex-wrap: wrap; gap: 22px; margin-left: 10px">
+<a class="tab" href="Alerts.html">Alerts <span class="cnt">12</span></a>
+<a class="tab" href="Anomalies.html">Anomalies <span class="cnt">4</span></a>
+<a class="tab on" href="Timeline.html" aria-current="page">Timeline</a>
+<a class="tab" href="Signatures.html">Signatures</a>
+<a class="tab" href="Activity.html">Activity</a>
+</nav>
+<span class="dim" style="margin-left: auto; display: flex; align-items: center; gap: 10px"><span>Live</span><span aria-hidden="true" style="width: 30px; height: 30px; border-radius: 50%; background: #e1f0ee; color: #0a6e69; display: inline-flex; align-items: center; justify-content: center; font-weight: 600; font-size: 11px">AA</span></span>
+</header>
+<main style="padding: 18px 24px 40px; max-width: 1500px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px"><h1>Timeline</h1><span class="dim">Alerts, anomalies, deployments and changes to the environment, in the order they happened</span></div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+<label><span class="dim">Cluster </span><select style="font: inherit; min-height: 32px; border: 1px solid #c9cfd6; border-radius: 8px; background: #fff; padding: 0 8px"><option>lakehouse-prod</option></select></label>
+<label><span class="dim">Object </span><select style="font: inherit; min-height: 32px; border: 1px solid #c9cfd6; border-radius: 8px; background: #fff; padding: 0 8px"><option>analytics / engine-executor</option><option>The whole cluster</option></select></label>
+<button class="btn"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.3 1.6"/></svg>Dec 4, 09:00 to 18:00</button>
+<div class="seg" role="group" aria-label="Show"><button class="on" aria-pressed="true">Everything</button><button aria-pressed="false">Changes</button><button aria-pressed="false">Alerts</button><button aria-pressed="false">Anomalies</button></div>
+<span style="margin-left: auto"></span><button class="btn">Add to case C-51</button><button class="btn">Ask Sherlock about this window</button>
+</div>
+<div class="card" style="padding: 12px 14px">
+<h2>Memory in use, lowest value in each 20 minutes · <span class="mono">engine-executor</span> · 6 replicas</h2>
+<svg viewBox="0 0 1360 250" role="img" aria-label="The memory floor is level until the 09:10 rollout, then rises steadily towards the 8 GiB limit, which the first replica reaches at 16:25." style="width: 100%; height: auto">
+<rect x="92" y="20" width="1240" height="190" fill="#fbeed6" opacity="0.6"/>
+<path d="M50 210H1330M50 20v190" stroke="#c9cfd6"/>
+<path d="M50 40H1330" stroke="#b52c22" stroke-dasharray="6 4"/><text x="1232" y="34" font-size="11" fill="#b52c22">limit 8 GiB</text>
+<polyline points="50,150 92,150 240,134 388,118 536,101 684,85 832,68 980,52 1108,41 1112,150 1180,142 1196,41 1200,150 1330,136" fill="none" stroke="#0a6e69" stroke-width="2"/>
+<path d="M74 14v200M370 14v200M800 14v200M1108 14v200M1196 14v200" stroke="#13161b" stroke-dasharray="4 3"/>
+<text x="78" y="228" font-size="11" fill="#13161b">09:10 deployed</text><text x="374" y="228" font-size="11" fill="#13161b">11:10 trend raised</text><text x="804" y="228" font-size="11" fill="#13161b">14:02 early warning</text><text x="1024" y="244" font-size="11" fill="#13161b">16:25 OOMKilled</text><text x="1200" y="228" font-size="11" fill="#13161b">17:00 OOMKilled</text>
+<text x="20" y="214" font-size="11" fill="#5b636e">0</text><text x="8" y="154" font-size="11" fill="#5b636e">3 GiB</text>
+</svg>
+<p class="dim" style="margin: 6px 0 0">The shaded span is where the series left its profile. Dashed lines are the moments listed below.</p>
+</div>
+<div class="card box"><table aria-label="What happened">
+<thead><tr><th>Time</th><th>Kind</th><th>What happened</th><th>From</th></tr></thead>
+<tbody>
+<tr><td class="mono">09:10</td><td><span class="pill info">Change</span></td><td>Helm release <span class="mono">engine</span> revision 41 deployed</td><td class="dim">221B record</td></tr>
+<tr><td class="mono">09:12</td><td><span class="pill warn">Metric</span></td><td>Memory floor of <span class="mono">engine-executor</span> starts rising, on all 6 replicas</td><td class="dim">Prometheus</td></tr>
+<tr><td class="mono">11:10</td><td><span class="pill warn">Trend</span></td><td>Trend raised: reaches the 8 GiB limit in 5 to 7 hours</td><td class="dim">Observability</td></tr>
+<tr><td class="mono">14:02</td><td><span class="pill err">Early warning</span></td><td>Early warning: fabric drops on <span class="mono">engine-executor-3</span></td><td class="dim">Observability</td></tr>
+<tr><td class="mono">16:25</td><td><span class="pill err">Kubernetes</span></td><td><span class="mono">engine-executor-2</span> restarted, reason OOMKilled</td><td class="dim">kube-state-metrics</td></tr>
+<tr><td class="mono">16:25</td><td><span class="pill warn">Metric</span></td><td>Query latency p99 doubles</td><td class="dim">Prometheus</td></tr>
+<tr><td class="mono">16:27</td><td><span class="pill err">Alert</span></td><td>Alert: <span class="mono">engine-executor-2</span> restarting</td><td class="dim">Observability › Alerts</td></tr>
+<tr><td class="mono">17:00</td><td><span class="pill err">Kubernetes</span></td><td><span class="mono">engine-executor-4</span> restarted, reason OOMKilled</td><td class="dim">kube-state-metrics</td></tr>
+</tbody></table></div>
+</main>
+</div>
+</body>
+</html>

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Observability · Alerts, as of a past moment</title>
+<link rel="stylesheet" href="observability.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap">
+</head>
+<body>
+<div style="min-height: 100vh">
+<header class="top" id="top">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0a6e69" stroke-width="1.8" stroke-linejoin="round" role="img" aria-label="221B"><path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7L12 2.5Z"/><circle cx="12" cy="12" r="3"/></svg>
+<button class="btn mono" aria-label="Cluster filter: all clusters">All clusters · 4</button>
+<nav class="seg" aria-label="Areas"><a href="#top">Kubernetes</a><a href="#top">Automation</a><a class="on" href="Anomalies.html">Observability</a><a href="#top">AIOps</a></nav>
+<nav aria-label="Observability tabs" style="display: flex; flex-wrap: wrap; gap: 22px; margin-left: 10px">
+<a class="tab on" href="Alerts.html" aria-current="page">Alerts <span class="cnt">12</span></a>
+<a class="tab" href="Anomalies.html">Anomalies <span class="cnt">4</span></a>
+<a class="tab" href="Timeline.html">Timeline</a>
+<a class="tab" href="Signatures.html">Signatures</a>
+<a class="tab" href="Activity.html">Activity</a>
+</nav>
+<span class="dim" style="margin-left: auto; display: flex; align-items: center; gap: 10px"><span>Live</span><span aria-hidden="true" style="width: 30px; height: 30px; border-radius: 50%; background: #e1f0ee; color: #0a6e69; display: inline-flex; align-items: center; justify-content: center; font-weight: 600; font-size: 11px">AA</span></span>
+</header>
+<main style="padding: 18px 24px 40px; max-width: 1500px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px"><h1>Alerts</h1><span class="dim">Kubernetes' own alerts: pods, nodes and volume claims, across clusters, with their history</span></div>
+<div role="status" style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 10px; background: #e4edfb; color: #1f5dbd"><b>You are looking at Tuesday, December 1, 2026 at 14:00.</b><span>6 alerts were active then. 12 are active now.</span><a class="btn" href="#top" style="margin-left: auto">Back to now</a></div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+<div class="seg" role="group" aria-label="Kind"><button class="on" aria-pressed="true">All 6</button><button aria-pressed="false">Pods 3</button><button aria-pressed="false">Nodes 2</button><button aria-pressed="false">Volumes 1</button></div>
+<button class="btn" style="border-color: #1f5dbd; color: #1f5dbd"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.3 1.6"/></svg>As of: Dec 1, 14:00</button>
+<label><span class="dim">Cluster </span><select style="font: inherit; min-height: 32px; border: 1px solid #c9cfd6; border-radius: 8px; background: #fff; padding: 0 8px"><option>All clusters</option><option>lakehouse-prod</option><option>lakehouse-dev</option></select></label>
+<label style="display: flex; align-items: center; gap: 6px"><input type="checkbox">Hide acknowledged</label>
+<input style="font: inherit; min-height: 30px; border: 1px solid #c9cfd6; border-radius: 8px; padding: 0 10px; width: 240px" type="search" placeholder="Search objects or messages" aria-label="Search">
+<span style="margin-left: auto"></span><a class="btn" href="Timeline.html">Open this hour on the Timeline</a><button class="btn">Export</button>
+</div>
+<div class="card box"><table aria-label="Alerts as of December 1, 14:00">
+<thead><tr><th>Alert</th><th>What it said</th><th>Object</th><th>Cluster</th><th>Began</th><th>Ended</th><th>Lasted</th><th>Case</th></tr></thead>
+<tbody>
+<tr><td><span class="pill err">Failed to start</span></td><td>ImagePullBackOff: Back-off pulling image registry.example/indexer:1.0</td><td><span class="mono">storage / indexer-gbs869rj4-tknzt</span><br><span class="dim">Pod</span></td><td>lakehouse-prod</td><td>Dec 1, 13:38</td><td>Dec 1, 15:02</td><td>1h 24m</td><td>—</td></tr>
+<tr><td><span class="pill err">Failed to start</span></td><td>CrashLoopBackOff: last exit Error (code 1), 6 restarts</td><td><span class="mono">analytics / api-5d48wxfrd-8sd44</span><br><span class="dim">Pod</span></td><td>lakehouse-prod</td><td>Dec 1, 13:30</td><td>Dec 1, 14:41</td><td>1h 11m</td><td><a href="#top">C-44</a></td></tr>
+<tr><td><span class="pill err">Node not ready</span></td><td>Unknown: the kubelet stopped posting node status</td><td><span class="mono">worker-037</span><br><span class="dim">Node</span></td><td>lakehouse-prod</td><td>Dec 1, 13:52</td><td>Dec 1, 14:20</td><td>28m</td><td><a href="#top">C-45</a></td></tr>
+<tr><td><span class="pill warn">Pending</span></td><td>Unschedulable: 0 of 10 nodes have enough memory</td><td><span class="mono">batch / report-29pzq</span><br><span class="dim">Pod</span></td><td>lakehouse-dev</td><td>Nov 12, 09:14</td><td>still active</td><td>19d</td><td>—</td></tr>
+<tr><td><span class="pill warn">Volume</span></td><td>ProvisioningFailed: longhorn has no disk with enough space</td><td><span class="mono">analytics / data-cache-2</span><br><span class="dim">Claim</span></td><td>lakehouse-dev</td><td>Dec 1, 11:47</td><td>Dec 2, 08:15</td><td>20h 28m</td><td><a href="#top">C-43</a></td></tr>
+<tr><td><span class="pill warn">Node pressure</span></td><td>MemoryPressure: available memory below the eviction threshold</td><td><span class="mono">worker-026</span><br><span class="dim">Node</span></td><td>lakehouse-prod</td><td>Dec 1, 13:57</td><td>Dec 1, 14:06</td><td>9m</td><td>—</td></tr>
+</tbody></table></div>
+<p class="dim" style="margin: 0">Alerts are kept for 90 days. The cluster's home page and each pod's and node's drawer in the Kubernetes area still show their own alerts, and lead here.</p>
+</main>
+</div>
+</body>
+</html>

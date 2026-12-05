@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Observability · Activity</title>
+<link rel="stylesheet" href="observability.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap">
+</head>
+<body>
+<div style="min-height: 100vh">
+<header class="top" id="top">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0a6e69" stroke-width="1.8" stroke-linejoin="round" role="img" aria-label="221B"><path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7L12 2.5Z"/><circle cx="12" cy="12" r="3"/></svg>
+<button class="btn mono" aria-label="Cluster filter: all clusters">All clusters · 4</button>
+<nav class="seg" aria-label="Areas"><a href="#top">Kubernetes</a><a href="#top">Automation</a><a class="on" href="Anomalies.html">Observability</a><a href="#top">AIOps</a></nav>
+<nav aria-label="Observability tabs" style="display: flex; flex-wrap: wrap; gap: 22px; margin-left: 10px">
+<a class="tab" href="Alerts.html">Alerts <span class="cnt">12</span></a>
+<a class="tab" href="Anomalies.html">Anomalies <span class="cnt">4</span></a>
+<a class="tab" href="Timeline.html">Timeline</a>
+<a class="tab" href="Signatures.html">Signatures</a>
+<a class="tab on" href="Activity.html" aria-current="page">Activity</a>
+</nav>
+<span class="dim" style="margin-left: auto; display: flex; align-items: center; gap: 10px"><span>Live</span><span aria-hidden="true" style="width: 30px; height: 30px; border-radius: 50%; background: #e1f0ee; color: #0a6e69; display: inline-flex; align-items: center; justify-content: center; font-weight: 600; font-size: 11px">AA</span></span>
+</header>
+<main style="padding: 18px 24px 40px; max-width: 1500px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px"><h1>Activity</h1><span class="dim">Who did what: every recorded action of people, agents and the console. SuperAdmin only.</span></div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+<div class="seg" role="group" aria-label="Log"><button class="on" aria-pressed="true">Audit log</button><button aria-pressed="false">Toolbox sessions</button></div>
+<button class="btn"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.3 1.6"/></svg>Last 48 hours</button>
+<label><span class="dim">Who </span><select style="font: inherit; min-height: 32px; border: 1px solid #c9cfd6; border-radius: 8px; background: #fff; padding: 0 8px"><option>Anyone</option><option>People</option><option>Agents</option><option>The console</option></select></label>
+<label><span class="dim">What </span><select style="font: inherit; min-height: 32px; border: 1px solid #c9cfd6; border-radius: 8px; background: #fff; padding: 0 8px"><option>Any action</option><option>Changes to clusters</option><option>Approvals</option><option>Sign-ins</option><option>Observability</option></select></label>
+<label><span class="dim">Cluster </span><select style="font: inherit; min-height: 32px; border: 1px solid #c9cfd6; border-radius: 8px; background: #fff; padding: 0 8px"><option>All clusters</option></select></label>
+<input style="font: inherit; min-height: 30px; border: 1px solid #c9cfd6; border-radius: 8px; padding: 0 10px; width: 240px" type="search" placeholder="Search people, actions, objects" aria-label="Search">
+<span style="margin-left: auto"></span><button class="btn">Columns</button><button class="btn">Export</button>
+</div>
+<div class="card box"><table aria-label="Audit log">
+<thead><tr><th>When</th><th>Who</th><th>Action</th><th>On</th><th>How it ended</th></tr></thead>
+<tbody>
+<tr><td>Dec 4, 14:02:40</td><td>Lestrade <span class="pill mut">watch · no AI</span></td><td class="mono">notify.early-warning</td><td>lakehouse-prod · analytics / engine-executor-3</td><td class="dim">Sent to #ops-early-warnings</td></tr>
+<tr><td>Dec 4, 12:18:05</td><td>Ada Admin <span class="pill mut">person</span></td><td class="mono">watson.run</td><td>lakehouse-prod · kubectl rollout restart statefulset/engine-executor -n analytics</td><td class="dim">Done · approved by Dev Person</td></tr>
+<tr><td>Dec 4, 12:16:41</td><td>Dev Person <span class="pill mut">person</span></td><td class="mono">watson.approve</td><td>lakehouse-prod · rollout restart of engine-executor</td><td class="dim">Approved</td></tr>
+<tr><td>Dec 4, 09:10:12</td><td>Ada Admin <span class="pill mut">person</span></td><td class="mono">helm.upgrade</td><td>lakehouse-prod · analytics / engine to revision 41</td><td class="dim">Done</td></tr>
+<tr><td>Dec 4, 08:52:30</td><td>Troubleshooter <span class="pill info">agent</span></td><td class="mono">case.analysis</td><td>C-50 · shop / checkout</td><td class="dim">Finished · $0.41</td></tr>
+<tr><td>Dec 3, 17:44:09</td><td>mikhail <span class="pill mut">person</span></td><td class="mono">signature.live</td><td>engine.fabric-drop</td><td class="dim">Made live · backtest 4 of 5</td></tr>
+<tr><td>Dec 3, 17:20:55</td><td>mikhail <span class="pill mut">person</span></td><td class="mono">source.save</td><td>lakehouse-prod · through the API server</td><td class="dim">Saved · test passed</td></tr>
+<tr><td>Dec 3, 11:03:18</td><td>Dana K <span class="pill mut">person</span></td><td class="mono">signin</td><td>from 10.0.4.17</td><td class="dim">Signed in · Viewer</td></tr>
+</tbody></table></div>
+<p class="dim" style="margin: 0">Moved here from Administration › Logs; the addresses of before open this tab. The Timeline shows these same records beside alerts and anomalies. Pod logs, when they are added, get a tab of their own.</p>
+</main>
+</div>
+</body>
+</html>

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Observability · Signatures</title>
+<link rel="stylesheet" href="observability.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap">
+</head>
+<body>
+<div style="min-height: 100vh">
+<header class="top" id="top">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0a6e69" stroke-width="1.8" stroke-linejoin="round" role="img" aria-label="221B"><path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7L12 2.5Z"/><circle cx="12" cy="12" r="3"/></svg>
+<button class="btn mono" aria-label="Cluster filter: all clusters">All clusters · 4</button>
+<nav class="seg" aria-label="Areas"><a href="#top">Kubernetes</a><a href="#top">Automation</a><a class="on" href="Anomalies.html">Observability</a><a href="#top">AIOps</a></nav>
+<nav aria-label="Observability tabs" style="display: flex; flex-wrap: wrap; gap: 22px; margin-left: 10px">
+<a class="tab" href="Alerts.html">Alerts <span class="cnt">12</span></a>
+<a class="tab" href="Anomalies.html">Anomalies <span class="cnt">4</span></a>
+<a class="tab" href="Timeline.html">Timeline</a>
+<a class="tab on" href="Signatures.html" aria-current="page">Signatures</a>
+<a class="tab" href="Activity.html">Activity</a>
+</nav>
+<span class="dim" style="margin-left: auto; display: flex; align-items: center; gap: 10px"><span>Live</span><span aria-hidden="true" style="width: 30px; height: 30px; border-radius: 50%; background: #e1f0ee; color: #0a6e69; display: inline-flex; align-items: center; justify-content: center; font-weight: 600; font-size: 11px">AA</span></span>
+</header>
+<main style="padding: 18px 24px 40px; max-width: 1500px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px"><h1>Signatures</h1><span class="dim">Early-warning rules: what a metric does, what it predicts, and how often it has been right</span></div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+<div class="seg" role="group" aria-label="State"><button class="on" aria-pressed="true">All 7</button><button aria-pressed="false">Live 5</button><button aria-pressed="false">Pilot 1</button><button aria-pressed="false">Test 1</button><button aria-pressed="false">Draft 0</button></div>
+<label><span class="dim">From </span><select style="font: inherit; min-height: 32px; border: 1px solid #c9cfd6; border-radius: 8px; background: #fff; padding: 0 8px"><option>Anyone</option><option>Operator</option><option>Built in</option><option>Suggested</option><option>Pack</option></select></label>
+<input style="font: inherit; min-height: 30px; border: 1px solid #c9cfd6; border-radius: 8px; padding: 0 10px; width: 240px" type="search" placeholder="Search signatures and metrics" aria-label="Search">
+<span style="margin-left: auto"></span><span class="dim">1 suggested signature waits in <a href="#top">AIOps › Inbox</a></span><button class="btn pri">New signature</button>
+</div>
+<div class="card box"><table aria-label="Signatures">
+<thead><tr><th>Signature</th><th>Metric it watches</th><th>Fires on</th><th>State</th><th>Stated</th><th>Followed · did not · prevented</th><th>Estimate</th><th>Warning</th><th>Last fired</th><th>From</th></tr></thead>
+<tbody>
+<tr><td><a href="Signature.html" class="mono">engine.fabric-drop</a><br><span class="dim">Fabric connection drop between executors</span></td><td><span class="mono">fabric_connection_drops_total</span><br><span class="dim">Executors of the engine</span></td><td>A change from a constant</td><td><span class="pill ok">Live</span><br><span class="dim">not evaluated on edge-01: no object it applies to</span></td><td>80%</td><td class="mono">4 · 1 · 2</td><td>80%</td><td>11m</td><td style="white-space: nowrap">7m ago</td><td class="dim">Operator</td></tr>
+<tr><td><a href="#top" class="mono">workload.memory-floor</a><br><span class="dim">Memory floor keeps rising</span></td><td><span class="mono">container_memory_working_set_bytes</span><br><span class="dim">Every workload</span></td><td>A rising floor, with time to the limit</td><td><span class="pill ok">Live</span></td><td>—</td><td class="mono">6 · 2 · 3</td><td>71%</td><td>4h</td><td style="white-space: nowrap">2h 59m ago</td><td class="dim">Built in</td></tr>
+<tr><td><a href="#top" class="mono">node.conntrack-near-limit</a><br><span class="dim">Connection tracking table near its limit</span></td><td><span class="mono">node_nf_conntrack_entries</span><br><span class="dim">Every node</span></td><td>Above 90% of the limit</td><td><span class="pill ok">Live</span></td><td>—</td><td class="mono">2 · 0 · 1</td><td>—</td><td>22m</td><td style="white-space: nowrap">14m ago</td><td class="dim">Built in</td></tr>
+<tr><td><a href="#top" class="mono">node.disk-fill</a><br><span class="dim">A disk on course to fill</span></td><td><span class="mono">node_filesystem_avail_bytes</span><br><span class="dim">Every node</span></td><td>Trend to a limit</td><td><span class="pill ok">Live</span></td><td>—</td><td class="mono">9 · 1 · 12</td><td>88%</td><td>9h</td><td style="white-space: nowrap">Dec 2</td><td class="dim">Built in</td></tr>
+<tr><td><a href="#top" class="mono">target.not-scraped</a><br><span class="dim">A target is no longer scraped</span></td><td><span class="mono">up</span><br><span class="dim">Watched workloads and nodes</span></td><td>No data</td><td><span class="pill ok">Live</span></td><td>—</td><td class="mono">3 · 4 · 0</td><td>43%</td><td>—</td><td style="white-space: nowrap">Dec 3</td><td class="dim">Built in</td></tr>
+<tr><td><a href="#top" class="mono">kafka.under-replicated</a><br><span class="dim">Partitions under-replicated</span></td><td><span class="mono">kafka_under_replicated_partitions</span><br><span class="dim">Brokers of kafka</span></td><td>Above its own history</td><td><span class="pill info">Pilot</span><br><span class="dim">not evaluated on lakehouse-dev: no such series</span></td><td>60%</td><td class="mono">1 · 1 · 0</td><td>57%</td><td>6m</td><td style="white-space: nowrap">Dec 1</td><td class="dim">Operator</td></tr>
+<tr><td><a href="#top" class="mono">engine.spill-rate</a><br><span class="dim">Spill to disk rate climbing</span></td><td><span class="mono">engine_spill_bytes_total</span><br><span class="dim">Executors of the engine</span></td><td>A shifted level</td><td><span class="pill warn">Test</span></td><td>—</td><td class="mono">backtest: 5 of 7</td><td>—</td><td>18m</td><td style="white-space: nowrap">—</td><td class="dim">Suggested from C-41</td></tr>
+</tbody></table></div>
+<p class="dim" style="margin: 0">A signature is a rule about a metric: the id on the left is the rule's own name, the metric is what it watches. A pilot fires silently and is scored. One SuperAdmin makes a signature live. Nothing lowers a signature or turns it off without a person; a poor one is put in a SuperAdmin's Inbox.</p>
+</main>
+</div>
+</body>
+</html>

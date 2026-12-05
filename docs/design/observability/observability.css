@@ -1,0 +1,24 @@
+/* The classes the Observability mockups use, in 221B's tokens (web/src/styles/design.css). */
+body{margin:0;background:#f2f3f5;font-family:'IBM Plex Sans',system-ui,sans-serif;color:#13161b;font-size:13px;line-height:1.45}
+a{color:#0a6e69}a:hover{color:#075450}
+.mono{font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:12px}
+.dim{color:#5b636e}
+.top{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:0 24px;background:#fff;border-bottom:1px solid #e1e4e8}
+.seg{display:inline-flex;flex-wrap:wrap;background:#eceef1;border-radius:8px;padding:2px}
+.seg a,.seg button{border:0;background:none;font:inherit;font-weight:600;font-size:12px;color:#3f4651;padding:6px 10px;border-radius:6px;text-decoration:none;cursor:pointer}
+.seg .on{background:#fff;color:#13161b;box-shadow:0 0 0 1px #c9cfd6}
+.tab{font-weight:500;color:#3f4651;text-decoration:none;padding:15px 2px 13px;border-bottom:2px solid transparent}
+.tab.on{color:#0a6e69;border-color:#0a6e69;font-weight:600}
+.cnt{font-size:11px;font-weight:600;border-radius:9px;padding:1px 7px;background:#eceef1;color:#3f4651}
+.btn{font:inherit;font-weight:600;font-size:12px;min-height:32px;padding:0 12px;border:1px solid #c9cfd6;border-radius:8px;background:#fff;color:#13161b;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;gap:6px}
+.btn.pri{background:#0a6e69;border-color:#0a6e69;color:#fff}
+.pill{display:inline-block;font-size:11px;font-weight:600;border-radius:5px;padding:2px 7px;white-space:nowrap}
+.err{background:#fbe6e3;color:#b52c22}.warn{background:#fbeed6;color:#8a4b00}.ok{background:#e3f2e7;color:#19703a}.info{background:#e4edfb;color:#1f5dbd}.mut{background:#eceef1;color:#3f4651}
+.card{background:#fff;border:1px solid #e1e4e8;border-radius:10px}
+.box{overflow-x:auto}
+table{border-collapse:collapse;width:100%}
+th{text-align:left;font-size:12px;font-weight:600;color:#3f4651;padding:9px 12px;background:#f7f8fa;border-bottom:1px solid #e1e4e8;white-space:nowrap}
+td{padding:9px 12px;border-bottom:1px solid #e1e4e8;vertical-align:top}
+tr:last-child td{border-bottom:0}
+h1{font-size:18px;margin:0}h2{font-size:13px;margin:0 0 8px}
+dl{margin:0;display:grid;grid-template-columns:150px minmax(0,1fr);gap:7px 12px}dt{color:#5b636e}dd{margin:0}

@@ -333,7 +333,7 @@ Everything under [`docs/`](docs), by what it is for. The requirements and the ar
 | [helm-apps.md](docs/helm-apps.md) | The Helm page: every release in one table, deploying charts from Git, diffs, and Secret editing |
 | [issues.md](docs/issues.md) | Issue handling: reports become cases, matched against known issues, investigated and kept up to date; its API is [issues-api.yaml](docs/issues-api.yaml) (OpenAPI) |
 | [automation.md](docs/automation.md) | Automation: AI-written, human-approved scripts run on nodes over SSH, approved once on the code; [automation-mapping.xlsx](docs/automation-mapping.xlsx) maps Ansible's functions to it |
-| [observability.md](docs/observability.md) | Observability, a design not yet built: a new area for alerts with their history, anomalies, a timeline, signatures that warn before a failure, and metrics read from Prometheus without storing them |
+| [observability.md](docs/observability.md) | Observability, an agreed design not yet built: a new area for alerts with their history, anomalies, a timeline, signatures that warn before a failure and the activity log, with metrics read from Prometheus without storing them; its screens are in [design/observability](docs/design/observability) |
 | [prompt-sources.md](docs/prompt-sources.md) | Where each agent's instructions come from, and the open-source projects they draw on |
 | [phase-12.1-prompts.md](docs/phase-12.1-prompts.md) | The review of the agents' and jobs' instructions, and what was changed from it |
 
@@ -344,6 +344,7 @@ Everything under [`docs/`](docs), by what it is for. The requirements and the ar
 | [phase-1-review.md](docs/phase-1-review.md) to [phase-6-review.md](docs/phase-6-review.md) | The guides that closed Phases 1 to 6: what was built, what CI proves and what to check by hand ([2](docs/phase-2-review.md), [3](docs/phase-3-review.md), [4](docs/phase-4-review.md), [5](docs/phase-5-review.md)) |
 | [phase-9-review.md](docs/phase-9-review.md) | The code review of the Toolbox |
 | [metrics-review.md](docs/metrics-review.md) | The review of the metrics design's first draft against the code, and how the second draft answers each finding |
+| [phase-14-handover.md](docs/phase-14-handover.md) | Where the session that builds Observability starts: the owner's rules, what exists, the work in order, the traps, and what was not verified |
 | [phase-12-review.md](docs/phase-12-review.md) | The architecture and code review of the AIOps work (0.12.0), its second review, and what was handed over |
 | [phase-13-handover.md](docs/phase-13-handover.md) | The move of the console's records to PostgreSQL: the decisions, what was done and what is left for 0.14 |
 

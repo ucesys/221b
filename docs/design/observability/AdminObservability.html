@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Administration · Observability · Metrics sources</title>
+<link rel="stylesheet" href="observability.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap">
+</head>
+<body>
+<div style="min-height: 100vh">
+<header class="top" id="top">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0a6e69" stroke-width="1.8" stroke-linejoin="round" role="img" aria-label="221B"><path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7L12 2.5Z"/><circle cx="12" cy="12" r="3"/></svg>
+<button class="btn mono" aria-label="Cluster: lakehouse-prod">lakehouse-prod v1.37.1</button>
+<nav class="seg" aria-label="Areas" style="margin: 8px 0"><a href="#top">Kubernetes</a><a href="#top">Automation</a><a href="Anomalies.html">Observability</a><a href="#top">AIOps</a></nav>
+<span class="dim" style="margin-left: auto; display: flex; align-items: center; gap: 10px"><span>Live</span><span class="pill ok">Administration</span><span aria-hidden="true" style="width: 30px; height: 30px; border-radius: 50%; background: #e1f0ee; color: #0a6e69; display: inline-flex; align-items: center; justify-content: center; font-weight: 600; font-size: 11px">AA</span></span>
+</header>
+<main style="padding: 24px 24px 40px; max-width: 1320px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 18px"><a class="btn" href="Anomalies.html">Back</a><h1 style="font-size: 20px">Administration</h1><nav aria-label="Administration" style="display: flex; flex-wrap: wrap; gap: 20px"><a class="tab" href="#top" style="padding: 6px 2px">Auth</a><a class="tab" href="#top" style="padding: 6px 2px">AI</a><a class="tab" href="#top" style="padding: 6px 2px">Credentials</a><a class="tab" href="#top" style="padding: 6px 2px">Settings</a><a class="tab on" href="#top" style="padding: 6px 2px">Observability</a><a class="tab" href="#top" style="padding: 6px 2px">Toolbox</a><a class="tab" href="#top" style="padding: 6px 2px">Backup</a></nav></div>
+<div style="display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start">
+<nav aria-label="Observability settings" style="flex: 1 1 200px; max-width: 240px; display: flex; flex-direction: column; gap: 4px">
+<div class="dim" style="font-size: 11px; font-weight: 600; letter-spacing: 0.06em; padding: 4px 12px">SOURCES</div>
+<a href="#top" style="display: block; text-decoration: none; color: #13161b; padding: 10px 12px; border-radius: 8px; background: #fff; border-left: 3px solid #0a6e69;"><b>Metrics sources</b><br><span class="dim">Where each cluster&#39;s metrics are read from</span></a>
+<a href="#top" style="display: block; text-decoration: none; color: #13161b; padding: 10px 12px; border-radius: 8px; border-left: 3px solid transparent;"><b>Logs</b><br><span class="dim">Pod logs to follow · a later iteration</span></a>
+<div class="dim" style="font-size: 11px; font-weight: 600; letter-spacing: 0.06em; padding: 10px 12px 4px">WATCH</div>
+<a href="#top" style="display: block; text-decoration: none; color: #13161b; padding: 10px 12px; border-radius: 8px; border-left: 3px solid transparent;"><b>Early warnings</b><br><span class="dim">Channels that are told; namespaces whose constant metrics are watched</span></a>
+<a href="#top" style="display: block; text-decoration: none; color: #13161b; padding: 10px 12px; border-radius: 8px; border-left: 3px solid transparent;"><b>History</b><br><span class="dim">How long alerts and firings are kept</span></a>
+</nav>
+<div class="card" style="flex: 999 1 560px; min-width: 0; padding: 20px 24px; display: flex; flex-direction: column; gap: 14px">
+<div><h2 style="font-size: 16px">Metrics sources</h2><p class="dim" style="margin: 0">221B asks each cluster&#39;s Prometheus, or a compatible store, and does not collect. It proposes what it finds; you confirm or correct it.</p></div>
+<div class="box"><table aria-label="Metrics sources">
+<thead><tr><th>Cluster</th><th>Read from</th><th>How it was found</th><th>Keeps</th><th>Scrapes every</th><th>State</th><th></th></tr></thead>
+<tbody>
+<tr><td><b>lakehouse-prod</b></td><td>Through the API server<br><span class="dim mono">monitoring / prometheus-operated : 9090</span></td><td class="dim">Found: Prometheus Operator</td><td>15 days</td><td>30 s</td><td><span class="pill ok">Ready</span></td><td><a class="btn" href="SourceDialog.html">Edit</a></td></tr>
+<tr><td><b>lakehouse-dev</b></td><td>Through the API server<br><span class="dim mono">cattle-monitoring-system / rancher-monitoring-prometheus : 9090</span></td><td class="dim">Found: Rancher monitoring</td><td>10 days</td><td>60 s</td><td><span class="pill warn">Permission missing</span></td><td><a class="btn" href="SourceDialog.html">Edit</a></td></tr>
+<tr><td><b>edge-01</b></td><td>A direct address<br><span class="dim mono">https://mimir.example.net · credential <b>mimir-read</b> · label cluster=edge-01</span></td><td class="dim">Set by hand</td><td>90 days</td><td>30 s</td><td><span class="pill ok">Ready</span></td><td><a class="btn" href="SourceDialog.html">Edit</a></td></tr>
+<tr><td><b>lab</b></td><td>None<br><span class="dim mono">—</span></td><td class="dim">Nothing found</td><td>—</td><td>—</td><td><span class="pill mut">No source</span></td><td><a class="btn" href="SourceDialog.html">Edit</a></td></tr>
+</tbody></table></div>
+<p style="margin: 0"><b>lab</b> has no Prometheus. <a href="#top">Install kube-prometheus-stack through Apps</a>, or set a direct address.</p>
+<div><h2>Trusted to name their own namespace</h2>
+<p class="dim" style="margin: 0 0 6px">Monitors that honour the target&#39;s labels. Who may see a series depends on its namespace label.</p>
+<ul style="margin: 0; padding-left: 18px"><li>lakehouse-prod: <span class="mono">kube-state-metrics</span> (expected), <span class="mono">analytics / engine-metrics</span></li><li>lakehouse-dev: <span class="mono">kube-state-metrics</span> (expected)</li></ul></div>
+</div>
+</div>
+</main>
+</div>
+</body>
+</html>

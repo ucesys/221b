@@ -1,6 +1,6 @@
 # Observability: design
 
-Dec 4, 2026 · Mikhail Stolpner · **Draft 3, with the owner's decisions. Nothing here is built.** Written from the design discussion of December 4, 2026. Draft 1 was reviewed against the code ([metrics-review.md](metrics-review.md)), Draft 2 answered the review, and this draft applies what the owner decided the same day, listed under [Decisions](#decisions). The document was `docs/metrics.md` on branch `0.14.1` through Draft 2; the work is now on branch `0.15.0`. It was revised after the owner's first look at the screens (decisions 21 to 28). What is [still open](#still-open) is short, and the screens are on the canvas "221B Observability design" for review.
+Dec 4, 2026 · Mikhail Stolpner · **Agreed design, December 4, 2026. Nothing here is built.** Written from the design discussion of that day. Draft 1 was reviewed against the code ([metrics-review.md](metrics-review.md)), Draft 2 answered the review, and Draft 3 applied what the owner decided, listed under [Decisions](#decisions); he then saw the screens, changed them ([Your review](#your-review)) and asked for the hand-over. The work is on branch `0.15.0`, from `0.14.1`. The session that builds it starts from [phase-14-handover.md](phase-14-handover.md). The requirements, each with the phase it belongs to and how it is proved, are under [Requirements](#requirements), and the screens under [Design](#design).
 
 ## In one page
 
@@ -151,7 +151,7 @@ A fourth area in the top bar, placed before AIOps: Kubernetes, Automation, Obser
 
 **Logs, in a later iteration.** A person will be able to add specific logs from specific pods. They will be defined in Administration › Observability and shown in a tab of their own. They are not part of this design, which leaves the place for them.
 
-The screens are drawn on the canvas "221B Observability design". Nothing is built from them until they are agreed.
+The screens are under [Design](#design).
 
 ## Reading metrics
 
@@ -228,7 +228,7 @@ Metric names, label values and help text of an organisation's own applications l
 - **Where:** a Metrics section in the drawers that exist: node (CPU, memory, disk, network, pressure), workload and pod (CPU against requests and limits, memory against limits, restarts, throttling), volume (used over time, in place of today's single figure). An application's own metrics are listed for its pods, and charted when asked.
 - **What they are built from:** a catalogue of queries kept in the server, one set per kind of object, written against the raw metrics of node exporter, kube-state-metrics and the kubelet. They do not depend on the recording rules some installations add, because not every installation has them. Counters are always read as rates, which take a restart's reset in their stride; latency is read from histograms of either kind Prometheus has.
 - **Library:** Apache ECharts (decided December 4, 2026): Apache 2.0, the licence 221B itself has, and a project of the Apache Software Foundation. It draws on canvas, thins long series, zooms along the time axis, and can shade a span of time and mark a moment on a chart, which the anomaly bands, the rollouts and "the warning fired here" need. It is much larger than the smallest libraries, so only the parts used are imported, and what it adds to the bundle is measured at the first build. The chart component belongs with `DataTable` as a shared piece, since Sherlock's answers use it too.
-- **Screens:** the drawers' Metrics sections are on the same canvas as the area's tabs.
+- **Screens:** the area's tabs are drawn ([Design](#design)); the drawers' Metrics sections are not drawn yet, and are drawn before M1's charts are built.
 
 ## Analysis: who does what
 
@@ -795,53 +795,75 @@ Made by the owner on December 4, 2026, on the sixteen questions of Draft 2 and i
 | 27 | The root-cause categories of decision 10 are the twelve listed under [Learning from cases](#learning-from-cases). |
 | 28 | The watch is called **Lestrade**. |
 
-## Still open
+## Your review
 
-One thing: **the screens**, on the canvas "221B Observability design", are for the owner's review. Nothing is built from them until they are agreed.
-
-## Requirements in brief
-
-To be expanded into the usual table, with acceptance tests, once the design is agreed. The prefix MX is free.
-
-| ID | Requirement |
+| Date | Note |
 | --- | --- |
-| MX-01 | Each cluster has a metrics source: through the API server's service proxy, a direct address with a credential, or none. |
-| MX-02 | The service proxy needs `get` on `services/proxy` for one named Service; the chart grants it from `metrics.source`, the source's dialog shows the manifest for a connected cluster, and its test checks for it. |
-| MX-03 | The console proposes a source by detection and a SuperAdmin confirms it in Administration › Observability; a test in steps says whether it can be reached and records its retention and scrape interval. |
-| MX-04 | With `metrics.enabled` off, no cluster is asked for metrics. With no source, every page that exists today works as it does today and says what a source would add. |
-| MX-05 | A series is resolved to a pod and its workload, a node, a claim or the cluster, from its labels and the console's own cache. |
-| MX-06 | The console asks with its own account. Every query is rewritten, on its parsed form, to the namespaces the asking person or identity may see, and to the cluster on a shared store; a series with no namespace is refused unless its family is listed with a right the person has. |
-| MX-07 | Every query has a time limit; answers are capped in series and points; each cluster has a limit on queries in flight. |
-| MX-08 | What a metric tool returns is scrubbed; an option hides application metrics from agents. |
-| MX-09 | Charts on the node, workload, pod and volume drawers, from a catalogue of queries in the server that needs no recording rules, drawn with Apache ECharts. |
-| MX-10 | A statistics package that returns findings, each saying what fired, on what, when it began and on what basis, never raw samples. |
-| MX-11 | A profile for each watched metric on a workload or node, renewed nightly without the times known to be abnormal, which chooses its test; a series leaving its profile is a finding. |
-| MX-12 | Tests for: a change from a constant, including a series that first appears; a rate above its history; a departure from the same hour on earlier days; a shifted level; a rising floor over the series' own cycle; a flat top at a limit; a trend with its time to the limit as a range. |
-| MX-13 | Each test answers fine, fired or no data; a signature that matches no series says so; targets no longer scraped are a built-in signature. |
-| MX-14 | Workloads are followed across pod restarts; a pod is compared with its siblings; the console knows when a change is under way on an object or its node. |
-| MX-15 | The metric tools, each taking a time window, each scoped as MX-06; Sherlock has the three light ones. |
-| MX-16 | An incident timeline for an object and a window, from metrics, kube-state-metrics, the history of alerts and the console's own records, as a tool and as the Timeline tab. |
-| MX-17 | A signature has an id that is a check id, a detector, what it predicts in words, an outcome with a time, what to do during a change, a hold time, a likelihood, a lead time, a severity, channels, checks, a source and a state. |
-| MX-18 | A signature can be backtested over the history the source holds: fired, during a change, followed by the outcome, warning given. |
-| MX-19 | Signatures move through Draft, Test, Pilot and Live; a pilot fires silently and is scored; one SuperAdmin makes a signature live, on production too. |
-| MX-20 | Each firing is recorded and given a result: followed, prevented or did not follow; firings during a change are kept apart. A signature's page shows the counts and an estimate that starts from the stated likelihood. Nothing changes a signature without a person. |
-| MX-21 | A watch, Lestrade, with no agent and no AI spend, a watcher on the replica that reads the clusters, in fast, steady, slow and nightly lanes, shown as a job and recording one run a day. |
-| MX-22 | An early warning is raised within one scrape interval and one polling interval of the change, stays until its outcome, its hold time or an acknowledgment, and is sent to its notification channels at once. |
-| MX-23 | Firings of one signature within two minutes on objects that share a workload or a node are one early warning, one case and one diagnosis. |
-| MX-24 | A statistical anomaly is listed as unconfirmed, and raises nothing, until it lasts or is confirmed by a second sign; on an object with an open case it joins the case. A trend is raised when it arrives within a day. |
-| MX-25 | What the watch raises is listed under Observability › Anomalies, in one table for every object, starts the Alert diagnosis job by its severity setting, and respects exceptions and known issues. |
-| MX-26 | A first break of a constant series no signature covers is judged once per metric name, within a daily cap. |
-| MX-27 | The cluster's own firing alerting rules are shown as a source of alerts. |
-| MX-28 | A case keeps a small snapshot of the series that explain it. |
-| MX-29 | When a case is completed, a signature may be suggested from what preceded it, backtested, and offered to a SuperAdmin in the Inbox. |
-| MX-30 | A completed case keeps a fingerprint; a new anomaly names the past cases it resembles. |
-| MX-31 | A weekly Capacity review by the Auditor: limits more than a day away, requests far from use. |
-| MX-32 | The simulator serves a Prometheus from scripted series, with the scenarios of this document. |
-| MX-33 | An Observability area, across clusters, placed before AIOps, with the tabs Alerts, Anomalies, Timeline, Signatures and Activity; each person sees in it what they may see elsewhere; it works with no AI provider. |
-| MX-34 | The Alerts tab moves from the Kubernetes area to Observability. The cluster's home page and the drawers keep their alerts, and the addresses of before open the new place. |
-| MX-35 | Every alert raised, of any kind, is kept in a history for a number of days an option sets. Alerts and Anomalies show what was active as of a chosen moment. |
-| MX-36 | Administration › Observability holds every cluster's metrics source, the channels told of early warnings, the namespaces whose constant metrics are watched and the days of history, and has the place for logs added later. A signature's row says where it is not evaluated, and why. |
-| MX-37 | Administration › Logs moves to Observability as the Activity tab: the audit log and the Toolbox's sessions, for SuperAdmins. The addresses of before open it. |
+| 2026-12-04 | The sixteen questions of Draft 2 answered (decisions 1 to 16): among them one SuperAdmin makes a signature live on production too, ECharts for the charts, and a new branch `0.15.0`. |
+| 2026-12-04 | Anomalies on one screen for all objects, and not among the AI tabs: a new area, called Observability. The Alerts tab moves into it, and Kubernetes alerts are stored to travel back in time (decisions 17 to 19). |
+| 2026-12-04 | At the first sight of the screens: the metrics sources are defined under Administration and the Sources tab is dropped; Administration › Logs moves to the area, as Activity; Observability comes before AIOps; the Signatures table shows the metric each rule watches (decisions 21 to 23). |
+| 2026-12-04 | History kept for an option's number of days; two tabs; the word signature stays; the twelve root-cause categories; the watch is called Lestrade (decisions 24 to 28). |
+
+## Requirements
+
+Each with the phase it belongs to and how it is proved. Where a requirement spans phases, the first is where it begins.
+
+| ID | Phase | Requirement | Done when |
+| --- | --- | --- | --- |
+| MX-01 | M1 | Each cluster has a metrics source: through the API server's service proxy, a direct address with a credential, or none. | Browser test on the simulator: a cluster of each kind shows charts from its source, and one with none shows today's pages unchanged. |
+| MX-02 | M1 | The service proxy needs `get` on `services/proxy` for one named Service; the chart grants it from `metrics.source`, the source's dialog shows the manifest for a connected cluster, and its test checks for it. | `helm template` with `metrics.source` renders one Role and RoleBinding naming one Service, and none without it; the RBAC check passes; on kind the query answers with the Role and is Forbidden without it. |
+| MX-03 | M1 | The console proposes a source by detection and a SuperAdmin confirms it in Administration › Observability; a test in steps says whether it can be reached and records its retention and scrape interval. | Go test: the objects of each stack in the simulator yield the proposed source; the test's steps pass and fail in order; retention and interval match the simulated store's. |
+| MX-04 | M1 | With `metrics.enabled` off, no cluster is asked for metrics. With no source, every page that exists today works as it does today and says what a source would add. | With it off, a whole browser run sends the simulated store no request, and the pages say why. |
+| MX-05 | M1 | A series is resolved to a pod and its workload, a node, a claim or the cluster, from its labels and the console's own cache. | Go test over label sets as the kubelet, kube-state-metrics, node exporter and an application send them: each resolves to the right object. |
+| MX-06 | M1 | The console asks with its own account. Every query is rewritten, on its parsed form, to the namespaces the asking person or identity may see, and to the cluster on a shared store; a series with no namespace is refused unless its family is listed with a right the person has. | Go tests, a fuzz test among them: a person bound to one namespace gets nothing from another for every form of query the parser accepts; an unlisted family is refused; the cluster label is forced. |
+| MX-07 | M1 | Every query has a time limit; answers are capped in series and points; each cluster has a limit on queries in flight. | Go test: a query past its time is cut off and says so; an answer over the caps is cut to them; a query over the limit waits. |
+| MX-08 | M1 | What a metric tool returns is scrubbed; an option hides application metrics from agents. | Go test: a label value that looks like a credential is masked; with the option on, a tool refuses an application metric and answers for a catalogue one. |
+| MX-09 | M1 | Charts on the node, workload, pod and volume drawers, from a catalogue of queries in the server that needs no recording rules, drawn with Apache ECharts. | Browser test: each drawer shows its charts from the simulated store; a query that matches nothing says so; `make licenses` passes. |
+| MX-10 | M3 | A statistics package that returns findings, each saying what fired, on what, when it began and on what basis, never raw samples. | Go tests on made series where the answer is known: each test returns a finding with its object, onset and basis, and no sample. |
+| MX-11 | M3 | A profile for each watched metric on a workload or node, renewed nightly without the times known to be abnormal, which chooses its test; a series leaving its profile is a finding. | Go test: made series get the expected profile; a span marked abnormal is left out; a series that leaves its profile yields a finding. |
+| MX-12 | M2 | Tests for: a change from a constant, including a series that first appears (M2); a rate above its history; a departure from the same hour on earlier days; a shifted level; a rising floor over the series' own cycle; a flat top at a limit; a trend with its time to the limit as a range (M3). | Go tests on the simulator's scenarios: the fabric drop and the counter that first appears (M2); the leak with its range, the flat top and the shifted level (M3). |
+| MX-13 | M2 | Each test answers fine, fired or no data; a signature that matches no series says so; targets no longer scraped are a built-in signature. | Go test: a signature with no matching series is "not evaluated" with the reason; a target that stops being scraped fires the built-in signature. |
+| MX-14 | M2 | Workloads are followed across pod restarts; a pod is compared with its siblings; the console knows when a change is under way on an object or its node. | Go test: during a rollout, a change of replicas, a drain and a Watson command in flight, a change is reported on the object and its node, and for the settle time after. |
+| MX-15 | M1 | The metric tools, each taking a time window, each scoped as MX-06; Sherlock has the three light ones (`list_metrics` and `query_metrics` in M1, the rest in M3). | Each tool has a question in the agents' evaluation, graded by facts; asked as a namespace-bound person, a tool returns only that person's series. |
+| MX-16 | M3 | An incident timeline for an object and a window, from metrics, kube-state-metrics, the history of alerts and the console's own records, as a tool and as the Timeline tab. | Go test: for the leak scenario the timeline lists the moments of this document in order, each with its source; the tab shows the same. |
+| MX-17 | M2 | A signature has an id that is a check id, a detector, what it predicts in words, an outcome with a time, what to do during a change, a hold time, a likelihood, a lead time, a severity, channels, checks, a source and a state. | Go test of the parser: a whole signature; each required field missing; an outcome that is neither of the list nor a query. |
+| MX-18 | M2 | A signature can be backtested over the history the source holds: fired, during a change, followed by the outcome, warning given. | Go test: on the simulator's history the fabric-drop signature gives the four numbers its scenario was made to give. |
+| MX-19 | M2 | Signatures move through Draft, Test, Pilot and Live; a pilot fires silently and is scored; one SuperAdmin makes a signature live, on production too. | Go test of the states and the refusals; a pilot raises nothing and is scored; an Admin is refused; the audit log has the record. |
+| MX-20 | M2 | Each firing is recorded and given a result: followed, prevented or did not follow; firings during a change are kept apart. A signature's page shows the counts and an estimate that starts from the stated likelihood. Nothing changes a signature without a person. | Go test: a firing then a restart is followed; a firing then a Watson command and no restart is prevented; neither is did not follow; the estimate after 0, 1 and 10 firings. |
+| MX-21 | M2 | A watch, Lestrade, with no agent and no AI spend, a watcher on the replica that reads the clusters, in fast, steady, slow and nightly lanes, shown as a job and recording one run a day. | With no AI provider, the fabric-drop scenario raises its early warning; AIOps › Jobs lists Lestrade with "no AI"; a standby replica evaluates nothing. |
+| MX-22 | M2 | An early warning is raised within one scrape interval and one polling interval of the change, stays until its outcome, its hold time or an acknowledgment, and is sent to its notification channels at once. | On the simulated clock: raised in time; still listed 29 minutes later and gone after 30; ended at once by the outcome or an acknowledgment; the channel's test server got one message. |
+| MX-23 | M2 | Firings of one signature within two minutes on objects that share a workload or a node are one early warning, one case and one diagnosis. | The forty-executor scenario yields one early warning that lists the objects, one case, one message and one diagnosis. |
+| MX-24 | M3 | A statistical anomaly is listed as unconfirmed, and raises nothing, until it lasts or is confirmed by a second sign; on an object with an open case it joins the case. A trend is raised when it arrives within a day. | Go test: an anomaly alone starts nothing; with a second sign it is confirmed; with an open case it joins it; a trend arriving in 6 hours is raised and one arriving in 3 days is not. |
+| MX-25 | M2 | What the watch raises is listed under Observability › Anomalies, in one table for every object, starts the Alert diagnosis job by its severity setting, and respects exceptions and known issues. | Browser test: the tab lists what the scenarios raise, filtered by a person's access; an exception for a signature on an object keeps it from being raised there. |
+| MX-26 | M3 | A first break of a constant series no signature covers is judged once per metric name, within a daily cap. | Go test with the stand-in model: asked once for a metric name, not again for a second series or break; the cap holds. |
+| MX-27 | M3 | The cluster's own firing alerting rules are shown as a source of alerts. | The simulated store's firing rules appear under Alerts, marked as the cluster's own. |
+| MX-28 | M3 | A case keeps a small snapshot of the series that explain it. | A case opened from the leak scenario shows its chart after the simulated store has dropped the data. |
+| MX-29 | M4 | When a case is completed, a signature may be suggested from what preceded it, backtested, and offered to a SuperAdmin in the Inbox. | Completing the seeded case with its RCA puts a Suggested signature in a SuperAdmin's Inbox with its backtest; promoting it starts its pilot. |
+| MX-30 | M4 | A completed case keeps a fingerprint; a new anomaly names the past cases it resembles. | A second run of the same scenario names the first case as similar. |
+| MX-31 | M4 | A weekly Capacity review by the Auditor: limits more than a day away, requests far from use. | The job's run on the simulator reports the disk on course to fill in 3 days and the workload whose requests are far from its use. |
+| MX-32 | M1 | The simulator serves a Prometheus from scripted series, with the scenarios of this document. | `221b-sim` answers the four kinds of request on its clock; each scenario has a script and a test that replays it. |
+| MX-33 | M1 | An Observability area, across clusters, placed before AIOps, with the tabs Alerts, Anomalies, Timeline, Signatures and Activity; each person sees in it what they may see elsewhere; it works with no AI provider. | Browser test: the top bar reads Kubernetes, Automation, Observability, AIOps; the area opens with no AI provider; a Viewer sees four tabs and a SuperAdmin five (the tabs of later phases say what they will hold). |
+| MX-34 | M1 | The Alerts tab moves from the Kubernetes area to Observability. The cluster's home page and the drawers keep their alerts, and the addresses of before open the new place. | Browser test: Alerts is under Observability with a cluster filter; `#/alerts` and `#/c/<id>/alerts` open it; the home page and the drawers still show their alerts. |
+| MX-35 | M1 | Every alert raised, of any kind, is kept in a history for a number of days an option sets, 90 as built in. Alerts and Anomalies show what was active as of a chosen moment. | Go test: an alert that appears and clears leaves one row with both times; rows older than the option are swept. Browser test: *As of* a past moment lists what was active then. |
+| MX-36 | M1 | Administration › Observability holds every cluster's metrics source, the channels told of early warnings, the namespaces whose constant metrics are watched and the days of history, and has the place for logs added later. A signature's row says where it is not evaluated, and why. | Browser test: a SuperAdmin edits a source and the steps of its test show; an Admin gets 403; the page lists the monitors that honour labels. |
+| MX-37 | M1 | Administration › Logs moves to Observability as the Activity tab: the audit log and the Toolbox's sessions, for SuperAdmins. The addresses of before open it. | Browser test: both are under Observability › Activity for a SuperAdmin; `#/admin/logs/…` opens it; Administration has no Logs page. |
+
+## Design
+
+Nine screens, drawn on the canvas "221B Observability design" and kept here as they were when the owner asked for the hand-over: each page's HTML in `docs/design/observability/`, with one stylesheet in 221B's tokens, and its render at the size it was drawn. The data in them is made up, around the two examples of this document. The drawers' Metrics sections and the Administration pages for early warnings and history are not drawn yet.
+
+| | |
+|---|---|
+| ![Anomalies](design/observability/Anomalies.png) | ![An early warning](design/observability/EarlyWarning.png) |
+| **Anomalies** (MX-25): one table for every object. An early warning, a trend, a confirmed anomaly, unconfirmed ones, and a firing recorded during a planned restart. No summary tiles | **An early warning**, opened from Anomalies (MX-22): the sentence, the chart with the drop, the outcome watched, the score, who was told, what to check first |
+| ![Alerts, as of a past moment](design/observability/Alerts.png) | ![Timeline](design/observability/Timeline.png) |
+| **Alerts** (MX-34, MX-35): Kubernetes' own alerts across clusters, set to a past moment with *As of* | **Timeline** (MX-16): one workload's day, the chart with the rollout and the warnings marked, and the ordered list |
+| ![Signatures](design/observability/Signatures.png) | ![One signature](design/observability/Signature.png) |
+| **Signatures** (MX-17 to MX-20): each rule with the metric it watches, its state, and how often it has been right | **One signature**: what it watches and means, the four states, the backtest, the score, its firings |
+| ![Activity](design/observability/Activity.png) | ![Administration › Observability](design/observability/AdminObservability.png) |
+| **Activity** (MX-37): the audit log and the Toolbox's sessions, moved from Administration › Logs | **Administration › Observability** (MX-36): every cluster's metrics source |
+| ![Editing a source](design/observability/SourceDialog.png) | |
+| **Editing a source** (MX-02, MX-03): where to read from, the test in steps, and the manifest to apply when the permission is missing | |
 
 ## References
 
