@@ -27,7 +27,7 @@ Phases 1 to 5 never change your workloads. Watson, in Phase 6, is the first part
 
 - Create, upgrade or delete clusters. It works with clusters that already exist.
 - Show Secret values. It shows Secret keys and sizes only, to every user, everywhere.
-- Store metrics or logs long term. It reads them live from the cluster and metrics-server.
+- Store metrics or logs. It reads metrics live from each cluster's own Prometheus and from metrics-server, and logs from the cluster. It keeps a history of its own alerts (Phase 14) and, from Phase 14's M3, a small snapshot of a case's evidence.
 - Run as a hosted multi-tenant service. Each installation runs in the owner's own Kubernetes environment.
 
 ## Architecture
@@ -1555,7 +1555,7 @@ Agreed with the owner on November 18, 2026. The ConfigMaps do not last: each hol
 
 ## Phase 14: Observability (0.15.0)
 
-Asked for on December 4, 2026, and agreed the same day; not built. Phase 14 adds a fourth area, **Observability**, before AIOps: the intelligent processing of what a system emits and what is done to it. 221B reads the metrics a cluster already collects from its Prometheus and does not ingest them; the Alerts tab moves to the area and alerts are kept in a history, so that a past moment can be looked at; a watch with no AI in it, Lestrade, raises early warnings from signatures, rules about a metric that say what they predict and keep score of how often they were right; the Troubleshooter can explain a past window as a timeline; and Administration › Logs moves to the area as Activity, with an Observability page in its place where each cluster's metrics source is defined. Prometheus is not part of 221B's chart: where a cluster has none, 221B installs a preset as a release of its own, on one approval, and Getting started gains a step for it. [observability.md](observability.md) has the approach, the owner's 31 decisions, the requirements MX-01 to MX-40 with the phase each belongs to and how it is proved, and the screens; [metrics-review.md](metrics-review.md) is the review of its first draft; [phase-14-handover.md](phase-14-handover.md) is where the session that builds it starts.
+Asked for on December 4, 2026, and agreed the same day. M1 is built (December 5, 2026) and its full test run is pending; M2 to M4 are not built. Phase 14 adds a fourth area, **Observability**, before AIOps: the intelligent processing of what a system emits and what is done to it. 221B reads the metrics a cluster already collects from its Prometheus and does not ingest them; the Alerts tab moves to the area and alerts are kept in a history, so that a past moment can be looked at; a watch with no AI in it, Lestrade, raises early warnings from signatures, rules about a metric that say what they predict and keep score of how often they were right; the Troubleshooter can explain a past window as a timeline; and Administration › Logs moves to the area as Activity, with an Observability page in its place where each cluster's metrics source is defined. Prometheus is not part of 221B's chart: where a cluster has none, 221B installs a preset as a release of its own, on one approval, and Getting started gains a step for it. [observability.md](observability.md) has the approach, the owner's 31 decisions, the requirements MX-01 to MX-40 with the phase each belongs to and how it is proved, and the screens; [metrics-review.md](metrics-review.md) is the review of its first draft; [phase-14-handover.md](phase-14-handover.md) is where the session that builds it starts.
 
 It is built in four steps, each useful without the next:
 
@@ -1584,4 +1584,4 @@ It is built in four steps, each useful without the next:
 - [ ] **M3. Explain**: the statistics and profiles, the leak and the ceiling, the Timeline, the case's snapshot
 - [ ] **M4. Learn**: signatures suggested from closed cases, similar cases, the Capacity review
 
-This phase changes one line of the Scope above when it is built: the console will keep a history of its alerts and a small snapshot of a case's evidence, and still no metrics or logs.
+This phase changes one line of the Scope above, changed with M1: the console keeps a history of its alerts (and, from M3, a small snapshot of a case's evidence), and still no metrics or logs; it reads metrics from each cluster's own Prometheus.
