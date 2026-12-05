@@ -1208,6 +1208,40 @@ metrics_egress() {
     ! render k8s-console --set clusterName=ci --set 'metrics.egressCIDRs[0]=192.0.2.0/24' --set networkPolicy.enabled=false | has '^kind: NetworkPolicy$'
 }
 
+# Prometheus is not part of the chart (MX-38, decision 29): no render has
+# anything of it. The preset is a values file for the community chart,
+# kept beside it, checked here without a network: the server, node
+# exporter and kube-state-metrics on, Alertmanager and the Pushgateway off,
+# one instance, the long-term-support Prometheus by digest, the values the
+# dialog fills, only kube-state-metrics' labels honoured, and the one Role
+# for the console's account in extraManifests.
+no_prometheus() {
+  ! cat "$WORK"/chart-*.yaml | has -E 'quay.io/prometheus|kube-state-metrics:|node-exporter:|extraManifests|kind: DaemonSet' &&
+    ! grep -rq -i 'prometheus-community' "$CHART"
+}
+preset_values() {
+  python3 - "$ROOT/deploy/prometheus-preset/values.yaml" <<'PY'
+import re, sys, yaml
+v = yaml.safe_load(open(sys.argv[1]))
+s = v["server"]
+assert [v[k]["enabled"] for k in ("alertmanager", "prometheus-pushgateway", "kube-state-metrics", "prometheus-node-exporter")] == [False, False, True, True]
+assert s["replicaCount"] == 1 and s["statefulSet"]["enabled"] is False
+assert re.fullmatch(r"v3\.13\.[0-9]+", s["image"]["tag"]) and re.fullmatch(r"sha256:[0-9a-f]{64}", s["image"]["digest"])
+assert re.fullmatch(r"[0-9]+d", s["retention"]) and s["persistentVolume"]["size"] and s["persistentVolume"]["storageClass"] == ""
+assert s["global"]["scrape_interval"] == "30s"
+jobs = v["scrapeConfigs"]
+honoured = sorted(k for k, j in jobs.items() if j.get("honor_labels") and j.get("enabled", True))
+assert honoured == ["kube-state-metrics"], honoured
+assert all(jobs[k]["honor_labels"] is False for k in ("kubernetes-pods", "kubernetes-pods-slow", "kubernetes-services", "kubernetes-service-endpoints", "kubernetes-service-endpoints-slow"))
+assert v["221b"]["subject"] == {"kind": "ServiceAccount", "name": "", "namespace": ""}
+role, binding = v["extraManifests"]
+flat = " ".join(role.split())
+want = 'resources: ["services/proxy"] resourceNames: ["{{ include "prometheus.server.fullname" . }}:{{ .Values.server.service.servicePort }}"] verbs: ["get"]'
+assert "kind: Role " in flat and want in flat and flat.count("resources:") == 1, role
+assert "kind: RoleBinding" in binding and 'required "221b.subject.name' in binding and "fail" in binding
+PY
+}
+
 check "renders a Deployment, Service, ServiceAccount, ConfigMap, ClusterRole, Role, their bindings, a Lease and a NetworkPolicy" kinds
 check "no Ingress" no_ingress
 check "the Service is a ClusterIP" cluster_ip
@@ -1299,4 +1333,6 @@ check "the agents' proposed changes keep no ConfigMap, neither <release>-proposa
 check "metrics.source grants get on services/proxy for <service>:<port> alone, in its namespace, and tells the console; nothing without it, off, or without rbac.create" metrics_source
 check "a metrics.source that cannot name one Service, and a quoted metrics.enabled, are refused saying which value" metrics_refused
 check "the network policy lets the console reach a direct metrics address only at metrics.egressCIDRs, on metrics.egressPorts, and not with metrics off" metrics_egress
+check "no render has anything of Prometheus; the preset beside the chart is the community chart's values with the one Role (MX-38)" no_prometheus
+check "the preset: server, node exporter and kube-state-metrics on, the rest off, one instance, the LTS Prometheus by digest, kube-state-metrics' labels alone honoured, get on services/proxy by name" preset_values
 exit "$fail"
