@@ -76,11 +76,10 @@ describe('the Observability area (MX-33)', () => {
     expect(asked.at(-1)).toEqual([])
   })
 
-  it('says on Anomalies, Timeline and Signatures what they will hold, with no rows and no AI provider needed', () => {
+  it('says on Anomalies and Timeline what they will hold, with no rows and no AI provider needed', () => {
     for (const [tab, title] of [
       ['anomalies', 'Anomalies'],
       ['timeline', 'Timeline'],
-      ['signatures', 'Signatures'],
     ] as const) {
       show(`#/observability/${tab}`, viewer)
       const page = screen.getByTestId(`observability-${tab}`)
@@ -93,7 +92,7 @@ describe('the Observability area (MX-33)', () => {
       expect(screen.getByTestId('planned-needs').textContent).toContain('A SuperAdmin defines the metrics sources.')
       cleanup()
     }
-    show('#/observability/signatures')
+    show('#/observability/timeline')
     expect(screen.getByTestId('planned-needs').querySelector('a')!.getAttribute('href')).toBe('#/admin/observability')
   })
 
