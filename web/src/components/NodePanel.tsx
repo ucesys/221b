@@ -21,6 +21,7 @@ import { AskSherlock } from './Sherlock'
 import { useWatsonApi } from './Watson'
 import { YamlView } from './YamlView'
 import { Paged } from './Paged'
+import { MetricsTab } from './MetricsTab'
 
 interface Props {
   r: NodeRow
@@ -256,7 +257,7 @@ export function NodePanel(props: Props) {
 function KubeNodePanel({ r, metrics, metricsNote, uptimeNote, now, onClose, onToast }: Props) {
   const closeRef = useRef<HTMLButtonElement>(null)
   const [showSys, setShowSys] = useState(false)
-  const [tab, setTab] = useState<'details' | 'yaml'>('details')
+  const [tab, setTab] = useState<'details' | 'metrics' | 'yaml'>('details')
   const { cluster } = useRoute()
   const [read, setRead] = useState<{ node: string; view: KubeletView } | null>(null)
   const node = r.name
@@ -349,6 +350,9 @@ function KubeNodePanel({ r, metrics, metricsNote, uptimeNote, now, onClose, onTo
               <button className="rk-tab" aria-current={tab === 'details' ? 'page' : undefined} onClick={() => setTab('details')} style={{ height: 30 }} data-dtab="details">
                 Details
               </button>
+              <button className="rk-tab" aria-current={tab === 'metrics' ? 'page' : undefined} onClick={() => setTab('metrics')} style={{ height: 30 }} data-dtab="metrics">
+                Metrics
+              </button>
               <button className="rk-tab" aria-current={tab === 'yaml' ? 'page' : undefined} onClick={() => setTab('yaml')} style={{ height: 30 }} data-dtab="yaml">
                 YAML
               </button>
@@ -360,7 +364,12 @@ function KubeNodePanel({ r, metrics, metricsNote, uptimeNote, now, onClose, onTo
             <YamlView kind="nodes" name={r.name} onToast={onToast} />
           </div>
         )}
-        <div style={{ padding: '16px 20px 28px', display: tab === 'yaml' ? 'none' : 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '20px 28px', alignItems: 'start' }}>
+        {tab === 'metrics' && (
+          <div style={{ padding: '16px 20px 28px' }}>
+            <MetricsTab kind="node" cluster={cluster} name={r.name} address={r.internalIP || undefined} />
+          </div>
+        )}
+        <div style={{ padding: '16px 20px 28px', display: tab !== 'details' ? 'none' : 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '20px 28px', alignItems: 'start' }}>
           <Section title="Status" wide>
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }} data-testid="node-status">
               <span className="rk-pill" data-tone={r.tone} title={localTimes(r.statusTip)} style={{ height: 24, fontSize: 12.5 }}>

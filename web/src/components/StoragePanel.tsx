@@ -17,6 +17,7 @@ import { useWatsonApi } from './Watson'
 import { YamlView } from './YamlView'
 import { Paged } from './Paged'
 import { hiddenText, hides } from '../lib/hidden'
+import { MetricsTab } from './MetricsTab'
 
 export type StorageTarget = { kind: 'claim'; namespace: string; name: string } | { kind: 'volume'; name: string }
 
@@ -231,6 +232,8 @@ export function StoragePanel({ target, clusterId, now, onClose, onToast }: Props
   const volumeYaml = !!p.volume && p.state !== 'pending' && (scope?.volumes ?? true)
   const tabs = [
     { id: 'overview', label: 'Overview' },
+    // A claim's space over time (MX-09); the figure now stays on Overview.
+    ...(isClaim ? [{ id: 'metrics', label: 'Metrics' }] : []),
     ...(isClaim ? [{ id: 'pods', label: 'Pods', count: podsHidden ? undefined : pods.length }] : []),
     { id: 'events', label: 'Events', count: eventsHidden ? undefined : data.events.length },
     ...(isClaim ? [{ id: 'claim-yaml', label: 'Claim YAML' }] : []),
@@ -497,6 +500,7 @@ export function StoragePanel({ target, clusterId, now, onClose, onToast }: Props
           )}
         </div>
       )}
+      {tab === 'metrics' && isClaim && <MetricsTab kind="claim" cluster={clusterId} namespace={ns} name={target.name} />}
       {tab === 'pods' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {pods.length === 0 && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>{podsHidden ? hiddenText('pods') : 'No pod mounts this claim.'}</p>}
