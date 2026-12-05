@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -308,5 +309,36 @@ func TestInstallMonitoringAdoptsTheServer(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if after, _, _ := st.met.Repo().Get(context.Background(), clusters.LocalID); after.Version != before.Version {
 		t.Fatalf("a source there was saved over: %+v", after)
+	}
+}
+
+// The records Install monitoring writes once its card is done (the source
+// saved, then tested) are stamped in UTC, as every other audit record is,
+// whatever the zone of the console's clock: on kind they were the only
+// lines of the audit log with another offset (MX-38).
+func TestInstallMonitoringAuditsInUTC(t *testing.T) {
+	zone := time.FixedZone("UTC-5", -5*60*60)
+	srv, _, _, auditOut, _, _ := multiSetupWith(t, "ops@corp.example", nil, func(o *Options) {
+		o.Now = func() time.Time { return time.Now().In(zone) }
+	})
+	s := srv.Config.Handler.(*Server)
+	by := watson.Who{Name: "Ops Two", Audit: audit.Who{Email: "ops2@corp.example"}}
+	s.monitoringAudit(by, clusters.LocalID, ActionMetricSourceSave, "installed by Install monitoring")
+	var rec struct {
+		Time   string `json:"time"`
+		Action string `json:"action"`
+	}
+	for _, line := range strings.Split(strings.TrimSpace(auditOut.String()), "\n") {
+		if strings.Contains(line, `"`+ActionMetricSourceSave+`"`) {
+			if err := json.Unmarshal([]byte(line), &rec); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if rec.Action != ActionMetricSourceSave {
+		t.Fatalf("no %s record: %s", ActionMetricSourceSave, auditOut.String())
+	}
+	if !strings.HasSuffix(rec.Time, "Z") {
+		t.Fatalf("the record's time is %q, not in UTC", rec.Time)
 	}
 }

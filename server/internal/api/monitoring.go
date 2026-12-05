@@ -582,11 +582,14 @@ func whoName(w watson.Who) string {
 	return "Install monitoring"
 }
 
+// monitoringAudit records what was done when an install card ended, in
+// the name of whoever approved it.
+// The log stamps the time, in UTC, as it does every other record.
 func (s *Server) monitoringAudit(by watson.Who, cluster, action, detail string) {
 	if s.opts.Audit == nil {
 		return
 	}
-	s.opts.Audit.Record(audit.Event{Time: s.opts.Now(), Action: action, Who: by.Audit, From: by.From, Cluster: cluster, Target: cluster, Detail: detail, Outcome: audit.OutcomeOK})
+	s.opts.Audit.Record(audit.Event{Action: action, Who: by.Audit, From: by.From, Cluster: cluster, Target: cluster, Detail: detail, Outcome: audit.OutcomeOK})
 }
 
 // --- end of Install monitoring.
