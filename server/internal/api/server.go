@@ -165,7 +165,12 @@ type Options struct {
 	// resolves every connection, the local one included.
 	Store    Store
 	Clusters Clusters
-	Auth     Auth
+	// AlertHistory is the history of alerts (MX-35), which the alerts'
+	// API answers from As of a moment; nil keeps none, and such a
+	// question is refused. AlertHistoryDays says how many days it keeps.
+	AlertHistory     AlertHistory
+	AlertHistoryDays func(ctx context.Context) (int, error)
+	Auth             Auth
 	// Audit records the settings changes; nil records nothing.
 	Audit *audit.Log
 	// SSH is the SSH tools' authority and pairings (Phase 11); nil leaves
@@ -497,6 +502,10 @@ func New(o Options) *Server {
 	s.data("nodes/{name}", "node", s.node)
 	s.data("nodes/{name}/kubelet", "node-kubelet", s.nodeKubelet)
 	s.data("events", "events", s.events)
+	// The alerts of a cluster, now or As of a moment, and of every cluster
+	// the person may see (MX-35).
+	s.data("alerts", "alerts", s.getAlerts)
+	s.handle("GET /api/v1/observability/alerts", "alerts-all", s.getAllAlerts)
 	if o.Cluster != nil || o.Clusters != nil {
 		s.data("pods/{namespace}/{name}", "pod", s.pod)
 		s.data("pods/{namespace}/{name}/log", "pod-log", s.podLog)
