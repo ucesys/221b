@@ -323,12 +323,16 @@ func (tb *Toolbox) queryMetrics(ctx context.Context, in map[string]any) sherlock
 	instant := flag(in, "instant")
 	out := map[string]any{"query": query, "window": w}
 	var res metrics.Result
+	// ran keeps the query as the client sent it, narrowed to the asker:
+	// the chart of the answer reads it again as each reader.
+	ran := &ranQuery{Scoper: m.Scoper}
+	var step time.Duration
 	if instant {
 		res, err = m.Client.Query(ctx, m.Scoper, query, w.End)
 	} else {
-		step := max(m.Scrape, w.End.Sub(w.Start)/rangePoints, time.Second).Round(time.Second)
+		step = max(m.Scrape, w.End.Sub(w.Start)/rangePoints, time.Second).Round(time.Second)
 		out["step"] = durationText(step)
-		res, err = m.Client.QueryRange(ctx, m.Scoper, query, metrics.Range{Start: w.Start, End: w.End, Step: step})
+		res, err = m.Client.QueryRange(ctx, ran, query, metrics.Range{Start: w.Start, End: w.End, Step: step})
 	}
 	if err != nil {
 		return metricFailure(err)
@@ -343,6 +347,7 @@ func (tb *Toolbox) queryMetrics(ctx context.Context, in map[string]any) sherlock
 	if m.Retention > 0 && w.Start.Before(m.Now().Add(-m.Retention)) {
 		out["reach"] = fmt.Sprintf("The store keeps about %s of data: the window starts before that, so its start may be empty.", durationText(m.Retention))
 	}
+	drawn := false
 	switch {
 	case res.Scalar != nil:
 		out["value"] = pointView(*res.Scalar)
@@ -359,9 +364,208 @@ func (tb *Toolbox) queryMetrics(ctx context.Context, in map[string]any) sherlock
 			out["note"] = "No series matched in this window: nothing by that name or those labels, nothing the person asking may see, or nothing kept so far back."
 		}
 		out["series"] = series
+		drawn = !instant && len(series) > 0
 	}
 	b, _ := json.Marshal(out)
-	return sherlock.ToolResult{Text: string(scrub.JSON(b))}
+	result := sherlock.ToolResult{Text: string(scrub.JSON(b))}
+	if drawn {
+		result.Chart = chartOf(query, ran.query, w, step)
+	}
+	return result
+}
+
+// ranQuery is a Scoper that keeps what it narrowed a query to.
+type ranQuery struct {
+	metrics.Scoper
+	query string
+}
+
+func (r *ranQuery) Scope(ctx context.Context, query string) (string, error) {
+	if r.Scoper == nil {
+		return "", metrics.ErrNoScoper
+	}
+	out, err := r.Scoper.Scope(ctx, query)
+	if err == nil {
+		r.query = out
+	}
+	return out, err
+}
+
+// maxChartTitle bounds a chart's title.
+const maxChartTitle = 100
+
+// chartOf is the chart of a query_metrics call over a window, which the
+// answer it runs in draws under its text (Phase 14): the query as it was
+// asked and as it ran, narrowed to the asker, the window and step, and a
+// title in the tool's own words: the metric, and the object or namespace
+// the query names. None for a query that carries anything a scrub would mask: a
+// chart's query is shown to everyone who reads the answer.
+func chartOf(query, ran string, w window, step time.Duration) *sherlock.ChartRef {
+	if ran == "" || scrub.Text(query) != query {
+		return nil
+	}
+	expr, err := parser.NewParser(parser.Options{}).ParseExpr(query)
+	if err != nil {
+		return nil
+	}
+	var names []string
+	equal := map[string]map[string]bool{}
+	for _, sel := range parser.ExtractSelectors(expr) {
+		for _, m := range sel {
+			if m == nil || m.Type != labels.MatchEqual || m.Value == "" {
+				continue
+			}
+			if m.Name == labels.MetricName {
+				if !slices.Contains(names, m.Value) {
+					names = append(names, m.Value)
+				}
+				continue
+			}
+			if equal[m.Name] == nil {
+				equal[m.Name] = map[string]bool{}
+			}
+			equal[m.Name][m.Value] = true
+		}
+	}
+	// one is the value a label is required to equal, when the query names
+	// exactly one.
+	one := func(label string) string {
+		if len(equal[label]) != 1 {
+			return ""
+		}
+		for v := range equal[label] {
+			return v
+		}
+		return ""
+	}
+	obj := chartObject(one)
+	title := "The query"
+	switch len(names) {
+	case 0:
+	case 1:
+		title = names[0]
+	case 2:
+		title = names[0] + " and " + names[1]
+	default:
+		title = fmt.Sprintf("%s and %d more", names[0], len(names)-1)
+	}
+	about := ""
+	switch {
+	case obj != nil && obj.Namespace != "":
+		about = objectWord(obj.Kind) + " " + obj.Namespace + "/" + obj.Name
+	case obj != nil:
+		about = objectWord(obj.Kind) + " " + obj.Name
+	case one(promscope.NamespaceLabel) != "":
+		about = "namespace " + one(promscope.NamespaceLabel)
+	}
+	title, about = clipTitle(title), clipTitle(about)
+	return &sherlock.ChartRef{Title: title, About: about, Query: query, Run: ran, Start: w.Start.UTC(), End: w.End.UTC(), StepSeconds: int(step / time.Second), Unit: chartUnit(expr, names), Object: obj}
+}
+
+// clipTitle cuts a title's words to maxChartTitle bytes, on a
+// character's boundary.
+func clipTitle(t string) string {
+	if len(t) <= maxChartTitle {
+		return t
+	}
+	return strings.ToValidUTF8(t[:maxChartTitle-len("…")], "") + "…"
+}
+
+// chartObject is the one object a query names by its labels: a pod, a
+// claim or a workload (kube-state-metrics' labels) in a namespace, or a
+// node.
+func chartObject(one func(string) string) *sherlock.Ref {
+	ns := one(promscope.NamespaceLabel)
+	if ns != "" {
+		for _, k := range []struct{ label, kind string }{{"pod", "Pod"}, {"persistentvolumeclaim", "PersistentVolumeClaim"}, {"deployment", "Deployment"}, {"statefulset", "StatefulSet"}, {"daemonset", "DaemonSet"}} {
+			if name := one(k.label); name != "" {
+				return &sherlock.Ref{Kind: k.kind, Namespace: ns, Name: name}
+			}
+		}
+	}
+	if node := one("node"); node != "" {
+		return &sherlock.Ref{Kind: "Node", Name: node}
+	}
+	return nil
+}
+
+func objectWord(kind string) string {
+	if kind == "PersistentVolumeClaim" {
+		return "claim"
+	}
+	return strings.ToLower(kind)
+}
+
+// chartUnit is what a query's values are, read from its metrics' names as
+// the drawers' application charts read them: a counter's rate of seconds
+// is vCPU, of bytes a throughput, of anything else events a second; a
+// quantile of a histogram of seconds or bytes is seconds or bytes; a
+// gauge of bytes, seconds or a ratio is that. "" when it cannot be told:
+// no name, names that disagree, a division of one series by another, or
+// a count.
+func chartUnit(expr parser.Expr, names []string) string {
+	if len(names) == 0 {
+		return ""
+	}
+	top := expr
+	for {
+		p, ok := top.(*parser.ParenExpr)
+		if !ok {
+			break
+		}
+		top = p.Expr
+	}
+	switch e := top.(type) {
+	case *parser.BinaryExpr:
+		if e.Op == parser.DIV {
+			if _, ok := e.RHS.(*parser.NumberLiteral); !ok {
+				return ""
+			}
+		}
+	case *parser.AggregateExpr:
+		if e.Op == parser.COUNT || e.Op == parser.COUNT_VALUES {
+			return ""
+		}
+	}
+	fns := map[string]bool{}
+	parser.Inspect(expr, func(n parser.Node, _ []parser.Node) error {
+		if c, ok := n.(*parser.Call); ok {
+			fns[c.Func.Name] = true
+		}
+		return nil
+	})
+	unit := ""
+	for i, n := range names {
+		var u string
+		switch {
+		case fns["histogram_quantile"]:
+			n = strings.TrimSuffix(n, "_bucket")
+			u = suffixUnit(n, map[string]string{"_seconds": metrics.UnitSeconds, "_bytes": metrics.UnitBytes})
+		case fns["rate"] || fns["irate"]:
+			u = suffixUnit(n, map[string]string{"_seconds_total": metrics.UnitVCPU, "_bytes_total": metrics.UnitBytesPerSec})
+			if u == "" {
+				u = metrics.UnitPerSec
+			}
+		case fns["increase"]:
+			u = suffixUnit(n, map[string]string{"_seconds_total": metrics.UnitSeconds, "_bytes_total": metrics.UnitBytes})
+		default:
+			u = suffixUnit(n, map[string]string{"_bytes": metrics.UnitBytes, "_seconds": metrics.UnitSeconds, "_ratio": metrics.UnitRatio})
+		}
+		if i > 0 && u != unit {
+			return ""
+		}
+		unit = u
+	}
+	return unit
+}
+
+func suffixUnit(name string, by map[string]string) string {
+	for suffix, unit := range by {
+		if strings.HasSuffix(name, suffix) {
+			return unit
+		}
+	}
+	return ""
 }
 
 // seriesSummary is one series of query_metrics' answer.
