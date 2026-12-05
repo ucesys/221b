@@ -236,6 +236,9 @@ type consoleOptions struct {
 	// wait shortens the two minutes a start waits for its database.
 	wait time.Duration
 	args []string
+	// alertEvery shortens the 30 seconds between the looks of the history
+	// of alerts.
+	alertEvery time.Duration
 }
 
 // localUsers writes the chart's local accounts: one SuperAdmin. Her
@@ -289,7 +292,7 @@ func (c *simCluster) start(t *testing.T, o consoleOptions) *console {
 	serving := make(chan struct{})
 	go func() {
 		con.done <- serve(ctx, args, &hooks{logs: con.logs, audit: con.audit,
-			wiring: func(w *wiring) { w.databaseWait = o.wait },
+			wiring: func(w *wiring) { w.databaseWait, w.alertHistoryEvery = o.wait, o.alertEvery },
 			serving: func(w *wiring, addr string) {
 				con.w, con.url = w, "http://"+addr
 				close(serving)

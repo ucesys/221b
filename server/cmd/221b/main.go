@@ -21,6 +21,7 @@ import (
 	"k8s.io/klog/v2"
 
 	"github.com/ucesys/221b/server/internal/access"
+	"github.com/ucesys/221b/server/internal/alerthistory"
 	"github.com/ucesys/221b/server/internal/api"
 	"github.com/ucesys/221b/server/internal/apps"
 	"github.com/ucesys/221b/server/internal/audit"
@@ -157,6 +158,13 @@ type wiring struct {
 	// sessionRecords are the ended sessions' records, which the backup
 	// reads and merges into.
 	sessionRecords sessions.Archive
+
+	// The history of alerts (alerthistory.go, MX-35) and its days.
+	alertHistory     *alerthistory.PG
+	alertHistoryDays func(ctx context.Context) (int, error)
+	// alertHistoryEvery is how often the recorder looks; 0 is its 30 s (a
+	// test sets it).
+	alertHistoryEvery time.Duration
 
 	// The jobs, the cases, Mycroft's knowledge and the proposed changes.
 	jobsW            *jobsWiring
@@ -336,6 +344,7 @@ func serve(parent context.Context, args []string, h *hooks) error {
 	if err := w.wireJobs(ctx); err != nil {
 		return err
 	}
+	w.wireAlertHistory()
 	if err := w.wireIssues(ctx); err != nil {
 		return err
 	}
@@ -364,6 +373,8 @@ func serve(parent context.Context, args []string, h *hooks) error {
 	// leader.
 	w.jobsW.svc.SetAgents(agentRunner{ai: w.aiSvc.Service, engine: w.sherlockSvc, handler: w.handler, auth: w.authSvc})
 	go w.jobsW.svc.Run(ctx)
+	// The history of alerts is kept whether or not an alert job is on.
+	w.startAlertHistory(ctx)
 	// The deployed roles are compared with the shipped ones every five
 	// minutes, for the Permissions page, the audit log and rbac.enforce;
 	// on the leader only, and at once when a replica becomes it.

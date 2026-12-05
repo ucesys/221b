@@ -79,6 +79,8 @@ func (w *wiring) wireAPI() error {
 		Options:                 w.options(),
 		GeneralOptions:          w.generalOptions,
 		Clusters:                w.manager,
+		AlertHistory:            w.alertHistoryAPI(), // the history of alerts (MX-35)
+		AlertHistoryDays:        w.alertHistoryDays,
 		Auth:                    w.authSvc,
 		Audit:                   w.auditLog,
 		Access:                  w.people,
