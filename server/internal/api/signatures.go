@@ -80,31 +80,38 @@ type signatureRow struct {
 }
 
 type signatureVersion struct {
-	ID               string               `json:"versionId"`
-	Number           int                  `json:"number"`
-	Form             string               `json:"form,omitempty"`
-	Title            string               `json:"title"`
-	AppliesKind      string               `json:"appliesKind,omitempty"`
-	AppliesNamespace string               `json:"appliesNamespace,omitempty"`
-	AppliesSelector  string               `json:"appliesSelector,omitempty"`
-	Detector         string               `json:"detector"`
-	Metric           string               `json:"metric,omitempty"`
-	Condition        string               `json:"condition,omitempty"`
-	Fires            string               `json:"fires"`
-	DuringChange     string               `json:"duringChange"`
-	HoldSeconds      int64                `json:"holdSeconds"`
-	Predicts         string               `json:"predicts"`
-	Outcomes         []signatures.Outcome `json:"outcomes"`
-	WithinSeconds    int64                `json:"withinSeconds"`
-	Likelihood       *int                 `json:"likelihood"`
-	LeadTime         string               `json:"leadTime,omitempty"`
-	Severity         string               `json:"severity"`
-	Channels         []signatureChannel   `json:"channels"`
-	Checks           []string             `json:"checks"`
-	KnownIssue       string               `json:"knownIssue,omitempty"`
-	Counts           signatureCounts      `json:"counts"`
-	CreatedAt        time.Time            `json:"createdAt"`
-	CreatedBy        string               `json:"createdBy,omitempty"`
+	ID               string             `json:"versionId"`
+	Number           int                `json:"number"`
+	Form             string             `json:"form,omitempty"`
+	Title            string             `json:"title"`
+	AppliesKind      string             `json:"appliesKind,omitempty"`
+	AppliesNamespace string             `json:"appliesNamespace,omitempty"`
+	AppliesSelector  string             `json:"appliesSelector,omitempty"`
+	Detector         string             `json:"detector"`
+	Metric           string             `json:"metric,omitempty"`
+	Condition        string             `json:"condition,omitempty"`
+	Fires            string             `json:"fires"`
+	DuringChange     string             `json:"duringChange"`
+	HoldSeconds      int64              `json:"holdSeconds"`
+	Predicts         string             `json:"predicts"`
+	Outcomes         []signatureOutcome `json:"outcomes"`
+	WithinSeconds    int64              `json:"withinSeconds"`
+	Likelihood       *int               `json:"likelihood"`
+	LeadTime         string             `json:"leadTime,omitempty"`
+	Severity         string             `json:"severity"`
+	Channels         []signatureChannel `json:"channels"`
+	Checks           []string           `json:"checks"`
+	KnownIssue       string             `json:"knownIssue,omitempty"`
+	Counts           signatureCounts    `json:"counts"`
+	CreatedAt        time.Time          `json:"createdAt"`
+	CreatedBy        string             `json:"createdBy,omitempty"`
+}
+
+// signatureOutcome is an outcome a version predicts: of the list, or a
+// query with its condition.
+type signatureOutcome struct {
+	Kind  string `json:"kind"`
+	Query string `json:"query,omitempty"`
 }
 
 type signatureCounts struct {
@@ -225,15 +232,15 @@ const firingsShown = 200
 func signatureVersionOf(v signatures.Version, channels map[string]signatures.Channel, withForm bool) signatureVersion {
 	out := signatureVersion{ID: v.ID, Number: v.Number, Title: v.Title, AppliesKind: v.AppliesKind, AppliesNamespace: v.AppliesNamespace, AppliesSelector: v.AppliesSelector,
 		Detector: v.Detector, Metric: v.Metric, Condition: v.Condition, Fires: v.Fires, DuringChange: v.DuringChange, HoldSeconds: int64(v.Hold / time.Second),
-		Predicts: v.Predicts, Outcomes: v.Outcomes, WithinSeconds: int64(v.Within / time.Second), Likelihood: v.Likelihood, LeadTime: v.LeadTime, Severity: v.Severity,
+		Predicts: v.Predicts, Outcomes: []signatureOutcome{}, WithinSeconds: int64(v.Within / time.Second), Likelihood: v.Likelihood, LeadTime: v.LeadTime, Severity: v.Severity,
 		Channels: []signatureChannel{}, Checks: v.Checks, KnownIssue: v.KnownIssue,
 		Counts:    signatureCounts{Followed: v.Counts.Followed, Prevented: v.Counts.Prevented, NotFollowed: v.Counts.NotFollowed, DuringChange: v.Counts.DuringChange},
 		CreatedAt: v.CreatedAt, CreatedBy: v.CreatedBy}
 	if withForm {
 		out.Form = v.Form
 	}
-	if out.Outcomes == nil {
-		out.Outcomes = []signatures.Outcome{}
+	for _, o := range v.Outcomes {
+		out.Outcomes = append(out.Outcomes, signatureOutcome(o))
 	}
 	if out.Checks == nil {
 		out.Checks = []string{}

@@ -60,7 +60,7 @@ func signatureService(reach signatures.ReachFunc) (*signatures.Service, *signatu
 			return firetest.Result{Fired: 6, DuringChange: 1, Followed: 4, MedianLead: 11 * time.Minute}, nil
 		},
 		Bind:     func(*metrics.Client, metrics.Scoper) firetest.Querier { return apiSigQuerier{} },
-		Outcomes: apiSigOutcomes{},
+		Outcomes: func(firetest.Querier, time.Duration) firetest.Outcomes { return apiSigOutcomes{} },
 		Reach:    reach,
 	}), st
 }

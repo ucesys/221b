@@ -17,9 +17,12 @@ import (
 func (w *wiring) wireSignatures(ctx context.Context) {
 	w.signatures = signatures.New(signatures.Options{
 		Store: signatures.NewPG(w.database),
-		// join: B provides this: firetest.Backtest, firetest.Bind and
-		// firetest's outcomes. Until then a backtest answers that it
-		// cannot be run on this console yet.
+		// join: B provides this. At the join these are
+		//   Backtest: firetest.Backtest,
+		//   Bind:     firetest.Bind,
+		//   Outcomes: func(q firetest.Querier, scrape time.Duration) firetest.Outcomes { return firetest.StoreOutcomes(q, scrape) },
+		// Until then a backtest answers that it cannot be run on this
+		// console yet.
 		Backtest: nil,
 		Bind:     nil,
 		Outcomes: nil,

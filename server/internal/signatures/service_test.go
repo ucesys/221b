@@ -231,6 +231,12 @@ func TestABacktestKeepsItsFourNumbers(t *testing.T) {
 		return Reach{}, errors.New("the cluster has no metrics source")
 	}
 	bind := func(*metrics.Client, metrics.Scoper) firetest.Querier { return nopQuerier{} }
+	outcomes := func(q firetest.Querier, scrape time.Duration) firetest.Outcomes {
+		if _, ok := q.(nopQuerier); !ok || scrape != 30*time.Second {
+			return nil
+		}
+		return noOutcomes{}
+	}
 	now := t0
 	var mu sync.Mutex
 	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
@@ -240,7 +246,7 @@ func TestABacktestKeepsItsFourNumbers(t *testing.T) {
 	if New(Options{Store: st, Backtest: fake.run, Bind: bind, Reach: reach}).CanBacktest() {
 		t.Error("a backtest with no outcomes")
 	}
-	svc := New(Options{Store: st, Now: clock, Backtest: fake.run, Bind: bind, Outcomes: noOutcomes{}, BacktestTimeout: time.Minute})
+	svc := New(Options{Store: st, Now: clock, Backtest: fake.run, Bind: bind, Outcomes: outcomes, BacktestTimeout: time.Minute})
 	if svc.CanBacktest() {
 		t.Error("a backtest with nothing to reach the store")
 	}

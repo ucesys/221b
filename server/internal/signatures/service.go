@@ -57,12 +57,13 @@ type Options struct {
 	Now func() time.Time
 	// Backtest replays a version over a store's history, Bind makes the
 	// Querier it asks through of a client and a scoper, and Outcomes look
-	// for what a version predicts: firetest's Backtest, Bind and outcomes
-	// (part B). Reach gives a cluster's store; the API sets it when it is
-	// nil (SetReach). With any of them nil no backtest can be started.
+	// for what a version predicts in the store that Querier asks:
+	// firetest's Backtest, Bind and StoreOutcomes (part B). Reach gives a
+	// cluster's store; the API sets it when it is nil (SetReach). With
+	// any of them nil no backtest can be started.
 	Backtest firetest.BacktestFunc
 	Bind     func(c *metrics.Client, s metrics.Scoper) firetest.Querier
-	Outcomes firetest.Outcomes
+	Outcomes func(q firetest.Querier, scrape time.Duration) firetest.Outcomes
 	Reach    ReachFunc
 	// BacktestTimeout bounds a backtest; 0 is DefaultBacktestTimeout.
 	BacktestTimeout time.Duration
@@ -332,7 +333,8 @@ func (s *Service) StartBacktest(ctx context.Context, id, cluster, by string) (Ba
 func (s *Service) runBacktest(ctx context.Context, b Backtest, v Version, rp Reach) {
 	ctx, cancel := context.WithTimeout(ctx, s.o.BacktestTimeout)
 	defer cancel()
-	res, err := s.o.Backtest(ctx, s.o.Bind(rp.Client, rp.Scoper), v.Spec(), s.o.Outcomes, v.Within, b.From, b.To, rp.Scrape)
+	q := s.o.Bind(rp.Client, rp.Scoper)
+	res, err := s.o.Backtest(ctx, q, v.Spec(), s.o.Outcomes(q, rp.Scrape), v.Within, b.From, b.To, rp.Scrape)
 	end := s.Now()
 	b.EndedAt = &end
 	switch {
