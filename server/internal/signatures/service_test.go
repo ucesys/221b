@@ -114,19 +114,24 @@ func TestCreateAndSaveFromTheForm(t *testing.T) {
 	withChannels(t, st)
 	svc := New(Options{Store: st, Now: func() time.Time { return t0 }})
 	var fe *FormError
-	if _, err := svc.Create(ctx, without("within"), "ada"); !errors.As(err, &fe) || len(fe.Fields) != 1 || fe.Fields[0].Field != "within" {
+	if _, err := svc.Create(ctx, "", without("within"), "ada"); !errors.As(err, &fe) || len(fe.Fields) != 1 || fe.Fields[0].Field != "within" {
 		t.Errorf("a field missing: %v", err)
 	}
-	if _, err := svc.Create(ctx, strings.Replace(designForm, "notify: early-warnings ", "notify: nowhere ", 1), "ada"); !errors.As(err, &fe) || fe.Fields[0].Field != "notify" || fe.Fields[0].Line != 15 {
+	if _, err := svc.Create(ctx, "", strings.Replace(designForm, "notify: early-warnings ", "notify: nowhere ", 1), "ada"); !errors.As(err, &fe) || fe.Fields[0].Field != "notify" || fe.Fields[0].Line != 15 {
 		t.Errorf("an unknown channel: %v", err)
+	}
+	// Channel names are not unique: a name two channels have is refused,
+	// named, on notify's line.
+	if _, err := svc.Create(ctx, "", strings.Replace(designForm, "notify: early-warnings ", "notify: twin ", 1), "ada"); !errors.As(err, &fe) || fe.Fields[0].Field != "notify" || fe.Fields[0].Line != 15 || !strings.Contains(fe.Fields[0].Message, `2 notification channels are called "twin"`) {
+		t.Errorf("a name two channels have: %v", err)
 	}
 	if v, errs := Parse(BuiltinTargetForm); len(errs) > 0 || v.Detector != firetest.DetectorTargetNotScraped || v.Metric != "" || v.Origin != OriginBuiltin || v.Hold != 30*time.Minute {
 		t.Errorf("the built-in form: %+v %+v", v, errs)
 	}
-	if _, err := svc.Create(ctx, BuiltinTargetForm, "ada"); !errors.As(err, &fe) || fe.Fields[0].Field != "source" {
+	if _, err := svc.Create(ctx, "", BuiltinTargetForm, "ada"); !errors.As(err, &fe) || fe.Fields[0].Field != "source" {
 		t.Errorf("a built-in one by a person: %v", err)
 	}
-	e, err := svc.Create(ctx, strings.Replace(designForm, "source: operator ", "source: mined from C-41 ", 1), "ada")
+	e, err := svc.Create(ctx, "", strings.Replace(designForm, "source: operator ", "source: mined from C-41 ", 1), "ada")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +139,7 @@ func TestCreateAndSaveFromTheForm(t *testing.T) {
 		t.Errorf("made: %+v", e)
 	}
 	var taken *CheckTakenError
-	if _, err := svc.Create(ctx, designForm, "ada"); !errors.As(err, &taken) {
+	if _, err := svc.Create(ctx, "", designForm, "ada"); !errors.As(err, &taken) {
 		t.Errorf("made twice: %v", err)
 	}
 	if _, err := svc.Save(ctx, e.Signature.ID, strings.Replace(designForm, "id: engine.fabric-drop", "id: engine.other", 1), "abe"); !errors.As(err, &fe) || fe.Fields[0].Field != "id" || fe.Fields[0].Line != 1 {
@@ -252,7 +257,7 @@ func TestABacktestKeepsItsFourNumbers(t *testing.T) {
 	}
 	svc.SetReach(reach)
 	svc.SetReach(func(context.Context, string) (Reach, error) { return Reach{}, errors.New("set twice") })
-	e, err := svc.Create(ctx, strings.Replace(designForm, "notify: early-warnings ", "", 1), "ada")
+	e, err := svc.Create(ctx, "", strings.Replace(designForm, "notify: early-warnings ", "", 1), "ada")
 	if err != nil {
 		t.Fatal(err)
 	}

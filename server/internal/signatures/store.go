@@ -221,6 +221,19 @@ func (e *UnknownChannelError) Error() string {
 	return fmt.Sprintf("no notification channel is called %s (Settings › Notifications)", strings.Join(quoted(e.Names), " or "))
 }
 
+// AmbiguousChannelError is a name a version names that more than one
+// notification channel has: channel names are not unique in Settings ›
+// Notifications, so such a name is refused rather than guessed.
+type AmbiguousChannelError struct {
+	Name string
+	// IDs are the channels that have it.
+	IDs []string
+}
+
+func (e *AmbiguousChannelError) Error() string {
+	return fmt.Sprintf("%d notification channels are called %q: name it by its id (%s)", len(e.IDs), e.Name, strings.Join(e.IDs, ", "))
+}
+
 func quoted(names []string) []string {
 	out := make([]string, len(names))
 	for i, n := range names {
@@ -249,7 +262,7 @@ func resolveChannels(all []Channel, names []string) ([]string, error) {
 				}
 			}
 			if len(match) > 1 {
-				return nil, fmt.Errorf("%d notification channels are called %q: name it by its id", len(match), n)
+				return nil, &AmbiguousChannelError{Name: n, IDs: match}
 			}
 			if len(match) == 1 {
 				id = match[0]

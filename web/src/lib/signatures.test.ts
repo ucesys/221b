@@ -54,6 +54,7 @@ describe('the words of a signature', () => {
   it('says whom it tells, and when nobody (decision 3)', () => {
     expect(tellsWords({ named: true, told: [{ id: 'c', name: '#ops-early-warnings', kind: 'slack', earlyWarnings: true }], nobody: false })).toBe('Slack #ops-early-warnings')
     expect(tellsWords({ named: false, told: [], nobody: true })).toContain('no channel is switched on for early warnings')
+    expect(tellsWords({ named: false, told: [{ id: 'c', name: 'ops', kind: 'teams', earlyWarnings: true }], nobody: false })).toBe('It names no channel: every channel switched on for early warnings, Teams ops')
     expect(tellsWords({ named: true, told: [], nobody: true })).toContain('none of the channels it names')
   })
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -128,7 +127,8 @@ func TestCreateAndVersions(t *testing.T) {
 				t.Errorf("an unknown channel: %v", err)
 			}
 			v.Channels = []string{"twin"}
-			if _, err := st.Create(ctx, other, v); err == nil || !strings.Contains(err.Error(), "2 notification channels are called") {
+			var ambiguous *AmbiguousChannelError
+			if _, err := st.Create(ctx, other, v); !errors.As(err, &ambiguous) || ambiguous.Name != "twin" || len(ambiguous.IDs) != 2 {
 				t.Errorf("a name two channels have: %v", err)
 			}
 			if list, err := st.List(ctx); err != nil || len(list) != 1 {

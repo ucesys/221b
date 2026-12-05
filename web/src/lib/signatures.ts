@@ -287,7 +287,8 @@ export function scoreParts(row: Pick<SignatureRow, 'version' | 'estimate' | 'med
 export function tellsWords(t: SignatureRow['tells']): string {
   if (t.nobody)
     return t.named ? 'Nobody: none of the channels it names is switched on for early warnings. Its warnings are listed under Anomalies.' : 'Nobody: no channel is switched on for early warnings. Its warnings are listed under Anomalies.'
-  return t.told.map((c) => `${KIND_LABEL[c.kind] ?? c.kind} ${c.name}`).join(', ')
+  const told = t.told.map((c) => `${KIND_LABEL[c.kind] ?? c.kind} ${c.name}`).join(', ')
+  return t.named ? told : `It names no channel: every channel switched on for early warnings, ${told}`
 }
 
 const KIND_LABEL: Record<string, string> = { slack: 'Slack', teams: 'Teams', webhook: 'Webhook' }

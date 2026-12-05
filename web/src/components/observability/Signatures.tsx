@@ -208,9 +208,14 @@ function SignatureLine({ s, now, names, selected, onOpen }: { s: SignatureRow; n
             not evaluated on {n.name || names.get(n.cluster) || n.cluster}: {n.reason || n.state}
           </div>
         ))}
-        {s.tells.nobody && (s.state === 'live' || s.state === 'pilot') && (
+        {!s.tells.named && (
+          <div style={dim} data-testid="signature-names-no-channel">
+            names no channel
+          </div>
+        )}
+        {s.tells.nobody && (
           <div style={dim} data-testid="signature-tells-nobody">
-            tells nobody: no channel for early warnings
+            told to nobody: no channel for early warnings
           </div>
         )}
       </td>

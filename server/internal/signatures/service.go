@@ -163,14 +163,19 @@ func channelError(form string, err error) error {
 	if errors.As(err, &uc) {
 		return &FormError{Fields: []FieldError{{Field: "notify", Line: FieldLine(form, "notify"), Message: uc.Error()}}}
 	}
-	if err != nil && strings.Contains(err.Error(), "notification channels are called") {
-		return &FormError{Fields: []FieldError{{Field: "notify", Line: FieldLine(form, "notify"), Message: err.Error()}}}
+	var ac *AmbiguousChannelError
+	if errors.As(err, &ac) {
+		return &FormError{Fields: []FieldError{{Field: "notify", Line: FieldLine(form, "notify"), Message: ac.Error()}}}
 	}
 	return err
 }
 
-// Create makes a signature, in Draft, from its form, written by by.
-func (s *Service) Create(ctx context.Context, form, by string) (Entry, error) {
+// Create makes a signature, in Draft, from its form, written by by; id is
+// its key when the caller chose one (a UUID), "" for a new one.
+func (s *Service) Create(ctx context.Context, id, form, by string) (Entry, error) {
+	if id != "" && !validID(id) {
+		return Entry{}, ErrNotFound
+	}
 	v, errs := Parse(form)
 	if v.Origin == OriginBuiltin {
 		errs = append(errs, FieldError{Field: "source", Line: FieldLine(form, "source"), Message: "only the console ships built-in signatures: give operator, pack, or the case it was mined from"})
@@ -180,7 +185,7 @@ func (s *Service) Create(ctx context.Context, form, by string) (Entry, error) {
 	}
 	now := s.Now()
 	v.CreatedAt, v.CreatedBy = now, by
-	sig := Signature{Check: v.Check, State: StateDraft, Origin: v.Origin, OriginCase: v.OriginCase, StateChangedAt: now, StateChangedBy: by, CreatedAt: now, CreatedBy: by}
+	sig := Signature{ID: id, Check: v.Check, State: StateDraft, Origin: v.Origin, OriginCase: v.OriginCase, StateChangedAt: now, StateChangedBy: by, CreatedAt: now, CreatedBy: by}
 	e, err := s.o.Store.Create(ctx, sig, v)
 	return e, channelError(form, err)
 }

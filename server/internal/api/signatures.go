@@ -36,7 +36,7 @@ func (s *Server) signaturesRoutes() {
 	s.opts.Signatures.SetReach(s.signatureReach)
 	s.handle("GET /api/v1/observability/signatures", "signatures", s.getSignatures)
 	s.handle("GET /api/v1/observability/signatures/{signatureId}", "signature", s.getSignature)
-	// signatureId "new" makes one.
+	// signatureId "new" makes one, and so does a key (a UUID) nobody has.
 	s.handle("PUT /api/v1/observability/signatures/{signatureId}", "signature-save", s.putSignature)
 	s.handle("POST /api/v1/observability/signatures/{signatureId}/state", "signature-state", s.postSignatureState)
 	s.handle("POST /api/v1/observability/signatures/{signatureId}/backtests", "signature-backtest", s.postSignatureBacktest)
@@ -434,9 +434,14 @@ func (s *Server) putSignature(w http.ResponseWriter, r *http.Request) {
 	var err error
 	made := id == "new"
 	if made {
-		e, err = svc.Create(r.Context(), in.Form, by)
+		e, err = svc.Create(r.Context(), "", in.Form, by)
 	} else {
 		e, err = svc.Save(r.Context(), id, in.Form, by)
+		if errors.Is(err, signatures.ErrNotFound) {
+			// A key nobody has: the signature is made with it.
+			made = true
+			e, err = svc.Create(r.Context(), id, in.Form, by)
+		}
 	}
 	var fe *signatures.FormError
 	var taken *signatures.CheckTakenError

@@ -117,6 +117,17 @@ func TestSignaturesForASuperAdmin(t *testing.T) {
 		t.Errorf("made twice: %s %s", resp.Status, got)
 	}
 
+	// A PUT to a key nobody has makes a signature with that key; one
+	// that is not a key is none.
+	chosen := db.NewID()
+	other := strings.Replace(apiSignatureForm, "engine.fabric-drop", "engine.chosen", 1)
+	if resp, got := send(t, c, http.MethodPut, base+"/"+chosen, formBody(other)); resp.StatusCode != http.StatusCreated || detailOf(t, got).ID != chosen {
+		t.Errorf("made at a chosen key: %s %s", resp.Status, got)
+	}
+	if resp, got := send(t, c, http.MethodPut, base+"/not-a-key", formBody(other)); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("made at no key: %s %s", resp.Status, got)
+	}
+
 	// A new version.
 	resp, got = send(t, c, http.MethodPut, base+"/"+id, formBody(strings.Replace(apiSignatureForm, "within: 20m", "within: 25m", 1)))
 	if d = detailOf(t, got); resp.StatusCode != http.StatusOK || d.Newest != 2 || d.Text.WithinSeconds != 1500 || len(d.Versions) != 2 || d.Versions[0].Number != 2 {
@@ -167,15 +178,15 @@ func TestSignaturesForASuperAdmin(t *testing.T) {
 		Signatures []signatureRow `json:"signatures"`
 		MayChange  bool           `json:"mayChange"`
 	}
-	if err := json.Unmarshal([]byte(got), &list); err != nil || len(list.Signatures) != 2 || !list.MayChange {
+	if err := json.Unmarshal([]byte(got), &list); err != nil || len(list.Signatures) != 3 || !list.MayChange {
 		t.Fatalf("list: %v %s", err, got)
 	}
-	row := list.Signatures[0]
+	row := list.Signatures[1] // engine.chosen, engine.fabric-drop, target.not-scraped
 	if row.Check != "engine.fabric-drop" || row.State != signatures.StateLive || row.InEffect != 2 || row.Version.Number != 2 || row.Version.Metric != "fabric_connection_drops_total" ||
 		row.Backtest == nil || row.Backtest.Followed != 4 || *row.Version.Likelihood != 80 {
 		t.Errorf("the row: %+v", row)
 	}
-	if b := list.Signatures[1]; b.Check != firetest.TargetNotScraped || b.Origin != signatures.OriginBuiltin || b.State != signatures.StateLive || b.Tells.Named || b.Tells.Nobody {
+	if b := list.Signatures[2]; b.Check != firetest.TargetNotScraped || b.Origin != signatures.OriginBuiltin || b.State != signatures.StateLive || b.Tells.Named || b.Tells.Nobody {
 		t.Errorf("the built-in row: %+v", b)
 	}
 
@@ -210,7 +221,7 @@ func TestSignaturesAnAdminIsRefused(t *testing.T) {
 		return signatures.Reach{Scrape: 30 * time.Second, Keeps: time.Hour}, nil
 	})
 	srv, _, _, auditOut, _, _ := multiSetupWith(t, "ops@corp.example", nil, func(o *Options) { o.Signatures = svc })
-	e, err := svc.Create(context.Background(), apiSignatureForm, "ops@corp.example")
+	e, err := svc.Create(context.Background(), "", apiSignatureForm, "ops@corp.example")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +265,7 @@ func TestASignaturesPilotIsScoredAndItsFiringsAreFiltered(t *testing.T) {
 	deny := map[string]bool{"pods/kube-system": true}
 	srv, c, _, _, _, _ := multiSetupWith(t, "viewer@corp.example", deny, func(o *Options) { o.Signatures = svc })
 	ctx := context.Background()
-	e, err := svc.Create(ctx, strings.Replace(apiSignatureForm, "notify: early-warnings", "notify: approvals", 1), "ops@corp.example")
+	e, err := svc.Create(ctx, "", strings.Replace(apiSignatureForm, "notify: early-warnings", "notify: approvals", 1), "ops@corp.example")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,7 +332,7 @@ func TestASignaturesPilotIsScoredAndItsFiringsAreFiltered(t *testing.T) {
 func TestASignaturesBacktestSaysWhyItCannotRun(t *testing.T) {
 	svc, _ := signatureService(nil) // the API's own reach: no metrics here
 	srv, c, _, auditOut, _, _ := multiSetupWith(t, "ops@corp.example", nil, func(o *Options) { o.Signatures = svc })
-	e, err := svc.Create(context.Background(), apiSignatureForm, "ops@corp.example")
+	e, err := svc.Create(context.Background(), "", apiSignatureForm, "ops@corp.example")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -334,7 +345,7 @@ func TestASignaturesBacktestSaysWhyItCannotRun(t *testing.T) {
 	}
 	bare := signatures.New(signatures.Options{Store: signatures.NewMemory()})
 	srv2, c2, _, _, _, _ := multiSetupWith(t, "ops@corp.example", nil, func(o *Options) { o.Signatures = bare })
-	e2, _ := bare.Create(context.Background(), strings.Replace(apiSignatureForm, "notify: early-warnings\n", "", 1), "ops")
+	e2, _ := bare.Create(context.Background(), "", strings.Replace(apiSignatureForm, "notify: early-warnings\n", "", 1), "ops")
 	resp, got := send(t, c2, http.MethodPost, srv2.URL+"/api/v1/observability/signatures/"+e2.Signature.ID+"/backtests", `{"cluster":"local"}`)
 	if resp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(got, "cannot be run on this console yet") {
 		t.Errorf("no backtest: %s %s", resp.Status, got)
