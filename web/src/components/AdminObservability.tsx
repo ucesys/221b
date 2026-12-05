@@ -2,13 +2,15 @@
 // each cluster's metrics source, with what detection found, its test and
 // the monitors that honour their targets' labels (the drawing
 // AdminObservability); the source's dialog (AdminSourceDialog); History,
-// how long alerts and firings are kept (AdminHistory). Early warnings (M2)
-// and Logs (a later iteration) have their places, as drawn, with nothing to
-// set yet. A SuperAdmin's page: Administration refuses it to anyone else,
-// and so does the server.
+// how long alerts and firings are kept (AdminHistory); Early warnings, the
+// channels told and the namespaces watched (AdminEarlyWarnings, M2). Logs
+// (a later iteration) has its place, as drawn, with nothing to set yet. A
+// SuperAdmin's page: Administration refuses it to anyone else, and so does
+// the server.
 import { Fragment, useCallback, useEffect, useState, type CSSProperties } from 'react'
 import { everyText, fetchMetricSources, keepsText, type MetricSourceRow, type MetricSourcesView, type SourceState } from '../api/metricSources'
 import { adminHref, navigate, observabilityHref } from '../lib/router'
+import { AdminEarlyWarnings } from './AdminEarlyWarnings'
 import { AdminHistory } from './AdminHistory'
 import { SourceDialog } from './AdminSourceDialog'
 import { InstallMonitoring } from './InstallMonitoring'
@@ -92,7 +94,7 @@ export function AdminObservability({ path, onToast }: { path: string[]; onToast:
         </h2>
         {section === 'sources' && <MetricsSources onToast={onToast} />}
         {section === 'history' && <AdminHistory />}
-        {section === 'early-warnings' && <EarlyWarningsPlace />}
+        {section === 'early-warnings' && <AdminEarlyWarnings onToast={onToast} />}
         {section === 'logs' && <LogsPlace />}
       </section>
     </div>
@@ -306,19 +308,6 @@ function Monitors({ view }: { view: MetricSourcesView }) {
 function monitorTitle(m: { kind: string; namespace: string; name: string; honouring: number; endpoints: number; targets: string[]; anyNamespace?: boolean }): string {
   const where = m.anyNamespace ? 'every namespace' : m.targets.join(', ')
   return `${m.kind} ${m.namespace}/${m.name}: ${m.honouring} of ${m.endpoints} endpoints honour labels; it scrapes ${where}`
-}
-
-/** Early warnings' place (M2): what it will hold, and nothing to set yet. */
-function EarlyWarningsPlace() {
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13 }} data-testid="observability-early-warnings">
-      <p style={{ margin: 0 }}>An early warning is sent the moment it fires, to a channel people watch: a case the console opens has nobody in it yet, so its email reaches no one.</p>
-      <p className="rk-fhint" style={{ margin: 0, fontSize: 13 }}>
-        This page comes with Lestrade, the watch (no AI), in the next part of Observability: which notification channels of Settings › Watson are told of early warnings, what a message says, and for each cluster the namespaces whose
-        constant metrics are watched, up to a cap. There is nothing to set here yet.
-      </p>
-    </div>
-  )
 }
 
 /** Logs' place: a later iteration. */

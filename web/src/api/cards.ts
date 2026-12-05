@@ -278,7 +278,10 @@ export interface Channel {
   id: string
   kind: ChannelKind
   name: string
+  /** Told of the proposed changes that wait for approval. */
   on: boolean
+  /** Told of early warnings: of each whose signature names it, and of each whose signature names none (Phase 14 M2). */
+  earlyWarnings: boolean
   /** Whether an address is kept; the address itself never comes back. */
   urlSet: boolean
   lastAt?: string
@@ -297,6 +300,7 @@ export interface ChannelInput {
   kind: ChannelKind
   name: string
   on: boolean
+  earlyWarnings: boolean
   /** A new address; empty keeps the one kept. */
   url?: string
   clearUrl?: boolean
