@@ -2,6 +2,7 @@ package sim
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -110,6 +111,11 @@ func TestServiceProxyAsTheRoleAllows(t *testing.T) {
 	code, body := q("kube-prometheus-stack-prometheus:http-web")
 	if code != 403 || !strings.Contains(body, `cannot get resource \"services/proxy\" in API group \"\" in the namespace \"monitoring\"`) || !strings.Contains(body, `"reason":"Forbidden"`) {
 		t.Fatalf("another form: %d %s", code, body)
+	}
+	// The Role grants get: a POST through the proxy is create, refused.
+	code, body = fetch(t, "POST", base+"/api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query", strings.NewReader("query=1"))
+	if code != 403 || !strings.Contains(body, `cannot create resource \"services/proxy\"`) {
+		t.Fatalf("POST with the Role: %d %s", code, body)
 	}
 	allow(`{"names": []}`)
 	if code, _ := q("kube-prometheus-stack-prometheus:9090"); code != 403 {
@@ -324,7 +330,59 @@ func TestTheClusterSeries(t *testing.T) {
 	if got := q(`sum(node_cpu_seconds_total{mode="idle"}) > 0`); len(got) != 1 {
 		t.Error("no idle processor time")
 	}
+	// The jobs and label shapes of kube-prometheus-stack: each exporter's
+	// series carry the namespace of what was scraped, not of what they
+	// describe; kube_pod_info carries each pod's own.
+	for expr, ns := range map[string]string{
+		`node_load1{job="node-exporter"}`:          "monitoring",
+		`kube_node_info{job="kube-state-metrics"}`: "monitoring",
+		`machine_memory_bytes{job="kubelet"}`:      "kube-system",
+		`apiserver_request_total{job="apiserver"}`: "default",
+	} {
+		got := q(expr)
+		if len(got) == 0 {
+			t.Errorf("no %s", expr)
+		}
+		for _, r := range got {
+			if r["metric"].(map[string]any)["namespace"] != ns {
+				t.Errorf("%s carries %v, want %s", expr, r["metric"], ns)
+			}
+		}
+	}
+	if got := q(`count(kube_pod_info{namespace="monitoring"}) < count(kube_pod_info)`); len(got) != 1 {
+		t.Error("kube_pod_info does not carry each pod's namespace")
+	}
 	if p.Requests() == 0 {
 		t.Error("the store was not asked")
+	}
+	_, body := fetch(t, "GET", base+"/sim/prometheus/requests", nil)
+	if !strings.Contains(body, fmt.Sprintf(`{"requests":%d}`, p.Requests())) {
+		t.Errorf("the count of requests: %s", body)
+	}
+}
+
+// TestScenariosAdmin: scenarios start, list and stop on a running simulator.
+func TestScenariosAdmin(t *testing.T) {
+	_, p, base := newPromSim(t, Options{Nodes: 4, Pods: 20})
+	if code, body := fetch(t, "POST", base+"/sim/prometheus/scenarios/fabric-drop?at=-10m", nil); code != http.StatusNoContent {
+		t.Fatalf("start: %d %s", code, body)
+	}
+	if z, ok := p.Running()["fabric-drop"]; !ok || !z.Equal(p.Now().Add(-10*time.Minute)) {
+		t.Fatalf("running %v", p.Running())
+	}
+	_, body := fetch(t, "GET", base+"/sim/prometheus/scenarios", nil)
+	if !strings.Contains(body, `"name":"fabric-drop","about":"The fabric drop followed by the loss of an executor`) || !strings.Contains(body, `"running":true`) {
+		t.Fatalf("list: %s", body)
+	}
+	for _, bad := range []string{"/sim/prometheus/scenarios/no-such", "/sim/prometheus/scenarios/fabric-drop?at=soon"} {
+		if code, _ := fetch(t, "POST", base+bad, nil); code != http.StatusBadRequest {
+			t.Errorf("%s: %d", bad, code)
+		}
+	}
+	if code, _ := fetch(t, "DELETE", base+"/sim/prometheus/scenarios/fabric-drop", nil); code != http.StatusNoContent {
+		t.Fatalf("stop: %d", code)
+	}
+	if code, _ := fetch(t, "DELETE", base+"/sim/prometheus/scenarios/fabric-drop", nil); code != http.StatusNotFound {
+		t.Fatalf("stop again: %d", code)
 	}
 }

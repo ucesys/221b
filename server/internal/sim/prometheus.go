@@ -325,8 +325,10 @@ func (s *Sim) serviceProxy(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	allowed := s.proxyNames
 	s.mu.Unlock()
-	if allowed != nil && !allowed[id] {
-		status(w, http.StatusForbidden, "Forbidden", fmt.Sprintf(`services %q is forbidden: User %q cannot get resource "services/proxy" in API group "" in the namespace %q`, id, consoleAccount, ns))
+	// The chart's Role grants get only: a POST through the proxy is the
+	// verb create, which it does not grant.
+	if allowed != nil && (!allowed[id] || r.Method != http.MethodGet) {
+		status(w, http.StatusForbidden, "Forbidden", fmt.Sprintf(`services %q is forbidden: User %q cannot %s resource "services/proxy" in API group "" in the namespace %q`, id, consoleAccount, verbOf(r.Method), ns))
 		return
 	}
 	scheme, name, port, ok := splitService(id)
@@ -446,9 +448,10 @@ func (s *Sim) prometheusRoutes(m *http.ServeMux) {
 }
 
 // setProxy says which names of the service proxy the console's account
-// may use, as the resourceNames of its Role do: POST /sim/prometheus/proxy
-// with {"names": ["kube-prometheus-stack-prometheus:9090"]} allows those
-// only, {"names": []} none (no Role), and {} every name again.
+// may use, as the resourceNames of its Role (verb get) do: POST
+// /sim/prometheus/proxy with {"names": ["kube-prometheus-stack-prometheus:9090"]}
+// allows GET with those only, {"names": []} nothing (no Role), and {}
+// every name and method again.
 func (s *Sim) setProxy(r *http.Request) error {
 	var in struct {
 		Names *[]string `json:"names"`
@@ -474,7 +477,12 @@ func (s *Sim) setProxy(r *http.Request) error {
 //	GET    /sim/prometheus/scenarios          the scenarios, and which run
 //	POST   /sim/prometheus/scenarios/{name}   start one, its zero now or at ?at=-10m
 //	DELETE /sim/prometheus/scenarios/{name}   stop one
+//	GET    /sim/prometheus/requests           {"requests": n}: how many API requests it answered,
+//	                                          for a test that must prove nothing asked (MX-04)
 func PrometheusAdmin(m *http.ServeMux, p *promsim.Prometheus) {
+	m.HandleFunc("GET /sim/prometheus/requests", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]int{"requests": p.Requests()})
+	})
 	m.HandleFunc("GET /sim/prometheus/scenarios", func(w http.ResponseWriter, _ *http.Request) {
 		running := p.Running()
 		type entry struct {
@@ -652,6 +660,14 @@ func (s *Sim) SeedPrometheus(p *promsim.Prometheus) {
 			constant(mergeLabels(lbl, map[string]string{"__name__": "kubelet_volume_stats_capacity_bytes"}), from, step, float64(v[1])),
 		)
 	}
+	// The API server, scraped through the kubernetes Service of default,
+	// as kube-prometheus-stack does: its series carry that namespace.
+	api := map[string]string{"job": "apiserver", "instance": "10.0.0.1:6443", "namespace": "default", "service": "kubernetes", "endpoint": "https"}
+	gens = append(gens,
+		constant(mergeLabels(api, map[string]string{"__name__": "up"}), from, step, 1),
+		counter(mergeLabels(api, map[string]string{"__name__": "apiserver_request_total", "verb": "GET", "code": "200", "resource": "pods"}), from, step, 20, 0.3, 0),
+		counter(mergeLabels(api, map[string]string{"__name__": "apiserver_request_total", "verb": "LIST", "code": "200", "resource": "nodes"}), from, step, 2, 0.3, 1),
+	)
 	gens = append(gens,
 		constant(ksm("__name__", "up", "namespace", PromNamespace, "pod", stateMetrics+"-5d8f6b7c9-x4k2m", "container", "kube-state-metrics"), from, step, 1),
 		constant(map[string]string{"__name__": "up", "job": promName, "instance": "10.96.200.90:9090", "namespace": PromNamespace, "pod": promPod, "service": PromService, "endpoint": PromPortName, "container": "prometheus"}, from, step, 1),
