@@ -23,9 +23,8 @@ import (
 // its own in AIOps › Jobs, with no agent and no AI. Observability ›
 // Anomalies reads what it keeps.
 //
-// The other parts of M2 are taken through the contract's types. Where a
-// part is not in this tree yet, its place is a stand-in behind a
-// "join:" comment, which the lead replaces at the join.
+// The other parts of M2 are taken through the contract's types: the
+// signatures, the firing test, the planned changes and the channels.
 
 // lestradeWiring is the watch and its store. every is how often it looks;
 // 0 is its 30 s (a test sets it before the wiring).
@@ -48,13 +47,7 @@ func (w *wiring) wireLestrade(ctx context.Context) {
 		loc = time.UTC
 	}
 	o := lestrade.Options{
-		Store: lw.store,
-		// join: A provides this: the signatures' repository (Watchlist), in
-		// place of a list of none.
-		Watchlist: noSignatures{},
-		// join: A provides this: the signatures' repository (Repo); PG keeps
-		// to the contract until then.
-		Repo:        lw.store,
+		Store:       lw.store,
 		Evaluate:    firetest.Evaluate,
 		TargetsGone: firetest.TargetsGone,
 		Outcomes:    w.lestradeOutcomes(),
@@ -80,6 +73,13 @@ func (w *wiring) wireLestrade(ctx context.Context) {
 		o.Exceptions = w.exceptionsSvc.Exceptions
 	}
 	// Each only when wired, so that none is an interface holding nil.
+	if w.signatures != nil {
+		o.Watchlist = w.signatures.Store()
+		o.Repo = w.signatures.Store()
+	} else {
+		o.Watchlist = noSignatures{}
+		o.Repo = lw.store
+	}
 	if w.planned != nil {
 		o.Planned = w.planned
 	}

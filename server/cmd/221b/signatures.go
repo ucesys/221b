@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"github.com/ucesys/221b/server/internal/firetest"
 	"time"
 
 	"github.com/ucesys/221b/server/internal/signatures"
@@ -17,16 +18,14 @@ import (
 func (w *wiring) wireSignatures(ctx context.Context) {
 	w.signatures = signatures.New(signatures.Options{
 		Store: signatures.NewPG(w.database),
-		// join: B provides this. At the join these are
-		//   Backtest: firetest.Backtest,
-		//   Bind:     firetest.Bind,
-		//   Outcomes: func(q firetest.Querier, scrape time.Duration) firetest.Outcomes { return firetest.StoreOutcomes(q, scrape) },
-		// Until then a backtest answers that it cannot be run on this
-		// console yet.
-		Backtest: nil,
-		Bind:     nil,
-		Outcomes: nil,
-		Logger:   w.log.With("component", "signatures"),
+		// The backtest replays the firing test over the store's history,
+		// and looks for the outcomes in that store alone.
+		Backtest: firetest.Backtest,
+		Bind:     firetest.Bind,
+		Outcomes: func(q firetest.Querier, scrape time.Duration) firetest.Outcomes {
+			return firetest.StoreOutcomes(q, scrape)
+		},
+		Logger: w.log.With("component", "signatures"),
 	})
 	go func() {
 		for wait := 5 * time.Second; ; wait = min(2*wait, 5*time.Minute) {

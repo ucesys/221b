@@ -84,6 +84,9 @@ async function createLiveSignature(request: APIRequestContext, form: string): Pr
   if (!id) id = crypto.randomUUID()
   const saved = await request.put(`/api/v1/observability/signatures/${id}`, { data: { form }, headers: SAME })
   expect(saved.status(), await saved.text()).toBeLessThan(300)
+  // A run before this one left it retired, and Retired goes only back to
+  // Draft.
+  await request.post(`/api/v1/observability/signatures/${id}/state`, { data: { to: 'draft' }, headers: SAME })
   const live = await request.post(`/api/v1/observability/signatures/${id}/state`, { data: { to: 'live', reason: 'e2e: untested on purpose' }, headers: SAME })
   expect(live.status(), await live.text()).toBeLessThan(300)
   return id

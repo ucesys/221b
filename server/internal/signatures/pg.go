@@ -477,9 +477,9 @@ func (p *PG) EnsureBuiltin(ctx context.Context, s Signature, v Version) (bool, e
 
 // channels reads the notification channels.
 func channels(ctx context.Context, q db.Querier) ([]Channel, error) {
-	// join: E's step adds is_early_warning_enabled; read it here in place
-	// of false (decision 2).
-	rows, err := q.Query(ctx, `SELECT notification_channel_id, name, kind, false FROM notification_channels ORDER BY position, notification_channel_id`)
+	// is_early_warning_enabled is each channel's switch for early warnings
+	// (decision 2).
+	rows, err := q.Query(ctx, `SELECT notification_channel_id, name, kind, is_early_warning_enabled FROM notification_channels ORDER BY position, notification_channel_id`)
 	if err != nil {
 		return nil, err
 	}

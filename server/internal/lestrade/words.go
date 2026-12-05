@@ -126,18 +126,11 @@ func Basis(v signatures.Version) string {
 // way. With no stated figure it is the plain ratio, once there are five
 // results; nil before.
 func Estimate(v signatures.Version) *int {
-	f, n := v.Counts.Followed, v.Counts.NotFollowed
-	var p float64
-	switch {
-	case v.Likelihood != nil:
-		p = (float64(*v.Likelihood)/100*10 + float64(f)) / float64(10+f+n)
-	case f+n >= 5:
-		p = float64(f) / float64(f+n)
-	default:
+	e, ok := signatures.Estimate(v.Likelihood, v.Counts)
+	if !ok {
 		return nil
 	}
-	out := int(p*100 + 0.5)
-	return &out
+	return &e
 }
 
 // Minutes says a duration in minutes, or hours when whole.
