@@ -19,6 +19,7 @@ import (
 	"github.com/ucesys/221b/server/internal/knowledge"
 	"github.com/ucesys/221b/server/internal/kube"
 	"github.com/ucesys/221b/server/internal/kv"
+	"github.com/ucesys/221b/server/internal/metrics"
 	tb "github.com/ucesys/221b/server/internal/toolbox"
 )
 
@@ -124,27 +125,30 @@ var setupDefs = []setupDef{
 	{"clusters", "Clusters: connect the clusters to manage",
 		"Every later step works on the clusters the console knows, so they come before what reads them.",
 		"#/home", "Home › Clusters", "Add a cluster, then paste its token or kubeconfig in the dialog", "docs/getting-started.md#2-clusters"},
+	{"metrics", "Metrics: a Prometheus for each cluster",
+		"Charts and early warnings read each cluster's Prometheus, and none of it needs AI, so a cluster's metrics source comes right after the cluster, before the AI provider.",
+		"#/admin/observability", "Administration › Observability › Metrics sources", "Install monitoring where a cluster has no Prometheus; where one was found, confirm it and Test it", "docs/getting-started.md#3-metrics"},
 	{"provider", "AI provider and default model",
 		"The agents need a model before they can answer; the provider's key is typed on the screen into a Kubernetes Secret, never into a chat.",
-		"#/admin/ai/providers", "Administration › AI › Providers", "the default provider's credential field and its default model", "docs/getting-started.md#3-ai-provider-and-default-model"},
+		"#/admin/ai/providers", "Administration › AI › Providers", "the default provider's credential field and its default model", "docs/getting-started.md#4-ai-provider-and-default-model"},
 	{"agents", "Agents: turn them on, set budgets",
 		"With a provider working, turning agents on and giving each a budget decides who answers and what it may cost.",
-		"#/admin/ai/agents", "Administration › AI › Agents", "each agent's switch, model and daily and monthly budget; the total and each provider's spending limits are on Administration › AI › Limits", "docs/getting-started.md#4-agents"},
+		"#/admin/ai/agents", "Administration › AI › Agents", "each agent's switch, model and daily and monthly budget; the total and each provider's spending limits are on Administration › AI › Limits", "docs/getting-started.md#5-agents"},
 	{"knowledge", "Knowledge: connect Mycroft's sources",
 		"Mycroft reads your Confluence spaces, runbooks and documents into a wiki the agents cite, and proposes the hosts and fleets they list, so it comes before fleets and hosts.",
-		"#/admin/ai/knowledge", "Administration › AI › Knowledge", "where the wiki is kept, then Add source; a source's token goes in its own field", "docs/getting-started.md#5-knowledge"},
+		"#/admin/ai/knowledge", "Administration › AI › Knowledge", "where the wiki is kept, then Add source; a source's token goes in its own field", "docs/getting-started.md#6-knowledge"},
 	{"jobs", "Jobs and notifications, in Cases",
 		"Jobs run agents on their own, read only (the nightly audit, an alert's diagnosis), and notifications tell people what waits for them in Cases.",
-		"#/aiops/jobs", "AIOps › Jobs, and Administration › Settings › Watson for the notification channels", "a job's switch and budget; a channel's webhook address is typed in its own field", "docs/getting-started.md#6-jobs-and-notifications"},
+		"#/aiops/jobs", "AIOps › Jobs, and Administration › Settings › Watson for the notification channels", "a job's switch and budget; a channel's webhook address is typed in its own field", "docs/getting-started.md#7-jobs-and-notifications"},
 	{"fleets", "Fleets",
 		"Fleets group nodes by the labels and taints they share; Automation runs on fleets, and the views filter by them.",
-		"#/nodes", "Kubernetes › Nodes, the fleet list", "New fleet, from the labels and taints the nodes share", "docs/getting-started.md#7-fleets"},
+		"#/nodes", "Kubernetes › Nodes, the fleet list", "New fleet, from the labels and taints the nodes share", "docs/getting-started.md#8-fleets"},
 	{"hosts", "SSH and hosts outside Kubernetes",
 		"SSH lets Automation and the node tools reach nodes, and the machines outside Kubernetes join their cluster's Nodes tab.",
-		"#/nodes", "Kubernetes › Nodes", "Pair for SSH on a node, and Add host for a machine outside Kubernetes; its password or key is typed in the pairing dialog", "docs/getting-started.md#8-ssh-and-hosts-outside-kubernetes"},
+		"#/nodes", "Kubernetes › Nodes", "Pair for SSH on a node, and Add host for a machine outside Kubernetes; its password or key is typed in the pairing dialog", "docs/getting-started.md#9-ssh-and-hosts-outside-kubernetes"},
 	{"backup", "Backups: a first one, then a schedule to S3",
 		"Once there is something to keep, take a first backup, then schedule them to S3 so they keep coming.",
-		"#/admin/backup", "Administration › Backup", "Download a backup; then Backups to S3, with its access key typed in its own field", "docs/getting-started.md#9-backups"},
+		"#/admin/backup", "Administration › Backup", "Download a backup; then Backups to S3, with its access key typed in its own field", "docs/getting-started.md#10-backups"},
 }
 
 // setupStepIDs are the steps' ids, for checking a dismissal.
@@ -234,7 +238,7 @@ func (s *Server) workOutSetup(ctx context.Context) SetupView {
 	_, inMemory := s.setupKV().(*kv.Memory)
 	v := SetupView{Kept: !inMemory}
 	check := map[string]func(context.Context, setupRecord) (bool, string){
-		"signin": s.setupSignIn, "clusters": s.setupClusters, "provider": s.setupProvider, "agents": s.setupAgents,
+		"signin": s.setupSignIn, "clusters": s.setupClusters, "metrics": s.setupMetrics, "provider": s.setupProvider, "agents": s.setupAgents,
 		"knowledge": s.setupKnowledge, "jobs": s.setupJobs, "fleets": s.setupFleets, "hosts": s.setupHosts, "backup": s.setupBackup,
 	}
 	for i, d := range setupDefs {
@@ -315,6 +319,97 @@ func (s *Server) setupClusters(_ context.Context, _ setupRecord) (bool, string) 
 		detail += " Only the console's own so far: add the others from the home page."
 	}
 	return up > 0, detail
+}
+
+// setupMetrics is done when a connected cluster has a metrics source whose
+// last test passed, whether 221B installed it or found it (Phase 14,
+// MX-39); until then it says, for each cluster, what was found and what is
+// missing.
+func (s *Server) setupMetrics(ctx context.Context, _ setupRecord) (bool, string) {
+	m := s.opts.Metrics
+	if m == nil {
+		return false, "Metrics are not offered by this console."
+	}
+	if !m.Enabled() {
+		return false, "Metrics are off in the chart (metrics.enabled), so no cluster's Prometheus is read: turn them on for charts and early warnings."
+	}
+	var ready, unreachable, found, untested, failing, none, away []string
+	for _, c := range s.metricClusters() {
+		name := c.Name
+		if name == "" {
+			name = c.ID
+		}
+		if s.opts.Clusters != nil && c.State != kube.StateConnected {
+			away = append(away, name)
+			continue
+		}
+		src, _, err := m.Effective(ctx, c.ID)
+		switch {
+		case err != nil:
+			failing = append(failing, name)
+		case src.Kind != metrics.KindNone && src.Test != nil && src.Test.OK:
+			ready = append(ready, name)
+		case src.Kind != metrics.KindNone && src.Test != nil && src.Test.FailedStep == metrics.StepAccess:
+			unreachable = append(unreachable, name)
+		case src.Kind != metrics.KindNone && src.Test != nil:
+			failing = append(failing, name)
+		case src.Kind != metrics.KindNone:
+			untested = append(untested, name)
+		default:
+			if list, _ := s.detected(c.ID); len(list) > 0 {
+				found = append(found, name)
+			} else {
+				none = append(none, name)
+			}
+		}
+	}
+	var parts []string
+	if len(ready) > 0 {
+		parts = append(parts, clusterNames(ready)+" "+hasHave(ready)+" a metrics source that passes its test.")
+	} else {
+		parts = append(parts, "No cluster has a metrics source that passes its test yet.")
+	}
+	for _, p := range []struct {
+		list []string
+		text string
+	}{
+		{unreachable, "a Prometheus the console may not reach"},
+		{found, "a Prometheus found and not confirmed yet"},
+		{untested, "a source not tested yet"},
+		{failing, "a source whose test fails"},
+		{none, "none"},
+	} {
+		if len(p.list) > 0 {
+			parts = append(parts, clusterNames(p.list)+" "+hasHave(p.list)+" "+p.text+".")
+		}
+	}
+	if len(away) > 0 {
+		verb := "is"
+		if len(away) > 1 {
+			verb = "are"
+		}
+		parts = append(parts, clusterNames(away)+" "+verb+" not connected.")
+	}
+	return len(ready) > 0, strings.Join(parts, " ")
+}
+
+// clusterNames lists clusters in words: "a", "a and b", "a, b and c", the
+// first five and how many more.
+func clusterNames(list []string) string {
+	if len(list) > 5 {
+		return strings.Join(list[:5], ", ") + fmt.Sprintf(" and %d more", len(list)-5)
+	}
+	if len(list) < 2 {
+		return strings.Join(list, "")
+	}
+	return strings.Join(list[:len(list)-1], ", ") + " and " + list[len(list)-1]
+}
+
+func hasHave(list []string) string {
+	if len(list) == 1 {
+		return "has"
+	}
+	return "have"
 }
 
 func (s *Server) setupProvider(ctx context.Context, _ setupRecord) (bool, string) {
@@ -533,7 +628,7 @@ func (s *Server) setupBackup(ctx context.Context, rec setupRecord) (bool, string
 	return done, strings.ToUpper(detail[:1]) + detail[1:] + "."
 }
 
-// noteFirstBackup keeps the first backup downloaded, for step 9; a
+// noteFirstBackup keeps the first backup downloaded, for step 10; a
 // failure is logged, never in the way of the download.
 func (s *Server) noteFirstBackup(r *http.Request) {
 	by := backupBy(r)

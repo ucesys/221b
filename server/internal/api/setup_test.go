@@ -9,6 +9,7 @@ import (
 
 	"github.com/ucesys/221b/server/internal/backup"
 	"github.com/ucesys/221b/server/internal/fleets"
+	"github.com/ucesys/221b/server/internal/metrics"
 )
 
 func stepOf(v SetupView, id string) SetupStep {
@@ -23,10 +24,13 @@ func stepOf(v SetupView, id string) SetupStep {
 // Getting started (GS-01 to GS-05): every step is worked out from the
 // console as it is, links to its screen, and can be dismissed and brought
 // back by a SuperAdmin only, each change audited; the dismissals go into
-// a backup and come back from one.
+// a backup and come back from one. The step Metrics (MX-39), third, opens
+// with no source, is done once one passes its test, and opens again when
+// it stops passing.
 func TestGettingStarted(t *testing.T) {
 	var opts *Options
-	srv, ops, _, auditOut, _, _ := multiSetupWith(t, "ops@corp.example", nil, func(o *Options) { opts = o })
+	met := metrics.New(metrics.Options{Enabled: true})
+	srv, ops, _, auditOut, _, _ := multiSetupWith(t, "ops@corp.example", nil, func(o *Options) { opts, o.Metrics = o, met })
 	viewer := signIn(t, srv, "viewer@corp.example")
 	if r, _ := send(t, viewer, http.MethodGet, srv.URL+"/api/v1/setup", ""); r.StatusCode != http.StatusForbidden {
 		t.Fatalf("a viewer read Getting started: %d", r.StatusCode)
@@ -36,7 +40,7 @@ func TestGettingStarted(t *testing.T) {
 	}
 	var v SetupView
 	aiJSON(t, ops, http.MethodGet, srv.URL+"/api/v1/setup", "", 200, &v)
-	if len(v.Steps) != 9 || v.Steps[0].ID != "signin" || v.Steps[8].ID != "backup" || v.Complete {
+	if len(v.Steps) != 10 || v.Steps[0].ID != "signin" || v.Steps[2].ID != "metrics" || v.Steps[2].N != 3 || v.Steps[9].ID != "backup" || v.Complete {
 		t.Fatalf("%+v", v)
 	}
 	for _, st := range v.Steps {
@@ -49,14 +53,57 @@ func TestGettingStarted(t *testing.T) {
 	if st := stepOf(v, "signin"); st.State != StepDone {
 		t.Errorf("sign-in: %+v", st)
 	}
-	for _, id := range []string{"provider", "agents", "knowledge", "jobs", "fleets", "hosts", "backup"} {
+	for _, id := range []string{"metrics", "provider", "agents", "knowledge", "jobs", "fleets", "hosts", "backup"} {
 		if st := stepOf(v, id); st.State != StepOpen {
 			t.Errorf("%s: %+v", id, st)
 		}
 	}
-	if v.Next != "clusters" && v.Next != "provider" {
+	if v.Next != "clusters" && v.Next != "metrics" {
 		t.Errorf("next: %q", v.Next)
 	}
+	// Metrics: the connected cluster has no source, and says so.
+	if st := stepOf(v, "metrics"); st.State != StepOpen || st.Detail != "No cluster has a metrics source that passes its test yet. Here has none." ||
+		st.Link != "#/admin/observability" || st.Where != "Administration › Observability › Metrics sources" || st.Docs != "docs/getting-started.md#3-metrics" {
+		t.Errorf("metrics, with no source: %+v", st)
+	}
+	// A source saved and not tested is not enough; one whose test passed
+	// is; one whose test then fails opens the step again, saying why.
+	ctx := context.Background()
+	src, err := met.Repo().Save(ctx, metrics.Source{Cluster: "local", Kind: metrics.KindProxy, Namespace: "monitoring", Service: "prometheus-server", Port: 80}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metricsStep := func(want, detail string) {
+		t.Helper()
+		var v SetupView
+		aiJSON(t, ops, http.MethodGet, srv.URL+"/api/v1/setup", "", 200, &v)
+		if st := stepOf(v, "metrics"); st.State != want || st.Detail != detail {
+			t.Fatalf("metrics: %+v", st)
+		}
+	}
+	metricsStep(StepOpen, "No cluster has a metrics source that passes its test yet. Here has a source not tested yet.")
+	if err := met.Repo().NoteTest(ctx, "local", src.Version, metrics.LastTest{OK: true}); err != nil {
+		t.Fatal(err)
+	}
+	metricsStep(StepDone, "Here has a metrics source that passes its test.")
+	if err := met.Repo().NoteTest(ctx, "local", src.Version, metrics.LastTest{FailedStep: metrics.StepAccess, Error: "Forbidden"}); err != nil {
+		t.Fatal(err)
+	}
+	metricsStep(StepOpen, "No cluster has a metrics source that passes its test yet. Here has a Prometheus the console may not reach.")
+	if err := met.Repo().NoteTest(ctx, "local", src.Version, metrics.LastTest{FailedStep: metrics.StepPrometheus, Error: "not Prometheus"}); err != nil {
+		t.Fatal(err)
+	}
+	metricsStep(StepOpen, "No cluster has a metrics source that passes its test yet. Here has a source whose test fails.")
+	// Dismissed, it shows dismissed while it is open, and done once done.
+	aiJSON(t, ops, http.MethodPost, srv.URL+"/api/v1/setup/dismiss", `{"steps":["metrics"],"dismiss":true}`, 200, &v)
+	if st := stepOf(v, "metrics"); st.State != StepDismissed {
+		t.Fatalf("metrics dismissed: %+v", st)
+	}
+	if err := met.Repo().NoteTest(ctx, "local", src.Version, metrics.LastTest{OK: true}); err != nil {
+		t.Fatal(err)
+	}
+	metricsStep(StepDone, "Here has a metrics source that passes its test.")
+	aiJSON(t, ops, http.MethodPost, srv.URL+"/api/v1/setup/dismiss", `{"steps":["metrics"],"dismiss":false}`, 200, &v)
 	// A fleet made ticks Fleets, once the view is read again.
 	if _, err := opts.Settings.UpdateFleets(context.Background(), "local", []fleets.Fleet{{ID: "web", Name: "Web", Labels: []string{"role=web"}, Taints: []string{}}}); err != nil {
 		t.Fatal(err)
@@ -84,7 +131,7 @@ func TestGettingStarted(t *testing.T) {
 		t.Fatalf("dismissed: %+v", v)
 	}
 	log := auditOut.String()
-	if !strings.Contains(log, `"setup.dismiss"`) || !strings.Contains(log, "step 5, Knowledge: connect Mycroft's sources, dismissed") || strings.Count(log, `"setup.dismiss"`) != 3 {
+	if !strings.Contains(log, `"setup.dismiss"`) || !strings.Contains(log, "step 6, Knowledge: connect Mycroft's sources, dismissed") || strings.Count(log, `"setup.dismiss"`) != 5 {
 		t.Fatalf("the audit log: %s", log)
 	}
 	v = SetupView{}
@@ -97,7 +144,7 @@ func TestGettingStarted(t *testing.T) {
 	}
 	// Sherlock reads the same steps in words.
 	words := SetupText(v)
-	if !strings.Contains(words, "Next: step") || !strings.Contains(words, "(#/admin/ai/knowledge)") || !strings.Contains(words, "5. Knowledge: connect Mycroft's sources: open.") {
+	if !strings.Contains(words, "Next: step") || !strings.Contains(words, "(#/admin/ai/knowledge)") || !strings.Contains(words, "6. Knowledge: connect Mycroft's sources: open.") {
 		t.Fatalf("%s", words)
 	}
 	if b, _ := json.Marshal(v); strings.Contains(string(b), "correct horse") {
@@ -174,7 +221,7 @@ func TestSherlockSetupSkill(t *testing.T) {
 	}
 	// Every step dismissed: the skill is gone.
 	var v SetupView
-	aiJSON(t, ops, http.MethodPost, srv.URL+"/api/v1/setup/dismiss", `{"steps":["signin","clusters","provider","agents","knowledge","jobs","fleets","hosts","backup"],"dismiss":true}`, 200, &v)
+	aiJSON(t, ops, http.MethodPost, srv.URL+"/api/v1/setup/dismiss", `{"steps":["signin","clusters","metrics","provider","agents","knowledge","jobs","fleets","hosts","backup"],"dismiss":true}`, 200, &v)
 	if !v.Complete || v.Open != 0 {
 		t.Fatalf("%+v", v)
 	}
@@ -188,5 +235,28 @@ func TestSherlockSetupSkill(t *testing.T) {
 	askAndRead(t, srv, ops, svc, "Why is web/shop slow?")
 	if offered() {
 		t.Fatal("the skill was offered after setup ended")
+	}
+}
+
+// The step Metrics (MX-39) where the chart turns metrics off, or the
+// console offers none: open, saying why, and it can be dismissed.
+func TestGettingStartedMetricsOff(t *testing.T) {
+	for _, c := range []struct {
+		met  *metrics.Service
+		want string
+	}{
+		{metrics.New(metrics.Options{}), "Metrics are off in the chart (metrics.enabled)"},
+		{nil, "Metrics are not offered by this console."},
+	} {
+		srv, ops, _, _, _, _ := multiSetupWith(t, "ops@corp.example", nil, func(o *Options) { o.Metrics = c.met })
+		var v SetupView
+		aiJSON(t, ops, http.MethodGet, srv.URL+"/api/v1/setup", "", 200, &v)
+		if st := stepOf(v, "metrics"); st.State != StepOpen || !strings.HasPrefix(st.Detail, c.want) {
+			t.Fatalf("%+v", st)
+		}
+		aiJSON(t, ops, http.MethodPost, srv.URL+"/api/v1/setup/dismiss", `{"steps":["metrics"],"dismiss":true}`, 200, &v)
+		if st := stepOf(v, "metrics"); st.State != StepDismissed {
+			t.Fatalf("%+v", st)
+		}
 	}
 }
