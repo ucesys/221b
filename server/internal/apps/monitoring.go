@@ -124,7 +124,13 @@ func (in *MonitoringInput) Check() error {
 	if in.StorageClass != "" && len(validation.IsDNS1123Subdomain(in.StorageClass)) > 0 {
 		return monitoringInvalid("%q is not a storage class's name", in.StorageClass)
 	}
+	// The account is the console's own, never typed; none leaves the
+	// preset's empty subject, for values shown to copy.
 	switch s := in.Subject; s.Kind {
+	case "":
+		if s.Name != "" || s.Namespace != "" {
+			return monitoringInvalid("the console's account is not known")
+		}
 	case "ServiceAccount":
 		if len(validation.IsDNS1123Subdomain(s.Name)) > 0 || len(validation.IsDNS1123Label(s.Namespace)) > 0 {
 			return monitoringInvalid("the console's ServiceAccount is not known")
@@ -148,7 +154,9 @@ const (
 )
 
 // MonitoringValues is the preset with the answers filled in, as it is shown,
-// kept with the application and deployed.
+// kept with the application and deployed. Without an account the preset's
+// empty subject stays, which the chart refuses to install: such values are
+// only shown, for someone to fill in and apply by hand.
 func MonitoringValues(in MonitoringInput) (string, error) {
 	if err := in.Check(); err != nil {
 		return "", err
@@ -158,7 +166,7 @@ func MonitoringValues(in MonitoringInput) (string, error) {
 		{presetRetention, "  retention: " + strconv.Itoa(in.Days) + "d\n"},
 		{presetSize, "    size: " + in.Size + "\n"},
 		{presetClass, "    storageClass: " + strconv.Quote(in.StorageClass) + "\n"},
-		{presetSubject, "  subject:\n    kind: " + in.Subject.Kind + "\n    name: " + strconv.Quote(in.Subject.Name) + "\n    namespace: " + strconv.Quote(in.Subject.Namespace) + "\n"},
+		{presetSubject, subjectLines(in.Subject)},
 	} {
 		if strings.Count(out, r.old) != 1 {
 			// The preset changed under this code: its test says so too.
@@ -167,6 +175,13 @@ func MonitoringValues(in MonitoringInput) (string, error) {
 		out = strings.Replace(out, r.old, r.new, 1)
 	}
 	return out, nil
+}
+
+func subjectLines(s MonitoringSubject) string {
+	if s.Kind == "" {
+		return presetSubject
+	}
+	return "  subject:\n    kind: " + s.Kind + "\n    name: " + strconv.Quote(s.Name) + "\n    namespace: " + strconv.Quote(s.Namespace) + "\n"
 }
 
 // MonitoringSource is the chart as an application's source.

@@ -43,6 +43,8 @@ var attempts = map[string]string{
 	"app-upgrade":     watson.ActionCommand,
 	"app-command-run": ActionAppCommand,
 
+	"monitoring-install": watson.ActionCommand,
+
 	"cases-proposal-approve": audit.ActionCardApprove,
 	"cases-proposal-reject":  audit.ActionCardReject,
 	"cases-proposal-recheck": audit.ActionCardRecheck,

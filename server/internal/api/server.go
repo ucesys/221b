@@ -458,6 +458,8 @@ type Server struct {
 	backups *backup.Registry
 	// setup is Getting started's (Phase 12).
 	setup setupState
+	// monitoring is Install monitoring's (Phase 14): its cards.
+	monitoring monitoringState
 	// star is the star banner's (CU-21).
 	star starState
 }
@@ -678,6 +680,7 @@ func New(o Options) *Server {
 		s.metricSourcesRoutes()
 		// The drawers' Metrics tabs (MX-09).
 		s.metricChartsRoutes()
+		s.monitoringRoutes()
 		if o.Credentials != nil {
 			o.Credentials.Register(s.metricCredentialUses)
 		}

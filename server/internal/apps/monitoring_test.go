@@ -101,7 +101,7 @@ func TestMonitoringInputRefusals(t *testing.T) {
 		"size yaml":          func(in *MonitoringInput) { in.Size = "20Gi\n  evil: true" },
 		"size too small":     func(in *MonitoringInput) { in.Size = "512Mi" },
 		"class":              func(in *MonitoringInput) { in.StorageClass = "fast\"\nevil: true" },
-		"no subject":         func(in *MonitoringInput) { in.Subject = MonitoringSubject{} },
+		"half a subject":     func(in *MonitoringInput) { in.Subject = MonitoringSubject{Name: "x"} },
 		"subject kind":       func(in *MonitoringInput) { in.Subject.Kind = "Node" },
 		"subject quote":      func(in *MonitoringInput) { in.Subject = MonitoringSubject{Kind: "User", Name: "a\"b"} },
 		"sa without ns":      func(in *MonitoringInput) { in.Subject.Namespace = "" },
@@ -116,6 +116,13 @@ func TestMonitoringInputRefusals(t *testing.T) {
 	in.Namespace, in.Size = "  monitoring ", " 1Gi "
 	if _, err := MonitoringValues(in); err != nil {
 		t.Fatalf("answers are trimmed: %v", err)
+	}
+	// Without the account, the preset's empty subject stays: the chart
+	// refuses it, so such values are only shown.
+	in.Subject = MonitoringSubject{}
+	text, err := MonitoringValues(in)
+	if err != nil || !strings.Contains(text, presetSubject) {
+		t.Fatalf("%v\n%s", err, text)
 	}
 }
 

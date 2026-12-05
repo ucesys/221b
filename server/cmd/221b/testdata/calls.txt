@@ -22,6 +22,7 @@ card	internal/api Server.planNamespace -> internal/api.Cluster.CreateNamespace x
 card	internal/api Server.planSecret -> internal/api.Cluster.CreateSecret x1
 card	internal/api Server.planSecret -> internal/api.Cluster.UpdateSecret x1
 contact	internal/api Server.postHostScan -> internal/api.HostsService.ScanHost x1
+card	internal/api Server.postMonitoringInstall -> internal/watson.Service.Submit x1
 card	internal/api Server.postSessionCard -> internal/watson.Service.SubmitSession x1
 card	internal/api Server.postToolAction -> internal/watson.Service.Submit x1
 card	internal/api Server.postWatsonCommands -> internal/watson.Service.Submit x1
@@ -35,6 +36,7 @@ card	internal/api Server.startSession -> internal/sessions.Manager.Start x2
 card	internal/api Server.submitApp -> internal/watson.Service.Submit x1
 card	internal/api Server.trustOne -> internal/api.HostsService.TrustHost x1
 script	internal/api automationKube.RunLine -> internal/watson.Service.RunLine x1
+reads	internal/api selfReview -> k8s.io/client-go/kubernetes/typed/authentication/v1.SelfSubjectReviewInterface.Create x1
 proposal	internal/api watsonAction.Apply -> internal/watson.Service.RunApproved x1
 step	internal/apps Install -> helm.sh/helm/v4/pkg/action.Install.RunWithContext x1
 own	internal/apps SecretStore.Delete -> k8s.io/client-go/kubernetes/typed/core/v1.SecretInterface.Delete x1

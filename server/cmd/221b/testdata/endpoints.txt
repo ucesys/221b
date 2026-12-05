@@ -196,6 +196,7 @@ own	POST /api/v1/knowledge/sources/{id}/test
 own	POST /api/v1/knowledge/store/move
 own	POST /api/v1/knowledge/store/test
 own	POST /api/v1/knowledge/store/trust
+card	POST /api/v1/monitoring/install
 card	POST /api/v1/namespaces
 job	POST /api/v1/runs/{id}/cancel
 card	POST /api/v1/secrets/{namespace}
