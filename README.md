@@ -333,6 +333,7 @@ Everything under [`docs/`](docs), by what it is for. The requirements and the ar
 | [helm-apps.md](docs/helm-apps.md) | The Helm page: every release in one table, deploying charts from Git, diffs, and Secret editing |
 | [issues.md](docs/issues.md) | Issue handling: reports become cases, matched against known issues, investigated and kept up to date; its API is [issues-api.yaml](docs/issues-api.yaml) (OpenAPI) |
 | [automation.md](docs/automation.md) | Automation: AI-written, human-approved scripts run on nodes over SSH, approved once on the code; [automation-mapping.xlsx](docs/automation-mapping.xlsx) maps Ansible's functions to it |
+| [metrics.md](docs/metrics.md) | Metrics and early warning, a design for review and not yet built: reading Prometheus without storing it, the statistics the agents rely on, signatures that warn before a failure, and learning from closed cases |
 | [prompt-sources.md](docs/prompt-sources.md) | Where each agent's instructions come from, and the open-source projects they draw on |
 | [phase-12.1-prompts.md](docs/phase-12.1-prompts.md) | The review of the agents' and jobs' instructions, and what was changed from it |
 
