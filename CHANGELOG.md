@@ -32,7 +32,8 @@ What changed in each release of 221B, for people who use it and people who insta
 ### Changed
 
 - **The Alerts tab moved from the Kubernetes area to Observability** (MX-34), and lists every cluster's alerts in a table in place of a card per alert; the cards' contents open in a drawer. The cluster's home card, its banners on every Kubernetes tab, a case's alert and the Inbox's *N alerts now* lead there with that cluster chosen. The Kubernetes area opens on Nodes.
-- **Administration › Logs moved to Observability › Activity** (MX-37), with its audit log and the Toolbox's sessions. Sherlock's *view_admin* opens `sessions` and `audit-log` there.
+- **Administration › Logs moved to Observability › Activity** (MX-37), with its audit log and the Toolbox's sessions. Sherlock's *view_admin* opens `sessions` and `audit-log` there. Its description now says so, where it still named Logs.
+- **Sherlock runs node exporter's queries** (MX-15): where a cluster has node exporter, Sherlock's guidance for it now says to run the query that would settle a node's cause with `query_metrics`, over the problem's window, and to quote what it answers; it suggests the query only where the cluster has no metrics source or the query is refused.
 - One schema step adds the table `metric_sources`, each cluster's metrics source (Phase 14). It is a new table and changes no data, so a replica of 0.14 that runs beside it during a rolling update reads and writes as before.
 
 ### Fixed
