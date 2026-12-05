@@ -15,6 +15,7 @@ import { copyText } from '../lib/clipboard'
 import { sherlockSummary } from '../lib/reportLink'
 import { ReportPageLink } from './aiops/ReportPageLink'
 import { mayReport, useIssueMe } from '../lib/cases'
+import { AnswerCharts } from './AnswerCharts'
 
 // ---------- asking from anywhere ----------
 
@@ -128,6 +129,15 @@ export function runInWatsonTip(where: string, autoReads: boolean): string {
     : `Hands the command to Watson beside ${where}. It waits there on its card: a change until you approve it, a read until you press Run; it runs as you.`
 }
 
+/**
+ * A step's label, which wraps anywhere: a query in it (Query the metrics:
+ * sum by (pod) (rate(…))) is one long word that would push the answer
+ * sideways on a narrow screen.
+ */
+function StepLabel({ label }: { label: string }) {
+  return <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{label}</span>
+}
+
 function Steps({ m }: { m: SherlockMsg }) {
   if (!m.steps?.length) return null
   return (
@@ -135,7 +145,7 @@ function Steps({ m }: { m: SherlockMsg }) {
       {m.steps.map((s, i) => (
         <span key={i} data-status={s.status}>
           {s.status === 'done' ? <CheckIcon /> : s.status === 'failed' ? <CrossIcon /> : <span className="rk-spin rk-spin-ui" aria-hidden="true" />}
-          {s.label}
+          <StepLabel label={s.label} />
           {s.status === 'failed' && <span className="rk-sr"> (did not succeed)</span>}
         </span>
       ))}
@@ -262,7 +272,7 @@ export function Hands({ hands, link, admin }: { hands?: SherlockHand[]; link: (u
                 {h.steps.map((s, i) => (
                   <span key={i} data-status={s.status}>
                     {s.status === 'done' ? <CheckIcon /> : s.status === 'failed' ? <CrossIcon /> : <span className="rk-spin rk-spin-ui" aria-hidden="true" />}
-                    {s.label}
+                    <StepLabel label={s.label} />
                   </span>
                 ))}
               </div>
@@ -516,6 +526,8 @@ function Answer({
           />
         </div>
       )}
+      {/* The charts of its metric queries, under its text, read as the person looking (Phase 14). */}
+      {m.status !== 'thinking' && m.status !== 'answering' && <AnswerCharts m={m} cluster={cluster} shared={scope} link={link} />}
       {views && (m.view?.length ?? 0) > 0 && <ViewNotice m={m} cluster={scope ?? cluster} onToast={onToast} />}
       {views && (m.show?.length ?? 0) > 0 && m.status !== 'thinking' && m.status !== 'answering' && <ShowNotice m={m} cluster={cluster} />}
       {m.status === 'stopped' && (

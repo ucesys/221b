@@ -43,6 +43,40 @@ export interface SherlockHand {
   hands?: SherlockHand[]
 }
 
+/**
+ * The chart of a metric query an answer made (Phase 14): the query as it
+ * was asked, its window and a title in the tool's words; never its values.
+ * The browser asks the console for its series by the answer and its place
+ * (sherlockChartPath), read as the person looking, not as the asker.
+ */
+export interface SherlockChart {
+  /** The metric, in the tool's words. */
+  title: string
+  /** The object or namespace the query is about: "pod shop/api-0", "namespace shop". */
+  about?: string
+  query: string
+  start: string
+  end: string
+  stepSeconds: number
+  /** What its values are (the drawers' units); absent when it cannot be told. */
+  unit?: string
+  /** The one object the query names, when it names one. */
+  object?: SherlockRef
+}
+
+/** How many charts an answer draws; the queries after them are counted (chartsLeft). */
+export const MAX_ANSWER_CHARTS = 4
+
+/**
+ * Where a chart of an answer is read: in the person's own conversation on a
+ * cluster, or under a shared one's address (a case's or a proposed change's,
+ * SR-19), by the answer's id and the chart's place (0 the first).
+ */
+export function sherlockChartPath(cluster: string, message: number, index: number, shared?: string): string {
+  const tail = `charts/${encodeURIComponent(String(message))}/${encodeURIComponent(String(index))}`
+  return shared ? `${shared}/${tail}` : apiPath(`sherlock/${tail}`, cluster)
+}
+
 export interface SherlockMsg {
   id: number
   role: 'user' | 'sherlock'
@@ -74,6 +108,9 @@ export interface SherlockMsg {
   hands?: SherlockHand[]
   /** Who asked, in a case's conversation, which the people who work the case share (CF-47). */
   asker?: string
+  /** The charts of its metric queries, the first MAX_ANSWER_CHARTS, and how many more were asked (Phase 14). */
+  charts?: SherlockChart[]
+  chartsLeft?: number
 }
 
 export interface Conversation {
