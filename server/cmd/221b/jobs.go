@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"sync"
 	"time"
 
@@ -170,17 +169,9 @@ func alertsOf(manager *clusters.Manager) func(ctx context.Context) []jobs.Alert 
 				if r.Severity == views.SevFailed || r.Severity == views.SevError {
 					sev = jobs.SeverityError
 				}
-				reason := firstNonEmpty(r.Waiting, r.LastReason)
-				msg := firstNonEmpty(r.WaitingMessage, r.Why, r.LastMessage)
-				if r.Kind == views.AlertNode && len(r.Problems) > 0 {
-					reason, msg = firstNonEmpty(reason, r.Problems[0].Title), firstNonEmpty(msg, r.Problems[0].Summary)
-				}
-				if reason == "" && len(r.Events) > 0 {
-					reason, msg = r.Events[0].Reason, firstNonEmpty(msg, r.Events[0].Message)
-				}
-				if len(msg) > 500 {
-					msg = msg[:500]
-				}
+				// What the alert says is what the history keeps of it
+				// (MX-35).
+				reason, msg := views.AlertSummary(r)
 				out = append(out, jobs.Alert{Cluster: c.ID, Key: r.Key, Kind: r.Kind, Severity: sev, Name: r.Name, Namespace: r.Namespace, Status: r.Status, Reason: reason, Message: msg,
 					Node: r.Node, Fingerprint: views.AlertFingerprint(r), JobAck: r.Ack != nil})
 			}
@@ -222,15 +213,6 @@ func (a alertAcker) Ack(ctx context.Context, in jobs.AlertAck) (bool, error) {
 		return list
 	})
 	return kept && err == nil, err
-}
-
-func firstNonEmpty(v ...string) string {
-	for _, s := range v {
-		if strings.TrimSpace(s) != "" {
-			return strings.TrimSpace(s)
-		}
-	}
-	return ""
 }
 
 // agentRunner runs agents on their own (JB-08): each agent as package ai
