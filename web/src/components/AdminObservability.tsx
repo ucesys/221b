@@ -11,6 +11,7 @@ import { everyText, fetchMetricSources, keepsText, type MetricSourceRow, type Me
 import { adminHref, navigate, observabilityHref } from '../lib/router'
 import { AdminHistory } from './AdminHistory'
 import { SourceDialog } from './AdminSourceDialog'
+import { InstallMonitoring } from './InstallMonitoring'
 import { Loading } from './Loading'
 
 export type ObservabilitySection = 'sources' | 'logs' | 'early-warnings' | 'history'
@@ -142,6 +143,8 @@ function MetricsSources({ onToast }: { onToast: (msg: string) => void }) {
   const [view, setView] = useState<MetricSourcesView | null>(null)
   const [error, setError] = useState('')
   const [editing, setEditing] = useState<MetricSourceRow | null>(null)
+  // The cluster whose Install monitoring dialog is open (MX-38).
+  const [installing, setInstalling] = useState<string | null>(null)
   const load = useCallback(() => {
     fetchMetricSources().then(
       (v) => {
@@ -216,7 +219,12 @@ function MetricsSources({ onToast }: { onToast: (msg: string) => void }) {
                     </span>
                   </td>
                   <td style={{ ...td, textAlign: 'right' }}>
-                    {/* Install monitoring (MX-38) is placed beside Edit, for a cluster where nothing was found, where its dialog is part of the console. */}
+                    {/* Install monitoring (MX-38): beside Edit, for a running cluster where nothing was found. Its dialog says why where it is not offered, and shows the values to copy. */}
+                    {view.enabled && row.state === 'none' && !row.proposed && row.running && (
+                      <button className="rk-btn" data-primary="true" onClick={() => setInstalling(row.cluster)} data-testid="install-monitoring-open" data-cluster={row.cluster} style={{ marginRight: 6 }}>
+                        Install monitoring
+                      </button>
+                    )}
                     <button className="rk-btn" onClick={() => setEditing(row)} disabled={!view.enabled} title={view.enabled ? `The metrics source of ${row.name}` : 'Metrics are off in the chart'} data-testid="metrics-source-edit">
                       Edit
                     </button>
@@ -229,10 +237,20 @@ function MetricsSources({ onToast }: { onToast: (msg: string) => void }) {
       </div>
       {nothing.map((r) => (
         <p key={r.cluster} style={{ margin: 0, fontSize: 13 }} data-testid="metrics-source-nothing">
-          <strong>{r.name}</strong> has no Prometheus that the console could find. Set a direct address with Edit, or install one there: Getting started’s step Metrics says how.
+          <strong>{r.name}</strong> has no Prometheus that the console could find. Install monitoring puts Prometheus, node exporter and kube-state-metrics there as a Helm release of its own, on one approval. Or set a direct address with
+          Edit.
         </p>
       ))}
       <Monitors view={view} />
+      {installing && (
+        <InstallMonitoring
+          cluster={installing}
+          onClose={() => {
+            setInstalling(null)
+            load()
+          }}
+        />
+      )}
       {editing && (
         <SourceDialog
           row={editing}
