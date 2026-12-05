@@ -39,7 +39,7 @@ CI upgrades from each of the **two releases before** the one being built (P7-03)
 | `<release>-sherlock` | Sherlock's API key: the default provider's credential since 0.12.0 | Unchanged |
 | `<release>-ai` (from 0.12.0) | The AI agents: other providers, agents' settings, instructions and versions, test cases, the pilots' log; each provider's credential in `<release>-ai-<id>` | New in 0.12.0 |
 | Session Secrets (from 0.7.0), `<release>-session-<hash>` | Who is signed in, before 0.13.0. From 0.13.0 who is signed in is rows of the database, and these Secrets are emptied and deleted | New in 0.7.0 |
-| The settings ConfigMap, key `toolbox-sessions.json` (from 0.9.1) | The Toolbox's open and ended sessions, for Administration › Sessions | New in 0.9.1 |
+| The settings ConfigMap, key `toolbox-sessions.json` (from 0.9.1) | The Toolbox's open and ended sessions, for Observability › Activity › Toolbox sessions (Administration › Sessions before 0.15.0) | New in 0.9.1 |
 | The settings ConfigMap, keys `backup-s3.json` and `backup-s3-status.json` (from 0.12.0) | The scheduled backups to S3 and their newest runs | New in 0.12.0 |
 | `<release>-backup` (from 0.12.0) | The S3 access key and the passphrase of backups encrypted on the console | New in 0.12.0 |
 | `<release>-backup-key` (from 0.12.0) | The key every backup's secrets are sealed with (ADR-137); made at the first start, kept by `helm uninstall` | New in 0.12.0 |
@@ -79,6 +79,13 @@ The objects that are not the chart's (connections, accounts, Sherlock's key, ses
   - `hack/check-rbac.sh` takes `--metrics <namespace>/<service>:<port>` for a release installed with a source, and fails on any other grant of `services/proxy`, in any namespace.
 - Values kept with `--reuse-values` from 0.14 have no `metrics`: the chart reads that as `metrics.enabled: true` with no source, as the defaults are.
 - **Alerts are kept from now on** (MX-35). Schema step `0069` adds the table `alert_history` and changes nothing else; a replica of 0.14 still running during the rolling update does not read it. From the first start of 0.15.0, the replica that reads the clusters records every alert a cluster raises (a pod, a node, a volume claim, as the Alerts tab shows them), with when it began and when it ended, whether or not an alert job is on; an alert still there after a restart or a failover goes on in its row. Nothing from before the upgrade is known. **New option *Days of history*** (`observability.history_days`, in All options): how many days the alerts are kept, 90 as built in, 1 to 730. Once a day the alerts that ended longer ago are deleted, and the open ones of a cluster the console has not looked at for as long; a shorter time deletes them at the next daily pass. The history is not part of the console's backup.
+- **Addresses that moved** (MX-34, MX-37). The Alerts tab is in the Observability area, across clusters, and Administration › Logs is Observability › Activity. The addresses of before open the new places, so bookmarks and links in messages keep working:
+  | Before | Now |
+  | --- | --- |
+  | `#/alerts`, `#/c/<id>/alerts` | `#/observability/alerts?cluster=<id>` (`local` for the console's own cluster), with the filters of the address |
+  | `#/admin/logs`, `#/admin/logs/sessions`, `#/admin/sessions` | `#/observability/activity/sessions?cluster=<id>` |
+  | `#/admin/logs/audit`, `#/admin/audit` | `#/observability/activity/audit` |
+  A cluster's address with no tab (`#/c/<id>`), and the Kubernetes area's switch, open Nodes, the area's first tab now. Administration › Observability (`#/admin/observability`) is where Logs was.
 
 ## 0.14.0 (2026-12-02)
 
