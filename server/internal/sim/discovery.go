@@ -67,6 +67,14 @@ func (s *Sim) resourcesOf(gv string) []metav1.APIResource {
 			metav1.APIResource{Name: "selfsubjectrulesreviews", SingularName: "selfsubjectrulesreview", Kind: "SelfSubjectRulesReview", Verbs: metav1.Verbs{"create"}})
 	case "authentication.k8s.io/v1":
 		out = append(out, metav1.APIResource{Name: "selfsubjectreviews", SingularName: "selfsubjectreview", Kind: "SelfSubjectReview", Verbs: metav1.Verbs{"create"}})
+	case "v1":
+		if s.prom != nil {
+			out = append(out, metav1.APIResource{Name: "services/proxy", Namespaced: true, Kind: "ServiceProxyOptions", Verbs: metav1.Verbs{"create", "delete", "get", "patch", "update"}})
+		}
+	case "monitoring.coreos.com/v1":
+		for _, r := range [][2]string{{"prometheuses", "Prometheus"}, {"servicemonitors", "ServiceMonitor"}, {"podmonitors", "PodMonitor"}} {
+			out = append(out, metav1.APIResource{Name: r[0], SingularName: strings.ToLower(r[1]), Namespaced: true, Kind: r[1], Verbs: metav1.Verbs{"get", "list"}})
+		}
 	case "metrics.k8s.io/v1beta1":
 		out = append(out,
 			metav1.APIResource{Name: "nodes", SingularName: "", Kind: "NodeMetrics", Verbs: metav1.Verbs{"get", "list"}},
@@ -95,6 +103,9 @@ func (s *Sim) groups() []metav1.APIGroup {
 	s.mu.Unlock()
 	if metrics {
 		add("metrics.k8s.io")
+	}
+	if s.prom != nil {
+		add("monitoring.coreos.com")
 	}
 	sort.Strings(names)
 	out := make([]metav1.APIGroup, 0, len(names))

@@ -30,6 +30,7 @@ import (
 
 	"github.com/ucesys/221b/server/internal/kube"
 	"github.com/ucesys/221b/server/internal/oidcsim"
+	"github.com/ucesys/221b/server/internal/sim/promsim"
 )
 
 // Options shape the simulated cluster.
@@ -59,6 +60,11 @@ type Options struct {
 	// which must be this server's address plus /oidc: the console signs
 	// people in against it. Empty leaves it off.
 	OIDCIssuer string
+	// Prometheus, when set, puts a kube-prometheus-stack in the cluster
+	// (MX-32): its objects and the operator's resources, with this store
+	// answering through the API server's service proxy and holding the
+	// cluster's own series. Nil leaves the cluster without one.
+	Prometheus *promsim.Prometheus
 }
 
 // Sim is the simulated cluster and its HTTP handler.
@@ -93,6 +99,13 @@ type Sim struct {
 	// lastWriter is who the last write impersonated, for tests.
 	lastWriter string
 	rnd        *rand.Rand
+	// prom is the cluster's Prometheus, if it has one; operator holds the
+	// Prometheus Operator's resources of its stack, by resource.
+	prom     *promsim.Prometheus
+	operator map[string][]map[string]any
+	// proxyNames are the names the service proxy lets the console use,
+	// as its Role's resourceNames; nil lets it use any.
+	proxyNames map[string]bool
 }
 
 // event is one change, encoded for watchers of its kind: in full, or as
@@ -180,6 +193,12 @@ func New(o Options) *Sim {
 		rnd:         rand.New(rand.NewSource(o.Seed + 221)),
 	}
 	s.generate()
+	if o.Prometheus != nil {
+		s.prom = o.Prometheus
+		s.prometheusObjects(o.Now())
+		s.operator = operatorObjects(o.Now())
+		s.SeedPrometheus(o.Prometheus)
+	}
 	if o.OIDCIssuer != "" {
 		p, err := oidcsim.New(oidcsim.Options{Issuer: o.OIDCIssuer, Now: o.Now})
 		if err != nil {
@@ -233,6 +252,7 @@ func (s *Sim) routes() {
 	s.phase4Routes(m)
 	s.watsonRoutes(m)
 	s.toolboxRoutes(m)
+	s.prometheusRoutes(m)
 	if s.oidc != nil {
 		m.Handle("/oidc/", s.oidc)
 	}
