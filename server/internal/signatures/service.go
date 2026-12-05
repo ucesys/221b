@@ -1,0 +1,380 @@
+package signatures
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/ucesys/221b/server/internal/firetest"
+)
+
+// The audit log's actions of the signatures (docs/approvals.md: each
+// changes 221B's own data, and no cluster).
+const (
+	// ActionSave is a signature made, or a new version of one saved.
+	ActionSave = "signature.save"
+	// ActionState is a change of a signature's state.
+	ActionState = "signature.state"
+	// ActionBacktest is a backtest started.
+	ActionBacktest = "signature.backtest"
+)
+
+// DefaultBacktestTimeout is how long a backtest may run.
+const DefaultBacktestTimeout = 10 * time.Minute
+
+// MaxReason is the longest reason a change of state keeps.
+const MaxReason = 500
+
+// Replay is what a backtest asks a cluster's store through, as the
+// console itself: the bound client, the outcomes past and present, how
+// often the store scrapes and how far back it keeps data.
+type Replay struct {
+	Querier  firetest.Querier
+	Outcomes firetest.Outcomes
+	Scrape   time.Duration
+	// Keeps is how far back the store keeps data: the backtest replays
+	// all of it.
+	Keeps time.Duration
+}
+
+// ReplayFunc gives a cluster's Replay; an error says why the cluster
+// cannot be replayed (no metrics source, its connection not running).
+type ReplayFunc func(ctx context.Context, cluster string) (Replay, error)
+
+// Options make a Service.
+type Options struct {
+	Store Store
+	// Now is the clock; nil is time.Now.
+	Now func() time.Time
+	// Backtest replays a version over a store's history (firetest's
+	// Backtest), Replay gives what it asks through; with either nil no
+	// backtest can be started.
+	Backtest firetest.BacktestFunc
+	Replay   ReplayFunc
+	// BacktestTimeout bounds a backtest; 0 is DefaultBacktestTimeout.
+	BacktestTimeout time.Duration
+	Logger          *slog.Logger
+}
+
+// Service is the signatures: their forms, versions, states and backtests
+// (MX-17 to MX-20). Who may do what is the API's to check: every change is
+// a SuperAdmin's.
+type Service struct {
+	o  Options
+	wg sync.WaitGroup
+}
+
+// New is the signatures kept in o.Store.
+func New(o Options) *Service {
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.BacktestTimeout <= 0 {
+		o.BacktestTimeout = DefaultBacktestTimeout
+	}
+	if o.Logger == nil {
+		o.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	return &Service{o: o}
+}
+
+// Store is where the signatures are kept: Lestrade's Repo and Watchlist.
+func (s *Service) Store() Store { return s.o.Store }
+
+// Now is the service's clock.
+func (s *Service) Now() time.Time { return s.o.Now().UTC() }
+
+// CanBacktest says a backtest can be started on this console.
+func (s *Service) CanBacktest() bool { return s.o.Backtest != nil && s.o.Replay != nil }
+
+// BacktestTimeout is how long a backtest may run: one running longer was
+// stopped with the replica that ran it.
+func (s *Service) BacktestTimeout() time.Duration { return s.o.BacktestTimeout }
+
+// FormError is a form that cannot be saved as it is, field by field.
+type FormError struct{ Fields []FieldError }
+
+func (e *FormError) Error() string {
+	var parts []string
+	for _, f := range e.Fields {
+		if f.Line > 0 {
+			parts = append(parts, fmt.Sprintf("line %d: %s", f.Line, f.Message))
+		} else {
+			parts = append(parts, f.Message)
+		}
+	}
+	return "the form cannot be saved: " + strings.Join(parts, "; ")
+}
+
+// StateError is a change of state that is refused: NeedsReason says only
+// a reason is missing.
+type StateError struct {
+	Message     string
+	NeedsReason bool
+}
+
+func (e *StateError) Error() string { return e.Message }
+
+// ErrNoBacktest says this console cannot run a backtest.
+var ErrNoBacktest = errors.New("backtests cannot be run on this console yet")
+
+// BacktestError is a backtest that cannot be started on a cluster, and why.
+type BacktestError struct{ Message string }
+
+func (e *BacktestError) Error() string { return e.Message }
+
+// channelError is what saving a form whose channels are not all there
+// says, on the line of notify.
+func channelError(form string, err error) error {
+	var uc *UnknownChannelError
+	if errors.As(err, &uc) {
+		return &FormError{Fields: []FieldError{{Field: "notify", Line: FieldLine(form, "notify"), Message: uc.Error()}}}
+	}
+	if err != nil && strings.Contains(err.Error(), "notification channels are called") {
+		return &FormError{Fields: []FieldError{{Field: "notify", Line: FieldLine(form, "notify"), Message: err.Error()}}}
+	}
+	return err
+}
+
+// Create makes a signature, in Draft, from its form, written by by.
+func (s *Service) Create(ctx context.Context, form, by string) (Entry, error) {
+	v, errs := Parse(form)
+	if v.Origin == OriginBuiltin {
+		errs = append(errs, FieldError{Field: "source", Line: FieldLine(form, "source"), Message: "only the console ships built-in signatures: give operator, pack, or the case it was mined from"})
+	}
+	if len(errs) > 0 {
+		return Entry{}, &FormError{Fields: errs}
+	}
+	now := s.Now()
+	v.CreatedAt, v.CreatedBy = now, by
+	sig := Signature{Check: v.Check, State: StateDraft, Origin: v.Origin, OriginCase: v.OriginCase, StateChangedAt: now, StateChangedBy: by, CreatedAt: now, CreatedBy: by}
+	e, err := s.o.Store.Create(ctx, sig, v)
+	return e, channelError(form, err)
+}
+
+// Save keeps a new version of a signature from its form: a draft text,
+// which the watch does not evaluate until the signature goes to pilot or
+// live with it. The signature's state and the version in effect stay.
+func (s *Service) Save(ctx context.Context, id, form, by string) (Entry, error) {
+	e, err := s.o.Store.Get(ctx, id)
+	if err != nil {
+		return Entry{}, err
+	}
+	v, errs := Parse(form)
+	if v.Check != "" && v.Check != e.Signature.Check {
+		errs = append(errs, FieldError{Field: "id", Line: FieldLine(form, "id"), Message: fmt.Sprintf("this signature is %s: a new id is a new signature", e.Signature.Check)})
+	}
+	if len(errs) > 0 {
+		return Entry{}, &FormError{Fields: errs}
+	}
+	v.CreatedAt, v.CreatedBy = s.Now(), by
+	e, err = s.o.Store.AddVersion(ctx, id, v)
+	return e, channelError(form, err)
+}
+
+// SetState changes a signature's state as a SuperAdmin asked (MX-19).
+func (s *Service) SetState(ctx context.Context, id, to, reason, by string) (Entry, StateChange, error) {
+	at := s.Now()
+	return s.o.Store.ChangeState(ctx, id, func(e Entry) (StateChange, error) { return Decide(e, to, reason, at, by) })
+}
+
+var stateNames = map[string]string{StateDraft: "Draft", StateTest: "Test", StatePilot: "Pilot", StateLive: "Live", StateRetired: "Retired"}
+
+// Decide is a change of a signature's state, or why it is refused (MX-19,
+// decision 8):
+//   - Retired from any state; from Retired, only back to Draft.
+//   - Draft from any other state.
+//   - Test once its newest version has a backtest with its numbers.
+//   - Pilot from Draft, Test or Live.
+//   - Live from Pilot. From Draft or Test, straight, only with a reason,
+//     which is recorded; so too a newer version than the pilot's.
+//   - Pilot or Live again only to put a newer version in effect.
+//
+// Going to Pilot or Live puts the newest version in effect.
+func Decide(e Entry, to, reason string, at time.Time, by string) (StateChange, error) {
+	from := e.Signature.State
+	reason = strings.TrimSpace(reason)
+	if utf8.RuneCountInString(reason) > MaxReason {
+		return StateChange{}, &StateError{Message: fmt.Sprintf("the reason is longer than %d characters", MaxReason)}
+	}
+	if _, ok := stateNames[to]; !ok {
+		return StateChange{}, &StateError{Message: fmt.Sprintf("%q is not a state: draft, test, pilot, live or retired", to)}
+	}
+	newest := e.Newest()
+	if newest.ID == "" {
+		return StateChange{}, &StateError{Message: "the signature has no version"}
+	}
+	c := StateChange{From: from, To: to, Reason: reason, At: at, By: by}
+	newer := e.Signature.LiveVersionID != newest.ID
+	switch {
+	case from == StateRetired && to != StateDraft:
+		return StateChange{}, &StateError{Message: "a retired signature goes back to Draft first"}
+	case to == from && !(to == StatePilot || to == StateLive):
+		return StateChange{}, &StateError{Message: "the signature is in " + stateNames[to] + " already"}
+	case to == from && !newer:
+		return StateChange{}, &StateError{Message: fmt.Sprintf("version %d is in %s already", newest.Number, stateNames[to])}
+	}
+	switch to {
+	case StateTest:
+		tested := false
+		for _, b := range e.Backtests {
+			if b.VersionID == newest.ID && b.Finished() {
+				tested = true
+			}
+		}
+		if !tested {
+			return StateChange{}, &StateError{Message: fmt.Sprintf("version %d has no backtest with its numbers yet: backtest it first", newest.Number)}
+		}
+	case StatePilot:
+		c.VersionID = newest.ID
+	case StateLive:
+		c.VersionID = newest.ID
+		if (from != StatePilot && from != StateLive || newer) && reason == "" {
+			what := "it has not been in Pilot"
+			if from == StatePilot || from == StateLive {
+				what = fmt.Sprintf("version %d has not been in Pilot", newest.Number)
+			}
+			return StateChange{}, &StateError{NeedsReason: true, Message: "going live untested needs a reason, which is recorded: " + what}
+		}
+	}
+	return c, nil
+}
+
+// Spec is what the firing test needs of a version.
+func (v Version) Spec() firetest.Spec {
+	sp := firetest.Spec{Check: v.Check, Detector: v.Detector, Metric: v.Metric, Condition: v.Condition,
+		AppliesKind: v.AppliesKind, AppliesNamespace: v.AppliesNamespace, AppliesSelector: v.AppliesSelector}
+	for _, o := range v.Outcomes {
+		sp.Outcomes = append(sp.Outcomes, firetest.OutcomeSpec{Kind: o.Kind, Query: o.Query})
+	}
+	return sp
+}
+
+// Stale says a backtest still marked running was stopped: it began longer
+// ago than a backtest may run, so the replica that ran it went.
+func (s *Service) Stale(b Backtest) bool {
+	return b.State == BacktestRunning && s.Now().Sub(b.StartedAt) > s.o.BacktestTimeout+time.Minute
+}
+
+// StartBacktest replays the signature's newest version over everything a
+// cluster's store still holds (MX-18), in the background: it answers the
+// backtest as it starts, which its page then follows.
+func (s *Service) StartBacktest(ctx context.Context, id, cluster, by string) (Backtest, Version, error) {
+	if !s.CanBacktest() {
+		return Backtest{}, Version{}, ErrNoBacktest
+	}
+	e, err := s.o.Store.Get(ctx, id)
+	if err != nil {
+		return Backtest{}, Version{}, err
+	}
+	v := e.Newest()
+	for _, b := range e.Backtests {
+		if b.VersionID == v.ID && b.Cluster == cluster && b.State == BacktestRunning && !s.Stale(b) {
+			return Backtest{}, v, &BacktestError{Message: fmt.Sprintf("a backtest of version %d on this cluster is running", v.Number)}
+		}
+	}
+	rp, err := s.o.Replay(ctx, cluster)
+	if err != nil {
+		return Backtest{}, v, &BacktestError{Message: err.Error()}
+	}
+	if rp.Keeps <= 0 {
+		return Backtest{}, v, &BacktestError{Message: "how far back the cluster's store keeps data is not known: test its metrics source in Administration › Observability first"}
+	}
+	if rp.Scrape <= 0 {
+		return Backtest{}, v, &BacktestError{Message: "how often the cluster's store scrapes is not known: test its metrics source in Administration › Observability first"}
+	}
+	now := s.Now()
+	b, err := s.o.Store.StartBacktest(ctx, Backtest{VersionID: v.ID, VersionNumber: v.Number, Cluster: cluster, From: now.Add(-rp.Keeps), To: now, StartedAt: now, StartedBy: by})
+	if err != nil {
+		return Backtest{}, v, err
+	}
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		s.runBacktest(context.WithoutCancel(ctx), b, v, rp)
+	}()
+	return b, v, nil
+}
+
+// runBacktest runs a backtest that has started, and records its end.
+func (s *Service) runBacktest(ctx context.Context, b Backtest, v Version, rp Replay) {
+	ctx, cancel := context.WithTimeout(ctx, s.o.BacktestTimeout)
+	defer cancel()
+	res, err := s.o.Backtest(ctx, rp.Querier, v.Spec(), rp.Outcomes, v.Within, b.From, b.To, rp.Scrape)
+	end := s.Now()
+	b.EndedAt = &end
+	switch {
+	case err != nil:
+		b.State, b.Error = BacktestFailed, err.Error()
+		if errors.Is(err, context.DeadlineExceeded) {
+			b.Error = fmt.Sprintf("it did not end within %s", s.o.BacktestTimeout)
+		}
+	case res.TooLittle:
+		b.State, b.Error = BacktestTooLittle, res.Reason
+	default:
+		b.State, b.Fired, b.DuringChange, b.Followed, b.MedianLead = BacktestDone, res.Fired, res.DuringChange, res.Followed, res.MedianLead.Round(time.Second)
+	}
+	// The end is recorded even when the request that started it is gone.
+	wctx, wcancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer wcancel()
+	if err := s.o.Store.EndBacktest(wctx, b); err != nil {
+		s.o.Logger.Warn("recording a backtest's end failed", "backtest", b.ID, "err", err)
+	}
+}
+
+// Wait waits for the backtests this service started to end.
+func (s *Service) Wait() { s.wg.Wait() }
+
+// BuiltinTargetForm is the form of the built-in signature
+// target.not-scraped (MX-13): a target that was being scraped and no
+// longer is blinds every test on it.
+const BuiltinTargetForm = `id: target.not-scraped
+title: A target is no longer scraped
+applies_to: any
+detector: target-not-scraped
+fires: at once
+during_change: record
+hold: 30m
+predicts: every test on the target is blind until it is scraped again
+outcome: gone
+within: 30m
+lead_time: at once
+severity: warning
+checks:
+  - The target's pod or node: is it running, and does its exporter answer?
+  - The store's targets: the last error of the target's scrape
+source: builtin
+`
+
+// Builtin is the built-in signature target.not-scraped, live, with its
+// first version.
+func Builtin(at time.Time) (Signature, Version, error) {
+	v, errs := Parse(BuiltinTargetForm)
+	if len(errs) > 0 {
+		return Signature{}, Version{}, &FormError{Fields: errs}
+	}
+	v.CreatedAt, v.CreatedBy = at, ""
+	sig := Signature{Check: v.Check, State: StateLive, Origin: OriginBuiltin, StateChangedAt: at, StateReason: "built in", CreatedAt: at}
+	return sig, v, nil
+}
+
+// EnsureBuiltin makes the built-in signatures that are not there yet, so
+// that the watch's verdicts and firings have their rows; one that is
+// there, changed or retired by a SuperAdmin, is left as it is.
+func (s *Service) EnsureBuiltin(ctx context.Context) error {
+	sig, v, err := Builtin(s.Now())
+	if err != nil {
+		return err
+	}
+	made, err := s.o.Store.EnsureBuiltin(ctx, sig, v)
+	if made {
+		s.o.Logger.Info("the built-in signature was made", "check", sig.Check)
+	}
+	return err
+}
