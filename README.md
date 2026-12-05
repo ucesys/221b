@@ -343,6 +343,7 @@ Everything under [`docs/`](docs), by what it is for. The requirements and the ar
 |---|---|
 | [phase-1-review.md](docs/phase-1-review.md) to [phase-6-review.md](docs/phase-6-review.md) | The guides that closed Phases 1 to 6: what was built, what CI proves and what to check by hand ([2](docs/phase-2-review.md), [3](docs/phase-3-review.md), [4](docs/phase-4-review.md), [5](docs/phase-5-review.md)) |
 | [phase-9-review.md](docs/phase-9-review.md) | The code review of the Toolbox |
+| [metrics-review.md](docs/metrics-review.md) | The review of the metrics design's first draft against the code, and how the second draft answers each finding |
 | [phase-12-review.md](docs/phase-12-review.md) | The architecture and code review of the AIOps work (0.12.0), its second review, and what was handed over |
 | [phase-13-handover.md](docs/phase-13-handover.md) | The move of the console's records to PostgreSQL: the decisions, what was done and what is left for 0.14 |
 
