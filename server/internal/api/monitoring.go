@@ -306,8 +306,11 @@ func monitoringCreates(cl Cluster, in apps.MonitoringInput, service, who string)
 	}
 	nodes := "on every node"
 	if cl != nil {
-		if n := len(cl.Objects("nodes", "")); n > 0 {
-			nodes = "on all " + plural(n, "node", "nodes")
+		switch n := len(cl.Objects("nodes", "")); {
+		case n == 1:
+			nodes = "on its one node"
+		case n > 1:
+			nodes = fmt.Sprintf("on all %d nodes", n)
 		}
 	}
 	account := "the console's account"
@@ -315,7 +318,7 @@ func monitoringCreates(cl Cluster, in apps.MonitoringInput, service, who string)
 		account += " (" + who + ")"
 	}
 	return []string{
-		fmt.Sprintf("Prometheus server: one Deployment, a %s volume %s, %s kept", in.Size, class, plural(in.Days, "day", "days")),
+		fmt.Sprintf("Prometheus server: one Deployment, a volume of %s %s, %s kept", in.Size, class, plural(in.Days, "day", "days")),
 		fmt.Sprintf("node exporter: one DaemonSet, %s; it reads each host's /proc, /sys and /, with the host's network and processes", nodes),
 		"kube-state-metrics: one Deployment",
 		"ClusterRoles that read every namespace, for Prometheus and kube-state-metrics",
@@ -427,7 +430,7 @@ func (s *Server) postMonitoringInstall(w http.ResponseWriter, r *http.Request) {
 		appSaveFailed(w, err)
 		return
 	}
-	s.recordOn(r, audit.OutcomeOK, ActionAppSave, in.Namespace+"/"+in.Release, "source="+quoteDetail(rec.Source.String())+" credential="+s.credentialLabel(r.Context(), "")+" params=0 preset=monitoring")
+	s.recordOn(r, audit.OutcomeOK, ActionAppSave, in.Namespace+"/"+in.Release, "source="+quoteDetail(rec.Source.String())+" preset=monitoring")
 	why := fmt.Sprintf("Installs Prometheus, node exporter and kube-state-metrics on %s as a release of its own, and lets the console read it. Alertmanager and the Pushgateway are off.", v.Name)
 	items := s.opts.Watson.Submit(r.Context(), wc, who, v.Line, monitoringFrom, why, false)
 	if len(items) == 0 {

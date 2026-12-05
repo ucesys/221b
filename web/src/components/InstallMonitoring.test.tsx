@@ -23,7 +23,7 @@ function viewOf(over: Partial<MonitoringView> = {}): MonitoringView {
     service: 'prometheus-server',
     port: 80,
     role: 'prometheus-server-221b',
-    creates: ['Prometheus server: one Deployment, a 8Gi volume of class fast-ssd, 15 days kept', 'node exporter: one DaemonSet, on all 3 nodes'],
+    creates: ['Prometheus server: one Deployment, a volume of 8Gi of class fast-ssd, 15 days kept', 'node exporter: one DaemonSet, on all 3 nodes'],
     podSecurity: 'Node exporter runs with the host’s network, processes and file system, so its namespace must allow Pod Security’s "privileged" level.',
     ...over,
   }

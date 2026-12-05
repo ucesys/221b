@@ -125,7 +125,7 @@ func TestInstallMonitoringProposesOneCard(t *testing.T) {
 	}
 	// The answers in the query are what the dialog shows.
 	v = st.form(t, st.ops, "?namespace=metrics&release=prom&days=30&size=20Gi&storageClass=slow")
-	if v.Invalid != "" || v.Service != "prom-prometheus-server" || !strings.Contains(v.Values, "  retention: 30d\n") || !strings.Contains(v.Values, "    size: 20Gi\n") || !strings.Contains(v.Creates[0], "a 20Gi volume of class slow, 30 days kept") {
+	if v.Invalid != "" || v.Service != "prom-prometheus-server" || !strings.Contains(v.Values, "  retention: 30d\n") || !strings.Contains(v.Values, "    size: 20Gi\n") || !strings.Contains(v.Creates[0], "a volume of 20Gi of class slow, 30 days kept") {
 		t.Fatalf("%+v", v)
 	}
 	if v = st.form(t, st.ops, "?size=lots"); v.Invalid == "" || v.Line != "" {
