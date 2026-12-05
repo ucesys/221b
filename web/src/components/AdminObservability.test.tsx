@@ -244,6 +244,14 @@ describe('The source’s dialog', () => {
     expect(screen.getByTestId('source-manifest-hint').textContent).toContain('metrics.source')
   })
 
+  it('closes with Escape wherever the focus is', () => {
+    const onClose = vi.fn()
+    render(<SourceDialog row={ready} onClose={onClose} onSaved={vi.fn()} />)
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalled()
+  })
+
   it('saves over the version it read, a direct address with its credential, or none', async () => {
     const onSaved = vi.fn()
     serve((method, url) => {

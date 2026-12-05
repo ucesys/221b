@@ -6,7 +6,7 @@
 // and Logs (a later iteration) have their places, as drawn, with nothing to
 // set yet. A SuperAdmin's page: Administration refuses it to anyone else,
 // and so does the server.
-import { useCallback, useEffect, useState, type CSSProperties } from 'react'
+import { Fragment, useCallback, useEffect, useState, type CSSProperties } from 'react'
 import { everyText, fetchMetricSources, keepsText, type MetricSourceRow, type MetricSourcesView, type SourceState } from '../api/metricSources'
 import { adminHref, navigate, observabilityHref } from '../lib/router'
 import { AdminHistory } from './AdminHistory'
@@ -268,12 +268,14 @@ function Monitors({ view }: { view: MetricSourcesView }) {
               <span style={{ color: 'var(--fg3)' }}>none.</span>
             ) : (
               r.monitors.map((m, i) => (
-                <span key={`${m.kind}/${m.namespace}/${m.name}`} data-testid="label-monitor" data-expected={m.expected} title={monitorTitle(m)}>
+                <Fragment key={`${m.kind}/${m.namespace}/${m.name}`}>
                   {i > 0 && ', '}
-                  <span className="rk-mono">{m.expected && m.exporter ? m.exporter : `${m.namespace} / ${m.name}`}</span>
-                  {m.kind === 'PodMonitor' && ' (PodMonitor)'}
-                  {m.expected ? ' (expected)' : ''}
-                </span>
+                  <span data-testid="label-monitor" data-expected={m.expected} title={monitorTitle(m)}>
+                    <span className="rk-mono">{m.expected && m.exporter ? m.exporter : `${m.namespace} / ${m.name}`}</span>
+                    {m.kind === 'PodMonitor' && ' (PodMonitor)'}
+                    {m.expected ? ' (expected)' : ''}
+                  </span>
+                </Fragment>
               ))
             )}
           </li>

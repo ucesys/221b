@@ -89,6 +89,15 @@ export function SourceDialog({ row, onClose, onSaved }: { row: MetricSourceRow; 
   useEffect(() => {
     first.current?.focus()
   }, [])
+  // Escape closes it also where the focus left it (a button disabled while
+  // it works hands the focus to the page).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
   const address = f.kind === 'direct' ? (f.address ?? '').trim() : ''
   useEffect(() => {
     if (!address) return
@@ -132,6 +141,8 @@ export function SourceDialog({ row, onClose, onSaved }: { row: MetricSourceRow; 
     )
   const manifest = f.kind === 'proxy' ? (test?.manifest ?? (row.source.kind === 'proxy' || row.proposed ? row.manifest : undefined)) : undefined
   const missing = onlyPermissionMissing(row, test, f.kind)
+  // The Role is shown where it is missing, or before a test says it is there.
+  const showManifest = !!manifest && (missing || (!test && (row.state === 'proposed' || row.state === 'untested' || row.state === 'failing')))
   const foundIn = row.proposed && (row.from === 'none' || row.source.detectedStack) ? row.proposed : undefined
   const stop = (e: { stopPropagation: () => void }) => e.stopPropagation()
   const steps = test?.steps ?? []
@@ -298,7 +309,7 @@ export function SourceDialog({ row, onClose, onSaved }: { row: MetricSourceRow; 
               )}
             </div>
           )}
-          {manifest && (missing || row.state === 'proposed' || row.state === 'untested' || row.state === 'failing') && (
+          {showManifest && (
             <div data-testid="source-manifest">
               <h3 style={{ margin: '0 0 6px', fontSize: 14, fontWeight: 600 }}>{missing ? `Apply this on ${row.name}, then test again` : `The permission it needs on ${row.name}`}</h3>
               <pre className="rk-code rk-mono" style={{ margin: 0, padding: 12, fontSize: 12, overflowX: 'auto', whiteSpace: 'pre' }} data-testid="source-manifest-text">
@@ -331,7 +342,7 @@ export function SourceDialog({ row, onClose, onSaved }: { row: MetricSourceRow; 
           )}
         </div>
         <div style={{ padding: '14px 24px', borderTop: '1px solid var(--line)', display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-          {manifest && (
+          {showManifest && manifest && (
             <button className="rk-btn" onClick={() => void copyText(manifest).then((ok) => setNote(ok ? 'The manifest is copied.' : 'The manifest could not be copied: select it above.'))} data-testid="source-copy">
               Copy the manifest
             </button>
