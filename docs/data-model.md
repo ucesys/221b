@@ -1,6 +1,6 @@
 # The data model
 
-What 221B keeps in PostgreSQL: 138 tables in 12 domains and 3 tiers, and 2 tables of the database's own. The schema itself is the SQL in [`server/internal/db/migrations`](../server/internal/db/migrations), steps `0001` to `0068`, applied in order; a later step reshapes what an earlier one made, so no one file is a domain's schema. This page is the schema as it stands after the last step: every table, every column, the keys and the rules they follow. A test, `TestTheDataModelIsTheSchema`, compares it with a migrated database and fails when the two disagree on a table, a column or a key (DB-68). [database.md](database.md) says how the database is run and how a domain's repository is written.
+What 221B keeps in PostgreSQL: 139 tables in 13 domains and 3 tiers, and 2 tables of the database's own. The schema itself is the SQL in [`server/internal/db/migrations`](../server/internal/db/migrations), steps `0001` to `0069`, applied in order; a later step reshapes what an earlier one made, so no one file is a domain's schema. This page is the schema as it stands after the last step: every table, every column, the keys and the rules they follow. A test, `TestTheDataModelIsTheSchema`, compares it with a migrated database and fails when the two disagree on a table, a column or a key (DB-68). [database.md](database.md) says how the database is run and how a domain's repository is written.
 
 ## How to read it
 
@@ -129,7 +129,7 @@ What was done, by whom: the audit log and the records of the Toolbox's sessions.
 
 ## Engines tier
 
-What runs things: scripts on machines, and models behind agents. An engine's table keys into the foundation or stays in its domain.
+What runs things: scripts on machines, models behind agents, and the watch over the clusters. An engine's table keys into the foundation or stays in its domain.
 
 ### Automation
 
@@ -211,6 +211,16 @@ A provider, an agent and a test case keep the ids the console gives them; agents
 An agent has at most one row `in_force` and one `draft`. A row keeps its `prompt_version_id` for as long as what it holds is kept (DB-81): the row in force and the draft, one an agent; a version by its number; a revision by its own. A row that changed is updated in place, its notes and parts written again when they changed, and its test run, also kept, updated in place, a result or a replay added at the end as one insert; a run started again is a new row of `test_runs`. A draft that goes live keeps its row, which becomes the new version's. A draft that waits for another SuperAdmin keeps its request's key, looked up by `request_number` whenever the row is written, and keeps it as the version its request approved (DB-91). A result names its case by `case_key` and not by a key, since a built-in case has no row and a result outlives its case; a pilot entry names its agent and the version that answered, since it outlives the draft.
 
 `ai_spend` is a ledger: a trigger refuses an update. No history is kept: rows from before the month before this one are removed when a cost is added, and putting a backup back replaces this month's rows with rows of its sums. Costs are `numeric(14,6)`, a millionth of a dollar, but for the ledger's `usd`, which is a float as the service adds it. The counters of test runs and pilot answers and the agents' two flags are the settings scopes `ai-tests`, `ai-pilot` and `ai`.
+
+### Observability
+
+What the console keeps of what it watches in the clusters: the history of the alerts they raised (MX-35), so that Observability › Alerts can show what was active at a past moment. 221B reads metrics and keeps none of them; the alerts are the exception the owner decided (decision 19 of [observability.md](observability.md)). Schema: `0069_alert_history.sql`.
+
+| Table | Holds | Columns |
+| --- | --- | --- |
+| `alert_history` | One row for each alert a cluster raised, from the look that first found it to the first look that no longer did: a pod that fails or waits, a node with a problem, a volume claim with errors or warnings, as the Alerts tab computes them. A row is written when the alert appears and completed when it clears; one that grows more severe keeps its row. | `alert_history_id` PK, `cluster_id` ≈ `clusters`, `alert_kind` (`pod`, `node` or `pvc`), `object_kind` (the Kubernetes kind of the object: `Pod`, `Node`, `PersistentVolumeClaim`), `object_namespace` (empty for a node), `object_name`, `object_uid` (empty where the object has none), `severity` (the worst it reached: `failed` or `pending` for a pod, `error` or `warning` for a node or a claim), `reason`, `message` (what it said when it began, or when it last grew more severe; at most 500 bytes), `is_from_pods` (a claim's alert that stands, or says what it says, by the pods that mount the claim: someone who may not list them does not see it, or not what it said), `began_at`, `ended_at` (none while it is active), `seen_at` (the last look that found it; between it and `ended_at` the console was not looking) |
+
+The cluster is kept by its id and the object by its kind, namespace, name and UID, so the history outlives a removed connection and a deleted object. One alert of each object is open at a time (`(cluster_id, alert_kind, object_namespace, object_name)` is unique among the rows of those kinds with no `ended_at`), so two replicas that both look for the moment the Lease changes hands record an alert once. The recorder keeps nothing in memory: after a restart or on the other replica it goes on with the open rows, and a cluster whose objects are not all listed yet changes none of them. Rows that ended, or were last seen, longer ago than the option `observability.history_days` (90 days as built in) are deleted once a day by whichever replica takes the sweep's lock. A firing of a signature (M2) will be a row of its own kind, with what it adds in a table keyed by `alert_history_id`.
 
 ## AIOps flow tier
 
