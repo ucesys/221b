@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ucesys/221b/server/internal/audit"
 	"github.com/ucesys/221b/server/internal/clusters"
 	"github.com/ucesys/221b/server/internal/credentials"
 	"github.com/ucesys/221b/server/internal/kube"
@@ -360,7 +361,7 @@ func (s *Server) saveMetricSource(w http.ResponseWriter, r *http.Request, src me
 		jsonError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	s.record(r, ActionMetricSourceSave, saved.Cluster, metricAudit(saved))
+	s.writeAudit(r, saved.Cluster, audit.OutcomeOK, ActionMetricSourceSave, saved.Cluster, metricAudit(saved))
 	c, _ := s.metricCluster(saved.Cluster)
 	row, err := s.requestRow(r, c)
 	if err != nil {
@@ -456,7 +457,7 @@ func (s *Server) deleteMetricSource(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	s.record(r, ActionMetricSourceRemove, cluster, "the cluster's metrics source removed")
+	s.writeAudit(r, cluster, audit.OutcomeOK, ActionMetricSourceRemove, cluster, "the cluster's metrics source removed")
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -520,7 +521,7 @@ func (s *Server) postMetricSourceTest(w http.ResponseWriter, r *http.Request) {
 	if !res.OK {
 		outcome = "failed at " + res.FailedStep
 	}
-	s.record(r, ActionMetricSourceTest, cluster, metricAudit(src)+": "+outcome)
+	s.writeAudit(r, cluster, audit.OutcomeOK, ActionMetricSourceTest, cluster, metricAudit(src)+": "+outcome)
 	b, _ := json.Marshal(v)
 	writeJSON(w, r, b)
 }

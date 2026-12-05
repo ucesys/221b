@@ -253,6 +253,16 @@ func TestMetricSourcesForASuperAdmin(t *testing.T) {
 	if strings.Contains(a, "fake-token-for-tests") {
 		t.Error("the audit log holds the secret")
 	}
+	// Each names its cluster, so Activity's cluster filter finds it.
+	for _, line := range strings.Split(strings.TrimSpace(a), "\n") {
+		var e struct{ Action, Cluster string }
+		if json.Unmarshal([]byte(line), &e) != nil || !strings.HasPrefix(e.Action, "metrics.source.") {
+			continue
+		}
+		if e.Cluster != "local" {
+			t.Errorf("%s names the cluster %q, want local", e.Action, e.Cluster)
+		}
+	}
 }
 
 // With the chart's metrics.enabled off the page says so, and a test asks
