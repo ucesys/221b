@@ -278,6 +278,64 @@ Wave 2 of M1 was built by four agents side by side on December 5, 2026, from `0.
 - **The backtest asks in chunks**, so that it stays within the client's cap of 11,000 points a series.
 - Early warnings are rows of `alert_history` of their own kind; Observability › Alerts and its *As of* keep to the Kubernetes kinds, so they are listed only under Anomalies.
 
+**M2, built by five parts and joined**
+
+*Signatures (MX-17, MX-19, MX-20's estimate, MX-18's call)*
+- The form is read line by line, not as YAML, because a check such as "The executor's node: network errors…" would become a mapping; a comment starts at `#` with a space before it.
+- Required: id, title, detector, predicts, outcome, within, severity; the metric for an invariant break, the condition for a query. A hold is required only when the lead time has no figure to double. As built in: applies to anything, fires at once (the only value M2 takes), `during_change: record`, no likelihood, no channels.
+- A check id is lower-case words joined by dots. The detector may be a PromQL condition in its place, its metric the condition's first selector. `applies_to` reads `<Kind> [in <namespace>] [with label <selector>]`, a selector that `labels.Parse` accepts.
+- The form's `state:` is the author's note and is ignored; `source:` counts only when the signature is made, and `builtin` is refused from a person.
+- The states: Test needs a finished backtest of the newest version; Live from Pilot needs no reason unless the newest version is not the piloted one; Draft or Test straight to Live needs a reason; Retired goes back only to Draft. `live_signature_version_id` is the version in effect for pilot and live, and is kept when a signature leaves them.
+- A save never changes the state: a new version stays a draft until it is moved.
+- A row's score is the version in effect's; the median warning is over its followed firings still kept, and the page says so.
+- Everyone signed in reads the signatures; firings are filtered to what the person may see. The counts and the estimate are shown to all.
+- The backtest replays the window the source's last test says the store keeps, one at a time for each version and cluster, for at most 10 minutes; one left running by a console that stopped shows as failed.
+- Channels are named by name (in any case) or id; a name no channel has, or one that two have, is refused on its line.
+- The built-in `target.not-scraped` is made at start, live, once, and left alone when retired or edited.
+
+*The firing test, outcomes and backtest (MX-12, MX-13, MX-18)*
+- The selector is not checked in the store, which has no labels of pods; Lestrade checks it against the cache, and the backtest ignores it.
+- A pod whose controller the store does not show is kept for a workload kind, so that a warning is not lost for want of kube-state-metrics.
+- The backtest counts warnings, grouped as the watch groups them, not series; it leaves out firings at its first step, within a window of the store's oldest sample (where every series looks new) and those whose time to the outcome runs past its end. A store holding less than 12 hours is too little. Its step is the scrape interval.
+- `target.not-scraped` fires on a failing scrape (`up == 0`) only, not on a target that left service discovery, which every rollout does.
+- The history of alerts gives outcomes thus: OOMKilled is killed for memory and restarted; CrashLoopBackOff, Error and Completed are restarted; any pod alert is not ready; a node's "Not ready" or "Kubelet stopped reporting" is its node not ready. Outcomes are looked for after the firing, up to and including the end of the window.
+
+*Planned changes (MX-14)*
+- Watson commands are read from the audit log, from `watson.approve` to `watson.result`, because Watson's list belongs to one replica and is lost at a restart; a command approved through a card is skipped, since the card is read.
+- What changed between two looks of the cache (a new revision, new replicas, a pod gone) counts from the first look to the second, because on a real cluster kube-state-metrics never caught a Deployment half-way through a rollout at a 30-second scrape.
+- A change that has not moved for its progress deadline (10 minutes, or the Deployment's own) stops counting, so a crash-looping new pod or a pod held by a finalizer does not silence a workload.
+- A pod of the same workload being deleted is a change on its siblings (peers drop connections), but not something done to them.
+- Records with no end count for an hour at most; the console's records are read at most every 5 seconds.
+
+*Lestrade and early warnings (MX-20 to MX-23, MX-25)*
+- An acknowledgment ends the warning at once and is kept with the acknowledgments; who gave it stays in the audit log.
+- A warning's case is P1 for an error and P2 for a warning, of type availability, because it predicts a failure that has not happened. One of a known issue is created closed as it.
+- An outcome on any object ends the whole warning; each firing still gets its own result. A pilot's firing, and one recorded during a change, end as they begin.
+- Every firing during a change has the result *during a change*; with `warn` it is raised, told, given a case and diagnosed, naming the change.
+- A hit found again on an active warning extends its hold; a new warning on an object only after its warning ended and the hits stopped. A firing that joins a raised warning later tells nobody again.
+- *All* and *During a change* reach back 24 hours; pilots are never listed.
+- An exception on the object, its workload or its node keeps a firing from being raised; if the exceptions cannot be read, nothing is raised in that look.
+- An object the cache does not have passes the selector (the scenarios' pods); a selector that cannot be read is ignored, with a log line.
+- The hold falls back to 30 minutes, and the time to the outcome to the hold.
+- The kind `lestrade` is on as built in, runs daily at 00:05 as its record, and its diagnosis event carries no fingerprint, so the job never acknowledges an early warning.
+- Left for M3: the shape of the series in a row (a fixed glyph, since a row keeps no samples), *Show unconfirmed* and the Timeline button. "Usual warning" shows the author's lead time.
+
+*Channels and Administration › Observability › Early warnings (MX-22, MX-36)*
+- A channel's switch for early warnings needs its address, as *On* does; *On* now reads *Proposed changes*, and the section *Notification channels*.
+- The message is the sentence, the basis, what to check first, up to twenty objects and the change under way, with a link; never a sample. A webhook gets `{"event":"early-warning","text","earlyWarning","link"}`. The channel's test says what the channel is told.
+- Saving the channels updates each in place and removes only those taken out, because deleting and adding them again emptied every signature's links.
+- A channel named by the version in effect of a pilot or live signature cannot be removed (409, naming the signatures); it is checked before the address's Secret is written, and again in the save's transaction.
+- The watched namespaces are kept by the cluster's id as a plain column, so they outlive a removed connection; any valid name is taken, at most 50 a cluster, and the page offers the cluster's own. M2 shows "—" for the series watched and the nightly pass, which M3 brings.
+- The page is `web/src/components/AdminEarlyWarnings.tsx`, beside `AdminHistory.tsx`. Its *State* column says whether the channel has an address.
+
+*The join of M2*
+- The schema steps are numbered in the order the parts were joined: 0072 and 0073 for the channels, 0074 for the change a firing fell during; the signatures needed none beyond 0071.
+- The Tracker of planned changes is made before Lestrade and started where it was.
+- A diagnosis started by an early warning proposes with no condition: its key names no row of the Alerts tab, so a condition on an alert could never hold.
+- One estimate, `signatures.Estimate`, for the page, the row and the anomaly.
+- The planned changes' simulator test cordons a node that holds none of the restarted pods, because the cordon, ending later, rightly still counted on their node.
+- The browser test of Anomalies narrows the dev account to one namespace itself, and has room for its waits on Lestrade's looks.
+
 ### Points the owner may want to look at
 
 - **Which Service is proposed first.** The design proposes the operator's headless `prometheus-operated` first. It serves every Prometheus of its namespace, so the stack's own Service (`<release>-kube-prometheus-stack-prometheus`) may be the better default. Rancher's monitoring is the same case.
@@ -301,6 +359,15 @@ Wave 2 of M1 was built by four agents side by side on December 5, 2026, from `0.
 - **A chart in Sherlock's answer links to the object's drawer, not its Metrics tab**, because the drawers keep their tab in the page's own state; landing on Metrics needs the tab in the address.
 - **A chart whose unit cannot be told from the metric's name** shows a plain number through the CPU format, because the drawers' chart has no plain-number unit.
 - **The chart in Sherlock's answers has no drawing** in `docs/design/observability/`: it is a part of Sherlock's pane, built with the drawers' chart. If it counts as a screen, it needs one.
+- **A cordoned node is a change under way for as long as it is cordoned.** On a real cluster three nodes stayed cordoned for 10 to 24 hours, and while one is, every signature on its pods only records. The part that built it proposes counting a cordon from when it is first seen until the settle time after, with draining covering the evictions: one rule. Not changed.
+- **The drawn estimates do not follow decision 4** in three rows of Signatures: 57%, 71% and 88% are drawn where the rule gives 58%, 75% and 90%. fabric-drop's 80% matches. The rule is built.
+- **The drawing of AdminEarlyWarnings has a row that cannot happen**: a channel that is off yet carries proposed changes.
+- **The design's sentence names the metric in plain words** ("fabric drops went from 0 to 3"); a signature has only the metric's name, so it reads "executor-3: fabric_connection_drops_total rose by 3".
+- **The backtest ignores a signature's label selector**, which the store cannot check: it may count firings on objects the selector leaves out. The page says so.
+- **For the minute of a rolling update**, a save of Settings › Watson on the older replica turns early warnings off on every channel and drops the signatures' links to them. `upgrading.md` says so.
+- **What was done to an object** is read from the newest 2,000 audit records; on a busy console a long window may miss an older Watson command.
+- **The counts and the estimate of a signature are shown to everyone** signed in, while its firings are filtered: they can hint that something fired where a person cannot see.
+- **Deploying 0.15.0 to `221b-github`** adds list and watch of PodMonitors and ServiceMonitors to that release's own ClusterRole when metrics are on, a cluster-wide change that needs the owner; and reading the cluster's Prometheus needs a Role in its namespace `monitoring`. Not deployed.
 
 ## The design in one screen
 
@@ -382,6 +449,8 @@ The alerts' API takes a moment, *As of*, and answers from the history.
 **13. The documents, as built.** The decision records, numbered from ADR-174, in `architecture.md` (the design lists them); `data-model.md`; the Scope of `requirements.md`, which says the console stores no metrics or logs; `CHANGELOG.md`; `upgrading.md` (the moved addresses, the new permission); the README's screenshots, which replace the renders in the design document's Design section, as Storage's did.
 
 ## M2. Warn: outline
+
+*Built on December 5, 2026, by five parts from a contract commit (the schema step 0071 and the types each part keeps to), and joined; what each decided is under "Decided while building".*
 
 The requirements are MX-12 (its first part), MX-13, MX-14 and MX-17 to MX-25.
 

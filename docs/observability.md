@@ -1,6 +1,6 @@
 # Observability: design
 
-Dec 4, 2026 · Mikhail Stolpner · **Agreed design, December 4, 2026; corrected on December 5, 2026, where the first and second waves of M1 proved a claim wrong.** Each correction stands where the claim stood; none changes a decision. Written from the design discussion of that day. Draft 1 was reviewed against the code ([metrics-review.md](metrics-review.md)), Draft 2 answered the review, and Draft 3 applied what the owner decided, listed under [Decisions](#decisions); he then saw the screens, changed them ([Your review](#your-review)) and asked for the hand-over. The work is on branch `0.15.0`, from `0.14.1`. The session that builds it starts from [phase-14-handover.md](phase-14-handover.md). The requirements, each with the phase it belongs to and how it is proved, are under [Requirements](#requirements), and the screens under [Design](#design).
+Dec 4, 2026 · Mikhail Stolpner · **Agreed design, December 4, 2026; corrected on December 5, 2026, where the waves of M1, and then the build of M2, proved a claim wrong.** Each correction stands where the claim stood; none changes a decision. Written from the design discussion of that day. Draft 1 was reviewed against the code ([metrics-review.md](metrics-review.md)), Draft 2 answered the review, and Draft 3 applied what the owner decided, listed under [Decisions](#decisions); he then saw the screens, changed them ([Your review](#your-review)) and asked for the hand-over. The work is on branch `0.15.0`, from `0.14.1`. The session that builds it starts from [phase-14-handover.md](phase-14-handover.md). The requirements, each with the phase it belongs to and how it is proved, are under [Requirements](#requirements), and the screens under [Design](#design).
 
 ## In one page
 
@@ -332,10 +332,11 @@ The watch does not profile every series in a cluster. It covers a curated set (w
 ```promql
 increase(fabric_connection_drops_total[2m]) > 0
 or
-(fabric_connection_drops_total > 0 unless fabric_connection_drops_total offset 2m)
+((fabric_connection_drops_total > 0 unless fabric_connection_drops_total offset 2m)
+  unless on (job, instance) (up offset 2m == 0))
 ```
 
-The first line is a counter that went up. The second is a series that was not there two minutes ago and now is, above zero: many programs do not publish a counter until the first time it counts, so the first drop of an executor's life shows up as a new series and not as an increase. One request covers every executor. (The metric name is an example; the window is four scrape intervals, two minutes at the least.)
+The first line is a counter that went up. The second is a series that was not there two minutes ago and now is, above zero: many programs do not publish a counter until the first time it counts, so the first drop of an executor's life shows up as a new series and not as an increase. One request covers every executor. (The metric name is an example; the window is four scrape intervals, two minutes at the least.) *Corrected in M2:* on a real Prometheus the second line as first written took every counter of a target that came back after an outage for a new series, because the outage leaves the target's series stale; over a day that was thousands of series. It now leaves out the series of a target that was not up a window earlier, the last line above; the series it then found had truly appeared.
 
 The test does not ask "and was it quiet for the last fourteen days". That question belongs to the profile. Asked at every evaluation it would be costly, and it would be wrong: after one drop on an executor it would keep the next drop quiet for two weeks, and the second drop predicts a failure as well as the first.
 
@@ -349,7 +350,7 @@ The test does not ask "and was it quiet for the last fourteen days". That questi
 
 **Planned changes.** When an executor is restarted on purpose, its peers drop their connections to it. A rolling restart of the engine, a scale-down or a node drain, including one a person started through Watson, would raise a warning for every executor. The console knows when a change is under way: a rollout in progress, replicas being changed, a pod deleted on request, a node cordoned or draining, a Watson command or an Automation run in flight on the object or its node. While one is, and for a few minutes after, a signature does what its `during_change` says: `record` (the default: the firing is kept and shown on the object's page, nothing is raised), `warn` (raised as a warning that names the change), or `fire`.
 
-**One fault, many executors.** A failing switch drops forty executors' connections in the same second. Forty alerts, forty cases and forty diagnoses would bury the one fact that matters, and the Alert diagnosis job's daily budget would be gone after the first five. Firings of one signature within two minutes, on objects that share a workload or a node, are one early warning: *"fabric drops on 14 of 40 executors, 11 of them on nodes w-07 and w-08"*, one case, one notification, one diagnosis. The alert lists the objects.
+**One fault, many executors.** A failing switch drops forty executors' connections in the same second. Forty alerts, forty cases and forty diagnoses would bury the one fact that matters, and the Alert diagnosis job's daily budget would be gone after the first five. Firings of one signature within two minutes, on objects that share a workload or a node, are one early warning: *"fabric drops on 14 of 40 executors, 11 of them on nodes w-07 and w-08"*, one case, one notification, one diagnosis. The alert lists the objects. *Corrected in M2:* where a pod is not in the console's cache, its workload is read from kube-state-metrics' `kube_pod_info`, which names only its direct owner, so there a Deployment's pods are grouped by their ReplicaSet; within one revision that is the same group.
 
 **The person is told first.** The diagnosis by the Troubleshooter starts at the same moment and arrives on the case a minute or two later. The warning does not wait for it.
 
@@ -449,6 +450,8 @@ Each signature has a check id (`engine.fabric-drop`). That is deliberate: what i
 | `node-not-ready` | The object's node stopped being ready |
 | a query | Anything else, as a PromQL condition of the signature's own |
 
+*Corrected in M2:* a query must be a condition. Metric names alone, even joined by `or`, `and` or `unless`, are refused: `restarted or gone` is valid PromQL, so a mistyped outcome would otherwise become a query that never matches.
+
 For the present, the console sees these in its own cache of the cluster. For the past, it reads them from 221B's own history of alerts as far as that reaches, and from the history kube-state-metrics leaves in Prometheus, which reaches as far back as the metric itself does.
 
 ### Where signatures come from
@@ -468,6 +471,8 @@ So before a signature goes live it is **backtested**: its test is replayed over 
 - how many of those fell during a change, and would have been left out,
 - how many of the rest were followed by the outcome, and
 - how much warning it gave.
+
+*Found in M2:* kube-state-metrics publishes no labels of pods or StatefulSets on a real kube-prometheus-stack (`kube_pod_labels` has no series there, as its default is), so a signature's label selector is checked against the console's cache when it fires, and the backtest cannot apply it: the signature's page says so where a version has one.
 
 A cluster whose store holds too little history to say anything is told so; the signature can still go to pilot, where it collects the same numbers from then on.
 

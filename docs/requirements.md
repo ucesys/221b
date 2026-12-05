@@ -1555,7 +1555,7 @@ Agreed with the owner on November 18, 2026. The ConfigMaps do not last: each hol
 
 ## Phase 14: Observability (0.15.0)
 
-Asked for on December 4, 2026, and agreed the same day. M1 is built (December 5, 2026) and its full test run is pending; M2 to M4 are not built. Phase 14 adds a fourth area, **Observability**, before AIOps: the intelligent processing of what a system emits and what is done to it. 221B reads the metrics a cluster already collects from its Prometheus and does not ingest them; the Alerts tab moves to the area and alerts are kept in a history, so that a past moment can be looked at; a watch with no AI in it, Lestrade, raises early warnings from signatures, rules about a metric that say what they predict and keep score of how often they were right; the Troubleshooter can explain a past window as a timeline; and Administration › Logs moves to the area as Activity, with an Observability page in its place where each cluster's metrics source is defined. Prometheus is not part of 221B's chart: where a cluster has none, 221B installs a preset as a release of its own, on one approval, and Getting started gains a step for it. [observability.md](observability.md) has the approach, the owner's 31 decisions, the requirements MX-01 to MX-40 with the phase each belongs to and how it is proved, and the screens; [metrics-review.md](metrics-review.md) is the review of its first draft; [phase-14-handover.md](phase-14-handover.md) is where the session that builds it starts.
+Asked for on December 4, 2026, and agreed the same day. M1 and M2 are built (December 5, 2026); M3 and M4 are not. Phase 14 adds a fourth area, **Observability**, before AIOps: the intelligent processing of what a system emits and what is done to it. 221B reads the metrics a cluster already collects from its Prometheus and does not ingest them; the Alerts tab moves to the area and alerts are kept in a history, so that a past moment can be looked at; a watch with no AI in it, Lestrade, raises early warnings from signatures, rules about a metric that say what they predict and keep score of how often they were right; the Troubleshooter can explain a past window as a timeline; and Administration › Logs moves to the area as Activity, with an Observability page in its place where each cluster's metrics source is defined. Prometheus is not part of 221B's chart: where a cluster has none, 221B installs a preset as a release of its own, on one approval, and Getting started gains a step for it. [observability.md](observability.md) has the approach, the owner's 31 decisions, the requirements MX-01 to MX-40 with the phase each belongs to and how it is proved, and the screens; [metrics-review.md](metrics-review.md) is the review of its first draft; [phase-14-handover.md](phase-14-handover.md) is where the session that builds it starts.
 
 It is built in four steps, each useful without the next:
 
@@ -1581,6 +1581,18 @@ It is built in four steps, each useful without the next:
   - [x] MX-39 Getting started's step Metrics
   - [x] MX-40 the top bar's link to Getting started
 - [ ] **M2. Warn**: signatures written by people, Lestrade's fast lane, early warnings that stay and are told to a channel, the score
+  Each of M2's requirements is ticked here when its *Done when* passes:
+  - [ ] MX-12 a change from a constant, and a series that first appears (M2's part)
+  - [ ] MX-13 fine, fired or not evaluated, with the reason; targets no longer scraped
+  - [ ] MX-14 planned changes on the object and its node, and the settle time
+  - [ ] MX-17 the signature's form and its parser
+  - [ ] MX-18 the backtest's four numbers
+  - [ ] MX-19 the states, the refusals and the pilot
+  - [ ] MX-20 each firing's result and the estimate
+  - [ ] MX-21 Lestrade, with no agent and no AI, on the replica that reads the clusters
+  - [ ] MX-22 an early warning raised in time, that stays, and is told
+  - [ ] MX-23 one fault, one warning
+  - [ ] MX-25 Observability › Anomalies, filtered by access, and exceptions
 - [ ] **M3. Explain**: the statistics and profiles, the leak and the ceiling, the Timeline, the case's snapshot
 - [ ] **M4. Learn**: signatures suggested from closed cases, similar cases, the Capacity review
 
