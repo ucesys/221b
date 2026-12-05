@@ -368,7 +368,9 @@ func (s *Service) Ledger() *Ledger { return s.opts.Ledger }
 func (s *Service) Conversation(k Key) *Conversation {
 	s.mu.Lock()
 	if c := s.convs[k]; c != nil {
+		c.mu.Lock()
 		c.lastUsed = s.opts.Now()
+		c.mu.Unlock()
 		s.mu.Unlock()
 		return c
 	}
@@ -385,7 +387,9 @@ func (s *Service) Conversation(k Key) *Conversation {
 	} else {
 		s.convs[k] = c
 	}
+	c.mu.Lock()
 	c.lastUsed = s.opts.Now()
+	c.mu.Unlock()
 	return c
 }
 
@@ -820,8 +824,16 @@ func (s *Service) answer(ctx context.Context, c *Conversation, ans *Msg, q Quest
 	// answer's, however the answer ends (sherlock#12).
 	lead := ""
 	finish := func(status, errText string) {
+		// The conversations lock is let go before the services is taken:
+		// Sweep takes the services and then each conversations, so holding
+		// both the other way round could leave the two waiting for ever.
 		c.mu.Lock()
-		defer c.mu.Unlock()
+		held := true
+		defer func() {
+			if held {
+				c.mu.Unlock()
+			}
+		}()
 		now := s.opts.Now()
 		text, cited := Cite(FixBlocks(withLead(lead, answerOr(ans.Text, ans.Note)), s.opts.CommandOK), c.known)
 		ans.Text, ans.Refs, ans.Note = text, cited, ""
@@ -848,6 +860,8 @@ func (s *Service) answer(ctx context.Context, c *Conversation, ans *Msg, q Quest
 		}
 		c.changedLocked()
 		done := *ans
+		c.mu.Unlock()
+		held = false
 		s.mu.Lock()
 		if status == "done" {
 			s.recent = append(s.recent, tr)
