@@ -21,11 +21,9 @@ import (
 // are not all there, replicas not yet what they should be, a pod being
 // deleted, a node cordoned or being drained) and, against the look before,
 // what happened in between: a workload's spec or revision changed, its
-// replicas changed, a pod went, a cordoned node lost pods. On a real
-// cluster a Deployment's rollout often ends within one look (four in
-// fifteen days on the owner's cluster, none of them seen mid-way by
-// kube-state-metrics at 30 s), so what changed between two looks counts as
-// a change that began at the first and ended at the second.
+// replicas changed, a pod went, a cordoned node lost pods. A Deployment's
+// rollout often ends within one look, so what changed between two looks
+// counts as a change that began at the first and ended at the second.
 
 // memory is what is known of one cluster's changes.
 type memory struct {
