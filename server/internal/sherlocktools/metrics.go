@@ -69,10 +69,8 @@ type Metrics struct {
 // exporters (docs/observability.md, "Charts"): node exporter's, kube-state-
 // metrics', and the kubelet's own and its cAdvisor's. With application
 // metrics hidden from AI, the tools read these alone (and, from M2, those
-// a live signature names). The charts' catalogue (MX-09) lists its queries
-// against the same exporters; this is the one place the tools keep them,
-// to point at the catalogue's own list once both are joined.
-var CatalogueFamilies = []string{"node_", "kube_", "kubelet_", "container_", "machine_"}
+// a live signature names): the charts' catalogue's own list (MX-09).
+var CatalogueFamilies = metrics.ExporterFamilies
 
 // catalogueName says whether a metric's name is of a catalogue family.
 func catalogueName(name string) bool {

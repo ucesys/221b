@@ -41,9 +41,16 @@ type AppMetrics struct {
 	Cut []string `json:"cut,omitempty"`
 }
 
+// ExporterFamilies are the prefixes of the metrics of the catalogue's
+// exporters (docs/observability.md, "Charts"): node exporter's,
+// kube-state-metrics', and the kubelet's own and its cAdvisor's. The
+// charts read these alone; with application metrics hidden from AI, so
+// do the metric tools (sherlocktools.CatalogueFamilies).
+var ExporterFamilies = []string{"container_", "kube_", "kubelet_", "machine_", "node_"}
+
 // catalogued are the prefixes of the series that are not the
 // application's own: the catalogue's exporters and the scrape's.
-var catalogued = []string{"container_", "kube_", "kubelet_", "node_", "machine_", "scrape_", "up", "ALERTS"}
+var catalogued = append(append([]string(nil), ExporterFamilies...), "scrape_", "up", "ALERTS")
 
 // IsCatalogued says whether a metric is the catalogue's or the scrape's
 // rather than an application's.

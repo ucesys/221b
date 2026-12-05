@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ucesys/221b/server/internal/auth"
+	"github.com/ucesys/221b/server/internal/kube"
 	"github.com/ucesys/221b/server/internal/metrics"
 	"github.com/ucesys/221b/server/internal/promscope"
 	"github.com/ucesys/221b/server/internal/sherlocktools"
@@ -15,10 +16,8 @@ import (
 // cluster's metrics source with the console's own account, through the
 // metrics client and its limits, and every query is narrowed by promscope
 // to what the person asking may see, or the reader identity of an agent
-// on its own, exactly as the other tools read as them. The scoper is
-// built here from the person's access, apart from the one a person's own
-// requests get (Options.MetricsScoper), so that the tools do not wait on
-// it; both start from promscope.ForAccess.
+// on its own, exactly as the other tools read as them, with the Scoper a
+// person's own requests get (MetricsScoperFor).
 
 // The refusals of the tools' store.
 var (
@@ -48,7 +47,7 @@ func (s *Server) toolMetrics(ctx context.Context, cluster string, sess auth.Sess
 	if conn.cl == nil {
 		return sherlocktools.Metrics{}, errors.New("the connection to this cluster is not running: see the cluster's page")
 	}
-	sc, err := s.toolScoper(ctx, cluster, conn.cl, src, sess, hasSess)
+	sc, err := s.toolScoper(ctx, cluster, src, sess, hasSess)
 	if err != nil {
 		return sherlocktools.Metrics{}, err
 	}
@@ -64,28 +63,16 @@ func (s *Server) toolMetrics(ctx context.Context, cluster string, sess auth.Sess
 	return out, nil
 }
 
-// metricToolStore is how the source's store is laid out, for the scoping:
-// the cluster's label on a shared store, and the namespaces whose series
-// of nodes and volumes are the exporters' (the source's own, for a proxy
-// source, and kube-system, where the kubelet's Service is). A direct
-// source names no namespace: only kube-system's are taken for the
-// exporters', the safe side, until it says where its exporters run.
-func metricToolStore(src metrics.Source) promscope.Store {
-	st := promscope.Store{ClusterLabel: src.ClusterLabel, Cluster: src.ClusterValue, Exporters: []string{"kube-system"}}
-	if src.Kind == metrics.KindProxy && src.Namespace != "" && src.Namespace != "kube-system" {
-		st.Exporters = append(st.Exporters, src.Namespace)
-	}
-	return st
-}
-
 // toolScoper is the Scoper of the toolbox's reader in a cluster. With
 // sign-in off it is the console itself, which sees everything (the
 // cluster's label still holds); with sign-in on it is the person's
-// access, prepared first, and nothing without one.
-func (s *Server) toolScoper(ctx context.Context, cluster string, cl Cluster, src metrics.Source, sess auth.Session, hasSess bool) (*promscope.Scoper, error) {
-	st := metricToolStore(src)
+// access, and nothing without a session or a person to read as. The
+// Scoper is MetricsScoperFor's, the one a person's own requests get, so
+// that the store is seen the same way (the exporters' namespaces among
+// it) whoever asks.
+func (s *Server) toolScoper(ctx context.Context, cluster string, src metrics.Source, sess auth.Session, hasSess bool) (*promscope.Scoper, error) {
 	if s.opts.Auth == nil {
-		return promscope.ForAccess(nil, nil, st)
+		return s.MetricsScoperFor(ctx, cluster, kube.Person{}, src)
 	}
 	if !hasSess {
 		return nil, errNoReader
@@ -94,18 +81,7 @@ func (s *Server) toolScoper(ctx context.Context, cluster string, cl Cluster, src
 	if s.opts.Access == nil || p.Nobody() {
 		return nil, errNoAccessCheck
 	}
-	a := s.opts.Access.For(cluster, cl, p)
-	names := namespaceNames(cl)
-	pairs := promscope.Pairs(names)
-	if a.Stale(pairs) {
-		pctx, cancel := context.WithTimeout(ctx, prepareTimeout)
-		_, err := a.Prepare(pctx, pairs, 0)
-		cancel()
-		if err != nil {
-			return nil, errors.New(accessState(err)["error"])
-		}
-	}
-	return promscope.ForAccess(a, names, st)
+	return s.MetricsScoperFor(ctx, cluster, p, src)
 }
 
 // hidesAppMetrics says whether the metric tools read only the catalogue's
