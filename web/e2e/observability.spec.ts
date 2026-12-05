@@ -60,7 +60,6 @@ async function withNoProvider(page: Page) {
   // The tabs of later phases say what they will hold, with no rows.
   for (const [id, title] of [
     ['timeline', 'Timeline'],
-    ['signatures', 'Signatures'],
   ] as const) {
     await page.locator(`[data-observability-tab=${id}]`).click()
     await expect(page).toHaveURL(new RegExp(`#/observability/${id}$`))
@@ -70,6 +69,10 @@ async function withNoProvider(page: Page) {
     await expect(tab).toContainText('Nothing here needs an AI provider.')
     await expect(tab.getByRole('row')).toHaveCount(0)
   }
+  // Signatures is built (M2): its table, with no AI provider either.
+  await page.locator('[data-observability-tab=signatures]').click()
+  await expect(page.getByTestId('observability-signatures').getByRole('heading', { level: 1 })).toHaveText('Signatures')
+  await expect(page.getByTestId('signatures-table')).toBeVisible()
   await expect(page).toHaveTitle('Signatures · Observability · 221B')
 }
 

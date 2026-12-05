@@ -157,6 +157,13 @@ type Version struct {
 	// KnownIssue is the known issue it is (KI-12), known_issue_key; "".
 	KnownIssue string
 
+	// Origin and OriginCase are the form's source: where the signature
+	// came from (an Origin constant) and the case it was mined from
+	// (C-41). Parse gives them; they are kept on the signature's row when
+	// it is made, origin and origin_case_key, never on the version's.
+	Origin     string
+	OriginCase string
+
 	// Counts is its score.
 	Counts Counts
 

@@ -50,6 +50,7 @@ import (
 	"github.com/ucesys/221b/server/internal/sessions"
 	"github.com/ucesys/221b/server/internal/settings"
 	"github.com/ucesys/221b/server/internal/sherlock"
+	"github.com/ucesys/221b/server/internal/signatures"
 	"github.com/ucesys/221b/server/internal/toolbox"
 	"github.com/ucesys/221b/server/internal/twoperson"
 	"github.com/ucesys/221b/server/internal/version"
@@ -133,6 +134,8 @@ type wiring struct {
 	metricsSvc *metrics.Service
 	// earlyWarnings keeps the namespaces watched (earlywarnings.go, M2).
 	earlyWarnings earlywarnings.Repo
+	// signatures are the early-warning rules (signatures.go, Phase 14 M2).
+	signatures *signatures.Service
 
 	// The settings and what is kept beside them (settings.go): spendBackend
 	// is their store, in the database.
@@ -357,6 +360,7 @@ func serve(parent context.Context, args []string, h *hooks) error {
 		return err
 	}
 	w.wireAlertHistory()
+	w.wireSignatures(ctx) // Observability › Signatures (Phase 14 M2)
 	if err := w.wireIssues(ctx); err != nil {
 		return err
 	}
