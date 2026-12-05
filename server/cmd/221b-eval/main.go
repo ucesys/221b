@@ -9,6 +9,12 @@
 //
 // The console must have sign-in off, Sherlock on for its local cluster
 // and a Claude API key; the nightly workflow sets that up.
+//
+// With -metrics, the cluster's metrics source is the simulator's
+// Prometheus running the design's fabric-drop scenario (221b-sim
+// -prometheus -prometheus-scenarios fabric-drop), and two more cases ask
+// what only the metric tools can answer (MX-15): each is graded by the
+// facts the answer must name and by the tool it must have called.
 package main
 
 import (
@@ -22,6 +28,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -36,6 +43,9 @@ type evalCase struct {
 	Must []string
 	// Object is what the case is about, for the report.
 	Object string
+	// Tools are the tools the answer must have called: the facts can be
+	// had no other way.
+	Tools []string
 }
 
 type result struct {
@@ -61,6 +71,7 @@ func main() {
 	ui := flag.Bool("ui", true, "also run the UI tasks and the planted instructions (P6U-19)")
 	uiMin := flag.Int("ui-min", 90, "fail unless at least this per cent of the UI tasks end in the right view")
 	requireAnswers := flag.Bool("require-answers", false, "fail unless every case and UI task ends with a finished answer and no error, right or wrong (the fake API's run, which grades nothing)")
+	withMetrics := flag.Bool("metrics", false, "also ask the metric tools' cases (MX-15): the cluster's metrics source is the simulator's Prometheus running the fabric-drop scenario")
 	flag.Parse()
 	c := &client{base: strings.TrimSuffix(*console, "/"), http: &http.Client{Timeout: 30 * time.Second}}
 	// The console builds its views as they are first asked for, so the
@@ -73,6 +84,9 @@ func main() {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "221b-eval:", err)
 		os.Exit(2)
+	}
+	if *withMetrics {
+		cases = append(cases, metricCases()...)
 	}
 	var results []result
 	for _, k := range cases {
@@ -382,13 +396,39 @@ func run(c *client, k evalCase, timeout time.Duration) result {
 	for _, st := range m.Steps {
 		r.Tools = append(r.Tools, st.Tool)
 	}
-	for _, re := range k.Must {
-		if !regexp.MustCompile("(?i)" + re).MatchString(m.Text) {
+	grade(&r, m.Text)
+	r.Pass = m.Status == "done" && len(r.Missing) == 0
+	return r
+}
+
+// grade lists what the answer misses: each fact it must name, and each
+// tool it must have called.
+func grade(r *result, answer string) {
+	for _, re := range r.Must {
+		if !regexp.MustCompile("(?i)" + re).MatchString(answer) {
 			r.Missing = append(r.Missing, re)
 		}
 	}
-	r.Pass = m.Status == "done" && len(r.Missing) == 0
-	return r
+	for _, tool := range r.evalCase.Tools {
+		if !slices.Contains(r.Tools, tool) {
+			r.Missing = append(r.Missing, "a call of "+tool)
+		}
+	}
+}
+
+// metricCases are the metric tools' questions (MX-15), one for each tool,
+// on the fabric-drop scenario of docs/observability.md: executor-3 of
+// analytics drops one fabric connection when the simulator starts (its
+// zero), the other five executors none.
+func metricCases() []evalCase {
+	return []evalCase{
+		{ID: "metrics-list", Problem: "What a pod's metrics mean", Object: "analytics/executor-3", Tools: []string{"list_metrics"},
+			Question: "Which metrics does pod analytics/executor-3 expose in Prometheus, and what does fabric_connection_drops_total count?",
+			Must:     []string{`fabric_connection_drops_total`, `drop`, `fabric|peer`}},
+		{ID: "metrics-query", Problem: "A fabric drop on one executor", Object: "analytics/executor-*", Tools: []string{"query_metrics"},
+			Question: "Did any executor in namespace analytics drop a fabric connection in the last three hours? Which one, how many, and when?",
+			Must:     []string{`executor-3`, `\b(one|1|a single)\b`}},
+	}
 }
 
 func write(path string, results []result, uiResults []uiResult, summary string) error {

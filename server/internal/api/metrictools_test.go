@@ -138,9 +138,9 @@ func TestTheMetricToolsAskAsThePerson(t *testing.T) {
 	sent := st.count()
 	for q, why := range map[string]string{
 		`dns_requests_total{namespace="kube-system"}`: "you may not see the namespace kube-system",
-		`node_load1`:                     "only people who may list nodes read them",
-		`kube_persistentvolume_info`:     "only people who may list persistent volumes read them",
-		`apiserver_request_total`:        "only people who may see every namespace read them",
+		`node_load1`:                 "only people who may list nodes read them",
+		`kube_persistentvolume_info`: "only people who may list persistent volumes read them",
+		`apiserver_request_total`:    "only people who may see every namespace read them",
 		`sum by (pod) (shop_orders_total) * on () group_left node_load1`: "list nodes",
 	} {
 		text, failed := runMetricTool(t, s, clusters.LocalID, &viewer, "query_metrics", map[string]any{"query": q})
