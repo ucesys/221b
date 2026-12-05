@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import type { ClusterInfo, Me, Settings } from '../api/types'
 import { ME_UNREAD, useMeRead } from '../api/auth'
 import { Loading } from './Loading'
-import { ADMIN_PAGES, adminHref, AUTH_PAGES, authHref, currentRoute, HOME, navigate, observabilityHref, withParams, type AdminPage as Page, type AuthPage, type Route } from '../lib/router'
+import { ADMIN_PAGES, adminHref, AUTH_PAGES, authHref, currentRoute, HOME, navigate, withParams, type AdminPage as Page, type AuthPage, type Route } from '../lib/router'
+import { AdminObservability } from './AdminObservability'
 import { RunProfilesSection } from './automation/RunProfilesSection'
 import { PermissionsPage } from './PermissionsPage'
 import { RolesPage } from './RolesPage'
@@ -47,31 +48,6 @@ const AUTH: { id: AuthPage; label: string; tip: string }[] = [
 // Who is offered which page lives in lib/adminAccess, which Sherlock's
 // view_admin asks too (SR-13).
 export { authPagesFor, isSuperAdmin, pagesFor }
-
-/**
- * Administration › Observability (MX-36), in the place Logs had: the page
- * says what comes here. Phase 14's second wave builds it from the screens
- * AdminObservability and SourceDialog (docs/design/observability/).
- */
-function ObservabilitySettings() {
-  return (
-    <section className="rk-card" aria-label="Metrics sources" style={{ padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: 8 }} data-testid="admin-observability">
-      <h2 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>Metrics sources</h2>
-      <p style={{ margin: 0, color: 'var(--fg2)' }}>221B asks each cluster’s Prometheus, or a compatible store, and does not collect. It proposes what it finds; you confirm or correct it.</p>
-      <p style={{ margin: 0, color: 'var(--fg3)', fontSize: 12.5 }}>
-        Not built yet. Each cluster’s metrics source will be defined here: through the API server, a direct address with a credential, or none, with a test in steps. Here too will be the channels told of early warnings, the namespaces whose
-        constant metrics are watched, and how long alerts and firings are kept.
-      </p>
-      <p style={{ margin: 0, color: 'var(--fg3)', fontSize: 12.5 }}>
-        The audit log and the Toolbox’s sessions, which were under Logs, are in{' '}
-        <a className="rk-link" href={observabilityHref('activity')} data-testid="admin-observability-activity">
-          Observability › Activity
-        </a>
-        .
-      </p>
-    </section>
-  )
-}
 
 /** The link of one of Auth's pages: Roles and Permissions describe the cluster open, Users and Run profiles the console. */
 const authLink = (page: AuthPage, cluster: string) => authHref(page, [], page === 'users' || page === 'run-profiles' ? 'local' : cluster)
@@ -288,7 +264,7 @@ export function AdminPageView({ route, me, now, cluster, onToast, settings, refr
         {me && refused && !knowledge && <Refusal label={label} signedIn />}
         {me && !refused && page === 'auth' && <Auth {...props} sub={sub} offered={authOffered} />}
         {me && !refused && page === 'toolbox' && <AdminToolbox {...props} />}
-        {me && !refused && page === 'observability' && <ObservabilitySettings />}
+        {me && !refused && page === 'observability' && <AdminObservability path={route.path} onToast={onToast} />}
         {me && !refused && (page === 'ai' || page === 'credentials' || page === 'settings') && <SettingsPanel route={route} settings={settings} refreshedAt={refreshedAt} onToast={onToast} />}
         {me && !refused && page === 'backup' && <AdminBackup {...props} />}
       </div>

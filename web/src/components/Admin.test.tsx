@@ -364,11 +364,12 @@ describe('Roles (RB-42)', () => {
 
 // MX-36, MX-37: Observability in the place Logs had; Logs is Observability › Activity now.
 describe('Administration › Observability', () => {
-  it('says that the metrics sources come here, and where the audit log and the sessions went; an Admin is refused', () => {
+  it('holds the metrics sources, and says where the audit log and the sessions went; an Admin is refused', async () => {
+    serve((_method, url) => (url.endsWith('/admin/metrics/sources') ? { body: { enabled: true, clusters: [] } } : {}))
     render(<AdminPageView {...common('#/admin/observability', me())} settings={null} refreshedAt={null} />)
     const page = screen.getByTestId('admin-observability')
     expect(page.textContent).toContain('Metrics sources')
-    expect(page.textContent).toContain('221B asks each cluster’s Prometheus, or a compatible store, and does not collect.')
+    await waitFor(() => expect(page.textContent).toContain('221B asks each cluster’s Prometheus, or a compatible store, and does not collect.'))
     expect(screen.getByTestId('admin-observability-activity').getAttribute('href')).toBe('#/observability/activity')
     expect(document.querySelector('[data-admin-page="logs"]')).toBeNull()
     cleanup()
