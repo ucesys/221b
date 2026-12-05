@@ -294,9 +294,12 @@ func TestInstallMonitoringAdoptsTheServer(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	log := st.audit.String()
-	if !strings.Contains(log, `"metrics.source.save"`) || !strings.Contains(log, "installed by Install monitoring") || !strings.Contains(log, "passed, after Install monitoring") {
-		t.Fatalf("the audit log: %s", log)
+	// The test is audited once its outcome is kept.
+	for log := st.audit.String(); !strings.Contains(log, `"metrics.source.save"`) || !strings.Contains(log, "installed by Install monitoring") || !strings.Contains(log, "passed, after Install monitoring"); log = st.audit.String() {
+		if time.Now().After(deadline) {
+			t.Fatalf("the audit log: %s", log)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 	// A second card that ends finds a source there and changes nothing.
 	before, _, _ := st.met.Repo().Get(context.Background(), clusters.LocalID)
