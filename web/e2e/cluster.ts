@@ -459,6 +459,12 @@ export const cluster = {
     return DEV_NAMESPACES
   },
 
+  /** Lets the dev account list these namespaces only (the simulator's). */
+  async onlyDev(namespaces: string[]): Promise<void> {
+    if (inKind) throw new Error('onlyDev is for the simulator')
+    await simPostJSON('/sim/deny', { only: { [DEV_KUBE]: namespaces } })
+  },
+
   /** Lets the dev account list one more namespace. */
   async allowDev(namespace: string): Promise<void> {
     if (inKind) {

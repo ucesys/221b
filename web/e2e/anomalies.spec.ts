@@ -46,7 +46,11 @@ test.beforeEach(async ({ request }) => {
   const view = (await (await request.get('/api/v1/admin/metrics/sources')).json()) as { enabled: boolean }
   test.skip(!view.enabled, 'metrics are off in this run (metrics-off.spec.ts is its test)')
 })
-test.describe.configure({ mode: 'serial' })
+// Each test waits on Lestrade's looks of a replayed scenario: up to
+// RAISED_WITHIN for a warning, 75 s to show that none is raised, a scrape and
+// a look before the sink is read. The timing asserted is those waits', so a
+// test is given room for them beyond the config's 60 s.
+test.describe.configure({ mode: 'serial', timeout: RAISED_WITHIN + 60_000 })
 
 /** The local cluster reads the kube-prometheus-stack detection found, confirmed and tested, as metrics.spec.ts does it. */
 async function proxySource(request: APIRequestContext) {
@@ -165,8 +169,9 @@ test('fabric-drop raises its early warning within a scrape and a look, listed un
 test("a person who may not list the warning's namespace does not see it (MX-25)", async ({ browser, request }) => {
   const me = (await (await request.get('/api/v1/me')).json()) as { mode: string }
   test.skip(me.mode === 'none', 'sign-in is off on this console')
-  const allowed = await cluster.limitDev()
-  expect(allowed, 'the dev account is kept out of the scenario’s namespace').not.toContain('analytics')
+  // The dev account lists web and analytics in the other specs: here it
+  // is kept out of the scenario's namespace, and given back its own after.
+  await cluster.onlyDev(['web'])
   expect(
     (await rowsOf(request)).some((r) => r.check === CHECK),
     'the SuperAdmin sees the warning',
@@ -179,6 +184,7 @@ test("a person who may not list the warning's namespace does not see it (MX-25)"
     await expect(page.getByTestId('anomaly-row')).toHaveCount(0)
   } finally {
     await page.context().close()
+    await cluster.limitDev()
   }
 })
 
