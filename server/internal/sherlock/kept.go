@@ -173,6 +173,7 @@ func keptMsgs(in []*Msg) []Msg {
 			cp.Steps = cp.Steps[:keptSteps]
 		}
 		cp.Refs = append([]Ref(nil), m.Refs...)
+		cp.Charts = keptCharts(m.Charts)
 		count, text := keptHands, keptHandsText
 		cp.Hands = keptHandOvers(m.Hands, &count, &text)
 		out = append(out, cp)

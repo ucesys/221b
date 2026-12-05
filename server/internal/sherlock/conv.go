@@ -33,6 +33,9 @@ type ToolResult struct {
 	// Refs are the objects the result shows, which the answer may cite.
 	Refs  []Ref
 	Error bool
+	// Chart is the chart of a metric query over a window, which the answer
+	// draws under its text (Phase 14): never its samples.
+	Chart *ChartRef
 }
 
 // Step is one tool call, as shown under an answer.
@@ -75,6 +78,11 @@ type Msg struct {
 	// (Phase 12); Hands are the parts it handed to other agents.
 	Agent string  `json:"agent,omitempty"`
 	Hands []*Hand `json:"hands,omitempty"`
+	// Charts are the charts of its metric queries, the first MaxCharts,
+	// drawn under it as each reader may see them; ChartsLeft counts the
+	// queries after those, which are not drawn (Phase 14).
+	Charts     []ChartRef `json:"charts,omitempty"`
+	ChartsLeft int        `json:"chartsLeft,omitempty"`
 	// --- Effort and Auto (phase-13.1-ai, AI-48) ---
 	// Effort is the effort the answer ran at, "" for its model's default.
 	// Under Auto, PickBy says how it and the model were picked (classifier
@@ -161,6 +169,7 @@ func (c *Conversation) viewLocked() View {
 		cp.View = append([]ViewChange(nil), m.View...)
 		cp.Show = append([]ViewShow(nil), m.Show...)
 		cp.Hands = copyHands(m.Hands)
+		cp.Charts = viewCharts(m.Charts)
 		out[i] = &cp
 	}
 	return View{ID: c.ID, Messages: out, Busy: c.busy, Rev: c.rev}
@@ -1054,6 +1063,9 @@ func (s *Service) answer(ctx context.Context, c *Conversation, ans *Msg, q Quest
 			}
 			c.mu.Lock()
 			c.known.Add(res.Refs...)
+			if !res.Error && !IsAgentTool(b.Name) && !IsUITool(b.Name) {
+				keepChart(ans, res.Chart)
+			}
 			if res.Error {
 				ans.Steps[start+i].Status = "failed"
 			} else {
