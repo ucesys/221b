@@ -179,6 +179,9 @@ type Options struct {
 	Auth             Auth
 	// Audit records the settings changes; nil records nothing.
 	Audit *audit.Log
+	// Anomalies are the early warnings Lestrade raised (Phase 14 M2,
+	// anomalies.go); nil keeps none.
+	Anomalies Anomalies
 	// SSH is the SSH tools' authority and pairings (Phase 11); nil leaves
 	// the tools off.
 	SSH SSHInfo
@@ -527,6 +530,7 @@ func New(o Options) *Server {
 	// the person may see (MX-35).
 	s.data("alerts", "alerts", s.getAlerts)
 	s.handle("GET /api/v1/observability/alerts", "alerts-all", s.getAllAlerts)
+	s.anomaliesRoutes() // Observability › Anomalies (Phase 14 M2)
 	if o.Cluster != nil || o.Clusters != nil {
 		s.data("pods/{namespace}/{name}", "pod", s.pod)
 		s.data("pods/{namespace}/{name}/log", "pod-log", s.podLog)
