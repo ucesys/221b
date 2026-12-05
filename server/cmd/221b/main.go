@@ -169,6 +169,8 @@ type wiring struct {
 	// alertHistoryEvery is how often the recorder looks; 0 is its 30 s (a
 	// test sets it).
 	alertHistoryEvery time.Duration
+	// Lestrade, the watch, and its store (lestrade.go, Phase 14 M2).
+	lestrade *lestradeWiring
 
 	// The jobs, the cases, Mycroft's knowledge and the proposed changes.
 	jobsW            *jobsWiring
@@ -367,6 +369,7 @@ func serve(parent context.Context, args []string, h *hooks) error {
 	if err := w.wireBackups(ctx); err != nil {
 		return err
 	}
+	w.wireLestrade(ctx) // Lestrade, the watch (Phase 14 M2)
 	if err := w.wireAPI(); err != nil {
 		return err
 	}
