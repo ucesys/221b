@@ -189,6 +189,11 @@ type Alert struct {
 	// its run concluded on, so does the cases' safety net (CF-78).
 	Fingerprint string
 	JobAck      bool
+	// ObjectKind is the Kubernetes kind of what an alert of a kind of its
+	// own is about: an early warning's Pod or Node (Phase 14 M2, MX-21),
+	// whose Kind is "early-warning"; "" for an alert of the Alerts tab,
+	// whose Kind says it.
+	ObjectKind string
 }
 
 // Object is what the alert is about: "shop/web-7f9" or "worker-3".
@@ -630,6 +635,8 @@ type View struct {
 	// it, so it spends no budget and makes no findings.
 	SuperAdmin bool `json:"superAdmin,omitempty"`
 	NoAI       bool `json:"noAI,omitempty"`
+	// Badge is said beside its name: "no AI" for Lestrade (Kind.Badge).
+	Badge string `json:"badge,omitempty"`
 	// WhenText is what starts it, in plain words (JB-05).
 	WhenText string    `json:"whenText"`
 	Next     time.Time `json:"next,omitzero"`
@@ -704,7 +711,7 @@ var nextEvent = map[string]string{EventAlert: "On the next alert", EventReport: 
 func (s *Service) view(ctx context.Context, rec jobsRecord, runs []Run, j Job, k Kind) View {
 	v := View{Job: j, Label: k.Label, Agent: k.Agent, AgentName: k.AgentName, Does: k.Does, Events: k.Events, Schedulable: k.Schedulable, Manual: k.Schedulable || k.Run != nil && slices.Contains(k.Events, EventAlert),
 		BuiltinTask: k.Task, Reads: k.Reads, Proposes: k.Proposes, Rebuild: k.Rebuild && k.Run != nil,
-		SuperAdmin: k.SuperAdmin, NoAI: k.Agent == "" && k.NoFindings && k.External == nil}
+		SuperAdmin: k.SuperAdmin, NoAI: k.Agent == "" && k.NoFindings && k.External == nil, Badge: k.Badge}
 	if j.Name != "" {
 		v.Label = j.Name
 	}

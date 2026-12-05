@@ -164,6 +164,8 @@ type KindView struct {
 	// AddMore that another job of it may be added (JR-07).
 	Task    bool `json:"task,omitempty"`
 	AddMore bool `json:"addMore,omitempty"`
+	// Badge is said beside its name: "no AI" for Lestrade (Kind.Badge).
+	Badge string `json:"badge,omitempty"`
 }
 
 // listView is AIOps › Jobs.
@@ -189,7 +191,7 @@ func (h *handler) list(w http.ResponseWriter, r *http.Request, c Caller) {
 		v.Jobs = []View{}
 	}
 	for _, k := range h.s.o.Kinds.Kinds() {
-		v.Kinds = append(v.Kinds, KindView{ID: k.ID, Label: k.Label, Agent: k.Agent, AgentName: k.AgentName, Does: k.Does, Events: k.Events, Schedulable: k.Schedulable, External: k.External != nil, Task: k.Task != "", AddMore: k.AddMore()})
+		v.Kinds = append(v.Kinds, KindView{ID: k.ID, Label: k.Label, Agent: k.Agent, AgentName: k.AgentName, Does: k.Does, Events: k.Events, Schedulable: k.Schedulable, External: k.External != nil, Task: k.Task != "", AddMore: k.AddMore(), Badge: k.Badge})
 	}
 	writeJSON(w, http.StatusOK, v)
 }

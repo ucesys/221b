@@ -720,6 +720,10 @@ type Kind struct {
 	// report triage's summary and reply): ask_knowledge gives it no
 	// accepted exception (KN-32).
 	ForReporters bool
+	// Badge is said beside its name wherever the job is listed: "no AI"
+	// for Lestrade, the watch, which runs no agent and spends nothing
+	// (Phase 14 M2, MX-21); "" for none.
+	Badge string
 }
 
 // mayStart refuses what Kind.SuperAdmin leaves to SuperAdmins, said as

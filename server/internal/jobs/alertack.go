@@ -32,10 +32,13 @@ import (
 // "shop/Pod/web-7f9", "Node/worker-3".
 func (a Alert) CaseObject() string {
 	kind := map[string]string{"pod": "Pod", "node": "Node", "pvc": "PersistentVolumeClaim"}[a.Kind]
+	if a.ObjectKind != "" {
+		kind = a.ObjectKind
+	}
 	if kind == "" {
 		return a.Object()
 	}
-	if a.Namespace != "" && a.Kind != "node" {
+	if a.Namespace != "" && kind != "Node" {
 		return a.Namespace + "/" + kind + "/" + a.Name
 	}
 	return kind + "/" + a.Name

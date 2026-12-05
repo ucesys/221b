@@ -74,10 +74,14 @@ func (s *Scope) addObject(cluster, object string) {
 // alertObject is the object an alert is about, as a key holds it:
 // "shop/Pod/web-7f9", "Node/worker-3"; "" when it cannot be named so.
 func alertObject(a Alert) string {
-	if a.Kind == "" || a.Name == "" {
+	kind := a.Kind
+	if a.ObjectKind != "" {
+		kind = a.ObjectKind
+	}
+	if kind == "" || a.Name == "" {
 		return ""
 	}
-	text := a.Kind + "/" + a.Name
+	text := kind + "/" + a.Name
 	if a.Namespace != "" {
 		text = a.Namespace + "/" + text
 	}
