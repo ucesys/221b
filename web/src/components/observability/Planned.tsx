@@ -1,10 +1,11 @@
-// Observability's tabs of later phases (MX-33): Anomalies, Timeline and
-// Signatures are there from the first, and say what they will hold (the
-// owner's choice, December 4, 2026), in the words of the design
-// (docs/observability.md), with no made-up rows.
+// Observability's tabs of later phases (MX-33): a tab that is not built yet
+// says what it will hold (the owner's choice, December 4, 2026), in the
+// words of the design (docs/observability.md), with no made-up rows.
+// Timeline waits for M3; Anomalies and Signatures, M2's, have components
+// of their own that show their plans here until they are built.
 import { adminHref, type ObservabilityTab } from '../../lib/router'
 
-interface Plan {
+export interface Plan {
   title: string
   /** The line beside the title, as the drawn screen has it. */
   sub: string
@@ -15,16 +16,6 @@ interface Plan {
 }
 
 export const PLANS: Partial<Record<ObservabilityTab, Plan>> = {
-  anomalies: {
-    title: 'Anomalies',
-    sub: 'Everything that comes from metrics, for nodes, workloads and applications, across clusters',
-    holds: [
-      'Early warnings from signatures, metric anomalies, confirmed or not, and trends, for nodes, workloads and applications, in one table for every object.',
-      'Early warnings, confirmed anomalies and trends arriving within a day need someone. Unconfirmed anomalies and firings recorded during a planned change are listed here and raise nothing.',
-      'Each row carries the name of its signature or test, its chart, and for an early warning the sentence that matters. An early warning here and its case in AIOps › Inbox link to each other.',
-    ],
-    needs: 'It needs a metrics source on each cluster it watches, and the watch that raises them (Lestrade, with no AI).',
-  },
   timeline: {
     title: 'Timeline',
     sub: 'Alerts, anomalies, deployments and changes to the environment, in the order they happened',
@@ -35,22 +26,17 @@ export const PLANS: Partial<Record<ObservabilityTab, Plan>> = {
     ],
     needs: 'It needs a metrics source for the charts; the history of alerts and the console’s own records give the rest.',
   },
-  signatures: {
-    title: 'Signatures',
-    sub: 'Early-warning rules: what a metric does, what it predicts, and how often it has been right',
-    holds: [
-      'The early-warning rules, each with the metric it watches, its backtest and its score. A signature that cannot be evaluated on a cluster says so in its row, with the reason.',
-      'A signature is a rule about a metric: its name is the rule’s own, the metric is what it watches. A pilot fires silently and is scored. One SuperAdmin makes a signature live.',
-      'Nothing lowers a signature or turns it off without a person; a poor one is put in a SuperAdmin’s Inbox.',
-    ],
-    needs: 'It needs a metrics source on each cluster a signature is to be evaluated on.',
-  },
 }
 
 /** A tab that is not built yet, saying what it will hold. */
 export function Planned({ tab, superAdmin }: { tab: ObservabilityTab; superAdmin: boolean }) {
   const plan = PLANS[tab]
   if (!plan) return null
+  return <PlannedPane tab={tab} plan={plan} superAdmin={superAdmin} />
+}
+
+/** The pane of a tab that says what it will hold. */
+export function PlannedPane({ tab, plan, superAdmin }: { tab: ObservabilityTab; plan: Plan; superAdmin: boolean }) {
   return (
     <section className="rk-pane" aria-label={plan.title} style={{ padding: '20px 24px 32px', display: 'flex', flexDirection: 'column', gap: 14, flex: '1 1 auto', minWidth: 0 }} data-testid={`observability-${tab}`} data-planned="">
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '4px 10px' }}>
