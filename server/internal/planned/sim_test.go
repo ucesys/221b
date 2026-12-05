@@ -347,7 +347,13 @@ func TestARolloutReplicasADrainAndAWatsonCommandAreChangesOnTheObjectAndItsNode(
 	other := sets[1]
 	var node2 string
 	for _, nd := range s.cl.NodeNames() {
-		if nd != drained && len(s.pods(func(p *corev1.Pod) bool { return p.Spec.NodeName == nd })) > 0 {
+		// Not a node of the restarted StatefulSet's pods: the cordon, which
+		// ends later, would still be settling on their node when the
+		// restart's settle time ends.
+		if nd != drained && len(s.pods(func(p *corev1.Pod) bool { return p.Spec.NodeName == nd })) > 0 &&
+			len(s.pods(func(p *corev1.Pod) bool {
+				return p.Spec.NodeName == nd && ownedBy("StatefulSet", other.Namespace, other.Name)(p)
+			})) == 0 {
 			node2 = nd
 			break
 		}
@@ -376,20 +382,27 @@ func TestARolloutReplicasADrainAndAWatsonCommandAreChangesOnTheObjectAndItsNode(
 	on2 := firetest.Object{Cluster: "local", Kind: "Pod", Namespace: "analytics", Name: "executor-5", Node: node2}
 	reported(t, s.tr, on2, at, KindWatsonCommand, "Node/"+node2, true)
 	close(s.release)
-	var ended []time.Time
+	// Each command's end is its own result in the audit log, found by its
+	// command line: Watson writes some records from goroutines, so their
+	// order in the log is not the order they ended in.
+	var restartEnded, cordonEnded time.Time
 	until(t, "the results in the audit log", func() bool {
 		ev, _ := s.log.Events(context.Background())
-		ended = ended[:0]
+		restartEnded, cordonEnded = time.Time{}, time.Time{}
 		for _, e := range ev {
-			if e.Action == watson.ActionResult {
-				ended = append(ended, e.Time)
+			if e.Action != watson.ActionResult {
+				continue
+			}
+			switch {
+			case strings.Contains(e.Detail, "rollout restart statefulset/"+other.Name):
+				restartEnded = e.Time
+			case strings.Contains(e.Detail, "cordon "+node2):
+				cordonEnded = e.Time
 			}
 		}
-		return len(ended) == 2
+		return !restartEnded.IsZero() && !cordonEnded.IsZero()
 	})
 	s.off.Add(int64(recordsFor))
-	// The restart ended first (newest first in the log: the cordon's is
-	// ended[0]).
-	settled(t, s.tr, asObject(op[0]), ended[1], KindWatsonCommand)
-	settled(t, s.tr, on2, ended[0], KindWatsonCommand)
+	settled(t, s.tr, asObject(op[0]), restartEnded, KindWatsonCommand)
+	settled(t, s.tr, on2, cordonEnded, KindWatsonCommand)
 }
