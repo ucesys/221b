@@ -368,7 +368,9 @@ func usesOf(t *testing.T, watched func(fn *types.Func, full string) string) []us
 	t.Helper()
 	var out []use
 	for _, src := range readCode(t) {
-		if src.path == "internal/sim" || src.path == "cmd/221b-sim" {
+		// The simulator and its packages (internal/sim/promsim) serve no
+		// console route.
+		if src.path == "internal/sim" || strings.HasPrefix(src.path, "internal/sim/") || src.path == "cmd/221b-sim" {
 			continue
 		}
 		for _, f := range src.files {
