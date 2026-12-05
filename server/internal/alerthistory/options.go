@@ -8,7 +8,7 @@ const (
 	DaysOption  = "observability.history_days"
 	DefaultDays = 90
 	MinDays     = 1
-	MaxDays     = 730
+	MaxDays     = 3650
 )
 
 // OptionGroup is the history's option, in All options.

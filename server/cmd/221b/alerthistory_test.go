@@ -34,7 +34,7 @@ func TestTheDaysOfTheHistoryOfAlertsAreTheOption(t *testing.T) {
 	if days, err := w.alertHistoryDays(ctx); err != nil || days != 30 {
 		t.Errorf("set to 30: %d %v", days, err)
 	}
-	for _, v := range []string{"0", "731", `"ninety"`} {
+	for _, v := range []string{"0", "3651", `"ninety"`} {
 		if err := w.options().Save(ctx, options.Author{Name: "Sam", SuperAdmin: true}, options.Edit{Set: alerthistory.DaysOption,
 			Values: map[string]json.RawMessage{alerthistory.DaysOption: json.RawMessage(v)}, Versions: map[string]int{alerthistory.DaysOption: 1}}); err == nil {
 			t.Errorf("%s days were taken", v)
