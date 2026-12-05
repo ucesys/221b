@@ -30,7 +30,7 @@
               "type": "string"
             },
             "port": {
-              "description": "The Service's port: its number, or the name the Service gives it. The chart checks the rest.",
+              "description": "The number of the Service's port, 1 to 65535, never its name. The chart checks the rest.",
               "type": [
                 "string",
                 "integer"

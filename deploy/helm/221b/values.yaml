@@ -103,8 +103,9 @@ metrics:
   # Observability says, and this chart grants nothing for them.
   enabled: true
   # The Prometheus Service of the console's own cluster, reached through
-  # the API server's service proxy: its namespace, its name and its port
-  # (the number, or the name the Service gives the port). Named, the chart
+  # the API server's service proxy: its namespace, its name and its port's
+  # number (9090, 80; a port's name is refused, for the console asks by the
+  # number and the Role must name what it asks). Named, the chart
   # creates a Role in that namespace that lets the console's ServiceAccount
   # get services/proxy for "<service>:<port>" and nothing else, and binds it.
   # That is exactly the name the console writes in its requests

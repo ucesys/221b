@@ -236,7 +236,7 @@ def proxy_problems(ds, expected):
 
 SOURCES = {
     "chart-metrics.yaml": ("monitoring", "prometheus-server:80"),
-    "chart-metrics-name.yaml": ("1234", "example-prometheus:http-web"),
+    "chart-metrics-name.yaml": ("1234", "example-prometheus:9090"),
 }
 for name in sorted(os.listdir(WORK)):
     if name.startswith("chart-") and name.endswith(".yaml"):

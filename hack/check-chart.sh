@@ -98,10 +98,10 @@ render k8s-console --set clusterName=ci --set knowledge=null | tee "$WORK/chart-
 # --- Helm repositories (Phase 12, wave 5): their egress, and values from before it.
 render k8s-console --set clusterName=ci --set 'helmRepositories.egressCIDRs[0]=10.40.0.0/16' --set 'helmRepositories.egressPorts={8443}' | tee "$WORK/chart-helm-repos.yaml" | validate
 render k8s-console --set clusterName=ci --set helmRepositories=null | tee "$WORK/chart-helm-repos-reuse.yaml" | validate
-echo "--- metrics (Phase 14): a source by its port's number, by its name in a namespace of digits, off, a direct address, values from before"
+echo "--- metrics (Phase 14): a source by its port's number, by its number as text in a namespace of digits, off, a direct address, values from before"
 render k8s-console --set clusterName=ci --set metrics.source.namespace=monitoring --set metrics.source.service=prometheus-server \
   --set metrics.source.port=80 | tee "$WORK/chart-metrics.yaml" | validate
-render k8s-console --set clusterName=ci --set-json 'metrics.source={"namespace":1234,"service":"example-prometheus","port":"http-web"}' |
+render k8s-console --set clusterName=ci --set-json 'metrics.source={"namespace":1234,"service":"example-prometheus","port":"09090"}' |
   tee "$WORK/chart-metrics-name.yaml" | validate
 render k8s-console --set clusterName=ci --set metrics.enabled=false --set metrics.source.namespace=monitoring --set metrics.source.service=prometheus-server \
   --set metrics.source.port=80 --set 'metrics.egressCIDRs[0]=192.0.2.0/24' | tee "$WORK/chart-metrics-off.yaml" | validate
@@ -1165,8 +1165,8 @@ metrics_source() {
     metrics_binding "$m" | grep -A2 'kind: ServiceAccount' | has 'namespace: "consoles"$' &&
     [ "$(metrics_env "$m" ENABLED)" = '"true"' ] && [ "$(metrics_env "$m" SOURCE_NAMESPACE)" = '"monitoring"' ] &&
     [ "$(metrics_env "$m" SOURCE_SERVICE)" = '"prometheus-server"' ] && [ "$(metrics_env "$m" SOURCE_PORT)" = '"80"' ] &&
-    metrics_role "$n" | has '^  namespace: "1234"$' && metrics_role "$n" | has 'resourceNames: \["example-prometheus:http-web"\]' &&
-    [ "$(metrics_env "$n" SOURCE_NAMESPACE)" = '"1234"' ] && [ "$(metrics_env "$n" SOURCE_PORT)" = '"http-web"' ] &&
+    metrics_role "$n" | has '^  namespace: "1234"$' && metrics_role "$n" | has 'resourceNames: \["example-prometheus:9090"\]' &&
+    [ "$(metrics_env "$n" SOURCE_NAMESPACE)" = '"1234"' ] && [ "$(metrics_env "$n" SOURCE_PORT)" = '"9090"' ] &&
     render k8s-console --set clusterName=ci --set-json 'metrics.source={"namespace":"monitoring","service":"prometheus-server","port":"9090"}' | metrics_role /dev/stdin | has 'resourceNames: \["prometheus-server:9090"\]' || return 1
   local src=(--set "metrics.source.namespace=monitoring" --set "metrics.source.service=prometheus-server" --set "metrics.source.port=80") without shared
   without=$(render k8s-console --set clusterName=ci "${src[@]}" --set rbac.create=false)
@@ -1187,8 +1187,10 @@ metrics_refused() {
 --set metrics.source.namespace=Monitoring --set metrics.source.service=s --set metrics.source.port=80|metrics.source.namespace "Monitoring" is not a namespace name
 --set metrics.source.namespace=m --set metrics.source.service=9prom --set metrics.source.port=80|metrics.source.service "9prom" is not a Service name
 --set metrics.source.namespace=m --set metrics.source.service=prom:80 --set metrics.source.port=80|metrics.source.service "prom:80" is not a Service name
---set metrics.source.namespace=m --set metrics.source.service=s --set metrics.source.port=http--web|metrics.source.port "http--web" is neither a port number nor a port's name
---set metrics.source.namespace=m --set metrics.source.service=s --set metrics.source.port=a-very-long-port-name|metrics.source.port "a-very-long-port-name" is neither
+--set metrics.source.namespace=m --set metrics.source.service=s --set metrics.source.port=http-web|metrics.source.port "http-web" is not a number: give the number of the Service's port
+--set metrics.source.namespace=m --set metrics.source.service=s --set-string metrics.source.port=web|metrics.source.port "web" is not a number
+--set metrics.source.namespace=m --set metrics.source.service=s --set metrics.source.port=http--web|metrics.source.port "http--web" is not a number
+--set metrics.source.namespace=m --set metrics.source.service=s --set-string metrics.source.port=9090x|metrics.source.port "9090x" is not a number
 --set-string metrics.enabled=false|/metrics/enabled
 --set metrics.egressPorts={0}|/metrics/egressPorts
 EOF
