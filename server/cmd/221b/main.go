@@ -34,6 +34,7 @@ import (
 	"github.com/ucesys/221b/server/internal/config"
 	"github.com/ucesys/221b/server/internal/credentials"
 	"github.com/ucesys/221b/server/internal/db"
+	"github.com/ucesys/221b/server/internal/earlywarnings"
 	"github.com/ucesys/221b/server/internal/fixes"
 	"github.com/ucesys/221b/server/internal/issues"
 	"github.com/ucesys/221b/server/internal/knowledge"
@@ -130,6 +131,8 @@ type wiring struct {
 
 	// metricsSvc is the clusters' metrics sources (observability.go).
 	metricsSvc *metrics.Service
+	// earlyWarnings keeps the namespaces watched (earlywarnings.go, M2).
+	earlyWarnings earlywarnings.Repo
 
 	// The settings and what is kept beside them (settings.go): spendBackend
 	// is their store, in the database.
@@ -359,6 +362,7 @@ func serve(parent context.Context, args []string, h *hooks) error {
 	if err := w.wireCards(ctx); err != nil {
 		return err
 	}
+	w.wireEarlyWarnings() // Observability M2: the channels' and the namespaces' settings
 	if err := w.wireCasework(ctx); err != nil {
 		return err
 	}

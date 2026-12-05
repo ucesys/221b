@@ -43,6 +43,7 @@ import (
 	"github.com/ucesys/221b/server/internal/clusters"
 	"github.com/ucesys/221b/server/internal/credentials"
 	"github.com/ucesys/221b/server/internal/db"
+	"github.com/ucesys/221b/server/internal/earlywarnings"
 	"github.com/ucesys/221b/server/internal/fixes"
 	"github.com/ucesys/221b/server/internal/fleets"
 	"github.com/ucesys/221b/server/internal/imagecheck"
@@ -368,6 +369,10 @@ type Options struct {
 	// may see in a cluster (MX-06, promscope); nil: no query is sent, for
 	// the client sends none that has not passed one.
 	MetricsScoper func(r *http.Request, cluster string) (metrics.Scoper, error)
+	// EarlyWarnings keeps the namespaces watched and reads which
+	// signatures name which channels, for Administration › Observability ›
+	// Early warnings (Phase 14 M2, MX-36); nil keeps none.
+	EarlyWarnings earlywarnings.Repo
 }
 
 // Impersonation says how a person's name and groups are given to the API
@@ -687,6 +692,7 @@ func New(o Options) *Server {
 			o.Credentials.Register(s.metricCredentialUses)
 		}
 	}
+	s.earlyWarningsRoutes() // Administration › Observability › Early warnings (M2, MX-36)
 	// --- Getting started (Phase 12): the checklist, and Sherlock's setup
 	// skill reading it.
 	s.setupRoutes()

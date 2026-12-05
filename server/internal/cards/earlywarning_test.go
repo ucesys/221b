@@ -17,6 +17,12 @@ import (
 
 // Early warnings on the notification channels (Phase 14 M2, MX-22, MX-36).
 
+// The store is lestrade.Notifier, by the shape the contract gives it
+// (lestrade imports this package, so the interface is written out here).
+var _ interface {
+	EarlyWarning(ctx context.Context, msg EarlyWarningMessage, channelIDs []string) []Delivery
+} = (*Store)(nil)
+
 // warningWorld is a store with three webhook channels, each with a hook:
 // ops told of early warnings, approvals of proposed changes only, and
 // pager of both.
