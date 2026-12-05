@@ -478,3 +478,55 @@ The bundled database's base backup schedule, a cron expression in UTC
 {{- printf "%d %d * * *" (atoi (index $p 1)) (atoi (index $p 0)) -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+Metrics (Phase 14, MX-02, MX-04). Whether the console may ask for metrics
+at all: metrics.enabled, on unless it says false. Values kept by
+--reuse-values from a release before 0.15 have no metrics: on, as the
+chart's default. Renders "true" or nothing.
+*/}}
+{{- define "b221.metricsOn" -}}
+{{- $m := .Values.metrics | default dict -}}
+{{- if or (not (hasKey $m "enabled")) (eq (toString $m.enabled) "true") -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+The Prometheus Service of metrics.source, checked, as JSON: namespace,
+service and port (the port as text, a number or the Service's name for
+it), all empty when none is named. The three go together; the namespace is
+a Kubernetes namespace name, the service a Service name, and the port 1 to
+65535 or a port name, so that the Role's resource name "<service>:<port>"
+is one the API server can match (MX-02).
+*/}}
+{{- define "b221.metricsSource" -}}
+{{- $m := .Values.metrics | default dict -}}
+{{- $s := $m.source | default dict -}}
+{{- $ns := toString ($s.namespace | default "") -}}
+{{- $svc := toString ($s.service | default "") -}}
+{{- $port := "" -}}
+{{- if kindIs "string" $s.port -}}
+{{- $port = $s.port -}}
+{{- else if not (kindIs "invalid" $s.port) -}}
+{{- $port = toString (int64 $s.port) -}}
+{{- end -}}
+{{- if or $ns $svc $port -}}
+{{- if not (and $ns $svc $port) -}}
+{{- fail (printf "metrics.source needs namespace, service and port together (namespace %q, service %q, port %q): the Prometheus Service of this cluster, or none of the three" $ns $svc $port) -}}
+{{- end -}}
+{{- if or (gt (len $ns) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $ns)) -}}
+{{- fail (printf "metrics.source.namespace %q is not a namespace name" $ns) -}}
+{{- end -}}
+{{- if or (gt (len $svc) 63) (not (regexMatch "^[a-z]([-a-z0-9]*[a-z0-9])?$" $svc)) -}}
+{{- fail (printf "metrics.source.service %q is not a Service name" $svc) -}}
+{{- end -}}
+{{- if regexMatch "^[0-9]+$" $port -}}
+{{- if or (lt (atoi $port) 1) (gt (atoi $port) 65535) -}}
+{{- fail (printf "metrics.source.port %s is outside 1 to 65535" $port) -}}
+{{- end -}}
+{{- $port = toString (atoi $port) -}}
+{{- else if or (gt (len $port) 15) (not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" $port)) (contains "--" $port) -}}
+{{- fail (printf "metrics.source.port %q is neither a port number nor a port's name" $port) -}}
+{{- end -}}
+{{- end -}}
+{{- dict "namespace" $ns "service" $svc "port" $port | toJson -}}
+{{- end -}}

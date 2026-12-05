@@ -6,6 +6,12 @@ What changed in each release of 221B, for people who use it and people who insta
 
 ### Upgrading
 
+- New chart values for reading metrics (Phase 14, MX-02): `metrics.enabled` (on), `metrics.source` (`namespace`, `service`, `port`, empty) and `metrics.egressCIDRs` with `metrics.egressPorts` (empty, `[443]`). With the defaults nothing is granted and the network policy is unchanged. **Naming `metrics.source` adds a permission**: a Role and RoleBinding in that namespace (`k8s-console-221b-metrics` for the release `k8s-console`) that let the console's ServiceAccount `get` `services/proxy` for `<service>:<port>` and no other Service. See [docs/upgrading.md](docs/upgrading.md#0150-unreleased).
+
+### Added
+
+- **The chart can grant the console its own cluster's Prometheus** (MX-02): `metrics.source` names the Service, and the chart grants `get` on `services/proxy` for that one Service, by the name the console writes in its requests, `<service>:<port>`, which is the form the API server checks (tried on a real API server: a Role naming `prometheus:80` refuses `prometheus`, `prometheus:web` and `http:prometheus:80` for the same Service, and a POST). `metrics.enabled: false` means the console asks no cluster for metrics, and the chart grants nothing for them. `metrics.egressCIDRs` lets the console reach a store at a direct address through the network policy. `hack/check-chart.sh`, `hack/chart_roles_check.py` and `hack/check-rbac.sh` (`--metrics <namespace>/<service>:<port>`) fail on any grant of `services/proxy` without a resource name, for another Service, by a ClusterRole or with another verb.
+
 ## 0.14.1 (unreleased)
 
 ### Upgrading

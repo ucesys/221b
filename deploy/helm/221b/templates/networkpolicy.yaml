@@ -14,8 +14,9 @@
 # given), DNS, and with OIDC sign-in, an audit webhook or Sherlock their
 # HTTPS port, the scheduled backups' S3 endpoint when its addresses are
 # listed, Mycroft's sources and wiki store when theirs are
-# (knowledge.egressCIDRs), and the Helm repositories when theirs are
-# (helmRepositories.egressCIDRs).
+# (knowledge.egressCIDRs), the Helm repositories when theirs are
+# (helmRepositories.egressCIDRs), and a metrics store at a direct address
+# when its addresses are listed (metrics.egressCIDRs).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -192,6 +193,25 @@ spec:
         {{- end }}
       to:
         {{- range . }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+    {{- end }}
+    {{- /* --- Metrics (Phase 14) --- */}}
+    {{- $metrics := .Values.metrics | default dict }}
+    {{- if and (include "b221.metricsOn" .) $metrics.egressCIDRs }}
+    # A metrics store at a direct address (Phase 14, MX-01): a central
+    # Thanos, Mimir or VictoriaMetrics, or a managed service, at the
+    # addresses metrics.egressCIDRs lists, on metrics.egressPorts. The
+    # service proxy needs no rule: through it the console talks to the API
+    # server only.
+    - ports:
+        {{- range ($metrics.egressPorts | default (list 443)) }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+      to:
+        {{- range $metrics.egressCIDRs }}
         - ipBlock:
             cidr: {{ . | quote }}
         {{- end }}

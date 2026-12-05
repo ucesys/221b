@@ -95,6 +95,43 @@ kubeletStats: true
 healthInterval: 10s
 logLevel: info
 
+# --- Metrics (Phase 14, Observability; docs/observability.md, MX-02, MX-04) ---
+# The console reads the metrics a cluster's Prometheus (or Thanos, Mimir,
+# VictoriaMetrics) already keeps, and stores none of them.
+metrics:
+  # Off, the console asks no cluster for metrics, whatever Administration ›
+  # Observability says, and this chart grants nothing for them.
+  enabled: true
+  # The Prometheus Service of the console's own cluster, reached through
+  # the API server's service proxy: its namespace, its name and its port
+  # (the number, or the name the Service gives the port). Named, the chart
+  # creates a Role in that namespace that lets the console's ServiceAccount
+  # get services/proxy for "<service>:<port>" and nothing else, and binds it.
+  # That is exactly the name the console writes in its requests
+  # (/api/v1/namespaces/<namespace>/services/<service>:<port>/proxy/...):
+  # the API server checks the name as written, so the same Service asked as
+  # "<service>" or "http:<service>:<port>" is refused, and so is every other
+  # Service. get allows reads only, and the console asks with GET. Empty
+  # (the default) grants nothing: the console still finds a Prometheus and
+  # Administration › Observability shows the Role to apply. For example,
+  # kube-prometheus-stack: monitoring, <release>-kube-prometheus-stack-prometheus,
+  # 9090; 221B's own preset (deploy/prometheus-preset): monitoring,
+  # prometheus-server, 80.
+  source:
+    namespace: ""
+    service: ""
+    port: ""
+  # A direct address (a central Thanos, Mimir or VictoriaMetrics, or a
+  # managed service) is set in Administration › Observability, with its
+  # credential, not here. Its addresses, as CIDRs: listed, the network
+  # policy lets the console reach them on egressPorts. Empty adds no rule:
+  # with sherlock.egress on (the default) the console reaches any address on
+  # 443 already; list them when it is off, or for a store on another port
+  # (Prometheus and Thanos listen on 9090 and 10902). The service proxy
+  # needs no rule: through it the console talks to the API server only.
+  egressCIDRs: []
+  egressPorts: [443]
+
 # Sign-in (P3-01) and roles (Phase 6.1). Every page and API call needs a
 # signed-in person, except the health probes and /metrics.
 #

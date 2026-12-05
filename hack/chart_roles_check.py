@@ -2,7 +2,9 @@
 """Checks what the chart renders for the four roles (Phase 6.1, RB-01 to
 RB-14, RB-37, RB-50, RB-52): the rules are the definitions the console ships
 (deploy/helm/221b/files/roles.json), the bindings come from values and name
-groups only, and the console's own account has no right on RBAC.
+groups only, and the console's own account has no right on RBAC; and, in
+every render, that the console's account gets services/proxy only for the
+Service metrics.source names, by name, with get (Phase 14, MX-02).
 
 usage: chart_roles_check.py WORKDIR   (the files hack/check-chart.sh renders)
 """
@@ -171,5 +173,124 @@ check("with OIDC role lists the console's groups are limited too", "oidc:devs" i
 d = docs("chart-oidc.yaml")
 groups = [r for r in console_role(d)["rules"] if r.get("resources") == ["groups"]][0]
 check("OIDC without lists keeps every group of the token, as before (RB-57)", "resourceNames" not in groups)
+
+# ---- services/proxy (Phase 14, MX-02): the console's account may get it
+# for the one Service metrics.source names, by the name the console writes
+# in the request ("<service>:<port>"), in that Service's namespace, and for
+# nothing else. Granted without a name, for another Service, by a
+# ClusterRole or with another verb, it would let the console reach whatever
+# that Service fronts, or every Service in the cluster.
+PROXY_RESOURCES = {"services/proxy", "services/*", "*"}
+
+
+def console_account(ds):
+    dep = of(ds, "Deployment")
+    if not dep:
+        return None
+    return (dep[0]["spec"]["template"]["spec"]["serviceAccountName"], dep[0]["metadata"]["namespace"])
+
+
+def bound_to(ds, account):
+    """The (kind, namespace, name) of every role bound to the account."""
+    out = set()
+    for b in of(ds, "RoleBinding") + of(ds, "ClusterRoleBinding"):
+        for s in b.get("subjects") or []:
+            if s.get("kind") == "ServiceAccount" and (s.get("name"), s.get("namespace")) == account:
+                ns = b["metadata"].get("namespace") if b["kind"] == "RoleBinding" else None
+                out.add((b["roleRef"]["kind"], ns if b["roleRef"]["kind"] == "Role" else None, b["roleRef"]["name"]))
+    return out
+
+
+def proxy_grants(ds):
+    """Every rule of a role bound to the console's account that grants
+    anything on services/proxy, as (kind, namespace, rule)."""
+    account = console_account(ds)
+    if account is None:
+        return []
+    roles = bound_to(ds, account)
+    out = []
+    for r in of(ds, "Role") + of(ds, "ClusterRole"):
+        key = (r["kind"], r["metadata"].get("namespace") if r["kind"] == "Role" else None, r["metadata"]["name"])
+        if key not in roles:
+            continue
+        for rule in r.get("rules") or []:
+            if ({"", "*"} & set(rule.get("apiGroups") or [])) and (PROXY_RESOURCES & set(rule.get("resources") or [])):
+                out.append((r["kind"], key[1], rule))
+    return out
+
+
+def proxy_problems(ds, expected):
+    """What is wrong with the services/proxy grants of a render: expected is
+    None (none may be granted) or (namespace, "<service>:<port>")."""
+    grants = proxy_grants(ds)
+    if expected is None:
+        return [f"granted with no metrics.source: {g}" for g in grants]
+    ns, name = expected
+    want = {"apiGroups": [""], "resources": ["services/proxy"], "resourceNames": [name], "verbs": ["get"]}
+    problems = [f"not exactly get on services/proxy for {name} in a Role in {ns}: {g}"
+                for g in grants if not (g[0] == "Role" and g[1] == ns and g[2] == want)]
+    if len(grants) != 1:
+        problems.append(f"{len(grants)} grants on services/proxy, want 1: {grants}")
+    return problems
+
+
+SOURCES = {
+    "chart-metrics.yaml": ("monitoring", "prometheus-server:80"),
+    "chart-metrics-name.yaml": ("1234", "example-prometheus:http-web"),
+}
+for name in sorted(os.listdir(WORK)):
+    if name.startswith("chart-") and name.endswith(".yaml"):
+        p = proxy_problems(docs(name), SOURCES.get(name))
+        check(f"{name}: services/proxy only for the Service metrics.source names", not p, p)
+
+# And the check itself catches each way it could be granted too widely.
+d = docs("chart-metrics.yaml")
+
+
+def widened(change):
+    import copy
+    ds = copy.deepcopy(d)
+    r = [x for x in of(ds, "Role") if x["metadata"]["name"].endswith("-metrics")][0]
+    change(ds, r)
+    return proxy_problems(ds, SOURCES["chart-metrics.yaml"])
+
+
+def as_cluster_role(ds, r):
+    r["kind"] = "ClusterRole"
+    del r["metadata"]["namespace"]
+    b = [x for x in of(ds, "RoleBinding") if x["metadata"]["name"] == r["metadata"]["name"]][0]
+    b["kind"], b["roleRef"]["kind"] = "ClusterRoleBinding", "ClusterRole"
+    del b["metadata"]["namespace"]
+
+
+def second_rule(ds, r):
+    r["rules"].append({"apiGroups": [""], "resources": ["services/proxy"], "resourceNames": ["grafana:80"], "verbs": ["get"]})
+
+
+def other_namespace(ds, r):
+    b = [x for x in of(ds, "RoleBinding") if x["metadata"]["name"] == r["metadata"]["name"]][0]
+    r["metadata"]["namespace"] = b["metadata"]["namespace"] = "kube-system"
+
+
+def in_settings_role(ds, r):
+    s = [x for x in of(ds, "Role") if x["metadata"]["name"].endswith("-settings")][0]
+    s["rules"].append({"apiGroups": [""], "resources": ["services/proxy"], "verbs": ["get"]})
+
+
+for what, change in [
+    ("without a resource name", lambda ds, r: r["rules"][0].pop("resourceNames")),
+    ("for another Service", lambda ds, r: r["rules"][0].update(resourceNames=["grafana:80"])),
+    ("for the Service written another way", lambda ds, r: r["rules"][0].update(resourceNames=["http:prometheus-server:80"])),
+    ("for the Service and another", lambda ds, r: r["rules"][0].update(resourceNames=["prometheus-server:80", "grafana:80"])),
+    ("with create as well", lambda ds, r: r["rules"][0].update(verbs=["get", "create"])),
+    ("as services/*", lambda ds, r: r["rules"][0].update(resources=["services/*"])),
+    ("in another namespace", other_namespace),
+    ("by a ClusterRole", as_cluster_role),
+    ("by a second rule for another Service", second_rule),
+    ("by the settings Role, without a name", in_settings_role),
+]:
+    check(f"the services/proxy check refuses a grant {what}", widened(change) != [])
+check("the services/proxy check refuses any grant with no metrics.source",
+      proxy_problems(d, None) != [] and proxy_problems(docs("chart-default.yaml"), None) == [])
 
 sys.exit(1 if FAILED else 0)

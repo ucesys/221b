@@ -13,6 +13,53 @@
     "kubeletStats": {
       "type": "boolean"
     },
+    "metrics": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "source": {
+          "properties": {
+            "namespace": {
+              "type": [
+                "string",
+                "integer"
+              ]
+            },
+            "service": {
+              "type": "string"
+            },
+            "port": {
+              "description": "The Service's port: its number, or the name the Service gives it. The chart checks the rest.",
+              "type": [
+                "string",
+                "integer"
+              ]
+            }
+          }
+        },
+        "egressCIDRs": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "egressPorts": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          }
+        }
+      }
+    },
     "auth": {
       "properties": {
         "ldap": {

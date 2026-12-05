@@ -16,16 +16,30 @@
 # SubjectAccessReviews about them (P3-02); with --no-signin the chart was
 # installed with auth.mode=none and neither is granted. Every
 # authenticated identity can also review its own access and read
-# discovery and version URLs; those are allowed.
-#   hack/check-rbac.sh [--no-secrets] [--no-signin] system:serviceaccount:221b:k8s-console-221b
+# discovery and version URLs; those are allowed. With --metrics
+# <namespace>/<service>:<port> the chart was given that metrics.source
+# (Phase 14, MX-02): get on services/proxy for "<service>:<port>" in that
+# namespace, by that name and no other, is expected; without it nothing on
+# services/proxy is. In every namespace any other grant on services/proxy
+# fails: one without a resource name, for another Service, for the same
+# Service written another way, or a verb besides get.
+#   hack/check-rbac.sh [--no-secrets] [--no-signin] [--metrics monitoring/prometheus-server:80] system:serviceaccount:221b:k8s-console-221b
 set -euo pipefail
 secrets=yes
 connections=yes
 people=yes
+metrics=
 while [ $# -gt 1 ]; do
   case $1 in
     --no-secrets) secrets=no ;;
     --no-signin) people=no ;;
+    --metrics)
+      metrics=$2
+      shift
+      if ! [[ $metrics =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z]([-a-z0-9]*[a-z0-9])?:[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]]; then
+        echo "--metrics wants <namespace>/<service>:<port>, not '$metrics'"; exit 2
+      fi
+      ;;
     *) echo "unknown option $1"; exit 2 ;;
   esac
   shift
@@ -158,6 +172,45 @@ for args in "create pods" "delete pods" "patch nodes" "update nodes" "delete nod
   expect no $args --all-namespaces
 done
 
+# The Prometheus Service (Phase 14, MX-02): get through the service proxy,
+# by the one name the console writes ("<service>:<port>"), in its
+# namespace; never without a name, never another Service or the same one
+# written another way, never anywhere else, never a POST (create).
+MNS=${metrics%%/*}
+MNAME=${metrics#*/}
+if [ -n "$metrics" ]; then
+  expect yes get "services/$MNAME" --subresource=proxy -n "$MNS"
+  expect no create "services/$MNAME" --subresource=proxy -n "$MNS"
+  expect no get services --subresource=proxy -n "$MNS"
+  expect no get "services/${MNAME%%:*}" --subresource=proxy -n "$MNS"
+  expect no get "services/http:$MNAME" --subresource=proxy -n "$MNS"
+  expect no get "services/https:$MNAME" --subresource=proxy -n "$MNS"
+  expect no get "services/not-$MNAME" --subresource=proxy -n "$MNS"
+  for ns in default kube-system "$NS"; do
+    [ "$ns" = "$MNS" ] || expect no get "services/$MNAME" --subresource=proxy -n "$ns"
+  done
+fi
+expect no get services --subresource=proxy --all-namespaces
+expect no get services/kubernetes:443 --subresource=proxy -n default
+expect no get services/kube-dns:53 --subresource=proxy -n kube-system
+# Every namespace there is, as kubectl auth can-i --list shows it: the one
+# grant on services/proxy, or none.
+for ns in $(kubectl get namespaces -o jsonpath='{.items[*].metadata.name}'); do
+  proxy=$(kubectl auth can-i --list --as="$SA" -n "$ns" | awk '$1 ~ /^services\/(proxy|\*)$|^\*(\.\*)?$/' || true)
+  if [ -n "$metrics" ] && [ "$ns" = "$MNS" ]; then
+    if ! echo "$proxy" | grep -E -x "services/proxy +\[\] +\[$MNAME\] +\[get\] *" > /dev/null || [ "$(echo "$proxy" | grep -c .)" != 1 ]; then
+      failed "services/proxy in $ns is not exactly get for $MNAME: $proxy"
+    fi
+  elif [ -n "$proxy" ]; then
+    failed "services/proxy is granted in $ns: $proxy"
+  fi
+done
+if [ -n "$metrics" ]; then
+  echo "ok: services/proxy is granted for $MNAME in $MNS and nowhere else"
+else
+  echo "ok: services/proxy is granted nowhere"
+fi
+
 # Everything --list shows, in every namespace it might differ. Besides what
 # the chart grants, every identity may review its own access and, from
 # Kubernetes 1.36, read ClusterTrustBundles (public CA certificates). The
@@ -172,11 +225,19 @@ if [ "$people" = yes ]; then
   allowed_kinds+=(users groups subjectaccessreviews.authorization.k8s.io)
 fi
 allowed="^($(IFS='|'; echo "${allowed_kinds[*]}"))$"
-for ns in default kube-system "$NS"; do
+namespaces=(default kube-system "$NS")
+if [ -n "$metrics" ] && [[ " ${namespaces[*]} " != *" $MNS "* ]]; then
+  namespaces+=("$MNS")
+fi
+for ns in "${namespaces[@]}"; do
   echo "--- kubectl auth can-i --list -n $ns"
   list=$(kubectl auth can-i --list --as="$SA" -n "$ns")
   echo "$list"
   extra=$(echo "$list" | awk 'NR > 1 && $1 !~ /^\[/ {print $1}' | grep -v -E "$allowed" || true)
+  # The Prometheus Service's one grant, checked above.
+  if [ -n "$metrics" ] && [ "$ns" = "$MNS" ]; then
+    extra=$(echo "$extra" | grep -v -x 'services/proxy' || true)
+  fi
   # The console's own namespace grants its Secrets whatever secrets.read
   # says (DB-97: connections, applications, credentials and sessions keep
   # their secrets there); secrets.read=false takes away the others only.

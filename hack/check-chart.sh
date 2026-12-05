@@ -98,6 +98,15 @@ render k8s-console --set clusterName=ci --set knowledge=null | tee "$WORK/chart-
 # --- Helm repositories (Phase 12, wave 5): their egress, and values from before it.
 render k8s-console --set clusterName=ci --set 'helmRepositories.egressCIDRs[0]=10.40.0.0/16' --set 'helmRepositories.egressPorts={8443}' | tee "$WORK/chart-helm-repos.yaml" | validate
 render k8s-console --set clusterName=ci --set helmRepositories=null | tee "$WORK/chart-helm-repos-reuse.yaml" | validate
+echo "--- metrics (Phase 14): a source by its port's number, by its name in a namespace of digits, off, a direct address, values from before"
+render k8s-console --set clusterName=ci --set metrics.source.namespace=monitoring --set metrics.source.service=prometheus-server \
+  --set metrics.source.port=80 | tee "$WORK/chart-metrics.yaml" | validate
+render k8s-console --set clusterName=ci --set-json 'metrics.source={"namespace":1234,"service":"example-prometheus","port":"http-web"}' |
+  tee "$WORK/chart-metrics-name.yaml" | validate
+render k8s-console --set clusterName=ci --set metrics.enabled=false --set metrics.source.namespace=monitoring --set metrics.source.service=prometheus-server \
+  --set metrics.source.port=80 --set 'metrics.egressCIDRs[0]=192.0.2.0/24' | tee "$WORK/chart-metrics-off.yaml" | validate
+render k8s-console --set clusterName=ci --set 'metrics.egressCIDRs[0]=192.0.2.0/24' --set 'metrics.egressPorts={9090,10902}' | tee "$WORK/chart-metrics-egress.yaml" | validate
+render k8s-console --set clusterName=ci --set metrics=null | tee "$WORK/chart-metrics-reuse.yaml" | validate
 render k8s-console --set clusterName=ci --set 'service.externalIPs[0]=10.0.0.21' | tee "$WORK/chart-external.yaml" | validate
 render k8s-console --set clusterName=ci --set toolbox.transcripts=pvc | tee "$WORK/chart-pvc.yaml" | validate
 render k8s-console --set clusterName=ci --set toolbox.ssh.enabled=true --set rbac.roles.superAdmin.template=readOnly --set rbac.roles.admin.template=full | tee "$WORK/chart-ssh-readonly.yaml" | validate
@@ -1132,6 +1141,73 @@ PY
     render k8s-console --set clusterName=ci --set rbac.roles.admin.exec=false --set secrets.read=false > /dev/null
 }
 
+# Metrics (Phase 14, MX-02, MX-04). metrics.source names the Prometheus
+# Service of this cluster: one Role and one RoleBinding, in its namespace,
+# get on services/proxy for "<service>:<port>" only, bound to the console's
+# ServiceAccount, and the console told where it is; none without a source,
+# with metrics off (which the console is told too), without rbac.create or
+# for the shared roles alone. chart_roles_check.py checks every render's
+# grants (roles_and_bindings).
+metrics_role() { awk 'BEGIN { RS = "\n---\n" } /(^|\n)# Source: 221b\/templates\/metrics.yaml\n/ && /\nkind: Role\n/' "$1"; }
+metrics_binding() { awk 'BEGIN { RS = "\n---\n" } /(^|\n)# Source: 221b\/templates\/metrics.yaml\n/ && /\nkind: RoleBinding\n/' "$1"; }
+metrics_env() { grep -A1 -E "name: METRICS_$2\$" "$1" | sed -n 's/^ *value: //p'; }
+metrics_source() {
+  local m=$WORK/chart-metrics.yaml n=$WORK/chart-metrics-name.yaml o=$WORK/chart-metrics-off.yaml f
+  for f in "$out" "$WORK/chart-metrics-reuse.yaml" "$o"; do
+    ! grep -q 'services/proxy' "$f" && ! grep -q 'METRICS_SOURCE' "$f" || return 1
+  done
+  [ "$(metrics_env "$out" ENABLED)" = '"true"' ] && [ "$(metrics_env "$WORK/chart-metrics-reuse.yaml" ENABLED)" = '"true"' ] &&
+    [ "$(metrics_env "$o" ENABLED)" = '"false"' ] &&
+    [ "$(grep -E '^kind: ' "$m" | sort | uniq -c | awk '{ printf "%s=%s ", $3, $1 }')" = "ClusterRole=6 ClusterRoleBinding=4 ConfigMap=3 Deployment=1 Lease=1 Namespace=1 NetworkPolicy=2 Role=2 RoleBinding=2 Secret=2 Service=1 ServiceAccount=1 " ] &&
+    metrics_role "$m" | has '^  name: k8s-console-221b-metrics$' && metrics_role "$m" | has '^  namespace: "monitoring"$' &&
+    [ "$(metrics_role "$m" | sed -n '/^rules:/,$p' | tr -d ' \n')" = 'rules:-apiGroups:[""]resources:["services/proxy"]resourceNames:["prometheus-server:80"]verbs:["get"]' ] &&
+    metrics_binding "$m" | has '^  namespace: "monitoring"$' && metrics_binding "$m" | grep -A2 'kind: ServiceAccount' | has 'name: k8s-console-221b$' &&
+    metrics_binding "$m" | grep -A2 'kind: ServiceAccount' | has 'namespace: "consoles"$' &&
+    [ "$(metrics_env "$m" ENABLED)" = '"true"' ] && [ "$(metrics_env "$m" SOURCE_NAMESPACE)" = '"monitoring"' ] &&
+    [ "$(metrics_env "$m" SOURCE_SERVICE)" = '"prometheus-server"' ] && [ "$(metrics_env "$m" SOURCE_PORT)" = '"80"' ] &&
+    metrics_role "$n" | has '^  namespace: "1234"$' && metrics_role "$n" | has 'resourceNames: \["example-prometheus:http-web"\]' &&
+    [ "$(metrics_env "$n" SOURCE_NAMESPACE)" = '"1234"' ] && [ "$(metrics_env "$n" SOURCE_PORT)" = '"http-web"' ] &&
+    render k8s-console --set clusterName=ci --set-json 'metrics.source={"namespace":"monitoring","service":"prometheus-server","port":"9090"}' | metrics_role /dev/stdin | has 'resourceNames: \["prometheus-server:9090"\]' || return 1
+  local src=(--set "metrics.source.namespace=monitoring" --set "metrics.source.service=prometheus-server" --set "metrics.source.port=80") without shared
+  without=$(render k8s-console --set clusterName=ci "${src[@]}" --set rbac.create=false)
+  shared=$(render roles --set clusterName=ci "${src[@]}" --set rbac.shared=only)
+  [[ $without != *'services/proxy'* && $without == *'METRICS_SOURCE_SERVICE'* && $shared != *'services/proxy'* ]]
+}
+# What cannot name one Service is refused, saying which value.
+metrics_refused() {
+  local a msg
+  while IFS='|' read -r a msg; do
+    # shellcheck disable=SC2086
+    { render k8s-console --set clusterName=ci $a 2>&1 || true; } | has "$msg" || { echo "not refused: $a"; return 1; }
+  done <<'EOF'
+--set metrics.source.namespace=monitoring|metrics.source needs namespace, service and port together
+--set metrics.source.service=prometheus-server --set metrics.source.port=80|metrics.source needs namespace, service and port together
+--set metrics.source.namespace=m --set metrics.source.service=s --set metrics.source.port=0|metrics.source.port 0 is outside 1 to 65535
+--set metrics.source.namespace=m --set metrics.source.service=s --set metrics.source.port=65536|metrics.source.port 65536 is outside 1 to 65535
+--set metrics.source.namespace=Monitoring --set metrics.source.service=s --set metrics.source.port=80|metrics.source.namespace "Monitoring" is not a namespace name
+--set metrics.source.namespace=m --set metrics.source.service=9prom --set metrics.source.port=80|metrics.source.service "9prom" is not a Service name
+--set metrics.source.namespace=m --set metrics.source.service=prom:80 --set metrics.source.port=80|metrics.source.service "prom:80" is not a Service name
+--set metrics.source.namespace=m --set metrics.source.service=s --set metrics.source.port=http--web|metrics.source.port "http--web" is neither a port number nor a port's name
+--set metrics.source.namespace=m --set metrics.source.service=s --set metrics.source.port=a-very-long-port-name|metrics.source.port "a-very-long-port-name" is neither
+--set-string metrics.enabled=false|/metrics/enabled
+--set metrics.egressPorts={0}|/metrics/egressPorts
+EOF
+}
+# A direct address (MX-01) is reached only at metrics.egressCIDRs, on
+# metrics.egressPorts; nothing is opened without CIDRs or with metrics off.
+# The egress rule after its comment, flattened: "-ports:-port:9090protocol:TCP...".
+metrics_rule() {
+  netpol "$1" | awk '/^    # A metrics store/ { on = 1; next } on && /^    #/ { next } on && /^    - / { n++ }
+    on && (n == 2 || /^---/) { exit } on && n == 1 { print }' | tr -d ' \n'
+}
+metrics_egress() {
+  [ -z "$(metrics_rule "$out")" ] && [ -z "$(metrics_rule "$WORK/chart-metrics-off.yaml")" ] &&
+    ! netpol "$WORK/chart-metrics-off.yaml" | has '192.0.2.0/24' &&
+    [ "$(metrics_rule "$WORK/chart-metrics-egress.yaml")" = '-ports:-port:9090protocol:TCP-port:10902protocol:TCPto:-ipBlock:cidr:"192.0.2.0/24"' ] &&
+    [ "$(render k8s-console --set clusterName=ci --set 'metrics.egressCIDRs[0]=192.0.2.0/24' > "$WORK/metrics-443.yaml" && metrics_rule "$WORK/metrics-443.yaml")" = '-ports:-port:443protocol:TCPto:-ipBlock:cidr:"192.0.2.0/24"' ] &&
+    ! render k8s-console --set clusterName=ci --set 'metrics.egressCIDRs[0]=192.0.2.0/24' --set networkPolicy.enabled=false | has '^kind: NetworkPolicy$'
+}
+
 check "renders a Deployment, Service, ServiceAccount, ConfigMap, ClusterRole, Role, their bindings, a Lease and a NetworkPolicy" kinds
 check "no Ingress" no_ingress
 check "the Service is a ClusterIP" cluster_ip
@@ -1220,4 +1296,7 @@ check "the case work keeps no ConfigMap" casework_configmap
 check "the cases' ConfigMaps of before 0.13 are read by the Role without names and deleted by none, labelled with the release's name, with the clean start's values in the env" case_configmaps
 check "no ConfigMap of before 0.13 is rendered, blind or in a cluster, none kept by helm, no env names one; the configuration ConfigMaps as before" no_configmaps_of_before
 check "the agents' proposed changes keep no ConfigMap, neither <release>-proposals nor <release>-cases, with who approves them" cases_values
+check "metrics.source grants get on services/proxy for <service>:<port> alone, in its namespace, and tells the console; nothing without it, off, or without rbac.create" metrics_source
+check "a metrics.source that cannot name one Service, and a quoted metrics.enabled, are refused saying which value" metrics_refused
+check "the network policy lets the console reach a direct metrics address only at metrics.egressCIDRs, on metrics.egressPorts, and not with metrics off" metrics_egress
 exit "$fail"
