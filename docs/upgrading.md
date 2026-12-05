@@ -88,6 +88,8 @@ The objects that are not the chart's (connections, accounts, Sherlock's key, ses
   | `#/admin/logs`, `#/admin/logs/sessions`, `#/admin/sessions` | `#/observability/activity/sessions?cluster=<id>` |
   | `#/admin/logs/audit`, `#/admin/audit` | `#/observability/activity/audit` |
   A cluster's address with no tab (`#/c/<id>`), and the Kubernetes area's switch, open Nodes, the area's first tab now. Administration › Observability (`#/admin/observability`) is where Logs was.
+- **Install monitoring** (MX-38) needs nothing of the upgrade: nothing of it is in 221B's chart, and no image is built. A SuperAdmin who installs the preset on a cluster grants, with the approver's rights and in the preset's release, a Role and RoleBinding (`<server>-221b`, `prometheus-server-221b` for the release `prometheus`) that let the console's account `get` `services/proxy` for `<server>:80` and nothing else; uninstalling the release in Apps removes them. Node exporter needs its namespace at Pod Security `privileged`: on a cluster whose default level is stricter, label the namespace before installing.
+- **Getting started has a tenth step, Metrics, third** (MX-39). A console that was complete shows the checklist again, and its link in the top bar, until the step is done or dismissed. The sections of [getting-started.md](getting-started.md) from *4. AI provider and default model* on are renumbered, so their anchors change: `#3-ai-provider-and-default-model` to `#9-backups` are now `#4-ai-provider-and-default-model` to `#10-backups`, and `#3-metrics` is the new step.
 
 ## 0.14.0 (2026-12-02)
 

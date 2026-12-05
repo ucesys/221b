@@ -56,3 +56,5 @@ The server's Service is labelled `app.kubernetes.io/name: prometheus`, `app.kube
 ## Keeping it current
 
 Each release of 221B checks the versions here against the chart's newest and against Prometheus's long-term-support line (docs/observability.md, *Risks*), takes only versions out for two weeks or more, and installs the preset on kind as above.
+
+The server embeds a copy of `values.yaml` (`server/internal/apps/monitoring-preset.yaml`), since Go's embed cannot reach this folder; `TestMonitoringPresetIsTheDeployedFile` fails when the two differ by a byte, so a change here is copied there in the same commit.
