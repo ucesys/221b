@@ -1,6 +1,6 @@
 # Phase 14 handover: Observability
 
-Written on December 4, 2026, for the session that builds Observability. Read [observability.md](observability.md) first: it is the agreed design, with the owner's 28 decisions, the 37 requirements (MX-01 to MX-37) each with its phase and how it is proved, and the nine screens. Then read the High findings of [metrics-review.md](metrics-review.md): each is a way the obvious implementation fails.
+Written on December 4, 2026, for the session that builds Observability. Read [observability.md](observability.md) first: it is the agreed design, with the owner's 30 decisions, the 39 requirements (MX-01 to MX-39) each with its phase and how it is proved, and the nine screens. Then read the High findings of [metrics-review.md](metrics-review.md): each is a way the obvious implementation fails.
 
 ## Start here
 
@@ -20,6 +20,7 @@ The design was written and reviewed by reading the code and by reasoning. Treat 
 - **The resource name the API server checks for `services/proxy`.** The design's manifest names `"<service>:<port>"`. The authorizer sees the name as it is written in the request path, which may carry the scheme too. Find the form that works on kind and use exactly that in the Role and in the request.
 - **Prometheus's engine inside the simulator.** Step 1 of M1 says to load its in-memory store from scripted series, as its own tests do, and not to write an engine. That this embeds cleanly was not tried.
 - **ECharts' weight in the bundle** was not measured, and `make licenses` was not run with it.
+- **The preset.** That the community `prometheus` chart can be reduced by its values to the server, node exporter and kube-state-metrics was read in its dependency list, not installed. Whether the Role can travel in the release (the chart may take extra manifests in its values) or must be a second command on the same card was not checked; nor were the chart's version to pin and the image tag of the long-term-support line.
 - **The statistics** (the trend test's corrected form, the change-point method, the cycle of a series) are named, not chosen in detail. M3 chooses them, with tests on made series.
 - **The screens** were rendered from their HTML and looked at; they were never run against data.
 
@@ -38,7 +39,7 @@ Held in earlier phases, and **assumed** here until he says otherwise:
 - A schema step is never edited once committed; a change is a new step. The newest on this branch is `0068`.
 - The data model's rules: every field a column, keys named after their entity (no bare `id`), tables joined by keys and not by names, a repository per domain ([database.md](database.md), [data-model.md](data-model.md)).
 - Nobody runs 221B in production yet, so the simpler design wins over safeguards for an older version. Addresses that move still open their new place, as earlier moves did.
-- Screens are reviewed by him before they are built. Two sets are not drawn yet: the Metrics section of the node, workload, pod and volume drawers, and Administration › Observability's pages for early warnings and history. Draw them on the canvas "221B Observability design" and get his word first.
+- Screens are reviewed by him before they are built. Three sets are not drawn yet: the Metrics section of the node, workload, pod and volume drawers; Administration › Observability's pages for early warnings and history; and the *Install monitoring* card with the Getting started step. Draw them on the canvas "221B Observability design" and get his word first.
 - The Claude docs on the data model are changed only when he says. `docs/data-model.md` in the repository follows the code.
 - A list is kept of every change put off (*Changes put off*, below).
 - On his RKE2 cluster the namespace `221b-github` holds a console that is safe to do anything in; the console of the namespace `221b` is not touched.
@@ -49,6 +50,7 @@ Held in earlier phases, and **assumed** here until he says otherwise:
 - **Alerts moves** there from the Kubernetes area, and **alerts are stored** from now on (`alert_history`), so that Alerts and Anomalies can show what was active *As of* a past moment. `alert_acks` stays.
 - **Activity** is Administration › Logs moved: the audit log and the Toolbox's sessions, for SuperAdmins. Administration gains an **Observability** page in its place, where each cluster's metrics source is defined and tested.
 - **A metrics source** is the cluster's Prometheus through the API server's service proxy (one permission, for one Service named in the chart's values), a direct address with a credential, or none.
+- **Prometheus is not part of 221B's chart, and no image is built.** Where a cluster has none, *Install monitoring* installs a preset of the community `prometheus` chart as a release of its own, with the one Role, on one Watson card. Doing so, or confirming a source that is there, is the third step of Getting started.
 - **The console's own account asks the store**, and every query is rewritten to what the asking person may see. Series with no namespace are refused unless their family is listed.
 - **A signature** is a rule about a metric: what fires it, what it predicts, an outcome the console can check, what to do during a planned change, how long the warning stays. Draft, Test (a backtest), Pilot (silent, scored), Live. One SuperAdmin makes it live.
 - **Lestrade** is the watch: a watcher on the replica that reads the clusters, with no agent and no AI spend, shown as a job. It raises early warnings, anomalies and trends, all listed under Anomalies.
@@ -98,7 +100,9 @@ Each step names its requirements; *Done when* is in the design document's Requir
 
 **7. Administration › Observability (MX-36).** A page `observability` in `ADMIN_PAGES`, in the place `logs` had: the table of sources, the dialog and its test, the monitors that honour labels. The screens are `AdminObservability` and `SourceDialog`. Its other pages (early warnings, history) are not drawn: only History's one option is needed in M1.
 
-**8. The history of alerts (MX-35).** A table `alert_history`, one row for each alert raised: cluster, object, kind, what it said, severity, when it began, when it ended. A recorder on the replica that reads the clusters writes a row when an alert appears and completes it when the alert clears. Three things to get right:
+**8. Install monitoring, and the Getting started step (MX-38, MX-39).** A values file for the community `prometheus` chart, kept in the repository: the server, node exporter and kube-state-metrics on; Alertmanager and the Pushgateway off; one instance; 15 days; the volume's size asked for. *Install monitoring*, on a cluster with no source, proposes one Watson card: the Helm release through the Apps machinery (`server/internal/apps`), and the Role and RoleBinding for the console's account. It is not offered where the console may not change the cluster; the values and the manifest are shown there. Nothing of this goes into `deploy/helm/221b`, and no image is built. Then Getting started's tenth step, **Metrics**, third in order: the checklist is worked out in `server/internal/api/setup.go` and shown by `web/src/components/GettingStarted.tsx`; [getting-started.md](getting-started.md) gains its page; Sherlock's setup skill gains its words. The card and the step are not drawn: draw them and have them reviewed first.
+
+**9. The history of alerts (MX-35).** A table `alert_history`, one row for each alert raised: cluster, object, kind, what it said, severity, when it began, when it ended. A recorder on the replica that reads the clusters writes a row when an alert appears and completes it when the alert clears. Three things to get right:
 
 - `watchAlerts` runs only while an alert job is on; the history must be kept whether or not one is.
 - A cluster that is not yet listed reads as having no alerts (see the comment in `watchAlerts`, kube#13). The recorder must not end every alert at a restart or a failover and open it again.
@@ -106,13 +110,13 @@ Each step names its requirements; *Done when* is in the design document's Requir
 
 The alerts' API takes a moment, *As of*, and answers from the history.
 
-**9. The area (MX-33, MX-34, MX-37).** `Area` gains `observability`, placed before `aiops` in the top bar. The Alerts tab's component moves, and now lists every cluster with a cluster filter; the cluster's home page and the drawers keep their alerts. The audit log and the sessions move from Administration › Logs to the Activity tab, for SuperAdmins. The addresses of before (`#/alerts`, `#/c/<id>/alerts`, `#/admin/logs/…`) open the new places. Anomalies, Timeline and Signatures are there from M1 and say what they will hold. The screens are `Alerts` and `Activity`.
+**10. The area (MX-33, MX-34, MX-37).** `Area` gains `observability`, placed before `aiops` in the top bar. The Alerts tab's component moves, and now lists every cluster with a cluster filter; the cluster's home page and the drawers keep their alerts. The audit log and the sessions move from Administration › Logs to the Activity tab, for SuperAdmins. The addresses of before (`#/alerts`, `#/c/<id>/alerts`, `#/admin/logs/…`) open the new places. Anomalies, Timeline and Signatures are there from M1 and say what they will hold. The screens are `Alerts` and `Activity`.
 
-**10. Charts (MX-09).** ECharts, imported by its parts; a chart component beside `DataTable`; the catalogue of queries in the server. The drawers' Metrics sections are not drawn: draw them and have them reviewed before this step.
+**11. Charts (MX-09).** ECharts, imported by its parts; a chart component beside `DataTable`; the catalogue of queries in the server. The drawers' Metrics sections are not drawn: draw them and have them reviewed before this step.
 
-**11. The first tools (MX-15, MX-08).** `list_metrics` and `query_metrics`, for Sherlock and the agents, scoped as step 4, scrubbed, with the option "Hide application metrics from AI" beside "Hide Helm settings from AI". The node exporter guidance now says to run the query, not only to suggest it. Questions in the agents' evaluation.
+**12. The first tools (MX-15, MX-08).** `list_metrics` and `query_metrics`, for Sherlock and the agents, scoped as step 4, scrubbed, with the option "Hide application metrics from AI" beside "Hide Helm settings from AI". The node exporter guidance now says to run the query, not only to suggest it. Questions in the agents' evaluation.
 
-**12. The documents, as built.** The decision records, numbered from ADR-174, in `architecture.md` (the design lists them); `data-model.md`; the Scope of `requirements.md`, which says the console stores no metrics or logs; `CHANGELOG.md`; `upgrading.md` (the moved addresses, the new permission); the README's screenshots, which replace the renders in the design document's Design section, as Storage's did.
+**13. The documents, as built.** The decision records, numbered from ADR-174, in `architecture.md` (the design lists them); `data-model.md`; the Scope of `requirements.md`, which says the console stores no metrics or logs; `CHANGELOG.md`; `upgrading.md` (the moved addresses, the new permission); the README's screenshots, which replace the renders in the design document's Design section, as Storage's did.
 
 ## M2. Warn: outline
 

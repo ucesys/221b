@@ -39,6 +39,7 @@ In:
 - An **Administration › Observability** page, where the metrics sources and the area's settings are defined.
 - The Alerts tab moved there from the Kubernetes area, and a history of alerts, so that any past moment can be looked at.
 - A metrics source per cluster: found automatically where possible, set by hand otherwise.
+- Where a cluster has none, a preset of Prometheus, node exporter and kube-state-metrics that 221B installs as a release of its own, on one approval; and a step for it in Getting started.
 - Charts for nodes, workloads, pods and volumes, and a way for Sherlock to answer with one.
 - A statistics package in the server, and tools that give agents its results.
 - Signatures: named, reviewable descriptions of a metric behaviour that predicts a problem, each with a way to check whether the problem followed.
@@ -50,7 +51,7 @@ In:
 Out, for now:
 
 - Storing time series in 221B's database. The one exception proposed is a small snapshot kept as a case's evidence ([What 221B keeps](#what-221b-keeps)).
-- Scraping exporters, running a Prometheus inside the 221B image, or receiving remote writes.
+- Scraping exporters, running a Prometheus inside the 221B image or as part of its chart, building an image for it, or receiving remote writes.
 - Logs. A later iteration lets a person add specific logs from specific pods as a source; the design leaves room for it; see [Later](#later).
 - Writing alerting rules into the cluster's Prometheus. Also under [Later](#later).
 - Machine-learning models trained inside 221B. The reasoning is in [Learning from cases](#learning-from-cases).
@@ -173,9 +174,33 @@ On connecting to a cluster, 221B looks for a source in this order and fills the 
 
 1. A `Prometheus` object of the Prometheus Operator, and the Service the operator creates for it.
 2. A Service with the well-known labels or names of kube-prometheus-stack, of Rancher's monitoring in `cattle-monitoring-system` (the older `rancher-monitoring` chart, and the plain kube-prometheus-stack that newer Rancher releases expect), and of VictoriaMetrics.
-3. Nothing found: the source is None, and the page offers to install kube-prometheus-stack through Apps, as any other Helm application.
+3. Nothing found: the source is None, and the page offers **Install monitoring**, below.
 
 The test has steps, as a cluster connection's has: the Service exists, the console may reach it, it answers as Prometheus, how far back it keeps data, how often it scrapes. 221B records the last two. Prometheus says both itself; the other stores do not all say, so the console also finds the oldest sample by asking. Both figures are used later: a cluster that keeps three days cannot have a weekly baseline, and the scrape interval sets how fast a warning can be.
+
+### Installing it where there is none
+
+**Prometheus is not part of 221B's chart.** It was weighed, as the bundled database is an option of the chart, and set aside (decided December 4, 2026):
+
+- the chart installs only into the console's own cluster, and every other cluster would need another way anyway;
+- upgrading or uninstalling the console would upgrade or remove the monitoring with it;
+- the chart would gain a DaemonSet with access to the host, roles that read the whole cluster and a volume, none of them 221B's own, in a chart whose roles are checked line by line.
+
+**221B offers a preset instead, installed as a release of its own.** Where a cluster has no source, *Install monitoring* proposes the Prometheus community's plain `prometheus` chart with a set of values 221B keeps: the Prometheus server, node exporter and kube-state-metrics, and nothing else. Alertmanager and the Pushgateway are off, because 221B raises and tells by itself; there is no operator and so no custom resource definitions; there is no Grafana. One instance, 15 days kept, on a volume whose size the person sets. The Prometheus version is the long-term-support line, so that it does not move under the console.
+
+**One approval card.** The release and the permission go through Watson together: the Helm release, and the Role and RoleBinding that let the console's account reach the new Service. The card has the dry run, as every change has, and two people on a production cluster. The Role is made with the rights of the person who approves, so the console still never grants itself anything. When the card is done the source is detected, its test passes, and nothing more is set. It is the same on the console's own cluster and on a connected one. Upgrading and removing the release are done in Apps, as for any release.
+
+**No image is built.** The chart's own images are used as they are, unlike the database's. What 221B ships is a values file. A site that mirrors its images points the values at its mirror.
+
+**Where 221B may not change the cluster** (a read-only connection, a read-only deployment), the button is not offered: the page shows the same values and manifest for someone to apply by hand.
+
+**Where a cluster already has a Prometheus**, 221B uses it, and the preset is not offered. A team that wants the operator and its monitors installs kube-prometheus-stack itself; 221B finds it as it finds any.
+
+The same card serves an existing Prometheus whose permission is missing: the source's dialog shows the manifest, and where the connection may change the cluster it offers to apply it through Watson.
+
+### Getting started
+
+Getting started (GS-01) gains a step, **Metrics**, third in its order, after Clusters and before the AI provider: a metrics source belongs to a cluster, and charts and early warnings from signatures need no AI. It is done when a connected cluster has a source whose test passes, whether 221B installed it or found it. Until then it says, for each cluster, what was found and what is missing, and leads to *Install monitoring* or to the source's dialog. It can be dismissed, as any step, by a console that wants no metrics. Sherlock's setup skill explains the choice between the preset and a stack that is already there, and, as for every credential, never takes a direct address's credential in the chat.
 
 ### From a series to an object
 
@@ -687,10 +712,11 @@ No samples, with one exception, and from now on the alerts. Everything below fol
 
 - **Chart values.** `metrics.enabled`, on by default: off means the console never asks any cluster for metrics, whatever is set in the console, in keeping with the rule that the console does no more than its chart allows. `metrics.source` names the Prometheus Service of the console's own cluster (namespace, name, port), and the chart grants the one permission for it.
 - **Administration › Observability**, a new page in the place Logs had, a SuperAdmin's:
-  - *Metrics sources*: every cluster's source, with detection, the dialog and its test, and the monitors that honour labels;
+  - *Metrics sources*: every cluster's source, with detection, the dialog and its test, *Install monitoring* where there is none, and the monitors that honour labels;
   - *Early warnings*: which notification channels are told, and the namespaces whose constant metrics are watched;
   - *History*: how many days alerts and firings are kept;
   - *Logs*: the pod logs to follow, in a later iteration.
+- **Administration › Settings › Getting started:** the step Metrics, third.
 - **On each cluster's page:** one line naming its metrics source, leading to Administration.
 - **AIOps › Jobs** (set in Administration › AI › Jobs): Lestrade: on or off, which clusters, which lanes. It has no budget because it spends nothing. The Alert diagnosis job's least severity and budget decide which of the things the watch raises start an agent.
 - **All options › What Sherlock and the agents read:** Hide application metrics from AI.
@@ -712,7 +738,7 @@ Each is useful without the next. Early warning for a signature a person writes n
 
 | Phase | Delivers | A person can |
 | --- | --- | --- |
-| **M1. Read** | The Observability area; the Alerts tab moved into it, with the history of alerts and *As of*; Administration › Observability, with the metrics source, its permission and its test; the Activity tab, moved from Administration › Logs; series-to-object, scoping, the chart component (ECharts) and the charts; `list_metrics`, `query_metrics`; the simulated Prometheus | See the alerts as they were last Tuesday; see history on the pages; ask Sherlock for a chart |
+| **M1. Read** | The Observability area; the Alerts tab moved into it, with the history of alerts and *As of*; Administration › Observability, with the metrics source, its permission and its test; *Install monitoring* and the Getting started step; the Activity tab, moved from Administration › Logs; series-to-object, scoping, the chart component (ECharts) and the charts; `list_metrics`, `query_metrics`; the simulated Prometheus | See the alerts as they were last Tuesday; see history on the pages; ask Sherlock for a chart |
 | **M2. Warn** | The Signatures and Anomalies tabs; signatures written by people, with outcome, backtest and the four states; the fast lane; early warnings as events that stay; changes, groups and "no data"; notification; the score | Enter the fabric-drop signature and be told within a minute or so of the next drop |
 | **M3. Explain** | The Timeline tab; the statistics package and profiles; the steady and slow lanes; the leak and the ceiling; the other tools; the evidence snapshot; the built-in set; the cluster's own firing alerts | Get a leak reported with a time; open last Tuesday on the Timeline, and get it on the case |
 | **M4. Learn** | Suggested signatures from closed cases; similar cases; the general tests adjusted from outcomes; the Capacity review | Promote a signature the console found by itself |
@@ -738,6 +764,7 @@ Moving the Alerts tab is a step of its own within M1, so that the rest is not he
 - **A stated likelihood that is wrong.** Someone's "80%" may be 30% on another cluster. The estimate moves with what is seen, and the alert says whose figure it is.
 - **A larger build.** Rewriting queries needs Prometheus's own query parser, which is a sizeable dependency for the server, and ECharts is a sizeable one for the browser app; both go through the licence and size checks the build already has.
 - **Moving shipped screens.** The Alerts tab changes place, and Administration › Logs becomes Observability › Activity; their addresses, tests and screenshots change with them. The addresses of before open the new places, and each move is a step of its own.
+- **A preset to keep current.** The values 221B ships name a version of a chart that is not its own. Each release of 221B checks it against the chart's newest, and against the long-term-support line of Prometheus.
 - **A name that promises more.** "Observability" covers logs and events as the owner defines it, and the first phases are metrics and alerts. The area says what it holds, and what comes later.
 
 ## Decision records this would add
@@ -750,6 +777,7 @@ To be numbered from ADR-174 when the design is agreed.
 - Metrics are read from the cluster's store and not ingested; a case keeps a snapshot of its evidence.
 - The console's account asks the store; every query is narrowed to the asking person; series with no namespace are refused unless listed.
 - The store is reached through the API server's service proxy, with a permission for one named Service.
+- Prometheus is not part of the chart: where a cluster has none, a preset is installed as a release of its own, on one approval; no image is built.
 - Agents read findings, not samples; the statistics run in the store and in the server.
 - A profile for each watched metric chooses its test.
 - A signature is knowledge written down: a test, an outcome, a lifecycle and a score.
@@ -794,6 +822,8 @@ Made by the owner on December 4, 2026, on the sixteen questions of Draft 2 and i
 | 26 | The word "signature" stays. |
 | 27 | The root-cause categories of decision 10 are the twelve listed under [Learning from cases](#learning-from-cases). |
 | 28 | The watch is called **Lestrade**. |
+| 29 | Prometheus is not part of 221B's chart. Where a cluster has none, 221B installs its preset of the community `prometheus` chart (the server, node exporter, kube-state-metrics) as a release of its own, through Apps and Watson, with the one Role, on one approval card. No image is built. This sharpens decision 14. |
+| 30 | Deploying that stack, or confirming a source that is there, is a step of Getting started. |
 
 ## Your review
 
@@ -802,6 +832,7 @@ Made by the owner on December 4, 2026, on the sixteen questions of Draft 2 and i
 | 2026-12-04 | The sixteen questions of Draft 2 answered (decisions 1 to 16): among them one SuperAdmin makes a signature live on production too, ECharts for the charts, and a new branch `0.15.0`. |
 | 2026-12-04 | Anomalies on one screen for all objects, and not among the AI tabs: a new area, called Observability. The Alerts tab moves into it, and Kubernetes alerts are stored to travel back in time (decisions 17 to 19). |
 | 2026-12-04 | At the first sight of the screens: the metrics sources are defined under Administration and the Sources tab is dropped; Administration › Logs moves to the area, as Activity; Observability comes before AIOps; the Signatures table shows the metric each rule watches (decisions 21 to 23). |
+| 2026-12-04 | Prometheus stays out of the chart: a preset installed as its own release on one approval, no image built, and a step in Getting started (decisions 29 and 30). |
 | 2026-12-04 | History kept for an option's number of days; two tabs; the word signature stays; the twelve root-cause categories; the watch is called Lestrade (decisions 24 to 28). |
 
 ## Requirements
@@ -847,6 +878,8 @@ Each with the phase it belongs to and how it is proved. Where a requirement span
 | MX-35 | M1 | Every alert raised, of any kind, is kept in a history for a number of days an option sets, 90 as built in. Alerts and Anomalies show what was active as of a chosen moment. | Go test: an alert that appears and clears leaves one row with both times; rows older than the option are swept. Browser test: *As of* a past moment lists what was active then. |
 | MX-36 | M1 | Administration › Observability holds every cluster's metrics source, the channels told of early warnings, the namespaces whose constant metrics are watched and the days of history, and has the place for logs added later. A signature's row says where it is not evaluated, and why. | Browser test: a SuperAdmin edits a source and the steps of its test show; an Admin gets 403; the page lists the monitors that honour labels. |
 | MX-37 | M1 | Administration › Logs moves to Observability as the Activity tab: the audit log and the Toolbox's sessions, for SuperAdmins. The addresses of before open it. | Browser test: both are under Observability › Activity for a SuperAdmin; `#/admin/logs/…` opens it; Administration has no Logs page. |
+| MX-38 | M1 | Where a cluster has no source, a SuperAdmin installs 221B's preset (the community `prometheus` chart: server, node exporter, kube-state-metrics) as a release of its own: one Watson card with the release and the Role for the console's account. It is not offered where 221B may not change the cluster; the values and the manifest are shown there. No image is built, and nothing is added to 221B's chart. | On kind, from a cluster with no Prometheus: *Install monitoring*, one approval, then the source is found, its test passes and a chart draws. On a read-only connection the button is absent and the values are shown. `helm template` of 221B's chart renders nothing of Prometheus. |
+| MX-39 | M1 | Getting started has a step Metrics, third: done when a connected cluster has a source whose test passes; it says for each cluster what was found and what is missing, and can be dismissed. | `TestGettingStarted` extended: the step opens with no source, is done once one passes its test, and opens again when it stops passing; the browser test of the checklist counts ten steps. |
 
 ## Design
 
