@@ -1,14 +1,16 @@
-// Observability › Alerts (MX-34): every cluster's alerts in the drawn
-// table, with a cluster filter; a row opens its alert, with its events and
-// what can be done about it (P4-07, owner-49).
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+// Observability › Alerts (MX-34, MX-35): every cluster's alerts in the
+// drawn table, with a cluster filter; a row opens its alert, with its
+// events and what can be done about it (P4-07, owner-49); As of a past
+// moment, what the history of alerts says was active then.
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ClusterAlerts } from '../../api/alertsAcross'
+import type { AlertsAnswer, ClusterAlerts } from '../../api/alertsAcross'
 import type { AlertEntry, AlertRow } from '../../api/types'
 import { setRouteForTests, useRoute } from '../../lib/router'
 import { download } from '../../lib/xlsx'
+import { fmtTs } from '../../lib/format'
 import { acknowledge } from '../../api/acks'
-import { AlertsTab, alertTag, beganOf } from '../AlertsTab'
+import { AlertsTab, alertTag, beganOf, momentText } from '../AlertsTab'
 
 vi.mock('../../api/acks', async (original) => ({ ...(await original<typeof import('../../api/acks')>()), acknowledge: vi.fn(() => Promise.resolve()) }))
 vi.mock('../aiops/AlertReports', () => ({ AlertAckTag: () => <span data-testid="ack-tag" />, AlertReports: () => null }))
@@ -229,5 +231,212 @@ describe('Observability › Alerts (MX-34)', () => {
     render(<Page />)
     expect(screen.getByTestId('pager-range').textContent).toBe('1–50 of 70')
     expect(rows()).toHaveLength(50)
+  })
+})
+
+// --- As of a past moment (MX-35) ---
+
+/** What the history answers as of 2026-12-01T14:00:00Z: made up, as the drawn screen. */
+const THEN: AlertsAnswer = {
+  asOf: '2026-12-01T14:00:00Z',
+  at: '2026-12-02T09:00:00Z',
+  keptDays: 90,
+  activeNow: 12,
+  clusters: [
+    { id: 'local', name: 'prod' },
+    { id: 'dev', name: 'dev' },
+  ],
+  alerts: [
+    {
+      id: 'h1',
+      cluster: 'local',
+      key: 'pod:storage/indexer-1',
+      kind: 'pod',
+      objectKind: 'Pod',
+      namespace: 'storage',
+      name: 'indexer-1',
+      severity: 'failed',
+      reason: 'ImagePullBackOff',
+      message: 'Back-off pulling image registry.example/indexer:1.0',
+      began: '2026-12-01T13:38:00Z',
+      ended: '2026-12-01T15:02:00Z',
+    },
+    {
+      id: 'h2',
+      cluster: 'local',
+      key: 'node:worker-037',
+      kind: 'node',
+      objectKind: 'Node',
+      name: 'worker-037',
+      severity: 'error',
+      reason: 'Not ready',
+      message: 'The kubelet stopped posting node status.',
+      began: '2026-12-01T13:52:00Z',
+      ended: '2026-12-01T14:20:00Z',
+    },
+    {
+      id: 'h3',
+      cluster: 'dev',
+      key: 'pod:batch/report-29pzq',
+      kind: 'pod',
+      objectKind: 'Pod',
+      namespace: 'batch',
+      name: 'report-29pzq',
+      severity: 'pending',
+      reason: 'Unschedulable',
+      message: '0 of 10 nodes have enough memory',
+      began: '2026-11-12T09:14:00Z',
+    },
+  ],
+}
+
+describe('Observability › Alerts as of a past moment (MX-35)', () => {
+  let asked: string[] = []
+  let answer: () => Response
+  beforeEach(() => {
+    asked = []
+    answer = () => new Response(JSON.stringify(THEN), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        asked.push(url)
+        return Promise.resolve(answer())
+      }),
+    )
+  })
+
+  it('lists what was active then, each with when it began and ended, and says so in a banner', async () => {
+    go('#/observability/alerts?asOf=2026-12-01T14%3A00%3A00Z')
+    render(<Page />)
+    await waitFor(() => expect(rows()).toHaveLength(3))
+    // One request, for every cluster, of that moment.
+    expect(asked).toEqual(['/api/v1/observability/alerts?cluster=local&cluster=dev&asOf=2026-12-01T14%3A00%3A00Z'])
+    const banner = screen.getByTestId('alert-asof-banner')
+    expect(banner.getAttribute('role')).toBe('status')
+    expect(banner.textContent).toContain(`You are looking at ${momentText('2026-12-01T14:00:00Z')}.`)
+    expect(momentText('2026-12-01T14:00:00Z')).toMatch(/^\w+day, \w+ \d+, 2026 at /)
+    expect(banner.textContent).toContain('3 alerts were active then. 12 are active now.')
+    expect(screen.getByTestId('alert-asof').textContent).toContain(`As of: ${fmtTs('2026-12-01T14:00:00Z')}`)
+    const indexer = rows().find((r) => r.textContent?.includes('indexer-1'))!
+    expect(within(indexer).getByTestId('alert-sev').textContent).toBe('Failed to start')
+    expect(within(indexer).getByTestId('alert-said').textContent).toContain('ImagePullBackOff: back-off pulling image')
+    expect(within(indexer).getByTestId('alert-began').textContent).toBe(fmtTs('2026-12-01T13:38:00Z'))
+    expect(within(indexer).getByTestId('alert-ended').textContent).toBe(fmtTs('2026-12-01T15:02:00Z'))
+    expect(within(indexer).getByTestId('alert-lasted').textContent).toBe('1h 24m')
+    const node = rows().find((r) => r.textContent?.includes('worker-037'))!
+    expect(within(node).getByTestId('alert-sev').textContent).toBe('Node not ready')
+    expect(within(node).getByTestId('alert-lasted').textContent).toBe('28m')
+    // Still active: no end, and it has lasted until now.
+    const report = rows().find((r) => r.textContent?.includes('report-29pzq'))!
+    expect(within(report).getByTestId('alert-ended').textContent).toBe('still active')
+    expect(within(report).getByTestId('alert-cluster').textContent).toBe('dev')
+    expect(within(report).getByTestId('alert-lasted').textContent).toBe('19d')
+    // Every alert listed was active then: there is no Hide resolved.
+    expect(screen.queryByTestId('alert-active')).toBeNull()
+    expect(screen.getByTestId('observability-alerts').textContent).toContain('Alerts are kept for 90 days.')
+    expect([...document.querySelectorAll('[data-kind]')].map((b) => b.textContent)).toEqual(['All 3', 'Pods 2', 'Nodes 1', 'Volumes 0'])
+  })
+
+  it('asks only the cluster chosen, and goes back to now', async () => {
+    go('#/observability/alerts?cluster=dev&asOf=2026-12-01T14%3A00%3A00Z')
+    render(<Page />)
+    await waitFor(() => expect(asked).toHaveLength(1))
+    expect(asked[0]).toBe('/api/v1/observability/alerts?cluster=dev&asOf=2026-12-01T14%3A00%3A00Z')
+    act(() => {
+      fireEvent.click(screen.getByTestId('alert-asof-now'))
+    })
+    expect(window.location.hash).toBe('#/observability/alerts?cluster=dev')
+    cleanup()
+    render(<Page />)
+    expect(screen.queryByTestId('alert-asof-banner')).toBeNull()
+    expect(screen.getByTestId('alert-asof').textContent).toContain('As of: now')
+    expect(rows()).toHaveLength(2)
+  })
+
+  it('sets the moment with its control: a past moment, in the browser’s time; one from now on is now', () => {
+    go('#/observability/alerts')
+    render(<Page />)
+    expect(asked).toHaveLength(0)
+    act(() => {
+      fireEvent.click(screen.getByTestId('alert-asof'))
+    })
+    const input = screen.getByTestId('alert-asof-input') as HTMLInputElement
+    expect(screen.getByRole('dialog', { name: 'As of' })).toBeTruthy()
+    expect(input.max).toBe(input.value)
+    act(() => {
+      fireEvent.change(input, { target: { value: '2026-12-01T13:05' } })
+    })
+    act(() => {
+      fireEvent.click(screen.getByTestId('alert-asof-show'))
+    })
+    const want = new Date('2026-12-01T13:05').toISOString().replace(/\.\d+Z$/, 'Z')
+    expect(new URLSearchParams(window.location.hash.split('?')[1]).get('asOf')).toBe(want)
+    expect(screen.queryByRole('dialog', { name: 'As of' })).toBeNull()
+    cleanup()
+    render(<Page />)
+    act(() => {
+      fireEvent.click(screen.getByTestId('alert-asof'))
+    })
+    expect((screen.getByTestId('alert-asof-input') as HTMLInputElement).value).toBe('2026-12-01T13:05')
+    act(() => {
+      fireEvent.change(screen.getByTestId('alert-asof-input'), { target: { value: '2026-12-02T15:30' } })
+    })
+    act(() => {
+      fireEvent.click(screen.getByTestId('alert-asof-show'))
+    })
+    expect(window.location.hash).toBe('#/observability/alerts')
+  })
+
+  it('opens an alert as it was, with nothing to do to it from there', async () => {
+    go('#/observability/alerts?asOf=2026-12-01T14%3A00%3A00Z&open=local%2Fnode%3Aworker-037')
+    render(<Page />)
+    const drawer = await screen.findByTestId('alert-drawer')
+    expect(drawer.textContent).toContain(`Node on prod, as of ${fmtTs('2026-12-01T14:00:00Z')}`)
+    expect(within(drawer).getByTestId('alert-event').textContent).toContain('The kubelet stopped posting node status.')
+    expect(within(drawer).queryByTestId('alert-ack')).toBeNull()
+    expect(within(drawer).queryByTestId('alert-troubleshoot')).toBeNull()
+    expect(within(drawer).getByTestId('alert-open')).toBeTruthy()
+  })
+
+  it('an alert still active then keeps the acknowledgment it has now', async () => {
+    alerts[1]!.rows.push(alert('pod', 'report-29pzq', { key: 'pod:batch/report-29pzq', namespace: 'batch', ack: { by: 'ann', at: '2026-12-01T12:00:00Z', case: 'C-45' } }))
+    go('#/observability/alerts?asOf=2026-12-01T14%3A00%3A00Z')
+    render(<Page />)
+    await waitFor(() => expect(rows()).toHaveLength(3))
+    expect(within(rows().find((r) => r.textContent?.includes('report-29pzq'))!).getByTestId('alert-case').textContent).toBe('C-45')
+  })
+
+  it('says why the moment could not be read, and never that nothing was active', async () => {
+    answer = () => new Response(JSON.stringify({ error: 'this console keeps no history of alerts' }), { status: 404, headers: { 'Content-Type': 'application/json' } })
+    go('#/observability/alerts?asOf=2026-12-01T14%3A00%3A00Z')
+    render(<Page />)
+    await waitFor(() => expect(screen.getByTestId('alert-unread').textContent).toContain('this console keeps no history of alerts'))
+    const page = screen.getByTestId('observability-alerts')
+    expect(page.textContent).not.toMatch(/No alert was active|No problems/)
+    expect(page.getAttribute('data-unread')).toBe('')
+  })
+})
+
+describe('Observability › Alerts while Kubernetes cannot be asked what may be seen (check-28)', () => {
+  it('shows the alerts known to be the person’s, and never says how many or that there are none', () => {
+    alerts = [
+      { cluster: 'local', loaded: false, unasked: true, error: 'Kubernetes could not be asked what you may see: it is away.', rows: [] },
+      { cluster: 'dev', loaded: true, error: '', rows: [] },
+    ]
+    render(<Page />)
+    const page = screen.getByTestId('observability-alerts')
+    expect(page.getAttribute('data-unread')).toBe('')
+    expect(page.textContent).toContain('It is not known yet which alerts you may see.')
+    expect(page.textContent).not.toMatch(/No problems|No alert/)
+    expect(screen.getByTestId('alert-unread').textContent).toContain('prod: Kubernetes could not be asked what you may see: it is away.')
+    expect(screen.getByTestId('alert-unread').textContent).not.toContain('as last read')
+  })
+
+  it('a history’s moment of when an alert began is its Began', () => {
+    alerts[0]!.began = { 'pod:web/api-1': '2026-12-01T13:31:00Z' }
+    render(<Page />)
+    const api = rows().find((r) => r.textContent?.includes('api-1'))!
+    expect(within(api).getByTestId('alert-began').textContent).toBe(fmtTs('2026-12-01T13:31:00Z'))
+    expect(within(api).getByTestId('alert-lasted').textContent).toBe('29m')
   })
 })

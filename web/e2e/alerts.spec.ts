@@ -1,5 +1,6 @@
-// The Alerts tab, Observability's since MX-34, across clusters, and the
-// banners it puts on every Kubernetes tab (P4-07).
+// The Alerts tab, Observability's since MX-34, across clusters, the
+// banners it puts on every Kubernetes tab (P4-07), and what was active as of
+// a past moment, from the history of alerts (MX-35).
 import type { Page } from '@playwright/test'
 import { expect, test } from './test'
 import { cluster, consoleNode, healthyWorkers, snapshot } from './cluster'
@@ -269,4 +270,73 @@ test('only active alerts by default; the acknowledged after the others, then the
   expect(ranks).toEqual([...ranks].sort((a, b) => a - b))
   await active.check()
   await expect(page).not.toHaveURL(/show=all/)
+})
+
+// MX-35: the history keeps an alert from the recorder's first look that
+// finds it to the first that does not (every 30 s), and As of a moment in
+// between lists it, with when it began and ended.
+test('As of a past moment lists what was active then, with when each began and ended (MX-35)', async ({ page, request }) => {
+  test.setTimeout(300_000)
+  const node = await worker(request)
+  const key = `node:${node}`
+  type Entry = { key: string; began?: string; ended?: string }
+  const kept = async (asOf?: string): Promise<Entry | undefined> => {
+    const res = await request.get('/api/v1/observability/alerts?cluster=' + LOCAL + (asOf ? '&asOf=' + encodeURIComponent(asOf) : ''))
+    expect(res.status(), await res.text()).toBe(200)
+    return ((await res.json()) as { alerts: Entry[] }).alerts.find((e) => e.key === key)
+  }
+  let began = ''
+  await cluster.cordon(node, true)
+  try {
+    await expect.poll(async () => (began = (await kept())?.began ?? ''), { timeout: 90_000, intervals: [2_000] }).not.toBe('')
+    // Active over a whole minute, which the control sets.
+    const minute = Math.ceil(Date.parse(began) / 60_000) * 60_000
+    await expect.poll(() => Date.now(), { timeout: 90_000, intervals: [1_000] }).toBeGreaterThan(minute + 5_000)
+  } finally {
+    await cluster.cordon(node, false)
+  }
+  let ended = ''
+  await expect.poll(async () => (ended = (await kept(began))?.ended ?? ''), { timeout: 90_000, intervals: [2_000] }).not.toBe('')
+  const minute = Math.ceil(Date.parse(began) / 60_000) * 60_000
+  expect(minute).toBeLessThan(Date.parse(ended))
+
+  // Now it is gone; As of that minute, set with the control, it is there.
+  await open(page)
+  await expect(row(page, key)).toHaveCount(0, { timeout: 30_000 })
+  await expect(page.getByTestId('alert-asof')).toHaveText(/As of: now/)
+  await page.getByTestId('alert-asof').click()
+  const local = await page.evaluate((ms) => {
+    const d = new Date(ms)
+    const pad = (n: number) => String(n).padStart(2, '0')
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+  }, minute)
+  await page.getByTestId('alert-asof-input').fill(local)
+  await page.getByTestId('alert-asof-show').click()
+  await expect(page).toHaveURL(new RegExp('asOf=' + encodeURIComponent(new Date(minute).toISOString().replace(/\.\d+Z$/, 'Z'))))
+  const banner = page.getByTestId('alert-asof-banner')
+  await expect(banner).toContainText('You are looking at')
+  await expect(banner).toContainText(/\d+ alerts? (was|were) active then\. \d+ (is|are) active now\./)
+  const r = row(page, key)
+  await expect(r.getByTestId('alert-sev')).toHaveText('Node warning', { timeout: 30_000 })
+  const shown = await page.evaluate(
+    ([b, e]) => {
+      const f = (iso: string) => new Date(iso).getTime()
+      return { began: f(b!), ended: f(e!) }
+    },
+    [began, ended],
+  )
+  expect(shown.ended).toBeGreaterThan(shown.began)
+  await expect(r.getByTestId('alert-began')).not.toHaveText('—')
+  await expect(r.getByTestId('alert-ended')).not.toHaveText(/still active|resolved|—/)
+  await expect(r.getByTestId('alert-lasted')).toHaveText(/^\d+(s|m)|^\d+h/)
+  // Its drawer is the alert as it was: nothing to do to it from there.
+  const card = await openAlert(page, key)
+  await expect(card.getByTestId('alert-ack')).toHaveCount(0)
+  await expect(page.getByTestId('alert-drawer')).toContainText('as of')
+  await closeAlert(page)
+  // Back to now: the uncordoned node has no alert.
+  await page.getByTestId('alert-asof-now').click()
+  await expect(page).not.toHaveURL(/asOf=/)
+  await expect(page.getByTestId('alert-asof-banner')).toHaveCount(0)
+  await expect(row(page, key)).toHaveCount(0)
 })

@@ -307,7 +307,6 @@ for (const width of WIDTHS) {
         } as typeof EventSource.prototype.addEventListener
       })
       await setDock(page, false)
-      // Alerts is Observability's since MX-34 and reads each cluster's snapshot, not this stream.
       for (const tab of ['nodes', 'fleets', 'namespaces', 'pods', 'storage', 'helm', 'services', 'networks', 'access', 'policies']) {
         await page.goto('about:blank')
         await page.goto(`/#/${tab}`)
@@ -322,6 +321,21 @@ for (const width of WIDTHS) {
           /\b0 (nodes|pods|services|of|bindings|roles|releases|volumes|claims|routes|fleets|namespaces)|None\.|No (nodes?|pods?|services?|bindings?|roles?|fleets|volumes?|claims?|identity|Ingress|Helm|namespaces?|releases|routes)\b|No [\w ]+ (problems|alerts)|Nothing (to|matches)|Nobody|every node is in/,
         )
       }
+      // Observability › Alerts (MX-34) reads every cluster's alerts in one
+      // answer, not this stream: there each cluster says that Kubernetes
+      // could not be asked, with only the rows known to be the person's.
+      await page.route(/\/api\/v1\/observability\/alerts(\?|$)/, async (route) => {
+        const res = await route.fetch()
+        const body = (await res.json()) as { clusters: { error?: string }[]; alerts: unknown[] }
+        for (const c of body.clusters) c.error = 'Kubernetes could not be asked what you may see: it is away.'
+        body.alerts = []
+        await route.fulfill({ response: res, json: body })
+      })
+      await page.goto('about:blank')
+      await page.goto('/#/observability/alerts')
+      await expect(page.locator('.rk-main').getByText('It is not known yet which alerts you may see.')).toBeVisible()
+      await expect(page.getByTestId('alert-unread')).toContainText('Kubernetes could not be asked what you may see: it is away.')
+      expect(await page.locator('.rk-main').innerText(), 'alerts').not.toMatch(/No (\w+ )?(problems|alerts?)\b|Nothing (to|matches)|None\.|All 0|Pods 0|Nodes 0|Volumes 0/)
       // It is not loading: the banner says what is wrong.
       await page.waitForTimeout(1500)
       await expectHidden(page)

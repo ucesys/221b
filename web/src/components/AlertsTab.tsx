@@ -1,9 +1,10 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import type { AlertEntry, AlertRow } from '../api/types'
-import type { ClusterAlerts } from '../api/alertsAcross'
+import { isUnasked, useAlertsAsOf, type AnsweredAlert, type ClusterAlerts } from '../api/alertsAcross'
 import { EventType } from '../columns/cells'
 import { agoText, alertReason, contextOf, countText, isActive, kindLabel, metaText, minutesOf, openLabel, searchText, sevLabel, type AlertKind } from '../lib/alerts'
-import { fileStamp, fmtMinutes, fmtTs } from '../lib/format'
+import { fileStamp, fmtClock, fmtMinutes, fmtTs } from '../lib/format'
+import { noneText } from '../lib/loading'
 import { clusterHref, currentRoute, navigate, withParams, type Route, type Tab } from '../lib/router'
 import { peekParam, type Peek } from '../lib/peek'
 import { acknowledge } from '../api/acks'
@@ -14,7 +15,7 @@ import { download, xlsxBytes, type Cell } from '../lib/xlsx'
 import { DataTable } from './DataTable'
 import { Drawer } from './Drawer'
 import { ExportMenu } from './ExportMenu'
-import { SearchIcon } from './Icons'
+import { ClockIcon, SearchIcon } from './Icons'
 import { AskSherlock } from './Sherlock'
 import { AlertAckTag, AlertReports } from './aiops/AlertReports'
 import { troubleshootQuestion } from '../lib/sherlock'
@@ -116,6 +117,7 @@ function AlertCard({
   clusters,
   troubleshoot,
   volumeHref,
+  past,
 }: {
   r: AlertRow
   now: number
@@ -128,6 +130,8 @@ function AlertCard({
   troubleshoot: ReactNode
   /** The claim's drawer on its cluster's Storage tab (ST-21). */
   volumeHref?: string
+  /** The alert as the history of alerts kept it, As of a past moment: nothing is done to it from here. */
+  past?: boolean
 }) {
   const [sort, setSort] = useState<Sort>({ col: 'i', dir: 'asc' })
   const [busy, setBusy] = useState(false)
@@ -187,7 +191,7 @@ function AlertCard({
             {r.status}
           </span>
         )}
-        {isActive(r) && (
+        {isActive(r) && !past && (
           <button
             className="rk-btn"
             disabled={busy}
@@ -198,9 +202,9 @@ function AlertCard({
             {r.ack ? 'Undo acknowledge' : 'Acknowledge'}
           </button>
         )}
-        {isActive(r) && troubleshoot}
+        {isActive(r) && !past && troubleshoot}
         {/* Phase 12 (CS-20): open reports on a service that runs here. */}
-        {isActive(r) && <AlertReports row={r} clusters={clusters} />}
+        {isActive(r) && !past && <AlertReports row={r} clusters={clusters} />}
         <button className="rk-btn" onClick={onOpen} data-testid="alert-open">
           {openLabel(r)}
         </button>
@@ -283,6 +287,57 @@ export interface AlertItem {
   cluster: string
   clusterName: string
   r: AlertRow
+  /** When it began, from the history of alerts, where it has it (MX-35). */
+  began?: string
+  /** When it ended, As of a past moment: none while it is still active. */
+  ended?: string
+  /** It is the history's, As of a past moment. */
+  past?: boolean
+}
+
+/**
+ * An alert of the history, As of a past moment, as a row the table and
+ * the drawer read: what it said is its one event, from when it began to
+ * when it ended.
+ */
+export function rowOfHistory(e: AnsweredAlert): AlertRow {
+  const tone = e.severity === 'failed' || e.severity === 'error' ? 'err' : 'warn'
+  const reason = e.reason ?? ''
+  return {
+    key: e.key,
+    kind: e.kind,
+    severity: e.severity,
+    name: e.name,
+    namespace: e.namespace,
+    // A node's tag reads its status (Node not ready); a pod's and a claim's their severity.
+    status: e.kind === 'node' ? reason : '',
+    statusTone: tone,
+    lastReason: reason || undefined,
+    lastMessage: e.message || undefined,
+    events: reason ? [{ source: e.kind === 'node' ? 'condition' : 'event', reason, message: e.message ?? '', tone, count: 1, first: e.began, last: e.ended }] : [],
+  }
+}
+
+/** When an alert began: the history's moment, else the earliest of its events the cluster still keeps. */
+export function beganAt(it: AlertItem): string | undefined {
+  return it.began ?? beganOf(it.r)
+}
+
+/** Whether an alert was active, at the moment shown. */
+const activeThen = (it: AlertItem) => (it.past ? !it.ended : isActive(it.r))
+
+/** How long it lasted, in minutes: to its end, or to now while active; undefined where it is not known. */
+export function lastedOf(it: AlertItem, now: number): number | undefined {
+  const began = beganAt(it)
+  if (!began) return undefined
+  if (it.past && it.ended) return Math.max(0, Math.round((Date.parse(it.ended) - Date.parse(began)) / 60_000))
+  return activeThen(it) && (it.past || isActive(it.r)) ? minutesOf(began, now) : undefined
+}
+
+/** What the Ended column says. */
+function endedText(it: AlertItem): string {
+  if (it.past) return it.ended ? fmtTs(it.ended) : 'still active'
+  return isActive(it.r) ? 'still active' : 'resolved'
 }
 
 /** The alert's tag, as the drawn table names it: what is wrong, not the kind of object. */
@@ -394,23 +449,30 @@ export const ALERT_COLUMNS: ColumnDef<AlertItem>[] = [
   {
     id: 'began',
     label: 'Began',
-    hint: 'The earliest of its events the cluster still keeps',
+    hint: 'When the history of alerts saw it begin; before it had, the earliest of its events the cluster still keeps',
     width: 'minmax(120px, auto)',
     min: 120,
     defaultDir: 'desc',
-    sortValue: (it) => beganOf(it.r) ?? '',
-    cell: (it) => <span className="rk-num">{fmtTs(beganOf(it.r))}</span>,
-    export: (it) => [{ head: 'Began', cell: beganOf(it.r) ?? '' }],
+    sortValue: (it) => beganAt(it) ?? '',
+    cell: (it) => (
+      <span className="rk-num" data-testid="alert-began">
+        {fmtTs(beganAt(it))}
+      </span>
+    ),
+    export: (it) => [{ head: 'Began', cell: beganAt(it) ?? '' }],
   },
   {
     id: 'ended',
     label: 'Ended',
     width: 'minmax(100px, auto)',
     min: 100,
-    sortValue: (it) => (isActive(it.r) ? 0 : 1),
-    // A resolved alert's end is not known until the history of alerts keeps it (MX-35).
-    cell: (it) => <span style={{ color: isActive(it.r) ? 'var(--fg2)' : 'var(--fg3)' }}>{isActive(it.r) ? 'still active' : 'resolved'}</span>,
-    export: (it) => [{ head: 'Ended', cell: isActive(it.r) ? 'still active' : 'resolved' }],
+    sortValue: (it) => (activeThen(it) ? '0' : '1' + (it.ended ?? '')),
+    cell: (it) => (
+      <span className={it.ended ? 'rk-num' : undefined} style={{ color: activeThen(it) ? 'var(--fg2)' : 'var(--fg3)' }} data-testid="alert-ended">
+        {endedText(it)}
+      </span>
+    ),
+    export: (it) => [{ head: 'Ended', cell: it.past && it.ended ? it.ended : endedText(it) }],
   },
   {
     id: 'lasted',
@@ -418,9 +480,19 @@ export const ALERT_COLUMNS: ColumnDef<AlertItem>[] = [
     width: 'minmax(80px, auto)',
     min: 80,
     defaultDir: 'desc',
-    sortValue: (it, now) => (isActive(it.r) && beganOf(it.r) ? minutesOf(beganOf(it.r), now) : -1),
-    cell: (it, now) => <span className="rk-num">{isActive(it.r) && beganOf(it.r) ? fmtMinutes(minutesOf(beganOf(it.r), now)) : '—'}</span>,
-    export: (it, now) => [{ head: 'Lasted', cell: isActive(it.r) && beganOf(it.r) ? fmtMinutes(minutesOf(beganOf(it.r), now)) : '' }],
+    sortValue: (it, now) => lastedOf(it, now) ?? -1,
+    cell: (it, now) => {
+      const m = lastedOf(it, now)
+      return (
+        <span className="rk-num" data-testid="alert-lasted">
+          {m === undefined ? '—' : fmtMinutes(m)}
+        </span>
+      )
+    },
+    export: (it, now) => {
+      const m = lastedOf(it, now)
+      return [{ head: 'Lasted', cell: m === undefined ? '' : fmtMinutes(m) }]
+    },
   },
   {
     id: 'case',
@@ -460,13 +532,100 @@ interface Props {
   onChoose: (cluster: string) => void
 }
 
+/** A moment for a datetime-local field, in the browser's time, to the minute. */
+export function localInput(at: string | number): string {
+  const d = new Date(at)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+/** A moment as the banner says it: "Tuesday, December 1, 2026 at 2:00pm UTC". */
+export function momentText(at: string): string {
+  const d = new Date(at)
+  if (Number.isNaN(d.getTime())) return at
+  return `${d.toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })} at ${fmtClock(d)}`
+}
+
+/** The As of control (MX-35): now, until someone sets a moment; Now goes back. */
+function AsOfControl({ asOf, now, keptDays, onSet }: { asOf: string; now: number; keptDays?: number; onSet: (asOf: string | undefined) => void }) {
+  const [open, setOpen] = useState(false)
+  const [value, setValue] = useState('')
+  const max = localInput(now)
+  const min = keptDays ? localInput(now - keptDays * 86_400_000) : undefined
+  const show = () => {
+    const t = new Date(value).getTime()
+    if (Number.isNaN(t)) return
+    setOpen(false)
+    // A moment from now on is now.
+    onSet(t >= now ? undefined : new Date(t).toISOString().replace(/\.\d+Z$/, 'Z'))
+  }
+  return (
+    <span style={{ position: 'relative', display: 'inline-flex' }}>
+      <button
+        className="rk-btn"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        data-active={asOf ? 'true' : undefined}
+        style={asOf ? { borderColor: 'var(--info)', color: 'var(--info)' } : undefined}
+        title="Show the alerts that were active at a past moment, from the history of alerts"
+        onClick={() => {
+          setValue(asOf ? localInput(asOf) : max)
+          setOpen(!open)
+        }}
+        data-testid="alert-asof"
+      >
+        <ClockIcon />
+        As of: {asOf ? fmtTs(asOf) : 'now'}
+      </button>
+      {open && (
+        <div
+          role="dialog"
+          aria-label="As of"
+          className="rk-card"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setOpen(false)
+            if (e.key === 'Enter') show()
+          }}
+          style={{ position: 'absolute', top: 'calc(100% + 6px)', left: 0, zIndex: 30, padding: 12, display: 'flex', flexDirection: 'column', gap: 10, width: 280, maxWidth: 'calc(100vw - 32px)' }}
+          data-testid="alert-asof-dialog"
+        >
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12.5 }}>
+            The alerts that were active at
+            <span className="rk-field">
+              <input type="datetime-local" value={value} min={min} max={max} step={60} onChange={(e) => setValue(e.target.value)} autoFocus data-testid="alert-asof-input" />
+            </span>
+          </label>
+          {keptDays ? <span style={{ fontSize: 12, color: 'var(--fg3)' }}>Alerts are kept for {keptDays} days.</span> : null}
+          <span style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+            {asOf && (
+              <button
+                className="rk-btn"
+                onClick={() => {
+                  setOpen(false)
+                  onSet(undefined)
+                }}
+              >
+                Now
+              </button>
+            )}
+            <button className="rk-btn" data-primary="true" disabled={!value} onClick={show} data-testid="alert-asof-show">
+              Show
+            </button>
+          </span>
+        </div>
+      )}
+    </span>
+  )
+}
+
 /**
- * Observability › Alerts (P4-07, MX-34): Kubernetes' own alerts, pods,
- * nodes and volume claims, of every cluster the person may see, in one
- * table with a cluster filter. A row opens its alert in a drawer, with its
- * events, its acknowledgment and Sherlock's Troubleshoot. The As of control
- * and the alerts' history come with MX-35; the place for As of is kept
- * beside the kinds.
+ * Observability › Alerts (P4-07, MX-34, MX-35): Kubernetes' own alerts,
+ * pods, nodes and volume claims, of every cluster the person may see, in
+ * one table with a cluster filter, read in one request. A row opens its
+ * alert in a drawer, with its events, its acknowledgment and Sherlock's
+ * Troubleshoot. *As of* a past moment (?asOf=), the table is what the
+ * history of alerts says was active then, each with when it began and
+ * ended, and a banner says so.
  */
 export function AlertsTab({ route, now, onToast, clusters, alerts, chosen, onChoose }: Props) {
   const p = route.params
@@ -474,19 +633,40 @@ export function AlertsTab({ route, now, onToast, clusters, alerts, chosen, onCho
   const query = p.get('q') ?? ''
   // Resolved alerts (pods that recovered) are hidden unless asked for;
   // acknowledged ones show unless hidden.
-  const activeOnly = p.get('show') !== 'all'
+  const asOf = p.get('asOf') ?? ''
+  // As of a past moment every alert listed was active then: none is resolved.
+  const activeOnly = !asOf && p.get('show') !== 'all'
   const hideAcked = p.get('acked') === 'hide'
   const open = p.get('open') ?? ''
   const set = (changes: Record<string, string | undefined>) => navigate(withParams(currentRoute(), changes), true)
   const names = useMemo(() => new Map(clusters.map((c) => [c.id, c.name])), [clusters])
   const shownClusters = alerts.filter((a) => !chosen || a.cluster === chosen)
-  const loaded = shownClusters.length > 0 && shownClusters.every((a) => a.loaded || a.error)
-  const failed = shownClusters.filter((a) => a.error)
-  const all = useMemo<AlertItem[]>(
-    () => shownClusters.flatMap((a) => a.rows.map((r) => ({ key: `${a.cluster}/${r.key}`, cluster: a.cluster, clusterName: names.get(a.cluster) ?? a.cluster, r }))),
+  const asked = useMemo(() => (asOf ? (chosen ? [chosen] : clusters.map((c) => c.id)) : []), [asOf, chosen, clusters])
+  const past = useAlertsAsOf(asked, asOf)
+  const answer = past.answer
+  const pastErrors = (answer?.clusters ?? []).filter((c) => c.error && (!chosen || c.id === chosen))
+  const settled = asOf ? !!answer || !!past.error : shownClusters.length > 0 && shownClusters.every((a) => a.loaded || a.error)
+  const unasked = asOf ? pastErrors.some((c) => isUnasked(c.error)) : shownClusters.some((a) => a.unasked)
+  // Nothing is said of how many there are, or that there are none, until
+  // they are read and it is known which the person may see (check-28).
+  const loaded = settled && !unasked && (!asOf || !!answer)
+  const failed: { cluster: string; error: string; kept: boolean }[] = asOf
+    ? [...(past.error ? [{ cluster: '', error: past.error, kept: false }] : []), ...pastErrors.map((c) => ({ cluster: c.id, error: c.error ?? '', kept: false }))]
+    : shownClusters.filter((a) => a.error).map((a) => ({ cluster: a.cluster, error: a.error, kept: !a.unasked && a.rows.length > 0 }))
+  const all = useMemo<AlertItem[]>(() => {
+    const nameOf = (c: string) => names.get(c) ?? c
+    if (asOf) {
+      return (answer?.alerts ?? []).map((e) => {
+        let r = rowOfHistory(e)
+        // Still active: its acknowledgment is the one it has now.
+        const ack = e.ended ? undefined : alerts.find((a) => a.cluster === e.cluster)?.rows.find((x) => x.key === e.key)?.ack
+        if (ack) r = { ...r, ack }
+        return { key: `${e.cluster}/${e.key}`, cluster: e.cluster, clusterName: nameOf(e.cluster), r, began: e.began, ended: e.ended, past: true }
+      })
+    }
+    return shownClusters.flatMap((a) => a.rows.map((r) => ({ key: `${a.cluster}/${r.key}`, cluster: a.cluster, clusterName: nameOf(a.cluster), r, began: a.began?.[r.key] })))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [alerts, chosen, names],
-  )
+  }, [alerts, chosen, names, asOf, answer])
   const rows = all.filter((it) => (!activeOnly || isActive(it.r)) && (!hideAcked || !it.r.ack))
   const counts: Record<AlertKind, number> = { all: 0, pods: 0, nodes: 0, volumes: 0 }
   for (const it of rows) {
@@ -522,14 +702,27 @@ export function AlertsTab({ route, now, onToast, clusters, alerts, chosen, onCho
       </a>
     )
 
-  const unreadAttrs = loaded ? {} : { 'aria-busy': true, 'data-unread': '' }
+  const unreadAttrs = loaded ? {} : { 'aria-busy': settled ? undefined : true, 'data-unread': '' }
+  const then = answer?.alerts.length ?? 0
   return (
     <section className="rk-pane" aria-label="Alerts" {...unreadAttrs} style={{ padding: '20px 24px 32px', display: 'flex', flexDirection: 'column', gap: 14, flex: '1 1 auto', minWidth: 0 }} data-testid="observability-alerts">
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '4px 10px' }}>
         <h1 style={{ margin: 0, fontSize: 18, fontWeight: 600, letterSpacing: '-0.01em' }}>Alerts</h1>
-        <span style={{ fontSize: 12.5, color: 'var(--fg3)' }}>Kubernetes’ own alerts: pods, nodes and volume claims, across clusters</span>
+        <span style={{ fontSize: 12.5, color: 'var(--fg3)' }}>Kubernetes’ own alerts: pods, nodes and volume claims, across clusters, with their history</span>
       </div>
-      {/* The place for the As of banner ("You are looking at …"), with MX-35. */}
+      {asOf && (
+        <div role="status" className="rk-callout" data-tone="info" style={{ margin: 0, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 12px', fontSize: 13 }} data-testid="alert-asof-banner">
+          <b>You are looking at {momentText(asOf)}.</b>
+          {answer && (
+            <span className="rk-known" data-testid="alert-asof-counts">
+              {then === 1 ? '1 alert was' : `${then} alerts were`} active then. {answer.activeNow === 1 ? '1 is' : `${answer.activeNow ?? 0} are`} active now.
+            </span>
+          )}
+          <button className="rk-btn" style={{ marginLeft: 'auto' }} onClick={() => set({ asOf: undefined, open: undefined })} data-testid="alert-asof-now">
+            Back to now
+          </button>
+        </div>
+      )}
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px 12px' }}>
         <div className="rk-seg" role="group" aria-label="Kind of object">
           {KINDS.map(([k, label]) => (
@@ -538,7 +731,7 @@ export function AlertsTab({ route, now, onToast, clusters, alerts, chosen, onCho
             </button>
           ))}
         </div>
-        {/* The place for the As of control (MX-35): "now" until it comes. */}
+        <AsOfControl asOf={asOf} now={now} keptDays={answer?.keptDays} onSet={(t) => set({ asOf: t, open: undefined })} />
         <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: 'var(--fg3)' }}>
           Cluster
           <span className="rk-field" style={{ width: 180 }}>
@@ -552,15 +745,17 @@ export function AlertsTab({ route, now, onToast, clusters, alerts, chosen, onCho
             </select>
           </span>
         </label>
-        <label className="rk-check" title="Leave out the alerts whose object is healthy again: a pod running, a node ready, a claim bound with its pods running" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
-          <input type="checkbox" checked={activeOnly} onChange={(e) => set({ show: e.target.checked ? undefined : 'all' })} data-testid="alert-active" />
-          Hide resolved
-          {hiddenRecovered > 0 && (
-            <span className="rk-cnt" title={`${hiddenRecovered} resolved alerts not shown`}>
-              {hiddenRecovered} hidden
-            </span>
-          )}
-        </label>
+        {!asOf && (
+          <label className="rk-check" title="Leave out the alerts whose object is healthy again: a pod running, a node ready, a claim bound with its pods running" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
+            <input type="checkbox" checked={activeOnly} onChange={(e) => set({ show: e.target.checked ? undefined : 'all' })} data-testid="alert-active" />
+            Hide resolved
+            {hiddenRecovered > 0 && (
+              <span className="rk-cnt" title={`${hiddenRecovered} resolved alerts not shown`}>
+                {hiddenRecovered} hidden
+              </span>
+            )}
+          </label>
+        )}
         <label className="rk-check" title="Leave out the alerts someone acknowledged" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
           <input type="checkbox" checked={hideAcked} onChange={(e) => set({ acked: e.target.checked ? 'hide' : undefined })} data-testid="alert-hide-acked" />
           Hide acknowledged
@@ -580,8 +775,8 @@ export function AlertsTab({ route, now, onToast, clusters, alerts, chosen, onCho
       </div>
       {failed.length > 0 && (
         <p className="rk-callout" data-tone="warn" style={{ margin: 0, fontSize: 12.5 }} data-testid="alert-unread">
-          {failed.map((a) => `${names.get(a.cluster) ?? a.cluster}: ${a.error}`).join(' · ')}
-          {failed.some((a) => a.rows.length > 0) ? ' Its alerts are as last read.' : ''}
+          {failed.map((a) => (a.cluster ? `${names.get(a.cluster) ?? a.cluster}: ${a.error}` : a.error)).join(' · ')}
+          {failed.some((a) => a.kept) ? ' Its alerts are as last read.' : ''}
         </p>
       )}
       <DataTable<AlertItem>
@@ -596,26 +791,42 @@ export function AlertsTab({ route, now, onToast, clusters, alerts, chosen, onCho
         onOpen={(k) => set({ open: k === open ? undefined : k })}
         now={now}
         empty={
-          !loaded
-            ? clusters.length === 0
-              ? 'No cluster is connected.'
-              : 'Reading the alerts…'
-            : query
-              ? 'No alert matches this search.'
-              : hiddenRecovered + hiddenAcked > 0
-                ? 'No alerts here; the hidden ones are a box away.'
-                : chosen
-                  ? `No problems on ${names.get(chosen) ?? chosen} right now.`
-                  : 'No problems right now, on any cluster.'
+          unasked
+            ? noneText({ loaded: false, unasked: true }, '', 'alerts')
+            : !loaded
+              ? clusters.length === 0
+                ? 'No cluster is connected.'
+                : past.error
+                  ? 'The alerts of that moment could not be read.'
+                  : 'Reading the alerts…'
+              : query
+                ? 'No alert matches this search.'
+                : hiddenRecovered + hiddenAcked > 0
+                  ? 'No alerts here; the hidden ones are a box away.'
+                  : asOf
+                    ? chosen
+                      ? `No alert was active on ${names.get(chosen) ?? chosen} then.`
+                      : 'No alert was active then, on any cluster.'
+                    : chosen
+                      ? `No problems on ${names.get(chosen) ?? chosen} right now.`
+                      : 'No problems right now, on any cluster.'
         }
         rowAttr="alert"
         rowTestId="alert-row"
       />
       <p style={{ margin: 0, fontSize: 12, color: 'var(--fg3)' }}>
-        The cluster’s home page and each pod’s and node’s drawer in the Kubernetes area still show their own alerts, and lead here. Their history, and what was active at a past moment, come with the history of alerts.
+        {answer?.keptDays ? `Alerts are kept for ${answer.keptDays} days. ` : ''}
+        The cluster’s home page and each pod’s and node’s drawer in the Kubernetes area still show their own alerts, and lead here. <i>As of</i> shows what was active at a past moment, from the history of alerts.
       </p>
       {openItem && (
-        <Drawer label="Alert" kicker={`${objectText(openItem.r).kind} on ${openItem.clusterName}`} title={openItem.r.name} onClose={() => set({ open: undefined })} width={960} testId="alert-drawer">
+        <Drawer
+          label="Alert"
+          kicker={`${objectText(openItem.r).kind} on ${openItem.clusterName}${openItem.past ? `, as of ${fmtTs(asOf)}` : ''}`}
+          title={openItem.r.name}
+          onClose={() => set({ open: undefined })}
+          width={960}
+          testId="alert-drawer"
+        >
           <AlertCard
             r={openItem.r}
             now={now}
@@ -629,6 +840,7 @@ export function AlertsTab({ route, now, onToast, clusters, alerts, chosen, onCho
             clusters={[openItem.cluster, openItem.clusterName]}
             troubleshoot={troubleshoot(openItem)}
             volumeHref={openItem.r.kind === 'pvc' ? clusterHref(openItem.cluster, 'storage', [], { peek: `claim:${openItem.r.namespace}/${openItem.r.name}` }) : undefined}
+            past={openItem.past}
           />
         </Drawer>
       )}

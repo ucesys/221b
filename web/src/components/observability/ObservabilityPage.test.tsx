@@ -9,7 +9,8 @@ import { observabilityTabOf, observabilityTabsFor } from '../../lib/observabilit
 import { ObservabilityPage } from './ObservabilityPage'
 
 const asked: string[][] = []
-vi.mock('../../api/alertsAcross', () => ({
+vi.mock('../../api/alertsAcross', async (original) => ({
+  ...(await original<typeof import('../../api/alertsAcross')>()),
   useAlertsAcross: (ids: string[]) => {
     asked.push(ids)
     return ids.map((cluster) => ({ cluster, rows: [], loaded: true, error: '' }))

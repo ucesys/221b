@@ -1,18 +1,14 @@
-// Observability › Alerts across clusters (MX-34): each cluster's alerts,
-// as the person may see them there, read from that cluster's own snapshot
-// for now. One reader for the page and the bar, polling while anything
-// shows them.
-//
-// The place for what comes next (Phase 14 wave 2): an endpoint that answers
-// for every cluster at once, and *As of* a past moment from the history of
-// alerts (MX-35). readCluster is then replaced by one request that takes
-// the moment; nothing else here, nor the page, needs to change shape.
+// Observability › Alerts across clusters (MX-34, MX-35): the alerts of
+// every cluster the person may see, as they may see them there, read in
+// one request from GET /api/v1/observability/alerts (a cluster= for each
+// cluster shown). One reader for the page and the bar, polling while
+// anything shows them. As of a past moment, the history of alerts
+// answers what was active then (useAlertsAsOf), read once for each moment.
 
-import { useCallback, useMemo, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { call } from './call'
 import { useAcksVersion, withAsked } from './acks'
-import type { AlertRow, Snapshot } from './types'
-import { apiPath } from '../lib/router'
+import type { AlertRow } from './types'
 
 /** One cluster's alerts as last read. */
 export interface ClusterAlerts {
@@ -21,12 +17,70 @@ export interface ClusterAlerts {
   rows: AlertRow[]
   /** True once a read answered with the alerts. */
   loaded: boolean
-  /** Why the last read failed, if it did; the rows of the read before stay. */
+  /** Why the last read failed, or why what it read is not all there is; the rows of the read before stay when it failed. */
   error: string
+  /** Kubernetes could not be asked what the person may see there: the rows shown are those known to be theirs, and nothing says how many others there are, or that there are none (check-28). */
+  unasked?: boolean
+  /** When each alert began, by its key, where the history of alerts has it open. */
+  began?: Record<string, string>
+}
+
+/** A cluster of the answer. */
+export interface AlertsCluster {
+  id: string
+  name?: string
+  error?: string
+}
+
+/** An alert of the answer: the history's, with asOf; the Alerts tab's row, without. */
+export interface AnsweredAlert {
+  id?: string
+  cluster: string
+  key: string
+  kind: 'pod' | 'node' | 'pvc'
+  objectKind: string
+  namespace?: string
+  name: string
+  uid?: string
+  severity: AlertRow['severity']
+  reason?: string
+  message?: string
+  began?: string
+  ended?: string
+  row?: AlertRow
+}
+
+/** The answer of the alerts' API. */
+export interface AlertsAnswer {
+  asOf?: string
+  at: string
+  keptDays?: number
+  clusters: AlertsCluster[]
+  alerts: AnsweredAlert[]
+  activeNow?: number
 }
 
 /** How often the alerts are read again while shown. */
 export const EVERY_MS = 15_000
+
+/** The words of the server when Kubernetes could not be asked what the person may see (accessState). */
+const UNASKED = 'Kubernetes could not be asked what you may see'
+
+/** Whether a cluster's error says that Kubernetes could not be asked what the person may see. */
+export const isUnasked = (error: string | undefined): boolean => !!error?.startsWith(UNASKED)
+
+/** The address of the alerts of these clusters, now or as of a moment. */
+export function alertsPath(clusters: string[], asOf?: string): string {
+  const q = new URLSearchParams()
+  for (const c of clusters) q.append('cluster', c)
+  if (asOf) q.set('asOf', asOf)
+  return '/api/v1/observability/alerts?' + q.toString()
+}
+
+/** Reads the alerts of these clusters, as the person may see them, now or as of a moment. */
+export function readAlerts(clusters: string[], asOf?: string): Promise<AlertsAnswer> {
+  return call<AlertsAnswer>(alertsPath(clusters, asOf), {}, true)
+}
 
 const read = new Map<string, ClusterAlerts>()
 const wanted = new Map<symbol, string[]>()
@@ -39,34 +93,60 @@ function changed() {
   for (const fn of listeners) fn()
 }
 
-/** Reads one cluster's alerts, as the person may see them there. */
-export async function readCluster(cluster: string): Promise<AlertRow[]> {
-  const snap = await call<Snapshot>(apiPath('snapshot', cluster) + '?views=alerts', {}, true)
-  const view = snap.views?.alerts
-  if (!view) throw new Error('The cluster’s alerts are not read yet.')
-  return view.rows as AlertRow[]
-}
-
-function readOne(cluster: string) {
-  readCluster(cluster).then(
-    (rows) => {
-      read.set(cluster, { cluster, rows, loaded: true, error: '' })
-      changed()
-    },
-    (e: unknown) => {
-      const had = read.get(cluster)
-      read.set(cluster, { cluster, rows: had?.rows ?? [], loaded: had?.loaded ?? false, error: e instanceof Error ? e.message : String(e) })
-      changed()
-    },
-  )
+/** What the answer says of each cluster asked for. */
+export function byCluster(asked: string[], a: AlertsAnswer): ClusterAlerts[] {
+  const rows = new Map<string, AlertRow[]>()
+  const began = new Map<string, Record<string, string>>()
+  for (const e of a.alerts) {
+    if (!e.row) continue
+    rows.set(e.cluster, [...(rows.get(e.cluster) ?? []), e.row])
+    if (e.began) began.set(e.cluster, { ...began.get(e.cluster), [e.key]: e.began })
+  }
+  return asked.map((id) => {
+    const c = a.clusters.find((x) => x.id === id)
+    if (!c) return { cluster: id, rows: [], loaded: false, error: 'This cluster is not connected now.' }
+    const error = c.error ?? ''
+    const unasked = isUnasked(error)
+    // A connection that is not running answers no rows: the read before stays.
+    const failed = !!error && !unasked
+    const had = read.get(id)
+    return {
+      cluster: id,
+      rows: failed ? (had?.rows ?? []) : (rows.get(id) ?? []),
+      loaded: failed ? (had?.loaded ?? false) : !unasked,
+      error,
+      unasked,
+      began: failed ? had?.began : began.get(id),
+    }
+  })
 }
 
 function every(): string[] {
   return [...new Set([...wanted.values()].flat())]
 }
 
+let reading = 0
+
 function readAll() {
-  for (const c of every()) readOne(c)
+  const asked = every()
+  if (asked.length === 0) return
+  const mine = ++reading
+  readAlerts(asked).then(
+    (a) => {
+      if (mine !== reading) return
+      for (const c of byCluster(asked, a)) read.set(c.cluster, c)
+      changed()
+    },
+    (e: unknown) => {
+      if (mine !== reading) return
+      const error = e instanceof Error ? e.message : String(e)
+      for (const id of asked) {
+        const had = read.get(id)
+        read.set(id, { cluster: id, rows: had?.rows ?? [], loaded: had?.loaded ?? false, error, began: had?.began })
+      }
+      changed()
+    },
+  )
 }
 
 /** For tests: forgets what was read and stops reading. */
@@ -77,17 +157,19 @@ export function resetAlertsAcrossForTests(): void {
   if (timer) clearInterval(timer)
   timer = null
   version = 0
+  reading = 0
 }
 
 /**
  * Registers what a part of the page shows; the first starts the reading,
- * the last to go stops it. Returns the function that unregisters it.
+ * the last to go stops it. A cluster not read before is read at once,
+ * with the others. Returns the function that unregisters it.
  */
 function want(clusters: string[]): () => void {
   const id = Symbol('alerts')
   const before = new Set(every())
   wanted.set(id, clusters)
-  for (const c of clusters) if (!before.has(c)) readOne(c)
+  if (clusters.some((c) => !before.has(c))) readAll()
   if (!timer) timer = setInterval(readAll, EVERY_MS)
   return () => {
     wanted.delete(id)
@@ -127,4 +209,31 @@ export function useAlertsAcross(clusters: string[]): ClusterAlerts[] {
       }),
     [key, v, acks], // eslint-disable-line react-hooks/exhaustive-deps
   )
+}
+
+/** The alerts that were active at a past moment, as the history of alerts answers. */
+export interface AlertsAsOf {
+  /** The answer, once read. */
+  answer?: AlertsAnswer
+  /** Why it could not be read. */
+  error: string
+}
+
+/** The alerts of the given clusters that were active at a moment (RFC 3339); nothing is read without one. */
+export function useAlertsAsOf(clusters: string[], asOf: string): AlertsAsOf {
+  const key = clusters.join('\n')
+  const [state, setState] = useState<{ key: string; got: AlertsAsOf }>({ key: '', got: { error: '' } })
+  const want = key && asOf ? key + '\n@' + asOf : ''
+  useEffect(() => {
+    if (!want) return
+    let live = true
+    readAlerts(key.split('\n'), asOf).then(
+      (answer) => live && setState({ key: want, got: { answer, error: '' } }),
+      (e: unknown) => live && setState({ key: want, got: { error: e instanceof Error ? e.message : String(e) } }),
+    )
+    return () => {
+      live = false
+    }
+  }, [want, key, asOf])
+  return state.key === want ? state.got : { error: '' }
 }
