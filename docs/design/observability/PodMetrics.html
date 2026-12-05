@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pod details · Metrics</title>
+<link rel="stylesheet" href="observability.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap">
+</head>
+<body>
+<div class="dw-page">
+<div class="dw-behind">
+<header class="top" id="top">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0a6e69" stroke-width="1.8" stroke-linejoin="round" role="img" aria-label="221B"><path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7L12 2.5Z"/><circle cx="12" cy="12" r="3"/></svg>
+<button class="btn mono" aria-label="Cluster: lakehouse-prod">lakehouse-prod v1.37.1</button>
+<nav class="seg" aria-label="Areas"><a class="on" href="#top">Kubernetes</a><a href="#top">Automation</a><a href="Anomalies.html">Observability</a><a href="#top">AIOps</a></nav>
+<nav aria-label="Kubernetes tabs" style="display: flex; flex-wrap: wrap; gap: 22px; margin-left: 10px"><a class="tab" href="#top">Home</a><a class="tab" href="#top">Nodes</a><a class="tab on" href="#top" aria-current="page">Pods</a><a class="tab" href="#top">Workloads</a><a class="tab" href="#top">Storage</a><a class="tab" href="#top">Helm</a><a class="tab" href="#top">Access</a></nav>
+<span class="meta">
+<a class="gs" href="GettingStarted.html" aria-label="Getting started: 7 of 10 steps done. Next: Fleets. Opens the steps." title="Getting started: 7 of 10 steps done. Next: Fleets." style="margin-right: 18px"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.2l1.3 1.3L5.6 3M2 9.2l1.3 1.3L5.6 8M8.5 4.5H14M8.5 9.5H14M8.5 13H14"/><circle cx="3.7" cy="13" r="1.1"/></svg><span>7 of 10</span></a>
+<span class="dim" style="display: inline-flex; align-items: center; gap: 6px; white-space: nowrap" title="Refreshed 4 seconds ago"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6" stroke="#d5dae0" stroke-width="2"/><path d="M8 2a6 6 0 0 1 5.2 9" stroke="#0a6e69" stroke-width="2" stroke-linecap="round"/></svg>Live</span>
+<a class="ib" href="#top" aria-label="Inbox: nothing waits for you"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11.5V7a4 4 0 0 1 8 0v4.5l1 1.2H3l1-1.2ZM6.6 14a1.5 1.5 0 0 0 2.8 0"/></svg></a>
+<a class="ib" href="AdminObservability.html" aria-label="Administration"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="1.9"/><circle cx="8" cy="8" r="4.3"/><path d="M8 1.6v2.1M8 12.3v2.1M1.6 8h2.1M12.3 8h2.1M3.5 3.5 5 5M11 11l1.5 1.5M3.5 12.5 5 11M11 5l1.5-1.5"/></svg></a>
+<span aria-hidden="true" style="width: 30px; height: 30px; border-radius: 50%; background: #e1f0ee; color: #0a6e69; display: inline-flex; align-items: center; justify-content: center; font-weight: 600; font-size: 11px">AA</span>
+</span>
+</header>
+<main style="padding: 18px 24px" aria-hidden="true"><h1 style="margin-bottom: 12px">Pods</h1><div class="card box"><table><thead><tr><th>Name</th><th>Status</th><th>Node</th></tr></thead><tbody><tr><td class="mono">engine-coordinator-0</td><td><span class="pill ok">Running</span></td><td class="dim">w-01</td></tr><tr><td class="mono">engine-executor-0</td><td><span class="pill ok">Running</span></td><td class="dim">w-02</td></tr><tr><td class="mono">engine-executor-1</td><td><span class="pill ok">Running</span></td><td class="dim">w-03</td></tr><tr><td class="mono">engine-executor-2</td><td><span class="pill ok">Running</span></td><td class="dim">w-04</td></tr><tr><td class="mono">engine-executor-3</td><td><span class="pill ok">Running</span></td><td class="dim">w-05</td></tr><tr><td class="mono">engine-executor-4</td><td><span class="pill ok">Running</span></td><td class="dim">w-06</td></tr><tr><td class="mono">engine-executor-5</td><td><span class="pill ok">Running</span></td><td class="dim">w-07</td></tr><tr><td class="mono">ingest-loader-0</td><td><span class="pill ok">Running</span></td><td class="dim">w-08</td></tr><tr><td class="mono">ingest-loader-1</td><td><span class="pill ok">Running</span></td><td class="dim">w-01</td></tr><tr><td class="mono">web-7d9f8c6b5d-q8z2m</td><td><span class="pill ok">Running</span></td><td class="dim">w-02</td></tr><tr><td class="mono">web-7d9f8c6b5d-r4n7t</td><td><span class="pill ok">Running</span></td><td class="dim">w-03</td></tr><tr><td class="mono">web-api-6b8d9c7f5-z9x8c</td><td><span class="pill ok">Running</span></td><td class="dim">w-04</td></tr></tbody></table></div></main>
+</div>
+<div class="dw-bd"></div>
+<aside class="dw" role="dialog" aria-label="Pod details · Metrics" style="width: 1000px">
+<div class="dw-head">
+<div style="display: flex; align-items: flex-start; gap: 10px"><div style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px"><span class="dw-kick"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 1.8 13.6 5v6L8 14.2 2.4 11V5L8 1.8Z"/></svg><span>Pod in</span><a class="mono" href="#top">analytics</a></span><h2 class="dw-title">engine-executor-3<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="#8d97a3" stroke-width="1.5" aria-hidden="true" style="margin-left: 8px; vertical-align: -1px"><rect x="5" y="5" width="8.5" height="8.5" rx="1.5"/><path d="M3 10.5V3.5A1 1 0 0 1 4 2.5h6.5"/></svg></h2></div><span class="ib" aria-label="Ask Sherlock about this" title="Ask Sherlock"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3.5 3.5"/></svg></span><span class="ib" aria-label="Tools" title="Tools"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 2.5a3 3 0 0 0-3.8 3.8L2.5 10.5l3 3 4.2-4.2a3 3 0 0 0 3.8-3.8l-1.8 1.8-1.7-.3-.3-1.7 1.8-1.8Z"/></svg></span><span class="ib" style="border: 1px solid #c9cfd6" aria-label="Close" title="Close (Esc)"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></span></div>
+<div class="dw-facts"><span class="pill ok">Running</span><span>Ready <b style="color: #13161b; font-weight: 500">2/2</b></span><span>Restarts <b style="font-weight: 500">0</b></span><span>Started <b style="color: #13161b; font-weight: 500">4h 59m ago</b></span><span>Node <a class="mono" href="NodeMetrics.html">w-07</a></span><span>StatefulSet <a class="mono" href="WorkloadMetrics.html">engine-executor</a></span><span>Helm release <a class="mono" href="#top">engine</a></span><span>Alerts <a href="Alerts.html">none</a> · <a href="Anomalies.html">1 early warning</a></span></div>
+<nav class="dw-tabs" aria-label="Sections"><a class="dw-tab" href="#top">Overview</a><a class="dw-tab on" href="PodMetrics.html" aria-current="page">Metrics</a><a class="dw-tab" href="#top">Containers <span class="cnt">2</span></a><a class="dw-tab" href="#top">Environment <span class="cnt">14</span></a><a class="dw-tab" href="#top">Volumes <span class="cnt">3</span></a><a class="dw-tab" href="#top">Events <span class="cnt">4</span></a><a class="dw-tab" href="#top">Logs</a><a class="dw-tab" href="#top">YAML</a></nav>
+</div>
+<div class="dw-body">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+<div class="seg" role="group" aria-label="Window"><button aria-pressed="false">1 h</button><button class="on" aria-pressed="true">6 h</button><button aria-pressed="false">24 h</button><button aria-pressed="false">7 d</button></div><button class="btn" aria-label="Choose the window: Dec 4, 08:10 to 14:10"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.3 1.6"/></svg>Dec 4, 08:10 to 14:10</button><div class="seg" role="group" aria-label="Show"><button class="on" aria-pressed="true">Pod</button><button aria-pressed="false">By container</button></div><span class="dim" style="margin-left: auto; text-align: right">One point every 90 s · lakehouse-prod&#39;s Prometheus, through the API server · scrapes every 30 s, keeps 15 days</span>
+</div>
+<div class="grid2">
+<section class="card ch" aria-label="vCPU" data-query="sum(rate(container_cpu_usage_seconds_total{namespace="analytics",pod="engine-executor-3",container!="",container!="POD"}[2m]))">
+<div class="chh"><h3 class="h3">vCPU</h3><span class="dim">in use, against the pod&#39;s request and limit</span><span class="dim mono" style="margin-left: auto; white-space: nowrap">0.81 now</span></div>
+<svg viewBox="0 0 460 180" role="img" aria-label="vCPU in use by the pod: under 1 most of the window, a burst to 1.4 at 14:00; request 1.1, limit 2.1.">
+<defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#f7f8fa"/><path d="M0 0V6" stroke="#e1e4e8" stroke-width="2"/></pattern></defs>
+<path d="M30.6 156.0H450" stroke="#c9cfd6"/>
+<text x="24.6" y="159.5" font-size="10.5" fill="#5b636e" text-anchor="end">0</text>
+<path d="M30.6 127.7H450" stroke="#eceef1"/>
+<text x="24.6" y="131.2" font-size="10.5" fill="#5b636e" text-anchor="end">0.5</text>
+<path d="M30.6 99.3H450" stroke="#eceef1"/>
+<text x="24.6" y="102.8" font-size="10.5" fill="#5b636e" text-anchor="end">1</text>
+<path d="M30.6 71.0H450" stroke="#eceef1"/>
+<text x="24.6" y="74.5" font-size="10.5" fill="#5b636e" text-anchor="end">1.5</text>
+<path d="M30.6 42.7H450" stroke="#eceef1"/>
+<text x="24.6" y="46.2" font-size="10.5" fill="#5b636e" text-anchor="end">2</text>
+<text x="88.8" y="172" font-size="10.5" fill="#5b636e" text-anchor="middle">09:00</text>
+<text x="158.8" y="172" font-size="10.5" fill="#5b636e" text-anchor="middle">10:00</text>
+<text x="228.6" y="172" font-size="10.5" fill="#5b636e" text-anchor="middle">11:00</text>
+<text x="298.6" y="172" font-size="10.5" fill="#5b636e" text-anchor="middle">12:00</text>
+<text x="368.4" y="172" font-size="10.5" fill="#5b636e" text-anchor="middle">13:00</text>
+<text x="438.4" y="172" font-size="10.5" fill="#5b636e" text-anchor="end">14:00</text>
+<path d="M30.6 37.0H450" stroke="#b52c22" stroke-width="1.3" stroke-dasharray="6 4"/>
+<path d="M30.6 93.7H450" stroke="#5b636e" stroke-width="1.3" stroke-dasharray="3 3"/>
+<polyline points="30.6,115.3 32.3,110.3 34.1,113.6 35.8,109.9 37.6,109.8 39.3,119.6 41.1,120.8 42.8,107.1 44.6,117.2 46.3,117.9 48.1,105.2 49.8,114.4 51.6,108.5 53.3,114.9 55.1,112.4 56.8,120.9 58.6,112.9 60.3,109.2 62.1,115.3 63.8,111.9 65.5,113.3 67.3,123.8 69.0,112.2 70.8,115.3 72.5,120.4 74.3,125.2 76.0,111.2 77.8,118.0 79.5,114.0 81.3,111.4 83.0,114.4 84.8,111.0 86.5,120.1 88.3,113.3 90.0,119.4 91.8,111.2 93.5,112.2 95.3,125.6 97.0,125.0 98.8,123.6" fill="none" stroke="#0a6e69" stroke-width="1.6" stroke-linejoin="round"/>
+<polyline points="102.2,111.0 104.0,120.0 105.7,116.7 107.5,122.2 109.2,118.7 111.0,120.7 112.7,121.3 114.5,117.2 116.2,117.2 118.0,111.7 119.7,115.3 121.5,111.0 123.2,112.2 125.0,109.7 126.7,115.0 128.5,123.5 130.2,111.5 132.0,109.6 133.7,110.4 135.4,116.0 137.2,113.3 138.9,121.6 140.7,110.9 142.4,115.1 144.2,119.7 145.9,123.3 147.7,109.6 149.4,107.0 151.2,122.1 152.9,109.7 154.7,116.1 156.4,120.3 158.2,117.6 159.9,109.2 161.7,107.2 163.4,121.0 165.2,111.0 166.9,120.4 168.7,108.7 170.4,115.0 172.1,105.3 173.9,103.3 175.6,111.1 177.4,102.5 179.1,113.9 180.9,117.6 182.6,108.4 184.4,117.8 186.1,114.7 187.9,110.8 189.6,107.1 191.4,114.6 193.1,116.3 194.9,102.0 196.6,111.2 198.4,100.0 200.1,100.8 201.9,109.4 203.6,107.7 205.3,106.5 207.1,104.2 208.8,104.8 210.6,105.3 212.3,104.1 214.1,98.5 215.8,105.7 217.6,106.8 219.3,101.8 221.1,109.8 222.8,108.6 224.6,97.0 226.3,104.7 228.1,104.2 229.8,113.2 231.6,106.3 233.3,103.4 235.1,112.9 236.8,102.8 238.6,102.5 240.3,112.2 242.0,102.6 243.8,105.3 245.5,101.7 247.3,107.3 249.0,101.4 250.8,100.9 252.5,113.1 254.3,112.6 256.0,102.2 257.8,97.4 259.5,109.7 261.3,106.3 263.0,104.1 264.8,108.9 266.5,108.3 268.3,109.4 270.0,108.6 271.8,104.9 273.5,110.2 275.2,109.1 277.0,102.6 278.7,115.5 280.5,106.5 282.2,103.9 284.0,111.3 285.7,113.1 287.5,103.5 289.2,113.3 291.0,114.5 292.7,110.5 294.5,106.3 296.2,116.7 298.0,113.3 299.7,113.3 301.5,105.1 303.2,112.1 305.0,105.3 306.7,117.3 308.5,114.7 310.2,109.7 311.9,106.0 313.7,113.6 315.4,117.8 317.2,119.8 318.9,113.1 320.7,119.2 322.4,109.0 324.2,108.7 325.9,120.1 327.7,118.8 329.4,110.0 331.2,113.1 332.9,110.5 334.7,118.6 336.4,122.5 338.2,120.0 339.9,111.6 341.7,120.7 343.4,119.6 345.1,118.6 346.9,118.8 348.6,119.1 350.4,110.6 352.1,123.7 353.9,126.5 355.6,110.6 357.4,111.8 359.1,110.1 360.9,119.6 362.6,110.9 364.4,111.4 366.1,123.4 367.9,114.6 369.6,113.1 371.4,116.1 373.1,118.6 374.9,122.5 376.6,121.6 378.4,123.5 380.1,126.2 381.8,117.3 383.6,122.4 385.3,113.4 387.1,126.4 388.8,111.7 390.6,115.1 392.3,111.1 394.1,111.5 395.8,111.3 397.6,116.6 399.3,126.1 401.1,113.5 402.8,123.1 404.6,120.7 406.3,114.4 408.1,116.5 409.8,118.2 411.6,109.1 413.3,114.4 415.1,118.8 416.8,120.0 418.5,109.5 420.3,115.7 422.0,110.3 423.8,117.4 425.5,119.7 427.3,113.7 429.0,108.7 430.8,119.4 432.5,108.5 434.3,74.9 436.0,76.6 437.8,76.0 439.5,89.6 441.3,78.7 443.0,74.5 444.8,88.0 446.5,115.1 448.3,114.9 450.0,110.2" fill="none" stroke="#0a6e69" stroke-width="1.6" stroke-linejoin="round"/>
+<text x="34.6" y="33.0" font-size="10.5" fill="#b52c22">limit 2.1</text>
+<text x="34.6" y="89.7" font-size="10.5" fill="#5b636e">request 1.1</text>
+<path d="M100.5 14V156" stroke="#13161b" stroke-dasharray="4 3"/>
+<text x="104.5" y="12" font-size="10.5" fill="#13161b" text-anchor="start">09:10 rollout</text>
+<path d="M440.7 14V156" stroke="#b52c22" stroke-dasharray="4 3"/>
+<text x="436.7" y="12" font-size="10.5" fill="#b52c22" text-anchor="end">14:02</text>
+</svg>
+<div class="lg"><span><span class="sw" style="border-color: #0a6e69"></span>in use</span><span><span class="sw" style="border-color: #5b636e; border-top-style: dashed"></span>request</span><span><span class="sw" style="border-color: #b52c22; border-top-style: dashed"></span>limit</span><span><span class="dim">vCPU · counters read as rates over 2 min</span></span></div>
+</section>
+<section class="card ch" aria-label="Memory" data-query="sum(container_memory_working_set_bytes{namespace="analytics",pod="engine-executor-3",container!="",container!="POD"})">
+<div class="chh"><h3 class="h3">Memory</h3><span class="dim">working set, against the pod&#39;s limit</span><span class="dim mono" style="margin-left: auto; white-space: nowrap">7.1 GiB now</span></div>
+<svg viewBox="0 0 460 180" role="img" aria-label="Memory working set of the pod: a sawtooth whose lowest points rise from 3 GiB after the 09:10 rollout to 6.5 GiB at 14:10; limit 8.25 GiB.">
+<defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#f7f8fa"/><path d="M0 0V6" stroke="#e1e4e8" stroke-width="2"/></pattern></defs>
+<path d="M43.0 156.0H450" stroke="#c9cfd6"/>
+<text x="37.0" y="159.5" font-size="10.5" fill="#5b636e" text-anchor="end">0</text>
+<path d="M43.0 125.8H450" stroke="#eceef1"/>
+<text x="37.0" y="129.3" font-size="10.5" fill="#5b636e" text-anchor="end">2 GiB</text>
+<path d="M43.0 95.6H450" stroke="#eceef1"/>
+<text x="37.0" y="99.1" font-size="10.5" fill="#5b636e" text-anchor="end">4 GiB</text>
+<path d="M43.0 65.3H450" stroke="#eceef1"/>
+<text x="37.0" y="68.8" font-size="10.5" fill="#5b636e" text-anchor="end">6 GiB</text>
+<path d="M43.0 35.1H450" stroke="#eceef1"/>
+<text x="37.0" y="38.6" font-size="10.5" fill="#5b636e" text-anchor="end">8 GiB</text>
+<text x="99.5" y="172" font-size="10.5" fill="#5b636e" text-anchor="middle">09:00</text>
+<text x="167.4" y="172" font-size="10.5" fill="#5b636e" text-anchor="middle">10:00</text>
+<text x="235.2" y="172" font-size="10.5" fill="#5b636e" text-anchor="middle">11:00</text>
+<text x="303.0" y="172" font-size="10.5" fill="#5b636e" text-anchor="middle">12:00</text>
+<text x="370.9" y="172" font-size="10.5" fill="#5b636e" text-anchor="middle">13:00</text>
+<text x="438.7" y="172" font-size="10.5" fill="#5b636e" text-anchor="end">14:00</text>
+<path d="M43.0 31.3H450" stroke="#b52c22" stroke-width="1.3" stroke-dasharray="6 4"/>
+<path d="M43.0 91.8H450" stroke="#5b636e" stroke-width="1.3" stroke-dasharray="3 3"/>
+<polyline points="43.0,103.6 44.7,103.1 46.4,102.3 48.1,100.8 49.8,100.1 51.5,99.5 53.2,97.2 54.9,96.5 56.6,109.3 58.3,109.1 60.0,108.2 61.7,107.5 63.4,106.4 65.0,104.6 66.7,103.1 68.4,102.3 70.1,101.2 71.8,99.8 73.5,98.3 75.2,98.1 76.9,97.5 78.6,110.3 80.3,108.9 82.0,107.7 83.7,107.3 85.4,105.7 87.1,104.3 88.8,104.4 90.5,102.3 92.2,102.4 93.9,100.2 95.6,99.7 97.3,99.1 99.0,97.4 100.7,110.9 102.4,110.0 104.0,108.7 105.7,107.7 107.4,106.7 109.1,104.9" fill="none" stroke="#0a6e69" stroke-width="1.6" stroke-linejoin="round"/>
+<polyline points="112.5,137.5 114.2,132.7 115.9,126.3 117.6,121.1 119.3,114.5 121.0,107.3 122.7,100.6 124.4,110.3 126.1,107.9 127.8,107.5 129.5,106.1 131.2,104.1 132.9,103.3 134.6,102.0 136.3,101.0 138.0,99.6 139.7,97.7 141.4,96.7 143.1,95.0 144.8,93.9 146.4,106.8 148.1,104.9 149.8,104.1 151.5,102.6 153.2,100.9 154.9,100.4 156.6,99.1 158.3,96.9 160.0,95.6 161.7,95.0 163.4,93.7 165.1,91.7 166.8,90.1 168.5,104.0 170.2,101.8 171.9,100.5 173.6,99.5 175.3,98.4 177.0,97.4 178.7,96.2 180.4,93.7 182.1,93.3 183.8,91.4 185.4,90.6 187.1,88.5 188.8,87.5 190.5,86.5 192.2,99.6 193.9,97.6 195.6,97.1 197.3,95.6 199.0,93.8 200.7,92.1 202.4,91.1 204.1,90.1 205.8,88.0 207.5,87.5 209.2,86.4 210.9,84.8 212.6,83.2 214.3,96.7 216.0,95.2 217.7,93.6 219.4,92.1 221.1,91.3 222.8,89.6 224.5,87.7 226.2,86.2 227.8,85.3 229.5,83.9 231.2,82.7 232.9,81.9 234.6,80.6 236.3,93.7 238.0,91.3 239.7,90.2 241.4,88.5 243.1,88.3 244.8,86.2 246.5,85.1 248.2,83.4 249.9,82.6 251.6,80.4 253.3,80.2 255.0,78.3 256.7,76.7 258.4,75.2 260.1,88.4 261.8,87.1 263.5,85.6 265.2,84.1 266.9,83.5 268.5,81.7 270.2,80.1 271.9,78.8 273.6,78.0 275.3,76.2 277.0,74.8 278.7,73.8 280.4,72.4 282.1,85.7 283.8,84.2 285.5,82.8 287.2,82.1 288.9,80.1 290.6,78.3 292.3,77.1 294.0,75.9 295.7,75.0 297.4,73.2 299.1,72.1 300.8,70.9 302.5,69.1 304.2,83.0 305.9,80.9 307.6,80.4 309.2,78.4 310.9,77.2 312.6,76.1 314.3,74.2 316.0,73.1 317.7,71.6 319.4,69.9 321.1,69.4 322.8,68.4 324.5,66.7 326.2,64.9 327.9,78.5 329.6,77.2 331.3,74.9 333.0,73.9 334.7,72.8 336.4,70.9 338.1,70.3 339.8,68.5 341.5,67.7 343.2,66.1 344.9,64.3 346.6,62.8 348.2,61.5 349.9,75.2 351.6,73.6 353.3,72.6 355.0,71.4 356.7,69.7 358.4,67.9 360.1,66.5 361.8,65.4 363.5,63.7 365.2,63.2 366.9,62.0 368.6,60.3 370.3,59.2 372.0,72.3 373.7,70.7 375.4,69.1 377.1,67.9 378.8,66.8 380.5,64.8 382.2,63.3 383.9,62.6 385.6,61.7 387.3,60.4 388.9,58.1 390.6,57.7 392.3,55.6 394.0,54.4 395.7,67.7 397.4,65.8 399.1,65.4 400.8,63.9 402.5,62.2 404.2,61.4 405.9,59.1 407.6,58.4 409.3,57.2 411.0,56.0 412.7,53.9 414.4,52.8 416.1,51.3 417.8,64.2 419.5,62.7 421.2,61.2 422.9,60.2 424.6,59.4 426.3,57.8 428.0,56.8 429.6,55.6 431.3,53.7 433.0,52.1 434.7,51.4 436.4,50.0 438.1,48.5 439.8,61.1 441.5,60.0 443.2,58.5 444.9,57.0 446.6,56.1 448.3,54.3 450.0,52.8" fill="none" stroke="#0a6e69" stroke-width="1.6" stroke-linejoin="round"/>
+<text x="47.0" y="43.3" font-size="10.5" fill="#b52c22">limit 8.25 GiB</text>
+<text x="47.0" y="87.8" font-size="10.5" fill="#5b636e">request 4.25 GiB</text>
+<path d="M110.8 14V156" stroke="#13161b" stroke-dasharray="4 3"/>
+<text x="114.8" y="12" font-size="10.5" fill="#13161b" text-anchor="start">09:10 rollout</text>
+<path d="M441.0 14V156" stroke="#b52c22" stroke-dasharray="4 3"/>
+<text x="437.0" y="12" font-size="10.5" fill="#b52c22" text-anchor="end">14:02</text>
+</svg>
+<div class="lg"><span><span class="sw" style="border-color: #0a6e69"></span>working set</span><span><span class="sw" style="border-color: #5b636e; border-top-style: dashed"></span>request</span><span><span class="sw" style="border-color: #b52c22; border-top-style: dashed"></span>limit</span><span><span class="dim">The gap at 09:10 is the pod made again by the rollout</span></span></div>
+</section>
+<section class="card ch" aria-label="Restarts" data-query="sum by (container) (increase(kube_pod_container_status_restarts_total{namespace="analytics",pod="engine-executor-3"}[90s]))">
+<div class="chh"><h3 class="h3">Restarts</h3><span class="dim">in each 90 s, by container, with the reason</span><span class="dim mono" style="margin-left: auto; white-space: nowrap">0</span></div>
+<svg viewBox="0 0 460 120" role="img" aria-label="Restarts: none in the window.">
+<defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#f7f8fa"/><path d="M0 0V6" stroke="#e1e4e8" stroke-width="2"/></pattern></defs>
+<path d="M30 96.0H450" stroke="#c9cfd6"/>
+<text x="24" y="99.5" font-size="10.5" fill="#5b636e" text-anchor="end">0</text>
+<path d="M30 58.0H450" stroke="#eceef1"/>
+<text x="24" y="61.5" font-size="10.5" fill="#5b636e" text-anchor="end">1</text>
+<path d="M30 20.0H450" stroke="#eceef1"/>
+<text x="24" y="23.5" font-size="10.5" fill="#5b636e" text-anchor="end">2</text>
+<text x="88.3" y="112" font-size="10.5" fill="#5b636e" text-anchor="middle">09:00</text>
+<text x="158.3" y="112" font-size="10.5" fill="#5b636e" text-anchor="middle">10:00</text>
+<text x="228.3" y="112" font-size="10.5" fill="#5b636e" text-anchor="middle">11:00</text>
+<text x="298.3" y="112" font-size="10.5" fill="#5b636e" text-anchor="middle">12:00</text>
+<text x="368.3" y="112" font-size="10.5" fill="#5b636e" text-anchor="middle">13:00</text>
+<text x="438.3" y="112" font-size="10.5" fill="#5b636e" text-anchor="end">14:00</text>
+<text x="240.0" y="62.0" font-size="12" fill="#5b636e" text-anchor="middle">No restarts in these 6 hours</text>
+</svg>
+<div class="lg"><span><span class="dim">Restarts 0 since the pod started at 09:11. A bar is marked with its reason, such as OOMKilled.</span></span></div>
+</section>
+<section class="card ch" aria-label="vCPU throttling" data-query="sum(rate(container_cpu_cfs_throttled_periods_total{namespace="analytics",pod="engine-executor-3",container!=""}[2m])) / sum(rate(container_cpu_cfs_periods_total{namespace="analytics",pod="engine-executor-3",container!=""}[2m]))">
+<div class="chh"><h3 class="h3">vCPU throttling</h3><span class="dim">share of periods held back by the vCPU limit</span><span class="dim mono" style="margin-left: auto; white-space: nowrap">4% now</span></div>
+<svg viewBox="0 0 460 120" role="img" aria-label="Throttling: about 3% of periods, 27% during the burst at 14:00.">
+<defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#f7f8fa"/><path d="M0 0V6" stroke="#e1e4e8" stroke-width="2"/></pattern></defs>
+<path d="M30.6 96.0H450" stroke="#c9cfd6"/>
+<text x="24.6" y="99.5" font-size="10.5" fill="#5b636e" text-anchor="end">0%</text>
+<path d="M30.6 58.0H450" stroke="#eceef1"/>
+<text x="24.6" y="61.5" font-size="10.5" fill="#5b636e" text-anchor="end">20%</text>
+<path d="M30.6 20.0H450" stroke="#eceef1"/>
+<text x="24.6" y="23.5" font-size="10.5" fill="#5b636e" text-anchor="end">40%</text>
+<text x="88.8" y="112" font-size="10.5" fill="#5b636e" text-anchor="middle">09:00</text>
+<text x="158.8" y="112" font-size="10.5" fill="#5b636e" text-anchor="middle">10:00</text>
+<text x="228.6" y="112" font-size="10.5" fill="#5b636e" text-anchor="middle">11:00</text>
+<text x="298.6" y="112" font-size="10.5" fill="#5b636e" text-anchor="middle">12:00</text>
+<text x="368.4" y="112" font-size="10.5" fill="#5b636e" text-anchor="middle">13:00</text>
+<text x="438.4" y="112" font-size="10.5" fill="#5b636e" text-anchor="end">14:00</text>
+<polyline points="30.6,88.9 32.3,87.5 34.1,86.9 35.8,85.3 37.6,87.6 39.3,85.5 41.1,95.7 42.8,90.7 44.6,85.2 46.3,88.6 48.1,85.7 49.8,94.7 51.6,90.7 53.3,93.2 55.1,89.8 56.8,89.5 58.6,95.9 60.3,93.5 62.1,92.8 63.8,85.6 65.5,87.3 67.3,94.2 69.0,86.9 70.8,94.4 72.5,89.0 74.3,94.6 76.0,96.0 77.8,86.1 79.5,93.6 81.3,93.5 83.0,84.8 84.8,86.1 86.5,92.7 88.3,85.0 90.0,89.9 91.8,88.3 93.5,93.7 95.3,85.3 97.0,88.1 98.8,85.0" fill="none" stroke="#0a6e69" stroke-width="1.6" stroke-linejoin="round"/>
+<polyline points="102.2,85.8 104.0,92.6 105.7,91.9 107.5,94.1 109.2,94.3 111.0,95.3 112.7,92.6 114.5,89.1 116.2,96.0 118.0,88.3 119.7,92.1 121.5,92.5 123.2,86.7 125.0,90.5 126.7,92.4 128.5,90.5 130.2,88.0 132.0,95.4 133.7,84.9 135.4,95.7 137.2,87.5 138.9,86.4 140.7,95.8 142.4,87.0 144.2,91.8 145.9,89.4 147.7,95.9 149.4,95.5 151.2,93.9 152.9,85.1 154.7,93.8 156.4,87.4 158.2,85.4 159.9,85.3 161.7,92.1 163.4,92.0 165.2,90.0 166.9,87.2 168.7,94.8 170.4,87.5 172.1,86.9 173.9,86.2 175.6,95.6 177.4,85.2 179.1,95.0 180.9,92.1 182.6,89.0 184.4,85.5 186.1,92.1 187.9,85.5 189.6,89.8 191.4,92.4 193.1,92.4 194.9,94.0 196.6,95.1 198.4,94.3 200.1,88.1 201.9,84.6 203.6,94.2 205.3,95.4 207.1,84.8 208.8,89.9 210.6,91.4 212.3,93.3 214.1,89.2 215.8,86.6 217.6,90.8 219.3,91.2 221.1,95.4 222.8,85.6 224.6,95.6 226.3,90.4 228.1,86.4 229.8,94.5 231.6,87.7 233.3,85.2 235.1,88.8 236.8,87.0 238.6,94.8 240.3,91.0 242.0,94.3 243.8,86.4 245.5,92.6 247.3,90.8 249.0,84.6 250.8,86.3 252.5,84.9 254.3,90.8 256.0,90.4 257.8,87.7 259.5,90.5 261.3,92.7 263.0,91.4 264.8,94.3 266.5,91.7 268.3,84.7 270.0,85.1 271.8,88.9 273.5,90.3 275.2,92.1 277.0,95.0 278.7,92.9 280.5,87.1 282.2,86.1 284.0,91.9 285.7,87.0 287.5,87.2 289.2,88.1 291.0,88.4 292.7,87.3 294.5,91.9 296.2,88.0 298.0,92.8 299.7,90.5 301.5,87.2 303.2,88.1 305.0,92.7 306.7,85.2 308.5,88.6 310.2,89.4 311.9,95.9 313.7,89.8 315.4,93.1 317.2,88.3 318.9,90.7 320.7,86.7 322.4,88.6 324.2,86.9 325.9,92.0 327.7,88.7 329.4,87.6 331.2,86.6 332.9,92.0 334.7,86.4 336.4,86.1 338.2,88.2 339.9,84.9 341.7,85.1 343.4,90.1 345.1,90.0 346.9,94.1 348.6,86.5 350.4,85.3 352.1,90.6 353.9,88.1 355.6,87.8 357.4,87.7 359.1,94.0 360.9,87.1 362.6,89.4 364.4,88.4 366.1,91.2 367.9,88.9 369.6,87.2 371.4,88.7 373.1,87.8 374.9,95.7 376.6,94.2 378.4,91.0 380.1,88.6 381.8,93.5 383.6,88.2 385.3,88.8 387.1,95.5 388.8,90.6 390.6,93.4 392.3,95.4 394.1,94.5 395.8,92.4 397.6,93.9 399.3,93.8 401.1,95.6 402.8,90.7 404.6,91.7 406.3,89.0 408.1,89.3 409.8,93.3 411.6,85.7 413.3,96.0 415.1,91.4 416.8,92.8 418.5,91.3 420.3,94.7 422.0,86.5 423.8,91.7 425.5,95.6 427.3,89.0 429.0,94.9 430.8,89.8 432.5,92.1 434.3,43.8 436.0,39.5 437.8,41.1 439.5,45.6 441.3,41.1 443.0,43.1 444.8,46.2 446.5,94.4 448.3,89.2 450.0,89.6" fill="none" stroke="#0a6e69" stroke-width="1.6" stroke-linejoin="round"/>
+</svg>
+<div class="lg"><span><span class="sw" style="border-color: #0a6e69"></span>throttled</span><span><span class="dim">Only containers with a vCPU limit can be throttled</span></span></div>
+</section>
+<section class="card ch" aria-label="fabric_connection_drops_total" data-query="sum(rate(fabric_connection_drops_total{namespace="analytics",pod="engine-executor-3"}[2m])) * 60" style="grid-column: 1 / -1">
+<div class="chh"><h3 class="h3">fabric_connection_drops_total</h3><span class="dim">counter · per minute, the 5 peers added</span><span class="dim mono" style="margin-left: auto; white-space: nowrap">0 now</span></div>
+<svg viewBox="0 0 940 150" role="img" aria-label="Fabric connection drops per minute: 0 until 14:02, then 1.5 a minute for three minutes.">
+<defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#f7f8fa"/><path d="M0 0V6" stroke="#e1e4e8" stroke-width="2"/></pattern></defs>
+<path d="M30 126.0H930" stroke="#c9cfd6"/>
+<text x="24" y="129.5" font-size="10.5" fill="#5b636e" text-anchor="end">0</text>
+<path d="M30 73.0H930" stroke="#eceef1"/>
+<text x="24" y="76.5" font-size="10.5" fill="#5b636e" text-anchor="end">1</text>
+<path d="M30 20.0H930" stroke="#eceef1"/>
+<text x="24" y="23.5" font-size="10.5" fill="#5b636e" text-anchor="end">2</text>
+<text x="155.0" y="142" font-size="10.5" fill="#5b636e" text-anchor="middle">09:00</text>
+<text x="305.0" y="142" font-size="10.5" fill="#5b636e" text-anchor="middle">10:00</text>
+<text x="455.0" y="142" font-size="10.5" fill="#5b636e" text-anchor="middle">11:00</text>
+<text x="605.0" y="142" font-size="10.5" fill="#5b636e" text-anchor="middle">12:00</text>
+<text x="755.0" y="142" font-size="10.5" fill="#5b636e" text-anchor="middle">13:00</text>
+<text x="905.0" y="142" font-size="10.5" fill="#5b636e" text-anchor="middle">14:00</text>
+<polyline points="30.0,126.0 33.8,126.0 37.5,126.0 41.2,126.0 45.0,126.0 48.8,126.0 52.5,126.0 56.2,126.0 60.0,126.0 63.8,126.0 67.5,126.0 71.2,126.0 75.0,126.0 78.8,126.0 82.5,126.0 86.2,126.0 90.0,126.0 93.8,126.0 97.5,126.0 101.2,126.0 105.0,126.0 108.8,126.0 112.5,126.0 116.2,126.0 120.0,126.0 123.8,126.0 127.5,126.0 131.2,126.0 135.0,126.0 138.8,126.0 142.5,126.0 146.2,126.0 150.0,126.0 153.8,126.0 157.5,126.0 161.2,126.0 165.0,126.0 168.8,126.0 172.5,126.0 176.2,126.0 180.0,126.0 183.8,126.0 187.5,126.0 191.2,126.0 195.0,126.0 198.8,126.0 202.5,126.0 206.2,126.0 210.0,126.0 213.8,126.0 217.5,126.0 221.2,126.0 225.0,126.0 228.8,126.0 232.5,126.0 236.2,126.0 240.0,126.0 243.8,126.0 247.5,126.0 251.2,126.0 255.0,126.0 258.8,126.0 262.5,126.0 266.2,126.0 270.0,126.0 273.8,126.0 277.5,126.0 281.2,126.0 285.0,126.0 288.8,126.0 292.5,126.0 296.2,126.0 300.0,126.0 303.8,126.0 307.5,126.0 311.2,126.0 315.0,126.0 318.8,126.0 322.5,126.0 326.2,126.0 330.0,126.0 333.8,126.0 337.5,126.0 341.2,126.0 345.0,126.0 348.8,126.0 352.5,126.0 356.2,126.0 360.0,126.0 363.8,126.0 367.5,126.0 371.2,126.0 375.0,126.0 378.8,126.0 382.5,126.0 386.2,126.0 390.0,126.0 393.8,126.0 397.5,126.0 401.2,126.0 405.0,126.0 408.8,126.0 412.5,126.0 416.2,126.0 420.0,126.0 423.8,126.0 427.5,126.0 431.2,126.0 435.0,126.0 438.8,126.0 442.5,126.0 446.2,126.0 450.0,126.0 453.8,126.0 457.5,126.0 461.2,126.0 465.0,126.0 468.8,126.0 472.5,126.0 476.2,126.0 480.0,126.0 483.8,126.0 487.5,126.0 491.2,126.0 495.0,126.0 498.8,126.0 502.5,126.0 506.2,126.0 510.0,126.0 513.8,126.0 517.5,126.0 521.2,126.0 525.0,126.0 528.8,126.0 532.5,126.0 536.2,126.0 540.0,126.0 543.8,126.0 547.5,126.0 551.2,126.0 555.0,126.0 558.8,126.0 562.5,126.0 566.2,126.0 570.0,126.0 573.8,126.0 577.5,126.0 581.2,126.0 585.0,126.0 588.8,126.0 592.5,126.0 596.2,126.0 600.0,126.0 603.8,126.0 607.5,126.0 611.2,126.0 615.0,126.0 618.8,126.0 622.5,126.0 626.2,126.0 630.0,126.0 633.8,126.0 637.5,126.0 641.2,126.0 645.0,126.0 648.8,126.0 652.5,126.0 656.2,126.0 660.0,126.0 663.8,126.0 667.5,126.0 671.2,126.0 675.0,126.0 678.8,126.0 682.5,126.0 686.2,126.0 690.0,126.0 693.8,126.0 697.5,126.0 701.2,126.0 705.0,126.0 708.8,126.0 712.5,126.0 716.2,126.0 720.0,126.0 723.8,126.0 727.5,126.0 731.2,126.0 735.0,126.0 738.8,126.0 742.5,126.0 746.2,126.0 750.0,126.0 753.8,126.0 757.5,126.0 761.2,126.0 765.0,126.0 768.8,126.0 772.5,126.0 776.2,126.0 780.0,126.0 783.8,126.0 787.5,126.0 791.2,126.0 795.0,126.0 798.8,126.0 802.5,126.0 806.2,126.0 810.0,126.0 813.8,126.0 817.5,126.0 821.2,126.0 825.0,126.0 828.8,126.0 832.5,126.0 836.2,126.0 840.0,126.0 843.8,126.0 847.5,126.0 851.2,126.0 855.0,126.0 858.8,126.0 862.5,126.0 866.2,126.0 870.0,126.0 873.8,126.0 877.5,126.0 881.2,126.0 885.0,126.0 888.8,126.0 892.5,126.0 896.2,126.0 900.0,126.0 903.8,126.0 907.5,126.0 910.0,126.0 913.8,46.5 917.5,73.0 921.2,126.0 930.0,126.0" fill="none" stroke="#b52c22" stroke-width="1.8" stroke-linejoin="round"/>
+<path d="M180.0 14V126" stroke="#13161b" stroke-dasharray="4 3"/>
+<text x="184.0" y="12" font-size="10.5" fill="#13161b" text-anchor="start">09:10 rollout</text>
+<path d="M910.0 14V126" stroke="#b52c22" stroke-dasharray="4 3"/>
+<text x="906.0" y="12" font-size="10.5" fill="#b52c22" text-anchor="end">14:02 early warning · engine.fabric-drop</text>
+</svg>
+<div class="lg"><span><span class="sw" style="border-color: #b52c22"></span>drops a minute</span><span><span class="dim">From the pod&#39;s own metrics, charted on request. <a href="EarlyWarning.html">Open the early warning</a></span></span><span><button class="btn" style="min-height: 24px; margin-left: auto">Take the chart away</button></span></div>
+</section>
+<section class="card" aria-label="Application metrics" style="padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; grid-column: 1 / -1">
+<div class="chh"><h3 class="h3">Application metrics</h3><span class="dim">37 metrics this pod publishes beyond the catalogue · their names and help text, read from the source</span><input aria-label="Search the metrics of engine-executor-3" placeholder="Search metrics" style="margin-left: auto; font: inherit; min-height: 30px; border: 1px solid #c9cfd6; border-radius: 8px; padding: 0 10px; width: 200px"></div>
+<div class="box"><table aria-label="Application metrics of engine-executor-3"><thead><tr><th>Metric</th><th>Type</th><th>What it measures</th><th style="text-align: right">Series</th><th></th></tr></thead><tbody><tr><td class="mono">fabric_connection_drops_total</td><td><span class="pill mut">counter</span></td><td>Connections to a peer executor dropped on the fabric network</td><td style="text-align: right">5</td><td style="text-align: right; white-space: nowrap"><span class="pill ok">Charted above</span></td></tr><tr><td class="mono">engine_tasks_running</td><td><span class="pill mut">gauge</span></td><td>Tasks this executor is running now</td><td style="text-align: right">1</td><td style="text-align: right; white-space: nowrap"><button class="btn" style="min-height: 26px">Chart</button></td></tr><tr><td class="mono">engine_spill_bytes_total</td><td><span class="pill mut">counter</span></td><td>Bytes spilled to local disk</td><td style="text-align: right">1</td><td style="text-align: right; white-space: nowrap"><button class="btn" style="min-height: 26px">Chart</button></td></tr><tr><td class="mono">engine_task_duration_seconds</td><td><span class="pill mut">histogram</span></td><td>How long a task took, drawn as p50, p90 and p99</td><td style="text-align: right">24</td><td style="text-align: right; white-space: nowrap"><button class="btn" style="min-height: 26px">Chart</button></td></tr><tr><td class="mono">jvm_memory_used_bytes</td><td><span class="pill mut">gauge</span></td><td>Memory used by the JVM, by area</td><td style="text-align: right">6</td><td style="text-align: right; white-space: nowrap"><button class="btn" style="min-height: 26px">Chart</button></td></tr></tbody></table></div>
+<div style="display: flex; align-items: center; gap: 10px"><span class="dim">5 of 37 · counters are drawn as a rate, gauges as they are, histograms as p50, p90 and p99</span><button class="btn" style="margin-left: auto">Next 5</button></div>
+</section>
+</div>
+<p class="dim" style="margin: 0">Hover shows one moment on every chart. Drag across a chart to narrow the window; the window is kept as you open other drawers. The dashed lines are the moments listed in their legends.</p>
+</div>
+</aside>
+</div>
+</body>
+</html>
