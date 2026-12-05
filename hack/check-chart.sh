@@ -1159,7 +1159,7 @@ metrics_source() {
   # The operator's monitors are listed and watched while metrics are on,
   # never read one by one or written; with metrics off they are not granted.
   [ "$(cluster_role "$out" | grep -A1 '"servicemonitors", "podmonitors"' | tail -1 | tr -d ' ')" = 'verbs:["list","watch"]' ] &&
-    cluster_role "$WORK/chart-metrics-reuse.yaml" | grep -q 'monitoring.coreos.com' && ! grep -q 'monitoring.coreos.com' "$o" || return 1
+    [ "$(cluster_role "$WORK/chart-metrics-reuse.yaml" | grep -c 'monitoring.coreos.com')" -gt 0 ] && ! grep -q 'monitoring.coreos.com' "$o" || return 1
   [ "$(metrics_env "$out" ENABLED)" = '"true"' ] && [ "$(metrics_env "$WORK/chart-metrics-reuse.yaml" ENABLED)" = '"true"' ] &&
     [ "$(metrics_env "$o" ENABLED)" = '"false"' ] &&
     [ "$(grep -E '^kind: ' "$m" | sort | uniq -c | awk '{ printf "%s=%s ", $3, $1 }')" = "ClusterRole=6 ClusterRoleBinding=4 ConfigMap=3 Deployment=1 Lease=1 Namespace=1 NetworkPolicy=2 Role=2 RoleBinding=2 Secret=2 Service=1 ServiceAccount=1 " ] &&
