@@ -1,0 +1,8 @@
+# A store that keeps three days: its retention is 3d, and its oldest sample is three days old.
+history 3d
+retention 3d
+meta kubelet_volume_stats_used_bytes gauge Number of used bytes in the volume.
+meta kubelet_volume_stats_capacity_bytes gauge Capacity in bytes of the volume.
+load 1m
+  kubelet_volume_stats_used_bytes{namespace="storage", persistentvolumeclaim="data-db-0", job="kubelet", metrics_path="/metrics", service="kube-prometheus-stack-kubelet", endpoint="https-metrics", instance="192.0.2.14:10250", node="w-04"} 50000000000+1000000x4379
+  kubelet_volume_stats_capacity_bytes{namespace="storage", persistentvolumeclaim="data-db-0", job="kubelet", metrics_path="/metrics", service="kube-prometheus-stack-kubelet", endpoint="https-metrics", instance="192.0.2.14:10250", node="w-04"} 107374182400x4379

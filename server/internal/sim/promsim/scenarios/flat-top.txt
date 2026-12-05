@@ -1,0 +1,8 @@
+# The flat top: the gateway of ingest has threads that rise and fall between 40 and 80 every twenty minutes, then in the five minutes before the zero climb to its pool of 200 and stay there.
+history 3h
+meta threads_active gauge Threads of the request pool in use.
+meta threads_max gauge The size of the request pool.
+load 30s
+  threads_active{namespace="ingest", pod="gateway-5f7d8-qw3rt", container="gateway", job="gateway", instance="192.0.2.200:8081", service="gateway", endpoint="metrics"} 40+2x20 78-2x19 42+2x19 78-2x19 42+2x19 78-2x19 42+2x19 78-2x19 42+2x19 78-2x19 42+2x19 78-2x19 42+2x19 78-2x19 42+2x19 78-2x19 42+2x19 78-2x8 75.8+13.8x9 200x119
+  threads_max{namespace="ingest", pod="gateway-5f7d8-qw3rt", container="gateway", job="gateway", instance="192.0.2.200:8081", service="gateway", endpoint="metrics"} 200x479
+  up{job="gateway", instance="192.0.2.200:8081", namespace="ingest", pod="gateway-5f7d8-qw3rt", service="gateway", endpoint="metrics"} 1x479
