@@ -1577,7 +1577,7 @@ It is built in four steps, each useful without the next:
   - [x] MX-35 the history of alerts and *As of*
   - [ ] MX-36 Administration › Observability (M1's pages pass; its *Done when* includes Early warnings, which M2 builds)
   - [x] MX-37 Activity, from Administration › Logs
-  - [ ] MX-38 Install monitoring (the card, the approval and the read-only connection pass on the simulator; the install on kind, then a chart drawn, is not run yet)
+  - [x] MX-38 Install monitoring (on kind: one approval, the release up, the source saved and tested, a chart drawn; a read-only connection is offered no card; `helm template` renders nothing of Prometheus. `hack/monitoring-kind.sh` repeats it)
   - [x] MX-39 Getting started's step Metrics
   - [x] MX-40 the top bar's link to Getting started
 - [ ] **M2. Warn**: signatures written by people, Lestrade's fast lane, early warnings that stay and are told to a channel, the score

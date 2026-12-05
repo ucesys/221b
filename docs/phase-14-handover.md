@@ -36,6 +36,7 @@ The design was written and reviewed by reading the code and by reasoning. Treat 
 - **The preset.** Read in the chart's source on December 4, 2026 (chart 31.0.2, application v3.16.0, from `oci://ghcr.io/prometheus-community/charts`), not installed anywhere: the four switches (`alertmanager.enabled`, `prometheus-pushgateway.enabled`, `kube-state-metrics.enabled`, `prometheus-node-exporter.enabled`), `server.retention`, `server.persistentVolume.size`, the server's Service on port 80, and `extraManifests`, which is how the Role travels in the release. Not checked: that the Service is named `prometheus-server` for a release named `prometheus`; what the node exporter asks of the host; which Prometheus version is the long-term-support line, and its image tag; whether a newer chart has changed any of this.
   *Found in wave 1:* installed on kind (Kubernetes 1.35.8) from `deploy/prometheus-preset/values.yaml`: the Service is `prometheus-server:80` for a release named `prometheus`, else `<release>-prometheus-server`; node exporter uses the host's network and processes and mounts `/proc`, `/sys` and `/`, so its namespace needs Pod Security `privileged`; the long-term-support line is 3.13, pinned as v3.13.5 by digest; the chart's default scrape is a minute and its annotation job honours every pod's labels, both changed in the preset; chart 31.0.2 is kept.
   *Found in wave 2:* installed on kind through *Install monitoring*: one approval, the release up, the source saved as confirmed by the approver, and its test passed (Prometheus 3.13.5, 15 days kept, 30 s, 8 targets), with `count(up == 1)` read through the release's Role. `helm template` of 221B's chart renders nothing of Prometheus. That a chart draws from it was not tried on kind.
+  *Found after wave 2:* it draws on kind, in the API and in the browser, but not at once: a store a minute old has one sample in a rate's window (two minutes at a 30 s scrape), so every chart that is a rate says *No series matched* while gauges draw, until about a minute later. `hack/monitoring-kind.sh` repeats the whole run (MX-38).
 - **The statistics** (the trend test's corrected form, the change-point method, the cycle of a series) are named, not chosen in detail. M3 chooses them, with tests on made series.
   *Found in wave 1:* nothing; they are M3's.
   *Found in wave 2:* nothing; they are M3's.
@@ -238,12 +239,51 @@ Wave 2 of M1 was built by four agents side by side on December 5, 2026, from `0.
 - The chart check of the monitors' grant counts its matches, because `grep -q` under `pipefail` failed it one run in two.
 - The test of *Install monitoring*'s adoption waits for its audit record, as it waits for the outcome.
 
+**Sherlock answers with a chart**
+
+- The answer keeps each chart's query as it ran for the asker, narrowed to what they could see, with its window, step, title, object and unit, and never its values; a reader's view narrows it again, so a chart shows no more than both may see. On the real Prometheus a query narrowed for one grant and then another gave exactly what both may see, for seven kinds of query.
+- The browser never gets the query as it ran, because it names the asker's namespaces; it shows the query as Sherlock wrote it.
+- The charts are kept in `chat_messages.parts`, as the references are, so no schema step; `docs/data-model.md` says so.
+- Charts come only from the answer's own calls of `query_metrics` over a window that answered with series. A query that a scrub would change gives no chart, because its text is shown to every reader.
+- An answer keeps its first four charts and counts the rest, which the browser says are not drawn; the prompt tells Sherlock to say what the charts show rather than every value.
+- `GET /api/v1[/clusters/{c}]/sherlock/charts/{message}/{chart}`, and the same under a case's and a proposal's conversation, draws a chart as the reader; it takes no query from the browser, and answers *off*, *none* or *unreachable* in the drawers' words.
+- A chart is read only when it comes into view, because a long case conversation would otherwise send dozens of queries at once against the cluster's eight in flight.
+- The title is the metric and the object is a line of its own, because at 390 px the chart's heading does not wrap. A step label of Sherlock's now wraps, because "Query the metrics: …" pushed the answer sideways.
+
+**Install monitoring on kind (MX-38)**
+
+- The whole of MX-38 passed on a throwaway kind cluster: one approval, the release up, the source saved and tested; a read-only connection is offered no card and shows the values and the command; `helm template` of 221B's chart renders nothing of Prometheus. `hack/monitoring-kind.sh` repeats it, and `web/e2e/monitoring-kind.spec.ts` runs only when the script names its connections.
+- "The button is not offered" is read as the dialog's *Propose to Watson*: the row's *Install monitoring* stays on a read-only connection, because it is the only way to the values that the Done when asks to show. See the points below.
+- Install monitoring's audit records were stamped in the server's local offset; they are in UTC now, as every other record.
+
+**The second join**
+
+- A metrics source's audit records (`metrics.source.save`, `.remove`, `.test`) now name the cluster, because they named none and Activity could not filter them by cluster.
+- The answers' charts' browser test skips when metrics are off, as the other metrics specs do; `TestAnAnswersChartWithMetricsOffAsksNothing` is the test of that case.
+
+**M2: the decisions taken before building**
+
+- **The score survives the sweep.** A version's counts of followed, prevented, did not follow and during a change are columns of its row, added in the transaction that gives a firing its result. The median warning is taken over the firings still kept, and the page says so.
+- **One switch per channel for early warnings**, a new column `is_early_warning_enabled`; *On* keeps meaning proposed changes. A signature that names channels tells those of them switched on for early warnings; one that names none tells every channel switched on for them.
+- **No channel** (Ask the owner #4): the warning is listed under Anomalies and told to nobody, and the Signatures row, the signature's page and Administration › Observability › Early warnings say so. Nothing falls back to email.
+- **A channel named by a signature in pilot or live cannot be deleted**; the deletion is refused and names the signatures. A draft's or a test's link goes with the channel. Saving Notifications updates the channels in place, because deleting and adding them again would empty every signature's links.
+- **The estimate** starts from the stated likelihood, weighed as ten occurrences; prevented firings and those during a change count neither way. With no stated figure it is the plain ratio, once there are five results.
+- **A pilot's firing** is kept and scored and shows on the signature's page, not under Anomalies. A firing during a change is listed behind its filter.
+- **Grouping**: firings of one signature within two minutes of the warning's first, on an object that shares a workload or a node with one already in it. The object comes from the cluster's cache, else from `kube_pod_info` in the store.
+- **The hold time** is twice the upper lead time unless the signature sets one; a new firing on the same object extends it.
+- **Draft or Test straight to Live** only with a reason, which is recorded; Retire from any state.
+- **Watched namespaces** are kept and shown; in M2 Lestrade watches only the metrics that signatures name, because watching every constant metric needs M3's profiles.
+- **Only the fast lane**, so the job offers no choice of lanes.
+- **The firing test's window** is the larger of four scrape intervals and two minutes; the outline said four scrape intervals.
+- **The backtest asks in chunks**, so that it stays within the client's cap of 11,000 points a series.
+- Early warnings are rows of `alert_history` of their own kind; Observability › Alerts and its *As of* keep to the Kubernetes kinds, so they are listed only under Anomalies.
+
 ### Points the owner may want to look at
 
 - **Which Service is proposed first.** The design proposes the operator's headless `prometheus-operated` first. It serves every Prometheus of its namespace, so the stack's own Service (`<release>-kube-prometheus-stack-prometheus`) may be the better default. Rancher's monitoring is the same case.
 - **A node's "requested by pods" under scoping.** For someone who cannot see every namespace it sums only their namespaces. Decided: the line is labelled as the pods the person may see.
-- **A signature's score when firings are swept.** The score comes from `signature_firings`, which the history's days sweep, so it shrinks. To settle in M2; the lead proposes keeping the counts on the signature.
-- **One switch per notification channel.** A channel has one *On*, which today means proposed changes. M2 needs a switch per kind of event, so that a channel can carry early warnings only.
+- **A signature's score when firings are swept.** The score comes from `signature_firings`, which the history's days sweep, so it shrinks. Decided for M2: the counts are kept on the version's row (see *M2: the decisions taken before building*).
+- **One switch per notification channel.** A channel has one *On*, which today means proposed changes. M2 needs a switch per kind of event, so that a channel can carry early warnings only. Decided for M2: a second switch, for early warnings.
 - **The volume's figure.** It stays in the drawer's Overview, and the chart is in the Metrics tab, rather than the chart replacing the figure.
 - **The preset's chart pin.** Chart 31.0.2 was under two weeks old when pinned; the newest at least two weeks old was 29.48.0.
 - **The preset's Prometheus pin.** 3.13.5, not the newer 3.13.6.
@@ -255,6 +295,12 @@ Wave 2 of M1 was built by four agents side by side on December 5, 2026, from `0.
 - **The metrics client's 15-second cache can answer a source's test** right after a Role is removed, so the test may pass for up to 15 seconds after the permission is gone. Agent A, who built the page, suggests that a test bypass the cache; it was not changed.
 - **The evaluation's two new questions are graded only in a run with the real API**, and none has been made: the run with the fake API finished every conversation, which proves the cases run, not that the answers are right.
 - **History shows no time of the last sweep**, because nothing records when the daily sweep ran.
+- **Install monitoring on a read-only connection.** The row's button is still shown, and its dialog refuses and shows the values and the command. If the design's "the button is not offered" means the row's button, the row needs another way to the values (*Show the values*), since a button named *Install monitoring* that cannot install misleads.
+- **A young store says "No series matched".** For about a minute after a store starts, every rate chart says so, which is false. The drawn state "the first scrape is to come" covers only a pod started less than five scrape intervals ago; a store younger than its rate window could say so too, from the store's start time. The hatched span before the store's reach, not built, is the same gap on the time axis.
+- **The preset as installed differs from the design's text** in four ways: the server's ClusterRole also reads `nodes/metrics`, `endpointslices`, `ingresses/status` and the URL `/metrics`; the server runs a fourth image, the chart's config reloader, and the card says "Runs 4 images"; only Prometheus is pinned by digest, the other images by the chart's tags; and the release's objects are labelled with the chart's appVersion, 3.16.0, while 3.13.5 runs (the console reads the version from the server, so it says 3.13.5).
+- **A chart in Sherlock's answer links to the object's drawer, not its Metrics tab**, because the drawers keep their tab in the page's own state; landing on Metrics needs the tab in the address.
+- **A chart whose unit cannot be told from the metric's name** shows a plain number through the CPU format, because the drawers' chart has no plain-number unit.
+- **The chart in Sherlock's answers has no drawing** in `docs/design/observability/`: it is a part of Sherlock's pane, built with the drawers' chart. If it counts as a screen, it needs one.
 
 ## The design in one screen
 
