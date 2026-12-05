@@ -39,6 +39,7 @@ const (
 	UnitCount       = "count"       // a number of things
 	UnitBytesPerSec = "bytes-per-s" // a throughput
 	UnitPerSec      = "per-s"       // events a second
+	UnitSeconds     = "seconds"     // a duration
 )
 
 // The roles of a chart's lines: what the browser draws them as.

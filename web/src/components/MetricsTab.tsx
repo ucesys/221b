@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useDetails } from '../api/details'
 import { adminHref, apiPath } from '../lib/router'
+import { AppMetrics } from './AppMetrics'
 import { fMoment, MetricChart, type ChartLine, type ChartMoment, type MetricUnit } from './MetricChart'
 
 // The Metrics tab of the node, workload, pod and volume claim drawers
@@ -161,8 +162,10 @@ export function MetricsTab(p: Props) {
     q.set('start', new Date(win.start).toISOString().replace(/\.\d+Z$/, 'Z'))
     q.set('end', new Date(win.end).toISOString().replace(/\.\d+Z$/, 'Z'))
   } else q.set('window', win.span)
+  const windowQuery = q.toString()
   if (p.kind === 'pod' && byContainer) q.set('by', 'container')
-  const url = path ? `${p.cluster ? apiPath(path, p.cluster) : apiPath(path)}?${q}` : null
+  const base = path ? (p.cluster ? apiPath(path, p.cluster) : apiPath(path)) : null
+  const url = base ? `${base}?${q}` : null
   // Asked again only when the window or the object changes, or on Try again.
   const d = useDetails<MetricsView>(url, `${url}#${asked}`)
   const v = d.data
@@ -240,7 +243,18 @@ export function MetricsTab(p: Props) {
   } else if (!v || d.loading) {
     body = <Waiting kind={p.kind} />
   } else {
-    body = <States v={v} p={p} again={again} moments={moments} narrow={narrow} start={start} end={end} />
+    body = (
+      <States
+        v={v}
+        p={p}
+        again={again}
+        moments={moments}
+        narrow={narrow}
+        start={start}
+        end={end}
+        app={base && (p.kind === 'pod' || p.kind === 'workload') ? <AppMetrics base={base} query={windowQuery} who={p.kind === 'pod' ? 'this pod' : 'its pods'} folded={p.kind === 'workload'} onNarrow={narrow} /> : null}
+      />
+    )
   }
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-testid="metrics-tab" data-state={v && !d.loading ? v.state : 'loading'}>
@@ -283,7 +297,7 @@ function Waiting({ kind }: { kind: MetricsKind }) {
 }
 
 /** The tab's state: as drawn in MetricsStates. */
-function States({ v, p, again, moments, narrow, start, end }: { v: MetricsView; p: Props; again: () => void; moments: ChartMoment[]; narrow: (s: number, e: number) => void; start: number; end: number }) {
+function States({ v, p, again, moments, narrow, start, end, app }: { v: MetricsView; p: Props; again: () => void; moments: ChartMoment[]; narrow: (s: number, e: number) => void; start: number; end: number; app: ReactNode }) {
   const thing = p.kind === 'claim' ? 'volume claim' : p.kind
   const sourceHref = adminHref('observability')
   switch (v.state) {
@@ -363,6 +377,7 @@ function States({ v, p, again, moments, narrow, start, end }: { v: MetricsView; 
           <OneChart key={c.key} c={c} v={v} p={p} again={again} moments={moments} narrow={narrow} start={start} end={end} />
         ))}
         {p.aside}
+        {app}
       </div>
     </>
   )

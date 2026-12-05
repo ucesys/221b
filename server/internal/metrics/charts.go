@@ -155,6 +155,20 @@ func answer(ch Chart, lines []lineResult) ChartAnswer {
 		if l.Main {
 			mainHas = true
 		}
+		if l.By == BySeries {
+			// Series of an application's gauge are not alike: the highest
+			// are kept, and the rest said.
+			if n := len(series); n > MaxLines {
+				sort.SliceStable(series, func(x, y int) bool { return last(series[x]) > last(series[y]) })
+				series = series[:MaxLines]
+				a.Cut = append(a.Cut, fmt.Sprintf("%d of %d series: the answer was cut to %d, the highest first", MaxLines, n, MaxLines))
+			}
+			names := seriesNames(series)
+			for i, s := range series {
+				a.Series = append(a.Series, ChartSeries{Line: l.Key, Role: l.Role, Name: names[i], Points: s.Points})
+			}
+			continue
+		}
 		if l.By != "" && len(series) > MaxLines {
 			a.Spread = len(series)
 			a.Series = append(a.Series, spread(l, series)...)
@@ -201,6 +215,14 @@ func stateOf(err error) (string, string) {
 		return ChartBusy, err.Error()
 	}
 	return ChartFailed, err.Error()
+}
+
+// last is a series' newest value.
+func last(s Series) float64 {
+	if len(s.Points) == 0 || math.IsNaN(s.Points[len(s.Points)-1].V) {
+		return math.Inf(-1)
+	}
+	return s.Points[len(s.Points)-1].V
 }
 
 // spread is the highest, the median and the lowest of many series at each

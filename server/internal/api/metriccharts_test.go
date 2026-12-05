@@ -40,7 +40,16 @@ func newPromRecorder(t *testing.T) *promRecorder {
 			p.qs = append(p.qs, q)
 			p.mu.Unlock()
 		}
+		for _, m := range r.URL.Query()["match[]"] {
+			p.mu.Lock()
+			p.qs = append(p.qs, "match "+m)
+			p.mu.Unlock()
+		}
 		switch r.URL.Path {
+		case "/api/v1/series":
+			io.WriteString(w, `{"status":"success","data":[{"__name__":"engine_tasks_running","namespace":"web","pod":"shop"},{"__name__":"container_cpu_usage_seconds_total","namespace":"web","pod":"shop"}]}`)
+		case "/api/v1/metadata":
+			io.WriteString(w, `{"status":"success","data":{"engine_tasks_running":[{"type":"gauge","help":"Tasks this executor is running now","unit":""}]}}`)
 		case "/api/v1/query_range":
 			io.WriteString(w, `{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"pod":"shop","container":"app","mountpoint":"/"},"values":[[1764856200,"1"],[1764856290,"2"]]}]}}`)
 		case "/api/v1/query":
@@ -352,4 +361,46 @@ func TestTheStoreAsTheScopingSeesIt(t *testing.T) {
 		t.Errorf("proxy: %+v", st)
 	}
 	var _ = promscope.Store{}
+}
+
+// What a pod publishes beyond the catalogue is listed with its help text
+// and charted when asked, narrowed to the viewer like every other query;
+// a metric of the catalogue or an unknown kind is refused.
+func TestAPodsApplicationMetrics(t *testing.T) {
+	srv, _, _, rec, _ := metricsSetup(t, "ops@corp.example", viewerOfWeb, "", "")
+	viewer := signIn(t, srv, "viewer@corp.example")
+	resp, body := send(t, viewer, http.MethodGet, srv.URL+"/api/v1/metrics/pods/web/shop/application", "")
+	var v appMetricsView
+	if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &v) != nil || v.State != MetricsReady || v.Application == nil {
+		t.Fatalf("%s %s", resp.Status, body)
+	}
+	if v.Application.Total != 1 || v.Application.Metrics[0].Name != "engine_tasks_running" || v.Application.Metrics[0].Help != "Tasks this executor is running now" || v.Application.Metrics[0].Type != "gauge" {
+		t.Errorf("the list: %+v", v.Application)
+	}
+	sent := rec.queries()
+	if len(sent) != 1 || !strings.Contains(sent[0], `__name__!~"apiserver_.*`) || !strings.Contains(sent[0], `namespace="web",pod="shop"`) {
+		t.Errorf("the series asked: %v", sent)
+	}
+	code, cv, body := askMetrics(t, viewer, srv.URL+"/api/v1/metrics/pods/web/shop/application/engine_tasks_running?type=gauge")
+	if code != http.StatusOK || cv.State != MetricsReady || len(cv.Charts) != 1 || cv.Charts[0].Key != "app:engine_tasks_running" || cv.Charts[0].State != metrics.ChartReady {
+		t.Fatalf("its chart: %d %s", code, body)
+	}
+	if sent := rec.queries(); len(sent) != 1 || sent[0] != `engine_tasks_running{namespace="web",pod="shop"}` {
+		t.Errorf("the chart asked: %v", sent)
+	}
+	for _, path := range []string{"application/node_cpu_seconds_total", "application/engine_tasks_running?type=heatmap", "application/job:rate5m"} {
+		if resp, body := send(t, viewer, http.MethodGet, srv.URL+"/api/v1/metrics/pods/web/shop/"+path, ""); resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s: %s %s", path, resp.Status, body)
+		}
+	}
+	if resp, body := send(t, viewer, http.MethodGet, srv.URL+"/api/v1/metrics/pods/kube-system/dns/application", ""); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("another namespace's pod: %s %s", resp.Status, body)
+	}
+	// A workload's, over its pods.
+	if resp, body := send(t, viewer, http.MethodGet, srv.URL+"/api/v1/metrics/workloads/statefulsets/web/shop/application", ""); resp.StatusCode != http.StatusOK || !strings.Contains(body, "engine_tasks_running") {
+		t.Errorf("a workload's: %s %s", resp.Status, body)
+	}
+	if sent := rec.queries(); len(sent) != 1 || !strings.Contains(sent[0], `pod=~"shop-[0-9]+"`) {
+		t.Errorf("a workload's series asked: %v", sent)
+	}
 }

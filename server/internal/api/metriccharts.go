@@ -15,6 +15,7 @@ import (
 
 	"github.com/ucesys/221b/server/internal/metrics"
 	"github.com/ucesys/221b/server/internal/platform"
+	"github.com/ucesys/221b/server/internal/promscope"
 )
 
 // --- The drawers' Metrics tabs (Phase 14, MX-09) ---
@@ -27,6 +28,8 @@ import (
 //	GET /api/v1[/clusters/{cluster}]/metrics/workloads/{kind}/{namespace}/{name}
 //	GET /api/v1[/clusters/{cluster}]/metrics/nodes/{name}
 //	GET /api/v1[/clusters/{cluster}]/metrics/claims/{namespace}/{name}
+//	GET …/metrics/pods/{namespace}/{name}/application[/{metric}]
+//	GET …/metrics/workloads/{kind}/{namespace}/{name}/application[/{metric}]
 //
 // with ?window=1h|6h|24h|7d (6h as built in), or ?start=&end= in RFC 3339
 // for a window narrowed on a chart, and for a pod ?by=container. It
@@ -41,6 +44,11 @@ func (s *Server) metricChartsRoutes() {
 	s.data("metrics/workloads/{kind}/{namespace}/{name}", "metrics-workload", s.workloadMetrics)
 	s.data("metrics/nodes/{name}", "metrics-node", s.nodeMetrics)
 	s.data("metrics/claims/{namespace}/{name}", "metrics-claim", s.claimMetrics)
+	// What a pod or a workload publishes beyond the catalogue.
+	s.data("metrics/pods/{namespace}/{name}/application", "metrics-pod-application", s.appMetrics)
+	s.data("metrics/pods/{namespace}/{name}/application/{metric}", "metrics-pod-application-chart", s.appChart)
+	s.data("metrics/workloads/{kind}/{namespace}/{name}/application", "metrics-workload-application", s.appMetrics)
+	s.data("metrics/workloads/{kind}/{namespace}/{name}/application/{metric}", "metrics-workload-application-chart", s.appChart)
 }
 
 // The states of a Metrics tab.
@@ -273,40 +281,51 @@ func (s *Server) metricWindow(r *http.Request, scrape time.Duration) (metrics.Wi
 	return metrics.WindowOf(now, span, scrape), name, nil
 }
 
-// answerMetrics answers a Metrics tab: its state, and its charts when the
-// source can be asked.
-func (s *Server) answerMetrics(w http.ResponseWriter, r *http.Request, t metrics.Target, started *time.Time) {
+// metricsAsk is a read of a cluster's metrics, prepared: the tab's view so
+// far, the window, the asker's Scoper and the client.
+type metricsAsk struct {
+	v      metricChartsView
+	win    metrics.Window
+	sc     metrics.Scoper
+	client *metrics.Client
+}
+
+func (a *metricsAsk) write(w http.ResponseWriter, r *http.Request) {
+	b, _ := json.Marshal(a.v)
+	writeJSON(w, r, b)
+}
+
+// askMetrics prepares a read for the target. Where the tab has a state
+// with no charts (metrics off, no source, unreachable) or the read is
+// refused, it answers itself and returns false.
+func (s *Server) askMetrics(w http.ResponseWriter, r *http.Request, t metrics.Target, started *time.Time) (*metricsAsk, bool) {
 	cluster := clusterID(r)
-	v := metricChartsView{Cluster: cluster, ClusterName: s.metricClusterName(cluster), Kind: t.Kind, Namespace: t.Namespace, Name: t.Name, Charts: []metrics.ChartAnswer{}, Started: started}
+	a := &metricsAsk{v: metricChartsView{Cluster: cluster, ClusterName: s.metricClusterName(cluster), Kind: t.Kind, Namespace: t.Namespace, Name: t.Name, Charts: []metrics.ChartAnswer{}, Started: started}}
 	m := s.opts.Metrics
-	v.InFlight = m.Limits().InFlight
-	v.MaySetSource = s.isSuperAdmin(r)
-	write := func() {
-		b, _ := json.Marshal(v)
-		writeJSON(w, r, b)
-	}
+	a.v.InFlight = m.Limits().InFlight
+	a.v.MaySetSource = s.isSuperAdmin(r)
 	if !m.Enabled() {
-		v.State, v.Message = MetricsOff, metrics.ErrDisabled.Error()
-		write()
-		return
+		a.v.State, a.v.Message = MetricsOff, metrics.ErrDisabled.Error()
+		a.write(w, r)
+		return nil, false
 	}
 	src, _, err := m.Effective(r.Context(), cluster)
 	if err != nil {
 		jsonError(w, http.StatusBadGateway, "the cluster's metrics source cannot be read: "+err.Error())
-		return
+		return nil, false
 	}
 	if src.Kind == metrics.KindNone || src.Kind == "" {
-		v.State, v.Message = MetricsNoSource, metrics.ErrNoSource.Error()
-		write()
-		return
+		a.v.State, a.v.Message = MetricsNoSource, metrics.ErrNoSource.Error()
+		a.write(w, r)
+		return nil, false
 	}
 	scrape := 30 * time.Second
-	v.Source = &metricChartsSource{Kind: src.Kind}
+	a.v.Source = &metricChartsSource{Kind: src.Kind}
 	if src.Stack != "" {
-		v.Source.StackName = platform.StackName(src.Stack)
+		a.v.Source.StackName = platform.StackName(src.Stack)
 	}
 	if src.Test != nil {
-		v.Source.ScrapeIntervalSeconds, v.Source.RetentionSeconds = src.Test.ScrapeIntervalSeconds, src.Test.RetentionSeconds
+		a.v.Source.ScrapeIntervalSeconds, a.v.Source.RetentionSeconds = src.Test.ScrapeIntervalSeconds, src.Test.RetentionSeconds
 		if src.Test.ScrapeIntervalSeconds > 0 {
 			scrape = time.Duration(src.Test.ScrapeIntervalSeconds) * time.Second
 		}
@@ -314,33 +333,137 @@ func (s *Server) answerMetrics(w http.ResponseWriter, r *http.Request, t metrics
 	win, span, err := s.metricWindow(r, scrape)
 	if err != nil {
 		jsonError(w, http.StatusBadRequest, err.Error())
+		return nil, false
+	}
+	a.win = win
+	a.v.Window = &metricChartsWindow{Start: win.Start, End: win.End, StepSeconds: int(win.Step / time.Second), RateSeconds: int(win.Rate / time.Second), Span: span}
+	// Who asks first: nothing leaves before the query is narrowed to them.
+	if a.sc, err = s.metricsScoper(r, cluster); err != nil {
+		if mr, ok := metricsRefusalOf(err); ok {
+			jsonError(w, mr.Status, mr.Message)
+			return nil, false
+		}
+		jsonError(w, http.StatusBadGateway, err.Error())
+		return nil, false
+	}
+	if a.client, _, err = m.Client(r.Context(), cluster, s.running(cluster).cfg); err != nil {
+		a.v.State, a.v.Message = MetricsUnreachable, err.Error()
+		a.write(w, r)
+		return nil, false
+	}
+	return a, true
+}
+
+// answerMetrics answers a Metrics tab: its state, and its charts from the
+// catalogue when the source can be asked.
+func (s *Server) answerMetrics(w http.ResponseWriter, r *http.Request, t metrics.Target, started *time.Time) {
+	s.answerCharts(w, r, t, started, func(win metrics.Window) ([]metrics.Chart, error) { return metrics.Catalogue(t, win) })
+}
+
+// answerCharts answers charts the build makes for the window.
+func (s *Server) answerCharts(w http.ResponseWriter, r *http.Request, t metrics.Target, started *time.Time, build func(metrics.Window) ([]metrics.Chart, error)) {
+	a, ok := s.askMetrics(w, r, t, started)
+	if !ok {
 		return
 	}
-	v.Window = &metricChartsWindow{Start: win.Start, End: win.End, StepSeconds: int(win.Step / time.Second), RateSeconds: int(win.Rate / time.Second), Span: span}
-	charts, err := metrics.Catalogue(t, win)
+	charts, err := build(a.win)
 	if err != nil {
 		jsonError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	// Who asks first: nothing leaves before the query is narrowed to them.
-	sc, err := s.metricsScoper(r, cluster)
-	if err != nil {
-		if mr, ok := metricsRefusalOf(err); ok {
-			jsonError(w, mr.Status, mr.Message)
-			return
+	a.v.Charts = metrics.Charts(r.Context(), a.client, a.sc, charts, a.win)
+	a.v.State, a.v.Message = tabState(a.v.Charts)
+	a.write(w, r)
+}
+
+// --- An application's own metrics: listed, and charted when asked ---
+
+// appMetricsView is a page of the metrics a pod or workload publishes
+// beyond the catalogue, in the tab's view.
+type appMetricsView struct {
+	metricChartsView
+	Application *metrics.AppMetrics `json:"application,omitempty"`
+}
+
+// appPageSize is how many are listed at once, with their help text.
+const appPageSize = 5
+
+// appTarget is the pod or workload a request for application metrics
+// names, for a person who may list it.
+func (s *Server) appTarget(w http.ResponseWriter, r *http.Request) (metrics.Target, bool) {
+	_, cl, ok := s.lookup(w, r)
+	if !ok {
+		return metrics.Target{}, false
+	}
+	ns, name, kind := r.PathValue("namespace"), r.PathValue("name"), r.PathValue("kind")
+	if kind == "" {
+		if !s.mayList(w, r, cl, "pods", ns) {
+			return metrics.Target{}, false
 		}
-		jsonError(w, http.StatusBadGateway, err.Error())
+		return metrics.Target{Kind: metrics.ChartPod, Namespace: ns, Name: name}, true
+	}
+	if !slices.Contains(workloadKinds, kind) {
+		jsonError(w, http.StatusNotFound, "no charts for "+strconv.Quote(kind)+": the workloads charted are "+joinList(workloadKinds))
+		return metrics.Target{}, false
+	}
+	if !s.mayList(w, r, cl, kind, ns) {
+		return metrics.Target{}, false
+	}
+	return metrics.Target{Kind: metrics.ChartWorkload, WorkloadKind: kind, Namespace: ns, Name: name, Pods: workloadPods(cl, kind, ns, name)}, true
+}
+
+// appMetrics lists a page of the application metrics: ?q= searches their
+// names, ?offset= pages.
+func (s *Server) appMetrics(w http.ResponseWriter, r *http.Request) {
+	t, ok := s.appTarget(w, r)
+	if !ok {
 		return
 	}
-	client, _, err := m.Client(r.Context(), cluster, s.running(cluster).cfg)
-	if err != nil {
+	a, ok := s.askMetrics(w, r, t, nil)
+	if !ok {
+		return
+	}
+	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+	v := appMetricsView{metricChartsView: a.v}
+	list, err := metrics.ListAppMetrics(r.Context(), a.client, a.sc, t, a.win, r.URL.Query().Get("q"), offset, appPageSize)
+	switch {
+	case err == nil:
+		v.State, v.Application = MetricsReady, &list
+	case errors.Is(err, metrics.ErrTarget):
+		jsonError(w, http.StatusBadRequest, err.Error())
+		return
+	case errors.Is(err, promscope.ErrRefused):
+		v.State, v.Message = MetricsRefused, err.Error()
+	default:
 		v.State, v.Message = MetricsUnreachable, err.Error()
-		write()
+	}
+	b, _ := json.Marshal(v)
+	writeJSON(w, r, b)
+}
+
+// appChartTypes are the kinds of metric a chart is drawn for.
+var appChartTypes = []string{"counter", "gauge", "histogram", "summary"}
+
+// appChart charts one application metric over the window; ?type= is the
+// kind the list said it is (gauge when not given).
+func (s *Server) appChart(w http.ResponseWriter, r *http.Request) {
+	t, ok := s.appTarget(w, r)
+	if !ok {
 		return
 	}
-	v.Charts = metrics.Charts(r.Context(), client, sc, charts, win)
-	v.State, v.Message = tabState(v.Charts)
-	write()
+	kind := r.URL.Query().Get("type")
+	if kind == "" {
+		kind = "gauge"
+	}
+	if !slices.Contains(appChartTypes, kind) {
+		jsonError(w, http.StatusBadRequest, "the type is counter, gauge, histogram or summary")
+		return
+	}
+	metric := r.PathValue("metric")
+	s.answerCharts(w, r, t, nil, func(win metrics.Window) ([]metrics.Chart, error) {
+		c, err := metrics.AppChart(t, win, metric, kind)
+		return []metrics.Chart{c}, err
+	})
 }
 
 // tabState sums a tab's charts up: refused or unreachable when every
