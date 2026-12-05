@@ -51,9 +51,14 @@ async function withNoProvider(page: Page) {
   await expect(page.getByTestId('sherlock')).toHaveCount(0)
   await expect(page.getByTestId('sherlock-fab')).toHaveCount(0)
   if (await page.getByTestId('sherlock-dock').count()) await expect(page.getByTestId('sherlock-dock')).toHaveAttribute('data-pane', 'watson')
+  // Anomalies is built (M2): its table, with no AI provider either.
+  await page.locator('[data-observability-tab=anomalies]').click()
+  await expect(page).toHaveURL(/#\/observability\/anomalies$/)
+  const anomalies = page.getByTestId('observability-anomalies')
+  await expect(anomalies.getByRole('heading', { level: 1 })).toHaveText('Anomalies')
+  await expect(anomalies).not.toContainText('Not built yet')
   // The tabs of later phases say what they will hold, with no rows.
   for (const [id, title] of [
-    ['anomalies', 'Anomalies'],
     ['timeline', 'Timeline'],
     ['signatures', 'Signatures'],
   ] as const) {

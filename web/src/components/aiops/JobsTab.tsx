@@ -234,7 +234,7 @@ export function JobsTab({ route, onToast }: { route: Route; onToast?: (msg: stri
       {open && view && (
         <Drawer
           label="Job"
-          kicker={job ? `${job.agentName ?? 'No agent'} · job` : 'Job'}
+          kicker={job ? `${job.agentName ?? 'No agent'}${job.badge ? ` · ${job.badge}` : ''} · job` : 'Job'}
           title={job?.label ?? open}
           facts={job ? <span data-testid="job-drawer-state">{stateLine(job)}</span> : undefined}
           footer={job && view.mayEdit ? <JobActions key={job.id} job={job} admin={view.admin} onSaved={saved} onToast={onToast} /> : undefined}
@@ -293,6 +293,13 @@ export function jobColumns(costs: boolean, names: Map<string, string>, order: Ma
               {j.agentName}
             </span>
           )}
+          {/* Lestrade, the watch, says it has no AI wherever its name appears (MX-21). */}
+          {j.badge && (
+            <span style={{ color: 'var(--fg2)' }} title={`${j.label} runs no agent and spends no AI budget`} data-testid="job-badge">
+              {' · '}
+              {j.badge}
+            </span>
+          )}
           <br />
           <span style={{ color: 'var(--fg2)', fontSize: 12 }}>
             {j.external ? `${j.setsSchedule ? 'Its bucket set' : 'Set'} in ${j.where ?? 'Administration'}${j.external.detail ? ` · ${j.external.detail}` : ''}` : `${j.agentName ? '' : 'No agent · '}${clustersText(j, names)}`}
@@ -318,7 +325,7 @@ export function jobColumns(costs: boolean, names: Map<string, string>, order: Ma
       ),
       export: (j) => [
         { head: 'Job', cell: j.label },
-        { head: 'Agent', cell: j.agentName ?? '' },
+        { head: 'Agent', cell: j.agentName ?? (j.badge ? `No agent · ${j.badge}` : '') },
         { head: 'Clusters', cell: j.external ? '' : clustersText(j, names) },
       ],
     },
@@ -845,7 +852,10 @@ function Definition({ job, draft, set, may }: { job: Job; draft: Draft; set: (p:
         <dt>Makes</dt>
         <dd data-testid="job-def-does">{job.does ?? '—'}</dd>
         <dt>Agent</dt>
-        <dd>{job.agentName ?? 'No agent'}</dd>
+        <dd>
+          {job.agentName ?? 'No agent'}
+          {job.badge ? ` · ${job.badge}` : ''}
+        </dd>
         {job.reads && (
           <>
             <dt>Reads</dt>

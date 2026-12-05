@@ -84,6 +84,7 @@ func (w *wiring) wireAPI() error {
 		Clusters:                w.manager,
 		AlertHistory:            w.alertHistoryAPI(), // the history of alerts (MX-35)
 		AlertHistoryDays:        w.alertHistoryDays,
+		Anomalies:               w.anomaliesAPI(), // Observability › Anomalies (Phase 14 M2)
 		Auth:                    w.authSvc,
 		Audit:                   w.auditLog,
 		Access:                  w.people,
