@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -138,7 +140,7 @@ var metricTools = []tool{
 			"namespace": "string|Only series of this namespace.",
 			"pod":       "string|Only series of this pod (give its namespace too).",
 			"workload":  "string|Only series of the pods of this workload, by the name its pods start with (a Deployment's, StatefulSet's or DaemonSet's name; give its namespace too).",
-			"node":      "string|Only series that name this node (the kubelet's, cAdvisor's and kube-state-metrics' carry it).",
+			"node":      "string|Only series of this node: those that name it (the kubelet's, cAdvisor's, kube-state-metrics') and node exporter's, by the node's address.",
 			"name":      "string|Only metrics whose name contains this, such as memory or fabric_connection.",
 		})},
 		label: func(in map[string]any) string {
@@ -147,7 +149,7 @@ var metricTools = []tool{
 		run: (*Toolbox).listMetrics,
 	},
 	{
-		def: sherlock.ToolDef{Name: "query_metrics", Description: "Runs a PromQL query on the cluster's metrics store (Prometheus) and answers with a summary of each series over the time window (its labels, first, last, lowest, highest with when, and mean) and at most 24 points of each, evenly spread, never the raw samples; with instant, the values at the window's end. Read counters as rates (rate(x[5m])), histograms as quantiles (histogram_quantile). At most 20 series are summed up: aggregate (sum by, topk) to keep it small. The query is narrowed to what the person asking may see; a query of what they may not see is refused, saying why.", InputSchema: metricsSchema([]string{"query"}, map[string]string{
+		def: sherlock.ToolDef{Name: "query_metrics", Description: "Runs a PromQL query on the cluster's metrics store (Prometheus) and answers with a summary of each series over the time window (its labels, first, last, lowest, highest with when, and mean) and its shape in at most 24 values evenly spread over its time (chart: from, every, values), never the raw samples; with instant, the values at the window's end. Read counters as rates (rate(x[5m])), histograms as quantiles (histogram_quantile). At most 20 series are summed up: aggregate (sum by, topk) to keep it small. The query is narrowed to what the person asking may see; a query of what they may not see is refused, saying why.", InputSchema: metricsSchema([]string{"query"}, map[string]string{
 			"query":   "string|The PromQL query, such as sum by (pod) (rate(container_cpu_usage_seconds_total{namespace=\"shop\"}[5m])).",
 			"instant": "boolean|Only the values at the window's end (default false: over the window).",
 		})},
@@ -368,14 +370,14 @@ func (tb *Toolbox) queryMetrics(ctx context.Context, in map[string]any) sherlock
 type seriesSummary struct {
 	Labels map[string]string `json:"labels"`
 	// With instant, the value at the moment; otherwise the window's.
-	Value   *pointJSON  `json:"value,omitempty"`
-	Points  int         `json:"points,omitempty"`
-	First   *pointJSON  `json:"first,omitempty"`
-	Last    *pointJSON  `json:"last,omitempty"`
-	Lowest  *pointJSON  `json:"lowest,omitempty"`
-	Highest *pointJSON  `json:"highest,omitempty"`
-	Mean    *float64    `json:"mean,omitempty"`
-	Chart   []pointJSON `json:"chart,omitempty"`
+	Value   *pointJSON `json:"value,omitempty"`
+	Points  int        `json:"points,omitempty"`
+	First   *pointJSON `json:"first,omitempty"`
+	Last    *pointJSON `json:"last,omitempty"`
+	Lowest  *pointJSON `json:"lowest,omitempty"`
+	Highest *pointJSON `json:"highest,omitempty"`
+	Mean    *float64   `json:"mean,omitempty"`
+	Chart   *chartJSON `json:"chart,omitempty"`
 	top     float64
 }
 
@@ -447,21 +449,48 @@ func finite(pts []metrics.Point) []metrics.Point {
 	return out
 }
 
-// spread picks at most n points evenly over a series, its first and last
-// among them.
-func spread(pts []metrics.Point, n int) []pointJSON {
-	if len(pts) <= n {
-		out := make([]pointJSON, len(pts))
-		for i, p := range pts {
-			out[i] = pointView(p)
-		}
-		return out
+// chartJSON is a series' shape: a value every so often from a moment,
+// null where the series has no point near it. It is a few hundred bytes
+// a series, where the points with their moments would be thousands.
+type chartJSON struct {
+	From   string     `json:"from"`
+	Every  string     `json:"every"`
+	Values []*float64 `json:"values"`
+}
+
+// spread is a series' shape in at most n values, at moments evenly spread
+// from its first point to its last: each the point nearest that moment,
+// within half the spacing.
+func spread(pts []metrics.Point, n int) *chartJSON {
+	n = min(n, len(pts))
+	if n == 0 {
+		return nil
 	}
-	out := make([]pointJSON, n)
+	from, to := pts[0].T, pts[len(pts)-1].T
+	every := time.Duration(0)
+	if n > 1 {
+		every = (to.Sub(from) / time.Duration(n-1)).Round(time.Second)
+	}
+	out := &chartJSON{From: from.UTC().Format(time.RFC3339), Every: durationText(every), Values: make([]*float64, n)}
+	j := 0
 	for i := range n {
-		out[i] = pointView(pts[i*(len(pts)-1)/(n-1)])
+		at := from.Add(time.Duration(i) * every)
+		for j+1 < len(pts) && absDuration(pts[j+1].T.Sub(at)) <= absDuration(pts[j].T.Sub(at)) {
+			j++
+		}
+		if every == 0 || absDuration(pts[j].T.Sub(at)) <= every/2 {
+			v := round(pts[j].V)
+			out.Values[i] = &v
+		}
 	}
 	return out
+}
+
+func absDuration(d time.Duration) time.Duration {
+	if d < 0 {
+		return -d
+	}
+	return d
 }
 
 // signedAddress is an address whose query carries a signature or a
@@ -487,8 +516,10 @@ func maskLabels(in map[string]string) map[string]string {
 	return out
 }
 
-// selectorOf is list_metrics' series selector, or why there is none.
-func selectorOf(in map[string]any, catalogue bool) (string, error) {
+// selectorsOf are list_metrics' series selectors, or why there are none:
+// one, and for a node with its address known a second for node exporter's
+// series, which carry the node's address in instance and not its name.
+func selectorsOf(in map[string]any, catalogue bool, nodeIP string) ([]string, error) {
 	var m []string
 	add := func(label, op, value string) { m = append(m, label+op+strconv.Quote(value)) }
 	ns, pod, wl, node, name := str(in, "namespace"), str(in, "pod"), str(in, "workload"), str(in, "node"), str(in, "name")
@@ -501,22 +532,40 @@ func selectorOf(in map[string]any, catalogue bool) (string, error) {
 	case wl != "":
 		add("pod", "=~", regexp.QuoteMeta(wl)+"-.+")
 	}
-	if node != "" {
-		add("node", "=", node)
-	}
 	if name != "" {
 		add(labels.MetricName, "=~", ".*"+regexp.QuoteMeta(name)+".*")
-	}
-	if len(m) == 0 {
-		return "", errors.New("name an object (namespace, pod, workload or node), part of a metric's name, or both")
-	}
-	if (pod != "" || wl != "") && ns == "" {
-		return "", errors.New("give the namespace of the pod or workload too")
 	}
 	if catalogue {
 		m = append(m, catalogueMatcher())
 	}
-	return "{" + strings.Join(m, ", ") + "}", nil
+	if (pod != "" || wl != "") && ns == "" {
+		return nil, errors.New("give the namespace of the pod or workload too")
+	}
+	if node == "" {
+		if len(m) == 0 || len(m) == 1 && catalogue {
+			return nil, errors.New("name an object (namespace, pod, workload or node), part of a metric's name, or both")
+		}
+		return []string{"{" + strings.Join(m, ", ") + "}"}, nil
+	}
+	out := []string{"{" + strings.Join(append(slices.Clone(m), `node=`+strconv.Quote(node)), ", ") + "}"}
+	if nodeIP != "" {
+		out = append(out, "{"+strings.Join(append(slices.Clone(m), `instance=~`+strconv.Quote(regexp.QuoteMeta(nodeIP)+":[0-9]+")), ", ")+"}")
+	}
+	return out, nil
+}
+
+// nodeIP is a node's internal address, as the person asking may read the
+// node; "" when they may not, or it has none.
+func (tb *Toolbox) nodeIP(ctx context.Context, node string) string {
+	code, b := tb.get(ctx, "nodes/"+pathEsc(node), nil)
+	if code != http.StatusOK {
+		return ""
+	}
+	var row struct {
+		InternalIP string `json:"internalIP"`
+	}
+	_ = json.Unmarshal(b, &row)
+	return row.InternalIP
 }
 
 // metricEntry is one metric of list_metrics' answer.
@@ -532,7 +581,11 @@ type metricEntry struct {
 // listMetrics is list_metrics.
 func (tb *Toolbox) listMetrics(ctx context.Context, in map[string]any) sherlock.ToolResult {
 	hide := tb.hideApps(ctx)
-	sel, err := selectorOf(in, hide)
+	ip := ""
+	if node := str(in, "node"); node != "" && tb.c.API != nil {
+		ip = tb.nodeIP(ctx, node)
+	}
+	sel, err := selectorsOf(in, hide, ip)
 	if err != nil {
 		return sherlock.ToolResult{Text: strings.ToUpper(err.Error()[:1]) + err.Error()[1:] + ".", Error: true}
 	}
@@ -544,7 +597,7 @@ func (tb *Toolbox) listMetrics(ctx context.Context, in map[string]any) sherlock.
 	if err != nil {
 		return sherlock.ToolResult{Text: err.Error() + ".", Error: true}
 	}
-	list, warn, err := m.Client.Series(ctx, m.Scoper, []string{sel}, w.Start, w.End)
+	list, warn, err := m.Client.Series(ctx, m.Scoper, sel, w.Start, w.End)
 	if err != nil {
 		return metricFailure(err)
 	}
@@ -576,7 +629,7 @@ func (tb *Toolbox) listMetrics(ctx context.Context, in map[string]any) sherlock.
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	out := map[string]any{"selector": sel, "window": w, "total": len(names)}
+	out := map[string]any{"selectors": sel, "window": w, "total": len(names)}
 	if len(warn) > 0 {
 		out["warnings"] = warn
 	}

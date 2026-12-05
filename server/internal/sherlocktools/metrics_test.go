@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -147,10 +149,10 @@ func TestAMetricToolReturnsOnlyThePersonsSeries(t *testing.T) {
 		t.Errorf("a selector with no name reaches another namespace: %s", text)
 	}
 	for q, why := range map[string]string{
-		`billing_invoices_total{namespace="billing"}`:               "you may not see the namespace billing",
-		`node_load1`:                                                 "only people who may list nodes read them",
-		`apiserver_request_total`:                                    "only people who may see every namespace read them",
-		`label_replace(up, "namespace", "analytics", "", "")`:        "may not write the label namespace",
+		`billing_invoices_total{namespace="billing"}`: "you may not see the namespace billing",
+		`node_load1`:              "only people who may list nodes read them",
+		`apiserver_request_total`: "only people who may see every namespace read them",
+		`label_replace(up, "namespace", "analytics", "", "")`:       "may not write the label namespace",
 		`sum(rate(fabric_connection_drops_total[5m])) + node_load1`: "only people who may list nodes read them",
 	} {
 		text, failed := call(t, viewer, "query_metrics", map[string]any{"query": q})
@@ -189,9 +191,21 @@ func TestAMetricToolAnswersForItsWindow(t *testing.T) {
 	if top.Labels["pod"] != "executor-3" || top.Highest == nil || top.Highest.Value != 1 || top.Highest.At != "2026-12-01T14:30:00Z" {
 		t.Errorf("the drop, first: %+v", top)
 	}
+	// Its shape: zero, the drop counted for twelve minutes, the restart, zero.
+	var shape []string
+	for _, v := range top.Chart.Values {
+		if v == nil {
+			shape = append(shape, "_")
+		} else {
+			shape = append(shape, strconv.FormatFloat(*v, 'f', -1, 64))
+		}
+	}
+	if got := strings.Join(shape, ""); got != "000000000000111110000000" {
+		t.Errorf("the drop's shape: %s", got)
+	}
 	for _, s := range a.Series {
-		if len(s.Chart) > chartPoints || s.Points < 100 {
-			t.Errorf("%s: %d points summed up, %d returned", s.Labels["pod"], s.Points, len(s.Chart))
+		if s.Chart == nil || len(s.Chart.Values) != chartPoints || s.Points < 100 || s.Chart.From != "2026-12-01T14:00:00Z" || s.Chart.Every != "2m37s" {
+			t.Errorf("%s: %d points summed up, shape %+v", s.Labels["pod"], s.Points, s.Chart)
 		}
 	}
 	// A window in the past: before the drop, every executor at zero.
@@ -240,11 +254,36 @@ func TestAMetricToolAnswersForItsWindow(t *testing.T) {
 	if got := metricNames(t, text); len(got) != 1 {
 		t.Errorf("a workload's, an hour back: %v", got)
 	}
+	// A node's: those that name it, and node exporter's by its address.
+	node := New(Console{
+		API: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/api/v1/clusters/c/nodes/w-01" {
+				http.NotFound(w, r)
+				return
+			}
+			_, _ = w.Write([]byte(`{"name":"w-01","internalIP":"192.0.2.11"}`))
+		}),
+		Metrics: tb.c.Metrics,
+	}, "c", auth.Session{}, false)
+	nodesBox := metricsBox(t, promscope.Grant{All: true}, false)
+	node.c.Metrics = nodesBox.c.Metrics
+	text, failed = call(t, node, "list_metrics", map[string]any{"node": "w-01", "window": "2h"})
+	if got := strings.Join(metricNames(t, text), ","); failed || got != "kube_pod_info,node_load1" {
+		t.Errorf("a node's metrics: %s (%s)", got, text)
+	}
+	node.c.API = http.NotFoundHandler()
+	text, _ = call(t, node, "list_metrics", map[string]any{"node": "w-01", "window": "2h"})
+	if got := strings.Join(metricNames(t, text), ","); got != "kube_pod_info" {
+		t.Errorf("a node whose address is not known: %s", got)
+	}
 	if text, failed := call(t, tb, "list_metrics", map[string]any{}); !failed || !strings.Contains(text, "Name an object") {
 		t.Errorf("nothing named: %s", text)
 	}
 	if text, failed := call(t, tb, "list_metrics", map[string]any{"pod": "executor-3"}); !failed || !strings.Contains(text, "namespace") {
 		t.Errorf("a pod with no namespace: %s", text)
+	}
+	if text, failed := call(t, metricsBox(t, promscope.Grant{All: true}, true), "list_metrics", map[string]any{}); !failed || !strings.Contains(text, "Name an object") {
+		t.Errorf("nothing named, with the option on: %s", text)
 	}
 }
 
@@ -301,7 +340,7 @@ func TestTheOptionHidesApplicationMetrics(t *testing.T) {
 	if got := strings.Join(metricNames(t, text), ","); failed || got != "kube_pod_container_status_restarts_total,kube_pod_info" {
 		t.Errorf("listed with the option on: %s (%s)", got, text)
 	}
-	if !strings.Contains(text, `__name__=~\"node_.*|kube_.*|kubelet_.*|container_.*|machine_.*\"`) {
+	if !strings.Contains(text, `__name__=~\"node_.*|kube_.*|kubelet_.*|container_.*|machine_.*\"`) || !strings.Contains(text, `"selectors"`) {
 		t.Errorf("the selector does not ask for the catalogue's alone: %s", text)
 	}
 	shown := metricsBox(t, promscope.Grant{All: true}, false)
@@ -325,9 +364,11 @@ func TestTheOptionHidesApplicationMetrics(t *testing.T) {
 func TestNoMetricQueryWithoutAStoreAndAScoper(t *testing.T) {
 	client := metricsStore(t)
 	for what, c := range map[string]Console{
-		"no metrics":   {},
-		"no source":    {Metrics: func(context.Context) (Metrics, error) { return Metrics{}, metrics.ErrNoSource }},
-		"refused":      {Metrics: func(context.Context) (Metrics, error) { return Metrics{}, errors.New("there is nobody to read the metrics as") }},
+		"no metrics": {},
+		"no source":  {Metrics: func(context.Context) (Metrics, error) { return Metrics{}, metrics.ErrNoSource }},
+		"refused": {Metrics: func(context.Context) (Metrics, error) {
+			return Metrics{}, errors.New("there is nobody to read the metrics as")
+		}},
 		"no scoper":    {Metrics: func(context.Context) (Metrics, error) { return Metrics{Client: client}, nil }},
 		"metrics off ": {Metrics: func(context.Context) (Metrics, error) { return Metrics{}, metrics.ErrDisabled }},
 	} {
