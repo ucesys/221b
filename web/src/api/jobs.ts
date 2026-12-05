@@ -338,6 +338,8 @@ export interface Job {
   superAdmin?: boolean
   /** No agent does it: it spends no budget and makes no findings. */
   noAI?: boolean
+  /** A word shown beside its name wherever it appears: "no AI" for Lestrade, the watch (Phase 14, MX-21). */
+  badge?: string
   whenText: string
   next?: string
   nextText?: string
@@ -365,6 +367,8 @@ export interface JobKind {
   label: string
   agent?: string
   agentName?: string
+  /** A word shown beside its name: "no AI" for Lestrade (MX-21). */
+  badge?: string
   does?: string
   events?: JobEvent[]
   schedulable: boolean

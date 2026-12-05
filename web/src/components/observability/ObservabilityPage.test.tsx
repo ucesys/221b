@@ -76,9 +76,8 @@ describe('the Observability area (MX-33)', () => {
     expect(asked.at(-1)).toEqual([])
   })
 
-  it('says on Anomalies, Timeline and Signatures what they will hold, with no rows and no AI provider needed', () => {
+  it('says on Timeline and Signatures what they will hold, with no rows and no AI provider needed', () => {
     for (const [tab, title] of [
-      ['anomalies', 'Anomalies'],
       ['timeline', 'Timeline'],
       ['signatures', 'Signatures'],
     ] as const) {

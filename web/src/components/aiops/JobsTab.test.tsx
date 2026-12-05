@@ -637,3 +637,51 @@ describe('AIOps › Jobs › Schedule: each job’s agent’s model and effort',
     ])
   })
 })
+
+// --- Lestrade, the watch (Phase 14 M2, MX-21): "no AI" wherever its name appears ---
+describe('AIOps › Jobs: Lestrade says no AI', () => {
+  const lestrade: api.Job = {
+    ...audit,
+    id: 'lestrade',
+    kind: 'lestrade',
+    when: { schedule: { kind: 'daily', at: '00:05', timeZone: 'UTC' } },
+    budget: {},
+    label: 'Lestrade',
+    agent: undefined,
+    agentName: undefined,
+    builtinTask: undefined,
+    noAI: true,
+    badge: 'no AI',
+    last: undefined,
+    spentToday: 0,
+  }
+  beforeAll(() => {
+    Element.prototype.scrollTo = () => {}
+  })
+  beforeEach(() => {
+    vi.mocked(api.describeJobSchedule).mockResolvedValue({ description: 'Every day at 00:05, UTC', next: [] })
+    vi.mocked(api.fetchJobRuns).mockResolvedValue({ runs: [], total: 0 })
+  })
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+  })
+
+  it('shows the badge beside its name in the list and in its drawer, and no agent', async () => {
+    vi.mocked(api.fetchJobs).mockResolvedValue({ ...view(), jobs: [lestrade, audit] })
+    render(<JobsTab route={route()} />)
+    const rows = await screen.findAllByTestId('job-row')
+    const row = rows.find((r) => r.textContent?.includes('Lestrade'))!
+    expect(`${within(row).getByRole('link', { name: 'Lestrade' }).textContent}${within(row).getByTestId('job-badge').textContent}`).toBe('Lestrade · no AI')
+    expect(within(row).queryByTestId('job-agent')).toBeNull()
+    expect(row.textContent).toContain('No agent · ')
+    // Another job has no badge.
+    const other = rows.find((r) => r.textContent?.includes('Nightly audit'))!
+    expect(within(other).queryByTestId('job-badge')).toBeNull()
+    cleanup()
+    render(<JobsTab route={route('lestrade')} />)
+    const panel = await screen.findByTestId('job-panel')
+    expect(document.body.textContent).toContain('No agent · no AI · job')
+    expect(within(panel).getByTestId('job-definition').textContent).toContain('No agent · no AI')
+  })
+})

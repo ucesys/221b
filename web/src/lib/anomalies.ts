@@ -1,0 +1,271 @@
+// Observability › Anomalies (Phase 14 M2, MX-22, MX-23, MX-25): what the
+// watch, Lestrade, raised, read from GET /api/v1/observability/anomalies,
+// and one early warning from GET /api/v1/observability/early-warnings/{id}.
+// The server filters the rows by the person's access; the toggles of the
+// page (Needs attention, All, recorded during a change, the type, the
+// namespace and the search) are applied here, so that each is instant.
+// In M2 Lestrade raises early warnings only; metric anomalies and trends
+// are M3's.
+
+import { call } from '../api/call'
+import { fmtClock, fmtMinutes, minutesSince } from './format'
+
+/** What a row is: an early warning that was raised, or a firing recorded during a planned change, which raises nothing. */
+export type AnomalyType = 'early-warning' | 'recorded-during-change'
+
+/** Where a warning stands: waiting for its outcome (active), ended by the outcome, its hold time or an acknowledgment, or recorded during a change. */
+export type AnomalyState = 'waiting' | 'outcome' | 'held' | 'acknowledged' | 'recorded'
+
+/** A firing's result, once its outcome was seen or its time to it passed. */
+export type FiringResult = '' | 'followed' | 'prevented' | 'not-followed' | 'during-change'
+
+/** An object a warning fired on. */
+export interface AnomalyObject {
+  kind: string
+  namespace?: string
+  name: string
+  node?: string
+  /** The one value a firing keeps: the increase, or the new series' value. */
+  value: number
+  firstAt: string
+  result?: FiringResult
+  outcome?: { kind: string; at: string }
+}
+
+/** One row of the table: an early warning, all its objects. */
+export interface Anomaly {
+  earlyWarningId: string
+  type: AnomalyType
+  cluster: string
+  signatureId: string
+  check: string
+  title: string
+  metric: string
+  /** What happened, with no time of day ("executor-3: fabric_connection_drops_total rose by 3"): the page adds it, in the browser's time (sentenceAt). */
+  sentence: string
+  basis: string
+  severity: 'error' | 'warning'
+  objects: AnomalyObject[]
+  workload?: { kind: string; namespace?: string; name: string }
+  began: string
+  holdsUntil: string
+  outcomeDueAt: string
+  ended?: string
+  state: AnomalyState
+  /** Raised and still active. */
+  needsAttention: boolean
+  change?: { kind: string; words: string; ref?: string }
+  /** The channels told; none: told to nobody. */
+  told: { channel: string; name?: string; at: string; error?: string }[]
+  case?: { id: string; number: number }
+}
+
+/** The answer of the anomalies' API. */
+export interface AnomaliesAnswer {
+  asOf?: string
+  at: string
+  keptDays?: number
+  clusters: { id: string; name?: string; error?: string }[]
+  anomalies: Anomaly[]
+}
+
+/** One early warning with what is known of its signature. */
+export interface EarlyWarningDetail extends Anomaly {
+  predicts: string
+  /** The outcome kinds watched: restarted, oom-killed, not-ready, gone, node-not-ready, query. */
+  outcomes: string[]
+  withinSeconds: number
+  likelihood?: number
+  leadTime?: string
+  score: { followed: number; prevented: number; notFollowed: number; duringChange: number; estimate?: number }
+  checks: string[]
+  knownIssue?: string
+  raisedBy: string
+  mayAck: boolean
+  acknowledged?: { by?: string; at: string }
+}
+
+/** How often the table is read again while shown, as Alerts is. */
+export const ANOMALIES_EVERY_MS = 15_000
+
+/** The address of the rows of these clusters, now or as of a moment; every row, the toggles are the page's. */
+export function anomaliesPath(clusters: string[], asOf?: string): string {
+  const q = new URLSearchParams()
+  for (const c of clusters) q.append('cluster', c)
+  if (asOf) q.set('asOf', asOf)
+  q.set('all', '1')
+  q.set('duringChange', '1')
+  return '/api/v1/observability/anomalies?' + q.toString()
+}
+
+/** Reads the rows of these clusters, as the person may see them. */
+export function readAnomalies(clusters: string[], asOf?: string): Promise<AnomaliesAnswer> {
+  return call<AnomaliesAnswer>(anomaliesPath(clusters, asOf), {}, true)
+}
+
+const warningPath = (id: string) => '/api/v1/observability/early-warnings/' + encodeURIComponent(id)
+
+/** Reads one early warning. */
+export function readEarlyWarning(id: string): Promise<EarlyWarningDetail> {
+  return call<EarlyWarningDetail>(warningPath(id), {}, true)
+}
+
+/** Acknowledges an early warning: it ends at once, for everyone. */
+export function ackEarlyWarning(id: string): Promise<EarlyWarningDetail> {
+  return call<EarlyWarningDetail>(warningPath(id) + '/ack', { method: 'POST', body: '{}' })
+}
+
+/** What the page's toggles ask for. */
+export interface AnomalyFilter {
+  /** All, not only what needs someone. */
+  all: boolean
+  /** With All: the firings recorded during a planned change too. */
+  duringChange: boolean
+  /** '' for any type. */
+  type: '' | AnomalyType
+  /** '' for any namespace. */
+  namespace: string
+  /** '' for every cluster. */
+  cluster: string
+}
+
+/** Whether a row passes the toggles, the search aside. */
+export function passes(a: Anomaly, f: AnomalyFilter): boolean {
+  if (f.cluster && a.cluster !== f.cluster) return false
+  if (!f.all && !a.needsAttention) return false
+  if (f.all && !f.duringChange && a.type === 'recorded-during-change') return false
+  if (f.type && a.type !== f.type) return false
+  if (f.namespace && !namespacesOf(a).includes(f.namespace)) return false
+  return true
+}
+
+/** The counts on the segmented control: what needs someone, and all (recorded ones as the box says). */
+export function countsOf(list: Anomaly[], f: AnomalyFilter): { needs: number; all: number } {
+  const needs = list.filter((a) => passes(a, { ...f, all: false })).length
+  const all = list.filter((a) => passes(a, { ...f, all: true })).length
+  return { needs, all }
+}
+
+/** The namespaces a row's objects are in. */
+export function namespacesOf(a: Anomaly): string[] {
+  const out = new Set<string>()
+  for (const o of a.objects) if (o.namespace) out.add(o.namespace)
+  if (a.workload?.namespace) out.add(a.workload.namespace)
+  return [...out]
+}
+
+/** Every namespace of the rows, sorted: the Namespace filter's choices. */
+export function namespaceChoices(list: Anomaly[]): string[] {
+  return [...new Set(list.flatMap(namespacesOf))].sort()
+}
+
+/** What the search matches a row by, lower case. */
+export function searchText(a: Anomaly, clusterName = ''): string {
+  return [a.sentence, a.check, a.title, a.metric, clusterName, a.workload?.name ?? '', ...a.objects.flatMap((o) => [o.namespace ?? '', o.name, o.node ?? ''])].join(' ').toLowerCase()
+}
+
+/** The row's type as the Type column says it, with its tone. */
+export function typeLabel(a: Anomaly): { label: string; tone: string } {
+  if (a.type === 'recorded-during-change') return { label: 'Recorded during a change', tone: 'mut' }
+  return { label: 'Early warning', tone: a.severity === 'error' ? 'err' : 'warn' }
+}
+
+/** Whole minutes left before a time, never below 0. */
+export function minutesLeft(until: string, now: number): number {
+  return Math.max(0, Math.ceil((Date.parse(until) - now) / 60_000))
+}
+
+/** Who was told, in words: "told #ops-early-warnings", "told nobody: …". */
+export function toldText(a: Pick<Anomaly, 'told'>): string {
+  if (a.told.length === 0) return 'told nobody: no channel is switched on for early warnings'
+  const ok = a.told.filter((t) => !t.error).map((t) => t.name || t.channel)
+  const failed = a.told.filter((t) => t.error).map((t) => t.name || t.channel)
+  const parts: string[] = []
+  if (ok.length) parts.push('told ' + ok.join(', '))
+  if (failed.length) parts.push('not told ' + failed.join(', '))
+  return parts.join(' · ')
+}
+
+/** The State column: a pill, and the line under it. */
+export function stateWords(a: Anomaly): { label: string; tone: string; detail: string } {
+  switch (a.state) {
+    case 'waiting':
+      return { label: 'Waiting for the outcome', tone: 'info', detail: `holds until ${fmtClock(a.holdsUntil)} · ${toldText(a)}` }
+    case 'outcome':
+      return { label: 'Outcome seen', tone: 'err', detail: a.ended ? `at ${fmtClock(a.ended)}` : '' }
+    case 'held':
+      return { label: 'Ended: hold time passed', tone: 'mut', detail: a.ended ? `at ${fmtClock(a.ended)}, with no further firing and no outcome` : '' }
+    case 'acknowledged':
+      return { label: 'Acknowledged', tone: 'mut', detail: a.ended ? `at ${fmtClock(a.ended)}` : '' }
+    case 'recorded':
+      return { label: 'Counts for nothing in the score', tone: 'mut', detail: a.change ? a.change.words + ' · raised nothing' : 'raised nothing' }
+  }
+}
+
+/** The sentence with its time of day, in the browser's time: the server's sentence carries none. */
+export function sentenceAt(a: Pick<Anomaly, 'sentence' | 'began'>): string {
+  return `${a.sentence} at ${fmtClock(a.began)}`
+}
+
+/** How long since it began: "7m", "2h 59m". */
+export function sinceText(a: Anomaly, now: number): string {
+  return fmtMinutes(minutesSince(a.began, now))
+}
+
+/** The object column: "analytics / engine-executor-3" and "Pod · node w-07", or a group's count. */
+export function objectText(a: Anomaly): { name: string; kind: string } {
+  if (a.objects.length === 1) {
+    const o = a.objects[0]!
+    return { name: o.namespace ? `${o.namespace} / ${o.name}` : o.name, kind: o.node && o.kind !== 'Node' ? `${o.kind} · node ${o.node}` : o.kind }
+  }
+  const nodes = [...new Set(a.objects.map((o) => o.node).filter((n): n is string => !!n))]
+  const w = a.workload
+  const name = w ? (w.namespace ? `${w.namespace} / ${w.name}` : w.name) : `${a.objects.length} objects`
+  const kind = `${w ? w.kind + ' · ' : ''}${a.objects.length} objects${nodes.length ? ` on ${nodes.length === 1 ? 'node' : 'nodes'} ${nodes.slice(0, 3).join(', ')}${nodes.length > 3 ? '…' : ''}` : ''}`
+  return { name, kind }
+}
+
+/** The outcomes watched, in words: "restarted or gone". */
+export function outcomesText(kinds: string[]): string {
+  const words: Record<string, string> = { restarted: 'restarted', 'oom-killed': 'killed for memory', 'not-ready': 'not ready', gone: 'gone', 'node-not-ready': 'its node not ready', query: 'its own query matched' }
+  const list = kinds.map((k) => words[k] ?? k)
+  if (list.length <= 1) return list.join('')
+  return list.slice(0, -1).join(', ') + ' or ' + list[list.length - 1]
+}
+
+/** A duration in seconds as words: "20 minutes", "1 hour 30 minutes". */
+export function withinText(seconds: number): string {
+  if (seconds <= 0) return ''
+  const m = Math.round(seconds / 60)
+  if (m < 60) return m === 1 ? '1 minute' : `${m} minutes`
+  const h = Math.floor(m / 60)
+  const rest = m % 60
+  return `${h === 1 ? '1 hour' : `${h} hours`}${rest ? ` ${rest} ${rest === 1 ? 'minute' : 'minutes'}` : ''}`
+}
+
+/** The score line: "Stated 80% · followed 4, did not follow 1, prevented 2 · estimate 80%". */
+export function scoreText(d: Pick<EarlyWarningDetail, 'likelihood' | 'score'>): string {
+  const s = d.score
+  const parts: string[] = []
+  parts.push(d.likelihood === undefined ? 'No figure stated' : `Stated ${d.likelihood}%`)
+  parts.push(`followed ${s.followed}, did not follow ${s.notFollowed}, prevented ${s.prevented}`)
+  if (s.duringChange) parts.push(`${s.duringChange} during a change, counted neither way`)
+  parts.push(s.estimate === undefined ? 'no estimate yet' : `estimate ${Math.round(s.estimate)}%`)
+  return parts.join(' · ')
+}
+
+/** A firing's result, in words. */
+export function resultText(o: AnomalyObject): string {
+  switch (o.result) {
+    case 'followed':
+      return o.outcome ? `Followed: ${outcomesText([o.outcome.kind])} at ${fmtClock(o.outcome.at)}` : 'Followed'
+    case 'prevented':
+      return 'Prevented: someone acted on it in time'
+    case 'not-followed':
+      return 'Did not follow'
+    case 'during-change':
+      return 'During a change: counts neither way'
+    default:
+      return 'Waiting for the outcome'
+  }
+}
