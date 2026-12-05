@@ -17,7 +17,7 @@ export interface Pager {
 }
 
 /** The views whose address withParams rewrites; a table elsewhere keeps its page to itself. */
-const ADDRESS_VIEWS = new Set<View>(['tabs', 'admin', 'aiops', 'home'])
+const ADDRESS_VIEWS = new Set<View>(['tabs', 'admin', 'aiops', 'observability', 'home'])
 
 /** Address keys that open something over the table rather than filter it: changing them keeps the page. */
 const NOT_FILTERS = new Set(['open', 'peek', 'ask'])

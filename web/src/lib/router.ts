@@ -12,6 +12,10 @@ import { dict } from './dict'
 export type Tab = 'nodes' | 'fleets' | 'scripts' | 'run-history' | 'variables' | 'namespaces' | 'pods' | 'helm' | 'alerts' | 'services' | 'networks' | 'storage' | 'access' | 'policies'
 
 export const TABS: { id: Tab; label: string; tip: string }[] = [
+  // MX-34: Alerts moved to Observability, across clusters. It stays a tab
+  // id here for the addresses of before (#/alerts, #/c/<id>/alerts), which
+  // open it there, and for Sherlock's view_open, whose tabs are fixed with
+  // the server (testdata/ui_tabs.json); the Kubernetes bar leaves it out.
   {
     id: 'alerts',
     label: 'Alerts',
@@ -86,8 +90,17 @@ export const TABS: { id: Tab; label: string; tip: string }[] = [
   },
 ]
 
-/** The top bar's areas: Kubernetes, Automation for a SuperAdmin (AU-01), and AIOps for whoever has something in it (CS-01). */
-export type Area = 'kubernetes' | 'automation' | 'aiops'
+/**
+ * The top bar's areas, in their order: Kubernetes, Automation for a
+ * SuperAdmin (AU-01), Observability for everyone (MX-33), and AIOps for
+ * whoever has something in it (CS-01).
+ */
+export type Area = 'kubernetes' | 'automation' | 'observability' | 'aiops'
+
+/** The tabs the Kubernetes area leaves out of its bar: Alerts, which is Observability's (MX-34). */
+export function isMovedTab(tab: Tab | null): boolean {
+  return tab === 'alerts'
+}
 
 /** Whether a tab is Automation's alone; Nodes is in both areas. */
 export function isAutomationTab(tab: Tab | null): boolean {
@@ -98,10 +111,10 @@ export function isAutomationTab(tab: Tab | null): boolean {
 export const LOCAL = 'local'
 
 /** The page: every cluster at a glance (the landing page), a cluster's tabs, its own page (its connection, P3-07), the Administration area (RB-41), or Sherlock in a window of its own (P5-08). */
-export type View = 'home' | 'tabs' | 'cluster' | 'sherlock' | 'watson' | 'assistants' | 'admin' | 'aiops'
+export type View = 'home' | 'tabs' | 'cluster' | 'sherlock' | 'watson' | 'assistants' | 'admin' | 'aiops' | 'observability'
 
-/** The first tab, where a cluster opens. */
-export const FIRST_TAB: Tab = 'alerts'
+/** The first tab, where a cluster opens: Nodes, since Alerts moved to Observability (MX-34). */
+export const FIRST_TAB: Tab = 'nodes'
 
 /** The home page: every cluster at a glance. */
 export const HOME = '#/'
@@ -163,6 +176,33 @@ export function parseHash(hash: string): Route {
   // Roles and Permissions describe a cluster, so they take the cluster prefix; the rest belong to the console.
   // The addresses of before lead to the same pages (adminPath).
   // Sessions and Audit log moved under Logs: their old links land there.
+  // --- Observability (Phase 14, MX-33) ---
+  // #/observability/<tab>/…, in the cluster open now so the dock stays on it.
+  if (first === 'observability') {
+    const tab = OBSERVABILITY_TABS.some((t) => t.id === segs[1]) ? (segs[1] as ObservabilityTab) : 'alerts'
+    return { cluster, view: 'observability', tab: FIRST_TAB, path: [tab, ...(tab === segs[1] ? segs.slice(2) : [])], params: new URLSearchParams(query) }
+  }
+  // The Alerts tab moved from the Kubernetes area (MX-34): #/alerts and
+  // #/c/<id>/alerts open it with that cluster chosen, the filters kept.
+  if (first === 'alerts') {
+    const params = new URLSearchParams(query)
+    params.set('cluster', cluster)
+    return { cluster, view: 'observability', tab: FIRST_TAB, path: ['alerts'], params }
+  }
+  // Administration › Logs moved to Observability › Activity (MX-37), with
+  // its Sessions and Audit log (and their addresses before Logs). Logs
+  // opened on the sessions of the cluster its address was in: they open
+  // with that cluster chosen. The audit log is the console's.
+  if (first === 'admin') {
+    const moved = adminPath(segs.slice(1))
+    if (moved[0] === 'logs') {
+      const audit = moved[1] === 'audit'
+      const params = new URLSearchParams(query)
+      if (!audit) params.set('cluster', cluster)
+      return { cluster, view: 'observability', tab: FIRST_TAB, path: ['activity', audit ? 'audit' : 'sessions'], params }
+    }
+  }
+  // --- end Observability ---
   // --- Cases (Phase 12, CS-01) ---
   // Administration › Approvals moved to AIOps › Inbox (CS-06): its old
   // link opens the Inbox on approvals.
@@ -361,12 +401,13 @@ export function clusterHref(cluster: string, tab: Tab, path: string[] = [], para
 /**
  * The tabs of the Administration area, in order (RB-41; CU-18, 0.12.1):
  * Auth (Roles, Permissions, Users, Run profiles), AI (the agents' pages and AIOps'),
- * Credentials, Settings, Logs, Toolbox and Backup. Approvals moved to
- * AIOps › Inbox (CS-06).
+ * Credentials, Settings, Observability, Toolbox and Backup. Approvals moved to
+ * AIOps › Inbox (CS-06); Logs moved to Observability › Activity, and
+ * Observability, where the metrics sources are defined, took its place (MX-36, MX-37).
  */
-export type AdminPage = 'auth' | 'ai' | 'credentials' | 'settings' | 'logs' | 'toolbox' | 'backup'
+export type AdminPage = 'auth' | 'ai' | 'credentials' | 'settings' | 'observability' | 'toolbox' | 'backup'
 
-export const ADMIN_PAGES: AdminPage[] = ['auth', 'ai', 'credentials', 'settings', 'logs', 'toolbox', 'backup']
+export const ADMIN_PAGES: AdminPage[] = ['auth', 'ai', 'credentials', 'settings', 'observability', 'toolbox', 'backup']
 
 /** Administration › Auth's pages, in order. */
 export type AuthPage = 'roles' | 'permissions' | 'users' | 'run-profiles'
@@ -389,7 +430,7 @@ export const SETTINGS_PAGES: SettingsPage[] = ['start', 'general', 'watson', 're
  * tabs of their own, now Auth's; Settings' AI and AIOps pages are AI's,
  * and Credentials a tab; Sherlock's page is Agents, Email is General's
  * section and Applications is Repositories; Sessions and Audit log are
- * under Logs.
+ * under Logs, which parseHash opens in Observability › Activity (MX-37).
  */
 export function adminPath(segs: string[]): string[] {
   const [first = '', second, ...rest] = segs
@@ -433,6 +474,34 @@ export function aiopsHref(tab: AIOpsTab = 'inbox', path: string[] = [], params: 
 }
 
 // --- end Cases ---
+
+// --- Observability (Phase 14, MX-33) ---
+
+/** The tabs of the Observability area, in order (MX-33). Activity is a SuperAdmin's. */
+export type ObservabilityTab = 'alerts' | 'anomalies' | 'timeline' | 'signatures' | 'activity'
+
+export const OBSERVABILITY_TABS: { id: ObservabilityTab; label: string; tip: string }[] = [
+  { id: 'alerts', label: 'Alerts', tip: 'Kubernetes’ own alerts: pods, nodes and volume claims, across clusters' },
+  { id: 'anomalies', label: 'Anomalies', tip: 'Everything that comes from metrics: early warnings, anomalies and trends, for nodes, workloads and applications' },
+  { id: 'timeline', label: 'Timeline', tip: 'Alerts, anomalies, deployments and changes to the environment, in the order they happened' },
+  { id: 'signatures', label: 'Signatures', tip: 'Early-warning rules: what a metric does, what it predicts, and how often it has been right' },
+  { id: 'activity', label: 'Activity', tip: 'SuperAdmin only: who did what, the audit log and the Toolbox’s sessions' },
+]
+
+/** A page of the Observability area: "#/observability/alerts?cluster=dev", in the cluster open now so the dock stays on it. */
+export function observabilityHref(tab: ObservabilityTab = 'alerts', path: string[] = [], params: Record<string, string | string[] | undefined> = {}, cluster: string = current.cluster): string {
+  return prefix(cluster) + ['observability', tab, ...path.map(encodeURIComponent)].join('/') + query(params)
+}
+
+/**
+ * Observability › Alerts with one cluster chosen (MX-34): where a cluster's
+ * banners, its home card and a case's alert lead, the search filled in when given.
+ */
+export function alertsHref(cluster: string = current.cluster, params: Record<string, string | undefined> = {}): string {
+  return observabilityHref('alerts', [], { ...params, cluster })
+}
+
+// --- end Observability ---
 
 /** A tab of the Administration area: "#/admin/auth/roles/admin", or "#/c/dev/admin/auth/permissions" for another cluster. */
 export function adminHref(page: AdminPage, path: string[] = [], cluster: string = LOCAL, params: Record<string, string | undefined> = {}): string {
@@ -584,7 +653,7 @@ export function withParams(route: Route, changes: Record<string, string | string
   for (const [k, v] of route.params.entries()) merged[k] = v
   Object.assign(merged, changes)
   if (route.view === 'home') return HOME + query(merged)
-  if (route.view === 'admin' || route.view === 'aiops') return prefix(route.cluster) + [route.view, ...route.path.map(encodeURIComponent)].join('/') + query(merged)
+  if (route.view === 'admin' || route.view === 'aiops' || route.view === 'observability') return prefix(route.cluster) + [route.view, ...route.path.map(encodeURIComponent)].join('/') + query(merged)
   return clusterHref(route.cluster, route.tab, route.path, merged)
 }
 

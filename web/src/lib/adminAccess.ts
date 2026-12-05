@@ -6,7 +6,7 @@ import type { Me } from '../api/types'
 import { ADMIN_PAGES, AUTH_PAGES, type AdminPage, type AuthPage } from './router'
 
 /** The tabs for SuperAdmins alone: all but Auth (CU-18). */
-export const SUPER_ONLY: ReadonlySet<AdminPage> = new Set<AdminPage>(['ai', 'credentials', 'settings', 'logs', 'toolbox', 'backup'])
+export const SUPER_ONLY: ReadonlySet<AdminPage> = new Set<AdminPage>(['ai', 'credentials', 'settings', 'observability', 'toolbox', 'backup'])
 
 /** Whether this person is a SuperAdmin; with sign-in off nobody is. */
 export function isSuperAdmin(me: Me | null): boolean {

@@ -76,6 +76,16 @@ export function GearIcon() {
   )
 }
 
+/** A checklist: the top bar's link to Getting started while it is not complete (MX-40). */
+export function ChecklistIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M2 4.2l1.3 1.3L5.6 3M2 9.2l1.3 1.3L5.6 8M8.5 4.5H14M8.5 9.5H14M8.5 13H14" />
+      <circle cx="3.7" cy="13" r="1.1" />
+    </svg>
+  )
+}
+
 /** The top bar's alerts bell (Phase 12, wave 5). */
 export function BellIcon() {
   return (

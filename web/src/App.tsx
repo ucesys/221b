@@ -9,7 +9,8 @@ import { NetworksTab } from './components/NetworksTab'
 import { PeekPane } from './components/PeekPane'
 import { PoliciesTab } from './components/PoliciesTab'
 import { StorageTab } from './components/StorageTab'
-import { AlertsTab } from './components/AlertsTab'
+// --- Observability (Phase 14, MX-33) ---
+import { ObservabilityPage } from './components/observability/ObservabilityPage'
 import { Banners } from './components/Banners'
 import { DatabaseBanner } from './components/DatabaseBanner'
 import { ClusterEditor } from './components/ClusterEditor'
@@ -34,7 +35,7 @@ import { casesAccess, useIssueMe, useIssueMeSettled } from './lib/cases'
 import { usePref } from './lib/prefs'
 import { accessBadge } from './lib/rbac'
 import { findings as policyFindings, flagOf as policyFlag, modelOf as policyModel } from './lib/policies'
-import { apiPath, clusterHref, clusterPageHref, currentRoute, FIRST_TAB, HOME, href, LOCAL, navigate, TABS, isAutomationTab, useRoute, withParams, aiHref, AIOPS_TABS, type Area } from './lib/router'
+import { alertsHref, apiPath, clusterHref, clusterPageHref, currentRoute, FIRST_TAB, HOME, LOCAL, navigate, OBSERVABILITY_TABS, TABS, isAutomationTab, useRoute, withParams, aiHref, AIOPS_TABS, type Area } from './lib/router'
 import { askSherlock, useSherlock } from './api/sherlock'
 import { askedText, sendToWatson, useWatson, WatsonError, watsonShows, type Send, type WatsonItem } from './api/watson'
 import { canPopOut, clusterTroubleshootQuestion, focusPopup, onPop, opensHere, popOut, post, reviewQuestion, usePopped, WINDOW_VIEWS, type Pane } from './lib/sherlock'
@@ -191,17 +192,40 @@ function Shell() {
   const editOrig = editing ? clusters.find((c) => c.id === editing) : undefined
   // A cluster whose connection could not even start has no data: its page
   // says why. One that is not there at all gets the same page's notice.
-  const view = route.view === 'home' ? 'home' : route.view === 'admin' ? 'admin' : route.view === 'aiops' ? 'aiops' : route.view === 'cluster' || (clustersLoaded && (!summary || summary.state === 'failed')) ? 'cluster' : 'tabs'
+  const view =
+    route.view === 'home'
+      ? 'home'
+      : route.view === 'admin'
+        ? 'admin'
+        : route.view === 'aiops'
+          ? 'aiops'
+          : route.view === 'observability'
+            ? 'observability'
+            : route.view === 'cluster' || (clustersLoaded && (!summary || summary.state === 'failed'))
+              ? 'cluster'
+              : 'tabs'
   // The Helm tab needs Secrets; with them off it is not offered.
   const tab = route.tab === 'helm' && live.cluster?.secrets === 'off' ? FIRST_TAB : route.tab
-  const tabLabel = TABS.find((t) => t.id === tab)?.label ?? 'Alerts'
+  const tabLabel = TABS.find((t) => t.id === tab)?.label ?? 'Nodes'
+  const obsLabel = OBSERVABILITY_TABS.find((t) => t.id === route.path[0])?.label ?? 'Alerts'
   const clusterName = summary?.name ?? live.cluster?.name ?? ''
 
   useEffect(() => {
-    document.title = view === 'home' ? 'Clusters · 221B' : view === 'admin' ? 'Administration · 221B' : view === 'aiops' ? 'AIOps · 221B' : clusterName ? `${clusterName} · ${view === 'cluster' ? 'Connection' : tabLabel} · 221B` : '221B'
+    document.title =
+      view === 'home'
+        ? 'Clusters · 221B'
+        : view === 'admin'
+          ? 'Administration · 221B'
+          : view === 'aiops'
+            ? 'AIOps · 221B'
+            : view === 'observability'
+              ? `${obsLabel} · Observability · 221B`
+              : clusterName
+                ? `${clusterName} · ${view === 'cluster' ? 'Connection' : tabLabel} · 221B`
+                : '221B'
     document.documentElement.style.colorScheme = theme
     document.body.style.background = theme === 'dark' ? '#0D1013' : '#F2F3F5'
-  }, [clusterName, tabLabel, theme, view])
+  }, [clusterName, tabLabel, theme, view, obsLabel])
 
   const onSaved = (c: ClusterSummary, added: boolean) => {
     setEditing(undefined)
@@ -323,7 +347,7 @@ function Shell() {
   const [sherlockFill, setSherlockFill] = useState('')
   const sherlockApi = {
     // Sherlock in Cases (IB-10): its pages may ask too.
-    available: !!sherlock.status?.available && (view === 'tabs' || view === 'aiops'),
+    available: !!sherlock.status?.available && (view === 'tabs' || view === 'aiops' || view === 'observability'),
     ask: (q: string, over?: boolean) => {
       const away = popped
       if (!away && (over || dock.mode === 'min')) setDock({ ...dock, mode: over ? 'max' : 'open', pane: 'sherlock' })
@@ -585,7 +609,7 @@ function Shell() {
             <DatabaseBanner />
             {/* Star 221B on GitHub (CU-21): every SuperAdmin, until they tick Never show again; the server says whom it asks. */}
             {me?.admin && <StarPrompt />}
-            {view !== 'home' && view !== 'admin' && view !== 'aiops' && (
+            {view !== 'home' && view !== 'admin' && view !== 'aiops' && view !== 'observability' && (
               <Banners
                 cluster={live.cluster}
                 stream={live.stream}
@@ -594,13 +618,15 @@ function Shell() {
                 pageHref={view === 'tabs' ? clusterPageHref(route.cluster) : undefined}
                 accessError={live.accessError}
                 alerts={view === 'tabs' && tab !== 'alerts' && alertBannersShown(live.settings) ? bannersOf(alerts.rows, now) : []}
-                alertsHref={href('alerts')}
+                alertsHref={alertsHref(route.cluster)}
               />
             )}
             {view === 'home' ? (
               <HomePage me={me} onAdd={() => setEditing(null)} onEdit={(id) => setEditing(id)} />
             ) : view === 'admin' ? (
               <AdminPageView route={route} me={me} now={now} cluster={live.cluster} onToast={setToast} settings={live.settings} refreshedAt={live.refreshedAt} />
+            ) : view === 'observability' ? (
+              <ObservabilityPage route={route} me={me} now={now} onToast={setToast} />
             ) : view === 'aiops' ? (
               <AIOpsPage route={route} me={me} onToast={setToast} alerts={counts.alerts} clusterName={live.cluster?.name} />
             ) : view === 'cluster' ? (
@@ -618,7 +644,6 @@ function Shell() {
                 {tab === 'nodes' && <NodesTab {...common} me={me} />}
                 {tab === 'fleets' && <FleetsTab {...common} me={me} />}
                 {isAutomationTab(tab) && <AutomationTab {...common} me={me} />}
-                {tab === 'alerts' && <AlertsTab {...common} />}
                 {tab === 'pods' && <PodsTab {...common} />}
                 {tab === 'namespaces' && <NamespacesTab {...common} />}
                 {tab === 'services' && <ServicesTab {...common} />}

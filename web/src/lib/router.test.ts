@@ -1,5 +1,24 @@
 import { describe, expect, it } from 'vitest'
-import { adminHref, aiHref, authHref, settingsHref, apiPath, aiopsHref, clusterHref, clusterPageHref, href, listParam, parseHash, setRouteForTests, TABS, withParams } from './router'
+import {
+  adminHref,
+  aiHref,
+  alertsHref,
+  authHref,
+  settingsHref,
+  apiPath,
+  aiopsHref,
+  clusterHref,
+  clusterPageHref,
+  FIRST_TAB,
+  href,
+  listParam,
+  observabilityHref,
+  OBSERVABILITY_TABS,
+  parseHash,
+  setRouteForTests,
+  TABS,
+  withParams,
+} from './router'
 import { aiopsItemOf } from './aiopsItem'
 
 describe('routes', () => {
@@ -14,7 +33,8 @@ describe('routes', () => {
     expect(listParam(parseHash('#/pods?node=a,b').params, 'node')).toEqual(['a', 'b'])
     expect(parseHash('#/namespaces/kube-system?kinds=Pod').path).toEqual(['kube-system'])
     expect(parseHash('#/helm/web/shop').path).toEqual(['web', 'shop'])
-    expect(parseHash('#/bogus/x')).toMatchObject({ view: 'tabs', tab: 'alerts' })
+    // An unknown page opens the first tab: Nodes, since Alerts moved to Observability (MX-34).
+    expect(parseHash('#/bogus/x')).toMatchObject({ view: 'tabs', tab: 'nodes' })
     expect(parseHash('#/helm/a%2Fb').path).toEqual(['a/b'])
   })
 
@@ -25,8 +45,9 @@ describe('routes', () => {
     expect(href('nodes')).toBe('#/nodes')
   })
 
-  it('puts Alerts first, and keeps the home page’s parameters on it', () => {
+  it('keeps Alerts as a tab id for its old addresses, opens a cluster on Nodes, and keeps the home page’s parameters on it', () => {
     expect(TABS[0]!.id).toBe('alerts')
+    expect(FIRST_TAB).toBe('nodes')
     expect(withParams(parseHash('#/'), { x: '1' })).toBe('#/?x=1')
   })
 })
@@ -38,8 +59,8 @@ describe('clusters in routes', () => {
     expect(parseHash('#/c/analytics-dev/namespaces/web').path).toEqual(['web'])
     expect(parseHash('#/c/analytics-dev/cluster')).toMatchObject({ cluster: 'analytics-dev', view: 'cluster' })
     expect(parseHash('#/cluster')).toMatchObject({ cluster: 'local', view: 'cluster' })
-    expect(parseHash('#/c/')).toMatchObject({ cluster: 'local', view: 'tabs', tab: 'alerts' })
-    expect(parseHash('#/c/dev')).toMatchObject({ cluster: 'dev', view: 'tabs', tab: 'alerts' })
+    expect(parseHash('#/c/')).toMatchObject({ cluster: 'local', view: 'tabs', tab: 'nodes' })
+    expect(parseHash('#/c/dev')).toMatchObject({ cluster: 'dev', view: 'tabs', tab: 'nodes' })
     expect(parseHash('#/c/a%2Fb/nodes').cluster).toBe('a/b')
   })
 
@@ -98,9 +119,25 @@ describe('the Administration area', () => {
     expect(parseHash('#/settings/watson')).toMatchObject({ view: 'admin', path: ['settings', 'watson'] })
   })
 
-  it('sends an old Sessions or Audit log link to Logs', () => {
-    expect(parseHash('#/admin/sessions').path).toEqual(['logs', 'sessions'])
-    expect(parseHash('#/c/dev/admin/audit')).toMatchObject({ cluster: 'dev', path: ['logs', 'audit'] })
+  // MX-37: Logs moved to Observability › Activity; its addresses, and those of before it, open it there.
+  it('sends Logs, and an old Sessions or Audit log link, to Observability › Activity', () => {
+    expect(parseHash('#/admin/logs')).toMatchObject({ view: 'observability', cluster: 'local', path: ['activity', 'sessions'] })
+    expect(parseHash('#/admin/logs').params.get('cluster')).toBe('local')
+    expect(parseHash('#/admin/logs/audit?action=signin')).toMatchObject({ view: 'observability', path: ['activity', 'audit'] })
+    expect(parseHash('#/admin/logs/audit?action=signin').params.get('action')).toBe('signin')
+    expect(parseHash('#/admin/logs/audit').params.has('cluster')).toBe(false)
+    expect(parseHash('#/c/dev/admin/logs/sessions')).toMatchObject({ view: 'observability', cluster: 'dev', path: ['activity', 'sessions'] })
+    expect(parseHash('#/c/dev/admin/logs/sessions').params.get('cluster')).toBe('dev')
+    expect(parseHash('#/admin/sessions')).toMatchObject({ view: 'observability', path: ['activity', 'sessions'] })
+    expect(parseHash('#/c/dev/admin/audit')).toMatchObject({ view: 'observability', cluster: 'dev', path: ['activity', 'audit'] })
+    // As the page puts it in the bar.
+    expect(withParams(parseHash('#/c/dev/admin/logs/sessions?page=2'), {})).toBe('#/c/dev/observability/activity/sessions?page=2&cluster=dev')
+    expect(withParams(parseHash('#/admin/logs/audit'), {})).toBe('#/observability/activity/audit')
+  })
+
+  it('has an Observability page in the place Logs had (MX-36)', () => {
+    expect(parseHash('#/admin/observability')).toMatchObject({ view: 'admin', path: ['observability'] })
+    expect(adminHref('observability')).toBe('#/admin/observability')
   })
 
   it('builds links and keeps the page when a parameter changes', () => {
@@ -227,5 +264,46 @@ describe('the AIOps area (CS-01, CS-06)', () => {
     expect(aiopsHref('known')).toBe('#/c/dev/aiops/known')
     expect(withParams(parseHash('#/aiops/mycroft/known?open=true'), { q: 'pay' })).toBe('#/aiops/mycroft/known?open=true&q=pay')
     setRouteForTests('#/')
+  })
+})
+
+describe('the Observability area (MX-33, MX-34)', () => {
+  it('has the tabs Alerts, Anomalies, Timeline, Signatures and Activity, in that order', () => {
+    expect(OBSERVABILITY_TABS.map((t) => t.label)).toEqual(['Alerts', 'Anomalies', 'Timeline', 'Signatures', 'Activity'])
+  })
+
+  it('reads its tabs, in any cluster, Alerts for one it does not know', () => {
+    expect(parseHash('#/observability')).toMatchObject({ view: 'observability', cluster: 'local', path: ['alerts'] })
+    expect(parseHash('#/observability/timeline')).toMatchObject({ view: 'observability', path: ['timeline'] })
+    expect(parseHash('#/c/dev/observability/activity/audit?who=agent')).toMatchObject({ view: 'observability', cluster: 'dev', path: ['activity', 'audit'] })
+    expect(parseHash('#/observability/bogus/x')).toMatchObject({ view: 'observability', path: ['alerts'] })
+  })
+
+  it('opens the Alerts tab of before with its cluster chosen and its filters kept', () => {
+    const local = parseHash('#/alerts?kind=pods&q=web')
+    expect(local).toMatchObject({ view: 'observability', cluster: 'local', path: ['alerts'] })
+    expect(local.params.get('cluster')).toBe('local')
+    expect(local.params.get('kind')).toBe('pods')
+    expect(local.params.get('q')).toBe('web')
+    const dev = parseHash('#/c/dev/alerts?acked=hide')
+    expect(dev).toMatchObject({ view: 'observability', cluster: 'dev', path: ['alerts'] })
+    expect(dev.params.get('cluster')).toBe('dev')
+    // As the page puts it in the bar.
+    expect(withParams(dev, {})).toBe('#/c/dev/observability/alerts?acked=hide&cluster=dev')
+    // A link built to the old tab lands there too.
+    expect(parseHash(clusterHref('dev', 'alerts', [], { q: 'x' }))).toMatchObject({ view: 'observability', path: ['alerts'] })
+  })
+
+  it('builds its links in the cluster open now, so the dock stays on it', () => {
+    expect(observabilityHref('anomalies')).toBe('#/observability/anomalies')
+    expect(alertsHref('dev', { q: 'web' })).toBe('#/observability/alerts?q=web&cluster=dev')
+    setRouteForTests('#/c/dev/pods')
+    try {
+      expect(observabilityHref('activity', ['sessions'])).toBe('#/c/dev/observability/activity/sessions')
+      expect(alertsHref()).toBe('#/c/dev/observability/alerts?cluster=dev')
+      expect(observabilityHref('activity', ['audit'], {}, 'local')).toBe('#/observability/activity/audit')
+    } finally {
+      setRouteForTests('')
+    }
   })
 })

@@ -6,7 +6,10 @@ import { parseHash } from '../lib/router'
 import type { InboxCounts } from './aiops/useInbox'
 import { inboxCounts } from './aiops/useInbox'
 import { approvalRow, suggestionRow, type InboxRow } from './aiops/inboxRows'
-import { bellOf, TopBar } from './TopBar'
+import { bellOf, startLink, TopBar } from './TopBar'
+import type { SetupView } from '../api/setup'
+import type { ClusterAlerts } from '../api/alertsAcross'
+import type { AlertRow } from '../api/types'
 
 // What the Inbox has pending for the person, as each test sets it.
 let counts: InboxCounts
@@ -17,6 +20,25 @@ vi.mock('./aiops/useInbox', async (original) => ({
   useInboxCounts: () => counts,
 }))
 vi.mock('../lib/cases', async (original) => ({ ...(await original<typeof import('../lib/cases')>()), useIssueMe: () => null }))
+// Getting started as each test sets it (MX-40), and every cluster's alerts for Observability's count (MX-34).
+let setup: SetupView | null = null
+const setupAsked: boolean[] = []
+vi.mock('../api/setup', async (original) => ({
+  ...(await original<typeof import('../api/setup')>()),
+  useSetup: (on: boolean) => {
+    setupAsked.push(on)
+    return { view: on ? setup : null, error: '', reload: () => undefined, set: () => undefined }
+  },
+}))
+let across: ClusterAlerts[] = []
+vi.mock('../lib/observability', async (original) => ({
+  ...(await original<typeof import('../lib/observability')>()),
+  useObservedClusters: () => [
+    { id: 'local', name: 'Here' },
+    { id: 'dev', name: 'dev' },
+  ],
+}))
+vi.mock('../api/alertsAcross', async (original) => ({ ...(await original<typeof import('../api/alertsAcross')>()), useAlertsAcross: (ids: string[]) => (ids.length ? across : []) }))
 
 const admin: Me = { mode: 'oidc', user: { subject: 's', username: 'ann', name: 'Ann' }, admin: true, roles: ['superAdmin'], method: 'oidc', sessionIdleSeconds: 0 }
 // Signed in with no role: nothing in Cases is for them.
@@ -56,6 +78,9 @@ beforeEach(() => {
   counts = { total: 3, byKind: { case: 2, proposal: 1, approval: 0, known: 0, knowledge: 0, rule: 0 }, p0: 0, p1: 0 }
   setPref('221b.last-area', 'kubernetes')
   setPref('221b.nodes-area', 'kubernetes')
+  setup = null
+  setupAsked.length = 0
+  across = []
 })
 
 afterEach(() => {
@@ -252,7 +277,7 @@ describe('the area switch (CF-88)', () => {
   it('keeps Kubernetes after coming from Kubernetes, Cases before it or not', () => {
     bar(admin, '#/aiops/inbox')
     cleanup()
-    bar(admin, '#/alerts')
+    bar(admin, '#/nodes')
     expect(pressed()).toEqual(['kubernetes'])
     cleanup()
     bar(admin, '#/admin/settings/general')
@@ -281,5 +306,120 @@ describe('the last area, kept for the next page (web-lib#5)', () => {
       window.dispatchEvent(new StorageEvent('storage', { key: '221b.last-area' }))
     })
     expect(localStorage.getItem('221b.last-area')).toBe(JSON.stringify('kubernetes'))
+  })
+})
+
+// MX-33: the fourth area, before AIOps, for everyone; its tabs in the bar.
+describe('the Observability area (MX-33, MX-34)', () => {
+  const areas = () => [...screen.getByTestId('area').querySelectorAll('button')].map((b) => b.textContent)
+  const tabs = () => [...document.querySelectorAll('[data-observability-tab]')].map((t) => t.textContent)
+  const viewer: Me = { ...admin, admin: false, roles: ['viewer'] }
+
+  it('reads Kubernetes, Automation, Observability, AIOps for a SuperAdmin, and Kubernetes, Observability for whoever has neither of the others', () => {
+    bar(admin, '#/nodes')
+    expect(areas()).toEqual(['Kubernetes', 'Automation', 'Observability', 'AIOps'])
+    cleanup()
+    bar(nobody, '#/nodes')
+    expect(areas()).toEqual(['Kubernetes', 'Observability'])
+    expect(screen.getByTestId('area-observability').getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('shows its five tabs to a SuperAdmin and four to anyone else, Activity being a SuperAdmin’s', () => {
+    bar(admin, '#/observability/timeline')
+    expect(screen.getByTestId('area-observability').getAttribute('aria-pressed')).toBe('true')
+    expect(tabs()).toEqual(['Alerts', 'Anomalies', 'Timeline', 'Signatures', 'Activity'])
+    expect(document.querySelector('[data-observability-tab=timeline]')!.getAttribute('aria-current')).toBe('page')
+    expect(document.querySelector('[data-observability-tab=alerts]')!.getAttribute('href')).toBe('#/observability/alerts')
+    cleanup()
+    bar(viewer, '#/observability/alerts')
+    expect(tabs()).toEqual(['Alerts', 'Anomalies', 'Timeline', 'Signatures'])
+  })
+
+  it('leaves Alerts out of the Kubernetes bar, which counts nothing now', () => {
+    bar(admin, '#/nodes')
+    // What the bar measures is every tab it has, in or under More.
+    const measured = [...document.querySelectorAll('.rk-tabmeasure > .rk-tab')].map((t) => t.textContent)
+    expect(measured).toContain('Nodes')
+    expect(measured).not.toContain('Alerts')
+    expect(measured.join('')).not.toMatch(/\d/)
+    expect(document.querySelector('[data-tab=alerts]')).toBeNull()
+  })
+
+  it('counts the alerts going on in every cluster on its Alerts tab, red while one nobody acknowledged is failing', () => {
+    const row = (over: Partial<AlertRow>) => ({ key: Math.random().toString(36), kind: 'pod', severity: 'pending', name: 'p', status: '', statusTone: '', events: [], ...over }) as AlertRow
+    across = [
+      { cluster: 'local', loaded: true, error: '', rows: [row({}), row({ severity: 'recovered' })] },
+      { cluster: 'dev', loaded: true, error: '', rows: [row({ severity: 'failed' })] },
+    ]
+    bar(admin, '#/observability/anomalies')
+    const count = screen.getByTestId('observability-alerts-count')
+    expect(count.textContent).toBe('2')
+    expect(count.getAttribute('data-tone')).toBe('err')
+    expect(document.querySelector('[data-observability-tab=alerts]')!.getAttribute('data-tone')).toBe('err')
+  })
+
+  it('keeps Observability selected in Administration after coming from it', () => {
+    bar(admin, '#/observability/alerts')
+    cleanup()
+    bar(admin, '#/admin/settings/general')
+    expect(screen.getByTestId('area-observability').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('observability-nav')).toBeTruthy()
+  })
+})
+
+// MX-40: while Getting started is not complete, a SuperAdmin's bar links to it, left of Live and apart from it.
+describe('the link to Getting started (MX-40)', () => {
+  const step = (id: string, title: string, state: string) => ({ id, n: 0, title, state, detail: '', why: '', link: '', where: '', action: '', docs: '' })
+  const open = (): SetupView =>
+    ({
+      steps: [step('connect', 'Clusters', 'done'), step('metrics', 'Metrics', 'open'), step('ai', 'AI provider', 'open')],
+      done: 1,
+      dismissed: 0,
+      open: 2,
+      next: 'metrics',
+      complete: false,
+      kept: true,
+    }) as SetupView
+
+  it('comes before Live with the count and the address of Settings › Getting started; Live, the bell, the gear and the account keep their order', () => {
+    setup = open()
+    bar()
+    const link = screen.getByTestId('start-link')
+    expect(link.textContent).toBe('1 of 3')
+    expect(link.getAttribute('href')).toBe('#/admin/settings/start')
+    expect(link.getAttribute('title')).toBe('Getting started: 1 of 3 steps done. Next: Metrics.')
+    expect(link.getAttribute('aria-label')).toBe('Getting started: 1 of 3 steps done. Next: Metrics. Opens the steps.')
+    const live = screen.getByTestId('live')
+    expect(link.compareDocumentPosition(live) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // Apart from Live: not one of the standing icons, which Live still leads.
+    expect(live.parentElement!.contains(link)).toBe(false)
+    expect(live.parentElement!.firstElementChild).toBe(live)
+    const ids = ['live', 'inbox-bell', 'admin-link', 'account']
+    const els = ids.map((id) => screen.getByTestId(id))
+    for (let i = 1; i < els.length; i++) expect(els[i - 1]!.compareDocumentPosition(els[i]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('is in every area and in Administration', () => {
+    setup = open()
+    for (const hash of ['#/nodes', '#/scripts', '#/observability/alerts', '#/aiops/inbox', '#/admin/auth/roles']) {
+      bar(admin, hash)
+      expect(screen.getByTestId('start-link').textContent).toBe('1 of 3')
+      cleanup()
+    }
+  })
+
+  it('is gone when every step is done or dismissed', () => {
+    setup = { ...open(), done: 2, dismissed: 1, open: 0, next: undefined, complete: true }
+    bar()
+    expect(screen.queryByTestId('start-link')).toBeNull()
+    expect(startLink(setup)).toBeNull()
+    expect(startLink(null)).toBeNull()
+  })
+
+  it('is never shown to anyone who is no SuperAdmin, and their checklist is not even asked for', () => {
+    setup = open()
+    bar({ ...admin, admin: false, roles: ['admin'] }, '#/nodes')
+    expect(screen.queryByTestId('start-link')).toBeNull()
+    expect(setupAsked.every((on) => !on)).toBe(true)
   })
 })

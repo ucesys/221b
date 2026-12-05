@@ -207,7 +207,7 @@ describe('AIOps › Runs', () => {
     expect(within(detail).getByText(/trigger set by sam@example.com/)).toBeTruthy()
     expect(within(detail).getByTestId('run-cost').textContent).toBe('$0.31')
     expect(within(detail).getByTestId('run-proposals').textContent).toContain('Raise the memory limit of web')
-    expect(within(detail).getByTestId('run-ref').getAttribute('href')).toBe('#/c/prod/alerts')
+    expect(within(detail).getByTestId('run-ref').getAttribute('href')).toBe('#/observability/alerts?cluster=prod')
     expect(within(detail).getByTestId('run-routed-opened').textContent).toBe('1 new case')
     expect(within(detail).getByTestId('finding-run-12.1-routing').textContent).toContain('New case')
     expect(within(detail).getByTestId('finding-run-12.1-routing-case').getAttribute('href')).toBe('#/aiops/inbox/case/31')

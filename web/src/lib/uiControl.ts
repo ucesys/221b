@@ -21,6 +21,7 @@ import {
   currentRoute,
   LOCAL,
   navigate,
+  observabilityHref,
   onRouteChange,
   parseHash,
   settingsHref,
@@ -380,13 +381,14 @@ export function viewState(route: Route = currentRoute(), max = 2000): ViewState 
   }
   // --- end Sherlock in Cases ---
   // Administration and Settings (SR-12): the page, its item and its tables.
-  if (route.view === 'admin' || route.view === 'cluster') {
+  // Observability's page and its filters the same (MX-33).
+  if (route.view === 'admin' || route.view === 'cluster' || route.view === 'observability') {
     if (route.path.length) base.path = route.path
     const f: Record<string, string> = {}
     for (const [k, v] of route.params.entries()) if (v) f[k] = v
     if (Object.keys(f).length) base.filters = f
   }
-  const handles = route.view === 'tabs' || route.view === 'admin' ? tableHandles() : []
+  const handles = route.view === 'tabs' || route.view === 'admin' || route.view === 'observability' ? tableHandles() : []
   // Fewer row names first, then fewer tables, until it fits: every table
   // is tried with fewer names before one is left out (the 0.13.0 release
   // check: in kind, the 221b namespace's 50 long object names did not fit,
@@ -480,13 +482,15 @@ function openToolDialog(_route: Route, input: Record<string, unknown>): Applied 
 }
 
 function needTabs(route: Route): Tab {
+  // Alerts moved to Observability (MX-34) with the filters it had: Sherlock filters and searches it there.
+  if (route.view === 'observability' && route.path[0] === 'alerts') return 'alerts'
   if (route.view !== 'tabs') throw new ActionError('The person is not on a tab; use view_open first.')
   return route.tab
 }
 
 function tableFor(route: Route, id: unknown, what: 'sort' | 'search' | 'columns'): TableHandle {
   // The tables of Administration's pages too: Users, Roles, Permissions (SR-12).
-  if (route.view !== 'admin') needTabs(route)
+  if (route.view !== 'admin' && route.view !== 'observability') needTabs(route)
   const all = tableHandles().filter((t) => t.drives.has(what))
   if (id !== undefined) {
     const t = tableHandle(text(id, 'table'))
@@ -651,7 +655,7 @@ function viewFilter(route: Route, input: Record<string, unknown>): Applied {
 
 function viewSearch(route: Route, input: Record<string, unknown>): Applied {
   const q = text(input.text, 'text').trim()
-  const tab = route.view === 'admin' ? null : needTabs(route)
+  const tab = route.view === 'admin' || (route.view === 'observability' && route.path[0] !== 'alerts') ? null : needTabs(route)
   if (tab && input.table === undefined) {
     const param = TAB_SPECS[tab].search
     if (param) {
@@ -705,6 +709,8 @@ function viewColumns(route: Route, input: Record<string, unknown>): Applied {
 }
 
 function viewDetails(route: Route, input: Record<string, unknown>): Applied {
+  // An object's details open over the Kubernetes area's tabs, not over Observability's Alerts.
+  if (route.view !== 'tabs') throw new ActionError('The person is not on a tab; use view_open first.')
   needTabs(route)
   if (input.close === true) {
     go(withParams(route, { peek: undefined }), true)
@@ -805,7 +811,7 @@ type AdminAccess = 'all' | 'signed' | 'super' | 'knowledge' | 'automation'
 
 interface AdminViewPage {
   label: string
-  /** The Administration tab it is on, for the role check; none for home and connection. */
+  /** The Administration tab it is on, for the role check; none for home and connection, and Observability › Activity's pages. */
   area?: AdminPage
   /** Auth's page it is, for the role check. */
   auth?: AuthPage
@@ -850,8 +856,9 @@ export const ADMIN_VIEW_PAGES: Record<string, AdminViewPage> = {
   users: { label: 'Administration › Auth › Users', area: 'auth', auth: 'users', access: 'super', hash: auth('users'), item: true, table: 'admin-users' },
   'run-profiles': { label: 'Administration › Auth › Run profiles', area: 'auth', auth: 'run-profiles', access: 'automation', hash: auth('run-profiles') },
   toolbox: { label: 'Administration › Toolbox', area: 'toolbox', access: 'super', hash: admin('toolbox') },
-  sessions: { label: 'Administration › Logs › Sessions', area: 'logs', access: 'super', hash: admin('logs', 'sessions') },
-  'audit-log': { label: 'Administration › Logs › Audit log', area: 'logs', access: 'super', hash: admin('logs', 'audit') },
+  // Administration › Logs moved to Observability › Activity (MX-37): the ids stay, as the server names them.
+  sessions: { label: 'Observability › Activity › Toolbox sessions', access: 'super', hash: (c) => observabilityHref('activity', ['sessions'], { cluster: c }, c) },
+  'audit-log': { label: 'Observability › Activity › Audit log', access: 'super', hash: (c) => observabilityHref('activity', ['audit'], {}, c) },
   backup: { label: 'Administration › Backup', area: 'backup', access: 'super', hash: admin('backup') },
   'getting-started': { label: 'Administration › Settings › Getting started', area: 'settings', access: 'super', hash: settings('start') },
   general: { label: 'Administration › Settings › General', area: 'settings', access: 'super', hash: settings('general') },
@@ -890,7 +897,7 @@ function adminRefusal(page: AdminViewPage): string | null {
   if (me.mode === 'none' && page.auth !== 'permissions') return `Sign-in is off on this console, so Administration shows Permissions alone: ${page.label} was not opened. Say what you found in words.`
   if (page.access === 'signed') return null
   if (page.access === 'automation' && isSuperAdmin(me) && !hasAutomation(me)) return `Automation is not part of this console, so it has no run profiles: ${page.label} was not opened. Say so, and answer in words.`
-  if (page.access === 'knowledge' ? seesAddedInMycroft(me) : isSuperAdmin(me) && pagesFor(me).includes(page.area!) && (!page.auth || authPagesFor(me).includes(page.auth))) return null
+  if (page.access === 'knowledge' ? seesAddedInMycroft(me) : isSuperAdmin(me) && (!page.area || pagesFor(me).includes(page.area)) && (!page.auth || authPagesFor(me).includes(page.auth))) return null
   return `${page.label} is for SuperAdmins, and this person’s role does not open it: it was not opened. Say so, and answer in words.`
 }
 

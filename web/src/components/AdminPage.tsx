@@ -2,15 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 import type { ClusterInfo, Me, Settings } from '../api/types'
 import { ME_UNREAD, useMeRead } from '../api/auth'
 import { Loading } from './Loading'
-import { ADMIN_PAGES, adminHref, AUTH_PAGES, authHref, currentRoute, HOME, navigate, withParams, type AdminPage as Page, type AuthPage, type Route } from '../lib/router'
+import { ADMIN_PAGES, adminHref, AUTH_PAGES, authHref, currentRoute, HOME, navigate, observabilityHref, withParams, type AdminPage as Page, type AuthPage, type Route } from '../lib/router'
 import { RunProfilesSection } from './automation/RunProfilesSection'
 import { PermissionsPage } from './PermissionsPage'
 import { RolesPage } from './RolesPage'
 import { SettingsPanel } from './SettingsPage'
 import { UsersPage } from './UsersPage'
-import { AdminAudit } from './AdminAudit'
 import { AdminBackup } from './AdminBackup'
-import { AdminSessions, AdminToolbox } from './toolbox/AdminToolbox'
+import { AdminToolbox } from './toolbox/AdminToolbox'
 import { UploadedDocuments } from './ai/UploadedDocuments'
 import { expiringSoon, fetchCredentials } from '../api/credentials'
 import { authPagesFor, isSuperAdmin, pagesFor } from '../lib/adminAccess'
@@ -25,14 +24,15 @@ export interface AdminProps {
 
 // The tabs (CU-18, 0.12.1): Auth, AI (the agents' pages and AIOps'; not a
 // tab named AIOps, which the main app's area is), Credentials, Settings,
-// Logs, Toolbox and Backup.
+// Observability (in the place Logs had, MX-36), Toolbox and Backup.
 const PAGES: { id: Page; label: string; tip: string }[] = [
   { id: 'auth', label: 'Auth', tip: 'Roles, Permissions and, for SuperAdmins, Users and Run profiles: who may do what' },
   { id: 'ai', label: 'AI', tip: 'SuperAdmin only: the agents’ providers, agents, limits and knowledge, and AIOps’ SLA, issues, cases and jobs' },
   { id: 'credentials', label: 'Credentials', tip: 'SuperAdmin only: the tokens and keys the console signs in with' },
   { id: 'settings', label: 'Settings', tip: 'SuperAdmin only: getting started, general, Watson and repositories' },
   // Approvals moved to AIOps › Inbox (Phase 12, CS-06); #/admin/approvals opens it there.
-  { id: 'logs', label: 'Logs', tip: 'SuperAdmin only: the Toolbox’s sessions, and the audit log of who did what' },
+  // Logs moved to Observability › Activity (MX-37), whose addresses of before open it there.
+  { id: 'observability', label: 'Observability', tip: 'SuperAdmin only: where each cluster’s metrics are read from, and the Observability area’s settings' },
   { id: 'toolbox', label: 'Toolbox', tip: 'SuperAdmin only: what the chart allows the Toolbox' },
   { id: 'backup', label: 'Backup', tip: 'SuperAdmin only: a backup of the console’s own data, and a restore' },
 ]
@@ -48,28 +48,28 @@ const AUTH: { id: AuthPage; label: string; tip: string }[] = [
 // view_admin asks too (SR-13).
 export { authPagesFor, isSuperAdmin, pagesFor }
 
-type Log = 'sessions' | 'audit'
-
-/** Administration › Logs: the Toolbox's sessions, and the audit log (#/admin/logs/audit). */
-function Logs(props: AdminProps) {
-  const { route } = props
-  const log: Log = route.path[1] === 'audit' ? 'audit' : 'sessions'
+/**
+ * Administration › Observability (MX-36), in the place Logs had: the page
+ * says what comes here. Phase 14's second wave builds it from the screens
+ * AdminObservability and SourceDialog (docs/design/observability/).
+ */
+function ObservabilitySettings() {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }} data-testid="admin-logs">
-      <div className="rk-seg" role="group" aria-label="Log" style={{ alignSelf: 'flex-start' }}>
-        {(
-          [
-            ['sessions', 'Sessions'],
-            ['audit', 'Audit log'],
-          ] as const
-        ).map(([id, label]) => (
-          <button key={id} type="button" aria-pressed={log === id} onClick={() => navigate(adminHref('logs', [id], route.cluster), true)} data-testid={`logs-${id}`}>
-            {label}
-          </button>
-        ))}
-      </div>
-      {log === 'sessions' ? <AdminSessions {...props} /> : <AdminAudit {...props} />}
-    </div>
+    <section className="rk-card" aria-label="Metrics sources" style={{ padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: 8 }} data-testid="admin-observability">
+      <h2 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>Metrics sources</h2>
+      <p style={{ margin: 0, color: 'var(--fg2)' }}>221B asks each cluster’s Prometheus, or a compatible store, and does not collect. It proposes what it finds; you confirm or correct it.</p>
+      <p style={{ margin: 0, color: 'var(--fg3)', fontSize: 12.5 }}>
+        Not built yet. Each cluster’s metrics source will be defined here: through the API server, a direct address with a credential, or none, with a test in steps. Here too will be the channels told of early warnings, the namespaces whose
+        constant metrics are watched, and how long alerts and firings are kept.
+      </p>
+      <p style={{ margin: 0, color: 'var(--fg3)', fontSize: 12.5 }}>
+        The audit log and the Toolbox’s sessions, which were under Logs, are in{' '}
+        <a className="rk-link" href={observabilityHref('activity')} data-testid="admin-observability-activity">
+          Observability › Activity
+        </a>
+        .
+      </p>
+    </section>
   )
 }
 
@@ -195,7 +195,7 @@ function useCredentialsSoon(on: boolean, page: Page): number {
 
 /**
  * The Administration area (RB-41; CU-18): Auth, AI, Credentials, Settings,
- * Logs, Toolbox and Backup under one heading. Back or Escape returns to
+ * Observability, Toolbox and Backup under one heading. Back or Escape returns to
  * where it was opened from. An address of before shows the page it leads
  * to, and the address bar is put right (CU-19).
  */
@@ -263,7 +263,7 @@ export function AdminPageView({ route, me, now, cluster, onToast, settings, refr
               <a
                 key={p.id}
                 className="rk-tab"
-                href={p.id === 'auth' ? authLink(authOffered[0] ?? 'permissions', route.cluster) : adminHref(p.id, [], p.id === 'logs' || p.id === 'toolbox' ? route.cluster : 'local')}
+                href={p.id === 'auth' ? authLink(authOffered[0] ?? 'permissions', route.cluster) : adminHref(p.id, [], p.id === 'toolbox' ? route.cluster : 'local')}
                 aria-current={p.id === page ? 'page' : undefined}
                 title={p.id === 'credentials' && credsSoon > 0 ? `${credsSoon} ${credsSoon === 1 ? 'expires' : 'expire'} within 14 days` : p.tip}
                 data-admin-page={p.id}
@@ -288,7 +288,7 @@ export function AdminPageView({ route, me, now, cluster, onToast, settings, refr
         {me && refused && !knowledge && <Refusal label={label} signedIn />}
         {me && !refused && page === 'auth' && <Auth {...props} sub={sub} offered={authOffered} />}
         {me && !refused && page === 'toolbox' && <AdminToolbox {...props} />}
-        {me && !refused && page === 'logs' && <Logs {...props} />}
+        {me && !refused && page === 'observability' && <ObservabilitySettings />}
         {me && !refused && (page === 'ai' || page === 'credentials' || page === 'settings') && <SettingsPanel route={route} settings={settings} refreshedAt={refreshedAt} onToast={onToast} />}
         {me && !refused && page === 'backup' && <AdminBackup {...props} />}
       </div>

@@ -1,20 +1,20 @@
-import { useMemo, useState } from 'react'
-import { useView } from '../api/live'
-import type { AlertEntry, AlertRow, NodeRow } from '../api/types'
+import { useMemo, useState, type ReactNode } from 'react'
+import type { AlertEntry, AlertRow } from '../api/types'
+import type { ClusterAlerts } from '../api/alertsAcross'
 import { EventType } from '../columns/cells'
-import { agoText, byNode, contextOf, countText, isActive, kindLabel, metaText, minutesOf, openLabel, searchText, sectionsOf, sevLabel, tilesOf, type AlertKind, type NodeGroup } from '../lib/alerts'
-import { fileStamp, fmtTs, nWord } from '../lib/format'
-import { href, navigate, withParams } from '../lib/router'
-import { noneText, unread } from '../lib/loading'
-import { usePagedGroups } from '../lib/usePager'
-import { peekHref, type Peek } from '../lib/peek'
-import { acknowledge, useAlerts } from '../api/acks'
-import { csvText, type ExportFormat } from '../lib/table'
+import { agoText, alertReason, contextOf, countText, isActive, kindLabel, metaText, minutesOf, openLabel, searchText, sevLabel, type AlertKind } from '../lib/alerts'
+import { fileStamp, fmtMinutes, fmtTs } from '../lib/format'
+import { clusterHref, currentRoute, navigate, withParams, type Route, type Tab } from '../lib/router'
+import { peekParam, type Peek } from '../lib/peek'
+import { acknowledge } from '../api/acks'
+import { caseHref } from '../api/casework'
+import { csvText, type ColumnDef, type ExportFormat, type Term } from '../lib/table'
+import { useTable } from '../lib/useTable'
 import { download, xlsxBytes, type Cell } from '../lib/xlsx'
+import { DataTable } from './DataTable'
+import { Drawer } from './Drawer'
 import { ExportMenu } from './ExportMenu'
 import { SearchIcon } from './Icons'
-import { PagedFoot } from './Paged'
-import type { TabProps } from './tabs'
 import { AskSherlock } from './Sherlock'
 import { AlertAckTag, AlertReports } from './aiops/AlertReports'
 import { troubleshootQuestion } from '../lib/sherlock'
@@ -43,7 +43,7 @@ const SORT_LABEL: Record<SortCol, string> = {
   src: 'reporter',
 }
 
-const EVENT_HEAD = ['Section', 'Severity', 'Kind', 'Object', 'Where', 'Type', 'Reason', 'Message', 'Count', 'First seen', 'Last seen', 'Reported by']
+const EVENT_HEAD = ['Cluster', 'Section', 'Severity', 'Kind', 'Object', 'Where', 'Type', 'Reason', 'Message', 'Count', 'First seen', 'Last seen', 'Reported by']
 
 function sortEvents(events: AlertEntry[], s: Sort, now: number): AlertEntry[] {
   if (s.col === 'i') return s.dir === 'asc' ? events : [...events].reverse()
@@ -80,15 +80,16 @@ function sectionName(r: AlertRow): string {
   return r.role === 'control-plane' ? 'Control-plane nodes' : 'Worker nodes'
 }
 
-function eventCells(r: AlertRow): Cell[][] {
+function eventCells(r: AlertRow, cluster: string): Cell[][] {
   const sev = sevLabel(r).label + (r.ack ? ' (acknowledged)' : '')
   const where = r.kind === 'node' ? metaText(r) : (r.namespace ?? '')
-  return r.events.map((e) => [sectionName(r), sev, kindLabel(r), r.name, where, e.type ?? '', e.reason, e.message, e.count, e.first ? fmtTs(e.first) : '', e.last ? fmtTs(e.last) : '', e.reportedBy ?? ''])
+  return r.events.map((e) => [cluster, sectionName(r), sev, kindLabel(r), r.name, where, e.type ?? '', e.reason, e.message, e.count, e.first ? fmtTs(e.first) : '', e.last ? fmtTs(e.last) : '', e.reportedBy ?? ''])
 }
 
-function exportEvents(rows: AlertRow[], format: ExportFormat, cluster: string | undefined, what: string, onToast: (m: string) => void) {
-  const cells = rows.flatMap(eventCells)
-  const base = `${(cluster || 'cluster').replace(/[^A-Za-z0-9._-]+/g, '-')}-${what}-${fileStamp()}`
+/** Every event of the alerts, each with its cluster's name, in a file named after one cluster or after all. */
+function exportEvents(items: AlertItem[], format: ExportFormat, cluster: string | undefined, what: string, onToast: (m: string) => void) {
+  const cells = items.flatMap((it) => eventCells(it.r, it.clusterName))
+  const base = `${(cluster || 'clusters').replace(/[^A-Za-z0-9._-]+/g, '-')}-${what}-${fileStamp()}`
   if (format === 'xlsx') download(xlsxBytes('Alerts', EVENT_HEAD, cells), base + '.xlsx')
   else if (format === 'csv') download(csvText(EVENT_HEAD, cells), base + '.csv', 'text/csv')
   else
@@ -104,6 +105,7 @@ function exportEvents(rows: AlertRow[], format: ExportFormat, cluster: string | 
   onToast(`Downloaded ${base}.${format}`)
 }
 
+/** One alert with its events and what can be done about it: the drawer's body. */
 function AlertCard({
   r,
   now,
@@ -112,6 +114,8 @@ function AlertCard({
   onExport,
   onAck,
   clusters,
+  troubleshoot,
+  volumeHref,
 }: {
   r: AlertRow
   now: number
@@ -120,6 +124,10 @@ function AlertCard({
   onExport: (format: ExportFormat) => void
   onAck: (acknowledge: boolean) => Promise<void>
   clusters: string[]
+  /** Sherlock's Troubleshoot, which asks in the cluster the dock is on, or a way there. */
+  troubleshoot: ReactNode
+  /** The claim's drawer on its cluster's Storage tab (ST-21). */
+  volumeHref?: string
 }) {
   const [sort, setSort] = useState<Sort>({ col: 'i', dir: 'asc' })
   const [busy, setBusy] = useState(false)
@@ -190,15 +198,15 @@ function AlertCard({
             {r.ack ? 'Undo acknowledge' : 'Acknowledge'}
           </button>
         )}
-        {isActive(r) && <AskSherlock question={troubleshootQuestion(r)} label="Troubleshoot" testId="alert-troubleshoot" />}
+        {isActive(r) && troubleshoot}
         {/* Phase 12 (CS-20): open reports on a service that runs here. */}
         {isActive(r) && <AlertReports row={r} clusters={clusters} />}
         <button className="rk-btn" onClick={onOpen} data-testid="alert-open">
           {openLabel(r)}
         </button>
-        {r.kind === 'pvc' && (
+        {volumeHref && (
           // ST-21: the claim's drawer on the Storage tab, its row selected.
-          <a className="rk-btn" href={href('storage', [], { peek: `claim:${r.namespace}/${r.name}` })} data-testid="alert-open-volume">
+          <a className="rk-btn" href={volumeHref} data-testid="alert-open-volume">
             Open volume
           </a>
         )}
@@ -266,196 +274,286 @@ function AlertCard({
   )
 }
 
+// --- Observability › Alerts (MX-34): every cluster's, in one table ---
+
+/** An alert of one cluster, as a row of the table. */
+export interface AlertItem {
+  /** "<cluster>/<alert key>": the alert's own key is unique in its cluster only. */
+  key: string
+  cluster: string
+  clusterName: string
+  r: AlertRow
+}
+
+/** The alert's tag, as the drawn table names it: what is wrong, not the kind of object. */
+export function alertTag(r: AlertRow): { label: string; tone: string } {
+  const sev = sevLabel(r)
+  // An acknowledged alert is yellow, as it was on its card (Phase 4 review).
+  const tone = r.ack && isActive(r) ? 'warn' : sev.tone
+  if (!isActive(r) || r.kind === 'pod') return { label: sev.label, tone }
+  if (r.kind === 'pvc') return { label: 'Volume', tone }
+  const status = (r.status ?? '').toLowerCase()
+  if (['notready', 'not ready', 'unknown'].includes(status)) return { label: 'Node not ready', tone }
+  if (r.events.some((e) => e.source === 'condition' && /Pressure$/.test(e.reason))) return { label: 'Node pressure', tone }
+  return { label: r.severity === 'error' ? 'Node error' : 'Node warning', tone }
+}
+
 /**
- * A node's head in the hierarchy when the node has no alert of its own,
- * or only its pods are asked for: its name, role and state, and how many
- * of its pods have alerts.
+ * When it began, as far as the cluster still tells: its earliest event or
+ * condition. The history of alerts (MX-35) gives the moment it was raised;
+ * until then this is what the cluster remembers.
  */
-function NodeHead({ name, node, pods, onOpen }: { name: string; node?: NodeRow; pods: number; onOpen: () => void }) {
-  return (
-    <div className="rk-card" style={{ padding: '10px 16px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 12px' }} data-testid="alert-node-head" data-node={name}>
-      <span className="rk-tag" style={{ fontSize: 11, padding: '2px 7px' }}>
-        {node?.role === 'control-plane' ? 'Control plane' : 'Worker'}
-      </span>
-      <span className="rk-mono" style={{ fontSize: 13, fontWeight: 600, overflowWrap: 'anywhere' }}>
-        {name}
-      </span>
-      <span style={{ fontSize: 12, color: 'var(--fg3)' }}>{[node?.internalIP, node?.zone, nWord(pods, 'pod with alerts', 'pods with alerts')].filter(Boolean).join(' · ')}</span>
-      <span style={{ flex: '1 1 auto' }} />
-      {node && (
-        <span className="rk-pill" data-tone={node.tone} title={node.statusTip}>
-          <span className="rk-dot" />
-          {node.status}
+export function beganOf(r: AlertRow): string | undefined {
+  let first: string | undefined
+  for (const e of r.events) {
+    const at = e.first ?? e.last
+    if (at && (!first || Date.parse(at) < Date.parse(first))) first = at
+  }
+  return first ?? r.lastAt ?? r.started
+}
+
+/** The object as the table names it: "namespace / name" and its kind. */
+function objectText(r: AlertRow): { name: string; kind: string } {
+  return { name: r.namespace ? `${r.namespace} / ${r.name}` : r.name, kind: r.kind === 'pod' ? 'Pod' : r.kind === 'pvc' ? 'Claim' : 'Node' }
+}
+
+/** Where the object's own drawer is, in its cluster's Kubernetes area. */
+function objectPeek(r: AlertRow): { tab: Tab; peek: Peek } {
+  if (r.kind === 'node') return { tab: 'nodes', peek: { kind: 'node', name: r.name } }
+  if (r.kind === 'pod') return { tab: 'pods', peek: { kind: 'pod', namespace: r.namespace ?? '', name: r.name } }
+  return { tab: 'storage', peek: { kind: 'claim', namespace: r.namespace ?? '', name: r.name } }
+}
+
+/** The columns of the drawn table: Alert, What it said, Object, Cluster, Began, Ended, Lasted, Case. */
+export const ALERT_COLUMNS: ColumnDef<AlertItem>[] = [
+  {
+    id: 'alert',
+    label: 'Alert',
+    width: 'minmax(130px, auto)',
+    min: 130,
+    sortValue: (it) => (isActive(it.r) ? 0 : 2) + (it.r.ack ? 1 : 0) + ':' + alertTag(it.r).label,
+    cell: (it) => {
+      const t = alertTag(it.r)
+      return (
+        <span className="rk-tag" data-tone={t.tone} style={{ fontSize: 11, padding: '2px 8px', whiteSpace: 'nowrap' }} data-testid="alert-sev">
+          {t.label}
         </span>
-      )}
-      <button className="rk-btn" onClick={onOpen} data-testid="alert-node-open">
-        Open node
-      </button>
-    </div>
-  )
+      )
+    },
+    export: (it) => [{ head: 'Alert', cell: alertTag(it.r).label + (it.r.ack ? ' (acknowledged)' : '') }],
+  },
+  {
+    id: 'said',
+    label: 'What it said',
+    width: 'minmax(240px, 3fr)',
+    min: 240,
+    sortValue: (it) => alertReason(it.r),
+    cell: (it) => (
+      <span className="rk-wrap" style={{ color: 'var(--fg)' }} data-testid="alert-said">
+        {alertReason(it.r)}
+        {it.r.ack && (
+          <span style={{ display: 'block', marginTop: 3 }}>
+            <AlertAckTag ack={it.r.ack} />
+          </span>
+        )}
+      </span>
+    ),
+    export: (it) => [{ head: 'What it said', cell: alertReason(it.r) }],
+  },
+  {
+    id: 'object',
+    label: 'Object',
+    width: 'minmax(200px, 2fr)',
+    min: 200,
+    sortValue: (it) => objectText(it.r).name,
+    cell: (it) => {
+      const o = objectText(it.r)
+      return (
+        <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+          <span className="rk-mono" style={{ overflowWrap: 'anywhere' }} data-testid="alert-object">
+            {o.name}
+          </span>
+          <span style={{ fontSize: 12, color: 'var(--fg3)' }}>{o.kind}</span>
+        </span>
+      )
+    },
+    export: (it) => [
+      { head: 'Object', cell: objectText(it.r).name },
+      { head: 'Kind', cell: objectText(it.r).kind },
+    ],
+  },
+  {
+    id: 'cluster',
+    label: 'Cluster',
+    width: 'minmax(110px, auto)',
+    min: 110,
+    sortValue: (it) => it.clusterName,
+    cell: (it) => <span data-testid="alert-cluster">{it.clusterName}</span>,
+    export: (it) => [{ head: 'Cluster', cell: it.clusterName }],
+  },
+  {
+    id: 'began',
+    label: 'Began',
+    hint: 'The earliest of its events the cluster still keeps',
+    width: 'minmax(120px, auto)',
+    min: 120,
+    defaultDir: 'desc',
+    sortValue: (it) => beganOf(it.r) ?? '',
+    cell: (it) => <span className="rk-num">{fmtTs(beganOf(it.r))}</span>,
+    export: (it) => [{ head: 'Began', cell: beganOf(it.r) ?? '' }],
+  },
+  {
+    id: 'ended',
+    label: 'Ended',
+    width: 'minmax(100px, auto)',
+    min: 100,
+    sortValue: (it) => (isActive(it.r) ? 0 : 1),
+    // A resolved alert's end is not known until the history of alerts keeps it (MX-35).
+    cell: (it) => <span style={{ color: isActive(it.r) ? 'var(--fg2)' : 'var(--fg3)' }}>{isActive(it.r) ? 'still active' : 'resolved'}</span>,
+    export: (it) => [{ head: 'Ended', cell: isActive(it.r) ? 'still active' : 'resolved' }],
+  },
+  {
+    id: 'lasted',
+    label: 'Lasted',
+    width: 'minmax(80px, auto)',
+    min: 80,
+    defaultDir: 'desc',
+    sortValue: (it, now) => (isActive(it.r) && beganOf(it.r) ? minutesOf(beganOf(it.r), now) : -1),
+    cell: (it, now) => <span className="rk-num">{isActive(it.r) && beganOf(it.r) ? fmtMinutes(minutesOf(beganOf(it.r), now)) : '—'}</span>,
+    export: (it, now) => [{ head: 'Lasted', cell: isActive(it.r) && beganOf(it.r) ? fmtMinutes(minutesOf(beganOf(it.r), now)) : '' }],
+  },
+  {
+    id: 'case',
+    label: 'Case',
+    width: 'minmax(70px, auto)',
+    min: 70,
+    sortValue: (it) => it.r.ack?.case ?? '',
+    cell: (it) =>
+      it.r.ack?.case ? (
+        <a className="rk-link" href={caseHref(it.r.ack.case)} onClick={(e) => e.stopPropagation()} data-testid="alert-case">
+          {it.r.ack.case}
+        </a>
+      ) : (
+        <span style={{ color: 'var(--fg3)' }}>—</span>
+      ),
+    export: (it) => [{ head: 'Case', cell: it.r.ack?.case ?? '' }],
+  },
+]
+
+const alertTerms = (it: AlertItem): Term[] => [{ kind: 'text', text: searchText(it.r) + ' ' + it.clusterName.toLowerCase() }]
+
+/** Which kind of object a row is, for the kind filter. */
+function kindOf(r: AlertRow): AlertKind {
+  return r.kind === 'pod' ? 'pods' : r.kind === 'pvc' ? 'volumes' : 'nodes'
 }
 
-/** The section an alert is listed in. */
-function sectionOf(r: AlertRow): string {
-  return r.kind === 'pod' ? 'pods' : r.kind === 'pvc' ? 'volumes' : r.role === 'control-plane' ? 'control-plane' : 'workers'
+interface Props {
+  route: Route
+  now: number
+  onToast: (msg: string) => void
+  /** Every cluster the person may see, in the order the cluster menu has them. */
+  clusters: { id: string; name: string }[]
+  /** Their alerts as last read (useAlertsAcross). */
+  alerts: ClusterAlerts[]
+  /** The cluster chosen in the filter; '' for all. */
+  chosen: string
+  onChoose: (cluster: string) => void
 }
 
-/** The Alerts tab (P4-07): pods failing to start, pending and recently recovered, node problems and volume warnings, each with its events. */
-export function AlertsTab({ cluster, now, onToast, route }: TabProps) {
-  const { rows, loaded, waiting, unasked } = useAlerts()
-  const { rows: nodeRows } = useView<NodeRow>('nodes')
+/**
+ * Observability › Alerts (P4-07, MX-34): Kubernetes' own alerts, pods,
+ * nodes and volume claims, of every cluster the person may see, in one
+ * table with a cluster filter. A row opens its alert in a drawer, with its
+ * events, its acknowledgment and Sherlock's Troubleshoot. The As of control
+ * and the alerts' history come with MX-35; the place for As of is kept
+ * beside the kinds.
+ */
+export function AlertsTab({ route, now, onToast, clusters, alerts, chosen, onChoose }: Props) {
   const p = route.params
-  // Pods under the node they run on, or the alerts by kind as before.
-  const by = p.get('by') === 'kind' ? 'kind' : 'node'
   const kind: AlertKind = KINDS.some(([k]) => k === p.get('kind')) ? (p.get('kind') as AlertKind) : 'all'
   const query = p.get('q') ?? ''
   // Resolved alerts (pods that recovered) are hidden unless asked for;
   // acknowledged ones show unless hidden.
   const activeOnly = p.get('show') !== 'all'
   const hideAcked = p.get('acked') === 'hide'
-  const set = (changes: Record<string, string | undefined>) => navigate(withParams(route, changes), true)
-
-  const tiles = useMemo(() => tilesOf(rows), [rows])
-  const q = query.trim().toLowerCase()
-  const shown = useMemo(() => rows.filter((r) => (!activeOnly || isActive(r)) && (!hideAcked || !r.ack) && (!q || searchText(r).includes(q))), [rows, q, activeOnly, hideAcked])
-  const sec = useMemo(() => sectionsOf(shown), [shown])
-  // The counts leave resolved alerts out, as the tab's name does (6.5).
-  const live = (rs: AlertRow[]) => rs.filter(isActive).length
-  const counts: Record<AlertKind, number> = {
-    all: live(shown),
-    pods: live(sec.pods),
-    nodes: live(sec.controlPlane) + live(sec.workers),
-    volumes: live(sec.volumes),
-  }
-  const fresh = (r: AlertRow) => isActive(r) && !r.ack
-  const kinds: { id: string; title: string; what: string; rows: AlertRow[]; show: boolean }[] = [
-    { id: 'pods', title: 'Pods', what: 'pod', rows: sec.pods, show: kind === 'all' || kind === 'pods' },
-    { id: 'control-plane', title: 'Control-plane nodes', what: 'control-plane', rows: sec.controlPlane, show: kind === 'all' || kind === 'nodes' },
-    { id: 'workers', title: 'Worker nodes', what: 'worker', rows: sec.workers, show: kind === 'all' || kind === 'nodes' },
-    { id: 'volumes', title: 'Persistent volumes and claims', what: 'volume', rows: sec.volumes, show: kind === 'all' || kind === 'volumes' },
-  ]
-  const sections = kinds.map((k) => ({ ...k, rows: k.rows.filter(fresh), all: k.rows }))
-  const inView = kinds.filter((k) => k.show).flatMap((k) => k.rows)
-  // What nobody has acknowledged first, by kind; then what someone has;
-  // then what resolved; then the kinds with nothing to show (6.5).
-  const acked = { id: 'acknowledged', title: 'Acknowledged', what: 'acknowledged', rows: inView.filter((r) => isActive(r) && r.ack), show: true, all: [] as AlertRow[] }
-  const recovered = { id: 'recovered', title: 'Resolved', what: 'resolved', rows: inView.filter((r) => !isActive(r)), show: true, all: [] as AlertRow[] }
-  const ordered = [...sections.filter((s) => s.rows.length), ...(acked.rows.length ? [acked] : []), ...(recovered.rows.length ? [recovered] : []), ...sections.filter((s) => !s.rows.length)]
-  // The hierarchy (asked after 0.7.1): a node, its own alert if it has
-  // one, and the pods with alerts on it, indented under it.
-  const tree = useMemo(() => byNode(shown), [shown])
-  const nodeOf = useMemo(() => new Map(nodeRows.map((n) => [n.name, n])), [nodeRows])
-  const withNodes = kind === 'all' || kind === 'nodes'
-  const withPods = kind === 'all' || kind === 'pods'
-  const groups: NodeGroup[] = tree.groups.map((g) => ({ node: g.node, row: withNodes ? g.row : undefined, pods: withPods ? g.pods : [] })).filter((g) => g.row || g.pods.length)
-  const treeRows = [...groups.flatMap((g) => [...(g.row ? [g.row] : []), ...g.pods]), ...(withPods ? tree.unscheduled : []), ...(kind === 'all' || kind === 'volumes' ? tree.volumes : [])]
-  const visible = by === 'node' ? treeRows : ordered.filter((s) => s.show).flatMap((s) => s.rows)
-  const hiddenRecovered = activeOnly ? rows.filter((r) => !isActive(r) && (!q || searchText(r).includes(q))).length : 0
-  const hiddenAcked = hideAcked ? rows.filter((r) => r.ack && (!activeOnly || isActive(r)) && (!q || searchText(r).includes(q))).length : 0
-  const emptyText = (s: (typeof ordered)[number]) =>
-    q
-      ? `No ${s.what} alerts match this search.`
-      : s.all.some((r) => isActive(r) && r.ack)
-        ? `No new ${s.what} alerts; the acknowledged ones are above.`
-        : s.all.some((r) => !isActive(r))
-          ? `No active ${s.what} alerts; the resolved ones are above.`
-          : activeOnly && rows.some((r) => !isActive(r) && sectionOf(r) === s.id)
-            ? `No active ${s.what} alerts; the resolved ones are hidden.`
-            : `No ${s.what} problems right now.`
-
-  const groupTitle = kind === 'pods' ? 'Pods by node' : kind === 'nodes' ? 'Nodes' : 'Nodes and their pods'
-  const groupEmpty = q ? `No ${kind === 'pods' ? 'pod' : kind === 'nodes' ? 'node' : 'node or pod'} alerts match this search.` : `No ${kind === 'pods' ? 'pod' : kind === 'nodes' ? 'node' : 'node or pod'} problems right now.`
-  // What is listed, one part after another, a page of cards at a time
-  // (check-26): the nodes with their pods, then the sections. A part with
-  // none says so, unless Kubernetes could not be asked (check-28).
-  const parts: { id: string; of?: NodeGroup; title?: string; empty?: string; rows: AlertRow[] }[] =
-    !loaded && !unasked
-      ? []
-      : (by === 'node'
-          ? [
-              ...(withNodes || withPods ? (groups.length ? groups.map((g) => ({ id: `node:${g.node}`, of: g, rows: [...(g.row ? [g.row] : []), ...g.pods] })) : [{ id: 'nodes', rows: [] }]) : []),
-              ...(withPods && tree.unscheduled.length > 0 ? [{ id: 'unscheduled', title: 'Pods not on any node', rows: tree.unscheduled }] : []),
-              ...(kind === 'all' || kind === 'volumes' ? [{ id: 'volumes', title: 'Persistent volumes and claims', empty: q ? 'No volume alerts match this search.' : 'No volume problems right now.', rows: tree.volumes }] : []),
-            ]
-          : ordered.filter((s) => s.show).map((s) => ({ id: s.id, title: s.title, empty: emptyText(s), rows: s.rows }))
-        ).filter((part) => loaded || part.rows.length > 0)
-  const paged = usePagedGroups(parts)
-  const nodesShown = paged.groups.some(({ group }) => group.of || group.id === 'nodes')
-
-  // The object's details over this tab.
-  const openRow = (r: AlertRow) => {
-    const target: Peek =
-      r.kind === 'node' ? { kind: 'node', name: r.name } : r.kind === 'pod' ? { kind: 'pod', namespace: r.namespace!, name: r.name } : { kind: 'object', type: 'PersistentVolumeClaim', namespace: r.namespace!, name: r.name }
-    navigate(peekHref(target))
-  }
-  const openNode = (name: string) => navigate(peekHref({ kind: 'node', name }))
-  const card = (r: AlertRow) => (
-    <AlertCard
-      key={r.key}
-      r={r}
-      now={now}
-      onOpen={() => openRow(r)}
-      onPod={openPod}
-      onExport={(f) => exportEvents([r], f, cluster?.name, `${r.kind}-${r.name}-events`, onToast)}
-      onAck={(on) => ack(r, on)}
-      clusters={[route.cluster, cluster?.name ?? '']}
-    />
+  const open = p.get('open') ?? ''
+  const set = (changes: Record<string, string | undefined>) => navigate(withParams(currentRoute(), changes), true)
+  const names = useMemo(() => new Map(clusters.map((c) => [c.id, c.name])), [clusters])
+  const shownClusters = alerts.filter((a) => !chosen || a.cluster === chosen)
+  const loaded = shownClusters.length > 0 && shownClusters.every((a) => a.loaded || a.error)
+  const failed = shownClusters.filter((a) => a.error)
+  const all = useMemo<AlertItem[]>(
+    () => shownClusters.flatMap((a) => a.rows.map((r) => ({ key: `${a.cluster}/${r.key}`, cluster: a.cluster, clusterName: names.get(a.cluster) ?? a.cluster, r }))),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [alerts, chosen, names],
   )
-  const openPod = (key: string) => {
-    const [ns = '', name = ''] = key.split('/', 2)
-    navigate(peekHref({ kind: 'pod', namespace: ns, name }))
+  const rows = all.filter((it) => (!activeOnly || isActive(it.r)) && (!hideAcked || !it.r.ack))
+  const counts: Record<AlertKind, number> = { all: 0, pods: 0, nodes: 0, volumes: 0 }
+  for (const it of rows) {
+    counts.all++
+    counts[kindOf(it.r)]++
   }
-  const ack = async (r: AlertRow, on: boolean) => {
+  const inKind = rows.filter((it) => kind === 'all' || kindOf(it.r) === kind)
+  const table = useTable<AlertItem>({ id: 'observability-alerts', columns: ALERT_COLUMNS, rows: inKind, terms: alertTerms, now, defaultSort: { col: 'alert', dir: 'asc' }, query, onQuery: (v) => set({ q: v || undefined }) })
+  const hiddenRecovered = activeOnly ? all.filter((it) => !isActive(it.r)).length : 0
+  const hiddenAcked = hideAcked ? all.filter((it) => it.r.ack && (!activeOnly || isActive(it.r))).length : 0
+  const openItem = all.find((it) => it.key === open)
+
+  const ack = async (it: AlertItem, on: boolean) => {
+    const r = it.r
     try {
-      await acknowledge(route.cluster, r.key, on)
+      await acknowledge(it.cluster, r.key, on)
       onToast(on ? `Acknowledged ${r.namespace ? r.namespace + '/' : ''}${r.name}: it is off the banners for everyone until it changes or clears.` : `${r.namespace ? r.namespace + '/' : ''}${r.name} is back on the banners.`)
     } catch (e) {
       onToast(`Not saved: ${(e as Error).message}`)
     }
   }
+  const objectHref = (it: AlertItem) => {
+    const o = objectPeek(it.r)
+    return clusterHref(it.cluster, o.tab, [], { peek: peekParam(o.peek) })
+  }
+  const troubleshoot = (it: AlertItem) =>
+    // Sherlock answers in the cluster the dock is on: elsewhere, a way to move there with this alert open.
+    it.cluster === route.cluster ? (
+      <AskSherlock question={troubleshootQuestion(it.r)} label="Troubleshoot" testId="alert-troubleshoot" />
+    ) : (
+      <a className="rk-btn" href={withParams({ ...route, cluster: it.cluster }, {})} title={`Sherlock answers about one cluster at a time: move to ${it.clusterName} to troubleshoot this alert there`} data-testid="alert-troubleshoot-there">
+        Troubleshoot in {it.clusterName}
+      </a>
+    )
 
+  const unreadAttrs = loaded ? {} : { 'aria-busy': true, 'data-unread': '' }
   return (
-    <section className="rk-pane" aria-label="Alerts" {...unread({ loaded, waiting, unasked })} style={{ padding: '20px 24px 32px', display: 'flex', flexDirection: 'column', gap: 14, flex: '1 1 auto', minWidth: 0 }}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+    <section className="rk-pane" aria-label="Alerts" {...unreadAttrs} style={{ padding: '20px 24px 32px', display: 'flex', flexDirection: 'column', gap: 14, flex: '1 1 auto', minWidth: 0 }} data-testid="observability-alerts">
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '4px 10px' }}>
         <h1 style={{ margin: 0, fontSize: 18, fontWeight: 600, letterSpacing: '-0.01em' }}>Alerts</h1>
+        <span style={{ fontSize: 12.5, color: 'var(--fg3)' }}>Kubernetes’ own alerts: pods, nodes and volume claims, across clusters</span>
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(190px, 100%), 1fr))', gap: 10 }} data-testid="alert-tiles">
-        {tiles.map((t) => (
-          <div key={t.label + t.count} className="rk-card rk-tile" data-tone={t.tone} style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span className="rk-num rk-known" style={{ fontSize: 22, fontWeight: 600, lineHeight: 1.1 }}>
-              {t.count}
-            </span>
-            <span style={{ fontSize: 12, color: 'var(--fg2)' }}>{t.label}</span>
-          </div>
-        ))}
-      </div>
+      {/* The place for the As of banner ("You are looking at …"), with MX-35. */}
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px 12px' }}>
-        <div className="rk-seg" style={{ marginRight: 'auto' }} role="group" aria-label="Kind of object">
+        <div className="rk-seg" role="group" aria-label="Kind of object">
           {KINDS.map(([k, label]) => (
             <button key={k} aria-pressed={kind === k} onClick={() => set({ kind: k === 'all' ? undefined : k })} data-kind={k}>
               {label} <span style={{ color: 'var(--fg3)', fontWeight: 400 }}>{counts[k]}</span>
             </button>
           ))}
         </div>
-        <div className="rk-seg" role="group" aria-label="Group alerts">
-          <button aria-pressed={by === 'node'} onClick={() => set({ by: undefined })} title="Each pod under the node it runs on" data-testid="alert-by-node">
-            By node
-          </button>
-          <button aria-pressed={by === 'kind'} onClick={() => set({ by: 'kind' })} title="Pods, control-plane nodes, worker nodes and volumes apart" data-testid="alert-by-kind">
-            By kind
-          </button>
-        </div>
+        {/* The place for the As of control (MX-35): "now" until it comes. */}
+        <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: 'var(--fg3)' }}>
+          Cluster
+          <span className="rk-field" style={{ width: 180 }}>
+            <select value={chosen} onChange={(e) => onChoose(e.target.value)} aria-label="Cluster" data-testid="alert-cluster-filter">
+              <option value="">All clusters</option>
+              {clusters.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </span>
+        </label>
         <label className="rk-check" title="Leave out the alerts whose object is healthy again: a pod running, a node ready, a claim bound with its pods running" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
-          <input
-            type="checkbox"
-            checked={activeOnly}
-            onChange={(e) => {
-              set({ show: e.target.checked ? undefined : 'all' })
-              // Shown, they come after the active ones: bring them into view, so the change is seen.
-              if (!e.target.checked) requestAnimationFrame(() => document.querySelector('[data-testid="alert-section-recovered"]')?.scrollIntoView({ block: 'start', behavior: 'smooth' }))
-            }}
-            data-testid="alert-active"
-          />
+          <input type="checkbox" checked={activeOnly} onChange={(e) => set({ show: e.target.checked ? undefined : 'all' })} data-testid="alert-active" />
           Hide resolved
           {hiddenRecovered > 0 && (
             <span className="rk-cnt" title={`${hiddenRecovered} resolved alerts not shown`}>
@@ -475,65 +573,65 @@ export function AlertsTab({ cluster, now, onToast, route }: TabProps) {
         <label className="rk-field" style={{ width: 260 }}>
           <SearchIcon />
           <span className="rk-sr">Search alerts</span>
-          <input type="search" placeholder="Search objects or messages" value={query} onChange={(e) => set({ q: e.target.value || undefined })} data-testid="alert-search" />
+          <input type="search" placeholder="Search objects or messages" value={table.query} onChange={(e) => table.setQuery(e.target.value)} data-testid="alert-search" />
         </label>
-        <ExportMenu onExport={(f) => exportEvents(visible, f, cluster?.name, 'alerts', onToast)} disabled={!visible.length} what="every event shown below" />
+        <span style={{ flex: '1 1 auto' }} />
+        <ExportMenu onExport={(f) => exportEvents(table.shown, f, chosen ? names.get(chosen) : undefined, 'alerts', onToast)} disabled={!table.shown.length} what="every event of the alerts shown" />
       </div>
-      {!loaded && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>{noneText({ loaded, waiting, unasked }, '', 'alerts')}</p>}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-        {nodesShown && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-testid="alert-section-nodes">
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 6 }}>
-              <h2 className="rk-h">{groupTitle}</h2>
-              <span style={{ fontSize: 12, color: 'var(--fg3)' }}>{nWord(groups.length, 'node', 'nodes')}</span>
-            </div>
-            {paged.groups.map(({ group: { of: g }, rows: cards }) => {
-              if (!g) return null
-              // A node whose pods go on from the page before is named again.
-              const own = g.row && cards[0] === g.row
-              const pods = own ? cards.slice(1) : cards
-              return (
-                <div key={g.node} style={{ display: 'flex', flexDirection: 'column', gap: 10 }} data-testid="alert-group" data-node={g.node}>
-                  {own ? card(g.row!) : <NodeHead name={g.node} node={nodeOf.get(g.node)} pods={g.pods.length} onOpen={() => openNode(g.node)} />}
-                  {pods.length > 0 && (
-                    <div
-                      style={{ display: 'flex', flexDirection: 'column', gap: 10, marginLeft: 18, paddingLeft: 16, borderLeft: '2px solid var(--line2)' }}
-                      role="group"
-                      aria-label={`Pods with alerts on ${g.node}`}
-                      data-testid="alert-node-pods"
-                    >
-                      {pods.map(card)}
-                    </div>
-                  )}
-                </div>
-              )
-            })}
-            {groups.length === 0 && (
-              <p style={{ margin: 0, padding: '18px 16px', fontSize: 12.5, color: 'var(--fg3)', border: '1px dashed var(--line2)', borderRadius: 10 }} data-testid="alert-empty">
-                {groupEmpty}
-              </p>
-            )}
-          </div>
-        )}
-        {paged.groups.map(
-          ({ group: s, rows: cards }) =>
-            s.title && (
-              <div key={s.id} style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-testid={`alert-section-${s.id}`}>
-                <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 6 }}>
-                  <h2 className="rk-h">{s.title}</h2>
-                  <span style={{ fontSize: 12, color: 'var(--fg3)' }}>{s.rows.length}</span>
-                </div>
-                {cards.map(card)}
-                {s.rows.length === 0 && (
-                  <p style={{ margin: 0, padding: '18px 16px', fontSize: 12.5, color: 'var(--fg3)', border: '1px dashed var(--line2)', borderRadius: 10 }} data-testid="alert-empty">
-                    {s.empty}
-                  </p>
-                )}
-              </div>
-            ),
-        )}
-      </div>
-      <PagedFoot label="Alerts" list={paged} />
+      {failed.length > 0 && (
+        <p className="rk-callout" data-tone="warn" style={{ margin: 0, fontSize: 12.5 }} data-testid="alert-unread">
+          {failed.map((a) => `${names.get(a.cluster) ?? a.cluster}: ${a.error}`).join(' · ')}
+          {failed.some((a) => a.rows.length > 0) ? ' Its alerts are as last read.' : ''}
+        </p>
+      )}
+      <DataTable<AlertItem>
+        label="Alerts"
+        rows={table.shown}
+        cols={table.cols}
+        rowKey={(it) => it.key}
+        rowLabel={(it) => `${alertTag(it.r).label}, ${objectText(it.r).name}, ${it.clusterName}`}
+        sort={table.sort}
+        onSort={table.onSort}
+        selected={openItem ? open : null}
+        onOpen={(k) => set({ open: k === open ? undefined : k })}
+        now={now}
+        empty={
+          !loaded
+            ? clusters.length === 0
+              ? 'No cluster is connected.'
+              : 'Reading the alerts…'
+            : query
+              ? 'No alert matches this search.'
+              : hiddenRecovered + hiddenAcked > 0
+                ? 'No alerts here; the hidden ones are a box away.'
+                : chosen
+                  ? `No problems on ${names.get(chosen) ?? chosen} right now.`
+                  : 'No problems right now, on any cluster.'
+        }
+        rowAttr="alert"
+        rowTestId="alert-row"
+      />
+      <p style={{ margin: 0, fontSize: 12, color: 'var(--fg3)' }}>
+        The cluster’s home page and each pod’s and node’s drawer in the Kubernetes area still show their own alerts, and lead here. Their history, and what was active at a past moment, come with the history of alerts.
+      </p>
+      {openItem && (
+        <Drawer label="Alert" kicker={`${objectText(openItem.r).kind} on ${openItem.clusterName}`} title={openItem.r.name} onClose={() => set({ open: undefined })} width={760} testId="alert-drawer">
+          <AlertCard
+            r={openItem.r}
+            now={now}
+            onOpen={() => navigate(objectHref(openItem))}
+            onPod={(key) => {
+              const [ns = '', name = ''] = key.split('/', 2)
+              navigate(clusterHref(openItem.cluster, 'pods', [], { peek: peekParam({ kind: 'pod', namespace: ns, name }) }))
+            }}
+            onExport={(f) => exportEvents([openItem], f, openItem.clusterName, `${openItem.r.kind}-${openItem.r.name}-events`, onToast)}
+            onAck={(on) => ack(openItem, on)}
+            clusters={[openItem.cluster, openItem.clusterName]}
+            troubleshoot={troubleshoot(openItem)}
+            volumeHref={openItem.r.kind === 'pvc' ? clusterHref(openItem.cluster, 'storage', [], { peek: `claim:${openItem.r.namespace}/${openItem.r.name}` }) : undefined}
+          />
+        </Drawer>
+      )}
     </section>
   )
 }

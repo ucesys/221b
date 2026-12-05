@@ -102,7 +102,7 @@ import { LiveContext } from '../../api/live'
 import { alertKeyOf, isActive } from '../../lib/alerts'
 import { useAIOpsItem } from '../../lib/aiopsItem'
 import { fmtAge, fmtClock, fmtTs } from '../../lib/format'
-import { clusterHref, useRoute, aiHref } from '../../lib/router'
+import { alertsHref, useRoute, aiHref } from '../../lib/router'
 import { openWatson } from '../../lib/watsonFill'
 import { Drawer } from '../Drawer'
 import { Select } from '../Select'
@@ -659,7 +659,7 @@ function AlertSource({ c }: { c: Case }) {
       {c.cluster && name && (
         <>
           {' · '}
-          <a className="rk-link" href={clusterHref(c.cluster, 'alerts', [], { q: name })} title={`Open the Alerts tab of ${c.clusterName || c.cluster}, filtered to ${name}`} data-testid="case-alert-link">
+          <a className="rk-link" href={alertsHref(c.cluster, { q: name })} title={`Open Observability › Alerts on ${c.clusterName || c.cluster}, filtered to ${name}`} data-testid="case-alert-link">
             on the Alerts tab
           </a>
         </>

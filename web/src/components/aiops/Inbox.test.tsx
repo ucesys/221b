@@ -1039,8 +1039,9 @@ describe('the Inbox links to the alerts going on (CF-81)', () => {
     const link = screen.getByTestId('inbox-alerts')
     expect(link.tagName).toBe('A')
     expect(link.textContent).toBe('3 alerts now')
-    expect(link.getAttribute('href')).toMatch(/#\/alerts$/)
-    expect(link.getAttribute('title')).toBe('3 alerts going on in Production: open its Alerts tab')
+    // Observability › Alerts with the cluster open chosen (MX-34).
+    expect(link.getAttribute('href')).toMatch(/#\/observability\/alerts\?cluster=local$/)
+    expect(link.getAttribute('title')).toBe('3 alerts going on in Production: open Observability › Alerts on it')
     // On the toolbar's first row, beside the search.
     expect(within(screen.getByTestId('inbox-show').parentElement!).getByTestId('inbox-alerts')).toBe(link)
     cleanup()

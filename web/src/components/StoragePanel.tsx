@@ -7,7 +7,7 @@ import { EventType } from '../columns/cells'
 import { agoText } from '../lib/alerts'
 import { fmtAge, fmtMinutes, minutesSince, nWord } from '../lib/format'
 import { peekLink } from '../lib/peek'
-import { href } from '../lib/router'
+import { alertsHref, href } from '../lib/router'
 import { bytes, provisionerName } from '../lib/volumes'
 import { ConfirmDialog } from './ConfirmDialog'
 import { Drawer } from './Drawer'
@@ -357,7 +357,7 @@ export function StoragePanel({ target, clusterId, now, onClose, onToast }: Props
       {data.alert && (
         <span>
           Alert{' '}
-          <a className="rk-st-a" href={href('alerts', [], { q: p.claim })}>
+          <a className="rk-st-a" href={alertsHref(undefined, { q: p.claim })}>
             open on the Alerts tab
           </a>
         </span>

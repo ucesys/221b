@@ -3,7 +3,7 @@ import { Loading } from './Loading'
 import { useHome, type HomeCluster } from '../api/home'
 import type { Me } from '../api/types'
 import { activeAlerts, alertTone, healthOf, nodeTone, podLine, podsReady, podTone, resourceLine, storageTone, type UseLine } from '../lib/home'
-import { clusterHref, clusterPageHref } from '../lib/router'
+import { alertsHref, clusterHref, clusterPageHref, FIRST_TAB } from '../lib/router'
 import { SherlockIcon } from './Icons'
 import { GettingStartedCard } from './GettingStarted'
 
@@ -60,7 +60,7 @@ function ClusterCard({ c, onEdit }: { c: HomeCluster; onEdit?: () => void }) {
       <header style={{ display: 'flex', alignItems: 'flex-start', gap: 10, minWidth: 0 }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, flex: '1 1 auto' }}>
           <h2 id={`home-${c.id}`} style={{ margin: 0, fontSize: 15, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <a href={at('alerts')} style={{ color: 'var(--accent)', textDecoration: 'none' }} className="rk-homename" title={`Open ${c.name}`} data-testid="home-open">
+            <a href={at(FIRST_TAB)} style={{ color: 'var(--accent)', textDecoration: 'none' }} className="rk-homename" title={`Open ${c.name}`} data-testid="home-open">
               {c.name}
               <span aria-hidden="true"> →</span>
             </a>
@@ -79,7 +79,8 @@ function ClusterCard({ c, onEdit }: { c: HomeCluster; onEdit?: () => void }) {
           {health.reasons.slice(0, 4).map((r) => (
             <li key={r.text} style={r.tone ? { color: `var(--${r.tone})` } : undefined}>
               {r.alerts ? (
-                <a href={at('alerts')} style={{ color: 'inherit', display: 'inline-flex', alignItems: 'center', minHeight: 24 }} data-testid="home-reason-link">
+                // What needs attention leads into Observability › Alerts with this cluster chosen (MX-34).
+                <a href={alertsHref(c.id)} style={{ color: 'inherit', display: 'inline-flex', alignItems: 'center', minHeight: 24 }} data-testid="home-reason-link">
                   {r.text}
                 </a>
               ) : (
@@ -95,7 +96,7 @@ function ClusterCard({ c, onEdit }: { c: HomeCluster; onEdit?: () => void }) {
             {/* The figures only (asked at the second Toolbox review); the tabs have the details. */}
             <Stat label="Nodes ready" value={`${c.nodes.ready}/${c.nodes.total}`} tone={nodeTone(c)} href={at('nodes')} testid="home-nodes" />
             <Stat label="Pods ready" value={pods.value} tip={pods.tip} tone={podTone(c)} href={at('pods')} testid="home-pods" />
-            <Stat label={active === 1 ? 'Alert' : 'Alerts'} value={active} tone={alertTone(c)} href={at('alerts')} testid="home-alerts" />
+            <Stat label={active === 1 ? 'Alert' : 'Alerts'} value={active} tone={alertTone(c)} href={alertsHref(c.id)} testid="home-alerts" />
             <Stat label="Claims bound" value={`${c.storage.bound}/${c.storage.claims}`} tip="Persistent volume claims bound to a volume, of all of them" tone={storageTone(c)} href={at('storage')} testid="home-storage" />
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }} aria-label="Resources">
@@ -109,7 +110,7 @@ function ClusterCard({ c, onEdit }: { c: HomeCluster; onEdit?: () => void }) {
               // none, it audits the setup.
               <a
                 className="rk-btn rk-ask"
-                href={at('alerts', { ask: trouble ? 'troubleshoot' : 'review' })}
+                href={at(FIRST_TAB, { ask: trouble ? 'troubleshoot' : 'review' })}
                 style={{ alignSelf: 'flex-start', height: 30, textDecoration: 'none' }}
                 title={
                   trouble

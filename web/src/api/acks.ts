@@ -35,6 +35,11 @@ function subscribe(fn: () => void) {
   return () => listeners.delete(fn)
 }
 
+/** Changes whenever this browser acknowledges an alert or takes it back: for pages that apply withAsked themselves. */
+export function useAcksVersion(): number {
+  return useSyncExternalStore(subscribe, () => version)
+}
+
 /** The alerts with what this browser just acknowledged, or took back, shown at once. */
 export function withAsked(rows: AlertRow[], cluster: string, pending: Map<string, Ack | null> = asked): AlertRow[] {
   if (!pending.size) return rows

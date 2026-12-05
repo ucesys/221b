@@ -9,7 +9,14 @@ import { refreshLabel } from '../api/settings'
 import { connection } from '../lib/connection'
 import { fmtTs } from '../lib/format'
 import { ROLE_NAME, topRole } from '../lib/admin'
-import { adminHref, aiopsHref, AIOPS_TABS, HOME, tabHref, TABS, FIRST_TAB, isAutomationTab, navigate, type Area, type Route, type Tab } from '../lib/router'
+import { adminHref, aiopsHref, AIOPS_TABS, HOME, tabHref, TABS, FIRST_TAB, isAutomationTab, isMovedTab, navigate, observabilityHref, OBSERVABILITY_TABS, settingsHref, type Area, type Route, type Tab } from '../lib/router'
+// --- Observability (Phase 14, MX-33, MX-40) ---
+import { useAlertsAcross } from '../api/alertsAcross'
+import { useSetup, type SetupView } from '../api/setup'
+import { badgeOf, tabTone } from '../lib/alerts'
+import { isSuperAdmin } from '../lib/adminAccess'
+import { observabilityTabsFor, useObservedClusters } from '../lib/observability'
+// --- end Observability ---
 import { openAdmin, pagesFor } from './AdminPage'
 import { ClusterMenu } from './ClusterMenu'
 // --- Cases (Phase 12) ---
@@ -19,7 +26,7 @@ import { ReportPageLink } from './aiops/ReportPageLink'
 // --- Top bar: the bell (Phase 12, wave 5; CF-80) ---
 import { COUNT_UNKNOWN, useInboxCounts, type InboxCounts } from './aiops/useInbox'
 // --- end top bar ---
-import { BellIcon, Chevron, GearIcon, Logo, MoonIcon, SunIcon } from './Icons'
+import { BellIcon, ChecklistIcon, Chevron, GearIcon, Logo, MoonIcon, SunIcon } from './Icons'
 
 export type Theme = 'light' | 'dark'
 
@@ -149,6 +156,33 @@ export function bellOf(c: InboxCounts): {
     state: urgent ? 'p01' : 'waiting',
     text: `${c.total} waiting for you${urgent ? `, ${urgent}` : ''}: open AIOps › Inbox`,
   }
+}
+
+/**
+ * What the top bar's link to Getting started says (MX-40): "7 of 10", and
+ * in its name how many are done and which comes next; null once every step
+ * is done or dismissed, when the link goes.
+ */
+export function startLink(v: SetupView | null): { count: string; text: string } | null {
+  if (!v || v.complete || v.steps.length === 0) return null
+  const next = v.steps.find((s) => s.id === v.next)
+  const count = `${v.done} of ${v.steps.length}`
+  return { count, text: `Getting started: ${count} steps done.${next ? ` Next: ${next.title}.` : ''}` }
+}
+
+/** The link to Getting started, left of Live and apart from it, for a SuperAdmin while a step is open (MX-40). */
+function StartLink({ on }: { on: boolean }) {
+  const { view } = useSetup(on)
+  const link = on ? startLink(view) : null
+  if (!link) return null
+  return (
+    <div style={{ flex: 'none', display: 'flex', alignItems: 'center', minHeight: 52, marginRight: -6 }}>
+      <a className="rk-start" href={settingsHref('start')} aria-label={`${link.text} Opens the steps.`} title={link.text} data-testid="start-link">
+        <ChecklistIcon />
+        <span>{link.count}</span>
+      </a>
+    </div>
+  )
 }
 
 /** The first letters of a person's name, for the account button. */
@@ -380,8 +414,8 @@ export function TopBar({ cluster, counts, tones, labelTones, tab, stream, update
     .filter(Boolean)
     .join(' ')
 
-  // The area Nodes was last opened from, and the last one a tab or an AIOps
-  // page was in, which areaOf reads.
+  // The area Nodes was last opened from, and the last one a tab, an AIOps
+  // or an Observability page was in, which areaOf reads.
   const [nodesArea, setNodesArea] = usePref<Area>('221b.nodes-area', 'kubernetes')
   const [lastArea, setLastArea] = usePref<Area>('221b.last-area', 'kubernetes')
   const automationOn = me?.admin === true
@@ -407,21 +441,32 @@ export function TopBar({ cluster, counts, tones, labelTones, tab, stream, update
     }
   }, [tab, area, setNodesArea])
   useEffect(() => {
-    if (tab === null && route.view !== 'aiops') wroteLast.current = null
+    if (tab === null && route.view !== 'aiops' && route.view !== 'observability') wroteLast.current = null
     else if (wroteLast.current !== area) {
       wroteLast.current = area
       if (area !== getPref<Area>('221b.last-area', 'kubernetes')) setLastArea(area)
     }
   }, [tab, route.view, area, setLastArea])
   // The Helm tab needs Secrets; without them there is nothing to show.
-  const tabs = TABS.filter((t) => (area === 'automation' ? t.id === 'nodes' || isAutomationTab(t.id) : !isAutomationTab(t.id) && (t.id !== 'helm' || cluster?.secrets !== 'off') && (t.id !== 'fleets' || settings?.fleetsPage !== false)))
+  // Alerts is Observability's (MX-34).
+  const tabs = TABS.filter((t) =>
+    area === 'automation' ? t.id === 'nodes' || isAutomationTab(t.id) : !isAutomationTab(t.id) && !isMovedTab(t.id) && (t.id !== 'helm' || cluster?.secrets !== 'off') && (t.id !== 'fleets' || settings?.fleetsPage !== false),
+  )
+  // --- Observability (MX-33): its tabs, and the alerts of every cluster for its Alerts tab's count.
+  const observedIds = useObservedClusters().map((c) => c.id)
+  const across = useAlertsAcross(area === 'observability' ? observedIds : [])
+  const acrossRows = across.flatMap((a) => a.rows)
+  const acrossBadge = badgeOf(acrossRows)
+  const acrossKnown = across.length > 0 && across.some((a) => a.loaded)
+  const observabilityTabs = OBSERVABILITY_TABS.filter((t) => observabilityTabsFor(me).includes(t.id))
+  // --- end Observability ---
   const ids = tabs.map((t) => t.id)
   const nav = useRef<HTMLElement>(null)
   const measureEl = useRef<HTMLDivElement>(null)
   const [measure, setMeasure] = useState<Measure | null>(null)
   const [moreOpen, setMoreOpen] = useState(false)
   const moreButton = useRef<HTMLButtonElement>(null)
-  // Only Alerts carries a count in the bar; the other tabs say theirs on the page.
+  // No Kubernetes tab carries a count in the bar since Alerts moved (MX-34); the tabs say theirs on the page.
   const countOf = (id: Tab) => (id === 'alerts' ? counts[id] : undefined)
 
   useLayoutEffect(() => {
@@ -494,25 +539,65 @@ export function TopBar({ cluster, counts, tones, labelTones, tab, stream, update
           <Logo />
         </a>
         <ClusterMenu cluster={cluster} stream={stream} route={route} me={me} onEdit={onEditCluster} />
-        {(automationOn || cases.show) && (
-          <div className="rk-seg" role="group" aria-label="Area" data-testid="area">
-            <button type="button" aria-pressed={area === 'kubernetes'} onClick={() => navigate(tabHref(FIRST_TAB))} data-testid="area-kubernetes">
-              Kubernetes
+        {/* Kubernetes, Automation, Observability, AIOps (MX-33): everyone has Observability, so the switch is always there. */}
+        <div className="rk-seg" role="group" aria-label="Area" data-testid="area">
+          <button
+            type="button"
+            aria-pressed={area === 'kubernetes'}
+            onClick={() => {
+              // The first tab is Nodes since Alerts moved (MX-34), which is Automation's too: opened from here, it is Kubernetes'.
+              setNodesArea('kubernetes')
+              navigate(tabHref(FIRST_TAB))
+            }}
+            data-testid="area-kubernetes"
+          >
+            Kubernetes
+          </button>
+          {automationOn && (
+            <button type="button" aria-pressed={area === 'automation'} onClick={() => navigate(tabHref('scripts'))} data-testid="area-automation">
+              Automation
             </button>
-            {automationOn && (
-              <button type="button" aria-pressed={area === 'automation'} onClick={() => navigate(tabHref('scripts'))} data-testid="area-automation">
-                Automation
-              </button>
-            )}
-            {cases.show && (
-              <button type="button" aria-pressed={area === 'aiops'} onClick={() => navigate(aiopsHref(cases.tabs[0]))} title="AIOps" data-testid="area-cases">
-                AIOps
-              </button>
-            )}
-          </div>
-        )}
+          )}
+          <button
+            type="button"
+            aria-pressed={area === 'observability'}
+            onClick={() => navigate(observabilityHref('alerts'))}
+            title="Observability: alerts, anomalies, timeline, signatures and activity, across clusters"
+            data-testid="area-observability"
+          >
+            Observability
+          </button>
+          {cases.show && (
+            <button type="button" aria-pressed={area === 'aiops'} onClick={() => navigate(aiopsHref(cases.tabs[0]))} title="AIOps" data-testid="area-cases">
+              AIOps
+            </button>
+          )}
+        </div>
       </div>
-      {area === 'aiops' ? (
+      {area === 'observability' ? (
+        <nav className="rk-views" aria-label="Observability" style={{ flex: '1 1 0', minWidth: 0, display: 'flex', alignItems: 'stretch' }} data-testid="observability-nav">
+          <div className="rk-tabs" style={{ flexWrap: 'wrap' }}>
+            {observabilityTabs.map((t) => (
+              <a
+                key={t.id}
+                className="rk-tab"
+                href={observabilityHref(t.id)}
+                aria-current={route.view === 'observability' && route.path[0] === t.id ? 'page' : undefined}
+                title={t.tip}
+                data-observability-tab={t.id}
+                data-tone={t.id === 'alerts' && acrossKnown ? tabTone(acrossRows) : undefined}
+              >
+                {t.label}
+                {t.id === 'alerts' && acrossKnown && (
+                  <span className="rk-count" data-tone={acrossBadge.tone} data-testid="observability-alerts-count">
+                    {acrossBadge.count}
+                  </span>
+                )}
+              </a>
+            ))}
+          </div>
+        </nav>
+      ) : area === 'aiops' ? (
         <nav className="rk-views" aria-label="AIOps" style={{ flex: '1 1 0', minWidth: 0, display: 'flex', alignItems: 'stretch' }} data-testid="cases-nav">
           <div className="rk-tabs" style={{ flexWrap: 'wrap' }}>
             {AIOPS_TABS.filter((t) => cases.tabs.includes(t.id)).map((t) => (
@@ -608,6 +693,8 @@ export function TopBar({ cluster, counts, tones, labelTones, tab, stream, update
           )}
         </nav>
       )}
+      {/* Getting started's link stands left of Live, apart from it (MX-40). */}
+      <StartLink on={isSuperAdmin(me)} />
       <div
         className="rk-meta"
         style={{

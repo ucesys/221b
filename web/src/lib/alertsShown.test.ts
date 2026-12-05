@@ -5,17 +5,17 @@ const all = { automation: true, aiops: true }
 const kept = { last: 'kubernetes', nodes: 'automation' } as const
 
 describe('what a page loads of the alerts (check-29)', () => {
-  const on = (view: string, area: 'kubernetes' | 'automation' | 'aiops' = 'kubernetes', aiops: ReturnType<typeof aiopsTabOf> = null) => alertsOn({ view, area, aiops })
+  const on = (view: string, area: 'kubernetes' | 'automation' | 'observability' | 'aiops' = 'kubernetes', aiops: ReturnType<typeof aiopsTabOf> = null) => alertsOn({ view, area, aiops })
 
   it('is the alerts on the tabs, whose banners show them, and on the home page and a cluster’s own', () => {
     for (const view of ['tabs', 'home', 'cluster']) expect(on(view)).toBe('alerts')
     expect(on('tabs', 'automation')).toBe('alerts')
   })
 
-  it('is their count in Administration, where the bar has the Alerts tab', () => {
-    expect(on('admin')).toBe('count')
-    expect(on('admin', 'automation')).toBe('none')
-    expect(on('admin', 'aiops')).toBe('none')
+  // MX-34: the bar's Alerts tab is Observability's, which counts every cluster's itself.
+  it('is nothing in Administration and in Observability, whose Alerts read every cluster’s', () => {
+    for (const area of ['kubernetes', 'automation', 'observability', 'aiops'] as const) expect(on('admin', area)).toBe('none')
+    expect(on('observability', 'observability')).toBe('none')
   })
 
   it('is their count in the Inbox, and nothing in the rest of AIOps', () => {
@@ -31,11 +31,15 @@ describe('the area the bar is in', () => {
     expect(areaOf({ view: 'tabs', tab: 'nodes' }, all, kept)).toBe('automation')
     expect(areaOf({ view: 'tabs', tab: 'nodes' }, { ...all, automation: false }, kept)).toBe('kubernetes')
     expect(areaOf({ view: 'aiops', tab: null }, all, kept)).toBe('aiops')
+    expect(areaOf({ view: 'observability', tab: null }, all, kept)).toBe('observability')
+    // Everyone has Observability (MX-33).
+    expect(areaOf({ view: 'observability', tab: null }, { automation: false, aiops: false }, kept)).toBe('observability')
   })
 
   it('is the last one the person was in on a page with no tab, if they may still have it', () => {
-    for (const last of ['kubernetes', 'automation', 'aiops'] as const) expect(areaOf({ view: 'admin', tab: null }, all, { ...kept, last })).toBe(last)
+    for (const last of ['kubernetes', 'automation', 'observability', 'aiops'] as const) expect(areaOf({ view: 'admin', tab: null }, all, { ...kept, last })).toBe(last)
     for (const last of ['automation', 'aiops'] as const) expect(areaOf({ view: 'admin', tab: null }, { automation: false, aiops: false }, { ...kept, last })).toBe('kubernetes')
+    expect(areaOf({ view: 'admin', tab: null }, { automation: false, aiops: false }, { ...kept, last: 'observability' })).toBe('observability')
   })
 })
 

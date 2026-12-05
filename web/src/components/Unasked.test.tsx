@@ -3,11 +3,9 @@
 // are none nor how many. The banner says why (Banners).
 import { cleanup, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { AlertRow } from '../api/types'
 import { parseHash } from '../lib/router'
 import { row } from '../test/rows'
 import { AccessTab } from './AccessTab'
-import { AlertsTab } from './AlertsTab'
 import { NetworksTab } from './NetworksTab'
 import { NodesTab } from './NodesTab'
 import { PodsTab } from './PodsTab'
@@ -26,7 +24,8 @@ vi.mock('./Sherlock', async (original) => ({ ...(await original<typeof import('.
 
 const NONE = /\bNo (nodes|pods|services|bindings|roles|volumes|claims|identity|Ingress|\w+ problems|\w+ alerts|namespaces|binding)|Nothing|Nobody|None\./
 const cluster = { name: 'test', synced: true, metrics: 'available', uptime: 'available' } as never
-const tabs = { alerts: AlertsTab, nodes: NodesTab, pods: PodsTab, services: ServicesTab, storage: StorageTab, networks: NetworksTab, access: AccessTab, policies: PoliciesTab }
+// Alerts moved to Observability (MX-34), across clusters, and reads each cluster's alerts itself.
+const tabs = { nodes: NodesTab, pods: PodsTab, services: ServicesTab, storage: StorageTab, networks: NetworksTab, access: AccessTab, policies: PoliciesTab }
 const show = (tab: keyof typeof tabs, hash = `#/${tab}`) => {
   const Tab = tabs[tab]
   return render(<Tab cluster={cluster} now={Date.parse('2026-12-01T00:00:00Z')} onToast={vi.fn()} route={parseHash(hash)} />)
@@ -53,16 +52,7 @@ describe('while Kubernetes cannot be asked what may be seen', () => {
     })
 
   it('the rows that are there show', () => {
-    state.rows = { nodes: [row('worker-1')], alerts: [{ key: 'node:worker-1', kind: 'node', severity: 'warning', name: 'worker-1', status: 'Cordoned', statusTone: 'warn', role: 'worker', events: [] } as unknown as AlertRow] }
-    const alerts = show('alerts').container
-    expect(screen.getByTestId('alert-group').getAttribute('data-node')).toBe('worker-1')
-    expect(screen.queryByTestId('alert-empty')).toBeNull()
-    expect(seen(alerts)).not.toMatch(NONE)
-    cleanup()
-    const byKind = show('alerts', '#/alerts?by=kind').container
-    expect(byKind.querySelectorAll('[data-testid^="alert-section-"]')).toHaveLength(1)
-    expect(screen.queryByTestId('alert-empty')).toBeNull()
-    cleanup()
+    state.rows = { nodes: [row('worker-1')] }
     show('nodes')
     expect(within(screen.getByRole('grid', { name: 'Nodes' })).getByText('worker-1')).toBeTruthy()
   })

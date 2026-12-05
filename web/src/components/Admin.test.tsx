@@ -164,7 +164,8 @@ afterEach(() => {
 
 describe('who is offered which page (RB-41, RB-31)', () => {
   it('offers Auth with Roles and Permissions to everyone, Users and the other tabs to a SuperAdmin (CU-18)', () => {
-    expect(pagesFor(me())).toEqual(['auth', 'ai', 'credentials', 'settings', 'logs', 'toolbox', 'backup'])
+    // Observability in the place Logs had (MX-36, MX-37).
+    expect(pagesFor(me())).toEqual(['auth', 'ai', 'credentials', 'settings', 'observability', 'toolbox', 'backup'])
     expect(authPagesFor(me())).toEqual(['roles', 'permissions', 'users'])
     expect(pagesFor(viewer)).toEqual(['auth'])
     expect(authPagesFor(viewer)).toEqual(['roles', 'permissions'])
@@ -188,7 +189,8 @@ describe('who is offered which page (RB-41, RB-31)', () => {
   it('shows a SuperAdmin the seven tabs in order, and a Viewer Auth with Roles and Permissions (CU-18)', () => {
     render(<AdminPageView {...common('#/admin/auth/roles', me())} settings={null} refreshedAt={null} />)
     const tabs = () => [...document.querySelectorAll('[data-admin-page]')].map((a) => a.textContent)
-    expect(tabs()).toEqual(['Auth', 'AI', 'Credentials', 'Settings', 'Logs', 'Toolbox', 'Backup'])
+    expect(tabs()).toEqual(['Auth', 'AI', 'Credentials', 'Settings', 'Observability', 'Toolbox', 'Backup'])
+    expect(document.querySelector('[data-admin-page="observability"]')!.getAttribute('href')).toBe('#/admin/observability')
     expect(document.querySelector('[data-admin-page="auth"]')!.getAttribute('aria-current')).toBe('page')
     expect(document.querySelector('[data-admin-page="ai"]')!.getAttribute('href')).toBe('#/admin/ai')
     expect(document.querySelector('[data-admin-page="credentials"]')!.getAttribute('href')).toBe('#/admin/credentials')
@@ -357,6 +359,22 @@ describe('Roles (RB-42)', () => {
     render(<RolesPage {...common('#/admin/roles')} />)
     const card = await screen.findByTestId('roles-hidden')
     expect(within(card).getByTestId('roles-yaml').getAttribute('href')).toBe('/api/v1/admin/roles/manifest')
+  })
+})
+
+// MX-36, MX-37: Observability in the place Logs had; Logs is Observability › Activity now.
+describe('Administration › Observability', () => {
+  it('says that the metrics sources come here, and where the audit log and the sessions went; an Admin is refused', () => {
+    render(<AdminPageView {...common('#/admin/observability', me())} settings={null} refreshedAt={null} />)
+    const page = screen.getByTestId('admin-observability')
+    expect(page.textContent).toContain('Metrics sources')
+    expect(page.textContent).toContain('221B asks each cluster’s Prometheus, or a compatible store, and does not collect.')
+    expect(screen.getByTestId('admin-observability-activity').getAttribute('href')).toBe('#/observability/activity')
+    expect(document.querySelector('[data-admin-page="logs"]')).toBeNull()
+    cleanup()
+    render(<AdminPageView {...common('#/admin/observability', me({ admin: false, roles: ['admin'], user: { subject: 'carol', username: 'carol' } }))} settings={null} refreshedAt={null} />)
+    expect(screen.queryByTestId('admin-observability')).toBeNull()
+    expect(screen.getByTestId('admin-refusal').textContent).toContain('Observability is for SuperAdmins')
   })
 })
 

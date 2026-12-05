@@ -7,7 +7,7 @@ import { useAIOpsItem } from '../../lib/aiopsItem'
 import { useShowCosts } from '../../lib/costs'
 import { fmtAge, fmtTs, nWord } from '../../lib/format'
 import { Markdown } from '../../lib/markdown'
-import { clusterHref } from '../../lib/router'
+import { alertsHref } from '../../lib/router'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { FindingObject, RoutingChip, SeverityPill } from './FindingParts'
 import { proposalHref, Resolves } from './ProposalLinks'
@@ -25,7 +25,7 @@ export function refLink(ref: string | undefined): { href: string; label: string 
   if (kind === 'case') return { href: caseHref(rest), label: rest }
   if (kind === 'alert') {
     const cluster = rest.slice(0, rest.indexOf('/'))
-    return { href: clusterHref(cluster || 'local', 'alerts'), label: 'the alert' }
+    return { href: alertsHref(cluster || 'local'), label: 'the alert' }
   }
   return null
 }

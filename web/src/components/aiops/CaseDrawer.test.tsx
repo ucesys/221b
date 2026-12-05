@@ -1090,7 +1090,7 @@ describe('a case opened from an alert links its alert (CF-84)', () => {
     const source = await screen.findByTestId('case-source')
     expect(txt(screen.getByTestId('case-alert-name'))).toBe('Pod status Unknown: node r620-worker stopped reporting')
     expect(txt(source)).toContain('(critical)')
-    expect(screen.getByTestId('case-alert-link').getAttribute('href')).toBe('#/c/prod/alerts?q=rke2-canal-n6fkh')
+    expect(screen.getByTestId('case-alert-link').getAttribute('href')).toBe('#/c/prod/observability/alerts?q=rke2-canal-n6fkh&cluster=prod')
     expect(txt(screen.getByTestId('case-alert-state'))).toBe('still going')
     expect(screen.getByTestId('case-alert-state').getAttribute('data-going')).toBe('true')
   })
@@ -1112,7 +1112,7 @@ describe('a case opened from an alert links its alert (CF-84)', () => {
     liveAlerts.rows = [canal]
     vi.mocked(api.fetchCase).mockResolvedValue(fromAlert())
     inLive()
-    expect((await screen.findByTestId('case-alert-link')).getAttribute('href')).toBe('#/c/prod/alerts?q=rke2-canal-n6fkh')
+    expect((await screen.findByTestId('case-alert-link')).getAttribute('href')).toBe('#/observability/alerts?q=rke2-canal-n6fkh&cluster=prod')
     expect(screen.queryByTestId('case-alert-state')).toBeNull()
   })
 
@@ -1122,7 +1122,7 @@ describe('a case opened from an alert links its alert (CF-84)', () => {
     vi.mocked(api.fetchCase).mockResolvedValue(fromAlert({ source: { kind: 'alert', alert: 'Unknown', severity: 'critical' } }))
     inLive()
     expect(txt(await screen.findByTestId('case-alert-name'))).toBe('Unknown')
-    expect(screen.getByTestId('case-alert-link').getAttribute('href')).toBe('#/c/prod/alerts?q=rke2-canal-n6fkh')
+    expect(screen.getByTestId('case-alert-link').getAttribute('href')).toBe('#/c/prod/observability/alerts?q=rke2-canal-n6fkh&cluster=prod')
     expect(txt(screen.getByTestId('case-alert-state'))).toBe('still going')
   })
 

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchAudit, filterAudit, type AuditEvent, type AuditPage } from '../api/admin'
 import { setRouteForTests } from '../lib/router'
 import { download } from '../lib/xlsx'
-import { AdminAudit } from './AdminAudit'
+import { ACTION_GROUPS, actorOf, AdminAudit, inActivity } from './AdminAudit'
 import type { AdminProps } from './AdminPage'
 
 vi.mock('../lib/xlsx', async (original) => ({ ...(await original<typeof import('../lib/xlsx')>()), download: vi.fn() }))
@@ -42,8 +42,8 @@ describe('the Audit log page', () => {
   const rows = () => screen.queryAllByRole('row').length - 1
   beforeEach(() => {
     vi.mocked(fetchAudit).mockResolvedValue(page)
-    window.history.replaceState(null, '', '#/admin/logs/audit')
-    setRouteForTests('#/admin/logs/audit')
+    window.history.replaceState(null, '', '#/observability/activity/audit')
+    setRouteForTests('#/observability/activity/audit')
     vi.stubGlobal(
       'ResizeObserver',
       class {
@@ -122,13 +122,84 @@ describe('the Audit log page', () => {
   })
 
   it('keeps the action and outcome in the address', async () => {
-    window.history.replaceState(null, '', '#/admin/logs/audit?action=backup&outcome=denied')
-    setRouteForTests('#/admin/logs/audit?action=backup&outcome=denied')
+    window.history.replaceState(null, '', '#/observability/activity/audit?action=backup&outcome=denied')
+    setRouteForTests('#/observability/activity/audit?action=backup&outcome=denied')
     render(<AdminAudit {...({} as AdminProps)} />)
     await waitFor(() => expect(rows()).toBe(1))
     expect(screen.getByTestId('audit-table').querySelector('[data-action]')!.getAttribute('data-action')).toBe('backup.restore')
     fireEvent.change(screen.getByTestId('audit-outcome'), { target: { value: '' } })
     expect(rows()).toBe(2)
-    expect(window.location.hash).toBe('#/admin/logs/audit?action=backup')
+    expect(window.location.hash).toBe('#/observability/activity/audit?action=backup')
+  })
+})
+
+// Observability › Activity (MX-37): the audit log as drawn, with who did it and the groups of actions.
+describe('the audit log in Activity', () => {
+  it('tells a person, an agent and the console apart', () => {
+    expect(actorOf(event('signin', { who: { subject: 'local:ada', name: 'Ada' } }))).toBe('person')
+    expect(actorOf(event('case.analyze', { who: { subject: '221b', name: 'case analysis' } }))).toBe('agent')
+    expect(actorOf(event('automation.run', { who: { subject: '221b', name: 'job facts' } }))).toBe('console')
+    expect(actorOf(event('cards.notify.send', { who: { name: 'Watson' } }))).toBe('console')
+    expect(actorOf(event('cards.approve', { who: { subject: 'standing:s1', name: 'standing approval' } }))).toBe('console')
+  })
+
+  it('keeps an event inside its window, who did it, its group and its cluster', () => {
+    const now = Date.parse('2026-10-30T12:00:00Z')
+    const signin = event('signin', { who: { subject: 'local:ada' }, time: '2026-10-30T11:30:00Z', cluster: 'edge' })
+    expect(inActivity(signin, {}, now)).toBe(true)
+    expect(inActivity(signin, { since: '1h' }, now)).toBe(true)
+    expect(inActivity({ ...signin, time: '2026-10-29T11:30:00Z' }, { since: '24h' }, now)).toBe(false)
+    expect(inActivity({ ...signin, time: '2026-10-29T11:30:00Z' }, { since: '48h' }, now)).toBe(true)
+    expect(inActivity(signin, { who: 'person' }, now)).toBe(true)
+    expect(inActivity(signin, { who: 'console' }, now)).toBe(false)
+    expect(inActivity(signin, { what: 'signins' }, now)).toBe(true)
+    expect(inActivity(signin, { what: 'approvals' }, now)).toBe(false)
+    expect(inActivity(signin, { cluster: 'edge' }, now)).toBe(true)
+    expect(inActivity(signin, { cluster: 'prod' }, now)).toBe(false)
+    expect(ACTION_GROUPS.map((g) => g.label)).toEqual(['Changes to clusters', 'Approvals', 'Sign-ins', 'Observability'])
+  })
+
+  describe('the page', () => {
+    const rows = () => screen.queryAllByRole('row').length - 1
+    beforeEach(() => {
+      window.history.replaceState(null, '', '#/observability/activity/audit')
+      setRouteForTests('#/observability/activity/audit')
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          observe() {}
+          disconnect() {}
+          unobserve() {}
+        },
+      )
+    })
+    afterEach(() => {
+      cleanup()
+      vi.clearAllMocks()
+      vi.unstubAllGlobals()
+    })
+
+    it('shows When, Who with its tag, Action, On and How it ended, and narrows by who, a group and the cluster, in the address', async () => {
+      vi.mocked(fetchAudit).mockResolvedValue({
+        ...page,
+        events: [...events, event('watson.approve', { who: { subject: 'local:dev', name: 'Dev' }, cluster: 'edge', target: 'rollout restart' }), event('case.analyze', { who: { subject: '221b', name: 'case analysis' }, target: 'C-50' })],
+      })
+      render(<AdminAudit {...({ clusters: [{ id: 'edge', name: 'Edge' }] } as unknown as AdminProps)} />)
+      await waitFor(() => expect(rows()).toBe(6))
+      expect(screen.getAllByRole('columnheader').map((h) => h.textContent?.replace(/[↑↓]/g, '').trim())).toEqual(['When', 'Who', 'Action', 'On', 'How it ended'])
+      expect(document.querySelector('[data-actor="agent"]')!.textContent).toBe('agent')
+      fireEvent.change(screen.getByTestId('audit-who'), { target: { value: 'agent' } })
+      expect(rows()).toBe(1)
+      expect(window.location.hash).toBe('#/observability/activity/audit?who=agent')
+      fireEvent.change(screen.getByTestId('audit-who'), { target: { value: '' } })
+      fireEvent.change(screen.getByTestId('audit-action'), { target: { value: 'group:approvals' } })
+      expect(rows()).toBe(1)
+      expect(screen.getByTestId('audit-table').querySelector('[data-action]')!.getAttribute('data-action')).toBe('watson.approve')
+      expect(window.location.hash).toBe('#/observability/activity/audit?what=approvals')
+      fireEvent.change(screen.getByTestId('audit-action'), { target: { value: '' } })
+      fireEvent.change(screen.getByTestId('audit-cluster'), { target: { value: 'edge' } })
+      expect(rows()).toBe(2)
+      expect([...screen.getByTestId('audit-cluster').querySelectorAll('option')].map((o) => o.textContent)).toEqual(['All clusters', 'Edge'])
+    })
   })
 })

@@ -84,7 +84,7 @@ describe('Administration › Sessions (owner-31)', () => {
     const at = '2026-11-28T10:00:00Z'
     sessions.live = Array.from({ length: 60 }, (_, i) => ({ id: `l${i}`, owner: 'Ada', summary: `open ${i}`, state: 'live', request: { tool: 'shell', namespace: 'web', pod: `web-${i}` } }) as unknown as SessionView)
     sessions.history = Array.from({ length: 300 }, (_, i) => ({ id: `h${i}`, tool: 'shell', owner: 'Ada', summary: `ended ${i}`, namespace: 'web', pod: `web-${i}`, created: at, ended: at, endedBy: 'owner' }) as unknown as SessionRecord)
-    const hash = '#/admin/logs/sessions?page=6'
+    const hash = '#/observability/activity/sessions?page=6'
     window.history.replaceState(null, '', hash)
     setRouteForTests(hash)
     const props = { route: parseHash(hash), me: null, now: 0, cluster: null, onToast: () => undefined } as unknown as AdminProps
@@ -95,7 +95,7 @@ describe('Administration › Sessions (owner-31)', () => {
     expect(ranges()).toEqual(['1–50 of 60', '251–300 of 300'])
     fireEvent.click(screen.getAllByTestId('pager-next')[0]!)
     expect(ranges()).toEqual(['51–60 of 60', '251–300 of 300'])
-    expect(window.location.hash).toBe('#/admin/logs/sessions?page=6&livepage=2')
+    expect(window.location.hash).toBe('#/observability/activity/sessions?page=6&livepage=2')
     fireEvent.change(screen.getByRole('textbox', { name: 'Find a session' }), { target: { value: 'ada' } })
     expect(ranges()).toEqual(['1–50 of 60', '1–50 of 300'])
   })
