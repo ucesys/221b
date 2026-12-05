@@ -9,6 +9,7 @@ own	DELETE /api/issues/v1/known/{id}/follow
 own	DELETE /api/issues/v1/reports/{n}/drafts/{id}
 own	DELETE /api/issues/v1/reports/{n}/watch
 own	DELETE /api/issues/v1/services/{id}
+own	DELETE /api/v1/admin/metrics/sources/{cluster}
 own	DELETE /api/v1/admin/users/{username}
 own	DELETE /api/v1/admin/users/{username}/sessions
 own	DELETE /api/v1/ai/agents/{id}/draft
@@ -71,6 +72,8 @@ own	POST /api/v1/admin/backup/s3/run
 reads	POST /api/v1/admin/backup/s3/schedule
 own	POST /api/v1/admin/backup/s3/test
 own	POST /api/v1/admin/ldap/refresh
+own	POST /api/v1/admin/metrics/sources/{cluster}/confirm
+reads	POST /api/v1/admin/metrics/sources/{cluster}/test
 own	POST /api/v1/admin/requests/{id}/{decision}
 own	POST /api/v1/admin/restore
 own	POST /api/v1/admin/users
@@ -224,6 +227,7 @@ own	PUT /api/issues/v1/reports/{n}/watch
 own	PUT /api/issues/v1/services/{id}
 own	PUT /api/issues/v1/settings
 own	PUT /api/v1/admin/backup/s3
+own	PUT /api/v1/admin/metrics/sources/{cluster}
 own	PUT /api/v1/admin/options/{set}
 own	PUT /api/v1/admin/users/{username}/super
 own	PUT /api/v1/ai/agents/{id}

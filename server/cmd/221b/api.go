@@ -67,6 +67,7 @@ func (w *wiring) wireAPI() error {
 		CardRoles:               cardRoles(cfg), // Watson cards (Phase 12)
 		Casework:                w.caseSvc,      // Case work (Phase 12)
 		Mail:                    w.mailSvc,      // Settings › Email (EM-01)
+		Metrics:                 w.metricsSvc,   // Observability (Phase 14)
 		Sherlock:                w.sherlockSvc,
 		SherlockKeys:            w.keys,
 		AI:                      w.aiSvc.Service,

@@ -43,6 +43,7 @@ import (
 	"github.com/ucesys/221b/server/internal/lessons"
 	"github.com/ucesys/221b/server/internal/live"
 	"github.com/ucesys/221b/server/internal/mail"
+	"github.com/ucesys/221b/server/internal/metrics"
 	"github.com/ucesys/221b/server/internal/nodessh"
 	"github.com/ucesys/221b/server/internal/options"
 	"github.com/ucesys/221b/server/internal/sessions"
@@ -126,6 +127,9 @@ type wiring struct {
 	// were never copied into the database (before.go); empty when it
 	// starts.
 	refused string
+
+	// metricsSvc is the clusters' metrics sources (observability.go).
+	metricsSvc *metrics.Service
 
 	// The settings and what is kept beside them (settings.go): spendBackend
 	// is their store, in the database.
@@ -331,6 +335,7 @@ func serve(parent context.Context, args []string, h *hooks) error {
 	if err := w.wireCredentials(ctx); err != nil {
 		return err
 	}
+	w.wireMetrics() // Observability (Phase 14)
 	if err := w.wireHelmRepos(); err != nil {
 		return err
 	}

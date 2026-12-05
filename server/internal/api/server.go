@@ -53,6 +53,7 @@ import (
 	"github.com/ucesys/221b/server/internal/lessons"
 	"github.com/ucesys/221b/server/internal/live"
 	"github.com/ucesys/221b/server/internal/mail"
+	"github.com/ucesys/221b/server/internal/metrics"
 	"github.com/ucesys/221b/server/internal/nodes"
 	"github.com/ucesys/221b/server/internal/nodessh"
 	"github.com/ucesys/221b/server/internal/options"
@@ -349,6 +350,15 @@ type Options struct {
 	// /api/v1/settings/email; nil leaves it out.
 	Mail *mail.Service
 	// --- end of Watson cards.
+	// --- Observability (Phase 14) ---
+	// Metrics are the clusters' metrics sources and the clients that ask
+	// them (MX-01, MX-03), served under /api/v1/admin/metrics/; nil leaves
+	// them out.
+	Metrics *metrics.Service
+	// MetricsScoper narrows a metrics query to what the request's person
+	// may see in a cluster (MX-06, promscope); nil: no query is sent, for
+	// the client sends none that has not passed one.
+	MetricsScoper func(r *http.Request, cluster string) (metrics.Scoper, error)
 }
 
 // Impersonation says how a person's name and groups are given to the API
@@ -654,6 +664,13 @@ func New(o Options) *Server {
 		s.mailRoutes()
 	}
 	// --- end of Watson cards.
+	// --- Observability (Phase 14): the metrics sources.
+	if o.Metrics != nil {
+		s.metricSourcesRoutes()
+		if o.Credentials != nil {
+			o.Credentials.Register(s.metricCredentialUses)
+		}
+	}
 	// --- Getting started (Phase 12): the checklist, and Sherlock's setup
 	// skill reading it.
 	s.setupRoutes()

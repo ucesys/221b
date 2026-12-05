@@ -85,6 +85,7 @@ own	internal/kube SessionStore.Put -> k8s.io/client-go/kubernetes/typed/core/v1.
 own	internal/leader Elector.Run -> k8s.io/client-go/tools/leaderelection.LeaderElector.Run x1
 own	internal/leader Elector.Run -> k8s.io/client-go/tools/leaderelection.NewLeaderElector x1
 own	internal/leader Elector.Run -> k8s.io/client-go/tools/leaderelection/resourcelock.New x1
+reads	internal/metrics ServiceProxyReview -> k8s.io/client-go/kubernetes/typed/authorization/v1.SelfSubjectAccessReviewInterface.Create x1
 card	internal/nodessh Service.CheckKey -> internal/nodessh.Service.shownKey x1
 session	internal/nodessh Service.Dial -> internal/nodessh.Service.connect x1
 step	internal/nodessh Service.Exec -> internal/nodessh.Service.exec x1

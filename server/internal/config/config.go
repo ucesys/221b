@@ -141,6 +141,17 @@ type Config struct {
 	// request (Phase 10), and a masked Helm value (owner-53). Off, they can
 	// only write them.
 	SecretsReveal bool
+	// --- Observability (Phase 14, MX-04) ---
+	// MetricsEnabled is the chart's metrics.enabled: off, the console asks
+	// no cluster for metrics at all.
+	MetricsEnabled bool
+	// MetricsSourceNamespace, MetricsSourceService and MetricsSourcePort
+	// name the Prometheus Service of the console's own cluster (the chart's
+	// metrics.source), for which the chart grants get on services/proxy;
+	// empty: the chart names none.
+	MetricsSourceNamespace string
+	MetricsSourceService   string
+	MetricsSourcePort      int
 	// HealthInterval is how often the API server is checked.
 	HealthInterval time.Duration
 	// LogLevel is debug, info, warn or error. LogFormat is json or text.
@@ -289,6 +300,10 @@ func Parse(args []string) (Config, error) {
 	fs.BoolVar(&c.KubeletStats, "kubelet-stats", envBool("KUBELET_STATS", true), "read node boot times from the kubelets, for uptime (needs get on nodes/proxy)")
 	fs.BoolVar(&c.SecretsRead, "secrets-read", envBool("SECRETS_READ", true), "read Secrets for their keys and sizes and for Helm releases; values are never shown (off hides the Helm tab)")
 	fs.BoolVar(&c.SecretsReveal, "secrets-reveal", envBool("SECRETS_REVEAL", false), "let Admins and SuperAdmins see a Secret's values, one key at a time, audited (needs -secrets-read); off, values can only be written")
+	fs.BoolVar(&c.MetricsEnabled, "metrics-enabled", envBool("METRICS_ENABLED", true), "ask the clusters' metrics stores (the chart's metrics.enabled); off, no cluster is asked for metrics")
+	fs.StringVar(&c.MetricsSourceNamespace, "metrics-source-namespace", env("METRICS_SOURCE_NAMESPACE", ""), "the namespace of the Prometheus Service of the console's own cluster (the chart's metrics.source)")
+	fs.StringVar(&c.MetricsSourceService, "metrics-source-service", env("METRICS_SOURCE_SERVICE", ""), "the name of that Service")
+	fs.IntVar(&c.MetricsSourcePort, "metrics-source-port", envInt("METRICS_SOURCE_PORT", 0), "that Service's port")
 	fs.DurationVar(&c.HealthInterval, "health-interval", envDuration("HEALTH_INTERVAL", 10*time.Second), "how often to check the API server")
 	fs.StringVar(&c.LogLevel, "log-level", env("LOG_LEVEL", "info"), "debug, info, warn or error")
 	fs.StringVar(&c.LogFormat, "log-format", env("LOG_FORMAT", "json"), "json or text")
@@ -382,6 +397,9 @@ func splitList(s string) []string {
 
 func (c Config) validate() error {
 	var errs []error
+	if (c.MetricsSourceNamespace == "") != (c.MetricsSourceService == "") || (c.MetricsSourceService != "") != (c.MetricsSourcePort > 0) || c.MetricsSourcePort < 0 || c.MetricsSourcePort > 65535 {
+		errs = append(errs, fmt.Errorf("-metrics-source-namespace, -metrics-source-service and -metrics-source-port name the Prometheus Service of the console's own cluster together, its port from 1 to 65535: got %q, %q and %d", c.MetricsSourceNamespace, c.MetricsSourceService, c.MetricsSourcePort))
+	}
 	if (c.ReleaseNamespace == "") != (c.ReleaseFullname == "") || strings.Contains(c.ReleaseNamespace, "/") || strings.Contains(c.ReleaseFullname, "/") {
 		errs = append(errs, fmt.Errorf("-release-namespace and -release-fullname name the release that runs the console together, each without a /: got %q and %q", c.ReleaseNamespace, c.ReleaseFullname))
 	}
