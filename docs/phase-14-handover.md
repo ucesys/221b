@@ -162,6 +162,9 @@ Wave 1 of M1 was built by six agents side by side on December 4, 2026, and joine
 - The two schema steps are numbered in the order they joined, `0069_alert_history.sql` then `0070_metric_sources.sql`, because both agents had taken 0069: the history's came first on the branch, so the source's became 0070.
 - The console pods' tests used the namespace `221b-github` and a throwaway kind cluster, never the preset on the owner's cluster, because the preset brings cluster-wide RBAC and a DaemonSet on every node.
 - Sherlock's deadlock found in a full run (an answer that ended while idle conversations were swept) is fixed on the branch (`247ca5fe`), because it left the dock silent until a restart.
+- `docs/requirements.md` had no box for each requirement, only one for each of M1 to M4; M1's requirements are listed under its box and each is ticked when its *Done when* passes, because the owner's brief asks for that tick, and the boxes of the milestones stay as they were.
+- MX-06 stays unticked until a person's queries go through the scoping: its tests pass, but no endpoint asks with it yet (wave 2).
+- Three browser specs that failed the join's full run were made to wait for what they test (`b45279db`): MX-33 now turns Sherlock off for its own run, since earlier specs leave it on; IB-10 waits for the answer to its own question, not for one an earlier spec left; the report page's spec of check-28 waits for the cluster question it does not hold.
 
 ### Points the owner may want to look at
 

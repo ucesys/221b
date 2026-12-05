@@ -1560,6 +1560,26 @@ Asked for on December 4, 2026, and agreed the same day; not built. Phase 14 adds
 It is built in four steps, each useful without the next:
 
 - [ ] **M1. Read**: the area, Alerts moved into it with its history and *As of*, Activity, Administration › Observability with the metrics source and its permission, *Install monitoring*, the Getting started step and its link in the top bar, the charts, the first two tools, the simulated Prometheus
+  Each of M1's requirements ([observability.md](observability.md#requirements)) is ticked here when its *Done when* passes:
+  - [ ] MX-01 a metrics source for each cluster: the service proxy, a direct address, or none
+  - [x] MX-02 the permission for one named Service: the chart's Role and RoleBinding, the roles check, and a query on kind with and without it
+  - [ ] MX-03 detection, confirmation and the test in steps
+  - [ ] MX-04 with metrics off no request; with no source today's pages
+  - [x] MX-05 from a series to its object
+  - [ ] MX-06 every query scoped to the person and the cluster (the scoping is built and tested; a person's queries are not yet wired to it)
+  - [x] MX-07 time limits, caps and queries in flight
+  - [ ] MX-08 scrubbed tools and the option that hides application metrics
+  - [ ] MX-09 the drawers' charts
+  - [ ] MX-15 `list_metrics` and `query_metrics`
+  - [x] MX-32 the simulated Prometheus and its scenarios
+  - [x] MX-33 the Observability area, before AIOps, with no AI provider
+  - [x] MX-34 Alerts under Observability, the addresses of before
+  - [ ] MX-35 the history of alerts and *As of* (the history and its sweep pass; the page's *As of* is not built)
+  - [ ] MX-36 Administration › Observability
+  - [x] MX-37 Activity, from Administration › Logs
+  - [ ] MX-38 Install monitoring
+  - [ ] MX-39 Getting started's step Metrics
+  - [x] MX-40 the top bar's link to Getting started
 - [ ] **M2. Warn**: signatures written by people, Lestrade's fast lane, early warnings that stay and are told to a channel, the score
 - [ ] **M3. Explain**: the statistics and profiles, the leak and the ceiling, the Timeline, the case's snapshot
 - [ ] **M4. Learn**: signatures suggested from closed cases, similar cases, the Capacity review
