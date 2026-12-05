@@ -634,6 +634,32 @@ func TestProposalsGoToTheProposer(t *testing.T) {
 	}
 }
 
+// A diagnosis an early warning started proposes with no condition: its key
+// names no row of the Alerts tab, and the failure it predicts may never
+// fire, so a condition on an alert would make the proposal stale at once.
+func TestAnEarlyWarningsProposalWaitsOnNoAlert(t *testing.T) {
+	w := setup(t)
+	w.kinds.Register(Kind{ID: "test", Label: "Test job", Agent: "troubleshooter", Events: []string{EventAlert}, Run: func(ctx context.Context, env *RunEnv) (Outcome, error) {
+		res, err := env.Ask(ctx, env.Clusters[0], "why")
+		if err != nil {
+			return Outcome{}, err
+		}
+		var out Outcome
+		merge(&out, env, w.s.o.CommandOK, env.Clusters[0], "", Parse(res.Text))
+		return out, nil
+	}})
+	w.agents.text = "Drops on the fabric.\n\n```json\n{\"findings\": [], \"proposals\": [{\"title\": \"Restart web\", \"reasoning\": \"drops\", \"fixes\": [\"C-4\"], \"commands\": [\"kubectl rollout restart deployment/web -n shop\"], \"risk\": \"low\"}]}\n```"
+	on(t, w.s, "test", Change{When: &When{Event: EventAlert}})
+	if n := w.s.Fire(Event{Kind: EventAlert, Cluster: "prod", Key: "early-warning:prod/41", Label: "Early warning on shop/web", Severity: SeverityWarning, Data: Alert{Kind: "early-warning"}}); n != 1 {
+		t.Fatalf("fired %d", n)
+	}
+	w.s.Wait()
+	props := w.props.List()
+	if len(props) != 1 || props[0].Condition.Kind != "none" {
+		t.Fatalf("proposals: %+v", props)
+	}
+}
+
 // A run its replica left under way, past the run's time, is let go.
 func TestRunsLeftBehindAreSwept(t *testing.T) {
 	w := setup(t)

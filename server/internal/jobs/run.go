@@ -771,7 +771,9 @@ func (s *Service) file(ctx context.Context, j Job, k Kind, r Run, ev *Event, at 
 		}
 		if p.Condition.Kind == "" {
 			p.Condition.Kind = "none"
-			if ev != nil && ev.Kind == EventAlert {
+			// An early warning's key names no row of the Alerts tab, and what it
+			// predicts may never fire: its proposals wait on no alert.
+			if ev != nil && ev.Kind == EventAlert && strings.HasPrefix(ev.Key, "alert:") {
 				p.Condition = Condition{Kind: "alert-firing", Args: map[string]any{"cluster": ev.Cluster, "key": strings.TrimPrefix(ev.Key, "alert:"+ev.Cluster+"/")}}
 			}
 		}
