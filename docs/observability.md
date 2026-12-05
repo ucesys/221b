@@ -1,6 +1,6 @@
 # Observability: design
 
-Dec 4, 2026 · Mikhail Stolpner · **Draft 3, with the owner's decisions. Nothing here is built.** Written from the design discussion of December 4, 2026. Draft 1 was reviewed against the code ([metrics-review.md](metrics-review.md)), Draft 2 answered the review, and this draft applies what the owner decided the same day, listed under [Decisions](#decisions). The document was `docs/metrics.md` on branch `0.14.1` through Draft 2; the work is now on branch `0.15.0`. It was revised after the owner's first look at the screens (decisions 21 to 23). What is [still open](#still-open) is short, and the screens are on the canvas "221B Observability design" for review.
+Dec 4, 2026 · Mikhail Stolpner · **Draft 3, with the owner's decisions. Nothing here is built.** Written from the design discussion of December 4, 2026. Draft 1 was reviewed against the code ([metrics-review.md](metrics-review.md)), Draft 2 answered the review, and this draft applies what the owner decided the same day, listed under [Decisions](#decisions). The document was `docs/metrics.md` on branch `0.14.1` through Draft 2; the work is now on branch `0.15.0`. It was revised after the owner's first look at the screens (decisions 21 to 28). What is [still open](#still-open) is short, and the screens are on the canvas "221B Observability design" for review.
 
 ## In one page
 
@@ -18,7 +18,7 @@ The design rests on six ideas:
 - **Numbers are for code, meaning is for the agent.** An AI agent never reads raw samples. Statistics, in Prometheus and in a small Go package, turn thousands of series into a handful of findings. The agent reads the findings, adds what it knows about the cluster, and explains.
 - **One metric usually tells the story.** In the owner's experience a failure is most often announced by a single metric that leaves its normal behaviour. So the watch looks at each series on its own terms first, and treats combinations of metrics as a later refinement.
 - **A known precursor needs one example, not hundreds.** When someone understands why a metric predicts a failure, that knowledge is written down once as a *signature* and watched from then on. Learning from data is kept for the problems nobody understands yet.
-- **No new agent.** The Troubleshooter, Sherlock, the Auditor and the Host doctor get new tools. One new watcher, with no AI in it, does the watching.
+- **No new agent.** The Troubleshooter, Sherlock, the Auditor and the Host doctor get new tools. One new watcher, called Lestrade, with no AI in it, does the watching.
 - **Observability works with AI switched off.** The area shows what the systems are telling us, worked out by statistics and rules. AIOps is the work done about it: cases, agents, jobs and knowledge.
 
 ## The two examples this design must handle
@@ -42,7 +42,7 @@ In:
 - Charts for nodes, workloads, pods and volumes, and a way for Sherlock to answer with one.
 - A statistics package in the server, and tools that give agents its results.
 - Signatures: named, reviewable descriptions of a metric behaviour that predicts a problem, each with a way to check whether the problem followed.
-- A **Metrics watch** that evaluates signatures and general detectors continuously and raises alerts.
+- A watch, called **Lestrade**, that evaluates signatures and general detectors continuously and raises early warnings and anomalies.
 - Notification of an early warning to a channel people watch.
 - Analysis of a past time window, and an incident timeline.
 - Learning from closed cases: suggested signatures, a measured hit rate for each, and similar past cases.
@@ -88,7 +88,7 @@ flowchart TB
   subgraph console[221B server]
     src["Metrics source<br/>one per cluster"]
     stats["Statistics package<br/>profiles, detectors, comparisons"]
-    watch["Metrics watch<br/>no AI"]
+    watch["Lestrade, the watch<br/>no AI"]
     tools[Metric tools for agents]
     alerts["Alerts and anomalies<br/>history kept"]
     notify[Notification channels]
@@ -135,7 +135,7 @@ A fourth area in the top bar, placed before AIOps: Kubernetes, Automation, Obser
 - *There is enough to fill it.* Five tabs on the first day. Among the AI tabs they would be scattered: a tab, a sub-tab of Jobs and a section of each cluster's page.
 - *It spans what the other areas divide.* Metrics cover Kubernetes nodes, applications and, later, hosts outside Kubernetes. One area can show all of them in one table.
 
-**The line between Observability and AIOps.** Observability is what the systems are telling us. AIOps is the work done about it. An early warning appears under Anomalies and its case in AIOps › Inbox, and each links to the other. A signature the console suggests waits in a SuperAdmin's Inbox and, once promoted, lives under Signatures. The Metrics watch is listed in AIOps › Jobs as a job with no agent, where it is turned on and off, as every job is.
+**The line between Observability and AIOps.** Observability is what the systems are telling us. AIOps is the work done about it. An early warning appears under Anomalies and its case in AIOps › Inbox, and each links to the other. A signature the console suggests waits in a SuperAdmin's Inbox and, once promoted, lives under Signatures. Lestrade, the watch, is listed in AIOps › Jobs as a job with no agent, where it is turned on and off, as every job is.
 
 **Why Alerts moves.** Alerts are Kubernetes' own: a pod that fails, a node that is not ready, a claim that cannot bind. Anomalies come from metrics, and cover nodes and applications. They stay two tabs for that reason. But they answer one question, what is wrong and what is unusual, and with a history behind them they belong beside the timeline that orders them. What stays in the Kubernetes area:
 
@@ -143,7 +143,7 @@ A fourth area in the top bar, placed before AIOps: Kubernetes, Automation, Obser
 - a pod's or a node's drawer still shows that object's own alerts;
 - the addresses of before (`#/alerts`, `#/c/<id>/alerts`) open the new place.
 
-**Travelling back in time.** Alerts and Anomalies have an *As of* control, which is *now* until someone sets it. Set to last Tuesday at 14:00, each shows what was active at that moment. The Timeline takes a window. How far back this reaches is how long the history of alerts is kept (90 days proposed) and, for charts, how long the metrics store keeps its data.
+**Travelling back in time.** Alerts and Anomalies have an *As of* control, which is *now* until someone sets it. Set to last Tuesday at 14:00, each shows what was active at that moment. The Timeline takes a window. How far back this reaches is how long the history of alerts is kept (90 days as built in, an option) and, for charts, how long the metrics store keeps its data.
 
 **Activity, not Logs.** The record of who did what is an input to observability as the owner defines it, and the Timeline already draws on it, so Administration › Logs moves here. It is called Activity, the name the data model already gives it, because in this area "Logs" will be read as pod logs. The addresses of before open the new tab.
 
@@ -470,9 +470,11 @@ The alert's text uses the counts once there are any (*"followed by loss of the e
 
 Nothing lowers a signature's severity or turns it off by itself. A signature whose warnings mostly do not follow, or are mostly closed as *No action needed*, is put in a SuperAdmin's Inbox for review, with the counts.
 
-## The Metrics watch
+## Lestrade, the watch
 
-**It is a watcher, not a scheduled job.** 221B's jobs run on schedules of hours and days and leave a record for every run; a look every thirty seconds does not fit that, and should not. The Metrics watch runs beside the watcher that notices new alerts today, on the replica that reads the clusters, and polls on its own intervals. In AIOps › Jobs it appears as a job with no agent, as the backups and the housekeeping do: on or off, which clusters, which lanes. Once a day it records one run that says what it evaluated, what fired, and what it could not evaluate and why.
+**Its name.** The watch is called **Lestrade**, after the inspector who brings Holmes his cases: methodical, by the book, first on the scene, and no genius. That is the point of the name. Lestrade notices and reports, by rules and arithmetic; Sherlock and the Troubleshooter do the reasoning. The other characters in 221B are AI agents and Lestrade is not, so the console says "no AI" wherever its name appears: in AIOps › Jobs, in the audit log, on what it raises. Earlier drafts called it the Metrics watch.
+
+**It is a watcher, not a scheduled job.** 221B's jobs run on schedules of hours and days and leave a record for every run; a look every thirty seconds does not fit that, and should not. Lestrade runs beside the watcher that notices new alerts today, on the replica that reads the clusters, and polls on its own intervals. In AIOps › Jobs it appears as a job with no agent, as the backups and the housekeeping do: on or off, which clusters, which lanes. Once a day it records one run that says what it evaluated, what fired, and what it could not evaluate and why.
 
 **It runs no agent and spends no AI budget.** It is arithmetic on a clock.
 
@@ -536,7 +538,7 @@ Most clusters with Prometheus already have alerting rules, written by people who
 | **Auditor** | Gets the trend and comparison tools. A weekly **Capacity review** job reports what is not an alert: volumes and memory on course for a limit more than a day away, requests far from real use, nodes that are always full or always empty. |
 | **Host doctor** | Gets the node exporter queries for the operating-system questions it already answers. |
 | **Summarizer** | The daily digest counts early warnings, how they turned out, and trends outstanding. |
-| **Metrics watch** (new; a watcher, shown as a job with no agent) | As above. |
+| **Lestrade** (new; a watcher and not an agent, shown as a job with no agent) | As above. |
 | **Alert diagnosis** (existing job) | Also started by an early warning, a confirmed anomaly or a trend that has become an error, and takes a group of firings as one. Otherwise unchanged. |
 
 ### The tools
@@ -626,7 +628,24 @@ This is about models that must find the pattern unaided. It does not apply where
 
 **When it would become worthwhile:** with a few hundred labelled cases, or with clusters that agree to pool what they learn. Then a gradient-boosted classifier over simple features of each window is the realistic choice, trained outside the console, run silently beside the signatures first, and judged on how often it is right and how much warning it gives.
 
-**What to do now so that the door stays open:** record, on each case, when the problem really began (not when it was noticed), which objects were involved, and a root-cause category from a fixed list. This costs little and is what any later learning needs. The owner agreed to both fields on December 4, 2026; the list of categories is [still open](#still-open).
+**What to do now so that the door stays open:** record, on each case, when the problem really began (not when it was noticed), which objects were involved, and a root-cause category from a fixed list. This costs little and is what any later learning needs. The owner agreed to both fields on December 4, 2026.
+
+The categories say why it happened; the case's type, which exists today, says what kind of problem it was. A category can be counted where free text cannot: it tells the console which kinds of failure had a sign in the metrics beforehand (a deployment gone wrong has none, and no signature is mined from one), it makes "half of last quarter's incidents were configuration changes" possible to say, and it helps find similar cases.
+
+| Category | For example |
+| --- | --- |
+| Deployment | A new version brought the fault |
+| Configuration | A wrong setting, secret or config map |
+| Capacity | Memory, CPU, disk, a quota or a limit ran out |
+| Software defect | A leak or a crash not tied to a recent change |
+| Node or hardware | A failing disk, network card or power supply |
+| Network | Connectivity, DNS, a policy, a load balancer |
+| Storage | A volume or its provisioner |
+| Dependency | A service outside, a database, a registry |
+| Access or certificate | An expired certificate or credential, a missing permission |
+| Platform | Kubernetes itself, an add-on, an upgrade |
+| Operator action | A manual step, or a mistake |
+| Not determined | The cause was never found |
 
 ## Which statistical methods, and why these
 
@@ -662,7 +681,7 @@ No samples, with one exception, and from now on the alerts. Everything below fol
 
 **Why the exception.** A case's charts are queries, and the store forgets. Two weeks after an incident the case would show empty charts, and nobody could check the reasoning in its RCA. A snapshot of a few series at coarse resolution is a few kilobytes a case. It is evidence, kept the way a message on the case is kept, and not a metrics store.
 
-**Alerts are kept from now on.** Until this design an alert was a view of the cluster's state and only its acknowledgment was kept. On December 4, 2026 the owner decided that Kubernetes alerts are stored, so that the console can travel back in time. The watcher that notices a new alert today writes a row when an alert appears and completes it when the alert clears. A firing of a signature is kept the same way, because the cluster does not remember a drop. With the alerts kept, Kubernetes events are not: an alert carries the message of the event it was built from. History is kept for a number of days an option sets.
+**Alerts are kept from now on.** Until this design an alert was a view of the cluster's state and only its acknowledgment was kept. On December 4, 2026 the owner decided that Kubernetes alerts are stored, so that the console can travel back in time. The watcher that notices a new alert today writes a row when an alert appears and completes it when the alert clears. A firing of a signature is kept the same way, because the cluster does not remember a drop. With the alerts kept, Kubernetes events are not: an alert carries the message of the event it was built from. History is kept for a number of days an option sets, 90 as built in.
 
 ## Settings
 
@@ -673,7 +692,7 @@ No samples, with one exception, and from now on the alerts. Everything below fol
   - *History*: how many days alerts and firings are kept;
   - *Logs*: the pod logs to follow, in a later iteration.
 - **On each cluster's page:** one line naming its metrics source, leading to Administration.
-- **AIOps › Jobs** (set in Administration › AI › Jobs): the Metrics watch: on or off, which clusters, which lanes. It has no budget because it spends nothing. The Alert diagnosis job's least severity and budget decide which of the things the watch raises start an agent.
+- **AIOps › Jobs** (set in Administration › AI › Jobs): Lestrade: on or off, which clusters, which lanes. It has no budget because it spends nothing. The Alert diagnosis job's least severity and budget decide which of the things the watch raises start an agent.
 - **All options › What Sherlock and the agents read:** Hide application metrics from AI.
 - **Observability › Signatures:** the signatures themselves.
 
@@ -735,7 +754,7 @@ To be numbered from ADR-174 when the design is agreed.
 - A profile for each watched metric chooses its test.
 - A signature is knowledge written down: a test, an outcome, a lifecycle and a score.
 - An early warning is an event, kept as a firing, and stays until it is settled.
-- The Metrics watch is a watcher with no agent, shown as a job.
+- The watch, Lestrade, is a watcher with no agent, shown as a job.
 - An early warning is told to a notification channel at once.
 - One SuperAdmin makes a signature live.
 - Charts are drawn with Apache ECharts.
@@ -770,14 +789,15 @@ Made by the owner on December 4, 2026, on the sixteen questions of Draft 2 and i
 | 21 | Metrics sources and the area's settings are defined under Administration, in a new Observability page. The Sources tab first drawn is dropped; a signature says on the Signatures tab where it cannot be evaluated. |
 | 22 | Administration › Logs, the audit log and the Toolbox's sessions, moves to Observability as the **Activity** tab, for SuperAdmins. "Logs" is kept for pod logs. |
 | 23 | Observability comes before AIOps in the top bar. |
+| 24 | The history of alerts and firings is kept for a number of days an option sets, 90 as built in. |
+| 25 | Alerts and Anomalies stay two tabs. |
+| 26 | The word "signature" stays. |
+| 27 | The root-cause categories of decision 10 are the twelve listed under [Learning from cases](#learning-from-cases). |
+| 28 | The watch is called **Lestrade**. |
 
 ## Still open
 
-1. **The root-cause categories** of decision 10: the fixed list is to be agreed.
-2. **How long the history of alerts is kept.** *Proposed: 90 days, as an option.*
-3. **Alerts and Anomalies as two tabs or one list.** They are two tabs here, as the owner distinguished them, and the Timeline shows both together. One list with a type filter is the alternative. *Proposed: two tabs.*
-4. **The watcher's name.** The knowledge keeper is Mycroft; "the Irregulars", Holmes's informants who reported anything unusual, was offered for the watcher. *Proposed: "Metrics watch" until the owner chooses.*
-5. **The screens**, on the canvas "221B Observability design", are for review.
+One thing: **the screens**, on the canvas "221B Observability design", are for the owner's review. Nothing is built from them until they are agreed.
 
 ## Requirements in brief
 
@@ -805,7 +825,7 @@ To be expanded into the usual table, with acceptance tests, once the design is a
 | MX-18 | A signature can be backtested over the history the source holds: fired, during a change, followed by the outcome, warning given. |
 | MX-19 | Signatures move through Draft, Test, Pilot and Live; a pilot fires silently and is scored; one SuperAdmin makes a signature live, on production too. |
 | MX-20 | Each firing is recorded and given a result: followed, prevented or did not follow; firings during a change are kept apart. A signature's page shows the counts and an estimate that starts from the stated likelihood. Nothing changes a signature without a person. |
-| MX-21 | A Metrics watch with no agent and no AI spend, a watcher on the replica that reads the clusters, in fast, steady, slow and nightly lanes, shown as a job and recording one run a day. |
+| MX-21 | A watch, Lestrade, with no agent and no AI spend, a watcher on the replica that reads the clusters, in fast, steady, slow and nightly lanes, shown as a job and recording one run a day. |
 | MX-22 | An early warning is raised within one scrape interval and one polling interval of the change, stays until its outcome, its hold time or an acknowledgment, and is sent to its notification channels at once. |
 | MX-23 | Firings of one signature within two minutes on objects that share a workload or a node are one early warning, one case and one diagnosis. |
 | MX-24 | A statistical anomaly is listed as unconfirmed, and raises nothing, until it lasts or is confirmed by a second sign; on an object with an open case it joins the case. A trend is raised when it arrives within a day. |
