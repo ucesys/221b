@@ -1,10 +1,10 @@
 # Phase 14 handover: Observability
 
-Written on December 4, 2026, for the session that builds Observability. Read [observability.md](observability.md) first: it is the agreed design, with the owner's 30 decisions, the 39 requirements (MX-01 to MX-39) each with its phase and how it is proved, and the nine screens. Then read the High findings of [metrics-review.md](metrics-review.md): each is a way the obvious implementation fails.
+Written on December 4, 2026, for the session that builds Observability. Read [observability.md](observability.md) first: it is the agreed design, with the owner's 31 decisions, the 40 requirements (MX-01 to MX-40) each with its phase and how it is proved, and the nine screens. Then read the High findings of [metrics-review.md](metrics-review.md): each is a way the obvious implementation fails.
 
 ## Start here
 
-- **Nothing is built.** The branch `0.15.0`, made from `0.14.1` and pushed, differs from it only in documents: `docs/observability.md`, `docs/metrics-review.md`, `docs/design/observability/` (nine screens, HTML and renders), this file, and a section each in `docs/requirements.md` and `README.md`.
+- **Nothing is built.** The branch `0.15.0`, made from `0.14.1` and pushed, differs from it only in documents: `docs/observability.md`, `docs/metrics-review.md`, `docs/design/observability/` (twelve screens, HTML and renders), this file, and a section each in `docs/requirements.md` and `README.md`.
 - **The version is not bumped.** The chart, the web package and `CHANGELOG.md` still say 0.14.1. The first commit is *Version: 0.15.0*, as `3efe2c6` was for 0.14.1.
 - **Build M1 first**, in the order of *M1. Read* below. Each step ends with its tests green. Then M2. M3 and M4 are outlined, and are planned when M2 is done.
 - **The owner wants early warning most.** It is M2, and it needs only part of M1 (the source, the simulated Prometheus, the area). If time is short, say so to him and offer to bring M2's fast lane forward; do not decide it alone.
@@ -20,7 +20,7 @@ The design was written and reviewed by reading the code and by reasoning. Treat 
 - **The resource name the API server checks for `services/proxy`.** The design's manifest names `"<service>:<port>"`. The authorizer sees the name as it is written in the request path, which may carry the scheme too. Find the form that works on kind and use exactly that in the Role and in the request.
 - **Prometheus's engine inside the simulator.** Step 1 of M1 says to load its in-memory store from scripted series, as its own tests do, and not to write an engine. That this embeds cleanly was not tried.
 - **ECharts' weight in the bundle** was not measured, and `make licenses` was not run with it.
-- **The preset.** That the community `prometheus` chart can be reduced by its values to the server, node exporter and kube-state-metrics was read in its dependency list, not installed. Whether the Role can travel in the release (the chart may take extra manifests in its values) or must be a second command on the same card was not checked; nor were the chart's version to pin and the image tag of the long-term-support line.
+- **The preset.** Read in the chart's source on December 4, 2026 (chart 31.0.2, application v3.16.0, from `oci://ghcr.io/prometheus-community/charts`), not installed anywhere: the four switches (`alertmanager.enabled`, `prometheus-pushgateway.enabled`, `kube-state-metrics.enabled`, `prometheus-node-exporter.enabled`), `server.retention`, `server.persistentVolume.size`, the server's Service on port 80, and `extraManifests`, which is how the Role travels in the release. Not checked: that the Service is named `prometheus-server` for a release named `prometheus`; what the node exporter asks of the host; which Prometheus version is the long-term-support line, and its image tag; whether a newer chart has changed any of this.
 - **The statistics** (the trend test's corrected form, the change-point method, the cycle of a series) are named, not chosen in detail. M3 chooses them, with tests on made series.
 - **The screens** were rendered from their HTML and looked at; they were never run against data.
 
@@ -39,7 +39,7 @@ Held in earlier phases, and **assumed** here until he says otherwise:
 - A schema step is never edited once committed; a change is a new step. The newest on this branch is `0068`.
 - The data model's rules: every field a column, keys named after their entity (no bare `id`), tables joined by keys and not by names, a repository per domain ([database.md](database.md), [data-model.md](data-model.md)).
 - Nobody runs 221B in production yet, so the simpler design wins over safeguards for an older version. Addresses that move still open their new place, as earlier moves did.
-- Screens are reviewed by him before they are built. Three sets are not drawn yet: the Metrics section of the node, workload, pod and volume drawers; Administration › Observability's pages for early warnings and history; and the *Install monitoring* card with the Getting started step. Draw them on the canvas "221B Observability design" and get his word first.
+- Screens are drawn before they are built. He said on December 4 that the build works on its own: a screen that is drawn is built as drawn, without waiting for his word. Two sets are not drawn yet: the Metrics section of the node, workload, pod and volume drawers, and Administration › Observability's pages for early warnings and history. Draw them in the manner of the others before building them, add them to the canvas "221B Observability design" and to `docs/design/observability/`, and list them for him at the end. This is how his sentence was read; it loosens nothing else in this list.
 - The Claude docs on the data model are changed only when he says. `docs/data-model.md` in the repository follows the code.
 - A list is kept of every change put off (*Changes put off*, below).
 - On his RKE2 cluster the namespace `221b-github` holds a console that is safe to do anything in; the console of the namespace `221b` is not touched.
@@ -100,7 +100,12 @@ Each step names its requirements; *Done when* is in the design document's Requir
 
 **7. Administration › Observability (MX-36).** A page `observability` in `ADMIN_PAGES`, in the place `logs` had: the table of sources, the dialog and its test, the monitors that honour labels. The screens are `AdminObservability` and `SourceDialog`. Its other pages (early warnings, history) are not drawn: only History's one option is needed in M1.
 
-**8. Install monitoring, and the Getting started step (MX-38, MX-39).** A values file for the community `prometheus` chart, kept in the repository: the server, node exporter and kube-state-metrics on; Alertmanager and the Pushgateway off; one instance; 15 days; the volume's size asked for. *Install monitoring*, on a cluster with no source, proposes one Watson card: the Helm release through the Apps machinery (`server/internal/apps`), and the Role and RoleBinding for the console's account. It is not offered where the console may not change the cluster; the values and the manifest are shown there. Nothing of this goes into `deploy/helm/221b`, and no image is built. Then Getting started's tenth step, **Metrics**, third in order: the checklist is worked out in `server/internal/api/setup.go` and shown by `web/src/components/GettingStarted.tsx`; [getting-started.md](getting-started.md) gains its page; Sherlock's setup skill gains its words. The card and the step are not drawn: draw them and have them reviewed first.
+**8. Install monitoring, the Getting started step, and its link in the top bar (MX-38, MX-39, MX-40).** All three are drawn (`InstallMonitoring`, `InstallCard`, `GettingStarted`, and the top bar of every screen); build them as drawn.
+
+- *The preset.* A values file for the community `prometheus` chart, kept in the repository: the server, node exporter and kube-state-metrics on; Alertmanager and the Pushgateway off; one instance; the Role and RoleBinding for the console's account in `extraManifests`. The dialog fills in the namespace, the release's name, the days kept, the volume's size and its storage class.
+- *The card.* The dialog proposes one Watson card, one `helm upgrade --install`, through the Apps machinery (`server/internal/apps`). It is not offered where the console may not change the cluster; the values are shown there to copy. Nothing of this goes into `deploy/helm/221b`, and no image is built. The source's dialog gains *Apply through Watson* for the Role alone, where a Prometheus is there and only the permission is missing.
+- *The step.* Getting started's tenth step, **Metrics**, third in order: a new entry in `setupDefs` and its check in `server/internal/api/setup.go`; `web/src/components/GettingStarted.tsx` needs nothing but the count; [getting-started.md](getting-started.md) gains its page and its sections are renumbered; Sherlock's setup skill gains its words.
+- *The link.* In `web/src/components/TopBar.tsx`, before the Live span and apart from it (the mockup has 18 px), for a SuperAdmin while `useSetup`'s view is not complete: the checklist icon (a new one in `Icons.tsx`) and *N of M*, linking to `settingsHref('start')`. `TopBarOrder.test.tsx` holds the order of the icons (CF-41); extend it, do not loosen it. The top bar measures its tabs to decide what goes under *More*: the link takes width from them, so check a narrow window.
 
 **9. The history of alerts (MX-35).** A table `alert_history`, one row for each alert raised: cluster, object, kind, what it said, severity, when it began, when it ended. A recorder on the replica that reads the clusters writes a row when an alert appears and completes it when the alert clears. Three things to get right:
 
@@ -112,7 +117,7 @@ The alerts' API takes a moment, *As of*, and answers from the history.
 
 **10. The area (MX-33, MX-34, MX-37).** `Area` gains `observability`, placed before `aiops` in the top bar. The Alerts tab's component moves, and now lists every cluster with a cluster filter; the cluster's home page and the drawers keep their alerts. The audit log and the sessions move from Administration › Logs to the Activity tab, for SuperAdmins. The addresses of before (`#/alerts`, `#/c/<id>/alerts`, `#/admin/logs/…`) open the new places. Anomalies, Timeline and Signatures are there from M1 and say what they will hold. The screens are `Alerts` and `Activity`.
 
-**11. Charts (MX-09).** ECharts, imported by its parts; a chart component beside `DataTable`; the catalogue of queries in the server. The drawers' Metrics sections are not drawn: draw them and have them reviewed before this step.
+**11. Charts (MX-09).** ECharts, imported by its parts; a chart component beside `DataTable`; the catalogue of queries in the server. The drawers' Metrics sections are not drawn: draw them before this step, as the owner's rules above say.
 
 **12. The first tools (MX-15, MX-08).** `list_metrics` and `query_metrics`, for Sherlock and the agents, scoped as step 4, scrubbed, with the option "Hide application metrics from AI" beside "Hide Helm settings from AI". The node exporter guidance now says to run the query, not only to suggest it. Questions in the agents' evaluation.
 
@@ -131,7 +136,7 @@ The requirements are MX-12 (its first part), MX-13, MX-14 and MX-17 to MX-25.
 - **The outcome and the score**: followed, prevented, did not follow; firings during a change kept apart; the estimate that starts from the stated likelihood.
 - **The backtest**, over the history the source holds.
 - **No data**: a signature that matches no series says so in its row; targets no longer scraped are a built-in signature.
-- **The tabs** Anomalies and Signatures; the screens are `Anomalies`, `EarlyWarning`, `Signatures`, `Signature`. Administration › Observability's page for early warnings (channels, watched namespaces) is drawn and reviewed first.
+- **The tabs** Anomalies and Signatures; the screens are `Anomalies`, `EarlyWarning`, `Signatures`, `Signature`. Administration › Observability's page for early warnings (channels, watched namespaces) is not drawn: draw it first, as the owner's rules above say.
 
 ## M3 and M4
 
@@ -174,5 +179,5 @@ From the review of the first draft. Each was a real mistake in it.
 ## What this session left
 
 - `0.15.0`: the design's third draft and its two revisions, then this hand-over with the final documents. `0.14.1`: the first and second drafts and the review.
-- The canvas "221B Observability design", the owner's and private, with the nine screens as artboards that link to each other. The pages in `docs/design/observability/` are the same screens as plain HTML, with their renders.
+- The canvas "221B Observability design", the owner's and private, with the twelve screens as artboards that link to each other. The pages in `docs/design/observability/` are the same screens as plain HTML, with their renders.
 - No code, no schema step, no chart change.

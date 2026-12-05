@@ -188,7 +188,11 @@ The test has steps, as a cluster connection's has: the Service exists, the conso
 
 **221B offers a preset instead, installed as a release of its own.** Where a cluster has no source, *Install monitoring* proposes the Prometheus community's plain `prometheus` chart with a set of values 221B keeps: the Prometheus server, node exporter and kube-state-metrics, and nothing else. Alertmanager and the Pushgateway are off, because 221B raises and tells by itself; there is no operator and so no custom resource definitions; there is no Grafana. One instance, 15 days kept, on a volume whose size the person sets. The Prometheus version is the long-term-support line, so that it does not move under the console.
 
-**One approval card.** The release and the permission go through Watson together: the Helm release, and the Role and RoleBinding that let the console's account reach the new Service. The card has the dry run, as every change has, and two people on a production cluster. The Role is made with the rights of the person who approves, so the console still never grants itself anything. When the card is done the source is detected, its test passes, and nothing more is set. It is the same on the console's own cluster and on a connected one. Upgrading and removing the release are done in Apps, as for any release.
+**A short dialog first.** *Install monitoring* opens a dialog that says what is installed and what is left off, and asks five things: the namespace (`monitoring`), the release's name (`prometheus`), how long data is kept (15 days), the volume's size, and its storage class. It shows the chart and its version, and the values in full.
+
+**One approval card, one command.** The dialog proposes one card to Watson: `helm upgrade --install` of the chart with the values. The Role and RoleBinding that let the console's account reach the new Service travel in the same release, in the chart's `extraManifests`, so there is no second command to approve. The card has the dry run, as every change has, and two people on a production cluster. The Role is made with the rights of the person who approves, so the console still never grants itself anything. When the card is done the source is detected, its test passes, and nothing more is set. It is the same on the console's own cluster and on a connected one. Upgrading and removing the release are done in Apps, as for any release.
+
+**What was read in the chart** (its source on December 4, 2026: chart 31.0.2, from `oci://ghcr.io/prometheus-community/charts`): each of the four parts beside the server has a switch (`alertmanager.enabled`, `prometheus-pushgateway.enabled`, `kube-state-metrics.enabled`, `prometheus-node-exporter.enabled`); the server keeps `15d` unless told otherwise (`server.retention`), on a volume sized by `server.persistentVolume.size`; its Service listens on port 80; and `extraManifests` takes whole manifests. It was read, not installed.
 
 **No image is built.** The chart's own images are used as they are, unlike the database's. What 221B ships is a values file. A site that mirrors its images points the values at its mirror.
 
@@ -201,6 +205,8 @@ The same card serves an existing Prometheus whose permission is missing: the sou
 ### Getting started
 
 Getting started (GS-01) gains a step, **Metrics**, third in its order, after Clusters and before the AI provider: a metrics source belongs to a cluster, and charts and early warnings from signatures need no AI. It is done when a connected cluster has a source whose test passes, whether 221B installed it or found it. Until then it says, for each cluster, what was found and what is missing, and leads to *Install monitoring* or to the source's dialog. It can be dismissed, as any step, by a console that wants no metrics. Sherlock's setup skill explains the choice between the preset and a stack that is already there, and, as for every credential, never takes a direct address's credential in the chat.
+
+**A link in the top bar until it is complete.** While any step is neither done nor dismissed, a SuperAdmin sees a link in the top bar of every screen: a checklist icon and the count, as *2 of 10*. It stands left of *Live* and apart from it, so that it is not read as one of the standing icons; Live stays the first of those (CF-41). It opens Administration › Settings › Getting started, and its name says how many steps are done and which comes next. It goes when the last step is done or dismissed, and comes back if a step opens again. Nobody but a SuperAdmin sees it, as nobody else sees the checklist.
 
 ### From a series to an object
 
@@ -717,6 +723,7 @@ No samples, with one exception, and from now on the alerts. Everything below fol
   - *History*: how many days alerts and firings are kept;
   - *Logs*: the pod logs to follow, in a later iteration.
 - **Administration › Settings › Getting started:** the step Metrics, third.
+- **The top bar of every screen:** a link to Getting started with its count, left of Live, until the checklist is complete.
 - **On each cluster's page:** one line naming its metrics source, leading to Administration.
 - **AIOps › Jobs** (set in Administration › AI › Jobs): Lestrade: on or off, which clusters, which lanes. It has no budget because it spends nothing. The Alert diagnosis job's least severity and budget decide which of the things the watch raises start an agent.
 - **All options › What Sherlock and the agents read:** Hide application metrics from AI.
@@ -823,7 +830,8 @@ Made by the owner on December 4, 2026, on the sixteen questions of Draft 2 and i
 | 27 | The root-cause categories of decision 10 are the twelve listed under [Learning from cases](#learning-from-cases). |
 | 28 | The watch is called **Lestrade**. |
 | 29 | Prometheus is not part of 221B's chart. Where a cluster has none, 221B installs its preset of the community `prometheus` chart (the server, node exporter, kube-state-metrics) as a release of its own, through Apps and Watson, with the one Role, on one approval card. No image is built. This sharpens decision 14. |
-| 30 | Deploying that stack, or confirming a source that is there, is a step of Getting started. |
+| 30 | Deploying that stack, or confirming a source that is there, is a step of Getting started: the third. |
+| 31 | Until Getting started is complete, a link to its steps stands in the top bar of every screen, apart from Live. The screens for it, for *Install monitoring* and for the step are drawn, and are built as drawn. |
 
 ## Your review
 
@@ -832,6 +840,7 @@ Made by the owner on December 4, 2026, on the sixteen questions of Draft 2 and i
 | 2026-12-04 | The sixteen questions of Draft 2 answered (decisions 1 to 16): among them one SuperAdmin makes a signature live on production too, ECharts for the charts, and a new branch `0.15.0`. |
 | 2026-12-04 | Anomalies on one screen for all objects, and not among the AI tabs: a new area, called Observability. The Alerts tab moves into it, and Kubernetes alerts are stored to travel back in time (decisions 17 to 19). |
 | 2026-12-04 | At the first sight of the screens: the metrics sources are defined under Administration and the Sources tab is dropped; Administration › Logs moves to the area, as Activity; Observability comes before AIOps; the Signatures table shows the metric each rule watches (decisions 21 to 23). |
+| 2026-12-04 | Metrics is the third step; a link to Getting started in every screen's top bar until it is complete; the three new screens drawn, to build from as they are (decision 31). |
 | 2026-12-04 | Prometheus stays out of the chart: a preset installed as its own release on one approval, no image built, and a step in Getting started (decisions 29 and 30). |
 | 2026-12-04 | History kept for an option's number of days; two tabs; the word signature stays; the twelve root-cause categories; the watch is called Lestrade (decisions 24 to 28). |
 
@@ -880,10 +889,11 @@ Each with the phase it belongs to and how it is proved. Where a requirement span
 | MX-37 | M1 | Administration › Logs moves to Observability as the Activity tab: the audit log and the Toolbox's sessions, for SuperAdmins. The addresses of before open it. | Browser test: both are under Observability › Activity for a SuperAdmin; `#/admin/logs/…` opens it; Administration has no Logs page. |
 | MX-38 | M1 | Where a cluster has no source, a SuperAdmin installs 221B's preset (the community `prometheus` chart: server, node exporter, kube-state-metrics) as a release of its own: one Watson card with the release and the Role for the console's account. It is not offered where 221B may not change the cluster; the values and the manifest are shown there. No image is built, and nothing is added to 221B's chart. | On kind, from a cluster with no Prometheus: *Install monitoring*, one approval, then the source is found, its test passes and a chart draws. On a read-only connection the button is absent and the values are shown. `helm template` of 221B's chart renders nothing of Prometheus. |
 | MX-39 | M1 | Getting started has a step Metrics, third: done when a connected cluster has a source whose test passes; it says for each cluster what was found and what is missing, and can be dismissed. | `TestGettingStarted` extended: the step opens with no source, is done once one passes its test, and opens again when it stops passing; the browser test of the checklist counts ten steps. |
+| MX-40 | M1 | While Getting started is not complete, a SuperAdmin's top bar has a link to it in every area and in Administration: the checklist icon and *N of M*, left of Live and apart from it. It is gone when every step is done or dismissed, and is never shown to anyone else. | `TopBarOrder.test.tsx` extended: the link comes before Live with the count and the address of Settings › Getting started; absent when the checklist is complete, and for a person who is no SuperAdmin; Live, the bell, the gear and the account keep their order. Browser test: dismissing the last open step removes it without a reload. |
 
 ## Design
 
-Nine screens, drawn on the canvas "221B Observability design" and kept here as they were when the owner asked for the hand-over: each page's HTML in `docs/design/observability/`, with one stylesheet in 221B's tokens, and its render at the size it was drawn. The data in them is made up, around the two examples of this document. The drawers' Metrics sections and the Administration pages for early warnings and history are not drawn yet.
+Twelve screens, drawn on the canvas "221B Observability design" and kept here as they were when the owner asked for the hand-over: each page's HTML in `docs/design/observability/`, with one stylesheet in 221B's tokens, and its render at the size it was drawn. The data in them is made up, around the two examples of this document. The drawers' Metrics sections and the Administration pages for early warnings and history are not drawn yet.
 
 | | |
 |---|---|
@@ -895,8 +905,12 @@ Nine screens, drawn on the canvas "221B Observability design" and kept here as t
 | **Signatures** (MX-17 to MX-20): each rule with the metric it watches, its state, and how often it has been right | **One signature**: what it watches and means, the four states, the backtest, the score, its firings |
 | ![Activity](design/observability/Activity.png) | ![Administration › Observability](design/observability/AdminObservability.png) |
 | **Activity** (MX-37): the audit log and the Toolbox's sessions, moved from Administration › Logs | **Administration › Observability** (MX-36): every cluster's metrics source |
-| ![Editing a source](design/observability/SourceDialog.png) | |
-| **Editing a source** (MX-02, MX-03): where to read from, the test in steps, and the manifest to apply when the permission is missing | |
+| ![Editing a source](design/observability/SourceDialog.png) | ![Install monitoring](design/observability/InstallMonitoring.png) |
+| **Editing a source** (MX-02, MX-03): where to read from, the test in steps, and the manifest to apply when the permission is missing, by hand or through Watson | **Install monitoring** (MX-38): what is installed and what is left off, the five things asked, the chart, and the values in full |
+| ![The approval card](design/observability/InstallCard.png) | ![Getting started](design/observability/GettingStarted.png) |
+| **The approval card** Watson shows for it (MX-38): one command, what it creates, the dry run | **Getting started** on the first day (MX-39): ten steps, Metrics the third and the next |
+
+The top bar of every screen above carries the link to Getting started (MX-40): the checklist icon and the count, left of Live.
 
 ## References
 
