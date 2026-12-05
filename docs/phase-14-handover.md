@@ -4,7 +4,7 @@ Written on December 4, 2026, for the session that builds Observability. Read [ob
 
 ## Start here
 
-- **Wave 1 of M1 is joined** (December 5, 2026), on the branch `join-p14w1` made from `0.15.0`. It covers steps 0 (the version), 1 (the simulated Prometheus), 2 (the metrics client and the source), 3 (the chart), 4 (scoping), 5 (from a series to an object), 6 (limits), 9 (the history of alerts) and 10 (the area), the seven drawings the owner's rules asked for, and MX-40 (the link in the top bar) from step 8. What was decided on the way is under *Decided while building*, and the design document is corrected where the work proved it wrong. **The full test run on the join is pending**: nothing of it is proved until that run is green.
+- **M1 is built**: its two waves are joined (December 5, 2026). Wave 1, on the branch `join-p14w1` and then `0.15.0`, covered steps 0 (the version), 1 (the simulated Prometheus), 2 (the metrics client and the source), 3 (the chart), 4 (scoping), 5 (from a series to an object), 6 (limits), 9 (the history of alerts) and 10 (the area), the seven drawings the owner's rules asked for, and MX-40 (the link in the top bar) from step 8. Wave 2, on the branch `join-p14w2`, covered steps 7 (Administration › Observability), 8 (*Install monitoring* and the step Metrics), 11 (the charts), 12 (the first tools) and *As of*, and step 13, the documents as built. What was decided on the way is under *Decided while building*, and the design document is corrected where the work proved it wrong. **M1's full test run is pending**: nothing of it is proved until that run is green, and MX-04 needs a whole browser run with metrics off. **Then M2.**
 - Before wave 1, the branch `0.15.0`, made from `0.14.1` and pushed, differed from it only in documents: `docs/observability.md`, `docs/metrics-review.md`, `docs/design/observability/` (twelve screens, HTML and renders), this file, and a section each in `docs/requirements.md` and `README.md`.
 - **The version is bumped.** The first commit of the work is *Version: 0.15.0*, as `3efe2c6` was for 0.14.1.
 - **Build M1 first**, in the order of *M1. Read* below. Each step ends with its tests green. Then M2. M3 and M4 are outlined, and are planned when M2 is done.
@@ -17,22 +17,31 @@ The design was written and reviewed by reading the code and by reasoning. Treat 
 
 - **No query was run against a Prometheus.** Every PromQL expression in the design was checked by reading only.
   *Found in wave 1:* the simulator answers every query with Prometheus's own engine (`server/internal/sim/promsim`); ten queries rewritten by the scoping returned on a real Prometheus 3.12 the same series as the same queries narrowed by hand, and the cluster-wide families and a `label_replace` of `namespace` were refused there; the 27 queries of the drawers' catalogue ran with `promtool` on Prometheus 3.5 over made-up series (they are in the drawings' `data-query` attributes).
+  *Found in wave 2:* the drawers' queries ran on a real Prometheus 3.12 (kube-prometheus-stack): a count of restarts over one scrape interval matched nothing, so such a chart's step is at least three intervals; node exporter's series carry no `node` label, only `instance`, so a node's are found by its address; `kubelet_volume_stats_*` were absent, and a claim's charts say no series matched. The metric tools' answers were measured there too: six hours of 23 series came to 29 KiB as points, so `query_metrics` now gives each series' shape in 24 values.
 - **The names used for detection** (the operator's Service, kube-prometheus-stack's and Rancher's labels and namespaces, VictoriaMetrics') come from documentation and memory. Check each against a real installation; the end-to-end run on kind is the place.
   *Found in wave 1:* kube-prometheus-stack's labels were checked on a real installation and the community chart's Service on kind; Rancher's and VictoriaMetrics' names are still from their documentation. Detection is `platform.DetectMetrics` (`server/internal/platform/metrics.go`), which also finds the community chart's server and, last, a Thanos query.
+  *Found in wave 2:* the simulator's kube-prometheus-stack is found and tested in a Go test and in the browser (MX-03); on kind, the community chart's server that *Install monitoring* installed was found by detection and saved. Rancher's and VictoriaMetrics' names are still from their documentation.
 - **`prom-label-proxy` as a library.** Its `injectproxy` package is said to offer a `PromQLEnforcer`; the API and what it pulls in were not tried. If it does not fit, walk the parsed query with Prometheus's own parser (`promql/parser`) and add the matchers there.
   *Found in wave 1:* it does not fit (v0.16.2 does not build against the module the server uses, adds 54 modules, has no families, panics on a node type it does not know); `server/internal/promscope` walks the parsed query itself.
+  *Found in wave 2:* nothing more; every query a person or an agent asks now goes through it.
 - **The resource name the API server checks for `services/proxy`.** The design's manifest names `"<service>:<port>"`. The authorizer sees the name as it is written in the request path, which may carry the scheme too. Find the form that works on kind and use exactly that in the Role and in the request.
   *Found in wave 1:* on a real API server (RKE2) and on kind the name is matched exactly as written: the console writes, and the Role names, `<service>:<numeric port>` (`metrics.ProxyResourceName`); the Service without its port, by a port's name or with a scheme is refused under that Role, and a POST needs `create`, so queries go as GET and one longer than 8 KiB is refused.
+  *Found in wave 2:* the chart passed a port's name through to the Role, a name the console never asks for; it now refuses anything but a number. The simulator's access review answered yes whatever the Role named, and now answers as the Role does; *Apply through Watson* made the Role on a simulated connection, after which the test passed.
 - **Prometheus's engine inside the simulator.** Step 1 of M1 says to load its in-memory store from scripted series, as its own tests do, and not to write an engine. That this embeds cleanly was not tried.
   *Found in wave 1:* it embeds (module v0.316.0, Prometheus 3.16; Go 1.26.7); `221b-sim` grows by 3.5 MB and `go-licenses` passes. The `promqltest` loader was not used (83 modules, 20 MB): the simulator reads its load syntax itself.
+  *Found in wave 2:* `make e2e-sim` starts the simulator with its Prometheus, and the whole Chromium suite counted and listed as before with it.
 - **ECharts' weight in the bundle** was not measured, and `make licenses` was not run with it.
   *Found in wave 1:* nothing; the charts (step 11) are not built yet.
+  *Found in wave 2:* measured with Vite: ECharts 6.1.0, imported by its parts, is a chunk of 564 KB (189 KB gzipped) loaded when a chart is first drawn, and the main bundle grows by 25 KB (9 KB gzipped). The licence check passes with it (Apache-2.0, `zrender` BSD-3-Clause, `tslib` 0BSD).
 - **The preset.** Read in the chart's source on December 4, 2026 (chart 31.0.2, application v3.16.0, from `oci://ghcr.io/prometheus-community/charts`), not installed anywhere: the four switches (`alertmanager.enabled`, `prometheus-pushgateway.enabled`, `kube-state-metrics.enabled`, `prometheus-node-exporter.enabled`), `server.retention`, `server.persistentVolume.size`, the server's Service on port 80, and `extraManifests`, which is how the Role travels in the release. Not checked: that the Service is named `prometheus-server` for a release named `prometheus`; what the node exporter asks of the host; which Prometheus version is the long-term-support line, and its image tag; whether a newer chart has changed any of this.
   *Found in wave 1:* installed on kind (Kubernetes 1.35.8) from `deploy/prometheus-preset/values.yaml`: the Service is `prometheus-server:80` for a release named `prometheus`, else `<release>-prometheus-server`; node exporter uses the host's network and processes and mounts `/proc`, `/sys` and `/`, so its namespace needs Pod Security `privileged`; the long-term-support line is 3.13, pinned as v3.13.5 by digest; the chart's default scrape is a minute and its annotation job honours every pod's labels, both changed in the preset; chart 31.0.2 is kept.
+  *Found in wave 2:* installed on kind through *Install monitoring*: one approval, the release up, the source saved as confirmed by the approver, and its test passed (Prometheus 3.13.5, 15 days kept, 30 s, 8 targets), with `count(up == 1)` read through the release's Role. `helm template` of 221B's chart renders nothing of Prometheus. That a chart draws from it was not tried on kind.
 - **The statistics** (the trend test's corrected form, the change-point method, the cycle of a series) are named, not chosen in detail. M3 chooses them, with tests on made series.
   *Found in wave 1:* nothing; they are M3's.
+  *Found in wave 2:* nothing; they are M3's.
 - **The screens** were rendered from their HTML and looked at; they were never run against data.
   *Found in wave 1:* Alerts and Activity are built and passed the browser tests on the simulator in their agent's runs (Chromium, and WebKit and Firefox for the area and the top bar); the others are still drawings, and the seven new ones were drawn from queries checked with `promtool`.
+  *Found in wave 2:* Administration › Observability with the source's dialog and History, *Install monitoring* and its card, Getting started's ten steps, *As of* on Alerts and the drawers' Metrics tabs are built and passed their browser tests on the simulator in their agents' runs (the Metrics tabs in Chromium, WebKit and Firefox); Anomalies, Timeline, Signatures and the page for early warnings still say what they will hold.
 
 ## The owner's rules
 
@@ -152,7 +161,7 @@ Wave 1 of M1 was built by six agents side by side on December 4, 2026, and joine
 - The namespaces whose constant metrics are watched are chosen per cluster and counted against a cap, as decision 15 says.
 - History offers 1 to 3,650 days, swept daily, also in All options, with a Save bar, as the other day options do.
 
-**The join**
+**The join of wave 1**
 
 - `0.14.1` is left alone, because the owner's brief says so; its drafts (`docs/metrics.md`, `docs/metrics-review.md`) stay there, and question 2 stays open.
 - The owner's brief answered *Ask the owner* 1 and 3: push to `0.15.0` only, with no merge, pull request, release or CI run; Anomalies, Timeline and Signatures are shown, saying what they will hold.
@@ -166,6 +175,69 @@ Wave 1 of M1 was built by six agents side by side on December 4, 2026, and joine
 - MX-06 stays unticked until a person's queries go through the scoping: its tests pass, but no endpoint asks with it yet (wave 2).
 - Three browser specs that failed the join's full run were made to wait for what they test (`b45279db`): MX-33 now turns Sherlock off for its own run, since earlier specs leave it on; IB-10 waits for the answer to its own question, not for one an earlier spec left; the report page's spec of check-28 waits for the cluster question it does not hold.
 
+Wave 2 of M1 was built by four agents side by side on December 5, 2026, from `0.15.0` as wave 1 left it, and joined the same day on `join-p14w2`.
+
+**Administration › Observability and the monitors**
+
+- The page is built as drawn (`AdminObservability`, `AdminSourceDialog`, `AdminHistory`): a row for each cluster, the dialog with its test in steps, and *History*; *Early warnings* and *Logs* have their places and say what they will hold, with nothing to set, because they are M2's and a later iteration's.
+- Saving a source in the dialog confirms it, and the Role is no longer shown once a test passes, because there is nothing left to apply.
+- The monitors are read by each cluster's cache, `list` and `watch` through the dynamic client, kept as a summary (endpoints, how many honour labels, the selector, the namespaces) and listed by no tab, only while `metrics.enabled` is on, because the list is all that needs them. The chart's ClusterRole gains `list` and `watch` on ServiceMonitors and PodMonitors for it.
+- A cluster that serves no such API, or refuses them, counts as listed and raises no warning on its page, and Administration › Observability says why its list is empty, because a cluster without the operator is normal.
+- kube-state-metrics and the kubelet are marked expected where they scrape only the exporters' namespaces, because they honour labels on purpose. On a real kube-prometheus-stack four monitors honour labels, Grafana's among them.
+- The list covers no ScrapeConfig object and no stack without the operator. The store's `status/config` would cover every stack; it is left as a limit, said in the design.
+- *Apply through Watson* is a card of a new kind, `metrics.role`, a SuperAdmin's, with a server dry run and the approver's rights, as Watson's own kinds are (ADR-173); it stands down when the Service goes or the Role or its binding change. It is not offered with metrics off, on the console's own cluster, where the connection takes no change, or where the connection's account is not known, and the rows say why (`mayApply`, `applyRefused`), because on the console's own cluster the chart's `metrics.source` is the authority.
+- The manifest binds the account from the connection's credential where no test has named it yet, so that it is right before the first test.
+- `GET /api/v1/admin/observability/history` answers what *History* draws: the days, the rows kept by kind and since when, how far back *As of* reaches on each cluster (the latest of the days, the upgrade that began the history and when the cluster was connected) and how far its store reaches by its last test.
+- The simulator's access review now answers as the Role does, where it answered yes whatever the Role named, so that a test's access step fails where the proxy refuses; its operator resources answer a watch, as the cache asks for one.
+
+**Install monitoring and Getting started**
+
+- The console's account on the cluster comes from a SelfSubjectReview, which changes nothing, else the connection's last test, because the RoleBinding must name the account the connection signs in as, and nobody types it.
+- The five answers and the account are written into the preset's own text, comments and all, after each is checked (names, 1 to 3,650 days, a whole number of Mi, Gi or Ti from 1Gi, a storage class's name), so that nothing typed becomes YAML and the values shown, kept and deployed are one text. The volume is 8 GiB as proposed, and the storage class the cluster's default, by its name.
+- The card's line is the Apps form, `helm upgrade <release> oci://ghcr.io/prometheus-community/charts/prometheus --version 31.0.2 -n <namespace> --app --install --create-namespace`, and the preset with the answers is kept as an application, because decision 29 names Apps and its upgrades and removal are done there.
+- It is not offered with metrics off, where the cluster has a source or detection finds a Prometheus, or where a release or an application has the name, each with the reason. Where the console may not change the cluster, the values and the plain command are shown, and the API answers 409.
+- The namespace's Pod Security is never relabelled, because the card installs what the values say and nothing else: a namespace that enforces another level than `privileged` is refused with the reason, and one that sets none gets a warning that it takes the cluster's default.
+- When the card is done, the new server is saved as the cluster's source, confirmed by the approver, and tested until its test passes, within ten minutes; a source saved meanwhile is left alone. The design said it would be detected and nothing more set, which cannot hold: a detected store is only proposed. The design is corrected.
+- `InstallCard` approves in the dialog through Watson's own endpoints, so that its rules hold; Watson's panel shows the card where Sherlock is off, as it does for the other cards a page asks for.
+- The step Metrics leads to `#/admin/observability`, and Sherlock's setup skill (`server/internal/ai/prompts/setup.md`) says when the preset is the choice and when a stack that is there is, and that a direct address's credential never goes in the chat.
+- The evaluation's recorded fixtures of Getting started (`ai/tests/base.json`) still have nine steps: they are recorded answers, and nothing grades them by the count.
+
+**The charts and the scoping's wiring**
+
+- A person's queries go through one Scoper, `MetricsScoperFor(ctx, cluster, person, source)`, built from the person's access prepared over the cluster's namespaces, because until then the hook had nothing behind it and no query a person asked was sent. A review that cannot be made answers 502, a connection that is not running 503, and an object the person may not list 403, before anything is sent; nobody (sign-in off) is the console itself.
+- A direct source's exporters' namespaces are `kube-system` and those where detection finds a Prometheus in the cluster, because a direct source names no namespace, and a central store is fed by the cluster's own Prometheus, whose exporters run beside it.
+- A source's test narrows its queries as a person's are narrowed.
+- A node's Metrics tab is open to whoever sees the node's drawer; its own series are refused by the scoping to one who may not list nodes, saying so.
+- A chart of counts (restarts) steps at least three scrape intervals, because on a real Prometheus one interval held one sample and the increase matched nothing; node exporter's series are matched by `instance=~"<address>:[0-9]+"`. A test keeps the catalogue equal to the drawings' `data-query` attributes.
+- The windows are 1 h, 6 h, 24 h and 7 d, none longer than the source keeps; a drag narrows it, every chart shows the same moment on hover, and the values behind each are a table.
+- An application's own metrics are the source's series less the kubelet's, kube-state-metrics', node exporter's and the scrape's, listed five at a time; a counter is charted as a rate, a gauge as it is (the ten highest of many unlike series, saying so), a histogram of either kind as p50, p90 and p99, a summary by its quantiles. A name with a recording rule's colon, of the catalogue, or that is no name is refused before anything is written.
+- A pod that started less than five scrape intervals ago says its first scrape is to come, as the drawing of the states has it.
+- Not built, because no data stands behind them yet: restart reasons, the marks of revisions, the MemoryPressure band, the marks of early warnings and the hatched span before the store's reach.
+- `make e2e-sim` starts the main simulator with `-prometheus` alone: the console finds the stack itself, and the specs confirm and remove the source as a SuperAdmin would.
+
+**The tools and *As of***
+
+- `list_metrics` and `query_metrics` are given to Sherlock and every agent that reads a cluster, not to the Script reviewer or Mycroft, because the design gives them to all agents and those two read no cluster.
+- `query_metrics` answers with a summary of each series and its shape (`from`, `every`, `values`; at most 24), at most 20 series, because on a real store six hours of 23 series came to 29 KiB as points. Its window is a minute to 90 days, an hour as built in, and its step the larger of the scrape interval and a 240th of the window.
+- `list_metrics` for a node adds `instance=~"<the node's internal address>:<port>"` where the person may read the node, because node exporter's series carry no `node` label.
+- With sign-in on and no session, nothing is asked.
+- *Hide application metrics from AI* (`sherlock.hide_app_metrics`) is off as built in and hides application metrics while it cannot be read, because what is not sent cannot leak. On, `list_metrics` asks for the catalogue's families alone, and `query_metrics` refuses another name, a name by regular expression, or none.
+- The seven `node_namespace_pod…` recording rules of kube-prometheus-stack are classed in the node family by the scoping, which is the safe side.
+- The evaluation asks one question of each tool on the fabric-drop scenario, graded by the facts the answer names and by the tool it called, since the facts can be had no other way; `hack/sherlock-eval.sh` starts the simulator with `-prometheus -prometheus-scenarios fabric-drop` and gives the console its cluster's source. It ran with the fake API only, to spend nothing.
+- Node exporter's guidance tells Sherlock to run the query that settles a node's cause, and to suggest it only where there is no source or it is refused.
+- Observability › Alerts reads every cluster in one request every 15 s. Where Kubernetes could not be asked what the person may see, it shows the alerts known to be theirs and says neither how many there are nor that there are none (check-28), restored in the tests wave 1 had taken it out of.
+- *As of* sits beside the kinds, takes a moment to the minute in the browser's time, keeps it in the address and reads the history once; the table then shows what was active, under a banner with *Back to now*, and *Hide resolved* goes. An alert of then opens as it was, with nothing to do to it; one still active keeps its acknowledgment. The Timeline link waits for M3.
+- Whether a cluster's alerts are unasked is read from the server's fixed text, because the history's code was not the agent's to change; a flag in the answer would be cleaner.
+
+**The join of wave 2**
+
+- The metric tools take the charts' Scoper and one list of the exporters' families (`metrics.ExporterFamilies`), because two Scopers were built side by side and saw a direct source's store differently.
+- *Install monitoring* is the button of a running cluster's row where nothing was found, beside Edit, with the sentence under the table that says what it does, as drawn.
+- The console tests the chart's own source itself for Getting started, as its own account and reading only, when no test of the last ten minutes is kept, and keeps the result in the replica's memory, because that source is no saved row: its test was never recorded, and the step could not be done on a console installed with it.
+- MX-33's browser test asks that neither Sherlock's pane nor its button is there, not that no panel is, because Watson's panel shows without an AI provider where a card waits.
+- The chart check of the monitors' grant counts its matches, because `grep -q` under `pipefail` failed it one run in two.
+- The test of *Install monitoring*'s adoption waits for its audit record, as it waits for the outcome.
+
 ### Points the owner may want to look at
 
 - **Which Service is proposed first.** The design proposes the operator's headless `prometheus-operated` first. It serves every Prometheus of its namespace, so the stack's own Service (`<release>-kube-prometheus-stack-prometheus`) may be the better default. Rancher's monitoring is the same case.
@@ -176,6 +248,13 @@ Wave 1 of M1 was built by six agents side by side on December 4, 2026, and joine
 - **The preset's chart pin.** Chart 31.0.2 was under two weeks old when pinned; the newest at least two weeks old was 29.48.0.
 - **The preset's Prometheus pin.** 3.13.5, not the newer 3.13.6.
 - **The preset changes the chart's scrape jobs**, beyond the four switches the design named: every 30 s, labels honoured for kube-state-metrics alone, node exporter in a job of its own.
+- **Apply through Watson is not offered on the console's own cluster.** There the chart's `metrics.source` is the authority for the Role, so a missing permission is fixed with a `helm upgrade` of 221B's release, not with a card.
+- **Install monitoring saves the source as confirmed by the approver.** The approver read the card that named the new server, so the source is saved and tested in their name when the card ends; nobody confirms it again in Metrics sources.
+- **An application's metric named like a catalogue family is still read** with *Hide application metrics from AI* on: the families are known by their names' prefixes (`node_`, `kube_`, `kubelet_`, `container_`, `machine_`), so an application's `node_…` passes as node exporter's.
+- **The test of the chart's own source lives in each replica's memory.** Getting started tests it when no test of the last ten minutes is kept; a restart forgets it, and each replica keeps its own.
+- **The metrics client's 15-second cache can answer a source's test** right after a Role is removed, so the test may pass for up to 15 seconds after the permission is gone. Agent A, who built the page, suggests that a test bypass the cache; it was not changed.
+- **The evaluation's two new questions are graded only in a run with the real API**, and none has been made: the run with the fake API finished every conversation, which proves the cases run, not that the answers are right.
+- **History shows no time of the last sweep**, because nothing records when the daily sweep ran.
 
 ## The design in one screen
 
