@@ -333,7 +333,7 @@ Everything under [`docs/`](docs), by what it is for. The requirements and the ar
 | [helm-apps.md](docs/helm-apps.md) | The Helm page: every release in one table, deploying charts from Git, diffs, and Secret editing |
 | [issues.md](docs/issues.md) | Issue handling: reports become cases, matched against known issues, investigated and kept up to date; its API is [issues-api.yaml](docs/issues-api.yaml) (OpenAPI) |
 | [automation.md](docs/automation.md) | Automation: AI-written, human-approved scripts run on nodes over SSH, approved once on the code; [automation-mapping.xlsx](docs/automation-mapping.xlsx) maps Ansible's functions to it |
-| [observability.md](docs/observability.md) | Observability, an agreed design not yet built: a new area for alerts with their history, anomalies, a timeline, signatures that warn before a failure and the activity log, with metrics read from Prometheus without storing them; its screens are in [design/observability](docs/design/observability) |
+| [observability.md](docs/observability.md) | Observability, an agreed design being built in Phase 14 (M1, Read, first): a new area for alerts with their history, anomalies, a timeline, signatures that warn before a failure and the activity log, with metrics read from Prometheus without storing them; its screens are in [design/observability](docs/design/observability) |
 | [prompt-sources.md](docs/prompt-sources.md) | Where each agent's instructions come from, and the open-source projects they draw on |
 | [phase-12.1-prompts.md](docs/phase-12.1-prompts.md) | The review of the agents' and jobs' instructions, and what was changed from it |
 

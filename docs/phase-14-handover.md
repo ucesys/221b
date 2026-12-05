@@ -1,6 +1,6 @@
 # Phase 14 handover: Observability
 
-Written on December 4, 2026, for the session that builds Observability. Read [observability.md](observability.md) first: it is the agreed design, with the owner's 31 decisions, the 40 requirements (MX-01 to MX-40) each with its phase and how it is proved, and the nine screens. Then read the High findings of [metrics-review.md](metrics-review.md): each is a way the obvious implementation fails.
+Written on December 4, 2026, for the session that builds Observability. Read [observability.md](observability.md) first: it is the agreed design, with the owner's 31 decisions, the 40 requirements (MX-01 to MX-40) each with its phase and how it is proved, and the nineteen screens. Then read the High findings of [metrics-review.md](metrics-review.md): each is a way the obvious implementation fails.
 
 ## Start here
 
@@ -46,7 +46,7 @@ Held in earlier phases, and **assumed** here until he says otherwise:
 
 - Push to the phase's branch only. No merge, pull request, release or CI run until he says so.
 - Every commit signed off (`hack/check-signoff.sh`).
-- A schema step is never edited once committed; a change is a new step. The newest on this branch is `0068`.
+- A schema step is never edited once committed; a change is a new step. The newest on this branch is the last that [data-model.md](data-model.md) names.
 - The data model's rules: every field a column, keys named after their entity (no bare `id`), tables joined by keys and not by names, a repository per domain ([database.md](database.md), [data-model.md](data-model.md)).
 - Nobody runs 221B in production yet, so the simpler design wins over safeguards for an older version. Addresses that move still open their new place, as earlier moves did.
 - Screens are drawn before they are built. He said on December 4 that the build works on its own: a screen that is drawn is built as drawn, without waiting for his word. Two sets are not drawn yet: the Metrics section of the node, workload, pod and volume drawers, and Administration › Observability's pages for early warnings and history. Draw them in the manner of the others before building them, add them to the canvas "221B Observability design" and to `docs/design/observability/`, and list them for him at the end. This is how his sentence was read; it loosens nothing else in this list.
@@ -184,7 +184,7 @@ Wave 1 of M1 was built by six agents side by side on December 4, 2026, and joine
 - **Activity** is Administration › Logs moved: the audit log and the Toolbox's sessions, for SuperAdmins. Administration gains an **Observability** page in its place, where each cluster's metrics source is defined and tested.
 - **A metrics source** is the cluster's Prometheus through the API server's service proxy (one permission, for one Service named in the chart's values), a direct address with a credential, or none.
 - **Prometheus is not part of 221B's chart, and no image is built.** Where a cluster has none, *Install monitoring* installs a preset of the community `prometheus` chart as a release of its own, with the one Role, on one Watson card. Doing so, or confirming a source that is there, is the third step of Getting started.
-- **The console's own account asks the store**, and every query is rewritten to what the asking person may see. Series with no namespace are refused unless their family is listed.
+- **The console's own account asks the store**, and every query is rewritten to what the asking person may see. A series of a family that describes the cluster rather than a namespace, known by its metric's name, is refused unless its family is listed with a right the person has.
 - **A signature** is a rule about a metric: what fires it, what it predicts, an outcome the console can check, what to do during a planned change, how long the warning stays. Draft, Test (a backtest), Pilot (silent, scored), Live. One SuperAdmin makes it live.
 - **Lestrade** is the watch: a watcher on the replica that reads the clusters, with no agent and no AI spend, shown as a job. It raises early warnings, anomalies and trends, all listed under Anomalies.
 - **An early warning is an event**: recorded as a firing, shown until its outcome, its hold time or an acknowledgment, and sent to a notification channel at once.
@@ -211,7 +211,7 @@ Wave 1 of M1 was built by six agents side by side on December 4, 2026, and joine
 | The Alerts tab's component | `web/src/components/AlertsTab.tsx` |
 | The chart's values, its roles, and the checks on them | `deploy/helm/221b/values.yaml`, `templates/rbac.yaml`; `hack/check-rbac.sh`, `hack/chart_roles_check.py` |
 | The simulator, and the agents' evaluation | `server/internal/sim`, `server/cmd/221b-sim`; `server/cmd/221b-eval`, `hack/sherlock-eval.sh` |
-| Schema steps, embedded and applied at start | `server/internal/db/migrations` (newest `0068`) |
+| Schema steps, embedded and applied at start | `server/internal/db/migrations` (the newest is the last [data-model.md](data-model.md) names) |
 
 ## M1. Read: the work, in order
 
@@ -225,7 +225,7 @@ Each step names its requirements; *Done when* is in the design document's Requir
 
 **3. The chart (MX-02).** `metrics.enabled` and `metrics.source` (namespace, service, port) in the values; a Role and RoleBinding in the source's namespace for that one Service; the roles check and the chart check extended. The chart has a NetworkPolicy: see that it lets the console reach a direct address when one is set.
 
-**4. Scoping (MX-06).** Every query is parsed and rewritten before it leaves: the asking person's namespaces, and the cluster's label on a shared store. Series with no namespace are refused unless their family is on the list in the design, each tied to a right checked through `access`. Tools called by agents on their own are scoped by the reader identity. Write the tests that try to escape before the code, a fuzz test among them.
+**4. Scoping (MX-06).** Every query is parsed and rewritten before it leaves: the asking person's namespaces, and the cluster's label on a shared store. A series of a family that describes the cluster rather than a namespace, known by its metric's name and not by a missing `namespace` label, is refused unless its family is on the list in the design, each tied to a right checked through `access`. Tools called by agents on their own are scoped by the reader identity. Write the tests that try to escape before the code, a fuzz test among them.
 
 **5. From a series to an object (MX-05).** The five steps of the design, using the console's cache for ownership.
 
