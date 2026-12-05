@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ucesys/221b/server/internal/firetest"
+	"github.com/ucesys/221b/server/internal/metrics"
 )
 
 // The audit log's actions of the signatures (docs/approvals.md: each
@@ -31,32 +32,38 @@ const DefaultBacktestTimeout = 10 * time.Minute
 // MaxReason is the longest reason a change of state keeps.
 const MaxReason = 500
 
-// Replay is what a backtest asks a cluster's store through, as the
-// console itself: the bound client, the outcomes past and present, how
-// often the store scrapes and how far back it keeps data.
-type Replay struct {
-	Querier  firetest.Querier
-	Outcomes firetest.Outcomes
-	Scrape   time.Duration
+// Reach is a cluster's store as the console itself reaches it, for a
+// backtest: the client of the cluster's source, the console's own scoper
+// (every namespace, the node and volume families, the cluster's label on a
+// shared store), how often the store scrapes and how far back it keeps
+// data, as the source's last test found them.
+type Reach struct {
+	Client *metrics.Client
+	Scoper metrics.Scoper
+	Scrape time.Duration
 	// Keeps is how far back the store keeps data: the backtest replays
 	// all of it.
 	Keeps time.Duration
 }
 
-// ReplayFunc gives a cluster's Replay; an error says why the cluster
-// cannot be replayed (no metrics source, its connection not running).
-type ReplayFunc func(ctx context.Context, cluster string) (Replay, error)
+// ReachFunc gives a cluster's Reach; an error says why the cluster cannot
+// be asked (no metrics source, its connection not running).
+type ReachFunc func(ctx context.Context, cluster string) (Reach, error)
 
 // Options make a Service.
 type Options struct {
 	Store Store
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
-	// Backtest replays a version over a store's history (firetest's
-	// Backtest), Replay gives what it asks through; with either nil no
-	// backtest can be started.
+	// Backtest replays a version over a store's history, Bind makes the
+	// Querier it asks through of a client and a scoper, and Outcomes look
+	// for what a version predicts: firetest's Backtest, Bind and outcomes
+	// (part B). Reach gives a cluster's store; the API sets it when it is
+	// nil (SetReach). With any of them nil no backtest can be started.
 	Backtest firetest.BacktestFunc
-	Replay   ReplayFunc
+	Bind     func(c *metrics.Client, s metrics.Scoper) firetest.Querier
+	Outcomes firetest.Outcomes
+	Reach    ReachFunc
 	// BacktestTimeout bounds a backtest; 0 is DefaultBacktestTimeout.
 	BacktestTimeout time.Duration
 	Logger          *slog.Logger
@@ -66,8 +73,10 @@ type Options struct {
 // (MX-17 to MX-20). Who may do what is the API's to check: every change is
 // a SuperAdmin's.
 type Service struct {
-	o  Options
-	wg sync.WaitGroup
+	o     Options
+	wg    sync.WaitGroup
+	mu    sync.Mutex
+	reach ReachFunc
 }
 
 // New is the signatures kept in o.Store.
@@ -81,7 +90,22 @@ func New(o Options) *Service {
 	if o.Logger == nil {
 		o.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	return &Service{o: o}
+	return &Service{o: o, reach: o.Reach}
+}
+
+// SetReach sets how a cluster's store is reached, unless Options set it.
+func (s *Service) SetReach(fn ReachFunc) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.reach == nil {
+		s.reach = fn
+	}
+}
+
+func (s *Service) reachOf() ReachFunc {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.reach
 }
 
 // Store is where the signatures are kept: Lestrade's Repo and Watchlist.
@@ -91,7 +115,9 @@ func (s *Service) Store() Store { return s.o.Store }
 func (s *Service) Now() time.Time { return s.o.Now().UTC() }
 
 // CanBacktest says a backtest can be started on this console.
-func (s *Service) CanBacktest() bool { return s.o.Backtest != nil && s.o.Replay != nil }
+func (s *Service) CanBacktest() bool {
+	return s.o.Backtest != nil && s.o.Bind != nil && s.o.Outcomes != nil && s.reachOf() != nil
+}
 
 // BacktestTimeout is how long a backtest may run: one running longer was
 // stopped with the replica that ran it.
@@ -279,7 +305,7 @@ func (s *Service) StartBacktest(ctx context.Context, id, cluster, by string) (Ba
 			return Backtest{}, v, &BacktestError{Message: fmt.Sprintf("a backtest of version %d on this cluster is running", v.Number)}
 		}
 	}
-	rp, err := s.o.Replay(ctx, cluster)
+	rp, err := s.reachOf()(ctx, cluster)
 	if err != nil {
 		return Backtest{}, v, &BacktestError{Message: err.Error()}
 	}
@@ -303,10 +329,10 @@ func (s *Service) StartBacktest(ctx context.Context, id, cluster, by string) (Ba
 }
 
 // runBacktest runs a backtest that has started, and records its end.
-func (s *Service) runBacktest(ctx context.Context, b Backtest, v Version, rp Replay) {
+func (s *Service) runBacktest(ctx context.Context, b Backtest, v Version, rp Reach) {
 	ctx, cancel := context.WithTimeout(ctx, s.o.BacktestTimeout)
 	defer cancel()
-	res, err := s.o.Backtest(ctx, rp.Querier, v.Spec(), rp.Outcomes, v.Within, b.From, b.To, rp.Scrape)
+	res, err := s.o.Backtest(ctx, s.o.Bind(rp.Client, rp.Scoper), v.Spec(), s.o.Outcomes, v.Within, b.From, b.To, rp.Scrape)
 	end := s.Now()
 	b.EndedAt = &end
 	switch {

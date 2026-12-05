@@ -198,6 +198,8 @@ own	POST /api/v1/knowledge/store/test
 own	POST /api/v1/knowledge/store/trust
 card	POST /api/v1/monitoring/install
 card	POST /api/v1/namespaces
+own	POST /api/v1/observability/signatures/{signatureId}/backtests
+own	POST /api/v1/observability/signatures/{signatureId}/state
 job	POST /api/v1/runs/{id}/cancel
 card	POST /api/v1/secrets/{namespace}
 session	POST /api/v1/sessions/{id}/end
@@ -263,6 +265,7 @@ own	PUT /api/v1/knowledge/sources/{id}
 own	PUT /api/v1/knowledge/sources/{id}/documents/{name}/trust
 own	PUT /api/v1/knowledge/sources/{id}/index
 own	PUT /api/v1/knowledge/store
+own	PUT /api/v1/observability/signatures/{signatureId}
 card	PUT /api/v1/secrets/{namespace}/{name}
 own	PUT /api/v1/settings
 own	PUT /api/v1/settings/email

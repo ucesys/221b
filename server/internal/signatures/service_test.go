@@ -178,7 +178,13 @@ type fakeBacktest struct {
 	scrape time.Duration
 }
 
-func (f *fakeBacktest) run(ctx context.Context, _ firetest.Querier, spec firetest.Spec, _ firetest.Outcomes, within time.Duration, from, to time.Time, scrape time.Duration) (firetest.Result, error) {
+func (f *fakeBacktest) run(ctx context.Context, q firetest.Querier, spec firetest.Spec, o firetest.Outcomes, within time.Duration, from, to time.Time, scrape time.Duration) (firetest.Result, error) {
+	if _, ok := q.(nopQuerier); !ok {
+		return firetest.Result{}, errors.New("not the bound querier")
+	}
+	if _, ok := o.(noOutcomes); !ok {
+		return firetest.Result{}, errors.New("not the outcomes")
+	}
 	f.mu.Lock()
 	f.asked, f.within, f.from, f.to, f.scrape = append(f.asked, spec), within, from, to, scrape
 	block := f.block
@@ -191,6 +197,12 @@ func (f *fakeBacktest) run(ctx context.Context, _ firetest.Querier, spec firetes
 		}
 	}
 	return f.result, f.err
+}
+
+type noOutcomes struct{}
+
+func (noOutcomes) Seen(context.Context, string, firetest.Object, []firetest.OutcomeSpec, time.Time, time.Time) (firetest.Seen, bool, error) {
+	return firetest.Seen{}, false, nil
 }
 
 type nopQuerier struct{}
@@ -209,22 +221,31 @@ func TestABacktestKeepsItsFourNumbers(t *testing.T) {
 	ctx := context.Background()
 	st := NewMemory()
 	fake := &fakeBacktest{result: firetest.Result{Fired: 6, DuringChange: 1, Followed: 4, MedianLead: 11*time.Minute + 400*time.Millisecond}}
-	replay := func(_ context.Context, cluster string) (Replay, error) {
+	reach := func(_ context.Context, cluster string) (Reach, error) {
 		switch cluster {
 		case "c1":
-			return Replay{Querier: nopQuerier{}, Scrape: 30 * time.Second, Keeps: 15 * 24 * time.Hour}, nil
+			return Reach{Scrape: 30 * time.Second, Keeps: 15 * 24 * time.Hour}, nil
 		case "young":
-			return Replay{Querier: nopQuerier{}, Scrape: 30 * time.Second}, nil
+			return Reach{Scrape: 30 * time.Second}, nil
 		}
-		return Replay{}, errors.New("the cluster has no metrics source")
+		return Reach{}, errors.New("the cluster has no metrics source")
 	}
+	bind := func(*metrics.Client, metrics.Scoper) firetest.Querier { return nopQuerier{} }
 	now := t0
 	var mu sync.Mutex
 	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
 	if _, _, err := New(Options{Store: st, Now: clock}).StartBacktest(ctx, "x", "c1", "ada"); !errors.Is(err, ErrNoBacktest) {
 		t.Errorf("no backtest here: %v", err)
 	}
-	svc := New(Options{Store: st, Now: clock, Backtest: fake.run, Replay: replay, BacktestTimeout: time.Minute})
+	if New(Options{Store: st, Backtest: fake.run, Bind: bind, Reach: reach}).CanBacktest() {
+		t.Error("a backtest with no outcomes")
+	}
+	svc := New(Options{Store: st, Now: clock, Backtest: fake.run, Bind: bind, Outcomes: noOutcomes{}, BacktestTimeout: time.Minute})
+	if svc.CanBacktest() {
+		t.Error("a backtest with nothing to reach the store")
+	}
+	svc.SetReach(reach)
+	svc.SetReach(func(context.Context, string) (Reach, error) { return Reach{}, errors.New("set twice") })
 	e, err := svc.Create(ctx, strings.Replace(designForm, "notify: early-warnings ", "", 1), "ada")
 	if err != nil {
 		t.Fatal(err)

@@ -62,6 +62,7 @@ import (
 	"github.com/ucesys/221b/server/internal/sessions"
 	"github.com/ucesys/221b/server/internal/settings"
 	"github.com/ucesys/221b/server/internal/sherlock"
+	"github.com/ucesys/221b/server/internal/signatures"
 	"github.com/ucesys/221b/server/internal/twoperson"
 	"github.com/ucesys/221b/server/internal/views"
 	"github.com/ucesys/221b/server/internal/watson"
@@ -368,6 +369,10 @@ type Options struct {
 	// may see in a cluster (MX-06, promscope); nil: no query is sent, for
 	// the client sends none that has not passed one.
 	MetricsScoper func(r *http.Request, cluster string) (metrics.Scoper, error)
+	// Signatures are the early-warning rules (Phase 14 M2, MX-17 to
+	// MX-20), served under /api/v1/observability/signatures; nil leaves
+	// them out.
+	Signatures *signatures.Service
 }
 
 // Impersonation says how a person's name and groups are given to the API
@@ -686,6 +691,9 @@ func New(o Options) *Server {
 		if o.Credentials != nil {
 			o.Credentials.Register(s.metricCredentialUses)
 		}
+	}
+	if o.Signatures != nil {
+		s.signaturesRoutes()
 	}
 	// --- Getting started (Phase 12): the checklist, and Sherlock's setup
 	// skill reading it.
