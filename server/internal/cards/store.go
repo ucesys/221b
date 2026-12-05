@@ -154,6 +154,10 @@ type Store struct {
 	// forget drops a decided proposal's from Sherlock's memory, set once
 	// with SetForget, guarded by emu.
 	forget func(session string) int
+	// channelsNamed says which signatures in pilot or live name each of
+	// the channels given, set once with SetChannelUses, guarded by emu;
+	// nil: none is known (earlywarning.go).
+	channelsNamed func(ctx context.Context, ids []string) (map[string][]string, error)
 }
 
 // New makes a store.

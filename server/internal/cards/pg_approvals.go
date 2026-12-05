@@ -136,13 +136,13 @@ func readNotify(ctx context.Context, q db.Querier) (NotifySettings, bool, error)
 		return set, false, err
 	}
 	set.Link = kept.Link
-	rows, err := q.Query(ctx, "SELECT notification_channel_id, kind, name, is_enabled FROM notification_channels ORDER BY position, notification_channel_id")
+	rows, err := q.Query(ctx, "SELECT notification_channel_id, kind, name, is_enabled, is_early_warning_enabled FROM notification_channels ORDER BY position, notification_channel_id")
 	if err != nil {
 		return set, false, err
 	}
 	set.Channels, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (Channel, error) {
 		var c Channel
-		err := row.Scan(&c.ID, &c.Kind, &c.Name, &c.On)
+		err := row.Scan(&c.ID, &c.Kind, &c.Name, &c.On, &c.EarlyWarnings)
 		return c, err
 	})
 	return set, found || len(set.Channels) > 0, err
@@ -154,15 +154,95 @@ func writeNotify(ctx context.Context, tx pgx.Tx, old, next NotifySettings) error
 			return err
 		}
 	}
-	// Few, and their order matters: written anew.
-	if _, err := tx.Exec(ctx, "DELETE FROM notification_channels"); err != nil {
-		return err
-	}
+	// Each channel keeps its row, and so its key, for as long as it is
+	// kept: the signatures' versions name it (signature_version_channels,
+	// whose key cascades), so a channel written anew would be taken from
+	// every signature that names it. A channel is updated in place, a new
+	// one added and only a removed one deleted; a place that moved is
+	// written too. One a signature in pilot or live names is not removed
+	// (ErrChannelNamed): what the page checked before, held here in the
+	// save's transaction.
+	place := map[string]int{}
 	for i, c := range next.Channels {
-		if _, err := tx.Exec(ctx, "INSERT INTO notification_channels (notification_channel_id, position, kind, name, is_enabled, secret_ref) VALUES ($1, $2, $3, $4, $5, $6)",
-			c.ID, i, c.Kind, c.Name, c.On, c.ID); err != nil {
+		place[c.ID] = i
+	}
+	var gone []Channel
+	var ids []string
+	for _, c := range old.Channels {
+		if _, ok := place[c.ID]; !ok {
+			gone, ids = append(gone, c), append(ids, c.ID)
+		}
+	}
+	if len(gone) > 0 {
+		named, err := channelsNamed(ctx, tx, ids)
+		if err != nil {
+			return err
+		}
+		if err := namedError(gone, named); err != nil {
 			return err
 		}
 	}
-	return nil
+	was := map[string]int{}
+	for i, c := range old.Channels {
+		was[c.ID] = i
+	}
+	put := func(c Channel) error {
+		_, err := tx.Exec(ctx, `INSERT INTO notification_channels (notification_channel_id, position, kind, name, is_enabled, is_early_warning_enabled, secret_ref)
+			VALUES ($1, $2, $3, $4, $5, $6, $1)
+			ON CONFLICT (notification_channel_id) DO UPDATE SET position = excluded.position, kind = excluded.kind, name = excluded.name,
+				is_enabled = excluded.is_enabled, is_early_warning_enabled = excluded.is_early_warning_enabled, secret_ref = excluded.secret_ref`,
+			c.ID, place[c.ID], c.Kind, c.Name, c.On, c.EarlyWarnings)
+		return err
+	}
+	for _, c := range next.Channels {
+		if i, ok := was[c.ID]; ok && i != place[c.ID] {
+			if _, err := tx.Exec(ctx, "UPDATE notification_channels SET position = $2 WHERE notification_channel_id = $1", c.ID, place[c.ID]); err != nil {
+				return err
+			}
+		}
+	}
+	return db.Diff(old.Channels, next.Channels, func(c Channel) string { return c.ID }, put,
+		func(_, c Channel) error { return put(c) },
+		func(c Channel) error {
+			_, err := tx.Exec(ctx, "DELETE FROM notification_channels WHERE notification_channel_id = $1", c.ID)
+			return err
+		})
+}
+
+// channelsNamed are the signatures in pilot or live whose version in
+// effect names each of the channels ids, by channel: their check names, in
+// order. A draft's or a test's version is not counted: its link goes with
+// the channel (the M2 contract).
+func channelsNamed(ctx context.Context, q db.Querier, ids []string) (map[string][]string, error) {
+	rows, err := q.Query(ctx, `SELECT c.notification_channel_id, s.check_name
+		FROM signature_version_channels c JOIN signatures s ON s.live_signature_version_id = c.signature_version_id
+		WHERE s.state IN ('pilot', 'live') AND c.notification_channel_id = ANY($1)
+		ORDER BY c.notification_channel_id, s.check_name`, ids)
+	if err != nil {
+		return nil, err
+	}
+	var channel, check string
+	out := map[string][]string{}
+	_, err = pgx.ForEachRow(rows, []any{&channel, &check}, func() error {
+		out[channel] = append(out[channel], check)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ChannelsNamedPG says, from the signatures kept in d, which signatures in
+// pilot or live name each of the channels ids: what SaveNotifications asks
+// before it removes a channel (SetChannelUses).
+func ChannelsNamedPG(d *db.DB) func(ctx context.Context, ids []string) (map[string][]string, error) {
+	return func(ctx context.Context, ids []string) (map[string][]string, error) {
+		var out map[string][]string
+		err := d.Do(ctx, func(q db.Querier) (err error) {
+			out, err = channelsNamed(ctx, q, ids)
+			return err
+		})
+		return out, err
+	}
 }

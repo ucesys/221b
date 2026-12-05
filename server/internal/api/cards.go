@@ -127,7 +127,7 @@ func cardStatus(err error) int {
 		return http.StatusBadRequest
 	case errors.Is(err, cards.ErrOwn), errors.Is(err, cards.ErrForbidden):
 		return http.StatusForbidden
-	case errors.Is(err, cards.ErrState), errors.Is(err, cards.ErrStale):
+	case errors.Is(err, cards.ErrState), errors.Is(err, cards.ErrStale), errors.Is(err, cards.ErrChannelNamed):
 		return http.StatusConflict
 	case errors.Is(err, cards.ErrFull):
 		return http.StatusInsufficientStorage
@@ -143,7 +143,7 @@ func cardError(w http.ResponseWriter, err error) {
 		return
 	}
 	msg := err.Error()
-	for _, e := range []error{cards.ErrInvalid, cards.ErrState, cards.ErrOwn, cards.ErrForbidden, cards.ErrStale, cards.ErrFull} {
+	for _, e := range []error{cards.ErrInvalid, cards.ErrState, cards.ErrOwn, cards.ErrForbidden, cards.ErrStale, cards.ErrFull, cards.ErrChannelNamed} {
 		msg = strings.Replace(msg, e.Error()+": ", "", 1)
 	}
 	if errors.Is(err, cards.ErrStale) {
