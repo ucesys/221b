@@ -1834,6 +1834,14 @@ func (s *Store) Import(ctx context.Context, b Backup, open func(inFile, name, wh
 			}
 			next[ch.ID] = addr
 		}
+		// A channel kept now that a signature in pilot or live names stays,
+		// with its address, though the backup has it not (the M2 contract).
+		kept, keptNotes, err := s.keepNamed(ctx, set.Channels, urls, next)
+		if err != nil {
+			return n, notes, err
+		}
+		set.Channels = kept
+		notes = append(notes, keptNotes...)
 		if !mapsEqual(urls, next) {
 			raw, _ := json.Marshal(next)
 			if err := s.secrets().SaveKeyIf(ctx, urlsKey, raw, version); err != nil {

@@ -375,3 +375,41 @@ func TestAChannelASignatureNamesIsNotRemoved(t *testing.T) {
 		t.Fatalf("not known: %v", err)
 	}
 }
+
+// A restore keeps a channel that a signature in pilot or live names, with
+// its address, though the backup has it not, and says so; one no
+// signature names goes, as the backup has it.
+func TestARestoreKeepsAChannelASignatureNames(t *testing.T) {
+	ctx := context.Background()
+	w := newWarningWorld(t)
+	v, _ := w.st.Notifications(ctx)
+	b, err := w.st.Export(ctx, (&backup.Env{}).Seal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The backup knows ops alone.
+	b.Notify.Channels = b.Notify.Channels[:1]
+	w.st.SetChannelUses(func(_ context.Context, ids []string) (map[string][]string, error) {
+		return map[string][]string{w.ids["pager"]: {"engine.fabric-drop"}}, nil
+	})
+	_, notes, err := w.st.Import(ctx, b, (&backup.Env{}).Open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, _ := w.st.Notifications(ctx)
+	var names []string
+	for _, c := range after.Channels {
+		names = append(names, c.Name)
+		if !c.URLSet {
+			t.Errorf("%s lost its address", c.Name)
+		}
+	}
+	if !reflect.DeepEqual(names, []string{"ops", "pager"}) || len(v.Channels) != 3 {
+		t.Fatalf("restored %v", names)
+	}
+	if !slices.ContainsFunc(notes, func(n string) bool {
+		return strings.Contains(n, `the channel "pager" is kept, though the backup has it not: engine.fabric-drop`)
+	}) {
+		t.Fatalf("notes %q", notes)
+	}
+}

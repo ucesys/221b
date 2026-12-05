@@ -137,6 +137,41 @@ func (s *Store) refuseNamed(ctx context.Context, next []Channel) error {
 	return namedError(gone, named)
 }
 
+// keepNamed is a restore's channels with each channel kept now that a
+// signature in pilot or live names and the backup has not, its address
+// kept in next, and a note for each.
+func (s *Store) keepNamed(ctx context.Context, restored []Channel, urls, next map[string]string) ([]Channel, []string, error) {
+	set, err := s.notifySettings(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	var gone []Channel
+	var ids []string
+	for _, ch := range set.Channels {
+		if !slices.ContainsFunc(restored, func(r Channel) bool { return r.ID == ch.ID }) {
+			gone, ids = append(gone, ch), append(ids, ch.ID)
+		}
+	}
+	if len(gone) == 0 {
+		return restored, nil, nil
+	}
+	named, err := s.ChannelsNamed(ctx, ids)
+	if err != nil {
+		return nil, nil, fmt.Errorf("whether a signature names the channels the backup has not could not be read: %w", err)
+	}
+	var notes []string
+	for _, ch := range gone {
+		if checks := named[ch.ID]; len(checks) > 0 {
+			restored = append(restored, ch)
+			if urls[ch.ID] != "" {
+				next[ch.ID] = urls[ch.ID]
+			}
+			notes = append(notes, fmt.Sprintf("notifications: the channel %q is kept, though the backup has it not: %s, in pilot or live, name it", ch.Name, strings.Join(checks, ", ")))
+		}
+	}
+	return restored, notes, nil
+}
+
 // namedError says which of the channels removed the signatures in named
 // name, as ErrChannelNamed; nil for none.
 func namedError(channels []Channel, named map[string][]string) error {
