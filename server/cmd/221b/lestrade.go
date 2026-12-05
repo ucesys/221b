@@ -54,26 +54,13 @@ func (w *wiring) wireLestrade(ctx context.Context) {
 		Watchlist: noSignatures{},
 		// join: A provides this: the signatures' repository (Repo); PG keeps
 		// to the contract until then.
-		Repo: lw.store,
-		// join: B provides these: firetest.Evaluate and firetest.TargetsGone;
-		// until then nothing is evaluated.
-		Evaluate:    nil,
-		TargetsGone: nil,
-		// join: B provides this: &firetest.Finder{Store: querier, Cache:
-		// func(cluster string) firetest.Cache { return <the cluster's
-		// *kube.Cluster> }, History: w.alertHistory}; none is seen until
-		// then.
-		Outcomes: nil,
-		// join: D provides this: w.planned (*planned.Tracker, started by
-		// w.startPlanned(ctx), which must run before this); no change is
-		// known until then.
-		Planned: nil,
-		// join: E provides this: w.cardStore (cards.Store.EarlyWarning);
-		// nobody is told until then.
-		Notifier: nil,
-		Cases:    w.caseSvc,
-		Diagnose: w.jobsW.svc.Fire,
-		KindOn:   w.jobsW.svc.KindOn,
+		Repo:        lw.store,
+		Evaluate:    firetest.Evaluate,
+		TargetsGone: firetest.TargetsGone,
+		Outcomes:    w.lestradeOutcomes(),
+		Cases:       w.caseSvc,
+		Diagnose:    w.jobsW.svc.Fire,
+		KindOn:      w.jobsW.svc.KindOn,
 		Clusters: func() []lestrade.Cluster {
 			var out []lestrade.Cluster
 			for _, c := range w.manager.List() {
@@ -91,6 +78,13 @@ func (w *wiring) wireLestrade(ctx context.Context) {
 	}
 	if w.exceptionsSvc != nil {
 		o.Exceptions = w.exceptionsSvc.Exceptions
+	}
+	// Each only when wired, so that none is an interface holding nil.
+	if w.planned != nil {
+		o.Planned = w.planned
+	}
+	if w.cardStore != nil {
+		o.Notifier = w.cardStore
 	}
 	lw.watch = lestrade.New(o)
 	jobs.Register(lw.watch.Kind())
@@ -141,8 +135,27 @@ func (w *wiring) lestradeQuerier(ctx context.Context, cluster string) (firetest.
 	if t := src.Test; t != nil && t.ScrapeIntervalSeconds > 0 {
 		scrape = time.Duration(t.ScrapeIntervalSeconds) * time.Second
 	}
-	// join: B provides this: firetest.Bind(client, sc).
-	return boundStore{c: client, s: sc}, scrape, nil
+	return firetest.Bind(client, sc), scrape, nil
+}
+
+// lestradeOutcomes looks for a firing's outcome in the cluster's store, its
+// cache and the history of alerts.
+func (w *wiring) lestradeOutcomes() *firetest.Finder {
+	f := &firetest.Finder{
+		Store: w.lestradeQuerier,
+		Cache: func(cluster string) firetest.Cache {
+			conn, ok := w.manager.Conn(cluster)
+			if !ok || conn.Cluster == nil {
+				return nil
+			}
+			c, _ := conn.Cluster.(firetest.Cache)
+			return c
+		},
+	}
+	if w.alertHistory != nil {
+		f.History = w.alertHistory
+	}
+	return f
 }
 
 // lestradeCache is a cluster's cache, which completes what a hit is about.
@@ -153,18 +166,4 @@ func (w *wiring) lestradeCache(cluster string) platform.Source {
 	}
 	src, _ := conn.Cluster.(platform.Source)
 	return src
-}
-
-// boundStore is a metrics client bound to a Scoper.
-type boundStore struct {
-	c *metrics.Client
-	s metrics.Scoper
-}
-
-func (b boundStore) Query(ctx context.Context, q string, at time.Time) (metrics.Result, error) {
-	return b.c.Query(ctx, b.s, q, at)
-}
-
-func (b boundStore) QueryRange(ctx context.Context, q string, r metrics.Range) (metrics.Result, error) {
-	return b.c.QueryRange(ctx, b.s, q, r)
 }

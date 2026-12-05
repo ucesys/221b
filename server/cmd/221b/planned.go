@@ -19,10 +19,10 @@ import (
 // plannedChanges is the wiring's Tracker (main.go names it by this type).
 type plannedChanges = *planned.Tracker
 
-// startPlanned makes the Tracker and has it look at the clusters until ctx
-// ends. Lestrade asks it (planned.Detector) on the same clock: a Tracker
-// given Lestrade's clock in a test is made with planned.New directly.
-func (w *wiring) startPlanned(ctx context.Context) {
+// wirePlanned makes the Tracker, before Lestrade, which asks it
+// (planned.Detector) on the same clock: a Tracker given Lestrade's clock in
+// a test is made with planned.New directly.
+func (w *wiring) wirePlanned() {
 	o := planned.Options{
 		Clusters: func() []string {
 			var ids []string
@@ -57,5 +57,11 @@ func (w *wiring) startPlanned(ctx context.Context) {
 		o.Fixes = func(ctx context.Context) ([]fixes.Fix, error) { return w.fixesSvc.List(ctx) }
 	}
 	w.planned = planned.New(o)
-	go w.planned.Run(ctx)
+}
+
+// startPlanned has the Tracker look at the clusters until ctx ends.
+func (w *wiring) startPlanned(ctx context.Context) {
+	if w.planned != nil {
+		go w.planned.Run(ctx)
+	}
 }

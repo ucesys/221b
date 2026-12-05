@@ -375,6 +375,7 @@ func serve(parent context.Context, args []string, h *hooks) error {
 	if err := w.wireBackups(ctx); err != nil {
 		return err
 	}
+	w.wirePlanned()     // the changes under way, which Lestrade asks (Phase 14 M2)
 	w.wireLestrade(ctx) // Lestrade, the watch (Phase 14 M2)
 	if err := w.wireAPI(); err != nil {
 		return err
