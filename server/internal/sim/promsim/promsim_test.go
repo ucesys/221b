@@ -142,7 +142,7 @@ const firing = `increase(fabric_connection_drops_total[2m]) > 0 or (fabric_conne
 
 func TestEveryScenarioLoads(t *testing.T) {
 	names := ScenarioNames()
-	want := []string{"counter-first-appears", "fabric-drop", "fabric-drop-quiet", "fabric-drop-rollout", "flat-top", "leak-after-rollout", "switch-failure", "target-gone", "three-day-store"}
+	want := []string{"counter-first-appears", "fabric-drop", "fabric-drop-history", "fabric-drop-quiet", "fabric-drop-rollout", "flat-top", "leak-after-rollout", "switch-failure", "target-gone", "three-day-store"}
 	if !slices.Equal(names, want) {
 		t.Fatalf("scenarios %v, want %v", names, want)
 	}
@@ -695,5 +695,57 @@ func TestRequestsCounted(t *testing.T) {
 	get(t, srv.URL, "/api/v1/labels", nil)
 	if p.Requests() != 2 {
 		t.Fatalf("%d requests", p.Requests())
+	}
+}
+
+// fabric-drop-history: fifteen days ending at the zero, for the backtest
+// (MX-18; the firing test's replay is firetest's).
+func TestScenarioFabricDropHistory(t *testing.T) {
+	_, _, srv := newProm(t, Options{}, "fabric-drop-history")
+	day := 24 * time.Hour
+	start := zero.Add(-15 * day)
+	value := func(expr string, at time.Time) float64 {
+		v := query(t, srv.URL, expr, at)
+		if len(v) != 1 {
+			t.Fatalf("%s at %s: %d samples", expr, at, len(v))
+		}
+		return v[0].float(t)
+	}
+	// Fifteen days of samples every 30 s, the last at the zero.
+	if n := value(`count_over_time(kube_pod_info{namespace="lakehouse", pod="engine-executor-0"}[15d])`, zero); n != 15*2880 {
+		t.Fatalf("%v samples in fifteen days", n)
+	}
+	// The drops: one executor at a time, then five at once, as drawn.
+	drops := []struct {
+		at   time.Duration
+		pods []string
+	}{
+		{36 * time.Hour, []string{"lakehouse/engine-executor-1"}},
+		{time.Duration(3.2 * float64(day)), []string{"lakehouse/engine-executor-3"}},
+		{time.Duration(5.7 * float64(day)), []string{"lakehouse/engine-executor-0", "lakehouse/engine-executor-1", "lakehouse/engine-executor-2", "lakehouse/engine-executor-3", "lakehouse/engine-executor-4"}},
+		{time.Duration(7.4 * float64(day)), []string{"lakehouse/engine-executor-2"}},
+		{time.Duration(9.9 * float64(day)), []string{"lakehouse/engine-executor-4"}},
+		{time.Duration(12.3 * float64(day)), []string{"lakehouse/engine-executor-5"}},
+	}
+	for _, d := range drops {
+		at := start.Add(d.at).Truncate(30 * time.Second)
+		if got := query(t, srv.URL, firing, at.Add(-30*time.Second)); len(got) != 0 {
+			t.Fatalf("before the drop at %s: %v", d.at, pods(got))
+		}
+		if got := pods(query(t, srv.URL, firing, at)); !slices.Equal(got, d.pods) {
+			t.Fatalf("the drop at %s: %v, want %v", d.at, got, d.pods)
+		}
+	}
+	// Six restarts in all: five after a drop, one with none before it.
+	if n := value(`sum(kube_pod_container_status_restarts_total{namespace="lakehouse"})`, zero); n != 6 {
+		t.Fatalf("%v restarts", n)
+	}
+	// The rollout: nine minutes with fewer than six replicas updated, and
+	// a new revision current at its end.
+	if n := value(`count_over_time((kube_statefulset_status_replicas_updated{namespace="lakehouse"} < 6)[15d:30s])`, zero); n != 18 {
+		t.Fatalf("%v samples of the rollout", n)
+	}
+	if got := query(t, srv.URL, `kube_statefulset_status_current_revision{namespace="lakehouse", revision="engine-executor-7d9f8"}`, zero); len(got) != 1 {
+		t.Fatal("the new revision is not current")
 	}
 }
