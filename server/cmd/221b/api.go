@@ -48,6 +48,7 @@ func (w *wiring) wireAPI() error {
 		Credentials:             w.creds,     // Administration › Credentials (0.12.1)
 		ImageChecks:             images,
 		HideHelmSettings:        w.hideHelmSettings(),
+		HideAppMetrics:          w.hideAppMetrics(), // Observability (Phase 14, MX-08)
 		SecretsReveal:           cfg.SecretsRead && cfg.SecretsReveal,
 		Sessions:                w.sessionsMgr,
 		SessionRecords:          w.sessionRecords,

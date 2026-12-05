@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -104,8 +105,7 @@ func (w *wiring) factsParallel(ctx context.Context) func() int {
 // them, read from the database for each request. They are when it cannot
 // be read (owner-52).
 func (w *wiring) hideHelmSettings() func(ctx context.Context) bool {
-	reg := w.options()
-	reg.Add(sherlocktools.OptionGroup, nil)
+	reg := w.sherlockReads()
 	// Said once, and once when it is read again: an agent may read often.
 	var unread atomic.Bool
 	return func(ctx context.Context) bool {
@@ -120,6 +120,40 @@ func (w *wiring) hideHelmSettings() func(ctx context.Context) bool {
 		}
 		if unread.Swap(false) {
 			w.dbLog().Info("whether Helm settings are hidden from Sherlock and the agents is read again")
+		}
+		return hide
+	}
+}
+
+// sherlockReads adds the options of what Sherlock and the agents read,
+// once, for the two that read them.
+func (w *wiring) sherlockReads() *options.Registry {
+	reg := w.options()
+	if !slices.Contains(reg.Groups(), sherlocktools.OptionGroup) {
+		reg.Add(sherlocktools.OptionGroup, nil)
+	}
+	return reg
+}
+
+// hideAppMetrics adds the option of what the metric tools read, and says
+// whether they read only the catalogue's metrics, read from the database
+// for each call (MX-08). They do while it cannot be read: what is not
+// sent cannot leak.
+func (w *wiring) hideAppMetrics() func(ctx context.Context) bool {
+	reg := w.sherlockReads()
+	var unread atomic.Bool
+	return func(ctx context.Context) bool {
+		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		hide, err := reg.Bool(rctx, sherlocktools.HideAppMetricsOption)
+		if err != nil {
+			if ctx.Err() == nil && !unread.Swap(true) {
+				w.dbLog().Warn("whether application metrics are hidden from Sherlock and the agents cannot be read; they are hidden", "err", err)
+			}
+			return true
+		}
+		if unread.Swap(false) {
+			w.dbLog().Info("whether application metrics are hidden from Sherlock and the agents is read again")
 		}
 		return hide
 	}
