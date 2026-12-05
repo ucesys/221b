@@ -1,22 +1,25 @@
-# Metrics and early warning: design
+# Observability: design
 
-Dec 4, 2026 · Mikhail Stolpner · **Draft 2, for review. Nothing here is built.** Written from the design discussion of December 4, 2026, on branch `0.14.1`, and revised the same day after a review of Draft 1 against the code ([metrics-review.md](metrics-review.md)). One decision is taken: 221B reads metrics from Prometheus or another source and does not ingest them. Everything else is a proposal, and the choices that are the owner's to make are listed under [Open questions](#open-questions).
+Dec 4, 2026 · Mikhail Stolpner · **Draft 3, with the owner's decisions. Nothing here is built.** Written from the design discussion of December 4, 2026. Draft 1 was reviewed against the code ([metrics-review.md](metrics-review.md)), Draft 2 answered the review, and this draft applies what the owner decided the same day, listed under [Decisions](#decisions). The document was `docs/metrics.md` on branch `0.14.1` through Draft 2; the work is now on branch `0.15.0`. What is [still open](#still-open) is short, and the screens are on the canvas "221B Observability design" for review.
 
 ## In one page
 
-221B learns to read the metrics a cluster already collects (node exporter, Kubernetes, applications) and to use them in three ways:
+**Observability**, as 221B means it, is the intelligent processing of everything a system emits and everything done to it: metrics, alerts, events, logs, and actions such as deployments and changes to the environment. It gets an area of its own in the console, beside Kubernetes, Automation and AIOps.
+
+This design is its first step. 221B learns to read the metrics a cluster already collects (node exporter, Kubernetes, applications), keeps a history of its own alerts, and uses both in three ways:
 
 1. **Show them.** Charts on the pages people already use, and answers from Sherlock that include a chart.
 2. **Warn early.** A watcher notices when a metric starts to behave in a way that has come before a failure, and tells someone before the failure happens.
 3. **Explain afterwards.** The Troubleshooter can go back to any time the metrics still cover, work out what changed and in what order, and put that on the case.
 
-The design rests on five ideas:
+The design rests on six ideas:
 
 - **221B asks, it does not collect.** Prometheus (or Thanos, Mimir, VictoriaMetrics) keeps the data. 221B sends it questions in PromQL and keeps only the answers that belong on a case.
 - **Numbers are for code, meaning is for the agent.** An AI agent never reads raw samples. Statistics, in Prometheus and in a small Go package, turn thousands of series into a handful of findings. The agent reads the findings, adds what it knows about the cluster, and explains.
 - **One metric usually tells the story.** In the owner's experience a failure is most often announced by a single metric that leaves its normal behaviour. So the watch looks at each series on its own terms first, and treats combinations of metrics as a later refinement.
 - **A known precursor needs one example, not hundreds.** When someone understands why a metric predicts a failure, that knowledge is written down once as a *signature* and watched from then on. Learning from data is kept for the problems nobody understands yet.
 - **No new agent.** The Troubleshooter, Sherlock, the Auditor and the Host doctor get new tools. One new watcher, with no AI in it, does the watching.
+- **Observability works with AI switched off.** The area shows what the systems are telling us, worked out by statistics and rules. AIOps is the work done about it: cases, agents, jobs and knowledge.
 
 ## The two examples this design must handle
 
@@ -32,6 +35,8 @@ Not every case is this plain. But a design that handles these two well, and can 
 
 In:
 
+- An **Observability** area with five tabs: Alerts, Anomalies, Timeline, Signatures and Sources.
+- The Alerts tab moved there from the Kubernetes area, and a history of alerts, so that any past moment can be looked at.
 - A metrics source per cluster: found automatically where possible, set by hand otherwise.
 - Charts for nodes, workloads, pods and volumes, and a way for Sherlock to answer with one.
 - A statistics package in the server, and tools that give agents its results.
@@ -45,7 +50,7 @@ Out, for now:
 
 - Storing time series in 221B's database. The one exception proposed is a small snapshot kept as a case's evidence ([What 221B keeps](#what-221b-keeps)).
 - Scraping exporters, running a Prometheus inside the 221B image, or receiving remote writes.
-- Logs as a source of signatures (Loki, or following pod logs). The design leaves room for it; see [Later](#later).
+- Logs. A later iteration lets a person add specific logs from specific pods as a source; the design leaves room for it under Sources; see [Later](#later).
 - Writing alerting rules into the cluster's Prometheus. Also under [Later](#later).
 - Machine-learning models trained inside 221B. The reasoning is in [Learning from cases](#learning-from-cases).
 - Dashboards people build themselves. 221B shows the charts it knows are useful; Grafana remains the place for the rest.
@@ -66,6 +71,7 @@ The design builds on these, found in the code on `0.14.1`:
 - **What agents may read is an option**: "Hide Helm settings from AI" is one, and tool results are scrubbed of credentials before a model sees them.
 - **The platform guidance already knows node exporter**: when it is present, Sherlock is told which of its metrics settle which node questions, and to suggest the query. Today it can only suggest; with this design it can run it.
 - **The chart grants the console no `services/proxy`**, and the simulator has no Prometheus. Both matter below.
+- **The browser app has three areas**, Kubernetes, Automation and AIOps, switched in the top bar. Alerts is the first tab of Kubernetes, for one cluster at a time; AIOps is across clusters.
 - **221B exposes its own `/metrics`.** That is unrelated to this design, which is about reading the cluster's metrics.
 - **The browser app has no charting library** yet.
 
@@ -82,7 +88,7 @@ flowchart TB
     stats["Statistics package<br/>profiles, detectors, comparisons"]
     watch["Metrics watch<br/>no AI"]
     tools[Metric tools for agents]
-    alerts[Alerts]
+    alerts["Alerts and anomalies<br/>history kept"]
     notify[Notification channels]
     diag[Alert diagnosis job]
     agents["Troubleshooter, Sherlock,<br/>Auditor, Host doctor"]
@@ -108,6 +114,38 @@ flowchart TB
 ```
 
 Read it from the top: the metrics source is the only part that talks to Prometheus. The statistics package asks it questions and reduces the answers. Two things use the statistics: the watch, continuously, and the agents' tools, on demand. The watch raises alerts and tells people; from there the machinery that exists today takes over. Closed cases feed new signatures back to the watch.
+
+## The Observability area
+
+A fourth area in the top bar, beside Kubernetes, Automation and AIOps. Like AIOps it is across clusters, with a cluster filter on every tab. Everyone who signs in sees it, and sees in it only what they may see elsewhere.
+
+| Tab | Holds |
+| --- | --- |
+| **Alerts** | The alerts 221B has today (pods, nodes, volume claims), for every cluster, moved from the Kubernetes area, with their history |
+| **Anomalies** | Everything that comes from metrics: early warnings from signatures, metric anomalies (confirmed or not) and trends, for nodes, workloads and applications, in one table |
+| **Timeline** | Alerts, anomalies, deployments and changes to the environment in one ordered view, for a cluster or an object, over any window |
+| **Signatures** | The early-warning rules, with their backtests and scores |
+| **Sources** | Each cluster's metrics source: how it is reached, how far back it keeps data, what is missing. Later, the logs people choose to add |
+
+**Why an area of its own, and not tabs of AIOps.**
+
+- *It is not AI.* The watch, the signatures, the charts and the history are arithmetic. An early warning from a signature works with every AI provider switched off; among the AI tabs it would look as if it depended on them.
+- *There is enough to fill it.* Five tabs on the first day. Among the AI tabs they would be scattered: a tab, a sub-tab of Jobs and a section of each cluster's page.
+- *It spans what the other areas divide.* Metrics cover Kubernetes nodes, applications and, later, hosts outside Kubernetes. One area can show all of them in one table.
+
+**The line between Observability and AIOps.** Observability is what the systems are telling us. AIOps is the work done about it. An early warning appears under Anomalies and its case in AIOps › Inbox, and each links to the other. A signature the console suggests waits in a SuperAdmin's Inbox and, once promoted, lives under Signatures. The Metrics watch is listed in AIOps › Jobs as a job with no agent, where it is turned on and off, as every job is.
+
+**Why Alerts moves.** Alerts are Kubernetes' own: a pod that fails, a node that is not ready, a claim that cannot bind. Anomalies come from metrics, and cover nodes and applications. They stay two tabs for that reason. But they answer one question, what is wrong and what is unusual, and with a history behind them they belong beside the timeline that orders them. What stays in the Kubernetes area:
+
+- the cluster's home page still says what needs attention now, and leads into Observability with that cluster chosen;
+- a pod's or a node's drawer still shows that object's own alerts;
+- the addresses of before (`#/alerts`, `#/c/<id>/alerts`) open the new place.
+
+**Travelling back in time.** Alerts and Anomalies have an *As of* control, which is *now* until someone sets it. Set to last Tuesday at 14:00, each shows what was active at that moment. The Timeline takes a window. How far back this reaches is how long the history of alerts is kept (90 days proposed) and, for charts, how long the metrics store keeps its data.
+
+**Logs, in a later iteration.** A person will be able to add specific logs from specific pods under Sources. They are not part of this design, which leaves the place for them.
+
+The screens are drawn on the canvas "221B Observability design". Nothing is built from them until they are agreed.
 
 ## Reading metrics
 
@@ -177,14 +215,14 @@ A consequence to accept: shared services scraped the default way carry the names
 Metric names, label values and help text of an organisation's own applications leave the cluster when an agent reads them, as pod logs do today.
 
 - Everything a metric tool returns passes the same scrubbing as the other tools' results, and a label value that looks like a credential or a signed address is masked.
-- A new option beside "Hide Helm settings from AI": **Hide application metrics from AI**. On, agents read only the metrics of the catalogue (node exporter, kube-state-metrics, the kubelet) and those a live signature names. Which way it defaults is an [open question](#open-questions).
+- A new option beside "Hide Helm settings from AI": **Hide application metrics from AI**. On, agents read only the metrics of the catalogue (node exporter, kube-state-metrics, the kubelet) and those a live signature names. It is off as built in: agents read application metrics, scrubbed (decided December 4, 2026).
 
 ### Charts
 
 - **Where:** a Metrics section in the drawers that exist: node (CPU, memory, disk, network, pressure), workload and pod (CPU against requests and limits, memory against limits, restarts, throttling), volume (used over time, in place of today's single figure). An application's own metrics are listed for its pods, and charted when asked.
 - **What they are built from:** a catalogue of queries kept in the server, one set per kind of object, written against the raw metrics of node exporter, kube-state-metrics and the kubelet. They do not depend on the recording rules some installations add, because not every installation has them. Counters are always read as rates, which take a restart's reset in their stride; latency is read from histograms of either kind Prometheus has.
-- **Library:** uPlot is proposed: small, fast with many points, no dependencies. The chart component belongs with `DataTable` as a shared piece, since Sherlock's answers use it too.
-- **Screens:** to be drawn on a canvas and reviewed before anything is built, as for Storage and the Toolbox.
+- **Library:** Apache ECharts (decided December 4, 2026): Apache 2.0, the licence 221B itself has, and a project of the Apache Software Foundation. It draws on canvas, thins long series, zooms along the time axis, and can shade a span of time and mark a moment on a chart, which the anomaly bands, the rollouts and "the warning fired here" need. It is much larger than the smallest libraries, so only the parts used are imported, and what it adds to the bundle is measured at the first build. The chart component belongs with `DataTable` as a shared piece, since Sherlock's answers use it too.
+- **Screens:** the drawers' Metrics sections are on the same canvas as the area's tabs.
 
 ## Analysis: who does what
 
@@ -369,7 +407,7 @@ Each signature has a check id (`engine.fabric-drop`). That is deliberate: what i
 | `node-not-ready` | The object's node stopped being ready |
 | a query | Anything else, as a PromQL condition of the signature's own |
 
-For the present, the console sees these in its own cache of the cluster. For the past, it reads them from the history kube-state-metrics leaves in Prometheus, which reaches as far back as the metric itself does. 221B's own alerts are not kept and cannot serve.
+For the present, the console sees these in its own cache of the cluster. For the past, it reads them from 221B's own history of alerts as far as that reaches, and from the history kube-state-metrics leaves in Prometheus, which reaches as far back as the metric itself does.
 
 ### Where signatures come from
 
@@ -402,7 +440,7 @@ The same four states as an agent's instructions, for the same reason:
 | **Pilot** | Evaluated by the watch, fires silently, and its hits and misses are recorded. Nobody is disturbed. |
 | **Live** | Raises alerts and tells people. |
 
-**Who decides.** A live signature pages people and starts an agent that spends money, so going live is treated as an agent's instructions are. A SuperAdmin writes or promotes a signature. On a console with a production cluster, making it live is a request on Approvals that a second SuperAdmin approves, with the backtest in front of them. Off production, one SuperAdmin may make it live, tested or not, with the reason recorded. A signature an agent suggested goes through all four states wherever it is.
+**Who decides.** A SuperAdmin writes or promotes a signature, and one SuperAdmin makes it live, on a production cluster too (decided December 4, 2026). The backtest is in front of them when they do, and when the signature is untested the reason is recorded. A signature an agent suggested goes through all four states.
 
 ### A signature keeps score
 
@@ -441,29 +479,31 @@ Each lane sends Prometheus a few queries that cover every object at once, not a 
 
 ### What it raises, and where each goes
 
-| | Where it appears | Severity | Tells people at once |
-| --- | --- | --- | --- |
-| **Early warning** from a signature | Alerts tab, at once | The signature's | Yes |
-| **Metric anomaly**, confirmed | Alerts tab | `warning` | No |
-| **Metric anomaly**, unconfirmed | The object's Metrics section and its timeline only | — | No |
-| **Trend** arriving within a day | Alerts tab, with the time | `warning`; `error` within the hour | When it becomes `error` |
-| **Trend** arriving later | The Auditor's weekly Capacity review, as a finding | The finding's | No |
+Everything the watch raises is listed under **Observability › Anomalies**, in one table for every object. The Alerts tab keeps to Kubernetes' own alerts.
 
-The Alerts tab stays what it is: a list of things that need someone. No new severity is needed.
+| | Shown as | Severity | Tells people at once | Starts a diagnosis |
+| --- | --- | --- | --- | --- |
+| **Early warning** from a signature | Early warning | The signature's | Yes | Yes |
+| **Metric anomaly**, confirmed | Anomaly | `warning` | No | By the job's severity setting |
+| **Metric anomaly**, unconfirmed | Anomaly, marked unconfirmed | — | No | No |
+| **Trend** arriving within a day | Trend, with the time | `warning`; `error` within the hour | When it becomes `error` | When it becomes `error` |
+| **Trend** arriving later | A finding of the Auditor's weekly Capacity review | The finding's | No | No |
+
+The tab opens on what needs someone: early warnings, confirmed anomalies and near trends. Unconfirmed anomalies are one filter away, in the same table. No new severity is needed.
 
 ### Not every anomaly deserves attention
 
 An unusual number is not a problem. If every one became a case, the Inbox would be useless within a day and the AI budget spent by noon. So:
 
 - **Early warnings from signatures** go straight through. Someone decided, with evidence, that this one matters.
-- **Statistical anomalies** are confirmed when they persist, or when something else agrees: a second metric on the same object, a Kubernetes event, an alert of today's kinds. Until then they are visible on the object and raise nothing.
+- **Statistical anomalies** are confirmed when they persist, or when something else agrees: a second metric on the same object, a Kubernetes event, an alert of today's kinds. Until then they are listed as unconfirmed and raise nothing.
 - **If the object already has an open case**, the new alert joins that case as evidence and starts nothing new. This is what happens today to a pod's alert when its node already has a case.
 - **Exceptions and known issues** are respected, as for any finding.
 - **A first-ever break of a constant series that no signature covers** is the interesting middle. It is given to the Troubleshooter with the metric's name and help text and a simple question: from what this metric measures, is a change in it a credible sign of trouble? Reading a name and reasoning about a mechanism is something a model does well. The answer is kept for that metric name, so the question is asked once per metric and not once per series or per break, and there is a cap on new questions a day (20 as built in), counted in the Alert diagnosis job's budget. Beyond the cap a break is recorded and waits.
 
 ### How it reaches people
 
-Metric alerts appear on the Alerts tab as a fourth kind beside pod, node and volume claim, with the signature's name, the chart, and for an early warning the sentence that matters:
+Each row under Anomalies carries the name of its signature or test and its chart, and for an early warning the sentence that matters:
 
 > **engine-executor-3: fabric drops went from 0 to 3 at 14:02.**
 > Followed by loss of the executor within 20 minutes in 4 of 5 past occurrences.
@@ -471,11 +511,11 @@ Metric alerts appear on the Alerts tab as a fourth kind beside pod, node and vol
 
 **An early warning is sent to a notification channel the moment it fires.** Email on the case cannot be the way: a case the console opens has nobody involved in it yet, so its email goes to no one, and with ten minutes in hand somebody has to hear. The channels that exist (a webhook, Slack, Microsoft Teams) gain a kind of event, *early warning*, and a signature names which to tell. The message carries the same sentence, the objects and a link.
 
-At the same moment the case is opened, so that there is a place for the diagnosis, and the Alert diagnosis job gives the warning to the Troubleshooter. Whoever opens the case from the message becomes involved in it, and email follows them from then on.
+At the same moment the case is opened, so that there is a place for the diagnosis, and the Alert diagnosis job gives the warning to the Troubleshooter. The job is started by the firing, as it is by a new alert today. Whoever opens the case from the message becomes involved in it, and email follows them from then on.
 
 ### Alerts the cluster already has
 
-Most clusters with Prometheus already have alerting rules, written by people who know their systems. 221B should show the ones that are firing as another source on the Alerts tab, ranked above statistical anomalies, and let them start the same diagnosis. Reading them is one request to the same source.
+Most clusters with Prometheus already have alerting rules, written by people who know their systems. 221B should show the ones that are firing under Observability › Alerts, marked as the cluster's own, and let them start the same diagnosis. Reading them is one request to the same source.
 
 ## Agents and jobs
 
@@ -489,7 +529,7 @@ Most clusters with Prometheus already have alerting rules, written by people who
 | **Host doctor** | Gets the node exporter queries for the operating-system questions it already answers. |
 | **Summarizer** | The daily digest counts early warnings, how they turned out, and trends outstanding. |
 | **Metrics watch** (new; a watcher, shown as a job with no agent) | As above. |
-| **Alert diagnosis** (existing job) | Unchanged, apart from knowing the new kind of alert and taking a group of firings as one. |
+| **Alert diagnosis** (existing job) | Also started by an early warning, a confirmed anomaly or a trend that has become an error, and takes a group of firings as one. Otherwise unchanged. |
 
 ### The tools
 
@@ -513,10 +553,10 @@ Because 221B asks and does not collect, a question about last Tuesday is the sam
 ### What limits it
 
 - **How long the store keeps data.** Prometheus keeps 15 days unless told otherwise, and many installations keep less. Thanos, Mimir and VictoriaMetrics keep more, sometimes at a coarser resolution for old data. 221B knows each source's reach and says when a question is outside it.
-- **Everything that is not a metric is gone much sooner.** Kubernetes events last about an hour. Logs go with the pod. For last Tuesday, the Troubleshooter has to rebuild the state of the cluster from what does survive:
+- **Everything that is not a metric is gone much sooner.** Kubernetes events last about an hour. Logs go with the pod. 221B's alerts are built from the warning events that matter and are kept from now on, so the events themselves are not stored. For last Tuesday, the Troubleshooter has to rebuild the state of the cluster from what does survive:
   - the series of kube-state-metrics: restarts, the reason a container last stopped, pod phases, node conditions, generations of Deployments;
   - the `ALERTS` series, which records when each of the cluster's own alerting rules was firing;
-  - 221B's own records: changes approved and run, Helm releases, cases, the firings of signatures, the audit log.
+  - 221B's own records: its history of alerts, changes approved and run, Helm releases, cases, the audit log.
 
 ### What the Troubleshooter does with a window
 
@@ -530,7 +570,7 @@ Series are ranked by the size of the change, not by a test of statistical signif
 
 ### The incident timeline
 
-The result people will read. One ordered list for the window. This one is the day of the finding shown earlier, looked at the next morning:
+The result people will read, as the Troubleshooter's tool and as the **Timeline** tab. One ordered list for the window. This one is the day of the finding shown earlier, looked at the next morning:
 
 ```text
 09:10  Helm release engine revision 41 deployed             (221B record)
@@ -578,7 +618,7 @@ This is about models that must find the pattern unaided. It does not apply where
 
 **When it would become worthwhile:** with a few hundred labelled cases, or with clusters that agree to pool what they learn. Then a gradient-boosted classifier over simple features of each window is the realistic choice, trained outside the console, run silently beside the signatures first, and judged on how often it is right and how much warning it gives.
 
-**What to do now so that the door stays open:** record, on each case, when the problem really began (not when it was noticed), which objects were involved, and a root-cause category from a fixed list. This costs little and is what any later learning needs. Whether the RCA should carry these is an [open question](#open-questions).
+**What to do now so that the door stays open:** record, on each case, when the problem really began (not when it was noticed), which objects were involved, and a root-cause category from a fixed list. This costs little and is what any later learning needs. The owner agreed to both fields on December 4, 2026; the list of categories is [still open](#still-open).
 
 ## Which statistical methods, and why these
 
@@ -598,14 +638,15 @@ Not proposed: deep-learning models trained per series (pods do not live long eno
 
 ## What 221B keeps
 
-No samples, with one exception. Everything below follows the data model's rules (every field a column, keys named after their entity); the columns are for the data-model document when the design is agreed, and that document is not changed by this one.
+No samples, with one exception, and from now on the alerts. Everything below follows the data model's rules (every field a column, keys named after their entity); the columns are for the data-model document when the design is agreed, and that document is not changed by this one.
 
 | Record | What it is |
 | --- | --- |
 | `metric_sources` | A cluster's source: how it is reached, what was detected, how far back it keeps data, how often it scrapes. |
 | `signatures` and `signature_versions` | A signature and its texts, each in one state, with who wrote or suggested it and from which case. |
 | `signature_backtests` | Each backtest's four numbers. |
-| `signature_firings` | Each time a pilot or live signature fired: on what, when, in which group, whether during a change, until when it holds, and its result (followed, prevented, did not follow). The alert is computed from these, and so is the score. |
+| `alert_history` | One row for each alert raised, of any kind (pod, node, volume claim, early warning, anomaly, trend): the cluster and the object, what it said, its severity, when it began and when it ended. `alert_acks` stays as it is. |
+| `signature_firings` | What a firing of a pilot or live signature adds to its row in `alert_history`: the signature, its group, whether during a change, until when it holds, and its result (followed, prevented, did not follow). An early warning is computed from these, and so is the score. |
 | `metric_verdicts` | For a metric name the Troubleshooter was asked about: whether a change in it is a credible sign of trouble, and why. |
 | `series_profiles` | The profile, usual range and cycle of each watched metric on a workload or node, replaced nightly, up to a cap for each cluster. |
 | `case_fingerprints` | For a completed case: which metrics shifted, which way, in which order. |
@@ -613,16 +654,17 @@ No samples, with one exception. Everything below follows the data model's rules 
 
 **Why the exception.** A case's charts are queries, and the store forgets. Two weeks after an incident the case would show empty charts, and nobody could check the reasoning in its RCA. A snapshot of a few series at coarse resolution is a few kilobytes a case. It is evidence, kept the way a message on the case is kept, and not a metrics store.
 
-**A consequence for alerts.** Today an alert is a view of the cluster's state and only its acknowledgment is kept, which was a deliberate choice. A metric alert cannot be a view of the cluster, because the cluster does not remember a drop. `signature_firings` is therefore both what the alert is computed from and, in effect, a history of this one kind of alert. Whether the other kinds should now be kept too is not proposed here.
+**Alerts are kept from now on.** Until this design an alert was a view of the cluster's state and only its acknowledgment was kept. On December 4, 2026 the owner decided that Kubernetes alerts are stored, so that the console can travel back in time. The watcher that notices a new alert today writes a row when an alert appears and completes it when the alert clears. A firing of a signature is kept the same way, because the cluster does not remember a drop. With the alerts kept, Kubernetes events are not: an alert carries the message of the event it was built from. History is kept for a number of days an option sets.
 
 ## Settings
 
 - **Chart values.** `metrics.enabled`, on by default: off means the console never asks any cluster for metrics, whatever is set in the console, in keeping with the rule that the console does no more than its chart allows. `metrics.source` names the Prometheus Service of the console's own cluster (namespace, name, port), and the chart grants the one permission for it.
 - **On each cluster's page:** the metrics source (detected, or set by hand), what it can do, what permission is missing, and the monitors that honour labels.
-- **Administration › AI › Jobs:** the Metrics watch: on or off, which clusters, which lanes. It has no budget because it spends nothing. The Alert diagnosis job's least severity and budget decide which metric alerts start an agent.
+- **AIOps › Jobs** (set in Administration › AI › Jobs): the Metrics watch: on or off, which clusters, which lanes. It has no budget because it spends nothing. The Alert diagnosis job's least severity and budget decide which metric alerts start an agent.
 - **Notification channels:** which channels hear early warnings.
 - **All options › What Sherlock and the agents read:** Hide application metrics from AI.
-- **AIOps › Jobs › Signatures:** the signatures, a sub-tab of their own beside Validation rules.
+- **Observability › Signatures** and **› Sources:** the signatures; every cluster's source in one table.
+- **All options:** how many days of alert history are kept.
 
 ## How it is tested
 
@@ -640,15 +682,18 @@ Each is useful without the next. Early warning for a signature a person writes n
 
 | Phase | Delivers | A person can |
 | --- | --- | --- |
-| **M1. Read** | The metrics source with its permission, series-to-object, scoping, the chart component and the charts; `list_metrics`, `query_metrics`; the simulated Prometheus | See history on the pages; ask Sherlock for a chart |
-| **M2. Warn** | Signatures written by people, with outcome, backtest, the four states and approval; the fast lane; early warnings as events that stay; changes, groups and "no data"; notification; the score | Enter the fabric-drop signature and be told within a minute or so of the next drop |
-| **M3. Explain** | The statistics package and profiles; the steady and slow lanes; the leak and the ceiling; the other tools; the incident timeline; the evidence snapshot; the built-in set; the cluster's own firing alerts | Get a leak reported with a time; ask what happened last Tuesday and get a timeline on the case |
+| **M1. Read** | The Observability area; the Alerts tab moved into it, with the history of alerts and *As of*; Sources, with the metrics source and its permission; series-to-object, scoping, the chart component (ECharts) and the charts; `list_metrics`, `query_metrics`; the simulated Prometheus | See the alerts as they were last Tuesday; see history on the pages; ask Sherlock for a chart |
+| **M2. Warn** | The Signatures and Anomalies tabs; signatures written by people, with outcome, backtest and the four states; the fast lane; early warnings as events that stay; changes, groups and "no data"; notification; the score | Enter the fabric-drop signature and be told within a minute or so of the next drop |
+| **M3. Explain** | The Timeline tab; the statistics package and profiles; the steady and slow lanes; the leak and the ceiling; the other tools; the evidence snapshot; the built-in set; the cluster's own firing alerts | Get a leak reported with a time; open last Tuesday on the Timeline, and get it on the case |
 | **M4. Learn** | Suggested signatures from closed cases; similar cases; the general tests adjusted from outcomes; the Capacity review | Promote a signature the console found by itself |
+
+Moving the Alerts tab is a step of its own within M1, so that the rest is not held up by it.
 
 ### Later
 
 - **Signatures as rules in Prometheus.** A live signature exported as an alerting rule, so that Prometheus evaluates it every few seconds and tells 221B the moment it fires. Faster than asking every 30 seconds. It writes an object into the cluster, so it is a Watson change.
-- **Logs.** A second type of signature that matches a line in a log. It needs a log source: Loki where there is one, or the console following the logs of chosen workloads. Some precursors exist only in logs.
+- **Logs from chosen pods.** A person names a workload and a container whose logs the console follows (or a query on Loki where there is one), under Sources. Those lines feed a second type of signature, which matches a line, and appear on the Timeline. Some precursors exist only in logs.
+- **Hosts outside Kubernetes.** A metrics source that belongs to no cluster, whose series are matched by address to the hosts of Automation's inventory.
 - **Packs** of signatures for particular engines and products, installed like a knowledge source.
 - **A foundation model** in a container of its own, and a **trained classifier** when there are cases enough.
 
@@ -661,12 +706,16 @@ Each is useful without the next. Early warning for a signature a person writes n
 - **Short retention.** Weekly baselines, backtests and questions about last month need data the store may not have. The console says what it cannot do on each cluster, and uses short-window tests there.
 - **Metric names and labels differ.** Between versions of exporters and between installations. The catalogue and the built-in signatures are tested against the common stacks, and a query that matches nothing says so instead of drawing an empty chart.
 - **A stated likelihood that is wrong.** Someone's "80%" may be 30% on another cluster. The estimate moves with what is seen, and the alert says whose figure it is.
-- **A larger build.** Rewriting queries needs Prometheus's own query parser, which is a sizeable dependency for the server; it goes through the licence and size checks the build already has.
+- **A larger build.** Rewriting queries needs Prometheus's own query parser, which is a sizeable dependency for the server, and ECharts is a sizeable one for the browser app; both go through the licence and size checks the build already has.
+- **Moving a shipped screen.** The Alerts tab changes place, and its addresses, tests and screenshots change with it. The addresses of before open the new place, and the move is a step of its own.
+- **A name that promises more.** "Observability" covers logs and events as the owner defines it, and the first phases are metrics and alerts. The area says what it holds, and what comes later.
 
 ## Decision records this would add
 
 To be numbered from ADR-174 when the design is agreed.
 
+- Observability is an area of its own, across clusters, that works with AI switched off.
+- The Alerts tab moves to Observability, and alerts are kept in a history.
 - Metrics are read from the cluster's store and not ingested; a case keeps a snapshot of its evidence.
 - The console's account asks the store; every query is narrowed to the asking person; series with no namespace are refused unless listed.
 - The store is reached through the API server's service proxy, with a permission for one named Service.
@@ -676,28 +725,44 @@ To be numbered from ADR-174 when the design is agreed.
 - An early warning is an event, kept as a firing, and stays until it is settled.
 - The Metrics watch is a watcher with no agent, shown as a job.
 - An early warning is told to a notification channel at once.
+- One SuperAdmin makes a signature live.
+- Charts are drawn with Apache ECharts.
 - No new agent for metrics.
 
-## Open questions
+## Decisions
 
-For the owner to decide. A proposal is given for each.
+Made by the owner on December 4, 2026, on the sixteen questions of Draft 2 and in the discussion after them.
 
-1. **Authorization.** The console's own account asks Prometheus, and every query is narrowed to what the person may see, with the list of families above for series that have no namespace. This departs from "every read as the signed-in person", on the precedent of volume usage. *Proposed: yes.*
-2. **The permission.** `get` on `services/proxy` for one Service named in the chart's values, granted by the chart. The alternative is to support only a direct address, which needs a network path to Prometheus. *Proposed: the named Service.*
-3. **The evidence snapshot.** A few series kept with each case, as the one exception to not storing metrics. *Proposed: yes.*
-4. **A record of firings** (`signature_firings`), although alerts otherwise keep only acknowledgments. Without it an early warning cannot stay on the screen or be scored. *Proposed: yes, for this kind only.*
-5. **Unconfirmed anomalies stay off the Alerts tab**, visible on the object only. *Proposed: yes.*
-6. **Which channels hear early warnings.** The channels that exist gain the event; each signature names its channels, with a default for each cluster. *Proposed: yes; it is part of M2.*
-7. **Where signatures live in the console:** a sub-tab of AIOps › Jobs, beside Validation rules, or under Mycroft with Known issues. *Proposed: Jobs.*
-8. **Who makes a signature live.** A second SuperAdmin where there is a production cluster; one SuperAdmin, tested or not, elsewhere. *Proposed: yes.*
-9. **During a planned change**, a firing is recorded and raises nothing, unless the signature says otherwise. *Proposed: yes.*
-10. **The RCA gains two fields:** when the problem really began, and a root-cause category from a fixed list. *Proposed: yes; the list to be agreed.*
-11. **Application metrics and AI.** Agents read them, scrubbed, unless the option hides them; or hidden unless the option shows them, as Helm settings are. Application metrics are much of the point of this design. *Proposed: shown by default, with the option.*
-12. **Free-form PromQL for people**, in a query box. *Proposed: not in M1; Sherlock and the charts first.*
-13. **The chart library.** *Proposed: uPlot, subject to the licence check the build already runs.*
-14. **Installing Prometheus** where a cluster has none: offered through Apps as kube-prometheus-stack. *Proposed: offered, never automatic.*
-15. **Which namespaces have all their constant series watched.** Watching every constant series everywhere is thorough and could be noisy. *Proposed: only the series signatures name, plus namespaces a SuperAdmin chooses.*
-16. **Which release.** `0.14.1` is a patch release, which only fixes; this document is on its branch for review. *Proposed: built on a branch of its own, for 0.15.0.*
+| | Decision |
+| --- | --- |
+| 1 | The console's own account asks Prometheus, and every query is narrowed to what the person may see. |
+| 2 | The permission is `get` on `services/proxy` for one Service named in the chart's values. |
+| 3 | A case keeps a small snapshot of the series that explain it. |
+| 4 | Firings of signatures are recorded. |
+| 5 | Anomalies are on one screen for all objects: the Anomalies tab. Alerts are Kubernetes' own; anomalies cover nodes and applications. |
+| 6 | Early warnings go to the notification channels that exist: a webhook, Slack, Microsoft Teams. |
+| 7 | Signatures have a tab of their own. (First answered as a sub-tab of AIOps › Jobs; they moved with the area.) |
+| 8 | One SuperAdmin makes a signature live, on production too. |
+| 9 | During a planned change a firing is recorded and raises nothing, unless the signature says otherwise. |
+| 10 | The RCA gains two fields: when the problem really began, and a root-cause category. |
+| 11 | Agents read application metrics, scrubbed; an option hides them. |
+| 12 | No free-form PromQL box in the first phase. |
+| 13 | Charts are drawn with Apache ECharts. (uPlot, first proposed, was set aside.) |
+| 14 | Installing Prometheus where a cluster has none is offered through Apps, never done by itself. |
+| 15 | The watch covers the metrics signatures name, and every constant metric of the namespaces a SuperAdmin chooses. |
+| 16 | The work is on a new branch, `0.15.0`, based on `0.14.1`. |
+| 17 | The area is a new one, not tabs of AIOps, and is called **Observability**: the intelligent processing of metrics, logs, events and actions such as deployments and changes to the environment. |
+| 18 | The Alerts tab moves to Observability. |
+| 19 | Kubernetes alerts are stored, to travel back in time. This replaces "acknowledgments only" (November 18, 2026). |
+| 20 | A later iteration lets a person add specific logs from specific pods. |
+
+## Still open
+
+1. **The root-cause categories** of decision 10: the fixed list is to be agreed.
+2. **How long the history of alerts is kept.** *Proposed: 90 days, as an option.*
+3. **Alerts and Anomalies as two tabs or one list.** They are two tabs here, as the owner distinguished them, and the Timeline shows both together. One list with a type filter is the alternative. *Proposed: two tabs.*
+4. **The watcher's name.** The knowledge keeper is Mycroft; "the Irregulars", Holmes's informants who reported anything unusual, was offered for the watcher. *Proposed: "Metrics watch" until the owner chooses.*
+5. **The screens**, on the canvas "221B Observability design", are for review.
 
 ## Requirements in brief
 
@@ -713,23 +778,23 @@ To be expanded into the usual table, with acceptance tests, once the design is a
 | MX-06 | The console asks with its own account. Every query is rewritten, on its parsed form, to the namespaces the asking person or identity may see, and to the cluster on a shared store; a series with no namespace is refused unless its family is listed with a right the person has. |
 | MX-07 | Every query has a time limit; answers are capped in series and points; each cluster has a limit on queries in flight. |
 | MX-08 | What a metric tool returns is scrubbed; an option hides application metrics from agents. |
-| MX-09 | Charts on the node, workload, pod and volume drawers, from a catalogue of queries in the server that needs no recording rules. |
+| MX-09 | Charts on the node, workload, pod and volume drawers, from a catalogue of queries in the server that needs no recording rules, drawn with Apache ECharts. |
 | MX-10 | A statistics package that returns findings, each saying what fired, on what, when it began and on what basis, never raw samples. |
 | MX-11 | A profile for each watched metric on a workload or node, renewed nightly without the times known to be abnormal, which chooses its test; a series leaving its profile is a finding. |
 | MX-12 | Tests for: a change from a constant, including a series that first appears; a rate above its history; a departure from the same hour on earlier days; a shifted level; a rising floor over the series' own cycle; a flat top at a limit; a trend with its time to the limit as a range. |
 | MX-13 | Each test answers fine, fired or no data; a signature that matches no series says so; targets no longer scraped are a built-in signature. |
 | MX-14 | Workloads are followed across pod restarts; a pod is compared with its siblings; the console knows when a change is under way on an object or its node. |
 | MX-15 | The metric tools, each taking a time window, each scoped as MX-06; Sherlock has the three light ones. |
-| MX-16 | An incident timeline for an object and a window, from metrics, kube-state-metrics, the cluster's alert history and the console's own records. |
+| MX-16 | An incident timeline for an object and a window, from metrics, kube-state-metrics, the history of alerts and the console's own records, as a tool and as the Timeline tab. |
 | MX-17 | A signature has an id that is a check id, a detector, what it predicts in words, an outcome with a time, what to do during a change, a hold time, a likelihood, a lead time, a severity, channels, checks, a source and a state. |
 | MX-18 | A signature can be backtested over the history the source holds: fired, during a change, followed by the outcome, warning given. |
-| MX-19 | Signatures move through Draft, Test, Pilot and Live; a pilot fires silently and is scored; going live needs a second SuperAdmin where there is a production cluster. |
+| MX-19 | Signatures move through Draft, Test, Pilot and Live; a pilot fires silently and is scored; one SuperAdmin makes a signature live, on production too. |
 | MX-20 | Each firing is recorded and given a result: followed, prevented or did not follow; firings during a change are kept apart. A signature's page shows the counts and an estimate that starts from the stated likelihood. Nothing changes a signature without a person. |
 | MX-21 | A Metrics watch with no agent and no AI spend, a watcher on the replica that reads the clusters, in fast, steady, slow and nightly lanes, shown as a job and recording one run a day. |
 | MX-22 | An early warning is raised within one scrape interval and one polling interval of the change, stays until its outcome, its hold time or an acknowledgment, and is sent to its notification channels at once. |
 | MX-23 | Firings of one signature within two minutes on objects that share a workload or a node are one early warning, one case and one diagnosis. |
-| MX-24 | A statistical anomaly is raised on the Alerts tab only when it lasts or is confirmed by a second sign; on an object with an open case it joins the case. A trend is raised when it arrives within a day. |
-| MX-25 | Metric alerts are a kind on the Alerts tab, start the Alert diagnosis job by its severity setting, and respect exceptions and known issues. |
+| MX-24 | A statistical anomaly is listed as unconfirmed, and raises nothing, until it lasts or is confirmed by a second sign; on an object with an open case it joins the case. A trend is raised when it arrives within a day. |
+| MX-25 | What the watch raises is listed under Observability › Anomalies, in one table for every object, starts the Alert diagnosis job by its severity setting, and respects exceptions and known issues. |
 | MX-26 | A first break of a constant series no signature covers is judged once per metric name, within a daily cap. |
 | MX-27 | The cluster's own firing alerting rules are shown as a source of alerts. |
 | MX-28 | A case keeps a small snapshot of the series that explain it. |
@@ -737,6 +802,10 @@ To be expanded into the usual table, with acceptance tests, once the design is a
 | MX-30 | A completed case keeps a fingerprint; a new anomaly names the past cases it resembles. |
 | MX-31 | A weekly Capacity review by the Auditor: limits more than a day away, requests far from use. |
 | MX-32 | The simulator serves a Prometheus from scripted series, with the scenarios of this document. |
+| MX-33 | An Observability area, across clusters, with the tabs Alerts, Anomalies, Timeline, Signatures and Sources; each person sees in it what they may see elsewhere; it works with no AI provider. |
+| MX-34 | The Alerts tab moves from the Kubernetes area to Observability. The cluster's home page and the drawers keep their alerts, and the addresses of before open the new place. |
+| MX-35 | Every alert raised, of any kind, is kept in a history for a number of days an option sets. Alerts and Anomalies show what was active as of a chosen moment. |
+| MX-36 | Sources lists every cluster's metrics source with what it keeps and what is missing, and has the place for logs added later. |
 
 ## References
 

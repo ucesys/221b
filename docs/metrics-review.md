@@ -1,6 +1,6 @@
 # Review of the metrics design, Draft 1
 
-Dec 4, 2026 · A review of [metrics.md](metrics.md) as first committed on branch `0.14.1` (commit `ab4a0be`), asked for by the owner the same day. The document was read against the code on the branch, its queries and statistics were checked by reading, and it was held against the rules the owner has set for 221B. Draft 2 of the document answers every finding below; the last column says how.
+Dec 4, 2026 · A review of the design now at [observability.md](observability.md), as first committed as `docs/metrics.md` on branch `0.14.1` (commit `ab4a0be`), asked for by the owner the same day. The document was read against the code on the branch, its queries and statistics were checked by reading, and it was held against the rules the owner has set for 221B. Draft 2 of the document answers every finding below; the last column says how.
 
 **Verdict.** The architecture holds: reading without ingesting, statistics in front of the agents, no new agent, signatures that reuse check ids and exceptions, a profile per series, the floor as the sign of a leak. But Draft 1 could not have been built from. Its early-warning path, the part the owner cares most about, had seven defects that would have made a warning miss, vanish or go unheard.
 
@@ -63,4 +63,4 @@ When the findings were first reported, M-5 gave the worst-case delay of an early
 
 ## What is still open
 
-Nothing in this review is left unanswered in Draft 2, but several answers are proposals the owner has not yet agreed. They are open questions 1 to 16 of the document. The ones this review added or sharpened are 2 (the permission), 4 (the record of firings), 6 (channels), 8 (who makes a signature live), 9 (during a change), 11 (application metrics and AI) and 16 (which release).
+Nothing in this review is left unanswered in Draft 2, but several answers are proposals the owner has not yet agreed. They were open questions 1 to 16 of Draft 2, and the owner decided all of them on December 4, 2026; Draft 3 of the document lists the decisions. The ones this review added or sharpened are 2 (the permission), 4 (the record of firings), 6 (channels), 8 (who makes a signature live), 9 (during a change), 11 (application metrics and AI) and 16 (which release).
