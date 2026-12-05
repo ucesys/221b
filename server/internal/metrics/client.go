@@ -31,6 +31,13 @@ type Scoper interface {
 	Scope(ctx context.Context, query string) (string, error)
 }
 
+// MatchScoper is a Scoper that narrows a series selector of the series
+// endpoint (match[]) its own way (promscope.Scoper.ScopeMatch). Where the
+// scoper has it, Series and Metadata use it in place of Scope.
+type MatchScoper interface {
+	ScopeMatch(ctx context.Context, selector string) (string, error)
+}
+
 // Transport reaches a store: one GET of a path of its HTTP API.
 type Transport interface {
 	Get(ctx context.Context, path string, params url.Values) (Response, error)
@@ -116,12 +123,16 @@ type Limits struct {
 	CacheBytes   int
 	// MaxBody is the largest answer read.
 	MaxBody int64
+	// MaxURL is the longest request sent: a query goes as a URL parameter,
+	// for a POST through the service proxy needs create on services/proxy,
+	// which the console is not granted, so one too long is refused.
+	MaxURL int
 }
 
 // DefaultLimits are the limits as built in.
 var DefaultLimits = Limits{
 	Timeout: 20 * time.Second, MaxSeries: 1000, MaxPoints: 250_000, MaxPointsPerSeries: 11_000,
-	InFlight: 8, Wait: 5 * time.Second, CacheFor: 15 * time.Second, CacheEntries: 256, CacheBytes: 16 << 20, MaxBody: 32 << 20,
+	InFlight: 8, Wait: 5 * time.Second, CacheFor: 15 * time.Second, CacheEntries: 256, CacheBytes: 16 << 20, MaxBody: 32 << 20, MaxURL: 8 << 10,
 }
 
 func (l Limits) withDefaults() Limits {
@@ -155,6 +166,9 @@ func (l Limits) withDefaults() Limits {
 	}
 	if l.MaxBody > 0 {
 		d.MaxBody = l.MaxBody
+	}
+	if l.MaxURL > 0 {
+		d.MaxURL = l.MaxURL
 	}
 	return d
 }
@@ -274,7 +288,7 @@ func (c *Client) Series(ctx context.Context, s Scoper, match []string, start, en
 	}
 	p := url.Values{"limit": {strconv.Itoa(c.lim.MaxSeries + 1)}}
 	for _, m := range match {
-		q, err := scope(ctx, s, m)
+		q, err := scopeMatch(ctx, s, m)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -306,7 +320,7 @@ func (c *Client) Metadata(ctx context.Context, s Scoper, metric string) ([]Metad
 	if !metricName.MatchString(metric) {
 		return nil, &StoreError{Status: http.StatusBadRequest, Type: "bad_data", Message: "give one metric's name"}
 	}
-	if _, err := scope(ctx, s, metric); err != nil {
+	if _, err := scopeMatch(ctx, s, metric); err != nil {
 		return nil, err
 	}
 	var out map[string][]Metadata
@@ -331,6 +345,15 @@ func scope(ctx context.Context, s Scoper, query string) (string, error) {
 		return "", ErrNoScoper
 	}
 	return s.Scope(ctx, query)
+}
+
+// scopeMatch narrows a series selector: by the scoper's ScopeMatch where it
+// has one, else as a query.
+func scopeMatch(ctx context.Context, s Scoper, selector string) (string, error) {
+	if m, ok := s.(MatchScoper); ok && s != nil {
+		return m.ScopeMatch(ctx, selector)
+	}
+	return scope(ctx, s, selector)
 }
 
 // --- What the source's test reads: status, not queries ---
@@ -427,7 +450,12 @@ func (c *Client) result(ctx context.Context, path string, p url.Values, cut []st
 // among the cluster's requests in flight, then the store, with the time
 // limit on it all.
 func (c *Client) get(ctx context.Context, path string, p url.Values) ([]byte, error) {
-	key := c.t.Key() + " " + path + "?" + p.Encode()
+	enc := p.Encode()
+	if n := len(path) + 1 + len(enc); n > c.lim.MaxURL {
+		return nil, &StoreError{Status: http.StatusRequestURITooLong, Type: "bad_data",
+			Message: fmt.Sprintf("the request is %d bytes long, and at most %d are sent: queries go as GET, the one request the console's permission allows; ask a shorter query", n, c.lim.MaxURL)}
+	}
+	key := c.t.Key() + " " + path + "?" + enc
 	now := c.now()
 	if b, ok := c.cache.get(key, now); ok {
 		return b, nil

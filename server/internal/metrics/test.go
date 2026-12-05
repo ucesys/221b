@@ -309,6 +309,10 @@ func (t *tester) retentionStep(ctx context.Context, env TestEnv) int64 {
 	var held time.Duration
 	for _, age := range probeAges {
 		r, err := env.Client.Query(ctx, env.Scoper, "count(up)", env.Now().Add(-age))
+		if err != nil && held == 0 {
+			t.add(StepRetention, "warn", "It does not say how long it keeps data, and asking for its oldest sample failed: "+sentence(err.Error()))
+			return 0
+		}
 		if err != nil || len(r.Series) == 0 {
 			break
 		}
@@ -380,8 +384,43 @@ func (t *tester) intervalStep(ctx context.Context, env TestEnv) int {
 			}
 		}
 	}
+	// A store in front of others (Thanos query) lists targets without
+	// their interval and has no configuration of its own; Prometheus's own
+	// series name the intervals its targets are scraped at.
+	if r, err := env.Client.Query(ctx, env.Scoper, `count by (interval) (prometheus_target_interval_length_seconds)`, time.Time{}); err == nil && len(r.Series) > 0 {
+		var secs []int
+		for _, ser := range r.Series {
+			if d, err := ParseDuration(ser.Labels["interval"]); err == nil && d >= time.Second {
+				secs = append(secs, int(d/time.Second))
+			}
+		}
+		sort.Ints(secs)
+		secs = slicesCompact(secs)
+		switch {
+		case len(secs) == 1:
+			t.add(StepInterval, "ok", fmt.Sprintf("It scrapes every %s, as the Prometheus behind it say.", Seconds(secs[0])))
+			return secs[0]
+		case len(secs) > 1:
+			var words []string
+			for _, s := range secs {
+				words = append(words, Seconds(s))
+			}
+			t.add(StepInterval, "warn", "It scrapes at "+strings.Join(words, ", ")+", and does not say which most targets use: how soon a warning can come depends on the series.")
+			return 0
+		}
+	}
 	t.add(StepInterval, "warn", "It does not say how often it scrapes: how soon a warning can come is not known here.")
 	return 0
+}
+
+func slicesCompact(s []int) []int {
+	var out []int
+	for i, v := range s {
+		if i == 0 || v != s[i-1] {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // ParseDuration reads a Prometheus duration: "30s", "1m30s", "15d", "2w",

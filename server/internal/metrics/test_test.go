@@ -195,6 +195,40 @@ func TestSourceTestOfAStoreThatSaysLess(t *testing.T) {
 	if s.calls.Load() == 0 {
 		t.Error("the test's queries did not pass the scoper")
 	}
+	// Without a scoper the oldest sample is not asked for, and the step
+	// says why rather than that it holds nothing.
+	p.answer("/api/v1/status/buildinfo", buildInfoBody)
+	r = Test(ctxT(t), src, TestEnv{Client: p.client(t, Limits{}), Now: func() time.Time { return now }})
+	if r.Steps[3].Tone != "warn" || !strings.Contains(r.Steps[3].Text, "asking for its oldest sample failed") || r.RetentionSeconds != 0 {
+		t.Errorf("no scoper: %+v", r.Steps[3])
+	}
+	// A Thanos query lists targets without their interval and has no
+	// configuration: the intervals of the Prometheus behind it are asked.
+	p.handle("/api/v1/status/config", func(w http.ResponseWriter, r *http.Request) { writeProm(w, http.StatusNotFound, "404 page not found") })
+	p.answer("/api/v1/targets", `{"status":"success","data":{"activeTargets":[{"labels":{"job":"a"},"scrapePool":"a","health":"up"}],"droppedTargets":[]}}`)
+	intervals := func(names ...string) {
+		p.handle("/api/v1/query", func(w http.ResponseWriter, r *http.Request) {
+			if strings.Contains(r.Form.Get("query"), "prometheus_target_interval_length_seconds") {
+				var parts []string
+				for _, n := range names {
+					parts = append(parts, `{"metric":{"interval":"`+n+`"},"value":[1796441868.321,"1"]}`)
+				}
+				writeProm(w, http.StatusOK, `{"status":"success","data":{"resultType":"vector","result":[`+strings.Join(parts, ",")+`]}}`)
+				return
+			}
+			writeProm(w, http.StatusOK, vectorOne)
+		})
+	}
+	intervals("30s")
+	r = Test(ctxT(t), src, TestEnv{Client: p.client(t, Limits{CacheFor: -1}), Scoper: s, Now: func() time.Time { return now }})
+	if r.ScrapeIntervalSeconds != 30 || !strings.Contains(r.Steps[4].Text, "as the Prometheus behind it say") {
+		t.Errorf("one interval behind: %d %q", r.ScrapeIntervalSeconds, r.Steps[4].Text)
+	}
+	intervals("10s", "1m0s", "30s")
+	r = Test(ctxT(t), src, TestEnv{Client: p.client(t, Limits{CacheFor: -1}), Scoper: s, Now: func() time.Time { return now }})
+	if r.ScrapeIntervalSeconds != 0 || r.Steps[4].Tone != "warn" || !strings.Contains(r.Steps[4].Text, "10 s, 30 s, 1 min") {
+		t.Errorf("several behind: %d %q", r.ScrapeIntervalSeconds, r.Steps[4].Text)
+	}
 	// Nothing it says: warnings, not failures.
 	p.handle("/api/v1/status/config", func(w http.ResponseWriter, r *http.Request) { writeProm(w, http.StatusNotFound, "404 page not found") })
 	p.handle("/api/v1/query", func(w http.ResponseWriter, r *http.Request) {

@@ -70,6 +70,10 @@ func TestDetectMetricsStores(t *testing.T) {
 			svc("metrics", "lab-prom-server", map[string]string{"app.kubernetes.io/name": "prometheus", "app.kubernetes.io/component": "server", "app.kubernetes.io/instance": "lab-prom", "helm.sh/chart": "prometheus-27.0.0"}, sport("http", 80)),
 			svc("metrics", "lab-prom-kube-state-metrics", map[string]string{"app.kubernetes.io/name": "kube-state-metrics"}, sport("http", 8080)),
 		}, MetricsStore{Stack: StackPrometheusChart, Namespace: "metrics", Service: "lab-prom-server", Port: 80}},
+		// A release named prometheus: the chart drops the release's name.
+		{"the community prometheus chart, release prometheus", []runtime.Object{
+			svc("monitoring", "prometheus-server", map[string]string{"app.kubernetes.io/name": "prometheus", "app.kubernetes.io/component": "server", "app.kubernetes.io/instance": "prometheus", "app.kubernetes.io/version": "v3.6.0"}, sport("http", 80)),
+		}, MetricsStore{Stack: StackPrometheusChart, Namespace: "monitoring", Service: "prometheus-server", Port: 80}},
 		{"the community prometheus chart, older labels", []runtime.Object{
 			svc("metrics", "old-prometheus-server", map[string]string{"app": "prometheus", "component": "server"}, corev1.ServicePort{Port: 80}),
 		}, MetricsStore{Stack: StackPrometheusChart, Namespace: "metrics", Service: "old-prometheus-server", Port: 80}},

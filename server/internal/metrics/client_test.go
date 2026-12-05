@@ -104,6 +104,13 @@ func TestClientSendsNoQueryItCannotScope(t *testing.T) {
 	if _, err := c.Metadata(ctx, s, "node_load1"); err == nil {
 		t.Error("metadata of a family the scoper refuses")
 	}
+	// A query too long for a URL is refused, not sent another way: a POST
+	// through the service proxy would need create on services/proxy.
+	var se *StoreError
+	long := "up{job=\"" + strings.Repeat("x", 9000) + "\"}"
+	if _, err := c.Query(ctx, &fakeScoper{}, long, time.Time{}); !errors.As(err, &se) || se.Status != http.StatusRequestURITooLong || !strings.Contains(err.Error(), "at most 8192") {
+		t.Errorf("an over-long query: %v", err)
+	}
 	if n := p.requests.Load(); n != 0 {
 		t.Errorf("the store was asked %d times", n)
 	}
@@ -306,6 +313,34 @@ func TestClientCachesBriefly(t *testing.T) {
 	}
 	if n := p.requests.Load(); n != 5 {
 		t.Errorf("errors were cached: %d requests", n)
+	}
+}
+
+// matchScoper narrows series selectors its own way, as promscope does.
+type matchScoper struct{ fakeScoper }
+
+func (m *matchScoper) ScopeMatch(_ context.Context, sel string) (string, error) {
+	if strings.Contains(sel, "node_") {
+		return "", errors.New("refused")
+	}
+	return "match(" + sel + ")", nil
+}
+
+// A scoper with its own way for series selectors is used for the series
+// and metadata endpoints, and its Scope for queries.
+func TestClientUsesAScopersMatchForSeries(t *testing.T) {
+	p := newProm(t)
+	p.answer("/api/v1/series", `{"status":"success","data":[]}`)
+	p.answer("/api/v1/metadata", `{"status":"success","data":{}}`)
+	c, ctx, s := p.client(t, Limits{}), ctxT(t), &matchScoper{}
+	if _, _, err := c.Series(ctx, s, []string{"up"}, time.Time{}, time.Time{}); err != nil || p.lastQuery()["match[]"][0] != "match(up)" {
+		t.Errorf("series: %v %v", p.lastQuery(), err)
+	}
+	if _, err := c.Metadata(ctx, s, "node_load1"); err == nil {
+		t.Error("metadata of a refused family")
+	}
+	if _, err := c.Query(ctx, s, "up", time.Time{}); err != nil || p.lastQuery().Get("query") != "scoped(up)" {
+		t.Errorf("query: %v %v", p.lastQuery(), err)
 	}
 }
 
