@@ -447,10 +447,10 @@ func (s *Server) postMetricSourceTest(w http.ResponseWriter, r *http.Request) {
 	if conn.cl != nil {
 		env.Objects = conn.cl
 	}
-	if s.opts.MetricsScoper != nil {
-		if sc, err := s.opts.MetricsScoper(r, cluster); err == nil {
-			env.Scoper = sc
-		}
+	// The test's queries are narrowed as a person's are, for the source
+	// tested: its cluster label holds before it is saved.
+	if sc, err := s.metricsScoperOf(r, cluster, src); err == nil {
+		env.Scoper = sc
 	}
 	res := m.TestSource(r.Context(), src, conn.cfg, env)
 	v := metricTestView{TestResult: res}

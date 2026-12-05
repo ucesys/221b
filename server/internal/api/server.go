@@ -671,6 +671,8 @@ func New(o Options) *Server {
 	// --- Observability (Phase 14): the metrics sources.
 	if o.Metrics != nil {
 		s.metricSourcesRoutes()
+		// The drawers' Metrics tabs (MX-09).
+		s.metricChartsRoutes()
 		if o.Credentials != nil {
 			o.Credentials.Register(s.metricCredentialUses)
 		}
