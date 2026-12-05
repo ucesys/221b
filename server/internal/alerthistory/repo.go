@@ -22,8 +22,16 @@ type Repo interface {
 	// decide may be called more than once, and must only read.
 	Look(ctx context.Context, cluster string, at time.Time, decide func(open []Alert) Changes) error
 	// Active lists the alerts that were active at a moment, of the
-	// clusters named (of every cluster when none is), the newest first.
+	// clusters named (of every cluster when none is), the newest first:
+	// those of the kinds the Recorder keeps (Kinds), Kubernetes' own. A
+	// firing of a signature, a row of its own kind, is listed under
+	// Anomalies, never here (Phase 14 M2).
 	Active(ctx context.Context, clusters []string, at time.Time) ([]Alert, error)
+	// Between lists a cluster's alerts that began after from and no later
+	// than to, of the kinds the Recorder keeps (Kinds), the oldest first:
+	// the outcomes of the past the console saw itself, which the firing
+	// test's outcomes look for (Phase 14 M2, part B's firetest.Finder).
+	Between(ctx context.Context, cluster string, from, to time.Time) ([]Alert, error)
 	// Sweep deletes the alerts that ended before a time, and the open ones
 	// last seen before it (a cluster no longer looked at), and says how
 	// many.
@@ -129,11 +137,29 @@ func (m *Memory) Active(_ context.Context, clusters []string, at time.Time) ([]A
 	defer m.mu.Unlock()
 	out := []Alert{}
 	for _, a := range m.rows {
-		if (len(clusters) == 0 || slices.Contains(clusters, a.Cluster)) && a.ActiveAt(at) {
+		if (len(clusters) == 0 || slices.Contains(clusters, a.Cluster)) && slices.Contains(Kinds, a.Kind) && a.ActiveAt(at) {
 			out = append(out, cloneAlert(a))
 		}
 	}
 	slices.SortFunc(out, newest)
+	return out, nil
+}
+
+func (m *Memory) Between(_ context.Context, cluster string, from, to time.Time) ([]Alert, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []Alert{}
+	for _, a := range m.rows {
+		if a.Cluster == cluster && slices.Contains(Kinds, a.Kind) && a.Began.After(from) && !a.Began.After(to) {
+			out = append(out, cloneAlert(a))
+		}
+	}
+	slices.SortStableFunc(out, func(a, b Alert) int {
+		if c := a.Began.Compare(b.Began); c != 0 {
+			return c
+		}
+		return newest(b, a)
+	})
 	return out, nil
 }
 

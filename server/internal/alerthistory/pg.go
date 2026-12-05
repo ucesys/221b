@@ -86,7 +86,26 @@ func (p *PG) Active(ctx context.Context, clusters []string, at time.Time) ([]Ale
 	err := p.d.Do(ctx, func(q db.Querier) error {
 		rows, err := q.Query(ctx, `SELECT `+columns+` FROM alert_history
 			WHERE began_at <= $1 AND (ended_at IS NULL OR ended_at > $1) AND (cardinality($2::text[]) = 0 OR cluster_id = ANY($2))
-			ORDER BY began_at DESC, cluster_id, alert_kind, object_namespace, object_name, alert_history_id`, at.UTC(), clustersOrNone(clusters))
+				AND alert_kind = ANY($3)
+			ORDER BY began_at DESC, cluster_id, alert_kind, object_namespace, object_name, alert_history_id`, at.UTC(), clustersOrNone(clusters), Kinds)
+		if err != nil {
+			return err
+		}
+		out, err = pgx.CollectRows(rows, scanAlert)
+		return err
+	})
+	if out == nil && err == nil {
+		out = []Alert{}
+	}
+	return out, err
+}
+
+func (p *PG) Between(ctx context.Context, cluster string, from, to time.Time) ([]Alert, error) {
+	var out []Alert
+	err := p.d.Do(ctx, func(q db.Querier) error {
+		rows, err := q.Query(ctx, `SELECT `+columns+` FROM alert_history
+			WHERE cluster_id = $1 AND began_at > $2 AND began_at <= $3 AND alert_kind = ANY($4)
+			ORDER BY began_at, alert_kind, object_namespace, object_name, alert_history_id`, cluster, from.UTC(), to.UTC(), Kinds)
 		if err != nil {
 			return err
 		}
