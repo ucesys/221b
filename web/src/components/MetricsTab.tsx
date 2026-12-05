@@ -343,9 +343,17 @@ function States({ v, p, again, moments, narrow, start, end, app }: { v: MetricsV
           {v.message}
         </Notice>
       )
-    case 'empty':
+    case 'empty': {
+      // A pod just started: its first scrape may not have come yet.
+      const age = v.started ? Math.round((end - Date.parse(v.started)) / 1000) : NaN
+      const scrape = v.source?.scrapeIntervalSeconds || 30
       return (
         <Notice tone="plain" title={`${v.clusterName}'s Prometheus has no series for ${v.name}`} testId="metrics-state-empty">
+          {age >= 0 && age < 5 * scrape && (
+            <span>
+              It started {seconds(Math.max(age, 1))} ago, and the first scrape comes within {seconds(scrape)}.
+            </span>
+          )}
           {p.kind === 'claim'
             ? 'The kubelet reports a claim only while a pod mounts it, and only where its volume statistics (kubelet_volume_stats_*) are scraped. The figure now is on Overview.'
             : p.kind === 'node'
@@ -358,6 +366,7 @@ function States({ v, p, again, moments, narrow, start, end, app }: { v: MetricsV
           )}
         </Notice>
       )
+    }
   }
   return (
     <>

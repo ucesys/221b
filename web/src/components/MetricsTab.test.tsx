@@ -184,6 +184,7 @@ describe('MetricsTab', () => {
         [],
       ],
       [{ state: 'empty' }, 'metrics-state-empty', "lakehouse-prod's Prometheus has no series for engine-executor-3", []],
+      [{ state: 'empty', started: new Date((T0 + 6 * 3600 - 20) * 1000).toISOString() }, 'metrics-state-empty', 'It started 20 s ago, and the first scrape comes within 30 s.', []],
     ]
     for (const [over, id, words, buttons] of cases) {
       answers = [view({ ...over, charts: [] })]
