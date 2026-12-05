@@ -1,6 +1,6 @@
 # Observability: design
 
-Dec 4, 2026 · Mikhail Stolpner · **Agreed design, December 4, 2026. Nothing here is built.** Written from the design discussion of that day. Draft 1 was reviewed against the code ([metrics-review.md](metrics-review.md)), Draft 2 answered the review, and Draft 3 applied what the owner decided, listed under [Decisions](#decisions); he then saw the screens, changed them ([Your review](#your-review)) and asked for the hand-over. The work is on branch `0.15.0`, from `0.14.1`. The session that builds it starts from [phase-14-handover.md](phase-14-handover.md). The requirements, each with the phase it belongs to and how it is proved, are under [Requirements](#requirements), and the screens under [Design](#design).
+Dec 4, 2026 · Mikhail Stolpner · **Agreed design, December 4, 2026; corrected on December 5, 2026, where the first wave of M1 proved a claim wrong.** Each correction stands where the claim stood; none changes a decision. Written from the design discussion of that day. Draft 1 was reviewed against the code ([metrics-review.md](metrics-review.md)), Draft 2 answered the review, and Draft 3 applied what the owner decided, listed under [Decisions](#decisions); he then saw the screens, changed them ([Your review](#your-review)) and asked for the hand-over. The work is on branch `0.15.0`, from `0.14.1`. The session that builds it starts from [phase-14-handover.md](phase-14-handover.md). The requirements, each with the phase it belongs to and how it is proved, are under [Requirements](#requirements), and the screens under [Design](#design).
 
 ## In one page
 
@@ -161,22 +161,22 @@ The screens are under [Design](#design).
 Each cluster connection gets a **metrics source**. A SuperAdmin defines it in **Administration › Observability › Metrics sources**: a table of the clusters, and for each a dialog with where to read from, the Service or the address, a credential chosen from Administration › Credentials, the cluster's label on a shared store, and a **Test**. The cluster's own page shows the result in one line. A source is one of:
 
 - **Through the API server.** 221B already holds a connection to each cluster. Kubernetes can proxy a request to a Service, so 221B can reach `prometheus` in the `monitoring` namespace without any new network path or firewall rule. This is the default, and it is what makes the feature work on a cluster 221B reaches only through its API server. It needs a permission; see below.
-- **A direct address**, with a credential from Administration › Credentials. For a central Thanos, Mimir or VictoriaMetrics that serves several clusters, or a managed service. Where one store serves several clusters, the source also names the label that tells the clusters apart (commonly `cluster`).
+- **A direct address**, with a credential from Administration › Credentials. For a central Thanos, Mimir or VictoriaMetrics that serves several clusters, or a managed service. Where one store serves several clusters, the source also names the label that tells the clusters apart (commonly `cluster`). For the console's own cluster the chart's network policy lets the console reach such an address only when its values name it: `metrics.egressCIDRs` and `metrics.egressPorts` (443 as built in).
 - **None.** The cluster has no Prometheus. Everything that exists today keeps working from metrics-server and the kubelets, and the pages say that charts and early warnings need a metrics source.
 
-All the stores named above answer the same HTTP API, so 221B needs one client. It needs four kinds of request: a value now, a range over time, what series exist, and what a metric means (its help text and type). All four are plain reads.
+All the stores named above answer the same HTTP API, so 221B needs one client. It needs four kinds of request: a value now, a range over time, what series exist, and what a metric means (its help text and type). All four are plain reads, and all four are sent as GET.
 
-**The permission for the first kind.** The console's account needs `get` on `services/proxy` for the Prometheus Service, and nothing wider: granted for every Service, it would let the console reach anything in the cluster. The console cannot grant itself a right, and the Service is not known until someone says where it is. So the Service is named in the chart's values (`metrics.source`), and the chart creates a Role in that namespace for that one Service. For a cluster reached through a connection, the source's dialog shows the same Role as a manifest to apply, and its test checks for it. Until the permission is there, detection can still say "there is a Prometheus here", and the test says what is missing.
+**The permission for the first kind.** The console's account needs `get` on `services/proxy` for the Prometheus Service, and nothing wider: granted for every Service, it would let the console reach anything in the cluster. The console cannot grant itself a right, and the Service is not known until someone says where it is. So the Service is named in the chart's values (`metrics.source`), and the chart creates a Role in that namespace for that one Service. The API server matches the resource name exactly as the request writes it, so the console writes, and the Role names, `<service>:<numeric port>` (`prometheus-server:80`); a Role for that name refuses the same Service asked as `prometheus-server`, by the port's name, or with a scheme. The permission allows GET and nothing else (a POST needs `create`), so a query goes in the URL, and one that makes the request longer than 8 KiB is refused, with the reason. For a cluster reached through a connection, the source's dialog shows the same Role as a manifest to apply, and its test checks for it. Until the permission is there, detection can still say "there is a Prometheus here", and the test says what is missing.
 
 ### Finding it
 
 On connecting to a cluster, 221B looks for a source in this order and fills the cluster's row and dialog with what it finds; a SuperAdmin confirms or corrects it.
 
 1. A `Prometheus` object of the Prometheus Operator, and the Service the operator creates for it.
-2. A Service with the well-known labels or names of kube-prometheus-stack, of Rancher's monitoring in `cattle-monitoring-system` (the older `rancher-monitoring` chart, and the plain kube-prometheus-stack that newer Rancher releases expect), and of VictoriaMetrics.
+2. A Service with the well-known labels or names of kube-prometheus-stack, of Rancher's monitoring in `cattle-monitoring-system` (the older `rancher-monitoring` chart, and the plain kube-prometheus-stack that newer Rancher releases expect), of the community `prometheus` chart's server, and of VictoriaMetrics. A Thanos query is offered last, never proposed first.
 3. Nothing found: the source is None, and the page offers **Install monitoring**, below.
 
-The test has steps, as a cluster connection's has: the Service exists, the console may reach it, it answers as Prometheus, how far back it keeps data, how often it scrapes. 221B records the last two. Prometheus says both itself; the other stores do not all say, so the console also finds the oldest sample by asking. Both figures are used later: a cluster that keeps three days cannot have a weekly baseline, and the scrape interval sets how fast a warning can be.
+The test has steps, as a cluster connection's has: the Service exists, the console may reach it, it answers as Prometheus, how far back it keeps data, how often it scrapes. 221B records the last two. Prometheus says both itself: its retention in its runtime information, its interval in its configuration. A Thanos query, and stores like it, say neither: there is no retention to report, no configuration to read, and its targets carry no interval. So the test finds the oldest data by asking for a sample 1, 3, 7, 14, 30, 90, 180 and 365 days back, and reads the interval from the Prometheus behind it (`prometheus_target_interval_length_seconds`). The store's version comes from its build information, not from the Service's version label, which is the chart's. Both figures are used later: a cluster that keeps three days cannot have a weekly baseline, and the scrape interval sets how fast a warning can be.
 
 ### Installing it where there is none
 
@@ -186,13 +186,13 @@ The test has steps, as a cluster connection's has: the Service exists, the conso
 - upgrading or uninstalling the console would upgrade or remove the monitoring with it;
 - the chart would gain a DaemonSet with access to the host, roles that read the whole cluster and a volume, none of them 221B's own, in a chart whose roles are checked line by line.
 
-**221B offers a preset instead, installed as a release of its own.** Where a cluster has no source, *Install monitoring* proposes the Prometheus community's plain `prometheus` chart with a set of values 221B keeps: the Prometheus server, node exporter and kube-state-metrics, and nothing else. Alertmanager and the Pushgateway are off, because 221B raises and tells by itself; there is no operator and so no custom resource definitions; there is no Grafana. One instance, 15 days kept, on a volume whose size the person sets. The Prometheus version is the long-term-support line, so that it does not move under the console.
+**221B offers a preset instead, installed as a release of its own.** Where a cluster has no source, *Install monitoring* proposes the Prometheus community's plain `prometheus` chart with a set of values 221B keeps: the Prometheus server, node exporter and kube-state-metrics, and nothing else. Alertmanager and the Pushgateway are off, because 221B raises and tells by itself; there is no operator and so no custom resource definitions; there is no Grafana. One instance, 15 days kept, on a volume whose size the person sets. The Prometheus version is the long-term-support line, so that it does not move under the console: 3.13, pinned as v3.13.5 by its digest. It scrapes every 30 seconds: the chart's own default is a minute, which would make the fastest warning a minute and a half. The plain chart honours the labels of any pod that carries its scrape annotations, so any of them could name its own namespace; the preset honours only kube-state-metrics', and node exporter has a job of its own whose series carry their node and no namespace.
 
 **A short dialog first.** *Install monitoring* opens a dialog that says what is installed and what is left off, and asks five things: the namespace (`monitoring`), the release's name (`prometheus`), how long data is kept (15 days), the volume's size, and its storage class. It shows the chart and its version, and the values in full.
 
 **One approval card, one command.** The dialog proposes one card to Watson: `helm upgrade --install` of the chart with the values. The Role and RoleBinding that let the console's account reach the new Service travel in the same release, in the chart's `extraManifests`, so there is no second command to approve. The card has the dry run, as every change has, and two people on a production cluster. The Role is made with the rights of the person who approves, so the console still never grants itself anything. When the card is done the source is detected, its test passes, and nothing more is set. It is the same on the console's own cluster and on a connected one. Upgrading and removing the release are done in Apps, as for any release.
 
-**What was read in the chart** (its source on December 4, 2026: chart 31.0.2, from `oci://ghcr.io/prometheus-community/charts`): each of the four parts beside the server has a switch (`alertmanager.enabled`, `prometheus-pushgateway.enabled`, `kube-state-metrics.enabled`, `prometheus-node-exporter.enabled`); the server keeps `15d` unless told otherwise (`server.retention`), on a volume sized by `server.persistentVolume.size`; its Service listens on port 80; and `extraManifests` takes whole manifests. It was read, not installed.
+**What was read in the chart** (its source on December 4, 2026: chart 31.0.2, from `oci://ghcr.io/prometheus-community/charts`): each of the four parts beside the server has a switch (`alertmanager.enabled`, `prometheus-pushgateway.enabled`, `kube-state-metrics.enabled`, `prometheus-node-exporter.enabled`); the server keeps `15d` unless told otherwise (`server.retention`), on a volume sized by `server.persistentVolume.size`; its Service listens on port 80; and `extraManifests` takes whole manifests. It was then installed on kind in M1, with the preset. The server's Service is `prometheus-server` for a release named `prometheus`, and `<release>-prometheus-server` otherwise. Node exporter runs on the host's network and process space and mounts `/proc`, `/sys` and `/` read-only, so its namespace must allow Pod Security's `privileged` level. The server's ClusterRole reads nodes, Services, endpoints, pods, ingresses and ConfigMaps; kube-state-metrics' reads Secrets too. The preset keeps chart 31.0.2 and Prometheus 3.13.5, of the long-term-support line; the newer 3.13.6 is not pinned.
 
 **No image is built.** The chart's own images are used as they are, unlike the database's. What 221B ships is a values file. A site that mirrors its images points the values at its mirror.
 
@@ -212,11 +212,12 @@ Getting started (GS-01) gains a step, **Metrics**, third in its order, after Clu
 
 Everything after this point (alerts, cases, comparison with siblings, who may see what) needs to know which Kubernetes object a series is about. A series is only a name and labels, and exporters do not agree on the labels. The console resolves a series in this order, using its own cache of the cluster for ownership, so it depends on no other metric to make the link:
 
-1. `namespace` and `pod` labels: the pod, and through its owner the workload. This covers the kubelet's container metrics, kube-state-metrics and most application metrics.
-2. A `node` label: the node.
-3. Node exporter's `instance`, which is usually an address and not a name: matched to the node's address, or to the node its exporter pod runs on.
-4. `namespace` and `persistentvolumeclaim`: the claim.
-5. A mapping the signature gives, for an application whose labels are its own.
+1. A mapping the signature gives, for an application whose labels are its own. It is asked first, because whoever wrote the signature knows the application.
+2. `namespace` and `pod` labels: the pod, and through its owner the workload. This covers the kubelet's container metrics, kube-state-metrics' series of pods and most application metrics. It is skipped when the pod is an exporter of other objects (kube-state-metrics, node exporter): their own series carry the exporter's pod, not the object they describe.
+3. Such an exporter's workload labels (`deployment`, `statefulset`, `daemonset` and the others): the workload.
+4. `namespace` and `persistentvolumeclaim`: the claim. It comes before the node, because the kubelet's figures for a volume carry a `node` label too.
+5. A `node` label: the node.
+6. Node exporter's `instance`, which is usually an address and not a name: matched to the node's address, or to the node its exporter pod runs on.
 
 A series that resolves to nothing belongs to the cluster as a whole, and only people who see the whole cluster see it.
 
@@ -227,9 +228,9 @@ This is the one place where the rule "every read is made as the signed-in person
 The proposal follows the precedent of volume usage (ADR-63), where the console reads with its own account and shows each person only what they may already list:
 
 - **The console's own account asks Prometheus.** No person's role gains a right; the console's account gains the one named above.
-- **Every query is rewritten before it is sent**, so that it can only match series of the namespaces the asking person may see. A namespace-bound Viewer asking for memory by pod gets `namespace=~"shop|billing"` added to every metric in the query, whatever the query says. The rewriting is done on the parsed query, not on its text. The Prometheus community's `prom-label-proxy` publishes the code for this as a Go library, so it does not have to be written again.
+- **Every query is rewritten before it is sent**, so that it can only match series of the namespaces the asking person may see. A namespace-bound Viewer asking for memory by pod gets `namespace=~"shop|billing"` added to every metric in the query, whatever the query says. The rewriting is done on the parsed query, not on its text: the console walks the query as Prometheus's own parser (`promql/parser`) gives it, and adds the matchers to every selector. The Prometheus community's `prom-label-proxy` was tried and does not fit: its latest release does not build against the Prometheus module the server uses, it adds the same matchers everywhere with no notion of families, and it panics on a part of a query it does not know.
 - **Where one store serves several clusters, the cluster's label is forced the same way**, always, for everyone. Without it a question about one cluster would be answered from all of them.
-- **Series with no namespace are refused unless their family is on a list**, each family tied to a right the person already has:
+- **Series that describe the cluster rather than a namespace are refused unless their family is on a list**, each family tied to a right the person already has:
 
   | Family | Shown to people who may |
   | --- | --- |
@@ -237,7 +238,9 @@ The proposal follows the precedent of volume usage (ADR-63), where the console r
   | kube-state-metrics about nodes | list nodes |
   | kube-state-metrics about volumes and storage classes | list volumes |
   | The control plane's own (API server, etcd, scheduler, controller manager) | see every namespace (the Super roles) |
-  | Anything else with no namespace | see every namespace (the Super roles) |
+  | Anything else that carries no namespace of the person's | see every namespace (the Super roles) |
+
+  The family is known from the metric's name, first, and not from a missing `namespace` label: on a real kube-prometheus-stack there is no series with no namespace. Node exporter's series, and kube-state-metrics' of nodes and volumes, carry the exporter's own namespace; the kubelet's figures for the machine carry `kube-system`, where its Service is; the API server's carry `default`. So the node and volume families are read only from the exporters' namespaces (the source's and `kube-system`), never from an application elsewhere that names its metric like them. Any other metric is taken to carry the namespace it belongs to.
 
 - **Agents on their own** are scoped the same way, by the reader identity's role.
 - **The watch reads with the console's account, unscoped.** It is the console's own analysis, as the Alerts tab's rows are. What it raises is shown to each person as any alert is: on an object they may see.
@@ -256,10 +259,10 @@ Metric names, label values and help text of an organisation's own applications l
 
 ### Charts
 
-- **Where:** a Metrics section in the drawers that exist: node (CPU, memory, disk, network, pressure), workload and pod (CPU against requests and limits, memory against limits, restarts, throttling), volume (used over time, in place of today's single figure). An application's own metrics are listed for its pods, and charted when asked.
+- **Where:** a Metrics section in the drawers that exist: node (CPU, memory, disk, network, pressure), workload and pod (CPU against requests and limits, memory against limits, restarts, throttling), volume (used over time, in its Metrics tab; today's single figure stays in the drawer's Overview). The kubelet's `kubelet_volume_stats_*`, which the volume's chart reads, were absent on both clusters checked in M1, so the chart says so where they are missing. An application's own metrics are listed for its pods, and charted when asked.
 - **What they are built from:** a catalogue of queries kept in the server, one set per kind of object, written against the raw metrics of node exporter, kube-state-metrics and the kubelet. They do not depend on the recording rules some installations add, because not every installation has them. Counters are always read as rates, which take a restart's reset in their stride; latency is read from histograms of either kind Prometheus has.
 - **Library:** Apache ECharts (decided December 4, 2026): Apache 2.0, the licence 221B itself has, and a project of the Apache Software Foundation. It draws on canvas, thins long series, zooms along the time axis, and can shade a span of time and mark a moment on a chart, which the anomaly bands, the rollouts and "the warning fired here" need. It is much larger than the smallest libraries, so only the parts used are imported, and what it adds to the bundle is measured at the first build. The chart component belongs with `DataTable` as a shared piece, since Sherlock's answers use it too.
-- **Screens:** the area's tabs are drawn ([Design](#design)); the drawers' Metrics sections are not drawn yet, and are drawn before M1's charts are built.
+- **Screens:** the area's tabs and the drawers' Metrics sections, with their states, are drawn ([Design](#design)).
 
 ## Analysis: who does what
 
@@ -716,7 +719,7 @@ No samples, with one exception, and from now on the alerts. Everything below fol
 
 ## Settings
 
-- **Chart values.** `metrics.enabled`, on by default: off means the console never asks any cluster for metrics, whatever is set in the console, in keeping with the rule that the console does no more than its chart allows. `metrics.source` names the Prometheus Service of the console's own cluster (namespace, name, port), and the chart grants the one permission for it.
+- **Chart values.** `metrics.enabled`, on by default: off means the console never asks any cluster for metrics, whatever is set in the console, in keeping with the rule that the console does no more than its chart allows. `metrics.source` names the Prometheus Service of the console's own cluster (namespace, name, port), and the chart grants the one permission for it. `metrics.egressCIDRs` and `metrics.egressPorts` open the chart's network policy to a store at a direct address.
 - **Administration › Observability**, a new page in the place Logs had, a SuperAdmin's:
   - *Metrics sources*: every cluster's source, with detection, the dialog and its test, *Install monitoring* where there is none, and the monitors that honour labels;
   - *Early warnings*: which notification channels are told, and the namespaces whose constant metrics are watched;
@@ -733,7 +736,7 @@ No samples, with one exception, and from now on the alerts. Everything below fol
 
 Nothing in 221B is built without a way to prove it, and metrics need one piece the tests do not have today.
 
-- **A simulated Prometheus.** The simulator (`server/internal/sim`) gains a small server that answers the four kinds of request from scripted series, on the simulated clock. Its scripts are the scenarios of this document, so each can be replayed in a test and on a laptop: the fabric drop followed by the loss of an executor; the same drop with nothing after it; the drop during a rolling restart; a counter that first appears with its first count; one switch failing under forty executors; the leak after a rollout; the flat top; a target that stops being scraped; a store that keeps three days.
+- **A simulated Prometheus.** The simulator (`server/internal/sim`) gains a small server that answers the four kinds of request from scripted series, on the simulated clock. Its scripts are the scenarios of this document, so each can be replayed in a test and on a laptop: the fabric drop followed by the loss of an executor; the same drop with nothing after it; the drop during a rolling restart; a counter that first appears with its first count; one switch failing under forty executors; the leak after a rollout; the flat top; a target that stops being scraped; a store that keeps three days. Queries are answered by Prometheus's own engine and in-memory store, embedded in the simulator (module v0.316.0); it adds 3.5 MB to `221b-sim`. The scripts use the load syntax of Prometheus's own tests.
 - **The statistics package** is tested on series made for the purpose, where the right answer is known, and on recorded ones.
 - **The scoping** has tests that try to get round the rewriting: every form of query the parser accepts, with a person bound to one namespace, must return nothing from another.
 - **The agents' evaluation** (`221b-eval`) gains questions that need metrics: "what happened to the executors yesterday afternoon", "is anything in analytics on course to run out of memory", graded by the facts the answer must name.
@@ -765,11 +768,11 @@ Moving the Alerts tab is a step of its own within M1, so that the rest is not he
 - **Noise.** The largest risk by far. The defences are in the design: signatures before statistics, pilot before live, changes and groups handled, confirmation for anomalies, the score, and exceptions. The measure to watch from the first day is the share of metric alerts closed as *No action needed*.
 - **A warning nobody hears.** An early warning is worth nothing if it sits on a tab. The notification channel is part of M2, not an extra, and a signature with no channel says so on its page.
 - **Load on Prometheus.** A badly written query can be expensive, and the store cannot be told beforehand to stop at a number of series; it can only be given a time limit. So every query carries one, the answer is cut to a cap of series and points, the watch's own queries are fixed shapes that were measured, results are cached briefly, and each cluster has a limit on queries in flight.
-- **Leaking across namespaces or clusters.** Mitigated by rewriting every query, by refusing series with no namespace unless listed, by forcing the cluster label on a shared store, by tests that try to escape, and by saying in Administration › Observability whether the `namespace` label can be trusted.
+- **Leaking across namespaces or clusters.** Mitigated by rewriting every query, by refusing series of cluster-wide families unless listed, by forcing the cluster label on a shared store, by tests that try to escape, and by saying in Administration › Observability whether the `namespace` label can be trusted.
 - **Short retention.** Weekly baselines, backtests and questions about last month need data the store may not have. The console says what it cannot do on each cluster, and uses short-window tests there.
 - **Metric names and labels differ.** Between versions of exporters and between installations. The catalogue and the built-in signatures are tested against the common stacks, and a query that matches nothing says so instead of drawing an empty chart.
 - **A stated likelihood that is wrong.** Someone's "80%" may be 30% on another cluster. The estimate moves with what is seen, and the alert says whose figure it is.
-- **A larger build.** Rewriting queries needs Prometheus's own query parser, which is a sizeable dependency for the server, and ECharts is a sizeable one for the browser app; both go through the licence and size checks the build already has.
+- **A larger build.** Rewriting queries needs Prometheus's own query parser, which is a sizeable dependency for the server (its module, v0.316.0, also brings the engine the simulator embeds, 3.5 MB of `221b-sim`), and ECharts is a sizeable one for the browser app; both go through the licence and size checks the build already has.
 - **Moving shipped screens.** The Alerts tab changes place, and Administration › Logs becomes Observability › Activity; their addresses, tests and screenshots change with them. The addresses of before open the new places, and each move is a step of its own.
 - **A preset to keep current.** The values 221B ships name a version of a chart that is not its own. Each release of 221B checks it against the chart's newest, and against the long-term-support line of Prometheus.
 - **A name that promises more.** "Observability" covers logs and events as the owner defines it, and the first phases are metrics and alerts. The area says what it holds, and what comes later.
@@ -782,7 +785,7 @@ To be numbered from ADR-174 when the design is agreed.
 - The Alerts tab moves to Observability, and alerts are kept in a history.
 - The audit log and the Toolbox's sessions move to Observability as Activity; metrics sources are defined in Administration › Observability.
 - Metrics are read from the cluster's store and not ingested; a case keeps a snapshot of its evidence.
-- The console's account asks the store; every query is narrowed to the asking person; series with no namespace are refused unless listed.
+- The console's account asks the store; every query is narrowed to the asking person; series of cluster-wide families are refused unless listed.
 - The store is reached through the API server's service proxy, with a permission for one named Service.
 - Prometheus is not part of the chart: where a cluster has none, a preset is installed as a release of its own, on one approval; no image is built.
 - Agents read findings, not samples; the statistics run in the store and in the server.
@@ -855,7 +858,7 @@ Each with the phase it belongs to and how it is proved. Where a requirement span
 | MX-03 | M1 | The console proposes a source by detection and a SuperAdmin confirms it in Administration › Observability; a test in steps says whether it can be reached and records its retention and scrape interval. | Go test: the objects of each stack in the simulator yield the proposed source; the test's steps pass and fail in order; retention and interval match the simulated store's. |
 | MX-04 | M1 | With `metrics.enabled` off, no cluster is asked for metrics. With no source, every page that exists today works as it does today and says what a source would add. | With it off, a whole browser run sends the simulated store no request, and the pages say why. |
 | MX-05 | M1 | A series is resolved to a pod and its workload, a node, a claim or the cluster, from its labels and the console's own cache. | Go test over label sets as the kubelet, kube-state-metrics, node exporter and an application send them: each resolves to the right object. |
-| MX-06 | M1 | The console asks with its own account. Every query is rewritten, on its parsed form, to the namespaces the asking person or identity may see, and to the cluster on a shared store; a series with no namespace is refused unless its family is listed with a right the person has. | Go tests, a fuzz test among them: a person bound to one namespace gets nothing from another for every form of query the parser accepts; an unlisted family is refused; the cluster label is forced. |
+| MX-06 | M1 | The console asks with its own account. Every query is rewritten, on its parsed form, to the namespaces the asking person or identity may see, and to the cluster on a shared store; a series of a family that describes the cluster rather than a namespace (known by its metric's name) is refused unless its family is listed with a right the person has. | Go tests, a fuzz test among them: a person bound to one namespace gets nothing from another for every form of query the parser accepts; an unlisted family is refused; the cluster label is forced. |
 | MX-07 | M1 | Every query has a time limit; answers are capped in series and points; each cluster has a limit on queries in flight. | Go test: a query past its time is cut off and says so; an answer over the caps is cut to them; a query over the limit waits. |
 | MX-08 | M1 | What a metric tool returns is scrubbed; an option hides application metrics from agents. | Go test: a label value that looks like a credential is masked; with the option on, a tool refuses an application metric and answers for a catalogue one. |
 | MX-09 | M1 | Charts on the node, workload, pod and volume drawers, from a catalogue of queries in the server that needs no recording rules, drawn with Apache ECharts. | Browser test: each drawer shows its charts from the simulated store; a query that matches nothing says so; `make licenses` passes. |
@@ -893,7 +896,7 @@ Each with the phase it belongs to and how it is proved. Where a requirement span
 
 ## Design
 
-Twelve screens, drawn on the canvas "221B Observability design" and kept here as they were when the owner asked for the hand-over: each page's HTML in `docs/design/observability/`, with one stylesheet in 221B's tokens, and its render at the size it was drawn. The data in them is made up, around the two examples of this document. The drawers' Metrics sections and the Administration pages for early warnings and history are not drawn yet.
+Nineteen screens: each page's HTML in `docs/design/observability/`, with one stylesheet in 221B's tokens, and its render at the size it was drawn. The first twelve were drawn on the canvas "221B Observability design" and are kept here as they were when the owner asked for the hand-over. The other seven were drawn in M1 in the same manner, before what they show is built: the Metrics section of the pod, workload, node and volume drawers, its states, and Administration › Observability's pages for early warnings and history. They are not on the canvas yet. The data in them is made up, around the two examples of this document.
 
 | | |
 |---|---|
@@ -909,6 +912,14 @@ Twelve screens, drawn on the canvas "221B Observability design" and kept here as
 | **Editing a source** (MX-02, MX-03): where to read from, the test in steps, and the manifest to apply when the permission is missing, by hand or through Watson | **Install monitoring** (MX-38): what is installed and what is left off, the five things asked, the chart, and the values in full |
 | ![The approval card](design/observability/InstallCard.png) | ![Getting started](design/observability/GettingStarted.png) |
 | **The approval card** Watson shows for it (MX-38): one command, what it creates, the dry run | **Getting started** on the first day (MX-39): ten steps, Metrics the third and the next |
+| ![A pod's metrics](design/observability/PodMetrics.png) | ![A workload's metrics](design/observability/WorkloadMetrics.png) |
+| **A pod's metrics** (MX-09): the drawer's Metrics tab, second, with its window; vCPU and memory against requests and limits, restarts, throttling, the signature's metric with its early warning marked, and the application's own metrics, listed and charted when asked | **A workload's metrics** (MX-09): the same charts for a StatefulSet, a line for each pod up to ten and the spread beyond, and its application metrics |
+| ![A node's metrics](design/observability/NodeMetrics.png) | ![A volume's metrics](design/observability/VolumeMetrics.png) |
+| **A node's metrics** (MX-09): vCPU, memory, disk space, disk I/O, network, network errors and drops, pressure | **A volume claim's metrics** (MX-09): space and inodes used over time, beside the figure now |
+| ![The Metrics tab's states](design/observability/MetricsStates.png) | ![Administration › Observability › Early warnings](design/observability/AdminEarlyWarnings.png) |
+| **The Metrics tab's states**: no source, metrics off in the chart, a source that cannot be reached, series the person may not see, nothing for this object, waiting, a query that matched nothing, failed, timed out or was cut, a window before the store's reach | **Early warnings** in Administration › Observability (MX-36): Lestrade's state, the channels told and what a message says, what happens with no channel, and each cluster's watched namespaces against the cap |
+| ![Administration › Observability › History](design/observability/AdminHistory.png) | |
+| **History** in Administration › Observability (MX-35, MX-36): the days alerts and firings are kept (90 as built in, 1 to 3,650), what lowering it deletes, how far back *As of* and the charts reach on each cluster | |
 
 The top bar of every screen above carries the link to Getting started (MX-40): the checklist icon and the count, left of Live.
 
@@ -918,7 +929,7 @@ Used in the discussion, and worth reading before the review.
 
 - The review of Draft 1: [metrics-review.md](metrics-review.md)
 - Prometheus HTTP API, which Thanos, Mimir and VictoriaMetrics also answer: <https://prometheus.io/docs/prometheus/latest/querying/api/>
-- `prom-label-proxy`, the Prometheus community's label enforcement, usable as a Go library (`injectproxy`): <https://github.com/prometheus-community/prom-label-proxy>
+- `prom-label-proxy`, the Prometheus community's label enforcement, published as a Go library (`injectproxy`); tried in M1 and not used ([Who may see what](#who-may-see-what)): <https://github.com/prometheus-community/prom-label-proxy>
 - Grafana's anomaly detection built only from PromQL recording rules, a source of ideas for the seasonal and level tests: <https://github.com/grafana/promql-anomaly-detection> and <https://grafana.com/blog/2024/10/03/how-to-use-prometheus-to-efficiently-detect-anomalies-at-scale/>
 - Rancher's monitoring, old chart and new: <https://documentation.suse.com/cloudnative/rancher-manager/v2.16/en/observability/monitoring-and-dashboards/monitoring-and-dashboards.html>
 - Zhou and Yu, *Can LLMs Understand Time Series Anomalies?* (ICLR 2025): language models catch simple anomalies and read charts better than numbers. <https://arxiv.org/abs/2410.05440>

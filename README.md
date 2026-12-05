@@ -212,7 +212,7 @@ For a deployment where nothing can change any cluster through the console, even 
      read: false                # optional: the console, Viewer and Admin get nothing on Secrets cluster-wide
    ```
 
-   `kubeletStats: false` matters here: the node uptime it reads needs `get` on `nodes/proxy`, and a kubelet authorizes a command in any of its pods (the exec endpoint, opened as a WebSocket) as that same `get`. Without it the node details show how long each node has been Ready instead of its uptime. The read-only SuperAdmin never has `get` on `nodes/proxy`, `pods/exec`, `pods/attach`, `pods/portforward`, `pods/proxy` or `services/proxy`; it still reads every Secret, in both definitions, so people who must not read Secrets are SuperViewers.
+   `kubeletStats: false` matters here: the node uptime it reads needs `get` on `nodes/proxy`, and a kubelet authorizes a command in any of its pods (the exec endpoint, opened as a WebSocket) as that same `get`. Without it the node details show how long each node has been Ready instead of its uptime. The read-only SuperAdmin never has `get` on `nodes/proxy`, `pods/exec`, `pods/attach`, `pods/portforward`, `pods/proxy` or `services/proxy`; it still reads every Secret, in both definitions, so people who must not read Secrets are SuperViewers. Reading metrics changes nothing: `metrics.source` grants the console's own account `get` on `services/proxy` for that one Service and nothing else.
 
    ```sh
    helm upgrade --install k8s-console deploy/helm/221b -n 221b --reset-then-reuse-values -f read-only.yaml

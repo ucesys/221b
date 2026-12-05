@@ -4,25 +4,35 @@ Written on December 4, 2026, for the session that builds Observability. Read [ob
 
 ## Start here
 
-- **Nothing is built.** The branch `0.15.0`, made from `0.14.1` and pushed, differs from it only in documents: `docs/observability.md`, `docs/metrics-review.md`, `docs/design/observability/` (twelve screens, HTML and renders), this file, and a section each in `docs/requirements.md` and `README.md`.
-- **The version is not bumped.** The chart, the web package and `CHANGELOG.md` still say 0.14.1. The first commit is *Version: 0.15.0*, as `3efe2c6` was for 0.14.1.
+- **Wave 1 of M1 is joined** (December 5, 2026), on the branch `join-p14w1` made from `0.15.0`. It covers steps 0 (the version), 1 (the simulated Prometheus), 2 (the metrics client and the source), 3 (the chart), 4 (scoping), 5 (from a series to an object), 6 (limits), 9 (the history of alerts) and 10 (the area), the seven drawings the owner's rules asked for, and MX-40 (the link in the top bar) from step 8. What was decided on the way is under *Decided while building*, and the design document is corrected where the work proved it wrong. **The full test run on the join is pending**: nothing of it is proved until that run is green.
+- Before wave 1, the branch `0.15.0`, made from `0.14.1` and pushed, differed from it only in documents: `docs/observability.md`, `docs/metrics-review.md`, `docs/design/observability/` (twelve screens, HTML and renders), this file, and a section each in `docs/requirements.md` and `README.md`.
+- **The version is bumped.** The first commit of the work is *Version: 0.15.0*, as `3efe2c6` was for 0.14.1.
 - **Build M1 first**, in the order of *M1. Read* below. Each step ends with its tests green. Then M2. M3 and M4 are outlined, and are planned when M2 is done.
 - **The owner wants early warning most.** It is M2, and it needs only part of M1 (the source, the simulated Prometheus, the area). If time is short, say so to him and offer to bring M2's fast lane forward; do not decide it alone.
-- **Ask before the first push** what is listed under *Ask the owner*: the rules of earlier phases are assumed to hold here, and he has not said so for this work.
+- **Ask before the first push** what is listed under *Ask the owner*: the rules of earlier phases are assumed to hold here, and he has not said so for this work. His brief for wave 1 answered questions 1 and 3 (see *Decided while building*, the join).
 
 ## What was not verified
 
 The design was written and reviewed by reading the code and by reasoning. Treat these as claims to test, not facts:
 
 - **No query was run against a Prometheus.** Every PromQL expression in the design was checked by reading only.
+  *Found in wave 1:* the simulator answers every query with Prometheus's own engine (`server/internal/sim/promsim`); ten queries rewritten by the scoping returned on a real Prometheus 3.12 the same series as the same queries narrowed by hand, and the cluster-wide families and a `label_replace` of `namespace` were refused there; the 27 queries of the drawers' catalogue ran with `promtool` on Prometheus 3.5 over made-up series (they are in the drawings' `data-query` attributes).
 - **The names used for detection** (the operator's Service, kube-prometheus-stack's and Rancher's labels and namespaces, VictoriaMetrics') come from documentation and memory. Check each against a real installation; the end-to-end run on kind is the place.
+  *Found in wave 1:* kube-prometheus-stack's labels were checked on a real installation and the community chart's Service on kind; Rancher's and VictoriaMetrics' names are still from their documentation. Detection is `platform.DetectMetrics` (`server/internal/platform/metrics.go`), which also finds the community chart's server and, last, a Thanos query.
 - **`prom-label-proxy` as a library.** Its `injectproxy` package is said to offer a `PromQLEnforcer`; the API and what it pulls in were not tried. If it does not fit, walk the parsed query with Prometheus's own parser (`promql/parser`) and add the matchers there.
+  *Found in wave 1:* it does not fit (v0.16.2 does not build against the module the server uses, adds 54 modules, has no families, panics on a node type it does not know); `server/internal/promscope` walks the parsed query itself.
 - **The resource name the API server checks for `services/proxy`.** The design's manifest names `"<service>:<port>"`. The authorizer sees the name as it is written in the request path, which may carry the scheme too. Find the form that works on kind and use exactly that in the Role and in the request.
+  *Found in wave 1:* on a real API server (RKE2) and on kind the name is matched exactly as written: the console writes, and the Role names, `<service>:<numeric port>` (`metrics.ProxyResourceName`); the Service without its port, by a port's name or with a scheme is refused under that Role, and a POST needs `create`, so queries go as GET and one longer than 8 KiB is refused.
 - **Prometheus's engine inside the simulator.** Step 1 of M1 says to load its in-memory store from scripted series, as its own tests do, and not to write an engine. That this embeds cleanly was not tried.
+  *Found in wave 1:* it embeds (module v0.316.0, Prometheus 3.16; Go 1.26.7); `221b-sim` grows by 3.5 MB and `go-licenses` passes. The `promqltest` loader was not used (83 modules, 20 MB): the simulator reads its load syntax itself.
 - **ECharts' weight in the bundle** was not measured, and `make licenses` was not run with it.
+  *Found in wave 1:* nothing; the charts (step 11) are not built yet.
 - **The preset.** Read in the chart's source on December 4, 2026 (chart 31.0.2, application v3.16.0, from `oci://ghcr.io/prometheus-community/charts`), not installed anywhere: the four switches (`alertmanager.enabled`, `prometheus-pushgateway.enabled`, `kube-state-metrics.enabled`, `prometheus-node-exporter.enabled`), `server.retention`, `server.persistentVolume.size`, the server's Service on port 80, and `extraManifests`, which is how the Role travels in the release. Not checked: that the Service is named `prometheus-server` for a release named `prometheus`; what the node exporter asks of the host; which Prometheus version is the long-term-support line, and its image tag; whether a newer chart has changed any of this.
+  *Found in wave 1:* installed on kind (Kubernetes 1.35.8) from `deploy/prometheus-preset/values.yaml`: the Service is `prometheus-server:80` for a release named `prometheus`, else `<release>-prometheus-server`; node exporter uses the host's network and processes and mounts `/proc`, `/sys` and `/`, so its namespace needs Pod Security `privileged`; the long-term-support line is 3.13, pinned as v3.13.5 by digest; the chart's default scrape is a minute and its annotation job honours every pod's labels, both changed in the preset; chart 31.0.2 is kept.
 - **The statistics** (the trend test's corrected form, the change-point method, the cycle of a series) are named, not chosen in detail. M3 chooses them, with tests on made series.
+  *Found in wave 1:* nothing; they are M3's.
 - **The screens** were rendered from their HTML and looked at; they were never run against data.
+  *Found in wave 1:* Alerts and Activity are built and passed the browser tests on the simulator in their agent's runs (Chromium, and WebKit and Firefox for the area and the top bar); the others are still drawings, and the seven new ones were drawn from queries checked with `promtool`.
 
 ## The owner's rules
 
@@ -43,6 +53,126 @@ Held in earlier phases, and **assumed** here until he says otherwise:
 - The Claude docs on the data model are changed only when he says. `docs/data-model.md` in the repository follows the code.
 - A list is kept of every change put off (*Changes put off*, below).
 - On his RKE2 cluster the namespace `221b-github` holds a console that is safe to do anything in; the console of the namespace `221b` is not touched.
+
+## Decided while building
+
+Wave 1 of M1 was built by six agents side by side on December 4, 2026, and joined on December 5. Each decided what the design left open; the join decided the rest. One bullet a decision, with its reason. Where a decision corrects the design, [observability.md](observability.md) now says so where the claim stood.
+
+**The simulator and scoping**
+
+- The simulated Prometheus runs Prometheus's own engine on an in-memory store (module `github.com/prometheus/prometheus` v0.316.0), because step 1 says not to write an engine; it adds 3.5 MB to `221b-sim`, and the server's module now needs Go 1.26.7.
+- Its scenarios are scripts in the load syntax of Prometheus's own tests, read by the simulator itself, because the `promqltest` package would bring 83 modules and 20 MB.
+- The simulator serves Prometheus only when started with `-prometheus` (with `-prometheus-listen` for a direct address, `-prometheus-auth`, `-prometheus-scenarios`, `-prometheus-cluster-label`, `-prometheus-retention`, `-prometheus-scrape-interval`; and `POST /sim/prometheus/proxy`, `POST /sim/prometheus/scenarios/<name>`, `GET /sim/prometheus/requests`), so that the simulator every other test starts is unchanged.
+- Its names are made up (the release `kube-prometheus-stack`, chart 80.1.0, namespace `monitoring`, addresses in `192.0.2.0/24`), because the repository is public.
+- The approvals test skips everything under `internal/sim/`, because the simulator's packages serve no console route.
+- The scoping walks the parsed query itself (`server/internal/promscope`), because `prom-label-proxy` does not build with the module, knows no families and panics on what it does not know.
+- A series' family is told by its metric's name first, because on a real kube-prometheus-stack every series carries a namespace; the node and volume families are read only from the exporters' namespaces (the source's and `kube-system`), so that an application elsewhere cannot pass its metric off as one of theirs.
+- A metric of no listed family is taken to carry its own namespace, so that a cluster-wide series of a family nobody listed matches no person's namespace and reaches only those who see every namespace.
+- A selector that names a namespace by equality is kept when the person may see it and refused when not, never rewritten, so that a query is not quietly answered for something else.
+- On a shared store the cluster's matcher is an anchored regular expression of the quoted name, so that it matches that one cluster and nothing else, whatever its name holds.
+- A selector with no metric name is kept from the families the person may not read whole (the kubelet's among them), because without a name nothing else says what family it reaches.
+- A query that writes the namespace or the cluster label (`label_replace`, `label_join`, `count_values`) is refused, and so is `info()`, so that a label on an answer can be trusted to say where its series came from; `info()` reads series the query does not name.
+- "Every namespace" is `list pods` across the cluster, the node families need `list nodes` and the volume families `list persistent volumes`, each checked through `access`, because these are rights the person already has.
+- A query that reads no series (`1 + 1`) goes as written, because there is nothing to narrow.
+
+**The client and sources**
+
+- Detection lives in `server/internal/platform` (`DetectMetrics`), beside the detection of distributions and add-ons it extends.
+- The operator's Service, `prometheus-operated`, is proposed first, because the design orders it so (see *Points the owner may want to look at*).
+- A Thanos query is the last candidate, offered and never proposed first, because the design names none.
+- `metric_sources` has a `path_prefix` column, because VictoriaMetrics' `vmselect` serves the API under a path (`/select/0/prometheus`).
+- The source in effect is the saved row, else the chart's `metrics.source` for the console's own cluster, else none; a saved *none* overrides the chart, so that a SuperAdmin can turn one cluster off.
+- `cluster_id` is unique in `metric_sources`, because a cluster has one source.
+- The test's steps are not stored, only the last test's results, because the steps are run again whenever someone asks.
+- Saving a source confirms it, because whoever saves it has looked at it; `detected_stack` is set by the server alone, so that nobody can claim a stack that was not found.
+- The metadata endpoint goes through the scoper, because a metric's name and help text are as telling as its series.
+- Queries go as GET only, and a request longer than 8 KiB is refused with the reason, because `get` on `services/proxy` allows GET and a POST needs `create`.
+- Native histogram samples are not read; a query that returns them is told to ask for a quantile or a rate, which answer in plain values that the caps and the charts handle.
+- The endpoints (`/api/v1/admin/metrics/sources[/{cluster}[/confirm|/test]]`) are a SuperAdmin's, audited as `metrics.source.save`, `.remove` and `.test`, and forwarded to the leader, because the leader holds the clusters' connections and caches.
+- The limits are fixed in code (20 s a query, 1,000 series, 250,000 points, 11,000 a series, 8 in flight a cluster with a 5 s wait, a 15 s cache, 32 MiB an answer, 8 KiB a request), not options, because the simpler design wins while nobody runs 221B in production.
+- From a series to an object follows a new order (a signature's mapping; namespace and pod unless the pod is an exporter of other objects; the exporter's workload labels; the claim; the node; node exporter's `instance`; the cluster), because exporters' series carry the exporter's pod and the kubelet's volume figures carry `node`. A GPU exporter's series resolve to its own pod until a signature's mapping says otherwise.
+- A credential a metrics source names keeps its row, as for every other table that names one (the guard in `credentials`).
+
+**The chart and preset**
+
+- `metrics.enabled` is on by default and `metrics.source` empty, so that an upgrade grants nothing until someone names a Service.
+- `metrics.source` has no scheme, because the console speaks plain HTTP through the proxy and the resource name carries none.
+- No Role is made when `rbac.create` is false or `rbac.shared` is `only`, as for the chart's other roles.
+- The chart sets `METRICS_ENABLED` always and `METRICS_SOURCE_*` only with a source, so that the server knows the chart's choice in both cases.
+- `metrics.egressCIDRs` (empty) and `metrics.egressPorts` (`[443]`) open the network policy to a direct address, because it would otherwise stop one on another port or with `sherlock.egress` off.
+- `hack/check-rbac.sh --metrics <namespace>/<service>:<port>` scans every namespace, so that a grant made anywhere else is caught.
+- The preset requires `221b.subject` (a ServiceAccount, User or Group), because the Role binds whatever account the console's connection signs in as; the Role is `<server>-221b`.
+- The preset's storage class is empty (the cluster's default) and its volume 8 GiB, values the dialog will fill.
+- The preset keeps `web.enable-lifecycle`, because it acts only on POST, which the console's grant cannot send.
+- The preset scrapes every 30 s, because the chart's minute would slow every warning; it honours labels for kube-state-metrics only and gives node exporter a job of its own with the node and no namespace, because the plain chart honours any annotated pod's labels.
+- For step 8, the values are to be copied under `server/` with a test that they equal `deploy/prometheus-preset/values.yaml`, because Go's `embed` cannot reach `deploy/`.
+
+**The history of alerts**
+
+- The recorder has a loop of its own, every 30 s on the replica that reads the clusters, reading the Alerts tab's rows; `watchAlerts` and `run.go` are unchanged, because the history must be kept whether or not an alert job is on.
+- It keeps nothing in memory and goes on from the open rows, and a cluster whose objects are not all listed yet is skipped, so that a restart or a failover neither ends nor reopens an alert (kube#13).
+- A partial unique index allows one open alert per object, so that two replicas at the moment the Lease changes hands record it once.
+- A row keeps the worst severity the alert reached, so that an alert that grows more severe keeps its row.
+- A new UID is a new row, because a pod made again under the same name is another object; the Alerts tab's row gains the object's UID for it.
+- `seen_at` is the last look that found the alert, so that the gap before `ended_at` shows when the console was not looking; open rows not seen for the option's days are swept too.
+- `cluster_id` is a plain column with no foreign key, so that the history outlives a removed connection.
+- `alert_history_id` is a UUID, so that M2's firings can extend a row one to one.
+- The message is cut at 500 bytes on a character's boundary, so that a long event cannot swell the table.
+- The sweep deletes nothing when the option cannot be read, because a guess could delete what should stay.
+- The history is not in the console's backup, as the jobs' runs are not (ADR-80); `database.md` says so.
+- The answer for every cluster is `GET /api/v1/observability/alerts`, because the area spans clusters; `?asOf=` more than a minute ahead is a 400, and a console that keeps no history answers 404.
+
+**The area**
+
+- `alerts` stays a tab id, hidden from the Kubernetes bar, because Sherlock's `ui_tabs.json` is fixed.
+- The Kubernetes area opens on Nodes, its first tab now.
+- The addresses of before keep their cluster, and `#/admin/logs` opens Activity's Toolbox sessions and `…/audit` its audit log, so that every old link lands where it pointed.
+- The Alerts table has no tiles or grouping, as drawn; *Hide resolved* stays, and an alert's actions open in a modal drawer.
+- *Troubleshoot* is offered for the dock's cluster only, and elsewhere reads *Troubleshoot in <cluster>*, because the dock works on one cluster at a time.
+- The Timeline link and *As of* are not built, and are marked so, because they wait for M3 and for the history's browser part.
+- Without the history, *Ended* says *still active* or *resolved* and *Began* is the earliest event kept, because nothing else was known then.
+- Activity opens on *Everything kept*, keeps the outcome filter, and tells who did a thing by a heuristic (`actorOf`) with groups of actions (`ACTION_GROUPS`), because an audit record does not say what kind of actor wrote it.
+- The Toolbox's sessions show one cluster at a time, as before.
+- `view_details` is refused on Observability, because an object's details open over the Kubernetes area's tabs.
+- The cluster button reads *All clusters · N* or the cluster chosen, and the alert drawer is wider, so that the table and the drawer say which cluster they show.
+
+**The drawings**
+
+- The Metrics tab is second in each drawer and asks the store only when opened, so that a drawer costs the store nothing until someone looks.
+- The window is 6 hours as built in; the step is the larger of the scrape interval and a 240th of the window, and a rate's window the larger of four scrape intervals and the step, so that every rate spans enough samples.
+- A pod's charts show its total beside its summed requests and limits, taken from kube-state-metrics, because the pod's use is one figure and its requests and limits are set per container.
+- A workload draws a line for each pod up to ten, and above that the highest, the median and the lowest, so that a large workload stays readable; its pods are matched by a name pattern from the cache.
+- A node has seven charts, without loop and virtual devices and interfaces, and node exporter's series are matched by `instance` to the node's address.
+- Moments are marked only where they exist (a restart, a warning), so that a chart never shows a mark the store cannot back.
+- Counters are drawn as rates, as the design says.
+- An application's metrics are the source's series less the catalogue's, and its histograms are drawn as p50, p90 and p99.
+- Each chart carries its PromQL in a `data-query` attribute, so that the build draws the query that was checked with `promtool`.
+- The figures in the drawings are examples.
+- Early warnings are told through Watson's existing channels with an *Early warnings* tick, because decision 6 names those channels.
+- The namespaces whose constant metrics are watched are chosen per cluster and counted against a cap, as decision 15 says.
+- History offers 1 to 3,650 days, swept daily, also in All options, with a Save bar, as the other day options do.
+
+**The join**
+
+- `0.14.1` is left alone, because the owner's brief says so; its drafts (`docs/metrics.md`, `docs/metrics-review.md`) stay there, and question 2 stays open.
+- The owner's brief answered *Ask the owner* 1 and 3: push to `0.15.0` only, with no merge, pull request, release or CI run; Anomalies, Timeline and Signatures are shown, saying what they will hold.
+- Question 4 follows the design: a signature with no channel says so on its page, and nothing more.
+- `CHANGELOG.md` keeps 0.14.1's unreleased section below 0.15.0's, because 0.14.1 is still a release of its own.
+- The days of history are 1 to 3,650, as drawn and as the other day options (the history's agent had 730).
+- The two schema steps are numbered in the order they joined, `0069_alert_history.sql` then `0070_metric_sources.sql`, because both agents had taken 0069: the history's came first on the branch, so the source's became 0070.
+- The console pods' tests used the namespace `221b-github` and a throwaway kind cluster, never the preset on the owner's cluster, because the preset brings cluster-wide RBAC and a DaemonSet on every node.
+- Sherlock's deadlock found in a full run (an answer that ended while idle conversations were swept) is fixed on the branch (`247ca5fe`), because it left the dock silent until a restart.
+
+### Points the owner may want to look at
+
+- **Which Service is proposed first.** The design proposes the operator's headless `prometheus-operated` first. It serves every Prometheus of its namespace, so the stack's own Service (`<release>-kube-prometheus-stack-prometheus`) may be the better default. Rancher's monitoring is the same case.
+- **A node's "requested by pods" under scoping.** For someone who cannot see every namespace it sums only their namespaces. Decided: the line is labelled as the pods the person may see.
+- **A signature's score when firings are swept.** The score comes from `signature_firings`, which the history's days sweep, so it shrinks. To settle in M2; the lead proposes keeping the counts on the signature.
+- **One switch per notification channel.** A channel has one *On*, which today means proposed changes. M2 needs a switch per kind of event, so that a channel can carry early warnings only.
+- **The volume's figure.** It stays in the drawer's Overview, and the chart is in the Metrics tab, rather than the chart replacing the figure.
+- **The preset's chart pin.** Chart 31.0.2 was under two weeks old when pinned; the newest at least two weeks old was 29.48.0.
+- **The preset's Prometheus pin.** 3.13.5, not the newer 3.13.6.
+- **The preset changes the chart's scrape jobs**, beyond the four switches the design named: every 30 s, labels honoured for kube-state-metrics alone, node exporter in a job of its own.
 
 ## The design in one screen
 

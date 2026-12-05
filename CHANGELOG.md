@@ -32,6 +32,10 @@ What changed in each release of 221B, for people who use it and people who insta
 - **Administration › Logs moved to Observability › Activity** (MX-37), with its audit log and the Toolbox's sessions. Sherlock's *view_admin* opens `sessions` and `audit-log` there.
 - One schema step adds the table `metric_sources`, each cluster's metrics source (Phase 14). It is a new table and changes no data, so a replica of 0.14 that runs beside it during a rolling update reads and writes as before.
 
+### Fixed
+
+- Sherlock could stop answering every question until the console restarted: an answer that ended while idle conversations were being cleared left the two waiting on each other; also a race on the time a conversation was last used.
+
 ## 0.14.1 (unreleased)
 
 ### Upgrading
