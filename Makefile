@@ -192,7 +192,7 @@ E2E_ARGS ?=
 e2e-sim: build ## Run the browser end-to-end tests against a simulated cluster and a throwaway PostgreSQL in Docker (or DEV_DATABASE)
 	@$(DEV_DB_START); \
 	trap '$(DEV_DB_STOP)' EXIT INT TERM; \
-	bin/221b-sim -nodes $(SIM_NODES) -pods $(SIM_PODS) $(SIM_OIDC) $(SIM_SMTP) & sim=$$!; \
+	bin/221b-sim -nodes $(SIM_NODES) -pods $(SIM_PODS) $(SIM_OIDC) $(SIM_SMTP) -prometheus & sim=$$!; \
 	bin/221b-sim -nodes 4 -pods 40 -seed 3 -listen 127.0.0.1:7444 & sim2=$$!; \
 	trap 'kill $$sim $$sim2 2>/dev/null; $(DEV_DB_STOP)' EXIT INT TERM; \
 	for i in $$(seq 50); do curl -fs http://127.0.0.1:7443/version >/dev/null && curl -fs http://127.0.0.1:7444/version >/dev/null && break; sleep 0.2; done; \
