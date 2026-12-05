@@ -1,0 +1,158 @@
+# 221B's preset of the Prometheus community's "prometheus" chart (MX-38,
+# docs/observability.md, "Installing it where there is none"): the
+# Prometheus server, node exporter and kube-state-metrics, and nothing
+# else. It is installed as a release of its own, never as part of 221B's
+# chart, on one Watson card:
+#
+#   helm upgrade --install <release> oci://ghcr.io/prometheus-community/charts/prometheus \
+#     --version 31.0.2 --namespace <namespace> --create-namespace -f values.yaml
+#
+# Install monitoring fills in the five things it asks (the namespace and
+# the release's name are the command's; the days kept, the volume's size
+# and its storage class are below, each marked "asked") and the console's
+# own account (221b.subject). The chart's own images are used as they
+# are; a site that mirrors them points the image values at its mirror.
+# README.md says what each part asks of the cluster.
+
+server:
+  # The long-term-support line of Prometheus (3.13, supported until
+  # July 31, 2027), so that the store does not move under the console.
+  # The chart's own default follows the newest release instead.
+  image:
+    tag: v3.13.5
+    digest: sha256:aafa9d694e6a883c02db516d9f6e5b84e14195f49a2a6456a4cca815edda72b9
+  # One instance.
+  replicaCount: 1
+  statefulSet:
+    enabled: false
+  # Asked: how long data is kept, in days (15 as proposed).
+  retention: 15d
+  persistentVolume:
+    enabled: true
+    # Asked: the volume's size.
+    size: 8Gi
+    # Asked: the storage class; empty takes the cluster's default.
+    storageClass: ""
+  # A firing of a signature is seen at most one scrape interval and one
+  # polling interval after the change: about a minute at 30 seconds, a
+  # minute and a half at the chart's own 1m.
+  global:
+    scrape_interval: 30s
+    evaluation_interval: 30s
+
+# 221B raises and tells by itself: no Alertmanager, no Pushgateway.
+alertmanager:
+  enabled: false
+prometheus-pushgateway:
+  enabled: false
+kube-state-metrics:
+  enabled: true
+prometheus-node-exporter:
+  enabled: true
+
+# Who may name a namespace. 221B narrows every query to the namespaces the
+# asking person may see by the series' namespace label, and lets a series
+# with no namespace through only by its family (node exporter's to those
+# who may list nodes, kube-state-metrics' about nodes and volumes
+# likewise). The chart's own jobs honour every annotated target's labels,
+# so any pod could name any namespace, and they give node exporter's and
+# kube-state-metrics' series the namespace those two run in. So here: the
+# annotation jobs keep the namespace the target runs in; kube-state-metrics,
+# whose series carry the namespace of the object they describe, is the one
+# target whose labels are honoured, in a job of its own; node exporter has
+# a job of its own that labels each series with its node; and neither of
+# the two is labelled with the namespace it runs in, so their series about
+# nodes and volumes have none.
+scrapeConfigs:
+  kubernetes-pods:
+    honor_labels: false
+  kubernetes-pods-slow:
+    honor_labels: false
+  kubernetes-services:
+    honor_labels: false
+  kubernetes-service-endpoints-slow:
+    honor_labels: false
+  prometheus-pushgateway:
+    enabled: false
+  kubernetes-service-endpoints:
+    honor_labels: false
+    pre_relabel_configs: |
+      - source_labels: [__meta_kubernetes_namespace, __meta_kubernetes_service_label_app_kubernetes_io_instance, __meta_kubernetes_service_label_app_kubernetes_io_name]
+        regex: '{{ include "prometheus.namespace" . }};{{ .Release.Name }};(kube-state-metrics|prometheus-node-exporter)'
+        action: drop
+  kube-state-metrics:
+    honor_labels: true
+    kubernetes_sd_configs:
+      - role: endpointslice
+    pre_relabel_configs: |
+      - source_labels: [__meta_kubernetes_namespace, __meta_kubernetes_service_label_app_kubernetes_io_instance, __meta_kubernetes_service_label_app_kubernetes_io_name, __meta_kubernetes_endpointslice_port_name]
+        regex: '{{ include "prometheus.namespace" . }};{{ .Release.Name }};kube-state-metrics;http'
+        action: keep
+  node-exporter:
+    kubernetes_sd_configs:
+      - role: endpointslice
+    pre_relabel_configs: |
+      - source_labels: [__meta_kubernetes_namespace, __meta_kubernetes_service_label_app_kubernetes_io_instance, __meta_kubernetes_service_label_app_kubernetes_io_name, __meta_kubernetes_endpointslice_port_name]
+        regex: '{{ include "prometheus.namespace" . }};{{ .Release.Name }};prometheus-node-exporter;metrics'
+        action: keep
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_node_name]
+        target_label: node
+
+# 221B's own key, which the chart does not read: the account the console
+# reaches the server with. In the console's own cluster that is its
+# ServiceAccount; in a connected cluster, whoever its connection signs in
+# as (a ServiceAccount, a User or a Group).
+"221b":
+  subject:
+    kind: ServiceAccount
+    name: ""
+    namespace: ""
+
+# The one permission the console needs (MX-02): get on services/proxy for
+# the server's Service and nothing else, in the same release, so that
+# installing and removing it is one card. The resource name is the Service
+# and its port, exactly as the console writes it in the request's path
+# (/api/v1/namespaces/<namespace>/services/<service>:<port>/proxy/...):
+# the API server checks the name as written, and a request in any other
+# form ("<service>", "http:<service>:<port>", the port's name) is
+# Forbidden. get allows reads only; the console asks with GET.
+extraManifests:
+  - |
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: {{ include "prometheus.server.fullname" . }}-221b
+      namespace: {{ include "prometheus.namespace" . }}
+      labels:
+        app.kubernetes.io/part-of: 221b
+    rules:
+      - apiGroups: [""]
+        resources: ["services/proxy"]
+        resourceNames: ["{{ include "prometheus.server.fullname" . }}:{{ .Values.server.service.servicePort }}"]
+        verbs: ["get"]
+  - |
+    {{- $s := (index .Values "221b").subject }}
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: {{ include "prometheus.server.fullname" . }}-221b
+      namespace: {{ include "prometheus.namespace" . }}
+      labels:
+        app.kubernetes.io/part-of: 221b
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: {{ include "prometheus.server.fullname" . }}-221b
+    subjects:
+      {{- if eq $s.kind "ServiceAccount" }}
+      - kind: ServiceAccount
+        name: {{ required "221b.subject.name: the console's ServiceAccount" $s.name | quote }}
+        namespace: {{ required "221b.subject.namespace: the console's namespace" $s.namespace | quote }}
+      {{- else if or (eq $s.kind "User") (eq $s.kind "Group") }}
+      - kind: {{ $s.kind }}
+        apiGroup: rbac.authorization.k8s.io
+        name: {{ required "221b.subject.name: the account the console's connection signs in as" $s.name | quote }}
+      {{- else }}
+      {{- fail "221b.subject.kind must be ServiceAccount, User or Group" }}
+      {{- end }}
