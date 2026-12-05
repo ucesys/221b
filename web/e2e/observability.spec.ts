@@ -15,10 +15,28 @@ async function open(page: Page, hash: string) {
 const areas = (page: Page) => page.getByTestId('area').locator('button')
 const tabs = (page: Page) => page.getByTestId('observability-nav').locator('[data-observability-tab]')
 
+const SAME = { 'Sec-Fetch-Site': 'same-origin' }
+
 test('the top bar reads Kubernetes, Automation, Observability, AIOps, and the area opens with no AI provider (MX-33)', async ({ page }) => {
+  // No AI provider is on here: earlier specs leave Sherlock on, so this one
+  // turns it off on every cluster, and puts back what it found.
+  const before = (await (await page.request.get('/api/v1/sherlock/config')).json()) as { settings: Record<string, unknown> }
+  const off = await page.request.put('/api/v1/sherlock/config', { data: { ...before.settings, clusters: {} }, headers: SAME })
+  expect(off.status(), await off.text()).toBe(200)
+  try {
+    await withNoProvider(page)
+  } finally {
+    const back = await page.request.put('/api/v1/sherlock/config', { data: before.settings, headers: SAME })
+    expect(back.status(), await back.text()).toBe(200)
+  }
+})
+
+async function withNoProvider(page: Page) {
+  // The assistants' stream starts with their status: once it has answered, the dock has decided.
+  const stream = page.waitForResponse((r) => new URL(r.url()).pathname.endsWith('/assistants/events'))
   await open(page, '#/nodes')
-  // No AI provider is on here: Sherlock is off, as the suite leaves it.
-  const sherlock = (await (await page.request.get('/api/v1/sherlock')).json()) as { enabled?: boolean }
+  await stream
+  const sherlock = (await (await page.request.get('/api/v1/clusters/local/sherlock')).json()) as { enabled?: boolean }
   expect(sherlock.enabled ?? false).toBe(false)
   await expect(areas(page)).toHaveText(['Kubernetes', 'Automation', 'Observability', 'AIOps'])
   await page.getByTestId('area-observability').click()
@@ -43,7 +61,7 @@ test('the top bar reads Kubernetes, Automation, Observability, AIOps, and the ar
     await expect(tab.getByRole('row')).toHaveCount(0)
   }
   await expect(page).toHaveTitle('Signatures · Observability · 221B')
-})
+}
 
 test('a Viewer sees four tabs, and in Alerts what they may see elsewhere; Activity is refused (MX-33, MX-37)', async ({ browser }) => {
   const page = await signInAs(browser, E2E_VIEWER)

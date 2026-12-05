@@ -269,6 +269,8 @@ for (const width of WIDTHS) {
       const go = await hold(page, /\/api\/issues\/v1\/(known|reports)(\?|$)/)
       await page.goto('/report')
       await expect(page.getByText('Known problems right now')).toBeVisible()
+      // The cluster question comes with the person (not held here): once it shows, the page is all there but the held lists.
+      await expect(page.getByTestId('report-cluster')).toBeVisible()
       const early = await page.locator('main').innerText()
       expect(early).not.toMatch(/None just now|Nothing yet|Loading/)
       await expect(message(page)).toHaveText('Loading data…', { timeout: 5_000 })

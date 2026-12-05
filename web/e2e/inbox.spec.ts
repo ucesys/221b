@@ -370,9 +370,13 @@ test('Sherlock is in the dock over Cases and is told the page and the item open;
   const input = page.getByTestId('sherlock-input')
   await expect(input).toBeVisible({ timeout: 15_000 })
   await cluster.resetClaude()
-  await input.fill('What does this change do?')
+  // Earlier specs, or an earlier try, may have left answers in this
+  // conversation, finished: wait for the answer to this question.
+  const question = `What does this change do? (${Date.now()})`
+  await input.fill(question)
   await input.press('Enter')
-  await expect(page.getByTestId('sherlock-answer').last()).toHaveAttribute('data-status', /done|stopped|failed/, { timeout: 30_000 })
+  const answer = page.getByTestId('sherlock-dock').locator(`[data-testid=sherlock-question]:has-text("${question}") + [data-testid=sherlock-answer]`)
+  await expect(answer).toHaveAttribute('data-status', /done|stopped|failed/, { timeout: 30_000 })
   const sent = (await cluster.claudeRequests()).join('\n')
   // The Cases skill (AIOps), and the view: the Inbox, with the change open.
   expect(sent).toContain('AIOps. The person is asking from AIOps')
