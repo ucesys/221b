@@ -337,6 +337,12 @@ Wave 2 of M1 was built by four agents side by side on December 5, 2026, from `0.
 - The browser test of Anomalies narrows the dev account to one namespace itself, and has room for its waits on Lestrade's looks.
 - Lestrade's replays of the scenarios on the simulated clock run the firing test and the outcomes as the console wires them, in place of the design's query that stood in before the parts met; switch-failure's replay also checks its one case and one diagnosis (MX-23).
 
+**The README's screenshots (step 13)**
+- Seventeen pages of the area, its drawers and Administration › Observability are taken from the simulator (`docs/screenshots/obs-*.png`) and replace the renders in the design document's Design section, as Storage's did; the drawings stay as the record of what was reviewed. The Timeline (M3) and the Metrics tab's states, ten on one page, are still shown by their drawings.
+- The spec that takes them is kept out of the branch: a push that touches `web/screenshots/` starts the Screenshots workflow, and this phase runs no CI. It is committed when a release lets CI run; until then `make screenshots` takes the README's other screenshots as before.
+- `make screenshots` starts the simulator with its Prometheus and the second simulator, as `make e2e-sim` does, and takes `SHOTS=` to name the shots to take.
+- The shots run the scenarios of the two examples. Anomalies shows the two early warnings only: the leak and the ceiling, whose scenarios run too, are M3's, as are the profiles of constant metrics that the namespaces chosen under Early warnings wait for.
+
 ### Points the owner may want to look at
 
 - **Which Service is proposed first.** The design proposes the operator's headless `prometheus-operated` first. It serves every Prometheus of its namespace, so the stack's own Service (`<release>-kube-prometheus-stack-prometheus`) may be the better default. Rancher's monitoring is the same case.

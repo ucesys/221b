@@ -206,16 +206,21 @@ e2e-sim: build ## Run the browser end-to-end tests against a simulated cluster a
 	  head -c $$n bin/e2e-server.log > bin/e2e-server.log.tmp && mv bin/e2e-server.log.tmp bin/e2e-server.log; \
 	  echo "The console's goroutines when the tests ended are in bin/e2e-goroutines.log."; exit $$st; }
 
+# The simulator serves a Prometheus, so that the Observability pages have
+# series to show, and a second simulator with none stands in for a cluster
+# where monitoring is to be installed, as for e2e-sim. SHOTS names the
+# shots to take (Playwright's arguments), all of them when empty.
 screenshots: build ## Take the README's screenshots (docs/screenshots) against a simulated cluster
 	@$(DEV_DB_START); \
 	trap '$(DEV_DB_STOP)' EXIT INT TERM; \
-	bin/221b-sim -nodes $(SIM_NODES) -pods $(SIM_PODS) $(SIM_OIDC) & sim=$$!; \
-	trap 'kill $$sim 2>/dev/null; $(DEV_DB_STOP)' EXIT INT TERM; \
-	for i in $$(seq 50); do curl -fs http://127.0.0.1:7443/version >/dev/null && break; sleep 0.2; done; \
+	bin/221b-sim -nodes $(SIM_NODES) -pods $(SIM_PODS) $(SIM_OIDC) -prometheus & sim=$$!; \
+	bin/221b-sim -nodes 4 -pods 40 -seed 3 -listen 127.0.0.1:7444 & sim2=$$!; \
+	trap 'kill $$sim $$sim2 2>/dev/null; $(DEV_DB_STOP)' EXIT INT TERM; \
+	for i in $$(seq 50); do curl -fs http://127.0.0.1:7443/version >/dev/null && curl -fs http://127.0.0.1:7444/version >/dev/null && break; sleep 0.2; done; \
 	bin/221b -api-server http://127.0.0.1:7443 -cluster-name simulated $(SIM_STORE) $(DEV_DB_FLAGS) $(SIM_SHERLOCK) $(SIM_WATSON) -log-format text $(SIM_AUTH) > bin/shots-audit.log 2> bin/shots-server.log & srv=$$!; \
-	trap 'kill $$sim $$srv 2>/dev/null; $(DEV_DB_STOP)' EXIT INT TERM; \
+	trap 'kill $$sim $$sim2 $$srv 2>/dev/null; $(DEV_DB_STOP)' EXIT INT TERM; \
 	for i in $$(seq 600); do curl -fs http://127.0.0.1:8080/readyz >/dev/null && break; sleep 0.2; done; \
-	cd web && E2E_MODE=sim E2E_SIM_URL=http://127.0.0.1:7443 npx playwright test -c screenshots/playwright.config.ts
+	cd web && E2E_MODE=sim E2E_SIM_URL=http://127.0.0.1:7443 E2E_OTHER_SIM_URL=http://127.0.0.1:7444 npx playwright test -c screenshots/playwright.config.ts $(SHOTS)
 
 sherlock-eval: ## Ask Sherlock about the simulator's sample problems (P5-06); with ANTHROPIC_API_KEY, through the Claude API
 	hack/sherlock-eval.sh

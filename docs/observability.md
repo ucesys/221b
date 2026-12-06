@@ -901,32 +901,37 @@ Each with the phase it belongs to and how it is proved. Where a requirement span
 
 ## Design
 
-Nineteen screens: each page's HTML in `docs/design/observability/`, with one stylesheet in 221B's tokens, and its render at the size it was drawn. The first twelve were drawn on the canvas "221B Observability design" and are kept here as they were when the owner asked for the hand-over. The other seven were drawn in M1 in the same manner, before what they show is built: the Metrics section of the pod, workload, node and volume drawers, its states, and Administration › Observability's pages for early warnings and history. They are not on the canvas yet. The data in them is made up, around the two examples of this document.
+The pages at 1440 px in the light theme, from the simulator and its simulated Prometheus (`make screenshots`), with the scenarios of this document's two examples running: the fabric drop on one executor and on fourteen, and the engine's fifteen days of history for the backtest. The nineteen drawn screens are kept as the record of what was reviewed: each page's HTML in `docs/design/observability/`, with one stylesheet in 221B's tokens, and its render at the size it was drawn. The first twelve were drawn on the canvas "221B Observability design" and are kept as they were when the owner asked for the hand-over; the other seven were drawn in M1, before what they show was built, and are not on the canvas. The data in the drawings is made up, around the two examples of this document.
 
 | | |
 |---|---|
-| ![Anomalies](design/observability/Anomalies.png) | ![An early warning](design/observability/EarlyWarning.png) |
-| **Anomalies** (MX-25): one table for every object. An early warning, a trend, a confirmed anomaly, unconfirmed ones, and a firing recorded during a planned restart. No summary tiles | **An early warning**, opened from Anomalies (MX-22): the sentence, the chart with the drop, the outcome watched, the score, who was told, what to check first |
-| ![Alerts, as of a past moment](design/observability/Alerts.png) | ![Timeline](design/observability/Timeline.png) |
-| **Alerts** (MX-34, MX-35): Kubernetes' own alerts across clusters, set to a past moment with *As of* | **Timeline** (MX-16): one workload's day, the chart with the rollout and the warnings marked, and the ordered list |
-| ![Signatures](design/observability/Signatures.png) | ![One signature](design/observability/Signature.png) |
-| **Signatures** (MX-17 to MX-20): each rule with the metric it watches, its state, and how often it has been right | **One signature**: what it watches and means, the four states, the backtest, the score, its firings |
-| ![Activity](design/observability/Activity.png) | ![Administration › Observability](design/observability/AdminObservability.png) |
-| **Activity** (MX-37): the audit log and the Toolbox's sessions, moved from Administration › Logs | **Administration › Observability** (MX-36): every cluster's metrics source |
-| ![Editing a source](design/observability/SourceDialog.png) | ![Install monitoring](design/observability/InstallMonitoring.png) |
-| **Editing a source** (MX-02, MX-03): where to read from, the test in steps, and the manifest to apply when the permission is missing, by hand or through Watson | **Install monitoring** (MX-38): what is installed and what is left off, the five things asked, the chart, and the values in full |
-| ![The approval card](design/observability/InstallCard.png) | ![Getting started](design/observability/GettingStarted.png) |
-| **The approval card** Watson shows for it (MX-38): one command, what it creates, the dry run | **Getting started** on the first day (MX-39): ten steps, Metrics the third and the next |
-| ![A pod's metrics](design/observability/PodMetrics.png) | ![A workload's metrics](design/observability/WorkloadMetrics.png) |
-| **A pod's metrics** (MX-09): the drawer's Metrics tab, second, with its window; vCPU and memory against requests and limits, restarts, throttling, the signature's metric with its early warning marked, and the application's own metrics, listed and charted when asked | **A workload's metrics** (MX-09): the same charts for a StatefulSet, a line for each pod up to ten and the spread beyond, and its application metrics |
-| ![A node's metrics](design/observability/NodeMetrics.png) | ![A volume's metrics](design/observability/VolumeMetrics.png) |
-| **A node's metrics** (MX-09): vCPU, memory, disk space, disk I/O, network, network errors and drops, pressure | **A volume claim's metrics** (MX-09): space and inodes used over time, beside the figure now |
-| ![The Metrics tab's states](design/observability/MetricsStates.png) | ![Administration › Observability › Early warnings](design/observability/AdminEarlyWarnings.png) |
-| **The Metrics tab's states**: no source, metrics off in the chart, a source that cannot be reached, series the person may not see, nothing for this object, waiting, a query that matched nothing, failed, timed out or was cut, a window before the store's reach | **Early warnings** in Administration › Observability (MX-36): Lestrade's state, the channels told and what a message says, what happens with no channel, and each cluster's watched namespaces against the cap |
-| ![Administration › Observability › History](design/observability/AdminHistory.png) | |
-| **History** in Administration › Observability (MX-35, MX-36): the days alerts and firings are kept (90 as built in, 1 to 3,650), what lowering it deletes, how far back *As of* and the charts reach on each cluster | |
+| ![Anomalies](screenshots/obs-anomalies.png) | ![An early warning](screenshots/obs-early-warning.png) |
+| **Anomalies** (MX-25): the two early warnings Lestrade raised from the live signature `analytics.fabric-drop`, one for executor-3 and one for the fourteen executors behind a failing switch, each waiting for its outcome, with its case | **An early warning**, opened from Anomalies (MX-22, MX-23): the sentence, the chart of the first object from 20 minutes before it fired, what is known, the score, raised by Lestrade with no AI, told to nobody since no channel is on, its case, what to check first |
+| ![Alerts, as of a past moment](screenshots/obs-alerts-asof.png) | ![Signatures](screenshots/obs-signatures.png) |
+| **Alerts** (MX-34, MX-35), Nodes only, set to a past moment with *As of*: the banner, and a cordon that was active then and has ended since | **Signatures** (MX-17 to MX-20): the two written for the examples and the built-in `target.not-scraped`, each with the metric it watches, its state, its score and its estimate |
+| ![One signature](screenshots/obs-signature.png) | ![Activity](screenshots/obs-activity.png) |
+| **One signature** (MX-18, MX-19): `engine.fabric-drop`, made live through Test and Pilot after its backtest on fifteen days: 6 firings, 1 during a change, 4 of 5 followed, 11 minutes' warning | **Activity** (MX-37): the audit log, moved from Administration › Logs: the signatures saved and moved, the backtest, the source's test and Lestrade's warnings and cases |
+| ![Administration › Observability](screenshots/obs-admin.png) | ![Editing a source](screenshots/obs-source-dialog.png) |
+| **Administration › Observability** (MX-36, MX-03): every cluster's metrics source, one ready and one with none, which is offered *Install monitoring*, and the monitors trusted to name their own namespace | **Editing a source** (MX-02, MX-03): what was found, where to read from, and the test in five steps |
+| ![Install monitoring](screenshots/obs-install.png) | ![The approval card](screenshots/obs-install-card.png) |
+| **Install monitoring** (MX-38): what is installed and what is left off, the five things asked, the chart, the permission, Pod Security and the values in full | **The approval card** Watson shows for it (MX-38): one command, what it creates, the server dry run |
+| ![Getting started](screenshots/obs-getting-started.png) | ![A pod's metrics](screenshots/obs-pod-metrics.png) |
+| **Getting started** (MX-39): ten steps, Metrics the third, done once the source passes its test | **A pod's metrics** (MX-09): the drawer's Metrics tab, second, with its window; vCPU and memory against requests and limits, restarts, throttling that matched nothing and says why, and the application's own metrics |
+| ![A workload's metrics](screenshots/obs-workload-metrics.png) | ![A node's metrics](screenshots/obs-node-metrics.png) |
+| **A workload's metrics** (MX-09): a Deployment of thirteen pods, drawn as the highest, the median and the lowest at each moment | **A node's metrics** (MX-09): vCPU, memory and disk space against what pods request, network, and the disk and error counters this node exporter does not publish |
+| ![A volume's metrics](screenshots/obs-volume-metrics.png) | ![Administration › Observability › Early warnings](screenshots/obs-admin-early-warnings.png) |
+| **A volume claim's metrics** (MX-09): space used against the size, and inodes, which the kubelet does not report here | **Early warnings** in Administration › Observability (MX-36): Lestrade's state, the channels told and what a message says, what happens with no channel, and the namespaces whose constant metrics are watched |
+| ![Administration › Observability › History](screenshots/obs-admin-history.png) | |
+| **History** in Administration › Observability (MX-35, MX-36): the days alerts and firings are kept, what lowering it deletes, how far back *As of* and the charts reach, and the rows kept now | |
 
-The top bar of every screen above carries the link to Getting started (MX-40): the checklist icon and the count, left of Live.
+Two pages are still shown by their drawings: the Timeline, which waits for M3, and the Metrics tab's states, ten states drawn on one page.
+
+| | |
+|---|---|
+| ![Timeline](design/observability/Timeline.png) | ![The Metrics tab's states](design/observability/MetricsStates.png) |
+| **Timeline** (MX-16), drawn: one workload's day, the chart with the rollout and the warnings marked, and the ordered list | **The Metrics tab's states**, drawn: no source, metrics off in the chart, a source that cannot be reached, series the person may not see, nothing for this object, waiting, a query that matched nothing, failed, timed out or was cut, a window before the store's reach |
+
+The top bar of every page above carries the link to Getting started (MX-40): the checklist icon and the count, left of Live.
 
 ## References
 
