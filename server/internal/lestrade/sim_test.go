@@ -2,7 +2,6 @@ package lestrade
 
 import (
 	"context"
-	"fmt"
 	"net/http/httptest"
 	"strings"
 	"sync"
@@ -10,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ucesys/221b/server/internal/firetest"
+	"github.com/ucesys/221b/server/internal/jobs"
 	"github.com/ucesys/221b/server/internal/metrics"
 	"github.com/ucesys/221b/server/internal/promscope"
 	"github.com/ucesys/221b/server/internal/signatures"
@@ -18,12 +18,11 @@ import (
 
 // --- The scenarios replayed on the simulated Prometheus's clock ---
 //
-// Part B's firing test and outcomes are not in this part's tree: these
-// tests stand in for them with the design's own query (the invariant
-// break's two arms, "How a series is watched") and a restart read from
-// kube-state-metrics, both asked of the simulated store through the
-// metrics client as the console itself. The join replaces them with
-// firetest.Evaluate and B's Outcomes.
+// The watch runs here as the console wires it (cmd/221b/lestrade.go): part
+// B's firing test (firetest.Evaluate) and the outcomes one store shows
+// (firetest.StoreOutcomes), asked of the simulated store through the
+// metrics client bound as the console itself (firetest.Bind). Only the
+// case opener and the diagnosis are the tests' own.
 
 // simClock is the simulated clock.
 type simClock struct {
@@ -34,85 +33,10 @@ type simClock struct {
 func (c *simClock) now() time.Time  { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
 func (c *simClock) set(t time.Time) { c.mu.Lock(); c.t = t; c.mu.Unlock() }
 
-// bound is a metrics client bound to a scoper: firetest.Querier, as part
-// B's Bind gives it.
-type bound struct {
-	c *metrics.Client
-	s metrics.Scoper
-}
-
-func (b bound) Query(ctx context.Context, q string, at time.Time) (metrics.Result, error) {
-	return b.c.Query(ctx, b.s, q, at)
-}
-
-func (b bound) QueryRange(ctx context.Context, q string, r metrics.Range) (metrics.Result, error) {
-	return b.c.QueryRange(ctx, b.s, q, r)
-}
-
-func promDur(d time.Duration) string { return fmt.Sprintf("%ds", int(d/time.Second)) }
-
-// designEvaluate is the invariant break as the design writes it: a counter
-// that went up within the window, or a series that was not there a window
-// ago and now is, above zero; each hit's object from kube_pod_info.
-func designEvaluate(ctx context.Context, q firetest.Querier, spec firetest.Spec, at time.Time, scrape time.Duration) (firetest.Verdict, error) {
-	w := promDur(max(4*scrape, 2*time.Minute))
-	m := spec.Metric
-	count, err := q.Query(ctx, "count("+m+")", at)
-	if err != nil {
-		return firetest.Verdict{}, err
-	}
-	if len(count.Series) == 0 {
-		return firetest.Verdict{State: firetest.VerdictNoData, NoData: firetest.NoSeries, Reason: "not evaluated on this cluster: no series of " + m}, nil
-	}
-	res, err := q.Query(ctx, fmt.Sprintf("(increase(%s[%s]) > 0) or (%s > 0 unless %s offset %s)", m, w, m, m, w), at)
-	if err != nil {
-		return firetest.Verdict{}, err
-	}
-	if len(res.Series) == 0 {
-		return firetest.Verdict{State: firetest.VerdictFine}, nil
-	}
-	info, err := q.Query(ctx, "kube_pod_info", at)
-	if err != nil {
-		return firetest.Verdict{}, err
-	}
-	pods := map[string]map[string]string{}
-	for _, s := range info.Series {
-		pods[s.Labels["namespace"]+"/"+s.Labels["pod"]] = s.Labels
-	}
-	v := firetest.Verdict{State: firetest.VerdictFired}
-	for _, s := range res.Series {
-		ns, pod := s.Labels["namespace"], s.Labels["pod"]
-		o := firetest.Object{Kind: "Pod", Namespace: ns, Name: pod}
-		if p, ok := pods[ns+"/"+pod]; ok {
-			o.Node, o.WorkloadKind, o.WorkloadName = p["node"], p["created_by_kind"], p["created_by_name"]
-		}
-		val := 0.0
-		if len(s.Points) > 0 {
-			val = s.Points[len(s.Points)-1].V
-		}
-		v.Hits = append(v.Hits, firetest.Hit{Object: o, Labels: s.Labels, Value: val, At: at})
-	}
-	return v, nil
-}
-
-// restarts sees a restart in kube-state-metrics' count of them.
-type restarts struct{ q firetest.Querier }
-
-func (r restarts) Seen(ctx context.Context, _ string, obj firetest.Object, specs []firetest.OutcomeSpec, from, to time.Time) (firetest.Seen, bool, error) {
-	if to.Sub(from) < time.Minute {
-		return firetest.Seen{}, false, nil
-	}
-	res, err := r.q.Query(ctx, fmt.Sprintf(`increase(kube_pod_container_status_restarts_total{namespace=%q, pod=%q}[%s]) > 0`, obj.Namespace, obj.Name, promDur(to.Sub(from))), to)
-	if err != nil || len(res.Series) == 0 {
-		return firetest.Seen{}, false, err
-	}
-	return firetest.Seen{Kind: firetest.OutcomeRestarted, At: to, Detail: "restarted"}, true, nil
-}
-
 // replay runs a scenario with its zero at t0 and a watch over it, looking
 // every 30 s at moments 20 s past the scrapes, from a minute before the
 // zero to a moment after it.
-func replay(t *testing.T, scenario string, until time.Duration) (*Memory, *fakeNotifier) {
+func replay(t *testing.T, scenario string, until time.Duration) (*Memory, *fakeNotifier, *fakeCases, *[]jobs.Event) {
 	t.Helper()
 	clock := &simClock{t: t0.Add(-time.Minute)}
 	p, err := promsim.New(promsim.Options{Now: clock.now})
@@ -132,11 +56,16 @@ func replay(t *testing.T, scenario string, until time.Duration) (*Memory, *fakeN
 	if err != nil {
 		t.Fatal(err)
 	}
-	q := bound{c: metrics.NewClient(tr, metrics.Limits{}, nil, nil, clock.now), s: sc}
+	q := firetest.Bind(metrics.NewClient(tr, metrics.Limits{}, nil, nil, clock.now), sc)
+	outcomes := firetest.StoreOutcomes(q, 30*time.Second)
+	outcomes.Now = clock.now
 	m := NewMemory()
 	m.Watch(fabSig, fabVers)
 	n := &fakeNotifier{}
-	w := New(Options{Store: m, Watchlist: m, Repo: m, Evaluate: designEvaluate, Outcomes: restarts{q}, Notifier: n,
+	cases := &fakeCases{}
+	var diag []jobs.Event
+	w := New(Options{Store: m, Watchlist: m, Repo: m, Evaluate: firetest.Evaluate, Outcomes: outcomes, Notifier: n,
+		Cases: cases, Diagnose: func(ev jobs.Event) int { diag = append(diag, ev); return 1 },
 		Clusters: func() []Cluster { return []Cluster{{ID: "c1", Name: "lakehouse-prod"}} },
 		Querier: func(context.Context, string) (firetest.Querier, time.Duration, error) {
 			return q, 30 * time.Second, nil
@@ -146,7 +75,7 @@ func replay(t *testing.T, scenario string, until time.Duration) (*Memory, *fakeN
 		clock.set(at)
 		w.Look(context.Background())
 	}
-	return m, n
+	return m, n, cases, &diag
 }
 
 // fabric-drop: executor-3's drop is raised within one scrape interval and
@@ -155,7 +84,7 @@ func replay(t *testing.T, scenario string, until time.Duration) (*Memory, *fakeN
 // the warning at the next look and is counted as followed (MX-22,
 // MX-20).
 func TestFabricDropOnTheSimulatedClock(t *testing.T) {
-	m, n := replay(t, "fabric-drop", 14*time.Minute)
+	m, n, _, _ := replay(t, "fabric-drop", 14*time.Minute)
 	f := m.Firings()
 	if len(f) != 1 {
 		t.Fatalf("firings: %+v", f)
@@ -179,9 +108,10 @@ func TestFabricDropOnTheSimulatedClock(t *testing.T) {
 }
 
 // switch-failure: fourteen of forty executors drop at once, eleven of them
-// on w-07 and w-08: one warning that lists them, one message (MX-23).
+// on w-07 and w-08: one warning that lists them, one case, one message
+// and one diagnosis (MX-23).
 func TestSwitchFailureOnTheSimulatedClock(t *testing.T) {
-	m, n := replay(t, "switch-failure", 3*time.Minute)
+	m, n, cases, diag := replay(t, "switch-failure", 3*time.Minute)
 	f := m.Firings()
 	if len(f) != 14 {
 		t.Fatalf("firings: %d", len(f))
@@ -195,5 +125,11 @@ func TestSwitchFailureOnTheSimulatedClock(t *testing.T) {
 	}
 	if msgs := n.messages(); len(msgs) != 1 || len(msgs[0].Objects) != 14 {
 		t.Fatalf("messages: %d", len(msgs))
+	}
+	if len(cases.in) != 1 || len(cases.in[0].Objects) != 14 {
+		t.Fatalf("cases: %+v", cases.in)
+	}
+	if len(*diag) != 1 || (*diag)[0].Key != cases.in[0].Key {
+		t.Fatalf("diagnoses: %+v", *diag)
 	}
 }
