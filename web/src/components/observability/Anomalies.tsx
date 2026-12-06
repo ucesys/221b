@@ -67,7 +67,7 @@ export const ANOMALY_COLUMNS: ColumnDef<AnomalyItem>[] = [
   {
     id: 'type',
     label: 'Type',
-    width: 'minmax(150px, auto)',
+    width: '150px',
     min: 150,
     sortValue: (it) => (it.a.needsAttention ? 0 : 1) + ':' + typeLabel(it.a).label,
     cell: (it) => {
@@ -140,7 +140,7 @@ export const ANOMALY_COLUMNS: ColumnDef<AnomalyItem>[] = [
   {
     id: 'cluster',
     label: 'Cluster',
-    width: 'minmax(110px, auto)',
+    width: 'minmax(110px, 1fr)',
     min: 110,
     sortValue: (it) => it.clusterName,
     cell: (it) => <span data-testid="anomaly-cluster">{it.clusterName}</span>,
@@ -150,7 +150,7 @@ export const ANOMALY_COLUMNS: ColumnDef<AnomalyItem>[] = [
     id: 'since',
     label: 'Since',
     hint: 'How long ago its first firing was',
-    width: 'minmax(80px, auto)',
+    width: '80px',
     min: 80,
     defaultDir: 'desc',
     // The newest first, as ascending ages are.
@@ -191,7 +191,7 @@ export const ANOMALY_COLUMNS: ColumnDef<AnomalyItem>[] = [
   {
     id: 'case',
     label: 'Case',
-    width: 'minmax(70px, auto)',
+    width: '70px',
     min: 70,
     sortValue: (it) => it.a.case?.number ?? 0,
     cell: (it) =>

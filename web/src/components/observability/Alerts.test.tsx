@@ -10,6 +10,7 @@ import { setRouteForTests, useRoute } from '../../lib/router'
 import { download } from '../../lib/xlsx'
 import { fmtTs } from '../../lib/format'
 import { acknowledge } from '../../api/acks'
+import { ALERT_COLUMNS } from '../AlertsTab'
 import { AlertsTab, alertTag, beganOf, momentText } from '../AlertsTab'
 
 vi.mock('../../api/acks', async (original) => ({ ...(await original<typeof import('../../api/acks')>()), acknowledge: vi.fn(() => Promise.resolve()) }))
@@ -438,5 +439,13 @@ describe('Observability › Alerts while Kubernetes cannot be asked what may be 
     const api = rows().find((r) => r.textContent?.includes('api-1'))!
     expect(within(api).getByTestId('alert-began').textContent).toBe(fmtTs('2026-12-01T13:31:00Z'))
     expect(within(api).getByTestId('alert-lasted').textContent).toBe('29m')
+  })
+})
+
+describe('the columns of the table', () => {
+  // Each row is a grid of its own, so a column sized by its content is as
+  // wide as that row's cell: an ended alert's time put its row out of line.
+  it('size none by its content', () => {
+    expect(ALERT_COLUMNS.filter((c) => /auto|content/.test(c.width)).map((c) => c.id)).toEqual([])
   })
 })

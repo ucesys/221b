@@ -103,6 +103,22 @@ describe('the values of a chart', () => {
 })
 
 describe('MetricsTab', () => {
+  it('steps a count by whole numbers, so that 0 to 1 does not read 0, 0, 0, 1, 1, 1', async () => {
+    answers = [
+      view({
+        charts: [chart({ key: 'drops', title: 'Drops', unit: 'count', series: [{ line: 'drops', role: 'use', name: 'drops', points: pts(0, 0, 1) }] })],
+      }),
+    ]
+    show(<MetricsTab kind="pod" namespace="analytics" name="engine-executor-3" />)
+    await waitFor(() => expect(drawn.length).toBeGreaterThan(0))
+    const steps = drawn
+      .map((o) => (o as { yAxis?: { minInterval?: number } }).yAxis)
+      .filter(Boolean)
+      .map((y) => y!.minInterval)
+    expect(steps.length).toBeGreaterThan(0)
+    expect(steps.every((s) => s === 1)).toBe(true)
+  })
+
   it('asks the server once when opened, for the window, and draws each chart with the values behind it', async () => {
     answers = [
       view({

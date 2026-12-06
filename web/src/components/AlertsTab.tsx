@@ -379,12 +379,16 @@ function objectPeek(r: AlertRow): { tab: Tab; peek: Peek } {
   return { tab: 'storage', peek: { kind: 'claim', namespace: r.namespace ?? '', name: r.name } }
 }
 
-/** The columns of the drawn table: Alert, What it said, Object, Cluster, Began, Ended, Lasted, Case. */
+/**
+ * The columns of the drawn table: Alert, What it said, Object, Cluster, Began, Ended, Lasted, Case.
+ * Each row is a grid of its own, so no width is sized by its content (auto),
+ * which would differ from row to row: a time is 170px wide.
+ */
 export const ALERT_COLUMNS: ColumnDef<AlertItem>[] = [
   {
     id: 'alert',
     label: 'Alert',
-    width: 'minmax(130px, auto)',
+    width: '130px',
     min: 130,
     sortValue: (it) => (isActive(it.r) ? 0 : 2) + (it.r.ack ? 1 : 0) + ':' + alertTag(it.r).label,
     cell: (it) => {
@@ -440,7 +444,7 @@ export const ALERT_COLUMNS: ColumnDef<AlertItem>[] = [
   {
     id: 'cluster',
     label: 'Cluster',
-    width: 'minmax(110px, auto)',
+    width: 'minmax(110px, 1fr)',
     min: 110,
     sortValue: (it) => it.clusterName,
     cell: (it) => <span data-testid="alert-cluster">{it.clusterName}</span>,
@@ -450,8 +454,8 @@ export const ALERT_COLUMNS: ColumnDef<AlertItem>[] = [
     id: 'began',
     label: 'Began',
     hint: 'When the history of alerts saw it begin; before it had, the earliest of its events the cluster still keeps',
-    width: 'minmax(120px, auto)',
-    min: 120,
+    width: '170px',
+    min: 170,
     defaultDir: 'desc',
     sortValue: (it) => beganAt(it) ?? '',
     cell: (it) => (
@@ -464,8 +468,8 @@ export const ALERT_COLUMNS: ColumnDef<AlertItem>[] = [
   {
     id: 'ended',
     label: 'Ended',
-    width: 'minmax(100px, auto)',
-    min: 100,
+    width: '170px',
+    min: 170,
     sortValue: (it) => (activeThen(it) ? '0' : '1' + (it.ended ?? '')),
     cell: (it) => (
       <span className={it.ended ? 'rk-num' : undefined} style={{ color: activeThen(it) ? 'var(--fg2)' : 'var(--fg3)' }} data-testid="alert-ended">
@@ -477,7 +481,7 @@ export const ALERT_COLUMNS: ColumnDef<AlertItem>[] = [
   {
     id: 'lasted',
     label: 'Lasted',
-    width: 'minmax(80px, auto)',
+    width: '80px',
     min: 80,
     defaultDir: 'desc',
     sortValue: (it, now) => lastedOf(it, now) ?? -1,
@@ -497,7 +501,7 @@ export const ALERT_COLUMNS: ColumnDef<AlertItem>[] = [
   {
     id: 'case',
     label: 'Case',
-    width: 'minmax(70px, auto)',
+    width: '70px',
     min: 70,
     sortValue: (it) => it.r.ack?.case ?? '',
     cell: (it) =>

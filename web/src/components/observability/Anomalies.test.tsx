@@ -7,7 +7,7 @@ import * as lib from '../../lib/anomalies'
 import type { Anomaly, AnomaliesAnswer, EarlyWarningDetail } from '../../lib/anomalies'
 import { fmtClock } from '../../lib/format'
 import { setRouteForTests, useRoute } from '../../lib/router'
-import { Anomalies } from './Anomalies'
+import { ANOMALY_COLUMNS, Anomalies } from './Anomalies'
 
 vi.mock('../../lib/anomalies', async (original) => ({
   ...(await original<typeof import('../../lib/anomalies')>()),
@@ -215,5 +215,13 @@ describe('Observability › Anomalies', () => {
     go('#/observability/anomalies/ew-9')
     render(<Page />)
     expect((await screen.findByTestId('early-warning-error')).textContent).toBe('no early warning ew-9')
+  })
+})
+
+describe('the columns of the table', () => {
+  // Each row is a grid of its own, so a column sized by its content is as
+  // wide as that row's cell, and the rows would not line up.
+  it('size none by its content', () => {
+    expect(ANOMALY_COLUMNS.filter((c) => /auto|content/.test(c.width)).map((c) => c.id)).toEqual([])
   })
 })

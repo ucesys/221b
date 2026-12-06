@@ -222,6 +222,8 @@ function optionOf(p: Props, ink: Ink, long: boolean) {
       type: 'value',
       min: 0,
       max: p.unit === 'ratio' ? (v: { max: number }) => (v.max > 1 ? v.max : Math.max(v.max * 1.2, 0.05)) : undefined,
+      // A count is whole: ticks at 0.2 would read 0, 0, 0, 1, 1, 1.
+      minInterval: p.unit === 'count' ? 1 : undefined,
       axisLabel: { color: ink.fg3, fontSize: 10.5, formatter: (v: number) => fUnit(v, p.unit) },
       splitLine: { lineStyle: { color: ink.line } },
     },
