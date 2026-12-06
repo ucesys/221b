@@ -1575,24 +1575,24 @@ It is built in four steps, each useful without the next:
   - [x] MX-33 the Observability area, before AIOps, with no AI provider
   - [x] MX-34 Alerts under Observability, the addresses of before
   - [x] MX-35 the history of alerts and *As of*
-  - [ ] MX-36 Administration › Observability (M1's pages pass; its *Done when* includes Early warnings, which M2 builds)
+  - [x] MX-36 Administration › Observability (M1's pages, and Early warnings with M2)
   - [x] MX-37 Activity, from Administration › Logs
   - [x] MX-38 Install monitoring (on kind: one approval, the release up, the source saved and tested, a chart drawn; a read-only connection is offered no card; `helm template` renders nothing of Prometheus. `hack/monitoring-kind.sh` repeats it)
   - [x] MX-39 Getting started's step Metrics
   - [x] MX-40 the top bar's link to Getting started
-- [ ] **M2. Warn**: signatures written by people, Lestrade's fast lane, early warnings that stay and are told to a channel, the score
+- [x] **M2. Warn**: signatures written by people, Lestrade's fast lane, early warnings that stay and are told to a channel, the score
   Each of M2's requirements is ticked here when its *Done when* passes:
-  - [ ] MX-12 a change from a constant, and a series that first appears (M2's part)
-  - [ ] MX-13 fine, fired or not evaluated, with the reason; targets no longer scraped
-  - [ ] MX-14 planned changes on the object and its node, and the settle time
-  - [ ] MX-17 the signature's form and its parser
-  - [ ] MX-18 the backtest's four numbers
-  - [ ] MX-19 the states, the refusals and the pilot
-  - [ ] MX-20 each firing's result and the estimate
-  - [ ] MX-21 Lestrade, with no agent and no AI, on the replica that reads the clusters
-  - [ ] MX-22 an early warning raised in time, that stays, and is told
-  - [ ] MX-23 one fault, one warning
-  - [ ] MX-25 Observability › Anomalies, filtered by access, and exceptions
+  - [x] MX-12 a change from a constant, and a series that first appears (M2's part)
+  - [x] MX-13 fine, fired or not evaluated, with the reason; targets no longer scraped
+  - [x] MX-14 planned changes on the object and its node, and the settle time
+  - [x] MX-17 the signature's form and its parser
+  - [x] MX-18 the backtest's four numbers
+  - [x] MX-19 the states, the refusals and the pilot
+  - [x] MX-20 each firing's result and the estimate
+  - [x] MX-21 Lestrade, with no agent and no AI, on the replica that reads the clusters
+  - [x] MX-22 an early warning raised in time, that stays, and is told
+  - [x] MX-23 one fault, one warning
+  - [x] MX-25 Observability › Anomalies, filtered by access, and exceptions
 - [ ] **M3. Explain**: the statistics and profiles, the leak and the ceiling, the Timeline, the case's snapshot
 - [ ] **M4. Learn**: signatures suggested from closed cases, similar cases, the Capacity review
 

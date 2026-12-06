@@ -335,6 +335,7 @@ Wave 2 of M1 was built by four agents side by side on December 5, 2026, from `0.
 - One estimate, `signatures.Estimate`, for the page, the row and the anomaly.
 - The planned changes' simulator test cordons a node that holds none of the restarted pods, because the cordon, ending later, rightly still counted on their node.
 - The browser test of Anomalies narrows the dev account to one namespace itself, and has room for its waits on Lestrade's looks.
+- Lestrade's replays of the scenarios on the simulated clock run the firing test and the outcomes as the console wires them, in place of the design's query that stood in before the parts met; switch-failure's replay also checks its one case and one diagnosis (MX-23).
 
 ### Points the owner may want to look at
 
