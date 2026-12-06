@@ -10,7 +10,7 @@ import { href, listParam, navigate, withParams } from '../lib/router'
 import { noneText, unread } from '../lib/loading'
 import { csvText, exportFileName, exportTable, type ExportFormat } from '../lib/table'
 import { useMenuFit } from '../lib/menu'
-import { currentHighlight, onHighlight } from '../lib/tables'
+import { currentHighlight, highlightIndex, onHighlight } from '../lib/tables'
 import { allText } from '../lib/pager'
 import { usePagedRows } from '../lib/usePager'
 import { useTable } from '../lib/useTable'
@@ -301,7 +301,8 @@ export function StorageTab({ cluster, now, onToast, route }: TabProps) {
   const shown = table.shown
   // A row Sherlock highlights (P6U-05), as DataTable marks its own.
   const hl = useSyncExternalStore(onHighlight, currentHighlight, () => null)
-  const hlKey = hl && hl.table === 'storage' && shown.includes(hl.row as StoragePair) ? pairKey(hl.row as StoragePair) : null
+  const hlIndex = highlightIndex(shown, hl, 'storage', pairKey)
+  const hlKey = hlIndex >= 0 ? pairKey(shown[hlIndex]!) : null
   const hlSeq = hlKey ? hl!.seq : 0
   // A page at a time, as a DataTable (owner-31): the rows are of one or two
   // lines, and a claim's pods open under it, so the table stays its own.

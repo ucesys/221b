@@ -56,6 +56,8 @@ What changed in each release of 221B, for people who use it and people who insta
 ### Fixed
 
 - Sherlock could stop answering every question until the console restarted: an answer that ended while idle conversations were being cleared left the two waiting on each other; also a race on the time a conversation was last used.
+- Sherlock's conversation could jump back to its end when anything on the page changed, moving a control just scrolled or tabbed into view out from under the pointer or the focus (an answer's *Show in 221B* was pressed and nothing happened). It now follows the newest part only as the conversation grows, and only for a reader who was at it.
+- A row Sherlock highlighted lost its mark as soon as the table's rows were refreshed, which on a live cluster can be within the second; it now keeps it for its four seconds.
 
 ## 0.14.1 (unreleased)
 

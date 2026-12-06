@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useFollowNewest } from '../lib/followNewest'
 import { askSherlock, newSherlockChat, stopSherlock, SherlockError, usd, type AskContext, type SherlockHand, type SherlockMsg, type SherlockRef, type SherlockState } from '../api/sherlock'
 import { useShowCosts } from '../lib/costs'
 import { saveTestCase } from '../api/ai'
@@ -668,8 +669,7 @@ export function SherlockPane({ cluster, clusterName, state, inWindow, controls, 
   const box = useRef<HTMLTextAreaElement>(null)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
-  const scroller = useRef<HTMLDivElement>(null)
-  const pinned = useRef(true)
+  const [scroller, follow] = useFollowNewest<HTMLDivElement>()
   const status = state.status
   const conv = state.conv
   const msgs = conv?.messages ?? []
@@ -694,19 +694,12 @@ export function SherlockPane({ cluster, clusterName, state, inWindow, controls, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fill])
 
-  // Keep the newest part in view while an answer arrives, unless the
-  // reader has scrolled up.
-  useLayoutEffect(() => {
-    const el = scroller.current
-    if (el && pinned.current) el.scrollTop = el.scrollHeight
-  })
-
   const send = async (q: string) => {
     q = q.trim()
     if (!q || !canAsk) return
     setSending(true)
     setError('')
-    pinned.current = true
+    follow()
     try {
       // Every Sherlock drives the main window: the dock, its own window, a
       // case's and a proposal's (SR-19).
@@ -845,10 +838,6 @@ export function SherlockPane({ cluster, clusterName, state, inWindow, controls, 
         tabIndex={0}
         role="region"
         aria-label="Conversation with Sherlock"
-        onScroll={(e) => {
-          const el = e.currentTarget
-          pinned.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 48
-        }}
       >
         <div style={{ maxWidth: 900, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
           {msgs.length === 0 && shared && (

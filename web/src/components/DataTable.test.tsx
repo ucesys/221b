@@ -1,10 +1,11 @@
 // The table is an ARIA grid: rows are focusable, Enter opens one, the arrow
 // keys move between rows and into a row's links, and links inside a row are
 // not nested in a button (WCAG 4.1.2, checked by axe in the browser tests).
-import { cleanup, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { columnName, type ColumnDef } from '../lib/table'
 import { setRouteForTests } from '../lib/router'
+import { setHighlight, tableOfRows } from '../lib/tables'
 import { DataTable } from './DataTable'
 
 interface R {
@@ -203,5 +204,36 @@ describe('a long table', () => {
     fireEvent.scroll(window)
     vi.restoreAllMocks()
     expect(row('n250')).not.toBeNull()
+  })
+})
+
+describe('a row Sherlock highlights (P6U-05)', () => {
+  afterEach(() => {
+    setHighlight('none', {})
+    vi.unstubAllGlobals()
+  })
+
+  // A live table's rows are new objects each time the cluster's list
+  // changes; the row stays marked for its few seconds all the same.
+  it('stays marked when the rows are refreshed as new objects', () => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    )
+    vi.stubGlobal('scrollBy', () => {})
+    const draw = (list: R[]) => <DataTable<R> label="Things" rows={list} cols={cols} rowKey={(r) => r.name} rowLabel={(r) => r.name} sort={{ col: 'name', dir: 'asc' }} onSort={() => {}} now={0} empty="None" rowAttr="thing" />
+    const first = rows.map((r) => ({ ...r }))
+    tableOfRows.set(first, 'things')
+    const { container, rerender } = render(draw(first))
+    const marked = () => [...container.querySelectorAll('[data-highlight="true"]')].map((e) => e.getAttribute('data-thing'))
+    act(() => setHighlight('things', first[1]!))
+    expect(marked()).toEqual(['b'])
+    const refreshed = rows.map((r) => ({ ...r }))
+    tableOfRows.set(refreshed, 'things')
+    rerender(draw(refreshed))
+    expect(marked()).toEqual(['b'])
   })
 })
