@@ -53,6 +53,11 @@ func TestAnEarlyWarningOpensItsCase(t *testing.T) {
 	if !strings.Contains(w.audit.String(), `"name":"Lestrade (no AI)"`) || !strings.Contains(w.audit.String(), `"action":"case.create"`) {
 		t.Errorf("the audit log does not say Lestrade opened it, with no AI: %s", w.audit.String())
 	}
+	// The issue it reports is recorded under the caller's name, the case
+	// under ewWho's: Activity lists one actor, not two.
+	if ewCaller.Person.Name != ewWho.Name {
+		t.Errorf("the issue names Lestrade %q, the case %q", ewCaller.Person.Name, ewWho.Name)
+	}
 	// The same warning again: its case holds it.
 	if id2, n2, joined, err := w.svc.OpenForEarlyWarning(ctx, in); err != nil || !joined || id2 != id || n2 != n {
 		t.Fatalf("the same warning again: %s %v %v", id2, joined, err)

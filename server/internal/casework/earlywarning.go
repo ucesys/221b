@@ -53,7 +53,7 @@ type EarlyWarningInput struct {
 // ewCaller and ewWho are Lestrade, the watch, opening a case: no agent and
 // no AI, as the cases and the audit log name it (MX-21).
 var (
-	ewCaller = issues.Caller{Person: issues.Person{ID: "system:lestrade", Name: "Lestrade, the watch (no AI)", System: true}, Operator: true}
+	ewCaller = issues.Caller{Person: issues.Person{ID: "system:lestrade", Name: "Lestrade (no AI)", System: true}, Operator: true}
 	ewWho    = audit.Who{Subject: "221b", Name: "Lestrade (no AI)"}
 )
 
