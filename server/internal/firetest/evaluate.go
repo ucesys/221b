@@ -71,7 +71,10 @@ func Expr(spec Spec, scrape time.Duration) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("increase(%[1]s[%[2]s]) > 0 or ((%[1]s > 0 unless %[1]s offset %[2]s) unless on (job, instance) (up offset %[2]s == 0))", sel, w), nil
+		// The first arm carries the counter's own rise, a whole count, where
+		// it only rose; increase() extrapolates to the window's edges (1.17
+		// for one drop) and is kept for a counter reset within the window.
+		return fmt.Sprintf("(%[1]s - %[1]s offset %[2]s > 0 and increase(%[1]s[%[2]s]) > 0) or increase(%[1]s[%[2]s]) > 0 or ((%[1]s > 0 unless %[1]s offset %[2]s) unless on (job, instance) (up offset %[2]s == 0))", sel, w), nil
 	case DetectorQuery:
 		expr, _, err := condition(spec.Condition, spec.AppliesNamespace)
 		return expr, err

@@ -330,13 +330,16 @@ The watch does not profile every series in a cluster. It covers a curated set (w
 **What fires.** The profile, or the person who wrote the signature, has already said that this metric is normally constant. So the test that runs every half minute is only "did it change", and it has to see two cases:
 
 ```promql
+(fabric_connection_drops_total - fabric_connection_drops_total offset 2m > 0
+  and increase(fabric_connection_drops_total[2m]) > 0)
+or
 increase(fabric_connection_drops_total[2m]) > 0
 or
 ((fabric_connection_drops_total > 0 unless fabric_connection_drops_total offset 2m)
   unless on (job, instance) (up offset 2m == 0))
 ```
 
-The first line is a counter that went up. The second is a series that was not there two minutes ago and now is, above zero: many programs do not publish a counter until the first time it counts, so the first drop of an executor's life shows up as a new series and not as an increase. One request covers every executor. (The metric name is an example; the window is four scrape intervals, two minutes at the least.) *Corrected in M2:* on a real Prometheus the second line as first written took every counter of a target that came back after an outage for a new series, because the outage leaves the target's series stale; over a day that was thousands of series. It now leaves out the series of a target that was not up a window earlier, the last line above; the series it then found had truly appeared.
+The first line is a counter that went up. The second is a series that was not there two minutes ago and now is, above zero: many programs do not publish a counter until the first time it counts, so the first drop of an executor's life shows up as a new series and not as an increase. One request covers every executor. (The metric name is an example; the window is four scrape intervals, two minutes at the least.) *Corrected in M2:* on a real Prometheus the second line as first written took every counter of a target that came back after an outage for a new series, because the outage leaves the target's series stale; over a day that was thousands of series. It now leaves out the series of a target that was not up a window earlier, the last line above; the series it then found had truly appeared. *Corrected after M2:* `increase()` extrapolates to the window's edges, so between scrapes one drop counted 1.11 or 1.17 and the warning said *rose by 1.17*. The first arm now carries the counter's own rise, a whole count, where it only rose in the window; `increase()` stays for a counter that was reset within it. What fires is the same.
 
 The test does not ask "and was it quiet for the last fourteen days". That question belongs to the profile. Asked at every evaluation it would be costly, and it would be wrong: after one drop on an executor it would keep the next drop quiet for two weeks, and the second drop predicts a failure as well as the first.
 

@@ -126,7 +126,7 @@ func TestTheWindowIsFourScrapesAndTwoMinutesAtLeast(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `increase(fabric_connection_drops_total[4m]) > 0 or ((fabric_connection_drops_total > 0 unless fabric_connection_drops_total offset 4m) unless on (job, instance) (up offset 4m == 0))`
+	want := `(fabric_connection_drops_total - fabric_connection_drops_total offset 4m > 0 and increase(fabric_connection_drops_total[4m]) > 0) or increase(fabric_connection_drops_total[4m]) > 0 or ((fabric_connection_drops_total > 0 unless fabric_connection_drops_total offset 4m) unless on (job, instance) (up offset 4m == 0))`
 	if expr != want {
 		t.Fatalf("the test at a minute's scrape:\n%s\nwant\n%s", expr, want)
 	}
@@ -157,6 +157,19 @@ func TestTheFabricDropFiresMX12(t *testing.T) {
 	for m := 12; m <= 16; m++ {
 		if v := evaluate(t, s, fabricDrop(), zero.Add(time.Duration(m)*time.Minute)); v.State != VerdictFine {
 			t.Fatalf("%d minutes after the drop: %+v", m, v)
+		}
+	}
+}
+
+// The rise a hit carries is the counter's own, a whole count: increase()
+// alone extrapolates to the window's edges, and its 1.17 made the warning
+// say "rose by 1.17" for one drop. Lestrade looks between scrapes.
+func TestTheFabricDropCarriesTheWholeRise(t *testing.T) {
+	s := newStore(t, []string{"fabric-drop"})
+	for _, after := range []time.Duration{10 * time.Second, 40 * time.Second, 70 * time.Second} {
+		v := evaluate(t, s, fabricDrop(), zero.Add(after))
+		if v.State != VerdictFired || len(v.Hits) != 1 || v.Hits[0].Value != 1 {
+			t.Fatalf("%s after the drop of one: %+v", after, v)
 		}
 	}
 }
