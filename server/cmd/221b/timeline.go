@@ -49,8 +49,10 @@ func (w *wiring) wireTimeline(ctx context.Context) {
 		Anomalies: nil,
 		// join: B provides this (profiles.PG as profiles.Reader).
 		Profiles: nil,
-		// join: E provides this (casework.Service.Spans, the cases open on the objects).
-		Cases: nil,
+	}
+	// Part E's: the cases open on the objects.
+	if w.caseSvc != nil {
+		o.Cases = w.caseSvc.Spans
 	}
 	if w.planned != nil {
 		o.Planned = w.planned
@@ -70,13 +72,16 @@ func (w *wiring) timelineAPI() *api.TimelineOptions {
 	if w.timelineW == nil || w.timelineW.timeline == nil {
 		return nil
 	}
-	return &api.TimelineOptions{
+	out := &api.TimelineOptions{
 		Builder: w.timelineW.timeline,
 		// join: B provides this (the anomaly and trend store, for ?anomaly=).
 		Anomalies: nil,
-		// join: E provides this (casework.Service as lestrade.Evidence, for Add to case).
-		Evidence: nil,
 	}
+	// Part E's: a case keeps the chart Add to case sends it.
+	if w.caseSvc != nil {
+		out.Evidence = w.caseSvc
+	}
+	return out
 }
 
 // timelineStore is how a cluster's store is read: its scrape interval as
