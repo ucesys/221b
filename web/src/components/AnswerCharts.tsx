@@ -14,14 +14,15 @@ import type { MetricChartAnswer, MetricsView } from './MetricsTab'
 // right they need. The states are the drawers': no series, cut off,
 // refused, metrics off, no source, the source cannot be reached.
 
-const UNITS: MetricUnit[] = ['vcpu', 'bytes', 'ratio', 'count', 'bytes-per-s', 'per-s', 'seconds']
+const UNITS: MetricUnit[] = ['vcpu', 'bytes', 'ratio', 'count', 'bytes-per-s', 'per-s', 'seconds', 'number']
 
 /**
  * The unit a chart is drawn in. One the console could not tell is drawn as
  * a plain number: vCPU's format is a number with no unit after it.
  */
 function unitOf(u: string | undefined): MetricUnit {
-  return UNITS.includes(u as MetricUnit) ? (u as MetricUnit) : 'vcpu'
+  // A metric whose unit cannot be told is a plain number, not vCPU.
+  return UNITS.includes(u as MetricUnit) ? (u as MetricUnit) : 'number'
 }
 
 function seconds(s: number): string {

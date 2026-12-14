@@ -8,7 +8,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 // moment on hover; dragging across one narrows the window (onNarrow).
 
 /** What a chart's values are. */
-export type MetricUnit = 'vcpu' | 'bytes' | 'ratio' | 'count' | 'bytes-per-s' | 'per-s' | 'seconds'
+/** number: a figure whose unit cannot be told from the metric's name. */
+export type MetricUnit = 'vcpu' | 'bytes' | 'ratio' | 'count' | 'bytes-per-s' | 'per-s' | 'seconds' | 'number'
 
 /** How a line is drawn: the object's own figure, or a mark beside it. */
 export type LineRole = 'use' | 'request' | 'limit' | 'requested' | 'allocatable' | 'size' | 'bars'
@@ -73,6 +74,8 @@ export function fUnit(v: number, unit: MetricUnit): string {
       return v < 1 ? trim((v * 1000).toFixed(v < 0.01 ? 1 : 0)) + ' ms' : trim(v.toFixed(v < 10 ? 2 : 0)) + ' s'
     case 'per-s':
       return trim(v < 10 ? v.toFixed(2) : v.toFixed(0)) + '/s'
+    case 'number':
+      return Number(v.toPrecision(3)).toLocaleString('en-US', { maximumSignificantDigits: 3 })
   }
 }
 

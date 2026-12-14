@@ -121,13 +121,13 @@ describe('AnswerCharts', () => {
     await waitFor(() => expect(screen.getByTestId('sherlock-chart-3').dataset.state).toBe('error'))
     expect(screen.getByTestId('sherlock-chart-3').textContent).toContain('what you may see cannot be asked now')
     // Try again asks that chart again, and only it.
-    answers[base + '3'] = { status: 200, body: view({ charts: [drawnChart({ unit: 'vcpu', series: [{ line: 'value', role: 'use', name: 'value', points: pts(0.25, 0.5) }] })] }) }
+    answers[base + '3'] = { status: 200, body: view({ charts: [drawnChart({ unit: 'vcpu', series: [{ line: 'value', role: 'use', name: 'value', points: pts(0.25, 0.001234) }] })] }) }
     fireEvent.click(screen.getByTestId('sherlock-chart-3-again'))
     await waitFor(() => expect(screen.getByTestId('sherlock-chart-3').dataset.state).toBe('ready'))
     expect(asked.filter((u) => u === base + '3')).toHaveLength(2)
     expect(asked).toHaveLength(5)
-    // A number of no known unit: its newest value, plain.
-    expect(screen.getByTestId('sherlock-chart-3-now').textContent).toBe('0.5')
+    // A number of no known unit: its newest value, plain, not as vCPU (0).
+    expect(screen.getByTestId('sherlock-chart-3-now').textContent).toBe('0.00123')
     // The queries after the fourth are said, not drawn.
     expect(screen.getByTestId('sherlock-charts-left').textContent).toBe('2 more queries of this answer are not drawn: an answer draws 4 charts, and says what the others showed.')
     await waitFor(() => expect(drawn.length).toBeGreaterThan(0))

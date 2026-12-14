@@ -72,6 +72,13 @@ afterEach(() => {
 })
 
 describe('the values of a chart', () => {
+  it('of no known unit are plain numbers, three figures', () => {
+    expect(fUnit(0.001234, 'number')).toBe('0.00123')
+    expect(fUnit(1234567, 'number')).toBe('1,230,000')
+    expect(fUnit(0.5, 'number')).toBe('0.5')
+    expect(fUnit(42, 'number')).toBe('42')
+  })
+
   it('are said in their unit', () => {
     expect(fUnit(0.8123, 'vcpu')).toBe('0.81')
     expect(fUnit(7.1 * 2 ** 30, 'bytes')).toBe('7.1 GiB')
