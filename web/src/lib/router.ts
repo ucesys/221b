@@ -536,6 +536,30 @@ export function timelineHref(link: TimelineLink): string {
   return observabilityHref('timeline', [], { cluster: link.cluster, object, from: addressMoment(link.from), to: addressMoment(link.to) })
 }
 
+/**
+ * What a Timeline's address opens (MX-16), as timelineHref writes it:
+ * #/observability/timeline/<alertHistoryId> for an anomaly's or a trend's,
+ * or the cluster (?cluster=, else the dock's), the object
+ * (Kind/namespace/name, or Kind/name for one of no namespace) and the
+ * window. A part that does not read is left out.
+ */
+export function timelineLinkOf(route: Route): TimelineLink {
+  const p = route.params
+  const anomaly = route.path[0] === 'timeline' ? route.path[1] : undefined
+  const link: TimelineLink = { cluster: p.get('cluster') || route.cluster }
+  if (anomaly) return { ...link, anomaly }
+  const parts = (p.get('object') ?? '').split('/')
+  if (parts.every((x) => x !== '')) {
+    if (parts.length === 3) link.object = { kind: parts[0]!, namespace: parts[1]!, name: parts[2]! }
+    else if (parts.length === 2) link.object = { kind: parts[0]!, name: parts[1]! }
+  }
+  for (const k of ['from', 'to'] as const) {
+    const m = addressMoment(p.get(k) ?? undefined)
+    if (m) link[k] = m
+  }
+  return link
+}
+
 // --- end Observability ---
 
 /** A tab of the Administration area: "#/admin/auth/roles/admin", or "#/c/dev/admin/auth/permissions" for another cluster. */

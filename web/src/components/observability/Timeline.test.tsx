@@ -1,0 +1,195 @@
+// Observability › Timeline (MX-16), as drawn: the address is read into the
+// answer's request, the lines are listed in the server's order with their
+// kinds and sources, the chart has the marks and the span before the
+// store's reach, Show and the window are kept in the address, and Add to
+// case sends the timeline to a case.
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { TimelineAnswer } from '../../lib/timeline'
+import { parseHash, setRouteForTests, timelineHref, timelineLinkOf, useRoute } from '../../lib/router'
+import { Timeline, windowText } from './Timeline'
+
+const charts: { moments?: { at: number; text: string }[]; before?: { from: number; caption: string }; title: string; lines: unknown[] }[] = []
+vi.mock('../MetricChart', async (original) => ({
+  ...(await original<typeof import('../MetricChart')>()),
+  MetricChart: (p: { title: string; moments?: { at: number; text: string }[]; before?: { from: number; caption: string }; lines: unknown[] }) => {
+    charts.push(p)
+    return <div data-testid="timeline-chart">{p.title}</div>
+  },
+}))
+vi.mock('../Sherlock', async (original) => ({
+  ...(await original<typeof import('../Sherlock')>()),
+  AskSherlock: ({ question, testId }: { question: string; testId?: string }) => <button data-testid={testId} data-question={question} />,
+}))
+
+const NOW = Date.parse('2026-12-04T18:30:00Z')
+const clusters = [
+  { id: 'local', name: 'lakehouse-prod' },
+  { id: 'dev', name: 'lakehouse-dev' },
+]
+
+const DAY: TimelineAnswer = {
+  cluster: 'local',
+  object: { kind: 'StatefulSet', namespace: 'analytics', name: 'engine-executor' },
+  from: '2026-12-04T09:00:00Z',
+  to: '2026-12-04T18:00:00Z',
+  chart: {
+    key: 'finding',
+    title: 'Memory in use, lowest value in each 20 minutes',
+    subtitle: 'engine-executor · 6 replicas',
+    unit: 'bytes',
+    state: 'ready',
+    metrics: ['container_memory_working_set_bytes'],
+    series: [{ line: 'use', role: 'use', name: 'engine-executor-0', points: [[1796374800, '2147483648']] }],
+    reach: { from: '2026-12-04T08:00:00Z', basis: 'retention', retentionSeconds: 86400 },
+  },
+  shaded: { from: '2026-12-04T09:12:00Z', to: '2026-12-04T18:00:00Z' },
+  marks: [
+    { at: '2026-12-04T09:10:00Z', kind: 'change', text: 'Helm release engine revision 41 deployed', source: '221B record' },
+    { at: '2026-12-04T16:25:00Z', about: true, kind: 'kubernetes', text: 'engine-executor-2 restarted, reason OOMKilled', source: 'kube-state-metrics' },
+  ],
+  events: [
+    { at: '2026-12-04T09:10:00Z', kind: 'change', text: 'Helm release engine revision 41 deployed', source: '221B record', link: '#/helm/analytics/engine' },
+    { at: '2026-12-04T09:12:00Z', kind: 'metric', text: 'Memory floor of engine-executor starts rising, on all 6 replicas', source: 'Prometheus' },
+    { at: '2026-12-04T11:10:00Z', kind: 'trend', text: 'Trend raised: reaches the 8 GiB limit in 5 to 7 hours', source: 'Observability' },
+    { at: '2026-12-04T16:25:00Z', about: true, kind: 'kubernetes', text: 'engine-executor-2 restarted, reason OOMKilled', source: 'kube-state-metrics' },
+    { at: '2026-12-04T16:27:00Z', kind: 'alert', text: 'Alert: engine-executor-2, OOMKilled', source: 'Observability › Alerts' },
+    { at: '2026-12-04T16:27:00Z', about: true, kind: 'cluster-alert', text: 'Prometheus alert ExecutorRestarting firing on engine-executor-2', source: 'Prometheus alert' },
+  ],
+  cut: ['the early warnings: the database is away'],
+  reach: { from: '2026-12-04T08:00:00Z', basis: 'retention', retentionSeconds: 86400 },
+}
+
+let asked: { url: string; init?: RequestInit }[] = []
+let answer: () => Response
+
+function go(hash: string) {
+  window.history.replaceState(null, '', hash)
+  setRouteForTests(hash)
+  window.dispatchEvent(new HashChangeEvent('hashchange'))
+}
+
+const toasts: string[] = []
+function Page() {
+  const route = useRoute()
+  return <Timeline route={route} me={null} now={NOW} onToast={(m) => toasts.push(m)} clusters={clusters} />
+}
+
+const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200, headers: { 'Content-Type': 'application/json' } })
+
+beforeEach(() => {
+  asked = []
+  charts.length = 0
+  toasts.length = 0
+  answer = () => json(DAY)
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((url: string, init?: RequestInit) => {
+      asked.push({ url, init })
+      if (url.endsWith('/timeline/case')) return Promise.resolve(json({ case: 'C-51', lines: 6, charts: 1 }))
+      return Promise.resolve(answer())
+    }),
+  )
+})
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+const lines = () => screen.queryAllByTestId('timeline-line')
+
+describe('the Timeline', () => {
+  it('asks for what its address names and lists the lines in order, each with its kind and where it came from', async () => {
+    go(timelineHref({ cluster: 'local', object: { kind: 'StatefulSet', namespace: 'analytics', name: 'engine-executor' }, from: '2026-12-04T09:00:00Z', to: '2026-12-04T18:00:00Z' }))
+    render(<Page />)
+    await waitFor(() => expect(lines()).toHaveLength(6))
+    expect(asked[0]!.url).toBe('/api/v1/observability/timeline?cluster=local&object=StatefulSet%2Fanalytics%2Fengine-executor&from=2026-12-04T09%3A00%3A00Z&to=2026-12-04T18%3A00%3A00Z')
+    expect(lines().map((l) => within(l).getByTestId('timeline-text').textContent)).toEqual(DAY.events.map((e) => e.text))
+    expect(lines().map((l) => l.getAttribute('data-kind'))).toEqual(['change', 'metric', 'trend', 'kubernetes', 'alert', 'cluster-alert'])
+    expect(lines().map((l) => within(l).getByTestId('timeline-source').textContent)).toEqual(['221B record', 'Prometheus', 'Observability', 'kube-state-metrics', 'Observability › Alerts', 'Prometheus alert'])
+    expect(within(lines()[0]!).getByRole('link').getAttribute('href')).toBe('#/helm/analytics/engine')
+    expect(within(lines()[3]!).getByTestId('timeline-time').getAttribute('title')).toMatch(/^Within a scrape of /)
+    expect(screen.getByTestId('timeline-cut').textContent).toBe('Not read: the early warnings: the database is away')
+    // The chart: its marks dashed, the span before the store's reach.
+    const c = charts.at(-1)!
+    expect(c.title).toBe('Memory in use, lowest value in each 20 minutes')
+    expect(c.moments?.map((m) => m.at)).toEqual([Date.parse('2026-12-04T09:10:00Z'), Date.parse('2026-12-04T16:25:00Z')])
+    expect(c.before).toBeUndefined()
+    expect(screen.getByTestId('timeline-object').textContent).toContain('analytics / engine-executor')
+    expect(screen.getByTestId('timeline-window').textContent).toBe(windowText(DAY.from, DAY.to))
+    expect(screen.getByTestId('timeline-ask').getAttribute('data-question')).toContain('StatefulSet analytics/engine-executor')
+  })
+
+  it('hatches the span before the store reaches', async () => {
+    answer = () => json({ ...DAY, chart: { ...DAY.chart!, reach: { from: '2026-12-04T12:00:00Z', basis: 'retention', retentionSeconds: 21600 } } })
+    go('#/observability/timeline?cluster=local')
+    render(<Page />)
+    await waitFor(() => expect(charts.length).toBeGreaterThan(0))
+    expect(charts.at(-1)!.before?.from).toBe(Date.parse('2026-12-04T12:00:00Z'))
+  })
+
+  it('keeps Show and the window in the address, and asks again', async () => {
+    go('#/observability/timeline?cluster=local&object=StatefulSet%2Fanalytics%2Fengine-executor')
+    render(<Page />)
+    await waitFor(() => expect(lines()).toHaveLength(6))
+    fireEvent.click(document.querySelector('[data-show="alerts"]')!)
+    expect(new URLSearchParams(window.location.hash.split('?')[1]).get('show')).toBe('alerts')
+    await waitFor(() => expect(asked.at(-1)!.url).toContain('&show=alerts'))
+    // The window's quick spans end now.
+    fireEvent.click(screen.getByTestId('timeline-window'))
+    fireEvent.click(within(screen.getByTestId('timeline-window-dialog')).getByText('Last 1h'))
+    const q = new URLSearchParams(window.location.hash.split('?')[1])
+    expect(q.get('from')).toBe('2026-12-04T17:30:00Z')
+    expect(q.get('to')).toBe('2026-12-04T18:30:00Z')
+    expect(q.get('object')).toBe('StatefulSet/analytics/engine-executor')
+    // The whole cluster.
+    fireEvent.change(screen.getByTestId('timeline-object'), { target: { value: 'cluster' } })
+    expect(new URLSearchParams(window.location.hash.split('?')[1]).get('object')).toBeNull()
+  })
+
+  it("opens on an anomaly's object and window", async () => {
+    go(timelineHref({ cluster: 'local', anomaly: 'a1' }))
+    render(<Page />)
+    await waitFor(() => expect(lines()).toHaveLength(6))
+    expect(asked[0]!.url).toBe('/api/v1/observability/timeline?anomaly=a1')
+  })
+
+  it('adds the timeline to a case', async () => {
+    go('#/observability/timeline?cluster=local&object=StatefulSet%2Fanalytics%2Fengine-executor&case=C-51')
+    render(<Page />)
+    await waitFor(() => expect(lines()).toHaveLength(6))
+    expect(screen.getByTestId('timeline-add').textContent).toBe('Add to case C-51')
+    fireEvent.click(screen.getByTestId('timeline-add'))
+    fireEvent.click(screen.getByTestId('timeline-add-go'))
+    await waitFor(() => expect(toasts).toHaveLength(1))
+    const post = asked.find((a) => a.url.endsWith('/timeline/case'))!
+    expect(post.init?.method).toBe('POST')
+    expect(JSON.parse(String(post.init?.body))).toEqual({ cluster: 'local', object: 'StatefulSet/analytics/engine-executor', from: DAY.from, to: DAY.to, show: 'everything', case: 'C-51' })
+    expect(toasts[0]).toBe('Added the timeline to C-51: 6 lines and its chart.')
+  })
+
+  it('says why it could not be read', async () => {
+    answer = () => new Response(JSON.stringify({ error: 'you may not see this object' }), { status: 403, headers: { 'Content-Type': 'application/json' } })
+    go('#/observability/timeline?cluster=local&object=StatefulSet%2Fanalytics%2Fengine-executor')
+    render(<Page />)
+    await waitFor(() => expect(screen.getByTestId('timeline-error').textContent).toContain('you may not see this object'))
+  })
+})
+
+describe('a Timeline address', () => {
+  it('reads back what timelineHref writes', () => {
+    const at = { from: '2026-12-04T09:00:00Z', to: '2026-12-04T18:00:00Z' }
+    expect(timelineLinkOf(parseHash(timelineHref({ cluster: 'dev', object: { kind: 'StatefulSet', namespace: 'analytics', name: 'engine-executor' }, ...at })))).toEqual({
+      cluster: 'dev',
+      object: { kind: 'StatefulSet', namespace: 'analytics', name: 'engine-executor' },
+      ...at,
+    })
+    expect(timelineLinkOf(parseHash(timelineHref({ cluster: 'local', object: { kind: 'Node', name: 'w-07' } })))).toEqual({ cluster: 'local', object: { kind: 'Node', name: 'w-07' } })
+    // An anomaly's address is its path alone, in the dock's cluster: the server knows its cluster.
+    expect(timelineLinkOf(parseHash(timelineHref({ cluster: 'dev', anomaly: 'a1' })))).toEqual({ cluster: 'local', anomaly: 'a1' })
+    // What does not read is left out.
+    expect(timelineLinkOf(parseHash('#/observability/timeline?cluster=local&object=StatefulSet%2F%2Fx&from=yesterday'))).toEqual({ cluster: 'local' })
+    expect(timelineLinkOf(parseHash('#/observability/timeline'))).toEqual({ cluster: 'local' })
+  })
+})
