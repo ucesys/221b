@@ -1,0 +1,276 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/ucesys/221b/server/internal/audit"
+	"github.com/ucesys/221b/server/internal/auth"
+	"github.com/ucesys/221b/server/internal/casework"
+	"github.com/ucesys/221b/server/internal/clusters"
+	"github.com/ucesys/221b/server/internal/fake"
+	"github.com/ucesys/221b/server/internal/firetest"
+	"github.com/ucesys/221b/server/internal/jobs"
+	"github.com/ucesys/221b/server/internal/lestrade"
+	"github.com/ucesys/221b/server/internal/live"
+	"github.com/ucesys/221b/server/internal/metrics"
+	"github.com/ucesys/221b/server/internal/platform"
+	"github.com/ucesys/221b/server/internal/roles"
+	"github.com/ucesys/221b/server/internal/settings"
+	"github.com/ucesys/221b/server/internal/sim/promsim"
+	"github.com/ucesys/221b/server/internal/stats"
+	"github.com/ucesys/221b/server/internal/timeline"
+)
+
+// --- Observability › Timeline's API (Phase 14 M3, MX-16) ---
+
+// leakTrend is leak-day's trend, as part B's store keeps it, until the
+// join: its finding's onset at 09:12, raised at 11:10.
+var leakTrend = lestrade.Anomaly{
+	ID: "22222222-3333-4444-8555-666666666666", Cluster: clusters.LocalID, Kind: lestrade.AlertKindTrend, Check: "workload.memory-floor", Severity: "warning",
+	Object: firetest.Object{Cluster: clusters.LocalID, Kind: "StatefulSet", Namespace: "analytics", Name: "engine-executor"},
+	Began:  leakDayZero.Add(-(6*time.Hour + 50*time.Minute)),
+	Finding: stats.Finding{Kind: stats.FindingRisingFloor, Check: "workload.memory-floor", Metric: "container_memory_working_set_bytes",
+		Query: `sum by (pod) (container_memory_working_set_bytes{namespace="analytics", pod=~"engine-executor-[0-9]+", container!="", container!="POD"})`,
+		Onset: leakDayZero.Add(-(8*time.Hour + 48*time.Minute)), Limit: &stats.Limit{Value: 8 << 30}},
+}
+
+type trendStore struct{ list []lestrade.Anomaly }
+
+func (s trendStore) Anomalies(context.Context, lestrade.AnomalyQuery) ([]lestrade.Anomaly, error) {
+	return s.list, nil
+}
+func (s trendStore) Anomaly(_ context.Context, id string) (lestrade.Anomaly, bool, error) {
+	for _, a := range s.list {
+		if a.ID == id {
+			return a, true, nil
+		}
+	}
+	return lestrade.Anomaly{}, false, nil
+}
+func (trendStore) EndAnomaly(context.Context, string, time.Time, string) (bool, error) {
+	return false, nil
+}
+func (s trendStore) Between(context.Context, string, []firetest.Object, time.Time, time.Time) ([]lestrade.Anomaly, error) {
+	return s.list, nil
+}
+
+// withTimeline gives the console the Timeline over its local cluster's
+// cache, the trend, and A's statistics.
+func withTimeline(local func() platform.Source, ev lestrade.Evidence) func(*Options) {
+	return func(o *Options) {
+		store := trendStore{list: []lestrade.Anomaly{leakTrend}}
+		o.Timeline = &TimelineOptions{Anomalies: store, Evidence: ev, Builder: timeline.New(timeline.Options{
+			Cache:       func(string) (platform.Source, bool) { return local(), true },
+			Anomalies:   store,
+			RankChanges: stats.RankChanges,
+			Now:         o.Now,
+		})}
+	}
+}
+
+func askTimeline(t *testing.T, c *http.Client, url string) (int, timelineAnswer, string) {
+	t.Helper()
+	resp, body := send(t, c, http.MethodGet, url, "")
+	var a timelineAnswer
+	if resp.StatusCode == http.StatusOK {
+		if err := json.Unmarshal([]byte(body), &a); err != nil {
+			t.Fatalf("%v: %s", err, body)
+		}
+	}
+	return resp.StatusCode, a, body
+}
+
+func timelineLines(a timelineAnswer) string {
+	var out []string
+	for _, e := range a.Events {
+		out = append(out, e.At.UTC().Format("15:04")+" "+e.Kind+" "+e.Text)
+	}
+	return strings.Join(out, "\n")
+}
+
+// TestTheTimelineAsTheirsMX16: the executors' day for a SuperAdmin, with
+// the store's lines and the trend; a Viewer of web may not open it, and
+// the whole cluster's shows them nothing of analytics; ?anomaly= opens on
+// the trend's object and window; what is not a window is refused.
+func TestTheTimelineAsTheirsMX16(t *testing.T) {
+	var local *source
+	srv, clk, local := ownSetup(t, nil, 0, withTimeline(func() platform.Source { return local }, nil))
+	clk.set(leakDayZero.Add(30 * time.Minute))
+	admin := signIn(t, srv, "ops@corp.example")
+	path := "/api/v1/observability/timeline?cluster=local&object=StatefulSet/analytics/engine-executor&from=" + leakDayZero.Add(-9*time.Hour).Format(time.RFC3339) + "&to=" + leakDayZero.Format(time.RFC3339)
+	code, a, body := askTimeline(t, admin, srv.URL+path)
+	if code != http.StatusOK {
+		t.Fatalf("%d %s", code, body)
+	}
+	got := timelineLines(a)
+	for _, want := range []string{"09:12 metric Memory floor of engine-executor starts rising", "11:10 trend Trend raised", "16:25 kubernetes engine-executor-2 restarted, reason OOMKilled",
+		"16:27 cluster-alert Prometheus alert ExecutorRestarting firing on engine-executor-2", "17:00 kubernetes engine-executor-4 restarted, reason OOMKilled", "p99 doubles"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in\n%s", want, got)
+		}
+	}
+	if a.Object == nil || a.Object.Name != "engine-executor" || a.Show != "everything" || a.Chart == nil || a.Chart.State != metrics.ChartReady || a.Shaded == nil || len(a.Marks) == 0 {
+		t.Fatalf("%+v", a)
+	}
+	// The trend's own window.
+	code, a, body = askTimeline(t, admin, srv.URL+"/api/v1/observability/timeline?anomaly="+leakTrend.ID)
+	if code != http.StatusOK || a.Object == nil || a.Object.Name != "engine-executor" || !a.From.Equal(leakTrend.Finding.Onset.Add(-2*time.Hour)) || !a.To.Equal(clk.now().Truncate(time.Second)) {
+		t.Fatalf("by the anomaly: %d %+v %s", code, a, body)
+	}
+	// What is not a timeline.
+	for q, want := range map[string]int{
+		"?cluster=local&object=StatefulSet/engine-executor":                        http.StatusBadRequest,
+		"?cluster=local&from=yesterday":                                            http.StatusBadRequest,
+		"?cluster=local&from=2026-11-01T00:00:00Z&to=2026-11-30T00:00:00Z":         http.StatusBadRequest,
+		"?cluster=local&show=most":                                                 http.StatusBadRequest,
+		"?object=Node/n1":                                                          http.StatusBadRequest,
+		"?cluster=elsewhere":                                                       http.StatusNotFound,
+		"?anomaly=33333333-0000-4000-8000-000000000000":                            http.StatusNotFound,
+		"?cluster=local&object=Node/n1&from=2026-11-30T12:00:00Z&to=1796066000000": http.StatusOK,
+	} {
+		if code, _, body := askTimeline(t, admin, srv.URL+"/api/v1/observability/timeline"+q); code != want {
+			t.Errorf("%s: %d, want %d: %s", q, code, want, body)
+		}
+	}
+	// A Viewer of web: not the executors, and nothing of analytics in the
+	// whole cluster's.
+	srv, clk, local = ownSetup(t, map[string]bool{"pods/": true, "pods/default": true, "pods/kube-system": true, "pods/analytics": true}, 0,
+		withTimeline(func() platform.Source { return local }, nil))
+	clk.set(leakDayZero.Add(30 * time.Minute))
+	viewer := signIn(t, srv, "viewer@corp.example")
+	if code, _, body := askTimeline(t, viewer, srv.URL+path); code != http.StatusForbidden {
+		t.Fatalf("a Viewer of web: %d %s", code, body)
+	}
+	code, a, body = askTimeline(t, viewer, srv.URL+"/api/v1/observability/timeline?cluster=local&from="+leakDayZero.Add(-9*time.Hour).Format(time.RFC3339)+"&to="+leakDayZero.Format(time.RFC3339))
+	if code != http.StatusOK || strings.Contains(body, "analytics") || strings.Contains(body, "engine") {
+		t.Fatalf("the whole cluster for a Viewer of web: %d %s", code, timelineLines(a))
+	}
+}
+
+// evidenceRecorder is part E's Evidence until the join.
+type evidenceRecorder struct {
+	mu     sync.Mutex
+	cases  []string
+	charts []casework.EvidenceChartInput
+	asked  bool
+}
+
+func (e *evidenceRecorder) Snapshot(ctx context.Context, q firetest.Querier, caseKey string, charts []casework.EvidenceChartInput) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.cases = append(e.cases, caseKey)
+	e.charts = append(e.charts, charts...)
+	if q != nil {
+		_, err := q.Query(ctx, "up", time.Time{})
+		e.asked = err == nil
+	}
+	return nil
+}
+
+// TestAddTheTimelineToACaseMX16: *Add to case* adds the ordered list as an
+// internal note where the cases' rights let the person work the case, and
+// keeps the chart as its evidence through their own Querier; refused, it
+// keeps nothing; both are audited.
+func TestAddTheTimelineToACaseMX16(t *testing.T) {
+	clk := &ownClock{t: leakDayZero.Add(30 * time.Minute)}
+	p, err := promsim.New(promsim.Options{Now: clk.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Start("leak-day", leakDayZero); err != nil {
+		t.Fatal(err)
+	}
+	store := httptest.NewServer(p)
+	t.Cleanup(store.Close)
+	repo := metrics.NewMemoryRepo()
+	if _, err := repo.Save(context.Background(), metrics.Source{Cluster: clusters.LocalID, Kind: metrics.KindDirect, Address: store.URL}, 0); err != nil {
+		t.Fatal(err)
+	}
+	src := &source{Source: fake.New("n1"), logs: map[string][]string{}}
+	src.Put(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "analytics"}})
+	hash, _ := auth.HashPassword("correct horse battery staple")
+	var auditOut lockedBuffer
+	log := audit.New(audit.Options{Out: &auditOut})
+	svc, err := auth.New(auth.Config{Mode: auth.ModeLocal, Local: []auth.LocalUser{
+		{Username: "vera", Name: "Vera", Groups: []string{"web-readers"}, PasswordHash: hash},
+		{Username: "sam", Name: "Sam", Roles: []string{"superAdmin"}, PasswordHash: hash},
+	}, LocalGroups: []auth.LocalGroup{{Name: "web-readers", Role: roles.Viewer, Namespaces: []string{"web", "analytics"}}}, SessionIdle: 30 * time.Minute, SessionMax: 2 * time.Hour}, quietLog(), log, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := jobs.NewRegistry()
+	js := jobs.New(jobs.Options{Kinds: kinds, Logger: quietLog()})
+	t.Cleanup(js.Stop)
+	cw := casework.New(casework.Options{Jobs: js, Logger: quietLog(), Audit: log})
+	t.Cleanup(cw.Stop)
+	kinds.Register(cw.Kind())
+	shared := settings.NewService(context.Background(), &settings.Memory{}, settings.Default, quietLog(), nil)
+	ev := &evidenceRecorder{}
+	o := Options{Store: live.New(src, live.Options{}), Cluster: src, Settings: shared, Auth: svc, Audit: log, Logger: quietLog(), Jobs: js, Casework: cw, CardRoles: []roles.ID{roles.Admin},
+		Metrics: metrics.New(metrics.Options{Enabled: true, Repo: repo, Limits: metrics.Limits{CacheFor: -1}, Now: clk.now}), Now: clk.now, UI: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("app")) })}
+	withTimeline(func() platform.Source { return src }, ev)(&o)
+	srv := httptest.NewServer(New(o))
+	t.Cleanup(srv.Close)
+	vera, sam := signIn(t, srv, "vera"), signIn(t, srv, "sam")
+	if resp, body := send(t, sam, "POST", srv.URL+casework.Prefix, `{"title": "The executors restart", "cluster": "local", "resource": "analytics/StatefulSet/engine-executor", "priority": 2}`); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("a case: %d %s", resp.StatusCode, body)
+	}
+	body := `{"cluster": "local", "object": "StatefulSet/analytics/engine-executor", "from": "` + leakDayZero.Add(-9*time.Hour).Format(time.RFC3339) + `", "to": "` + leakDayZero.Format(time.RFC3339) + `", "case": "C-1"}`
+	// A Viewer may not work the case: nothing is kept.
+	if resp, b := send(t, vera, "POST", srv.URL+"/api/v1/observability/timeline/case", body); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("a Viewer: %d %s", resp.StatusCode, b)
+	}
+	if len(ev.cases) != 0 {
+		t.Fatal("a refused add kept the chart")
+	}
+	// The SuperAdmin adds it.
+	resp, b := send(t, sam, "POST", srv.URL+"/api/v1/observability/timeline/case", body)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(b, `"case":"C-1"`) || !strings.Contains(b, `"charts":1`) {
+		t.Fatalf("added: %d %s", resp.StatusCode, b)
+	}
+	if len(ev.cases) != 1 || ev.cases[0] != "C-1" || len(ev.charts) != 1 || !ev.asked {
+		t.Fatalf("evidence %+v", ev)
+	}
+	c := ev.charts[0]
+	if c.Reason != casework.EvidenceTimeline || c.Object.Name != "engine-executor" || c.AlertHistoryID != leakTrend.ID || c.By == "" || len(c.Chart.Lines) == 0 || !c.From.Equal(leakDayZero.Add(-9*time.Hour)) {
+		t.Fatalf("chart %+v", c)
+	}
+	if !strings.Contains(c.Chart.Lines[0].Query, "min_over_time((sum by (pod) (container_memory_working_set_bytes") {
+		t.Errorf("kept as narrowed or as something else: %s", c.Chart.Lines[0].Query)
+	}
+	resp, b = send(t, sam, "GET", srv.URL+casework.Prefix+"/C-1", "")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(b, "Timeline of StatefulSet analytics/engine-executor on local") || !strings.Contains(b, "engine-executor-2 restarted, reason OOMKilled") {
+		t.Fatalf("the case's note: %s", b)
+	}
+	// No such case; not a case; not JSON.
+	for in, want := range map[string]int{
+		strings.Replace(body, "C-1", "C-9", 1): http.StatusNotFound,
+		strings.Replace(body, "C-1", "x", 1):   http.StatusBadRequest,
+		`{"case": "C-1", "colour": "blue"}`:    http.StatusBadRequest,
+	} {
+		if resp, b := send(t, sam, "POST", srv.URL+"/api/v1/observability/timeline/case", in); resp.StatusCode != want {
+			t.Errorf("%s: %d %s", in, resp.StatusCode, b)
+		}
+	}
+	req, _ := http.NewRequest("POST", srv.URL+"/api/v1/observability/timeline/case", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "text/plain")
+	if r, err := sam.Do(req); err != nil || r.StatusCode != http.StatusUnsupportedMediaType {
+		t.Errorf("not JSON: %v %v", r, err)
+	}
+	// Both audited.
+	out := auditOut.String()
+	if !strings.Contains(out, `"action":"timeline.add-to-case"`) || !strings.Contains(out, `"outcome":"denied"`) || !strings.Contains(out, "lines, 1 charts") {
+		t.Errorf("audit: %s", out)
+	}
+}

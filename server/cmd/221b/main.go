@@ -179,6 +179,8 @@ type wiring struct {
 	planned plannedChanges
 	// Lestrade, the watch, and its store (lestrade.go, Phase 14 M2).
 	lestrade *lestradeWiring
+	// The Timeline and the cluster's own alerts (timeline.go, Phase 14 M3).
+	explain *explainWiring
 
 	// The jobs, the cases, Mycroft's knowledge and the proposed changes.
 	jobsW            *jobsWiring
@@ -381,6 +383,7 @@ func serve(parent context.Context, args []string, h *hooks) error {
 	}
 	w.wirePlanned()     // the changes under way, which Lestrade asks (Phase 14 M2)
 	w.wireLestrade(ctx) // Lestrade, the watch (Phase 14 M2)
+	w.wireExplain(ctx)  // the Timeline and the cluster's own alerts (Phase 14 M3)
 	if err := w.wireAPI(); err != nil {
 		return err
 	}
