@@ -178,16 +178,27 @@ func TestSignaturesForASuperAdmin(t *testing.T) {
 		Signatures []signatureRow `json:"signatures"`
 		MayChange  bool           `json:"mayChange"`
 	}
-	if err := json.Unmarshal([]byte(got), &list); err != nil || len(list.Signatures) != 3 || !list.MayChange {
+	// engine.chosen, engine.fabric-drop, then the built-ins by check name:
+	// target.not-scraped and M3's six, in pilot (decision 31).
+	if err := json.Unmarshal([]byte(got), &list); err != nil || len(list.Signatures) != 9 || !list.MayChange {
 		t.Fatalf("list: %v %s", err, got)
 	}
-	row := list.Signatures[1] // engine.chosen, engine.fabric-drop, target.not-scraped
+	row := list.Signatures[1]
 	if row.Check != "engine.fabric-drop" || row.State != signatures.StateLive || row.InEffect != 2 || row.Version.Number != 2 || row.Version.Metric != "fabric_connection_drops_total" ||
 		row.Backtest == nil || row.Backtest.Followed != 4 || *row.Version.Likelihood != 80 {
 		t.Errorf("the row: %+v", row)
 	}
-	if b := list.Signatures[2]; b.Check != firetest.TargetNotScraped || b.Origin != signatures.OriginBuiltin || b.State != signatures.StateLive || b.Tells.Named || b.Tells.Nobody {
-		t.Errorf("the built-in row: %+v", b)
+	for _, b := range list.Signatures[2:] {
+		want := signatures.StatePilot
+		if b.Check == firetest.TargetNotScraped {
+			want = signatures.StateLive
+		}
+		if b.Origin != signatures.OriginBuiltin || b.State != want || b.Tells.Named {
+			t.Errorf("the built-in row: %+v", b)
+		}
+		if b.Check == firetest.TargetNotScraped && b.Tells.Nobody {
+			t.Errorf("the built-in row: %+v", b)
+		}
 	}
 
 	// Each change is in the audit log, with who and what.

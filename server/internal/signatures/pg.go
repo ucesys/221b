@@ -42,16 +42,18 @@ func scanSignature(r pgx.CollectableRow) (Signature, error) {
 const versionColumns = `signature_version_id, signature_id, version_number, form_text, title,
 	applies_kind, applies_namespace, applies_selector, detector, metric_name, condition_query, fires, during_change, hold_seconds,
 	predicts, within_seconds, likelihood_percent, lead_time_text, severity, known_issue_key,
-	followed_count, prevented_count, not_followed_count, during_change_count, created_at, created_by`
+	followed_count, prevented_count, not_followed_count, during_change_count, created_at, created_by, fires_after_seconds`
 
 func scanVersion(r pgx.CollectableRow) (Version, error) {
 	var v Version
-	var hold, within int
+	var hold, within, after int
 	err := r.Scan(&v.ID, &v.SignatureID, &v.Number, &v.Form, &v.Title,
 		&v.AppliesKind, &v.AppliesNamespace, &v.AppliesSelector, &v.Detector, &v.Metric, &v.Condition, &v.Fires, &v.DuringChange, &hold,
 		&v.Predicts, &within, &v.Likelihood, &v.LeadTime, &v.Severity, &v.KnownIssue,
-		&v.Counts.Followed, &v.Counts.Prevented, &v.Counts.NotFollowed, &v.Counts.DuringChange, &v.CreatedAt, &v.CreatedBy)
+		&v.Counts.Followed, &v.Counts.Prevented, &v.Counts.NotFollowed, &v.Counts.DuringChange, &v.CreatedAt, &v.CreatedBy, &after)
 	v.Hold, v.Within, v.CreatedAt = time.Duration(hold)*time.Second, time.Duration(within)*time.Second, v.CreatedAt.UTC()
+	// fires_after_seconds (decision 32 of the M3 contract): 0 at once.
+	v.FiresAfter = time.Duration(after) * time.Second
 	return v, err
 }
 
@@ -250,10 +252,10 @@ func channelIDs(ctx context.Context, q db.Querier, names []string) ([]string, er
 // insertVersion writes a version and its lists.
 func insertVersion(ctx context.Context, tx pgx.Tx, v Version) error {
 	if _, err := tx.Exec(ctx, `INSERT INTO signature_versions (`+versionColumns+`)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, 0, 0, 0, 0, $21, $22)`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, 0, 0, 0, 0, $21, $22, $23)`,
 		v.ID, v.SignatureID, v.Number, v.Form, v.Title,
 		v.AppliesKind, v.AppliesNamespace, v.AppliesSelector, v.Detector, v.Metric, v.Condition, v.Fires, v.DuringChange, int(v.Hold/time.Second),
-		v.Predicts, int(v.Within/time.Second), v.Likelihood, v.LeadTime, v.Severity, v.KnownIssue, v.CreatedAt.UTC(), v.CreatedBy); err != nil {
+		v.Predicts, int(v.Within/time.Second), v.Likelihood, v.LeadTime, v.Severity, v.KnownIssue, v.CreatedAt.UTC(), v.CreatedBy, int(v.FiresAfter/time.Second)); err != nil {
 		return err
 	}
 	for i, o := range v.Outcomes {

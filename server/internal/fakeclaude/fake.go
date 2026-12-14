@@ -1310,6 +1310,21 @@ func jobReply(question string, round int, last string) (reply, bool) {
 		return jobBlock("**Nightly audit**: the review found what is below. "+summarize(last), map[string]any{"findings": findings,
 			"proposals": []any{map[string]any{"title": "Mark analytics for a default-deny network policy", "reasoning": "Its pods accept traffic from anywhere.", "fixes": []any{1}, "commands": []string{"kubectl label namespace analytics e2e.221b/netpol=wanted"}, "impact": "a label on the namespace; no traffic changes yet", "risk": "low"}},
 			"rechecked": rechecked(question, findings)}), true
+	// --- The AI judge's question on a metric (Phase 14 M3, MX-26): a
+	// break of a metric that counts errors or failures is a credible sign
+	// of trouble; one of a build, a version or ordinary use is not. It
+	// calls no tool.
+	case strings.Contains(q, "<metric>"):
+		metric := strings.ToLower(between(question, "metric"))
+		if strings.Contains(metric, "unreadable") {
+			return reply{text: []string{"It depends on the system that publishes it."}}, true
+		}
+		credible := strings.Contains(metric, "error") || strings.Contains(metric, "fail")
+		why := "It counts what went wrong in the system that publishes it: a change from zero is a fault."
+		if !credible {
+			why = "It moves with ordinary use or a release, not with a fault."
+		}
+		return jobBlock("Judged from the metric's name and help.", map[string]any{"credible": credible, "why": why}), true
 	case strings.Contains(q, "<alert>"):
 		alert := between(question, "alert")
 		object := ""
