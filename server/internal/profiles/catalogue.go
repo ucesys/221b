@@ -1,0 +1,141 @@
+package profiles
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/ucesys/221b/server/internal/stats"
+)
+
+// --- The curated catalogue (decision 16 of the M3 contract) ---
+//
+// What matters for workloads, nodes and claims, each item a metric the
+// watch profiles on every object of its kind and the tests it runs on
+// it. Its keys are the check names its findings are found under, as the
+// drawings name them. Every query reads the exporters' raw series (the
+// kubelet's cAdvisor figures, kube-state-metrics, node exporter), never a
+// recording rule, as the drawers' charts do (metrics.Catalogue), and each
+// still passes the console's own Scoper before it is sent.
+
+// Cap is the most profiles a cluster keeps (decision 13): the catalogue's
+// first, then the metrics signatures name, then the watched namespaces'
+// constant series in their order. What is left out is counted
+// (series_profile_passes.capped_count) and shown.
+const Cap = 2000
+
+// The placeholder a workload's or a claim's query is filled with, one
+// namespace at a time: the namespace as PromQL quotes it.
+const namespaceSlot = "$namespace"
+
+// What a catalogue item's series are labelled by, which says the object
+// each is about (Item.By).
+const (
+	// ByPod: namespace and pod, pooled into the pod's workload.
+	ByPod = "pod"
+	// ByInstance: node exporter's instance, the node's address and port.
+	ByInstance = "instance"
+	// ByClaim: namespace and persistentvolumeclaim.
+	ByClaim = "persistentvolumeclaim"
+)
+
+// The filesystems and interfaces a node's items leave out, as the drawers'
+// charts do: those in memory, the container runtime's layers, and the
+// pods' virtual interfaces.
+const (
+	realFS      = `fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|fuse.*"`
+	realNetDevs = `device!~"lo|veth.*|cali.*|flannel.*|cni.*|vxlan.*|cilium.*|lxc.*|tunl.*|docker.*|br-.*|virbr.*|kube-ipvs.*|genev.*|nodelocaldns"`
+	// The containers that are a pod's own: not the pod's cgroup as a whole
+	// nor its sandbox.
+	ownContainers = `container!="",container!="POD"`
+)
+
+var catalogue = []Item{
+	// Nodes first (decision 13).
+	{Key: "node.memory-available", Title: "Memory available", ObjectKind: ObjectNode, Metric: "node_memory_MemAvailable_bytes", By: ByInstance, Unit: "bytes",
+		Query:      `node_memory_MemAvailable_bytes`,
+		LimitBelow: true, LimitText: "nothing available",
+		Tests:      []string{stats.FindingTrendToLimit, stats.FindingLevelShift},
+		Checks:     []string{"what runs on the node and its memory working sets", "the node's memory pressure", "pods evicted from the node"}},
+	{Key: "node.filesystem", Title: "Disk space free", ObjectKind: ObjectNode, Metric: "node_filesystem_avail_bytes", By: ByInstance, Unit: "bytes",
+		Query:      `min by (instance) (node_filesystem_avail_bytes{` + realFS + `})`,
+		LimitBelow: true, LimitText: "a full disk",
+		Tests:      []string{stats.FindingTrendToLimit},
+		Checks:     []string{"the filesystem filling, and what writes to it", "container images and logs kept on the node", "the kubelet's image garbage collection"}},
+	{Key: "node.conntrack", Title: "Connection tracking", ObjectKind: ObjectNode, Metric: "node_nf_conntrack_entries", By: ByInstance, Unit: "count",
+		Query:      `node_nf_conntrack_entries`,
+		LimitQuery: `node_nf_conntrack_entries_limit`, LimitText: "the conntrack table's limit",
+		Tests:      []string{stats.FindingTrendToLimit, stats.FindingFlatTop, stats.FindingLevelShift},
+		Checks:     []string{"connections opened by pods on the node", "the node's nf_conntrack_max", "dropped packets on the node"}},
+	{Key: "node.network-errors", Title: "Network errors", ObjectKind: ObjectNode, Metric: "node_network_receive_errs_total", By: ByInstance, Unit: "count", Counter: true,
+		Query:  `sum by (instance) (node_network_receive_errs_total{` + realNetDevs + `}) + sum by (instance) (node_network_transmit_errs_total{` + realNetDevs + `})`,
+		Tests:  []string{stats.FindingRateAboveHistory},
+		Checks: []string{"the node's network interfaces and their link", "the switch port of the node", "packet drops on the node"}},
+	// Then claims.
+	{Key: "volume.space", Title: "Space used", ObjectKind: ObjectVolume, Metric: "kubelet_volume_stats_used_bytes", By: ByClaim, Unit: "bytes",
+		Query:      `max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes{namespace=$namespace})`,
+		LimitQuery: `max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes{namespace=$namespace})`, LimitText: "the claim's capacity",
+		Tests:      []string{stats.FindingTrendToLimit, stats.FindingFlatTop},
+		Checks:     []string{"what writes to the volume", "the claim's size and whether it may grow", "files the application keeps that it could drop"}},
+	// Then workloads, namespace by namespace.
+	{Key: "workload.memory-floor", Title: "Memory floor", ObjectKind: ObjectWorkload, Metric: "container_memory_working_set_bytes", By: ByPod, Unit: "bytes",
+		Query:      `sum by (namespace, pod) (container_memory_working_set_bytes{namespace=$namespace,` + ownContainers + `})`,
+		LimitQuery: `sum by (namespace, pod) (kube_pod_container_resource_limits{namespace=$namespace,resource="memory"})`, LimitText: "the memory limit",
+		Tests:      []string{stats.FindingRisingFloor, stats.FindingNotComingBack, stats.FindingFlatTop, stats.FindingLevelShift, stats.FindingTrendToLimit},
+		Checks:     []string{"the release rolled out before the floor began to rise", "the workload's restarts and OOM kills", "the same slope on every replica"}},
+	{Key: "workload.threads", Title: "Threads of the process", ObjectKind: ObjectWorkload, Metric: "container_threads", By: ByPod, Unit: "count",
+		Query:      `sum by (namespace, pod) (container_threads{namespace=$namespace,` + ownContainers + `})`,
+		LimitQuery: `sum by (namespace, pod) (container_threads_max{namespace=$namespace,` + ownContainers + `} > 0)`, LimitText: "the container's limit (threads_max)",
+		Tests:      []string{stats.FindingRisingFloor, stats.FindingFlatTop, stats.FindingTrendToLimit},
+		Checks:     []string{"a pool that grows and is never given back", "the release rolled out before it began", "the same rise on every replica"}},
+	{Key: "workload.cpu-throttling", Title: "vCPU throttling", ObjectKind: ObjectWorkload, Metric: "container_cpu_cfs_throttled_periods_total", By: ByPod, Unit: "ratio",
+		Query:  `sum by (namespace, pod) (rate(container_cpu_cfs_throttled_periods_total{namespace=$namespace,container!=""}[5m])) / sum by (namespace, pod) (rate(container_cpu_cfs_periods_total{namespace=$namespace,container!=""}[5m]))`,
+		Tests:  []string{stats.FindingLevelShift, stats.FindingSeasonalDeparture},
+		Checks: []string{"the workload's vCPU limit against its use", "the load it serves", "the node it runs on"}},
+	{Key: "workload.cpu", Title: "vCPU in use", ObjectKind: ObjectWorkload, Metric: "container_cpu_usage_seconds_total", By: ByPod, Unit: "vcpu",
+		Query:      `sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{namespace=$namespace,` + ownContainers + `}[5m]))`,
+		LimitQuery: `sum by (namespace, pod) (kube_pod_container_resource_limits{namespace=$namespace,resource="cpu"})`, LimitText: "the vCPU limit",
+		Tests:      []string{stats.FindingLevelShift, stats.FindingSeasonalDeparture, stats.FindingFlatTop},
+		Checks:     []string{"the load it serves", "the release rolled out before it moved", "throttling against its vCPU limit"}},
+	{Key: "workload.restarts", Title: "Restarts", ObjectKind: ObjectWorkload, Metric: "kube_pod_container_status_restarts_total", By: ByPod, Unit: "count", Counter: true,
+		Query:  `sum by (namespace, pod) (kube_pod_container_status_restarts_total{namespace=$namespace})`,
+		Tests:  []string{stats.FindingRateAboveHistory},
+		Checks: []string{"why the containers last ended (OOMKilled, Error)", "the release rolled out before the restarts", "the node the restarted pods run on"}},
+}
+
+// Catalogue is the curated catalogue, in the order the pass profiles it:
+// nodes, claims, then workloads (decision 13). Each call returns a copy.
+func Catalogue() []Item {
+	out := make([]Item, len(catalogue))
+	for i, it := range catalogue {
+		it.Tests, it.Checks = slices.Clone(it.Tests), slices.Clone(it.Checks)
+		out[i] = it
+	}
+	return out
+}
+
+var _ CatalogueFunc = Catalogue
+
+// ItemOf is the catalogue item of a key; false for none.
+func ItemOf(key string) (Item, bool) {
+	for _, it := range Catalogue() {
+		if it.Key == key {
+			return it, true
+		}
+	}
+	return Item{}, false
+}
+
+// Namespaced says the item's query is asked one namespace at a time: a
+// workload's or a claim's. A node's is asked of the cluster at once.
+func (it Item) Namespaced() bool { return strings.Contains(it.Query, namespaceSlot) }
+
+// Fill is a query of the catalogue for one namespace: the placeholder
+// replaced by the namespace as PromQL quotes it. A node's query is
+// returned as it is.
+func Fill(query, namespace string) string {
+	return strings.ReplaceAll(query, namespaceSlot, strconv.Quote(namespace))
+}
+
+// Runs says whether a test is run on the item.
+func (it Item) Runs(test string) bool { return slices.Contains(it.Tests, test) }

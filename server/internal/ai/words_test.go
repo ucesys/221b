@@ -32,6 +32,14 @@ func TestNoTextOfTheServerSaysCPU(t *testing.T) {
 		"a fact's name":             "cpu.cores",
 		"the render's time limit":   "CPU time",
 		"what agents are told":      vcpuRule,
+		// A count of a process's threads, against the container's limit
+		// of them, is not processing capacity (Phase 14 M3, decision 16;
+		// the lead's ruling): the catalogue's check workload.threads, and
+		// the words a person reads of it, threads of the process. The
+		// exporter's own names, container_threads and
+		// container_threads_max, match no word of the check.
+		"the catalogue's check of a process's threads": "workload.threads",
+		"what a person reads of that check":            "hreads of the process",
 	}
 	seen := 0
 	for _, root := range []string{"../../internal", "../../cmd"} {
