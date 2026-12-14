@@ -96,6 +96,32 @@ func TestOutcomesInTheStore(t *testing.T) {
 	}
 }
 
+// A node's outcome query matches its node though its series carry the
+// exporter's own namespace and pod, as kube-state-metrics' do on a
+// kube-prometheus-stack (part E of M3 found it; the node's outcome never
+// matched before).
+func TestANodesOutcomeQueryIsJudgedByItsNode(t *testing.T) {
+	s := newStore(t, nil, `# A node's condition, by kube-state-metrics.
+history 1h
+load 30s
+  node_pressure{namespace="monitoring", pod="kube-state-metrics-0", node="w-61"} _x131 1x68
+  node_pressure{namespace="monitoring", pod="kube-state-metrics-0", node="w-62"} 0x200
+`)
+	o := StoreOutcomes(s.q, 30*time.Second)
+	specs := []OutcomeSpec{{Kind: OutcomeQuery, Query: "node_pressure > 0"}}
+	got, ok, err := o.Seen(context.Background(), "c", Object{Kind: "Node", Name: "w-61"}, specs, zero, zero.Add(20*time.Minute))
+	if err != nil || !ok || !got.At.Equal(zero.Add(5*time.Minute+30*time.Second)) {
+		t.Errorf("w-61: %+v %v %v, want its query matched after 5m30s", got, ok, err)
+	}
+	if got, ok, err := o.Seen(context.Background(), "c", Object{Kind: "Node", Name: "w-62"}, specs, zero, zero.Add(20*time.Minute)); ok || err != nil {
+		t.Errorf("w-62 seen: %+v %v %v", got, ok, err)
+	}
+	// A pod's outcome is still judged by its pod.
+	if got, ok, err := o.Seen(context.Background(), "c", Object{Kind: "Pod", Namespace: "shop", Name: "db-0"}, specs, zero, zero.Add(20*time.Minute)); ok || err != nil {
+		t.Errorf("a pod of shop seen in the exporter's series: %+v %v %v", got, ok, err)
+	}
+}
+
 // fakeHistory is the history of alerts.
 type fakeHistory struct{ alerts []alerthistory.Alert }
 
