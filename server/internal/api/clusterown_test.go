@@ -172,6 +172,18 @@ func TestTheClustersOwnAlertAsOf(t *testing.T) {
 	if st := a.Clusters[0].Own; len(own) != 0 || st == nil || st.State != OwnTooEarly || !strings.Contains(st.Message, "keeps 24 hours of data") || st.Since == nil {
 		t.Fatalf("before the reach: %+v %+v", own, st)
 	}
+	// With no test kept, the store's own reach says it: leak-day's store
+	// holds a day.
+	srv, clk, _ = ownSetup(t, nil, 0, withAlertHistory(alerthistory.NewMemorySince(leakDayZero.Add(-48*time.Hour))))
+	admin = signIn(t, srv, "ops@corp.example")
+	clk.set(leakDayZero.Add(30 * time.Minute))
+	a, own = ownAnswer(t, admin, srv.URL+"/api/v1/observability/alerts?asOf="+at)
+	if st := a.Clusters[0].Own; len(own) != 0 || st == nil || st.State != OwnTooEarly || !strings.Contains(st.Message, "holds data from") || st.Since == nil || st.Since.After(leakDayZero.Add(-23*time.Hour)) {
+		t.Fatalf("before the store's reach: %+v %+v", own, st)
+	}
+	if _, own := ownAnswer(t, admin, srv.URL+"/api/v1/observability/alerts?asOf="+oom2.Add(3*time.Minute).Format(time.RFC3339)); len(own) != 1 {
+		t.Fatalf("within the reach: %+v", own)
+	}
 }
 
 // TestNoClustersOwnAlertsWithoutMetrics: with metrics off or no source the

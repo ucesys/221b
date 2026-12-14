@@ -472,7 +472,8 @@ func (s *Server) ownAlerts(r *http.Request, cluster string, asOf *time.Time) own
 	}
 	now := s.opts.Now().UTC()
 	state := &ownAlertsState{State: OwnRead}
-	// join: R's reach (the store's oldest sample) narrows this further.
+	// The retention the last test found, before anything is asked; the
+	// store's own reach (part R's Reach) once the asker's scoper is built.
 	if t := src.Test; t != nil && t.RetentionSeconds > 0 {
 		since := now.Add(-time.Duration(t.RetentionSeconds) * time.Second).Truncate(time.Second)
 		state.Since = &since
@@ -494,6 +495,15 @@ func (s *Server) ownAlerts(r *http.Request, cluster string, asOf *time.Time) own
 	client, err := m.ClientFor(ctx, src, conn.cfg)
 	if err != nil {
 		return ownAlertsRead{state: &ownAlertsState{State: OwnFailed, Message: err.Error(), Since: state.Since}}
+	}
+	if reach := client.Reach(ctx, src.Test); reach != nil && !reach.From.IsZero() {
+		from := reach.From.UTC()
+		state.Since = &from
+		if asOf != nil && asOf.Before(from) {
+			state.State = OwnTooEarly
+			state.Message = "the cluster's store holds data from " + from.Format(time.RFC3339) + " on, so its own alerts of that moment are gone: they are read from its ALERTS series, which 221B does not keep"
+			return ownAlertsRead{state: state}
+		}
 	}
 	q := firetest.Bind(client, sc)
 	o := clusteralerts.ReadOptions{Cluster: cluster, Alerts: client.Alerts, Store: clusteralerts.Store{ClusterLabel: src.ClusterLabel, ClusterValue: src.ClusterValue}}
