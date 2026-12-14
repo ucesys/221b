@@ -431,14 +431,16 @@ export function MetricChart(p: Props) {
                 left: GRID.left,
                 width: `calc((100% - ${GRID.left + GRID.right}px) * ${Math.max(0, Math.min(1, (p.before.from - p.start) / (p.end - p.start)))})`,
                 pointerEvents: 'none',
-                background: 'repeating-linear-gradient(135deg, var(--line) 0 1px, transparent 1px 7px)',
+                // As MetricsStates draws it: light lines over the sunken ground.
+                backgroundColor: 'var(--sunken)',
+                backgroundImage: 'repeating-linear-gradient(135deg, var(--line) 0 2px, transparent 2px 6px)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
                 overflow: 'hidden',
               }}
             >
-              <span style={{ fontSize: 11.5, color: 'var(--fg3)', background: 'var(--surface)', padding: '1px 6px', borderRadius: 4, textAlign: 'center' }}>{p.before.caption}</span>
+              <span style={{ fontSize: 11, color: 'var(--fg2)', textAlign: 'center', padding: '0 6px' }}>{p.before.caption}</span>
             </div>
           )}
         </div>
