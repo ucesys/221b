@@ -71,7 +71,10 @@ func (s *Server) toolMetrics(ctx context.Context, cluster string, sess auth.Sess
 // that the store is seen the same way (the exporters' namespaces among
 // it) whoever asks.
 func (s *Server) toolScoper(ctx context.Context, cluster string, src metrics.Source, sess auth.Session, hasSess bool) (*promscope.Scoper, error) {
-	if s.opts.Auth == nil {
+	// Sign-in off: the console itself, as the drawers read. The console
+	// still has its sign-in service then, which gives everyone the
+	// anonymous session, and keeps no cache of what each person may see.
+	if s.signInOff() {
 		return s.MetricsScoperFor(ctx, cluster, kube.Person{}, src)
 	}
 	if !hasSess {
@@ -82,6 +85,16 @@ func (s *Server) toolScoper(ctx context.Context, cluster string, src metrics.Sou
 		return nil, errNoAccessCheck
 	}
 	return s.MetricsScoperFor(ctx, cluster, p, src)
+}
+
+// signInOff says whether sign-in is off: no sign-in service, or one in
+// mode none, which gives every request the anonymous session.
+func (s *Server) signInOff() bool {
+	if s.opts.Auth == nil {
+		return true
+	}
+	m, ok := s.opts.Auth.(interface{ Mode() auth.Mode })
+	return ok && m.Mode() == auth.ModeNone
 }
 
 // hidesAppMetrics says whether the metric tools read only the catalogue's

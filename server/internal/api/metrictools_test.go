@@ -186,6 +186,51 @@ func TestTheMetricToolsOfWhoSeesEverything(t *testing.T) {
 	}
 }
 
+// With sign-in off the console still has its sign-in service, which
+// gives every request the anonymous session, and keeps no cache of what
+// each person may see: the metric tools read as the console itself, as
+// the drawers do, and do not refuse every query (found by MX-15's
+// evaluation, which runs with sign-in off).
+func TestTheMetricToolsWithSignInOffReadAsTheConsole(t *testing.T) {
+	st := newToolStore(t, "")
+	svc, err := auth.New(auth.Config{Mode: auth.ModeNone}, quietLog(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	on, _ := metricToolServer(t, nil, metrics.Source{Kind: metrics.KindDirect, Address: st.srv.URL})
+	// As cmd/221b wires it: the sign-in service, and no cache of what each
+	// person may see, since everyone is the same anonymous person.
+	o := on.opts
+	o.Auth = svc
+	o.Access = nil
+	s := New(o)
+	r := svc.Gate(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/sherlock/ask", nil))
+	if r == nil {
+		t.Fatal("the gate refused a request with sign-in off")
+	}
+	anon, ok := auth.SessionFrom(r.Context())
+	if !ok {
+		t.Fatal("no session with sign-in off")
+	}
+	text, failed := runMetricTool(t, s, clusters.LocalID, &anon, "query_metrics", map[string]any{"query": `node_load1`, "instant": true})
+	if failed || !strings.Contains(text, "node-exporter-1") {
+		t.Errorf("sign-in off, as the anonymous session: %s", text)
+	}
+	// An agent on its own, with no reader identity: the console itself too.
+	reader, err := s.ReaderFor(context.Background(), clusters.LocalID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res := reader.Tools.Run(context.Background(), "query_metrics", json.RawMessage(`{"query":"node_load1","instant":true}`)); res.Error || !strings.Contains(res.Text, "node-exporter-1") {
+		t.Errorf("sign-in off, an agent on its own: %s", res.Text)
+	}
+	// With sign-in on, a session that names nobody still reads nothing.
+	nobody := auth.Session{ID: "s-1"}
+	if text, failed := runMetricTool(t, on, clusters.LocalID, &nobody, "query_metrics", map[string]any{"query": `node_load1`}); !failed || !strings.Contains(text, "cannot be asked") {
+		t.Errorf("sign-in on, nobody: %s", text)
+	}
+}
+
 // On a store several clusters share, the cluster's label is forced on
 // every query, for everyone.
 func TestTheMetricToolsForceTheClusterLabel(t *testing.T) {
