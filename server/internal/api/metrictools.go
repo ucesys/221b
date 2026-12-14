@@ -142,9 +142,6 @@ type Observations struct {
 	// Backtest replays a signature for backtest_signature, which saves
 	// nothing; nil is firetest.Backtest.
 	Backtest firetest.BacktestFunc
-	// ReachFrom is the oldest moment a cluster's store holds data of, and
-	// whether that is known; nil goes by the source's last test.
-	ReachFrom func(ctx context.Context, cluster string) (time.Time, bool)
 }
 
 // toolObserve is what the explaining tools need beyond the store, for the
@@ -162,9 +159,6 @@ func (s *Server) toolObserve(ctx context.Context, cluster string, sess auth.Sess
 	}
 	if s.opts.Signatures != nil {
 		o.Signature = s.toolSignature
-	}
-	if ob.ReachFrom != nil {
-		o.ReachFrom = func(ctx context.Context) (time.Time, bool) { return ob.ReachFrom(ctx, cluster) }
 	}
 	return o, nil
 }

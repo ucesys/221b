@@ -78,9 +78,6 @@ type Observe struct {
 	// Signature finds one by its check name.
 	Backtest  firetest.BacktestFunc
 	Signature func(ctx context.Context, check string) (Signature, bool, error)
-	// ReachFrom is the oldest moment the store holds data of, and whether
-	// that is known.
-	ReachFrom func(ctx context.Context) (time.Time, bool)
 }
 
 // Signature is what backtest_signature needs of a signature: its newest
@@ -604,17 +601,25 @@ func ptr(v float64) *float64 {
 	return &v
 }
 
-// reachFrom is the oldest moment the store holds, and whether it is known.
-func reachFrom(ctx context.Context, m Metrics, o *Observe) (time.Time, bool) {
-	if o.ReachFrom != nil {
-		if t, ok := o.ReachFrom(ctx); ok {
-			return t, true
-		}
+// reachFrom is the oldest moment the store holds data of (its reach, as
+// the charts read it: metrics.Client.Reach), else now less the retention
+// its source's last test found, and whether either is known.
+func reachFrom(m Metrics) (time.Time, bool) {
+	if r := m.Reach; r != nil && !r.From.IsZero() {
+		return r.From, true
 	}
 	if m.Retention > 0 {
 		return m.Now().Add(-m.Retention), true
 	}
 	return time.Time{}, false
+}
+
+// withReach adds to an answer where its window starts before the store's
+// reach, in the words of query_metrics.
+func withReach(out map[string]any, m Metrics, w window) {
+	if text := reachText(m, w); text != "" {
+		out["reach"] = text
+	}
 }
 
 // result is a tool's answer, scrubbed.
@@ -789,6 +794,7 @@ func (tb *Toolbox) describeMetric(ctx context.Context, in map[string]any) sherlo
 		}
 	}
 	out := map[string]any{"object": objectText(obj), "window": w}
+	withReach(out, m, w)
 	sels := tb.selectors(ctx, obj)
 	views := []profileView{}
 	if len(kept) == 0 {
@@ -902,7 +908,7 @@ func (tb *Toolbox) profileNow(ctx context.Context, m Metrics, o *Observe, obj fi
 	}
 	now := m.Now()
 	from := now.Add(-profileHistory)
-	if t, ok := reachFrom(ctx, m, o); ok && t.After(from) {
+	if t, ok := reachFrom(m); ok && t.After(from) {
 		from = t
 	}
 	counter := counterName(metric)
@@ -1002,7 +1008,7 @@ func (tb *Toolbox) findChanges(ctx context.Context, in map[string]any) sherlock.
 		return metricFailure(err)
 	}
 	step := stepOf(m, 2*length)
-	reach, known := reachFrom(ctx, m, o)
+	reach, known := reachFrom(m)
 	weekAgo := !known || !w.Start.Add(-7*24*time.Hour).Before(reach)
 	best := map[string]changeView{}
 	for _, n := range names {
@@ -1049,11 +1055,12 @@ func (tb *Toolbox) findChanges(ctx context.Context, in map[string]any) sherlock.
 		return cmp.Or(cmp.Compare(b.Size, a.Size), cmp.Compare(a.Onset, b.Onset), cmp.Compare(a.Metric, b.Metric))
 	})
 	out := map[string]any{"object": objectText(obj), "window": w, "metricsRead": len(names), "total": len(list)}
+	withReach(out, m, window{Start: w.Start.Add(-length), End: w.End})
 	if cut > 0 {
 		out["cut"] = fmt.Sprintf("Only %d of the object's %d metrics were read, by name: give part of a name to read the others.", len(names), len(names)+cut)
 	}
 	if !weekAgo {
-		out["reach"] = "The store does not reach a week back, so only the hours before the window are the baseline."
+		out["weekBefore"] = "The store does not reach a week back, so only the hours before the window are the baseline."
 	}
 	if len(list) > maxFindings {
 		list = list[:maxFindings]
@@ -1145,6 +1152,7 @@ func (tb *Toolbox) comparePeers(ctx context.Context, in map[string]any) sherlock
 		}
 	}
 	out := map[string]any{"object": objectText(obj), "metric": metric, "by": by, "window": w, "peers": len(peers)}
+	withReach(out, m, w)
 	if kind == "Node" && obj.Name == "" {
 		out["object"] = "every node"
 	}
@@ -1239,6 +1247,7 @@ func (tb *Toolbox) correlateMetrics(ctx context.Context, in map[string]any) sher
 		return metricFailure(err)
 	}
 	out := map[string]any{"object": objectText(obj), "metric": metric, "window": w, "step": durationText(step)}
+	withReach(out, m, w)
 	if len(target) == 0 || len(target[0].Points) < 3 {
 		out["note"] = "No series of " + metric + " on this object in this window, or none the person asking may see."
 		out["correlations"] = []correlationView{}
@@ -1340,7 +1349,7 @@ func (tb *Toolbox) backtestSignature(ctx context.Context, in map[string]any) she
 		return sherlock.ToolResult{Text: "How often the cluster's store scrapes is not known: its metrics source has not been tested.", Error: true}
 	}
 	now := m.Now()
-	from, known := reachFrom(ctx, m, o)
+	from, known := reachFrom(m)
 	if str(in, "window") != "" {
 		w, err := windowOf(in, now)
 		if err != nil {
@@ -1446,6 +1455,7 @@ func (tb *Toolbox) incidentTimeline(ctx context.Context, in map[string]any) sher
 		lines = append(lines, l)
 	}
 	out := map[string]any{"window": w, "show": show, "total": len(lines)}
+	withReach(out, m, w)
 	if obj.Kind != "" {
 		out["object"] = objectText(obj)
 	} else {

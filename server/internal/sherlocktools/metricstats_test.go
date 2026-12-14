@@ -724,3 +724,29 @@ func TestToLimit(t *testing.T) {
 		}
 	}
 }
+
+// The store's reach (part R's, metrics.Client.Reach) bounds what a
+// profile made on the fly reads, and an answer whose window starts
+// before it says so, in query_metrics' words.
+func TestTheExplainingToolsKeepToTheStoresReach(t *testing.T) {
+	f := &fakes{}
+	sc := mustScoper(t, analyticsOnly)
+	store := &counting{MetricsReader: statsStore(t)}
+	reach := &metrics.Reach{From: metricsNow.Add(-3 * time.Hour), Basis: metrics.ReachOldest}
+	tb := New(Console{
+		Metrics: func(context.Context) (Metrics, error) {
+			return Metrics{Client: store, Scoper: sc, Scrape: 30 * time.Second, Retention: 15 * 24 * time.Hour, Reach: reach, Now: func() time.Time { return metricsNow }}, nil
+		},
+		Observe: func(context.Context) (*Observe, error) { return f.observe(analyticsOnly), nil },
+	}, "c", auth.Session{}, false)
+	text, failed := call(t, tb, "describe_metric", map[string]any{"kind": "Deployment", "namespace": "analytics", "name": "query-engine", "metric": "container_memory_working_set_bytes", "window": "6h"})
+	if failed || !strings.Contains(text, "The window starts before the store's reach") || !strings.Contains(text, "over 3h") {
+		t.Errorf("describe_metric within the reach: %v %s", failed, text)
+	}
+	if text, _ := call(t, tb, "find_changes", map[string]any{"kind": "Deployment", "namespace": "analytics", "name": "query-engine", "window": "2h"}); !strings.Contains(text, "before the store's reach") || !strings.Contains(text, "does not reach a week back") {
+		t.Errorf("find_changes: %s", text)
+	}
+	if text, _ := call(t, tb, "compare_peers", map[string]any{"kind": "Deployment", "namespace": "analytics", "name": "spark-executor", "metric": "fabric_connection_drops_total", "window": "1h"}); strings.Contains(text, "reach") {
+		t.Errorf("a window within the reach says nothing of it: %s", text)
+	}
+}

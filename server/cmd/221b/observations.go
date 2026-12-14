@@ -30,7 +30,5 @@ func (w *wiring) observationsAPI() api.Observations {
 		Timeline: nil,
 		// join: B provides the backtest that knows the profile tests (firetest.BacktestOptions{…}.Backtest).
 		Backtest: firetest.Backtest,
-		// join: R provides the reach (the store's oldest moment, metrics.Client.Reach); nil goes by the source's last test.
-		ReachFrom: nil,
 	}
 }
