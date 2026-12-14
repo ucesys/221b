@@ -62,6 +62,17 @@ type Item struct {
 	// a person should look at first when it fires.
 	Tests  []string
 	Checks []string
+	// Added by part B, beyond the contract's fields: By is what its
+	// series are labelled by, which says their object (a By constant);
+	// Unit its values' (a metrics.Unit…); Counter says the series is a
+	// counter; LimitBelow says it falls toward its limit (free memory,
+	// free disk), which is 0 when LimitQuery is ""; LimitText names the
+	// limit in words.
+	By         string
+	Unit       string
+	Counter    bool
+	LimitBelow bool
+	LimitText  string
 }
 
 // CatalogueFunc is the shape of Catalogue: the curated catalogue, in the

@@ -362,7 +362,7 @@ func (p *PG) versions(ctx context.Context, q db.Querier, ids []string) (map[stri
 	rows, err := q.Query(ctx, `SELECT v.signature_version_id, v.signature_id, v.version_number, s.check_name, s.state, s.origin, v.title,
 		v.applies_kind, v.applies_namespace, v.applies_selector, v.detector, v.metric_name, v.condition_query, v.fires, v.during_change, v.hold_seconds,
 		v.predicts, v.within_seconds, v.likelihood_percent, v.lead_time_text, v.severity, v.known_issue_key,
-		v.followed_count, v.prevented_count, v.not_followed_count, v.during_change_count
+		v.followed_count, v.prevented_count, v.not_followed_count, v.during_change_count, v.fires_after_seconds
 		FROM signature_versions v JOIN signatures s ON s.signature_id = v.signature_id WHERE v.signature_version_id = ANY($1::uuid[])`, uniq(ids))
 	if err != nil {
 		return nil, nil, err
@@ -370,15 +370,15 @@ func (p *PG) versions(ctx context.Context, q db.Querier, ids []string) (map[stri
 	for rows.Next() {
 		var v signatures.Version
 		var s signatures.Signature
-		var hold, within int
+		var hold, within, after int
 		if err := rows.Scan(&v.ID, &v.SignatureID, &v.Number, &v.Check, &s.State, &s.Origin, &v.Title,
 			&v.AppliesKind, &v.AppliesNamespace, &v.AppliesSelector, &v.Detector, &v.Metric, &v.Condition, &v.Fires, &v.DuringChange, &hold,
 			&v.Predicts, &within, &v.Likelihood, &v.LeadTime, &v.Severity, &v.KnownIssue,
-			&v.Counts.Followed, &v.Counts.Prevented, &v.Counts.NotFollowed, &v.Counts.DuringChange); err != nil {
+			&v.Counts.Followed, &v.Counts.Prevented, &v.Counts.NotFollowed, &v.Counts.DuringChange, &after); err != nil {
 			rows.Close()
 			return nil, nil, err
 		}
-		v.Hold, v.Within = time.Duration(hold)*time.Second, time.Duration(within)*time.Second
+		v.Hold, v.Within, v.FiresAfter = time.Duration(hold)*time.Second, time.Duration(within)*time.Second, time.Duration(after)*time.Second
 		s.ID, s.Check = v.SignatureID, v.Check
 		vers[v.ID], sigs[s.ID] = v, s
 	}

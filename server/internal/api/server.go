@@ -59,6 +59,7 @@ import (
 	"github.com/ucesys/221b/server/internal/nodes"
 	"github.com/ucesys/221b/server/internal/nodessh"
 	"github.com/ucesys/221b/server/internal/options"
+	"github.com/ucesys/221b/server/internal/profiles"
 	"github.com/ucesys/221b/server/internal/roles"
 	"github.com/ucesys/221b/server/internal/sessions"
 	"github.com/ucesys/221b/server/internal/settings"
@@ -380,6 +381,9 @@ type Options struct {
 	// signatures name which channels, for Administration › Observability ›
 	// Early warnings (Phase 14 M2, MX-36); nil keeps none.
 	EarlyWarnings earlywarnings.Repo
+	// Profiles are what Lestrade watches on each cluster: the profiles
+	// and the nightly passes (Phase 14 M3, MX-11, MX-36); nil keeps none.
+	Profiles profiles.Reader
 	// Signatures are the early-warning rules (Phase 14 M2, MX-17 to
 	// MX-20), served under /api/v1/observability/signatures; nil leaves
 	// them out.

@@ -144,7 +144,7 @@ func readJobs(ctx context.Context, q db.Querier) (jobsRecord, bool, error) {
 	rec.Settings, rec.Next = kept.Settings, kept.Next
 	rows, err := q.Query(ctx, `SELECT job_id, is_kept, kind, name, task, has_schedule, schedule_kind, schedule_time_of_day, schedule_days, schedule_every, schedule_cron,
 			schedule_time_zone, event, event_severity, cluster_ids, run_usd::float8, day_usd::float8, is_enabled, is_overlap_skipped, is_catching_up, set_by, set_at, since_at,
-			is_added, min_priority, spend_day, spend_usd, spend_stopped
+			is_added, min_priority, spend_day, spend_usd, spend_stopped, lanes
 		FROM jobs`)
 	if err != nil {
 		return rec, false, err
@@ -152,18 +152,19 @@ func readJobs(ctx context.Context, q db.Querier) (jobsRecord, bool, error) {
 	var j Job
 	var sp schedule.Spec
 	var has, isKept bool
-	var days, clusters []string
+	var days, clusters, lanes []string
 	var setAt, since *time.Time
 	var minPriority *int
 	var day *string
 	var spend daySpend
 	if _, err := pgx.ForEachRow(rows, []any{&j.ID, &isKept, &j.Kind, &j.Name, &j.Task, &has, &sp.Kind, &sp.At, &days, &sp.Every, &sp.Cron, &sp.TimeZone, &j.When.Event,
 		&j.When.Severity, &clusters, &j.Budget.RunUSD, &j.Budget.DayUSD, &j.On, &j.SkipOverlap, &j.CatchUp, &j.SetBy, &setAt, &since, &j.Added, &minPriority,
-		&day, &spend.USD, &spend.Stopped}, func() error {
+		&day, &spend.USD, &spend.Stopped, &lanes}, func() error {
 		found = true
 		if isKept {
 			x := j
 			x.When.Schedule, x.Clusters, x.SetAt, x.Since, x.MinPriority = nil, listOf(clusters), timeOf(setAt), timeOf(since), nil
+			x.Lanes = listOf(lanes)
 			if has {
 				s := sp
 				s.Days = listOf(days)
@@ -274,11 +275,11 @@ func writeJobs(ctx context.Context, tx pgx.Tx, old, next jobsRecord) error {
 		}
 		b.Queue(`INSERT INTO jobs (job_id, is_kept, kind, name, task, has_schedule, schedule_kind, schedule_time_of_day, schedule_days, schedule_every, schedule_cron,
 				schedule_time_zone, event, event_severity, cluster_ids, run_usd, day_usd, is_enabled, is_overlap_skipped, is_catching_up, set_by, set_at, since_at, is_added,
-				min_priority, spend_day, spend_usd, spend_stopped)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28)`,
+				min_priority, spend_day, spend_usd, spend_stopped, lanes)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)`,
 			id, r.Job != nil, j.Kind, j.Name, j.Task, j.When.Schedule != nil, sp.Kind, sp.At, list(sp.Days), sp.Every, sp.Cron, sp.TimeZone, j.When.Event, j.When.Severity,
 			list(j.Clusters), j.Budget.RunUSD, j.Budget.DayUSD, j.On, j.SkipOverlap, j.CatchUp, j.SetBy, atOrNone(j.SetAt), atOrNone(j.Since), j.Added, j.MinPriority,
-			day, spend.USD, spend.Stopped)
+			day, spend.USD, spend.Stopped, list(j.Lanes))
 	}
 	// The times handled are claims (DB-80): a time newer than the last
 	// claimed is a claim (a whole save, a restore), and a job whose time

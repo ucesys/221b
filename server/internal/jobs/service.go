@@ -639,6 +639,9 @@ type View struct {
 	NoAI       bool `json:"noAI,omitempty"`
 	// Badge is said beside its name: "no AI" for Lestrade (Kind.Badge).
 	Badge string `json:"badge,omitempty"`
+	// KindLanes are the lanes its kind offers, which its dialog shows as
+	// boxes (Kind.Lanes; Job.Lanes are those ticked, none for every one).
+	KindLanes []string `json:"kindLanes,omitempty"`
 	// WhenText is what starts it, in plain words (JB-05).
 	WhenText string    `json:"whenText"`
 	Next     time.Time `json:"next,omitzero"`
@@ -713,7 +716,7 @@ var nextEvent = map[string]string{EventAlert: "On the next alert", EventReport: 
 func (s *Service) view(ctx context.Context, rec jobsRecord, runs []Run, j Job, k Kind) View {
 	v := View{Job: j, Label: k.Label, Agent: k.Agent, AgentName: k.AgentName, Does: k.Does, Events: k.Events, Schedulable: k.Schedulable, Manual: k.Schedulable || k.Run != nil && slices.Contains(k.Events, EventAlert),
 		BuiltinTask: k.Task, Reads: k.Reads, Proposes: k.Proposes, Rebuild: k.Rebuild && k.Run != nil,
-		SuperAdmin: k.SuperAdmin, NoAI: k.Agent == "" && k.NoFindings && k.External == nil, Badge: k.Badge}
+		SuperAdmin: k.SuperAdmin, NoAI: k.Agent == "" && k.NoFindings && k.External == nil, Badge: k.Badge, KindLanes: k.Lanes}
 	if j.Name != "" {
 		v.Label = j.Name
 	}

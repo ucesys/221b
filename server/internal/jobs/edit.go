@@ -31,6 +31,9 @@ type Change struct {
 	// MinPriority is the lowest priority a finding opens a case at, 0 to
 	// 4 (CF-33).
 	MinPriority *int `json:"minPriority,omitempty"`
+	// Lanes are the lanes it runs, of those its kind offers (Kind.Lanes;
+	// Phase 14 M3, decision 15); empty, or every one, is every lane.
+	Lanes *[]string `json:"lanes,omitempty"`
 }
 
 // MaxTask bounds a job's own instructions, in characters (JR-06).
@@ -93,7 +96,36 @@ func (s *Service) check(j Job, k Kind) error {
 	if n := utf8.RuneCountInString(j.Task); n > MaxTask {
 		return fmt.Errorf("%w: keep the instructions under %d characters (they are %d)", ErrInvalid, MaxTask, n)
 	}
+	for _, l := range j.Lanes {
+		if !slices.Contains(k.Lanes, l) {
+			if len(k.Lanes) == 0 {
+				return fmt.Errorf("%w: %s has no lanes to choose", ErrInvalid, k.Label)
+			}
+			return fmt.Errorf("%w: %s runs the lanes %s; %q is none of them", ErrInvalid, k.Label, strings.Join(k.Lanes, ", "), l)
+		}
+	}
 	return nil
+}
+
+// lanesOf are the lanes a change keeps: each once, in the kind's order;
+// none when it names every lane its kind offers, which is what none
+// means.
+func lanesOf(k Kind, given []string) []string {
+	var out []string
+	for _, l := range k.Lanes {
+		if slices.Contains(given, l) {
+			out = append(out, l)
+		}
+	}
+	for _, l := range given {
+		if l = strings.TrimSpace(l); l != "" && !slices.Contains(out, l) && !slices.Contains(k.Lanes, l) {
+			out = append(out, l) // refused by check, with its name
+		}
+	}
+	if len(out) == len(k.Lanes) && slices.Equal(out, k.Lanes) {
+		return nil
+	}
+	return out
 }
 
 // Update changes a job and returns it; the audit record has its old and
@@ -109,7 +141,7 @@ func (s *Service) Update(ctx context.Context, id string, c Change, by Person) (V
 		}
 		kind, before = k, j
 		if k.External != nil {
-			if c.When != nil && k.External.SetSchedule == nil || c.Clusters != nil || c.Budget != nil || c.Name != nil || c.Task != nil || c.MinPriority != nil {
+			if c.When != nil && k.External.SetSchedule == nil || c.Clusters != nil || c.Budget != nil || c.Name != nil || c.Task != nil || c.MinPriority != nil || c.Lanes != nil {
 				what := "run or paused"
 				if k.External.SetSchedule != nil {
 					what = "run, paused or given its schedule"
@@ -176,6 +208,12 @@ func (s *Service) Update(ctx context.Context, id string, c Change, by Person) (V
 		if c.MinPriority != nil {
 			p := *c.MinPriority
 			j.MinPriority = &p
+		}
+		if c.Lanes != nil {
+			if len(*c.Lanes) == 0 && len(k.Lanes) > 0 {
+				return fmt.Errorf("%w: tick one lane at least, or turn %s off", ErrInvalid, k.Label)
+			}
+			j.Lanes = lanesOf(k, *c.Lanes)
 		}
 		// Checked here, on the job as it is kept: a change that leaves it
 		// as it was (the page sends every field) is anyone's.
@@ -304,6 +342,15 @@ func (s *Service) describeChange(k Kind, a, b Job) string {
 	add("catch up after a restart", fmt.Sprint(a.CatchUp), fmt.Sprint(b.CatchUp))
 	add("name", a.Name, b.Name)
 	add("lowest priority", fmt.Sprintf("P%d", a.Lowest()), fmt.Sprintf("P%d", b.Lowest()))
+	if len(k.Lanes) > 0 {
+		lanes := func(l []string) string {
+			if len(l) == 0 {
+				return "every lane"
+			}
+			return strings.Join(l, ", ")
+		}
+		add("lanes", lanes(a.Lanes), lanes(b.Lanes))
+	}
 	if a.Task != b.Task {
 		parts = append(parts, fmt.Sprintf("instructions %s → %s", taskWords(a.Task), taskWords(b.Task)))
 	}

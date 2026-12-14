@@ -8,10 +8,15 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ucesys/221b/server/internal/cards"
+	"github.com/ucesys/221b/server/internal/db"
 	"github.com/ucesys/221b/server/internal/earlywarnings"
+	"github.com/ucesys/221b/server/internal/firetest"
 	"github.com/ucesys/221b/server/internal/metrics"
+	"github.com/ucesys/221b/server/internal/profiles"
+	"github.com/ucesys/221b/server/internal/stats"
 )
 
 // Administration › Observability › Early warnings (Phase 14 M2, MX-36):
@@ -51,7 +56,7 @@ func TestEarlyWarningsPage(t *testing.T) {
 		return v
 	}
 	v := get()
-	if v.Lestrade != nil || v.Link != "https://221b.example.com" || v.Live != 2 || v.Pilot != 1 || !reflect.DeepEqual(v.Silent, []string{"kafka.under-replicated"}) || v.SeriesCap != 5000 {
+	if v.Lestrade != nil || v.Link != "https://221b.example.com" || v.Live != 2 || v.Pilot != 1 || !reflect.DeepEqual(v.Silent, []string{"kafka.under-replicated"}) || v.SeriesCap != profiles.Cap || v.Clusters[0].Watched != nil {
 		t.Fatalf("the page: %+v", v)
 	}
 	named := map[string][]string{}
@@ -137,5 +142,47 @@ func TestRemovingANamedChannelIsAConflict(t *testing.T) {
 	resp, body := send(t, c, http.MethodPut, srv.URL+"/api/v1/aiops/notifications", `{"link":"","channels":[]}`)
 	if resp.StatusCode != http.StatusConflict || !strings.Contains(body, "Pager-bridge cannot be removed: the signature kafka.under-replicated names it, in pilot or live") || strings.Contains(body, "a signature in pilot or live names the channel:") {
 		t.Fatalf("%s %s", resp.Status, body)
+	}
+}
+
+// Since Phase 14 M3 (MX-36, MX-11) each cluster's row says what Lestrade
+// watches there: its profiles, what its last nightly pass left out for
+// the cap, and that pass, when it ended, how it went and why.
+func TestEarlyWarningsPageSaysTheSeriesWatched(t *testing.T) {
+	ctx := context.Background()
+	prof := profiles.NewMemory()
+	at := time.Date(2026, 12, 4, 2, 10, 0, 0, time.UTC)
+	var list []stats.Profile
+	for i := range 3 {
+		list = append(list, stats.Profile{Object: firetest.Object{Cluster: "local", Kind: "Deployment", Namespace: "analytics", Name: fmt.Sprintf("engine-%d", i)},
+			WatchedFor: stats.WatchedCatalogue, CatalogueKey: "workload.memory-floor", Metric: "container_memory_working_set_bytes", Kind: stats.ProfileNoisy,
+			HistoryStart: at.Add(-time.Hour), HistoryEnd: at, ProfiledAt: at})
+	}
+	if err := prof.Upsert(ctx, list); err != nil {
+		t.Fatal(err)
+	}
+	pass := profiles.Pass{ID: db.NewID(), Cluster: "local", Started: at.Add(-5 * time.Minute)}
+	if err := prof.StartPass(ctx, pass); err != nil {
+		t.Fatal(err)
+	}
+	pass.Ended, pass.State, pass.Profiled, pass.Capped, pass.Error = &at, profiles.PassPartial, 3, 42, "workload.cpu in analytics: the store did not answer"
+	if err := prof.EndPass(ctx, pass); err != nil {
+		t.Fatal(err)
+	}
+	srv, c, _, _, _, _ := multiSetupWith(t, "ops@corp.example", nil, func(o *Options) {
+		o.EarlyWarnings, o.Metrics, o.Profiles = earlywarnings.NewMemory(), metrics.New(metrics.Options{Enabled: true}), prof
+	})
+	resp, body := send(t, c, http.MethodGet, srv.URL+"/api/v1/admin/observability/early-warnings", "")
+	var v earlyWarningsView
+	if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &v) != nil {
+		t.Fatalf("%s %s", resp.Status, body)
+	}
+	w := v.Clusters[0].Watched
+	if w == nil || w.Profiles != 3 || w.Capped != 42 || w.LastPass == nil || !w.LastPass.At.Equal(at) || w.LastPass.State != profiles.PassPartial ||
+		w.LastPass.Profiled != 3 || w.LastPass.Error != "workload.cpu in analytics: the store did not answer" {
+		t.Fatalf("watched: %+v %+v", w, w.LastPass)
+	}
+	if !strings.Contains(body, `"watched":{"profiles":3,"capped":42,"lastPass":{"at":"2026-12-04T02:10:00Z","state":"partial","profiled":3,`) {
+		t.Fatalf("the answer's shape: %s", body)
 	}
 }
