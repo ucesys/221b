@@ -53,8 +53,14 @@ func TestTheLogSaysAnOutageOnce(t *testing.T) {
 	if !strings.Contains(during, "saving the audit log failed") {
 		t.Errorf("no save of the audit log failed during the outage, with an event of it waiting:\n%s", during)
 	}
-	if n := strings.Count(during, "\n"); n > 25 {
-		t.Errorf("%d lines in half a minute of the outage:\n%s", n, during)
+	// The cluster's own lines are not the outage's: its first listing,
+	// whether the kubelets' boot times and metrics-server can be read, are
+	// said when they come, which can be in the outage's half minute (the
+	// full checks of December 14, 2026: 26 lines, four of them the
+	// cluster's, with 0.15's two lines of the outage, the signatures and
+	// the history of alerts).
+	if n := strings.Count(during, "\n") - strings.Count(linesWith(during, " component=cluster "), "\n"); n > 25 {
+		t.Errorf("%d lines in half a minute of the outage, the cluster's left out:\n%s", n, during)
 	}
 	// Read before the database is back: what works again is said once, and
 	// it can be said before this test goes on.
