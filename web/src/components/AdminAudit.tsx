@@ -21,15 +21,17 @@ function whoText(e: AuditEvent): { text: string; title: string } {
 export type Actor = 'person' | 'agent' | 'console'
 
 // The console records what it does itself as "221b" (a job, the backups,
-// the case analysis, the alert safety net), Watson's own messages with no
-// subject, and a standing approval by its key: of these, the agents' work
-// is named after it.
-const AGENT_WORK = /\b(analysis|troubleshooter|sherlock|auditor|host doctor|mycroft|agent)\b/i
+// the case analysis, the alert safety net), the issue service its own
+// callers as "system:…" (Lestrade opening a case, housekeeping, the
+// investigator), Watson's own messages with no subject, and a standing
+// approval by its key: of these, the agents' work is named after it.
+const AGENT_WORK = /\b(analysis|troubleshooter|sherlock|auditor|host doctor|mycroft|investigator|agent)\b/i
+const CONSOLE_SUBJECT = /^(221b|system)(:|$)|^standing:/
 
 /** Whether a person, an agent or the console itself did what an event records. */
 export function actorOf(e: AuditEvent): Actor {
   const sub = e.who.subject ?? ''
-  if (sub && sub !== '221b' && !sub.startsWith('221b:') && !sub.startsWith('standing:')) return 'person'
+  if (sub && !CONSOLE_SUBJECT.test(sub)) return 'person'
   return AGENT_WORK.test(e.who.name ?? '') || sub === '221b:agents' ? 'agent' : 'console'
 }
 

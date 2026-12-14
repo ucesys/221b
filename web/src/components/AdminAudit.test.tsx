@@ -141,6 +141,13 @@ describe('the audit log in Activity', () => {
     expect(actorOf(event('automation.run', { who: { subject: '221b', name: 'job facts' } }))).toBe('console')
     expect(actorOf(event('cards.notify.send', { who: { name: 'Watson' } }))).toBe('console')
     expect(actorOf(event('cards.approve', { who: { subject: 'standing:s1', name: 'standing approval' } }))).toBe('console')
+    // The issue service names the console's own callers system:…: Lestrade
+    // opening a case is the console's watch, as its other records say, and
+    // the investigator is an agent.
+    expect(actorOf(event('issue.report', { who: { subject: 'system:lestrade', name: 'Lestrade, the watch (no AI)' } }))).toBe('console')
+    expect(actorOf(event('issue.report', { who: { subject: '221b', name: 'Lestrade (no AI)' } }))).toBe('console')
+    expect(actorOf(event('issue.update', { who: { subject: 'system:housekeeping', name: 'Housekeeping' } }))).toBe('console')
+    expect(actorOf(event('issue.analyze', { who: { subject: 'system:investigator', name: 'Investigator' } }))).toBe('agent')
   })
 
   it('keeps an event inside its window, who did it, its group and its cluster', () => {
