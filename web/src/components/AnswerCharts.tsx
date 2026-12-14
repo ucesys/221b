@@ -184,7 +184,7 @@ function AnswerChart({ c, url, link, testId }: { c: SherlockChart; url: string; 
   }
   const retry = !read.loading && (read.error || v?.state === 'unreachable' || a?.state === 'failed' || a?.state === 'timeout' || a?.state === 'busy')
   const object = c.object
-    ? link(`221b://${c.object.kind}/${c.object.namespace ? c.object.namespace + '/' : ''}${c.object.name}`, `Open ${kindWord(c.object.kind)} ${c.object.namespace ? c.object.namespace + '/' : ''}${c.object.name} →`)
+    ? link(`221b://${c.object.kind}/${c.object.namespace ? c.object.namespace + '/' : ''}${c.object.name}?tab=metrics`, `Open ${kindWord(c.object.kind)} ${c.object.namespace ? c.object.namespace + '/' : ''}${c.object.name} →`)
     : null
   const footer = (
     <>

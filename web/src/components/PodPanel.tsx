@@ -20,6 +20,8 @@ import { MetricsTab } from './MetricsTab'
 
 interface Props {
   podKey: string
+  /** The tab it opens on (a chart's object opens on Metrics); Overview otherwise. */
+  tab?: 'metrics'
   /** The row from the table, for the header while the details load. */
   row: PodView | null
   /** The pod is no longer in the cluster. */
@@ -131,9 +133,9 @@ function ContainerCard({ c, now, usage }: { c: ContainerDetail; now: number; usa
 }
 
 /** The pod details drawer (P2-04): Overview, Metrics (MX-09), Containers, Environment, Volumes, Events, Logs and YAML. */
-export function PodPanel({ podKey, row, gone, cluster, now, onClose, onToast }: Props) {
+export function PodPanel({ podKey, row, gone, cluster, now, onClose, onToast, tab: opensOn }: Props) {
   const [ns, name] = podKey.split('/', 2) as [string, string]
-  const [tab, setTab] = useState<DrawerTabId>('overview')
+  const [tab, setTab] = useState<DrawerTabId>(opensOn ?? 'overview')
   const details = useDetails<PodDetails>(apiPath(`pods/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`))
   const d = details.data
   // Deleted while open: the row left the table, or the server says 404.

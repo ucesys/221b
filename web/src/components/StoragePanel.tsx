@@ -19,7 +19,7 @@ import { Paged } from './Paged'
 import { hiddenText, hides } from '../lib/hidden'
 import { MetricsTab } from './MetricsTab'
 
-export type StorageTarget = { kind: 'claim'; namespace: string; name: string } | { kind: 'volume'; name: string }
+export type StorageTarget = ({ kind: 'claim'; namespace: string; name: string } | { kind: 'volume'; name: string }) & { tab?: 'metrics' }
 
 interface Props {
   target: StorageTarget
@@ -210,7 +210,7 @@ export function StoragePanel({ target, clusterId, now, onClose, onToast }: Props
   const scope = useStorageScope(clusterId)
   const watson = useWatsonApi()
   const sherlock = useSherlockApi()
-  const [tab, setTab] = useState('overview')
+  const [tab, setTab] = useState<string>(target.kind === 'claim' && target.tab ? target.tab : 'overview')
   const [size, setSize] = useState<string | null>(null)
   const [asking, setAsking] = useState(false)
   const data = d.data

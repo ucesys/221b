@@ -26,6 +26,8 @@ import { MetricsTab } from './MetricsTab'
 interface Props {
   /** The kind as the rows carry it: "Deployment". */
   kind: string
+  /** The tab it opens on (a chart's object opens on Metrics); Details otherwise. */
+  tab?: 'metrics'
   namespace: string
   name: string
   /** The row from the table, for the header while the details load. */
@@ -52,9 +54,9 @@ function fBytes(n: number): string {
  * pods a workload runs, its events and its YAML. Opening a pod or an owner
  * from here opens that object's drawer in place.
  */
-export function ObjectPanel({ kind, namespace: ns, name, row, gone, cluster, now, linkTo, onClose, onToast }: Props) {
+export function ObjectPanel({ kind, namespace: ns, name, row, gone, cluster, now, linkTo, onClose, onToast, tab: opensOn }: Props) {
   const kindName = kindNameOf(kind)
-  const [tab, setTab] = useState<DrawerTabId>('details')
+  const [tab, setTab] = useState<DrawerTabId>(opensOn ?? 'details')
   const details = useDetails<ObjectDetails>(apiPath(`objects/${encodeURIComponent(kindName)}/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`))
   const d = details.data
   const deleted = (gone || details.gone) && !details.forbidden

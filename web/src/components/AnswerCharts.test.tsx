@@ -108,7 +108,7 @@ describe('AnswerCharts', () => {
     expect(first.textContent).toContain('namespace=shop')
     expect(screen.getByTestId('sherlock-chart-0-cut').textContent).toBe('10 of 14 series: the answer was cut to 10, the highest first.')
     // The object it names opens its drawer; the query is there to read.
-    expect(screen.getByTestId('sherlock-chart-0-object').querySelector('a')!.getAttribute('data-cite')).toBe('221b://Pod/shop/api-0')
+    expect(screen.getByTestId('sherlock-chart-0-object').querySelector('a')!.getAttribute('data-cite')).toBe('221b://Pod/shop/api-0?tab=metrics')
     expect(screen.getByTestId('sherlock-chart-0-object').textContent).toBe('Open pod shop/api-0 →')
     expect(screen.getByTestId('sherlock-chart-0-query').textContent).toContain('sum by (namespace) (rate(app_requests_total[5m]))')
     expect(screen.queryByTestId('sherlock-chart-1-object')).toBeNull()

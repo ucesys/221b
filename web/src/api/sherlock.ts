@@ -10,6 +10,8 @@ export interface SherlockRef {
   kind: string
   namespace?: string
   name: string
+  /** The drawer tab it opens on: a chart's object opens on Metrics. */
+  tab?: 'metrics'
 }
 
 export interface SherlockStep {

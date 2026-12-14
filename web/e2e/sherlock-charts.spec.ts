@@ -118,10 +118,11 @@ test('an answer that ran query_metrics draws its charts under its text, read fro
   expect(JSON.stringify(conv)).not.toContain('"run"')
   const id = conv.messages.at(-1)!.id
   expect((await request.get(`/api/v1/sherlock/charts/${id}/2`)).status()).toBe(404)
-  // The object it names opens its drawer.
+  // The object it names opens its drawer, on its Metrics tab.
   await chart(page, 0).getByTestId('sherlock-chart-0-object').locator('a').click()
   await expect(page.getByTestId('pod-panel')).toBeVisible()
   await expect(page.getByTestId('pod-panel')).toContainText(pod.name)
+  await expect(page.getByTestId('pod-panel').getByTestId('metrics-tab')).toBeVisible()
 })
 
 for (const theme of ['light', 'dark'] as const) {

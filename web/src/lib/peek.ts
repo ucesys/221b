@@ -10,7 +10,10 @@
 
 import { currentRoute, href, withParams, type Tab } from './router'
 
-export type Peek =
+/** The drawer tab a link opens on, where it is not the first: a chart's object opens on Metrics. */
+export type PeekTab = 'metrics'
+
+export type Peek = (
   | { kind: 'node'; name: string }
   | { kind: 'pod'; namespace: string; name: string }
   | { kind: 'service'; namespace: string; name: string }
@@ -19,9 +22,17 @@ export type Peek =
   | { kind: 'claim'; namespace: string; name: string }
   | { kind: 'volume'; name: string }
   | { kind: 'class'; name: string }
+) & { tab?: PeekTab }
+
+/** The tab a peek parameter ends with: "pod:web/api-0@metrics". A name has no @. */
+const TAB_MARK = '@metrics'
 
 /** The peek parameter of a target. */
 export function peekParam(p: Peek): string {
+  return target(p) + (p.tab ? TAB_MARK : '')
+}
+
+function target(p: Peek): string {
   switch (p.kind) {
     case 'node':
     case 'volume':
@@ -40,6 +51,10 @@ export function peekParam(p: Peek): string {
 
 /** Reads a peek parameter; null when it names nothing this console opens. */
 export function parsePeek(s: string | null | undefined): Peek | null {
+  if (s?.endsWith(TAB_MARK)) {
+    const p = parsePeek(s.slice(0, -TAB_MARK.length))
+    return p ? { ...p, tab: 'metrics' } : null
+  }
   if (!s) return null
   const i = s.indexOf(':')
   if (i < 0) return null

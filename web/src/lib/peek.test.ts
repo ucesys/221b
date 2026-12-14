@@ -3,6 +3,15 @@ import { objectLink, parsePeek, peekOf, peekParam, type Peek } from './peek'
 import { setRouteForTests } from './router'
 
 describe('peek', () => {
+  it('carries the drawer tab a link opens on, Metrics', () => {
+    const p = { kind: 'pod', namespace: 'web', name: 'api-0', tab: 'metrics' } as const
+    expect(peekParam(p)).toBe('pod:web/api-0@metrics')
+    expect(parsePeek('pod:web/api-0@metrics')).toEqual(p)
+    expect(parsePeek('node:w1@metrics')).toEqual({ kind: 'node', name: 'w1', tab: 'metrics' })
+    expect(parsePeek('object:Deployment/web/api@metrics')).toEqual({ kind: 'object', type: 'Deployment', namespace: 'web', name: 'api', tab: 'metrics' })
+    expect(parsePeek('pod:web/api-0')).toEqual({ kind: 'pod', namespace: 'web', name: 'api-0' })
+  })
+
   it('reads back what it writes', () => {
     const all: Peek[] = [
       { kind: 'node', name: 'worker-1' },

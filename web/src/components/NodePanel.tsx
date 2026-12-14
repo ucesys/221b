@@ -32,6 +32,8 @@ interface Props {
   now: number
   onClose: () => void
   onToast?: (msg: string) => void
+  /** The tab it opens on (a chart's object opens on Metrics); Details otherwise. */
+  tab?: 'metrics'
 }
 
 function podSummary(r: NodeRow): string {
@@ -254,10 +256,10 @@ export function NodePanel(props: Props) {
   return props.r.host ? <HostPanel r={props.r} now={props.now} onClose={props.onClose} onToast={props.onToast} /> : <KubeNodePanel {...props} />
 }
 
-function KubeNodePanel({ r, metrics, metricsNote, uptimeNote, now, onClose, onToast }: Props) {
+function KubeNodePanel({ r, metrics, metricsNote, uptimeNote, now, onClose, onToast, tab: opensOn }: Props) {
   const closeRef = useRef<HTMLButtonElement>(null)
   const [showSys, setShowSys] = useState(false)
-  const [tab, setTab] = useState<'details' | 'metrics' | 'yaml'>('details')
+  const [tab, setTab] = useState<'details' | 'metrics' | 'yaml'>(opensOn ?? 'details')
   const { cluster } = useRoute()
   const [read, setRead] = useState<{ node: string; view: KubeletView } | null>(null)
   const node = r.name
