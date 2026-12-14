@@ -1,0 +1,2 @@
+# A store that has just started, for as long as the scenario runs: it says it started moments ago and holds its newest scrape alone, so every rate matches nothing and every gauge has one sample.
+started now

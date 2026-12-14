@@ -195,3 +195,42 @@ describe("Sherlock's answer", () => {
     expect(asked.filter((u) => u.includes('/charts/'))).toEqual([scope + '/charts/7/0'])
   })
 })
+
+// Sherlock's chart in R1's states: waiting on a store that has just
+// started, and the span before the store's reach hatched.
+describe("an answer's chart and the store's reach", () => {
+  it('waits on a store that has just started, and hatches the span before its data', async () => {
+    const end = (T0 + 6 * 3600) * 1000
+    const base = '/api/v1/sherlock/charts/7/'
+    const started = new Date(end - 40_000).toISOString()
+    answers[base + '0'] = { status: 200, body: view({ charts: [drawnChart({ state: 'waiting', reach: { from: started, basis: 'started', started }, waitSeconds: 210 })] }) }
+    const from = new Date(end - 3600_000).toISOString()
+    answers[base + '1'] = {
+      status: 200,
+      body: view({
+        charts: [
+          drawnChart({
+            reach: { from, basis: 'oldest' },
+            series: [
+              {
+                line: 'value',
+                role: 'use',
+                name: 'value',
+                points: [
+                  [end / 1000 - 3600, '1'],
+                  [end / 1000, '2'],
+                ],
+              },
+            ],
+          }),
+        ],
+      }),
+    }
+    render(<AnswerCharts m={answer([made({}), made({})])} cluster="local" link={link} />)
+    await waitFor(() => expect(screen.getByTestId('sherlock-chart-0').dataset.state).toBe('waiting'))
+    expect(screen.getByTestId('sherlock-chart-0').textContent).toContain('Rates draw from its second scrape, within about 4 min of its start.')
+    expect(screen.getByTestId('sherlock-chart-0').textContent).not.toContain('No series matched')
+    const span = await screen.findByTestId('sherlock-chart-1-before-reach')
+    expect(span.textContent).toMatch(/^before .+: the store holds nothing older$/)
+  })
+})

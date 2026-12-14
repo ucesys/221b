@@ -5,6 +5,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"time"
 
 	"github.com/prometheus/prometheus/model/histogram"
 	"github.com/prometheus/prometheus/model/labels"
@@ -18,7 +19,8 @@ import (
 // script wrote or a function of time (the simulated cluster's own
 // series), read through Prometheus's storage interfaces so that its own
 // engine evaluates every query. Nothing after the clock's now is visible,
-// and nothing older than the retention, as on a real Prometheus.
+// nothing older than the retention, as on a real Prometheus, and nothing
+// from before the store started where a scenario says it started late.
 
 // series is one series of the store.
 type series struct {
@@ -114,6 +116,9 @@ func (p *Prometheus) Querier(mint, maxt int64) (storage.Querier, error) {
 	}
 	if lo := now - p.Retention().Milliseconds(); mint < lo {
 		mint = lo
+	}
+	if _, floor := p.Started(time.UnixMilli(now)); !floor.IsZero() && mint < floor.UnixMilli() {
+		mint = floor.UnixMilli()
 	}
 	p.mu.RLock()
 	all := slices.Clone(p.series)
@@ -222,21 +227,38 @@ func (p *Prometheus) removeLocked(owner string) {
 // oldest is the time of the oldest sample still kept, or false.
 func (p *Prometheus) oldest(now int64) (int64, bool) {
 	lo := now - p.Retention().Milliseconds()
+	if _, floor := p.Started(time.UnixMilli(now)); !floor.IsZero() {
+		lo = max(lo, floor.UnixMilli())
+	}
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	best := int64(math.MaxInt64)
 	for _, s := range p.series {
-		first := s.from
-		if s.gen == nil {
-			if len(s.ts) == 0 {
-				continue
-			}
-			first = s.ts[0]
-		}
-		first = max(first, lo)
-		if first <= now && first < best {
+		if first, ok := s.first(lo, now); ok && first < best {
 			best = first
 		}
 	}
 	return best, best != math.MaxInt64
+}
+
+// first is the time of the series' first sample in [mint, maxt], or false.
+func (s *series) first(mint, maxt int64) (int64, bool) {
+	if mint > maxt {
+		return 0, false
+	}
+	if s.gen != nil {
+		if s.step <= 0 || maxt < s.from {
+			return 0, false
+		}
+		t := s.from
+		if mint > s.from {
+			t = s.from + (mint-s.from+s.step-1)/s.step*s.step
+		}
+		return t, t <= maxt
+	}
+	i := sort.Search(len(s.ts), func(i int) bool { return s.ts[i] >= mint })
+	if i < len(s.ts) && s.ts[i] <= maxt {
+		return s.ts[i], true
+	}
+	return 0, false
 }

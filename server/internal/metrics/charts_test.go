@@ -52,7 +52,7 @@ func TestEachChartSaysWhatItHas(t *testing.T) {
 			return Result{}, &TimeoutError{After: 20 * time.Second}
 		}
 		return Result{}, &StoreError{Status: 503, Message: "Service Unavailable"}
-	}), allScoper(t), charts, w)
+	}), allScoper(t), charts, w, nil)
 	byKey := map[string]ChartAnswer{}
 	for _, a := range answers {
 		byKey[a.Key] = a
@@ -100,7 +100,7 @@ func TestARefusedChartSaysTheRightItNeeds(t *testing.T) {
 		sent = append(sent, q)
 		mu.Unlock()
 		return Result{Series: []Series{{Points: pts(w.Start, 3)}}}, nil
-	}), blind, charts, w)
+	}), blind, charts, w, nil)
 	for _, a := range answers {
 		if a.State != ChartRefused || !strings.Contains(a.Message, "list nodes") {
 			t.Errorf("%s: %s %s", a.Key, a.State, a.Message)
@@ -131,7 +131,7 @@ func TestManyPodsAreDrawnAsTheirSpread(t *testing.T) {
 				ss = append(ss, Series{Labels: map[string]string{"pod": fmt.Sprintf("db-%02d", i)}, Points: pts(w.Start, float64(i), float64(2*i))})
 			}
 			return Result{Series: ss}, nil
-		}), allScoper(t), charts, w)
+		}), allScoper(t), charts, w, nil)
 		cpu := answers[0]
 		var names []string
 		for _, s := range cpu.Series {
@@ -162,7 +162,7 @@ func TestNoChartQueryLeavesUnscoped(t *testing.T) {
 	answers := Charts(context.Background(), rangerFunc(func(q string) (Result, error) {
 		t.Errorf("sent with no scoper: %s", q)
 		return Result{}, nil
-	}), nil, charts, w)
+	}), nil, charts, w, nil)
 	for _, a := range answers {
 		if a.State != ChartFailed || a.Message != ErrNoScoper.Error() {
 			t.Errorf("%s: %s %s", a.Key, a.State, a.Message)

@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState, useSyncExternalStore, type ReactNode } 
 import { useDetails } from '../api/details'
 import { adminHref, apiPath } from '../lib/router'
 import { AppMetrics } from './AppMetrics'
-import { fMoment, MetricChart, type ChartLine, type ChartMoment, type MetricUnit } from './MetricChart'
+import { beforeReach, cannotFill, fMoment, MetricChart, waitingWords, type ChartLine, type ChartMoment, type MetricUnit, type StoreReach } from './MetricChart'
 
 // The Metrics tab of the node, workload, pod and volume claim drawers
 // (MX-09), as drawn in docs/design/observability/ (PodMetrics,
@@ -18,13 +18,18 @@ export interface MetricChartAnswer {
   subtitle: string
   unit: MetricUnit
   wide?: boolean
-  state: 'ready' | 'empty' | 'refused' | 'timeout' | 'busy' | 'failed'
+  /** waiting: it matched nothing, and the store started too short a time ago to hold two scrapes. */
+  state: 'ready' | 'empty' | 'waiting' | 'refused' | 'timeout' | 'busy' | 'failed'
   message?: string
   metrics: string[]
   series: ChartLine[]
   queries?: string[]
   cut?: string[]
   spread?: number
+  /** How far back the store's data reaches, where it says. */
+  reach?: StoreReach
+  /** For a chart that waits: within how long of the store's start it may match nothing. */
+  waitSeconds?: number
 }
 
 /** A Metrics tab as the server answers it (GET …/metrics/<kind>/…). */
@@ -175,6 +180,8 @@ export function MetricsTab(p: Props) {
   const retention = source?.retentionSeconds ?? 0
   const start = v?.window ? Date.parse(v.window.start) : 0
   const end = v?.window ? Date.parse(v.window.end) : 0
+  // Every chart of a tab reads one store, and carries its reach.
+  const reach = v?.charts.find((c) => c.reach)?.reach
   // A pod's start, where it falls in the window: a new array only with a new answer.
   const moments = useMemo<ChartMoment[]>(() => {
     const t = v?.started ? Date.parse(v.started) : NaN
@@ -189,9 +196,11 @@ export function MetricsTab(p: Props) {
     <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
       <div className="rk-seg" role="group" aria-label="Window">
         {SPANS.map((s) => {
-          const off = retention > 0 && s.seconds > retention
+          // A window the store cannot fill is off, with the reason; the
+          // shortest stays, since it shows what a young store holds.
+          const why = retention > 0 && s.seconds > retention ? `This source keeps ${seconds(retention)}` : s.id === '1h' ? '' : cannotFill(reach, end, s.seconds)
           return (
-            <button key={s.id} aria-pressed={!win.start && win.span === s.id} disabled={off} title={off ? `This source keeps ${seconds(retention)}` : undefined} onClick={() => keep({ span: s.id })} data-testid={`metrics-window-${s.id}`}>
+            <button key={s.id} aria-pressed={!win.start && win.span === s.id} disabled={why !== ''} title={why || undefined} onClick={() => keep({ span: s.id })} data-testid={`metrics-window-${s.id}`}>
               {s.label}
             </button>
           )
@@ -416,8 +425,34 @@ function noteOf(c: MetricChartAnswer, v: MetricsView, kind: MetricsKind): ReactN
   return undefined
 }
 
+/**
+ * What a chart that waits on a young store says, as the drawing has it;
+ * now is when it was read (a drawer's window ends then).
+ */
+export function WaitingWords({ c, end, now }: { c: Pick<MetricChartAnswer, 'reach' | 'waitSeconds'>; end: number; now: number }) {
+  const w = waitingWords(c, end, now)
+  return (
+    <span>
+      <b style={{ display: 'block', fontWeight: 500, color: 'var(--fg2)' }}>{w.head}</b>
+      {w.line}
+    </span>
+  )
+}
+
+/** What a chart whose window ends before the store's data begins says. */
+export function BeforeWords({ reach, start, end }: { reach: StoreReach; start: number; end: number }) {
+  return (
+    <span>
+      <b style={{ display: 'block', fontWeight: 500, color: 'var(--fg2)' }}>This window is before the store&apos;s data</b>
+      {beforeReach(reach, start, Math.max(end, Date.parse(reach.from)))?.caption.replace(/^before/, 'It holds nothing before')}
+    </span>
+  )
+}
+
 /** What a chart with no series says in its place. */
-function emptyOf(c: MetricChartAnswer, v: MetricsView, kind: MetricsKind): ReactNode {
+function emptyOf(c: MetricChartAnswer, v: MetricsView, kind: MetricsKind, start: number, end: number): ReactNode {
+  if (c.state === 'waiting') return <WaitingWords c={c} end={end} now={end} />
+  if (c.state === 'empty' && c.reach && Date.parse(c.reach.from) >= end) return <BeforeWords reach={c.reach} start={start} end={end} />
   if (c.state === 'empty') {
     const hint =
       kind === 'node' && c.key === 'pressure'
@@ -479,7 +514,9 @@ function OneChart({ c, v, p, again, moments, narrow, start, end }: { c: MetricCh
       start={start}
       end={end}
       moments={p.kind === 'pod' ? moments : undefined}
-      empty={ready ? (quiet ? `No restarts in these ${hoursOf(end - start)}` : undefined) : emptyOf(c, v, p.kind)}
+      empty={ready ? (quiet ? `No restarts in these ${hoursOf(end - start)}` : undefined) : emptyOf(c, v, p.kind, start, end)}
+      waiting={c.state === 'waiting'}
+      before={ready ? beforeReach(c.reach, start, end) : undefined}
       note={noteOf(c, v, p.kind)}
       footer={footer}
       wide={c.wide}
