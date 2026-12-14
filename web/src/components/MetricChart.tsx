@@ -22,6 +22,87 @@ export interface ChartLine {
   points: [number, string][]
 }
 
+/**
+ * How far back a store's data reaches, as a chart's answer carries it:
+ * where its data begins, what puts it there, and for a store that holds
+ * nothing from before its start, when it started.
+ */
+export interface StoreReach {
+  from: string
+  basis: 'retention' | 'probe' | 'oldest' | 'started'
+  retentionSeconds?: number
+  started?: string
+}
+
+/** A short length of time: 40 s, 4 min, 3 h, 2 days. */
+export function ago(seconds: number): string {
+  const s = Math.max(1, Math.round(seconds))
+  if (s < 60) return `${s} s`
+  if (s < 2 * 3600) return `${Math.ceil(s / 60)} min`
+  if (s < 2 * 86400) return `${Math.round(s / 3600)} h`
+  return `${Math.round(s / 86400)} days`
+}
+
+function days(seconds: number): string {
+  if (seconds >= 2 * 86400) return `${Math.floor(seconds / 86400)} days`
+  if (seconds >= 86400) return '1 day'
+  return ago(seconds)
+}
+
+/** A moment as a caption says it: the day for a long window, else the time. */
+function fWhen(ms: number, long: boolean): string {
+  return long ? new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : fMoment(ms)
+}
+
+/** What puts the store's reach where it is, in words: "this source keeps 3 days". */
+export function reachWhy(r: StoreReach): string {
+  switch (r.basis) {
+    case 'retention':
+      return `this source keeps ${days(r.retentionSeconds ?? 0)}`
+    case 'probe':
+      return `this source holds samples from ${days(r.retentionSeconds ?? 0)} back`
+    case 'started':
+      return r.started ? `Prometheus started at ${fMoment(Date.parse(r.started))}` : 'Prometheus started then'
+  }
+  return 'the store holds nothing older'
+}
+
+/**
+ * The span before the store's reach, from the window's start, with its
+ * caption as MetricsStates draws it ("before Dec 1: this source keeps 3
+ * days"); none where the window starts within the store's data.
+ */
+export function beforeReach(r: StoreReach | undefined, start: number, end: number): { from: number; caption: string } | undefined {
+  if (!r) return undefined
+  const from = Date.parse(r.from)
+  if (!Number.isFinite(from) || from <= start || end <= start) return undefined
+  return { from: Math.min(from, end), caption: `before ${fWhen(from, end - start > 36 * 3600_000)}: ${reachWhy(r)}` }
+}
+
+/**
+ * Why a window of that many seconds, ending at end, cannot be filled by
+ * the store: it starts before the store's reach. "" where it can.
+ */
+export function cannotFill(r: StoreReach | undefined, end: number, seconds: number): string {
+  if (!r) return ''
+  const from = Date.parse(r.from)
+  if (!Number.isFinite(from) || end - seconds * 1000 >= from) return ''
+  const why = reachWhy(r)
+  return why.charAt(0).toUpperCase() + why.slice(1)
+}
+
+/**
+ * The words of a chart that waits on a store that has just started: when
+ * it started, and within what time of its start its rates draw.
+ */
+export function waitingWords(c: { reach?: StoreReach; waitSeconds?: number }, end: number, now: number): { head: string; line: string } {
+  const started = c.reach?.started ? Date.parse(c.reach.started) : NaN
+  const age = Number.isFinite(started) ? ago((end - started) / 1000) : ''
+  const head = !age ? 'The store has just started' : now - end > 60_000 ? `Prometheus had started ${age} before this window ended` : `Prometheus started ${age} ago`
+  const within = c.waitSeconds ? `, within about ${ago(c.waitSeconds)} of its start` : ''
+  return { head, line: `Rates draw from its second scrape${within}.` }
+}
+
 /** A moment marked on the chart: a pod started, a warning fired. */
 export interface ChartMoment {
   at: number
@@ -39,6 +120,10 @@ interface Props {
   moments?: ChartMoment[]
   /** Said in the middle of the plot, in place of lines: "No series matched". */
   empty?: ReactNode
+  /** The place of a chart that waits for the store's scrapes, drawn as waiting is: its words under it. */
+  waiting?: boolean
+  /** The span before the store's reach, drawn hatched with its caption. */
+  before?: { from: number; caption: string }
   /** What the corner says beside the title; the newest values when not given. */
   now?: string
   /** The legend's note, after the swatches. */
@@ -53,6 +138,9 @@ interface Props {
 }
 
 const GROUP = '221b-metrics'
+
+/** Where the plot sits in its box, which the span before the store's reach is drawn over. */
+const GRID = { left: 48, right: 12, top: 18, bottom: 22 }
 
 /** A value in its unit, short: 0.81, 7.1 GiB, 4%, 96 MiB/s. */
 export function fUnit(v: number, unit: MetricUnit): string {
@@ -202,7 +290,7 @@ function optionOf(p: Props, ink: Ink, long: boolean) {
   return {
     animation: false,
     textStyle: { fontFamily: ink.font },
-    grid: { left: 48, right: 12, top: 18, bottom: 22 },
+    grid: { ...GRID },
     tooltip: {
       trigger: 'axis',
       confine: true,
@@ -315,7 +403,7 @@ export function MetricChart(p: Props) {
   }, [plotted, long, onNarrow, p.lines, p.start, p.end, p.moments])
 
   const now = p.now ?? (plotted ? newest(p.lines, p.unit) : '')
-  const label = summary(p.title, plotted ? p.lines : [], p.unit)
+  const label = summary(p.title, plotted ? p.lines : [], p.unit) + (plotted && p.before ? ` Nothing is held ${p.before.caption}.` : '')
   const height = p.height ?? 170
   return (
     <section className="rk-card" aria-label={p.title} data-testid={p.testId} data-state={p.state} style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0, gridColumn: p.wide ? '1 / -1' : undefined }}>
@@ -331,7 +419,34 @@ export function MetricChart(p: Props) {
         )}
       </div>
       {plotted ? (
-        <div ref={box} role="img" aria-label={label} style={{ height, width: '100%' }} data-testid={p.testId ? `${p.testId}-plot` : undefined} />
+        <div style={{ position: 'relative', height, width: '100%' }}>
+          <div ref={box} role="img" aria-label={label} style={{ position: 'absolute', inset: 0 }} data-testid={p.testId ? `${p.testId}-plot` : undefined} />
+          {p.before && p.end > p.start && (
+            <div
+              data-testid={p.testId ? `${p.testId}-before-reach` : undefined}
+              style={{
+                position: 'absolute',
+                top: GRID.top,
+                bottom: GRID.bottom,
+                left: GRID.left,
+                width: `calc((100% - ${GRID.left + GRID.right}px) * ${Math.max(0, Math.min(1, (p.before.from - p.start) / (p.end - p.start)))})`,
+                pointerEvents: 'none',
+                background: 'repeating-linear-gradient(135deg, var(--line) 0 1px, transparent 1px 7px)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                overflow: 'hidden',
+              }}
+            >
+              <span style={{ fontSize: 11.5, color: 'var(--fg3)', background: 'var(--surface)', padding: '1px 6px', borderRadius: 4, textAlign: 'center' }}>{p.before.caption}</span>
+            </div>
+          )}
+        </div>
+      ) : p.waiting ? (
+        <div role="img" aria-label={label} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ height: height - 40, borderRadius: 6, background: 'var(--sunken)' }} />
+          <div style={{ fontSize: 12.5, color: 'var(--fg3)' }}>{p.empty}</div>
+        </div>
       ) : (
         <div
           role="img"

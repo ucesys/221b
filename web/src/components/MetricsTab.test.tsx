@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactElement } from 'react'
 import { LiveContext, LiveStore } from '../api/live'
-import { fUnit, newest, summary, type ChartLine } from './MetricChart'
+import { ago, beforeReach, cannotFill, fMoment, fUnit, MetricChart, newest, summary, waitingWords, type ChartLine } from './MetricChart'
 import { MetricsTab, resetMetricsWindow, type MetricChartAnswer, type MetricsView } from './MetricsTab'
 
 // The canvas is the browser's: here the chart is a stand-in that records what it was given.
@@ -232,5 +232,116 @@ describe('MetricsTab', () => {
     expect([...waiting.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['vCPU', 'Memory', 'Disk space', 'Disk I/O', 'Network', 'Network errors and drops', 'Pressure'])
     await act(async () => release(new Response(JSON.stringify(view({ kind: 'node', state: 'empty' })), { status: 200 })))
     await screen.findByTestId('metrics-state-empty')
+  })
+})
+
+// The store's reach (MX-09): the span of the window before the store's
+// data hatched, with its caption; the windows it cannot fill off, saying
+// why; a chart that waits on a store that has just started.
+describe("the store's reach", () => {
+  const end = (T0 + 6 * 3600) * 1000
+  const from = end - 2 * 3600_000
+
+  it("hatches the span from the window's start to the reach, with its caption, and keeps the x axis the whole window", async () => {
+    const reach = { from: new Date(from).toISOString(), basis: 'started' as const, started: new Date(from - 20_000).toISOString() }
+    answers = [
+      view({
+        source: { kind: 'proxy', scrapeIntervalSeconds: 30, retentionSeconds: 15 * 86400 },
+        charts: [
+          chart({
+            reach,
+            series: [
+              {
+                line: 'use',
+                role: 'use',
+                name: 'in use',
+                points: [
+                  [from / 1000, '0.5'],
+                  [end / 1000, '0.6'],
+                ],
+              },
+            ],
+          }),
+          chart({ key: 'memory', title: 'Memory', unit: 'bytes', state: 'waiting', reach, waitSeconds: 210 }),
+        ],
+      }),
+    ]
+    show(<MetricsTab kind="pod" namespace="analytics" name="engine-executor-3" />)
+    const span = await screen.findByTestId('metric-chart-cpu-before-reach')
+    expect(span.textContent).toBe(`before ${fMoment(from)}: Prometheus started at ${fMoment(from - 20_000)}`)
+    // Two thirds of the plot's width: four of the window's six hours.
+    expect(span.style.width.replace(/\s/g, '')).toMatch(/^calc\((0\.6666666666666666\*\(100%-60px\)|\(100%-60px\)\*0\.6666666666666666)\)$/)
+    expect(span.style.left).toBe('48px')
+    expect(screen.getByTestId('metric-chart-cpu-plot').getAttribute('aria-label')).toContain(`Nothing is held before ${fMoment(from)}`)
+    await waitFor(() => expect(drawn.length).toBeGreaterThan(0))
+    const axis = (drawn.at(-1) as { xAxis: { min: number; max: number } }).xAxis
+    expect([axis.min, axis.max]).toEqual([T0 * 1000, end])
+    // A chart with no lines has no span to hatch.
+    expect(screen.queryByTestId('metric-chart-memory-before-reach')).toBeNull()
+  })
+
+  it('turns off the window buttons the store cannot fill, with the reason on hover; the hour stays', async () => {
+    const reach = { from: new Date(from).toISOString(), basis: 'started' as const, started: new Date(from).toISOString() }
+    answers = [view({ source: { kind: 'proxy', scrapeIntervalSeconds: 30, retentionSeconds: 15 * 86400 }, charts: [chart({ reach, series: [{ line: 'use', role: 'use', name: 'in use', points: pts(1, 1) }] })] })]
+    show(<MetricsTab kind="pod" namespace="analytics" name="engine-executor-3" />)
+    await waitFor(() => expect(screen.getByTestId('metrics-tab').dataset.state).toBe('ready'))
+    for (const id of ['6h', '24h', '7d']) {
+      const b = screen.getByTestId(`metrics-window-${id}`) as HTMLButtonElement
+      expect(b.disabled).toBe(true)
+      expect(b.title).toBe(`Prometheus started at ${fMoment(from)}`)
+    }
+    expect((screen.getByTestId('metrics-window-1h') as HTMLButtonElement).disabled).toBe(false)
+    // By the store's retention, as a Prometheus that keeps three days says.
+    const kept = { from: new Date(end - 3 * 86400_000).toISOString(), basis: 'retention' as const, retentionSeconds: 3 * 86400 }
+    expect(cannotFill(kept, end, 7 * 86400)).toBe('This source keeps 3 days')
+    expect(cannotFill(kept, end, 86400)).toBe('')
+    expect(cannotFill({ ...kept, basis: 'probe', retentionSeconds: 86400 }, end, 7 * 86400)).toBe('This source holds samples from 1 day back')
+    expect(cannotFill(undefined, end, 7 * 86400)).toBe('')
+    expect(beforeReach(kept, end - 7 * 86400_000, end)?.caption).toMatch(/^before .+: this source keeps 3 days$/)
+    expect(beforeReach(kept, end - 86400_000, end)).toBeUndefined()
+  })
+
+  it('says a chart waits on a store that has just started, and when its rates draw, not "No series matched"', async () => {
+    const started = new Date(end - 40_000).toISOString()
+    const reach = { from: started, basis: 'started' as const, started }
+    answers = [
+      view({
+        charts: [
+          chart({ state: 'waiting', reach, waitSeconds: 210, message: 'Prometheus started 40 s ago and holds nothing older' }),
+          chart({ key: 'memory', title: 'Memory', unit: 'bytes', reach, series: [{ line: 'use', role: 'use', name: 'working set', points: [[end / 1000, String(2 ** 30)]] }] }),
+        ],
+      }),
+    ]
+    show(<MetricsTab kind="pod" namespace="analytics" name="engine-executor-3" />)
+    const cpu = await screen.findByTestId('metric-chart-cpu')
+    expect(cpu.dataset.state).toBe('waiting')
+    expect(cpu.textContent).toContain('Prometheus started 40 s ago')
+    expect(cpu.textContent).toContain('Rates draw from its second scrape, within about 4 min of its start.')
+    expect(cpu.textContent).not.toContain('No series matched')
+    // A gauge in the same answer draws.
+    expect(screen.getByTestId('metric-chart-memory').dataset.state).toBe('ready')
+    expect(screen.getByTestId('metric-chart-memory-plot')).toBeTruthy()
+  })
+
+  it('says the words of waiting for a past window, and lengths of time short', () => {
+    const c = { reach: { from: '', basis: 'started' as const, started: new Date(end - 40_000).toISOString() }, waitSeconds: 150 }
+    expect(waitingWords(c, end, end)).toEqual({ head: 'Prometheus started 40 s ago', line: 'Rates draw from its second scrape, within about 3 min of its start.' })
+    expect(waitingWords(c, end, end + 3600_000).head).toBe('Prometheus had started 40 s before this window ended')
+    expect([ago(40), ago(210), ago(3 * 3600), ago(3 * 86400)]).toEqual(['40 s', '4 min', '3 h', '3 days'])
+  })
+
+  it("draws no hatched span where the window starts within the store's data", () => {
+    show(
+      <MetricChart
+        title="vCPU"
+        unit="vcpu"
+        lines={[{ line: 'use', role: 'use', name: 'in use', points: pts(1, 2) }]}
+        start={T0 * 1000}
+        end={end}
+        before={beforeReach({ from: new Date(T0 * 1000 - 60_000).toISOString(), basis: 'oldest' }, T0 * 1000, end)}
+        testId="c"
+      />,
+    )
+    expect(screen.queryByTestId('c-before-reach')).toBeNull()
   })
 })
