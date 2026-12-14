@@ -16,6 +16,7 @@ import (
 	"github.com/ucesys/221b/server/internal/profiles"
 	"github.com/ucesys/221b/server/internal/signatures"
 	"github.com/ucesys/221b/server/internal/stats"
+	"github.com/ucesys/221b/server/internal/verdicts"
 )
 
 // Lestrade, the watch (Phase 14 M2, MX-20 to MX-23, MX-25): on the replica
@@ -39,6 +40,15 @@ type lestradeWiring struct {
 	store       *lestrade.PG
 	profiles    *profiles.PG
 	watch       *lestrade.Watch
+}
+
+// confirmVerdict is the judge's hook (verdicts.Options.Confirm): a
+// credible verdict confirms the constant breaks of its metric that wait
+// for it, in Lestrade's store; nothing before the watch is made.
+func (w *wiring) confirmVerdict(ctx context.Context, v verdicts.Verdict) {
+	if watch := w.lestradeReady.Load(); watch != nil {
+		watch.ConfirmVerdict(ctx, v)
+	}
 }
 
 // wireLestrade makes the watch, registers its job and starts it; its first
@@ -89,10 +99,15 @@ func (w *wiring) wireLestrade(ctx context.Context) {
 		Changes:   nil,             // join: D provides this (firetest's past changes, firetest/pastchanges.go)
 		Reach:     w.lestradeReach, // part R's reach of the store
 	}
-	// join: E provides these (*casework.Service as ObservationCases and
-	// Evidence, *verdicts.Service as Verdicts); until then none is wired,
-	// and the watch opens no case, keeps no snapshot and asks no judge.
-	o.ObservationCases, o.Evidence, o.Verdicts = nil, nil, nil
+	// Part E's: the cases of anomalies and trends and the case's snapshot
+	// (*casework.Service), and the judge (*verdicts.Service); each only
+	// when wired, so that none is an interface holding nil.
+	if w.caseSvc != nil {
+		o.ObservationCases, o.Evidence = w.caseSvc, w.caseSvc
+	}
+	if w.explain != nil && w.explain.verdicts != nil {
+		o.Verdicts = w.explain.verdicts
+	}
 	if w.alertHistory != nil {
 		o.History = w.alertHistory
 	}
@@ -123,6 +138,7 @@ func (w *wiring) wireLestrade(ctx context.Context) {
 		o.Notifier = w.cardStore
 	}
 	lw.watch = lestrade.New(o)
+	w.lestradeReady.Store(lw.watch)
 	jobs.Register(lw.watch.Kind())
 	go lw.watch.Run(ctx)
 }

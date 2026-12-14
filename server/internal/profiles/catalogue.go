@@ -85,7 +85,7 @@ var catalogue = []Item{
 		Checks: []string{"the release rolled out before the floor began to rise", "the workload's restarts and OOM kills", "the same slope on every replica"}},
 	{Key: "workload.threads", Title: "Threads of the process", ObjectKind: ObjectWorkload, Metric: "container_threads", By: ByPod, Unit: "count",
 		Query:      `sum by (namespace, pod) (container_threads{namespace=$namespace,` + ownContainers + `})`,
-		LimitQuery: `sum by (namespace, pod) (container_threads_max{namespace=$namespace,` + ownContainers + `} > 0)`, LimitText: "the container's limit (threads_max)",
+		LimitQuery: `sum by (namespace, pod) (container_threads_max{namespace=$namespace,` + ownContainers + `} > 0)`, LimitText: "the container's limit (threads_max, where the kubelet exports it)",
 		Tests:  []string{stats.FindingRisingFloor, stats.FindingFlatTop, stats.FindingTrendToLimit},
 		Checks: []string{"a pool that grows and is never given back", "the release rolled out before it began", "the same rise on every replica"}},
 	{Key: "workload.cpu-throttling", Title: "vCPU throttling", ObjectKind: ObjectWorkload, Metric: "container_cpu_cfs_throttled_periods_total", By: ByPod, Unit: "ratio",

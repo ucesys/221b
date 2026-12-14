@@ -285,3 +285,40 @@ func TestTheHistoryIsTheStoresReachWhereShorter(t *testing.T) {
 		t.Fatalf("read from before the reach: %+v", mem)
 	}
 }
+
+// The kubelet of kube-prometheus-stack 87 exports container_threads but no
+// container_threads_max: the threads' profile is worked out with no limit
+// known, and the pass does not fail for it.
+func TestTheThreadsAreProfiledWithNoLimitKnown(t *testing.T) {
+	c := &clock{t: t0.Add(time.Hour)}
+	p, err := promsim.New(promsim.Options{Now: c.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := `history 2h
+load 30s
+  container_threads{namespace="analytics", pod="engine-executor-0", container="executor", job="kubelet"} 40+0x360
+  kube_pod_info{namespace="analytics", pod="engine-executor-0", node="w-01", created_by_kind="StatefulSet", created_by_name="engine-executor", job="kube-state-metrics"} 1x360
+`
+	if err := p.Load("threads", script, t0); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(p)
+	t.Cleanup(srv.Close)
+	tr, err := metrics.NewDirectTransport(metrics.Source{Kind: metrics.KindDirect, Address: srv.URL}, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc, _ := promscope.New(promscope.Grant{All: true, Nodes: true, Volumes: true}, promscope.Store{})
+	q := firetest.Bind(metrics.NewClient(tr, metrics.Limits{}, nil, nil, c.now), sc)
+	s := NewMemory()
+	got, err := passer(s, c, q, &classified{}, PassOptions{}).Run(context.Background(), "c1")
+	if err != nil || got.State != PassDone || got.Profiled != 1 {
+		t.Fatalf("the pass: %+v %v", got, err)
+	}
+	wl := firetest.Object{Cluster: "c1", Kind: "StatefulSet", Namespace: "analytics", Name: "engine-executor"}
+	pr, ok, _ := s.Profile(context.Background(), "c1", "workload.threads", "container_threads", wl)
+	if !ok || pr.Limit != nil {
+		t.Fatalf("the threads' profile: %v %+v", ok, pr.Limit)
+	}
+}

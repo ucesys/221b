@@ -833,6 +833,26 @@ func TestAConstantBreakIsToldToTheJudge(t *testing.T) {
 			t.Fatalf("after a credible verdict: %+v", a)
 		}
 	})
+	t.Run("the judge's answer comes later", func(t *testing.T) {
+		m := newM3(t, t0.Add(time.Minute), map[string]time.Time{"constant-break": t0}, nil)
+		seed(m)
+		m.clock.set(t0.Add(time.Minute))
+		m.w.Look(context.Background())
+		if a := m.anomalies(AlertKindAnomaly); len(a) != 1 || a[0].Confirmed {
+			t.Fatalf("waiting: %+v", a)
+		}
+		// Part E's judge hears a credible answer and calls the hook
+		// (verdicts.Options.Confirm): the break of that metric is confirmed
+		// by it and diagnosed; another metric's verdict confirms nothing.
+		m.w.ConfirmVerdict(context.Background(), verdicts.Verdict{ID: "00000000-0000-4000-8000-00000000fe03", Metric: "another_total", State: verdicts.StateCredible})
+		if a := m.anomalies(AlertKindAnomaly)[0]; a.Confirmed {
+			t.Fatal("confirmed by another metric's verdict")
+		}
+		m.w.ConfirmVerdict(context.Background(), verdicts.Verdict{ID: "00000000-0000-4000-8000-00000000fe01", Metric: "minio_heal_objects_errors_total", State: verdicts.StateCredible})
+		if a := m.anomalies(AlertKindAnomaly)[0]; !a.Confirmed || a.ConfirmedBy != ConfirmedVerdict || len(m.diagnoses()) != 1 {
+			t.Fatalf("after the hook: %+v", a)
+		}
+	})
 	t.Run("covered by a signature", func(t *testing.T) {
 		m := newM3(t, t0.Add(time.Minute), map[string]time.Time{"constant-break": t0}, nil)
 		seed(m)

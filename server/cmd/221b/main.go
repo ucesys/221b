@@ -42,6 +42,7 @@ import (
 	"github.com/ucesys/221b/server/internal/kv"
 	"github.com/ucesys/221b/server/internal/leader"
 	"github.com/ucesys/221b/server/internal/lessons"
+	"github.com/ucesys/221b/server/internal/lestrade"
 	"github.com/ucesys/221b/server/internal/live"
 	"github.com/ucesys/221b/server/internal/mail"
 	"github.com/ucesys/221b/server/internal/metrics"
@@ -179,6 +180,9 @@ type wiring struct {
 	planned plannedChanges
 	// Lestrade, the watch, and its store (lestrade.go, Phase 14 M2).
 	lestrade *lestradeWiring
+	// lestradeReady is the watch once made, for the judge's answers, which
+	// come from another goroutine (lestrade.go, Phase 14 M3).
+	lestradeReady atomic.Pointer[lestrade.Watch]
 	// explain is M3's snapshot, cases of anomalies and trends, and judge
 	// (verdicts.go).
 	explain *explainWiring

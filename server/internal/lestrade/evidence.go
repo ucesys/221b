@@ -22,14 +22,6 @@ import (
 // moment taken. Part E keeps it (Evidence.Snapshot); this says what to
 // draw, as the catalogue or the finding writes it, never narrowed.
 
-// The snapshot's windows before the onset, and its longest window.
-const (
-	snapshotBefore        = 2 * time.Hour
-	snapshotBeforeWarning = 20 * time.Minute
-	snapshotLongest       = 7 * 24 * time.Hour
-	snapshotPoints        = 299
-)
-
 // snapshot takes charts into a case as the console; nothing without the
 // evidence's keeper or a store.
 func (w *Watch) snapshot(ctx context.Context, cluster, caseKey string, charts []casework.EvidenceChartInput) {
@@ -46,19 +38,12 @@ func (w *Watch) snapshot(ctx context.Context, cluster, caseKey string, charts []
 	}
 }
 
-// snapshotWindow is a snapshot's window and step for a store that scrapes
-// every scrape: from before the onset to now, at most a week, at most 300
-// points a line.
-func snapshotWindow(onset, now time.Time, before, scrape time.Duration) (time.Time, time.Time, time.Duration) {
-	from := onset.Add(-before)
-	if now.Sub(from) > snapshotLongest {
-		from = now.Add(-snapshotLongest)
-	}
-	if !now.After(from) {
-		from = now.Add(-before)
-	}
-	step := max(scrape, (now.Sub(from) / snapshotPoints).Round(time.Second), time.Second)
-	return from, now, step
+// snapshotWindow is a snapshot's window and step, as part E's snapshot
+// takes them (decision 24): from before the onset to now, at most a week,
+// at most 300 points a line.
+func snapshotWindow(reason string, onset, now time.Time, scrape time.Duration) (time.Time, time.Time, time.Duration) {
+	from, to := casework.EvidenceWindow(reason, onset, now)
+	return from, to, casework.EvidenceStep(from, to, scrape)
 }
 
 // findingCharts are an anomaly's or a trend's chart: its series as the
@@ -88,7 +73,7 @@ func findingCharts(a *Anomaly, x *found, reason string, scrape time.Duration, no
 	if onset.IsZero() {
 		onset = a.Began
 	}
-	from, to, step := snapshotWindow(onset, now, snapshotBefore, scrape)
+	from, to, step := snapshotWindow(reason, onset, now, scrape)
 	return []casework.EvidenceChartInput{{Cluster: a.Cluster, Chart: chart, Object: a.Object, From: from, To: to, Step: step, Reason: reason,
 		AlertHistoryID: a.ID, By: RaisedBy}}
 }
@@ -114,7 +99,7 @@ func warningCharts(cluster string, ver signatures.Version, members []Firing, beg
 	title := firstNonEmpty(ver.Title, ver.Check, ver.Metric)
 	chart := metrics.Chart{Key: ver.Check, Title: title, Unit: metrics.UnitCount,
 		Lines: []metrics.Line{{Key: "use", Name: firstNonEmpty(ver.Metric, "condition"), Role: metrics.RoleUse, Query: query, By: by, Main: true}}}
-	from, to, step := snapshotWindow(began, now, snapshotBeforeWarning, 30*time.Second)
+	from, to, step := snapshotWindow(casework.EvidenceEarlyWarning, began, now, 30*time.Second)
 	return []casework.EvidenceChartInput{{Cluster: cluster, Chart: chart, Object: members[0].Object, From: from, To: to, Step: step,
 		Reason: casework.EvidenceEarlyWarning, AlertHistoryID: members[0].ID, By: RaisedBy}}
 }

@@ -64,10 +64,9 @@ func (w *wiring) wireVerdicts(ctx context.Context) {
 		},
 		NoAI: w.noAIProvider,
 		Ask:  w.jobsW.svc.AskVerdict,
-		// join: part B provides this: a credible verdict confirms the
-		// anomalies that wait for it (confirmed_by verdict), in Lestrade's
-		// store of anomalies.
-		Confirm: nil,
+		// Part B's: a credible verdict confirms the anomalies that wait for
+		// it (confirmed_by verdict), in Lestrade's store of anomalies.
+		Confirm: w.confirmVerdict,
 		Leads:   w.elector.IsLeader,
 		Audit:   w.auditLog,
 		Logger:  w.log.With("component", "verdicts"),

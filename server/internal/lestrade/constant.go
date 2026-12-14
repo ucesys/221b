@@ -263,3 +263,30 @@ func span(d time.Duration) string {
 	}
 	return fmt.Sprintf("%d minutes", max(int(d/time.Minute), 1))
 }
+
+// ConfirmVerdict hears a credible verdict on a metric (part E's judge,
+// verdicts.Options.Confirm): on every cluster, the constant breaks of that
+// metric that wait for it are confirmed by it (confirmed_by verdict) and
+// start their diagnosis, or stay in the case they joined (decisions 18,
+// 22).
+func (w *Watch) ConfirmVerdict(ctx context.Context, v verdicts.Verdict) {
+	if v.State != verdicts.StateCredible || w.o.Anomalies == nil || !w.leads() {
+		return
+	}
+	now := w.o.Now().UTC()
+	for _, c := range w.o.Clusters() {
+		l := &laneLook{w: w, c: c, now: now, lane: LaneFast, scrape: firetest.DefaultScrape}
+		o, ok := w.prepare(ctx, l)
+		if !ok {
+			continue
+		}
+		for i := range o.open {
+			a := &o.open[i]
+			if a.Kind != AlertKindAnomaly || a.Check != profiles.CheckConstantBreak || a.Confirmed || a.Finding.Metric != v.Metric {
+				continue
+			}
+			w.verdictOf(ctx, a, v)
+			w.settle(ctx, o, a, &found{obj: a.Object, f: a.Finding, subj: &subject{title: a.Finding.Metric, metric: a.Finding.Metric}})
+		}
+	}
+}
