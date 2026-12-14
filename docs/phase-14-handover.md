@@ -353,6 +353,9 @@ Wave 2 of M1 was built by four agents side by side on December 5, 2026, from `0.
 - The simulator's MemAvailable never exceeds MemTotal.
 - With sign-in off, the metric tools read as the console itself: the console builds its sign-in service in mode none too, and no access cache, so the tools refused every query (MX-15's evaluation). Agents on their own likewise.
 - A scenario running when the simulator starts puts its pods in the cluster, so the evaluation's cases ask about pods there; a scenario a test starts later only replays series.
+- MX-15's evaluation against the Claude API found two ways Sherlock's answer became one line about the view ("Correction: no console window is open..."), seen by tracing the rounds: the answer written in a round that read once more as it opened the view was taken for thinking aloud, and a model that answered only in its thinking, which the person never sees, then opened the view, said only where to look. Text before a view change is now the answer's lead though the round reads too, and a view call that cannot run says when nothing of the answer has been shown.
+- Lestrade's case and the issue it reports name it the same, Lestrade (no AI), so Activity lists one actor.
+- The README's Observability screenshots were taken again after these fixes.
 - Not done: *A young store says "No series matched"* and the hatched span before the store's reach need the store's start time on every chart, a design question; *The chart in Sherlock's answers has no drawing* is the owner's to decide.
 
 ### Points the owner may want to look at

@@ -65,6 +65,8 @@ What changed in each release of 221B, for people who use it and people who insta
 - A source's test could pass for up to 15 seconds after its credential was revoked, answered from the cache.
 - The link under a chart in Sherlock's answer opens the object on its Metrics tab.
 - With sign-in off, Sherlock's and the agents' metric tools refused every query.
+- Sherlock's answer could be a single line saying the view could not be opened: a model that wrote its answer as it opened the view while reading once more, or wrote it only in its thinking, then learnt no console window was open, answered with that line alone. The answer is kept, and a view call that cannot run says when nothing of the answer has been shown.
+- Activity named Lestrade two ways over one early warning ("Lestrade, the watch (no AI)" on the issue it reported); every record names it Lestrade (no AI).
 - On a read-only connection the row of Administration › Observability offers *Show the values* in place of an *Install monitoring* that could not install.
 - A cordoned node counted as a change under way, keeping signatures on its pods to recording, for as long as it stayed cordoned (often a day); a cordon now counts until a few minutes after it is first seen, and a drain while pods leave.
 - Sherlock could stop answering every question until the console restarted: an answer that ended while idle conversations were being cleared left the two waiting on each other; also a race on the time a conversation was last used.
