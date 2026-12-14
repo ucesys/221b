@@ -171,7 +171,7 @@ func takeChart(ctx context.Context, q firetest.Querier, in EvidenceChartInput, n
 		from = to.Add(-MaxEvidenceWindow)
 	}
 	step := EvidenceStep(from, to, in.Step)
-	ans := metrics.Charts(ctx, evidenceRanger{q}, nil, []metrics.Chart{in.Chart}, metrics.Window{Start: from, End: to, Step: step})[0]
+	ans := metrics.Charts(ctx, evidenceRanger{q}, nil, []metrics.Chart{in.Chart}, metrics.Window{Start: from, End: to, Step: step}, nil)[0]
 	if ans.State != metrics.ChartReady {
 		return issues.EvidenceChart{}, false, nil
 	}
