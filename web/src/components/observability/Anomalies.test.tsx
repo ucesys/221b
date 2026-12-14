@@ -78,6 +78,8 @@ const answer: AnomaliesAnswer = {
 
 const detail: EarlyWarningDetail = {
   ...warning,
+  holdsUntil: warning.holdsUntil!,
+  outcomeDueAt: warning.outcomeDueAt!,
   predicts: 'loss of the executor',
   outcomes: ['restarted', 'gone'],
   withinSeconds: 1200,
@@ -200,6 +202,11 @@ describe('Observability › Anomalies', () => {
     expect(screen.getByTestId('early-warning-case').getAttribute('href')).toBe('#/aiops/inbox/case/52')
     expect(screen.getByTestId('early-warning-signature').getAttribute('href')).toContain('#/observability/signatures/sig-1')
     expect(screen.getByTestId('early-warning-object').textContent).toBe('Open pod')
+    // Its object's hours on the Timeline (M3): the workload, from an hour before it fired.
+    const tl = screen.getByTestId('early-warning-timeline')
+    expect(tl.textContent).toBe('Open on the Timeline')
+    expect(tl.getAttribute('href')).toContain('#/observability/timeline?')
+    expect(new URLSearchParams(tl.getAttribute('href')!.split('?')[1]).get('object')).toBe('StatefulSet/analytics/engine-executor')
     fireEvent.click(screen.getByTestId('early-warning-ack'))
     await waitFor(() => expect(lib.ackEarlyWarning).toHaveBeenCalledWith('ew-1'))
     await waitFor(() => expect(screen.getByTestId('early-warning-state').textContent).toBe('Acknowledged'))
@@ -256,5 +263,144 @@ describe('a warning raised since the page last ticked (it ticks once a minute)',
     await waitFor(() => expect(asked.urls.some((u) => u.includes('fabric_connection_drops_total'))).toBe(true))
     const u = new URL(asked.urls.filter((x) => x.includes('fabric_connection_drops_total')).at(-1)!, 'http://x')
     expect(Date.parse(u.searchParams.get('end')!)).toBeGreaterThan(Date.parse(began))
+  })
+})
+
+// Phase 14 M3 (MX-24): the anomalies and trends, as drawn: the Type filter
+// with Anomaly and Trend, Show unconfirmed, the Shape glyph of each
+// finding's kind, the states in words; a row opens the Timeline on it.
+describe('anomalies and trends', () => {
+  const trend: Anomaly = {
+    ...warning,
+    earlyWarningId: '',
+    anomalyId: 'tr-1',
+    type: 'trend',
+    signatureId: '',
+    check: 'workload.memory-floor',
+    title: 'workload.memory-floor',
+    metric: 'container_memory_working_set_bytes',
+    sentence: 'Memory floor rising 0.6 GiB an hour; reaches the 8 GiB limit in 5 to 7 hours',
+    severity: 'warning',
+    objects: [{ kind: 'StatefulSet', namespace: 'analytics', name: 'engine-executor', value: 5.4e9, firstAt: '2026-12-01T11:10:00Z' }],
+    workload: undefined,
+    began: '2026-12-01T11:10:00Z',
+    holdsUntil: undefined,
+    outcomeDueAt: undefined,
+    state: 'confirmed',
+    needsAttention: true,
+    case: { id: 'C-51', number: 51 },
+    shape: 'rising-floor',
+    confirmed: true,
+    confirmedBy: 'lasted',
+    finding: {
+      kind: 'rising-floor',
+      onset: '2026-12-01T09:12:00Z',
+      detail: 'The lowest value in each 20 minutes rose in each of the last 6 periods.',
+      basis: '6 of 6 periods rising; trend test passed.',
+      value: 5.4e9,
+      baseline: 2.6e9,
+      arrives: { from: '2026-12-01T16:10:00Z', to: '2026-12-01T18:10:00Z' },
+      peers: { of: 6, showing: 6, words: 'all 6 replicas' },
+      coincidesWith: 'the 09:10 rollout of engine revision 41',
+      window: { from: '2026-12-01T09:10:00Z', to: '2026-12-01T11:10:00Z' },
+    },
+    diagnosis: { state: 'started' },
+  }
+  const flat: Anomaly = {
+    ...trend,
+    anomalyId: 'an-1',
+    type: 'anomaly',
+    check: 'workload.connections',
+    shape: 'flat-top',
+    confirmedBy: 'second-metric',
+    sentence: 'Active connections flat at 200 for 25 minutes',
+    objects: [{ kind: 'Deployment', namespace: 'shop', name: 'checkout', value: 200, firstAt: '2026-12-01T13:41:00Z' }],
+    began: '2026-12-01T13:41:00Z',
+    case: undefined,
+    diagnosis: undefined,
+    finding: { ...trend.finding!, kind: 'flat-top', coincidesWith: undefined, peers: undefined, arrives: undefined, basis: 'flat top at the highest value in 14 days.' },
+  }
+  const quiet: Anomaly = {
+    ...flat,
+    anomalyId: 'an-2',
+    state: 'unconfirmed',
+    needsAttention: false,
+    confirmed: false,
+    confirmedBy: undefined,
+    shape: 'level-shift',
+    sentence: 'vCPU throttling three times the same hour last week',
+    cluster: 'dev',
+    finding: { ...flat.finding!, kind: 'level-shift' },
+  }
+  const observedAnswer: AnomaliesAnswer = { ...answer, anomalies: [warning, trend, flat, quiet] }
+
+  it('lists a trend and a confirmed anomaly, an unconfirmed one only behind Show unconfirmed, each with its shape', async () => {
+    vi.mocked(lib.readAnomalies).mockResolvedValue(observedAnswer)
+    go('#/observability/anomalies?show=all')
+    render(<Page />)
+    await waitFor(() => expect(rows()).toHaveLength(3))
+    const byId = (id: string) => rows().find((r) => r.getAttribute('data-id') === id)!
+    const t = byId('tr-1')
+    expect(within(t).getByTestId('anomaly-type').textContent).toBe('Trend')
+    expect(within(t).getByTestId('anomaly-shape').getAttribute('data-shape')).toBe('rising-floor')
+    expect(within(t).getByTestId('anomaly-sentence').textContent).toBe(trend.sentence)
+    expect(t.textContent).toContain('workload.memory-floor · rising floor · since the 09:10 rollout of engine revision 41 · all 6 replicas')
+    expect(within(t).getByTestId('anomaly-state').textContent).toBe(`Diagnosed` + `arrives ${fmtClock('2026-12-01T16:10:00Z')} to ${fmtClock('2026-12-01T18:10:00Z')}`)
+    expect(within(t).getByTestId('anomaly-case').textContent).toBe('C-51')
+    expect(within(t).getByTestId('anomaly-object').textContent).toBe('analytics / engine-executor')
+    const a = byId('an-1')
+    expect(within(a).getByTestId('anomaly-type').textContent).toBe('Anomaly')
+    expect(within(a).getByTestId('anomaly-shape').getAttribute('data-shape')).toBe('flat-top')
+    expect(within(a).getByTestId('anomaly-state').textContent).toContain('Confirmed by a second sign')
+    // An early warning keeps its step.
+    expect(within(byId('ew-1')).getByTestId('anomaly-shape').getAttribute('data-shape')).toBe('step')
+    expect(byId('an-2')).toBeUndefined()
+    fireEvent.click(screen.getByTestId('anomalies-unconfirmed'))
+    await waitFor(() => expect(rows()).toHaveLength(4))
+    expect(window.location.hash).toContain('unconfirmed=show')
+    const q = byId('an-2')
+    expect(within(q).getByTestId('anomaly-type').textContent).toBe('Anomaly · unconfirmed')
+    expect(within(q).getByTestId('anomaly-state').textContent).toBe('Unconfirmed')
+    expect(q.textContent).toContain('level shift · no second sign yet · raises nothing')
+    // Needs attention never lists it.
+    fireEvent.click(screen.getByTestId('anomalies-needs'))
+    await waitFor(() =>
+      expect(
+        rows()
+          .map((r) => r.getAttribute('data-id')!)
+          .sort(),
+      ).toEqual(['an-1', 'ew-1', 'tr-1']),
+    )
+  })
+
+  it('filters by Anomaly and Trend', async () => {
+    vi.mocked(lib.readAnomalies).mockResolvedValue(observedAnswer)
+    go('#/observability/anomalies?show=all&unconfirmed=show')
+    render(<Page />)
+    await waitFor(() => expect(rows()).toHaveLength(4))
+    const types = within(screen.getByTestId('anomalies-type'))
+      .getAllByRole('option')
+      .map((o) => o.textContent)
+    expect(types).toEqual(['Any type', 'Early warning', 'Anomaly', 'Trend', 'Recorded during a change'])
+    fireEvent.change(screen.getByTestId('anomalies-type'), { target: { value: 'trend' } })
+    await waitFor(() => expect(rows().map((r) => r.getAttribute('data-id'))).toEqual(['tr-1']))
+    fireEvent.change(screen.getByTestId('anomalies-type'), { target: { value: 'anomaly' } })
+    await waitFor(() =>
+      expect(
+        rows()
+          .map((r) => r.getAttribute('data-id'))
+          .sort(),
+      ).toEqual(['an-1', 'an-2']),
+    )
+  })
+
+  it('opens the Timeline on an anomaly’s or a trend’s object and window', async () => {
+    vi.mocked(lib.readAnomalies).mockResolvedValue(observedAnswer)
+    go('#/observability/anomalies')
+    render(<Page />)
+    await waitFor(() => expect(rows()).toHaveLength(3))
+    fireEvent.click(rows().find((r) => r.getAttribute('data-id') === 'tr-1')!)
+    await waitFor(() => expect(window.location.hash).toBe('#/observability/timeline/tr-1'))
+    expect(lib.readEarlyWarning).not.toHaveBeenCalled()
   })
 })

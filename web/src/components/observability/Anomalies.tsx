@@ -1,34 +1,40 @@
-// Observability › Anomalies (Phase 14 M2, MX-22, MX-23, MX-25): what the
+// Observability › Anomalies (Phase 14 M2 and M3, MX-22 to MX-25): what the
 // watch, Lestrade, raises, in one table for every object, as the screens
-// Anomalies and EarlyWarning draw them (docs/design/observability/). In
-// M2 Lestrade raises early warnings from signatures, and records the
-// firings that fell during a planned change; metric anomalies, confirmed
-// or not, and trends are M3's, so neither their types nor *Show
-// unconfirmed* are offered yet. The server keeps to what the person may
-// see; the toggles here filter what it answered, at once. A row opens its
-// early warning over the table, at #/observability/anomalies/<id>.
+// Anomalies and EarlyWarning draw them (docs/design/observability/):
+// early warnings from signatures, the firings that fell during a planned
+// change, metric anomalies, confirmed or not, and trends toward a limit.
+// The server keeps to what the person may see; the toggles here filter
+// what it answered, at once, and an anomaly not confirmed yet is listed
+// only behind *Show unconfirmed*. An early warning's row opens it over the
+// table, at #/observability/anomalies/<id>; an anomaly's or a trend's
+// opens the Timeline on its object and window (decision 30 of M3).
 import { useEffect, useMemo, useState } from 'react'
 import type { Me } from '../../api/types'
 import { caseHref } from '../../api/casework'
 import {
   ANOMALIES_EVERY_MS,
   countsOf,
+  findingLine,
   namespaceChoices,
   objectText,
+  observed,
   passes,
   readAnomalies,
+  rowId,
   searchText,
   sentenceAt,
   sinceText,
   stateWords,
   typeLabel,
+  unconfirmedRow,
   type AnomaliesAnswer,
   type Anomaly,
   type AnomalyFilter,
   type AnomalyType,
+  type FindingKind,
 } from '../../lib/anomalies'
 import { fmtTs } from '../../lib/format'
-import { currentRoute, navigate, observabilityHref, withParams, type Route } from '../../lib/router'
+import { currentRoute, navigate, observabilityHref, timelineHref, withParams, type Route } from '../../lib/router'
 import type { ColumnDef, Term } from '../../lib/table'
 import { useTable } from '../../lib/useTable'
 import { localInput, momentText } from '../AlertsTab'
@@ -47,17 +53,38 @@ export interface AnomaliesProps {
   clusters: { id: string; name: string }[]
 }
 
+/** The types the Type filter offers. */
+const TYPES: AnomalyType[] = ['early-warning', 'anomaly', 'trend', 'recorded-during-change']
+
 /** A row with its cluster's name. */
 export interface AnomalyItem {
   a: Anomaly
   clusterName: string
 }
 
-/** A small sketch of the change, flat then up: the row holds no samples, and none are drawn; the chart is on the warning's page. */
-function StepGlyph({ tone }: { tone: string }) {
+/**
+ * The shape of each kind of finding, sketched as drawn: the row holds no
+ * samples, and none are drawn; the chart is on the warning's page or the
+ * Timeline. An early warning's change from a constant is a step, flat then up.
+ */
+const SHAPES: Record<FindingKind | 'step', string> = {
+  step: '0,19 44,19 46,5 72,5',
+  'constant-break': '0,19 60,19 62,12 72,12',
+  'rate-above-history': '0,18 30,16 40,13 50,8 60,4 72,2',
+  'seasonal-departure': '0,14 9,9 18,14 27,9 36,14 45,9 54,4 72,3',
+  'level-shift': '0,15 30,15 34,8 72,7',
+  'rising-floor': '0,18 10,14 20,16 30,11 40,13 50,8 60,10 72,4',
+  'not-coming-back': '0,14 8,8 16,14 24,8 32,14 40,6 72,5',
+  'flat-top': '0,14 8,8 16,15 24,7 32,12 40,4 72,4',
+  'trend-to-limit': '0,17 20,15 40,11 56,7 72,3',
+}
+
+/** A row's Shape glyph: the finding's kind (M3), or an early warning's step. */
+function ShapeGlyph({ tone, shape }: { tone: string; shape?: FindingKind }) {
+  const kind = shape && SHAPES[shape] ? shape : 'step'
   return (
-    <svg width="72" height="22" viewBox="0 0 72 22" fill="none" aria-hidden="true" data-testid="anomaly-shape">
-      <polyline points="0,19 44,19 46,5 72,5" stroke={`var(--${tone === 'mut' ? 'fg3' : tone})`} strokeWidth="1.6" strokeLinejoin="round" />
+    <svg width="72" height="22" viewBox="0 0 72 22" fill="none" aria-hidden="true" data-testid="anomaly-shape" data-shape={kind}>
+      <polyline points={SHAPES[kind]} stroke={`var(--${tone === 'mut' ? 'fg3' : tone})`} strokeWidth="1.6" strokeLinejoin="round" />
     </svg>
   )
 }
@@ -83,11 +110,11 @@ export const ANOMALY_COLUMNS: ColumnDef<AnomalyItem>[] = [
   {
     id: 'shape',
     label: 'Shape',
-    hint: 'What kind of change fired it, sketched; the warning’s page charts its values',
+    hint: 'What kind of change fired it, sketched; the warning’s page and the Timeline chart its values',
     width: '90px',
     min: 90,
-    sortValue: () => 0,
-    cell: (it) => <StepGlyph tone={typeLabel(it.a).tone} />,
+    sortValue: (it) => it.a.shape ?? '',
+    cell: (it) => <ShapeGlyph tone={typeLabel(it.a).tone} shape={it.a.shape} />,
     export: () => [],
   },
   {
@@ -104,14 +131,14 @@ export const ANOMALY_COLUMNS: ColumnDef<AnomalyItem>[] = [
         <span style={{ fontSize: 12, color: 'var(--fg3)' }}>
           <span className="rk-mono">{it.a.check}</span>
           {' · '}
-          {it.a.type === 'recorded-during-change' ? (it.a.change ? `${it.a.change.words} · raised nothing` : 'raised nothing') : it.a.basis.replace(/\.$/, '')}
+          {it.a.type === 'recorded-during-change' ? (it.a.change ? `${it.a.change.words} · raised nothing` : 'raised nothing') : observed(it.a) ? findingLine(it.a) : it.a.basis.replace(/\.$/, '')}
         </span>
       </span>
     ),
     export: (it) => [
       { head: 'What it says', cell: sentenceAt(it.a) },
       { head: 'Signature', cell: it.a.check },
-      { head: 'Basis', cell: it.a.basis },
+      { head: 'Basis', cell: observed(it.a) ? findingLine(it.a) : it.a.basis },
     ],
   },
   {
@@ -172,8 +199,8 @@ export const ANOMALY_COLUMNS: ColumnDef<AnomalyItem>[] = [
       const s = stateWords(it.a)
       return (
         <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2, minWidth: 0 }} data-testid="anomaly-state" data-state={it.a.state}>
-          {it.a.state === 'recorded' ? (
-            <span style={{ color: 'var(--fg2)' }}>{s.label}</span>
+          {it.a.state === 'recorded' || unconfirmedRow(it.a) ? (
+            <span style={{ color: it.a.state === 'recorded' ? 'var(--fg2)' : 'var(--fg3)' }}>{s.label}</span>
           ) : (
             <span className="rk-tag" data-tone={s.tone} style={{ fontSize: 11, padding: '2px 8px', whiteSpace: 'nowrap' }}>
               {s.label}
@@ -305,9 +332,10 @@ export function Anomalies({ route, now, onToast, clusters }: AnomaliesProps) {
   const asOf = p.get('asOf') ?? ''
   const all = p.get('show') === 'all'
   const duringChange = p.get('recorded') !== 'hide'
-  const type: AnomalyFilter['type'] = p.get('type') === 'early-warning' || p.get('type') === 'recorded-during-change' ? (p.get('type') as AnomalyType) : ''
+  const unconfirmed = p.get('unconfirmed') === 'show'
+  const type: AnomalyFilter['type'] = TYPES.includes(p.get('type') as AnomalyType) ? (p.get('type') as AnomalyType) : ''
   const namespace = p.get('ns') ?? ''
-  const filter = useMemo<AnomalyFilter>(() => ({ all, duringChange, type, namespace, cluster: chosen }), [all, duringChange, type, namespace, chosen])
+  const filter = useMemo<AnomalyFilter>(() => ({ all, duringChange, unconfirmed, type, namespace, cluster: chosen }), [all, duringChange, unconfirmed, type, namespace, chosen])
   const open = route.path[0] === 'anomalies' ? (route.path[1] ?? '') : ''
   const set = (changes: Record<string, string | undefined>) => navigate(withParams(currentRoute(), changes), true)
   const names = useMemo(() => new Map(clusters.map((c) => [c.id, c.name])), [clusters])
@@ -326,7 +354,15 @@ export function Anomalies({ route, now, onToast, clusters }: AnomaliesProps) {
   const table = useTable<AnomalyItem>({ id: 'observability-anomalies', columns: ANOMALY_COLUMNS, rows: items, terms, now: seen, defaultSort: { col: 'since', dir: 'asc' }, query, onQuery: (v) => set({ q: v || undefined }) })
   const failed = (answer?.clusters ?? []).filter((c) => c.error && (!chosen || c.id === chosen))
   const params = () => Object.fromEntries([...currentRoute().params.entries()])
-  const openRow = (id: string) => navigate(observabilityHref('anomalies', id && id !== open ? [id] : [], params()), true)
+  // An anomaly's or a trend's row opens the Timeline on it; an early warning's, its page over the table.
+  const openRow = (id: string) => {
+    const a = id ? list.find((x) => rowId(x) === id) : undefined
+    if (a && observed(a)) {
+      navigate(timelineHref({ cluster: a.cluster, anomaly: id }))
+      return
+    }
+    navigate(observabilityHref('anomalies', id && id !== open ? [id] : [], params()), true)
+  }
   const loaded = !!answer
   return (
     <section
@@ -377,6 +413,8 @@ export function Anomalies({ route, now, onToast, clusters }: AnomaliesProps) {
             <select value={filter.type} onChange={(e) => set({ type: e.target.value || undefined })} aria-label="Type" data-testid="anomalies-type">
               <option value="">Any type</option>
               <option value="early-warning">Early warning</option>
+              <option value="anomaly">Anomaly</option>
+              <option value="trend">Trend</option>
               <option value="recorded-during-change">Recorded during a change</option>
             </select>
           </span>
@@ -393,6 +431,10 @@ export function Anomalies({ route, now, onToast, clusters }: AnomaliesProps) {
               ))}
             </select>
           </span>
+        </label>
+        <label className="rk-check" title="The anomalies not confirmed yet, by lasting or by a second sign: they raise nothing" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
+          <input type="checkbox" checked={filter.unconfirmed} onChange={(e) => set({ unconfirmed: e.target.checked ? 'show' : undefined })} data-testid="anomalies-unconfirmed" />
+          Show unconfirmed
         </label>
         <label className="rk-check" title="With All: the firings recorded during a planned change, which raised nothing and count for nothing in the score" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
           <input type="checkbox" checked={filter.duringChange} onChange={(e) => set({ recorded: e.target.checked ? undefined : 'hide' })} data-testid="anomalies-recorded" />
@@ -418,14 +460,14 @@ export function Anomalies({ route, now, onToast, clusters }: AnomaliesProps) {
         label="Anomalies"
         rows={table.shown}
         cols={table.cols}
-        rowKey={(it) => it.a.earlyWarningId}
+        rowKey={(it) => rowId(it.a)}
         rowLabel={(it) => `${typeLabel(it.a).label}, ${sentenceAt(it.a)}, ${it.clusterName}`}
         sort={table.sort}
         onSort={table.onSort}
         selected={open || null}
         onOpen={openRow}
         now={seen}
-        filters={`${filter.all}|${filter.duringChange}|${filter.type}|${filter.namespace}`}
+        filters={`${filter.all}|${filter.duringChange}|${filter.unconfirmed}|${filter.type}|${filter.namespace}`}
         empty={
           !loaded
             ? clusters.length === 0

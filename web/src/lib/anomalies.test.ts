@@ -1,6 +1,29 @@
 import { describe, expect, it } from 'vitest'
 import { fmtClock } from './format'
-import { anomaliesPath, countsOf, minutesLeft, namespaceChoices, objectText, outcomesText, passes, scoreText, searchText, sentenceAt, stateWords, toldText, typeLabel, withinText, type Anomaly, type AnomalyFilter } from './anomalies'
+import {
+  anomaliesPath,
+  arrivesText,
+  countsOf,
+  findingLine,
+  minutesLeft,
+  namespaceChoices,
+  objectText,
+  observed,
+  outcomesText,
+  passes,
+  rowId,
+  scoreText,
+  searchText,
+  sentenceAt,
+  stateWords,
+  toldText,
+  typeLabel,
+  unconfirmedRow,
+  warningTimelineHref,
+  withinText,
+  type Anomaly,
+  type AnomalyFilter,
+} from './anomalies'
 
 const base: Anomaly = {
   earlyWarningId: '00000000-0000-4000-8000-000000000001',
@@ -38,12 +61,12 @@ const recorded: Anomaly = {
   told: [],
 }
 const list = [base, ended, recorded]
-const f = (over: Partial<AnomalyFilter> = {}): AnomalyFilter => ({ all: false, duringChange: true, type: '', namespace: '', cluster: '', ...over })
+const f = (over: Partial<AnomalyFilter> = {}): AnomalyFilter => ({ all: false, duringChange: true, unconfirmed: false, type: '', namespace: '', cluster: '', ...over })
 
 describe('anomalies', () => {
   it('reads every row once, the toggles being the page’s', () => {
-    expect(anomaliesPath(['local', 'prod'], '2026-12-01T14:00:00Z')).toBe('/api/v1/observability/anomalies?cluster=local&cluster=prod&asOf=2026-12-01T14%3A00%3A00Z&all=1&duringChange=1')
-    expect(anomaliesPath([])).toBe('/api/v1/observability/anomalies?all=1&duringChange=1')
+    expect(anomaliesPath(['local', 'prod'], '2026-12-01T14:00:00Z')).toBe('/api/v1/observability/anomalies?cluster=local&cluster=prod&asOf=2026-12-01T14%3A00%3A00Z&all=1&duringChange=1&unconfirmed=1')
+    expect(anomaliesPath([])).toBe('/api/v1/observability/anomalies?all=1&duringChange=1&unconfirmed=1')
   })
 
   it('shows what needs someone, or all, with the recorded ones as the box says', () => {
@@ -102,8 +125,8 @@ describe('anomalies', () => {
   })
 
   it('counts the minutes left, and says the outcomes, the time and the score', () => {
-    expect(minutesLeft(base.holdsUntil, Date.parse('2026-12-01T14:19:31Z'))).toBe(13)
-    expect(minutesLeft(base.holdsUntil, Date.parse('2026-12-01T15:00:00Z'))).toBe(0)
+    expect(minutesLeft(base.holdsUntil!, Date.parse('2026-12-01T14:19:31Z'))).toBe(13)
+    expect(minutesLeft(base.holdsUntil!, Date.parse('2026-12-01T15:00:00Z'))).toBe(0)
     expect(outcomesText(['restarted', 'gone'])).toBe('restarted or gone')
     expect(outcomesText(['restarted', 'oom-killed', 'gone'])).toBe('restarted, killed for memory or gone')
     expect(withinText(1200)).toBe('20 minutes')
@@ -114,5 +137,113 @@ describe('anomalies', () => {
 
   it('adds the time of day in the browser’s time', () => {
     expect(sentenceAt(base)).toBe(`engine-executor-3: fabric_connection_drops_total rose by 3 at ${fmtClock(base.began)}`)
+  })
+
+  // --- Anomalies and trends (Phase 14 M3, MX-24) ---
+  const trend: Anomaly = {
+    ...base,
+    earlyWarningId: '',
+    anomalyId: 'tr-1',
+    type: 'trend',
+    signatureId: '',
+    check: 'workload.memory-floor',
+    title: 'workload.memory-floor',
+    metric: 'container_memory_working_set_bytes',
+    sentence: 'Memory floor rising 0.6 GiB an hour; reaches the 8 GiB limit in 5 to 7 hours',
+    severity: 'warning',
+    objects: [{ kind: 'StatefulSet', namespace: 'analytics', name: 'engine-executor', value: 5.4e9, firstAt: '2026-12-01T11:10:00Z' }],
+    workload: undefined,
+    began: '2026-12-01T11:10:00Z',
+    holdsUntil: undefined,
+    outcomeDueAt: undefined,
+    state: 'confirmed',
+    needsAttention: true,
+    told: [],
+    case: { id: 'C-51', number: 51 },
+    shape: 'rising-floor',
+    confirmed: true,
+    confirmedBy: 'lasted',
+    finding: {
+      kind: 'rising-floor',
+      onset: '2026-12-01T09:12:00Z',
+      detail: 'The lowest value in each 20 minutes rose in each of the last 6 periods.',
+      basis: '6 of 6 periods rising; trend test passed.',
+      value: 5.4e9,
+      baseline: 2.6e9,
+      slope: { perHour: 0.6e9, low: 0.5e9, high: 0.7e9 },
+      limit: { value: 8.6e9, text: '8 GiB (container memory limit)' },
+      arrives: { from: '2026-12-01T16:10:00Z', to: '2026-12-01T18:10:00Z' },
+      peers: { of: 6, showing: 6, words: 'all 6 replicas' },
+      coincidesWith: 'the 09:10 rollout of engine revision 41',
+      window: { from: '2026-12-01T09:10:00Z', to: '2026-12-01T11:10:00Z' },
+    },
+    diagnosis: { state: 'started' },
+  }
+  const flat: Anomaly = {
+    ...trend,
+    anomalyId: 'an-1',
+    type: 'anomaly',
+    shape: 'flat-top',
+    confirmedBy: 'second-metric',
+    sentence: 'Active connections flat at 200 for 25 minutes',
+    diagnosis: undefined,
+    case: undefined,
+    finding: { ...trend.finding!, kind: 'flat-top', coincidesWith: undefined, peers: undefined, basis: 'flat top at the highest value in 14 days.' },
+  }
+  const quiet: Anomaly = { ...flat, anomalyId: 'an-2', state: 'unconfirmed', needsAttention: false, confirmed: false, confirmedBy: undefined, shape: 'level-shift', finding: { ...flat.finding!, kind: 'level-shift' } }
+  const pending: Anomaly = { ...quiet, anomalyId: 'an-3', state: 'verdict-pending', shape: 'constant-break', verdict: { state: 'waiting' }, finding: { ...flat.finding!, kind: 'constant-break' } }
+  const observedList = [base, trend, flat, quiet, pending]
+
+  it('lists a trend and a confirmed anomaly, and the unconfirmed ones only behind Show unconfirmed', () => {
+    expect(observedList.filter((a) => passes(a, f())).map(rowId)).toEqual([base.earlyWarningId, 'tr-1', 'an-1'])
+    expect(observedList.filter((a) => passes(a, f({ all: true }))).map(rowId)).toEqual([base.earlyWarningId, 'tr-1', 'an-1'])
+    expect(observedList.filter((a) => passes(a, f({ all: true, unconfirmed: true }))).map(rowId)).toEqual([base.earlyWarningId, 'tr-1', 'an-1', 'an-2', 'an-3'])
+    // Not confirmed, they never need someone, the switch or not.
+    expect(observedList.filter((a) => passes(a, f({ unconfirmed: true }))).map(rowId)).toEqual([base.earlyWarningId, 'tr-1', 'an-1'])
+    expect(observedList.filter((a) => passes(a, f({ all: true, unconfirmed: true, type: 'trend' }))).map(rowId)).toEqual(['tr-1'])
+    expect(observedList.filter((a) => passes(a, f({ all: true, unconfirmed: true, type: 'anomaly' }))).map(rowId)).toEqual(['an-1', 'an-2', 'an-3'])
+    expect(countsOf(observedList, f({ unconfirmed: true }))).toEqual({ needs: 3, all: 5 })
+    expect(unconfirmedRow(quiet) && unconfirmedRow(pending) && !unconfirmedRow(flat)).toBe(true)
+    expect(observed(trend) && observed(flat) && !observed(base)).toBe(true)
+  })
+
+  it('names an anomaly’s and a trend’s type, state and finding as drawn', () => {
+    expect(typeLabel(trend)).toEqual({ label: 'Trend', tone: 'warn' })
+    expect(typeLabel({ ...trend, severity: 'error' }).tone).toBe('err')
+    expect(typeLabel(flat)).toEqual({ label: 'Anomaly', tone: 'warn' })
+    expect(typeLabel(quiet)).toEqual({ label: 'Anomaly · unconfirmed', tone: 'mut' })
+    expect(stateWords(trend)).toEqual({ label: 'Diagnosed', tone: 'info', detail: `arrives ${fmtClock('2026-12-01T16:10:00Z')} to ${fmtClock('2026-12-01T18:10:00Z')}` })
+    expect(stateWords({ ...trend, diagnosis: undefined }).label).toBe('Raised')
+    expect(stateWords(flat)).toEqual({ label: 'Confirmed by a second sign', tone: 'mut', detail: 'another metric’s anomaly there' })
+    expect(stateWords({ ...flat, diagnosis: { state: 'started' } }).detail).toBe('diagnosis started')
+    expect(stateWords({ ...flat, confirmedBy: 'lasted' }).label).toBe('Confirmed: it lasted')
+    expect(stateWords(quiet).label).toBe('Unconfirmed')
+    expect(stateWords(pending).label).toBe('Verdict pending')
+    expect(stateWords({ ...flat, state: 'returned', ended: '2026-12-01T12:00:00Z' }).label).toBe('Ended: back within its profile')
+    expect(stateWords({ ...trend, state: 'returned' }).label).toBe('Ended: no longer on course')
+    expect(stateWords({ ...trend, state: 'arrived' })).toMatchObject({ label: 'Reached its limit', tone: 'err' })
+    expect(stateWords({ ...flat, state: 'acknowledged' }).label).toBe('Acknowledged')
+    expect(arrivesText(trend)).toBe(`${fmtClock('2026-12-01T16:10:00Z')} to ${fmtClock('2026-12-01T18:10:00Z')}`)
+    expect(findingLine(trend)).toBe('rising floor · since the 09:10 rollout of engine revision 41 · all 6 replicas · 6 of 6 periods rising; trend test passed')
+    expect(findingLine(quiet)).toBe('level shift · no second sign yet · raises nothing')
+    expect(findingLine(pending)).toBe('change from a constant · no signature covers it · asked once whether it is a credible sign')
+    // Its sentence is what it found: no time of day is added.
+    expect(sentenceAt(trend)).toBe(trend.sentence)
+    expect(objectText(trend)).toEqual({ name: 'analytics / engine-executor', kind: 'StatefulSet' })
+  })
+
+  it('opens an early warning’s object on the Timeline, from an hour before it fired', () => {
+    const now = Date.parse('2026-12-01T14:20:00Z')
+    const href = warningTimelineHref(base, now)
+    expect(href).toContain('#/observability/timeline?')
+    const q = new URLSearchParams(href.split('?')[1])
+    expect(q.get('cluster')).toBe('prod')
+    expect(q.get('object')).toBe('StatefulSet/analytics/engine-executor')
+    expect(q.get('from')).toBe('2026-12-01T13:02:31Z')
+    expect(q.get('to')).toBe('2026-12-01T14:20:00Z')
+    const one = warningTimelineHref({ ...base, workload: undefined, ended: '2026-12-01T14:32:31Z' }, Date.parse('2026-12-01T18:00:00Z'))
+    const q2 = new URLSearchParams(one.split('?')[1])
+    expect(q2.get('object')).toBe('Pod/analytics/engine-executor-3')
+    expect(q2.get('to')).toBe('2026-12-01T15:02:31Z')
   })
 })
