@@ -90,7 +90,7 @@ export function Verification({ c, busy, onFix }: { c: Case; busy: boolean; onFix
     )
   if (c.verification === 'verified')
     return (
-      <div className="rk-callout" data-tone="ok" data-testid="case-verification" data-state="verified" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
+      <div className="rk-callout" data-tone="ok" data-testid="case-verification" data-state="verified" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap' }}>
         <span style={{ flex: '1 1 300px' }}>
           <strong>Verified — add the RCA to close.</strong> A run of <VerifyJob c={c} /> re-checked it after {by} and found the problem gone. At P{c.priority} a person closes it with its root-cause analysis.
           {c.verifiedBy && (

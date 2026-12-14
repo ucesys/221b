@@ -878,7 +878,7 @@ function CaseBody({
         </div>
       )}
       {c.suggestException && open && (
-        <div className="rk-callout" data-tone="warn" data-testid="case-suggest-exception" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
+        <div className="rk-callout" data-tone="warn" data-testid="case-suggest-exception" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap' }}>
           <span style={{ flex: '1 1 300px' }}>This validation rule was closed as no action needed three times. If it is acceptable here, an exception stops the agents reporting it.</span>
           {c.mayChange && allowed.has('exception') && (
             <button className="rk-btn" data-size="sm" disabled={busy} onClick={() => onCloseAs('exception')} data-testid="case-suggest-exception-open">
@@ -890,7 +890,7 @@ function CaseBody({
 
       {c.mergeSuggestion && open && (
         // The analysis says it has the same cause as another open case (CF-118): one click merges it (CF-119).
-        <div className="rk-callout" data-testid="case-merge-suggestion" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
+        <div className="rk-callout" data-testid="case-merge-suggestion" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap' }}>
           <span style={{ flex: '1 1 300px' }}>
             <strong>Same cause.</strong> The analysis says this case has the same cause as <CaseLink id={c.mergeSuggestion.id} /> {c.mergeSuggestion.title}. Merging closes this one and moves its alerts there.
           </span>

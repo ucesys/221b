@@ -284,7 +284,7 @@ export function UploadedDocuments({ onToast, focus = false, fallback, after }: {
 function OffNotice({ off, maySetup, onChanged, onError }: { off: { id: string; name: string }[]; maySetup: boolean; onChanged: () => void; onError: (msg: string) => void }) {
   const [busy, setBusy] = useState(false)
   return (
-    <div className="rk-callout" data-tone="warn" style={{ fontSize: 12.5, alignItems: 'center', gap: 8, flexWrap: 'wrap' }} data-testid="uploads-off">
+    <div className="rk-callout" data-tone="warn" style={{ display: 'flex', fontSize: 12.5, alignItems: 'center', gap: 8, flexWrap: 'wrap' }} data-testid="uploads-off">
       <span style={{ flex: '1 1 300px' }}>
         {off.map((x) => x.name).join(' and ')} {off.length === 1 ? 'is' : 'are'} switched off: what is in {off.length === 1 ? 'it' : 'them'} is not read, and nothing can be added to {off.length === 1 ? 'it' : 'them'}.
         {!maySetup && ' A SuperAdmin turns it on.'}

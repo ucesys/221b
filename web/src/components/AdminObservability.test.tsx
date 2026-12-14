@@ -305,6 +305,7 @@ describe('History', () => {
         { kind: 'pod', rows: 11950, oldest: '2026-09-05T14:10:00Z' },
         { kind: 'node', rows: 1402 },
         { kind: 'pvc', rows: 856 },
+        { kind: 'early-warning', rows: 12 },
       ],
       clusters: [],
       oldest: '2026-09-05T14:10:00Z',
@@ -333,7 +334,7 @@ describe('History', () => {
     expect(within(rows[1]!).getByTestId('history-asof').textContent).toContain('connected that day')
     expect(within(rows[1]!).getByTestId('history-store').textContent).toBe('Not tested yet')
     expect(within(rows[2]!).getByTestId('history-store').textContent).toBe('No metrics source')
-    expect(screen.getAllByTestId('history-kind').map((k) => k.textContent)).toEqual(['Pod11,950', 'Node1,402', 'Volume claim856'])
+    expect(screen.getAllByTestId('history-kind').map((k) => k.textContent)).toEqual(['Pod11,950', 'Node1,402', 'Volume claim856', 'Early warning12'])
     expect(screen.getByTestId('history-lowering').getAttribute('data-tone')).toBeNull()
 
     fireEvent.change(days, { target: { value: '0' } })

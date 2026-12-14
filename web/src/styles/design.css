@@ -2388,6 +2388,11 @@ button.rk-gr:hover .rk-pname {
   border: 1px solid var(--line);
   background: var(--surface);
 }
+/* One with no icon is a paragraph: as a flex box, each run of its text and
+   each <strong>, <code> or link in it would be a column of its own. */
+.rk-callout:not(:has(> svg)) {
+  display: block;
+}
 .rk-callout[data-tone='warn'] {
   background: var(--warn-weak);
   border-color: transparent;
