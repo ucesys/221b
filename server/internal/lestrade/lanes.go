@@ -44,7 +44,7 @@ type AlertHistory interface {
 }
 
 // runLanes starts the steady, slow and nightly lanes; each looks one
-// interval after the start, the nightly lane at once.
+// interval after the start (the nightly lane a minute after it).
 func (w *Watch) runLanes(ctx context.Context) {
 	tick := func(every time.Duration, look func(context.Context)) {
 		t := time.NewTicker(every)
@@ -60,10 +60,10 @@ func (w *Watch) runLanes(ctx context.Context) {
 	}
 	go tick(w.o.Steady, w.Steady)
 	go tick(w.o.Slow, w.Slow)
-	go func() {
-		w.Nightly(ctx)
-		tick(nightlyCheck, w.Nightly)
-	}()
+	// The nightly lane's first look is a minute after the start too, once
+	// the console is wired: a cluster whose profiles are stale gets its
+	// pass then.
+	go tick(nightlyCheck, w.Nightly)
 }
 
 // laneOn says whether a lane runs on a cluster: Lestrade's job is on
