@@ -1,11 +1,11 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import type { AlertEntry, AlertRow } from '../api/types'
-import { isUnasked, useAlertsAsOf, type AnsweredAlert, type ClusterAlerts } from '../api/alertsAcross'
+import { isUnasked, useAlertsAsOf, type AnsweredAlert, type ClusterAlerts, type OwnAlertsState } from '../api/alertsAcross'
 import { EventType } from '../columns/cells'
 import { agoText, alertReason, contextOf, countText, isActive, kindLabel, metaText, minutesOf, openLabel, searchText, sevLabel, type AlertKind } from '../lib/alerts'
 import { fileStamp, fmtClock, fmtMinutes, fmtTs } from '../lib/format'
 import { noneText } from '../lib/loading'
-import { clusterHref, currentRoute, navigate, withParams, type Route, type Tab } from '../lib/router'
+import { clusterHref, currentRoute, navigate, timelineHref, withParams, type Route, type Tab } from '../lib/router'
 import { peekParam, type Peek } from '../lib/peek'
 import { acknowledge } from '../api/acks'
 import { caseHref } from '../api/casework'
@@ -20,11 +20,15 @@ import { AskSherlock } from './Sherlock'
 import { AlertAckTag, AlertReports } from './aiops/AlertReports'
 import { troubleshootQuestion } from '../lib/sherlock'
 
-const KINDS: [AlertKind, string][] = [
+/** The kind filter: Kubernetes' kinds, and the cluster's own alerts (MX-27). */
+type KindFilter = AlertKind | 'own'
+
+const KINDS: [KindFilter, string][] = [
   ['all', 'All'],
   ['pods', 'Pods'],
   ['nodes', 'Nodes'],
   ['volumes', 'Volumes'],
+  ['own', 'Cluster’s own'],
 ]
 
 type SortCol = 'i' | 'type' | 'reason' | 'msg' | 'count' | 'first' | 'last' | 'src'
@@ -278,6 +282,101 @@ function AlertCard({
   )
 }
 
+/** What Sherlock is asked of one of the cluster's own alerts. */
+function ownQuestion(e: AnsweredAlert): string {
+  const o = ownObject(e)
+  return `The cluster’s own Prometheus rule ${e.reason ?? ''} is firing on ${o.kind === 'Cluster' ? 'the cluster' : `${o.kind} ${o.name}`}${e.message ? `: ${e.message}` : ''}. What is wrong, and why?`
+}
+
+/** A runbook's address, only where it is one a browser opens as a page. */
+function runbookHref(u: string | undefined): string | undefined {
+  return u && /^https?:\/\//i.test(u) ? u : undefined
+}
+
+/**
+ * One of the cluster's own alerts, as drawn (AlertsClusterOwn, MX-27): its
+ * rule and severity, what it says, its runbook, its labels, and the hour
+ * on the Timeline. It has no Acknowledge: the cluster's own are its
+ * Prometheus', acknowledged in Alertmanager.
+ */
+function OwnAlertCard({ e, cluster, now, past, troubleshoot }: { e: AnsweredAlert; cluster: string; now: number; past: boolean; troubleshoot: ReactNode }) {
+  const own = e.own
+  const tone = e.severity === 'error' ? 'err' : 'warn'
+  const labels = Object.entries(own?.labels ?? {}).sort(([a], [b]) => a.localeCompare(b))
+  const runbook = runbookHref(own?.runbookUrl)
+  const peek =
+    e.objectKind === 'Pod' && e.namespace
+      ? clusterHref(cluster, 'pods', [], { peek: peekParam({ kind: 'pod', namespace: e.namespace, name: e.name }) })
+      : e.objectKind === 'Node'
+        ? clusterHref(cluster, 'nodes', [], { peek: peekParam({ kind: 'node', name: e.name }) })
+        : undefined
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-testid="alert-own" data-alert={e.key}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 14px', fontSize: 12.5, color: 'var(--fg3)' }}>
+        <span className="rk-tag" data-tone={tone} style={{ fontSize: 11, padding: '2px 8px' }} data-testid="alert-sev">
+          Cluster’s own · {e.severity}
+        </span>
+        <span>
+          Rule <span className="rk-mono">{own?.rule ?? e.reason}</span>
+          {own?.storeSeverity ? (
+            <>
+              , severity <span className="rk-mono">{own.storeSeverity}</span>
+            </>
+          ) : null}
+        </span>
+        {e.began && (
+          <span>
+            {past ? 'Firing then, since' : 'Firing since'} {fmtTs(e.began)}
+          </span>
+        )}
+      </div>
+      <div className="rk-card" style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <p style={{ margin: 0, fontWeight: 600 }} data-testid="alert-own-summary">
+          {own?.summary || e.message || `The rule ${own?.rule ?? e.reason} is firing.`}
+        </p>
+        {own?.description && own.description !== own.summary && <p style={{ margin: 0, color: 'var(--fg2)' }}>{own.description}</p>}
+        {runbook && (
+          <p style={{ margin: 0 }}>
+            <a className="rk-link" href={runbook} target="_blank" rel="noreferrer noopener">
+              Runbook
+            </a>{' '}
+            <span className="rk-mono" style={{ fontSize: 11.5, color: 'var(--fg3)', overflowWrap: 'anywhere' }}>
+              {runbook}
+            </span>
+          </p>
+        )}
+      </div>
+      {labels.length > 0 && (
+        <div className="rk-card" style={{ padding: '12px 16px' }}>
+          <h3 style={{ margin: '0 0 8px', fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--fg3)' }}>Labels</h3>
+          <dl className="rk-mono" style={{ margin: 0, display: 'grid', gridTemplateColumns: 'minmax(90px, 150px) minmax(0, 1fr)', gap: '6px 12px', fontSize: 12 }} data-testid="alert-own-labels">
+            {labels.map(([k, v]) => (
+              <span key={k} className="rk-contents">
+                <dt style={{ color: 'var(--fg3)' }}>{k}</dt>
+                <dd style={{ margin: 0, overflowWrap: 'anywhere' }}>{v}</dd>
+              </span>
+            ))}
+          </dl>
+        </div>
+      )}
+      <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>
+        From the cluster’s Prometheus: its rule fires it, and it ends when the rule stops. 221B starts the Alert diagnosis job on it as on any alert; acknowledge it in Alertmanager, where the cluster’s own alerts are routed.
+      </p>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+        <a className="rk-btn" data-primary="true" href={hourHref(cluster, e.began ?? now, now, ownTimelineObject(e))} data-testid="alert-own-timeline">
+          Open this hour on the Timeline
+        </a>
+        {!past && troubleshoot}
+        {peek && (
+          <a className="rk-btn" href={peek}>
+            Open {e.objectKind === 'Pod' ? 'pod' : 'node'}
+          </a>
+        )}
+      </div>
+    </div>
+  )
+}
+
 // --- Observability › Alerts (MX-34): every cluster's, in one table ---
 
 /** An alert of one cluster, as a row of the table. */
@@ -293,6 +392,51 @@ export interface AlertItem {
   ended?: string
   /** It is the history's, As of a past moment. */
   past?: boolean
+  /** It is one of the cluster's own alerts, its Prometheus' rule firing (MX-27): what the answer said of it. */
+  own?: AnsweredAlert
+}
+
+/**
+ * One of the cluster's own alerts as a row the table reads: its rule as
+ * the reason, its summary as the message, firing, its one event from when
+ * it began. Its kind stands in for the row's type: the table and the
+ * drawer read `own` first.
+ */
+export function rowOfOwn(e: AnsweredAlert): AlertRow {
+  const tone = e.severity === 'error' ? 'err' : 'warn'
+  const reason = e.reason ?? e.own?.rule ?? ''
+  return {
+    key: e.key,
+    kind: 'node',
+    severity: e.severity === 'error' ? 'error' : 'warning',
+    name: e.name,
+    namespace: e.namespace,
+    status: 'Firing',
+    statusTone: tone,
+    lastReason: reason || undefined,
+    lastMessage: e.message || undefined,
+    events: [{ source: 'event', reason, message: e.message ?? '', tone, count: 1, first: e.began }],
+  }
+}
+
+/** An own alert's object as the table names it. */
+function ownObject(e: AnsweredAlert): { name: string; kind: string } {
+  const kind = e.objectKind === 'PersistentVolumeClaim' ? 'Claim' : e.objectKind || 'Cluster'
+  if (kind === 'Cluster') return { name: 'the whole cluster', kind }
+  return { name: e.namespace && kind !== 'Namespace' ? `${e.namespace} / ${e.name}` : e.name, kind }
+}
+
+/** The hour around a moment, on the Timeline (MX-16): the half hour before it to the half hour after, no later than now. */
+export function hourHref(cluster: string, at: string | number, now: number, object?: { kind: string; namespace?: string; name: string }): string {
+  const t = typeof at === 'number' ? at : Date.parse(at)
+  const to = Math.min(now, t + 30 * 60_000)
+  return timelineHref({ cluster, object, from: to - 60 * 60_000, to })
+}
+
+/** The Timeline's object of an own alert: what it is about, or none for the cluster. */
+function ownTimelineObject(e: AnsweredAlert): { kind: string; namespace?: string; name: string } | undefined {
+  if (!e.objectKind || e.objectKind === 'Cluster' || e.objectKind === 'Namespace' || !e.name) return undefined
+  return { kind: e.objectKind, namespace: e.objectKind === 'Node' ? undefined : e.namespace, name: e.name }
 }
 
 /**
@@ -305,7 +449,7 @@ export function rowOfHistory(e: AnsweredAlert): AlertRow {
   const reason = e.reason ?? ''
   return {
     key: e.key,
-    kind: e.kind,
+    kind: e.kind === 'prometheus' ? 'node' : e.kind,
     severity: e.severity,
     name: e.name,
     namespace: e.namespace,
@@ -340,8 +484,20 @@ function endedText(it: AlertItem): string {
   return isActive(it.r) ? 'still active' : 'resolved'
 }
 
-/** The alert's tag, as the drawn table names it: what is wrong, not the kind of object. */
-export function alertTag(r: AlertRow): { label: string; tone: string } {
+/** What an alert said, as the table says it. */
+function saidOf(it: AlertItem): string {
+  if (it.own) return (it.own.reason ?? '') + (it.own.message ? `: ${it.own.message}` : '')
+  return alertReason(it.r)
+}
+
+/** The object as the table names it, of either kind of alert. */
+function objectOf(it: AlertItem): { name: string; kind: string } {
+  return it.own ? ownObject(it.own) : objectText(it.r)
+}
+
+/** The alert's tag, as the drawn table names it: what is wrong, not the kind of object; the cluster's own say so (AlertsClusterOwn). */
+export function alertTag(r: AlertRow, own?: AnsweredAlert): { label: string; tone: string } {
+  if (own) return { label: 'Cluster’s own', tone: own.severity === 'error' ? 'err' : 'warn' }
   const sev = sevLabel(r)
   // An acknowledged alert is yellow, as it was on its card (Phase 4 review).
   const tone = r.ack && isActive(r) ? 'warn' : sev.tone
@@ -390,26 +546,33 @@ export const ALERT_COLUMNS: ColumnDef<AlertItem>[] = [
     label: 'Alert',
     width: '130px',
     min: 130,
-    sortValue: (it) => (isActive(it.r) ? 0 : 2) + (it.r.ack ? 1 : 0) + ':' + alertTag(it.r).label,
+    sortValue: (it) => (isActive(it.r) ? 0 : 2) + (it.r.ack ? 1 : 0) + ':' + alertTag(it.r, it.own).label,
     cell: (it) => {
-      const t = alertTag(it.r)
+      const t = alertTag(it.r, it.own)
       return (
         <span className="rk-tag" data-tone={t.tone} style={{ fontSize: 11, padding: '2px 8px', whiteSpace: 'nowrap' }} data-testid="alert-sev">
           {t.label}
         </span>
       )
     },
-    export: (it) => [{ head: 'Alert', cell: alertTag(it.r).label + (it.r.ack ? ' (acknowledged)' : '') }],
+    export: (it) => [{ head: 'Alert', cell: alertTag(it.r, it.own).label + (it.r.ack ? ' (acknowledged)' : '') }],
   },
   {
     id: 'said',
     label: 'What it said',
     width: 'minmax(240px, 3fr)',
     min: 240,
-    sortValue: (it) => alertReason(it.r),
+    sortValue: (it) => saidOf(it),
     cell: (it) => (
       <span className="rk-wrap" style={{ color: 'var(--fg)' }} data-testid="alert-said">
-        {alertReason(it.r)}
+        {it.own ? (
+          <>
+            <span className="rk-mono">{it.own.reason}</span>
+            {it.own.message ? `: ${it.own.message}` : ''}
+          </>
+        ) : (
+          alertReason(it.r)
+        )}
         {it.r.ack && (
           <span style={{ display: 'block', marginTop: 3 }}>
             <AlertAckTag ack={it.r.ack} />
@@ -417,16 +580,16 @@ export const ALERT_COLUMNS: ColumnDef<AlertItem>[] = [
         )}
       </span>
     ),
-    export: (it) => [{ head: 'What it said', cell: alertReason(it.r) }],
+    export: (it) => [{ head: 'What it said', cell: saidOf(it) }],
   },
   {
     id: 'object',
     label: 'Object',
     width: 'minmax(200px, 2fr)',
     min: 200,
-    sortValue: (it) => objectText(it.r).name,
+    sortValue: (it) => objectOf(it).name,
     cell: (it) => {
-      const o = objectText(it.r)
+      const o = objectOf(it)
       return (
         <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
           <span className="rk-mono" style={{ overflowWrap: 'anywhere' }} data-testid="alert-object">
@@ -437,8 +600,8 @@ export const ALERT_COLUMNS: ColumnDef<AlertItem>[] = [
       )
     },
     export: (it) => [
-      { head: 'Object', cell: objectText(it.r).name },
-      { head: 'Kind', cell: objectText(it.r).kind },
+      { head: 'Object', cell: objectOf(it).name },
+      { head: 'Kind', cell: objectOf(it).kind },
     ],
   },
   {
@@ -516,10 +679,26 @@ export const ALERT_COLUMNS: ColumnDef<AlertItem>[] = [
   },
 ]
 
-const alertTerms = (it: AlertItem): Term[] => [{ kind: 'text', text: searchText(it.r) + ' ' + it.clusterName.toLowerCase() }]
+const alertTerms = (it: AlertItem): Term[] => [
+  {
+    kind: 'text',
+    text:
+      searchText(it.r) +
+      ' ' +
+      it.clusterName.toLowerCase() +
+      (it.own
+        ? ' ' +
+          Object.values(it.own.own?.labels ?? {})
+            .join(' ')
+            .toLowerCase()
+        : ''),
+  },
+]
 
-/** Which kind of object a row is, for the kind filter. */
-function kindOf(r: AlertRow): AlertKind {
+/** Which kind a row is, for the kind filter. */
+function kindOf(it: AlertItem): KindFilter {
+  if (it.own) return 'own'
+  const r = it.r
   return r.kind === 'pod' ? 'pods' : r.kind === 'pvc' ? 'volumes' : 'nodes'
 }
 
@@ -633,7 +812,7 @@ function AsOfControl({ asOf, now, keptDays, onSet }: { asOf: string; now: number
  */
 export function AlertsTab({ route, now, onToast, clusters, alerts, chosen, onChoose }: Props) {
   const p = route.params
-  const kind: AlertKind = KINDS.some(([k]) => k === p.get('kind')) ? (p.get('kind') as AlertKind) : 'all'
+  const kind: KindFilter = KINDS.some(([k]) => k === p.get('kind')) ? (p.get('kind') as KindFilter) : 'all'
   const query = p.get('q') ?? ''
   // Resolved alerts (pods that recovered) are hidden unless asked for;
   // acknowledged ones show unless hidden.
@@ -661,6 +840,8 @@ export function AlertsTab({ route, now, onToast, clusters, alerts, chosen, onCho
     const nameOf = (c: string) => names.get(c) ?? c
     if (asOf) {
       return (answer?.alerts ?? []).map((e) => {
+        // The cluster's own, from the store's ALERTS at that moment.
+        if (e.kind === 'prometheus') return { key: `${e.cluster}/${e.key}`, cluster: e.cluster, clusterName: nameOf(e.cluster), r: rowOfOwn(e), began: e.began, past: true, own: e }
         let r = rowOfHistory(e)
         // Still active: its acknowledgment is the one it has now.
         const ack = e.ended ? undefined : alerts.find((a) => a.cluster === e.cluster)?.rows.find((x) => x.key === e.key)?.ack
@@ -668,16 +849,30 @@ export function AlertsTab({ route, now, onToast, clusters, alerts, chosen, onCho
         return { key: `${e.cluster}/${e.key}`, cluster: e.cluster, clusterName: nameOf(e.cluster), r, began: e.began, ended: e.ended, past: true }
       })
     }
-    return shownClusters.flatMap((a) => a.rows.map((r) => ({ key: `${a.cluster}/${r.key}`, cluster: a.cluster, clusterName: nameOf(a.cluster), r, began: a.began?.[r.key] })))
+    return shownClusters.flatMap((a) => [
+      ...a.rows.map((r) => ({ key: `${a.cluster}/${r.key}`, cluster: a.cluster, clusterName: nameOf(a.cluster), r, began: a.began?.[r.key] })),
+      ...(a.own ?? []).map((e) => ({ key: `${a.cluster}/${e.key}`, cluster: a.cluster, clusterName: nameOf(a.cluster), r: rowOfOwn(e), began: e.began, own: e })),
+    ])
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [alerts, chosen, names, asOf, answer])
   const rows = all.filter((it) => (!activeOnly || isActive(it.r)) && (!hideAcked || !it.r.ack))
-  const counts: Record<AlertKind, number> = { all: 0, pods: 0, nodes: 0, volumes: 0 }
+  const counts: Record<KindFilter, number> = { all: 0, pods: 0, nodes: 0, volumes: 0, own: 0 }
   for (const it of rows) {
     counts.all++
-    counts[kindOf(it.r)]++
+    counts[kindOf(it)]++
   }
-  const inKind = rows.filter((it) => kind === 'all' || kindOf(it.r) === kind)
+  const inKind = rows.filter((it) => kind === 'all' || kindOf(it) === kind)
+  // How each cluster's own alerts were read, where something stopped them.
+  const ownStates: { cluster: string; state: OwnAlertsState }[] = asOf
+    ? (answer?.clusters ?? []).filter((c) => (!chosen || c.id === chosen) && c.own).map((c) => ({ cluster: c.id, state: c.own! }))
+    : shownClusters.filter((a) => a.ownState).map((a) => ({ cluster: a.cluster, state: a.ownState! }))
+  const ownStopped = ownStates.filter((o) => o.state.state === 'refused' || o.state.state === 'failed' || o.state.state === 'too-early')
+  const ownSince = ownStates
+    .map((o) => o.state.since)
+    .filter((x): x is string => !!x)
+    .sort()[0]
+  // The hour on the Timeline: the moment shown, on the cluster chosen or the first.
+  const hourCluster = chosen || clusters[0]?.id
   const table = useTable<AlertItem>({ id: 'observability-alerts', columns: ALERT_COLUMNS, rows: inKind, terms: alertTerms, now, defaultSort: { col: 'alert', dir: 'asc' }, query, onQuery: (v) => set({ q: v || undefined }) })
   const hiddenRecovered = activeOnly ? all.filter((it) => !isActive(it.r)).length : 0
   const hiddenAcked = hideAcked ? all.filter((it) => it.r.ack && (!activeOnly || isActive(it.r))).length : 0
@@ -699,7 +894,7 @@ export function AlertsTab({ route, now, onToast, clusters, alerts, chosen, onCho
   const troubleshoot = (it: AlertItem) =>
     // Sherlock answers in the cluster the dock is on: elsewhere, a way to move there with this alert open.
     it.cluster === route.cluster ? (
-      <AskSherlock question={troubleshootQuestion(it.r)} label="Troubleshoot" testId="alert-troubleshoot" />
+      <AskSherlock question={it.own ? ownQuestion(it.own) : troubleshootQuestion(it.r)} label="Troubleshoot" testId="alert-troubleshoot" />
     ) : (
       <a className="rk-btn" href={withParams({ ...route, cluster: it.cluster }, {})} title={`Sherlock answers about one cluster at a time: move to ${it.clusterName} to troubleshoot this alert there`} data-testid="alert-troubleshoot-there">
         Troubleshoot in {it.clusterName}
@@ -712,7 +907,7 @@ export function AlertsTab({ route, now, onToast, clusters, alerts, chosen, onCho
     <section className="rk-pane" aria-label="Alerts" {...unreadAttrs} style={{ padding: '20px 24px 32px', display: 'flex', flexDirection: 'column', gap: 14, flex: '1 1 auto', minWidth: 0 }} data-testid="observability-alerts">
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '4px 10px' }}>
         <h1 style={{ margin: 0, fontSize: 18, fontWeight: 600, letterSpacing: '-0.01em' }}>Alerts</h1>
-        <span style={{ fontSize: 12.5, color: 'var(--fg3)' }}>Kubernetes’ own alerts: pods, nodes and volume claims, across clusters, with their history</span>
+        <span style={{ fontSize: 12.5, color: 'var(--fg3)' }}>Kubernetes’ own alerts and the cluster’s own Prometheus rules, across clusters, with their history</span>
       </div>
       {asOf && (
         <div role="status" className="rk-callout" data-tone="info" style={{ margin: 0, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 12px', fontSize: 13 }} data-testid="alert-asof-banner">
@@ -729,7 +924,8 @@ export function AlertsTab({ route, now, onToast, clusters, alerts, chosen, onCho
       )}
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px 12px' }}>
         <div className="rk-seg" role="group" aria-label="Kind of object">
-          {KINDS.map(([k, label]) => (
+          {/* The cluster's own only where a cluster's are read: the console reads metrics there. */}
+          {KINDS.filter(([k]) => k !== 'own' || ownStates.length > 0 || counts.own > 0).map(([k, label]) => (
             <button key={k} aria-pressed={kind === k} onClick={() => set({ kind: k === 'all' ? undefined : k })} data-kind={k}>
               {label} <span style={{ color: 'var(--fg3)', fontWeight: 400 }}>{counts[k]}</span>
             </button>
@@ -775,6 +971,11 @@ export function AlertsTab({ route, now, onToast, clusters, alerts, chosen, onCho
           <input type="search" placeholder="Search objects or messages" value={table.query} onChange={(e) => table.setQuery(e.target.value)} data-testid="alert-search" />
         </label>
         <span style={{ flex: '1 1 auto' }} />
+        {hourCluster && (
+          <a className="rk-btn" href={hourHref(hourCluster, asOf || now, now)} title={`The hour ${asOf ? 'around that moment' : 'to now'} on the Timeline of ${names.get(hourCluster) ?? hourCluster}`} data-testid="alert-hour">
+            Open this hour on the Timeline
+          </a>
+        )}
         <ExportMenu onExport={(f) => exportEvents(table.shown, f, chosen ? names.get(chosen) : undefined, 'alerts', onToast)} disabled={!table.shown.length} what="every event of the alerts shown" />
       </div>
       {failed.length > 0 && (
@@ -783,12 +984,17 @@ export function AlertsTab({ route, now, onToast, clusters, alerts, chosen, onCho
           {failed.some((a) => a.kept) ? ' Its alerts are as last read.' : ''}
         </p>
       )}
+      {ownStopped.length > 0 && (
+        <p className="rk-callout" data-tone="info" style={{ margin: 0, fontSize: 12.5 }} data-testid="alert-own-unread">
+          {ownStopped.map((o) => `${names.get(o.cluster) ?? o.cluster}: its own alerts are not shown: ${o.state.message ?? o.state.state}`).join(' · ')}
+        </p>
+      )}
       <DataTable<AlertItem>
         label="Alerts"
         rows={table.shown}
         cols={table.cols}
         rowKey={(it) => it.key}
-        rowLabel={(it) => `${alertTag(it.r).label}, ${objectText(it.r).name}, ${it.clusterName}`}
+        rowLabel={(it) => `${alertTag(it.r, it.own).label}, ${objectOf(it).name}, ${it.clusterName}`}
         sort={table.sort}
         onSort={table.onSort}
         selected={openItem ? open : null}
@@ -821,8 +1027,27 @@ export function AlertsTab({ route, now, onToast, clusters, alerts, chosen, onCho
       <p style={{ margin: 0, fontSize: 12, color: 'var(--fg3)' }}>
         {answer?.keptDays ? `Alerts are kept for ${answer.keptDays} days. ` : ''}
         The cluster’s home page and each pod’s and node’s drawer in the Kubernetes area still show their own alerts, and lead here. <i>As of</i> shows what was active at a past moment, from the history of alerts.
+        {ownStates.some((o) => o.state.state === 'read' || o.state.state === 'too-early') && (
+          <span data-testid="alert-own-note">
+            {' '}
+            The cluster’s own alerts are its Prometheus’ alerting rules, read from its store’s <span className="rk-mono">ALERTS</span> series{ownSince ? `, which reach back to ${fmtTs(ownSince)}` : ''}; 221B keeps none of them. Rules of
+            severity <span className="rk-mono">info</span> or <span className="rk-mono">none</span>, <span className="rk-mono">Watchdog</span> and <span className="rk-mono">InfoInhibitor</span> are left out.
+          </span>
+        )}
       </p>
-      {openItem && (
+      {openItem?.own && (
+        <Drawer
+          label="Alert"
+          kicker={`${ownObject(openItem.own).kind} on ${openItem.clusterName} · the cluster’s own alert${openItem.past ? `, as of ${fmtTs(asOf)}` : ''}`}
+          title={openItem.own.name || openItem.clusterName}
+          onClose={() => set({ open: undefined })}
+          width={720}
+          testId="alert-drawer"
+        >
+          <OwnAlertCard e={openItem.own} cluster={openItem.cluster} now={now} past={!!openItem.past} troubleshoot={troubleshoot(openItem)} />
+        </Drawer>
+      )}
+      {openItem && !openItem.own && (
         <Drawer
           label="Alert"
           kicker={`${objectText(openItem.r).kind} on ${openItem.clusterName}${openItem.past ? `, as of ${fmtTs(asOf)}` : ''}`}

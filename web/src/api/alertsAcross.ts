@@ -23,6 +23,28 @@ export interface ClusterAlerts {
   unasked?: boolean
   /** When each alert began, by its key, where the history of alerts has it open. */
   began?: Record<string, string>
+  /** The cluster's own alerts, its Prometheus' firing rules (MX-27), and how they were read. */
+  own?: AnsweredAlert[]
+  ownState?: OwnAlertsState
+}
+
+/** How a cluster's own alerts were read (MX-27): read, off, refused, failed, or too-early for a moment before the store's reach. */
+export interface OwnAlertsState {
+  state: 'read' | 'off' | 'refused' | 'failed' | 'too-early'
+  message?: string
+  /** How far back the store's ALERTS reach. */
+  since?: string
+}
+
+/** What the store says of one of the cluster's own alerts. */
+export interface OwnAlert {
+  rule: string
+  storeSeverity?: string
+  labels: Record<string, string>
+  summary?: string
+  description?: string
+  runbookUrl?: string
+  value?: string
 }
 
 /** A cluster of the answer. */
@@ -30,6 +52,7 @@ export interface AlertsCluster {
   id: string
   name?: string
   error?: string
+  own?: OwnAlertsState
 }
 
 /** An alert of the answer: the history's, with asOf; the Alerts tab's row, without. */
@@ -37,7 +60,8 @@ export interface AnsweredAlert {
   id?: string
   cluster: string
   key: string
-  kind: 'pod' | 'node' | 'pvc'
+  /** prometheus is the cluster's own (MX-27). */
+  kind: 'pod' | 'node' | 'pvc' | 'prometheus'
   objectKind: string
   namespace?: string
   name: string
@@ -48,6 +72,7 @@ export interface AnsweredAlert {
   began?: string
   ended?: string
   row?: AlertRow
+  own?: OwnAlert
 }
 
 /** The answer of the alerts' API. */
@@ -97,7 +122,9 @@ function changed() {
 export function byCluster(asked: string[], a: AlertsAnswer): ClusterAlerts[] {
   const rows = new Map<string, AlertRow[]>()
   const began = new Map<string, Record<string, string>>()
+  const own = new Map<string, AnsweredAlert[]>()
   for (const e of a.alerts) {
+    if (e.kind === 'prometheus') own.set(e.cluster, [...(own.get(e.cluster) ?? []), e])
     if (!e.row) continue
     rows.set(e.cluster, [...(rows.get(e.cluster) ?? []), e.row])
     if (e.began) began.set(e.cluster, { ...began.get(e.cluster), [e.key]: e.began })
@@ -117,6 +144,8 @@ export function byCluster(asked: string[], a: AlertsAnswer): ClusterAlerts[] {
       error,
       unasked,
       began: failed ? had?.began : began.get(id),
+      own: failed ? had?.own : (own.get(id) ?? []),
+      ownState: failed ? had?.ownState : c.own,
     }
   })
 }
