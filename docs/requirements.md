@@ -1555,7 +1555,7 @@ Agreed with the owner on November 18, 2026. The ConfigMaps do not last: each hol
 
 ## Phase 14: Observability (0.15.0)
 
-Asked for on December 4, 2026, and agreed the same day. M1 and M2 are built (December 5, 2026); M3 and M4 are not. Phase 14 adds a fourth area, **Observability**, before AIOps: the intelligent processing of what a system emits and what is done to it. 221B reads the metrics a cluster already collects from its Prometheus and does not ingest them; the Alerts tab moves to the area and alerts are kept in a history, so that a past moment can be looked at; a watch with no AI in it, Lestrade, raises early warnings from signatures, rules about a metric that say what they predict and keep score of how often they were right; the Troubleshooter can explain a past window as a timeline; and Administration › Logs moves to the area as Activity, with an Observability page in its place where each cluster's metrics source is defined. Prometheus is not part of 221B's chart: where a cluster has none, 221B installs a preset as a release of its own, on one approval, and Getting started gains a step for it. [observability.md](observability.md) has the approach, the owner's 31 decisions, the requirements MX-01 to MX-40 with the phase each belongs to and how it is proved, and the screens; [metrics-review.md](metrics-review.md) is the review of its first draft; [phase-14-handover.md](phase-14-handover.md) is where the session that builds it starts.
+Asked for on December 4, 2026, and agreed the same day. M1 and M2 are built (December 5, 2026), and M3 (December 15, 2026); M4 is not. Phase 14 adds a fourth area, **Observability**, before AIOps: the intelligent processing of what a system emits and what is done to it. 221B reads the metrics a cluster already collects from its Prometheus and does not ingest them; the Alerts tab moves to the area and alerts are kept in a history, so that a past moment can be looked at; a watch with no AI in it, Lestrade, raises early warnings from signatures, rules about a metric that say what they predict and keep score of how often they were right; the Troubleshooter can explain a past window as a timeline; and Administration › Logs moves to the area as Activity, with an Observability page in its place where each cluster's metrics source is defined. Prometheus is not part of 221B's chart: where a cluster has none, 221B installs a preset as a release of its own, on one approval, and Getting started gains a step for it. [observability.md](observability.md) has the approach, the owner's 31 decisions, the requirements MX-01 to MX-40 with the phase each belongs to and how it is proved, and the screens; [metrics-review.md](metrics-review.md) is the review of its first draft; [phase-14-handover.md](phase-14-handover.md) is where the session that builds it starts.
 
 It is built in four steps, each useful without the next:
 
@@ -1594,6 +1594,16 @@ It is built in four steps, each useful without the next:
   - [x] MX-23 one fault, one warning
   - [x] MX-25 Observability › Anomalies, filtered by access, and exceptions
 - [ ] **M3. Explain**: the statistics and profiles, the leak and the ceiling, the Timeline, the case's snapshot
+  Each of M3's requirements is ticked here when its *Done when* passes on M3's full checks:
+  - [ ] MX-10 the statistics package: findings with their object, onset and basis, never a sample
+  - [ ] MX-11 a profile for each watched metric, renewed nightly without the abnormal spans, which chooses its test
+  - [ ] MX-12 a rate above its history, a departure from the same hour, a shifted level, a rising floor, a flat top, a trend with its time to the limit (the rest)
+  - [ ] MX-15 `describe_metric`, `find_changes`, `compare_peers`, `correlate_metrics`, `backtest_signature` and `incident_timeline` (the rest)
+  - [ ] MX-16 the incident timeline, as a tool and as the Timeline tab
+  - [ ] MX-24 an anomaly unconfirmed until it lasts or a second sign; joining an open case; a trend raised within a day
+  - [ ] MX-26 a constant metric's first break judged once for each metric name, within a day's cap
+  - [ ] MX-27 the cluster's own firing alerts under Alerts
+  - [ ] MX-28 a case's snapshot of the series that explain it
 - [ ] **M4. Learn**: signatures suggested from closed cases, similar cases, the Capacity review
 
 This phase changes one line of the Scope above, changed with M1: the console keeps a history of its alerts (and, from M3, a small snapshot of a case's evidence), and still no metrics or logs; it reads metrics from each cluster's own Prometheus.
