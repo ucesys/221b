@@ -30,9 +30,9 @@ async function connect(request: APIRequestContext, id: string, mode: 'read' | 'w
 }
 
 /** Opens the dialog for a cluster from Administration › Observability. */
-async function openDialog(page: Page, id: string) {
+async function openDialog(page: Page, id: string, button = 'install-monitoring-open') {
   await page.goto('/#/admin/observability')
-  await page.locator(`[data-testid="install-monitoring-open"][data-cluster="${id}"]`).click()
+  await page.locator(`[data-testid="${button}"][data-cluster="${id}"]`).click()
   const dialog = page.getByRole('dialog', { name: `Install monitoring on ${id}` })
   await expect(dialog).toBeVisible()
   return dialog
@@ -94,7 +94,9 @@ test('offers no card on a read-only connection, and shows the values to apply by
   const id = `${browserName}-install-ro`
   await connect(request, id, 'read')
   try {
-    const dialog = await openDialog(page, id)
+    // The row offers the values, and no Install monitoring that cannot install.
+    const dialog = await openDialog(page, id, 'install-monitoring-show')
+    await expect(page.locator(`[data-testid="install-monitoring-open"][data-cluster="${id}"]`)).toHaveCount(0)
     await expect(dialog.getByTestId('install-monitoring-refusal')).toContainText('read-only')
     await expect(dialog.getByTestId('install-monitoring-propose')).toHaveCount(0)
     await expect(dialog.getByTestId('install-monitoring-values')).toContainText('extraManifests:')

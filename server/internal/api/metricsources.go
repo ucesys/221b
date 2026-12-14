@@ -100,6 +100,10 @@ type metricSourceRow struct {
 	// connection allow no change, and the manifest is shown to copy.
 	MayApply     bool   `json:"mayApply"`
 	ApplyRefused string `json:"applyRefused,omitempty"`
+	// InstallByHand says Install monitoring would only show the values to
+	// apply by hand, since the console may not change the cluster (a
+	// read-only connection): the row offers Show the values (MX-38).
+	InstallByHand bool `json:"installByHand,omitempty"`
 }
 
 type metricCandidate struct {
@@ -270,6 +274,11 @@ func (s *Server) requestRow(r *http.Request, c clusters.Summary) (metricSourceRo
 	}
 	row.ApplyRefused = s.applyRefusal(r, c)
 	row.MayApply = row.ApplyRefused == ""
+	if s.opts.Apps == nil || s.opts.Watson == nil {
+		row.InstallByHand = true
+	} else if why, _ := s.writeRefusal(r, c.ID, s.running(c.ID)); why != "" {
+		row.InstallByHand = true
+	}
 	return row, nil
 }
 

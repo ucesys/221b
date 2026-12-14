@@ -208,6 +208,27 @@ func TestInstallMonitoringRefusals(t *testing.T) {
 // either.
 func TestInstallMonitoringNotOffered(t *testing.T) {
 	st := monitoringConsole(t, clusters.ModeRead, true)
+	// Its row offers the values, not an install that cannot be made.
+	var rows struct {
+		Clusters []struct {
+			Cluster       string `json:"cluster"`
+			InstallByHand bool   `json:"installByHand"`
+		} `json:"clusters"`
+	}
+	aiJSON(t, st.ops, http.MethodGet, st.srv.URL+"/api/v1/admin/metrics/sources", "", 200, &rows)
+	if len(rows.Clusters) == 0 || !rows.Clusters[0].InstallByHand {
+		t.Fatalf("the read-only row: %+v", rows)
+	}
+	w := monitoringConsole(t, clusters.ModeWrite, true)
+	var writable struct {
+		Clusters []struct {
+			InstallByHand bool `json:"installByHand"`
+		} `json:"clusters"`
+	}
+	aiJSON(t, w.ops, http.MethodGet, w.srv.URL+"/api/v1/admin/metrics/sources", "", 200, &writable)
+	if len(writable.Clusters) == 0 || writable.Clusters[0].InstallByHand {
+		t.Fatalf("the row of a connection that may change: %+v", writable)
+	}
 	v := st.form(t, st.ops, "")
 	if v.Offered || !v.ReadOnly || !strings.Contains(v.Refusal, "read-only") || !strings.Contains(v.Refusal, "by hand") || v.Line != "" {
 		t.Fatalf("read-only: %+v", v)

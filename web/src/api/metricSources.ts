@@ -85,6 +85,8 @@ export interface MetricSourceRow {
   /** Apply through Watson may be offered for the Role; applyRefused says why not. */
   mayApply: boolean
   applyRefused?: string
+  /** Install monitoring would only show the values to apply by hand: the console may not change the cluster. */
+  installByHand?: boolean
 }
 
 export interface MetricSourcesView {

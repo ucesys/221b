@@ -222,9 +222,15 @@ function MetricsSources({ onToast }: { onToast: (msg: string) => void }) {
                   </td>
                   <td style={{ ...td, textAlign: 'right' }}>
                     {/* Install monitoring (MX-38): beside Edit, for a running cluster where nothing was found. Its dialog says why where it is not offered, and shows the values to copy. */}
-                    {view.enabled && row.state === 'none' && !row.proposed && row.running && (
+                    {/* Where the console may not change the cluster, the row offers the values to apply by hand, not a button that cannot install. */}
+                    {view.enabled && row.state === 'none' && !row.proposed && row.running && !row.installByHand && (
                       <button className="rk-btn" data-primary="true" onClick={() => setInstalling(row.cluster)} data-testid="install-monitoring-open" data-cluster={row.cluster} style={{ marginRight: 6 }}>
                         Install monitoring
+                      </button>
+                    )}
+                    {view.enabled && row.state === 'none' && !row.proposed && row.running && row.installByHand && (
+                      <button className="rk-btn" onClick={() => setInstalling(row.cluster)} data-testid="install-monitoring-show" data-cluster={row.cluster} style={{ marginRight: 6 }}>
+                        Show the values
                       </button>
                     )}
                     <button className="rk-btn" onClick={() => setEditing(row)} disabled={!view.enabled} title={view.enabled ? `The metrics source of ${row.name}` : 'Metrics are off in the chart'} data-testid="metrics-source-edit">
