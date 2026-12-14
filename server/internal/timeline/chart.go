@@ -224,7 +224,7 @@ func (b *building) chart(ctx context.Context, events []Event) (*metrics.ChartAns
 	if len(ch.Lines) == 0 {
 		return nil, nil
 	}
-	ans := metrics.Charts(ctx, ranger{b.v.Querier}, nil, []metrics.Chart{ch}, w)
+	ans := metrics.Charts(ctx, ranger{b.v.Querier}, nil, []metrics.Chart{ch}, w, nil)
 	return &ans[0], shaded
 }
 

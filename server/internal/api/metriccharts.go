@@ -37,7 +37,10 @@ import (
 // the client's 15-second cache). The tab's states are the drawing's
 // (MetricsStates): metrics off, no source, the source cannot be reached,
 // the person may not see these series, nothing for this object, and for
-// each chart a query that matched nothing, failed, was cut off or cut.
+// each chart a query that matched nothing, failed, was cut off or cut, or
+// waits on a store that has just started. Each chart carries how far back
+// the store's data reaches (metrics.Reach), asked once per source within
+// the client's cache.
 
 func (s *Server) metricChartsRoutes() {
 	s.data("metrics/pods/{namespace}/{name}", "metrics-pod", s.podMetrics)
@@ -288,6 +291,8 @@ type metricsAsk struct {
 	win    metrics.Window
 	sc     metrics.Scoper
 	client *metrics.Client
+	// test is the source's last test, which the store's reach reads.
+	test *metrics.LastTest
 }
 
 func (a *metricsAsk) write(w http.ResponseWriter, r *http.Request) {
@@ -351,6 +356,7 @@ func (s *Server) askMetrics(w http.ResponseWriter, r *http.Request, t metrics.Ta
 		a.write(w, r)
 		return nil, false
 	}
+	a.test = src.Test
 	return a, true
 }
 
@@ -371,7 +377,7 @@ func (s *Server) answerCharts(w http.ResponseWriter, r *http.Request, t metrics.
 		jsonError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	a.v.Charts = metrics.Charts(r.Context(), a.client, a.sc, charts, a.win)
+	a.v.Charts = metrics.Charts(r.Context(), a.client, a.sc, charts, a.win, a.client.Reach(r.Context(), a.test))
 	a.v.State, a.v.Message = tabState(a.v.Charts)
 	a.write(w, r)
 }

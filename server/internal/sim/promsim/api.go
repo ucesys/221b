@@ -41,6 +41,8 @@ func (p *Prometheus) routes() {
 	m.HandleFunc("GET /api/v1/alerts", p.alerts)
 	m.HandleFunc("GET /api/v1/status/buildinfo", p.buildInfo)
 	m.HandleFunc("GET /api/v1/status/runtimeinfo", p.runtimeInfo)
+	m.HandleFunc("GET /api/v1/status/tsdb", p.tsdbStatus)
+	m.HandleFunc("GET /api/v1/status/tsdb/blocks", p.tsdbBlocks)
 	m.HandleFunc("GET /api/v1/status/flags", p.flags)
 	m.HandleFunc("GET /api/v1/status/config", p.config)
 	m.HandleFunc("GET /-/ready", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "Prometheus Server is Ready.\n") })
@@ -533,13 +535,15 @@ func (p *Prometheus) buildInfo(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (p *Prometheus) runtimeInfo(w http.ResponseWriter, _ *http.Request) {
+	now := p.now()
+	started, _ := p.Started(now)
 	respond(w, map[string]any{
-		"startTime":           p.started.UTC().Format(time.RFC3339Nano),
+		"startTime":           started.UTC().Format(time.RFC3339Nano),
 		"CWD":                 "/prometheus",
 		"hostname":            "prometheus-kube-prometheus-stack-prometheus-0",
-		"serverTime":          p.now().UTC().Format(time.RFC3339Nano),
+		"serverTime":          now.UTC().Format(time.RFC3339Nano),
 		"reloadConfigSuccess": true,
-		"lastConfigTime":      p.started.UTC().Truncate(time.Second).Format(time.RFC3339),
+		"lastConfigTime":      started.UTC().Truncate(time.Second).Format(time.RFC3339),
 		"corruptionCount":     0,
 		"goroutineCount":      runtime.NumGoroutine(),
 		"GOMAXPROCS":          runtime.GOMAXPROCS(0),
@@ -548,6 +552,155 @@ func (p *Prometheus) runtimeInfo(w http.ResponseWriter, _ *http.Request) {
 		"GODEBUG":             "",
 		"storageRetention":    model.Duration(p.Retention()).String(),
 	}, nil, nil)
+}
+
+// The head and the blocks, as Prometheus's TSDB holds the samples: the
+// head the last two to three hours, from the start of a two-hour range,
+// and what is older in a block before it. The store keeps no blocks, so
+// they are made up of what it holds; their sizes are estimates.
+
+// headEdge is where the head begins: the start of the two-hour range an
+// hour ago.
+func headEdge(now time.Time) int64 {
+	return now.Add(-time.Hour).Truncate(2 * time.Hour).UnixMilli()
+}
+
+// nameValue is an entry of the TSDB status's lists.
+type nameValue struct {
+	Name  string `json:"name"`
+	Value uint64 `json:"value"`
+}
+
+func topOf(counts map[string]uint64, limit int) []nameValue {
+	out := make([]nameValue, 0, len(counts))
+	for k, v := range counts {
+		out = append(out, nameValue{k, v})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Value != out[j].Value {
+			return out[i].Value > out[j].Value
+		}
+		return out[i].Name < out[j].Name
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out
+}
+
+// tsdbStatus is /api/v1/status/tsdb: the head's figures and the lists of
+// its largest names and labels, ?limit= of each (10 unless set).
+func (p *Prometheus) tsdbStatus(w http.ResponseWriter, r *http.Request) {
+	limit := 10
+	if s := r.FormValue("limit"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n <= 0 {
+			respondError(w, errorBadData, "limit must be a positive number")
+			return
+		}
+		limit = n
+	}
+	now := p.now()
+	t := now.UnixMilli()
+	lo := headEdge(now)
+	if o, ok := p.oldest(t); ok {
+		lo = max(lo, o)
+	}
+	byName, byLabel, memory, byPair := map[string]uint64{}, map[string]uint64{}, map[string]uint64{}, map[string]uint64{}
+	values := map[string]map[string]bool{}
+	var numSeries, chunks uint64
+	mint, maxt := int64(math.MaxInt64), int64(math.MinInt64)
+	p.mu.RLock()
+	for _, s := range p.series {
+		first, ok := s.first(lo, t)
+		if !ok {
+			continue
+		}
+		numSeries++
+		mint = min(mint, first)
+		if at, _, ok := s.last(t, t-first); ok {
+			maxt = max(maxt, at)
+		}
+		chunks += uint64(max(1, (t-first)/(120*max(s.step, p.opts.ScrapeInterval.Milliseconds()))))
+		byName[s.lset.Get(labels.MetricName)]++
+		s.lset.Range(func(l labels.Label) {
+			byPair[l.Name+"="+l.Value]++
+			if values[l.Name] == nil {
+				values[l.Name] = map[string]bool{}
+			}
+			if !values[l.Name][l.Value] {
+				values[l.Name][l.Value] = true
+				byLabel[l.Name]++
+				memory[l.Name] += uint64(len(l.Value))
+			}
+		})
+	}
+	p.mu.RUnlock()
+	head := map[string]any{"numSeries": numSeries, "numLabelPairs": len(byPair), "chunkCount": chunks, "minTime": mint, "maxTime": maxt}
+	if numSeries == 0 {
+		// An empty head says nothing of time, as Thanos's answer does.
+		head["minTime"], head["maxTime"] = 0, 0
+	}
+	respond(w, map[string]any{
+		"headStats":                   head,
+		"seriesCountByMetricName":     topOf(byName, limit),
+		"labelValueCountByLabelName":  topOf(byLabel, limit),
+		"memoryInBytesByLabelName":    topOf(memory, limit),
+		"seriesCountByLabelValuePair": topOf(byPair, limit),
+	}, nil, nil)
+}
+
+// block is an entry of /api/v1/status/tsdb/blocks.
+type block struct {
+	ULID    string `json:"ulid"`
+	MinTime int64  `json:"minTime"`
+	MaxTime int64  `json:"maxTime"`
+	Stats   struct {
+		NumSamples      uint64 `json:"numSamples"`
+		NumFloatSamples uint64 `json:"numFloatSamples"`
+		NumSeries       uint64 `json:"numSeries"`
+		NumChunks       uint64 `json:"numChunks"`
+	} `json:"stats"`
+	Compaction struct {
+		Level   int      `json:"level"`
+		Sources []string `json:"sources"`
+	} `json:"compaction"`
+	Version int `json:"version"`
+}
+
+// tsdbBlocks is /api/v1/status/tsdb/blocks: what the store holds from
+// before the head, as one block; none while it holds nothing older.
+func (p *Prometheus) tsdbBlocks(w http.ResponseWriter, _ *http.Request) {
+	now := p.now()
+	t, edge := now.UnixMilli(), headEdge(now)
+	blocks := []block{}
+	if o, ok := p.oldest(t); ok && o < edge {
+		var b block
+		b.ULID = fmt.Sprintf("01J%023X", o)
+		b.MinTime, b.MaxTime, b.Version = o, edge, 1
+		b.Compaction.Level, b.Compaction.Sources = 1, []string{b.ULID}
+		if edge-o > 2*time.Hour.Milliseconds() {
+			b.Compaction.Level = 3
+		}
+		p.mu.RLock()
+		for _, s := range p.series {
+			first, ok := s.first(o, edge-1)
+			if !ok {
+				continue
+			}
+			n := uint64(1)
+			if step := max(s.step, p.opts.ScrapeInterval.Milliseconds()); step > 0 {
+				n = uint64((edge-first)/step) + 1
+			}
+			b.Stats.NumSeries++
+			b.Stats.NumSamples += n
+			b.Stats.NumChunks += max(1, n/120)
+		}
+		p.mu.RUnlock()
+		b.Stats.NumFloatSamples = b.Stats.NumSamples
+		blocks = append(blocks, b)
+	}
+	respond(w, map[string]any{"blocks": blocks}, nil, nil)
 }
 
 func (p *Prometheus) flags(w http.ResponseWriter, _ *http.Request) {

@@ -207,6 +207,100 @@ for (const theme of ['light', 'dark'] as const) {
   })
 }
 
+/** A Running pod outside the stack's namespace, on a node. */
+async function aPod(request: APIRequestContext) {
+  return podRows(await snapshot(request, ['pods'])).find((p) => p.status === 'Running' && p.namespace !== 'monitoring' && p.node)!
+}
+
+interface ReachAnswer {
+  charts: { key: string; state: string; reach?: { from: string; basis: string; started?: string } }[]
+}
+
+/** The pod's charts as the console answers them now, by their keys. */
+async function chartsOf(request: APIRequestContext, ns: string, name: string): Promise<Record<string, ReachAnswer['charts'][number]>> {
+  const v = (await (await request.get(`/api/v1/metrics/pods/${ns}/${name}?window=6h`)).json()) as ReachAnswer
+  return Object.fromEntries((v.charts ?? []).map((c) => [c.key, c]))
+}
+
+/**
+ * Runs a scenario of the simulated store that says when it started, until
+ * the console's answers show it (its status is cached for 15 s), and after
+ * the test stops it, until they no longer do.
+ */
+async function withStoreStarted(request: APIRequestContext, scenario: string, ns: string, name: string, shows: (c: Record<string, ReachAnswer['charts'][number]>) => boolean, body: () => Promise<void>) {
+  expect((await request.post(`${SIM}/sim/prometheus/scenarios/${scenario}`)).status()).toBe(204)
+  try {
+    await expect.poll(async () => shows(await chartsOf(request, ns, name)), { timeout: 30_000 }).toBe(true)
+    await body()
+  } finally {
+    await request.delete(`${SIM}/sim/prometheus/scenarios/${scenario}`)
+    await expect.poll(async () => (await chartsOf(request, ns, name)).memory?.reach?.basis !== 'started', { timeout: 30_000 }).toBe(true)
+  }
+}
+
+test("on a store that has just started, a pod's rates wait, saying when it started, and its gauges draw (MX-09)", async ({ page, request }) => {
+  await proxySource(request)
+  const pod = await aPod(request)
+  await withStoreStarted(
+    request,
+    'young-store',
+    pod.namespace,
+    pod.name,
+    (c) => c.cpu?.state === 'waiting',
+    async () => {
+      await open(page, `#/pods?peek=pod:${pod.namespace}/${pod.name}`)
+      await page.getByTestId('pod-panel').locator('[data-dtab="metrics"]').click()
+      await expect(tab(page)).toHaveAttribute('data-state', 'ready', { timeout: 20_000 })
+      for (const key of ['cpu', 'restarts', 'throttling']) {
+        await expect(chart(page, key)).toHaveAttribute('data-state', 'waiting')
+        await expect(chart(page, key)).toContainText(/Prometheus started \d+ s ago/)
+        await expect(chart(page, key)).toContainText('Rates draw from its second scrape, within about 4 min of its start.')
+        await expect(chart(page, key)).not.toContainText('No series matched')
+      }
+      // Memory is a gauge: its one scrape draws, after the span before the store's data.
+      await drawn(page, 'memory')
+      await expect(chart(page, 'memory').getByTestId('metric-chart-memory-before-reach')).toContainText(/^before .+: Prometheus started at /)
+    },
+  )
+})
+
+test("a window that starts before the store's reach draws the span before it hatched, and the windows the store cannot fill are off (MX-09)", async ({ page, request }) => {
+  await proxySource(request)
+  const pod = await aPod(request)
+  await withStoreStarted(
+    request,
+    'two-hour-store',
+    pod.namespace,
+    pod.name,
+    (c) => c.memory?.reach?.basis === 'started' && c.cpu?.state === 'ready',
+    async () => {
+      await open(page, `#/pods?peek=pod:${pod.namespace}/${pod.name}`)
+      await page.getByTestId('pod-panel').locator('[data-dtab="metrics"]').click()
+      await expect(tab(page)).toHaveAttribute('data-state', 'ready', { timeout: 20_000 })
+      await drawn(page, 'cpu')
+      await drawn(page, 'memory')
+      // Six hours asked, two held: the first four hatched, with the reason.
+      const span = chart(page, 'cpu').getByTestId('metric-chart-cpu-before-reach')
+      await expect(span).toBeVisible()
+      await expect(span).toContainText(/^before .+: Prometheus started at /)
+      const plot = (await chart(page, 'cpu').getByTestId('metric-chart-cpu-plot').boundingBox())!
+      const hatched = (await span.boundingBox())!
+      expect(hatched.x).toBeCloseTo(plot.x + 48, 0)
+      expect(hatched.width / (plot.width - 60)).toBeGreaterThan(0.6)
+      expect(hatched.width / (plot.width - 60)).toBeLessThan(0.7)
+      // The windows it cannot fill are off, with the reason on hover; the hour is not.
+      for (const id of ['6h', '24h', '7d']) {
+        await expect(page.getByTestId(`metrics-window-${id}`)).toBeDisabled()
+        await expect(page.getByTestId(`metrics-window-${id}`)).toHaveAttribute('title', /^Prometheus started at /)
+      }
+      await page.getByTestId('metrics-window-1h').click()
+      await expect(page.getByTestId('metrics-source')).toContainText('One point every 30 s')
+      await drawn(page, 'cpu')
+      await expect(chart(page, 'cpu').getByTestId('metric-chart-cpu-before-reach')).toHaveCount(0)
+    },
+  )
+})
+
 /** Starts a simulator whose store answers at a direct address with a credential; its own cluster has no Prometheus in it. */
 async function startDirect(): Promise<void> {
   direct = spawn('../bin/221b-sim', ['-nodes', '3', '-pods', '24', '-seed', '11', '-listen', DIRECT_SIM, '-prometheus-listen', DIRECT_STORE, '-prometheus-auth', `bearer:${DIRECT_TOKEN}`])

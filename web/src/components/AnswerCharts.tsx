@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { jsonHeaders, unauthorized } from '../api/auth'
 import { errorText } from '../api/details'
 import { MAX_ANSWER_CHARTS, sherlockChartPath, type SherlockChart, type SherlockMsg } from '../api/sherlock'
-import { fMoment, fUnit, MetricChart, type MetricUnit } from './MetricChart'
-import type { MetricChartAnswer, MetricsView } from './MetricsTab'
+import { beforeReach, fMoment, fUnit, MetricChart, type MetricUnit } from './MetricChart'
+import { BeforeWords, WaitingWords, type MetricChartAnswer, type MetricsView } from './MetricsTab'
 
 // The charts under one of Sherlock's answers (Phase 14, M1): each metric
 // query the answer made over a window, drawn with the drawers' chart. The
@@ -12,7 +12,9 @@ import type { MetricChartAnswer, MetricsView } from './MetricsTab'
 // looking, never as the one who asked: on a case's or a proposed change's
 // conversation, each reader is drawn what they may see (SR-19), or told the
 // right they need. The states are the drawers': no series, cut off,
-// refused, metrics off, no source, the source cannot be reached.
+// refused, metrics off, no source, the source cannot be reached, waiting
+// on a store that has just started; the span of the window before the
+// store's data is hatched (docs/design/observability/SherlockChart).
 
 const UNITS: MetricUnit[] = ['vcpu', 'bytes', 'ratio', 'count', 'bytes-per-s', 'per-s', 'seconds', 'number']
 
@@ -52,7 +54,9 @@ function kindWord(kind: string): string {
 }
 
 /** What a chart that drew nothing says in its place. */
-function emptyOf(c: MetricChartAnswer, inFlight: number): ReactNode {
+function emptyOf(c: MetricChartAnswer, inFlight: number, start: number, end: number, now: number): ReactNode {
+  if (c.state === 'waiting') return <WaitingWords c={c} end={end} now={now} />
+  if (c.state === 'empty' && c.reach && Date.parse(c.reach.from) >= end) return <BeforeWords reach={c.reach} start={start} end={end} />
   if (c.state === 'empty') {
     return (
       <span>
@@ -107,6 +111,8 @@ interface Read {
   view: MetricsView | null
   error: string
   loading: boolean
+  /** When it was read. */
+  at: number
 }
 
 /** One chart of an answer: asked when it comes into view, and again on Try again. */
@@ -114,7 +120,7 @@ function AnswerChart({ c, url, link, testId }: { c: SherlockChart; url: string; 
   const box = useRef<HTMLDivElement>(null)
   const [seen, setSeen] = useState(() => typeof IntersectionObserver === 'undefined')
   const [asked, setAsked] = useState(0)
-  const [read, setRead] = useState<Read>({ view: null, error: '', loading: true })
+  const [read, setRead] = useState<Read>({ view: null, error: '', loading: true, at: 0 })
   const again = useCallback(() => {
     setRead((r) => ({ ...r, loading: true }))
     setAsked((n) => n + 1)
@@ -142,14 +148,14 @@ function AnswerChart({ c, url, link, testId }: { c: SherlockChart; url: string; 
         if (stale || unauthorized(r)) return
         if (!r.ok) {
           const error = await errorText(r)
-          if (!stale) setRead({ view: null, error, loading: false })
+          if (!stale) setRead({ view: null, error, loading: false, at: Date.now() })
           return
         }
         const view = (await r.json()) as MetricsView
-        if (!stale) setRead({ view, error: '', loading: false })
+        if (!stale) setRead({ view, error: '', loading: false, at: Date.now() })
       })
       .catch(() => {
-        if (!stale) setRead({ view: null, error: 'Could not reach the server.', loading: false })
+        if (!stale) setRead({ view: null, error: 'Could not reach the server.', loading: false, at: Date.now() })
       })
     return () => {
       stale = true
@@ -181,7 +187,7 @@ function AnswerChart({ c, url, link, testId }: { c: SherlockChart; url: string; 
     empty = stateText(v)
   } else if (a && v) {
     state = a.state
-    if (!ready) empty = emptyOf(a, v.inFlight)
+    if (!ready) empty = emptyOf(a, v.inFlight, start, end, read.at)
   }
   const retry = !read.loading && (read.error || v?.state === 'unreachable' || a?.state === 'failed' || a?.state === 'timeout' || a?.state === 'busy')
   const object = c.object
@@ -224,6 +230,8 @@ function AnswerChart({ c, url, link, testId }: { c: SherlockChart; url: string; 
         start={start}
         end={end}
         empty={ready ? undefined : empty}
+        waiting={!read.loading && a?.state === 'waiting'}
+        before={ready ? beforeReach(a.reach, start, end) : undefined}
         now={now}
         footer={footer}
         height={150}

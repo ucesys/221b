@@ -34,7 +34,7 @@ import (
 // reader's own Scoper (metricsScoper) and the client's limits, exactly as
 // the drawers' charts are read, so that one who may see less gets less, or
 // a refusal that says the right it needs. It answers in the drawers'
-// shape, one chart, and changes and keeps nothing.
+// shape, one chart with the store's reach, and changes and keeps nothing.
 
 func (s *Server) sherlockChartRoutes() {
 	const tail = "/charts/{message}/{chart}"
@@ -150,7 +150,7 @@ func (s *Server) drawAnswerChart(w http.ResponseWriter, r *http.Request, key she
 	chart := metrics.Chart{Key: "answer", Title: ref.Title, Subtitle: ref.About, Unit: ref.Unit, Wide: true, Lines: []metrics.Line{
 		{Key: "value", Name: "value", Role: metrics.RoleUse, Main: true, By: metrics.BySeries, Query: ref.Run},
 	}}
-	v.Charts = metrics.Charts(r.Context(), client, sc, []metrics.Chart{chart}, win)
+	v.Charts = metrics.Charts(r.Context(), client, sc, []metrics.Chart{chart}, win, client.Reach(r.Context(), src.Test))
 	// The query as it was asked, as the answer's steps show it: never the
 	// asker's narrowed form, which names what they may see.
 	for i := range v.Charts {
