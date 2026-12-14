@@ -176,6 +176,10 @@ type Job struct {
 	// case at, 0 to 4 (CF-33): a finding below it opens none. nil is
 	// DefaultMinPriority.
 	MinPriority *int `json:"minPriority,omitempty"`
+	// Lanes are the lanes it runs, of those its kind offers (Kind.Lanes;
+	// jobs.lanes, Phase 14 M3, decision 15): fast, steady, slow and nightly
+	// for Lestrade. Empty is every lane its kind offers.
+	Lanes []string `json:"lanes,omitempty"`
 }
 
 // DefaultMinPriority is a job's lowest priority when nobody set one: P3,
@@ -724,6 +728,10 @@ type Kind struct {
 	// for Lestrade, the watch, which runs no agent and spends nothing
 	// (Phase 14 M2, MX-21); "" for none.
 	Badge string
+	// Lanes are the lanes its job may run, which the job's dialog offers
+	// as boxes to tick (Job.Lanes): Lestrade's fast, steady, slow and
+	// nightly (Phase 14 M3, decision 15); none for a kind with no lanes.
+	Lanes []string
 }
 
 // mayStart refuses what Kind.SuperAdmin leaves to SuperAdmins, said as

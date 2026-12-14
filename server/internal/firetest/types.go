@@ -72,6 +72,43 @@ const (
 	DetectorTargetNotScraped = "target-not-scraped"
 )
 
+// The detectors that are profile tests (Phase 14 M3, decision 33 of the
+// M3 contract): the signature names its metric (Spec.Metric), the object
+// it applies to says on what, and the test is the statistics' test of the
+// same name, on the object's profile where there is one (stats.Tests). The
+// names are the finding kinds (stats.Finding…, which are these constants).
+// A profile test runs on the steady lane, trend-to-limit on the slow one.
+const (
+	// DetectorConstantBreak: a series whose profile is constant changed.
+	DetectorConstantBreak = "constant-break"
+	// DetectorRateAboveHistory: a counter rose faster in the last hour
+	// than in any hour of its profile.
+	DetectorRateAboveHistory = "rate-above-history"
+	// DetectorSeasonalDeparture: a seasonal series left its usual level
+	// for the hour of the day.
+	DetectorSeasonalDeparture = "seasonal-departure"
+	// DetectorLevelShift: the series' level moved and stayed.
+	DetectorLevelShift = "level-shift"
+	// DetectorRisingFloor: what the series comes back down to after each
+	// cycle rises (a leak).
+	DetectorRisingFloor = "rising-floor"
+	// DetectorNotComingBack: an oscillating series stopped crossing its
+	// median.
+	DetectorNotComingBack = "not-coming-back"
+	// DetectorFlatTop: an oscillating series stays flat at its highest or
+	// at its limit (a ceiling).
+	DetectorFlatTop = "flat-top"
+	// DetectorTrendToLimit: the series is on course to reach its limit.
+	DetectorTrendToLimit = "trend-to-limit"
+)
+
+// ProfileTestDetectors are the detectors that are profile tests, in the
+// order the form's errors list them.
+var ProfileTestDetectors = []string{
+	DetectorConstantBreak, DetectorRateAboveHistory, DetectorSeasonalDeparture, DetectorLevelShift,
+	DetectorRisingFloor, DetectorNotComingBack, DetectorFlatTop, DetectorTrendToLimit,
+}
+
 // TargetNotScraped is the check name of the built-in signature that
 // watches the targets themselves (MX-13).
 const TargetNotScraped = "target.not-scraped"
@@ -106,6 +143,12 @@ type Spec struct {
 	AppliesKind      string
 	AppliesNamespace string
 	AppliesSelector  string
+	// HeldFor is how long its condition must have held before it fires
+	// (signature_versions.fires_after_seconds, the form's "fires: after
+	// <d>", 1 minute to 1 hour; decision 32 of the M3 contract): zero fires
+	// at once, on the fast lane; otherwise it is evaluated on the steady
+	// lane, as count_over_time((cond)[d:step]) >= d/step.
+	HeldFor time.Duration
 	// Outcomes are what it predicts on the object; any one seen counts.
 	Outcomes []OutcomeSpec
 }
@@ -223,3 +266,35 @@ type Result struct {
 // max_over_time, within the client's cap of 11,000 points a series
 // (decision 12).
 type BacktestFunc func(ctx context.Context, q Querier, spec Spec, outcomes Outcomes, within time.Duration, from, to time.Time, scrape time.Duration) (Result, error)
+
+// ProfileReplayFunc is the shape of the hook a profile-test signature is
+// backtested through (decision 33 of the M3 contract): spec's profile test
+// replayed over the store's history from from to to, one evaluation every
+// step, as the steady lane would have run it, for a store that scrapes
+// every scrape. It returns every hit of every evaluation, each with the
+// moment of the evaluation that found it (Hit.At), in time order; an error
+// is the store's. It may ask the store once for the whole window and slide
+// the test over the points, rather than ask at every step.
+type ProfileReplayFunc func(ctx context.Context, q Querier, spec Spec, from, to time.Time, step, scrape time.Duration) ([]Hit, error)
+
+// BacktestOptions are what a backtest needs beyond BacktestFunc's
+// arguments: the hook for a signature whose detector is a profile test
+// (ProfileTestDetectors). This package cannot run those tests itself, for
+// the statistics (package stats) import it; the wiring gives the hook,
+// built from stats.Tests and the profiles.
+//
+// Its method Backtest, of the shape BacktestFunc, is the backtest of every
+// signature: one whose detector is a profile test is replayed through
+// ProfileTest at every Step over the window, its hits grouped, left out
+// during a change and followed by their outcomes as Backtest does; every
+// other signature is Backtest's. The wiring passes
+// firetest.BacktestOptions{…}.Backtest where it passed firetest.Backtest.
+// (The method is part B's work, firetest/backtest_profile.go.)
+type BacktestOptions struct {
+	// ProfileTest replays a profile test; nil fails the backtest of a
+	// profile-test signature, saying the tests are not wired.
+	ProfileTest ProfileReplayFunc
+	// Step is how often the replay evaluates: the steady lane's interval,
+	// 5 minutes, as the wiring gives it; zero is 5 minutes.
+	Step time.Duration
+}
