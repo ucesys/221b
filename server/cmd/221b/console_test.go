@@ -833,7 +833,9 @@ func TestAStartThatGaveUpLeavesTheRecordsAsTheyWere(t *testing.T) {
 	if err := again.stop(); err != nil {
 		t.Error(err)
 	}
-	if got := differ(counts(held, "audit_events"), counts(tables(t, direct), "audit_events")); len(got) > 0 {
+	// Every start sweeps the history of alerts, and keeps the sweep, as it
+	// keeps its audit events: those two logs of what it did grow.
+	if got := differ(counts(held, "audit_events", "alert_history_sweeps"), counts(tables(t, direct), "audit_events", "alert_history_sweeps")); len(got) > 0 {
 		t.Errorf("the tables' rows after the start that followed (before, after): %v", got)
 	}
 	after := tables(t, direct)
