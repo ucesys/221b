@@ -54,3 +54,37 @@ func TestTheExplainingToolsAreGivenAsTheDesignSays(t *testing.T) {
 		}
 	}
 }
+
+// The test cases that ship ask of the explaining tools (Phase 14 M3), and
+// every metric tool a case records or expects is one its agent takes, so
+// that a case can call it.
+func TestTheBaseCasesAskOfTheExplainingTools(t *testing.T) {
+	metric := append([]string{"list_metrics", "query_metrics", "find_changes", "correlate_metrics", "incident_timeline", "backtest_signature"}, hostDoctorExplains...)
+	metric = append(metric, "describe_metric")
+	asked := map[string]bool{}
+	for _, c := range BaseTests() {
+		info, ok := InfoOf(c.Agent)
+		if !ok {
+			continue
+		}
+		var tools []string
+		for _, r := range c.Recorded {
+			tools = append(tools, r.Tool)
+		}
+		tools = append(tools, c.Expect.Tools...)
+		for _, tool := range tools {
+			if !slices.Contains(metric, tool) {
+				continue
+			}
+			if !slices.Contains(info.Tools, tool) {
+				t.Errorf("%s records or expects %s, which %s does not take", c.ID, tool, c.Agent)
+			}
+			asked[tool] = true
+		}
+	}
+	for _, tool := range []string{"describe_metric", "incident_timeline", "find_changes", "compare_peers"} {
+		if !asked[tool] {
+			t.Errorf("no case that ships asks of %s", tool)
+		}
+	}
+}
