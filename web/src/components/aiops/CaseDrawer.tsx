@@ -111,6 +111,7 @@ import { runHref } from './jobsRoute'
 import { useRunNames } from './runNames'
 import { CaseChanges, Verification } from './CaseChanges'
 import { CaseCommands, CaseTroubleshoot, type CaseRun } from './CaseTroubleshoot'
+import { CaseEvidence } from './CaseEvidence'
 import { RunInWatson } from '../Sherlock'
 import { ConflictDialog, InPlace, useConflict, type ConflictChoice } from './InPlace'
 import { NewCaseDrawer, prefillOf } from './NewCase'
@@ -1044,6 +1045,8 @@ function CaseBody({
       <Links c={c} />
 
       <Signals c={c} />
+
+      <CaseEvidence caseId={c.id} />
 
       {(c.detail || c.pruned || (edit && !report)) && (
         <Sec title={report ? 'In their words' : 'Detail'}>

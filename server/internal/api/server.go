@@ -690,6 +690,7 @@ func New(o Options) *Server {
 	// --- Case work (Phase 12) ---
 	if o.Casework != nil {
 		s.caseworkRoutes()
+		s.caseEvidenceRoutes() // a case's evidence snapshot (Phase 14 M3, MX-28)
 	}
 	if o.Mail != nil {
 		s.mailRoutes()

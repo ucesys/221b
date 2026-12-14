@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -366,15 +367,25 @@ func TestBuiltinAndNaming(t *testing.T) {
 				}
 			}
 			list, err := st.List(ctx)
-			if err != nil || len(list) != 1 {
+			// target.not-scraped, and M3's built-ins in Pilot (decision 31).
+			if err != nil || len(list) != 1+len(builtinCases) {
 				t.Fatalf("list: %v %+v", err, list)
 			}
-			b := list[0]
+			i := slices.IndexFunc(list, func(e Entry) bool { return e.Signature.Check == firetest.TargetNotScraped })
+			if i < 0 {
+				t.Fatalf("no %s: %+v", firetest.TargetNotScraped, list)
+			}
+			b := list[i]
 			if b.Signature.Check != firetest.TargetNotScraped || b.Signature.Origin != OriginBuiltin || b.Signature.State != StateLive || b.Signature.LiveVersionID != b.Newest().ID || b.Newest().Detector != firetest.DetectorTargetNotScraped {
 				t.Errorf("built in: %+v", b)
 			}
+			for _, e := range list {
+				if e.Signature.Check != firetest.TargetNotScraped && (e.Signature.State != StatePilot || e.Newest().FiresAfter == 0 || e.Signature.LiveVersionID != e.Newest().ID) {
+					t.Errorf("an M3 built-in: %+v %+v", e.Signature, e.Newest())
+				}
+			}
 			w, _ := st.Watched(ctx)
-			if len(w) != 1 || w[0].Signature.Check != firetest.TargetNotScraped {
+			if len(w) != len(list) || !slices.ContainsFunc(w, func(x Watched) bool { return x.Signature.Check == firetest.TargetNotScraped }) {
 				t.Errorf("watched: %+v", w)
 			}
 			// A retired built-in signature stays retired.

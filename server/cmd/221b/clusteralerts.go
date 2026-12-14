@@ -30,14 +30,14 @@ func (w *wiring) wireClusterAlerts(ctx context.Context) {
 		},
 		Source: w.clusterAlertsSource,
 		Leads:  w.elector.IsLeader,
-		Every:  w.explain.watchEvery,
+		Every:  w.timelineW.watchEvery,
 		Logger: w.log.With("component", "cluster-alerts"),
 	}
 	if w.jobsW != nil && w.jobsW.svc != nil {
 		o.Diagnose = w.jobsW.svc.Fire
 	}
-	w.explain.watcher = clusteralerts.NewWatcher(o)
-	go w.explain.watcher.Run(ctx)
+	w.timelineW.watcher = clusteralerts.NewWatcher(o)
+	go w.timelineW.watcher.Run(ctx)
 }
 
 // clusterAlertsSource asks a cluster's store as the console itself: its

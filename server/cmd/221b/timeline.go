@@ -19,9 +19,9 @@ import (
 // not in this tree are taken as the Builder's options, each nil until the
 // join wires it (// join: lines).
 
-// explainWiring is the Timeline and the watcher of the cluster's own
+// timelineWiring is the Timeline and the watcher of the cluster's own
 // alerts.
-type explainWiring struct {
+type timelineWiring struct {
 	timeline *timeline.Service
 	watcher  *clusteralerts.Watcher
 	// watchEvery is how often the watcher looks; 0 is its 30 s (a test
@@ -29,11 +29,11 @@ type explainWiring struct {
 	watchEvery time.Duration
 }
 
-// wireExplain makes the Timeline and starts the watcher of the cluster's
+// wireTimeline makes the Timeline and starts the watcher of the cluster's
 // own alerts; it needs Lestrade's store and the planned changes wired.
-func (w *wiring) wireExplain(ctx context.Context) {
-	if w.explain == nil {
-		w.explain = &explainWiring{}
+func (w *wiring) wireTimeline(ctx context.Context) {
+	if w.timelineW == nil {
+		w.timelineW = &timelineWiring{}
 	}
 	o := timeline.Options{
 		Cache: func(cluster string) (platform.Source, bool) {
@@ -61,17 +61,17 @@ func (w *wiring) wireExplain(ctx context.Context) {
 	if w.lestrade != nil && w.lestrade.store != nil {
 		o.Warnings = w.lestrade.store.Warnings
 	}
-	w.explain.timeline = timeline.New(o)
+	w.timelineW.timeline = timeline.New(o)
 	w.wireClusterAlerts(ctx)
 }
 
 // timelineAPI is what the Timeline's API reads.
 func (w *wiring) timelineAPI() *api.TimelineOptions {
-	if w.explain == nil || w.explain.timeline == nil {
+	if w.timelineW == nil || w.timelineW.timeline == nil {
 		return nil
 	}
 	return &api.TimelineOptions{
-		Builder: w.explain.timeline,
+		Builder: w.timelineW.timeline,
 		// join: B provides this (the anomaly and trend store, for ?anomaly=).
 		Anomalies: nil,
 		// join: E provides this (casework.Service as lestrade.Evidence, for Add to case).

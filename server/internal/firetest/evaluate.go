@@ -63,8 +63,12 @@ const notEvaluated = "not evaluated on this cluster: "
 // returns every counter it has, and those did not first appear. On a real
 // Prometheus 3.12 the design's arm alone took every counter above zero of a
 // target that came back for a new one.
+//
+// A spec with HeldFor fires only once its test has held that long
+// (decision 32 of the M3 contract, the steady lane): see Held.
 func Expr(spec Spec, scrape time.Duration) (string, error) {
 	w := promDur(Window(scrape))
+	var expr string
 	switch spec.Detector {
 	case DetectorInvariantBreak:
 		sel, _, err := selector(spec.Metric, spec.AppliesNamespace)
@@ -74,14 +78,58 @@ func Expr(spec Spec, scrape time.Duration) (string, error) {
 		// The first arm carries the counter's own rise, a whole count, where
 		// it only rose; increase() extrapolates to the window's edges (1.17
 		// for one drop) and is kept for a counter reset within the window.
-		return fmt.Sprintf("(%[1]s - %[1]s offset %[2]s > 0 and increase(%[1]s[%[2]s]) > 0) or increase(%[1]s[%[2]s]) > 0 or ((%[1]s > 0 unless %[1]s offset %[2]s) unless on (job, instance) (up offset %[2]s == 0))", sel, w), nil
+		expr = fmt.Sprintf("(%[1]s - %[1]s offset %[2]s > 0 and increase(%[1]s[%[2]s]) > 0) or increase(%[1]s[%[2]s]) > 0 or ((%[1]s > 0 unless %[1]s offset %[2]s) unless on (job, instance) (up offset %[2]s == 0))", sel, w)
 	case DetectorQuery:
-		expr, _, err := condition(spec.Condition, spec.AppliesNamespace)
-		return expr, err
+		var err error
+		if expr, _, err = condition(spec.Condition, spec.AppliesNamespace); err != nil {
+			return "", err
+		}
 	case DetectorTargetNotScraped:
+		if spec.HeldFor > 0 {
+			return "", errors.New("target-not-scraped fires at once: a target down for a while is no longer one that was being scraped")
+		}
 		return targetsExpr(w), nil
+	default:
+		return "", fmt.Errorf("the detector %q is not one this console knows (%s, %s or %s)", spec.Detector, DetectorInvariantBreak, DetectorQuery, DetectorTargetNotScraped)
 	}
-	return "", fmt.Errorf("the detector %q is not one this console knows (%s, %s or %s)", spec.Detector, DetectorInvariantBreak, DetectorQuery, DetectorTargetNotScraped)
+	if spec.HeldFor > 0 {
+		return Held(expr, spec.HeldFor, scrape), nil
+	}
+	return expr, nil
+}
+
+// MinHeld and MaxHeld bound how long a condition may be asked to hold
+// (the form's "fires: after <d>", decision 32).
+const (
+	MinHeld = time.Minute
+	MaxHeld = time.Hour
+)
+
+// Held is expr held for d, for a store that scrapes every scrape: expr
+// now, and at every step of the last d, as count_over_time((expr)[d:step])
+// >= d/step (decision 32). The step is the scrape interval, or the largest
+// whole number of seconds below it that divides d: on a real Prometheus
+// 3.12 a subquery's range is open at its start, so [10m:1m] holds exactly
+// 10 steps at any moment, aligned or not, while [10m:45s] holds 13 or 14
+// as the moment falls. The "and" keeps expr's own series and values (a
+// table 91% full reads 0.91, not a count); it matches without __name__,
+// which count_over_time drops.
+func Held(expr string, d, scrape time.Duration) string {
+	step := heldStep(d, scrapeOr(scrape))
+	return fmt.Sprintf("(%[1]s) and count_over_time((%[1]s)[%[2]s:%[3]s]) >= %[4]d", expr, promDur(d), promDur(step), int(d/step))
+}
+
+// heldStep is the step of Held: the scrape interval when it divides d,
+// else the largest whole number of seconds below it that does.
+func heldStep(d, scrape time.Duration) time.Duration {
+	step := max(scrape.Truncate(time.Second), time.Second)
+	if step > d {
+		step = d.Truncate(time.Second)
+	}
+	for step > time.Second && d%step != 0 {
+		step -= time.Second
+	}
+	return max(step, time.Second)
 }
 
 // targetsExpr is the built-in signature target.not-scraped: a target whose

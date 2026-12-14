@@ -44,9 +44,22 @@ var knownIssue = regexp.MustCompile(`^KI-[0-9]+$`)
 // fromCase is a source that names the case it was mined from.
 var fromCase = regexp.MustCompile(`^(?i:mined\s+from|suggested\s+from|from)\s+(C-[0-9]+)$`)
 
-// FiresAtOnce is the only way a signature fires in M2: its fast lane
-// (decision 10).
+// FiresAtOnce is how a signature fires on the fast lane (decision 10 of
+// M2): its test fires the moment it holds.
 const FiresAtOnce = "at once"
+
+// firesAfter reads "after <d>" of the form's fires (decision 32 of the M3
+// contract): its test must have held that long, on the steady lane.
+var firesAfter = regexp.MustCompile(`^(?i:after)\s+(.+)$`)
+
+// m2Detectors are the detectors that are not profile tests, in the
+// form's words.
+var m2Detectors = []string{firetest.DetectorInvariantBreak, firetest.DetectorQuery, firetest.DetectorTargetNotScraped}
+
+// detectorWords says which detectors there are, for the form's errors.
+func detectorWords() string {
+	return strings.Join(m2Detectors, ", ") + " (with a condition), one of the profile tests (" + strings.Join(firetest.ProfileTestDetectors, ", ") + "), or a PromQL condition"
+}
 
 // The longest a within or a hold may be.
 const maxSpan = 7 * 24 * time.Hour
@@ -131,20 +144,30 @@ func Parse(text string) (Version, []FieldError) {
 
 	// detector, its condition and its metric.
 	if f, ok := get("detector"); !ok {
-		missing("detector", "detector is missing: invariant-break, query (with a condition) or target-not-scraped")
+		missing("detector", "detector is missing: "+detectorWords())
 	} else if s, ok := single(f); ok {
-		switch d := strings.ToLower(s); d {
-		case firetest.DetectorInvariantBreak, firetest.DetectorQuery, firetest.DetectorTargetNotScraped:
+		d := strings.ToLower(strings.TrimSpace(s))
+		switch {
+		case slices.Contains(m2Detectors, d):
 			v.Detector = d
+		case slices.Contains(firetest.ProfileTestDetectors, d):
+			// One of the profile tests (decision 33 of the M3 contract):
+			// it reads the metric named in metric:, on the objects of
+			// applies_to. Its name is read before a condition's, since
+			// rising-floor reads as PromQL (rising minus floor).
+			v.Detector = d
+		case looksLikeTestName(d):
+			bad(f, "detector %q is not one of the detectors: %s", s, detectorWords())
 		default:
 			// A PromQL condition in place of the detector's name.
 			if why := condition(s); why == "" {
 				v.Detector, v.Condition = firetest.DetectorQuery, s
 			} else {
-				bad(f, "detector %q is neither invariant-break, query nor target-not-scraped, nor a PromQL condition", s)
+				bad(f, "detector %q is not one of the detectors: %s", s, detectorWords())
 			}
 		}
 	}
+	profileTest := slices.Contains(firetest.ProfileTestDetectors, v.Detector)
 	if f, ok := get("condition"); ok {
 		if s, ok := single(f); ok {
 			switch {
@@ -176,6 +199,8 @@ func Parse(text string) (Version, []FieldError) {
 		}
 	} else if v.Detector == firetest.DetectorInvariantBreak {
 		missing("metric", "metric is missing: the metric whose change fires it")
+	} else if profileTest {
+		missing("metric", "metric is missing: the metric the profile test "+v.Detector+" reads, such as container_memory_working_set_bytes")
 	} else if v.Detector == firetest.DetectorQuery && v.Condition != "" {
 		v.Metric = firstMetric(v.Condition)
 	}
@@ -184,8 +209,24 @@ func Parse(text string) (Version, []FieldError) {
 	v.Fires = FiresAtOnce
 	if f, ok := get("fires"); ok {
 		if s, ok := single(f); ok {
-			if strings.ToLower(s) != FiresAtOnce {
-				bad(f, "fires %q: a signature fires at once in this release", s)
+			low := strings.ToLower(strings.Join(strings.Fields(s), " "))
+			m := firesAfter.FindStringSubmatch(low)
+			switch {
+			case low == FiresAtOnce:
+			case m == nil:
+				bad(f, "fires %q is neither at once nor after a time, such as after 10m (1 minute to 1 hour)", s)
+			case v.Detector == firetest.DetectorTargetNotScraped:
+				bad(f, "target-not-scraped fires at once: a target down for a while is no longer one that was being scraped")
+			case profileTest:
+				bad(f, "the profile test %s holds its own judgement over the steady looks: it fires at once", v.Detector)
+			default:
+				d, ok := parseSpan(m[1])
+				if !ok || d < firetest.MinHeld || d > firetest.MaxHeld {
+					bad(f, "fires %q: after takes a time from 1 minute to 1 hour, such as after 10m", s)
+					break
+				}
+				v.FiresAfter = d
+				v.Fires = "after " + spanWords(d)
 			}
 		}
 	}
@@ -550,6 +591,27 @@ func parseAppliesTo(s string) (kind, namespace, selector, why string) {
 		return kind, "", selector, "applies_to: a node is in no namespace"
 	}
 	return kind, namespace, selector, ""
+}
+
+// looksLikeTestName says a detector is written as a test's name (lower
+// case words joined by dashes, such as rising-flor), not as a condition:
+// a mistyped name is then said to be no detector's, not read as PromQL's
+// subtraction of two metrics.
+func looksLikeTestName(s string) bool {
+	return testName.MatchString(s) && strings.Contains(s, "-")
+}
+
+var testName = regexp.MustCompile(`^[a-z]+(-[a-z]+)+$`)
+
+// spanWords writes a time as the form takes it: 10m, 1h, 90s.
+func spanWords(d time.Duration) string {
+	switch {
+	case d%time.Hour == 0:
+		return strconv.Itoa(int(d/time.Hour)) + "h"
+	case d%time.Minute == 0:
+		return strconv.Itoa(int(d/time.Minute)) + "m"
+	}
+	return strconv.Itoa(int(d/time.Second)) + "s"
 }
 
 var span = regexp.MustCompile(`^(\d+)\s*(s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?)$`)

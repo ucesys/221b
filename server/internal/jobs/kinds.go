@@ -232,6 +232,9 @@ func alertTask(a Alert, name, keys, instructions string) string {
 // runAlert diagnoses the alert that started the run; Run now diagnoses
 // the alerts there are now, at most three.
 func (s *Service) runAlert(ctx context.Context, env *RunEnv) (Outcome, error) {
+	if out, ok, err := s.runVerdict(ctx, env); ok {
+		return out, err // the AI judge's question on a metric (verdict.go, MX-26)
+	}
 	var alerts []Alert
 	if env.Event != nil {
 		a, ok := env.Event.Data.(Alert)
