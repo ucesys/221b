@@ -31,23 +31,23 @@ func TestTheReachOfEachKindOfStore(t *testing.T) {
 	}{
 		// Prometheus 3.12 as read on a real one: it keeps a day, its
 		// oldest block a little older, its start days ago.
-		{"a Prometheus that keeps a day", storeStatus{started: ago(112 * time.Hour), retention: "1d", hasRetention: true, blocksKnown: true, blocks: []time.Time{ago(25 * time.Hour), ago(20 * time.Hour)}}, nil, ago(day), ReachRetention, false},
-		{"a retention by size as well", storeStatus{started: ago(112 * time.Hour), retention: "15d or 50GiB", hasRetention: true, blocksKnown: true, blocks: []time.Time{ago(3 * day)}}, nil, ago(3 * day), ReachOldest, false},
-		{"a Prometheus installed two days ago", storeStatus{started: ago(2 * time.Hour), retention: "15d", hasRetention: true, blocksKnown: true, blocks: []time.Time{ago(2 * day)}}, nil, ago(2 * day), ReachOldest, false},
+		{"a Prometheus that keeps a day", storeStatus{Started: ago(112 * time.Hour), Retention: "1d", HasRetention: true, BlocksKnown: true, Blocks: []time.Time{ago(25 * time.Hour), ago(20 * time.Hour)}}, nil, ago(day), ReachRetention, false},
+		{"a retention by size as well", storeStatus{Started: ago(112 * time.Hour), Retention: "15d or 50GiB", HasRetention: true, BlocksKnown: true, Blocks: []time.Time{ago(3 * day)}}, nil, ago(3 * day), ReachOldest, false},
+		{"a Prometheus installed two days ago", storeStatus{Started: ago(2 * time.Hour), Retention: "15d", HasRetention: true, BlocksKnown: true, Blocks: []time.Time{ago(2 * day)}}, nil, ago(2 * day), ReachOldest, false},
 		// Its first hours: no block, its head from its first scrape.
-		{"a Prometheus started 40 s ago", storeStatus{started: ago(40 * time.Second), retention: "15d", hasRetention: true, blocksKnown: true, headKnown: true, headSeries: 120, headMin: ago(25 * time.Second)}, nil, ago(25 * time.Second), ReachStarted, true},
-		{"before its first scrape", storeStatus{started: ago(5 * time.Second), retention: "15d", hasRetention: true, blocksKnown: true, headKnown: true}, nil, ago(5 * time.Second), ReachStarted, true},
-		{"started two hours ago", storeStatus{started: ago(2 * time.Hour), retention: "15d", hasRetention: true, blocksKnown: true, headKnown: true, headSeries: 120, headMin: ago(2*time.Hour - 20*time.Second)}, nil, ago(2*time.Hour - 20*time.Second), ReachStarted, true},
+		{"a Prometheus started 40 s ago", storeStatus{Started: ago(40 * time.Second), Retention: "15d", HasRetention: true, BlocksKnown: true, HeadKnown: true, HeadSeries: 120, HeadMin: ago(25 * time.Second)}, nil, ago(25 * time.Second), ReachStarted, true},
+		{"before its first scrape", storeStatus{Started: ago(5 * time.Second), Retention: "15d", HasRetention: true, BlocksKnown: true, HeadKnown: true}, nil, ago(5 * time.Second), ReachStarted, true},
+		{"started two hours ago", storeStatus{Started: ago(2 * time.Hour), Retention: "15d", HasRetention: true, BlocksKnown: true, HeadKnown: true, HeadSeries: 120, HeadMin: ago(2*time.Hour - 20*time.Second)}, nil, ago(2*time.Hour - 20*time.Second), ReachStarted, true},
 		// Restarted on its volume: it replays its head, and is not young.
-		{"a Prometheus restarted a minute ago", storeStatus{started: ago(time.Minute), retention: "15d", hasRetention: true, blocksKnown: true, headKnown: true, headSeries: 120, headMin: ago(90 * time.Minute)}, nil, ago(90 * time.Minute), ReachOldest, false},
-		// A Prometheus that cannot list its blocks: its head counts only
+		{"a Prometheus restarted a minute ago", storeStatus{Started: ago(time.Minute), Retention: "15d", HasRetention: true, BlocksKnown: true, HeadKnown: true, HeadSeries: 120, HeadMin: ago(90 * time.Minute)}, nil, ago(90 * time.Minute), ReachOldest, false},
+		// A Prometheus that cannot list its Blocks: its head counts only
 		// where it began with its start.
-		{"no list of blocks, fresh", storeStatus{started: ago(time.Minute), retention: "15d", hasRetention: true, headKnown: true, headSeries: 9, headMin: ago(30 * time.Second)}, nil, ago(30 * time.Second), ReachStarted, true},
-		{"no list of blocks, restarted", storeStatus{started: ago(time.Minute), retention: "15d", hasRetention: true, headKnown: true, headSeries: 9, headMin: ago(time.Hour)}, nil, ago(15 * day), ReachRetention, false},
+		{"no list of blocks, fresh", storeStatus{Started: ago(time.Minute), Retention: "15d", HasRetention: true, HeadKnown: true, HeadSeries: 9, HeadMin: ago(30 * time.Second)}, nil, ago(30 * time.Second), ReachStarted, true},
+		{"no list of blocks, restarted", storeStatus{Started: ago(time.Minute), Retention: "15d", HasRetention: true, HeadKnown: true, HeadSeries: 9, HeadMin: ago(time.Hour)}, nil, ago(15 * day), ReachRetention, false},
 		// Thanos query 0.41 as read on a real one: a start of its own, no
 		// retention, no blocks, an empty head; its test's probe.
-		{"a Thanos query and its probe", storeStatus{started: ago(time.Minute)}, &LastTest{RetentionSeconds: int64(14 * day / time.Second), ScrapeIntervalSeconds: 30}, ago(14 * day), ReachProbe, false},
-		{"a Thanos query never tested", storeStatus{started: ago(time.Minute)}, nil, time.Time{}, "", false},
+		{"a Thanos query and its probe", storeStatus{Started: ago(time.Minute)}, &LastTest{RetentionSeconds: int64(14 * day / time.Second), ScrapeIntervalSeconds: 30}, ago(14 * day), ReachProbe, false},
+		{"a Thanos query never tested", storeStatus{Started: ago(time.Minute)}, nil, time.Time{}, "", false},
 		{"a store that says nothing", storeStatus{}, nil, time.Time{}, "", false},
 		// A Prometheus that cannot be asked now: its last test's figure.
 		{"a Prometheus not answering its status", storeStatus{}, &LastTest{RetentionSeconds: int64(3 * day / time.Second)}, ago(3 * day), ReachProbe, false},

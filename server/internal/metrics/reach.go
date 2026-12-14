@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"net/url"
@@ -83,65 +84,85 @@ func sinceStart(oldest, started time.Time) bool {
 
 // Reach is how far back the client's store reaches, from what it says of
 // itself and the source's last test (nil: none kept); nil where nothing
-// says it. Its three reads are status, asked through the cluster's cache
-// as every request is, so a drawer of seven charts and the next one within
-// the cache's time ask the store for it once.
+// says it. What the store says is read as one snapshot, its three reads
+// together, and kept in the cluster's cache as one answer for the cache's
+// time: a drawer of seven charts and the next one within it ask the store
+// once, and a start read at one moment is never put with blocks read at
+// another (a store restarted in between would look young since a start it
+// no longer has).
 func (c *Client) Reach(ctx context.Context, last *LastTest) *Reach {
+	key := c.t.Key() + " reach"
+	now := c.now()
+	var st storeStatus
+	if b, ok := c.cache.get(key, now); ok && !c.fresh && json.Unmarshal(b, &st) == nil {
+		return reachOf(st, last, now)
+	}
+	st = c.Fresh().storeStatus(ctx)
+	if b, err := json.Marshal(st); err == nil {
+		c.cache.put(key, b, now.Add(c.lim.CacheFor))
+	}
+	return reachOf(st, last, now)
+}
+
+// storeStatus reads what the store says of its start, retention, blocks
+// and head.
+func (c *Client) storeStatus(ctx context.Context) storeStatus {
 	var st storeStatus
 	var rt struct {
 		StartTime        string `json:"startTime"`
 		StorageRetention string `json:"storageRetention"`
 	}
 	if _, err := c.data(ctx, "/api/v1/status/runtimeinfo", nil, &rt); err == nil {
-		st.retention, st.hasRetention = rt.StorageRetention, rt.StorageRetention != ""
+		st.Retention, st.HasRetention = rt.StorageRetention, rt.StorageRetention != ""
 		if t, err := time.Parse(time.RFC3339Nano, rt.StartTime); err == nil {
-			st.started = t
+			st.Started = t
 		}
 	}
 	// Only a Prometheus says its retention, and only its start is its
 	// data's: the blocks and the head are asked of it alone.
-	if st.hasRetention {
-		var bl struct {
-			Blocks []struct {
-				MinTime int64 `json:"minTime"`
-			} `json:"blocks"`
+	if !st.HasRetention {
+		return st
+	}
+	var bl struct {
+		Blocks []struct {
+			MinTime int64 `json:"minTime"`
+		} `json:"blocks"`
+	}
+	if _, err := c.data(ctx, "/api/v1/status/tsdb/blocks", nil, &bl); err == nil && bl.Blocks != nil {
+		st.BlocksKnown = true
+		for _, b := range bl.Blocks {
+			st.Blocks = append(st.Blocks, time.UnixMilli(b.MinTime).UTC())
 		}
-		if _, err := c.data(ctx, "/api/v1/status/tsdb/blocks", nil, &bl); err == nil && bl.Blocks != nil {
-			st.blocksKnown = true
-			for _, b := range bl.Blocks {
-				st.blocks = append(st.blocks, time.UnixMilli(b.MinTime).UTC())
-			}
+	}
+	// The head is read only where no block is older than it: a store's
+	// first hours.
+	if len(st.Blocks) == 0 {
+		var ts struct {
+			Head *struct {
+				NumSeries int64 `json:"numSeries"`
+				MinTime   int64 `json:"minTime"`
+			} `json:"headStats"`
 		}
-		// The head is read only where no block is older than it: a
-		// store's first hours.
-		if len(st.blocks) == 0 {
-			var ts struct {
-				Head *struct {
-					NumSeries int64 `json:"numSeries"`
-					MinTime   int64 `json:"minTime"`
-				} `json:"headStats"`
-			}
-			if _, err := c.data(ctx, "/api/v1/status/tsdb", url.Values{"limit": {"1"}}, &ts); err == nil && ts.Head != nil {
-				st.headKnown, st.headSeries = true, ts.Head.NumSeries
-				if ts.Head.NumSeries > 0 && ts.Head.MinTime > 0 && ts.Head.MinTime < math.MaxInt64 {
-					st.headMin = time.UnixMilli(ts.Head.MinTime).UTC()
-				}
+		if _, err := c.data(ctx, "/api/v1/status/tsdb", url.Values{"limit": {"1"}}, &ts); err == nil && ts.Head != nil {
+			st.HeadKnown, st.HeadSeries = true, ts.Head.NumSeries
+			if ts.Head.NumSeries > 0 && ts.Head.MinTime > 0 && ts.Head.MinTime < math.MaxInt64 {
+				st.HeadMin = time.UnixMilli(ts.Head.MinTime).UTC()
 			}
 		}
 	}
-	return reachOf(st, last, c.now())
+	return st
 }
 
 // storeStatus is what a store said of itself.
 type storeStatus struct {
-	started      time.Time
-	retention    string
-	hasRetention bool
-	blocksKnown  bool
-	blocks       []time.Time
-	headKnown    bool
-	headSeries   int64
-	headMin      time.Time
+	Started      time.Time
+	Retention    string
+	HasRetention bool
+	BlocksKnown  bool
+	Blocks       []time.Time
+	HeadKnown    bool
+	HeadSeries   int64
+	HeadMin      time.Time
 }
 
 // reachOf works the reach out of what the store said and the last test.
@@ -153,9 +174,9 @@ func reachOf(st storeStatus, last *LastTest, now time.Time) *Reach {
 	// How long it keeps data: as it says, else as the test found.
 	var keep time.Duration
 	basis := ""
-	if d, ok := retentionOf(st.retention); ok {
+	if d, ok := retentionOf(st.Retention); ok {
 		keep, basis = d, ReachRetention
-	} else if !st.hasRetention && last != nil && last.RetentionSeconds > 0 {
+	} else if !st.HasRetention && last != nil && last.RetentionSeconds > 0 {
 		keep, basis = time.Duration(last.RetentionSeconds)*time.Second, ReachProbe
 	}
 	r.RetentionSeconds = int64(keep / time.Second)
@@ -166,26 +187,26 @@ func reachOf(st storeStatus, last *LastTest, now time.Time) *Reach {
 	var oldest time.Time
 	empty := false
 	switch {
-	case len(st.blocks) > 0:
-		oldest = st.blocks[0]
-		for _, b := range st.blocks {
+	case len(st.Blocks) > 0:
+		oldest = st.Blocks[0]
+		for _, b := range st.Blocks {
 			if b.Before(oldest) {
 				oldest = b
 			}
 		}
-	case st.headKnown && st.headSeries == 0:
+	case st.HeadKnown && st.HeadSeries == 0:
 		empty = true
-	case !st.headMin.IsZero() && (st.blocksKnown || !st.started.IsZero() && sinceStart(st.headMin, st.started)):
-		oldest = st.headMin
+	case !st.HeadMin.IsZero() && (st.BlocksKnown || !st.Started.IsZero() && sinceStart(st.HeadMin, st.Started)):
+		oldest = st.HeadMin
 	}
-	young := st.hasRetention && !st.started.IsZero() && (empty || !oldest.IsZero() && sinceStart(oldest, st.started))
+	young := st.HasRetention && !st.Started.IsZero() && (empty || !oldest.IsZero() && sinceStart(oldest, st.Started))
 	switch {
 	case young:
-		r.From, r.Basis = st.started, ReachStarted
-		if oldest.After(st.started) {
+		r.From, r.Basis = st.Started, ReachStarted
+		if oldest.After(st.Started) {
 			r.From = oldest
 		}
-		started := st.started
+		started := st.Started
 		r.Started = &started
 	case !oldest.IsZero():
 		r.From, r.Basis = oldest, ReachOldest
