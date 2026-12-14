@@ -26,7 +26,9 @@ import (
 	"github.com/ucesys/221b/server/internal/metrics"
 	"github.com/ucesys/221b/server/internal/planned"
 	"github.com/ucesys/221b/server/internal/platform"
+	"github.com/ucesys/221b/server/internal/profiles"
 	"github.com/ucesys/221b/server/internal/signatures"
+	"github.com/ucesys/221b/server/internal/stats"
 )
 
 // KindID is Lestrade's job kind: listed in AIOps › Jobs, turned on and off
@@ -103,6 +105,56 @@ type Options struct {
 	Now      func() time.Time
 	Audit    interface{ Record(audit.Event) }
 	Logger   *slog.Logger
+
+	// --- Phase 14 M3: the steady, slow and nightly lanes (decisions 12
+	// to 21 and 33 of the M3 contract) ---
+
+	// LanesOn are the lanes Lestrade's job runs on a cluster
+	// (jobs.Service.LanesOn): none while no job of it is on there. Nil
+	// runs every lane wherever KindOn says the job is on.
+	LanesOn func(ctx context.Context, kind, cluster string) []string
+	// Steady and Slow are how often those lanes look (5 and 30 minutes,
+	// fixed in code; a test sets them); Nightly is the time of day the
+	// profiles' pass runs in Location ("03:30" when "").
+	Steady  time.Duration
+	Slow    time.Duration
+	Nightly string
+	// Profiles are the profiles' repository; nil runs no profile test and
+	// no pass. Catalogue is the curated catalogue (nil:
+	// profiles.Catalogue).
+	Profiles  profiles.Store
+	Catalogue profiles.CatalogueFunc
+	// Anomalies keeps the anomalies and trends; nil raises none.
+	Anomalies AnomalyKeeper
+	// ObservationCases opens or joins an anomaly's or a trend's case and
+	// says which cases are open on objects; Evidence takes a case's
+	// snapshot; Verdicts is the judge's (part E). Nil opens, keeps and
+	// asks nothing.
+	ObservationCases ObservationCases
+	Evidence         Evidence
+	Verdicts         Verdicts
+	// Tests are the statistics' tests by finding kind (part A's
+	// stats.Tests), Classify and Cycle what the pass works profiles out
+	// with; a kind with no test is not run.
+	Tests    map[string]stats.TestFunc
+	Classify stats.ClassifyFunc
+	Cycle    stats.CycleFunc
+	// History is the history of alerts: the open pod, node and claim
+	// alerts are a second sign, and every alert a span the profiles leave
+	// out. Nil is none.
+	History AlertHistory
+	// Changes are the planned changes of a cluster over a span, from
+	// kube-state-metrics' history (part D's past changes); nil is none.
+	Changes func(ctx context.Context, q firetest.Querier, cluster string, from, to time.Time) ([]profiles.ObjectSpan, error)
+	// Reach is the oldest moment a cluster's store holds (part R); false
+	// when not known.
+	Reach func(ctx context.Context, cluster string) (time.Time, bool)
+	// WatchedNamespaces are the namespaces of a cluster whose constant
+	// series are watched, in their order; nil is none.
+	WatchedNamespaces func(ctx context.Context, cluster string) ([]string, error)
+	// Metadata is a metric's type and help text, as the store says them,
+	// for the judge's question; nil says none.
+	Metadata func(ctx context.Context, cluster, metric string) (typ, help string, err error)
 }
 
 // Watch is Lestrade, the watch (MX-21): on the replica that reads the
@@ -117,12 +169,17 @@ type Watch struct {
 	quiet       db.Quiet
 	resultQuiet db.Quiet
 
-	mu    sync.Mutex
-	stats stats
+	mu     sync.Mutex
+	counts dayCounts
+
+	// laneQuiet says once that a lane cannot read what it needs.
+	laneQuiet db.Quiet
+	// passer is the nightly pass, built from the options.
+	passer *profiles.Passer
 }
 
-// stats are what the day's record says.
-type stats struct {
+// dayCounts are what the day's record says.
+type dayCounts struct {
 	since               time.Time
 	looks               int
 	evaluated           map[string]int    // "check on cluster"
@@ -132,6 +189,11 @@ type stats struct {
 	pilot, excepted     int
 	followed, prevented int
 	notFollowed         int
+	// The lanes of M3: the anomalies found and confirmed, the trends
+	// raised, the profile tests run, and the nightly passes.
+	anomalies, confirmed int
+	trends, profiled     int
+	passes               []string
 }
 
 // New makes the watch.
@@ -151,13 +213,26 @@ func New(o Options) *Watch {
 	if o.Clusters == nil {
 		o.Clusters = func() []Cluster { return nil }
 	}
+	if o.Steady <= 0 {
+		o.Steady = SteadyEvery
+	}
+	if o.Slow <= 0 {
+		o.Slow = SlowEvery
+	}
+	if o.Nightly == "" {
+		o.Nightly = NightlyAt
+	}
+	if o.Catalogue == nil {
+		o.Catalogue = profiles.Catalogue
+	}
 	w := &Watch{o: o}
-	w.stats = newStats(o.Now())
+	w.counts = newCounts(o.Now())
+	w.passer = w.newPasser()
 	return w
 }
 
-func newStats(at time.Time) stats {
-	return stats{since: at.UTC(), evaluated: map[string]int{}, notEvaluated: map[string]string{}, failed: map[string]string{}}
+func newCounts(at time.Time) dayCounts {
+	return dayCounts{since: at.UTC(), evaluated: map[string]int{}, notEvaluated: map[string]string{}, failed: map[string]string{}}
 }
 
 // Every is how often the watch looks.
@@ -166,6 +241,7 @@ func (w *Watch) Every() time.Duration { return w.o.Every }
 // Run looks every Every until ctx ends; the first look is one Every after
 // the start, once the console is wired.
 func (w *Watch) Run(ctx context.Context) {
+	w.runLanes(ctx)
 	t := time.NewTicker(w.o.Every)
 	defer t.Stop()
 	for {
@@ -178,8 +254,10 @@ func (w *Watch) Run(ctx context.Context) {
 	}
 }
 
-// Look is one look, on the replica that reads the clusters; a standby
-// evaluates nothing and asks nothing (MX-21).
+// Look is one look of the fast lane, on the replica that reads the
+// clusters; a standby evaluates nothing and asks nothing (MX-21): the
+// signatures that fire at once, the watched namespaces' constant series
+// (decision 15), the firings' results and the warnings' holds.
 func (w *Watch) Look(ctx context.Context) {
 	if w.o.Leads != nil && !w.o.Leads() || w.o.Store == nil || w.o.Watchlist == nil {
 		return
@@ -193,18 +271,19 @@ func (w *Watch) Look(ctx context.Context) {
 		return
 	}
 	w.quiet.Worked(w.o.Logger, "the signatures are read again")
-	w.count(func(s *stats) { s.looks++ })
+	w.count(func(s *dayCounts) { s.looks++ })
 	var states []signatures.ClusterState
-	if len(watched) > 0 {
-		for _, c := range w.o.Clusters() {
-			if ctx.Err() != nil {
-				return
-			}
-			if w.o.KindOn != nil && !w.o.KindOn(ctx, KindID, c.ID) {
-				continue
-			}
-			states = append(states, w.lookAt(ctx, c, watched, now)...)
+	for _, c := range w.o.Clusters() {
+		if ctx.Err() != nil {
+			return
 		}
+		if !w.laneOn(ctx, LaneFast, c.ID) {
+			continue
+		}
+		if len(watched) > 0 {
+			states = append(states, w.lookAt(ctx, c, watched, now, LaneFast)...)
+		}
+		w.constantBreaks(ctx, c, watched, now)
 	}
 	if len(states) > 0 && w.o.Repo != nil {
 		if err := w.o.Repo.SetClusterStates(ctx, states); err != nil {
@@ -215,10 +294,29 @@ func (w *Watch) Look(ctx context.Context) {
 	w.holds(ctx, now)
 }
 
-// lookAt evaluates the signatures on one cluster, and says where each
-// could be evaluated.
-func (w *Watch) lookAt(ctx context.Context, c Cluster, watched []signatures.Watched, now time.Time) []signatures.ClusterState {
+// LaneOf is the lane a signature is evaluated on (decisions 15, 32 and
+// 33): the fast lane for one that fires at once; the steady lane for one
+// that fires after its condition held, and for a profile test; the slow
+// lane for trend-to-limit.
+func LaneOf(v signatures.Version) string {
+	switch {
+	case v.Detector == firetest.DetectorTrendToLimit:
+		return LaneSlow
+	case slices.Contains(firetest.ProfileTestDetectors, v.Detector), v.FiresAfter > 0:
+		return LaneSteady
+	}
+	return LaneFast
+}
+
+// lookAt evaluates the signatures of a lane on one cluster, and says
+// where each could be evaluated.
+func (w *Watch) lookAt(ctx context.Context, c Cluster, watched []signatures.Watched, now time.Time, lane string) []signatures.ClusterState {
 	var states []signatures.ClusterState
+	mine := slices.DeleteFunc(slices.Clone(watched), func(wt signatures.Watched) bool { return LaneOf(wt.Version) != lane })
+	if len(mine) == 0 {
+		return nil
+	}
+	watched = mine
 	q, scrape, err := w.querier(ctx, c.ID)
 	if errors.Is(err, ErrNoSource) {
 		for _, wt := range watched {
@@ -235,7 +333,12 @@ func (w *Watch) lookAt(ctx context.Context, c Cluster, watched []signatures.Watc
 		scrape = 30 * time.Second
 	}
 	window := max(4*scrape, 2*time.Minute)
-	l := &look{w: w, c: c, now: now, window: window}
+	if lane != LaneFast {
+		// A firing of the steady or slow lane is found again at each of its
+		// looks: its hits stay one firing between them.
+		window = max(window, w.laneEvery(lane))
+	}
+	l := &look{w: w, c: c, now: now, window: window, every: w.laneEvery(lane)}
 	for _, wt := range watched {
 		if ctx.Err() != nil {
 			break
@@ -243,6 +346,8 @@ func (w *Watch) lookAt(ctx context.Context, c Cluster, watched []signatures.Watc
 		where := wt.Signature.Check + " on " + c.ID
 		var v firetest.Verdict
 		switch {
+		case slices.Contains(firetest.ProfileTestDetectors, wt.Version.Detector):
+			v, err = w.profileSignature(ctx, c, q, scrape, wt, now)
 		case wt.Version.Detector == firetest.DetectorTargetNotScraped && w.o.TargetsGone != nil:
 			v, err = w.o.TargetsGone(ctx, q, now, scrape)
 		case wt.Version.Detector != firetest.DetectorTargetNotScraped && w.o.Evaluate != nil:
@@ -259,7 +364,7 @@ func (w *Watch) lookAt(ctx context.Context, c Cluster, watched []signatures.Watc
 			st.State, st.Reason = firstNonEmpty(v.NoData, signatures.ClusterNoSeries), v.Reason
 		}
 		states = append(states, st)
-		w.count(func(s *stats) {
+		w.count(func(s *dayCounts) {
 			s.evaluated[where]++
 			if st.State == signatures.ClusterEvaluated {
 				delete(s.notEvaluated, where)
@@ -288,7 +393,7 @@ func (w *Watch) querier(ctx context.Context, cluster string) (firetest.Querier, 
 func SpecOf(wt signatures.Watched) firetest.Spec {
 	v := wt.Version
 	s := firetest.Spec{Check: wt.Signature.Check, Detector: v.Detector, Metric: v.Metric, Condition: v.Condition,
-		AppliesKind: v.AppliesKind, AppliesNamespace: v.AppliesNamespace, AppliesSelector: v.AppliesSelector}
+		AppliesKind: v.AppliesKind, AppliesNamespace: v.AppliesNamespace, AppliesSelector: v.AppliesSelector, HeldFor: v.FiresAfter}
 	for _, o := range v.Outcomes {
 		s.Outcomes = append(s.Outcomes, firetest.OutcomeSpec{Kind: o.Kind, Query: o.Query})
 	}
@@ -325,6 +430,9 @@ type look struct {
 	c      Cluster
 	now    time.Time
 	window time.Duration
+	// every is how often its lane looks: a hit found again within one
+	// and a half of it is the same firing.
+	every  time.Duration
 	recent []Firing
 	read   bool
 	exc    []lessons.Exception
@@ -355,7 +463,7 @@ func class(f Firing) string {
 func (l *look) fire(ctx context.Context, wt signatures.Watched, hits []firetest.Hit) error {
 	w, sig, ver := l.w, wt.Signature, wt.Version
 	if !l.read {
-		since := l.now.Add(-l.window - 2*w.o.Every - GroupWithin)
+		since := l.now.Add(-l.window - 2*l.lookEvery() - GroupWithin)
 		var err error
 		if l.recent, err = w.o.Store.Recent(ctx, l.c.ID, since); err != nil {
 			return err
@@ -375,7 +483,7 @@ func (l *look) fire(ctx context.Context, wt signatures.Watched, hits []firetest.
 	hits = w.complete(l.c.ID, hits)
 	slices.SortFunc(hits, func(a, b firetest.Hit) int { return strings.Compare(objectText(a.Object), objectText(b.Object)) })
 	pilot := sig.State == signatures.StatePilot
-	contiguous := w.o.Every + w.o.Every/2
+	contiguous := l.lookEvery() + l.lookEvery()/2
 	var touches []Touch
 	var added []Firing
 	changes := map[string]string{}
@@ -391,7 +499,7 @@ func (l *look) fire(ctx context.Context, wt signatures.Watched, hits []firetest.
 			continue
 		}
 		if ex := excepted(l.exc, l.c.ID, sig.Check, obj, l.now); ex != "" {
-			w.count(func(s *stats) { s.excepted++ })
+			w.count(func(s *dayCounts) { s.excepted++ })
 			continue
 		}
 		if i := l.last(sig.ID, obj); i >= 0 {
@@ -401,7 +509,7 @@ func (l *look) fire(ctx context.Context, wt signatures.Watched, hits []firetest.
 				t := Touch{ID: f.ID, Seen: l.now}
 				// Found again after a gap, or still rising past the window:
 				// a new firing on the same object, which extends the hold.
-				if open && (l.now.Sub(f.Seen) > contiguous || l.now.Sub(f.Began) > l.window+w.o.Every/2) {
+				if open && (l.now.Sub(f.Seen) > contiguous || l.now.Sub(f.Began) > l.window+l.lookEvery()/2) {
 					t.HoldsUntil = l.now.Add(holdOf(ver))
 					f.HoldsUntil = later(f.HoldsUntil, t.HoldsUntil)
 				}
@@ -466,9 +574,9 @@ func (l *look) fire(ctx context.Context, wt signatures.Watched, hits []firetest.
 	for _, f := range added {
 		switch {
 		case f.Pilot:
-			w.count(func(s *stats) { s.pilot++ })
+			w.count(func(s *dayCounts) { s.pilot++ })
 		case !f.Raised:
-			w.count(func(s *stats) { s.recorded++ })
+			w.count(func(s *dayCounts) { s.recorded++ })
 		}
 		// A firing during a change counts for nothing: its result is given
 		// at once (MX-20).
@@ -484,6 +592,14 @@ func (l *look) fire(ctx context.Context, wt signatures.Watched, hits []firetest.
 		}
 	}
 	return nil
+}
+
+// lookEvery is how often the look's lane looks.
+func (l *look) lookEvery() time.Duration {
+	if l.every > 0 {
+		return l.every
+	}
+	return l.w.o.Every
 }
 
 // last is the newest firing of a signature on an object at this look; -1
@@ -705,6 +821,8 @@ func (w *Watch) raise(ctx context.Context, c Cluster, wt signatures.Watched, mem
 			} else {
 				told += "; opened " + id
 			}
+			// The case keeps a snapshot of what fired (MX-28, decision 25).
+			w.snapshot(ctx, c.ID, id, warningCharts(c.ID, ver, members, head.Began, w.o.Now().UTC()))
 		}
 	}
 	if w.o.Diagnose != nil {
@@ -719,7 +837,7 @@ func (w *Watch) raise(ctx context.Context, c Cluster, wt signatures.Watched, mem
 				Name: head.Object.Name, Namespace: head.Object.Namespace, Node: head.Object.Node, Status: "Early warning", Reason: sig.Check,
 				Message: sentence + " " + basis}})
 	}
-	w.count(func(s *stats) { s.raised++ })
+	w.count(func(s *dayCounts) { s.raised++ })
 	if w.o.Audit != nil {
 		w.o.Audit.Record(audit.Event{Action: ActionRaise, Who: Who, Cluster: c.ID, Target: sig.Check, Outcome: audit.OutcomeOK,
 			Detail: fmt.Sprintf("early warning %s raised by Lestrade (no AI): %s %s%s", head.ID, sentence, told, prefixedText("; case ", caseKey))})
@@ -809,7 +927,7 @@ func (w *Watch) results(ctx context.Context, now time.Time) {
 			w.o.Logger.Warn("a firing cannot be given its result: the next look tries again", "firing", p.ID, "err", err)
 			continue
 		}
-		w.count(func(s *stats) {
+		w.count(func(s *dayCounts) {
 			switch r.Result {
 			case signatures.ResultFollowed:
 				s.followed++
@@ -844,13 +962,13 @@ func (w *Watch) holds(ctx context.Context, now time.Time) {
 	}
 }
 
-func (w *Watch) count(f func(s *stats)) {
+func (w *Watch) count(f func(s *dayCounts)) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	f(&w.stats)
+	f(&w.counts)
 }
 
 func (w *Watch) failed(where, why string) {
 	w.o.Logger.Warn("Lestrade could not evaluate", "where", where, "why", why)
-	w.count(func(s *stats) { s.failed[where] = why })
+	w.count(func(s *dayCounts) { s.failed[where] = why })
 }

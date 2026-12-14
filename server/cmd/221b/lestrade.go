@@ -6,13 +6,16 @@ import (
 	"time"
 
 	"github.com/ucesys/221b/server/internal/api"
+	"github.com/ucesys/221b/server/internal/earlywarnings"
 	"github.com/ucesys/221b/server/internal/firetest"
 	"github.com/ucesys/221b/server/internal/jobs"
 	"github.com/ucesys/221b/server/internal/kube"
 	"github.com/ucesys/221b/server/internal/lestrade"
 	"github.com/ucesys/221b/server/internal/metrics"
 	"github.com/ucesys/221b/server/internal/platform"
+	"github.com/ucesys/221b/server/internal/profiles"
 	"github.com/ucesys/221b/server/internal/signatures"
+	"github.com/ucesys/221b/server/internal/stats"
 )
 
 // Lestrade, the watch (Phase 14 M2, MX-20 to MX-23, MX-25): on the replica
@@ -26,12 +29,16 @@ import (
 // The other parts of M2 are taken through the contract's types: the
 // signatures, the firing test, the planned changes and the channels.
 
-// lestradeWiring is the watch and its store. every is how often it looks;
-// 0 is its 30 s (a test sets it before the wiring).
+// lestradeWiring is the watch and its stores. every, steadyEvery and
+// slowEvery are how often its fast, steady and slow lanes look; 0 is
+// their 30 s, 5 and 30 minutes (a test sets them before the wiring).
 type lestradeWiring struct {
-	every time.Duration
-	store *lestrade.PG
-	watch *lestrade.Watch
+	every       time.Duration
+	steadyEvery time.Duration
+	slowEvery   time.Duration
+	store       *lestrade.PG
+	profiles    *profiles.PG
+	watch       *lestrade.Watch
 }
 
 // wireLestrade makes the watch, registers its job and starts it; its first
@@ -42,6 +49,7 @@ func (w *wiring) wireLestrade(ctx context.Context) {
 	}
 	lw := w.lestrade
 	lw.store = lestrade.NewPG(w.database)
+	lw.profiles = profiles.NewPG(w.database)
 	loc, err := time.LoadLocation(w.cfg.JobsTimeZone)
 	if err != nil {
 		loc = time.UTC
@@ -68,6 +76,34 @@ func (w *wiring) wireLestrade(ctx context.Context) {
 		Location: loc,
 		Audit:    w.auditLog,
 		Logger:   w.log.With("component", "lestrade"),
+		// Phase 14 M3: the steady, slow and nightly lanes, chosen per job.
+		LanesOn:   w.jobsW.svc.LanesOn,
+		Steady:    lw.steadyEvery,
+		Slow:      lw.slowEvery,
+		Profiles:  lw.profiles,
+		Anomalies: lw.store,
+		Metadata:  w.lestradeMetadata,
+		Tests:     lestradeTests(),    // join: A provides this (stats.Tests)
+		Classify:  lestradeClassify(), // join: A provides this (stats.Classify)
+		Cycle:     lestradeCycle(),    // join: A provides this (stats.Cycle)
+		Changes:   nil,                // join: D provides this (firetest's past changes, firetest/pastchanges.go)
+		Reach:     nil,                // join: R provides the reach (metrics.Client.Reach's From)
+	}
+	// join: E provides these (*casework.Service as ObservationCases and
+	// Evidence, *verdicts.Service as Verdicts); until then none is wired,
+	// and the watch opens no case, keeps no snapshot and asks no judge.
+	o.ObservationCases, o.Evidence, o.Verdicts = nil, nil, nil
+	if w.alertHistory != nil {
+		o.History = w.alertHistory
+	}
+	if w.earlyWarnings != nil {
+		o.WatchedNamespaces = func(ctx context.Context, cluster string) ([]string, error) {
+			list, err := w.earlyWarnings.Watched(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return earlywarnings.ByCluster(list)[cluster], nil
+		}
 	}
 	if w.exceptionsSvc != nil {
 		o.Exceptions = w.exceptionsSvc.Exceptions
@@ -89,6 +125,62 @@ func (w *wiring) wireLestrade(ctx context.Context) {
 	lw.watch = lestrade.New(o)
 	jobs.Register(lw.watch.Kind())
 	go lw.watch.Run(ctx)
+}
+
+// profilesAPI is what Administration › Observability › Early warnings
+// reads of the profiles (Phase 14 M3).
+func (w *wiring) profilesAPI() profiles.Reader {
+	if w.lestrade == nil || w.lestrade.profiles == nil {
+		return nil
+	}
+	return w.lestrade.profiles
+}
+
+// The statistics (part A): its tests by finding kind, the classification
+// of a profile and the cycle of a series. join: A provides these
+// (stats.Tests, stats.Classify, stats.Cycle); until then no profile test
+// runs and no pass works a profile out.
+func lestradeTests() map[string]stats.TestFunc { return nil }
+func lestradeClassify() stats.ClassifyFunc      { return nil }
+func lestradeCycle() stats.CycleFunc            { return nil }
+
+// signatureBacktest is the backtest of every signature: a profile-test
+// signature's replays its test at the steady lane's step (decision 33),
+// every other is firetest.Backtest.
+func (w *wiring) signatureBacktest() firetest.BacktestFunc {
+	return firetest.BacktestOptions{ProfileTest: lestrade.ReplayProfileTests(lestradeTests(), lestradeClassify()), Step: lestrade.SteadyEvery}.Backtest
+}
+
+// lestradeMetadata is a metric's type and help text as a cluster's store
+// says them, asked as the console itself, for the judge's question.
+func (w *wiring) lestradeMetadata(ctx context.Context, cluster, metric string) (string, string, error) {
+	if w.metricsSvc == nil || !w.metricsSvc.Enabled() || w.handler == nil {
+		return "", "", lestrade.ErrNoSource
+	}
+	src, _, err := w.metricsSvc.Effective(ctx, cluster)
+	if err != nil {
+		return "", "", err
+	}
+	if src.Kind == metrics.KindNone || src.Kind == "" {
+		return "", "", lestrade.ErrNoSource
+	}
+	conn, ok := w.manager.Conn(cluster)
+	if !ok || conn.Cluster == nil {
+		return "", "", errors.New("the connection to the cluster is not running")
+	}
+	client, err := w.metricsSvc.ClientFor(ctx, src, conn.Cluster.RestConfig())
+	if err != nil {
+		return "", "", err
+	}
+	sc, err := w.handler.MetricsScoperFor(ctx, cluster, kube.Person{}, src)
+	if err != nil {
+		return "", "", err
+	}
+	list, err := client.Metadata(ctx, sc, metric)
+	if err != nil || len(list) == 0 {
+		return "", "", err
+	}
+	return list[0].Type, list[0].Help, nil
 }
 
 // anomaliesAPI is what Observability › Anomalies reads.

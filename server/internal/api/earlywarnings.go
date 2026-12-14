@@ -17,6 +17,7 @@ import (
 	"github.com/ucesys/221b/server/internal/clusters"
 	"github.com/ucesys/221b/server/internal/earlywarnings"
 	"github.com/ucesys/221b/server/internal/metrics"
+	"github.com/ucesys/221b/server/internal/profiles"
 )
 
 // --- Administration › Observability › Early warnings (Phase 14 M2,
@@ -57,6 +58,9 @@ type earlyWarningsView struct {
 	SignaturesError string `json:"signaturesError,omitempty"`
 	// Clusters are every cluster, by name, with its watched namespaces.
 	Clusters      []watchedCluster `json:"clusters"`
+	// SeriesCap is the most profiles a cluster keeps (decision 13 of
+	// Phase 14 M3, profiles.Cap): the catalogue's, the signatures'
+	// metrics', then the watched namespaces' constant series.
 	SeriesCap     int              `json:"seriesCap"`
 	MaxNamespaces int              `json:"maxNamespaces"`
 }
@@ -84,6 +88,51 @@ type watchedCluster struct {
 	// Available are the cluster's namespaces as its cache has them, to
 	// choose from; none while its connection is not running.
 	Available []string `json:"available"`
+	// Watched is what Lestrade watches there (Phase 14 M3, MX-36): the
+	// profiles kept and the last nightly pass; nil while this console
+	// keeps no profiles, or they cannot be read.
+	Watched *watchedProfiles `json:"watched,omitempty"`
+}
+
+// watchedProfiles are a cluster's profiles: how many are kept, how many
+// series its last pass left out for the cap, and that pass.
+type watchedProfiles struct {
+	Profiles int       `json:"profiles"`
+	Capped   int       `json:"capped"`
+	LastPass *lastPass `json:"lastPass,omitempty"`
+	// Error says why the profiles could not be read.
+	Error string `json:"error,omitempty"`
+}
+
+// lastPass is a cluster's last nightly pass: when it ended (began, while
+// it runs), how it went, and the profiles it wrote.
+type lastPass struct {
+	At       time.Time `json:"at"`
+	State    string    `json:"state"`
+	Profiled int       `json:"profiled"`
+	// Error says why it was partial or failed.
+	Error string `json:"error,omitempty"`
+}
+
+// watchedOf is what Lestrade watches on a cluster.
+func (s *Server) watchedOf(ctx context.Context, cluster string) *watchedProfiles {
+	if s.opts.Profiles == nil {
+		return nil
+	}
+	n, last, err := s.opts.Profiles.Watched(ctx, cluster)
+	if err != nil {
+		return &watchedProfiles{Error: "The profiles could not be read: " + err.Error()}
+	}
+	w := &watchedProfiles{Profiles: n}
+	if last != nil {
+		at := last.Started
+		if last.Ended != nil {
+			at = *last.Ended
+		}
+		w.Capped = last.Capped
+		w.LastPass = &lastPass{At: at.UTC(), State: last.State, Profiled: last.Profiled, Error: last.Error}
+	}
+	return w
 }
 
 // earlyWarningsInput is a save: the switches given and the clusters'
@@ -127,7 +176,7 @@ func (s *Server) getEarlyWarnings(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) earlyWarningsView(ctx context.Context) (earlyWarningsView, error) {
 	v := earlyWarningsView{At: s.opts.Now().UTC(), Channels: []earlyWarningChannel{}, Silent: []string{}, Signatures: []earlywarnings.SignatureChannels{}, Clusters: []watchedCluster{},
-		SeriesCap: earlywarnings.SeriesCap, MaxNamespaces: earlywarnings.MaxNamespaces}
+		SeriesCap: profiles.Cap, MaxNamespaces: earlywarnings.MaxNamespaces}
 	list := s.metricClusters()
 	sort.SliceStable(list, func(i, j int) bool { return strings.ToLower(list[i].Name) < strings.ToLower(list[j].Name) })
 	names := map[string]string{}
@@ -214,6 +263,7 @@ func (s *Server) earlyWarningsView(ctx context.Context) (earlyWarningsView, erro
 		if wc.Namespaces == nil {
 			wc.Namespaces = []string{}
 		}
+		wc.Watched = s.watchedOf(ctx, c.ID)
 		switch {
 		case s.opts.Metrics == nil:
 		case !s.opts.Metrics.Enabled():

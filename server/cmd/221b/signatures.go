@@ -20,7 +20,7 @@ func (w *wiring) wireSignatures(ctx context.Context) {
 		Store: signatures.NewPG(w.database),
 		// The backtest replays the firing test over the store's history,
 		// and looks for the outcomes in that store alone.
-		Backtest: firetest.Backtest,
+		Backtest: w.signatureBacktest(), // a profile test's too (Phase 14 M3, lestrade.go)
 		Bind:     firetest.Bind,
 		Outcomes: func(q firetest.Querier, scrape time.Duration) firetest.Outcomes {
 			return firetest.StoreOutcomes(q, scrape)

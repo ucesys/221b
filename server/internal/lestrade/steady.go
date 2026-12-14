@@ -1,0 +1,695 @@
+package lestrade
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/prometheus/prometheus/model/labels"
+	"github.com/prometheus/prometheus/promql/parser"
+
+	"github.com/ucesys/221b/server/internal/firetest"
+	"github.com/ucesys/221b/server/internal/metrics"
+	"github.com/ucesys/221b/server/internal/planned"
+	"github.com/ucesys/221b/server/internal/platform"
+	"github.com/ucesys/221b/server/internal/profiles"
+	"github.com/ucesys/221b/server/internal/signatures"
+	"github.com/ucesys/221b/server/internal/stats"
+)
+
+// --- The profile tests of the steady and slow lanes (decisions 15 to 21,
+// 33) ---
+//
+// Each lane asks the store a few queries that cover every object at once
+// (a catalogue item over the cluster, its floors one query per cycle's
+// bucket, its limit), ties each series to its object as the profiles do,
+// and runs the statistics' tests (part A's stats.Tests) on each object
+// with its profile, where it has one. A change under way on the object
+// holds the tests' judgement; after one, they read only the data since it,
+// and the finding names it (decision 21).
+
+// The lanes' windows and step.
+const (
+	// laneStep is the step of an object's points: the steady lane's
+	// interval (the contract's "the object's series at the lane's step").
+	laneStep = 5 * time.Minute
+	// steadyWindow is the least a steady look reads; slowWindow what a
+	// slow look reads; maxWindow the most either does.
+	steadyWindow = 6 * time.Hour
+	slowWindow   = 24 * time.Hour
+	maxWindow    = 24 * time.Hour
+	// noCycle is the floor's span of a series with no cycle (decision 5).
+	noCycle = 30 * time.Minute
+)
+
+// cycleBuckets are the spans a cycle is rounded up to, so that the lanes
+// ask one floor query per bucket (decision 5).
+var cycleBuckets = []time.Duration{5 * time.Minute, 10 * time.Minute, 15 * time.Minute, 20 * time.Minute, 30 * time.Minute,
+	time.Hour, 2 * time.Hour, 3 * time.Hour, 6 * time.Hour}
+
+// Bucket is a cycle rounded up to its bucket; noCycle for none.
+func Bucket(cycle time.Duration) time.Duration {
+	if cycle <= 0 {
+		return noCycle
+	}
+	for _, b := range cycleBuckets {
+		if cycle <= b {
+			return b
+		}
+	}
+	return cycleBuckets[len(cycleBuckets)-1]
+}
+
+// laneTests are the tests a lane runs: trend-to-limit on the slow lane,
+// the others on the steady one.
+func laneTests(lane string, tests []string) []string {
+	var out []string
+	for _, t := range tests {
+		if (t == stats.FindingTrendToLimit) == (lane == LaneSlow) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// subject is what a lane evaluates on a cluster: a catalogue item, the
+// profiles of a metric a signature names, or a signature whose detector
+// is a profile test.
+type subject struct {
+	// check names a finding of a test (an item's key; metric.<test> for a
+	// signature's metric; the signature's check).
+	check func(test string) string
+	title string
+	// metric is the metric's name, query the series over every object
+	// at once, by what they are labelled by (a profiles.By constant).
+	metric, query, by string
+	counter          bool
+	// tests are the tests to run; testsFor, when set, narrows them for an
+	// object by its profile.
+	tests    []string
+	testsFor func(p *stats.Profile) []string
+	// limitQuery is the limit's series (none for ""), limitBelow says it
+	// is fallen toward (0 when there is no query), limitText names it.
+	limitQuery, limitText string
+	limitBelow            bool
+	unit                  string
+	// item is the catalogue's, for an object's own query; nil for
+	// another.
+	item *profiles.Item
+	// profiles are the cluster's profiles of the subject, by object;
+	// onlyProfiled leaves out the objects with none.
+	profiles     map[string]stats.Profile
+	onlyProfiled bool
+	// appliesKind keeps the objects of one kind (a signature's).
+	appliesKind string
+}
+
+// found is a test's finding on an object.
+type found struct {
+	obj     firetest.Object
+	f       stats.Finding
+	profile *stats.Profile
+	subj    *subject
+}
+
+// objKey names an object in a look's maps.
+func objKey(o firetest.Object) string { return o.Kind + "/" + o.Namespace + "/" + o.Name }
+
+// laneLook is one lane's look at one cluster: what it read once.
+type laneLook struct {
+	w       *Watch
+	c       Cluster
+	q       firetest.Querier
+	scrape  time.Duration
+	now     time.Time
+	lane    string
+	owners  *profiles.Owners
+	changes []profiles.ObjectSpan
+	read    bool
+}
+
+// newLaneLook starts a lane's look at a cluster.
+func (w *Watch) newLaneLook(ctx context.Context, c Cluster, lane string, now time.Time) (*laneLook, error) {
+	q, scrape, err := w.querier(ctx, c.ID)
+	if err != nil {
+		return nil, err
+	}
+	if scrape <= 0 {
+		scrape = firetest.DefaultScrape
+	}
+	var cache platform.Source
+	if w.o.Cache != nil {
+		cache = w.o.Cache(c.ID)
+	}
+	return &laneLook{w: w, c: c, q: q, scrape: scrape, now: now, lane: lane, owners: profiles.NewOwners(q, cache, now, maxWindow)}, nil
+}
+
+// pastChanges are the planned changes of the look's window, read once.
+func (l *laneLook) pastChanges(ctx context.Context) []profiles.ObjectSpan {
+	if l.read || l.w.o.Changes == nil {
+		return l.changes
+	}
+	l.read = true
+	list, err := l.w.o.Changes(ctx, l.q, l.c.ID, l.now.Add(-maxWindow), l.now)
+	if err != nil {
+		l.w.o.Logger.Debug("the changes of the window cannot be read: the tests read the whole window", "cluster", l.c.ID, "err", err)
+		return nil
+	}
+	l.changes = list
+	return list
+}
+
+// window is how far back a subject is read: on the steady lane enough for
+// six of the longest cycle and three times the longest gap, at least six
+// hours; on the slow lane a day; never more than a day.
+func (l *laneLook) window(s *subject) time.Duration {
+	if l.lane == LaneSlow {
+		return slowWindow
+	}
+	w := steadyWindow
+	for _, p := range s.profiles {
+		w = max(w, 8*Bucket(p.Cycle), 3*p.LongestMedianGap+time.Hour)
+	}
+	return min(w, maxWindow)
+}
+
+// rangeOf asks a query over a window ending now, at a step.
+func (l *laneLook) rangeOf(ctx context.Context, query string, window, step time.Duration) ([]metrics.Series, error) {
+	end := l.now.Truncate(step)
+	res, err := l.q.QueryRange(ctx, query, metrics.Range{Start: end.Add(-window), End: end, Step: step})
+	if err != nil {
+		return nil, err
+	}
+	if len(res.Cut) > 0 {
+		l.w.o.Logger.Warn("a lane's answer was cut: the objects beyond it are not evaluated", "cluster", l.c.ID, "cut", strings.Join(res.Cut, "; "))
+	}
+	return res.Series, nil
+}
+
+// objectSeries are an object's series.
+type objectSeries struct {
+	obj    firetest.Object
+	series []metrics.Series
+}
+
+// group ties series to their objects.
+func (l *laneLook) group(ctx context.Context, by string, list []metrics.Series) (map[string]*objectSeries, []string, error) {
+	out := map[string]*objectSeries{}
+	var order []string
+	for _, s := range list {
+		ls := s.Labels
+		var obj firetest.Object
+		switch by {
+		case profiles.ByPod:
+			if ls["namespace"] == "" || ls["pod"] == "" {
+				continue
+			}
+			if err := l.owners.Learn(ctx, ""); err != nil {
+				return nil, nil, err
+			}
+			wl, ok := l.owners.Workload(ls["namespace"], ls["pod"])
+			if !ok {
+				continue
+			}
+			obj = wl
+		case profiles.ByClaim:
+			if ls["namespace"] == "" || ls["persistentvolumeclaim"] == "" {
+				continue
+			}
+			obj = firetest.Object{Kind: "PersistentVolumeClaim", Namespace: ls["namespace"], Name: ls["persistentvolumeclaim"]}
+		case profiles.ByInstance:
+			node := ls["node"]
+			if node == "" {
+				n, err := l.owners.Node(ctx, ls["instance"])
+				if err != nil {
+					return nil, nil, err
+				}
+				node = n
+			}
+			if node == "" {
+				continue
+			}
+			obj = firetest.Object{Kind: "Node", Name: node, Node: node}
+		}
+		obj.Cluster = l.c.ID
+		k := objKey(obj)
+		g, ok := out[k]
+		if !ok {
+			g = &objectSeries{obj: obj}
+			out[k] = g
+			order = append(order, k)
+		}
+		g.series = append(g.series, s)
+	}
+	return out, order, nil
+}
+
+// evaluate runs a subject's tests of the look's lane on each of its
+// objects, and returns what fired: the first of an object's tests that
+// fired, in the subject's order (one open anomaly a check and object).
+func (l *laneLook) evaluate(ctx context.Context, s *subject) ([]found, error) {
+	w := l.w
+	tests := laneTests(l.lane, s.tests)
+	if len(tests) == 0 {
+		return nil, nil
+	}
+	window := l.window(s)
+	series, err := l.rangeOf(ctx, s.query, window, laneStep)
+	if err != nil {
+		return nil, err
+	}
+	groups, order, err := l.group(ctx, s.by, series)
+	if err != nil {
+		return nil, err
+	}
+	limits, err := l.limits(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	needFloors := slices.Contains(tests, stats.FindingRisingFloor) || slices.Contains(tests, stats.FindingTrendToLimit) || slices.Contains(tests, stats.FindingNotComingBack)
+	floors := map[string]*objectSeries{}
+	if needFloors {
+		if floors, err = l.floors(ctx, s, groups, window); err != nil {
+			return nil, err
+		}
+	}
+	var out []found
+	for _, k := range order {
+		g := groups[k]
+		if s.appliesKind != "" && !strings.EqualFold(s.appliesKind, g.obj.Kind) {
+			continue
+		}
+		var prof *stats.Profile
+		if p, ok := s.profiles[k]; ok {
+			prof = &p
+		}
+		if prof == nil && s.onlyProfiled {
+			continue
+		}
+		// A change under way holds the tests' judgement (decision 21).
+		if w.o.Planned != nil {
+			if _, ok := w.o.Planned.UnderWay(ctx, g.obj, l.now); ok {
+				continue
+			}
+		}
+		points := profiles.Pool(g.series)
+		peers := slices.Clone(g.series)
+		var fl []metrics.Point
+		if f := floors[k]; f != nil {
+			fl = profiles.Pool(f.series)
+		}
+		var changes []stats.Span
+		words := ""
+		if c, ok := l.lastChange(ctx, g.obj); ok {
+			since := c.Span.To.Add(planned.Settle)
+			points, fl = after(points, since), after(fl, since)
+			for i := range peers {
+				peers[i].Points = after(peers[i].Points, since)
+			}
+			changes = append(changes, c.Span)
+			words = changeWords(c.Span, w.o.Location)
+		}
+		var limit *stats.Limit
+		switch {
+		case s.limitQuery != "":
+			if v, ok := limits[k]; ok {
+				limit = &stats.Limit{Value: v, Text: s.limitText, Below: s.limitBelow}
+			}
+		case s.limitBelow:
+			limit = &stats.Limit{Value: 0, Text: s.limitText, Below: true}
+		}
+		if limit == nil && prof != nil && prof.Limit != nil {
+			l := *prof.Limit
+			limit = &l
+		}
+		query := s.query
+		if s.item != nil {
+			query = profiles.ObjectQuery(*s.item, g.obj, l.owners.Address(g.obj.Name))
+		}
+		if prof != nil && prof.Query != "" {
+			query = prof.Query
+		}
+		mine := tests
+		if s.testsFor != nil {
+			mine = laneTests(l.lane, s.testsFor(prof))
+		}
+		for _, test := range mine {
+			fn := w.o.Tests[test]
+			if fn == nil {
+				continue
+			}
+			in := stats.Input{Object: g.obj, Metric: s.metric, Query: query, Check: s.check(test), Points: points, Floors: fl, Peers: peers,
+				Profile: prof, Limit: limit, Now: l.now, Scrape: l.scrape, Changes: changes, ChangeWords: words}
+			res := fn(in)
+			w.count(func(c *dayCounts) { c.profiled++ })
+			if res.State != stats.Fired || res.Finding == nil {
+				continue
+			}
+			f := *res.Finding
+			f.Kind, f.Check, f.Object = firstNonEmpty(f.Kind, test), s.check(test), g.obj
+			f.Metric, f.Query = firstNonEmpty(f.Metric, s.metric), firstNonEmpty(f.Query, query)
+			if f.Onset.IsZero() {
+				f.Onset = l.now
+			}
+			if f.Window.From.IsZero() {
+				f.Window = stats.Span{From: l.now.Add(-window), To: l.now}
+			}
+			if f.Limit == nil && limit != nil {
+				f.Limit = limit
+			}
+			if f.CoincidesWith == "" {
+				f.CoincidesWith = words
+			}
+			if f.Profile == "" && prof != nil {
+				f.Profile = prof.Kind
+			}
+			out = append(out, found{obj: g.obj, f: f, profile: prof, subj: s})
+			break
+		}
+	}
+	return out, nil
+}
+
+// after are the points at or after a moment.
+func after(ps []metrics.Point, t time.Time) []metrics.Point {
+	i := sort.Search(len(ps), func(i int) bool { return !ps[i].T.Before(t) })
+	return ps[i:]
+}
+
+// lastChange is the latest planned change on an object within the window,
+// over by now.
+func (l *laneLook) lastChange(ctx context.Context, obj firetest.Object) (profiles.ObjectSpan, bool) {
+	var best profiles.ObjectSpan
+	ok := false
+	for _, c := range l.pastChanges(ctx) {
+		if !profiles.Concerns(obj, c.Object, "") || c.Span.To.After(l.now) {
+			continue
+		}
+		if !ok || c.Span.To.After(best.Span.To) {
+			best, ok = c, true
+		}
+	}
+	return best, ok
+}
+
+// changeWords names a past change as a finding says it ("the rollout at
+// 09:10").
+func changeWords(s stats.Span, loc *time.Location) string {
+	what := firstNonEmpty(s.Ref, "the change")
+	return fmt.Sprintf("%s at %s", what, s.From.In(loc).Format("15:04"))
+}
+
+// limits are each object's limit now, the greatest of its series'.
+func (l *laneLook) limits(ctx context.Context, s *subject) (map[string]float64, error) {
+	out := map[string]float64{}
+	if s.limitQuery == "" {
+		return out, nil
+	}
+	res, err := l.q.Query(ctx, s.limitQuery, l.now)
+	if err != nil {
+		return nil, err
+	}
+	groups, _, err := l.group(ctx, s.by, res.Series)
+	if err != nil {
+		return nil, err
+	}
+	for k, g := range groups {
+		best := math.Inf(-1)
+		for _, sr := range g.series {
+			for _, p := range sr.Points {
+				if p.V > best {
+					best = p.V
+				}
+			}
+		}
+		if best > 0 && !math.IsInf(best, 0) {
+			out[k] = best
+		}
+	}
+	return out, nil
+}
+
+// floors are each object's floors: the least of each series over each of
+// its cycles, one point a cycle, asked as min_over_time(q[cycle]) once
+// for each cycle's bucket (decisions 1, 5 and 8).
+func (l *laneLook) floors(ctx context.Context, s *subject, groups map[string]*objectSeries, window time.Duration) (map[string]*objectSeries, error) {
+	buckets := map[time.Duration][]string{}
+	for k := range groups {
+		var cycle time.Duration
+		if p, ok := s.profiles[k]; ok {
+			cycle = p.Cycle
+		}
+		b := Bucket(cycle)
+		buckets[b] = append(buckets[b], k)
+	}
+	out := map[string]*objectSeries{}
+	keys := make([]time.Duration, 0, len(buckets))
+	for b := range buckets {
+		keys = append(keys, b)
+	}
+	slices.Sort(keys)
+	for _, b := range keys {
+		q, err := profiles.Over(s.query, "min_over_time", b)
+		if err != nil {
+			return nil, err
+		}
+		series, err := l.rangeOf(ctx, q, max(window, 6*b), b)
+		if err != nil {
+			return nil, err
+		}
+		gs, _, err := l.group(ctx, s.by, series)
+		if err != nil {
+			return nil, err
+		}
+		for _, k := range buckets[b] {
+			if g, ok := gs[k]; ok {
+				out[k] = g
+			}
+		}
+	}
+	return out, nil
+}
+
+// clusterWide is a catalogue item's query over every namespace at once.
+func clusterWide(it profiles.Item) string {
+	return strings.ReplaceAll(it.Query, "namespace=$namespace", `namespace!=""`)
+}
+
+// catalogueSubjects are the catalogue's items as a lane evaluates them,
+// with the cluster's profiles.
+func catalogueSubjects(items []profiles.Item, list []stats.Profile, lane string) []*subject {
+	var out []*subject
+	for i := range items {
+		it := items[i]
+		if len(laneTests(lane, it.Tests)) == 0 {
+			continue
+		}
+		s := &subject{check: func(string) string { return it.Key }, title: it.Title, metric: it.Metric, query: clusterWide(it), by: it.By,
+			counter: it.Counter, tests: it.Tests, limitText: it.LimitText, limitBelow: it.LimitBelow, unit: it.Unit, item: &it,
+			profiles: map[string]stats.Profile{}}
+		if it.LimitQuery != "" {
+			s.limitQuery = clusterWide(profiles.Item{Query: it.LimitQuery})
+		}
+		for _, p := range list {
+			if p.CatalogueKey == it.Key {
+				s.profiles[objKey(p.Object)] = p
+			}
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// testsByKind are the tests a signature's metric gets by its profile
+// (docs/observability.md, "Every series has a character"): a constant one
+// is the fast lane's, by its signature.
+func testsByKind(p *stats.Profile) []string {
+	if p == nil {
+		return nil
+	}
+	switch p.Kind {
+	case stats.ProfileQuietCounter:
+		return []string{stats.FindingRateAboveHistory}
+	case stats.ProfileSeasonal:
+		return []string{stats.FindingSeasonalDeparture}
+	case stats.ProfileOscillating:
+		return []string{stats.FindingRisingFloor, stats.FindingNotComingBack, stats.FindingFlatTop, stats.FindingLevelShift}
+	case stats.ProfileNoisy:
+		return []string{stats.FindingLevelShift}
+	}
+	return nil
+}
+
+// MetricCheck is the check a finding on a signature's metric's profile is
+// found under: metric.<test>.
+func MetricCheck(test string) string { return "metric." + test }
+
+// metricSubjects are the metrics signatures name, as the steady lane
+// evaluates their profiles: by the profile's kind, on the objects with
+// one.
+func metricSubjects(watched []signatures.Watched, list []stats.Profile) []*subject {
+	byMetric := map[string]map[string]stats.Profile{}
+	for _, p := range list {
+		if p.WatchedFor != stats.WatchedSignature {
+			continue
+		}
+		if byMetric[p.Metric] == nil {
+			byMetric[p.Metric] = map[string]stats.Profile{}
+		}
+		byMetric[p.Metric][objKey(p.Object)] = p
+	}
+	var out []*subject
+	seen := map[string]bool{}
+	for _, m := range signatureMetrics(watched) {
+		sel, name, err := metricSelector(m.Metric, m.Namespace)
+		if err != nil || seen[sel] || byMetric[name] == nil {
+			continue
+		}
+		seen[sel] = true
+		out = append(out, &subject{check: MetricCheck, title: name, metric: name, query: "sum by (namespace, pod) (" + sel + ")", by: profiles.ByPod,
+			counter: strings.HasSuffix(name, "_total"), tests: []string{stats.FindingRateAboveHistory, stats.FindingSeasonalDeparture, stats.FindingRisingFloor,
+				stats.FindingNotComingBack, stats.FindingFlatTop, stats.FindingLevelShift}, testsFor: testsByKind, profiles: byMetric[name], onlyProfiled: true})
+	}
+	return out
+}
+
+var promParser = parser.NewParser(parser.Options{})
+
+// metricSelector is a signature's metric as a selector, narrowed to the
+// namespace it applies to, and its name.
+func metricSelector(metric, namespace string) (string, string, error) {
+	ms, err := promParser.ParseMetricSelector(metric)
+	if err != nil {
+		return "", "", err
+	}
+	name := ""
+	var rest []string
+	for _, m := range ms {
+		if m.Name == labels.MetricName && m.Type == labels.MatchEqual {
+			name = m.Value
+			continue
+		}
+		rest = append(rest, m.String())
+	}
+	if name == "" {
+		return "", "", errors.New("the metric names no metric")
+	}
+	if namespace != "" {
+		rest = append(rest, labels.MustNewMatcher(labels.MatchEqual, "namespace", namespace).String())
+	}
+	if len(rest) == 0 {
+		return name, name, nil
+	}
+	return name + "{" + strings.Join(rest, ", ") + "}", name, nil
+}
+
+// profileSignature evaluates a signature whose detector is a profile test
+// (decision 33): the statistics' test of its name on its metric, on each
+// object it applies to, with the object's profile; what fired is a firing
+// as any signature's.
+func (w *Watch) profileSignature(ctx context.Context, c Cluster, q firetest.Querier, scrape time.Duration, wt signatures.Watched, now time.Time) (firetest.Verdict, error) {
+	v := wt.Version
+	if w.o.Tests[v.Detector] == nil {
+		return firetest.Verdict{State: firetest.VerdictNoData, NoData: firetest.NoSeries,
+			Reason: "not evaluated on this cluster: the profile test " + v.Detector + " is not wired"}, nil
+	}
+	sel, name, err := metricSelector(v.Metric, v.AppliesNamespace)
+	if err != nil {
+		return firetest.Verdict{}, fmt.Errorf("the metric %q: %w", v.Metric, err)
+	}
+	var list []stats.Profile
+	if w.o.Profiles != nil {
+		if list, err = w.o.Profiles.List(ctx, c.ID); err != nil {
+			return firetest.Verdict{}, err
+		}
+	}
+	s := &subject{check: func(string) string { return wt.Signature.Check }, title: firstNonEmpty(v.Title, wt.Signature.Check), metric: name,
+		query: "sum by (namespace, pod) (" + sel + ")", by: profiles.ByPod, counter: strings.HasSuffix(name, "_total"), tests: []string{v.Detector},
+		profiles: map[string]stats.Profile{}, appliesKind: v.AppliesKind}
+	if strings.HasPrefix(name, "node_") {
+		s.query, s.by = "sum by (instance) ("+sel+")", profiles.ByInstance
+	}
+	for _, p := range list {
+		if p.WatchedFor == stats.WatchedSignature && p.Metric == name {
+			s.profiles[objKey(p.Object)] = p
+		}
+	}
+	l := &laneLook{w: w, c: c, q: q, scrape: scrape, now: now, lane: LaneOf(v)}
+	var cache platform.Source
+	if w.o.Cache != nil {
+		cache = w.o.Cache(c.ID)
+	}
+	l.owners = profiles.NewOwners(q, cache, now, maxWindow)
+	founds, err := l.evaluate(ctx, s)
+	if err != nil {
+		return firetest.Verdict{}, err
+	}
+	if len(founds) == 0 {
+		if len(s.profiles) == 0 {
+			if n, err := l.rangeOf(ctx, s.query, laneStep, laneStep); err == nil && len(n) == 0 {
+				return firetest.Verdict{State: firetest.VerdictNoData, NoData: firetest.NoSeries,
+					Reason: fmt.Sprintf("not evaluated on this cluster: no such series (%s matches none)", name)}, nil
+			}
+		}
+		return firetest.Verdict{State: firetest.VerdictFine}, nil
+	}
+	verdict := firetest.Verdict{State: firetest.VerdictFired}
+	for _, f := range founds {
+		verdict.Hits = append(verdict.Hits, firetest.Hit{Object: f.obj, Labels: map[string]string{labels.MetricName: name, "namespace": f.obj.Namespace},
+			Value: f.f.Value, At: now})
+	}
+	return verdict, nil
+}
+
+// findingsOn runs a lane's profile tests on a cluster and raises what
+// they find: anomalies on the steady lane, trends on the slow one.
+func (w *Watch) findingsOn(ctx context.Context, c Cluster, watched []signatures.Watched, now time.Time, lane string) {
+	if w.o.Anomalies == nil || len(w.o.Tests) == 0 {
+		return
+	}
+	l, err := w.newLaneLook(ctx, c, lane, now)
+	if errors.Is(err, ErrNoSource) {
+		return
+	}
+	if err != nil {
+		w.failed(c.ID, "its store cannot be asked: "+err.Error())
+		return
+	}
+	var list []stats.Profile
+	if w.o.Profiles != nil {
+		if list, err = w.o.Profiles.List(ctx, c.ID); err != nil {
+			w.laneQuiet.Failed(w.o.Logger, "the profiles cannot be read: the "+lane+" lane runs no test until they are", err)
+			return
+		}
+	}
+	subjects := catalogueSubjects(w.o.Catalogue(), list, lane)
+	if lane == LaneSteady {
+		subjects = append(subjects, metricSubjects(watched, list)...)
+	}
+	var all []found
+	evaluated := map[string]bool{}
+	for _, s := range subjects {
+		if ctx.Err() != nil {
+			return
+		}
+		founds, err := l.evaluate(ctx, s)
+		if err != nil {
+			w.failed(s.title+" on "+c.ID, err.Error())
+			continue
+		}
+		for _, t := range laneTests(lane, s.tests) {
+			evaluated[s.check(t)] = true
+		}
+		all = append(all, founds...)
+	}
+	if lane == LaneSlow {
+		w.trends(ctx, l, all, evaluated)
+		return
+	}
+	w.anomalies(ctx, l, all, evaluated)
+}

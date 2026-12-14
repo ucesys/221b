@@ -10,6 +10,7 @@ import (
 	"github.com/ucesys/221b/server/internal/cards"
 	"github.com/ucesys/221b/server/internal/firetest"
 	"github.com/ucesys/221b/server/internal/signatures"
+	"github.com/ucesys/221b/server/internal/verdicts"
 )
 
 // Memory is the firings in memory, for the tests. It also keeps what the
@@ -27,6 +28,10 @@ type Memory struct {
 	channels map[string]string
 	// results counts AddResult's calls, the second ones too.
 	results int
+	// anomalies are the anomalies and trends (Phase 14 M3), verdicts the
+	// verdicts a test kept for them.
+	anomalies []memAnomaly
+	verdicts  map[string]verdicts.Verdict
 }
 
 // NewMemory is an empty store in memory.

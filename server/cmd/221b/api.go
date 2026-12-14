@@ -70,6 +70,7 @@ func (w *wiring) wireAPI() error {
 		Mail:                    w.mailSvc,      // Settings › Email (EM-01)
 		Metrics:                 w.metricsSvc,   // Observability (Phase 14)
 		EarlyWarnings:           w.earlyWarnings,
+		Profiles:                w.profilesAPI(), // what Lestrade watches (Phase 14 M3)
 		Signatures:              w.signatures, // Observability › Signatures (Phase 14 M2)
 		Sherlock:                w.sherlockSvc,
 		SherlockKeys:            w.keys,
