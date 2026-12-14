@@ -591,7 +591,7 @@ function QuotaCard({ q, now, set }: { q: QuotaRow; now: number; set: SecProps['s
       </div>
       <div style={{ padding: '10px 16px 12px', display: 'flex', flexDirection: 'column', gap: 6 }}>
         {q.items.map((it) => (
-          <div key={it.resource} className="rk-qrow" data-resource={it.resource} style={{ display: 'grid', gridTemplateColumns: 'minmax(160px, 1fr) minmax(80px, 1.3fr) minmax(130px, auto)', alignItems: 'center', gap: 12 }}>
+          <div key={it.resource} className="rk-qrow" data-resource={it.resource} style={{ display: 'grid', gridTemplateColumns: 'minmax(160px, 1fr) minmax(80px, 1.3fr) 170px', alignItems: 'center', gap: 12 }}>
             <span className="rk-mono" style={{ fontSize: 12 }}>
               {it.resource}
             </span>

@@ -217,8 +217,8 @@ export function runColumns(costs: boolean, names: RunNames): ColumnDef<RunBrief>
     {
       id: 'started',
       label: 'Started',
-      width: 'minmax(140px, auto)',
-      min: 140,
+      width: '170px',
+      min: 170,
       defaultDir: 'desc',
       sortValue: (r) => time(r.started),
       cell: (r) => (
@@ -231,8 +231,8 @@ export function runColumns(costs: boolean, names: RunNames): ColumnDef<RunBrief>
     {
       id: 'ended',
       label: 'Ended',
-      width: 'minmax(140px, auto)',
-      min: 140,
+      width: '170px',
+      min: 170,
       defaultDir: 'desc',
       sortValue: (r) => time(r.ended),
       cell: (r) => (
@@ -327,8 +327,8 @@ export function runColumns(costs: boolean, names: RunNames): ColumnDef<RunBrief>
     {
       id: 'status',
       label: 'Status',
-      width: 'minmax(110px, auto)',
-      min: 100,
+      width: 'minmax(190px, 1fr)',
+      min: 190,
       sortValue: (r) => runStatus(r)[0],
       cell: (r) => <StatusPill run={r} testId="run-status-cell" />,
       export: (r) => [{ head: 'Status', cell: runStatus(r)[0] }],
@@ -336,8 +336,8 @@ export function runColumns(costs: boolean, names: RunNames): ColumnDef<RunBrief>
     {
       id: 'health',
       label: 'Health',
-      width: 'minmax(90px, auto)',
-      min: 90,
+      width: '110px',
+      min: 110,
       // By how bad, not as text (web-components-cut-2).
       sortValue: (r) => (r.health ? HEALTH_RANK[r.health] : null),
       cell: (r) => <HealthPill run={r} />,
@@ -361,8 +361,8 @@ export function runColumns(costs: boolean, names: RunNames): ColumnDef<RunBrief>
     cols.push({
       id: 'cost',
       label: 'Cost',
-      width: 'minmax(70px, auto)',
-      min: 70,
+      width: '80px',
+      min: 80,
       right: true,
       defaultDir: 'desc',
       sortValue: (r) => r.costUSD,

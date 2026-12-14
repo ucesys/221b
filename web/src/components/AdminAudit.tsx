@@ -101,8 +101,8 @@ export const AUDIT_COLUMNS: ColumnDef<AuditRow>[] = [
   {
     id: 'when',
     label: 'When',
-    width: 'minmax(170px, auto)',
-    min: 170,
+    width: '180px',
+    min: 180,
     defaultDir: 'desc',
     sortValue: (r) => r.e.time,
     cell: (r) => <Line text={fmtTs(r.e.time, { seconds: true })} />,
@@ -180,7 +180,7 @@ export const AUDIT_COLUMNS: ColumnDef<AuditRow>[] = [
   {
     id: 'from',
     label: 'From',
-    width: 'minmax(110px, auto)',
+    width: 'minmax(110px, 1fr)',
     min: 110,
     hiddenByDefault: true,
     sortValue: (r) => r.e.from ?? '',
