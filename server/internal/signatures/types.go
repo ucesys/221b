@@ -120,7 +120,9 @@ type Version struct {
 	AppliesKind      string // StatefulSet
 	AppliesNamespace string // a namespace
 	AppliesSelector  string // app.kubernetes.io/component=executor
-	// Detector is one of firetest's Detector constants.
+	// Detector is one of firetest's Detector constants: one of M2's three,
+	// or a profile test (firetest.ProfileTestDetectors, whose Metric is the
+	// metric it reads; decision 33 of the M3 contract).
 	Detector string
 	// Metric is the metric it watches (metric_name); "" for
 	// target-not-scraped.
@@ -130,6 +132,12 @@ type Version struct {
 	Condition string
 	// Fires says when it fires, as the form says it ("at once").
 	Fires string
+	// FiresAfter is how long its condition must have held before it
+	// fires (fires_after_seconds; the form's "fires: after <d>", 1 minute
+	// to 1 hour; decision 32 of the M3 contract): zero is at once, on the
+	// fast lane; otherwise it runs on the steady lane (firetest.Spec's
+	// HeldFor).
+	FiresAfter time.Duration
 	// DuringChange is one of the During constants.
 	DuringChange string
 	// Hold is how long a warning stays with no news (hold_seconds): the

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -141,14 +142,30 @@ func pods(v []vectorSample) []string {
 const firing = `increase(fabric_connection_drops_total[2m]) > 0 or (fabric_connection_drops_total > 0 unless fabric_connection_drops_total offset 2m)`
 
 func TestEveryScenarioLoads(t *testing.T) {
+	// Every file of the folder is a scenario, so that each part of a
+	// milestone can add its own without editing a list here.
 	names := ScenarioNames()
-	want := []string{"counter-first-appears", "fabric-drop", "fabric-drop-history", "fabric-drop-quiet", "fabric-drop-rollout", "flat-top", "leak-after-rollout", "switch-failure", "target-gone", "three-day-store", "two-hour-store", "young-store"}
-	if !slices.Equal(names, want) {
-		t.Fatalf("scenarios %v, want %v", names, want)
+	files, err := filepath.Glob(filepath.Join("scenarios", "*.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	for _, f := range files {
+		want = append(want, strings.TrimSuffix(filepath.Base(f), ".txt"))
+	}
+	sort.Strings(want)
+	if len(want) == 0 || !slices.Equal(names, want) {
+		t.Fatalf("scenarios %v, want the files of scenarios/: %v", names, want)
 	}
 	// The two that say when the store started change the store, not its
 	// series: -prometheus-scenarios all leaves them out.
-	if series := SeriesScenarios(); !slices.Equal(series, want[:len(want)-2]) {
+	var seriesWant []string
+	for _, n := range want {
+		if n != "two-hour-store" && n != "young-store" {
+			seriesWant = append(seriesWant, n)
+		}
+	}
+	if series := SeriesScenarios(); !slices.Equal(series, seriesWant) {
 		t.Fatalf("the scenarios of series %v", series)
 	}
 	for _, n := range []string{"two-hour-store", "young-store"} {

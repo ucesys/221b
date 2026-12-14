@@ -14,6 +14,7 @@ import {
   listParam,
   observabilityHref,
   OBSERVABILITY_TABS,
+  timelineHref,
   parseHash,
   setRouteForTests,
   TABS,
@@ -302,6 +303,28 @@ describe('the Observability area (MX-33, MX-34)', () => {
       expect(observabilityHref('activity', ['sessions'])).toBe('#/c/dev/observability/activity/sessions')
       expect(alertsHref()).toBe('#/c/dev/observability/alerts?cluster=dev')
       expect(observabilityHref('activity', ['audit'], {}, 'local')).toBe('#/observability/activity/audit')
+    } finally {
+      setRouteForTests('')
+    }
+  })
+
+  it('writes a link to the Timeline: a cluster or an object over a window, or an anomaly (MX-16)', () => {
+    expect(timelineHref({ cluster: 'dev' })).toBe('#/observability/timeline?cluster=dev')
+    const from = Date.UTC(2026, 11, 13, 9, 10, 0, 250)
+    expect(timelineHref({ cluster: 'dev', object: { kind: 'StatefulSet', namespace: 'analytics', name: 'engine-executor' }, from, to: '2026-12-13T18:10:00.500Z' })).toBe(
+      '#/observability/timeline?cluster=dev&object=StatefulSet%2Fanalytics%2Fengine-executor&from=2026-12-13T09%3A10%3A00Z&to=2026-12-13T18%3A10%3A00Z',
+    )
+    // An object of no namespace is Kind/name, so that the address reads back without guessing.
+    expect(timelineHref({ cluster: 'prod', object: { kind: 'Node', name: 'w-07' } })).toBe('#/observability/timeline?cluster=prod&object=Node%2Fw-07')
+    // A moment that is none is left out, never written as Invalid Date.
+    expect(timelineHref({ cluster: 'dev', from: 'yesterday', to: '' })).toBe('#/observability/timeline?cluster=dev')
+    // An anomaly's or a trend's row opens its own window: nothing else is written.
+    expect(timelineHref({ cluster: 'dev', anomaly: '0193b7c2-0000-7000-8000-000000000001', from })).toBe('#/observability/timeline/0193b7c2-0000-7000-8000-000000000001')
+    expect(parseHash(timelineHref({ cluster: 'dev', anomaly: 'a1' }))).toMatchObject({ view: 'observability', path: ['timeline', 'a1'] })
+    setRouteForTests('#/c/dev/pods')
+    try {
+      expect(timelineHref({ cluster: 'dev', anomaly: 'a1' })).toBe('#/c/dev/observability/timeline/a1')
+      expect(parseHash(timelineHref({ cluster: 'dev', object: { kind: 'Node', name: 'w-07' } })).params.get('object')).toBe('Node/w-07')
     } finally {
       setRouteForTests('')
     }

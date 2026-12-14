@@ -5,16 +5,51 @@
 // page (Needs attention, All, recorded during a change, the type, the
 // namespace and the search) are applied here, so that each is instant.
 // In M2 Lestrade raises early warnings only; metric anomalies and trends
-// are M3's.
+// are M3's: the contract commit of M3 gives their types, and their part
+// what lists them.
 
 import { call } from '../api/call'
 import { fmtClock, fmtMinutes, minutesSince } from './format'
 
-/** What a row is: an early warning that was raised, or a firing recorded during a planned change, which raises nothing. */
-export type AnomalyType = 'early-warning' | 'recorded-during-change'
+/** What a row is: an early warning that was raised, a firing recorded during a planned change, which raises nothing, a metric anomaly or a trend (M3). */
+export type AnomalyType = 'early-warning' | 'recorded-during-change' | 'anomaly' | 'trend'
 
 /** Where a warning stands: waiting for its outcome (active), ended by the outcome, its hold time or an acknowledgment, or recorded during a change. */
 export type AnomalyState = 'waiting' | 'outcome' | 'held' | 'acknowledged' | 'recorded'
+
+/** Where an anomaly or a trend stands (M3): found and not confirmed (listed only behind Show unconfirmed), confirmed and active, waiting for the judge's verdict on its metric, or ended: back within its profile, acknowledged, or a trend that reached its limit. */
+export type ObservationState = 'unconfirmed' | 'confirmed' | 'verdict-pending' | 'returned' | 'acknowledged' | 'arrived'
+
+/** The test that found an anomaly or a trend: the row's Shape glyph. */
+export type FindingKind = 'constant-break' | 'rate-above-history' | 'seasonal-departure' | 'level-shift' | 'rising-floor' | 'not-coming-back' | 'flat-top' | 'trend-to-limit'
+
+/** What confirmed an anomaly: it lasted, or a second sign on the object, its workload or its node. */
+export type ConfirmedBy = 'lasted' | 'second-metric' | 'early-warning' | 'alert' | 'event' | 'verdict'
+
+/** The judge's verdict on a metric name (MX-26). */
+export type VerdictState = 'waiting' | 'asked' | 'credible' | 'not-credible' | 'failed' | 'no-ai'
+
+/** What an anomaly or a trend found: its figures and its basis, never a sample. */
+export interface AnomalyFinding {
+  kind: FindingKind
+  onset: string
+  detail: string
+  basis: string
+  /** The level now, and the usual level. */
+  value: number
+  baseline: number
+  /** A trend's slope per hour, with its 90% range. */
+  slope?: { perHour: number; low: number; high: number }
+  limit?: { value: number; text: string }
+  /** When a trend reaches its limit, earliest to latest. */
+  arrives?: { from: string; to: string }
+  peers?: { of: number; showing: number; words: string }
+  /** The planned change it coincides with, named. */
+  coincidesWith?: string
+  /** The profile it left. */
+  profile?: string
+  window: { from: string; to: string }
+}
 
 /** A firing's result, once its outcome was seen or its time to it passed. */
 export type FiringResult = '' | 'followed' | 'prevented' | 'not-followed' | 'during-change'
@@ -58,6 +93,17 @@ export interface Anomaly {
   /** The channels told; none: told to nobody. */
   told: { channel: string; name?: string; at: string; error?: string }[]
   case?: { id: string; number: number }
+  // --- An anomaly's or a trend's row (M3): earlyWarningId is empty for these. ---
+  /** Its alert_history_id: its row opens the Timeline on it (timelineHref). */
+  anomalyId?: string
+  /** The finding's kind, for the row's glyph. */
+  shape?: FindingKind
+  confirmed?: boolean
+  confirmedBy?: ConfirmedBy
+  verdict?: { state: VerdictState; reason?: string }
+  finding?: AnomalyFinding
+  /** The Alert diagnosis it started, and its run (run-12). */
+  diagnosis?: { state: string; runKey?: string }
 }
 
 /** The answer of the anomalies' API. */
