@@ -21,7 +21,9 @@ import (
 // script is loaded, for its whole span, so that a query and a range of
 // ALERTS answer for any moment of the scenario, as Observability › Alerts
 // asks As of a past moment; like every sample, each is visible only once
-// the clock reaches it.
+// the clock reaches it. Beside it, as Prometheus keeps it, a series
+// ALERTS_FOR_STATE for each alert, without alertstate, whose value is when
+// the alert became active (Unix seconds), at every evaluation while it is.
 //
 // A script's rules read its own series only, here and in /api/v1/alerts
 // and /api/v1/rules alike, so that two scenarios whose selectors overlap
@@ -29,8 +31,11 @@ import (
 // fire each other's rules, and what the API says is firing is what ALERTS
 // holds.
 
-// alertsName is the metric of the alerts' series.
-const alertsName = "ALERTS"
+// The metrics of the alerts' series.
+const (
+	alertsName      = "ALERTS"
+	alertsSinceName = "ALERTS_FOR_STATE"
+)
 
 // ownStore reads the series of one owner, unclamped by the clock: what a
 // script's rules are evaluated over when it is loaded.
@@ -122,6 +127,8 @@ func (p *Prometheus) alertSeries(sc *script, own []*series) ([]*series, error) {
 				b.Set(k, v)
 			}
 			b.Set("alertname", r.name)
+			b.Set(labels.MetricName, alertsSinceName)
+			since := b.Labels()
 			b.Set(labels.MetricName, alertsName)
 			present := make([]bool, len(evals))
 			for _, f := range s.Floats {
@@ -148,10 +155,14 @@ func (p *Prometheus) alertSeries(sc *script, own []*series) ([]*series, error) {
 				if prev != "" && prev != state {
 					put(prevSet, t, math.Float64frombits(value.StaleNaN))
 				}
+				if prev != "" && state == "" {
+					put(since, t, math.Float64frombits(value.StaleNaN))
+				}
 				if state != "" {
 					b.Set("alertstate", state)
 					prevSet = b.Labels()
 					put(prevSet, t, 1)
+					put(since, t, float64(activeAt/1000))
 				}
 				prev = state
 			}

@@ -60,6 +60,16 @@ func TestAlertsSeriesOfARule(t *testing.T) {
 	if _, ok := v[0].Metric["summary"]; ok {
 		t.Error("an annotation is a label")
 	}
+	// ALERTS_FOR_STATE says since when, while it is active.
+	for _, at := range []time.Time{oom2, oom2.Add(3 * time.Minute)} {
+		v := query(t, srv.URL, `ALERTS_FOR_STATE{alertname="ExecutorRestarting"}`, at)
+		if len(v) != 1 || v[0].float(t) != float64(oom2.Unix()) || v[0].Metric["alertstate"] != "" || v[0].Metric["pod"] != "engine-executor-2" {
+			t.Errorf("ALERTS_FOR_STATE at %s: %+v", at.Sub(oom2), v)
+		}
+	}
+	if v := query(t, srv.URL, `ALERTS_FOR_STATE`, oom2.Add(6*time.Minute)); len(v) != 0 {
+		t.Errorf("ALERTS_FOR_STATE after it ended: %+v", v)
+	}
 	// A range of ALERTS answers over the day: firing from two minutes after
 	// a restart to four (Prometheus 3's ranges leave their start out).
 	r := get(t, srv.URL, "/api/v1/query_range", url.Values{"query": {`ALERTS{alertstate="firing"}`},
