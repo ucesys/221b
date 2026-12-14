@@ -971,3 +971,34 @@ func TestATrendsWords(t *testing.T) {
 		t.Fatal("a trend at its limit has not arrived")
 	}
 }
+
+// The backtest's hook replays a profile test at every step over the
+// window, on each object the metric has, with the history replayed as its
+// profile: the store is asked once a window, not once a step (decision 33).
+func TestTheReplayOfAProfileTest(t *testing.T) {
+	clock := &simClock{t: t0.Add(4 * time.Hour)}
+	q := simQuerier(t, clock, map[string]time.Time{"leak-after-rollout": t0})
+	ft := &fakeTests{}
+	ft.set(stats.FindingRisingFloor, func(in stats.Input) *stats.Finding {
+		if in.Profile == nil || len(in.Floors) == 0 || !in.Now.After(t0.Add(2*time.Hour)) {
+			return nil
+		}
+		return &stats.Finding{Value: in.Floors[len(in.Floors)-1].V}
+	})
+	replay := ReplayProfileTests(ft.tests(), stats.Classify)
+	spec := firetest.Spec{Check: "engine.memory-leak", Detector: firetest.DetectorRisingFloor, Metric: "container_memory_working_set_bytes", AppliesKind: "Deployment"}
+	hits, err := replay(context.Background(), q, spec, t0, t0.Add(4*time.Hour), SteadyEvery, 30*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// From 2 h after the zero, every 5 minutes to 4 h: 24 evaluations that fired.
+	if len(hits) != 24 || !hits[0].At.Equal(t0.Add(2*time.Hour+5*time.Minute)) || hits[0].Object.Name != "query-engine" || hits[0].Object.Kind != "Deployment" {
+		t.Fatalf("hits: %d %+v", len(hits), hits[:min(len(hits), 2)])
+	}
+	if ft.calls != 49 {
+		t.Fatalf("evaluations: %d, want one a step", ft.calls)
+	}
+	if _, err := ReplayProfileTests(nil, nil)(context.Background(), q, spec, t0, t0.Add(time.Hour), SteadyEvery, 30*time.Second); err == nil {
+		t.Fatal("a replay with no test wired")
+	}
+}
