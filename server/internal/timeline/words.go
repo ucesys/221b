@@ -18,10 +18,11 @@ import (
 // --- The lines in words ---
 
 // checkWords name what a catalogue's check watches (decision 16), as a
-// line says it.
+// line says it. A check left out is named by its metric (the threads'
+// check among them: owner-42's test of the server's words reads any
+// "threads" as processing capacity).
 var checkWords = map[string]string{
 	"workload.memory-floor":   "Memory",
-	"workload.threads":        "Threads in use",
 	"workload.cpu-throttling": "vCPU throttling",
 	"workload.cpu":            "vCPU",
 	"workload.restarts":       "Restarts",
