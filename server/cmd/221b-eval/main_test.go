@@ -168,9 +168,7 @@ func TestEachMetricsCaseAsksAboutAnObjectTheClusterHas(t *testing.T) {
 	}
 	for _, k := range metricCases() {
 		if !slices.Contains(promsim.ScenarioNames(), k.Scenario) {
-			// join: D provides leak-day (sim/promsim/scenarios/leak-day.txt); at the
-			// join this skips nothing.
-			t.Logf("%s asks about the scenario %s, which this tree does not have yet", k.ID, k.Scenario)
+			t.Errorf("%s asks about the scenario %s, which the simulated Prometheus does not have", k.ID, k.Scenario)
 			continue
 		}
 		if !strings.Contains(k.Object, "/") {

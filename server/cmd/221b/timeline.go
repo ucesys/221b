@@ -45,10 +45,15 @@ func (w *wiring) wireTimeline(ctx context.Context) {
 		Reach:       w.timelineReach,
 		Now:         time.Now,
 		Logger:      w.log.With("component", "timeline"),
-		// join: B provides this (its anomaly and trend store, lestrade.PG as AnomalyStore).
-		Anomalies: nil,
-		// join: B provides this (profiles.PG as profiles.Reader).
-		Profiles: nil,
+	}
+	// Part B's store of anomalies and trends, and its profiles.
+	if lw := w.lestrade; lw != nil {
+		if lw.store != nil {
+			o.Anomalies = lw.store
+		}
+		if lw.profiles != nil {
+			o.Profiles = lw.profiles
+		}
 	}
 	// Part E's: the cases open on the objects.
 	if w.caseSvc != nil {
@@ -74,8 +79,10 @@ func (w *wiring) timelineAPI() *api.TimelineOptions {
 	}
 	out := &api.TimelineOptions{
 		Builder: w.timelineW.timeline,
-		// join: B provides this (the anomaly and trend store, for ?anomaly=).
-		Anomalies: nil,
+	}
+	// Part B's store, for ?anomaly=.
+	if w.lestrade != nil && w.lestrade.store != nil {
+		out.Anomalies = w.lestrade.store
 	}
 	// Part E's: a case keeps the chart Add to case sends it.
 	if w.caseSvc != nil {

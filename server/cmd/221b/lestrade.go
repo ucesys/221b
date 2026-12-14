@@ -12,6 +12,7 @@ import (
 	"github.com/ucesys/221b/server/internal/kube"
 	"github.com/ucesys/221b/server/internal/lestrade"
 	"github.com/ucesys/221b/server/internal/metrics"
+	"github.com/ucesys/221b/server/internal/planned"
 	"github.com/ucesys/221b/server/internal/platform"
 	"github.com/ucesys/221b/server/internal/profiles"
 	"github.com/ucesys/221b/server/internal/signatures"
@@ -96,7 +97,7 @@ func (w *wiring) wireLestrade(ctx context.Context) {
 		Tests:     lestradeTests(), // part A's statistics
 		Classify:  lestradeClassify(),
 		Cycle:     lestradeCycle(),
-		Changes:   nil,             // join: D provides this (firetest's past changes, firetest/pastchanges.go)
+		Changes:   lestradeChanges, // part D's past changes, as spans
 		Reach:     w.lestradeReach, // part R's reach of the store
 	}
 	// Part E's: the cases of anomalies and trends and the case's snapshot
@@ -150,6 +151,28 @@ func (w *wiring) profilesAPI() profiles.Reader {
 		return nil
 	}
 	return w.lestrade.profiles
+}
+
+// lestradeChanges are the planned changes kube-state-metrics' history
+// shows on a cluster's objects between from and to (part D's
+// firetest.PastChanges), as the spans the profiles and the tests leave
+// out: one still under way at to has no end (To zero), one that ended
+// runs on for planned.Settle after it.
+func lestradeChanges(ctx context.Context, q firetest.Querier, _ string, from, to time.Time) ([]profiles.ObjectSpan, error) {
+	step := firetest.DefaultScrape
+	pcs, err := firetest.PastChanges(ctx, q, from, to, step)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]profiles.ObjectSpan, 0, len(pcs))
+	for _, c := range pcs {
+		sp := stats.Span{From: c.From, Reason: stats.SpanChange}
+		if to.Sub(c.To) > step {
+			sp.To = c.To.Add(planned.Settle)
+		}
+		out = append(out, profiles.ObjectSpan{Object: firetest.Object{Kind: c.Kind, Namespace: c.Namespace, Name: c.Name}, Span: sp})
+	}
+	return out, nil
 }
 
 // The statistics (part A): its tests by finding kind, the classification
