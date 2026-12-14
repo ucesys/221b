@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/ucesys/221b/server/internal/cards"
-	"github.com/ucesys/221b/server/internal/earlywarnings"
 	"github.com/ucesys/221b/server/internal/db"
+	"github.com/ucesys/221b/server/internal/earlywarnings"
 	"github.com/ucesys/221b/server/internal/firetest"
 	"github.com/ucesys/221b/server/internal/metrics"
 	"github.com/ucesys/221b/server/internal/profiles"

@@ -215,8 +215,7 @@ test('each cluster’s row shows the series watched and its last nightly pass, a
     const n = (x: number) => x.toLocaleString('en-US')
     const pass = w.lastPass!
     // The series watched: its profiles, against the cap, or the series past it.
-    if (pass.state === 'done' || pass.state === 'partial')
-      await expect(row.getByTestId('early-warnings-series')).toHaveText(w.capped > 0 ? `${n(w.profiles)} of ${n(w.profiles + w.capped)}` : `${n(w.profiles)} of ${n(v.seriesCap)} at most`)
+    if (pass.state === 'done' || pass.state === 'partial') await expect(row.getByTestId('early-warnings-series')).toHaveText(w.capped > 0 ? `${n(w.profiles)} of ${n(w.profiles + w.capped)}` : `${n(w.profiles)} of ${n(v.seriesCap)} at most`)
     else await expect(row.getByTestId('early-warnings-series')).toHaveText('—')
     // The last pass: when it ended and how it went, with why where it went wrong.
     await expect(row.getByTestId('early-warnings-pass')).toContainText({ done: 'Profiled', partial: 'Profiled in part', failed: 'Failed', running: 'Running since' }[pass.state])

@@ -139,9 +139,9 @@ func (w *Watch) constantBreaks(ctx context.Context, c Cluster, watched []signatu
 			}
 			f := stats.Finding{Kind: stats.FindingConstantBreak, Check: profiles.CheckConstantBreak, Object: obj, Metric: cm.name, Query: prof.Query,
 				Window: stats.Span{From: now.Add(-firetest.Window(scrape)), To: now}, Onset: now,
-				Detail:   fmt.Sprintf("%s went from %s to %s", cm.name, value(base), value(base+h.Value)),
-				Basis:    fmt.Sprintf("constant at %s over %s of history (the nightly pass's profile)", value(base), span(prof.HistoryEnd.Sub(prof.HistoryStart))),
-				Value:    base + h.Value, Baseline: base, Profile: prof.Kind}
+				Detail: fmt.Sprintf("%s went from %s to %s", cm.name, value(base), value(base+h.Value)),
+				Basis:  fmt.Sprintf("constant at %s over %s of history (the nightly pass's profile)", value(base), span(prof.HistoryEnd.Sub(prof.HistoryStart))),
+				Value:  base + h.Value, Baseline: base, Profile: prof.Kind}
 			x := found{obj: obj, f: f, profile: &prof, subj: &subject{title: cm.name, metric: cm.name}}
 			a := o.openOf(AlertKindAnomaly, profiles.CheckConstantBreak, obj)
 			created := false

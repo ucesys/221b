@@ -57,12 +57,12 @@ type earlyWarningsView struct {
 	// SignaturesError says why the signatures could not be read.
 	SignaturesError string `json:"signaturesError,omitempty"`
 	// Clusters are every cluster, by name, with its watched namespaces.
-	Clusters      []watchedCluster `json:"clusters"`
+	Clusters []watchedCluster `json:"clusters"`
 	// SeriesCap is the most profiles a cluster keeps (decision 13 of
 	// Phase 14 M3, profiles.Cap): the catalogue's, the signatures'
 	// metrics', then the watched namespaces' constant series.
-	SeriesCap     int              `json:"seriesCap"`
-	MaxNamespaces int              `json:"maxNamespaces"`
+	SeriesCap     int `json:"seriesCap"`
+	MaxNamespaces int `json:"maxNamespaces"`
 }
 
 type lestradeLine struct {

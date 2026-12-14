@@ -245,8 +245,8 @@ export function AdminEarlyWarnings({ onToast }: { onToast?: (msg: string) => voi
         <h3 style={h3}>Namespaces whose constant metrics are watched</h3>
         <p className="rk-fhint" style={{ margin: 0 }}>
           Lestrade always watches every metric a live signature names. Here you add, for each cluster, the namespaces in which it also watches every <strong>constant</strong> metric: one that keeps the same value, usually 0, such as a
-          counter of dropped connections. Which metrics are constant is found by the nightly pass, from their recent history. Each cluster keeps at most {view.seriesCap.toLocaleString('en-US')} profiles: the catalogue’s of
-          its nodes, claims and workloads first, then the metrics signatures name, then these namespaces’ constant series.
+          counter of dropped connections. Which metrics are constant is found by the nightly pass, from their recent history. Each cluster keeps at most {view.seriesCap.toLocaleString('en-US')} profiles: the catalogue’s of its nodes, claims
+          and workloads first, then the metrics signatures name, then these namespaces’ constant series.
         </p>
         <div style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse' }} aria-label="Namespaces watched, by cluster">
@@ -409,13 +409,14 @@ function WatchedRow({ c, list, max, cap, busy, onChange }: { c: WatchedCluster; 
 /** How many series Lestrade watches on a cluster: its profiles, against the cap (Phase 14 M3, MX-36). */
 function SeriesWatched({ c, cap }: { c: WatchedCluster; cap: number }) {
   const w = c.watched
-  if (c.source !== 'set' || !w || !w.lastPass) return <span style={{ color: 'var(--fg3)' }}>—</span>
-  if (w.error)
+  if (c.source === 'set' && w?.error)
     return (
       <span className="rk-t" data-tone="err" style={{ fontSize: 12 }}>
         {w.error}
       </span>
     )
+  // Until a pass has profiled the cluster, it watches nothing of its own.
+  if (c.source !== 'set' || !w?.lastPass || (w.lastPass.state !== 'done' && w.lastPass.state !== 'partial')) return <span style={{ color: 'var(--fg3)' }}>—</span>
   const n = (v: number) => v.toLocaleString('en-US')
   return w.capped > 0 ? <>{`${n(w.profiles)} of ${n(w.profiles + w.capped)}`}</> : <>{`${n(w.profiles)} of ${n(cap)} at most`}</>
 }
@@ -449,8 +450,7 @@ function LastPass({ c }: { c: WatchedCluster }) {
 function WatchState({ c, list }: { c: WatchedCluster; list: string[] }) {
   const w = c.watched
   const profiled = c.source === 'set' && !!w?.lastPass && (w.lastPass.state === 'done' || w.lastPass.state === 'partial')
-  const [text, tone] =
-    c.source !== 'set' ? ['Not watched', undefined] : !profiled ? [list.length === 0 ? 'Signatures only' : 'Chosen', undefined] : w!.capped > 0 ? ['At the cap', 'warn'] : ['Watched', 'ok']
+  const [text, tone] = c.source !== 'set' ? ['Not watched', undefined] : !profiled ? [list.length === 0 ? 'Signatures only' : 'Chosen', undefined] : w!.capped > 0 ? ['At the cap', 'warn'] : ['Watched', 'ok']
   return (
     <>
       <span className="rk-pill" data-tone={tone} style={{ fontSize: 11.5 }} data-testid="early-warnings-state">

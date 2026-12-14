@@ -558,7 +558,7 @@ func (w *Watch) tellAndDiagnose(ctx context.Context, a *Anomaly, title string, c
 		msg := cards.EarlyWarningMessage{Cluster: a.Cluster, ClusterName: w.clusterName(a.Cluster), Check: a.Check, Title: title, Severity: "error",
 			Sentence: a.Sentence, Basis: a.Finding.Basis, Checks: slices.Clone(checks),
 			Objects: []cards.EarlyWarningObject{{Kind: a.Object.Kind, Namespace: a.Object.Namespace, Name: a.Object.Name, Node: a.Object.Node}},
-			Change: a.Finding.CoincidesWith, Began: a.Began, Path: TimelinePath(a.ID)}
+			Change:  a.Finding.CoincidesWith, Began: a.Began, Path: TimelinePath(a.ID)}
 		list := w.o.Notifier.EarlyWarning(ctx, msg, nil)
 		if len(list) > 0 {
 			if err := w.o.Anomalies.AddAnomalyDeliveries(ctx, a.ID, list); err != nil {

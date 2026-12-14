@@ -88,7 +88,7 @@ type subject struct {
 	// metric is the metric's name, query the series over every object
 	// at once, by what they are labelled by (a profiles.By constant).
 	metric, query, by string
-	counter          bool
+	counter           bool
 	// tests are the tests to run; testsFor, when set, narrows them for an
 	// object by its profile.
 	tests    []string

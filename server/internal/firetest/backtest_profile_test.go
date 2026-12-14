@@ -79,11 +79,11 @@ func TestAProfileTestsReplayIsTooLittleOrMadeOfRuns(t *testing.T) {
 	a := Object{Kind: "Pod", Namespace: "analytics", Name: "executor-1"}
 	b := Object{Kind: "Pod", Namespace: "analytics", Name: "executor-2"}
 	hits := []Hit{
-		{Object: a, At: start},                       // under way at the start: left out
-		{Object: a, At: start.Add(step)},             // its run
-		{Object: b, At: start.Add(2 * step)},         // a firing
-		{Object: b, At: start.Add(3 * step)},         // its run
-		{Object: b, At: start.Add(5 * step)},         // after a gap: another
+		{Object: a, At: start},                                    // under way at the start: left out
+		{Object: a, At: start.Add(step)},                          // its run
+		{Object: b, At: start.Add(2 * step)},                      // a firing
+		{Object: b, At: start.Add(3 * step)},                      // its run
+		{Object: b, At: start.Add(5 * step)},                      // after a gap: another
 		{Object: a, At: start.Add(23*time.Hour + 50*time.Minute)}, // within runs past the end
 	}
 	got := firstOfRuns(hits, step, start, start.Add(24*time.Hour), 20*time.Minute)

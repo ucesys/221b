@@ -253,7 +253,11 @@ func newM3(t *testing.T, at time.Time, scenarios map[string]time.Time, mod func(
 		Tests: m.tests.tests(), ObservationCases: m.cases, Evidence: m.evidence, Verdicts: m.verdicts, History: m.history, Notifier: m.notifier,
 		Planned: m.planned, Exceptions: func(context.Context) ([]lessons.Exception, error) { return m.exc, nil },
 		Diagnose: func(ev jobs.Event) int { m.mu.Lock(); defer m.mu.Unlock(); m.diag = append(m.diag, ev); return 1 },
-		LanesOn:  func(_ context.Context, kind, _ string) []string { m.mu.Lock(); defer m.mu.Unlock(); return slices.Clone(m.lanes) },
+		LanesOn: func(_ context.Context, kind, _ string) []string {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			return slices.Clone(m.lanes)
+		},
 		Clusters: func() []Cluster { return []Cluster{{ID: "c1", Name: "lakehouse-prod"}} },
 		Querier: func(context.Context, string) (firetest.Querier, time.Duration, error) {
 			m.mu.Lock()

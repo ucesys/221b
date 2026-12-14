@@ -97,7 +97,9 @@ func everyTwentyMinutes([]metrics.Point, time.Duration) (time.Duration, bool) {
 
 func passer(s Store, c *clock, q firetest.Querier, cl *classified, o PassOptions) *Passer {
 	o.Store, o.Classify, o.Cycle, o.Now = s, cl.classify, everyTwentyMinutes, c.now
-	o.Querier = func(context.Context, string) (firetest.Querier, time.Duration, error) { return q, 30 * time.Second, nil }
+	o.Querier = func(context.Context, string) (firetest.Querier, time.Duration, error) {
+		return q, 30 * time.Second, nil
+	}
 	return NewPasser(o)
 }
 

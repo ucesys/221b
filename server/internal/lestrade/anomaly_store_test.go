@@ -37,7 +37,7 @@ func engine() firetest.Object {
 
 func floorFinding(at time.Time) stats.Finding {
 	return stats.Finding{Kind: stats.FindingRisingFloor, Check: "workload.memory-floor", Object: engine(), Metric: "container_memory_working_set_bytes",
-		Query: `sum by (namespace, pod) (container_memory_working_set_bytes{namespace="analytics",pod=~"engine-executor-[0-9]+"})`,
+		Query:  `sum by (namespace, pod) (container_memory_working_set_bytes{namespace="analytics",pod=~"engine-executor-[0-9]+"})`,
 		Window: stats.Span{From: at.Add(-6 * time.Hour), To: at}, Onset: at.Add(-4 * time.Hour), Detail: "memory floor rising 0.6 GiB an hour",
 		Basis: "6 of 6 periods rising", Value: 5e9, Baseline: 2e9, Slope: &stats.Slope{PerHour: 6e8, Low: 5e8, High: 7e8},
 		Limit: &stats.Limit{Value: 8.6e9, Text: "the memory limit"}, Arrives: &stats.Span{From: at.Add(5 * time.Hour), To: at.Add(7 * time.Hour)},
