@@ -365,8 +365,19 @@ func rateWindow(m Metrics, step time.Duration) time.Duration {
 	return max(4*scrape, step)
 }
 
+// isCounter says whether a metric is a counter, read as a rate: its type
+// as the store's metadata gives it, else by its name. On a real
+// kube-prometheus-stack 600 of 842 counters were named so and 34 gauges
+// were, so the name alone would read a quarter of the counters as gauges.
+func isCounter(ctx context.Context, m Metrics, name string) bool {
+	if md, err := m.Client.Metadata(ctx, m.Scoper, name); err == nil && len(md) > 0 && md[0].Type != "" && md[0].Type != "unknown" {
+		return md[0].Type == "counter"
+	}
+	return counterName(name)
+}
+
 // counterName says whether a metric is a counter by its name, as the
-// exporters name theirs: it is read as a rate.
+// exporters name theirs.
 func counterName(name string) bool {
 	for _, s := range []string{"_total", "_count", "_sum"} {
 		if strings.HasSuffix(name, s) {
@@ -952,7 +963,7 @@ func (tb *Toolbox) profileNow(ctx context.Context, m Metrics, o *Observe, obj fi
 	if t, ok := reachFrom(m); ok && t.After(from) {
 		from = t
 	}
-	counter := counterName(metric)
+	counter := isCounter(ctx, m, metric)
 	parts := make([]string, len(sels))
 	for i, s := range sels {
 		parts[i] = "avg_over_time(" + metric + "{" + s + "}[" + durationText(profileStep) + "])"
@@ -1054,7 +1065,7 @@ func (tb *Toolbox) findChanges(ctx context.Context, in map[string]any) sherlock.
 	best := map[string]changeView{}
 	for _, n := range names {
 		rate := time.Duration(0)
-		if counterName(n) {
+		if isCounter(ctx, m, n) {
 			rate = rateWindow(m, step)
 		}
 		q := seriesQuery(n, sels, rate)
@@ -1169,7 +1180,7 @@ func (tb *Toolbox) comparePeers(ctx context.Context, in map[string]any) sherlock
 	// A counter is compared by how much each sibling counted in the
 	// window, read from its raw values: the median of a rate misses a
 	// burst, such as one drop on fourteen executors of forty.
-	counter := counterName(metric)
+	counter := isCounter(ctx, m, metric)
 	by, sel := "pod", ""
 	if kind == "Node" {
 		// Node exporter's series carry the node's address, the kubelet's
@@ -1290,7 +1301,7 @@ func (tb *Toolbox) correlateMetrics(ctx context.Context, in map[string]any) sher
 	sels := tb.selectors(ctx, obj)
 	rangeOf := func(n string, agg bool) ([]metrics.Series, error) {
 		rate := time.Duration(0)
-		if counterName(n) {
+		if isCounter(ctx, m, n) {
 			rate = rateWindow(m, step)
 		}
 		q := seriesQuery(n, sels, rate)

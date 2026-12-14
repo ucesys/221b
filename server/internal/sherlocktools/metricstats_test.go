@@ -808,3 +808,27 @@ func TestTheExplainingToolsWithTheStatistics(t *testing.T) {
 	}
 	t.Logf("find_changes: %s", text)
 }
+
+// metadataOnly is a store that knows only its metrics' types.
+type metadataOnly struct {
+	MetricsReader
+	types map[string]string
+}
+
+func (s metadataOnly) Metadata(_ context.Context, _ metrics.Scoper, name string) ([]metrics.Metadata, error) {
+	if t, ok := s.types[name]; ok {
+		return []metrics.Metadata{{Type: t}}, nil
+	}
+	return nil, errors.New("no metadata")
+}
+
+// A counter is known by the store's metadata first, by its name only
+// where the store does not say.
+func TestACounterIsKnownByItsType(t *testing.T) {
+	m := Metrics{Client: metadataOnly{types: map[string]string{"requests_served": "counter", "queue_total": "gauge", "odd_total": "unknown"}}}
+	for name, want := range map[string]bool{"requests_served": true, "queue_total": false, "odd_total": true, "nothing_known_total": true, "nothing_known": false} {
+		if got := isCounter(context.Background(), m, name); got != want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
