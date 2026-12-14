@@ -142,13 +142,23 @@ const firing = `increase(fabric_connection_drops_total[2m]) > 0 or (fabric_conne
 
 func TestEveryScenarioLoads(t *testing.T) {
 	names := ScenarioNames()
-	want := []string{"counter-first-appears", "fabric-drop", "fabric-drop-history", "fabric-drop-quiet", "fabric-drop-rollout", "flat-top", "leak-after-rollout", "switch-failure", "target-gone", "three-day-store"}
+	want := []string{"counter-first-appears", "fabric-drop", "fabric-drop-history", "fabric-drop-quiet", "fabric-drop-rollout", "flat-top", "leak-after-rollout", "switch-failure", "target-gone", "three-day-store", "two-hour-store", "young-store"}
 	if !slices.Equal(names, want) {
 		t.Fatalf("scenarios %v, want %v", names, want)
 	}
+	// The two that say when the store started change the store, not its
+	// series: -prometheus-scenarios all leaves them out.
+	if series := SeriesScenarios(); !slices.Equal(series, want[:len(want)-2]) {
+		t.Fatalf("the scenarios of series %v", series)
+	}
+	for _, n := range []string{"two-hour-store", "young-store"} {
+		if _, _, srv := newProm(t, Options{}, n); srv == nil {
+			t.Fatal(n)
+		}
+	}
 	// All at once, as -prometheus-scenarios all runs them: no two write
 	// the same series.
-	p, _, _ := newProm(t, Options{}, names...)
+	p, _, _ := newProm(t, Options{}, SeriesScenarios()...)
 	seen := map[string]string{}
 	for _, s := range p.series {
 		k := s.lset.String()
@@ -391,6 +401,111 @@ func TestScenarioThreeDayStore(t *testing.T) {
 	}
 }
 
+// startOf reads runtimeinfo's startTime.
+func startOf(t *testing.T, base string) time.Time {
+	t.Helper()
+	var rt map[string]any
+	json.Unmarshal(get(t, base, "/api/v1/status/runtimeinfo", nil).Data, &rt)
+	at, err := time.Parse(time.RFC3339Nano, fmt.Sprint(rt["startTime"]))
+	if err != nil {
+		t.Fatalf("startTime %v: %v", rt["startTime"], err)
+	}
+	return at
+}
+
+// tsdbOf reads status/tsdb's headStats and status/tsdb/blocks' blocks'
+// first moments.
+func tsdbOf(t *testing.T, base string) (numSeries, headMin int64, blocks []int64) {
+	t.Helper()
+	var st struct {
+		Head struct {
+			NumSeries int64 `json:"numSeries"`
+			MinTime   int64 `json:"minTime"`
+			MaxTime   int64 `json:"maxTime"`
+		} `json:"headStats"`
+		ByName []struct {
+			Name  string `json:"name"`
+			Value int64  `json:"value"`
+		} `json:"seriesCountByMetricName"`
+	}
+	if err := json.Unmarshal(get(t, base, "/api/v1/status/tsdb", url.Values{"limit": {"2"}}).Data, &st); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.ByName) > 2 {
+		t.Fatalf("limit 2 listed %d names", len(st.ByName))
+	}
+	var bl struct {
+		Blocks []struct {
+			MinTime int64 `json:"minTime"`
+			MaxTime int64 `json:"maxTime"`
+		} `json:"blocks"`
+	}
+	if err := json.Unmarshal(get(t, base, "/api/v1/status/tsdb/blocks", nil).Data, &bl); err != nil || bl.Blocks == nil {
+		t.Fatalf("blocks %v", err)
+	}
+	for _, b := range bl.Blocks {
+		blocks = append(blocks, b.MinTime)
+	}
+	return st.Head.NumSeries, st.Head.MinTime, blocks
+}
+
+// A store that has just started, for as long as young-store runs: it says
+// it started moments ago, holds its newest scrape alone (one sample a
+// series, so a rate matches nothing and a gauge has its value), has no
+// block, and its head begins at that scrape. Stopped, the store is as it
+// was, its history back.
+func TestScenarioYoungStore(t *testing.T) {
+	p, c, srv := newProm(t, Options{}, "fabric-drop", "young-store")
+	for _, at := range []time.Duration{12 * time.Second, 45 * time.Second, 20 * time.Minute} {
+		c.set(zero.Add(at))
+		scrape := zero.Add(at).Truncate(30 * time.Second)
+		if got := startOf(t, srv.URL); !got.Equal(scrape.Add(-10 * time.Second)) {
+			t.Fatalf("at %s: started %s", at, got)
+		}
+		if got := instant(t, srv.URL, `fabric_connection_drops_total`, c.now()); len(got) != 6 {
+			t.Fatalf("at %s: %d gauges", at, len(got))
+		}
+		if got := instant(t, srv.URL, `rate(fabric_connection_drops_total[5m])`, c.now()); len(got) != 0 {
+			t.Fatalf("at %s: a rate matched %d series", at, len(got))
+		}
+		n, head, blocks := tsdbOf(t, srv.URL)
+		if n == 0 || head != scrape.UnixMilli() || len(blocks) != 0 {
+			t.Fatalf("at %s: head %d from %s, blocks %v", at, n, time.UnixMilli(head).UTC(), blocks)
+		}
+	}
+	if !p.Stop("young-store") {
+		t.Fatal("not running")
+	}
+	if got := startOf(t, srv.URL); !got.Equal(zero) {
+		t.Fatalf("stopped: started %s", got)
+	}
+	if got := instant(t, srv.URL, `rate(fabric_connection_drops_total[5m])`, c.now()); len(got) == 0 {
+		t.Fatal("stopped: no rate")
+	}
+	if _, _, blocks := tsdbOf(t, srv.URL); len(blocks) != 1 || blocks[0] != zero.Add(-2*time.Hour).UnixMilli() {
+		t.Fatalf("stopped: blocks %v", blocks)
+	}
+}
+
+// A store that started two hours before the zero holds nothing older,
+// though it keeps fifteen days and a scenario wrote three: its oldest
+// sample, its oldest block and its start are two hours back.
+func TestScenarioTwoHourStore(t *testing.T) {
+	_, c, srv := newProm(t, Options{}, "fabric-drop-history", "two-hour-store")
+	c.set(zero.Add(time.Minute))
+	if got := startOf(t, srv.URL); !got.Equal(zero.Add(-2 * time.Hour)) {
+		t.Fatalf("started %s", got)
+	}
+	oldest := instant(t, srv.URL, `min(min_over_time(timestamp(fabric_connection_drops_total)[4d:30s]))`, c.now())
+	if len(oldest) != 1 || int64(oldest[0].float(t)) != zero.Add(-2*time.Hour).Unix() {
+		t.Fatalf("the oldest sample %v", oldest)
+	}
+	n, head, blocks := tsdbOf(t, srv.URL)
+	if n == 0 || head != zero.Add(-time.Hour+time.Minute).Truncate(2*time.Hour).UnixMilli() || len(blocks) != 1 || blocks[0] != zero.Add(-2*time.Hour).UnixMilli() {
+		t.Fatalf("head %d from %s, blocks %v", n, time.UnixMilli(head).UTC(), blocks)
+	}
+}
+
 type alertEntry struct {
 	Labels   map[string]string `json:"labels"`
 	State    string            `json:"state"`
@@ -507,6 +622,8 @@ func TestScriptErrors(t *testing.T) {
 	p, _, _ := newProm(t, Options{})
 	for name, src := range map[string]string{
 		"no load":        "history 1h\n",
+		"bad started":    "started soon\n",
+		"started 0":      "started 0s\n",
 		"bad series":     "load 30s\n  m{a=} 1 2\n",
 		"not indented":   "load 30s\nm 1 2\n",
 		"bad duration":   "history soon\nload 30s\n  m 1\n",
