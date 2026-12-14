@@ -404,6 +404,25 @@ func TestTrendToLimit(t *testing.T) {
 	mustNotFire(t, "no limit", TrendToLimit, in, Fine)
 }
 
+// Arrival is read from a trend's line and its slope's range.
+func TestArrival(t *testing.T) {
+	now := t0.Add(2 * time.Hour)
+	r := noise(13)
+	tr := TrendOf(made(t0, 20*time.Minute, 7, func(i int) float64 { return 2*gib + 0.2*gib*float64(i) + r.NormFloat64()*0.02*gib }))
+	a, ok := Arrival(tr, Limit{Value: 8 * gib}, now)
+	// From 3.2 GiB at 0.6 GiB an hour, 8 hours: within the range, which
+	// the slope's range of about ±5% keeps narrow.
+	if eight := now.Add(8 * time.Hour); !ok || a.From.After(eight) || a.To.Before(eight) || a.From.Before(now.Add(7*time.Hour)) || a.To.After(now.Add(9*time.Hour)) {
+		t.Fatalf("arrival %v to %v (slope %+v)", a.From.Sub(now), a.To.Sub(now), tr.Slope)
+	}
+	if a, ok := Arrival(tr, Limit{Value: gib}, now); !ok || !a.From.Equal(now) || !a.To.Equal(now) {
+		t.Errorf("already past: %+v %v", a, ok)
+	}
+	if _, ok := Arrival(tr, Limit{Value: 0, Below: true}, now); ok {
+		t.Error("moving away from a limit below arrives")
+	}
+}
+
 // Every test answers no data for a series with no points, and holds while
 // a change is under way.
 func TestEveryTestAnswersNoDataAndHolds(t *testing.T) {

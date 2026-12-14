@@ -85,7 +85,6 @@ type prep struct {
 	starts []time.Time
 	change *Span
 	u      unit
-	empty  bool
 }
 
 // prepare reads an input as every test does (decision 21): while a change
@@ -107,8 +106,7 @@ func prepare(in Input) (prep, *Result) {
 		}
 	}
 	points, floors = until(points, p.now), until(floors, p.now)
-	p.empty = len(points) == 0 && len(floors) == 0
-	if p.empty {
+	if len(points) == 0 && len(floors) == 0 {
 		return p, &Result{State: NoData, Reason: "no data: the series has no points"}
 	}
 	for i, c := range in.Changes {
@@ -948,7 +946,7 @@ func RisingFloor(in Input) Result {
 	f.Detail = fmt.Sprintf("%s %s, by about %s.", capital(fl.periodWords(false)), how, perHour(tr.Slope.PerHour, p.u))
 	if lim := in.Limit; lim != nil && !lim.Below && lim.Value > 0 {
 		f.Limit = lim
-		if a, ok := arrival(tr, *lim, p.now); ok {
+		if a, ok := Arrival(tr, *lim, p.now); ok {
 			f.Arrives = &a
 			f.Detail = strings.TrimSuffix(f.Detail, ".") + fmt.Sprintf("; at that rate it reaches %s in %s.", limitWords(*lim, p.u), between(a.From.Sub(p.now), a.To.Sub(p.now)))
 		}
@@ -958,10 +956,13 @@ func RisingFloor(in Input) Result {
 	return fired(f)
 }
 
-// arrival is when a trend reaches a limit, from its line's level now and
-// the ends of its slope's range (decision 2); false when its range
-// reaches 0 or moves away. A trend already there arrives now.
-func arrival(tr Trend, lim Limit, now time.Time) (Span, bool) {
+// Arrival is when a trend reaches a limit, earliest to latest: the
+// distance from its line's level now to the limit over the high and the
+// low end of its slope's range (decision 2). False when the range reaches
+// 0 or the trend moves away from the limit; a trend already there arrives
+// now. The agents' tools read a trend's time to its limit with it, as
+// TrendToLimit does.
+func Arrival(tr Trend, lim Limit, now time.Time) (Span, bool) {
 	level := tr.At(now)
 	rate, low, high := tr.Slope.PerHour, tr.Slope.Low, tr.Slope.High
 	dist := lim.Value - level
@@ -1043,7 +1044,7 @@ func TrendToLimit(in Input) Result {
 	if !ok {
 		return fine("not moving toward %s", limitWords(*lim, p.u))
 	}
-	a, ok := arrival(tr, *lim, p.now)
+	a, ok := Arrival(tr, *lim, p.now)
 	if !ok {
 		return fine("its slope's range reaches 0 (%s to %s), so no arrival can be given", perHour(tr.Slope.Low, p.u), perHour(tr.Slope.High, p.u))
 	}
