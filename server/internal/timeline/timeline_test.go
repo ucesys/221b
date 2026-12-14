@@ -6,10 +6,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"math"
 	"net/http/httptest"
 	"slices"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -94,61 +92,6 @@ func (profileReader) Watched(context.Context, string) (int, *profiles.Pass, erro
 
 var _ profiles.Reader = profileReader{}
 
-// rankStandIn stands in for part A's stats.RankChanges until the join: a
-// series whose last value is far from its baseline's median changed, at
-// the first point from which it stays past the midway.
-func rankStandIn(window, baseline []metrics.Series, step time.Duration) []stats.Change {
-	key := func(l map[string]string) string {
-		var ks []string
-		for k, v := range l {
-			ks = append(ks, k+"="+v)
-		}
-		sort.Strings(ks)
-		return strings.Join(ks, ",")
-	}
-	base := map[string][]float64{}
-	for _, s := range baseline {
-		for _, p := range s.Points {
-			base[key(s.Labels)] = append(base[key(s.Labels)], p.V)
-		}
-	}
-	median := func(v []float64) float64 {
-		v = slices.Clone(v)
-		slices.Sort(v)
-		return v[len(v)/2]
-	}
-	var out []stats.Change
-	for _, s := range window {
-		b := base[key(s.Labels)]
-		if len(b) == 0 || len(s.Points) < 2 {
-			continue
-		}
-		before, after := median(b), s.Points[len(s.Points)-1].V
-		if math.Abs(after-before) < 0.1*math.Abs(before) {
-			continue
-		}
-		mid := (before + after) / 2
-		up := after > before
-		onset := -1
-		for i := len(s.Points) - 1; i >= 0; i-- {
-			if (up && s.Points[i].V > mid) || (!up && s.Points[i].V < mid) {
-				onset = i
-				continue
-			}
-			break
-		}
-		if onset < 0 {
-			continue
-		}
-		dir := stats.Up
-		if !up {
-			dir = stats.Down
-		}
-		out = append(out, stats.Change{Labels: s.Labels, Metric: s.Labels["__name__"], Size: math.Abs(after-before) / math.Max(math.Abs(before), 1e-9), Direction: dir, Before: before, After: after, Onset: s.Points[onset].T})
-	}
-	return out
-}
-
 // day is the design's day: the simulator with leak-day running at its
 // start (its release Secrets and pods in the cluster), the console's cache
 // of it, the store asked as the console or as a grant, and the 221B
@@ -214,11 +157,12 @@ func newDay(t *testing.T) *day {
 		History:     history.Between,
 		Anomalies:   anomalies,
 		Profiles:    profileReader{},
-		RankChanges: rankStandIn,
+		RankChanges: stats.RankChanges,
 		Store: func(context.Context, string) (time.Duration, clusteralerts.Store) {
 			return 30 * time.Second, clusteralerts.Store{}
 		},
-		Now: now,
+		Reach: func(ctx context.Context, _ string) *metrics.Reach { return client.Fresh().Reach(ctx, nil) },
+		Now:   now,
 	})
 	return &day{svc: svc, client: client, cache: cache, history: history}
 }
@@ -329,6 +273,10 @@ func TestTheDesignsDayInOrderMX16(t *testing.T) {
 	}
 	if pods != 6 || limits != 1 || !strings.Contains(ch.Queries[0], "min_over_time((sum by (pod) (container_memory_working_set_bytes") || !strings.Contains(ch.Queries[0], "[20m:30s]") {
 		t.Errorf("%d lines, %d limits: %v", pods, limits, ch.Queries)
+	}
+	// The store's reach: before the window (the store keeps 15 days).
+	if ans.Reach == nil || ans.Reach.From.After(req.From) || ch.Reach == nil {
+		t.Errorf("reach %+v, the chart's %+v", ans.Reach, ch.Reach)
 	}
 	if ans.Shaded == nil || !ans.Shaded.From.Equal(zero.Add(-(8*time.Hour + 48*time.Minute))) || !ans.Shaded.To.Equal(zero) {
 		t.Errorf("shaded %+v", ans.Shaded)

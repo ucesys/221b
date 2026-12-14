@@ -117,22 +117,25 @@ func (b *building) momentCharts(ctx context.Context, w metrics.Window) []metrics
 }
 
 // moments adds up to MaxMoments metric moments: what moved most in the
-// window against the hours just before it, by stats.RankChanges, each at
-// its onset. A metric a finding of the window already names is left out:
-// its onset is a line of its own.
+// window, by stats.RankChanges, each at its onset. A change late in a
+// long window does not move the window's median, so the window is ranked
+// a part at a time (an hour, or a twelfth of a longer window), each part
+// against the hours just before the window; a series keeps the change of
+// its first part that found one, and an onset that is only the part's
+// start (no significant change point) is none. A metric a finding of the
+// window already names is left out: its onset is a line of its own.
 func (b *building) moments(ctx context.Context) {
 	if b.s.o.RankChanges == nil {
-		b.cutf("what moved most: the statistics are not wired yet")
+		b.cutf("what moved most: the statistics are not wired")
 		return
 	}
 	w := b.window()
 	span := b.req.To.Sub(b.req.From)
+	part := max(time.Hour, span/12)
 	named := map[string]bool{}
-	b.mu.Lock()
 	if b.finding != nil {
 		named[b.finding.Finding.Metric] = true
 	}
-	b.mu.Unlock()
 	var found []moment
 	for _, ch := range b.momentCharts(ctx, w) {
 		if slices.ContainsFunc(metrics.MetricsOf(ch), func(m string) bool { return named[m] }) {
@@ -152,19 +155,28 @@ func (b *building) moments(ctx context.Context) {
 			if len(win.Series) == 0 || len(base.Series) == 0 {
 				continue
 			}
-			for _, c := range b.s.o.RankChanges(win.Series, base.Series, w.Step) {
-				if c.Onset.Before(b.req.From) || c.Onset.After(b.req.To) {
-					continue
+			seen := map[string]bool{}
+			for from := w.Start; from.Before(w.End); from = from.Add(part) {
+				to := from.Add(part)
+				if to.After(w.End) {
+					to = w.End
 				}
-				title := ch.Title
-				o := b.req.Object
-				if pod := c.Labels["pod"]; pod != "" && l.By == "pod" {
-					title += " of " + pod
-					o = b.withWorkload(firetest.Object{Cluster: b.req.Cluster, Kind: "Pod", Namespace: b.req.Object.Namespace, Name: pod})
+				for _, c := range b.s.o.RankChanges(slice(win.Series, from, to), base.Series, w.Step) {
+					k := seriesKey(c.Labels)
+					if seen[k] || !c.Onset.After(from) || c.Onset.After(to) {
+						continue
+					}
+					seen[k] = true
+					title := ch.Title
+					o := b.req.Object
+					if pod := c.Labels["pod"]; pod != "" && l.By == "pod" {
+						title += " of " + pod
+						o = b.withWorkload(firetest.Object{Cluster: b.req.Cluster, Kind: "Pod", Namespace: b.req.Object.Namespace, Name: pod})
+					}
+					one := ch
+					one.Lines = []metrics.Line{l}
+					found = append(found, moment{event: Event{At: c.Onset.UTC(), About: true, Kind: KindMetric, Text: momentText(title, c, ch.Unit), Source: SourcePrometheus, Object: o}, size: c.Size, chart: one})
 				}
-				one := ch
-				one.Lines = []metrics.Line{l}
-				found = append(found, moment{event: Event{At: c.Onset.UTC(), About: true, Kind: KindMetric, Text: momentText(title, c, ch.Unit), Source: SourcePrometheus, Object: o}, size: c.Size, chart: one})
 			}
 		}
 	}
@@ -178,11 +190,38 @@ func (b *building) moments(ctx context.Context) {
 	}
 }
 
+// slice is the points of each series from from to to.
+func slice(series []metrics.Series, from, to time.Time) []metrics.Series {
+	out := make([]metrics.Series, 0, len(series))
+	for _, s := range series {
+		var pts []metrics.Point
+		for _, p := range s.Points {
+			if !p.T.Before(from) && !p.T.After(to) {
+				pts = append(pts, p)
+			}
+		}
+		if len(pts) > 1 {
+			out = append(out, metrics.Series{Labels: s.Labels, Points: pts})
+		}
+	}
+	return out
+}
+
+// seriesKey is a label set as one string.
+func seriesKey(l map[string]string) string {
+	ks := make([]string, 0, len(l))
+	for k, v := range l {
+		ks = append(ks, k+"="+v)
+	}
+	sort.Strings(ks)
+	return strings.Join(ks, ",")
+}
+
 // chart is the chart of the earliest metric moment: a finding's series as
 // it reads it (its floors, for a rising floor) with its limit, shaded from
 // its onset; a metric moment's line, shaded from its onset; with no
 // moment, the catalogue's first chart of the object, not shaded.
-func (b *building) chart(ctx context.Context, events []Event) (*metrics.ChartAnswer, *stats.Span) {
+func (b *building) chart(ctx context.Context, events []Event, reach *metrics.Reach) (*metrics.ChartAnswer, *stats.Span) {
 	w := metrics.WindowOf(b.req.To, b.req.To.Sub(b.req.From), b.scrape)
 	var first *Event
 	for i := range events {
@@ -224,7 +263,7 @@ func (b *building) chart(ctx context.Context, events []Event) (*metrics.ChartAns
 	if len(ch.Lines) == 0 {
 		return nil, nil
 	}
-	ans := metrics.Charts(ctx, ranger{b.v.Querier}, nil, []metrics.Chart{ch}, w, nil)
+	ans := metrics.Charts(ctx, ranger{b.v.Querier}, nil, []metrics.Chart{ch}, w, reach)
 	return &ans[0], shaded
 }
 

@@ -86,6 +86,9 @@ type Options struct {
 	// Store says how a cluster's store is read: how often it scrapes, and
 	// its cluster label on a shared store; nil is 30 s and its own.
 	Store func(ctx context.Context, cluster string) (scrape time.Duration, st clusteralerts.Store)
+	// Reach is how far back a cluster's store reaches (part R's
+	// metrics.Client.Reach, one cached snapshot); nil says nothing of it.
+	Reach func(ctx context.Context, cluster string) *metrics.Reach
 	// Now is the clock.
 	Now    func() time.Time
 	Logger *slog.Logger
@@ -207,8 +210,11 @@ func (s *Service) Build(ctx context.Context, v Viewer, req Request) (Answer, err
 			out.Marks = append(out.Marks, e)
 		}
 	}
+	if s.o.Reach != nil {
+		out.Reach = s.o.Reach(ctx, req.Cluster)
+	}
 	if v.Querier != nil {
-		out.Chart, out.Shaded = b.chart(ctx, events)
+		out.Chart, out.Shaded = b.chart(ctx, events, out.Reach)
 	}
 	out.Cut = b.cut
 	if out.Events == nil {

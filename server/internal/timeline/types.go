@@ -102,7 +102,10 @@ type Answer struct {
 	Events []Event
 	// Cut lists the sources that could not be read, and why.
 	Cut []string
-	// join: R's reach on the chart answer
+	// Reach is how far back the cluster's store reaches (part R's
+	// metrics.Reach): the span of the window before it is drawn hatched;
+	// nil where the store says nothing of it.
+	Reach *metrics.Reach
 }
 
 // Viewer is who a timeline is built for: a person, through their own
