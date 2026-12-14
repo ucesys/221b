@@ -184,6 +184,10 @@ type Options struct {
 	// Anomalies are the early warnings Lestrade raised (Phase 14 M2,
 	// anomalies.go); nil keeps none.
 	Anomalies Anomalies
+	// Observations are what Phase 14 M3 explains with: the anomalies and
+	// trends, the profiles, the statistics, the timeline (anomalies.go,
+	// metrictools.go).
+	Observations Observations
 	// SSH is the SSH tools' authority and pairings (Phase 11); nil leaves
 	// the tools off.
 	SSH SSHInfo

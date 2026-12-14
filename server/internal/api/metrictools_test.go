@@ -12,8 +12,12 @@ import (
 
 	"github.com/ucesys/221b/server/internal/auth"
 	"github.com/ucesys/221b/server/internal/clusters"
+	"github.com/ucesys/221b/server/internal/firetest"
 	"github.com/ucesys/221b/server/internal/metrics"
+	"github.com/ucesys/221b/server/internal/profiles"
+	"github.com/ucesys/221b/server/internal/signatures"
 	"github.com/ucesys/221b/server/internal/sim/promsim"
+	"github.com/ucesys/221b/server/internal/stats"
 )
 
 // The metric tools ask the cluster's store as the toolbox's reader may see
@@ -296,3 +300,184 @@ func TestTheMetricToolsSayWhyTheyCannotAsk(t *testing.T) {
 		t.Errorf("%d queries reached the store, not the one allowed", n)
 	}
 }
+
+// --- The tools that explain (Phase 14 M3, MX-15) ---
+
+// explainStandIns are the statistics, the profiles and the backtest the
+// console's parts give, as stand-ins that record what they were given.
+type explainStandIns struct {
+	mu        sync.Mutex
+	ranked    []string
+	backtests int
+}
+
+func (x *explainStandIns) Profile(context.Context, string, string, string, firetest.Object) (stats.Profile, bool, error) {
+	return stats.Profile{}, false, nil
+}
+
+// Of answers a profile of every kind of object, whatever is asked.
+func (x *explainStandIns) Of(_ context.Context, cluster string, obj firetest.Object) ([]stats.Profile, error) {
+	return []stats.Profile{
+		{Object: obj, Metric: "shop_orders_total", Kind: stats.ProfileNoisy},
+		{Object: firetest.Object{Cluster: cluster, Kind: "Node", Name: "n1"}, Metric: "node_load1", Kind: stats.ProfileNoisy},
+		{Object: firetest.Object{Cluster: cluster, Kind: "Deployment", Namespace: "kube-system", Name: "dns"}, Metric: "dns_requests_total", Kind: stats.ProfileNoisy},
+	}, nil
+}
+
+func (x *explainStandIns) Watched(context.Context, string) (int, *profiles.Pass, error) {
+	return 0, nil, nil
+}
+
+func (x *explainStandIns) observations() Observations {
+	return Observations{
+		Profiles: x,
+		RankChanges: func(window, _ []metrics.Series, _ time.Duration) []stats.Change {
+			x.mu.Lock()
+			defer x.mu.Unlock()
+			var out []stats.Change
+			for _, s := range window {
+				x.ranked = append(x.ranked, s.Labels["namespace"])
+				out = append(out, stats.Change{Labels: s.Labels, Size: 5, Direction: stats.Up})
+			}
+			return out
+		},
+		Backtest: func(ctx context.Context, q firetest.Querier, spec firetest.Spec, _ firetest.Outcomes, _ time.Duration, _, to time.Time, _ time.Duration) (firetest.Result, error) {
+			x.mu.Lock()
+			x.backtests++
+			x.mu.Unlock()
+			_, err := q.Query(ctx, spec.Metric, to)
+			return firetest.Result{Fired: 2, Followed: 1, MedianLead: 5 * time.Minute}, err
+		},
+	}
+}
+
+// The explaining tools see as the toolbox's reader, from the same review
+// of their access the Scoper is built from: a namespace-bound person is
+// refused another namespace's object, and a node, before anything is
+// asked; reads only the profiles of objects they may see; and a
+// signature's backtest is refused where it applies to a namespace they
+// may not see. One who sees everything, and the console with sign-in
+// off, read it all.
+func TestTheExplainingToolsSeeAsThePerson(t *testing.T) {
+	st := newToolStore(t, "")
+	x := &explainStandIns{}
+	sigs := signatures.New(signatures.Options{Store: signatures.NewMemory()})
+	for _, form := range []string{
+		"id: shop.orders\ntitle: Orders\napplies_to: Pod in namespace web\ndetector: invariant-break\nmetric: shop_orders_total\nfires: at once\nhold: 30m\npredicts: a lost order\noutcome: restarted\nwithin: 20m\nseverity: warning\n",
+		"id: dns.requests\ntitle: DNS\napplies_to: Pod in namespace kube-system\ndetector: invariant-break\nmetric: dns_requests_total\nfires: at once\nhold: 30m\npredicts: a lost name\noutcome: restarted\nwithin: 20m\nseverity: warning\n",
+	} {
+		if _, err := sigs.Create(context.Background(), "", form, "ops@corp.example"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deny := map[string]bool{"pods/": true, "pods/kube-system": true, "nodes/": true, "persistentvolumes/": true}
+	s, _ := metricToolServer(t, deny, metrics.Source{Kind: metrics.KindDirect, Address: st.srv.URL}, func(o *Options) {
+		o.Observations = x.observations()
+		o.Signatures = sigs
+		// The store's last test says how often it scrapes, for the backtest.
+		if err := o.Metrics.Repo().NoteTest(context.Background(), clusters.LocalID, 1, metrics.LastTest{OK: true, ScrapeIntervalSeconds: 30, RetentionSeconds: 3600}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	viewer := toolSession("viewer@corp.example")
+	sent := st.count()
+	for _, c := range []struct {
+		tool string
+		in   map[string]any
+		want string
+	}{
+		{"find_changes", map[string]any{"kind": "Pod", "namespace": "kube-system", "name": "dns"}, "its namespace kube-system is not one they may see"},
+		{"find_changes", map[string]any{"kind": "Node", "name": "n1"}, "needs list nodes"},
+		{"describe_metric", map[string]any{"kind": "Node", "name": "n1"}, "needs list nodes"},
+		{"incident_timeline", map[string]any{}, "the cluster as a whole"},
+		{"backtest_signature", map[string]any{"check": "dns.requests"}, "applies to the namespace kube-system"},
+	} {
+		if text, failed := runMetricTool(t, s, clusters.LocalID, &viewer, c.tool, c.in); !failed || !strings.Contains(text, c.want) {
+			t.Errorf("%s %v: %v %s", c.tool, c.in, failed, text)
+		}
+	}
+	if st.count() != sent || x.backtests != 0 {
+		t.Errorf("a refusal reached the store or the backtest: %d queries, %d backtests", st.count()-sent, x.backtests)
+	}
+	// Their own namespace: read, and narrowed to it.
+	text, failed := runMetricTool(t, s, clusters.LocalID, &viewer, "find_changes", map[string]any{"kind": "Pod", "namespace": "web", "name": "shop", "window": "20m"})
+	if failed || !strings.Contains(text, "shop_orders_total") {
+		t.Errorf("their own pod: %v %s", failed, text)
+	}
+	for _, ns := range x.ranked {
+		if ns != "web" {
+			t.Errorf("ranked a series of %s", ns)
+		}
+	}
+	// The profiles of objects they may see only: the node's and kube-system's are left out.
+	text, failed = runMetricTool(t, s, clusters.LocalID, &viewer, "describe_metric", map[string]any{"kind": "Deployment", "namespace": "web", "name": "shop"})
+	if failed || !strings.Contains(text, "shop_orders_total") || strings.Contains(text, "node_load1") || strings.Contains(text, "dns_requests_total") {
+		t.Errorf("the profiles they may see: %v %s", failed, text)
+	}
+	text, failed = runMetricTool(t, s, clusters.LocalID, &viewer, "backtest_signature", map[string]any{"check": "shop.orders"})
+	if failed || !strings.Contains(text, `"fired":2`) || x.backtests != 1 || !strings.Contains(st.last(), `namespace=~"default|web"`) {
+		t.Errorf("their own signature's backtest, narrowed to them: %v %s; sent %s", failed, text, st.last())
+	}
+	// One who sees everything: the node and kube-system.
+	ops := toolSession("ops@corp.example")
+	s2, _ := metricToolServer(t, nil, metrics.Source{Kind: metrics.KindDirect, Address: st.srv.URL}, func(o *Options) { o.Observations = x.observations() })
+	text, failed = runMetricTool(t, s2, clusters.LocalID, &ops, "describe_metric", map[string]any{"kind": "Deployment", "namespace": "web", "name": "shop"})
+	if failed || !strings.Contains(text, "shop_orders_total") {
+		t.Errorf("a SuperAdmin: %v %s", failed, text)
+	}
+	if text, failed := runMetricTool(t, s2, clusters.LocalID, &ops, "find_changes", map[string]any{"kind": "Pod", "namespace": "kube-system", "name": "dns"}); failed {
+		t.Errorf("a SuperAdmin, kube-system: %s", text)
+	}
+	// With sign-in off, the console itself; with sign-in on and no session, nothing.
+	o := s2.opts
+	o.Auth = nil
+	if text, failed := runMetricTool(t, New(o), clusters.LocalID, nil, "find_changes", map[string]any{"kind": "Node", "name": "n1"}); failed {
+		t.Errorf("sign-in off, a node: %s", text)
+	}
+	sent = st.count()
+	if text, failed := runMetricTool(t, s2, clusters.LocalID, nil, "find_changes", map[string]any{"kind": "Pod", "namespace": "web", "name": "shop"}); !failed || !strings.Contains(text, "nobody to read") || st.count() != sent {
+		t.Errorf("no session: %v %s", failed, text)
+	}
+	// Nothing wired: the tools say so.
+	s3, _ := metricToolServer(t, nil, metrics.Source{Kind: metrics.KindDirect, Address: st.srv.URL})
+	if text, failed := runMetricTool(t, s3, clusters.LocalID, &ops, "find_changes", map[string]any{"kind": "Pod", "namespace": "web", "name": "shop"}); !failed || !strings.Contains(text, "not wired") {
+		t.Errorf("not wired: %v %s", failed, text)
+	}
+}
+
+// mayObject reads the families as the scoping does.
+func TestMayObject(t *testing.T) {
+	a := fakeGrant{pods: false, nodes: true, ns: map[string]bool{"web": true}}
+	for _, c := range []struct {
+		o    firetest.Object
+		want bool
+	}{
+		{firetest.Object{Kind: "Node", Name: "n1"}, true},
+		{firetest.Object{Kind: "Cluster"}, false},
+		{firetest.Object{Kind: "Deployment", Namespace: "web", Name: "shop"}, true},
+		{firetest.Object{Kind: "PersistentVolumeClaim", Namespace: "web", Name: "data"}, true},
+		{firetest.Object{Kind: "Pod", Namespace: "kube-system", Name: "dns"}, false},
+		{firetest.Object{Kind: "Pod", Name: "nameless"}, false},
+	} {
+		if got := mayObject(a, c.o); got != c.want {
+			t.Errorf("%+v: %v", c.o, got)
+		}
+	}
+	if !mayObject(fakeGrant{pods: true}, firetest.Object{Kind: "Cluster"}) || mayObject(fakeGrant{pods: true}, firetest.Object{Kind: "Node", Name: "n1"}) {
+		t.Error("every namespace is not list nodes")
+	}
+}
+
+type fakeGrant struct {
+	pods, nodes bool
+	ns          map[string]bool
+}
+
+func (g fakeGrant) Cluster(r string) bool {
+	if r == "nodes" {
+		return g.nodes
+	}
+	return r == "pods" && g.pods
+}
+
+func (g fakeGrant) AllowNamespace(ns string) bool { return g.ns[ns] }
