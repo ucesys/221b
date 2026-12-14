@@ -1,0 +1,5 @@
+# The quiet counter: the invoice-worker Deployment of billing counts a retry now and then for two days (at most two in an hour), then in the forty minutes before the zero one every five minutes.
+history 2d
+meta invoice_retries_total counter Invoice deliveries retried.
+load 1m
+  invoice_retries_total{namespace="billing", pod="invoice-worker-7d6c5-p8n3x", container="worker", job="invoice-worker", instance="192.0.2.230:9090", service="invoice-worker", endpoint="metrics"} 0x299 1x599 2x4 3x794 4x599 5x544 6x4 7x4 8x4 9x4 10x4 11x4 12x4 13
