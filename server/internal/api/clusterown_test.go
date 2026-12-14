@@ -184,7 +184,9 @@ func TestNoClustersOwnAlertsWithoutMetrics(t *testing.T) {
 	if st := a.Clusters[0].Own; len(own) != 0 || st == nil || st.State != OwnOff || !strings.Contains(st.Message, "metrics are off") {
 		t.Fatalf("metrics off: %+v %+v", own, st)
 	}
-	srv, _, _ = ownSetup(t, nil, 0, func(o *Options) { o.Metrics = metrics.New(metrics.Options{Enabled: true, Repo: metrics.NewMemoryRepo()}) })
+	srv, _, _ = ownSetup(t, nil, 0, func(o *Options) {
+		o.Metrics = metrics.New(metrics.Options{Enabled: true, Repo: metrics.NewMemoryRepo()})
+	})
 	admin = signIn(t, srv, "ops@corp.example")
 	a, _ = ownAnswer(t, admin, srv.URL+"/api/v1/observability/alerts")
 	if st := a.Clusters[0].Own; st == nil || st.State != OwnOff || !strings.Contains(st.Message, "no metrics source") {

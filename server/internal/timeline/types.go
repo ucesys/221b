@@ -63,6 +63,11 @@ type Request struct {
 	From, To time.Time
 	// Show is one of the Show constants; "" is ShowEverything.
 	Show string
+	// CatalogueOnly reads no application metric for the metric moments,
+	// only the catalogue's: the agents' incident_timeline under *Hide
+	// application metrics from AI* (Phase 14 M3, part D; added to the
+	// contract's type).
+	CatalogueOnly bool
 }
 
 // Event is one line of the timeline, or a mark on its chart.

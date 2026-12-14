@@ -412,10 +412,10 @@ func (sc alertsScope) current(open []alerthistory.Alert) []alertEntry {
 
 // The states of a cluster's own alerts, as read for one answer.
 const (
-	OwnRead     = "read"     // read: Alerts says which fire
-	OwnOff      = "off"      // the console reads no metrics, or none of this cluster's
-	OwnRefused  = "refused"  // what the person may see of the store cannot be asked
-	OwnFailed   = "failed"   // the store did not answer
+	OwnRead     = "read"      // read: Alerts says which fire
+	OwnOff      = "off"       // the console reads no metrics, or none of this cluster's
+	OwnRefused  = "refused"   // what the person may see of the store cannot be asked
+	OwnFailed   = "failed"    // the store did not answer
 	OwnTooEarly = "too-early" // the moment asked is before the store's reach
 )
 
