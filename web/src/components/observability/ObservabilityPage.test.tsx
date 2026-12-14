@@ -76,21 +76,13 @@ describe('the Observability area (MX-33)', () => {
     expect(asked.at(-1)).toEqual([])
   })
 
-  it('says on Timeline what it will hold, with no rows and no AI provider needed', () => {
-    for (const [tab, title] of [['timeline', 'Timeline']] as const) {
-      show(`#/observability/${tab}`, viewer)
-      const page = screen.getByTestId(`observability-${tab}`)
-      expect(page.getAttribute('data-planned')).toBe('')
-      expect(screen.getByRole('heading', { level: 1, name: title })).toBeTruthy()
-      expect(page.textContent).toContain('Not built yet: what this tab will hold')
-      expect(page.textContent).toContain('Nothing here needs an AI provider.')
-      expect(page.querySelectorAll('[role=row], tr')).toHaveLength(0)
-      // A Viewer is told who defines the sources, a SuperAdmin where.
-      expect(screen.getByTestId('planned-needs').textContent).toContain('A SuperAdmin defines the metrics sources.')
-      cleanup()
-    }
-    show('#/observability/timeline')
-    expect(screen.getByTestId('planned-needs').querySelector('a')!.getAttribute('href')).toBe('#/admin/observability')
+  it('shows the Timeline as built (MX-16), with no AI provider needed', () => {
+    show('#/observability/timeline', viewer)
+    const page = screen.getByTestId('observability-timeline')
+    expect(page.getAttribute('data-planned')).toBeNull()
+    expect(screen.getByRole('heading', { level: 1, name: 'Timeline' })).toBeTruthy()
+    expect(page.textContent).toContain('Alerts, anomalies, deployments and changes to the environment, in the order they happened')
+    expect(screen.queryByTestId('timeline-ask')).toBeNull()
   })
 
   it('shows a SuperAdmin Activity, the audit log first, and refuses anyone else', () => {

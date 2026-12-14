@@ -4,19 +4,24 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ucesys/221b/server/internal/access"
 	"github.com/ucesys/221b/server/internal/alerthistory"
+	"github.com/ucesys/221b/server/internal/clusteralerts"
 	"github.com/ucesys/221b/server/internal/clusters"
+	"github.com/ucesys/221b/server/internal/firetest"
 	"github.com/ucesys/221b/server/internal/live"
+	"github.com/ucesys/221b/server/internal/metrics"
 	"github.com/ucesys/221b/server/internal/views"
 )
 
-// The alerts' API (MX-35): a cluster's alerts, GET /api/v1/alerts and
+// The alerts' API (MX-35, MX-27): a cluster's alerts, GET /api/v1/alerts and
 // /api/v1/clusters/{cluster}/alerts, and those of every cluster the person
 // may see, GET /api/v1/observability/alerts (Observability › Alerts, with
 // its cluster filter: ?cluster=, once for each). Without asOf each answers
@@ -27,6 +32,14 @@ import (
 // objects whose kind they may list in their namespace (nodes, cluster-
 // wide), and of a claim's alert what its pods say only where they may
 // list those pods (check-21).
+//
+// Beside Kubernetes' own alerts are the cluster's own (Phase 14 M3, MX-27,
+// decision 26 of the M3 contract), kind prometheus: the alerting rules its
+// Prometheus evaluates itself, firing now or at the asOf moment, read from
+// the store's ALERTS series through the person's own scoper, so they see
+// those of their namespaces alone, and their past is the store's: a moment
+// before the store's reach says so, and nothing of 221B's history holds
+// them. Each cluster says how they were read (own).
 
 // AlertHistory is what the alerts' API reads of the history of alerts.
 type AlertHistory interface {
@@ -64,6 +77,9 @@ type alertsCluster struct {
 	// connection is not running, or Kubernetes could not be asked what the
 	// person may see in it.
 	Error string `json:"error,omitempty"`
+	// Own says how its own alerts, those of its Prometheus' rules, were
+	// read (Phase 14 M3, MX-27); none where the console reads no metrics.
+	Own *ownAlertsState `json:"own,omitempty"`
 }
 
 // alertEntry is one alert: of the history with asOf, of the Alerts tab
@@ -88,6 +104,9 @@ type alertEntry struct {
 	Ended *time.Time `json:"ended,omitempty"`
 	// Row is the alert as the Alerts tab has it now, without asOf.
 	Row json.RawMessage `json:"row,omitempty"`
+	// Own is a cluster's own alert (kind prometheus): its rule, labels
+	// and words, as the store says them.
+	Own *ownAlert `json:"own,omitempty"`
 }
 
 var objectKindOf = map[string]string{views.AlertPod: "Pod", views.AlertNode: "Node", views.AlertPVC: "PersistentVolumeClaim"}
@@ -268,13 +287,20 @@ func (s *Server) answerAlerts(w http.ResponseWriter, r *http.Request, ids []stri
 			}
 		}
 		sc := s.scopeOf(r, id, names)
+		var own ownAlertsRead
+		if sc.shown {
+			// The cluster's own alerts, through the person's own scoper.
+			own = s.ownAlerts(r, id, asOf)
+			sc.cluster.Own = own.state
+		}
 		out.Clusters = append(out.Clusters, sc.cluster)
 		if !sc.shown {
 			continue
 		}
+		out.Alerts = append(out.Alerts, own.then...)
 		if asOf != nil {
 			out.Alerts = append(out.Alerts, sc.history(then[id], true)...)
-			activeNow += len(sc.history(open[id], false))
+			activeNow += len(sc.history(open[id], false)) + own.now
 			continue
 		}
 		out.Alerts = append(out.Alerts, sc.current(open[id])...)
@@ -380,4 +406,163 @@ func (sc alertsScope) current(open []alerthistory.Alert) []alertEntry {
 		out = append(out, e)
 	}
 	return out
+}
+
+// --- The cluster's own alerts (Phase 14 M3, MX-27) ---
+
+// The states of a cluster's own alerts, as read for one answer.
+const (
+	OwnRead     = "read"      // read: Alerts says which fire
+	OwnOff      = "off"       // the console reads no metrics, or none of this cluster's
+	OwnRefused  = "refused"   // what the person may see of the store cannot be asked
+	OwnFailed   = "failed"    // the store did not answer
+	OwnTooEarly = "too-early" // the moment asked is before the store's reach
+)
+
+// ownAlertsState says how a cluster's own alerts were read.
+type ownAlertsState struct {
+	State string `json:"state"`
+	// Message says why none are shown, or what could not be read of them.
+	Message string `json:"message,omitempty"`
+	// Since is how far back the store's ALERTS reach, as far as its last
+	// test says how long it keeps data; none when not known.
+	Since *time.Time `json:"since,omitempty"`
+}
+
+// ownAlert is what a row of kind prometheus adds: the rule and the store's
+// words, and the labels the person's scoper let through.
+type ownAlert struct {
+	Rule          string            `json:"rule"`
+	StoreSeverity string            `json:"storeSeverity,omitempty"`
+	Labels        map[string]string `json:"labels"`
+	Summary       string            `json:"summary,omitempty"`
+	Description   string            `json:"description,omitempty"`
+	Runbook       string            `json:"runbookUrl,omitempty"`
+	Value         string            `json:"value,omitempty"`
+}
+
+// ownAlertsRead is what one answer read of a cluster's own alerts: those
+// of the moment asked, how many fire now (with asOf), and its state.
+type ownAlertsRead struct {
+	then  []alertEntry
+	now   int
+	state *ownAlertsState
+}
+
+// ownAlerts reads a cluster's own alerts for the request's person, at the
+// asOf moment or now. With asOf it also counts those firing now.
+func (s *Server) ownAlerts(r *http.Request, cluster string, asOf *time.Time) ownAlertsRead {
+	m := s.opts.Metrics
+	if m == nil {
+		return ownAlertsRead{}
+	}
+	ctx := r.Context()
+	off := func(msg string) ownAlertsRead {
+		return ownAlertsRead{state: &ownAlertsState{State: OwnOff, Message: msg}}
+	}
+	if !m.Enabled() {
+		return off(metrics.ErrDisabled.Error())
+	}
+	src, _, err := m.Effective(ctx, cluster)
+	if err != nil {
+		return ownAlertsRead{state: &ownAlertsState{State: OwnFailed, Message: "the cluster's metrics source cannot be read: " + err.Error()}}
+	}
+	if src.Kind == metrics.KindNone || src.Kind == "" {
+		return off(metrics.ErrNoSource.Error())
+	}
+	now := s.opts.Now().UTC()
+	state := &ownAlertsState{State: OwnRead}
+	// The retention the last test found, before anything is asked; the
+	// store's own reach (part R's Reach) once the asker's scoper is built.
+	if t := src.Test; t != nil && t.RetentionSeconds > 0 {
+		since := now.Add(-time.Duration(t.RetentionSeconds) * time.Second).Truncate(time.Second)
+		state.Since = &since
+		if asOf != nil && asOf.Before(since) {
+			state.State = OwnTooEarly
+			state.Message = fmt.Sprintf("the cluster's store keeps %s of data, so its own alerts of that moment are gone: they are read from its ALERTS series, which 221B does not keep", keptWords(time.Duration(t.RetentionSeconds)*time.Second))
+			return ownAlertsRead{state: state}
+		}
+	}
+	sc, err := s.metricsScoper(r, cluster)
+	if err != nil {
+		msg := err.Error()
+		if mr, ok := metricsRefusalOf(err); ok {
+			msg = mr.Message
+		}
+		return ownAlertsRead{state: &ownAlertsState{State: OwnRefused, Message: msg, Since: state.Since}}
+	}
+	conn := s.running(cluster)
+	client, err := m.ClientFor(ctx, src, conn.cfg)
+	if err != nil {
+		return ownAlertsRead{state: &ownAlertsState{State: OwnFailed, Message: err.Error(), Since: state.Since}}
+	}
+	if reach := client.Reach(ctx, src.Test); reach != nil && !reach.From.IsZero() {
+		from := reach.From.UTC()
+		state.Since = &from
+		if asOf != nil && asOf.Before(from) {
+			state.State = OwnTooEarly
+			state.Message = "the cluster's store holds data from " + from.Format(time.RFC3339) + " on, so its own alerts of that moment are gone: they are read from its ALERTS series, which 221B does not keep"
+			return ownAlertsRead{state: state}
+		}
+	}
+	q := firetest.Bind(client, sc)
+	o := clusteralerts.ReadOptions{Cluster: cluster, Alerts: client.Alerts, Store: clusteralerts.Store{ClusterLabel: src.ClusterLabel, ClusterValue: src.ClusterValue}}
+	if conn.cl != nil {
+		res := metrics.NewResolver(conn.cl)
+		o.Resolve = func(l map[string]string) metrics.Object { return res.Resolve(l, nil) }
+	}
+	out := ownAlertsRead{state: state}
+	if asOf != nil {
+		o.At = *asOf
+	}
+	list, cut, err := clusteralerts.Read(ctx, q, o)
+	if err != nil {
+		state.State, state.Message = OwnFailed, "the cluster's own alerts cannot be read from its store: "+err.Error()
+		return out
+	}
+	if len(cut) > 0 {
+		state.Message = strings.Join(cut, "; ")
+	}
+	for _, a := range list {
+		out.then = append(out.then, ownEntry(a))
+	}
+	if asOf != nil {
+		o.At = time.Time{}
+		if nowList, _, err := clusteralerts.Read(ctx, q, o); err == nil {
+			out.now = len(nowList)
+		}
+	}
+	return out
+}
+
+// ownEntry is a cluster's own alert as a row of the answer.
+func ownEntry(a clusteralerts.Alert) alertEntry {
+	e := alertEntry{Cluster: a.Cluster, Key: a.Key, Kind: clusteralerts.Kind, ObjectKind: a.Object.Kind, Namespace: a.Object.Namespace, Name: a.Object.Name,
+		Severity: a.Severity, Reason: a.Name, Message: firstNonEmpty(a.Summary, a.Description),
+		Own: &ownAlert{Rule: a.Name, StoreSeverity: a.StoreSeverity, Labels: a.Labels, Summary: a.Summary, Description: a.Description, Runbook: a.Runbook, Value: a.Value}}
+	if a.Since != nil {
+		b := *a.Since
+		e.Began = &b
+	}
+	return e
+}
+
+func firstNonEmpty(s ...string) string {
+	for _, x := range s {
+		if x != "" {
+			return x
+		}
+	}
+	return ""
+}
+
+// keptWords says how long a store keeps data: "15 days", "36 hours".
+func keptWords(d time.Duration) string {
+	if d >= 48*time.Hour && d%(24*time.Hour) == 0 {
+		return strconv.Itoa(int(d/(24*time.Hour))) + " days"
+	}
+	if d >= time.Hour {
+		return strconv.Itoa(int(d.Round(time.Hour)/time.Hour)) + " hours"
+	}
+	return d.Round(time.Minute).String()
 }

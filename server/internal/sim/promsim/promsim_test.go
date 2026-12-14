@@ -663,7 +663,12 @@ func TestScriptErrors(t *testing.T) {
 	if r.hold != time.Minute || r.annotations["summary"] != `It is "up".` || r.labels["team"] != "a" {
 		t.Fatalf("rule %+v", r)
 	}
-	s := p.series[0]
+	// The script's own series; its rule's ALERTS sort before it.
+	i := slices.IndexFunc(p.series, func(s *series) bool { return s.lset.Get("__name__") == "m" })
+	if i < 0 {
+		t.Fatal("no series m")
+	}
+	s := p.series[i]
 	if len(s.ts) != 7 || !math.IsNaN(s.vs[2]) || s.vs[6] != 5 || s.ts[2]-s.ts[1] != 60000 {
 		t.Fatalf("samples %v %v", s.ts, s.vs)
 	}

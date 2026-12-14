@@ -57,16 +57,15 @@ async function withNoProvider(page: Page) {
   const anomalies = page.getByTestId('observability-anomalies')
   await expect(anomalies.getByRole('heading', { level: 1 })).toHaveText('Anomalies')
   await expect(anomalies).not.toContainText('Not built yet')
-  // The tabs of later phases say what they will hold, with no rows.
-  for (const [id, title] of [['timeline', 'Timeline']] as const) {
-    await page.locator(`[data-observability-tab=${id}]`).click()
-    await expect(page).toHaveURL(new RegExp(`#/observability/${id}$`))
-    const tab = page.getByTestId(`observability-${id}`)
-    await expect(tab.getByRole('heading', { level: 1 })).toHaveText(title)
-    await expect(tab).toContainText('Not built yet: what this tab will hold')
-    await expect(tab).toContainText('Nothing here needs an AI provider.')
-    await expect(tab.getByRole('row')).toHaveCount(0)
-  }
+  // The Timeline is built (M3, MX-16): its table, with no AI provider
+  // either, and no Ask Sherlock.
+  await page.locator('[data-observability-tab=timeline]').click()
+  await expect(page).toHaveURL(/#\/observability\/timeline$/)
+  const timeline = page.getByTestId('observability-timeline')
+  await expect(timeline.getByRole('heading', { level: 1 })).toHaveText('Timeline')
+  await expect(timeline).not.toContainText('Not built yet')
+  await expect(page.getByTestId('timeline-table')).toBeVisible()
+  await expect(page.getByTestId('timeline-ask')).toHaveCount(0)
   // Signatures is built (M2): its table, with no AI provider either.
   await page.locator('[data-observability-tab=signatures]').click()
   await expect(page.getByTestId('observability-signatures').getByRole('heading', { level: 1 })).toHaveText('Signatures')

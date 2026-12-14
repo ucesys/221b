@@ -184,6 +184,9 @@ type Options struct {
 	// Anomalies are the early warnings Lestrade raised (Phase 14 M2,
 	// anomalies.go); nil keeps none.
 	Anomalies Anomalies
+	// Timeline is Observability › Timeline (Phase 14 M3, timeline.go);
+	// nil serves none.
+	Timeline *TimelineOptions
 	// SSH is the SSH tools' authority and pairings (Phase 11); nil leaves
 	// the tools off.
 	SSH SSHInfo
@@ -541,6 +544,7 @@ func New(o Options) *Server {
 	s.data("alerts", "alerts", s.getAlerts)
 	s.handle("GET /api/v1/observability/alerts", "alerts-all", s.getAllAlerts)
 	s.anomaliesRoutes() // Observability › Anomalies (Phase 14 M2)
+	s.timelineRoutes()  // Observability › Timeline (Phase 14 M3)
 	if o.Cluster != nil || o.Clusters != nil {
 		s.data("pods/{namespace}/{name}", "pod", s.pod)
 		s.data("pods/{namespace}/{name}/log", "pod-log", s.podLog)

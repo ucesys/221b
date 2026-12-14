@@ -1,9 +1,11 @@
 // Observability › Timeline (Phase 14 M3, MX-16): the answer of
 // GET /api/v1/observability/timeline, one ordered view of a cluster or an
-// object over a window. Types only: the contract commit of M3 gives them,
-// and the Timeline's part adds what reads and shows them.
+// object over a window, how it is asked, and its lines in words.
 
+import type { StoreReach } from '../components/MetricChart'
 import type { MetricChartAnswer } from '../components/MetricsTab'
+import { call } from '../api/call'
+import type { TimelineLink } from './router'
 
 /** What the page shows: Everything, Changes, Alerts or Anomalies. */
 export type TimelineShow = 'everything' | 'changes' | 'alerts' | 'anomalies'
@@ -48,5 +50,90 @@ export interface TimelineAnswer {
   events: TimelineEvent[]
   /** The sources that could not be read, and why. */
   cut: string[]
-  // join: R's reach on the chart answer
+  /** What it shows. */
+  show?: TimelineShow
+  /** How far back the cluster's store reaches: the span before it is hatched. */
+  reach?: StoreReach
+}
+
+/** The page's four choices, in order. */
+export const SHOWS: [TimelineShow, string][] = [
+  ['everything', 'Everything'],
+  ['changes', 'Changes'],
+  ['alerts', 'Alerts'],
+  ['anomalies', 'Anomalies'],
+]
+
+/** A kind of line in words, and its tone, as drawn. */
+export const KIND_WORDS: Record<TimelineKind, { label: string; tone: string }> = {
+  change: { label: 'Change', tone: 'info' },
+  kubernetes: { label: 'Kubernetes', tone: 'err' },
+  metric: { label: 'Metric', tone: 'warn' },
+  trend: { label: 'Trend', tone: 'warn' },
+  anomaly: { label: 'Anomaly', tone: 'warn' },
+  'early-warning': { label: 'Early warning', tone: 'err' },
+  alert: { label: 'Alert', tone: 'err' },
+  'cluster-alert': { label: 'Prometheus alert', tone: 'err' },
+  case: { label: 'Case', tone: 'info' },
+}
+
+/** The longest window, and the one with none asked for. */
+export const MAX_WINDOW_MS = 7 * 86_400_000
+export const DEFAULT_WINDOW_MS = 6 * 3_600_000
+
+/** The address of a timeline's answer. */
+export function timelinePath(link: TimelineLink, show: TimelineShow): string {
+  const q = new URLSearchParams()
+  if (link.anomaly) q.set('anomaly', link.anomaly)
+  else {
+    q.set('cluster', link.cluster)
+    const o = link.object
+    if (o) q.set('object', [o.kind, ...(o.namespace ? [o.namespace] : []), o.name].join('/'))
+    if (link.from !== undefined) q.set('from', String(link.from))
+    if (link.to !== undefined) q.set('to', String(link.to))
+  }
+  if (show !== 'everything') q.set('show', show)
+  return '/api/v1/observability/timeline?' + q.toString()
+}
+
+/** Reads a timeline, as the person may see it. */
+export function readTimeline(link: TimelineLink, show: TimelineShow): Promise<TimelineAnswer> {
+  return call<TimelineAnswer>(timelinePath(link, show), {}, true)
+}
+
+/** What Add to case answers. */
+export interface AddedToCase {
+  case: string
+  lines: number
+  charts: number
+  message?: string
+}
+
+/** Adds the timeline to a case: its list as an internal note, its chart as evidence. */
+export function addToCase(link: TimelineLink, show: TimelineShow, caseId: string): Promise<AddedToCase> {
+  const o = link.object
+  const body = link.anomaly
+    ? { anomaly: link.anomaly, show, case: caseId }
+    : {
+        cluster: link.cluster,
+        object: o ? [o.kind, ...(o.namespace ? [o.namespace] : []), o.name].join('/') : undefined,
+        from: link.from !== undefined ? String(link.from) : undefined,
+        to: link.to !== undefined ? String(link.to) : undefined,
+        show,
+        case: caseId,
+      }
+  return call<AddedToCase>('/api/v1/observability/timeline/case', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+}
+
+/** An object as the page names it: "analytics / engine-executor", "node w-07". */
+export function objectWords(o: TimelineObject | undefined): string {
+  if (!o || !o.kind) return 'The whole cluster'
+  if (o.kind === 'Node') return `node ${o.name}`
+  return o.namespace ? `${o.namespace} / ${o.name}` : o.name
+}
+
+/** What Sherlock is asked about a window. */
+export function sherlockQuestion(a: Pick<TimelineAnswer, 'object' | 'from' | 'to' | 'cluster'>): string {
+  const what = a.object?.kind ? `${a.object.kind} ${a.object.namespace ? a.object.namespace + '/' : ''}${a.object.name}` : `the cluster ${a.cluster}`
+  return `What happened to ${what} between ${a.from} and ${a.to}, and what moved first? Use the incident timeline.`
 }

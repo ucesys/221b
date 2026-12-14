@@ -855,18 +855,19 @@ type ruleGroup struct {
 	LastEvaluation string      `json:"lastEvaluation"`
 }
 
-// evaluate works out a rule's alerts now: each series its expression
-// returns now is an alert, active since the first of the evaluations in
-// an unbroken run up to now, and firing once that is as long ago as the
-// rule's hold time.
-func (p *Prometheus) evaluate(ctx context.Context, r rule, now time.Time) ([]alert, error) {
+// evaluate works out a rule's alerts now, over its script's own series:
+// each series its expression returns now is an alert, active since the
+// first of the evaluations in an unbroken run up to now, and firing once
+// that is as long ago as the rule's hold time.
+func (p *Prometheus) evaluate(ctx context.Context, owner string, r rule, now time.Time) ([]alert, error) {
 	step := p.opts.ScrapeInterval
 	end := now.Truncate(time.Millisecond)
 	start := end.Add(-(r.hold + time.Hour)).Truncate(step)
 	if start.After(end) {
 		start = end
 	}
-	q, err := p.engine.NewRangeQuery(ctx, p, nil, r.expr, start, end, step)
+	// A script's rules read its own series (alertseries.go).
+	q, err := p.engine.NewRangeQuery(ctx, p.own(owner), nil, r.expr, start, end, step)
 	if err != nil {
 		return nil, err
 	}
@@ -940,7 +941,7 @@ func (p *Prometheus) ruleGroups(ctx context.Context) []ruleGroup {
 		g := ruleGroup{Name: sc.name, File: "/etc/prometheus/rules/prometheus-kube-prometheus-stack-prometheus-rulefiles-0/" + sc.name + ".yaml", Interval: p.opts.ScrapeInterval.Seconds(), LastEvaluation: last, EvaluationTime: 0.001}
 		for _, r := range sc.rules {
 			st := ruleState{Name: r.name, Query: r.parsed.String(), Duration: r.hold.Seconds(), Labels: r.labels, Annotations: r.annotations, Alerts: []alert{}, Health: "ok", EvaluationTime: 0.0005, LastEvaluation: last, Type: "alerting", State: "inactive"}
-			alerts, err := p.evaluate(ctx, r, now)
+			alerts, err := p.evaluate(ctx, sc.name, r, now)
 			if err != nil {
 				st.Health = "err"
 			}

@@ -63,6 +63,11 @@ type Request struct {
 	From, To time.Time
 	// Show is one of the Show constants; "" is ShowEverything.
 	Show string
+	// CatalogueOnly reads no application metric for the metric moments,
+	// only the catalogue's: the agents' incident_timeline under *Hide
+	// application metrics from AI* (Phase 14 M3, part D; added to the
+	// contract's type).
+	CatalogueOnly bool
 }
 
 // Event is one line of the timeline, or a mark on its chart.
@@ -97,7 +102,10 @@ type Answer struct {
 	Events []Event
 	// Cut lists the sources that could not be read, and why.
 	Cut []string
-	// join: R's reach on the chart answer
+	// Reach is how far back the cluster's store reaches (part R's
+	// metrics.Reach): the span of the window before it is drawn hatched;
+	// nil where the store says nothing of it.
+	Reach *metrics.Reach
 }
 
 // Viewer is who a timeline is built for: a person, through their own

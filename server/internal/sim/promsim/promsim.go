@@ -70,6 +70,8 @@ type Prometheus struct {
 	loaded  map[string]*script // running scenarios, by name
 	meta    map[string]Metadata
 	queries int // requests answered, for tests
+	// onLoad are told of each scenario loaded (OnLoad, releases.go).
+	onLoad []func(name string)
 }
 
 // youngStart is a store a scenario says started late: started before the
@@ -199,6 +201,13 @@ func (p *Prometheus) Load(name, src string, zero time.Time) error {
 	}
 	sc.name, sc.zero = name, zero
 	built := sc.build(p)
+	alerts, err := p.alertSeries(sc, built)
+	if err != nil {
+		return fmt.Errorf("scenario %s: its alerts: %w", name, err)
+	}
+	built = append(built, alerts...)
+	// Told once the store holds it, after the lock is let go.
+	defer p.told(name)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.removeLocked(name)

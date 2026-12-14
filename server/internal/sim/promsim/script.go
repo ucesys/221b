@@ -29,6 +29,7 @@ import (
 //	                  alone and says it started moments before it
 //	meta fabric_connection_drops_total counter Connections to peers dropped.
 //	alert FabricDrop for=1m severity=warning summary="A fabric connection dropped." : increase(fabric_connection_drops_total[2m]) > 0
+//	release analytics/engine revision=41 at=-8h50m chart=engine version=4.1.0
 //	load 30s
 //	  fabric_connection_drops_total{namespace="analytics", pod="executor-3"} 0x239 1x60
 //
@@ -58,6 +59,8 @@ type script struct {
 	meta       map[string]Metadata
 	rules      []rule
 	lines      []seriesLine
+	// releases are its Helm releases (releases.go).
+	releases []releaseLine
 }
 
 // ScenarioPods are the pods a running scenario's kube_pod_info series
@@ -176,6 +179,12 @@ func parseScript(p parser.Parser, src string) (*script, error) {
 				return nil, fail(err)
 			}
 			sc.rules = append(sc.rules, r)
+		case "release":
+			r, err := parseRelease(rest)
+			if err != nil {
+				return nil, fail(err)
+			}
+			sc.releases = append(sc.releases, r)
 		case "load":
 			d, err := model.ParseDuration(rest)
 			if err != nil || d <= 0 {

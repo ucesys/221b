@@ -36,6 +36,8 @@ var sweepQueries = map[string]string{
 	"/api/v1/aiops/alert-cases":   "?cluster=local",
 	"/api/v1/aiops/objects":       "?cluster=local&q=a",
 	"/api/v1/credentials/choices": "?use=git",
+	// The Timeline asks for its cluster (Phase 14 M3).
+	"/api/v1/observability/timeline": "?cluster=local",
 }
 
 // The routes that answer neither 200 nor 503 in this console, and why:
