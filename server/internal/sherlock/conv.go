@@ -1011,6 +1011,11 @@ func (s *Service) answer(ctx context.Context, c *Conversation, ans *Msg, q Quest
 		// A read of the view (view_state, which changes nothing) is a read
 		// like any other: the text before it stays a note, and it leaves
 		// the lead as it is (sherlock#13).
+		// Text before a round that changes the view and reads the cluster
+		// too is the lead as well, in place of any before it: a model that
+		// wrote its answer, then read once more as it opened the view, said
+		// after it only that the view could not be opened (MX-15's run of
+		// December 14, 2026).
 		onlyUI, changes := true, false
 		for _, b := range calls {
 			onlyUI = onlyUI && IsUITool(b.Name)
@@ -1019,10 +1024,12 @@ func (s *Service) answer(ctx context.Context, c *Conversation, ans *Msg, q Quest
 			}
 		}
 		switch {
-		case !onlyUI:
-			lead = ""
+		case changes && strings.TrimSpace(ans.Text) != "" && !onlyUI:
+			lead = strings.TrimSpace(ans.Text)
 		case changes && strings.TrimSpace(ans.Text) != "":
 			lead = strings.TrimSpace(strings.TrimSpace(lead) + "\n\n" + strings.TrimSpace(ans.Text))
+		case !onlyUI:
+			lead = ""
 		}
 		if ans.Text != "" {
 			ans.Note, ans.Text = ans.Text, ""
