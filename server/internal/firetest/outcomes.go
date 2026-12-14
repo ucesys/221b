@@ -249,8 +249,18 @@ func nodeNotReady(ctx context.Context, q Querier, scrape time.Duration, node, ki
 
 // about says a series of an outcome's query is about obj: its namespace
 // and pod are the object's, or its node the object's node, or it names
-// neither, and then it is about the whole of what was asked.
+// neither, and then it is about the whole of what was asked. A node's
+// series is judged by its node first: kube-state-metrics' and node
+// exporter's series of a node carry the exporter's own namespace and pod,
+// which are not the node's.
 func about(ls map[string]string, obj Object) bool {
+	if obj.Kind == "Node" && ls["node"] != "" {
+		node := obj.Node
+		if node == "" {
+			node = obj.Name
+		}
+		return ls["node"] == node
+	}
 	switch {
 	case ls["pod"] != "" && ls["namespace"] != "":
 		return obj.Kind == "Pod" && ls["namespace"] == obj.Namespace && ls["pod"] == obj.Name
