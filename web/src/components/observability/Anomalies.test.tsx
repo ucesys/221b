@@ -15,7 +15,13 @@ vi.mock('../../lib/anomalies', async (original) => ({
   readEarlyWarning: vi.fn(),
   ackEarlyWarning: vi.fn(),
 }))
-vi.mock('../../api/details', () => ({ useDetails: () => ({ data: null, error: 'You may not list pods in analytics', gone: false, forbidden: true, loading: false }) }))
+const asked = vi.hoisted(() => ({ urls: [] as string[] }))
+vi.mock('../../api/details', () => ({
+  useDetails: (url: string | null) => {
+    if (url) asked.urls.push(url)
+    return { data: null, error: 'You may not list pods in analytics', gone: false, forbidden: true, loading: false }
+  },
+}))
 
 Element.prototype.scrollTo = () => {}
 
@@ -223,5 +229,32 @@ describe('the columns of the table', () => {
   // wide as that row's cell, and the rows would not line up.
   it('size none by its content', () => {
     expect(ANOMALY_COLUMNS.filter((c) => /auto|content/.test(c.width)).map((c) => c.id)).toEqual([])
+  })
+})
+
+describe('a warning raised since the page last ticked (it ticks once a minute)', () => {
+  // The answer is newer than the page's minute: the warning began after it.
+  const began = new Date(NOW + 30_000).toISOString().replace(/\.\d+Z$/, 'Z')
+  const fresh: Anomaly = { ...warning, earlyWarningId: 'ew-9', began, objects: [{ ...warning.objects[0]!, firstAt: began }] }
+  const later = { ...answer, at: new Date(NOW + 60_000).toISOString().replace(/\.\d+Z$/, 'Z'), anomalies: [fresh] }
+
+  it('says how long ago it began from the answer, not "1s"', async () => {
+    vi.mocked(lib.readAnomalies).mockResolvedValue(later)
+    go('#/observability/anomalies')
+    render(<Page />)
+    await waitFor(() => expect(rows()).toHaveLength(1))
+    expect(screen.getByTestId('anomaly-since').textContent).toBe('30s')
+  })
+
+  it('draws its chart up to after it fired', async () => {
+    vi.mocked(lib.readAnomalies).mockResolvedValue(later)
+    vi.mocked(lib.readEarlyWarning).mockResolvedValue({ ...detail, earlyWarningId: 'ew-9', began, objects: fresh.objects })
+    asked.urls.length = 0
+    go('#/observability/anomalies/ew-9')
+    render(<Page />)
+    await screen.findByTestId('early-warning-state')
+    await waitFor(() => expect(asked.urls.some((u) => u.includes('fabric_connection_drops_total'))).toBe(true))
+    const u = new URL(asked.urls.filter((x) => x.includes('fabric_connection_drops_total')).at(-1)!, 'http://x')
+    expect(Date.parse(u.searchParams.get('end')!)).toBeGreaterThan(Date.parse(began))
   })
 })

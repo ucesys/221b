@@ -319,7 +319,11 @@ export function Anomalies({ route, now, onToast, clusters }: AnomaliesProps) {
   const counts = countsOf(list, filter)
   const items = useMemo<AnomalyItem[]>(() => list.filter((a) => passes(a, filter)).map((a) => ({ a, clusterName: names.get(a.cluster) ?? a.cluster })), [list, names, filter])
   const query = p.get('q') ?? ''
-  const table = useTable<AnomalyItem>({ id: 'observability-anomalies', columns: ANOMALY_COLUMNS, rows: items, terms, now, defaultSort: { col: 'since', dir: 'asc' }, query, onQuery: (v) => set({ q: v || undefined }) })
+  // The page's now ticks once a minute; a warning raised since began after
+  // it, so ages and the warning's chart go by the answer's moment when it is
+  // newer (read again every 15 s).
+  const seen = Math.max(now, answer?.at && !asOf ? Date.parse(answer.at) : 0)
+  const table = useTable<AnomalyItem>({ id: 'observability-anomalies', columns: ANOMALY_COLUMNS, rows: items, terms, now: seen, defaultSort: { col: 'since', dir: 'asc' }, query, onQuery: (v) => set({ q: v || undefined }) })
   const failed = (answer?.clusters ?? []).filter((c) => c.error && (!chosen || c.id === chosen))
   const params = () => Object.fromEntries([...currentRoute().params.entries()])
   const openRow = (id: string) => navigate(observabilityHref('anomalies', id && id !== open ? [id] : [], params()), true)
@@ -420,7 +424,7 @@ export function Anomalies({ route, now, onToast, clusters }: AnomaliesProps) {
         onSort={table.onSort}
         selected={open || null}
         onOpen={openRow}
-        now={now}
+        now={seen}
         filters={`${filter.all}|${filter.duringChange}|${filter.type}|${filter.namespace}`}
         empty={
           !loaded
@@ -448,7 +452,7 @@ export function Anomalies({ route, now, onToast, clusters }: AnomaliesProps) {
         Early warnings, confirmed anomalies and trends arriving within a day need someone. Unconfirmed anomalies and firings recorded during a planned change are listed here and raise nothing. Lestrade, the watch, raises them by rules and
         arithmetic, with no AI.
       </p>
-      {open && <EarlyWarning id={open} now={now} clusterName={(c) => names.get(c) ?? c} onClose={() => openRow('')} onToast={onToast} />}
+      {open && <EarlyWarning id={open} now={seen} clusterName={(c) => names.get(c) ?? c} onClose={() => openRow('')} onToast={onToast} />}
     </section>
   )
 }
