@@ -169,6 +169,11 @@ func (p *Prometheus) Load(name, src string, zero time.Time) error {
 	}
 	sc.name, sc.zero = name, zero
 	built := sc.build(p)
+	alerts, err := p.alertSeries(sc, built)
+	if err != nil {
+		return fmt.Errorf("scenario %s: its alerts: %w", name, err)
+	}
+	built = append(built, alerts...)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.removeLocked(name)
