@@ -14,8 +14,8 @@ import { AlertsTab } from '../AlertsTab'
 import { Loading } from '../Loading'
 import { ActivityTab } from './ActivityTab'
 import { Anomalies } from './Anomalies'
-import { Planned } from './Planned'
 import { Signatures } from './Signatures'
+import { Timeline } from './Timeline'
 
 interface Props {
   route: Route
@@ -43,7 +43,7 @@ export function ObservabilityPage({ route, me, now, onToast }: Props) {
       <h1 className="rk-sr">Observability: {label}</h1>
       {tab === 'alerts' && <AlertsTab route={route} now={now} onToast={onToast} clusters={clusters} alerts={alerts} chosen={chosen} onChoose={(c) => navigate(withParams(route, { cluster: c || undefined, open: undefined }), true)} />}
       {tab === 'anomalies' && <Anomalies route={route} me={me} now={now} onToast={onToast} clusters={clusters} />}
-      {tab === 'timeline' && <Planned tab={tab} superAdmin={isSuperAdmin(me)} />}
+      {tab === 'timeline' && <Timeline route={route} me={me} now={now} onToast={onToast} clusters={clusters} />}
       {tab === 'signatures' && <Signatures route={route} me={me} now={now} onToast={onToast} clusters={clusters} />}
       {tab === 'activity' &&
         (me === null ? (

@@ -501,6 +501,41 @@ export function alertsHref(cluster: string = current.cluster, params: Record<str
   return observabilityHref('alerts', [], { ...params, cluster })
 }
 
+/** What a link to the Timeline opens (MX-16): a cluster or one of its objects over a window, or the window of an anomaly or a trend. */
+export interface TimelineLink {
+  /** The cluster's id. */
+  cluster: string
+  /** The object; none for the whole cluster. A node or another object of no namespace has none. */
+  object?: { kind: string; namespace?: string; name: string }
+  /** The window, as milliseconds or an RFC 3339 moment; none for the page's own. */
+  from?: number | string
+  to?: number | string
+  /** An anomaly's or a trend's alert_history_id: the Timeline opens on its object and window, and the rest is not written. */
+  anomaly?: string
+}
+
+/** A moment as the address keeps it: RFC 3339 in UTC, to the second, as *As of* writes it. */
+function addressMoment(t: number | string | undefined): string | undefined {
+  if (t === undefined || t === '') return undefined
+  const ms = typeof t === 'number' ? t : Date.parse(t)
+  if (!Number.isFinite(ms)) return undefined
+  return new Date(ms).toISOString().replace(/\.\d+Z$/, 'Z')
+}
+
+/**
+ * Observability › Timeline (MX-16), in the cluster open now so the dock stays on it:
+ * "#/observability/timeline?cluster=dev&object=StatefulSet/analytics/engine-executor&from=…&to=…",
+ * the object as Kind/namespace/name (Kind/name for one of no namespace); or, for an anomaly or a
+ * trend, "#/observability/timeline/<alertHistoryId>", which opens on its object and window
+ * (decision 30 of the M3 contract). Reading it is the Timeline's.
+ */
+export function timelineHref(link: TimelineLink): string {
+  if (link.anomaly) return observabilityHref('timeline', [link.anomaly])
+  const o = link.object
+  const object = o ? [o.kind, ...(o.namespace ? [o.namespace] : []), o.name].join('/') : undefined
+  return observabilityHref('timeline', [], { cluster: link.cluster, object, from: addressMoment(link.from), to: addressMoment(link.to) })
+}
+
 // --- end Observability ---
 
 /** A tab of the Administration area: "#/admin/auth/roles/admin", or "#/c/dev/admin/auth/permissions" for another cluster. */
