@@ -27,24 +27,11 @@ const (
 	ObjectVolume   = "volume" // a PersistentVolumeClaim
 )
 
-// The catalogue's keys, which are the check names its findings are found
-// under (decision 16), and the check of a watched namespace's constant
-// break.
-const (
-	CheckWorkloadMemoryFloor   = "workload.memory-floor"   // working set against the container memory limit
-	CheckWorkloadThreads       = "workload.threads"        // container_threads against container_threads_max
-	CheckWorkloadCPUThrottling = "workload.cpu-throttling" // vCPU throttled
-	CheckWorkloadCPU           = "workload.cpu"            // vCPU used
-	CheckWorkloadRestarts      = "workload.restarts"       // a quiet counter
-	CheckNodeMemoryAvailable   = "node.memory-available"   // falling toward 0
-	CheckNodeFilesystem        = "node.filesystem"         // falling toward 0: "disks filling" is this trend
-	CheckNodeConntrack         = "node.conntrack"
-	CheckNodeNetworkErrors     = "node.network-errors"
-	CheckVolumeSpace           = "volume.space" // used against capacity
-	// CheckConstantBreak is the check of a watched namespace's constant
-	// series that changed.
-	CheckConstantBreak = "metric.constant-break"
-)
+// CheckConstantBreak is the check a watched namespace's constant series
+// that changed is found under. The catalogue's own keys are the check
+// names its findings are found under (decision 16: workload.memory-floor,
+// node.filesystem, volume.space…); they are this package's Catalogue.
+const CheckConstantBreak = "metric.constant-break"
 
 // The states of a nightly pass (series_profile_passes.state).
 const (
