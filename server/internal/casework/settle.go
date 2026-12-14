@@ -56,6 +56,7 @@ var systemCard = cards.SystemPerson
 func (s *Service) closed(ctx context.Context, n int, by cards.Person) {
 	s.endTrouble(ctx, n)
 	s.settle(ctx, n, by)
+	s.refreshEvidenceLater(n) // the snapshot extended to the completion (MX-28)
 }
 
 // settle settles the waiting changes of a case just closed (CF-34): each

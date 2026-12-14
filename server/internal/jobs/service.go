@@ -282,6 +282,8 @@ type Service struct {
 	// agentsSet is closed once the agents are set.
 	agentsSet  chan struct{}
 	agentsOnce sync.Once
+	// verdicts hear the AI judge's answers (verdict.go, MX-26).
+	verdicts atomic.Pointer[verdictsRef]
 
 	mu sync.Mutex
 	// sem holds each job's run under way on this replica; queued counts

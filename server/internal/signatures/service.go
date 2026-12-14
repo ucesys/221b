@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/ucesys/221b/server/internal/firetest"
 	"github.com/ucesys/221b/server/internal/metrics"
+	"github.com/ucesys/221b/server/internal/signatures/builtin"
 )
 
 // The audit log's actions of the signatures (docs/approvals.md: each
@@ -78,6 +80,12 @@ type Service struct {
 	wg    sync.WaitGroup
 	mu    sync.Mutex
 	reach ReachFunc
+	// clusters are the clusters a built-in made at start is backtested
+	// on (SetClusters); nil before. pending are the check names of the
+	// built-ins this replica made whose backtests wait for clusters and a
+	// reach.
+	clusters func() []string
+	pending  []string
 }
 
 // New is the signatures kept in o.Store.
@@ -97,10 +105,11 @@ func New(o Options) *Service {
 // SetReach sets how a cluster's store is reached, unless Options set it.
 func (s *Service) SetReach(fn ReachFunc) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.reach == nil {
 		s.reach = fn
 	}
+	s.mu.Unlock()
+	s.kick()
 }
 
 func (s *Service) reachOf() ReachFunc {
@@ -281,7 +290,7 @@ func Decide(e Entry, to, reason string, at time.Time, by string) (StateChange, e
 // Spec is what the firing test needs of a version.
 func (v Version) Spec() firetest.Spec {
 	sp := firetest.Spec{Check: v.Check, Detector: v.Detector, Metric: v.Metric, Condition: v.Condition,
-		AppliesKind: v.AppliesKind, AppliesNamespace: v.AppliesNamespace, AppliesSelector: v.AppliesSelector}
+		AppliesKind: v.AppliesKind, AppliesNamespace: v.AppliesNamespace, AppliesSelector: v.AppliesSelector, HeldFor: v.FiresAfter}
 	for _, o := range v.Outcomes {
 		sp.Outcomes = append(sp.Outcomes, firetest.OutcomeSpec{Kind: o.Kind, Query: o.Query})
 	}
@@ -397,17 +406,129 @@ func Builtin(at time.Time) (Signature, Version, error) {
 	return sig, v, nil
 }
 
+// PilotReason is the reason a built-in made in Pilot gives for its state.
+const PilotReason = "built in: in Pilot, to score itself before anyone is told"
+
+// Builtins are the built-in signatures, each with its first version:
+// target.not-scraped, Live as M2 made it (it predicts nothing, and only
+// says a test is blind), then the forms of package builtin by their check
+// names, in Pilot (decision 31 of the M3 contract): they score themselves
+// before anyone is told, and one SuperAdmin makes each live.
+func Builtins(at time.Time) ([]Signature, []Version, error) {
+	sig, v, err := Builtin(at)
+	if err != nil {
+		return nil, nil, err
+	}
+	sigs, versions := []Signature{sig}, []Version{v}
+	files, err := builtin.Forms.ReadDir(".")
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, f := range files {
+		if !strings.HasSuffix(f.Name(), ".sig") {
+			continue
+		}
+		b, err := builtin.Forms.ReadFile(f.Name())
+		if err != nil {
+			return nil, nil, err
+		}
+		v, errs := Parse(string(b))
+		if len(errs) > 0 {
+			return nil, nil, fmt.Errorf("the built-in signature %s: %w", f.Name(), &FormError{Fields: errs})
+		}
+		if v.Check+".sig" != f.Name() || v.Origin != OriginBuiltin {
+			return nil, nil, fmt.Errorf("the built-in signature %s is named %s, from %s: a built-in's file is named after its check, and its source is builtin", f.Name(), v.Check, v.Origin)
+		}
+		v.CreatedAt, v.CreatedBy = at, ""
+		sigs = append(sigs, Signature{Check: v.Check, State: StatePilot, Origin: OriginBuiltin, StateChangedAt: at, StateReason: PilotReason, CreatedAt: at})
+		versions = append(versions, v)
+	}
+	return sigs, versions, nil
+}
+
+// SetClusters says which clusters a built-in made at start is backtested
+// on: the console's connections. A cluster whose store cannot be asked is
+// passed by.
+func (s *Service) SetClusters(fn func() []string) {
+	s.mu.Lock()
+	s.clusters = fn
+	s.mu.Unlock()
+	s.kick()
+}
+
+// kick starts the backtests of the built-ins made here once clusters and
+// a reach are set.
+func (s *Service) kick() {
+	if !s.CanBacktest() {
+		return
+	}
+	s.mu.Lock()
+	clusters, checks := s.clusters, s.pending
+	if clusters == nil || len(checks) == 0 {
+		s.mu.Unlock()
+		return
+	}
+	s.pending = nil
+	s.wg.Add(1)
+	s.mu.Unlock()
+	go func() {
+		defer s.wg.Done()
+		s.backtestBuiltins(context.Background(), checks, clusters())
+	}()
+}
+
 // EnsureBuiltin makes the built-in signatures that are not there yet, so
 // that the watch's verdicts and firings have their rows; one that is
-// there, changed or retired by a SuperAdmin, is left as it is.
+// there, changed or retired by a SuperAdmin, is left as it is, and so is
+// one whose check name a person took first. Each made in Pilot gets a
+// backtest started on every cluster whose store can be asked (decision
+// 31), in the background, once the API says how a store is reached: the
+// replica that made it starts them, the console itself as who.
 func (s *Service) EnsureBuiltin(ctx context.Context) error {
-	sig, v, err := Builtin(s.Now())
+	sigs, versions, err := Builtins(s.Now())
 	if err != nil {
 		return err
 	}
-	made, err := s.o.Store.EnsureBuiltin(ctx, sig, v)
-	if made {
-		s.o.Logger.Info("the built-in signature was made", "check", sig.Check)
+	var made []string
+	var errs []error
+	for i, sig := range sigs {
+		ok, err := s.o.Store.EnsureBuiltin(ctx, sig, versions[i])
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", sig.Check, err))
+			continue
+		}
+		if ok {
+			s.o.Logger.Info("the built-in signature was made", "check", sig.Check, "state", sig.State)
+			if sig.State == StatePilot {
+				made = append(made, sig.Check)
+			}
+		}
 	}
-	return err
+	if len(made) > 0 {
+		s.mu.Lock()
+		s.pending = append(s.pending, made...)
+		s.mu.Unlock()
+		s.kick()
+	}
+	return errors.Join(errs...)
+}
+
+// backtestBuiltins starts a backtest of each built-in made, by check name,
+// on each of the clusters.
+func (s *Service) backtestBuiltins(ctx context.Context, checks, clusters []string) {
+	list, err := s.o.Store.List(ctx)
+	if err != nil {
+		s.o.Logger.Warn("the built-in signatures made could not be read for their backtests", "err", err)
+		return
+	}
+	for _, e := range list {
+		if !slices.Contains(checks, e.Signature.Check) {
+			continue
+		}
+		for _, cluster := range clusters {
+			if _, _, err := s.StartBacktest(ctx, e.Signature.ID, cluster, ""); err != nil {
+				s.o.Logger.Info("a built-in signature was not backtested on a cluster", "check", e.Signature.Check, "cluster", cluster, "why", err)
+			}
+		}
+	}
 }

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A case's evidence</title>
+<link rel="stylesheet" href="observability.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap">
+</head>
+<body>
+<!-- MX-28: a case's drawer in AIOps › Cases, with the snapshot of its evidence, kept with the case so that it shows its charts after the store has forgotten the data. The figures are examples. -->
+<div style="max-width: 760px; margin: 0 auto; background: #fff; min-height: 100vh; display: flex; flex-direction: column; border-left: 1px solid #e1e4e8">
+<div class="dw-head" style="padding-bottom: 14px">
+<div class="dw-kick">Case <b>C-52</b> · lakehouse-prod · opened by Lestrade, the watch (no AI) at 11:10</div>
+<h1 class="dw-title">Trend: Memory floor rising toward the limit (analytics/StatefulSet/engine-executor)</h1>
+<div class="dw-facts"><span class="pill warn">P2</span><span>Capacity</span><span>New</span><span>Signature none · check <span class="mono">workload.memory-floor</span></span></div>
+</div>
+<div style="padding: 16px 20px; display: flex; flex-direction: column; gap: 16px">
+<div><h2>Detail</h2>
+<p style="margin: 0; font-size: 13px">engine-executor: the memory floor rises 0.6 GiB an hour, and reaches the 8 GiB limit in 5 to 7 hours.</p>
+<p class="dim" style="margin: 6px 0 0; font-size: 13px">6 of 6 periods rising; trend test passed, p 0.003; the same slope on every replica.</p></div>
+
+<div><h2>Alerts attached (1)</h2>
+<ul style="margin: 0; padding-left: 18px; font-size: 12.5px"><li>Anomaly: vCPU throttling above its history <span class="mono">(analytics/Pod/engine-executor-2)</span> <span class="dim">· an anomaly on the same workload · Lestrade (no AI) · 14 Dec 15:41</span></li></ul></div>
+
+<div data-part="evidence"><h2>Evidence kept (2)</h2>
+<p class="dim" style="margin: 0 0 10px; font-size: 12.5px">Kept with the case, so that it shows after the store has forgotten the data. Each line is shown as you may see it now.</p>
+<div style="display: flex; flex-direction: column; gap: 12px">
+
+<div class="card" style="padding: 12px 14px; display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px"><b style="font-size: 13px">Memory</b><span class="dim" style="font-size: 12.5px">StatefulSet analytics/engine-executor · taken when the trend was raised</span><span class="mono dim" style="margin-left: auto">7.1 GiB · limit 8 GiB</span></div>
+<svg viewBox="0 0 700 180" role="img" aria-label="The working set of six executors saws between a rising floor and a peak every twenty minutes, from 2.4 GiB at 09:10 to 7.1 GiB at 17:10, under a dashed limit of 8 GiB." style="width: 100%; height: auto" data-query="sum by (pod) (container_memory_working_set_bytes{namespace=&quot;analytics&quot;,pod=~&quot;engine-executor-[0-9]+&quot;,container!=&quot;&quot;,container!=&quot;POD&quot;})">
+<path d="M44 150H690M44 10v140" stroke="#c9cfd6"/>
+<path d="M44 115H690M44 80H690M44 45H690" stroke="#eceef1"/>
+<path d="M44 22H690" stroke="#b52c22" stroke-dasharray="5 4"/>
+<text x="600" y="17" font-size="11" fill="#b52c22">limit 8 GiB</text>
+<polyline points="44,128 60,112 64,127 80,111 84,125 100,108 104,122 120,105 124,119 140,102 144,116 160,99 164,113 180,96 184,110 200,93 204,107 220,90 224,104 240,87 244,101 260,84 264,98 280,81 284,95 300,78 304,92 320,75 324,89 340,72 344,86 360,69 364,83 380,66 384,80 400,63 404,77 420,60 424,74 440,57 444,71 460,54 464,68 480,51 484,65 500,48 504,62 520,45 524,59 540,42 544,56 560,39 564,53 580,36 584,50 600,33 604,47 620,31 624,45 640,30 644,43 660,29 664,41 690,32" fill="none" stroke="#0a6e69" stroke-width="1.6"/>
+<polyline points="44,131 64,130 84,128 104,125 124,122 144,119 164,116 184,113 204,110 224,107 244,104 264,101 284,98 304,95 324,92 344,89 364,86 384,83 404,80 424,77 444,74 464,71 484,68 504,65 524,62 544,59 564,56 584,53 604,50 624,48 644,46 664,44 690,43" fill="none" stroke="#1f5dbd" stroke-width="1.2" stroke-dasharray="2 3"/>
+<path d="M132 8v144" stroke="#13161b" stroke-dasharray="4 3"/>
+<text x="137" y="166" font-size="11" fill="#13161b">09:12 starts rising</text>
+<text x="44" y="176" font-size="11" fill="#5b636e">07:10</text><text x="352" y="176" font-size="11" fill="#5b636e">13:10</text><text x="652" y="176" font-size="11" fill="#5b636e">19:10</text>
+<text x="8" y="154" font-size="11" fill="#5b636e">0</text><text x="2" y="84" font-size="11" fill="#5b636e">4 GiB</text><text x="2" y="26" font-size="11" fill="#5b636e">8 GiB</text>
+</svg>
+<div style="display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px"><span><span style="display: inline-block; width: 14px; height: 2px; background: #0a6e69; vertical-align: middle"></span> highest</span><span><span style="display: inline-block; width: 14px; border-top: 2px dotted #1f5dbd; vertical-align: middle"></span> lowest</span><span><span style="display: inline-block; width: 14px; border-top: 2px dashed #b52c22; vertical-align: middle"></span> limit</span><span class="dim">the highest and the lowest of 6 pods; the median is in Values</span></div>
+<div class="dim" style="font-size: 12px">From 07:10 to 19:10, every 2 m 25 s · taken 11:10 by Lestrade (no AI), extended to the case's close at 19:10 · <span class="mono">sum by (pod) (container_memory_working_set_bytes{namespace="analytics", …})</span> <a href="#values">Values</a></div>
+</div>
+
+<div class="card" style="padding: 12px 14px; display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px"><b style="font-size: 13px">Memory</b><span class="dim" style="font-size: 12.5px">Node w-07 · taken from the Timeline by Ada Lovelace</span><span class="mono dim" style="margin-left: auto">58.2 GiB · allocatable 61 GiB</span></div>
+<svg viewBox="0 0 700 140" role="img" aria-label="The node's memory in use rises from 41 GiB to 58 GiB between 14:00 and 17:00, under a dashed allocatable line of 61 GiB." style="width: 100%; height: auto">
+<path d="M44 115H690M44 10v105" stroke="#c9cfd6"/>
+<path d="M44 80H690M44 45H690" stroke="#eceef1"/>
+<path d="M44 20H690" stroke="#b52c22" stroke-dasharray="5 4"/>
+<text x="580" y="15" font-size="11" fill="#b52c22">allocatable 61 GiB</text>
+<polyline points="44,58 120,57 200,55 280,50 360,44 440,40 520,35 600,31 690,28" fill="none" stroke="#0a6e69" stroke-width="1.6"/>
+<text x="44" y="132" font-size="11" fill="#5b636e">14:00</text><text x="352" y="132" font-size="11" fill="#5b636e">15:30</text><text x="652" y="132" font-size="11" fill="#5b636e">17:00</text>
+</svg>
+<div style="font-size: 12px; color: #8a4b00; background: #fbeed6; border-radius: 6px; padding: 6px 9px">1 line is left out: you may not read its series. <span class="dim" style="color: inherit">(What the pods of every namespace request on the node, which only those who see every namespace read.)</span></div>
+<div class="dim" style="font-size: 12px">From 14:00 to 17:00, every 1 m · taken 17:02 by Ada Lovelace · <span class="mono">node_memory_MemTotal_bytes{instance=~"192.0.2.17:[0-9]+"} - …</span> <a href="#values">Values</a></div>
+</div>
+
+</div></div>
+</div>
+<div style="margin-top: auto; padding: 14px 20px; border-top: 1px solid #e1e4e8; display: flex; flex-wrap: wrap; gap: 10px">
+<button class="btn pri">Reply</button><button class="btn">Close…</button><a class="btn" href="Timeline.html">Open on the Timeline</a><a class="btn" href="#top" style="margin-left: auto">Close drawer</a>
+</div>
+</div>
+</body>
+</html>

@@ -111,7 +111,9 @@ type Service struct {
 	// rules keeps the validation rules (ADR-138).
 	rules *Rules
 	// mail gathers the changes to email (EM-05).
-	mail   mailer
+	mail mailer
+	// ev is the snapshot of the cases' evidence (evidence.go, MX-28).
+	ev     evidence
 	wg     sync.WaitGroup
 	base   context.Context
 	cancel context.CancelFunc
