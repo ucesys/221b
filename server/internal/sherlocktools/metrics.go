@@ -61,6 +61,9 @@ type Metrics struct {
 	Scrape time.Duration
 	// Retention is how far back the store keeps data; 0 when not known.
 	Retention time.Duration
+	// Reach is how far back the store's data reaches, and when a young
+	// store started (metrics.Client.Reach); nil when it does not say.
+	Reach *metrics.Reach
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 }
@@ -344,8 +347,8 @@ func (tb *Toolbox) queryMetrics(ctx context.Context, in map[string]any) sherlock
 	if len(res.Cut) > 0 {
 		out["cut"] = res.Cut
 	}
-	if m.Retention > 0 && w.Start.Before(m.Now().Add(-m.Retention)) {
-		out["reach"] = fmt.Sprintf("The store keeps about %s of data: the window starts before that, so its start may be empty.", durationText(m.Retention))
+	if text := reachText(m, w); text != "" {
+		out["reach"] = text
 	}
 	drawn := false
 	switch {
@@ -362,6 +365,9 @@ func (tb *Toolbox) queryMetrics(ctx context.Context, in map[string]any) sherlock
 		}
 		if len(series) == 0 {
 			out["note"] = "No series matched in this window: nothing by that name or those labels, nothing the person asking may see, or nothing kept so far back."
+			if young := youngText(m, w, step); young != "" {
+				out["note"] = young
+			}
 		}
 		out["series"] = series
 		drawn = !instant && len(series) > 0
@@ -372,6 +378,33 @@ func (tb *Toolbox) queryMetrics(ctx context.Context, in map[string]any) sherlock
 		result.Chart = chartOf(query, ran.query, w, step)
 	}
 	return result
+}
+
+// reachText says where the store's data begins, for a window that starts
+// before it: what is before it is not missing, the store never had it.
+func reachText(m Metrics, w window) string {
+	if r := m.Reach; r != nil {
+		if !w.Start.Before(r.From) {
+			return ""
+		}
+		if !w.End.After(r.From) {
+			return "The whole window is before the store's reach: " + r.BeforeText() + ". It holds nothing of this window; that is not a sign that nothing happened."
+		}
+		return "The window starts before the store's reach: " + r.BeforeText() + ". Before that it holds nothing; that is not a sign that nothing happened."
+	}
+	if m.Retention > 0 && w.Start.Before(m.Now().Add(-m.Retention)) {
+		return fmt.Sprintf("The store keeps about %s of data: the window starts before that, so its start may be empty.", durationText(m.Retention))
+	}
+	return ""
+}
+
+// youngText says why a query matched nothing in a store that has just
+// started, so that an empty answer is not read as no data.
+func youngText(m Metrics, w window, step time.Duration) string {
+	if !m.Reach.Waiting(w.End, step) {
+		return ""
+	}
+	return "No series matched, because the store has just started: " + m.Reach.WaitingText(w.End, step) + ". A rate needs two scrapes, so this is not an absence of data: ask again after that, or read a gauge, which draws from the first scrape."
 }
 
 // ranQuery is a Scoper that keeps what it narrowed a query to.
@@ -839,8 +872,14 @@ func (tb *Toolbox) listMetrics(ctx context.Context, in map[string]any) sherlock.
 		out["note"] = fmt.Sprintf("Only the first %d of %d metrics are listed: narrow the request, by a part of the name or an object.", maxListNames, len(names))
 		names = names[:maxListNames]
 	}
+	if text := reachText(m, w); text != "" {
+		out["reach"] = text
+	}
 	if len(names) == 0 {
 		out["note"] = "No metric matched in this window: nothing scraped from that object, nothing by that name, nothing the person asking may see, or nothing kept so far back."
+		if young := youngText(m, w, m.Scrape); young != "" {
+			out["note"] = young
+		}
 	}
 	entries := make([]metricEntry, 0, len(names))
 	for i, n := range names {
