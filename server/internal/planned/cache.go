@@ -295,13 +295,18 @@ func (m *memory) signals(cur *snapshot, src platform.Source, now time.Time) map[
 			}
 		}
 	}
-	// Nodes cordoned, and those losing pods while cordoned: draining.
+	// A cordon is a change from the look that first finds it until Settle
+	// after, not for as long as the node stays cordoned (nodes stay so for
+	// a day); losing pods while cordoned is draining, under way while they
+	// leave.
 	for name, cordoned := range cur.nodes {
 		if !cordoned {
 			continue
 		}
 		pl := place{kind: "Node", name: name}
-		add("cordoned:"+name, signal{kind: KindNodeCordoned, words: "node " + name + " cordoned", place: pl, began: since})
+		if m.prev == nil || !m.prev.nodes[name] {
+			add("cordoned:"+name, signal{kind: KindNodeCordoned, words: "node " + name + " cordoned", place: pl, began: now, event: true})
+		}
 		if leaving[name] {
 			// Draining while pods leave it; one that no longer loses any
 			// for the deadline is stuck (a pod that will not go).

@@ -406,6 +406,49 @@ func TestACordonedNodeAndADrainAreChangesOnWhatRunsThere(t *testing.T) {
 	}
 }
 
+// A cordon counts from the look that first finds it until Settle after,
+// however long the node stays cordoned: on a real cluster nodes stayed
+// cordoned for 10 to 24 hours, and every signature on their pods only
+// recorded meanwhile. Draining covers the evictions; a node cordoned
+// again later is a new cordon.
+func TestACordonCountsUntilItSettlesNotForAsLongAsItLasts(t *testing.T) {
+	ctx := context.Background()
+	c, clk := cluster(), &clock{t0}
+	tr := tracker(c, clk, Options{})
+	tr.Scan("c1", t0)
+	c.set("nodes", node("w-01", false), node("w-02", true), node("w-03", false))
+	seen := t0.Add(10 * time.Second)
+	clk.t = seen
+	tr.Scan("c1", clk.t)
+	known := firetest.Object{Cluster: "c1", Kind: "Pod", Namespace: "analytics", Name: "executor-7", Node: "w-02"}
+	for at := seen.Add(30 * time.Second); at.Before(seen.Add(Settle)); at = at.Add(30 * time.Second) {
+		clk.t = at
+		tr.Scan("c1", at)
+	}
+	if ch, ok := tr.UnderWay(ctx, known, seen.Add(Settle-time.Second)); !ok || ch.Kind != KindNodeCordoned || !ch.Ended.Equal(seen) {
+		t.Fatalf("within the settle time: %+v %v", ch, ok)
+	}
+	// Still cordoned an hour on: no change under way.
+	for at := seen.Add(Settle); !at.After(seen.Add(time.Hour)); at = at.Add(time.Minute) {
+		clk.t = at
+		tr.Scan("c1", at)
+	}
+	if ch, ok := tr.UnderWay(ctx, known, clk.t); ok {
+		t.Fatalf("cordoned an hour: %+v", ch)
+	}
+	// Uncordoned, then cordoned again: a new cordon.
+	c.set("nodes", node("w-01", false), node("w-02", false), node("w-03", false))
+	clk.t = clk.t.Add(time.Minute)
+	tr.Scan("c1", clk.t)
+	c.set("nodes", node("w-01", false), node("w-02", true), node("w-03", false))
+	clk.t = clk.t.Add(time.Minute)
+	again := clk.t
+	tr.Scan("c1", again)
+	if ch, ok := tr.UnderWay(ctx, known, again.Add(time.Minute)); !ok || ch.Kind != KindNodeCordoned || !ch.Began.Equal(again) {
+		t.Fatalf("cordoned again: %+v %v", ch, ok)
+	}
+}
+
 // A cache that has not listed everything is not looked at: its missing
 // pods never read as deleted.
 func TestACacheNotCompleteSaysNothingIsDeleted(t *testing.T) {
