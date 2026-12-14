@@ -132,3 +132,21 @@ func (p *Prometheus) ScenarioReleases(name string) []Release {
 	})
 	return out
 }
+
+// OnLoad has f told the name of each scenario loaded from now on (Start,
+// Load), once its series are in the store: the simulator makes its Helm
+// releases then.
+func (p *Prometheus) OnLoad(f func(name string)) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.onLoad = append(p.onLoad, f)
+}
+
+func (p *Prometheus) told(name string) {
+	p.mu.RLock()
+	fs := append([]func(string){}, p.onLoad...)
+	p.mu.RUnlock()
+	for _, f := range fs {
+		f(name)
+	}
+}

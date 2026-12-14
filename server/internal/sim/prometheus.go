@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/watch"
 
+	"github.com/ucesys/221b/server/internal/kube"
 	"github.com/ucesys/221b/server/internal/sim/promsim"
 )
 
@@ -773,13 +775,24 @@ func counter(lbl map[string]string, from time.Time, step time.Duration, rate, sh
 // seeded, so the scenario's are their only ones. A scenario started later
 // (POST /sim/prometheus/scenarios/…, as the browser tests start them) only
 // replays its series, so that it does not change the cluster under the
-// other tests.
+// other tests, and makes its Helm releases' Secrets, which change no pod
+// (releaseSecretsLocked); those of the scenarios running at the start are
+// made here.
 func (s *Sim) scenarioPods(p *promsim.Prometheus, now time.Time) {
 	var names []string
 	for name := range p.Running() {
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	// The scenarios' Helm releases, now and whenever one is loaded later.
+	for _, name := range names {
+		s.releaseSecretsLocked(p, name, now)
+	}
+	p.OnLoad(func(name string) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.releaseSecretsLocked(p, name, s.opts.Now())
+	})
 	var workers []string
 	for _, name := range s.sortedNodeNames() {
 		if _, cp := s.nodes[name].Labels["node-role.kubernetes.io/control-plane"]; !cp {
@@ -851,5 +864,83 @@ func (s *Sim) scenarioPods(p *promsim.Prometheus, now time.Time) {
 			s.placePod(pod)
 			s.putPodLocked(pod, watch.Added)
 		}
+	}
+}
+
+// releaseSecretsLocked makes the Helm release Secrets a scenario names
+// (its release lines, promsim.Release), as Helm 3 and 4 keep a release's
+// revisions: one Secret of type helm.sh/release.v1 a revision, named
+// sh.helm.release.v1.<release>.v<revision>, labelled name, owner, status,
+// version, createdAt and (once superseded) modifiedAt, as Helm labels
+// them, its record deployed at the revision's moment;
+// the newest revision is deployed and the older ones superseded. Its
+// manifest names the scenario's workloads in the release's namespace, as
+// kube_pod_info's created_by says them, so that the console tells which
+// objects a revision changed. A scenario loaded again replaces them.
+func (s *Sim) releaseSecretsLocked(p *promsim.Prometheus, scenario string, now time.Time) {
+	rels := p.ScenarioReleases(scenario)
+	if len(rels) == 0 {
+		return
+	}
+	newest := map[string]int{}
+	// nextOf is when each revision was superseded: the next one's moment.
+	nextOf := map[string]time.Time{}
+	for i, r := range rels {
+		k := r.Namespace + "/" + r.Name
+		newest[k] = max(newest[k], r.Revision)
+		if i > 0 && rels[i-1].Namespace == r.Namespace && rels[i-1].Name == r.Name {
+			nextOf[k+"/"+strconv.Itoa(rels[i-1].Revision)] = r.At
+		}
+	}
+	workloads := map[string][]string{}
+	for _, m := range p.ScenarioPods(scenario) {
+		kind, name := m["created_by_kind"], m["created_by_name"]
+		switch kind {
+		case "ReplicaSet":
+			if i := strings.LastIndex(name, "-"); i > 0 {
+				kind, name = "Deployment", name[:i]
+			}
+		case "StatefulSet", "DaemonSet", "Job":
+		default:
+			continue
+		}
+		doc := "---\napiVersion: apps/v1\nkind: " + kind + "\nmetadata:\n  name: " + name + "\n  namespace: " + m["namespace"] + "\n"
+		if kind == "Job" {
+			doc = strings.Replace(doc, "apps/v1", "batch/v1", 1)
+		}
+		if !slices.Contains(workloads[m["namespace"]], doc) {
+			workloads[m["namespace"]] = append(workloads[m["namespace"]], doc)
+		}
+	}
+	for _, r := range rels {
+		if s.objects["namespaces"] == nil || s.objects["namespaces"][r.Namespace] == nil {
+			created := now.Add(-3 * 24 * time.Hour).Truncate(time.Second)
+			n := &corev1.Namespace{TypeMeta: typeMeta("Namespace"), ObjectMeta: objectMeta("", r.Namespace, created, map[string]string{"kubernetes.io/metadata.name": r.Namespace})}
+			n.Status.Phase = corev1.NamespaceActive
+			s.addLocked(n)
+		}
+		status := "superseded"
+		if r.Revision == newest[r.Namespace+"/"+r.Name] {
+			status = "deployed"
+		}
+		at := r.At.Truncate(time.Second)
+		rec := kube.HelmRecord{Name: r.Name, Namespace: r.Namespace, Version: r.Revision, Config: map[string]any{"image": map[string]any{"tag": r.Version}},
+			Manifest: strings.Join(workloads[r.Namespace], "")}
+		rec.Info = kube.HelmRecordInfo{Status: status, Description: "Upgrade complete", FirstDeployed: rels[0].At.Truncate(time.Second).Format(time.RFC3339), LastDeployed: at.Format(time.RFC3339)}
+		if r.Revision == 1 {
+			rec.Info.Description = "Install complete"
+		}
+		rec.Chart.Metadata = kube.HelmChartMetadata{Name: r.Chart, Version: r.Version, AppVersion: r.Version}
+		name := fmt.Sprintf("sh.helm.release.v1.%s.v%d", r.Name, r.Revision)
+		lbl := map[string]string{"name": r.Name, "owner": "helm", "status": status, "version": strconv.Itoa(r.Revision), "createdAt": strconv.FormatInt(at.Unix(), 10)}
+		if next, ok := nextOf[r.Namespace+"/"+r.Name+"/"+strconv.Itoa(r.Revision)]; ok {
+			lbl["modifiedAt"] = strconv.FormatInt(next.Truncate(time.Second).Unix(), 10)
+		}
+		sec := &corev1.Secret{TypeMeta: typeMeta("Secret"), ObjectMeta: objectMeta(r.Namespace, name, at, lbl), Type: kube.HelmSecretType, Data: map[string][]byte{"release": kube.EncodeHelmRelease(rec)}}
+		event := watch.Added
+		if s.objects["secrets"] != nil && s.objects["secrets"][r.Namespace+"/"+name] != nil {
+			event = watch.Modified
+		}
+		s.storeLocked(sec, event)
 	}
 }
