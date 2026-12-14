@@ -126,10 +126,17 @@ export function SourceDialog({ row, onClose, onSaved }: { row: MetricSourceRow; 
       'test',
       testMetricSource(row.cluster, cleaned(f)).then((t) => setTest(t)),
     )
+  // A test shown is of the values in the form (any change clears it), run
+  // before they were saved, so the server kept none: a save of them tests
+  // the saved source, which is kept with it, rather than leave it "Not
+  // tested" just after the dialog said it passed.
   const doSave = () =>
     run(
       'save',
-      saveMetricSource(row.cluster, cleaned(f), row.from === 'saved' ? row.source.version : 0).then((r) => onSaved(r)),
+      saveMetricSource(row.cluster, cleaned(f), row.from === 'saved' ? row.source.version : 0).then(async (r) => {
+        if (test && f.kind !== 'none') await testMetricSource(row.cluster).catch(() => undefined)
+        onSaved(r)
+      }),
     )
   const doApply = () =>
     run(

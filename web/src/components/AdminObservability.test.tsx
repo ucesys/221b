@@ -256,6 +256,26 @@ describe('The source’s dialog', () => {
     expect(onClose).toHaveBeenCalled()
   })
 
+  it('keeps the test it ran with what it saves: a save of the values tested tests the saved source, which the server keeps', async () => {
+    const onSaved = vi.fn()
+    serve((method, url) => {
+      if (url.endsWith('/admin/metrics/sources/dev/test')) return { body: passed }
+      if (method === 'PUT') return { body: { ...proposed, from: 'saved' } }
+      return {}
+    })
+    render(<SourceDialog row={proposed} onClose={vi.fn()} onSaved={onSaved} />)
+    fireEvent.click(screen.getByTestId('source-test-run'))
+    await screen.findByTestId('source-steps')
+    await waitFor(() => expect((screen.getByTestId('source-save') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByTestId('source-save'))
+    await waitFor(() => expect(onSaved).toHaveBeenCalled())
+    const put = calls.findIndex((c) => c.method === 'PUT')
+    expect(calls.slice(put).map((c) => [c.method, c.url, c.body === undefined])).toEqual([
+      ['PUT', '/api/v1/admin/metrics/sources/dev', false],
+      ['POST', '/api/v1/admin/metrics/sources/dev/test', true],
+    ])
+  })
+
   it('saves over the version it read, a direct address with its credential, or none', async () => {
     const onSaved = vi.fn()
     serve((method, url) => {

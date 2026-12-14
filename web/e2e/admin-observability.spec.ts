@@ -83,17 +83,12 @@ test('a SuperAdmin finds, tests and confirms the source, sees its steps, retenti
     await expect(dialog.getByTestId('source-test-summary')).toContainText('Keeps 15 days, scrapes every 30 s.')
     await expect(dialog.getByTestId('source-manifest')).toHaveCount(0)
 
-    // Saved: confirmed, then tested again, which is kept with it.
+    // Saved: confirmed, and the test just run on those values is kept with
+    // it, so the row is ready at once.
     await dialog.getByTestId('source-save').click()
     await expect(dialog).toHaveCount(0)
-    await expect(row).toHaveAttribute('data-state', 'untested')
+    await expect(row).toHaveAttribute('data-state', 'ready')
     await expect(row.getByTestId('metrics-source-found')).toHaveText('Found: Prometheus Operator')
-    await row.getByTestId('metrics-source-edit').click()
-    await expect(dialog.getByTestId('source-found')).toBeVisible()
-    await dialog.getByTestId('source-test-run').click()
-    await expect(dialog.getByTestId('source-test-summary')).toContainText('Keeps 15 days')
-    await page.keyboard.press('Escape')
-    await expect(dialog).toHaveCount(0)
     await page.reload()
     await expect(row).toHaveAttribute('data-state', 'ready')
     await expect(row.getByTestId('metrics-source-keeps')).toHaveText('15 days')
