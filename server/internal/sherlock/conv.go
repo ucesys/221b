@@ -1031,6 +1031,7 @@ func (s *Service) answer(ctx context.Context, c *Conversation, ans *Msg, q Quest
 		case !onlyUI:
 			lead = ""
 		}
+		ui.answered = strings.TrimSpace(lead) != ""
 		if ans.Text != "" {
 			ans.Note, ans.Text = ans.Text, ""
 		}

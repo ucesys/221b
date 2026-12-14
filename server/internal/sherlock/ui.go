@@ -240,6 +240,10 @@ func (s *Service) DeliverUIFrom(k Key, session, id string, res UIResult) error {
 type uiLog struct {
 	count   int
 	entries []string
+	// answered is whether text of the answer was written before the view
+	// calls being run, as the answer's lead: the person sees that, never
+	// the model's thinking.
+	answered bool
 	// held are the view changes the answer holds until it is done (SR-18).
 	held []heldUI
 }
@@ -311,6 +315,12 @@ func (s *Service) sendUI(ctx context.Context, c *Conversation, ans *Msg, q Quest
 // its answer (SR-18).
 const heldNote = "Held: this change is made with your other view changes, in the order you made them, once your answer is complete, so the person's screen moves only when they can read the whole answer. Until then view_state shows the view as it still is. Do not call it again; carry on and finish the answer."
 
+// unshownNote follows a view call that could not run when nothing of the
+// answer has been written yet: a model that answered in its thinking alone
+// would otherwise say only that the view could not be opened (MX-15's
+// evaluation of December 14, 2026).
+const unshownNote = " Nothing of your answer has been shown to the person yet: they see what you write as text, not your thinking. Write the whole answer now, then where to look."
+
 // runUI runs one UI action in the asking window and waits for the result.
 // A read runs at once; a change is checked by the window and held for the
 // end of the answer (SR-18).
@@ -320,6 +330,10 @@ func (s *Service) runUI(ctx context.Context, c *Conversation, ans *Msg, q Questi
 	if len(input) == 0 {
 		input = json.RawMessage("{}")
 	}
+	unshown := ""
+	if !log.answered {
+		unshown = unshownNote
+	}
 	log.count++
 	if log.count > MaxUIActions {
 		log.add(a.Name, input, "refused")
@@ -327,11 +341,11 @@ func (s *Service) runUI(ctx context.Context, c *Conversation, ans *Msg, q Questi
 	}
 	if a.Changes && !q.ViewChanges {
 		log.add(a.Name, input, "refused")
-		return ToolResult{Error: true, Text: "Not run: an administrator has turned off view changes. Tell the person where to look instead."}
+		return ToolResult{Error: true, Text: "Not run: an administrator has turned off view changes. Tell the person where to look instead." + unshown}
 	}
 	if q.Window == "" {
 		log.add(a.Name, input, "no window")
-		return ToolResult{Error: true, Text: "No console window is open to show this in. Tell the person where to look, with links, instead of changing the view."}
+		return ToolResult{Error: true, Text: "No console window is open to show this in. Tell the person where to look, with links, instead of changing the view." + unshown}
 	}
 	res, err := s.sendUI(ctx, c, ans, q, a.Name, input, a.Changes)
 	switch err {
@@ -343,7 +357,7 @@ func (s *Service) runUI(ctx context.Context, c *Conversation, ans *Msg, q Questi
 		if a.Changes {
 			c.keepShow(ans, a.Name, input, "asleep")
 		}
-		return ToolResult{Error: true, Text: fmt.Sprintf("The console window did not answer within %s: it may be closed or asleep. A Show in 221B button under your answer applies the change when the person presses it; tell them where to look, with links, too.", s.opts.UITimeout)}
+		return ToolResult{Error: true, Text: fmt.Sprintf("The console window did not answer within %s: it may be closed or asleep. A Show in 221B button under your answer applies the change when the person presses it; tell them where to look, with links, too.", s.opts.UITimeout) + unshown}
 	}
 	view := json.RawMessage(nil)
 	if len(res.View) > 0 && json.Valid(res.View) {

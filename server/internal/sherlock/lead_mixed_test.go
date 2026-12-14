@@ -3,6 +3,7 @@ package sherlock
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -20,11 +21,26 @@ type scriptedRound struct {
 // scriptedModel answers each request with the next of its rounds, streamed
 // as the Messages API streams them; past the last it repeats the last.
 func scriptedModel(t *testing.T, rounds ...scriptedRound) *httptest.Server {
+	srv, _ := scriptedModelSent(t, rounds...)
+	return srv
+}
+
+// scriptedModelSent is scriptedModel with the bodies of the requests it
+// was sent, in order.
+func scriptedModelSent(t *testing.T, rounds ...scriptedRound) (*httptest.Server, func() []string) {
 	t.Helper()
 	var mu sync.Mutex
 	n := 0
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var bodies []string
+	sent := func() []string {
 		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), bodies...)
+	}
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, string(b))
 		k := n
 		if n < len(rounds)-1 {
 			n++
@@ -56,7 +72,7 @@ func scriptedModel(t *testing.T, rounds ...scriptedRound) *httptest.Server {
 		}
 		ev(map[string]any{"type": "message_delta", "delta": map[string]any{"stop_reason": stop}, "usage": map[string]any{"output_tokens": 5}})
 		ev(map[string]any{"type": "message_stop"})
-	}))
+	})), sent
 }
 
 // The answer written in a round that also changes the view stays the
@@ -104,5 +120,47 @@ func TestTextBeforeReadsAndAViewReadIsNotTheLead(t *testing.T) {
 	m := s.Conversation(k).View().Messages
 	if got := m[len(m)-1]; got.Text != "Fine." {
 		t.Fatalf("the answer is %q", got.Text)
+	}
+}
+
+// A model that wrote its answer only in its thinking, which the person
+// does not see, then opened the view with no window to open it in, said
+// only that it could not (MX-15's runs of December 14, 2026: "Correction:
+// no console window is open..."). The view call's result says nothing of
+// the answer has been shown, so that the model writes it; where the text
+// before the call was the answer, it says where to look only.
+func TestAViewCallWithNoWindowSaysWhenNothingOfTheAnswerIsShown(t *testing.T) {
+	for _, c := range []struct {
+		name, before string
+		want         bool
+	}{
+		{"nothing written", "", true},
+		{"the answer written", "executor-3 dropped one fabric connection, at 05:16 UTC; the other five none.", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			srv, sent := scriptedModelSent(t,
+				scriptedRound{tools: []string{"get_pod"}},
+				scriptedRound{text: c.before, tools: []string{"view_open"}},
+				scriptedRound{text: "Done."},
+			)
+			defer srv.Close()
+			s := New(Options{Client: &Client{BaseURL: srv.URL, Key: func() string { return "sk-ant-test-0123456789" }}})
+			k := Key{Session: "s1", Cluster: "local"}
+			if _, err := s.Ask(Question{Key: k, Text: "Did an executor drop a connection?", Cluster: "local", Tools: stubTools{}, ViewChanges: true}); err != nil {
+				t.Fatal(err)
+			}
+			s.Wait()
+			bodies := sent()
+			if len(bodies) != 3 {
+				t.Fatalf("%d requests", len(bodies))
+			}
+			last := bodies[2]
+			if !strings.Contains(last, "No console window is open") {
+				t.Fatalf("the view call's result is not in the last request: %s", last)
+			}
+			if got := strings.Contains(last, "Nothing of your answer has been shown"); got != c.want {
+				t.Errorf("says nothing is shown: %v, want %v", got, c.want)
+			}
+		})
 	}
 }
