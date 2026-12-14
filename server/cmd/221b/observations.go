@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/ucesys/221b/server/internal/api"
 	"github.com/ucesys/221b/server/internal/firetest"
+	"github.com/ucesys/221b/server/internal/stats"
 )
 
 // What Phase 14 M3 explains with (MX-15, MX-24): the anomalies and trends
@@ -20,12 +21,14 @@ func (w *wiring) observationsAPI() api.Observations {
 		// join: B provides the profiles (profiles.PG as profiles.Reader) and the catalogue (profiles.Catalogue).
 		Profiles:  nil,
 		Catalogue: nil,
-		// join: A provides the statistics (stats.Classify, stats.Tests, stats.RankChanges, stats.ComparePeers, stats.Correlate).
-		Classify:     nil,
-		Tests:        nil,
-		RankChanges:  nil,
-		ComparePeers: nil,
-		Correlate:    nil,
+		// The statistics (part A).
+		Classify:     stats.Classify,
+		Tests:        stats.Tests,
+		RankChanges:  stats.RankChanges,
+		ComparePeers: stats.ComparePeers,
+		Correlate:    stats.Correlate,
+		TrendOf:      stats.TrendOf,
+		Arrival:      stats.Arrival,
 		// join: D provides the timeline (timeline.Service as timeline.Builder).
 		Timeline: nil,
 		// join: B provides the backtest that knows the profile tests (firetest.BacktestOptions{…}.Backtest).

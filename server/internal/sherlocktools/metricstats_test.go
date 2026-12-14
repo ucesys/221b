@@ -83,7 +83,7 @@ func statsStore(t *testing.T) *metrics.Client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, zero := range map[string]time.Time{"leak-after-rollout": metricsNow.Add(-4 * time.Hour), "switch-failure": metricsNow.Add(-30 * time.Minute)} {
+	for name, zero := range map[string]time.Time{"leak-after-rollout": metricsNow.Add(-4 * time.Hour), "switch-failure": metricsNow.Add(-30 * time.Minute), "level-shift": metricsNow} {
 		if err := p.Start(name, zero); err != nil {
 			t.Fatal(err)
 		}
@@ -430,9 +430,13 @@ func TestDescribeMetric(t *testing.T) {
 		t.Fatal(text)
 	}
 	noSamples(t, "describe_metric", text)
+	type view struct {
+		profileView
+		Course map[string]any `json:"onCourse"`
+	}
 	var out struct {
-		Object   string        `json:"object"`
-		Profiles []profileView `json:"profiles"`
+		Object   string `json:"object"`
+		Profiles []view `json:"profiles"`
 	}
 	if err := json.Unmarshal([]byte(text), &out); err != nil {
 		t.Fatal(err)
@@ -449,7 +453,7 @@ func TestDescribeMetric(t *testing.T) {
 	}
 	// The catalogue's key names the metric.
 	text, _ = call(t, tb, "describe_metric", map[string]any{"kind": "Deployment", "namespace": "analytics", "name": "query-engine", "metric": "workload.memory-floor"})
-	if n := strings.Count(text, `"metric":"container_memory_working_set_bytes"`); n != 1 {
+	if !strings.Contains(text, `"catalogueKey":"workload.memory-floor"`) || strings.Contains(text, "app_requests_total") {
 		t.Errorf("by its catalogue key: %s", text)
 	}
 	// None kept: made now, over what the store holds of the workload's
@@ -749,4 +753,58 @@ func TestTheExplainingToolsKeepToTheStoresReach(t *testing.T) {
 	if text, _ := call(t, tb, "compare_peers", map[string]any{"kind": "Deployment", "namespace": "analytics", "name": "spark-executor", "metric": "fabric_connection_drops_total", "window": "1h"}); strings.Contains(text, "reach") {
 		t.Errorf("a window within the reach says nothing of it: %s", text)
 	}
+}
+
+// With the statistics themselves (part A's), on the scenarios: the leak
+// after a rollout is a rising floor on course to its 8 GiB limit within
+// hours; the ledger's p99 latency, which stepped from 50 to 150 ms an
+// hour ago, is what find_changes finds risen; and 14 of the 40 spark
+// executors differ from their siblings in fabric drops.
+func TestTheExplainingToolsWithTheStatistics(t *testing.T) {
+	g := promscope.Grant{Namespaces: []string{"analytics", "payments"}}
+	sc := mustScoper(t, g)
+	store := statsStore(t)
+	o := &Observe{May: mayOf(g), Classify: stats.Classify, Tests: stats.Tests, RankChanges: stats.RankChanges,
+		ComparePeers: stats.ComparePeers, Correlate: stats.Correlate, TrendOf: stats.TrendOf, Arrival: stats.Arrival}
+	tb := New(Console{
+		Metrics: func(context.Context) (Metrics, error) {
+			return Metrics{Client: store, Scoper: sc, Scrape: 30 * time.Second, Retention: 15 * 24 * time.Hour, Now: func() time.Time { return metricsNow }}, nil
+		},
+		Observe: func(context.Context) (*Observe, error) { return o, nil },
+	}, "c", auth.Session{}, false)
+	text, failed := call(t, tb, "describe_metric", map[string]any{"kind": "Deployment", "namespace": "analytics", "name": "query-engine", "metric": "container_memory_working_set_bytes", "window": "3h"})
+	if failed {
+		t.Fatal(text)
+	}
+	noSamples(t, "describe_metric", text)
+	// The finding marshals as the design writes it (part A's MarshalJSON).
+	var out struct {
+		Profiles []struct {
+			Limit  map[string]any `json:"limit"`
+			Trend  map[string]any `json:"trendInWindow"`
+			Course map[string]any `json:"onCourse"`
+		} `json:"profiles"`
+	}
+	if err := json.Unmarshal([]byte(text), &out); err != nil || len(out.Profiles) != 1 {
+		t.Fatalf("%v: %s", err, text)
+	}
+	p := out.Profiles[0]
+	reaches, _ := p.Trend["reachesLimit"].(map[string]any)
+	if p.Trend["significant"] != true || reaches == nil || p.Limit["value"] == nil || p.Course["kind"] != stats.FindingTrendToLimit || p.Course["reachesLimitIn"] == nil {
+		t.Fatalf("the leak's trend and arrival: %s", text)
+	}
+	from, _ := time.Parse(time.RFC3339, fmt.Sprint(reaches["from"]))
+	if d := from.Sub(metricsNow); d < time.Hour || d > 24*time.Hour {
+		t.Errorf("the leak reaches its limit in %s: %s", d, text)
+	}
+	t.Logf("describe_metric: %s", text)
+	text, failed = call(t, tb, "compare_peers", map[string]any{"kind": "StatefulSet", "namespace": "analytics", "name": "spark-executor", "metric": "fabric_connection_drops_total", "window": "1h"})
+	if failed || !strings.Contains(text, `"peers":40`) || !strings.Contains(text, "10 most different of 14") {
+		t.Errorf("compare_peers: %s", text)
+	}
+	text, failed = call(t, tb, "find_changes", map[string]any{"kind": "Deployment", "namespace": "payments", "name": "ledger-api", "window": "1h"})
+	if failed || !strings.Contains(text, `"metric":"http_request_duration_seconds"`) || !strings.Contains(text, `"direction":"up"`) {
+		t.Errorf("find_changes: %s", text)
+	}
+	t.Logf("find_changes: %s", text)
 }

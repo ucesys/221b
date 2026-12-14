@@ -71,6 +71,11 @@ type Observe struct {
 	RankChanges  stats.RankChangesFunc
 	ComparePeers stats.ComparePeersFunc
 	Correlate    stats.CorrelateFunc
+	// TrendOf tests the floors of a window for a trend, with its slope's
+	// range, and Arrival says when a trend reaches a limit, earliest to
+	// latest, beyond a day too (stats.TrendOf, stats.Arrival).
+	TrendOf func(points []metrics.Point) stats.Trend
+	Arrival func(tr stats.Trend, lim stats.Limit, now time.Time) (stats.Span, bool)
 	// Timeline builds the incident timeline (D).
 	Timeline timeline.Builder
 	// Backtest replays a signature (firetest.Backtest, or the backtest
@@ -161,7 +166,7 @@ var statTools = []tool{
 	},
 	{
 		def: sherlock.ToolDef{Name: "compare_peers", Description: "Which pod of a workload, or which node of the cluster, differs from its siblings in a metric over the time window, and how far: each odd one with its value, the siblings' median and the direction (a robust z above 3.5, among at least 3). Give a workload, or a node to compare with every node.", InputSchema: statsSchema([]string{"kind", "metric"}, map[string]string{
-			"metric": "string|The metric to compare, by its name: a counter is compared by its rate.",
+			"metric": "string|The metric to compare, by its name: a counter is compared by how much each counted in the window.",
 		})},
 		label: func(in map[string]any) string {
 			return "Compare " + str(in, "metric") + " among the peers of " + objectLabel(in)
@@ -658,6 +663,7 @@ type profileView struct {
 	ToLimit      string           `json:"toLimit,omitempty"`
 	Basis        map[string]any   `json:"basis"`
 	Excluded     []map[string]any `json:"excluded,omitempty"`
+	Trend        map[string]any   `json:"trendInWindow,omitempty"`
 	Course       *stats.Finding   `json:"onCourse,omitempty"`
 	CourseNote   string           `json:"onCourseNote,omitempty"`
 	MadeNow      string           `json:"madeNow,omitempty"`
@@ -844,9 +850,11 @@ func levelNow(ctx context.Context, m Metrics, q string, t time.Time) (*pointJSON
 	return &p, nil
 }
 
-// courseOf fills a profile's level now, the time to its limit at its
-// trend, and, where the trend test is wired, whether the window is on
-// course to its limit.
+// courseOf fills a profile's level now and the time to its limit at its
+// trend; then, over the window's floors (one a cycle), the trend test
+// with its slope's range and when that reaches the limit, earliest to
+// latest, beyond a day too (stats.TrendOf, stats.Arrival); and the
+// trend-to-limit test, whose finding is what the watch would raise.
 func (tb *Toolbox) courseOf(ctx context.Context, m Metrics, o *Observe, obj firetest.Object, sels []string, p stats.Profile, v *profileView, w window) {
 	if !validName.MatchString(p.Metric) {
 		return
@@ -863,7 +871,7 @@ func (tb *Toolbox) courseOf(ctx context.Context, m Metrics, o *Observe, obj fire
 	v.Now = now
 	v.ToLimit = toLimit(now.Value, p.SlopePerHour, p.Limit)
 	test := o.Tests[stats.FindingTrendToLimit]
-	if test == nil || p.Limit == nil {
+	if test == nil && o.TrendOf == nil {
 		return
 	}
 	step := stepOf(m, w.End.Sub(w.Start))
@@ -875,7 +883,12 @@ func (tb *Toolbox) courseOf(ctx context.Context, m Metrics, o *Observe, obj fire
 	if cycle <= 0 {
 		cycle = noCycle
 	}
-	floorQ := "max(min_over_time((" + q + ")[" + durationText(cycle) + ":" + durationText(step) + "]))"
+	// The lowest of each cycle; the highest for a limit it falls toward.
+	agg := "min_over_time"
+	if p.Limit != nil && p.Limit.Below {
+		agg = "max_over_time"
+	}
+	floorQ := "max(" + agg + "((" + q + ")[" + durationText(cycle) + ":" + durationText(step) + "]))"
 	floors, err := m.Client.QueryRange(ctx, m.Scoper, floorQ, metrics.Range{Start: w.Start, End: w.End, Step: cycle})
 	if err != nil {
 		return
@@ -883,6 +896,22 @@ func (tb *Toolbox) courseOf(ctx context.Context, m Metrics, o *Observe, obj fire
 	var fl []metrics.Point
 	if len(floors.Series) > 0 {
 		fl = finite(floors.Series[0].Points)
+	}
+	if o.TrendOf != nil && len(fl) >= 2 {
+		tr := o.TrendOf(fl)
+		t := map[string]any{"floors": len(fl), "every": durationText(cycle), "perHour": round(tr.Slope.PerHour), "low": round(tr.Slope.Low), "high": round(tr.Slope.High),
+			"significant": tr.Significant(), "p": round(tr.P)}
+		if p.Limit != nil && o.Arrival != nil && tr.Significant() {
+			if a, ok := o.Arrival(tr, *p.Limit, w.End); ok {
+				t["reachesLimit"] = map[string]any{"from": rfc(a.From), "to": rfc(a.To), "in": arrivalWords(a, w.End)}
+			} else {
+				t["reachesLimit"] = "not on course: its slope's range does not lead to its limit"
+			}
+		}
+		v.Trend = t
+	}
+	if test == nil || p.Limit == nil {
+		return
 	}
 	r := test(stats.Input{Object: obj, Metric: p.Metric, Query: q, Check: p.CatalogueKey, Points: finite(pts.Series[0].Points), Floors: fl, Profile: &p, Limit: p.Limit, Now: w.End, Scrape: m.Scrape})
 	switch {
@@ -896,6 +925,18 @@ func (tb *Toolbox) courseOf(ctx context.Context, m Metrics, o *Observe, obj fire
 			v.CourseNote += " " + upper(r.Reason)
 		}
 	}
+}
+
+// arrivalWords says when a span begins and ends from a moment: "5h to 7h".
+func arrivalWords(a stats.Span, now time.Time) string {
+	from, to := a.From.Sub(now).Round(time.Minute), a.To.Sub(now).Round(time.Minute)
+	if from <= 0 && to <= 0 {
+		return "now"
+	}
+	if from == to {
+		return "about " + durationText(from)
+	}
+	return durationText(from) + " to " + durationText(to)
 }
 
 // profileNow makes a metric's profile on an object now, over what the
@@ -1125,10 +1166,10 @@ func (tb *Toolbox) comparePeers(ctx context.Context, in map[string]any) sherlock
 		return failed(err)
 	}
 	step := stepOf(m, w.End.Sub(w.Start))
-	rate := time.Duration(0)
-	if counterName(metric) {
-		rate = rateWindow(m, step)
-	}
+	// A counter is compared by how much each sibling counted in the
+	// window, read from its raw values: the median of a rate misses a
+	// burst, such as one drop on fourteen executors of forty.
+	counter := counterName(metric)
 	by, sel := "pod", ""
 	if kind == "Node" {
 		// Node exporter's series carry the node's address, the kubelet's
@@ -1140,16 +1181,21 @@ func (tb *Toolbox) comparePeers(ctx context.Context, in map[string]any) sherlock
 	} else {
 		sel = tb.selectors(ctx, obj)[0]
 	}
-	q := "sum by (" + by + ") (" + seriesQuery(metric, []string{sel}, rate) + ")"
+	q := "sum by (" + by + ") (" + seriesQuery(metric, []string{sel}, 0) + ")"
 	res, err := m.Client.QueryRange(ctx, m.Scoper, q, metrics.Range{Start: w.Start, End: w.End, Step: step})
 	if err != nil {
 		return metricFailure(err)
 	}
 	var peers []metrics.Series
 	for _, s := range res.Series {
-		if s.Labels[by] != "" {
-			peers = append(peers, metrics.Series{Labels: s.Labels, Points: finite(s.Points)})
+		if s.Labels[by] == "" {
+			continue
 		}
+		pts := finite(s.Points)
+		if counter && len(pts) > 0 {
+			pts = []metrics.Point{{T: pts[len(pts)-1].T, V: increase(pts)}}
+		}
+		peers = append(peers, metrics.Series{Labels: s.Labels, Points: pts})
 	}
 	out := map[string]any{"object": objectText(obj), "metric": metric, "by": by, "window": w, "peers": len(peers)}
 	withReach(out, m, w)
@@ -1185,6 +1231,21 @@ func (tb *Toolbox) comparePeers(ctx context.Context, in map[string]any) sherlock
 		out["asked"] = map[string]any{"node": obj.Name, "odd": found}
 	}
 	return result(out)
+}
+
+// increase is how much a counter counted over its points, a reset
+// counting from zero, as Prometheus's increase does without its
+// extrapolation.
+func increase(pts []metrics.Point) float64 {
+	total := 0.0
+	for i := 1; i < len(pts); i++ {
+		if d := pts[i].V - pts[i-1].V; d >= 0 {
+			total += d
+		} else {
+			total += pts[i].V
+		}
+	}
+	return total
 }
 
 // --- correlate_metrics ---

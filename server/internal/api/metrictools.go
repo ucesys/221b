@@ -137,6 +137,8 @@ type Observations struct {
 	RankChanges  stats.RankChangesFunc
 	ComparePeers stats.ComparePeersFunc
 	Correlate    stats.CorrelateFunc
+	TrendOf      func(points []metrics.Point) stats.Trend
+	Arrival      func(tr stats.Trend, lim stats.Limit, now time.Time) (stats.Span, bool)
 	// Timeline builds the incident timeline (timeline).
 	Timeline timeline.Builder
 	// Backtest replays a signature for backtest_signature, which saves
@@ -153,7 +155,8 @@ func (s *Server) toolObserve(ctx context.Context, cluster string, sess auth.Sess
 	}
 	ob := s.opts.Observations
 	o := &sherlocktools.Observe{May: may, Profiles: ob.Profiles, Catalogue: ob.Catalogue, Classify: ob.Classify, Tests: ob.Tests,
-		RankChanges: ob.RankChanges, ComparePeers: ob.ComparePeers, Correlate: ob.Correlate, Timeline: ob.Timeline, Backtest: ob.Backtest}
+		RankChanges: ob.RankChanges, ComparePeers: ob.ComparePeers, Correlate: ob.Correlate, TrendOf: ob.TrendOf, Arrival: ob.Arrival,
+		Timeline: ob.Timeline, Backtest: ob.Backtest}
 	if o.Backtest == nil {
 		o.Backtest = firetest.Backtest
 	}
