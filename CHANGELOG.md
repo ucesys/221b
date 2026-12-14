@@ -55,6 +55,18 @@ What changed in each release of 221B, for people who use it and people who insta
 
 ### Fixed
 
+- Tables whose rows had a time or a long name in one column stood out of line under their header (Alerts as of a past moment, Anomalies, Activity, Runs, the Policies tab's quotas); every column now has a width no cell changes.
+- A chart of a count read 0, 0, 0, 1, 1, 1 on its axis; it steps by whole numbers. A chart of no known unit says plain numbers, not vCPU.
+- For up to a minute after an early warning was raised, its row said "Since 1s" and its chart ended before the firing.
+- An early warning of one drop said the counter "rose by 1.17"; it says the counter's whole rise.
+- Activity named Lestrade a person on the records of the cases it opened.
+- A callout that mixes words with bold, code or a link no longer splits into columns (History's warning about lowering the days). History names early warnings in Kept now, and says when the history was last swept.
+- A metrics source saved right after its test passed showed *Not tested*; the save keeps the test.
+- A source's test could pass for up to 15 seconds after its credential was revoked, answered from the cache.
+- The link under a chart in Sherlock's answer opens the object on its Metrics tab.
+- With sign-in off, Sherlock's and the agents' metric tools refused every query.
+- On a read-only connection the row of Administration › Observability offers *Show the values* in place of an *Install monitoring* that could not install.
+- A cordoned node counted as a change under way, keeping signatures on its pods to recording, for as long as it stayed cordoned (often a day); a cordon now counts until a few minutes after it is first seen, and a drain while pods leave.
 - Sherlock could stop answering every question until the console restarted: an answer that ended while idle conversations were being cleared left the two waiting on each other; also a race on the time a conversation was last used.
 - Sherlock's conversation could jump back to its end when anything on the page changed, moving a control just scrolled or tabbed into view out from under the pointer or the focus (an answer's *Show in 221B* was pressed and nothing happened). It now follows the newest part only as the conversation grows, and only for a reader who was at it.
 - A row Sherlock highlighted lost its mark as soon as the table's rows were refreshed, which on a live cluster can be within the second; it now keeps it for its four seconds.
