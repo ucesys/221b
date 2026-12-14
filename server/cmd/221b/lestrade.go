@@ -87,7 +87,7 @@ func (w *wiring) wireLestrade(ctx context.Context) {
 		Classify:  lestradeClassify(), // join: A provides this (stats.Classify)
 		Cycle:     lestradeCycle(),    // join: A provides this (stats.Cycle)
 		Changes:   nil,                // join: D provides this (firetest's past changes, firetest/pastchanges.go)
-		Reach:     nil,                // join: R provides the reach (metrics.Client.Reach's From)
+		Reach:     w.lestradeReach,    // part R's reach of the store
 	}
 	// join: E provides these (*casework.Service as ObservationCases and
 	// Evidence, *verdicts.Service as Verdicts); until then none is wired,
@@ -181,6 +181,33 @@ func (w *wiring) lestradeMetadata(ctx context.Context, cluster, metric string) (
 		return "", "", err
 	}
 	return list[0].Type, list[0].Help, nil
+}
+
+// lestradeReach is the oldest moment a cluster's store holds, as part R
+// reads it (metrics.Client.Reach: the later of the oldest data and now
+// less the retention); false where the store says nothing of it, and the
+// profiles then read 14 days.
+func (w *wiring) lestradeReach(ctx context.Context, cluster string) (time.Time, bool) {
+	if w.metricsSvc == nil || !w.metricsSvc.Enabled() {
+		return time.Time{}, false
+	}
+	src, _, err := w.metricsSvc.Effective(ctx, cluster)
+	if err != nil || src.Kind == metrics.KindNone || src.Kind == "" {
+		return time.Time{}, false
+	}
+	conn, ok := w.manager.Conn(cluster)
+	if !ok || conn.Cluster == nil {
+		return time.Time{}, false
+	}
+	client, err := w.metricsSvc.ClientFor(ctx, src, conn.Cluster.RestConfig())
+	if err != nil {
+		return time.Time{}, false
+	}
+	r := client.Reach(ctx, src.Test)
+	if r == nil || r.From.IsZero() {
+		return time.Time{}, false
+	}
+	return r.From, true
 }
 
 // anomaliesAPI is what Observability › Anomalies reads.
