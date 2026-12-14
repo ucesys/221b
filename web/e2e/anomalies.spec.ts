@@ -253,3 +253,138 @@ test('AIOps › Jobs lists Lestrade, a job with no agent, saying "no AI" (MX-21)
   await page.goto('/#/aiops/jobs/lestrade')
   await expect(page.getByTestId('job-definition')).toContainText('No agent · no AI')
 })
+
+// --- Phase 14 M3 (MX-24, the listing): anomalies and trends ---
+
+/** A row of the anomalies' answer of M3, made up around the design's leak. */
+function observedRow(over: Record<string, unknown>) {
+  const began = new Date(Date.now() - 3 * 3_600_000).toISOString().replace(/\.\d+Z$/, 'Z')
+  return {
+    earlyWarningId: '',
+    signatureId: '',
+    cluster: 'local',
+    metric: 'container_memory_working_set_bytes',
+    basis: '',
+    severity: 'warning',
+    objects: [{ kind: 'StatefulSet', namespace: 'analytics', name: 'engine-executor', value: 5.4e9, firstAt: began }],
+    began,
+    told: [],
+    confirmed: true,
+    confirmedBy: 'lasted',
+    finding: {
+      kind: 'rising-floor',
+      onset: began,
+      detail: 'The lowest value in each 20 minutes rose in each of the last 6 periods.',
+      basis: '6 of 6 periods rising; trend test passed.',
+      value: 5.4e9,
+      baseline: 2.6e9,
+      window: { from: began, to: began },
+    },
+    ...over,
+  }
+}
+
+const TREND = observedRow({
+  anomalyId: 'e2e-trend',
+  type: 'trend',
+  check: 'workload.memory-floor',
+  title: 'workload.memory-floor',
+  sentence: 'Memory floor rising 0.6 GiB an hour; reaches the 8 GiB limit in 5 to 7 hours',
+  state: 'confirmed',
+  needsAttention: true,
+  shape: 'rising-floor',
+  diagnosis: { state: 'started' },
+})
+const CONFIRMED = observedRow({
+  anomalyId: 'e2e-confirmed',
+  type: 'anomaly',
+  check: 'workload.connections',
+  title: 'workload.connections',
+  sentence: 'Active connections flat at 200 for 25 minutes',
+  objects: [{ kind: 'Deployment', namespace: 'web', name: 'checkout', value: 200, firstAt: new Date().toISOString() }],
+  state: 'confirmed',
+  needsAttention: true,
+  shape: 'flat-top',
+  confirmedBy: 'second-metric',
+})
+const UNCONFIRMED = observedRow({
+  anomalyId: 'e2e-unconfirmed',
+  type: 'anomaly',
+  check: 'workload.throttling',
+  title: 'workload.throttling',
+  sentence: 'Throttled three times the same hour last week',
+  state: 'unconfirmed',
+  needsAttention: false,
+  confirmed: false,
+  confirmedBy: undefined,
+  shape: 'level-shift',
+})
+
+// Part C alone: the rows are the API's contract, answered here as part B's
+// Lestrade will raise them (decision 17); the server's filtering of a
+// Viewer's rows is the test after this one's, at the join, and
+// TestTheAnomaliesAndTrendsThePersonMaySee in Go.
+test('Anomalies lists a trend and a confirmed anomaly, an unconfirmed one only behind Show unconfirmed, and a row opens the Timeline (MX-24)', async ({ page }) => {
+  await page.route(/\/api\/v1\/observability\/anomalies(\?|$)/, async (route) => {
+    const u = new URL(route.request().url())
+    expect(u.searchParams.get('unconfirmed'), 'the page asks for every row: the switch is its own').toBe('1')
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ at: new Date().toISOString(), clusters: [{ id: 'local', name: 'local' }], anomalies: [TREND, CONFIRMED, UNCONFIRMED] }) })
+  })
+  await page.goto('/#/observability/anomalies')
+  const rows = page.getByTestId('anomaly-row')
+  await expect(rows).toHaveCount(2)
+  const trend = page.locator('[data-testid="anomaly-row"][data-id="e2e-trend"]')
+  await expect(trend.getByTestId('anomaly-type')).toHaveText('Trend')
+  await expect(trend.getByTestId('anomaly-shape')).toHaveAttribute('data-shape', 'rising-floor')
+  await expect(trend.getByTestId('anomaly-state')).toContainText('Diagnosed')
+  const confirmed = page.locator('[data-testid="anomaly-row"][data-id="e2e-confirmed"]')
+  await expect(confirmed.getByTestId('anomaly-type')).toHaveText('Anomaly')
+  await expect(confirmed.getByTestId('anomaly-state')).toContainText('Confirmed by a second sign')
+  // All, and still not the unconfirmed one until the switch.
+  await page.getByTestId('anomalies-all').click()
+  await expect(rows).toHaveCount(2)
+  await expect(page.locator('[data-testid="anomaly-row"][data-id="e2e-unconfirmed"]')).toHaveCount(0)
+  await page.getByTestId('anomalies-unconfirmed').check()
+  await expect(rows).toHaveCount(3)
+  const quiet = page.locator('[data-testid="anomaly-row"][data-id="e2e-unconfirmed"]')
+  await expect(quiet.getByTestId('anomaly-type')).toHaveText('Anomaly · unconfirmed')
+  await expect(quiet).toContainText('no second sign yet · raises nothing')
+  // Type: Trend.
+  await page.getByTestId('anomalies-type').selectOption('trend')
+  await expect(rows).toHaveCount(1)
+  // A trend's row opens the Timeline on it; it has no page of its own.
+  await trend.click()
+  await expect(page).toHaveURL(/#\/observability\/timeline\/e2e-trend$/)
+})
+
+// NEEDS THE JOIN: part B's Lestrade raising leak-day's trend (part D's
+// scenario) on its slow lane, at the interval the join's wiring gives the
+// browser run. A namespace-bound person who may not list analytics does
+// not see it, nor any anomaly there, even behind the switch.
+test("leak-day's trend is listed, and not to a person who may not list its namespace (MX-24)", async ({ browser, request }) => {
+  const me = (await (await request.get('/api/v1/me')).json()) as { mode: string }
+  test.skip(me.mode === 'none', 'sign-in is off on this console')
+  await proxySource(request)
+  await startScenario(request, 'leak-day')
+  try {
+    const trends = async (r: APIRequestContext) => {
+      const res = await r.get('/api/v1/observability/anomalies?cluster=local&unconfirmed=1&all=1')
+      expect(res.status(), await res.text()).toBe(200)
+      return ((await res.json()) as { anomalies: { type: string; objects: { namespace?: string }[] }[] }).anomalies.filter((a) => a.type === 'trend' || a.type === 'anomaly')
+    }
+    await expect.poll(async () => (await trends(request)).filter((a) => a.type === 'trend' && a.objects.some((o) => o.namespace === 'analytics')).length, { timeout: RAISED_WITHIN, intervals: [5_000] }).toBeGreaterThan(0)
+    await cluster.onlyDev(['web'])
+    const page = await signInAs(browser, E2E_DEV)
+    try {
+      expect((await trends(page.context().request)).filter((a) => a.objects.some((o) => o.namespace === 'analytics'))).toEqual([])
+      await page.goto('/#/observability/anomalies?show=all&unconfirmed=show')
+      await expect(page.getByTestId('observability-anomalies')).not.toHaveAttribute('data-unread', '')
+      await expect(page.getByTestId('anomaly-row').filter({ hasText: 'analytics' })).toHaveCount(0)
+    } finally {
+      await page.context().close()
+      await cluster.limitDev()
+    }
+  } finally {
+    await stopScenario(request, 'leak-day')
+  }
+})
