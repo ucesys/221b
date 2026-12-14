@@ -196,6 +196,11 @@ export function AdminHistory() {
                 {view.kept.oldest ? `The oldest from ${day(view.kept.oldest)}.` : 'None yet.'}
                 {view.kept.since && ` Kept since ${day(view.kept.since)}.`} Early warnings, anomalies and trends are kept here too once the watch raises them.
               </p>
+              <p className="rk-fhint" style={{ margin: 0 }} data-testid="history-swept">
+                {view.kept.lastSweep
+                  ? `Last swept ${moment(view.kept.lastSweep.at)}: ${view.kept.lastSweep.deleted.toLocaleString('en-US')} ${view.kept.lastSweep.deleted === 1 ? 'row' : 'rows'} older than ${day(view.kept.lastSweep.before)} deleted.`
+                  : 'Not swept yet: the sweep runs once a day.'}
+              </p>
             </>
           ) : (
             <p className="rk-fhint" style={{ margin: 0 }}>

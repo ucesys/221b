@@ -163,7 +163,8 @@ func (r *Recorder) Sweep(ctx context.Context) {
 		return
 	}
 	days = min(max(days, MinDays), MaxDays)
-	n, err := r.o.Repo.Sweep(ctx, r.o.Now().Add(-time.Duration(days)*24*time.Hour))
+	now := r.o.Now()
+	n, err := r.o.Repo.Sweep(ctx, now, now.Add(-time.Duration(days)*24*time.Hour))
 	if err != nil {
 		r.sweepFailed.Failed(r.o.Logger, "sweeping the history of alerts failed", err)
 		return

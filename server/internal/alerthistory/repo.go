@@ -32,10 +32,10 @@ type Repo interface {
 	// the outcomes of the past the console saw itself, which the firing
 	// test's outcomes look for (Phase 14 M2, part B's firetest.Finder).
 	Between(ctx context.Context, cluster string, from, to time.Time) ([]Alert, error)
-	// Sweep deletes the alerts that ended before a time, and the open ones
-	// last seen before it (a cluster no longer looked at), and says how
-	// many.
-	Sweep(ctx context.Context, before time.Time) (int64, error)
+	// Sweep, at a time, deletes the alerts that ended before another, and
+	// the open ones last seen before it (a cluster no longer looked at),
+	// says how many, and keeps the sweep (Kept's LastSweep).
+	Sweep(ctx context.Context, at, before time.Time) (int64, error)
 }
 
 // Changes are what one look changes in a cluster's history.
@@ -78,6 +78,8 @@ type Memory struct {
 	rows []Alert
 	// since is when it began to keep the history (Kept).
 	since *time.Time
+	// swept is the last sweep (Kept).
+	swept *Sweep
 }
 
 // NewMemory is an empty history in memory.
@@ -163,7 +165,7 @@ func (m *Memory) Between(_ context.Context, cluster string, from, to time.Time) 
 	return out, nil
 }
 
-func (m *Memory) Sweep(_ context.Context, before time.Time) (int64, error) {
+func (m *Memory) Sweep(_ context.Context, at, before time.Time) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	n := len(m.rows)
@@ -173,7 +175,9 @@ func (m *Memory) Sweep(_ context.Context, before time.Time) (int64, error) {
 		}
 		return a.Seen.Before(before)
 	})
-	return int64(n - len(m.rows)), nil
+	deleted := int64(n - len(m.rows))
+	m.swept = &Sweep{At: at.UTC(), Before: before.UTC(), Deleted: deleted}
+	return deleted, nil
 }
 
 func cloneAlert(a Alert) Alert {

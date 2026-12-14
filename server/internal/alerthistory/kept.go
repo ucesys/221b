@@ -28,6 +28,16 @@ type Kept struct {
 	// Since is when the console began to keep the history: the upgrade
 	// that made its table; none when it is not known.
 	Since *time.Time `json:"since,omitempty"`
+	// LastSweep is the newest daily sweep; none before the first.
+	LastSweep *Sweep `json:"lastSweep,omitempty"`
+}
+
+// Sweep is one daily sweep: when it ran, what it deleted older than, and
+// how many rows.
+type Sweep struct {
+	At      time.Time `json:"at"`
+	Before  time.Time `json:"before"`
+	Deleted int64     `json:"deleted"`
 }
 
 // KindKept is one kind's rows.
@@ -106,7 +116,12 @@ func (m *Memory) Kept(_ context.Context) (Kept, error) {
 	for _, c := range by {
 		clusters = append(clusters, c)
 	}
-	return kept(kinds, clusters, m.since), nil
+	k := kept(kinds, clusters, m.since)
+	if m.swept != nil {
+		s := *m.swept
+		k.LastSweep = &s
+	}
+	return k, nil
 }
 
 // historyStep is the name of the schema step that made alert_history, as
@@ -118,6 +133,7 @@ func (p *PG) Kept(ctx context.Context) (Kept, error) {
 	kinds := map[string]KindKept{}
 	var clusters []ClusterKept
 	var since *time.Time
+	var swept *Sweep
 	err := p.d.Do(ctx, func(q db.Querier) error {
 		rows, err := q.Query(ctx, `SELECT alert_kind, count(*), min(began_at) FROM alert_history GROUP BY alert_kind`)
 		if err != nil {
@@ -153,10 +169,21 @@ func (p *PG) Kept(ctx context.Context) (Kept, error) {
 			at = at.UTC()
 			since = &at
 		}
+		var s Sweep
+		switch err := q.QueryRow(ctx, `SELECT swept_at, swept_before, alerts_deleted FROM alert_history_sweeps ORDER BY swept_at DESC LIMIT 1`).Scan(&s.At, &s.Before, &s.Deleted); {
+		case errors.Is(err, pgx.ErrNoRows):
+		case err != nil:
+			return err
+		default:
+			s.At, s.Before = s.At.UTC(), s.Before.UTC()
+			swept = &s
+		}
 		return nil
 	})
 	if err != nil {
 		return Kept{}, err
 	}
-	return kept(kinds, clusters, since), nil
+	k := kept(kinds, clusters, since)
+	k.LastSweep = swept
+	return k, nil
 }

@@ -21,7 +21,7 @@ func TestWhatTheHistoryKeeps(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(k.Kinds) != len(Kinds) || k.Oldest != nil || len(k.Clusters) != 0 || k.Since == nil {
+			if len(k.Kinds) != len(Kinds) || k.Oldest != nil || len(k.Clusters) != 0 || k.Since == nil || k.LastSweep != nil {
 				t.Fatalf("empty: %+v", k)
 			}
 			for i, kk := range k.Kinds {
@@ -55,15 +55,36 @@ func TestWhatTheHistoryKeeps(t *testing.T) {
 				k.Clusters[1].Rows != 1 || !k.Clusters[1].Oldest.Equal(t0.Add(2*time.Hour)) {
 				t.Fatalf("kept %+v", k)
 			}
-			// c1's alerts were last seen at its last look, an hour in.
-			if _, err := r.Sweep(ctx, t0.Add(90*time.Minute)); err != nil {
+			// c1's alerts were last seen at its last look, an hour in. The
+			// sweep is kept: when it ran, what it deleted older than, how many.
+			swept := t0.Add(3 * time.Hour)
+			if _, err := r.Sweep(ctx, swept, t0.Add(90*time.Minute)); err != nil {
 				t.Fatal(err)
 			}
 			k, _ = r.(Keeper).Kept(ctx)
+			if s := k.LastSweep; s == nil || !s.At.Equal(swept) || !s.Before.Equal(t0.Add(90*time.Minute)) || s.Deleted != 2 {
+				t.Errorf("the last sweep: %+v", k.LastSweep)
+			}
+			// The newest sweep is the one said, and one that deletes nothing counts.
+			if _, err := r.Sweep(ctx, swept.Add(24*time.Hour), t0.Add(90*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			if s := mustKept(t, r).LastSweep; s == nil || !s.At.Equal(swept.Add(24*time.Hour)) || s.Deleted != 0 {
+				t.Errorf("the next sweep: %+v", s)
+			}
 			if k.Kinds[0].Rows != 0 || k.Kinds[1].Rows != 0 || k.Kinds[1].Oldest != nil || k.Kinds[2].Rows != 1 || k.Oldest == nil || !k.Oldest.Equal(t0.Add(2*time.Hour)) ||
 				len(k.Clusters) != 1 || k.Clusters[0].Cluster != "c2" {
 				t.Errorf("after the sweep: %+v", k)
 			}
 		})
 	}
+}
+
+func mustKept(t *testing.T, r Repo) Kept {
+	t.Helper()
+	k, err := r.(Keeper).Kept(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
 }

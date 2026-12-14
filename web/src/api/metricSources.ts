@@ -157,6 +157,8 @@ export interface HistoryKept {
   clusters: { cluster: string; rows: number; oldest: string }[]
   oldest?: string
   since?: string
+  /** The newest daily sweep: when it ran, what it deleted older than, how many rows. */
+  lastSweep?: { at: string; before: string; deleted: number }
 }
 
 export interface HistoryView {

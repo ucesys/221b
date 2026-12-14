@@ -127,12 +127,20 @@ func clustersOrNone(clusters []string) []string {
 	return clusters
 }
 
-func (p *PG) Sweep(ctx context.Context, before time.Time) (int64, error) {
+func (p *PG) Sweep(ctx context.Context, at, before time.Time) (int64, error) {
 	var n int64
 	_, err := p.d.Sweep(ctx, sweepName, func(ctx context.Context) error {
-		return p.d.Do(ctx, func(q db.Querier) error {
+		return p.d.Tx(ctx, func(q pgx.Tx) error {
 			tag, err := q.Exec(ctx, `DELETE FROM alert_history WHERE coalesce(ended_at, seen_at) < $1`, before.UTC())
+			if err != nil {
+				return err
+			}
 			n = tag.RowsAffected()
+			if _, err := q.Exec(ctx, `DELETE FROM alert_history_sweeps WHERE swept_at < $1`, before.UTC()); err != nil {
+				return err
+			}
+			_, err = q.Exec(ctx, `INSERT INTO alert_history_sweeps (alert_history_sweep_id, swept_at, swept_before, alerts_deleted) VALUES ($1, $2, $3, $4)`,
+				db.NewID(), at.UTC(), before.UTC(), n)
 			return err
 		})
 	})

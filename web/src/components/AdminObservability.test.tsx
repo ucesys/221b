@@ -330,6 +330,7 @@ describe('History', () => {
       clusters: [],
       oldest: '2026-09-05T14:10:00Z',
       since: '2026-09-01T00:00:00Z',
+      lastSweep: { at: '2026-12-05T03:00:00Z', before: '2026-09-06T03:00:00Z', deleted: 42 },
     },
     clusters: [
       { cluster: 'local', name: 'lakehouse-prod', asOfFrom: '2026-09-06T10:00:00Z', bound: 'days', store: 'kept', storeSeconds: 15 * 86400, storeFrom: '2026-11-20T10:00:00Z' },
@@ -356,6 +357,10 @@ describe('History', () => {
     expect(within(rows[2]!).getByTestId('history-store').textContent).toBe('No metrics source')
     expect(screen.getAllByTestId('history-kind').map((k) => k.textContent)).toEqual(['Pod11,950', 'Node1,402', 'Volume claim856', 'Early warning12'])
     expect(screen.getByTestId('history-lowering').getAttribute('data-tone')).toBeNull()
+    // When the daily sweep last ran, and what it deleted.
+    expect(screen.getByTestId('history-swept').textContent).toBe(
+      `Last swept ${new Date('2026-12-05T03:00:00Z').toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}: 42 rows older than ${new Date('2026-09-06T03:00:00Z').toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })} deleted.`,
+    )
 
     fireEvent.change(days, { target: { value: '0' } })
     expect(screen.getByRole('alert').textContent).toBe('From 1 to 3,650.')
