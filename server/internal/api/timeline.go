@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -334,7 +335,8 @@ func (s *Server) buildTimeline(r *http.Request, q timelineQuery) (timeline.Answe
 		return a, v, http.StatusServiceUnavailable, err
 	}
 	if why != "" {
-		a.Cut = append([]string{"the cluster's store: " + why}, a.Cut...)
+		// Why the store was not asked, in place of the Builder's own words.
+		a.Cut = append([]string{"the cluster's store: " + why}, slices.DeleteFunc(a.Cut, func(c string) bool { return c == timeline.CutNoStore })...)
 	}
 	return a, v, 0, nil
 }

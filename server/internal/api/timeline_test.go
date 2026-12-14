@@ -156,6 +156,13 @@ func TestTheTimelineAsTheirsMX16(t *testing.T) {
 	if code != http.StatusOK || strings.Contains(body, "analytics") || strings.Contains(body, "engine") {
 		t.Fatalf("the whole cluster for a Viewer of web: %d %s", code, timelineLines(a))
 	}
+	// With metrics off the store is not asked, and the answer says why, once.
+	srv, clk, local = ownSetup(t, nil, 0, withTimeline(func() platform.Source { return local }, nil), func(o *Options) { o.Metrics = metrics.New(metrics.Options{Enabled: false}) })
+	clk.set(leakDayZero.Add(30 * time.Minute))
+	admin = signIn(t, srv, "ops@corp.example")
+	if code, a, body := askTimeline(t, admin, srv.URL+"/api/v1/observability/timeline?cluster=local"); code != http.StatusOK || len(a.Cut) != 1 || !strings.Contains(a.Cut[0], "the cluster's store: metrics are off") {
+		t.Fatalf("metrics off: %d %s", code, body)
+	}
 }
 
 // evidenceRecorder is part E's Evidence until the join.

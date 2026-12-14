@@ -46,6 +46,9 @@ const (
 	maxAppHistograms = 5
 )
 
+// CutNoStore is what Cut says of a Viewer with no Querier.
+const CutNoStore = "the cluster's store: it cannot be asked"
+
 // The errors of Build.
 var (
 	// ErrWindow is a window that is not one: its end before its start, or
@@ -182,7 +185,7 @@ func (s *Service) Build(ctx context.Context, v Viewer, req Request) (Answer, err
 	b.anomalies(ctx)
 	b.cases(ctx)
 	if v.Querier == nil {
-		b.cutf("the cluster's store: it cannot be asked")
+		b.cutf("%s", CutNoStore)
 	} else {
 		var wg sync.WaitGroup
 		for _, f := range []func(context.Context){b.restarts, b.nodeConditions, b.pastChanges, b.clusterAlerts, b.moments} {
