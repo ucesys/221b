@@ -103,6 +103,44 @@ describe('AdminEarlyWarnings', () => {
     expect(screen.getAllByTestId('early-warnings-namespace')).toHaveLength(1)
   })
 
+  // Phase 14 M3 (MX-36): the series watched and the last nightly pass,
+  // where M2 showed "—".
+  it('shows each cluster’s series watched against the cap, and its last pass', async () => {
+    serve({
+      ...base,
+      seriesCap: 2000,
+      clusters: [
+        { ...base.clusters[0]!, watched: { profiles: 1214, capped: 0, lastPass: { at: '2026-12-04T02:10:00Z', state: 'done', profiled: 1214 } } },
+        { cluster: 'edge', name: 'edge-01', source: 'set', namespaces: ['analytics'], available: [], watched: { profiles: 2000, capped: 342, lastPass: { at: '2026-12-04T02:14:00Z', state: 'partial', profiled: 2000, error: 'workload.cpu in analytics: the store did not answer' } } },
+        { cluster: 'dev', name: 'lakehouse-dev', source: 'set', namespaces: [], available: [], watched: { profiles: 0, capped: 0, lastPass: { at: '2026-12-04T03:30:05Z', state: 'failed', profiled: 0, error: 'the statistics are not wired' } } },
+        { cluster: 'new', name: 'fresh', source: 'set', namespaces: ['ingest'], available: [], watched: { profiles: 0, capped: 0 } },
+        base.clusters[1]!,
+      ],
+    })
+    render(<AdminEarlyWarnings />)
+    await screen.findByTestId('admin-early-warnings')
+    const rows = screen.getAllByTestId('early-warnings-cluster')
+    const cell = (i: number, id: string) => within(rows[i]!).getByTestId(id).textContent
+    expect(cell(0, 'early-warnings-series')).toBe('1,214 of 2,000 at most')
+    expect(cell(0, 'early-warnings-pass')).toMatch(/^Profiled /)
+    expect(cell(0, 'early-warnings-state')).toBe('Watched')
+    expect(cell(1, 'early-warnings-series')).toBe('2,000 of 2,342')
+    expect(cell(1, 'early-warnings-pass')).toContain('Profiled in part')
+    expect(cell(1, 'early-warnings-pass')).toContain('workload.cpu in analytics: the store did not answer')
+    expect(cell(1, 'early-warnings-state')).toBe('At the cap')
+    expect(rows[1]!.textContent).toContain('342 not watched')
+    expect(cell(2, 'early-warnings-series')).toBe('—')
+    expect(cell(2, 'early-warnings-pass')).toContain('Failed')
+    expect(cell(2, 'early-warnings-pass')).toContain('the statistics are not wired')
+    expect(cell(2, 'early-warnings-state')).toBe('Signatures only')
+    expect(cell(3, 'early-warnings-pass')).toBe('—')
+    expect(cell(3, 'early-warnings-state')).toBe('Chosen')
+    expect(rows[3]!.textContent).toContain('Watched once the nightly pass profiles them')
+    expect(cell(4, 'early-warnings-series')).toBe('—')
+    expect(cell(4, 'early-warnings-state')).toBe('Not watched')
+    expect(screen.getByTestId('admin-early-warnings').textContent).toContain('Each cluster keeps at most 2,000 profiles')
+  })
+
   it('sends a test message to a channel as saved', async () => {
     const toast = vi.fn()
     render(<AdminEarlyWarnings onToast={toast} />)

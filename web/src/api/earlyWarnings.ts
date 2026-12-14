@@ -20,6 +20,17 @@ export interface WatchedCluster {
   source: 'set' | 'none' | 'off'
   namespaces: string[]
   available: string[]
+  /** What Lestrade watches there (Phase 14 M3): its profiles, how many series its last nightly pass left out for the cap, and that pass. Missing while the console keeps no profiles. */
+  watched?: WatchedProfiles
+}
+
+/** A cluster's profiles and its last nightly pass. */
+export interface WatchedProfiles {
+  profiles: number
+  capped: number
+  lastPass?: { at: string; state: 'running' | 'done' | 'partial' | 'failed'; profiled: number; error?: string }
+  /** Why the profiles could not be read. */
+  error?: string
 }
 
 export interface EarlyWarningsView {
@@ -37,6 +48,7 @@ export interface EarlyWarningsView {
   signatures: { signatureId: string; check: string; state: 'pilot' | 'live'; channels: string[] }[]
   signaturesError?: string
   clusters: WatchedCluster[]
+  /** The most profiles a cluster keeps (Phase 14 M3, decision 13). */
   seriesCap: number
   maxNamespaces: number
 }

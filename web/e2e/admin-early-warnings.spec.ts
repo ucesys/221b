@@ -7,6 +7,10 @@
 // gets the page's API. That a firing is told on the channel, and a named
 // channel cannot be removed, needs the signatures and the watch, and is
 // proved at the join (anomalies.spec, signatures.spec; and the Go tests).
+// Since Phase 14 M3 each cluster's row shows the series Lestrade watches
+// (its profiles, against the cap) and its last nightly pass, as the API
+// says them (MX-36): the pass runs on its own within a minute of a cluster
+// getting a source, and what it found is the profiles' Go tests' (MX-11).
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import { E2E_DEV, signInAs } from './accounts'
@@ -29,10 +33,43 @@ interface Notifications {
   channels: Channel[]
 }
 
+interface Watched {
+  profiles: number
+  capped: number
+  lastPass?: { at: string; state: 'running' | 'done' | 'partial' | 'failed'; profiled: number; error?: string }
+  error?: string
+}
+
 interface Page_ {
   live: number
+  seriesCap: number
   channels: (Channel & { urlSet: boolean; namedBy: string[] })[]
-  clusters: { cluster: string; source: string; namespaces: string[]; available: string[] }[]
+  clusters: { cluster: string; source: string; namespaces: string[]; available: string[]; watched?: Watched }[]
+}
+
+/** The state a cluster's row says, from what the API answers and the namespaces chosen. */
+function stateOf(w: Watched | undefined, chosen: number): string {
+  const profiled = w?.lastPass && (w.lastPass.state === 'done' || w.lastPass.state === 'partial')
+  if (!profiled) return chosen ? 'Chosen' : 'Signatures only'
+  return w!.capped > 0 ? 'At the cap' : 'Watched'
+}
+
+/** The console's own cluster as the API has it. */
+async function local(page: Page) {
+  return (await view(page)).clusters.find((c) => c.cluster === 'local')!
+}
+
+/** Confirms the metrics source detection found on the console's own cluster, when none is kept; true when it did. */
+async function confirmLocal(page: Page): Promise<boolean> {
+  const sources = await page.request.get('/api/v1/admin/metrics/sources/local')
+  test.skip(!sources.ok(), 'this console has no metrics sources')
+  const src = (await sources.json()) as { state: string; from: string }
+  test.skip(src.state === 'off', 'metrics are off in this run (metrics-off.spec.ts is its test)')
+  if (src.from !== 'none') return false
+  const res = await page.request.post('/api/v1/admin/metrics/sources/local/confirm', { headers: SAME, data: { version: 0 } })
+  test.skip(res.status() === 404, 'nothing was found to confirm (make e2e-sim starts the simulator with -prometheus)')
+  expect(res.status(), await res.text()).toBe(200)
+  return true
 }
 
 async function notifications(page: Page): Promise<Notifications> {
@@ -110,29 +147,21 @@ test('a SuperAdmin ticks a channel for early warnings and sends it a test; Setti
 
 test('a SuperAdmin chooses the namespaces watched on the console’s own cluster, saves them and takes one off (MX-36)', async ({ page }) => {
   // The chooser is offered where the cluster has a metrics source: confirm the one detection found, as Metrics sources does.
-  const sources = await page.request.get('/api/v1/admin/metrics/sources/local')
-  test.skip(!sources.ok(), 'this console has no metrics sources')
-  const src = (await sources.json()) as { state: string; from: string; source: { version?: number } }
-  test.skip(src.state === 'off', 'metrics are off in this run (metrics-off.spec.ts is its test)')
-  let confirmed = false
-  if (src.from === 'none') {
-    const res = await page.request.post('/api/v1/admin/metrics/sources/local/confirm', { headers: SAME, data: { version: 0 } })
-    test.skip(res.status() === 404, 'nothing was found to confirm (make e2e-sim starts the simulator with -prometheus)')
-    expect(res.status(), await res.text()).toBe(200)
-    confirmed = true
-  }
+  const confirmed = await confirmLocal(page)
   const was = (await view(page)).clusters.find((c) => c.cluster === 'local')!.namespaces
   try {
     if (was.length) expect((await page.request.put(API, { headers: SAME, data: { clusters: [{ cluster: 'local', namespaces: [] }] } })).status()).toBe(200)
     await page.goto('/#/admin/observability/early-warnings')
     await expect(page.getByTestId('cluster-state')).toHaveText('Connected')
     const row = page.locator('[data-testid=early-warnings-cluster][data-cluster=local]')
-    await expect(row.getByTestId('early-warnings-state')).toHaveText('Signatures only')
+    // Before a pass has profiled the cluster it watches the signatures' metrics only; after one, what it profiled.
+    const watched = (await local(page)).watched
+    await expect(row.getByTestId('early-warnings-state')).toHaveText(stateOf(watched, 0))
     const add = row.getByTestId('early-warnings-add')
     await add.selectOption('analytics')
     await add.selectOption('ingest')
     await expect(row.getByTestId('early-warnings-namespace')).toHaveText(['analytics×', 'ingest×'])
-    await expect(row.getByTestId('early-warnings-state')).toHaveText('Chosen')
+    await expect(row.getByTestId('early-warnings-state')).toHaveText(stateOf((await local(page)).watched, 2))
     await page.getByTestId('early-warnings-save').click()
     await expect(page.getByTestId('save-bar')).toContainText('Saved.')
     expect((await view(page)).clusters.find((c) => c.cluster === 'local')!.namespaces).toEqual(['analytics', 'ingest'])
@@ -168,5 +197,34 @@ test('someone who is not a SuperAdmin is refused the early warnings’ page and 
     }
   } finally {
     await page.context().close()
+  }
+})
+
+test('each cluster’s row shows the series watched and its last nightly pass, as the API says them (MX-36, MX-11)', async ({ page }) => {
+  const confirmed = await confirmLocal(page)
+  try {
+    // The nightly lane runs a cluster's first pass within a minute of its source: wait for it to be recorded.
+    await expect.poll(async () => (await local(page)).watched?.lastPass?.state ?? 'none', { timeout: 150_000, intervals: [2_000] }).not.toMatch(/^(none|running)$/)
+    const v = await view(page)
+    const c = v.clusters.find((x) => x.cluster === 'local')!
+    const w = c.watched!
+    expect(w.error ?? '').toBe('')
+    await page.goto('/#/admin/observability/early-warnings')
+    await expect(page.getByTestId('cluster-state')).toHaveText('Connected')
+    const row = page.locator('[data-testid=early-warnings-cluster][data-cluster=local]')
+    const n = (x: number) => x.toLocaleString('en-US')
+    const pass = w.lastPass!
+    // The series watched: its profiles, against the cap, or the series past it.
+    if (pass.state === 'done' || pass.state === 'partial')
+      await expect(row.getByTestId('early-warnings-series')).toHaveText(w.capped > 0 ? `${n(w.profiles)} of ${n(w.profiles + w.capped)}` : `${n(w.profiles)} of ${n(v.seriesCap)} at most`)
+    else await expect(row.getByTestId('early-warnings-series')).toHaveText('—')
+    // The last pass: when it ended and how it went, with why where it went wrong.
+    await expect(row.getByTestId('early-warnings-pass')).toContainText({ done: 'Profiled', partial: 'Profiled in part', failed: 'Failed', running: 'Running since' }[pass.state])
+    if (pass.state === 'failed' && pass.error) await expect(row.getByTestId('early-warnings-pass')).toContainText(pass.error)
+    await expect(row.getByTestId('early-warnings-state')).toHaveText(stateOf(w, c.namespaces.length))
+    // The cap is said with the page's words, once for the cluster's profiles.
+    await expect(page.getByTestId('admin-early-warnings')).toContainText(`Each cluster keeps at most ${n(v.seriesCap)} profiles`)
+  } finally {
+    if (confirmed) await page.request.delete('/api/v1/admin/metrics/sources/local', { headers: SAME })
   }
 })

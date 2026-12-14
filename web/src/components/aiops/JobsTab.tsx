@@ -15,6 +15,7 @@ import {
   type Job,
   type JobChange,
   type JobEvent,
+  type JobLane,
   type JobsView,
   type JobWhen,
   type RunBrief,
@@ -432,6 +433,16 @@ interface Draft {
   minPriority: number | null
   skipOverlap: boolean
   catchUp: boolean
+  /** The lanes ticked, for a kind that offers lanes (Lestrade's, Phase 14 M3): every one when the job names none. */
+  lanes: JobLane[]
+}
+
+/** Each lane of Lestrade, the watch, as its box says it (decision 15). */
+export const LANE_LABEL: Record<JobLane, [string, string]> = {
+  fast: ['Fast', 'every 30 seconds: the signatures that fire at once, and the watched namespaces’ constant series'],
+  steady: ['Steady', 'every 5 minutes: the signatures that fire after a time, and the profile tests'],
+  slow: ['Slow', 'every 30 minutes: trends toward a limit'],
+  nightly: ['Nightly', 'at 03:30: the profiles of the watched series'],
 }
 
 function draftOf(j: Job, zone: string): Draft {
@@ -449,6 +460,7 @@ function draftOf(j: Job, zone: string): Draft {
     minPriority: typeof j.minPriority === 'number' ? j.minPriority : null,
     skipOverlap: j.skipOverlap,
     catchUp: j.catchUp,
+    lanes: j.lanes?.length ? j.lanes : (j.kindLanes ?? []),
   }
 }
 
@@ -467,6 +479,8 @@ function changeOf(d: Draft, j: Job): JobChange {
     skipOverlap: d.skipOverlap,
     catchUp: d.catchUp,
   }
+  // A kind with lanes is sent the lanes ticked, in its order (Phase 14 M3).
+  if (j.kindLanes?.length) c.lanes = j.kindLanes.filter((l) => d.lanes.includes(l))
   // Any job takes a name and instructions of its own; the built-in text is the built-in (JR-06).
   c.name = d.name.trim()
   if (j.builtinTask !== undefined) c.task = d.task.trim() === j.builtinTask.trim() ? '' : d.task
@@ -753,6 +767,26 @@ function JobPanel({ job, view, onSaved, onRemoved, onAdded, onToast }: { job: Jo
                   ))}
                 </div>
               )}
+            </div>
+          )}
+          {!!job.kindLanes?.length && (
+            // --- Lestrade's lanes (Phase 14 M3, decision 15): shown only for a kind that offers lanes ---
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }} data-testid="job-lanes">
+              <span style={label}>Lanes</span>
+              {job.kindLanes.map((l) => (
+                <label key={l} className="rk-tcheck" style={{ color: 'var(--fg)' }}>
+                  <input
+                    type="checkbox"
+                    checked={draft.lanes.includes(l)}
+                    disabled={!maySet || (draft.lanes.length === 1 && draft.lanes.includes(l))}
+                    onChange={(e) => set({ lanes: (job.kindLanes ?? []).filter((x) => (x === l ? e.target.checked : draft.lanes.includes(x))) })}
+                    data-testid={`job-lane-${l}`}
+                  />{' '}
+                  <strong>{LANE_LABEL[l]?.[0] ?? l}</strong>
+                  <span style={{ color: 'var(--fg3)' }}> · {LANE_LABEL[l]?.[1] ?? ''}</span>
+                </label>
+              ))}
+              <span className="rk-fhint">A lane not ticked runs nothing on the clusters this job covers. To stop them all, turn the job off.</span>
             </div>
           )}
           {/* A job no agent does spends nothing and makes no findings: no budget, no lowest priority (owner-44). */}

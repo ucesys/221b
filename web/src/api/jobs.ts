@@ -340,6 +340,10 @@ export interface Job {
   noAI?: boolean
   /** A word shown beside its name wherever it appears: "no AI" for Lestrade, the watch (Phase 14, MX-21). */
   badge?: string
+  /** The lanes it runs, of those its kind offers; missing is every lane (Phase 14 M3, decision 15). */
+  lanes?: JobLane[]
+  /** The lanes its kind offers, which its dialog shows as boxes: Lestrade's fast, steady, slow and nightly. Missing for a kind with none. */
+  kindLanes?: JobLane[]
   whenText: string
   next?: string
   nextText?: string
@@ -369,6 +373,8 @@ export interface JobKind {
   agentName?: string
   /** A word shown beside its name: "no AI" for Lestrade (MX-21). */
   badge?: string
+  /** The lanes a job of the kind may run (Phase 14 M3). */
+  lanes?: JobLane[]
   does?: string
   events?: JobEvent[]
   schedulable: boolean
@@ -411,7 +417,12 @@ export interface JobChange {
   on?: boolean
   skipOverlap?: boolean
   catchUp?: boolean
+  /** The lanes ticked, for a kind that offers lanes; every one is every lane. */
+  lanes?: JobLane[]
 }
+
+/** A lane of Lestrade, the watch (Phase 14 M3, decision 15). */
+export type JobLane = 'fast' | 'steady' | 'slow' | 'nightly'
 
 const put = (body: unknown): RequestInit => ({ method: 'PUT', body: JSON.stringify(body) })
 const enc = encodeURIComponent

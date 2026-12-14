@@ -685,3 +685,71 @@ describe('AIOps › Jobs: Lestrade says no AI', () => {
     expect(within(panel).getByTestId('job-definition').textContent).toContain('No agent · no AI')
   })
 })
+
+// --- Lestrade's lanes (Phase 14 M3, decision 15): boxes in its dialog, for a kind that offers lanes alone ---
+describe('AIOps › Jobs: Lestrade’s lanes', () => {
+  const lestrade: api.Job = {
+    ...audit,
+    id: 'lestrade',
+    kind: 'lestrade',
+    when: { schedule: { kind: 'daily', at: '00:05', timeZone: 'UTC' } },
+    budget: {},
+    label: 'Lestrade',
+    agent: undefined,
+    agentName: undefined,
+    builtinTask: undefined,
+    noAI: true,
+    badge: 'no AI',
+    last: undefined,
+    spentToday: 0,
+    kindLanes: ['fast', 'steady', 'slow', 'nightly'],
+  }
+  beforeAll(() => {
+    Element.prototype.scrollTo = () => {}
+  })
+  beforeEach(() => {
+    vi.mocked(api.describeJobSchedule).mockResolvedValue({ description: 'Every day at 00:05, UTC', next: [] })
+    vi.mocked(api.fetchJobRuns).mockResolvedValue({ runs: [], total: 0 })
+  })
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+  })
+
+  it('ticks every lane of a job that names none, and saves the lanes ticked in their order', async () => {
+    vi.mocked(api.fetchJobs).mockResolvedValue({ ...view(), jobs: [lestrade, audit] })
+    vi.mocked(api.updateJob).mockImplementation(async (_id, c) => ({ ...lestrade, lanes: c.lanes }))
+    render(<JobsTab route={route('lestrade')} />)
+    const panel = await screen.findByTestId('job-panel')
+    const box = (l: string) => within(panel).getByTestId(`job-lane-${l}`) as HTMLInputElement
+    for (const l of ['fast', 'steady', 'slow', 'nightly']) expect(box(l).checked).toBe(true)
+    expect(within(panel).getByTestId('job-lanes').textContent).toContain('Steady · every 5 minutes')
+    fireEvent.click(box('steady'))
+    fireEvent.click(box('nightly'))
+    fireEvent.click(box('nightly'))
+    fireEvent.click(within(panel).getByTestId('job-save'))
+    await waitFor(() => expect(api.updateJob).toHaveBeenCalled())
+    expect(vi.mocked(api.updateJob).mock.calls[0]![1].lanes).toEqual(['fast', 'slow', 'nightly'])
+  })
+
+  it('keeps one lane ticked at least: the last cannot be unticked', async () => {
+    vi.mocked(api.fetchJobs).mockResolvedValue({ ...view(), jobs: [{ ...lestrade, lanes: ['slow'] }, audit] })
+    render(<JobsTab route={route('lestrade')} />)
+    const panel = await screen.findByTestId('job-panel')
+    expect((within(panel).getByTestId('job-lane-slow') as HTMLInputElement).checked).toBe(true)
+    expect((within(panel).getByTestId('job-lane-slow') as HTMLInputElement).disabled).toBe(true)
+    expect((within(panel).getByTestId('job-lane-fast') as HTMLInputElement).checked).toBe(false)
+  })
+
+  it('shows no lanes for a kind without them, and sends none', async () => {
+    vi.mocked(api.fetchJobs).mockResolvedValue(view())
+    vi.mocked(api.updateJob).mockImplementation(async () => audit)
+    render(<JobsTab route={route('nightly-audit')} />)
+    const panel = await screen.findByTestId('job-panel')
+    expect(within(panel).queryByTestId('job-lanes')).toBeNull()
+    fireEvent.change(within(panel).getByTestId('job-runUSD'), { target: { value: '6' } })
+    fireEvent.click(within(panel).getByTestId('job-save'))
+    await waitFor(() => expect(api.updateJob).toHaveBeenCalled())
+    expect('lanes' in vi.mocked(api.updateJob).mock.calls[0]![1]).toBe(false)
+  })
+})
