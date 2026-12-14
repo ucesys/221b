@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +15,8 @@ import (
 	"github.com/ucesys/221b/server/internal/firetest"
 	"github.com/ucesys/221b/server/internal/lestrade"
 	"github.com/ucesys/221b/server/internal/signatures"
+	"github.com/ucesys/221b/server/internal/stats"
+	"github.com/ucesys/221b/server/internal/verdicts"
 )
 
 // --- Observability › Anomalies (Phase 14 M2, MX-22, MX-25) ---
@@ -229,5 +232,287 @@ func TestNoEarlyWarningsAreKept(t *testing.T) {
 		if resp, b := send(t, viewer, http.MethodGet, srv.URL+u, ""); resp.StatusCode != http.StatusNotFound || !strings.Contains(b, "keeps no early warnings") {
 			t.Errorf("%s: %s %s", u, resp.Status, b)
 		}
+	}
+}
+
+// --- Anomalies and trends (Phase 14 M3, MX-24) ---
+
+// obsStore is a stand-in of Lestrade's store of anomalies and trends (part
+// B's), keeping the contract's promises: active at the moment, those
+// ended in the day before it with Ended, those not confirmed only with
+// Unconfirmed.
+type obsStore struct {
+	mu    sync.Mutex
+	list  []lestrade.Anomaly
+	ended []string
+}
+
+func (o *obsStore) Anomalies(_ context.Context, q lestrade.AnomalyQuery) ([]lestrade.Anomaly, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	var out []lestrade.Anomaly
+	for _, a := range o.list {
+		if len(q.Clusters) > 0 && !slices.Contains(q.Clusters, a.Cluster) || a.Began.After(q.At) {
+			continue
+		}
+		active := a.Ended == nil || a.Ended.After(q.At)
+		if !active && !(q.Ended && a.Ended.After(q.At.Add(-24*time.Hour))) {
+			continue
+		}
+		if !a.Confirmed && a.Kind == lestrade.AlertKindAnomaly && !q.Unconfirmed {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out, nil
+}
+
+func (o *obsStore) Anomaly(_ context.Context, id string) (lestrade.Anomaly, bool, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, a := range o.list {
+		if a.ID == id {
+			return a, true, nil
+		}
+	}
+	return lestrade.Anomaly{}, false, nil
+}
+
+func (o *obsStore) EndAnomaly(_ context.Context, id string, at time.Time, reason string) (bool, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for i, a := range o.list {
+		if a.ID == id && a.Ended == nil {
+			o.list[i].Ended, o.list[i].EndedReason = &at, reason
+			o.ended = append(o.ended, id+":"+reason)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (o *obsStore) Between(context.Context, string, []firetest.Object, time.Time, time.Time) ([]lestrade.Anomaly, error) {
+	return nil, nil
+}
+
+// observations are the anomalies and trends of the tests: a trend and a
+// confirmed anomaly in web, one not confirmed, a constant break waiting
+// for its verdict, one in kube-system, one on a node, one of the cluster
+// as a whole, and one in web that returned ten minutes ago.
+func observations(now time.Time) *obsStore {
+	began := now.Add(-3 * time.Hour)
+	diag := now.Add(-2 * time.Hour)
+	ended := now.Add(-10 * time.Minute)
+	confirmedAt := now.Add(-20 * time.Minute)
+	engine := firetest.Object{Cluster: "local", Kind: "StatefulSet", Namespace: "web", Name: "engine", WorkloadKind: "StatefulSet", WorkloadName: "engine"}
+	shop := firetest.Object{Cluster: "local", Kind: "Deployment", Namespace: "web", Name: "shop", WorkloadKind: "Deployment", WorkloadName: "shop"}
+	finding := func(kind string, o firetest.Object) stats.Finding {
+		return stats.Finding{Kind: kind, Object: o, Metric: "container_memory_working_set_bytes", Onset: began.Add(2 * time.Minute), Detail: "detail of " + kind, Basis: "basis of " + kind, Value: 5, Baseline: 3,
+			Window: stats.Span{From: began.Add(-2 * time.Hour), To: now}, Profile: stats.ProfileOscillating}
+	}
+	trend := finding(stats.FindingRisingFloor, engine)
+	trend.Check, trend.Slope, trend.Limit = "workload.memory-floor", &stats.Slope{PerHour: 0.6, Low: 0.5, High: 0.7}, &stats.Limit{Value: 8, Text: "8 GiB (container memory limit)"}
+	trend.Arrives = &stats.Span{From: now.Add(5 * time.Hour), To: now.Add(7 * time.Hour)}
+	trend.Peers, trend.CoincidesWith = &stats.Peers{Of: 6, Showing: 6, Words: "all 6 replicas show it"}, "Helm release engine revision 41, deployed 09:10Z"
+	waiting := finding(stats.FindingConstantBreak, shop)
+	waiting.Metric = "minio_heal_objects_errors_total"
+	return &obsStore{list: []lestrade.Anomaly{
+		{ID: "a1", Cluster: "local", Kind: lestrade.AlertKindTrend, Check: "workload.memory-floor", Severity: "warning", Sentence: "Memory floor rising 0.6 GiB an hour", Object: engine, Finding: trend,
+			Confirmed: true, Began: began, Seen: now, Case: "C-51", DiagnosisStarted: &diag},
+		{ID: "a2", Cluster: "local", Kind: lestrade.AlertKindAnomaly, Check: "workload.memory-floor", Severity: "warning", Sentence: "Flat at its highest for 25 minutes", Object: shop, Finding: finding(stats.FindingFlatTop, shop),
+			Confirmed: true, ConfirmedAt: &confirmedAt, ConfirmedBy: lestrade.ConfirmedSecondMetric, Began: began.Add(time.Hour), Seen: now},
+		{ID: "a3", Cluster: "local", Kind: lestrade.AlertKindAnomaly, Check: "workload.cpu-throttling", Sentence: "Throttled three times the same hour last week", Object: shop, Finding: finding(stats.FindingLevelShift, shop), Began: began.Add(2 * time.Hour), Seen: now},
+		{ID: "a4", Cluster: "local", Kind: lestrade.AlertKindAnomaly, Check: "metric.constant-break", Sentence: "minio_heal_objects_errors_total changed from 0", Object: shop, Finding: waiting, Began: began.Add(150 * time.Minute), Seen: now,
+			Verdict: &verdicts.Verdict{Metric: "minio_heal_objects_errors_total", State: verdicts.StateWaiting}},
+		{ID: "a5", Cluster: "local", Kind: lestrade.AlertKindAnomaly, Check: "workload.memory-floor", Sentence: "dns", Object: firetest.Object{Cluster: "local", Kind: "Deployment", Namespace: "kube-system", Name: "coredns"}, Finding: finding(stats.FindingLevelShift, shop), Confirmed: true, Began: began, Seen: now},
+		{ID: "a6", Cluster: "local", Kind: lestrade.AlertKindAnomaly, Check: "node.conntrack", Sentence: "n1", Object: firetest.Object{Cluster: "local", Kind: "Node", Name: "n1", Node: "n1"}, Finding: finding(stats.FindingLevelShift, shop), Confirmed: true, Began: began, Seen: now},
+		{ID: "a7", Cluster: "local", Kind: lestrade.AlertKindAnomaly, Check: "cluster.thing", Sentence: "the cluster", Object: firetest.Object{Cluster: "local", Kind: "Cluster"}, Finding: finding(stats.FindingLevelShift, shop), Confirmed: true, Began: began, Seen: now},
+		{ID: "a8", Cluster: "local", Kind: lestrade.AlertKindAnomaly, Check: "workload.restarts", Sentence: "restarts", Object: shop, Finding: finding(stats.FindingRateAboveHistory, shop), Confirmed: true, Began: began, Seen: ended, Ended: &ended, EndedReason: lestrade.AnomalyReturned},
+	}}
+}
+
+func withObservations(o *obsStore) func(*Options) {
+	return func(opts *Options) {
+		opts.Observations = Observations{Anomalies: o}
+		opts.AlertHistory = alerthistory.NewMemory()
+	}
+}
+
+func anomalyIDs(a anomaliesAnswer) []string {
+	out := []string{}
+	for _, r := range a.Anomalies {
+		if r.AnomalyID != "" {
+			out = append(out, r.AnomalyID)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// MX-24 (the listing): a trend and a confirmed anomaly are listed; one not
+// confirmed only behind unconfirmed=1, and a constant break waiting for
+// its verdict says so; each row is filtered by what the person may see,
+// as an early warning's objects are: another namespace's, a node to one
+// who may not list nodes, the cluster as a whole to one who may not see
+// every namespace, are left out.
+func TestTheAnomaliesAndTrendsThePersonMaySee(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	obs := observations(now)
+	deny := map[string]bool{"pods/": true, "pods/kube-system": true, "nodes/": true}
+	srv, viewer, _, _, src, _ := multiSetupWith(t, "viewer@corp.example", deny, withObservations(obs))
+	base := srv.URL + "/api/v1/observability/anomalies"
+	code, a, b := askAnomalies(t, viewer, base)
+	if code != http.StatusOK || fmt.Sprint(anomalyIDs(a)) != "[a1 a2]" {
+		t.Fatalf("the viewer, confirmed only: %d %v %s", code, anomalyIDs(a), b)
+	}
+	for _, leak := range []string{"coredns", `"n1"`, "the cluster"} {
+		if strings.Contains(b, leak) {
+			t.Errorf("a row the viewer may not see (%s): %s", leak, b)
+		}
+	}
+	if _, a, _ = askAnomalies(t, viewer, base+"?unconfirmed=1"); fmt.Sprint(anomalyIDs(a)) != "[a1 a2 a3 a4]" {
+		t.Fatalf("behind the switch: %v", anomalyIDs(a))
+	}
+	byID := map[string]anomalyRow{}
+	for _, r := range a.Anomalies {
+		byID[r.AnomalyID] = r
+	}
+	r := byID["a1"]
+	if r.Type != "trend" || r.EarlyWarningID != "" || r.Shape != stats.FindingRisingFloor || r.Confirmed == nil || !*r.Confirmed || r.State != lestrade.AnomalyConfirmed ||
+		!r.NeedsAttention || r.Case == nil || r.Case.ID != "C-51" || r.Diagnosis == nil || r.Diagnosis.State != "started" || r.Finding == nil ||
+		r.Finding.Slope == nil || r.Finding.Slope.PerHour != 0.6 || r.Finding.Arrives == nil || r.Finding.Limit == nil || r.Finding.Limit.Text != "8 GiB (container memory limit)" ||
+		r.Finding.Peers == nil || r.Finding.Peers.Showing != 6 || r.Finding.CoincidesWith == "" || r.Change == nil || r.Objects[0].Name != "engine" || r.Severity != "warning" ||
+		r.Check != "workload.memory-floor" || r.Metric != "container_memory_working_set_bytes" || r.Basis != "basis of rising-floor" {
+		t.Errorf("the trend: %+v %+v", r, r.Finding)
+	}
+	if r := byID["a2"]; r.Type != "anomaly" || r.State != lestrade.AnomalyConfirmed || r.ConfirmedBy != lestrade.ConfirmedSecondMetric || r.Shape != stats.FindingFlatTop || !r.NeedsAttention {
+		t.Errorf("the confirmed anomaly: %+v", r)
+	}
+	if r := byID["a3"]; r.State != lestrade.AnomalyUnconfirmed || r.NeedsAttention || r.Confirmed == nil || *r.Confirmed || r.ConfirmedBy != "" {
+		t.Errorf("the unconfirmed one: %+v", r)
+	}
+	if r := byID["a4"]; r.State != lestrade.AnomalyVerdictPending || r.Verdict == nil || r.Verdict.State != verdicts.StateWaiting || r.NeedsAttention {
+		t.Errorf("the one waiting for its verdict: %+v", r)
+	}
+	// The rows of M3 carry no hold and no outcome.
+	if strings.Contains(b, `"holdsUntil":"0001`) {
+		t.Errorf("an empty hold is written: %s", b)
+	}
+	if _, a, _ = askAnomalies(t, viewer, base+"?unconfirmed=1&all=1"); fmt.Sprint(anomalyIDs(a)) != "[a1 a2 a3 a4 a8]" {
+		t.Errorf("with those ended: %v", anomalyIDs(a))
+	} else {
+		for _, r := range a.Anomalies {
+			if r.AnomalyID == "a8" && (r.State != lestrade.AnomalyReturned || r.NeedsAttention || r.Ended == nil) {
+				t.Errorf("the one that returned: %+v", r)
+			}
+		}
+	}
+	if _, a, _ = askAnomalies(t, viewer, base+"?unconfirmed=1&type=trend"); fmt.Sprint(anomalyIDs(a)) != "[a1]" {
+		t.Errorf("type=trend: %v", anomalyIDs(a))
+	}
+	if _, a, _ = askAnomalies(t, viewer, base+"?type=anomaly&type=early-warning"); fmt.Sprint(anomalyIDs(a)) != "[a2]" {
+		t.Errorf("type=anomaly: %v", anomalyIDs(a))
+	}
+	// As of before the confirmed anomaly was confirmed, it was not; the
+	// one that has returned since was active then.
+	if _, a, _ = askAnomalies(t, viewer, base+"?"+asOfQuery(now.Add(-30*time.Minute))); fmt.Sprint(anomalyIDs(a)) != "[a1 a8]" {
+		t.Errorf("as of before a2's confirmation: %v", anomalyIDs(a))
+	}
+	// Once Kubernetes lets them list nodes and every namespace, they see those too.
+	src.allow("nodes", "")
+	src.allow("pods", "")
+	src.allow("pods", "kube-system")
+	time.Sleep(500 * time.Millisecond)
+	if _, a, _ = askAnomalies(t, viewer, base); fmt.Sprint(anomalyIDs(a)) != "[a1 a2 a5 a6 a7]" {
+		t.Errorf("everything allowed: %v", anomalyIDs(a))
+	}
+}
+
+// One anomaly or trend by its id, as the person may see it; acknowledging
+// one keeps it with the acknowledgments under anomaly:<id>, ends it at
+// once and is audited as anomaly.ack; refused when it has ended, to
+// someone not signed in, without JSON, and on one the person may not see.
+func TestAnAnomalyIsReadAndAcknowledged(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	obs := observations(now)
+	srv, viewer, _, auditOut, _, _ := multiSetupWith(t, "viewer@corp.example", map[string]bool{"pods/kube-system": true}, withObservations(obs))
+	one := func(id string) (int, anomalyView, string) {
+		resp, b := send(t, viewer, http.MethodGet, srv.URL+"/api/v1/observability/anomalies/"+id, "")
+		var v anomalyView
+		if resp.StatusCode == http.StatusOK {
+			if err := json.Unmarshal([]byte(b), &v); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return resp.StatusCode, v, b
+	}
+	if code, v, b := one("a3"); code != http.StatusOK || v.AnomalyID != "a3" || v.State != lestrade.AnomalyUnconfirmed || !v.MayAck || v.Finding == nil {
+		t.Fatalf("an unconfirmed one, by its id: %d %s", code, b)
+	}
+	for _, id := range []string{"a5", "nope"} {
+		if code, _, b := one(id); code != http.StatusNotFound {
+			t.Errorf("%s: %d %s", id, code, b)
+		}
+	}
+	ack := func(c *http.Client, id, body string) (int, string) {
+		t.Helper()
+		resp, b := send(t, c, http.MethodPost, srv.URL+"/api/v1/observability/anomalies/"+id+"/ack", body)
+		return resp.StatusCode, b
+	}
+	for _, c := range []struct {
+		client *http.Client
+		id     string
+		body   string
+		want   int
+	}{
+		{viewer, "a5", "{}", http.StatusNotFound},
+		{viewer, "a2", "", http.StatusUnsupportedMediaType},
+		{viewer, "a2", `{"x":1}`, http.StatusBadRequest},
+		{&http.Client{}, "a2", "{}", http.StatusUnauthorized},
+		{viewer, "a8", "{}", http.StatusConflict},
+	} {
+		if code, b := ack(c.client, c.id, c.body); code != c.want {
+			t.Errorf("%s %q: %d %s", c.id, c.body, code, b)
+		}
+	}
+	if len(obs.ended) != 0 {
+		t.Fatalf("a refused acknowledgment ended one: %v", obs.ended)
+	}
+	code, b := ack(viewer, "a2", "{}")
+	var v anomalyView
+	if code != http.StatusOK || json.Unmarshal([]byte(b), &v) != nil || v.State != lestrade.AnomalyAcknowledged || v.MayAck || v.Acknowledged == nil || v.Acknowledged.By != "viewer@corp.example" || v.Ended == nil {
+		t.Fatalf("acknowledged: %d %s", code, b)
+	}
+	if fmt.Sprint(obs.ended) != "[a2:acknowledged]" {
+		t.Errorf("ended: %v", obs.ended)
+	}
+	if code, b := ack(viewer, "a2", "{}"); code != http.StatusConflict {
+		t.Errorf("twice: %d %s", code, b)
+	}
+	if _, a, _ := askAnomalies(t, viewer, srv.URL+"/api/v1/observability/anomalies"); fmt.Sprint(anomalyIDs(a)) != "[a1 a6 a7]" {
+		t.Errorf("still listed once acknowledged: %v", anomalyIDs(a))
+	}
+	if !strings.Contains(auditOut.String(), `"action":"anomaly.ack"`) || !strings.Contains(auditOut.String(), `"target":"anomaly:a2"`) {
+		t.Errorf("the audit log: %s", auditOut.String())
+	}
+}
+
+// A console that keeps early warnings but no anomalies yet lists its
+// warnings, and says so of one anomaly; one that keeps anomalies but no
+// early warnings lists the anomalies.
+func TestAnomaliesWithOnlyOneOfTheStores(t *testing.T) {
+	m := lestrade.NewMemory()
+	m.Watch(ewSig, ewVer)
+	srv, viewer, _, _, _, _ := multiSetupWith(t, "viewer@corp.example", nil, withAnomalies(m))
+	if code, _, b := askAnomalies(t, viewer, srv.URL+"/api/v1/observability/anomalies?unconfirmed=1"); code != http.StatusOK {
+		t.Errorf("warnings only: %d %s", code, b)
+	}
+	if resp, b := send(t, viewer, http.MethodGet, srv.URL+"/api/v1/observability/anomalies/a1", ""); resp.StatusCode != http.StatusNotFound || !strings.Contains(b, "keeps no anomalies") {
+		t.Errorf("one anomaly, none kept: %s %s", resp.Status, b)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	srv2, viewer2, _, _, _, _ := multiSetupWith(t, "viewer@corp.example", nil, withObservations(observations(now)))
+	if code, a, b := askAnomalies(t, viewer2, srv2.URL+"/api/v1/observability/anomalies"); code != http.StatusOK || len(anomalyIDs(a)) == 0 {
+		t.Errorf("anomalies only: %d %s", code, b)
 	}
 }

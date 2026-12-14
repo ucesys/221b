@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ucesys/221b/server/internal/access"
 	"github.com/ucesys/221b/server/internal/acks"
 	"github.com/ucesys/221b/server/internal/audit"
 	"github.com/ucesys/221b/server/internal/auth"
@@ -17,6 +18,8 @@ import (
 	"github.com/ucesys/221b/server/internal/firetest"
 	"github.com/ucesys/221b/server/internal/lestrade"
 	"github.com/ucesys/221b/server/internal/live"
+	"github.com/ucesys/221b/server/internal/stats"
+	"github.com/ucesys/221b/server/internal/verdicts"
 	"github.com/ucesys/221b/server/internal/views"
 )
 
@@ -40,6 +43,20 @@ import (
 // A warning is shown with the objects the person may list and nothing of
 // the others: its sentence is said again of those alone, and one of which
 // they may list none is not shown.
+//
+// Phase 14 M3 (MX-24) adds what the steady and slow lanes find: a metric
+// anomaly, confirmed or not, and a trend toward a limit, each a row of
+// type anomaly or trend with its finding (figures and a basis, never a
+// sample), filtered by access as a warning's objects are:
+//
+//   - the list takes unconfirmed=1 for the anomalies not confirmed yet,
+//     which raise nothing and are listed only behind Show unconfirmed
+//     (decision 17), and type= (repeatable) to keep some types;
+//   - GET /api/v1/observability/anomalies/{alertHistoryId} is one anomaly
+//     or trend (its row opens the Timeline on it; decision 30);
+//   - POST …/{alertHistoryId}/ack acknowledges one: through the
+//     acknowledgments, key anomaly:<id>, it ends at once, audited as
+//     anomaly.ack. It changes nothing in a cluster.
 
 // Anomalies is what the API reads of the early warnings, and how one is
 // ended; lestrade.Store implements it.
@@ -53,6 +70,8 @@ func (s *Server) anomaliesRoutes() {
 	s.handle("GET /api/v1/observability/anomalies", "anomalies", s.getAnomalies)
 	s.handle("GET /api/v1/observability/early-warnings/{alertHistoryId}", "early-warning", s.getEarlyWarning)
 	s.handle("POST /api/v1/observability/early-warnings/{alertHistoryId}/ack", "early-warning-ack", s.postEarlyWarningAck)
+	s.handle("GET /api/v1/observability/anomalies/{alertHistoryId}", "anomaly", s.getAnomaly)
+	s.handle("POST /api/v1/observability/anomalies/{alertHistoryId}/ack", "anomaly-ack", s.postAnomalyAck)
 }
 
 // anomaliesAnswer is Observability › Anomalies.
@@ -62,13 +81,16 @@ type anomaliesAnswer struct {
 	KeptDays  int             `json:"keptDays,omitempty"`
 	Clusters  []alertsCluster `json:"clusters"`
 	Anomalies []anomalyRow    `json:"anomalies"`
+	// Unread says why the anomalies and trends could not be read, when
+	// only the early warnings could.
+	Unread string `json:"unread,omitempty"`
 }
 
-// anomalyRow is one row: an early warning, or the firings of one recorded
-// during a planned change.
+// anomalyRow is one row: an early warning, the firings of one recorded
+// during a planned change, a metric anomaly or a trend (M3).
 type anomalyRow struct {
 	EarlyWarningID string `json:"earlyWarningId"`
-	// Type is early-warning, or recorded-during-change.
+	// Type is early-warning, recorded-during-change, anomaly or trend.
 	Type        string `json:"type"`
 	Cluster     string `json:"cluster"`
 	SignatureID string `json:"signatureId"`
@@ -83,14 +105,75 @@ type anomalyRow struct {
 	Objects        []anomalyObject  `json:"objects"`
 	Workload       *anomalyWorkload `json:"workload,omitempty"`
 	Began          time.Time        `json:"began"`
-	HoldsUntil     time.Time        `json:"holdsUntil"`
-	OutcomeDueAt   time.Time        `json:"outcomeDueAt"`
+	HoldsUntil     time.Time        `json:"holdsUntil,omitzero"`
+	OutcomeDueAt   time.Time        `json:"outcomeDueAt,omitzero"`
 	Ended          *time.Time       `json:"ended,omitempty"`
 	State          string           `json:"state"`
 	NeedsAttention bool             `json:"needsAttention"`
 	Change         *anomalyChange   `json:"change,omitempty"`
 	Told           []anomalyTold    `json:"told"`
 	Case           *anomalyCase     `json:"case,omitempty"`
+	// An anomaly's or a trend's (M3): its alert_history_id, the finding's
+	// kind for the row's glyph, whether and by what it was confirmed, the
+	// judge's verdict on its metric, the finding, and its diagnosis.
+	AnomalyID   string            `json:"anomalyId,omitempty"`
+	Shape       string            `json:"shape,omitempty"`
+	Confirmed   *bool             `json:"confirmed,omitempty"`
+	ConfirmedBy string            `json:"confirmedBy,omitempty"`
+	Verdict     *anomalyVerdict   `json:"verdict,omitempty"`
+	Finding     *anomalyFinding   `json:"finding,omitempty"`
+	Diagnosis   *anomalyDiagnosis `json:"diagnosis,omitempty"`
+}
+
+// anomalyFinding is what an anomaly or a trend found, as its row says it:
+// two numbers and the words of its basis, never a sample.
+type anomalyFinding struct {
+	Kind          string         `json:"kind"`
+	Onset         time.Time      `json:"onset"`
+	Detail        string         `json:"detail"`
+	Basis         string         `json:"basis"`
+	Value         float64        `json:"value"`
+	Baseline      float64        `json:"baseline"`
+	Slope         *anomalySlope  `json:"slope,omitempty"`
+	Limit         *anomalyLimit  `json:"limit,omitempty"`
+	Arrives       *anomalyWindow `json:"arrives,omitempty"`
+	Peers         *anomalyPeers  `json:"peers,omitempty"`
+	CoincidesWith string         `json:"coincidesWith,omitempty"`
+	Profile       string         `json:"profile,omitempty"`
+	Window        anomalyWindow  `json:"window"`
+}
+
+type anomalySlope struct {
+	PerHour float64 `json:"perHour"`
+	Low     float64 `json:"low"`
+	High    float64 `json:"high"`
+}
+
+type anomalyLimit struct {
+	Value float64 `json:"value"`
+	Text  string  `json:"text"`
+}
+
+type anomalyWindow struct {
+	From time.Time `json:"from"`
+	To   time.Time `json:"to"`
+}
+
+type anomalyPeers struct {
+	Of      int    `json:"of"`
+	Showing int    `json:"showing"`
+	Words   string `json:"words"`
+}
+
+type anomalyVerdict struct {
+	State  string `json:"state"`
+	Reason string `json:"reason,omitempty"`
+}
+
+type anomalyDiagnosis struct {
+	State  string     `json:"state"`
+	At     *time.Time `json:"at,omitempty"`
+	RunKey string     `json:"runKey,omitempty"`
 }
 
 type anomalyObject struct {
@@ -184,7 +267,7 @@ func (s *Server) anomaliesOff(w http.ResponseWriter) bool {
 
 // getAnomalies answers Observability › Anomalies.
 func (s *Server) getAnomalies(w http.ResponseWriter, r *http.Request) {
-	if s.anomaliesOff(w) {
+	if s.opts.Observations.Anomalies == nil && s.anomaliesOff(w) {
 		return
 	}
 	asOf, ok := s.asOf(w, r)
@@ -217,18 +300,33 @@ func (s *Server) getAnomalies(w http.ResponseWriter, r *http.Request) {
 		writeAnswer(w, r, out)
 		return
 	}
-	q := lestrade.Query{Clusters: ids, At: at, Ended: yes(r, "all"), DuringChange: yes(r, "duringChange")}
-	list, err := s.opts.Anomalies.Warnings(r.Context(), q)
-	if err != nil {
-		jsonError(w, http.StatusServiceUnavailable, "the early warnings cannot be read: "+err.Error())
-		return
+	var list []lestrade.Warning
+	if s.opts.Anomalies != nil {
+		q := lestrade.Query{Clusters: ids, At: at, Ended: yes(r, "all"), DuringChange: yes(r, "duringChange")}
+		var err error
+		if list, err = s.opts.Anomalies.Warnings(r.Context(), q); err != nil {
+			jsonError(w, http.StatusServiceUnavailable, "the early warnings cannot be read: "+err.Error())
+			return
+		}
 	}
 	byCluster := map[string][]lestrade.Warning{}
 	for _, wn := range list {
 		byCluster[wn.Head().Cluster] = append(byCluster[wn.Head().Cluster], wn)
 	}
+	// The anomalies and trends (M3): those not confirmed only when asked.
+	unconfirmed := yes(r, "unconfirmed")
+	observed := map[string][]lestrade.Anomaly{}
+	if st := s.opts.Observations.Anomalies; st != nil {
+		found, err := st.Anomalies(r.Context(), lestrade.AnomalyQuery{Clusters: ids, At: at, Ended: yes(r, "all"), Unconfirmed: unconfirmed})
+		if err != nil {
+			out.Unread = "The anomalies and trends cannot be read: " + err.Error()
+		}
+		for _, a := range found {
+			observed[a.Cluster] = append(observed[a.Cluster], a)
+		}
+	}
 	for _, id := range ids {
-		sc := s.scopeOf(r, id, namespacesOf(byCluster[id]))
+		sc := s.scopeOf(r, id, append(namespacesOf(byCluster[id]), observedNamespaces(observed[id])...))
 		out.Clusters = append(out.Clusters, sc.cluster)
 		if !sc.shown {
 			continue
@@ -238,6 +336,14 @@ func (s *Server) getAnomalies(w http.ResponseWriter, r *http.Request) {
 				out.Anomalies = append(out.Anomalies, row)
 			}
 		}
+		for _, a := range observed[id] {
+			if row, ok := sc.observation(r.Context(), a, at); ok && (unconfirmed || row.State != lestrade.AnomalyUnconfirmed && row.State != lestrade.AnomalyVerdictPending) {
+				out.Anomalies = append(out.Anomalies, row)
+			}
+		}
+	}
+	if types := r.URL.Query()["type"]; len(types) > 0 {
+		out.Anomalies = slices.DeleteFunc(out.Anomalies, func(a anomalyRow) bool { return !slices.Contains(types, a.Type) })
 	}
 	slices.SortStableFunc(out.Anomalies, func(a, b anomalyRow) int { return b.Began.Compare(a.Began) })
 	writeAnswer(w, r, out)
@@ -502,6 +608,273 @@ func (s *Server) postEarlyWarningAck(w http.ResponseWriter, r *http.Request) {
 		s.opts.Audit.Record(ev)
 	}
 	if _, view, _, ok := s.earlyWarning(w, r); ok {
+		writeAnswer(w, r, view)
+	}
+}
+
+// --- Anomalies and trends (Phase 14 M3, MX-24) ---
+
+// anomalyKey is an anomaly's or a trend's key among the acknowledgments.
+func anomalyKey(id string) string { return "anomaly:" + id }
+
+// observedNamespaces are the namespaces anomalies' objects are in.
+func observedNamespaces(list []lestrade.Anomaly) []string {
+	var out []string
+	for _, a := range list {
+		if a.Object.Namespace != "" {
+			out = append(out, a.Object.Namespace)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// seesObserved says whether the person may see what an anomaly is about:
+// as a warning's object, and the cluster as a whole only by one who lists
+// pods everywhere.
+func (sc alertsScope) seesObserved(ctx context.Context, o firetest.Object) bool {
+	if sc.filter == nil {
+		return true
+	}
+	if o.Kind != "Cluster" {
+		return sc.seesObject(o)
+	}
+	if a, ok := sc.filter.(*access.Access); ok {
+		pairs := []access.Pair{{Resource: "pods"}}
+		if a.Stale(pairs) {
+			pctx, cancel := context.WithTimeout(ctx, prepareTimeout)
+			_, _ = a.Prepare(pctx, pairs, 0)
+			cancel()
+		}
+	}
+	return sc.filter.AllowCluster("pods")
+}
+
+// observationState is where an anomaly or a trend stands at a moment:
+// ended (returned, acknowledged, arrived), or active: confirmed, waiting
+// for the judge's verdict on its metric, or not confirmed. A trend is
+// raised once found (decision 20), so it is never unconfirmed.
+func observationState(a lestrade.Anomaly, at time.Time) (string, *time.Time) {
+	if a.Ended != nil && !a.Ended.After(at) {
+		reason := a.EndedReason
+		if reason == "" {
+			reason = lestrade.AnomalyReturned
+		}
+		return reason, a.Ended
+	}
+	confirmed := a.Confirmed && (a.ConfirmedAt == nil || !a.ConfirmedAt.After(at))
+	switch {
+	case confirmed || a.Kind == lestrade.AlertKindTrend:
+		return lestrade.AnomalyConfirmed, nil
+	case a.Finding.Kind == stats.FindingConstantBreak && (a.Verdict == nil || a.Verdict.State == verdicts.StateWaiting || a.Verdict.State == verdicts.StateAsked):
+		return lestrade.AnomalyVerdictPending, nil
+	}
+	return lestrade.AnomalyUnconfirmed, nil
+}
+
+// observation is an anomaly or a trend as the person sees it as of a
+// moment; false when they may not see what it is about.
+func (sc alertsScope) observation(ctx context.Context, a lestrade.Anomaly, at time.Time) (anomalyRow, bool) {
+	if !sc.seesObserved(ctx, a.Object) {
+		return anomalyRow{}, false
+	}
+	f := a.Finding
+	state, ended := observationState(a, at)
+	typ := lestrade.TypeAnomaly
+	if a.Kind == lestrade.AlertKindTrend {
+		typ = lestrade.TypeTrend
+	}
+	check := a.Check
+	if check == "" {
+		check = f.Check
+	}
+	confirmed := state == lestrade.AnomalyConfirmed || ended != nil && a.Confirmed
+	row := anomalyRow{AnomalyID: a.ID, Type: typ, Cluster: a.Cluster, Check: check, Title: check, Metric: f.Metric, Sentence: a.Sentence, Basis: f.Basis,
+		Severity: a.Severity, Objects: []anomalyObject{}, Began: a.Began, Ended: ended, State: state, NeedsAttention: state == lestrade.AnomalyConfirmed,
+		Told: []anomalyTold{}, Shape: f.Kind, Confirmed: &confirmed}
+	if row.Sentence == "" {
+		row.Sentence = f.Detail
+	}
+	if row.Severity == "" {
+		row.Severity = "warning"
+	}
+	if confirmed {
+		row.ConfirmedBy = a.ConfirmedBy
+		if a.Kind == lestrade.AlertKindTrend && row.ConfirmedBy == "" {
+			row.ConfirmedBy = lestrade.ConfirmedLasted
+		}
+	}
+	o := anomalyObject{Kind: a.Object.Kind, Namespace: a.Object.Namespace, Name: a.Object.Name, Node: a.Object.Node, Value: f.Value, FirstAt: a.Began}
+	if o.Kind == "Node" {
+		o.Node = ""
+	}
+	row.Objects = append(row.Objects, o)
+	if a.Object.Kind == "Pod" && a.Object.WorkloadName != "" {
+		row.Workload = &anomalyWorkload{Kind: a.Object.WorkloadKind, Namespace: a.Object.Namespace, Name: a.Object.WorkloadName}
+	}
+	if f.CoincidesWith != "" || a.ChangeKind != "" {
+		row.Change = &anomalyChange{Kind: a.ChangeKind, Words: f.CoincidesWith, Ref: a.ChangeRef}
+	}
+	for _, t := range a.Told {
+		if t.At.After(at) {
+			continue
+		}
+		row.Told = append(row.Told, anomalyTold{Channel: t.ChannelID, Name: t.Name, At: t.At, Error: t.Error})
+	}
+	if n, ok := caseNumber(a.Case); ok {
+		row.Case = &anomalyCase{ID: a.Case, Number: n}
+	}
+	if v := a.Verdict; v != nil {
+		row.Verdict = &anomalyVerdict{State: v.State, Reason: v.Reason}
+	}
+	fv := &anomalyFinding{Kind: f.Kind, Onset: f.Onset, Detail: f.Detail, Basis: f.Basis, Value: f.Value, Baseline: f.Baseline,
+		CoincidesWith: f.CoincidesWith, Profile: f.Profile, Window: anomalyWindow{From: f.Window.From, To: f.Window.To}}
+	if f.Slope != nil {
+		fv.Slope = &anomalySlope{PerHour: f.Slope.PerHour, Low: f.Slope.Low, High: f.Slope.High}
+	}
+	if f.Limit != nil {
+		fv.Limit = &anomalyLimit{Value: f.Limit.Value, Text: f.Limit.Text}
+	}
+	if f.Arrives != nil {
+		fv.Arrives = &anomalyWindow{From: f.Arrives.From, To: f.Arrives.To}
+	}
+	if f.Peers != nil {
+		fv.Peers = &anomalyPeers{Of: f.Peers.Of, Showing: f.Peers.Showing, Words: f.Peers.Words}
+	}
+	row.Finding = fv
+	if d := a.DiagnosisStarted; d != nil && !d.After(at) {
+		row.Diagnosis = &anomalyDiagnosis{State: "started", At: d}
+	}
+	return row, true
+}
+
+// anomalyView is one anomaly or trend: its row, and whether the person may
+// acknowledge it, or who did.
+type anomalyView struct {
+	anomalyRow
+	MayAck       bool        `json:"mayAck"`
+	Acknowledged *anomalyAck `json:"acknowledged,omitempty"`
+}
+
+// observed is an anomaly or a trend by its id, as the person sees it now;
+// false (answered) when there is none they may see.
+func (s *Server) observed(w http.ResponseWriter, r *http.Request) (lestrade.Anomaly, anomalyView, bool) {
+	st := s.opts.Observations.Anomalies
+	if st == nil {
+		jsonError(w, http.StatusNotFound, "this console keeps no anomalies or trends")
+		return lestrade.Anomaly{}, anomalyView{}, false
+	}
+	a, found, err := st.Anomaly(r.Context(), r.PathValue("alertHistoryId"))
+	if err != nil {
+		jsonError(w, http.StatusServiceUnavailable, "the anomaly cannot be read: "+err.Error())
+		return a, anomalyView{}, false
+	}
+	const none = "no anomaly or trend has this id, or none you may see"
+	if !found || s.opts.Clusters != nil && !s.knownCluster(a.Cluster) {
+		jsonError(w, http.StatusNotFound, none)
+		return a, anomalyView{}, false
+	}
+	var nss []string
+	if a.Object.Namespace != "" {
+		nss = []string{a.Object.Namespace}
+	}
+	sc := s.scopeOf(r, a.Cluster, nss)
+	row, ok := sc.observation(r.Context(), a, s.opts.Now().UTC())
+	if !sc.shown || !ok {
+		jsonError(w, http.StatusNotFound, none)
+		return a, anomalyView{}, false
+	}
+	view := anomalyView{anomalyRow: row}
+	_, signedIn := auth.SessionFrom(r.Context())
+	view.MayAck = row.Ended == nil && (s.opts.Auth == nil || signedIn)
+	if row.State == lestrade.AnomalyAcknowledged && row.Ended != nil {
+		view.Acknowledged = &anomalyAck{At: *row.Ended}
+		if s.opts.Settings != nil {
+			for _, k := range s.opts.Settings.Current().Acks[a.Cluster] {
+				if k.Key == anomalyKey(a.ID) {
+					view.Acknowledged.By = k.By
+				}
+			}
+		}
+	}
+	return a, view, true
+}
+
+// getAnomaly answers one anomaly or trend.
+func (s *Server) getAnomaly(w http.ResponseWriter, r *http.Request) {
+	if _, view, ok := s.observed(w, r); ok {
+		writeAnswer(w, r, view)
+	}
+}
+
+// postAnomalyAck acknowledges an anomaly or a trend for everyone: anyone
+// signed in who may see its object may, as an early warning's
+// acknowledgment; it is kept with the acknowledgments under its key, it
+// ends at once, and it is audited. One that has ended has nothing to
+// acknowledge.
+func (s *Server) postAnomalyAck(w http.ResponseWriter, r *http.Request) {
+	sess, signedIn := auth.SessionFrom(r.Context())
+	if s.opts.Auth != nil && !signedIn {
+		jsonError(w, http.StatusUnauthorized, "sign in to acknowledge anomalies")
+		return
+	}
+	if ct, _, _ := strings.Cut(r.Header.Get("Content-Type"), ";"); strings.TrimSpace(strings.ToLower(ct)) != "application/json" {
+		jsonError(w, http.StatusUnsupportedMediaType, "send the acknowledgment as application/json")
+		return
+	}
+	var in struct{}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil && !errors.Is(err, io.EOF) {
+		jsonError(w, http.StatusBadRequest, "send {} to acknowledge the anomaly")
+		return
+	}
+	a, view, ok := s.observed(w, r)
+	if !ok {
+		return
+	}
+	const over = "this anomaly has ended: there is nothing to acknowledge"
+	if view.Ended != nil {
+		jsonError(w, http.StatusConflict, over)
+		return
+	}
+	who := "anonymous"
+	if signedIn {
+		for _, v := range []string{sess.User.Email, sess.User.Name, sess.User.Username, sess.User.Subject} {
+			if v != "" {
+				who = v
+				break
+			}
+		}
+	}
+	now := s.opts.Now().UTC()
+	if s.opts.Settings != nil {
+		if _, err := s.opts.Settings.UpdateAcks(r.Context(), a.Cluster, func(list []acks.Ack) []acks.Ack {
+			return acks.Set(list, acks.Ack{Key: anomalyKey(a.ID), Fingerprint: a.ID, By: who, At: now})
+		}); err != nil {
+			jsonError(w, settingsStatus(err, http.StatusBadRequest), "The acknowledgment was not saved: "+err.Error())
+			return
+		}
+	}
+	ended, err := s.opts.Observations.Anomalies.EndAnomaly(r.Context(), a.ID, now, lestrade.AnomalyAcknowledged)
+	if err != nil {
+		jsonError(w, http.StatusServiceUnavailable, "the anomaly could not be ended: "+err.Error())
+		return
+	}
+	if !ended {
+		jsonError(w, http.StatusConflict, over)
+		return
+	}
+	s.opts.Logger.Info("anomaly acknowledged", "cluster", a.Cluster, "anomaly", a.ID, "user", who)
+	if s.opts.Audit != nil {
+		ev := audit.Event{Action: lestrade.ActionAnomalyAck, Cluster: a.Cluster, Target: anomalyKey(a.ID), Outcome: audit.OutcomeOK, From: fromAddr(r),
+			Detail: view.Type + " " + view.Check + " acknowledged: " + view.Sentence}
+		if signedIn {
+			ev.Who = audit.Who{Subject: sess.User.Subject, Email: sess.User.Email, Name: sess.User.Name}
+		}
+		s.opts.Audit.Record(ev)
+	}
+	if _, view, ok := s.observed(w, r); ok {
 		writeAnswer(w, r, view)
 	}
 }
