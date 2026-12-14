@@ -15,6 +15,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/watch"
 
@@ -761,4 +762,94 @@ func counter(lbl map[string]string, from time.Time, step time.Duration, rate, sh
 		x := float64(t.UnixMilli()) / 1000
 		return rate * ((x - t0) - share/w*(math.Cos(w*x+phase)-math.Cos(w*t0+phase))), true
 	}}
+}
+
+// scenarioPods gives the cluster the pods that the scenarios running when
+// it starts name in kube_pod_info, so that what their series say is of
+// pods the cluster has (MX-15's evaluation asks about analytics/executor-3
+// by name, and Sherlock looks it up first): each in its namespace, with
+// its StatefulSet, on its node where the cluster has one, else on the
+// workers in turn. They are added after the cluster's own series are
+// seeded, so the scenario's are their only ones. A scenario started later
+// (POST /sim/prometheus/scenarios/…, as the browser tests start them) only
+// replays its series, so that it does not change the cluster under the
+// other tests.
+func (s *Sim) scenarioPods(p *promsim.Prometheus, now time.Time) {
+	var names []string
+	for name := range p.Running() {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var workers []string
+	for _, name := range s.sortedNodeNames() {
+		if _, cp := s.nodes[name].Labels["node-role.kubernetes.io/control-plane"]; !cp {
+			workers = append(workers, name)
+		}
+	}
+	if len(workers) == 0 {
+		workers = s.sortedNodeNames()
+	}
+	if len(workers) == 0 {
+		return
+	}
+	created := now.Add(-3 * 24 * time.Hour).Truncate(time.Second)
+	ctrl := true
+	next := 0
+	owned := map[string][]*corev1.Pod{}
+	var order []string
+	for _, name := range names {
+		for _, m := range p.ScenarioPods(name) {
+			ns, podName := m["namespace"], m["pod"]
+			if s.pods[ns+"/"+podName] != nil {
+				continue
+			}
+			if s.objects["namespaces"] == nil || s.objects["namespaces"][ns] == nil {
+				n := &corev1.Namespace{TypeMeta: typeMeta("Namespace"), ObjectMeta: objectMeta("", ns, created, map[string]string{"kubernetes.io/metadata.name": ns})}
+				n.Status.Phase = corev1.NamespaceActive
+				s.addLocked(n)
+			}
+			node := m["node"]
+			if s.nodes[node] == nil {
+				node = workers[next%len(workers)]
+				next++
+			}
+			pod := s.newPod(ns, podName, node, 250, 512, now)
+			app := firstOf(m["created_by_name"], podName)
+			pod.Labels = map[string]string{"app.kubernetes.io/name": app, "statefulset.kubernetes.io/pod-name": podName}
+			if m["uid"] != "" {
+				pod.UID = types.UID(m["uid"])
+			}
+			if m["created_by_kind"] == "StatefulSet" && m["created_by_name"] != "" {
+				key := ns + "/" + m["created_by_name"]
+				if owned[key] == nil {
+					order = append(order, key)
+				}
+				owned[key] = append(owned[key], pod)
+			} else {
+				delete(pod.Labels, "statefulset.kubernetes.io/pod-name")
+				s.placePod(pod)
+				s.putPodLocked(pod, watch.Added)
+			}
+		}
+	}
+	for _, key := range order {
+		ns, name, _ := strings.Cut(key, "/")
+		pods := owned[key]
+		selector := map[string]string{"app.kubernetes.io/name": name}
+		sts, _ := s.objects["statefulsets"][key].(*appsv1.StatefulSet)
+		if sts == nil {
+			n := int32(len(pods))
+			sts = &appsv1.StatefulSet{TypeMeta: typeMeta("StatefulSet"), ObjectMeta: objectMeta(ns, name, created, map[string]string{"app.kubernetes.io/name": name})}
+			sts.Spec = appsv1.StatefulSetSpec{Replicas: &n, ServiceName: name, Selector: &metav1.LabelSelector{MatchLabels: selector},
+				Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: selector}}}
+			sts.Status = appsv1.StatefulSetStatus{Replicas: n, ReadyReplicas: n, CurrentReplicas: n, UpdatedReplicas: n, AvailableReplicas: n, ObservedGeneration: 1}
+			sts.Generation = 1
+			s.addLocked(sts)
+		}
+		for _, pod := range pods {
+			pod.OwnerReferences = []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "StatefulSet", Name: sts.Name, UID: sts.UID, Controller: &ctrl, BlockOwnerDeletion: &ctrl}}
+			s.placePod(pod)
+			s.putPodLocked(pod, watch.Added)
+		}
+	}
 }

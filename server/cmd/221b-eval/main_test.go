@@ -1,9 +1,16 @@
 package main
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/ucesys/221b/server/internal/sim"
+	"github.com/ucesys/221b/server/internal/sim/promsim"
 )
 
 // TestEveryAnswerFinishesUnderRequireAnswers: with -require-answers (the
@@ -70,5 +77,60 @@ func TestEachMetricToolHasAQuestionGradedByFacts(t *testing.T) {
 	grade(&r, "")
 	if !slices.Contains(r.Missing, "a call of query_metrics") {
 		t.Errorf("the missing tool is not said: %v", r.Missing)
+	}
+}
+
+// Each metrics case asks about an object the simulated cluster has, as
+// hack/sherlock-eval.sh starts it (-nodes 10 -pods 200 -problems -planted
+// -prometheus -prometheus-scenarios fabric-drop): the scenario's series
+// name analytics/executor-3, and Sherlock, which looks the pod up first,
+// said it does not exist when the cluster had only dremio-executor-0..3.
+func TestEachMetricsCaseAsksAboutAnObjectTheClusterHas(t *testing.T) {
+	now := time.Now()
+	prom, err := promsim.New(promsim.Options{Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := prom.Start("fabric-drop", now); err != nil {
+		t.Fatal(err)
+	}
+	s := sim.New(sim.Options{Nodes: 10, Pods: 200, Problems: true, Planted: true, Prometheus: prom, Now: func() time.Time { return now }})
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+	pods := func(ns string) []string {
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/namespaces/"+ns+"/pods", nil)
+		req.Header.Set("Authorization", "Bearer sim")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var list struct {
+			Items []struct {
+				Metadata struct{ Name string } `json:"metadata"`
+			} `json:"items"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, it := range list.Items {
+			out = append(out, it.Metadata.Name)
+		}
+		return out
+	}
+	for _, k := range metricCases() {
+		ns, name, ok := strings.Cut(k.Object, "/")
+		if !ok {
+			t.Fatalf("%s: the object %q names no namespace", k.ID, k.Object)
+		}
+		have := pods(ns)
+		found := slices.Contains(have, name)
+		if prefix, wild := strings.CutSuffix(name, "*"); wild {
+			found = slices.ContainsFunc(have, func(p string) bool { return strings.HasPrefix(p, prefix) })
+		}
+		if !found {
+			t.Errorf("%s asks about %s, which the simulated cluster does not have: %v", k.ID, k.Object, have)
+		}
 	}
 }

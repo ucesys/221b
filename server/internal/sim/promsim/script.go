@@ -51,6 +51,34 @@ type script struct {
 	lines     []seriesLine
 }
 
+// ScenarioPods are the pods a running scenario's kube_pod_info series
+// name, each as its labels, in the order the script lists them, each once:
+// the simulator gives its cluster those of the scenarios running when it
+// starts (sim.New).
+func (p *Prometheus) ScenarioPods(name string) []map[string]string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	sc := p.loaded[name]
+	if sc == nil {
+		return nil
+	}
+	var out []map[string]string
+	seen := map[string]bool{}
+	for _, l := range sc.lines {
+		if l.lset.Get(labels.MetricName) != "kube_pod_info" {
+			continue
+		}
+		m := l.lset.Map()
+		k := m["namespace"] + "/" + m["pod"]
+		if m["namespace"] == "" || m["pod"] == "" || seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, m)
+	}
+	return out
+}
+
 type seriesLine struct {
 	lset   labels.Labels
 	values []parser.SequenceValue

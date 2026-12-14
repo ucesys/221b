@@ -198,6 +198,7 @@ func New(o Options) *Sim {
 		s.prometheusObjects(o.Now())
 		s.operator = operatorObjects(o.Now())
 		s.SeedPrometheus(o.Prometheus)
+		s.scenarioPods(o.Prometheus, o.Now())
 	}
 	if o.OIDCIssuer != "" {
 		p, err := oidcsim.New(oidcsim.Options{Issuer: o.OIDCIssuer, Now: o.Now})
