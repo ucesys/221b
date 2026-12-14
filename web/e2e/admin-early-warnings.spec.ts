@@ -201,6 +201,9 @@ test('someone who is not a SuperAdmin is refused the early warnings’ page and 
 })
 
 test('each cluster’s row shows the series watched and its last nightly pass, as the API says them (MX-36, MX-11)', async ({ page }) => {
+  // The nightly lane looks once a minute, and the pass then reads every scenario's history: the test waits up to 150 s for
+  // it, and its own time is that wait and the page's checks.
+  test.setTimeout(240_000)
   const confirmed = await confirmLocal(page)
   try {
     // The nightly lane runs a cluster's first pass within a minute of its source: wait for it to be recorded.
