@@ -1559,7 +1559,7 @@ Asked for on December 4, 2026, and agreed the same day. M1 and M2 are built (Dec
 
 It is built in four steps, each useful without the next:
 
-- [ ] **M1. Read**: the area, Alerts moved into it with its history and *As of*, Activity, Administration › Observability with the metrics source and its permission, *Install monitoring*, the Getting started step and its link in the top bar, the charts, the first two tools, the simulated Prometheus
+- [x] **M1. Read**: the area, Alerts moved into it with its history and *As of*, Activity, Administration › Observability with the metrics source and its permission, *Install monitoring*, the Getting started step and its link in the top bar, the charts, the first two tools, the simulated Prometheus
   Each of M1's requirements ([observability.md](observability.md#requirements)) is ticked here when its *Done when* passes:
   - [x] MX-01 a metrics source for each cluster: the service proxy, a direct address, or none
   - [x] MX-02 the permission for one named Service: the chart's Role and RoleBinding, the roles check, and a query on kind with and without it
@@ -1570,7 +1570,7 @@ It is built in four steps, each useful without the next:
   - [x] MX-07 time limits, caps and queries in flight
   - [x] MX-08 scrubbed tools and the option that hides application metrics
   - [x] MX-09 the drawers' charts
-  - [ ] MX-15 `list_metrics` and `query_metrics` (built and tested; its *Done when* asks for a graded evaluation against a real provider, not run yet)
+  - [x] MX-15 `list_metrics` and `query_metrics` (the evaluation's two questions graded against the Claude API, December 14, 2026)
   - [x] MX-32 the simulated Prometheus and its scenarios
   - [x] MX-33 the Observability area, before AIOps, with no AI provider
   - [x] MX-34 Alerts under Observability, the addresses of before
