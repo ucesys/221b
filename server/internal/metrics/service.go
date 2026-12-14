@@ -219,6 +219,11 @@ func (s *Service) TestSource(ctx context.Context, src Source, cfg *rest.Config, 
 	if src.Kind != KindNone && env.Client == nil && env.ClientErr == nil {
 		env.Client, env.ClientErr = s.ClientFor(ctx, src, cfg)
 	}
+	// What the store answers now: a credential or a Role removed a moment
+	// ago fails the test, which the cache's answers would hide.
+	if env.Client != nil {
+		env.Client = env.Client.Fresh()
+	}
 	return Test(ctx, src, env)
 }
 

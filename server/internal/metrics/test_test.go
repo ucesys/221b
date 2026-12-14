@@ -267,6 +267,32 @@ func TestSourceTestOfADirectAddress(t *testing.T) {
 	}
 }
 
+// A test asks the store itself, never the cluster's cache of recent
+// answers: a credential revoked a moment ago fails the test at once, where
+// the cache's 15 s answered for it and the test passed.
+func TestATestReadsPastTheCache(t *testing.T) {
+	p := newProm(t)
+	p.answer("/api/v1/status/buildinfo", buildInfoBody)
+	svc := New(Options{Enabled: true})
+	ctx := ctxT(t)
+	src := Source{Cluster: "edge", Kind: KindDirect, Address: p.srv.URL}
+	access := func(r TestResult) string {
+		for _, s := range r.Steps {
+			if s.Key == StepAccess {
+				return s.Tone
+			}
+		}
+		return ""
+	}
+	if r := svc.TestSource(ctx, src, nil, TestEnv{}); access(r) != "ok" {
+		t.Fatalf("first: %+v", r)
+	}
+	p.handle("/api/v1/status/buildinfo", func(w http.ResponseWriter, r *http.Request) { writeProm(w, http.StatusUnauthorized, "unauthorized") })
+	if r := svc.TestSource(ctx, src, nil, TestEnv{}); access(r) != "err" {
+		t.Fatalf("after the credential was revoked: %+v", r)
+	}
+}
+
 // With metrics.enabled off, neither a client nor a test asks anything:
 // not the store, not the API server (MX-04).
 func TestMetricsOffAsksNothing(t *testing.T) {

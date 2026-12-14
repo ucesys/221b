@@ -180,7 +180,19 @@ type Client struct {
 	lim   Limits
 	gate  *gate
 	cache *cache
+	// fresh skips the cache's answers (and still keeps its own there): a
+	// source's test asks the store as it is now (Fresh).
+	fresh bool
 	now   func() time.Time
+}
+
+// Fresh is the client asking the store each time, past the cache, whose
+// answers it still refreshes: a test of a source says what the store
+// answers now, not what it answered up to 15 s ago.
+func (c *Client) Fresh() *Client {
+	f := *c
+	f.fresh = true
+	return &f
 }
 
 // NewClient asks the store t reaches, within lim; gate and cache are the
@@ -457,7 +469,7 @@ func (c *Client) get(ctx context.Context, path string, p url.Values) ([]byte, er
 	}
 	key := c.t.Key() + " " + path + "?" + enc
 	now := c.now()
-	if b, ok := c.cache.get(key, now); ok {
+	if b, ok := c.cache.get(key, now); ok && !c.fresh {
 		return b, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.lim.Timeout)
