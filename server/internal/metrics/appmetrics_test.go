@@ -179,7 +179,7 @@ func TestAnApplicationsManySeriesAreCutToTheHighest(t *testing.T) {
 			ss = append(ss, Series{Labels: map[string]string{"__name__": "jvm_memory_used_bytes", "pod": "engine-executor-3", "area": fmt.Sprintf("pool-%02d", i)}, Points: pts(w.Start, float64(i))})
 		}
 		return Result{Series: ss}, nil
-	}), allScoper(t), []Chart{ch}, w)
+	}), allScoper(t), []Chart{ch}, w, nil)
 	a := answers[0]
 	if len(a.Series) != 10 || a.Series[0].Name != "area=pool-45" || fmt.Sprint(a.Cut) != "[10 of 46 series: the answer was cut to 10, the highest first]" {
 		t.Errorf("%+v", a)

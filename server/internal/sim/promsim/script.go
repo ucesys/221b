@@ -23,6 +23,10 @@ import (
 //	# A comment.
 //	history 2h        how long before the zero the first sample is (0 unless set)
 //	retention 3d      what the store keeps, if less than it keeps already
+//	started 2h        the store started this long before the zero, and holds
+//	                  nothing older; "started now" is a store that has just
+//	                  started whenever it is asked: it holds its newest scrape
+//	                  alone and says it started moments before it
 //	meta fabric_connection_drops_total counter Connections to peers dropped.
 //	alert FabricDrop for=1m severity=warning summary="A fabric connection dropped." : increase(fabric_connection_drops_total[2m]) > 0
 //	load 30s
@@ -31,7 +35,8 @@ import (
 // The load block is the syntax of Prometheus's own tests: one series a
 // line, its values in steps of the load's interval, "_" for no sample,
 // "stale" for a staleness marker, "a+bxn" for n steps from a by b. The
-// first value is at the zero less the history. An alert's key=value pairs
+// first value is at the zero less the history. A script that says when the
+// store started needs no load block. An alert's key=value pairs
 // are its labels, except summary, description and runbook_url, which are
 // its annotations; its expression follows the colon.
 
@@ -45,10 +50,14 @@ type script struct {
 	about     string
 	history   time.Duration
 	retention time.Duration
-	interval  time.Duration
-	meta      map[string]Metadata
-	rules     []rule
-	lines     []seriesLine
+	// started is how long before the zero the store started, or
+	// startedNow a store that has just started whenever it is asked.
+	started    time.Duration
+	startedNow bool
+	interval   time.Duration
+	meta       map[string]Metadata
+	rules      []rule
+	lines      []seriesLine
 }
 
 // ScenarioPods are the pods a running scenario's kube_pod_info series
@@ -145,6 +154,16 @@ func parseScript(p parser.Parser, src string) (*script, error) {
 			} else {
 				sc.retention = time.Duration(d)
 			}
+		case "started":
+			if rest == "now" {
+				sc.startedNow = true
+				break
+			}
+			d, err := model.ParseDuration(rest)
+			if err != nil || d <= 0 {
+				return nil, fail(fmt.Errorf("started is how long before the zero the store started, or now: %q", rest))
+			}
+			sc.started = time.Duration(d)
 		case "meta":
 			f := strings.Fields(rest)
 			if len(f) < 3 {
@@ -171,7 +190,7 @@ func parseScript(p parser.Parser, src string) (*script, error) {
 	if err := scan.Err(); err != nil {
 		return nil, err
 	}
-	if !loading {
+	if !loading && sc.started == 0 && !sc.startedNow {
 		return nil, errors.New("no load block")
 	}
 	return sc, nil
@@ -288,6 +307,21 @@ func ScenarioNames() []string {
 		out = append(out, strings.TrimSuffix(e.Name(), ".txt"))
 	}
 	sort.Strings(out)
+	return out
+}
+
+// SeriesScenarios are the scenarios that add series and leave the store
+// itself as it is: the built-in ones less those that say when the store
+// started, which make every other series young too. They are what
+// -prometheus-scenarios all starts.
+func SeriesScenarios() []string {
+	var out []string
+	for _, n := range ScenarioNames() {
+		src, _ := scenarioSource(n)
+		if sc, err := parseScript(parser.NewParser(parser.Options{}), src); err == nil && sc.started == 0 && !sc.startedNow {
+			out = append(out, n)
+		}
+	}
 	return out
 }
 

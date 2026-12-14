@@ -63,11 +63,41 @@ type Prometheus struct {
 	cluster labels.Label
 	started time.Time
 
-	mu      sync.RWMutex
+	mu sync.RWMutex
+	// young is the start a running scenario gives the store, if any.
+	young   *youngStart
 	series  []*series
 	loaded  map[string]*script // running scenarios, by name
 	meta    map[string]Metadata
 	queries int // requests answered, for tests
+}
+
+// youngStart is a store a scenario says started late: started before the
+// zero, holding nothing older, or (now) just started whenever it is asked.
+type youngStart struct {
+	owner   string
+	started time.Time
+	now     bool
+}
+
+// Started is when the store says it started, and the oldest moment it
+// holds a sample of because of it (zero for none): when the simulator
+// started, unless a running scenario says the store started later. A store
+// that has just started (a script's "started now") holds its newest scrape
+// alone, on the scrape interval's grid, and started a third of an interval
+// before it, whenever it is asked.
+func (p *Prometheus) Started(now time.Time) (time.Time, time.Time) {
+	p.mu.RLock()
+	y := p.young
+	p.mu.RUnlock()
+	switch {
+	case y == nil:
+		return p.started, time.Time{}
+	case y.now:
+		floor := now.Truncate(p.opts.ScrapeInterval)
+		return floor.Add(-p.opts.ScrapeInterval / 3), floor
+	}
+	return y.started, y.started
 }
 
 // Metadata is what /api/v1/metadata says of a metric.
@@ -180,6 +210,11 @@ func (p *Prometheus) Load(name, src string, zero time.Time) error {
 	if sc.retention > 0 && sc.retention < p.opts.Retention {
 		p.opts.Retention = sc.retention
 	}
+	if sc.started > 0 || sc.startedNow {
+		p.young = &youngStart{owner: name, started: zero.Add(-sc.started), now: sc.startedNow}
+	} else if p.young != nil && p.young.owner == name {
+		p.young = nil
+	}
 	return nil
 }
 
@@ -192,6 +227,9 @@ func (p *Prometheus) Stop(name string) bool {
 	}
 	p.removeLocked(name)
 	delete(p.loaded, name)
+	if p.young != nil && p.young.owner == name {
+		p.young = nil
+	}
 	return true
 }
 

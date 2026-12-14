@@ -54,7 +54,7 @@ func main() {
 	// --- Observability (Phase 14, MX-32) ---
 	prometheus := flag.Bool("prometheus", false, "put a kube-prometheus-stack in the simulated cluster: its objects (the operator's Prometheus and monitors, Services and pods with the stack's labels, node exporter, kube-state-metrics) and a simulated Prometheus holding the cluster's series, reached through the API server's service proxy at /api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:9090/proxy/; POST /sim/prometheus/proxy limits the names the console may use, as a Role's resourceNames")
 	promListen := flag.String("prometheus-listen", "", "also serve the simulated Prometheus at this address, as a direct source (for example 127.0.0.1:7490); with -prometheus off it is a store outside the cluster that still holds the cluster's series")
-	promScenarios := flag.String("prometheus-scenarios", "", "scenarios to start on the simulated Prometheus, comma-separated, their zero when the simulator starts (\"all\" for every one); POST /sim/prometheus/scenarios/<name> starts one later; the scenarios are "+strings.Join(promsim.ScenarioNames(), ", "))
+	promScenarios := flag.String("prometheus-scenarios", "", "scenarios to start on the simulated Prometheus, comma-separated, their zero when the simulator starts (\"all\" for every one that adds series, not those that say when the store started); POST /sim/prometheus/scenarios/<name> starts one later; the scenarios are "+strings.Join(promsim.ScenarioNames(), ", "))
 	promCluster := flag.String("prometheus-cluster-label", "", "put this label, name=value, on every series of the simulated Prometheus, as on a store several clusters share (for example cluster=sim)")
 	promRetention := flag.Duration("prometheus-retention", 15*24*time.Hour, "how far back the simulated Prometheus keeps samples")
 	promScrape := flag.Duration("prometheus-scrape-interval", 30*time.Second, "the scrape interval the simulated Prometheus reports, and the step of the cluster's series")
@@ -96,7 +96,8 @@ func main() {
 		}
 		names := strings.Split(*promScenarios, ",")
 		if *promScenarios == "all" {
-			names = promsim.ScenarioNames()
+			// Not those that say when the store started: they change the store.
+			names = promsim.SeriesScenarios()
 		}
 		for _, name := range names {
 			if name = strings.TrimSpace(name); name != "" {

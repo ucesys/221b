@@ -19,8 +19,11 @@ import (
 
 // The states of one chart.
 const (
-	ChartReady   = "ready"   // it has series to draw (Cut says what the limits cut)
-	ChartEmpty   = "empty"   // its queries matched nothing
+	ChartReady = "ready" // it has series to draw (Cut says what the limits cut)
+	ChartEmpty = "empty" // its queries matched nothing
+	// ChartWaiting: its queries matched nothing, and the store started too
+	// short a time before the window ended to hold two scrapes (Reach.Waiting).
+	ChartWaiting = "waiting"
 	ChartRefused = "refused" // the asker may not read its series
 	ChartTimeout = "timeout" // the store did not answer in time
 	ChartBusy    = "busy"    // too many queries were under way on the cluster
@@ -46,6 +49,12 @@ type ChartAnswer struct {
 	// Spread says the lines are the highest, the median and the lowest of
 	// that many series, which were more than MaxLines.
 	Spread int `json:"spread,omitempty"`
+	// Reach is how far back the store's data reaches, where it says; the
+	// span of the window before it is drawn hatched.
+	Reach *Reach `json:"reach,omitempty"`
+	// WaitSeconds is, for a chart that waits, how long after the store's
+	// start it may match nothing (Reach.WaitFor).
+	WaitSeconds int `json:"waitSeconds,omitempty"`
 }
 
 // ChartSeries is one line of a chart.
@@ -88,8 +97,10 @@ type queryRanger interface {
 const chartParallel = 4
 
 // Charts answers the charts over the window, every query narrowed by the
-// scoper, a few at a time.
-func Charts(ctx context.Context, c queryRanger, s Scoper, charts []Chart, w Window) []ChartAnswer {
+// scoper, a few at a time. Each answer carries the store's reach (nil:
+// the store does not say it, and the charts answer as they always have);
+// a chart that matched nothing in a store too young for two scrapes waits.
+func Charts(ctx context.Context, c queryRanger, s Scoper, charts []Chart, w Window, reach *Reach) []ChartAnswer {
 	type job struct{ chart, line int }
 	var jobs []job
 	for i, ch := range charts {
@@ -122,8 +133,33 @@ func Charts(ctx context.Context, c queryRanger, s Scoper, charts []Chart, w Wind
 	out := make([]ChartAnswer, len(charts))
 	for i, ch := range charts {
 		out[i] = answer(ch, results[i])
+		out[i].reached(reach, w)
 	}
 	return out
+}
+
+// reached gives an answer the store's reach, and the waiting state to a
+// chart that matched nothing in a young store; one whose window ends
+// before the store's data begins says so.
+func (a *ChartAnswer) reached(r *Reach, w Window) {
+	if r == nil {
+		return
+	}
+	a.Reach = r
+	if a.State != ChartEmpty {
+		return
+	}
+	step := w.Step
+	for _, l := range a.Lines {
+		step = max(step, l.Step)
+	}
+	switch {
+	case r.Waiting(w.End, step):
+		a.State, a.Message = ChartWaiting, r.WaitingText(w.End, step)
+		a.WaitSeconds = int(r.WaitFor(step) / time.Second)
+	case !w.End.After(r.From):
+		a.Message += ": this window ends before the store's data begins (" + r.BeforeText() + ")"
+	}
 }
 
 type lineResult struct {

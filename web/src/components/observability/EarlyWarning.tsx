@@ -14,8 +14,8 @@ import { fmtClock, fmtTs } from '../../lib/format'
 import { peekParam } from '../../lib/peek'
 import { apiPath, clusterHref, observabilityHref } from '../../lib/router'
 import { Drawer } from '../Drawer'
-import { MetricChart, type MetricUnit } from '../MetricChart'
-import type { MetricChartAnswer, MetricsView } from '../MetricsTab'
+import { beforeReach, MetricChart, type MetricUnit } from '../MetricChart'
+import { WaitingWords, type MetricChartAnswer, type MetricsView } from '../MetricsTab'
 
 interface Props {
   /** The warning's first firing's alert_history_id. */
@@ -49,17 +49,29 @@ function WarningChart({ w, now }: { w: EarlyWarningDetail; now: number }) {
   if (!url) {
     return <MetricChart title={title} unit={'count' as MetricUnit} lines={[]} start={start} end={end} empty="Its objects are not pods: their charts are on their own pages." wide testId="early-warning-chart" state="empty" />
   }
-  const empty = !c ? d.error || d.data?.message || 'Asking the cluster’s metrics source…' : c.state === 'ready' ? undefined : c.state === 'empty' ? `No series matched ${c.metrics.join(', ')}` : c.message
+  const drawnStart = d.data?.window ? Date.parse(d.data.window.start) : start
+  const drawnEnd = d.data?.window ? Date.parse(d.data.window.end) : end
+  const empty = !c ? (
+    d.error || d.data?.message || 'Asking the cluster’s metrics source…'
+  ) : c.state === 'ready' ? undefined : c.state === 'waiting' ? (
+    <WaitingWords c={c} end={drawnEnd} now={now} />
+  ) : c.state === 'empty' ? (
+    `No series matched ${c.metrics.join(', ')}`
+  ) : (
+    c.message
+  )
   return (
     <MetricChart
       title={title}
       subtitle={`as it is, from 20 minutes before it fired${pod && w.objects.length > 1 ? `; the first of ${w.objects.length} objects` : ''}`}
       unit={c?.unit ?? ('count' as MetricUnit)}
       lines={c?.state === 'ready' ? c.series : []}
-      start={d.data?.window ? Date.parse(d.data.window.start) : start}
-      end={d.data?.window ? Date.parse(d.data.window.end) : end}
+      start={drawnStart}
+      end={drawnEnd}
       moments={moments}
       empty={empty}
+      waiting={c?.state === 'waiting'}
+      before={c?.state === 'ready' ? beforeReach(c.reach, drawnStart, drawnEnd) : undefined}
       wide
       testId="early-warning-chart"
       state={c?.state ?? (d.error ? 'failed' : 'loading')}

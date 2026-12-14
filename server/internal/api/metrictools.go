@@ -61,7 +61,7 @@ func (s *Server) toolMetrics(ctx context.Context, cluster string, sess auth.Sess
 	if err != nil {
 		return sherlocktools.Metrics{}, err
 	}
-	out := sherlocktools.Metrics{Client: client, Scoper: sc, Now: s.opts.Now}
+	out := sherlocktools.Metrics{Client: client, Scoper: sc, Now: s.opts.Now, Reach: client.Reach(ctx, src.Test)}
 	if t := src.Test; t != nil {
 		out.Scrape = time.Duration(t.ScrapeIntervalSeconds) * time.Second
 		out.Retention = time.Duration(t.RetentionSeconds) * time.Second
