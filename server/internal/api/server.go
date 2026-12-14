@@ -188,6 +188,10 @@ type Options struct {
 	// Timeline is Observability › Timeline (Phase 14 M3, timeline.go);
 	// nil serves none.
 	Timeline *TimelineOptions
+	// Observations are what Phase 14 M3 explains with: the anomalies and
+	// trends, the profiles, the statistics, the timeline (anomalies.go,
+	// metrictools.go).
+	Observations Observations
 	// SSH is the SSH tools' authority and pairings (Phase 11); nil leaves
 	// the tools off.
 	SSH SSHInfo

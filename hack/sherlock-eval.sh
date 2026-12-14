@@ -7,9 +7,10 @@
 # nightly run) and fails below MIN cases found; without, it asks the
 # simulator's fake API, which checks the plumbing and grades nothing, and
 # fails when any conversation does not finish with an answer.
-# The simulator also serves a Prometheus running the design's fabric-drop
-# scenario, and the console reads it as its own cluster's metrics source,
-# for the metric tools' cases (221b-eval -metrics, MX-15).
+# The simulator also serves a Prometheus running the design's scenarios
+# (fabric-drop, switch-failure and, where it is there, leak-day), and the
+# console reads it as its own cluster's metrics source, for the metric
+# tools' cases (221b-eval -metrics -scenarios, MX-15).
 # The console keeps its records in PostgreSQL and does not start without
 # it (DB-69): the one DEV_DATABASE names (host:port, the user postgres
 # without a password, the database DEV_DB_NAME, empty or this evaluation's
@@ -58,7 +59,11 @@ else
   dbaddr=127.0.0.1:$DB_PORT
   docker run -d --rm --name "$db" -e POSTGRES_HOST_AUTH_METHOD=trust -p "$dbaddr:5432" "$(sed -n 's/^POSTGRES_IMAGE=//p' hack/base-images.env)" > /dev/null
 fi
-bin/221b-sim -nodes 10 -pods 200 -problems -planted -prometheus -prometheus-scenarios fabric-drop -oidc-issuer "http://127.0.0.1:$SIM_PORT/oidc" -listen "127.0.0.1:$SIM_PORT" > "$WORK/eval-sim.log" 2>&1 &
+# The metric tools' scenarios: leak-day is Phase 14 M3's, asked of once
+# the simulator has it.
+scenarios=fabric-drop,switch-failure
+if [ -f server/internal/sim/promsim/scenarios/leak-day.txt ]; then scenarios=$scenarios,leak-day; fi
+bin/221b-sim -nodes 10 -pods 200 -problems -planted -prometheus -prometheus-scenarios "$scenarios" -oidc-issuer "http://127.0.0.1:$SIM_PORT/oidc" -listen "127.0.0.1:$SIM_PORT" > "$WORK/eval-sim.log" 2>&1 &
 sim=$!
 # The container was started with --rm: stopping it removes it.
 trap 'kill $sim ${console:-} 2>/dev/null || true; if [ -n "$db" ]; then docker stop -t 1 "$db" > /dev/null; fi' EXIT
@@ -110,7 +115,7 @@ endstep
 
 step "Ask Sherlock about each sample problem"
 status=0
-bin/221b-eval -console "http://127.0.0.1:$PORT" -report "$REPORT" -min "$MIN" -ui-min "$UI_MIN" -metrics "${require[@]}" || status=$?
+bin/221b-eval -console "http://127.0.0.1:$PORT" -report "$REPORT" -min "$MIN" -ui-min "$UI_MIN" -metrics -scenarios "$scenarios" "${require[@]}" || status=$?
 endstep
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then cat "$REPORT" >> "$GITHUB_STEP_SUMMARY"; fi
 exit $status

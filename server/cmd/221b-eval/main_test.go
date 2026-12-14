@@ -43,17 +43,37 @@ func TestEveryAnswerFinishesUnderRequireAnswers(t *testing.T) {
 
 // Each metric tool has a question (MX-15), graded by the facts the answer
 // names and by the tool it called: a right answer that did not read the
-// metrics does not pass, nor one that read them and missed a fact.
+// metrics does not pass, nor one that read them and missed a fact. The
+// design's two questions of the leak are graded by facts alone (Phase 14
+// M3), and each case names the scenario it asks about.
 func TestEachMetricToolHasAQuestionGradedByFacts(t *testing.T) {
 	asked := map[string]bool{}
+	byFacts := 0
 	for _, k := range metricCases() {
-		if len(k.Must) == 0 || len(k.Tools) != 1 || k.Question == "" {
-			t.Errorf("%s is not graded by facts and a tool: %+v", k.ID, k)
+		if len(k.Must) == 0 || len(k.Tools) > 1 || k.Question == "" || k.Scenario == "" {
+			t.Errorf("%s is not graded by facts and at most one tool, on a scenario: %+v", k.ID, k)
+		}
+		if len(k.Tools) == 0 {
+			byFacts++
+			continue
+		}
+		if asked[k.Tools[0]] {
+			t.Errorf("%s asks of %s again", k.ID, k.Tools[0])
 		}
 		asked[k.Tools[0]] = true
 	}
-	if !asked["list_metrics"] || !asked["query_metrics"] || len(asked) != 2 {
-		t.Errorf("the tools asked of: %v", asked)
+	for _, tool := range []string{"list_metrics", "query_metrics", "describe_metric", "find_changes", "compare_peers", "correlate_metrics", "backtest_signature", "incident_timeline"} {
+		if !asked[tool] {
+			t.Errorf("no question asks of %s", tool)
+		}
+	}
+	if len(asked) != 8 || byFacts != 2 {
+		t.Errorf("the tools asked of: %v; %d by facts alone", asked, byFacts)
+	}
+	for _, q := range []string{"what happened to the executors yesterday afternoon", "is anything in analytics on course to run out of memory"} {
+		if !slices.ContainsFunc(metricCases(), func(k evalCase) bool { return strings.Contains(strings.ToLower(k.Question), q) }) {
+			t.Errorf("the design's question %q is not asked", q)
+		}
 	}
 	k := metricCases()[1]
 	for _, c := range []struct {
@@ -78,21 +98,48 @@ func TestEachMetricToolHasAQuestionGradedByFacts(t *testing.T) {
 	if !slices.Contains(r.Missing, "a call of query_metrics") {
 		t.Errorf("the missing tool is not said: %v", r.Missing)
 	}
+	// A tool the Troubleshooter called, handed the work, counts.
+	var v view
+	if err := json.Unmarshal([]byte(`{"messages":[{"steps":[{"tool":"hand_over"}],"hands":[{"to":"troubleshooter","steps":[{"tool":"find_changes"}],"hands":[{"to":"auditor","steps":[{"tool":"compare_peers"}]}]}]}]}`), &v); err != nil {
+		t.Fatal(err)
+	}
+	if got := handTools(v.Messages[0].Hands); strings.Join(got, ",") != "find_changes,compare_peers" {
+		t.Errorf("the tools of the hand-overs: %v", got)
+	}
+	// Only the running scenarios' cases are asked, and {zero} is said.
+	start := time.Date(2026, 12, 2, 9, 30, 0, 0, time.UTC)
+	got := casesOf(metricCases(), []string{"fabric-drop", "leak-day"}, start)
+	for _, k := range got {
+		if k.Scenario == "switch-failure" || strings.Contains(k.Question, "{zero}") {
+			t.Errorf("%s: %s on %s", k.ID, k.Question, k.Scenario)
+		}
+	}
+	if !slices.ContainsFunc(got, func(k evalCase) bool { return strings.Contains(k.Question, "ended at 09:30 UTC") }) {
+		t.Error("no question says when yesterday afternoon ended")
+	}
 }
 
 // Each metrics case asks about an object the simulated cluster has, as
 // hack/sherlock-eval.sh starts it (-nodes 10 -pods 200 -problems -planted
-// -prometheus -prometheus-scenarios fabric-drop): the scenario's series
-// name analytics/executor-3, and Sherlock, which looks the pod up first,
-// said it does not exist when the cluster had only dremio-executor-0..3.
+// -prometheus -prometheus-scenarios fabric-drop,switch-failure,leak-day):
+// the scenario's series name analytics/executor-3, and Sherlock, which
+// looks the pod up first, said it does not exist when the cluster had only
+// dremio-executor-0..3.
 func TestEachMetricsCaseAsksAboutAnObjectTheClusterHas(t *testing.T) {
 	now := time.Now()
 	prom, err := promsim.New(promsim.Options{Now: func() time.Time { return now }})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := prom.Start("fabric-drop", now); err != nil {
-		t.Fatal(err)
+	started := map[string]bool{}
+	for _, k := range metricCases() {
+		if started[k.Scenario] || !slices.Contains(promsim.ScenarioNames(), k.Scenario) {
+			continue
+		}
+		started[k.Scenario] = true
+		if err := prom.Start(k.Scenario, now); err != nil {
+			t.Fatal(err)
+		}
 	}
 	s := sim.New(sim.Options{Nodes: 10, Pods: 200, Problems: true, Planted: true, Prometheus: prom, Now: func() time.Time { return now }})
 	srv := httptest.NewServer(s)
@@ -120,6 +167,15 @@ func TestEachMetricsCaseAsksAboutAnObjectTheClusterHas(t *testing.T) {
 		return out
 	}
 	for _, k := range metricCases() {
+		if !slices.Contains(promsim.ScenarioNames(), k.Scenario) {
+			// join: D provides leak-day (sim/promsim/scenarios/leak-day.txt); at the
+			// join this skips nothing.
+			t.Logf("%s asks about the scenario %s, which this tree does not have yet", k.ID, k.Scenario)
+			continue
+		}
+		if !strings.Contains(k.Object, "/") {
+			continue // a signature, not an object of the cluster
+		}
 		ns, name, ok := strings.Cut(k.Object, "/")
 		if !ok {
 			t.Fatalf("%s: the object %q names no namespace", k.ID, k.Object)

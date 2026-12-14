@@ -2,14 +2,16 @@
 // watch, Lestrade, raised, read from GET /api/v1/observability/anomalies,
 // and one early warning from GET /api/v1/observability/early-warnings/{id}.
 // The server filters the rows by the person's access; the toggles of the
-// page (Needs attention, All, recorded during a change, the type, the
-// namespace and the search) are applied here, so that each is instant.
-// In M2 Lestrade raises early warnings only; metric anomalies and trends
-// are M3's: the contract commit of M3 gives their types, and their part
-// what lists them.
+// page (Needs attention, All, recorded during a change, Show unconfirmed,
+// the type, the namespace and the search) are applied here, so that each
+// is instant. Phase 14 M3 (MX-24) adds the metric anomalies, confirmed or
+// not, and the trends toward a limit: each row says what the test found
+// and on what basis, never a sample, and opens the Timeline on its object
+// and window.
 
 import { call } from '../api/call'
 import { fmtClock, fmtMinutes, minutesSince } from './format'
+import { timelineHref } from './router'
 
 /** What a row is: an early warning that was raised, a firing recorded during a planned change, which raises nothing, a metric anomaly or a trend (M3). */
 export type AnomalyType = 'early-warning' | 'recorded-during-change' | 'anomaly' | 'trend'
@@ -83,10 +85,12 @@ export interface Anomaly {
   objects: AnomalyObject[]
   workload?: { kind: string; namespace?: string; name: string }
   began: string
-  holdsUntil: string
-  outcomeDueAt: string
+  /** An early warning's; an anomaly's or a trend's row has none. */
+  holdsUntil?: string
+  outcomeDueAt?: string
   ended?: string
-  state: AnomalyState
+  /** An early warning's state, or an anomaly's or a trend's (M3). */
+  state: AnomalyState | ObservationState
   /** Raised and still active. */
   needsAttention: boolean
   change?: { kind: string; words: string; ref?: string }
@@ -117,6 +121,8 @@ export interface AnomaliesAnswer {
 
 /** One early warning with what is known of its signature. */
 export interface EarlyWarningDetail extends Anomaly {
+  holdsUntil: string
+  outcomeDueAt: string
   predicts: string
   /** The outcome kinds watched: restarted, oom-killed, not-ready, gone, node-not-ready, query. */
   outcomes: string[]
@@ -141,6 +147,7 @@ export function anomaliesPath(clusters: string[], asOf?: string): string {
   if (asOf) q.set('asOf', asOf)
   q.set('all', '1')
   q.set('duringChange', '1')
+  q.set('unconfirmed', '1')
   return '/api/v1/observability/anomalies?' + q.toString()
 }
 
@@ -167,6 +174,8 @@ export interface AnomalyFilter {
   all: boolean
   /** With All: the firings recorded during a planned change too. */
   duringChange: boolean
+  /** The anomalies not confirmed yet too, which raise nothing (Show unconfirmed). */
+  unconfirmed: boolean
   /** '' for any type. */
   type: '' | AnomalyType
   /** '' for any namespace. */
@@ -180,6 +189,7 @@ export function passes(a: Anomaly, f: AnomalyFilter): boolean {
   if (f.cluster && a.cluster !== f.cluster) return false
   if (!f.all && !a.needsAttention) return false
   if (f.all && !f.duringChange && a.type === 'recorded-during-change') return false
+  if (!f.unconfirmed && unconfirmedRow(a)) return false
   if (f.type && a.type !== f.type) return false
   if (f.namespace && !namespacesOf(a).includes(f.namespace)) return false
   return true
@@ -210,10 +220,81 @@ export function searchText(a: Anomaly, clusterName = ''): string {
   return [a.sentence, a.check, a.title, a.metric, clusterName, a.workload?.name ?? '', ...a.objects.flatMap((o) => [o.namespace ?? '', o.name, o.node ?? ''])].join(' ').toLowerCase()
 }
 
+/** An anomaly not confirmed yet, which raises nothing: listed only behind Show unconfirmed (decision 17). */
+export function unconfirmedRow(a: Pick<Anomaly, 'state'>): boolean {
+  return a.state === 'unconfirmed' || a.state === 'verdict-pending'
+}
+
+/** An anomaly's or a trend's row (M3): it opens the Timeline, not a page of its own. */
+export function observed(a: Pick<Anomaly, 'type'>): boolean {
+  return a.type === 'anomaly' || a.type === 'trend'
+}
+
+/** A row's key: an early warning's first firing, or an anomaly's alert_history_id. */
+export function rowId(a: Pick<Anomaly, 'earlyWarningId' | 'anomalyId'>): string {
+  return a.earlyWarningId || a.anomalyId || ''
+}
+
 /** The row's type as the Type column says it, with its tone. */
 export function typeLabel(a: Anomaly): { label: string; tone: string } {
   if (a.type === 'recorded-during-change') return { label: 'Recorded during a change', tone: 'mut' }
+  if (a.type === 'anomaly') return unconfirmedRow(a) ? { label: 'Anomaly · unconfirmed', tone: 'mut' } : { label: 'Anomaly', tone: a.severity === 'error' ? 'err' : 'warn' }
+  if (a.type === 'trend') return { label: 'Trend', tone: a.severity === 'error' ? 'err' : 'warn' }
   return { label: 'Early warning', tone: a.severity === 'error' ? 'err' : 'warn' }
+}
+
+/** The finding's kind in words, as the row's second line names it. */
+export const FINDING_WORDS: Record<FindingKind, string> = {
+  'constant-break': 'change from a constant',
+  'rate-above-history': 'rate above its history',
+  'seasonal-departure': 'away from the same hour on earlier days',
+  'level-shift': 'level shift',
+  'rising-floor': 'rising floor',
+  'not-coming-back': 'not coming back to its usual level',
+  'flat-top': 'flat top',
+  'trend-to-limit': 'on course to its limit',
+}
+
+/** An anomaly's or a trend's second line: its check, what it found and what goes with it, as drawn. */
+export function findingLine(a: Anomaly): string {
+  const f = a.finding
+  const parts: string[] = []
+  if (a.shape) parts.push(FINDING_WORDS[a.shape] ?? a.shape)
+  if (f?.coincidesWith) parts.push(`since ${f.coincidesWith}`)
+  if (f?.peers?.words) parts.push(f.peers.words)
+  if (a.state === 'verdict-pending') parts.push('no signature covers it · asked once whether it is a credible sign')
+  else if (a.state === 'unconfirmed') parts.push(a.verdict?.state === 'not-credible' ? 'judged not a credible sign · raises nothing' : 'no second sign yet · raises nothing')
+  else if (f?.basis) parts.push(f.basis.replace(/\.$/, ''))
+  return parts.join(' · ')
+}
+
+/** When a trend reaches its limit, earliest to latest: "16:10 to 18:10". */
+export function arrivesText(a: Pick<Anomaly, 'finding'>): string {
+  const r = a.finding?.arrives
+  if (!r) return ''
+  const from = fmtClock(r.from)
+  const to = fmtClock(r.to)
+  return from === to ? from : `${from} to ${to}`
+}
+
+/** What confirmed an anomaly, in words. */
+const CONFIRMED_WORDS: Record<ConfirmedBy, string> = {
+  lasted: 'Confirmed: it lasted',
+  'second-metric': 'Confirmed by a second sign',
+  'early-warning': 'Confirmed by a second sign',
+  alert: 'Confirmed by a second sign',
+  event: 'Confirmed by a second sign',
+  verdict: 'Confirmed by its verdict',
+}
+
+/** What confirmed it, in the line under the pill: "another metric on the object". */
+const CONFIRMED_DETAIL: Record<ConfirmedBy, string> = {
+  lasted: 'found at three looks in a row',
+  'second-metric': 'another metric’s anomaly there',
+  'early-warning': 'an early warning there',
+  alert: 'an alert there',
+  event: 'a Warning event there',
+  verdict: 'judged a credible sign',
 }
 
 /** Whole minutes left before a time, never below 0. */
@@ -234,9 +315,10 @@ export function toldText(a: Pick<Anomaly, 'told'>): string {
 
 /** The State column: a pill, and the line under it. */
 export function stateWords(a: Anomaly): { label: string; tone: string; detail: string } {
+  const at = a.ended ? `at ${fmtClock(a.ended)}` : ''
   switch (a.state) {
     case 'waiting':
-      return { label: 'Waiting for the outcome', tone: 'info', detail: `holds until ${fmtClock(a.holdsUntil)} · ${toldText(a)}` }
+      return { label: 'Waiting for the outcome', tone: 'info', detail: `holds until ${fmtClock(a.holdsUntil ?? a.began)} · ${toldText(a)}` }
     case 'outcome':
       return { label: 'Outcome seen', tone: 'err', detail: a.ended ? `at ${fmtClock(a.ended)}` : '' }
     case 'held':
@@ -245,11 +327,29 @@ export function stateWords(a: Anomaly): { label: string; tone: string; detail: s
       return { label: 'Acknowledged', tone: 'mut', detail: a.ended ? `at ${fmtClock(a.ended)}` : '' }
     case 'recorded':
       return { label: 'Counts for nothing in the score', tone: 'mut', detail: a.change ? a.change.words + ' · raised nothing' : 'raised nothing' }
+    case 'unconfirmed':
+      return { label: 'Unconfirmed', tone: 'mut', detail: '' }
+    case 'verdict-pending':
+      return { label: 'Verdict pending', tone: 'mut', detail: '' }
+    case 'confirmed': {
+      const diagnosed = !!a.diagnosis
+      if (a.type === 'trend') {
+        const arrives = arrivesText(a)
+        return { label: diagnosed ? 'Diagnosed' : 'Raised', tone: 'info', detail: arrives ? `arrives ${arrives}` : '' }
+      }
+      const by = a.confirmedBy ?? 'lasted'
+      return { label: CONFIRMED_WORDS[by], tone: 'mut', detail: diagnosed ? 'diagnosis started' : CONFIRMED_DETAIL[by] }
+    }
+    case 'returned':
+      return { label: a.type === 'trend' ? 'Ended: no longer on course' : 'Ended: back within its profile', tone: 'mut', detail: at }
+    case 'arrived':
+      return { label: 'Reached its limit', tone: 'err', detail: at }
   }
 }
 
-/** The sentence with its time of day, in the browser's time: the server's sentence carries none. */
-export function sentenceAt(a: Pick<Anomaly, 'sentence' | 'began'>): string {
+/** The sentence with its time of day, in the browser's time: the server's sentence of an early warning carries none. An anomaly's or a trend's says what it found as it is. */
+export function sentenceAt(a: Pick<Anomaly, 'sentence' | 'began'> & Partial<Pick<Anomaly, 'type'>>): string {
+  if (a.type && observed({ type: a.type })) return a.sentence
   return `${a.sentence} at ${fmtClock(a.began)}`
 }
 
@@ -314,4 +414,17 @@ export function resultText(o: AnomalyObject): string {
     default:
       return 'Waiting for the outcome'
   }
+}
+
+/**
+ * The Timeline of a warning's object (its workload when its objects share
+ * one), from an hour before it fired to half an hour after it ended, or
+ * to now while it holds.
+ */
+export function warningTimelineHref(w: Pick<EarlyWarningDetail, 'cluster' | 'objects' | 'workload' | 'began' | 'ended'>, now: number): string {
+  const first = w.objects[0]
+  const object = w.workload ?? (first ? { kind: first.kind, namespace: first.namespace, name: first.name } : undefined)
+  const began = Date.parse(w.began)
+  const to = w.ended ? Math.min(now, Date.parse(w.ended) + 30 * 60_000) : now
+  return timelineHref({ cluster: w.cluster, object, from: began - 60 * 60_000, to: Math.max(to, began) })
 }

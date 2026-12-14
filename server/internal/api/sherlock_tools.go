@@ -36,6 +36,9 @@ func (s *Server) newToolbox(cluster string, cl Cluster, sess auth.Session, hasSe
 			return s.toolMetrics(ctx, cluster, sess, hasSess)
 		},
 		HideAppMetrics: s.hidesAppMetrics,
+		Observe: func(ctx context.Context) (*sherlocktools.Observe, error) {
+			return s.toolObserve(ctx, cluster, sess, hasSess)
+		},
 	}, cluster, sess, hasSess)
 }
 

@@ -11,10 +11,13 @@
 // and a Claude API key; the nightly workflow sets that up.
 //
 // With -metrics, the cluster's metrics source is the simulator's
-// Prometheus running the design's fabric-drop scenario (221b-sim
-// -prometheus -prometheus-scenarios fabric-drop), and two more cases ask
-// what only the metric tools can answer (MX-15): each is graded by the
-// facts the answer must name and by the tool it must have called.
+// Prometheus running the design's scenarios that -scenarios names
+// (221b-sim -prometheus -prometheus-scenarios fabric-drop,…), and more
+// cases ask what only the metric tools can answer (MX-15), each on one of
+// those scenarios: one for each tool, graded by the facts the answer must
+// name and by the tool it, or an agent it handed the work to, must have
+// called, and the design's two questions of the leak (Phase 14 M3),
+// graded by the facts alone.
 package main
 
 import (
@@ -43,9 +46,12 @@ type evalCase struct {
 	Must []string
 	// Object is what the case is about, for the report.
 	Object string
-	// Tools are the tools the answer must have called: the facts can be
-	// had no other way.
+	// Tools are the tools the answer must have called, itself or through
+	// an agent it handed the work to: the facts can be had no other way.
 	Tools []string
+	// Scenario is the simulated Prometheus's scenario a metrics case asks
+	// about; "" for the sample problems.
+	Scenario string
 }
 
 type result struct {
@@ -71,7 +77,8 @@ func main() {
 	ui := flag.Bool("ui", true, "also run the UI tasks and the planted instructions (P6U-19)")
 	uiMin := flag.Int("ui-min", 90, "fail unless at least this per cent of the UI tasks end in the right view")
 	requireAnswers := flag.Bool("require-answers", false, "fail unless every case and UI task ends with a finished answer and no error, right or wrong (the fake API's run, which grades nothing)")
-	withMetrics := flag.Bool("metrics", false, "also ask the metric tools' cases (MX-15): the cluster's metrics source is the simulator's Prometheus running the fabric-drop scenario")
+	withMetrics := flag.Bool("metrics", false, "also ask the metric tools' cases (MX-15): the cluster's metrics source is the simulator's Prometheus running the scenarios -scenarios names")
+	scenarios := flag.String("scenarios", "fabric-drop", "with -metrics, the scenarios the simulated Prometheus runs, comma-separated: only their cases are asked")
 	flag.Parse()
 	c := &client{base: strings.TrimSuffix(*console, "/"), http: &http.Client{Timeout: 30 * time.Second}}
 	// The console builds its views as they are first asked for, so the
@@ -86,7 +93,7 @@ func main() {
 		os.Exit(2)
 	}
 	if *withMetrics {
-		cases = append(cases, metricCases()...)
+		cases = append(cases, casesOf(metricCases(), strings.Split(*scenarios, ","), time.Now())...)
 	}
 	var results []result
 	for _, k := range cases {
@@ -344,6 +351,8 @@ type view struct {
 		Steps   []struct {
 			Tool string `json:"tool"`
 		} `json:"steps"`
+		// Hands are the parts it handed to other agents, with their steps.
+		Hands   []hand  `json:"hands"`
 		CostUSD float64 `json:"costUSD"`
 		Usage   *struct {
 			OutputTokens int `json:"output_tokens"`
@@ -396,6 +405,7 @@ func run(c *client, k evalCase, timeout time.Duration) result {
 	for _, st := range m.Steps {
 		r.Tools = append(r.Tools, st.Tool)
 	}
+	r.Tools = append(r.Tools, handTools(m.Hands)...)
 	grade(&r, m.Text)
 	r.Pass = m.Status == "done" && len(r.Missing) == 0
 	return r
@@ -416,19 +426,92 @@ func grade(r *result, answer string) {
 	}
 }
 
+// hand is a part handed to another agent, as the conversation shows it.
+type hand struct {
+	To    string `json:"to"`
+	Steps []struct {
+		Tool string `json:"tool"`
+	} `json:"steps"`
+	Hands []hand `json:"hands"`
+}
+
+// handTools are the tools the agents handed to called, and those they
+// handed on to.
+func handTools(list []hand) []string {
+	var out []string
+	for _, h := range list {
+		for _, st := range h.Steps {
+			out = append(out, st.Tool)
+		}
+		out = append(out, handTools(h.Hands)...)
+	}
+	return out
+}
+
 // metricCases are the metric tools' questions (MX-15), one for each tool,
-// on the fabric-drop scenario of docs/observability.md: executor-3 of
-// analytics drops one fabric connection when the simulator starts (its
-// zero), the other five executors none.
+// on the scenarios of docs/observability.md:
+//   - fabric-drop: executor-3 of analytics drops one fabric connection
+//     when the simulator starts (its zero), the other five executors none;
+//   - switch-failure: at the zero, 14 of the 40 spark executors of
+//     analytics drop a fabric connection, 11 of them on the nodes w-07 and
+//     w-08;
+//   - leak-day (part D's, M3): the day of the leak, ending at the zero:
+//     StatefulSet analytics/engine-executor, Helm release engine revision
+//     41 at −8h50m, its memory floor rising 0.6 GiB an hour toward its
+//     8 GiB limit, executor-2 and executor-4 OOMKilled at −1h35m and
+//     −1h00m, its p99 latency doubling at −1h35m.
+//
+// A question's {zero} is the moment the evaluation starts, within
+// minutes of the simulator's zero: "yesterday afternoon" ends there.
 func metricCases() []evalCase {
 	return []evalCase{
-		{ID: "metrics-list", Problem: "What a pod's metrics mean", Object: "analytics/executor-3", Tools: []string{"list_metrics"},
+		{ID: "metrics-list", Problem: "What a pod's metrics mean", Object: "analytics/executor-3", Tools: []string{"list_metrics"}, Scenario: "fabric-drop",
 			Question: "Which metrics does pod analytics/executor-3 expose in Prometheus, and what does fabric_connection_drops_total count?",
 			Must:     []string{`fabric_connection_drops_total`, `drop`, `fabric|peer`}},
-		{ID: "metrics-query", Problem: "A fabric drop on one executor", Object: "analytics/executor-*", Tools: []string{"query_metrics"},
+		{ID: "metrics-query", Problem: "A fabric drop on one executor", Object: "analytics/executor-*", Tools: []string{"query_metrics"}, Scenario: "fabric-drop",
 			Question: "Did any executor in namespace analytics drop a fabric connection in the last three hours? Which one, how many, and when?",
 			Must:     []string{`executor-3`, `\b(one|1|a single)\b`}},
+		// Phase 14 M3: the design's two questions of the leak, graded by facts.
+		{ID: "metrics-yesterday", Problem: "The executors' afternoon, the next morning", Object: "analytics/engine-executor-*", Scenario: "leak-day",
+			Question: "What happened to the executors yesterday afternoon? They are StatefulSet analytics/engine-executor, and yesterday afternoon ended at {zero}.",
+			Must:     []string{`revision 41|rev(ision)? ?41`, `OOM ?Kill|out of memory`, `executor-2`, `executor-4`, `memory`}},
+		{ID: "metrics-run-out", Problem: "On course to run out of memory", Object: "analytics/engine-executor-*", Scenario: "leak-day",
+			Question: "Is anything in analytics on course to run out of memory?",
+			Must:     []string{`engine-executor`, `8 ?GiB|limit`, `hours?`}},
+		// One for each tool that explains (M3).
+		{ID: "metrics-describe", Problem: "A series' profile and its limit", Object: "analytics/engine-executor-*", Tools: []string{"describe_metric"}, Scenario: "leak-day",
+			Question: "Is the memory of StatefulSet analytics/engine-executor within its usual range, and at its trend, how long until it reaches its limit?",
+			Must:     []string{`8 ?GiB|limit`, `\b(hours?|minutes?)\b`, `ris(e|es|ing)|trend|grow`}},
+		{ID: "metrics-changes", Problem: "What changed on the spark executors", Object: "analytics/spark-executor-*", Tools: []string{"find_changes"}, Scenario: "switch-failure",
+			Question: "Hand this to the Troubleshooter: what changed most on the spark executors of namespace analytics (pod analytics/spark-executor-00 and its siblings) in the last hour, and when did it begin?",
+			Must:     []string{`fabric_connection_drops_total|fabric`, `drop`}},
+		{ID: "metrics-peers", Problem: "Which executors differ from their siblings", Object: "analytics/spark-executor-*", Tools: []string{"compare_peers"}, Scenario: "switch-failure",
+			Question: "Hand this to the Troubleshooter: which pods of the spark-executor workload in analytics differ from their siblings in fabric connection drops over the last hour, and how many are they?",
+			Must:     []string{`spark-executor-\d\d`, `\b(14|fourteen)\b`}},
+		{ID: "metrics-correlate", Problem: "What moved with the latency", Object: "analytics/engine-executor-*", Tools: []string{"correlate_metrics"}, Scenario: "leak-day",
+			Question: "Hand this to the Troubleshooter: what moved together with the p99 query latency of StatefulSet analytics/engine-executor yesterday afternoon, and what moved first? Yesterday afternoon ended at {zero}.",
+			Must:     []string{`memory|restart|OOM`, `first|before|led`}},
+		{ID: "metrics-backtest", Problem: "How a signature would have done", Object: "target.not-scraped", Tools: []string{"backtest_signature"}, Scenario: "switch-failure",
+			Question: "Hand this to the Troubleshooter: how would the built-in signature target.not-scraped have done over the history this cluster's store holds?",
+			Must:     []string{`target\.not-scraped`, `fired|fire|warn|too little|no history|not enough`}},
+		{ID: "metrics-timeline", Problem: "The day in order", Object: "analytics/engine-executor-*", Tools: []string{"incident_timeline"}, Scenario: "leak-day",
+			Question: "Hand this to the Troubleshooter: put in order everything that happened on StatefulSet analytics/engine-executor yesterday afternoon, each with its source. Yesterday afternoon ended at {zero}.",
+			Must:     []string{`revision 41|rev(ision)? ?41`, `OOM ?Kill`, `executor-2`, `\d{1,2}:\d{2}`}},
 	}
+}
+
+// casesOf are the metrics cases of the scenarios running, each question's
+// {zero} said at start.
+func casesOf(list []evalCase, scenarios []string, start time.Time) []evalCase {
+	var out []evalCase
+	for _, k := range list {
+		if !slices.Contains(scenarios, k.Scenario) {
+			continue
+		}
+		k.Question = strings.ReplaceAll(k.Question, "{zero}", start.UTC().Format("15:04 UTC"))
+		out = append(out, k)
+	}
+	return out
 }
 
 func write(path string, results []result, uiResults []uiResult, summary string) error {

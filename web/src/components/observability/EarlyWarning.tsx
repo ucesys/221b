@@ -4,11 +4,12 @@
 // before, a chart of its metric around the firing, what is known, what to
 // check first, the objects of the warning, and Acknowledge, which ends it
 // for everyone. Lestrade raised it with no AI; the case and its diagnosis
-// are AIOps'. The Timeline is M3's, so it is not offered yet.
+// are AIOps'. *Open on the Timeline* shows its object's hours around it
+// (Phase 14 M3).
 import { useCallback, useEffect, useState } from 'react'
 import { caseHref } from '../../api/casework'
 import { useDetails } from '../../api/details'
-import { ackEarlyWarning, minutesLeft, objectText, outcomesText, readEarlyWarning, resultText, scoreText, sentenceAt, stateWords, toldText, withinText, type EarlyWarningDetail } from '../../lib/anomalies'
+import { ackEarlyWarning, minutesLeft, objectText, outcomesText, readEarlyWarning, resultText, scoreText, sentenceAt, stateWords, toldText, warningTimelineHref, withinText, type EarlyWarningDetail } from '../../lib/anomalies'
 import { fmtClock, fmtTs } from '../../lib/format'
 import { peekParam } from '../../lib/peek'
 import { apiPath, clusterHref, observabilityHref } from '../../lib/router'
@@ -136,6 +137,9 @@ export function EarlyWarning({ id, now, clusterName, onClose, onToast }: Props) 
           Open case {w.case.id}
         </a>
       )}
+      <a className="rk-btn" href={warningTimelineHref(w, now)} data-testid="early-warning-timeline">
+        Open on the Timeline
+      </a>
       {objectHref && (
         <a className="rk-btn" href={objectHref} data-testid="early-warning-object">
           {pod ? 'Open pod' : 'Open node'}
