@@ -304,6 +304,15 @@ func TestTheClusterSeries(t *testing.T) {
 	if got := q(`count by (instance) (node_memory_MemTotal_bytes)`); len(got) != 4 {
 		t.Errorf("%d nodes with memory", len(got))
 	}
+	// A node never has more memory available than it has: on a quiet node
+	// the wave of what is available went above its total, and "in use"
+	// read negative.
+	if got := q(`max_over_time((node_memory_MemAvailable_bytes - on (instance) node_memory_MemTotal_bytes)[2h:1m]) > 0`); len(got) != 0 {
+		t.Errorf("more available than the total on %d nodes: %v", len(got), got)
+	}
+	if got := q(`min_over_time(node_memory_MemAvailable_bytes[2h]) < 0`); len(got) != 0 {
+		t.Errorf("less than none available on %d nodes", len(got))
+	}
 	s.mu.Lock()
 	running := 0
 	for _, pod := range s.pods {

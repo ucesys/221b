@@ -612,7 +612,7 @@ func (s *Sim) SeedPrometheus(p *promsim.Prometheus) {
 			constant(with(kl, "__name__", "machine_cpu_cores"), from, step, float64(cores)),
 			constant(with(kl, "__name__", "machine_memory_bytes"), from, step, float64(memTotal)),
 			constant(with(ne, "__name__", "node_memory_MemTotal_bytes"), from, step, float64(memTotal)),
-			wave(with(ne, "__name__", "node_memory_MemAvailable_bytes"), from, step, float64(memTotal-u[1]), 0.05, phase),
+			available(with(ne, "__name__", "node_memory_MemAvailable_bytes"), from, step, float64(memTotal), float64(u[1]), 0.05, phase),
 			constant(with(ne, "__name__", "node_filesystem_size_bytes", "device", "/dev/sda1", "fstype", "ext4", "mountpoint", "/"), from, step, 200e9),
 			wave(with(ne, "__name__", "node_filesystem_avail_bytes", "device", "/dev/sda1", "fstype", "ext4", "mountpoint", "/"), from, step, 120e9-float64(i)*3e9, 0.02, phase),
 			counter(with(ne, "__name__", "node_network_receive_bytes_total", "device", "eth0"), from, step, 2e6+float64(i)*1e5, 0.3, phase),
@@ -738,6 +738,17 @@ func wave(lbl map[string]string, from time.Time, step time.Duration, base, share
 	return promsim.Generated{Labels: lbl, From: from, Step: step, Value: func(t time.Time) (float64, bool) {
 		x := float64(t.Unix())
 		return base * (1 + share*math.Sin(w*x+phase)), true
+	}}
+}
+
+// available is what is left of a total as the use waves by a share of
+// it over the day, never more than the total nor less than none: the use
+// waves, not what is left, so a quiet node's is not above its memory.
+func available(lbl map[string]string, from time.Time, step time.Duration, total, used, share, phase float64) promsim.Generated {
+	w := 2 * math.Pi / wavePeriod.Seconds()
+	return promsim.Generated{Labels: lbl, From: from, Step: step, Value: func(t time.Time) (float64, bool) {
+		x := float64(t.Unix())
+		return min(total, max(0, total-used*(1+share*math.Sin(w*x+phase)))), true
 	}}
 }
 
