@@ -311,6 +311,9 @@ func (l *laneLook) evaluate(ctx context.Context, s *subject) ([]found, error) {
 			for i := range peers {
 				peers[i].Points = after(peers[i].Points, since)
 			}
+			// The change as the statistics take it: over, its end and
+			// Settle (part A holds a test on one still under way).
+			c.Span.To = since
 			changes = append(changes, c.Span)
 			words = changeWords(c.Span, w.o.Location)
 		}
@@ -454,7 +457,13 @@ func (l *laneLook) floors(ctx context.Context, s *subject, groups map[string]*ob
 	}
 	slices.Sort(keys)
 	for _, b := range keys {
-		q, err := profiles.Over(s.query, "min_over_time", b)
+		// The floors of a series that falls toward its limit are its highs:
+		// what it comes back up to (free memory, free disk).
+		fn := "min_over_time"
+		if s.limitBelow {
+			fn = "max_over_time"
+		}
+		q, err := profiles.Over(s.query, fn, b)
 		if err != nil {
 			return nil, err
 		}

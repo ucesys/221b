@@ -436,8 +436,7 @@ func (p *PG) Abnormal(ctx context.Context, cluster string, from, to time.Time) (
 			FROM alert_history h LEFT JOIN signature_firings f ON f.alert_history_id = h.alert_history_id
 				LEFT JOIN metric_anomalies a ON a.alert_history_id = h.alert_history_id
 			WHERE h.cluster_id = $1 AND h.began_at <= $3 AND coalesce(h.ended_at, greatest(h.seen_at, coalesce(f.holds_until, h.seen_at))) >= $2
-				AND (h.alert_kind = 'early-warning' AND f.alert_history_id IS NOT NULL OR h.alert_kind = 'trend' AND a.alert_history_id IS NOT NULL
-					OR h.alert_kind = 'anomaly' AND a.is_confirmed)
+				AND (h.alert_kind = 'early-warning' AND f.alert_history_id IS NOT NULL OR h.alert_kind IN ('anomaly', 'trend') AND a.is_confirmed)
 			ORDER BY h.began_at, h.alert_history_id`, cluster, from.UTC(), to.UTC())
 		if err != nil {
 			return err

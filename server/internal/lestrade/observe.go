@@ -48,6 +48,11 @@ const (
 	trendError  = time.Hour
 	// breakHold is how long a constant break stays with no new break.
 	breakHold = 30 * time.Minute
+	// trendLooks: a trend, and a rising floor, is raised only when this
+	// many slow looks in a row find it (decision 20 as the lead amended
+	// it: Mann–Kendall still gives some false trends on autocorrelated
+	// floors).
+	trendLooks = 2
 )
 
 // observeLook is what an anomaly's settling reads once a look.
@@ -107,7 +112,7 @@ func objectName(o firetest.Object) string { return o.Name }
 
 // anomalySentence is what an anomaly says.
 func anomalySentence(f stats.Finding, title string) string {
-	return objectName(f.Object) + ": " + firstNonEmpty(f.Detail, strings.ToLower(title)+" left its profile") + "."
+	return objectName(f.Object) + ": " + strings.TrimSuffix(firstNonEmpty(f.Detail, strings.ToLower(title)+" left its profile"), ".") + "."
 }
 
 // newAnomaly is a finding as a row to raise.
@@ -250,6 +255,12 @@ func (w *Watch) diagnose(ctx context.Context, a *Anomaly, severity, status, titl
 // confirmedBy is what confirms an anomaly now (decision 18); "" for none.
 func (w *Watch) confirmedBy(ctx context.Context, o *observeLook, a *Anomaly) string {
 	l := o.l
+	// A rising floor is believed only once found over two slow looks'
+	// span, its looks in a row (decision 20, amended): before, no sign
+	// confirms it.
+	if a.Finding.Kind == stats.FindingRisingFloor && l.now.Sub(a.Began) < w.o.Slow {
+		return ""
+	}
 	if a.Looks >= lastedLooks && l.now.Sub(a.Began) >= lastedFor {
 		return ConfirmedLasted
 	}
@@ -379,8 +390,11 @@ func trendSentence(f stats.Finding, title string, central time.Duration, now tim
 	if f.Limit != nil && f.Limit.Text != "" {
 		limit = f.Limit.Text
 	}
-	what := firstNonEmpty(f.Detail, strings.ToLower(title)+" on course to its limit")
-	return fmt.Sprintf("%s: %s; reaches %s %s.", objectName(f.Object), what, limit, arrivalWords(f, central, now))
+	// The statistics' words say the arrival already (part A's detail).
+	if f.Detail != "" {
+		return objectName(f.Object) + ": " + strings.TrimSuffix(f.Detail, ".") + "."
+	}
+	return fmt.Sprintf("%s: %s on course to %s; reaches it %s.", objectName(f.Object), strings.ToLower(title), limit, arrivalWords(f, central, now))
 }
 
 // trends raises the slow lane's findings (decision 20) and ends those no
@@ -406,7 +420,10 @@ func (w *Watch) trends(ctx context.Context, l *laneLook, founds []found, evaluat
 			}
 			continue
 		}
-		if !raisable || in > trendWithin {
+		// A trend the statistics fired on is raised (its central arrival
+		// within a day); one they gave no severity is judged here as they
+		// would judge it.
+		if x.f.Severity == "" && (!raisable || in > trendWithin) {
 			// Beyond a day it is the Capacity review's, not raised (M4).
 			continue
 		}
@@ -414,9 +431,12 @@ func (w *Watch) trends(ctx context.Context, l *laneLook, founds []found, evaluat
 			w.count(func(s *dayCounts) { s.excepted++ })
 			continue
 		}
-		severity := "warning"
-		if in <= trendError {
-			severity = "error"
+		severity := x.f.Severity
+		if severity == "" {
+			severity = "warning"
+			if in <= trendError {
+				severity = "error"
+			}
 		}
 		x.f.Severity = severity
 		sentence := trendSentence(x.f, x.subj.title, in, l.now)
@@ -424,52 +444,51 @@ func (w *Watch) trends(ctx context.Context, l *laneLook, founds []found, evaluat
 		if x.subj.item != nil {
 			checks = x.subj.item.Checks
 		}
-		if a != nil {
-			seen[a.ID] = true
-			if err := w.o.Anomalies.SawAnomaly(ctx, a.ID, l.now, a.Looks+1, x.f); err != nil {
+		if a == nil {
+			// Its first look is recorded and raises nothing: a trend is
+			// raised when two slow looks in a row find it (decision 20, as
+			// the lead amended it).
+			n := newAnomaly(AlertKindTrend, x, l.now)
+			n.Severity, n.Sentence = severity, sentence
+			got, _, err := w.o.Anomalies.RaiseAnomaly(ctx, n)
+			if err != nil {
 				w.failed(l.c.ID, "a trend cannot be kept: "+err.Error())
 				continue
 			}
+			seen[got.ID] = true
+			continue
+		}
+		seen[a.ID] = true
+		looks := 1
+		if l.now.Sub(a.Seen) <= w.o.Slow+w.o.Slow/2 {
+			looks = a.Looks + 1
+		}
+		if err := w.o.Anomalies.SawAnomaly(ctx, a.ID, l.now, looks, x.f); err != nil {
+			w.failed(l.c.ID, "a trend cannot be kept: "+err.Error())
+			continue
+		}
+		a.Looks, a.Seen = looks, l.now
+		if a.Confirmed {
 			if severity == "error" && a.Severity != "error" {
 				w.escalate(ctx, a, x, sentence, checks)
 			}
 			continue
 		}
-		n := newAnomaly(AlertKindTrend, x, l.now)
-		n.Severity, n.Sentence, n.Confirmed = severity, sentence, true
+		if looks < trendLooks {
+			continue
+		}
+		if err := w.o.Anomalies.ConfirmAnomaly(ctx, a.ID, l.now, ConfirmedLasted); err != nil {
+			w.o.Logger.Warn("a trend cannot be raised: the next look tries again", "trend", a.ID, "err", err)
+			continue
+		}
 		at := l.now
-		n.ConfirmedAt = &at
-		got, created, err := w.o.Anomalies.RaiseAnomaly(ctx, n)
-		if err != nil {
-			w.failed(l.c.ID, "a trend cannot be kept: "+err.Error())
-			continue
-		}
-		seen[got.ID] = true
-		if !created {
-			continue
-		}
-		w.count(func(s *dayCounts) { s.trends++ })
-		// It opens or joins a case at once (P2), so that the snapshot has a
-		// place (decision 20).
-		if w.o.ObservationCases != nil {
-			key, _, joined, err := w.o.ObservationCases.OpenForObservation(ctx, w.observation(&got, x.subj.title, checks, got.Severity))
-			if err != nil {
-				w.o.Logger.Warn("a trend could not open its case", "trend", got.ID, "err", err)
-			} else if key != "" {
-				if err := w.o.Anomalies.SetAnomalyCase(ctx, got.ID, key, joined); err != nil {
-					w.o.Logger.Warn("a trend's case cannot be kept", "trend", got.ID, "err", err)
-				}
-				got.Case, got.CaseJoined = key, joined
-				w.snapshot(ctx, got.Cluster, key, findingCharts(&got, &x, casework.EvidenceTrend, l.scrape, l.now))
+		a.Confirmed, a.ConfirmedAt, a.ConfirmedBy = true, &at, ConfirmedLasted
+		if a.Severity != severity || a.Sentence != sentence {
+			if err := w.o.Anomalies.EscalateAnomaly(ctx, a.ID, severity, sentence); err == nil {
+				a.Severity, a.Sentence = severity, sentence
 			}
 		}
-		if w.o.Audit != nil {
-			w.o.Audit.Record(audit.Event{Action: ActionTrendRaise, Who: Who, Cluster: got.Cluster, Target: got.Check, Outcome: audit.OutcomeOK,
-				Detail: fmt.Sprintf("trend %s raised by Lestrade (no AI): %s%s", got.ID, got.Sentence, prefixedText(" Case ", got.Case))})
-		}
-		if severity == "error" {
-			w.tellAndDiagnose(ctx, &got, x.subj.title, checks)
-		}
+		w.raiseTrend(ctx, a, x, checks, l.scrape)
 	}
 	for _, a := range o.open {
 		if a.Kind != AlertKindTrend || seen[a.ID] || !evaluated[a.Check] {
@@ -480,6 +499,34 @@ func (w *Watch) trends(ctx context.Context, l *laneLook, founds []found, evaluat
 				w.o.Logger.Warn("a trend no longer found cannot be ended", "trend", a.ID, "err", err)
 			}
 		}
+	}
+}
+
+// raiseTrend raises a trend found at two slow looks in a row: its case
+// opened or joined at once (P2, P1 for an error) with its snapshot, the
+// audit record, and for an error the channels and the diagnosis
+// (decision 20).
+func (w *Watch) raiseTrend(ctx context.Context, a *Anomaly, x found, checks []string, scrape time.Duration) {
+	w.count(func(s *dayCounts) { s.trends++ })
+	now := w.o.Now().UTC()
+	if w.o.ObservationCases != nil {
+		key, _, joined, err := w.o.ObservationCases.OpenForObservation(ctx, w.observation(a, x.subj.title, checks, a.Severity))
+		if err != nil {
+			w.o.Logger.Warn("a trend could not open its case", "trend", a.ID, "err", err)
+		} else if key != "" {
+			if err := w.o.Anomalies.SetAnomalyCase(ctx, a.ID, key, joined); err != nil {
+				w.o.Logger.Warn("a trend's case cannot be kept", "trend", a.ID, "err", err)
+			}
+			a.Case, a.CaseJoined = key, joined
+			w.snapshot(ctx, a.Cluster, key, findingCharts(a, &x, casework.EvidenceTrend, scrape, now))
+		}
+	}
+	if w.o.Audit != nil {
+		w.o.Audit.Record(audit.Event{Action: ActionTrendRaise, Who: Who, Cluster: a.Cluster, Target: a.Check, Outcome: audit.OutcomeOK,
+			Detail: fmt.Sprintf("trend %s raised by Lestrade (no AI): %s%s", a.ID, a.Sentence, prefixedText(" Case ", a.Case))})
+	}
+	if a.Severity == "error" {
+		w.tellAndDiagnose(ctx, a, x.subj.title, checks)
 	}
 }
 

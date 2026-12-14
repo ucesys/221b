@@ -69,15 +69,18 @@ func AnomalyKey(kind, cluster, id string) string { return kind + ":" + cluster +
 func TimelinePath(id string) string { return "#/observability/timeline/" + id }
 
 // keep says whether an anomaly belongs in a query's answer, as of its
-// moment: one confirmed then (a trend always is), or with Unconfirmed one
-// that was not; active then, or with Ended one that ended in the Within
+// moment: one confirmed then (a trend once raised), or with Unconfirmed
+// an anomaly that was not; active then, or with Ended one that ended in the Within
 // before.
 func (q AnomalyQuery) keep(a Anomaly) bool {
 	if a.Began.After(q.At) || len(q.Clusters) > 0 && !slices.Contains(q.Clusters, a.Cluster) {
 		return false
 	}
-	confirmed := a.Kind == AlertKindTrend || a.Confirmed && (a.ConfirmedAt == nil || !a.ConfirmedAt.After(q.At))
-	if !confirmed && !q.Unconfirmed {
+	confirmed := a.Confirmed && (a.ConfirmedAt == nil || !a.ConfirmedAt.After(q.At))
+	// A trend found at one slow look only is no trend yet: it is listed
+	// nowhere (decision 20, amended); an anomaly not confirmed is listed
+	// behind Show unconfirmed.
+	if !confirmed && (a.Kind == AlertKindTrend || !q.Unconfirmed) {
 		return false
 	}
 	if a.Ended == nil || a.Ended.After(q.At) {
@@ -404,7 +407,7 @@ func (m *Memory) Abnormal(_ context.Context, cluster string, from, to time.Time)
 		if a.Ended != nil {
 			end = *a.Ended
 		}
-		if a.Cluster != cluster || !(a.Confirmed || a.Kind == AlertKindTrend) || a.Began.After(to) || end.Before(from) {
+		if a.Cluster != cluster || !a.Confirmed || a.Began.After(to) || end.Before(from) {
 			continue
 		}
 		out = append(out, profiles.ObjectSpan{Object: a.Object, Span: stats.Span{From: a.Began, To: later(end, a.Began), Reason: stats.SpanAnomaly, Ref: a.ID}})

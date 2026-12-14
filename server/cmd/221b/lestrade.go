@@ -83,9 +83,9 @@ func (w *wiring) wireLestrade(ctx context.Context) {
 		Profiles:  lw.profiles,
 		Anomalies: lw.store,
 		Metadata:  w.lestradeMetadata,
-		Tests:     lestradeTests(),    // join: A provides this (stats.Tests)
-		Classify:  lestradeClassify(), // join: A provides this (stats.Classify)
-		Cycle:     lestradeCycle(),    // join: A provides this (stats.Cycle)
+		Tests:     lestradeTests(),    // part A's statistics
+		Classify:  lestradeClassify(),
+		Cycle:     lestradeCycle(),
 		Changes:   nil,                // join: D provides this (firetest's past changes, firetest/pastchanges.go)
 		Reach:     w.lestradeReach,    // part R's reach of the store
 	}
@@ -137,12 +137,10 @@ func (w *wiring) profilesAPI() profiles.Reader {
 }
 
 // The statistics (part A): its tests by finding kind, the classification
-// of a profile and the cycle of a series. join: A provides these
-// (stats.Tests, stats.Classify, stats.Cycle); until then no profile test
-// runs and no pass works a profile out.
-func lestradeTests() map[string]stats.TestFunc { return nil }
-func lestradeClassify() stats.ClassifyFunc      { return nil }
-func lestradeCycle() stats.CycleFunc            { return nil }
+// of a profile and the cycle of a series.
+func lestradeTests() map[string]stats.TestFunc { return stats.Tests }
+func lestradeClassify() stats.ClassifyFunc      { return stats.Classify }
+func lestradeCycle() stats.CycleFunc            { return stats.Cycle }
 
 // signatureBacktest is the backtest of every signature: a profile-test
 // signature's replays its test at the steady lane's step (decision 33),

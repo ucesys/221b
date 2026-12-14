@@ -448,8 +448,8 @@ func trendIn(d time.Duration, now time.Time) stats.Finding {
 		Limit: &stats.Limit{Value: limit, Text: "the 8 GiB limit"}, Arrives: &stats.Span{From: now.Add(time.Duration(float64(d) / 1.2)), To: now.Add(time.Duration(float64(d) / 0.8))}}
 }
 
-// A trend arriving in 6 hours is raised, with a case (P2) and its
-// snapshot; one arriving in 3 days is not. Within the hour it becomes an
+// A trend arriving in 6 hours is raised at its second slow look in a row,
+// with a case (P2) and its snapshot; one arriving in 3 days is not. Within the hour it becomes an
 // error: the case is asked again as an error (P1), the channels are told
 // once, and the diagnosis starts (MX-24, decision 20).
 func TestATrendIsRaisedWithinADayAndBecomesAnErrorWithinTheHour(t *testing.T) {
@@ -464,14 +464,27 @@ func TestATrendIsRaisedWithinADayAndBecomesAnErrorWithinTheHour(t *testing.T) {
 		f := trendIn(d, in.Now)
 		return &f
 	})
+	// Its first look records it and raises nothing (decision 20, amended:
+	// two slow looks in a row).
+	m.slowAt(now)
+	if list := m.anomalies(AlertKindTrend); len(list) != 1 || list[0].Confirmed || list[0].Looks != 1 || list[0].Case != "" {
+		t.Fatalf("after one look: %+v", list)
+	}
+	if shown, _ := m.store.Anomalies(context.Background(), AnomalyQuery{At: now, Unconfirmed: true}); len(shown) != 0 {
+		t.Fatalf("a trend of one look is listed: %+v", shown)
+	}
+	if len(m.cases.opened) != 0 || len(m.evidence.taken) != 0 {
+		t.Fatal("a trend of one look opened a case or took a snapshot")
+	}
+	now = now.Add(30 * time.Minute)
 	m.slowAt(now)
 	list := m.anomalies(AlertKindTrend)
 	if len(list) != 1 {
 		t.Fatalf("trends: %+v", list)
 	}
 	tr := list[0]
-	if !sameObject(tr.Object, leakEngine) || tr.Severity != "warning" || !tr.Confirmed || tr.Case != "C-61" || tr.CaseJoined ||
-		!strings.HasPrefix(tr.Sentence, "query-engine: memory floor rising 0.6 GiB an hour; reaches the 8 GiB limit in 5 to 8 hours") {
+	if !sameObject(tr.Object, leakEngine) || tr.Severity != "warning" || !tr.Confirmed || tr.Looks != 2 || tr.Case != "C-61" || tr.CaseJoined ||
+		tr.Sentence != "query-engine: memory floor rising 0.6 GiB an hour." {
 		t.Fatalf("the trend: %+v", tr)
 	}
 	if len(m.cases.opened) != 1 || m.cases.opened[0].Severity != "warning" || m.cases.opened[0].Kind != AlertKindTrend ||
@@ -603,40 +616,47 @@ func TestAfterAChangeTheTestsReadOnlyTheDataSinceIt(t *testing.T) {
 }
 
 // With no AI provider, leak-after-rollout on the fake clock raises its
-// trend through the slow lane: the floors of its workload, pooled across
-// the rollout, are read one a cycle, its limit is the 8 GiB of its pods
-// (MX-21). The stand-in for part A's trend-to-limit fits a line to the
-// floors; at the join stats.Tests is wired in its place.
+// trend through the slow lane, with part A's statistics: the nightly pass
+// gives the workload its cycle (its pods pooled across the rollout), the
+// slow lane reads its floors one a cycle since the rollout and its limit,
+// the 8 GiB of its pods, and trend-to-limit finds the floor rising about
+// 0.6 GiB an hour since the rollout;
+// at its second slow look in a row the trend is raised (MX-21, MX-24).
 func TestTheLeakRaisesItsTrendThroughTheSlowLane(t *testing.T) {
 	m := newM3(t, t0.Add(3*time.Hour), map[string]time.Time{"leak-after-rollout": t0}, func(o *Options) {
 		o.ObservationCases, o.Evidence, o.Verdicts, o.Notifier = nil, nil, nil, nil
-	})
-	m.tests.set(stats.FindingTrendToLimit, func(in stats.Input) *stats.Finding {
-		fl := after(in.Floors, t0.Add(20*time.Minute)) // the rollout's warm-up left out
-		if len(fl) < 6 || in.Limit == nil {
-			return nil
+		o.Tests, o.Classify, o.Cycle = stats.Tests, stats.Classify, stats.Cycle
+		// The rollout at the zero, as part D's past changes read it from
+		// kube-state-metrics (the scenario's generation 4 to 5).
+		o.Changes = func(context.Context, firetest.Querier, string, time.Time, time.Time) ([]profiles.ObjectSpan, error) {
+			return []profiles.ObjectSpan{{Object: leakEngine, Span: stats.Span{From: t0.Add(-30 * time.Second), To: t0, Reason: stats.SpanChange, Ref: "the rollout"}}}, nil
 		}
-		slope := fitSlope(fl)
-		if slope <= 0 {
-			return nil
-		}
-		v := fl[len(fl)-1].V
-		in2 := (in.Limit.Value - v) / slope
-		return &stats.Finding{Detail: fmt.Sprintf("floor rising %.2f GiB an hour", slope/(1<<30)), Value: v,
-			Slope: &stats.Slope{PerHour: slope, Low: slope * 0.9, High: slope * 1.1}, Limit: in.Limit,
-			Arrives: &stats.Span{From: in.Now.Add(time.Duration(in2 / 1.1 * float64(time.Hour))), To: in.Now.Add(time.Duration(in2 / 0.9 * float64(time.Hour)))}}
 	})
+	ctx := context.Background()
+	m.w.RunPass(ctx, Cluster{ID: "c1"})
+	p, ok, err := m.profiles.Profile(ctx, "c1", "workload.memory-floor", "container_memory_working_set_bytes", leakEngine)
+	if err != nil || !ok {
+		t.Fatalf("the workload's profile: %v %v", ok, err)
+	}
+	if p.Kind != stats.ProfileTooLittleHistory || p.Cycle < 15*time.Minute || p.Cycle > 25*time.Minute || p.Limit == nil || p.Limit.Value != 8*(1<<30) {
+		t.Fatalf("the workload's profile: kind %s, cycle %s, limit %+v", p.Kind, p.Cycle, p.Limit)
+	}
 	m.slowAt(t0.Add(3 * time.Hour))
+	m.slowAt(t0.Add(3*time.Hour + 30*time.Minute))
 	list := m.anomalies(AlertKindTrend)
-	if len(list) != 1 || !sameObject(list[0].Object, leakEngine) || list[0].Finding.Limit == nil || list[0].Finding.Limit.Value != 8*(1<<30) {
+	if len(list) != 1 || !list[0].Confirmed || !sameObject(list[0].Object, leakEngine) || list[0].Finding.Limit == nil || list[0].Finding.Limit.Value != 8*(1<<30) {
 		t.Fatalf("trends: %+v", list)
 	}
-	if s := list[0].Finding.Slope.PerHour / (1 << 30); s < 0.4 || s > 0.8 {
+	tr := list[0]
+	if s := tr.Finding.Slope.PerHour / (1 << 30); s < 0.5 || s > 0.7 {
 		t.Fatalf("the slope: %.2f GiB an hour", s)
 	}
-	in := m.tests.inputs("workload.memory-floor")
-	if len(in) == 0 || len(in[0].Floors) < 6 {
-		t.Fatalf("the floors given: %+v", in)
+	if tr.Severity != "warning" || tr.Finding.Arrives == nil || tr.Finding.Basis == "" {
+		t.Fatalf("the trend: %+v; basis %q", tr, tr.Finding.Basis)
+	}
+	t.Logf("%s (%s)", tr.Sentence, tr.Finding.Basis)
+	if len(m.diagnoses()) != 0 {
+		t.Fatal("a warning-level trend started a diagnosis")
 	}
 }
 
@@ -853,5 +873,101 @@ func TestTheKindOffersTheLanes(t *testing.T) {
 		if !strings.Contains(k.Does, w) {
 			t.Errorf("Does says nothing of %q: %s", w, k.Does)
 		}
+	}
+}
+
+// A trend found at one slow look and not at the next is never raised: no
+// case, no listing, no channel; it ends with nothing said (decision 20, as
+// the lead amended it). Found again after a gap, it starts its looks anew.
+func TestATrendFoundOnceIsNeverRaised(t *testing.T) {
+	m := newM3(t, t0.Add(time.Hour), map[string]time.Time{"leak-after-rollout": t0}, nil)
+	found := true
+	m.tests.set(stats.FindingTrendToLimit, func(in stats.Input) *stats.Finding {
+		if !found || in.Object.Name != "query-engine" {
+			return nil
+		}
+		f := trendIn(30*time.Minute, in.Now) // an error, were it raised
+		return &f
+	})
+	at := t0.Add(time.Hour)
+	m.slowAt(at)
+	found = false
+	m.slowAt(at.Add(30 * time.Minute))
+	m.slowAt(at.Add(time.Hour))
+	list := m.anomalies(AlertKindTrend)
+	if len(list) != 1 || list[0].Confirmed || list[0].Ended == nil || list[0].EndedReason != AnomalyReturned {
+		t.Fatalf("the trend of one look: %+v", list)
+	}
+	if len(m.cases.opened) != 0 || len(m.notifier.messages()) != 0 || len(m.diagnoses()) != 0 || len(m.evidence.taken) != 0 {
+		t.Fatal("a trend of one look started something")
+	}
+	if shown, _ := m.store.Anomalies(context.Background(), AnomalyQuery{At: at.Add(time.Hour), Ended: true, Unconfirmed: true}); len(shown) != 0 {
+		t.Fatalf("listed: %+v", shown)
+	}
+	// Found at two looks in a row, it is raised; as an error, told and
+	// diagnosed at once.
+	found = true
+	m.slowAt(at.Add(2 * time.Hour))
+	m.slowAt(at.Add(2*time.Hour + 30*time.Minute))
+	var raised *Anomaly
+	for _, a := range m.anomalies(AlertKindTrend) {
+		if a.Confirmed {
+			raised = &a
+		}
+	}
+	if raised == nil || raised.Severity != "error" || len(m.notifier.messages()) != 1 || len(m.diagnoses()) != 1 || len(m.cases.opened) != 1 {
+		t.Fatalf("raised at two looks: %+v", raised)
+	}
+}
+
+// A rising floor is confirmed by no sign before two slow looks' span: a
+// pod alert at its first look does not confirm it (decision 20, amended).
+func TestARisingFloorWaitsForTwoSlowLooks(t *testing.T) {
+	m := newM3(t, t0.Add(time.Hour), map[string]time.Time{"leak-after-rollout": t0}, nil)
+	m.history.alerts = []alerthistory.Alert{{ID: "a1", Cluster: "c1", Kind: "pod", ObjectKind: "Pod", Namespace: "analytics", Name: "query-engine-7c8b5-m9q4z",
+		Severity: "failed", Began: t0.Add(50 * time.Minute), Seen: t0.Add(3 * time.Hour)}}
+	m.tests.set(stats.FindingRisingFloor, on("query-engine", "workload.memory-floor", stats.Finding{Detail: "memory floor rising"}))
+	at := t0.Add(time.Hour)
+	for i := 0; i < 6; i++ {
+		m.steadyAt(at.Add(time.Duration(i) * 5 * time.Minute))
+		if a := m.anomalies(AlertKindAnomaly); len(a) != 1 || a[0].Confirmed {
+			t.Fatalf("look %d: %+v", i+1, a)
+		}
+	}
+	m.steadyAt(at.Add(30 * time.Minute))
+	if a := m.anomalies(AlertKindAnomaly); len(a) != 1 || !a[0].Confirmed || len(m.diagnoses()) != 1 {
+		t.Fatalf("after two slow looks' span: %+v", a)
+	}
+}
+
+// A trend's sentence is the statistics' detail where they give one, else
+// the arrival as a range from now.
+func TestATrendsWords(t *testing.T) {
+	now := t0
+	f := trendIn(6*time.Hour, now)
+	f.Object = leakEngine
+	if s := trendSentence(f, "Memory floor", 6*time.Hour, now); s != "query-engine: memory floor rising 0.6 GiB an hour." {
+		t.Fatalf("with a detail: %s", s)
+	}
+	f.Detail = ""
+	if s := trendSentence(f, "Memory floor", 6*time.Hour, now); s != "query-engine: memory floor on course to the 8 GiB limit; reaches it in 5 to 8 hours." {
+		t.Fatalf("without: %s", s)
+	}
+	f.Arrives = &stats.Span{From: now.Add(5 * time.Minute), To: now.Add(55 * time.Minute)}
+	if w := arrivalWords(f, 20*time.Minute, now); w != "within the hour" {
+		t.Fatalf("within the hour: %s", w)
+	}
+	f.Arrives = &stats.Span{From: now.Add(70 * time.Minute), To: now.Add(100 * time.Minute)}
+	if w := arrivalWords(f, 80*time.Minute, now); w != "in 70 to 100 minutes" {
+		t.Fatalf("minutes: %s", w)
+	}
+	// One whose slope's range reaches 0 never arrives; one past its limit has.
+	f.Slope.Low = -1
+	if _, ok, _ := arrival(f); ok {
+		t.Fatal("an unbounded trend arrives")
+	}
+	f.Value = f.Limit.Value
+	if _, _, arrived := arrival(f); !arrived {
+		t.Fatal("a trend at its limit has not arrived")
 	}
 }
