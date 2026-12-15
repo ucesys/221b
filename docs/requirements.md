@@ -1593,17 +1593,17 @@ It is built in four steps, each useful without the next:
   - [x] MX-22 an early warning raised in time, that stays, and is told
   - [x] MX-23 one fault, one warning
   - [x] MX-25 Observability › Anomalies, filtered by access, and exceptions
-- [ ] **M3. Explain**: the statistics and profiles, the leak and the ceiling, the Timeline, the case's snapshot
+- [x] **M3. Explain**: the statistics and profiles, the leak and the ceiling, the Timeline, the case's snapshot
   Each of M3's requirements is ticked here when its *Done when* passes on M3's full checks:
-  - [ ] MX-10 the statistics package: findings with their object, onset and basis, never a sample
-  - [ ] MX-11 a profile for each watched metric, renewed nightly without the abnormal spans, which chooses its test
-  - [ ] MX-12 a rate above its history, a departure from the same hour, a shifted level, a rising floor, a flat top, a trend with its time to the limit (the rest)
-  - [ ] MX-15 `describe_metric`, `find_changes`, `compare_peers`, `correlate_metrics`, `backtest_signature` and `incident_timeline` (the rest)
-  - [ ] MX-16 the incident timeline, as a tool and as the Timeline tab
-  - [ ] MX-24 an anomaly unconfirmed until it lasts or a second sign; joining an open case; a trend raised within a day
-  - [ ] MX-26 a constant metric's first break judged once for each metric name, within a day's cap
-  - [ ] MX-27 the cluster's own firing alerts under Alerts
-  - [ ] MX-28 a case's snapshot of the series that explain it
+  - [x] MX-10 the statistics package: findings with their object, onset and basis, never a sample
+  - [x] MX-11 a profile for each watched metric, renewed nightly without the abnormal spans, which chooses its test
+  - [x] MX-12 a rate above its history, a departure from the same hour, a shifted level, a rising floor, a flat top, a trend with its time to the limit (the rest)
+  - [x] MX-15 `describe_metric`, `find_changes`, `compare_peers`, `correlate_metrics`, `backtest_signature` and `incident_timeline` (the rest; the evaluation's new questions graded against the Claude API, December 15, 2026)
+  - [x] MX-16 the incident timeline, as a tool and as the Timeline tab
+  - [x] MX-24 an anomaly unconfirmed until it lasts or a second sign; joining an open case; a trend raised within a day
+  - [x] MX-26 a constant metric's first break judged once for each metric name, within a day's cap
+  - [x] MX-27 the cluster's own firing alerts under Alerts
+  - [x] MX-28 a case's snapshot of the series that explain it
 - [ ] **M4. Learn**: signatures suggested from closed cases, similar cases, the Capacity review
 
 This phase changes one line of the Scope above, changed with M1: the console keeps a history of its alerts (and, from M3, a small snapshot of a case's evidence), and still no metrics or logs; it reads metrics from each cluster's own Prometheus.
