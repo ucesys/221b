@@ -131,6 +131,10 @@ type laneLook struct {
 	owners  *profiles.Owners
 	changes []profiles.ObjectSpan
 	read    bool
+	// spaces are the cluster's namespaces, read once when a subject is
+	// asked a namespace at a time.
+	spaces     []string
+	spacesRead bool
 }
 
 // newLaneLook starts a lane's look at a cluster.
@@ -180,15 +184,62 @@ func (l *laneLook) window(s *subject) time.Duration {
 
 // rangeOf asks a query over a window ending now, at a step.
 func (l *laneLook) rangeOf(ctx context.Context, query string, window, step time.Duration) ([]metrics.Series, error) {
-	end := l.now.Truncate(step)
-	res, err := l.q.QueryRange(ctx, query, metrics.Range{Start: end.Add(-window), End: end, Step: step})
+	series, cut, err := l.rangeCut(ctx, query, window, step)
 	if err != nil {
 		return nil, err
 	}
-	if len(res.Cut) > 0 {
-		l.w.o.Logger.Warn("a lane's answer was cut: the objects beyond it are not evaluated", "cluster", l.c.ID, "cut", strings.Join(res.Cut, "; "))
+	if len(cut) > 0 {
+		l.w.o.Logger.Warn("a lane's answer was cut: the objects beyond it are not evaluated", "cluster", l.c.ID, "cut", strings.Join(cut, "; "))
 	}
-	return res.Series, nil
+	return series, nil
+}
+
+// rangeCut asks a query over a window ending now, at a step, and says
+// how the store's caps cut the answer (nothing when they did not).
+func (l *laneLook) rangeCut(ctx context.Context, query string, window, step time.Duration) ([]metrics.Series, []string, error) {
+	end := l.now.Truncate(step)
+	res, err := l.q.QueryRange(ctx, query, metrics.Range{Start: end.Add(-window), End: end, Step: step})
+	if err != nil {
+		return nil, nil, err
+	}
+	return res.Series, res.Cut, nil
+}
+
+// namespaces are the cluster's, sorted: those the store has pods in over
+// the look's window, read once a look (as the nightly pass reads them).
+func (l *laneLook) namespaces(ctx context.Context) ([]string, error) {
+	if l.spacesRead {
+		return l.spaces, nil
+	}
+	res, err := l.q.Query(ctx, fmt.Sprintf(`count by (namespace) (last_over_time(kube_pod_info[%ds]))`, int(maxWindow.Seconds())), l.now)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, sr := range res.Series {
+		if ns := sr.Labels["namespace"]; ns != "" {
+			out = append(out, ns)
+		}
+	}
+	slices.Sort(out)
+	l.spaces, l.spacesRead = slices.Compact(out), true
+	return l.spaces, nil
+}
+
+// byNamespace says a subject can be asked a namespace at a time: a
+// catalogue item whose query names the namespace.
+func byNamespace(s *subject) bool {
+	return s.item != nil && strings.Contains(s.item.Query, "namespace=$namespace")
+}
+
+// in is a catalogue item's subject in one namespace.
+func (s *subject) in(namespace string) *subject {
+	c := *s
+	c.query = profiles.Fill(s.item.Query, namespace)
+	if s.item.LimitQuery != "" {
+		c.limitQuery = profiles.Fill(s.item.LimitQuery, namespace)
+	}
+	return &c
 }
 
 // objectSeries are an object's series.
@@ -252,33 +303,75 @@ func (l *laneLook) group(ctx context.Context, by string, list []metrics.Series) 
 // evaluate runs a subject's tests of the look's lane on each of its
 // objects, and returns what fired: the first of an object's tests that
 // fired, in the subject's order (one open anomaly a check and object).
+//
+// A catalogue item is asked over every namespace at once. When the store's
+// caps cut that answer, the objects beyond the cut would never be
+// evaluated: the item is asked again a namespace at a time, as the nightly
+// pass asks it, and on that cluster it is asked so from then on.
 func (l *laneLook) evaluate(ctx context.Context, s *subject) ([]found, error) {
-	w := l.w
-	tests := laneTests(l.lane, s.tests)
-	if len(tests) == 0 {
+	if len(laneTests(l.lane, s.tests)) == 0 {
 		return nil, nil
 	}
-	window := l.window(s)
-	series, err := l.rangeOf(ctx, s.query, window, laneStep)
+	split := byNamespace(s) && l.w.splits(l.c.ID, s.item.Key)
+	if !split {
+		out, cut, err := l.evaluateIn(ctx, s, byNamespace(s))
+		if err != nil || !cut {
+			return out, err
+		}
+		l.w.split(l.c.ID, s.item.Key)
+		l.w.o.Logger.Info("a lane's answer over the cluster was cut: the item is asked a namespace at a time", "cluster", l.c.ID, "item", s.item.Key)
+	}
+	spaces, err := l.namespaces(ctx)
 	if err != nil {
 		return nil, err
+	}
+	var out []found
+	for _, ns := range spaces {
+		if ctx.Err() != nil {
+			return out, ctx.Err()
+		}
+		f, _, err := l.evaluateIn(ctx, s.in(ns), false)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, f...)
+	}
+	return out, nil
+}
+
+// evaluateIn runs a subject's tests on the objects of its query. When
+// whole is set and the store's caps cut the answer, it evaluates nothing
+// and says so (cut), for the caller to ask a namespace at a time;
+// otherwise it evaluates what the answer holds and logs the cut.
+func (l *laneLook) evaluateIn(ctx context.Context, s *subject, whole bool) (out []found, cut bool, err error) {
+	w := l.w
+	tests := laneTests(l.lane, s.tests)
+	window := l.window(s)
+	series, cuts, err := l.rangeCut(ctx, s.query, window, laneStep)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(cuts) > 0 {
+		if whole {
+			return nil, true, nil
+		}
+		w.o.Logger.Warn("a lane's answer was cut: the objects beyond it are not evaluated", "cluster", l.c.ID, "cut", strings.Join(cuts, "; "))
 	}
 	groups, order, err := l.group(ctx, s.by, series)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	limits, err := l.limits(ctx, s)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	needFloors := slices.Contains(tests, stats.FindingRisingFloor) || slices.Contains(tests, stats.FindingTrendToLimit) || slices.Contains(tests, stats.FindingNotComingBack)
 	floors := map[string]*objectSeries{}
 	if needFloors {
 		if floors, err = l.floors(ctx, s, groups, window); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
-	var out []found
 	for _, k := range order {
 		g := groups[k]
 		if s.appliesKind != "" && !strings.EqualFold(s.appliesKind, g.obj.Kind) {
@@ -375,7 +468,7 @@ func (l *laneLook) evaluate(ctx context.Context, s *subject) ([]found, error) {
 			break
 		}
 	}
-	return out, nil
+	return out, false, nil
 }
 
 // after are the points at or after a moment.

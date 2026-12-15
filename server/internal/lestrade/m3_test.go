@@ -36,7 +36,15 @@ import (
 // zeros, read as the console itself.
 func simQuerier(t *testing.T, clock *simClock, scenarios map[string]time.Time) firetest.Querier {
 	t.Helper()
-	p, err := promsim.New(promsim.Options{Now: clock.now})
+	_, q := simStore(t, clock.now, scenarios)
+	return q
+}
+
+// simStore is the simulated store with its scenarios started, and the
+// querier on it.
+func simStore(t *testing.T, now func() time.Time, scenarios map[string]time.Time) (*promsim.Prometheus, firetest.Querier) {
+	t.Helper()
+	p, err := promsim.New(promsim.Options{Now: now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +63,7 @@ func simQuerier(t *testing.T, clock *simClock, scenarios map[string]time.Time) f
 	if err != nil {
 		t.Fatal(err)
 	}
-	return firetest.Bind(metrics.NewClient(tr, metrics.Limits{}, nil, nil, clock.now), sc)
+	return p, firetest.Bind(metrics.NewClient(tr, metrics.Limits{}, nil, nil, now), sc)
 }
 
 // fakeTests are part A's tests: each fires for the objects and checks a
@@ -661,6 +669,46 @@ func TestTheLeakRaisesItsTrendThroughTheSlowLane(t *testing.T) {
 	t.Logf("%s (%s)", tr.Sentence, tr.Finding.Basis)
 	if len(m.diagnoses()) != 0 {
 		t.Fatal("a warning-level trend started a diagnosis")
+	}
+}
+
+// A cluster has more containers than one answer of the store may hold:
+// asked over every namespace at once, the answer is cut before the leak's
+// workload (1,200 other containers sort first). The lane then asks a
+// namespace at a time, as the nightly pass does, and the leak is still
+// raised at its second slow look. Seen in the browser run of the M3 join,
+// where leak-day's executors were beyond the cut and never evaluated.
+func TestTheLeakBeyondACutAnswerIsStillRaised(t *testing.T) {
+	var asked int
+	m := newM3(t, t0.Add(3*time.Hour), nil, func(o *Options) {
+		o.ObservationCases, o.Evidence, o.Verdicts, o.Notifier = nil, nil, nil, nil
+		o.Tests, o.Classify, o.Cycle = stats.Tests, stats.Classify, stats.Cycle
+		o.Changes = func(context.Context, firetest.Querier, string, time.Time, time.Time) ([]profiles.ObjectSpan, error) {
+			return []profiles.ObjectSpan{{Object: leakEngine, Span: stats.Span{From: t0.Add(-30 * time.Second), To: t0, Reason: stats.SpanChange, Ref: "the rollout"}}}, nil
+		}
+		p, q := simStore(t, o.Now, map[string]time.Time{"leak-after-rollout": t0})
+		crowd := make([]promsim.Generated, 1200)
+		for i := range crowd {
+			crowd[i] = promsim.Generated{Labels: map[string]string{"__name__": "container_memory_working_set_bytes", "namespace": "accounts",
+				"pod": fmt.Sprintf("api-%04d", i), "container": "api", "job": "kubelet"}, From: t0.Add(-30 * time.Hour), Step: 30 * time.Second,
+				Value: func(time.Time) (float64, bool) { return 1 << 28, true }}
+		}
+		p.AddGenerated("crowd", crowd, nil)
+		o.Querier = func(context.Context, string) (firetest.Querier, time.Duration, error) {
+			asked++
+			return q, 30 * time.Second, nil
+		}
+	})
+	ctx := context.Background()
+	m.w.RunPass(ctx, Cluster{ID: "c1"})
+	m.slowAt(t0.Add(3 * time.Hour))
+	m.slowAt(t0.Add(3*time.Hour + 30*time.Minute))
+	list := m.anomalies(AlertKindTrend)
+	if len(list) != 1 || !sameObject(list[0].Object, leakEngine) {
+		t.Fatalf("trends beyond the cut: %+v", list)
+	}
+	if asked == 0 {
+		t.Fatal("the store was never asked")
 	}
 }
 

@@ -176,6 +176,28 @@ type Watch struct {
 	laneQuiet db.Quiet
 	// passer is the nightly pass, built from the options.
 	passer *profiles.Passer
+
+	// split are the catalogue items a lane asks a namespace at a time on
+	// a cluster ("cluster/item"), since their answer over it was cut.
+	splitMu sync.Mutex
+	splitOn map[string]bool
+}
+
+// splits says a lane asks an item a namespace at a time on a cluster.
+func (w *Watch) splits(cluster, item string) bool {
+	w.splitMu.Lock()
+	defer w.splitMu.Unlock()
+	return w.splitOn[cluster+"/"+item]
+}
+
+// split has the lanes ask an item a namespace at a time on a cluster.
+func (w *Watch) split(cluster, item string) {
+	w.splitMu.Lock()
+	defer w.splitMu.Unlock()
+	if w.splitOn == nil {
+		w.splitOn = map[string]bool{}
+	}
+	w.splitOn[cluster+"/"+item] = true
 }
 
 // dayCounts are what the day's record says.
