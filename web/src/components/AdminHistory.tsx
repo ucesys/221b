@@ -14,7 +14,7 @@ import { SaveBar } from './SaveBar'
 /** The option History sets. */
 export const DAYS_OPTION = 'observability.history_days'
 
-const KIND_LABEL: Record<string, string> = { pod: 'Pod', node: 'Node', pvc: 'Volume claim', 'early-warning': 'Early warning' }
+const KIND_LABEL: Record<string, string> = { pod: 'Pod', node: 'Node', pvc: 'Volume claim', 'early-warning': 'Early warning', anomaly: 'Anomaly', trend: 'Trend' }
 
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
 const moment = (iso: string) => new Date(iso).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })

@@ -326,6 +326,8 @@ describe('History', () => {
         { kind: 'node', rows: 1402 },
         { kind: 'pvc', rows: 856 },
         { kind: 'early-warning', rows: 12 },
+        { kind: 'anomaly', rows: 36 },
+        { kind: 'trend', rows: 2 },
       ],
       clusters: [],
       oldest: '2026-09-05T14:10:00Z',
@@ -355,7 +357,7 @@ describe('History', () => {
     expect(within(rows[1]!).getByTestId('history-asof').textContent).toContain('connected that day')
     expect(within(rows[1]!).getByTestId('history-store').textContent).toBe('Not tested yet')
     expect(within(rows[2]!).getByTestId('history-store').textContent).toBe('No metrics source')
-    expect(screen.getAllByTestId('history-kind').map((k) => k.textContent)).toEqual(['Pod11,950', 'Node1,402', 'Volume claim856', 'Early warning12'])
+    expect(screen.getAllByTestId('history-kind').map((k) => k.textContent)).toEqual(['Pod11,950', 'Node1,402', 'Volume claim856', 'Early warning12', 'Anomaly36', 'Trend2'])
     expect(screen.getByTestId('history-lowering').getAttribute('data-tone')).toBeNull()
     // When the daily sweep last ran, and what it deleted.
     expect(screen.getByTestId('history-swept').textContent).toBe(

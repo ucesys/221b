@@ -308,8 +308,11 @@ for (const width of WIDTHS) {
       })
       await setDock(page, false)
       for (const tab of ['nodes', 'fleets', 'namespaces', 'pods', 'storage', 'helm', 'services', 'networks', 'access', 'policies']) {
-        await page.goto('about:blank')
+        // A fresh load of each tab: the hash, then a reload. (A hop through
+        // about:blank was lost by Firefox now and then: the blank page was
+        // there, its load never reported, and the goto waited out the test.)
         await page.goto(`/#/${tab}`)
+        await page.reload()
         await expect(page.getByText('Nothing can be shown to you yet')).toBeVisible()
         await expect(
           page
@@ -331,8 +334,8 @@ for (const width of WIDTHS) {
         body.alerts = []
         await route.fulfill({ response: res, json: body })
       })
-      await page.goto('about:blank')
       await page.goto('/#/observability/alerts')
+      await page.reload()
       await expect(page.locator('.rk-main').getByText('It is not known yet which alerts you may see.')).toBeVisible()
       await expect(page.getByTestId('alert-unread')).toContainText('Kubernetes could not be asked what you may see: it is away.')
       expect(await page.locator('.rk-main').innerText(), 'alerts').not.toMatch(/No (\w+ )?(problems|alerts?)\b|Nothing (to|matches)|None\.|All 0|Pods 0|Nodes 0|Volumes 0/)

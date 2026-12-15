@@ -172,16 +172,23 @@ test("a person who may not list the warning's namespace does not see it (MX-25)"
   // The dev account lists web and analytics in the other specs: here it
   // is kept out of the scenario's namespace, and given back its own after.
   await cluster.onlyDev(['web'])
-  expect(
-    (await rowsOf(request)).some((r) => r.check === CHECK),
-    'the SuperAdmin sees the warning',
-  ).toBe(true)
+  const warning = (await rowsOf(request)).find((r) => r.check === CHECK)
+  expect(warning, 'the SuperAdmin sees the warning').toBeTruthy()
   const page = await signInAs(browser, E2E_DEV)
   try {
+    // What Lestrade raised in web (the slow lane looks every 30 s in this
+    // run) stays theirs; nothing of analytics is listed.
     expect((await rowsOf(page.context().request)).some((r) => r.check === CHECK)).toBe(false)
+    // Everything the page may list for them, as the page asks.
+    const all = await page.context().request.get('/api/v1/observability/anomalies?cluster=local&all=1&duringChange=1&unconfirmed=1')
+    expect(all.status(), await all.text()).toBe(200)
+    const mine = ((await all.json()) as { anomalies: { check: string; objects: { namespace?: string; name: string }[] }[] }).anomalies
+    expect(mine.some((r) => r.check === CHECK)).toBe(false)
+    for (const r of mine) for (const o of r.objects) expect(o.namespace ?? '', `${r.check} on ${o.name}`).toBe('web')
     await page.goto('/#/observability/anomalies?show=all')
     await expect(page.getByTestId('observability-anomalies')).not.toHaveAttribute('data-unread', '')
-    await expect(page.getByTestId('anomaly-row')).toHaveCount(0)
+    await expect(page.locator(`[data-testid="anomaly-row"][data-id="${warning!.earlyWarningId}"]`)).toHaveCount(0)
+    for (const o of await page.getByTestId('anomaly-object').allTextContents()) expect(o).toMatch(/^web \/ /)
   } finally {
     await page.context().close()
     await cluster.limitDev()

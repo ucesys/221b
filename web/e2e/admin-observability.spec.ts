@@ -106,7 +106,11 @@ test('History sets the days of the history with its Save bar, and says how far b
   const was = await days.inputValue()
   await expect(page.getByTestId('history-days-hint')).toContainText('90 as built in, from 1 to 3,650.')
   await expect(page.locator('[data-testid=history-cluster][data-cluster=local] [data-testid=history-asof]')).not.toHaveText('—')
-  await expect(page.getByTestId('history-kind')).toHaveCount(3)
+  // The alerts of the three kinds, and what the watch has raised by now
+  // (anomalies and trends, once a lane has looked), each in words.
+  const kinds = page.getByTestId('history-kind')
+  await expect.poll(async () => kinds.evaluateAll((els) => els.map((e) => e.getAttribute('data-kind')))).toEqual(expect.arrayContaining(['pod', 'node', 'pvc']))
+  for (const k of await kinds.locator('td:first-child').allTextContents()) expect(k).toMatch(/^(Pod|Node|Volume claim|Early warning|Anomaly|Trend)$/)
   const next = was === '91' ? '92' : '91'
   await days.fill(next)
   await page.getByTestId('history-save').click()
