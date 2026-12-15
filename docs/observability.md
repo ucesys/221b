@@ -619,7 +619,7 @@ Most clusters with Prometheus already have alerting rules, written by people who
 
 ### The tools
 
-Named in the style of the existing ones. Every tool takes a time window, which defaults to "until now"; that one parameter is what makes past events work. Every result is scoped to whoever is asking and scrubbed, as above. The tools return summaries and a short shape, never raw samples: as built in M1, `query_metrics` sums up at most 20 series, each by its first, last, lowest and highest values with when, its mean, and its shape in at most 24 values evenly spread over the window. A chart in Sherlock's answer is not built yet.
+Named in the style of the existing ones. Every tool takes a time window, which defaults to "until now"; that one parameter is what makes past events work. Every result is scoped to whoever is asking and scrubbed, as above. The tools return summaries and a short shape, never raw samples: as built in M1, `query_metrics` sums up at most 20 series, each by its first, last, lowest and highest values with when, its mean, and its shape in at most 24 values evenly spread over the window. The charts under Sherlock's answers were built in M1; their drawing, with the chart's states, is [SherlockChart](design/observability/SherlockChart.html), made in M3.
 
 | Tool | Answers | Given to |
 | --- | --- | --- |
