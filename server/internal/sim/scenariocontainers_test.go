@@ -56,3 +56,42 @@ func TestAScenariosPodsAreAsItsSeriesSay(t *testing.T) {
 		}
 	}
 }
+
+// A scenario's pods are placed on the cluster's Ready workers only, as a
+// scheduler places them: on a node the simulator plants as down, a pod's
+// series kept arriving from a node that reports nothing (the M3 grading
+// of MX-15, with the evaluation's planted problems).
+func TestAScenariosPodsRunOnReadyWorkers(t *testing.T) {
+	now := time.Date(2026, 11, 30, 18, 0, 0, 0, time.UTC)
+	p, err := promsim.New(promsim.Options{Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The evaluation's scenarios and cluster (hack/sherlock-eval.sh).
+	for _, sc := range []string{"fabric-drop", "switch-failure", "leak-day"} {
+		if err := p.Start(sc, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, _ := newServer(t, Options{Nodes: 10, Pods: 200, Problems: true, Planted: true, Prometheus: p, Now: func() time.Time { return now }})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	down := 0
+	for _, n := range s.nodes {
+		if !isReady(n) {
+			down++
+		}
+	}
+	if down == 0 {
+		t.Fatal("no node is planted down: the test proves nothing")
+	}
+	for i := 0; i < 6; i++ {
+		pod := s.pods["analytics/engine-executor-"+string(rune('0'+i))]
+		if pod == nil {
+			t.Fatalf("no engine-executor-%d", i)
+		}
+		if !isReady(s.nodes[pod.Spec.NodeName]) {
+			t.Errorf("engine-executor-%d runs on %s, which is not Ready", i, pod.Spec.NodeName)
+		}
+	}
+}

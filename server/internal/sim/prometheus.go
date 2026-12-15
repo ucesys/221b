@@ -793,9 +793,12 @@ func (s *Sim) scenarioPods(p *promsim.Prometheus, now time.Time) {
 		defer s.mu.Unlock()
 		s.releaseSecretsLocked(p, name, s.opts.Now())
 	})
+	// The Ready workers, as a scheduler places pods: on a node planted
+	// down, a pod's series would keep arriving from a node that reports
+	// nothing.
 	var workers []string
 	for _, name := range s.sortedNodeNames() {
-		if _, cp := s.nodes[name].Labels["node-role.kubernetes.io/control-plane"]; !cp {
+		if _, cp := s.nodes[name].Labels["node-role.kubernetes.io/control-plane"]; !cp && isReady(s.nodes[name]) {
 			workers = append(workers, name)
 		}
 	}
