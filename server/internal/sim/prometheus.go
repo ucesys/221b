@@ -827,6 +827,7 @@ func (s *Sim) scenarioPods(p *promsim.Prometheus, now time.Time) {
 				next++
 			}
 			pod := s.newPod(ns, podName, node, 250, 512, now)
+			scenarioContainers(p, pod, now)
 			app := firstOf(m["created_by_name"], podName)
 			pod.Labels = map[string]string{"app.kubernetes.io/name": app, "statefulset.kubernetes.io/pod-name": podName}
 			if m["uid"] != "" {
@@ -854,7 +855,7 @@ func (s *Sim) scenarioPods(p *promsim.Prometheus, now time.Time) {
 			n := int32(len(pods))
 			sts = &appsv1.StatefulSet{TypeMeta: typeMeta("StatefulSet"), ObjectMeta: objectMeta(ns, name, created, map[string]string{"app.kubernetes.io/name": name})}
 			sts.Spec = appsv1.StatefulSetSpec{Replicas: &n, ServiceName: name, Selector: &metav1.LabelSelector{MatchLabels: selector},
-				Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: selector}}}
+				Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: selector}, Spec: corev1.PodSpec{Containers: templateContainers(pods[0])}}}
 			sts.Status = appsv1.StatefulSetStatus{Replicas: n, ReadyReplicas: n, CurrentReplicas: n, UpdatedReplicas: n, AvailableReplicas: n, ObservedGeneration: 1}
 			sts.Generation = 1
 			s.addLocked(sts)
@@ -943,4 +944,14 @@ func (s *Sim) releaseSecretsLocked(p *promsim.Prometheus, scenario string, now t
 		}
 		s.storeLocked(sec, event)
 	}
+}
+
+// templateContainers are a pod's containers as its controller's template
+// names them: name, image and resources.
+func templateContainers(p *corev1.Pod) []corev1.Container {
+	out := make([]corev1.Container, 0, len(p.Spec.Containers))
+	for _, c := range p.Spec.Containers {
+		out = append(out, corev1.Container{Name: c.Name, Image: c.Image, Resources: *c.Resources.DeepCopy()})
+	}
+	return out
 }

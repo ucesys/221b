@@ -48,7 +48,7 @@ func (s *Sim) podMetrics(w http.ResponseWriter, r *http.Request) {
 		items = append(items, item{
 			Metadata:  map[string]string{"name": p.Name, "namespace": p.Namespace},
 			Timestamp: now, Window: "20.035s",
-			Containers: []container{{Name: "main", Usage: map[string]string{
+			Containers: []container{{Name: p.Spec.Containers[0].Name, Usage: map[string]string{
 				"cpu":    resource.NewMilliQuantity(u[0], resource.DecimalSI).String(),
 				"memory": resource.NewQuantity(u[1], resource.BinarySI).String(),
 			}}},
