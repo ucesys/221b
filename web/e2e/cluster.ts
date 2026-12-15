@@ -400,6 +400,8 @@ export const cluster = {
     }
     return [
       { name: 'analytics-cache', namespace: 'analytics', revision: 1, status: 'deployed', chart: 'redis-19.6.4', app_version: '7.4.0' },
+      // leak-day's release lines (promsim/scenarios/leak-day.txt): Helm keeps revisions 40 and 41 only.
+      { name: 'engine', namespace: 'analytics', revision: 41, status: 'deployed', chart: 'engine-4.1.0', app_version: '4.1.0' },
       { name: 'metrics-server', namespace: 'kube-system', revision: 1, status: 'deployed', chart: 'metrics-server-3.12.2', app_version: '0.7.2' },
       { name: 'node-agent', namespace: 'kube-system', revision: 2, status: 'deployed', chart: 'node-agent-0.9.2', app_version: '0.9.2' },
       { name: 'shop', namespace: 'web', revision: 3, status: 'deployed', chart: 'shop-frontend-3.2.1', app_version: '3.2.1' },
@@ -418,6 +420,12 @@ export const cluster = {
         { revision: 1, status: 'superseded', chart: 'shop-frontend-3.1.9' },
         { revision: 2, status: 'failed', chart: 'shop-frontend-3.2.0' },
         { revision: 3, status: 'deployed', chart: 'shop-frontend-3.2.1' },
+      ]
+    }
+    if (name === 'engine') {
+      return [
+        { revision: 40, status: 'superseded', chart: 'engine-4.0.3' },
+        { revision: 41, status: 'deployed', chart: 'engine-4.1.0' },
       ]
     }
     const r = (await this.helmList()).find((x) => x.name === name && x.namespace === namespace)!

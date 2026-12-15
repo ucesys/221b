@@ -91,28 +91,31 @@ test('a release opens beside the table: overview, history with a diff of two rev
 
   await panel.locator('[data-subtab="history"]').click()
   await expect(panel.locator('[data-revision]')).toHaveCount(multi.revisions)
+  // The revisions Helm still keeps, newest first: a release's history need not start at 1.
+  const hist = ((await (await request.get(`/api/v1/helm/${multi.namespace}/${multi.name}`)).json()) as { history: { revision: number }[] }).history.map((h) => h.revision)
+  const [newest, before] = [hist[0]!, hist[1]!]
   if (multi.revisions > 1) {
     // A revision's wrench: Diff… opens the diff against the revision before it, in a dialog large enough to read.
-    await panel.getByTestId(`revision-tools-${multi.revisions}`).click()
+    await panel.getByTestId(`revision-tools-${newest}`).click()
     await page.getByTestId('revision-tool-diff').click()
     const dlg = page.getByTestId('diff-dialog')
-    await expect(dlg.getByTestId('diff-from')).toHaveValue(String(multi.revisions - 1))
-    await expect(dlg.getByTestId('diff-to')).toHaveValue(String(multi.revisions))
+    await expect(dlg.getByTestId('diff-from')).toHaveValue(String(before))
+    await expect(dlg.getByTestId('diff-to')).toHaveValue(String(newest))
     await expect(dlg.getByTestId('app-diff').or(dlg.getByTestId('app-diff-same'))).toBeVisible({ timeout: 15_000 })
     const box = (await dlg.boundingBox())!
     expect(box.height).toBeGreaterThan(500)
     await page.keyboard.press('Escape')
     await expect(dlg).toHaveCount(0)
     // The current revision's menu cannot roll back; an older one's hands helm rollback to Watson as a card (M-03).
-    await panel.getByTestId(`revision-tools-${multi.revisions}`).click()
+    await panel.getByTestId(`revision-tools-${newest}`).click()
     await expect(page.getByTestId('revision-tool-rollback')).toHaveAttribute('aria-disabled', 'true')
     await expect(page.getByTestId('revision-tool-rollback')).toContainText('runs now')
     await page.keyboard.press('Escape')
     await expect(page.getByTestId('revision-menu')).toHaveCount(0)
-    await panel.getByTestId(`revision-tools-${multi.revisions - 1}`).click()
+    await panel.getByTestId(`revision-tools-${before}`).click()
     await page.getByTestId('revision-tool-rollback').click()
     const card = page.getByTestId('watson').getByTestId('watson-card').last()
-    await expect(card).toHaveAttribute('data-command', `helm rollback ${multi.name} ${multi.revisions - 1} -n ${multi.namespace}`, { timeout: 15_000 })
+    await expect(card).toHaveAttribute('data-command', `helm rollback ${multi.name} ${before} -n ${multi.namespace}`, { timeout: 15_000 })
     await card.getByTestId('watson-discard').click()
   }
   const images = await request.get(`/api/v1/apps/${multi.namespace}/${multi.name}/images`)

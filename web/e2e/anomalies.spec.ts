@@ -211,15 +211,18 @@ test('an exception for the signature on an object keeps it from being raised the
 // NEEDS PART A (the signature) and PART E (a channel switched on for early warnings, and the sink).
 test('a channel switched on for early warnings got one message (MX-22)', async ({ request }) => {
   await sinkChannel(request, 'e2e-early')
+  // The sink keeps what an earlier try of this file was sent: count from here.
+  const before = (await sinkMessages(request, 'e2e-early')).length
   await startScenario(request, 'fabric-drop')
   try {
-    await expect.poll(async () => (await sinkMessages(request, 'e2e-early')).length, { timeout: RAISED_WITHIN, intervals: [5_000] }).toBe(1)
-    const row = (await rowsOf(request)).find((r) => r.check === CHECK)!
-    expect(row.told).toHaveLength(1)
+    await expect.poll(async () => (await sinkMessages(request, 'e2e-early')).length, { timeout: RAISED_WITHIN, intervals: [5_000] }).toBe(before + 1)
+    const row = (await rowsOf(request)).find((r) => r.check === CHECK)
+    expect(row, 'the warning the message was about is listed').toBeDefined()
+    expect(row!.told).toHaveLength(1)
     // Still one after another look: one warning, one message.
     await new Promise((r) => setTimeout(r, 35_000))
-    expect(await sinkMessages(request, 'e2e-early')).toHaveLength(1)
-    const text = JSON.stringify(await sinkMessages(request, 'e2e-early'))
+    expect(await sinkMessages(request, 'e2e-early')).toHaveLength(before + 1)
+    const text = JSON.stringify((await sinkMessages(request, 'e2e-early')).slice(before))
     expect(text).toContain(CHECK)
     // Each message's body is {"event":"early-warning","text","earlyWarning","link"} (part E).
     expect(text).toContain('early-warning')

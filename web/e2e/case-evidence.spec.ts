@@ -94,8 +94,10 @@ test("the leak's case keeps its chart after the store dropped the data (MX-28)",
     await expect
       .poll(
         async () => {
-          const r = await request.get('/api/v1/observability/anomalies?type=trend&show=all')
-          const rows = ((await r.json()) as { rows?: { type?: string; anomalyId?: string; check?: string }[] }).rows ?? []
+          // Part C's list: its rows are under anomalies; all=1 lists the ended too.
+          const r = await request.get('/api/v1/observability/anomalies?type=trend&all=1')
+          expect(r.status(), await r.text()).toBe(200)
+          const rows = ((await r.json()) as { anomalies?: { type?: string; anomalyId?: string; check?: string }[] }).anomalies ?? []
           trendId = rows.find((x) => x.type === 'trend' && x.check === 'workload.memory-floor')?.anomalyId ?? ''
           return trendId
         },
