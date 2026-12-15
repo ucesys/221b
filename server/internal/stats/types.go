@@ -247,6 +247,11 @@ type Input struct {
 	Metric string
 	Query  string
 	Check  string
+	// Unit is the series' unit as the catalogue gives it (a metrics.Unit
+	// constant: vcpu, bytes, ratio, ...); "" reads it from the metric's
+	// name. A rate of container_cpu_usage_seconds_total is vCPU, not
+	// seconds.
+	Unit string
 	// Points are the object's series at the lane's step.
 	Points []metrics.Point
 	// Floors are one point a cycle, asked in PromQL as

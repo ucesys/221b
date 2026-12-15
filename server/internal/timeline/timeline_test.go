@@ -98,10 +98,11 @@ var _ profiles.Reader = profileReader{}
 // records the live run cannot make seeded in Memory stores: the trend
 // raised at 11:10, the pod alert at 16:27.
 type day struct {
-	svc     *Service
-	client  *metrics.Client
-	cache   *kube.Cluster
-	history *alerthistory.Memory
+	svc       *Service
+	anomalies *anomalyStore
+	client    *metrics.Client
+	cache     *kube.Cluster
+	history   *alerthistory.Memory
 }
 
 func newDay(t *testing.T) *day {
@@ -164,7 +165,7 @@ func newDay(t *testing.T) *day {
 		Reach: func(ctx context.Context, _ string) *metrics.Reach { return client.Fresh().Reach(ctx, nil) },
 		Now:   now,
 	})
-	return &day{svc: svc, client: client, cache: cache, history: history}
+	return &day{svc: svc, anomalies: anomalies, client: client, cache: cache, history: history}
 }
 
 // as is the store asked through a grant's scoper.
@@ -302,6 +303,39 @@ func TestTheDesignsDayInOrderMX16(t *testing.T) {
 		}
 		if !slices.Equal(kinds, want) {
 			t.Errorf("%s: %v", show, kinds)
+		}
+	}
+}
+
+// Two findings with the same onset, the leak's trend toward its limit and
+// its rising floor as Lestrade raises them: the chart is the first metric
+// line's, whichever the store lists first (the browser tests found no
+// chart once the leak was raised).
+func TestTheChartIsTheFirstMetricLinesWhenTwoShareAnOnset(t *testing.T) {
+	d := newDay(t)
+	floor := d.anomalies.list[0]
+	toward := floor
+	toward.ID, toward.Check = "00000000-2222-4333-8444-555555555555", "workload.memory"
+	toward.Finding.Kind, toward.Finding.Check = stats.FindingTrendToLimit, "workload.memory"
+	for _, list := range [][]lestrade.Anomaly{{toward, floor}, {floor, toward}} {
+		d.anomalies.list = list
+		req := Request{Cluster: cluster, Object: engine, From: zero.Add(-9 * time.Hour), To: zero}
+		ans, err := d.svc.Build(context.Background(), Viewer{Querier: d.as(t, consoleGrant), May: everyone}, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var first *Event
+		for i := range ans.Events {
+			if ans.Events[i].Kind == KindMetric {
+				first = &ans.Events[i]
+				break
+			}
+		}
+		if first == nil {
+			t.Fatal("no metric line")
+		}
+		if ans.Chart == nil || ans.Chart.State != metrics.ChartReady || ans.Shaded == nil || ans.Shaded.Ref != first.Ref {
+			t.Fatalf("listed %s first: the first line %q (%s), chart %+v, shaded %+v", list[0].ID, first.Text, first.Ref, ans.Chart, ans.Shaded)
 		}
 	}
 }

@@ -439,7 +439,7 @@ func (l *laneLook) evaluateIn(ctx context.Context, s *subject, whole bool) (out 
 			if fn == nil {
 				continue
 			}
-			in := stats.Input{Object: g.obj, Metric: s.metric, Query: query, Check: s.check(test), Points: points, Floors: fl, Peers: peers,
+			in := stats.Input{Object: g.obj, Metric: s.metric, Unit: s.unit, Query: query, Check: s.check(test), Points: points, Floors: fl, Peers: peers,
 				Profile: prof, Limit: limit, Now: l.now, Scrape: l.scrape, Changes: changes, ChangeWords: words}
 			res := fn(in)
 			w.count(func(c *dayCounts) { c.profiled++ })

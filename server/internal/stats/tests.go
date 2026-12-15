@@ -96,7 +96,7 @@ func prepare(in Input) (prep, *Result) {
 	if name == "" {
 		name = in.Query
 	}
-	p.u = unitOf(name)
+	p.u = unitFor(in.Unit, name)
 	points, floors := clean(in.Points), clean(in.Floors)
 	if p.now.IsZero() {
 		for _, s := range [][]metrics.Point{points, floors} {

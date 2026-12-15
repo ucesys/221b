@@ -133,8 +133,8 @@ func (b *building) moments(ctx context.Context) {
 	span := b.req.To.Sub(b.req.From)
 	part := max(time.Hour, span/12)
 	named := map[string]bool{}
-	if b.finding != nil {
-		named[b.finding.Finding.Metric] = true
+	for _, f := range b.findings {
+		named[f.Finding.Metric] = true
 	}
 	var found []moment
 	for _, ch := range b.momentCharts(ctx, w) {
@@ -233,13 +233,14 @@ func (b *building) chart(ctx context.Context, events []Event, reach *metrics.Rea
 	var ch metrics.Chart
 	var shaded *stats.Span
 	switch {
-	case first != nil && b.finding != nil && first.Ref == b.finding.ID:
-		ch = b.findingChart(ctx, b.finding.Finding, b.finding.Object)
+	case first != nil && b.findings[first.Ref] != nil:
+		f := b.findings[first.Ref]
+		ch = b.findingChart(ctx, f.Finding, f.Object)
 		end := b.req.To
-		if e := b.finding.Ended; e != nil && e.Before(end) {
+		if e := f.Ended; e != nil && e.Before(end) {
 			end = *e
 		}
-		shaded = &stats.Span{From: b.finding.Finding.Onset, To: end, Reason: stats.SpanAnomaly, Ref: b.finding.ID}
+		shaded = &stats.Span{From: f.Finding.Onset, To: end, Reason: stats.SpanAnomaly, Ref: f.ID}
 	case first != nil:
 		b.mu.Lock()
 		for _, m := range b.found {

@@ -125,10 +125,12 @@ type building struct {
 	mu     sync.Mutex
 	events []Event
 	cut    []string
-	// finding is the anomaly or trend of the window whose onset is the
-	// earliest; found the metric moments RankChanges gave.
-	finding *lestrade.Anomaly
-	found   []moment
+	// findings are the window's anomalies and trends with an onset, by
+	// their IDs: the chart is the one of the first metric line (decision
+	// 29), which the table's order picks, not the store's; found the
+	// metric moments RankChanges gave.
+	findings map[string]*lestrade.Anomaly
+	found    []moment
 }
 
 func (b *building) add(es ...Event) {
@@ -447,9 +449,11 @@ func (b *building) anomalies(ctx context.Context) {
 			}
 			b.add(Event{At: a.Began.UTC(), Kind: kind, Text: text, Source: SourceObservability, Link: link, Ref: a.ID, Object: o})
 		}
-		// The earliest finding's series is the chart's (decision 29).
-		if !f.Onset.IsZero() && (b.finding == nil || f.Onset.Before(b.finding.Finding.Onset)) {
-			b.finding = &list[i]
+		if !f.Onset.IsZero() {
+			if b.findings == nil {
+				b.findings = map[string]*lestrade.Anomaly{}
+			}
+			b.findings[a.ID] = &list[i]
 		}
 	}
 }

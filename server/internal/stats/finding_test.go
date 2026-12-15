@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ucesys/221b/server/internal/firetest"
+	"github.com/ucesys/221b/server/internal/metrics"
 )
 
 // samplesIn lists the paths of a type at which a slice, an array, a map,
@@ -106,6 +107,7 @@ func TestWords(t *testing.T) {
 		{8 * gib, unitBytes, "8 GiB"}, {0.6 * gib, unitBytes, "0.6 GiB"}, {50 << 20, unitBytes, "50 MiB"}, {1.5 * gib, unitBytes, "1.5 GiB"},
 		{0.15, unitSeconds, "150 ms"}, {2.5, unitSeconds, "2.5 s"}, {0.91, unitRatio, "91%"}, {200, unitNumber, "200"},
 		{123456, unitNumber, "123456"}, {0.000123, unitNumber, "0.000123"},
+		{0.302, unitVCPU, "0.302 vCPU"}, {2.5, unitVCPU, "2.5 vCPU"}, {50 << 20, unitBytesPerSec, "50 MiB/s"}, {12, unitPerSec, "12/s"},
 	} {
 		if got := value(c.v, c.u); got != c.want {
 			t.Errorf("value(%v) = %q, want %q", c.v, got, c.want)
@@ -114,6 +116,10 @@ func TestWords(t *testing.T) {
 	if unitOf("container_memory_working_set_bytes") != unitBytes || unitOf("node_network_receive_bytes_total") != unitBytes ||
 		unitOf(`http_request_duration_seconds{quantile="0.99"}`) != unitSeconds || unitOf("threads_active") != unitNumber {
 		t.Error("units from names")
+	}
+	if unitFor(metrics.UnitVCPU, "container_cpu_usage_seconds_total") != unitVCPU || unitFor(metrics.UnitRatio, "container_cpu_cfs_throttled_periods_total") != unitRatio ||
+		unitFor("", "container_memory_working_set_bytes") != unitBytes {
+		t.Error("the catalogue's units")
 	}
 	for _, c := range []struct {
 		from, to time.Duration

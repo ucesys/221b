@@ -924,7 +924,11 @@ func (tb *Toolbox) courseOf(ctx context.Context, m Metrics, o *Observe, obj fire
 	if test == nil || p.Limit == nil {
 		return
 	}
-	r := test(stats.Input{Object: obj, Metric: p.Metric, Query: q, Check: p.CatalogueKey, Points: finite(pts.Series[0].Points), Floors: fl, Profile: &p, Limit: p.Limit, Now: w.End, Scrape: m.Scrape})
+	var unit string
+	if it, ok := profiles.ItemOf(p.CatalogueKey); ok {
+		unit = it.Unit
+	}
+	r := test(stats.Input{Object: obj, Metric: p.Metric, Unit: unit, Query: q, Check: p.CatalogueKey, Points: finite(pts.Series[0].Points), Floors: fl, Profile: &p, Limit: p.Limit, Now: w.End, Scrape: m.Scrape})
 	switch {
 	case r.State == stats.Fired && r.Finding != nil:
 		v.Course = r.Finding

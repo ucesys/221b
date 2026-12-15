@@ -6,12 +6,14 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ucesys/221b/server/internal/metrics"
 )
 
 // The words of a finding: values in the unit its metric's name says,
 // spans of time as a person says them, moments as the design writes them.
 
-// unit is what a metric's values are, from its name.
+// unit is what a metric's values are: the catalogue's, or from its name.
 type unit int
 
 const (
@@ -19,7 +21,32 @@ const (
 	unitBytes
 	unitSeconds
 	unitRatio
+	unitVCPU
+	unitBytesPerSec
+	unitPerSec
 )
+
+// unitFor is the unit a catalogue gives (a metrics.Unit constant), or the
+// one the metric's name says when it gives none.
+func unitFor(declared, metric string) unit {
+	switch declared {
+	case metrics.UnitVCPU:
+		return unitVCPU
+	case metrics.UnitBytes:
+		return unitBytes
+	case metrics.UnitRatio:
+		return unitRatio
+	case metrics.UnitSeconds:
+		return unitSeconds
+	case metrics.UnitBytesPerSec:
+		return unitBytesPerSec
+	case metrics.UnitPerSec:
+		return unitPerSec
+	case metrics.UnitCount:
+		return unitNumber
+	}
+	return unitOf(metric)
+}
 
 // unitOf reads a metric's unit from its name's suffix, as the drawers'
 // charts do: _bytes, _seconds, _ratio; a plain number otherwise. A
@@ -69,6 +96,12 @@ func value(v float64, u unit) string {
 		return number(v) + " s"
 	case unitRatio:
 		return number(v*100) + "%"
+	case unitVCPU:
+		return number(v) + " vCPU"
+	case unitBytesPerSec:
+		return value(v, unitBytes) + "/s"
+	case unitPerSec:
+		return number(v) + "/s"
 	}
 	return number(v)
 }
