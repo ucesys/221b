@@ -1,6 +1,6 @@
 # Observability: design
 
-Dec 4, 2026 · Mikhail Stolpner · **Agreed design, December 4, 2026; corrected on December 5, 2026, where the waves of M1, and then the build of M2, proved a claim wrong.** Each correction stands where the claim stood; none changes a decision. Written from the design discussion of that day. Draft 1 was reviewed against the code ([metrics-review.md](metrics-review.md)), Draft 2 answered the review, and Draft 3 applied what the owner decided, listed under [Decisions](#decisions); he then saw the screens, changed them ([Your review](#your-review)) and asked for the hand-over. The work is on branch `0.15.0`, from `0.14.1`. The session that builds it starts from [phase-14-handover.md](phase-14-handover.md). The requirements, each with the phase it belongs to and how it is proved, are under [Requirements](#requirements), and the screens under [Design](#design).
+Dec 4, 2026 · Mikhail Stolpner · **Agreed design, December 4, 2026; corrected on December 5, 2026, where the waves of M1, and then the build of M2, proved a claim wrong, and on December 15, 2026, where the build of M3 did, or chose what the design left open.** Each correction stands where the claim stood; none changes a decision of the owner's. Written from the design discussion of that day. Draft 1 was reviewed against the code ([metrics-review.md](metrics-review.md)), Draft 2 answered the review, and Draft 3 applied what the owner decided, listed under [Decisions](#decisions); he then saw the screens, changed them ([Your review](#your-review)) and asked for the hand-over. The work is on branch `0.15.0`, from `0.14.1`. The session that builds it starts from [phase-14-handover.md](phase-14-handover.md). The requirements, each with the phase it belongs to and how it is proved, are under [Requirements](#requirements), and the screens under [Design](#design).
 
 ## In one page
 
@@ -176,7 +176,7 @@ On connecting to a cluster, 221B looks for a source in this order and fills the 
 2. A Service with the well-known labels or names of kube-prometheus-stack, of Rancher's monitoring in `cattle-monitoring-system` (the older `rancher-monitoring` chart, and the plain kube-prometheus-stack that newer Rancher releases expect), of the community `prometheus` chart's server, and of VictoriaMetrics. A Thanos query is offered last, never proposed first.
 3. Nothing found: the source is None, and the page offers **Install monitoring**, below.
 
-The test has steps, as a cluster connection's has: the Service exists, the console may reach it, it answers as Prometheus, how far back it keeps data, how often it scrapes. 221B records the last two. Prometheus says both itself: its retention in its runtime information, its interval in its configuration. A Thanos query, and stores like it, say neither: there is no retention to report, no configuration to read, and its targets carry no interval. So the test finds the oldest data by asking for a sample 1, 3, 7, 14, 30, 90, 180 and 365 days back, and reads the interval from the Prometheus behind it (`prometheus_target_interval_length_seconds`). The store's version comes from its build information, not from the Service's version label, which is the chart's. Both figures are used later: a cluster that keeps three days cannot have a weekly baseline, and the scrape interval sets how fast a warning can be.
+The test has steps, as a cluster connection's has: the Service exists, the console may reach it, it answers as Prometheus, how far back it keeps data, how often it scrapes. 221B records the last two. Prometheus says both itself: its retention in its runtime information, its interval in its configuration. A Thanos query, and stores like it, say neither: there is no retention to report, no configuration to read, and its targets carry no interval. (*Corrected in M3:* a Thanos query's runtime information does give a start time, but it is the querier's own start, not its data's, so it is never taken for the store's.) So the test finds the oldest data by asking for a sample 1, 3, 7, 14, 30, 90, 180 and 365 days back, and reads the interval from the Prometheus behind it (`prometheus_target_interval_length_seconds`). The store's version comes from its build information, not from the Service's version label, which is the chart's. Both figures are used later: a cluster that keeps three days cannot have a weekly baseline, and the scrape interval sets how fast a warning can be.
 
 ### Installing it where there is none
 
@@ -300,6 +300,8 @@ The statistics package answers in findings. An agent gets this, not samples:
 }
 ```
 
+*Corrected in M3:* six floors give five rises, so "6 of 6 periods rising" is seven floors, and the trend test then gives p 0.0004, not the 0.003 of six. The basis as built counts the rises between floors and names the test's p: *"6 of 6 periods rising; trend test passed, p < 0.001; 2 floors in the warm-up after a start left out; the same slope on every replica"*. A finding holds no sample, which a test proves by walking its type; its two numbers are the level now and the usual level.
+
 It is short, it says why it fired, and every part can be checked by a person against a chart. Where a picture helps, the tool also returns the chart, which the agent can look at and which appears in the answer or on the case.
 
 ## How a series is watched
@@ -324,6 +326,12 @@ The profile is also a detector in itself. Both examples are a series **leaving i
 Two things keep the profile honest. Times already known to be abnormal (a firing, an open case on the object) are left out when it is worked out, so that one incident does not teach the console that incidents are normal. And a profile is of the **metric on a workload or a node**, not of one pod's series, because pods do not live long enough to have one.
 
 The watch does not profile every series in a cluster. It covers a curated set (what matters for nodes and workloads, listed in the catalogue), every series a signature names, and, optionally, every constant series of chosen namespaces, up to a cap for each cluster.
+
+*Corrected in M3:* what the table leaves open was chosen, and built.
+- **What a profile is of.** A metric on a workload, a node or a claim. A workload's pods are pooled, the median of them at each moment; a pod is tied to its workload through the console's cache, else kube-state-metrics' `kube_pod_owner` and `kube_replicaset_owner`, so a Deployment keeps its profile across rollouts. The profile is worked out at 03:30 each night from 14 days or the store's reach, whichever is shorter, at a 5-minute step; one not renewed in 3 passes is deleted; at most 2,000 a cluster, the catalogue's first.
+- **The kinds, in the order they are tried.** *Too little history* first: under 24 hours kept, less the spans left out. Then *constant*: the lowest and highest values over 5-minute buckets are one. *Quiet counter*: a counter whose increase is 0 in at least 90% of its hours. *Trending*: the trend test passes over hourly medians. *Seasonal*: the autocorrelation at 24 hours or 7 days is at least 0.5 over hourly means, which needs 3 days of history (about 9 for a weekly season), so a store that keeps a day forms none. *Oscillating*: it has a cycle, or crosses its median at least every 2 hours. *Noisy*: anything else. So white noise, which crosses its median every few points, is oscillating, and noisy is a series that wanders.
+- **What each kind is watched for.** Constant: a constant break. Quiet counter: a rate above its history. Seasonal: a departure from the same hour on earlier days. Oscillating: a rising floor, not coming back, a flat top and a shifted level. Noisy: a shifted level, at 6 spreads rather than 4. Trending: the time to its limit. On a real store that kept about 26 hours, the profiles of 147 containers' working sets were oscillating 76, trending 45, noisy 25, too little history 17 and constant 1.
+- **What is left out as abnormal.** The object's firings, its confirmed anomalies, the pod, node and claim alerts on it or its node, its cases, and the planned changes with their settle time; each span is listed with the profile (`series_profile_exclusions`).
 
 ### Example one in detail: the invariant break
 
@@ -381,6 +389,14 @@ The statistics package takes that floor over the last hours and asks three quest
 - **Has it stopped coming back?** The metric normally falls back through its usual middle value every so often. If it has not for several times the longest gap in its history, something is holding it up.
 - **When does it reach the limit?** The slope, carried forward to the container's memory limit, the heap maximum or the thread limit, given as a range and not a single time, because the slope is an estimate. This is the lead time, and the number the person wants.
 
+*Corrected in M3:* the statistics, as chosen and built (`server/internal/stats`).
+- **The floor's period.** The cycle is taken from the autocorrelation of the last 24 hours at the scrape step, less its Theil–Sen line: the first peak of at least 0.3, at a lag from 4 scrape intervals to 6 hours, rounded up to 5, 10, 15, 20 or 30 minutes or 1, 2, 3 or 6 hours. With no cycle the floor is taken over 30 minutes, and the basis says so. On a real day of 147 containers' working sets at a 30-second scrape, 36 had a cycle, 21 of them of 2 hours, and 111 had none.
+- **The trend test.** Mann–Kendall over at least 6 floors, significant at a two-sided p < 0.01: its exact distribution up to 10 floors with no ties, else the normal approximation with the ties correction and Hamed and Rao's correction for the likeness of neighbours (from the ranks of the floors less their Theil–Sen line, at the lags past 1.96/√n, and never making a trend surer than the plain test). Six floors each higher than the last give an exact p of 0.0028. *Found in M3:* the correction takes off a third to a half of the false trends of autocorrelated floors, not all of them: on made series it left 59 to 100 in 1,000 where the test promises 10, and one floor a cycle does not remove the likeness, since a base level that wanders slowly gives floors much alike. So a trend, and a rising floor, is raised only when two consecutive slow looks, half an hour apart, find it.
+- **The slope and the time to the limit.** Theil–Sen's slope, with its 90% range by Sen's method on the variance the test used. The time to the limit is the gap to the limit divided by the high and by the low slope, the level now being the slope's line at this moment. A trend is raised by the central estimate, within a day; one whose low slope is 0 or less is never raised, since its arrival has no end.
+- **Not coming back.** No crossing of the profile's median for more than three times the longest gap in its history, and at least an hour.
+- **A shifted level** is the last 15 minutes beyond the larger of 4 spreads (MAD × 1.4826) of the profile and 10% of its median, judged against the profile. Its onset is found by Pettitt's test, its location standardized, because the plain test draws a change near either end toward the middle; Pettitt alone at p < 0.01 decides only where there is no profile, because it cannot flag a shift held 15 minutes in 6 hours. A trend's onset is the best hinge, flat and then sloped, over the floors, because Pettitt puts the change of a ramp at its middle.
+- **A departure from the same hour** is at least 4 spreads of the same-hour residuals of at least 3 earlier days, held 15 minutes. **A rate above its history** is the last hour's increase above the largest of any hour in the profile, and above 0.
+
 **The ceiling** is the other ending: a metric that normally moves goes flat at the top.
 
 ```promql
@@ -391,12 +407,16 @@ threads_active >= quantile_over_time(0.99, threads_active[14d] offset 1h)
 
 Where the limit is known (a pool size, a memory limit), the test is simply "above 95% of it, and staying there". Where it is not known, the flat top itself reveals that there is one, and the value is recorded.
 
+*Corrected in M3:* flat is a standard deviation under 1% of the mean over the larger of 15 minutes and one cycle, at or above the profile's p99 (of the history ending an hour before) or 95% of a known limit, held 15 minutes. The p99 is used only where the profile has a day of history and a spread of at least 1% of its median, else a constant series would always be "flat at its p99". *Found in M3:* kube-prometheus-stack publishes no `container_threads_max`, so a workload's threads have no known limit there, and are watched for a rising floor and a flat top only.
+
 **Telling a leak from honest growth:**
 
 - **Load.** Where a request rate exists, memory per request is the better measure.
 - **Warm-up.** The first minutes after a start are ignored. A cache filling up slows down; a leak does not.
 - **Siblings.** One replica climbing points at that instance. Every replica climbing since the same rollout points at the version, and the finding names the Helm release.
 - **Restarts.** A pod's series ends when the pod does. The package follows the workload across restarts, and the same slope returning after each restart is strong confirmation.
+
+*Corrected in M3:* the warm-up is two cycles after a pod's start, at least 10 minutes, whose floors are dropped. Each replica is tested on its own, after its last restart where that leaves 6 floors, and the basis counts the replicas that show the rise. A restart is a floor that falls back by more than half of its segment's rise, and the slope is "the same" within ±50%. After a change, the tests read only the data since it ended and its settle time, and name it: without the rollout given as a change, a Deployment's pooled floors mixed the old ReplicaSet's flat ones with the new rising ones, and the leak read 0.4 GiB an hour, not 0.6.
 
 A leak is not an emergency when it is found. It is reported with a time attached: *"Memory floor rising 0.6 GiB an hour since the 09:10 rollout; reaches the 8 GiB limit in 5 to 7 hours."* A ceiling is more urgent, because the workload is already held back.
 
@@ -440,6 +460,10 @@ state: live                          # draft, test, pilot, live, retired
 
 Each signature has a check id (`engine.fabric-drop`). That is deliberate: what it finds is then named like any finding, so exceptions ("ignore this on the test namespace") and known issues work for it with no new machinery.
 
+*Corrected in M3:*
+- **`fires:`** takes `at once` or `after <duration>`, from 1 minute to 1 hour. A signature that fires after a time runs on the steady lane as `(cond) and count_over_time((cond)[d:step]) >= d/step`: the condition must have held for the whole time, and a hit keeps the condition's value (it reads 0.91, not a count). A subquery is open at its start, so the count is exact only when the step divides the time held; the step is the scrape interval, or the largest whole number of seconds below it that does. `after` is refused for `target-not-scraped` and for the profile tests, which hold their own judgement.
+- **A profile test as the detector** is built: `detector:` is one of `constant-break`, `rate-above-history`, `seasonal-departure`, `level-shift`, `rising-floor`, `not-coming-back`, `flat-top` and `trend-to-limit`, and `metric:` names what it reads. It runs on the steady lane (the slow lane for `trend-to-limit`), on the object's profile where there is one, and fires as any signature does; its backtest replays the test at the steady lane's step over the store's reach. An unknown name, or a lower-case dashed word that is no test's (`rising-flor`), is refused, and the error lists the detectors. The form has no field for a limit, so a `trend-to-limit` signature fires only where the test finds one.
+
 ### The outcome: how the console knows whether it was right
 
 "Loss of the executor" is for people. To test a signature against history, and to keep its score, the console needs something it can check. So a signature says what **outcome** it predicts on the object, and within how long:
@@ -463,6 +487,8 @@ For the present, the console sees these in its own cache of the cluster. For the
 2. **Closed cases.** When a case is completed with its RCA, 221B looks at the hours before the problem began and proposes a signature from what moved first ([Learning from cases](#learning-from-cases)).
 3. **Packs.** Signatures for a particular engine or product, shipped together. This is where specialist knowledge of particular systems becomes something a console can carry to every cluster that runs them.
 4. **Built in.** A small set for Kubernetes itself and for node exporter: disks filling, memory pressure rising, conntrack tables near their limit, clock drift, certificate expiry, restart counts accelerating, CPU throttling, targets no longer scraped.
+
+*Corrected in M3:* the built-ins are `node.conntrack-near-limit`, `node.memory-pressure`, `node.clock-drift`, `node.kubelet-certificate-expiry`, `workload.restarts-accelerating` and `workload.cpu-throttling-high`, beside M2's `target.not-scraped`, with thresholds from kube-prometheus's own alerts, each held for 5 to 15 minutes. Disks filling is not a signature but the trend of `node.filesystem` toward 0. They are made once, at start, **in pilot**, with a backtest started for each, so that each scores itself before anyone is told; a SuperAdmin makes one live. `target.not-scraped` stays live: it predicts nothing, and only says a test is blind. An edited or retired built-in is left alone. *Found in M3:* RKE2 publishes no `kubelet_certificate_manager_*`, so the certificate's built-in says no data there.
 
 ### What one example cannot tell you, and how to find out
 
@@ -529,6 +555,8 @@ Nothing lowers a signature's severity or turns it off by itself. A signature who
 
 Each lane sends Prometheus a few queries that cover every object at once, not a query per object, so the load on the store is small and does not grow with the number of pods.
 
+*Corrected in M3:* the lanes as built. The fast lane also runs the constant breaks of the watched namespaces' constant profiles, at most 100 metric names a cluster, and these are one query for each name: `and` and `unless` match ignoring `__name__`, and arithmetic or `increase()` over several names fails on series that differ only by name, so they cannot be asked together. The steady lane runs the signatures that fire after a time and those whose detector is a profile test, and the profile tests on the catalogue (a workload's memory floor, its process's threads, its vCPU and throttling, its restarts; a node's available memory, free disk, conntrack and network errors; a claim's space used) and on the metrics signatures name. The slow lane runs the trends toward a limit. The nightly pass runs at 03:30 in the jobs' time zone, and at start for a cluster whose newest profile is older than 26 hours; it asks one catalogue item and one namespace at a time, 4 in flight. The lanes are chosen per Lestrade job in AIOps › Jobs; none runs on a standby replica.
+
 ### What it raises, and where each goes
 
 Everything the watch raises is listed under **Observability › Anomalies**, in one table for every object. The Alerts tab keeps to Kubernetes' own alerts.
@@ -543,6 +571,8 @@ Everything the watch raises is listed under **Observability › Anomalies**, in 
 
 The tab opens on what needs someone: early warnings, confirmed anomalies and near trends. Unconfirmed anomalies are one filter away, in the same table. No new severity is needed.
 
+*Corrected in M3:* a trend is raised only when two consecutive slow looks find it (half an hour apart), because the trend test still finds trends that are not there in floors that are much alike; one look alone is recorded and listed nowhere. A trend raised opens a case at once (P2), so that its snapshot has a place, as the drawing shows a case on a warning-level trend; within the hour it becomes an error, its case P1, the channels on for early warnings are told and the diagnosis starts. It ends when two slow looks no longer find it, when it arrives at the limit, or when it is acknowledged; an anomaly, after two steady looks back within its profile. *Show unconfirmed* is off as built in.
+
 ### Not every anomaly deserves attention
 
 An unusual number is not a problem. If every one became a case, the Inbox would be useless within a day and the AI budget spent by noon. So:
@@ -552,6 +582,8 @@ An unusual number is not a problem. If every one became a case, the Inbox would 
 - **If the object already has an open case**, the new alert joins that case as evidence and starts nothing new. This is what happens today to a pod's alert when its node already has a case.
 - **Exceptions and known issues** are respected, as for any finding.
 - **A first-ever break of a constant series that no signature covers** is the interesting middle. It is given to the Troubleshooter with the metric's name and help text and a simple question: from what this metric measures, is a change in it a credible sign of trouble? Reading a name and reasoning about a mechanism is something a model does well. The answer is kept for that metric name, so the question is asked once per metric and not once per series or per break, and there is a cap on new questions a day (20 as built in), counted in the Alert diagnosis job's budget. Beyond the cap a break is recorded and waits.
+
+*Corrected in M3:* an anomaly is confirmed when three consecutive steady looks over at least 10 minutes find it, or when within 15 minutes there is a second sign on the object, its workload or its node: another metric's anomaly, an early warning, an open pod, node or claim alert, a Warning event, or, for a constant break, a credible answer of the judge. A confirmed anomaly with no open case starts the Alert diagnosis job by its severity setting, and Lestrade opens no case for it. The judge is asked once for each metric name across the console, as an Alert diagnosis run, so its spend counts in that job's day budget and Lestrade still spends nothing; the cap is *Questions to the AI judge a day*, 0 to 200, counted by UTC day. With no AI provider the metric's verdict says so, and with the job off it waits.
 
 ### How it reaches people
 
@@ -568,6 +600,8 @@ At the same moment the case is opened, so that there is a place for the diagnosi
 ### Alerts the cluster already has
 
 Most clusters with Prometheus already have alerting rules, written by people who know their systems. 221B should show the ones that are firing under Observability › Alerts, marked as the cluster's own, and let them start the same diagnosis. Reading them is one request to the same source.
+
+*Corrected in M3:* they are read from the store's `ALERTS{alertstate="firing"}` through the asking person's scoping, now or at an *As of* moment as far back as the store keeps them, with `ALERTS_FOR_STATE`, whose value is when each became active, for *Began*. Their summary, description and runbook come from the store's `/api/v1/alerts`, read as the console and joined only to the series the person got; on a shared store, only where they carry the cluster's label. On kube-prometheus-stack `ALERTS` carries `alertname`, `alertstate`, `severity` and the series' own labels, `namespace` where the series has one; an alert of kube-state-metrics about a workload or a node carries kube-state-metrics' own `pod`, `container` and `job` beside the object's labels, so its object is found as an exporter's series' is, never by its `pod`. `critical` is an error, `warning` a warning, any other severity a warning; `info`, `none`, `Watchdog` and `InfoInhibitor` are left out. They have no *Acknowledge*: they are routed and acknowledged in Alertmanager. The scoping trusts `namespace`, so who sees the exporters' namespace sees kube-state-metrics' alerts about nodes there.
 
 ## Agents and jobs
 
@@ -598,13 +632,15 @@ Named in the style of the existing ones. Every tool takes a time window, which d
 | `incident_timeline` | Everything that happened on and around this object in a window, in order. | Troubleshooter |
 | `backtest_signature` | How would this signature have done over the history the store holds? | Troubleshooter |
 
+*Corrected in M3:* the agents that read a cluster get `describe_metric` too: the Change planner, the Automation author and the Summarizer, and the Host doctor `compare_peers` and `describe_metric`; the Script reviewer and Mycroft get none. Each new tool refuses an object the asker may not see before the store is asked (a node needs *list nodes*), and reads only the profiles of what they may see. `describe_metric` describes a workload, a node or a claim, not a pod, whose profile is its workload's. `find_changes` and `correlate_metrics` read at most 30 of an object's metric names and say how many they left out. `compare_peers` compares a counter by its increase over the window, since the median of a rate cannot show a single count. A metric's type is taken from the store's metadata: on a real store 34 gauges were named like counters.
+
 ## Looking back at a past event
 
 Because 221B asks and does not collect, a question about last Tuesday is the same question with different dates. Analysis after the fact is also easier than watching live: both sides of the event are known.
 
 ### What limits it
 
-- **How long the store keeps data.** Prometheus keeps 15 days unless told otherwise, and many installations keep less. Thanos, Mimir and VictoriaMetrics keep more, sometimes at a coarser resolution for old data. 221B knows each source's reach and says when a question is outside it.
+- **How long the store keeps data.** Prometheus keeps 15 days unless told otherwise, and many installations keep less. Thanos, Mimir and VictoriaMetrics keep more, sometimes at a coarser resolution for old data. 221B knows each source's reach and says when a question is outside it. *Corrected in M3:* the reach is read live, with every chart: from a Prometheus's `status/runtimeinfo` (its start and retention), `status/tsdb/blocks` (its oldest block) and, in its first hours, `status/tsdb` (its head); from a store that says no retention, such as a Thanos query, by the source's test's probe of the oldest sample, since its runtime information's start is the querier's own. The reach is the later of the oldest data and now less the retention. A store that holds nothing from before its start is young, and a rate's chart on it waits rather than saying nothing matched. Every chart, a tool's answer and the profiles' history keep to it.
 - **Everything that is not a metric is gone much sooner.** Kubernetes events last about an hour. Logs go with the pod. 221B's alerts are built from the warning events that matter and are kept from now on, so the events themselves are not stored. For last Tuesday, the Troubleshooter has to rebuild the state of the cluster from what does survive:
   - the series of kube-state-metrics: restarts, the reason a container last stopped, pod phases, node conditions, generations of Deployments;
   - the `ALERTS` series, which records when each of the cluster's own alerting rules was firing;
@@ -619,6 +655,8 @@ Because 221B asks and does not collect, a question about last Tuesday is the sam
 5. **Where is it concentrated?** Which namespace, node, pod or container accounts for most of the change.
 
 Series are ranked by the size of the change, not by a test of statistical significance. With thousands of series examined, some will always look "significant" by chance.
+
+*Corrected in M3:* the size is a robust z, the move of the median against 1.4826 times the baseline's MAD, at least 3; of the two baselines the larger counts, and the week before is asked only where the store reaches it. Each change's onset is Pettitt's point where the test passes, else the window's start. Peers stand out at a robust z above 3.5, among at least 3; series moved together at a Spearman ρ of at least 0.6 on their first differences, within 10 steps either way, a positive lag meaning the other moved first.
 
 ### The incident timeline
 
@@ -635,6 +673,8 @@ The result people will read, as the Troubleshooter's tool and as the **Timeline*
 ```
 
 The Troubleshooter reasons from this list. A person reading the case sees the same list, each line linked to its chart or record.
+
+*Corrected in M3:* built, over the simulator's leak-day, the seven lines above came out in this order, each with its source, and two more from the cluster's own alert (`ALERTS`). The sources are Helm's release revisions (from the release Secrets in the console's cache, a revision's time its `info.last_deployed`, since Helm sets `modifiedAt` when a revision is superseded), Watson's commands, approved changes, script runs and fixes, the history of alerts, early warnings, anomalies and trends (a trend gives two lines, its onset and its raising), the cases opened on the object; from kube-state-metrics, restarts with their reason, rollouts, replicas, node conditions and cordons; `ALERTS`; and up to 5 metric moments, each ranked an hour at a time (a twelfth of a longer window), because a whole day's medians do not rank a doubling in its last hour and a half. Within a minute, cause comes before effect. A window is at most 7 days and 200 lines. "Query latency p99" cannot be had: an application's histogram is named by its metric (`engine_query_duration_seconds p99 doubles`), since its help text cannot be read through the person's scoping. *Add to case* keeps the chart on the case, through the person's own scoping, and the list as an internal note.
 
 ## Learning from cases
 
@@ -722,6 +762,8 @@ No samples, with one exception, and from now on the alerts. Everything below fol
 | `case_evidence_series` | **The exception.** A few hundred points of each of the handful of series that explain a case, kept with the case. |
 
 **Why the exception.** A case's charts are queries, and the store forgets. Two weeks after an incident the case would show empty charts, and nobody could check the reasoning in its RCA. A snapshot of a few series at coarse resolution is a few kilobytes a case. It is evidence, kept the way a message on the case is kept, and not a metrics store.
+
+*Corrected in M3:* the snapshot is three tables of the Cases domain, keyed to the case: a chart (`case_evidence_charts`), its lines (`case_evidence_series`, each with its query and the namespace it is of) and their points (`case_evidence_points`). A case keeps at most 4 charts, a chart 10 lines (beyond that the highest, the median and the lowest) and a line 300 points, over at most 7 days. It is taken when Lestrade opens or joins a case for an early warning, a trend or an anomaly, as the console, from 2 hours before the onset (20 minutes for an early warning); extended to the case's close where the store still reaches its start; and taken when a person uses *Add to case* on the Timeline, through their own scoping. It keeps the query as written, never as narrowed, and each line is shown to a reader as they may see it now. It travels with its case in the console's backup. The profiles, the anomalies and trends, and the judge's verdicts have tables of their own, which [data-model.md](data-model.md) lists.
 
 **Alerts are kept from now on.** Until this design an alert was a view of the cluster's state and only its acknowledgment was kept. On December 4, 2026 the owner decided that Kubernetes alerts are stored, so that the console can travel back in time. The watcher that notices a new alert today writes a row when an alert appears and completes it when the alert clears. A firing of a signature is kept the same way, because the cluster does not remember a drop. With the alerts kept, Kubernetes events are not: an alert carries the message of the event it was built from. History is kept for a number of days an option sets, 90 as built in.
 
@@ -904,7 +946,7 @@ Each with the phase it belongs to and how it is proved. Where a requirement span
 
 ## Design
 
-The pages at 1440 px in the light theme, from the simulator and its simulated Prometheus (`make screenshots`), with the scenarios of this document's two examples running: the fabric drop on one executor and on fourteen, and the engine's fifteen days of history for the backtest. The nineteen drawn screens are kept as the record of what was reviewed: each page's HTML in `docs/design/observability/`, with one stylesheet in 221B's tokens, and its render at the size it was drawn. The first twelve were drawn on the canvas "221B Observability design" and are kept as they were when the owner asked for the hand-over; the other seven were drawn in M1, before what they show was built, and are not on the canvas. The data in the drawings is made up, around the two examples of this document.
+The pages at 1440 px in the light theme, from the simulator and its simulated Prometheus (`make screenshots`), with the scenarios of this document's two examples running: the fabric drop on one executor and on fourteen, and the engine's fifteen days of history for the backtest. The screenshots were taken before M3. The twenty-two drawn screens are kept as the record of what was reviewed: each page's HTML in `docs/design/observability/`, with one stylesheet in 221B's tokens, and its render at the size it was drawn. The first twelve were drawn on the canvas "221B Observability design" and are kept as they were when the owner asked for the hand-over; the other seven were drawn in M1, before what they show was built, and three more in M3 (two before what they show was built, and Sherlock's chart, which was built after M2 with no drawing), and are not on the canvas. The data in the drawings is made up, around the two examples of this document.
 
 | | |
 |---|---|
@@ -927,12 +969,16 @@ The pages at 1440 px in the light theme, from the simulator and its simulated Pr
 | ![Administration › Observability › History](screenshots/obs-admin-history.png) | |
 | **History** in Administration › Observability (MX-35, MX-36): the days alerts and firings are kept, what lowering it deletes, how far back *As of* and the charts reach, and the rows kept now | |
 
-Two pages are still shown by their drawings: the Timeline, which waits for M3, and the Metrics tab's states, ten states drawn on one page.
+These pages are shown by their drawings. The Timeline is built in M3, as drawn, and has no screenshot yet; the Metrics tab's states are eleven on one page; and the other three were drawn in M3, `CaseEvidence` and `AlertsClusterOwn` before they were built, `SherlockChart` after.
 
 | | |
 |---|---|
 | ![Timeline](design/observability/Timeline.png) | ![The Metrics tab's states](design/observability/MetricsStates.png) |
-| **Timeline** (MX-16), drawn: one workload's day, the chart with the rollout and the warnings marked, and the ordered list | **The Metrics tab's states**, drawn: no source, metrics off in the chart, a source that cannot be reached, series the person may not see, nothing for this object, waiting, a query that matched nothing, failed, timed out or was cut, a window before the store's reach |
+| **Timeline** (MX-16), drawn, and built in M3: one workload's day, the chart with the rollout and the warnings marked, and the ordered list | **The Metrics tab's states**, drawn: no source, metrics off in the chart, a source that cannot be reached, series the person may not see, nothing for this object, waiting, a query that matched nothing, failed, timed out or was cut, a window before the store's reach, and, the eleventh, waiting on a store that has just started |
+| ![Sherlock's answer and its chart](design/observability/SherlockChart.png) | ![A case's evidence](design/observability/CaseEvidence.png) |
+| **SherlockChart** (MX-09, MX-15), drawn: Sherlock's answer and its chart, one ready chart and its states (the store cannot be reached or the query failed, nothing matched or a window before the store's data, the reader may not see its series or metrics are off, waiting on a young store, and the span before the store's reach) | **CaseEvidence** (MX-28), drawn: a case's evidence snapshot, *Evidence kept* in the case's drawer, the trend's chart taken when it was raised and extended to the close, and a node's chart taken from the Timeline with a line the reader may not see left out |
+| ![The cluster's own alerts](design/observability/AlertsClusterOwn.png) | |
+| **AlertsClusterOwn** (MX-27), drawn: the cluster's own alerts under Alerts, its Prometheus' firing rules marked *Cluster's own* with their filter, how far back the store's `ALERTS` reach, and an alert's drawer with *Open this hour on the Timeline* | |
 
 The top bar of every page above carries the link to Getting started (MX-40): the checklist icon and the count, left of Live.
 
