@@ -130,9 +130,13 @@ type fakes struct {
 	request    *timeline.Request
 	timelineNS []string
 	backtested []string
-	profiles   []stats.Profile
-	signature  Signature
-	events     int
+	// untested is a source never tested (its scrape interval not known);
+	// btScrape the interval the backtest was given.
+	untested  bool
+	btScrape  time.Duration
+	profiles  []stats.Profile
+	signature Signature
+	events    int
 }
 
 func (f *fakes) observe(g promscope.Grant) *Observe {
@@ -186,6 +190,7 @@ func (f *fakes) observe(g promscope.Grant) *Observe {
 				return firetest.Result{}, err
 			}
 			f.mu.Lock()
+			f.btScrape = scrape
 			for _, s := range res.Series {
 				f.backtested = append(f.backtested, s.Labels["namespace"])
 			}
@@ -250,7 +255,11 @@ func statsBox(t *testing.T, g promscope.Grant, hide bool, f *fakes) (*Toolbox, *
 	store := &counting{MetricsReader: statsStore(t)}
 	return New(Console{
 		Metrics: func(context.Context) (Metrics, error) {
-			return Metrics{Client: store, Scoper: sc, Scrape: 30 * time.Second, Retention: 15 * 24 * time.Hour, Now: func() time.Time { return metricsNow }}, nil
+			scrape := 30 * time.Second
+			if f.untested {
+				scrape = 0
+			}
+			return Metrics{Client: store, Scoper: sc, Scrape: scrape, Retention: 15 * 24 * time.Hour, Now: func() time.Time { return metricsNow }}, nil
 		},
 		HideAppMetrics: func(context.Context) bool { return hide },
 		Observe:        func(context.Context) (*Observe, error) { return f.observe(g), nil },
@@ -629,6 +638,26 @@ func TestBacktestSignature(t *testing.T) {
 	f.signature.Live, f.signature.State = true, "live"
 	if text, failed := call(t, hidden, "backtest_signature", map[string]any{"check": "analytics.requests"}); failed {
 		t.Errorf("a live signature's own metric, hidden: %s", text)
+	}
+}
+
+// A source detected and never tested does not say how often its store
+// scrapes: the backtest takes the usual 30 s, as Lestrade's lanes and the
+// rates do, and its answer says so, where it refused before (the M3
+// grading's backtest question, on a console whose source was detected).
+func TestABacktestOnAnUntestedSourceTakesTheUsualScrape(t *testing.T) {
+	f := &fakes{untested: true, signature: Signature{Check: "analytics.requests", Title: "Requests", State: "pilot", Version: 2,
+		Spec: firetest.Spec{Check: "analytics.requests", Detector: firetest.DetectorInvariantBreak, Metric: "app_requests_total"}, Within: 20 * time.Minute}}
+	tb, _ := statsBox(t, analyticsOnly, false, f)
+	text, failed := call(t, tb, "backtest_signature", map[string]any{"check": "analytics.requests"})
+	if failed {
+		t.Fatal(text)
+	}
+	if f.btScrape != firetest.DefaultScrape {
+		t.Errorf("the backtest was given a scrape of %s", f.btScrape)
+	}
+	if out := decode(t, text); !strings.Contains(fmt.Sprint(out["scrape"]), "taken as 30s") || out["fired"] != float64(6) {
+		t.Errorf("the answer: %s", text)
 	}
 }
 

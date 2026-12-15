@@ -1417,8 +1417,13 @@ func (tb *Toolbox) backtestSignature(ctx context.Context, in map[string]any) she
 			}
 		}
 	}
-	if m.Scrape <= 0 {
-		return sherlock.ToolResult{Text: "How often the cluster's store scrapes is not known: its metrics source has not been tested.", Error: true}
+	// A source detected and never tested does not say how often its store
+	// scrapes: the replay takes the usual interval, as Lestrade's lanes
+	// and the rates do, and the answer says so.
+	scrape, assumed := m.Scrape, ""
+	if scrape <= 0 {
+		scrape = firetest.DefaultScrape
+		assumed = fmt.Sprintf("taken as %s: the cluster's metrics source has not been tested, which would say how often its store scrapes", durationText(scrape))
 	}
 	now := m.Now()
 	from, known := reachFrom(m)
@@ -1440,7 +1445,7 @@ func (tb *Toolbox) backtestSignature(ctx context.Context, in map[string]any) she
 	q := asker{m: m, hide: hide, allow: allow}
 	bctx, cancel := context.WithTimeout(ctx, backtestFor)
 	defer cancel()
-	res, err := o.Backtest(bctx, q, sp, firetest.StoreOutcomes(q, m.Scrape), sig.Within, from, now, m.Scrape)
+	res, err := o.Backtest(bctx, q, sp, firetest.StoreOutcomes(q, scrape), sig.Within, from, now, scrape)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			return sherlock.ToolResult{Text: fmt.Sprintf("The backtest did not end within %s: give a shorter window.", durationText(backtestFor)), Error: true}
@@ -1452,6 +1457,9 @@ func (tb *Toolbox) backtestSignature(ctx context.Context, in map[string]any) she
 	}
 	out := map[string]any{"check": sig.Check, "title": sig.Title, "state": sig.State, "version": sig.Version, "window": window{Start: from, End: now},
 		"within": durationText(sig.Within), "saved": "nothing: this replay is the asker's alone, as they may read the store; the signature's own backtest is on its page"}
+	if assumed != "" {
+		out["scrape"] = assumed
+	}
 	if res.TooLittle {
 		out["tooLittle"] = res.Reason
 		return result(out)
