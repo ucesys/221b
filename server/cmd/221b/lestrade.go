@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/ucesys/221b/server/internal/api"
@@ -59,6 +60,9 @@ func (w *wiring) wireLestrade(ctx context.Context) {
 		w.lestrade = &lestradeWiring{}
 	}
 	lw := w.lestrade
+	if lw.slowEvery == 0 {
+		lw.slowEvery = w.cfg.LestradeSlowEvery
+	}
 	lw.store = lestrade.NewPG(w.database)
 	lw.profiles = profiles.NewPG(w.database)
 	loc, err := time.LoadLocation(w.cfg.JobsTimeZone)
@@ -97,8 +101,8 @@ func (w *wiring) wireLestrade(ctx context.Context) {
 		Tests:     lestradeTests(), // part A's statistics
 		Classify:  lestradeClassify(),
 		Cycle:     lestradeCycle(),
-		Changes:   lestradeChanges, // part D's past changes, as spans
-		Reach:     w.lestradeReach, // part R's reach of the store
+		Changes:   w.lestradeChanges, // part D's past changes and the Helm revisions, as spans
+		Reach:     w.lestradeReach,   // part R's reach of the store
 	}
 	// Part E's: the cases of anomalies and trends and the case's snapshot
 	// (*casework.Service), and the judge (*verdicts.Service); each only
@@ -153,12 +157,14 @@ func (w *wiring) profilesAPI() profiles.Reader {
 	return w.lestrade.profiles
 }
 
-// lestradeChanges are the planned changes kube-state-metrics' history
-// shows on a cluster's objects between from and to (part D's
-// firetest.PastChanges), as the spans the profiles and the tests leave
-// out: one still under way at to has no end (To zero), one that ended
-// runs on for planned.Settle after it.
-func lestradeChanges(ctx context.Context, q firetest.Querier, _ string, from, to time.Time) ([]profiles.ObjectSpan, error) {
+// lestradeChanges are the changes on a cluster's objects between from and
+// to, as the spans the profiles and the tests leave out (decision 21): the
+// rollouts kube-state-metrics' history shows (part D's
+// firetest.PastChanges), and the Helm revisions deployed then, on each
+// workload the release's manifest names, as the Timeline ties them. One
+// still under way at to has no end (To zero), one that ended runs on for
+// planned.Settle after it.
+func (w *wiring) lestradeChanges(ctx context.Context, q firetest.Querier, cluster string, from, to time.Time) ([]profiles.ObjectSpan, error) {
 	step := firetest.DefaultScrape
 	pcs, err := firetest.PastChanges(ctx, q, from, to, step)
 	if err != nil {
@@ -172,7 +178,50 @@ func lestradeChanges(ctx context.Context, q firetest.Querier, _ string, from, to
 		}
 		out = append(out, profiles.ObjectSpan{Object: firetest.Object{Kind: c.Kind, Namespace: c.Namespace, Name: c.Name}, Span: sp})
 	}
-	return out, nil
+	return append(out, helmChanges(w.lestradeCache(cluster), from, to, step)...), nil
+}
+
+// helmChanges are the Helm revisions deployed between from and to, from a
+// cluster's release Secrets (when each was deployed is the record's own,
+// info.last_deployed), as a change on each workload the release's
+// manifest names. A Helm upgrade that changes no pod template (a
+// ConfigMap, a value read at run time) shows in no generation that
+// kube-state-metrics keeps: this is how the lanes still read the data
+// after it, as on the design's day of a leak.
+func helmChanges(src platform.Source, from, to time.Time, step time.Duration) []profiles.ObjectSpan {
+	if src == nil {
+		return nil
+	}
+	var out []profiles.ObjectSpan
+	for _, o := range src.Objects("secrets", "") {
+		sec, ok := o.(*kube.SecretSummary)
+		if !ok || sec.Type != kube.HelmSecretType || sec.Release == nil {
+			continue
+		}
+		r := sec.Release
+		at := sec.CreationTimestamp.Time
+		if r.Deployed != nil {
+			at = *r.Deployed
+		}
+		if at.Before(from) || at.After(to) {
+			continue
+		}
+		sp := stats.Span{From: at, Reason: stats.SpanChange, Ref: fmt.Sprintf("Helm release %s revision %d", r.Name, r.Revision)}
+		if to.Sub(at) > step {
+			sp.To = at.Add(planned.Settle)
+		}
+		for _, res := range r.Resources {
+			switch res.Kind {
+			case "Deployment", "StatefulSet", "DaemonSet":
+				ns := res.Namespace
+				if ns == "" {
+					ns = r.Namespace
+				}
+				out = append(out, profiles.ObjectSpan{Object: firetest.Object{Kind: res.Kind, Namespace: ns, Name: res.Name}, Span: sp})
+			}
+		}
+	}
+	return out
 }
 
 // The statistics (part A): its tests by finding kind, the classification

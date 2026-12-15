@@ -50,6 +50,12 @@ type Config struct {
 	// simulator's ConfigMaps of before held until 0.14.0. The chart never
 	// sets it.
 	SeedSampleCases bool
+	// LestradeSlowEvery is how often Lestrade's slow lane looks; 0 is its
+	// 30 minutes (the M3 contract, decision 15: the intervals are fixed in code).
+	// The browser tests shorten it, so that a trend found at two
+	// consecutive slow looks (decision 20, amended) is raised within their
+	// wait. The chart never sets it.
+	LestradeSlowEvery time.Duration
 	// Database is the PostgreSQL the console keeps its records in (Phase
 	// 13, DB-01): the chart's bundled one or one the operator runs. It is
 	// the only store (DB-69): a console with no host does not start.
@@ -277,6 +283,7 @@ func Parse(args []string) (Config, error) {
 	// before (DB-72): the chart passes its namespace and fullname.
 	fs.StringVar(&c.ReleaseNamespace, "release-namespace", env("POD_NAMESPACE", ""), "namespace of the Helm release that runs the console, its own (the chart passes the pod's); with -release-fullname it names the Secrets the console keeps its secrets in, and the ConfigMaps and Secrets a release before 0.13 kept its records in, which it refuses to start beside unless 0.13 copied them")
 	fs.StringVar(&c.ReleaseFullname, "release-fullname", env("RELEASE_FULLNAME", ""), "the chart's fullname of the release that runs the console, which the objects the chart made are named after")
+	fs.DurationVar(&c.LestradeSlowEvery, "lestrade-slow-every", 0, "how often Lestrade's slow lane looks, 0 for its 30 minutes; for the browser tests (never in a release)")
 	fs.BoolVar(&c.SeedSampleCases, "seed-sample-cases", envBool("SEED_SAMPLE_CASES", false), "fill a database that holds no case with sample cases, runs, a known issue and an exception, for development and the browser tests (never in a release)")
 	fs.BoolVar(&c.Automation, "automation", envBool("AUTOMATION", true), "offer Automation: scripts run on paired nodes over SSH (needs the toolbox's SSH on)")
 	fs.StringVar(&c.AgentsDir, "agents-dir", env("AGENTS_DIR", ""), "directory of the chart's baseline house instructions for the AI agents, one <agent>.md each (empty: none)")

@@ -163,7 +163,9 @@ DEV_DB_FLAGS = -db-host $${dbaddr%:*} -db-port $${dbaddr\#\#*:} -db-user postgre
 # exception into a database that holds no case (-seed-sample-cases), for
 # a first look and the browser tests: the simulator serves no ConfigMap of
 # a release before 0.13, which 0.14.0 would refuse to start beside (DB-100).
-SIM_STORE = -release-namespace 221b -release-fullname k8s-console-221b -seed-sample-cases
+# Lestrade's slow lane looks every 30 s, not 30 minutes, so that a trend
+# (raised at its second consecutive slow look) shows within a test's wait.
+SIM_STORE = -release-namespace 221b -release-fullname k8s-console-221b -seed-sample-cases -lestrade-slow-every 30s
 
 # Sherlock (Phase 5) talks to the simulator's fake Claude API; an
 # administrator turns it on in Settings with any key of the right shape.
