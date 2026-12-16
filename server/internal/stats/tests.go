@@ -362,7 +362,8 @@ func RateAboveHistory(in Input) Result {
 
 // SeasonalDeparture: the series is at least 4 spreads of the same-hour
 // residuals away from the same moment on at least 3 earlier days, for 15
-// minutes (decision 4).
+// minutes (decision 4). The earlier days are in its points, or read apart
+// (Input.Earlier, after M3).
 func SeasonalDeparture(in Input) Result {
 	p, r := prepare(in)
 	if r != nil {
@@ -376,10 +377,16 @@ func SeasonalDeparture(in Input) Result {
 		return fine("its profile is %s: it follows no season", pr.Kind)
 	}
 	season := pr.Season
-	pts, left := p.settled()
-	step := stepOf(pts)
+	cur, left := p.settled()
+	step := stepOf(cur)
 	if step <= 0 {
 		return fine("too few points")
+	}
+	// The earlier seasons read apart come before the window's own points.
+	pts := cur
+	if early := until(clean(in.Earlier), cur[0].T.Add(-1)); len(early) > 0 {
+		pts = make([]metrics.Point, 0, len(early)+len(cur))
+		pts = append(append(pts, early...), cur...)
 	}
 	tol := step / 2
 	// earlier are the values of the earlier seasons at the moment t.
@@ -412,7 +419,11 @@ func SeasonalDeparture(in Input) Result {
 		}
 	}
 	if len(levels) == 0 {
-		return fine("fewer than %d earlier days to compare with", DepartureDays)
+		why := fmt.Sprintf("fewer than %d earlier days to compare with", DepartureDays)
+		if need := time.Duration(DepartureDays) * season; !in.Reach.IsZero() && in.Reach.After(p.now.Add(-need)) {
+			why += fmt.Sprintf(": the store reaches back %s, and they need %s", duration(p.now.Sub(in.Reach)), duration(need))
+		}
+		return fine("%s", why)
 	}
 	level := Median(levels)
 	spread := math.Max(MAD(residuals), math.Max(0.01*math.Abs(level), 1e-12))
@@ -426,8 +437,13 @@ func SeasonalDeparture(in Input) Result {
 		m := Median(days)
 		return (pt.V - m) / spread, m, true
 	}
-	// The last 15 minutes, both ends: three looks after the first.
-	recent := pts[searchTime(pts, p.now.Add(-Held)):]
+	// The last 15 minutes, both ends: three looks after the first. A lane
+	// looks a little after its last step, so they end at the last point.
+	end := p.now
+	if last := pts[len(pts)-1].T; last.Before(end) {
+		end = last
+	}
+	recent := pts[searchTime(pts, end.Add(-Held)):]
 	if len(recent) < 2 || recent[len(recent)-1].T.Sub(recent[0].T) < Held-step/2 {
 		return fine("too few points in the last %s", duration(Held))
 	}
@@ -441,7 +457,7 @@ func SeasonalDeparture(in Input) Result {
 		side, expected = sgn(z), m
 	}
 	onset := recent[0].T
-	before := until(pts, recent[0].T.Add(-1))
+	before := until(cur, recent[0].T.Add(-1))
 	for i := len(before) - 1; i >= 0; i-- {
 		z, _, ok := departs(before[i])
 		if !ok || math.Abs(z) < DepartureSpread || sgn(z) != side {
@@ -451,7 +467,7 @@ func SeasonalDeparture(in Input) Result {
 	}
 	last := recent[len(recent)-1]
 	days := len(earlier(last.T))
-	f := p.finding(FindingSeasonalDeparture, pts[0].T)
+	f := p.finding(FindingSeasonalDeparture, cur[0].T)
 	f.Onset, f.Value, f.Baseline = onset, last.V, expected
 	way := "above"
 	if side < 0 {

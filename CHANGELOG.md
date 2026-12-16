@@ -84,6 +84,7 @@ What changed in each release of 221B, for people who use it and people who insta
 
 ### Fixed
 
+- A departure from the same hour (a seasonal series away from its usual value at that hour) was never raised: Lestrade's look read at most a day, and the test needs the same hour on 3 earlier days. For a series whose profile is seasonal, a look now also reads the same window one, two and three seasons back, for at most 60 objects a look on a cluster, and skips it where the store does not keep that far back; a backtest of the departure reads three weeks more (MX-12).
 - Tables whose rows had a time or a long name in one column stood out of line under their header (Alerts as of a past moment, Anomalies, Activity, Runs, the Policies tab's quotas); every column now has a width no cell changes.
 - For a few minutes after a Prometheus started, every chart of a rate (vCPU, restarts, throttling, network) said *No series matched*, and `query_metrics` said no series matched, though the series were coming: a rate needs two scrapes. Such a chart now waits, saying when the store started and within what time of its start its rates draw, and the tool says the same; a gauge draws from the first scrape (MX-09, MX-15).
 - A chart of a count read 0, 0, 0, 1, 1, 1 on its axis; it steps by whole numbers. A chart of no known unit says plain numbers, not vCPU.

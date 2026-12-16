@@ -272,6 +272,13 @@ type Input struct {
 	// (decision 21).
 	Changes     []Span
 	ChangeWords string
+	// Earlier are the series' points on its earlier seasons, read apart
+	// for a seasonal departure: the lane's window one, two and three
+	// seasons back (after M3). Reach is the oldest moment the store holds,
+	// zero when it is not known, so that a test with too few earlier days
+	// can say why.
+	Earlier []metrics.Point
+	Reach   time.Time
 }
 
 // Result is a test's answer: State is Fine, Fired or NoData, Reason why

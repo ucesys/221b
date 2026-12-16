@@ -19,7 +19,8 @@ import (
 
 // ReplayProfileTests is the hook a profile-test signature is backtested
 // through (firetest.BacktestOptions.ProfileTest): its test replayed at
-// every step over the window, as the steady lane would have run it. The
+// every step over the window, as the steady lane would have run it; a
+// seasonal departure with its three earlier seasons. The
 // store is asked once for the window (in chunks within the client's
 // points), with the floors once, and the test slides over the points. The
 // hook is told no cluster, so an object's profile is worked out from the
@@ -46,7 +47,13 @@ func ReplayProfileTests(tests map[string]stats.TestFunc, classify stats.Classify
 		if spec.Detector == firetest.DetectorTrendToLimit {
 			window = slowWindow
 		}
-		series, err := rangeChunked(ctx, q, query, from.Add(-window), to, step)
+		// A departure compares with the same moments three seasons back,
+		// a week's at the longest (after M3).
+		var back time.Duration
+		if spec.Detector == firetest.DetectorSeasonalDeparture {
+			back = time.Duration(earlierSeasons) * stats.Seasons[len(stats.Seasons)-1]
+		}
+		series, err := rangeChunked(ctx, q, query, from.Add(-window-back), to, step)
 		if err != nil {
 			return nil, err
 		}
@@ -93,6 +100,9 @@ func ReplayProfileTests(tests map[string]stats.TestFunc, classify stats.Classify
 				in := stats.Input{Object: g.obj, Metric: name, Query: query, Check: spec.Check, Points: between(pooled, t.Add(-window), t),
 					Floors: between(pooledFloors, t.Add(-window), t), Peers: peersBetween(g.series, t.Add(-window), t), Profile: prof,
 					Now: t, Scrape: scrape}
+				if back > 0 && prof != nil && prof.Season > 0 {
+					in.Earlier = between(pooled, t.Add(-window-time.Duration(earlierSeasons)*prof.Season), t.Add(-window-time.Nanosecond))
+				}
 				if len(in.Points) == 0 {
 					continue
 				}

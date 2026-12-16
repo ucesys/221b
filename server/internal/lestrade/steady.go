@@ -135,6 +135,12 @@ type laneLook struct {
 	// asked a namespace at a time.
 	spaces     []string
 	spacesRead bool
+	// reach is the store's oldest moment, read once (reachKnown it is
+	// known); seasonal counts the objects whose earlier seasons were read
+	// (seasonalPerLook).
+	reach                 time.Time
+	reachRead, reachKnown bool
+	seasonal              int
 }
 
 // newLaneLook starts a lane's look at a cluster.
@@ -372,6 +378,15 @@ func (l *laneLook) evaluateIn(ctx context.Context, s *subject, whole bool) (out 
 			return nil, false, err
 		}
 	}
+	// A seasonal object's earlier seasons, for a departure (after M3).
+	var earlier map[string][]metrics.Point
+	var reach time.Time
+	if slices.Contains(tests, stats.FindingSeasonalDeparture) {
+		earlier = l.earlierSeasons(ctx, s, groups, order, window)
+		if r, ok := l.storeReach(ctx); ok {
+			reach = r
+		}
+	}
 	for _, k := range order {
 		g := groups[k]
 		if s.appliesKind != "" && !strings.EqualFold(s.appliesKind, g.obj.Kind) {
@@ -441,6 +456,9 @@ func (l *laneLook) evaluateIn(ctx context.Context, s *subject, whole bool) (out 
 			}
 			in := stats.Input{Object: g.obj, Metric: s.metric, Unit: s.unit, Query: query, Check: s.check(test), Points: points, Floors: fl, Peers: peers,
 				Profile: prof, Limit: limit, Now: l.now, Scrape: l.scrape, Changes: changes, ChangeWords: words}
+			if test == stats.FindingSeasonalDeparture {
+				in.Earlier, in.Reach = earlier[k], reach
+			}
 			res := fn(in)
 			w.count(func(c *dayCounts) { c.profiled++ })
 			if res.State != stats.Fired || res.Finding == nil {
