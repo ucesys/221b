@@ -79,6 +79,7 @@ What changed in each release of 221B, for people who use it and people who insta
 
 ### Changed
 
+- **A level shift is raised only outside its usual range** (the owner, December 16, 2026; MX-12): Lestrade raises a shifted level only when its last 15 minutes lie outside its profile's usual range, the 1st to 99th percentile, besides the least move it needs; with too little history, or no profile, it raises none, where it compared a series with the window before its change point. A pod's first 15 minutes are left out of a level, of a departure from the same hour and of not coming back, and *not coming back* too is raised only where the level it stays at is outside the usual range. So a replaced pod that starts lower, or settles a little higher or lower within the range, is no anomaly.
 - **The cap of what Lestrade watches on a cluster is 2,000 profiles** (MX-36): the catalogue's first, then the signatures' metrics, then the watched namespaces' constant series, where Early warnings said 5,000 series.
 - **Saving Settings › Watson's channels keeps each channel's row** (MX-36): a channel is updated in place and only a removed one deleted, where every save wrote them all anew, which would have taken every signature's link to its channels. The section is *Notification channels*, and *On* reads *Proposed changes*.
 - **The Alerts tab moved to Observability** (MX-34): every cluster's alerts in one table with a cluster filter, read in one request, each alert's events and actions in a drawer; the cluster's home card, its banners, a case's alert and the Inbox lead there with that cluster chosen. Where Kubernetes cannot be asked what a person may see, the page shows the alerts known to be theirs and no count (check-28).
@@ -88,6 +89,7 @@ What changed in each release of 221B, for people who use it and people who insta
 
 ### Fixed
 
+- A departure from the same hour (a seasonal series away from its usual value at that hour) was never raised: Lestrade's look read at most a day, and the test needs the same hour on 3 earlier days. For a series whose profile is seasonal, a look now also reads the same window one, two and three seasons back, for at most 60 objects a look on a cluster, and skips it where the store does not keep that far back; a backtest of the departure reads three weeks more (MX-12).
 - Tables whose rows had a time or a long name in one column stood out of line under their header (Alerts as of a past moment, Anomalies, Activity, Runs, the Policies tab's quotas); every column now has a width no cell changes.
 - For a few minutes after a Prometheus started, every chart of a rate (vCPU, restarts, throttling, network) said *No series matched*, and `query_metrics` said no series matched, though the series were coming: a rate needs two scrapes. Such a chart now waits, saying when the store started and within what time of its start its rates draw, and the tool says the same; a gauge draws from the first scrape (MX-09, MX-15).
 - A chart of a count read 0, 0, 0, 1, 1, 1 on its axis; it steps by whole numbers. A chart of no known unit says plain numbers, not vCPU.

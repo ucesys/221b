@@ -20,9 +20,11 @@ const (
 	// Held is how long a shift, a departure or a flat top must last: 15
 	// minutes, 3 steady looks.
 	Held = 15 * time.Minute
-	// shiftBaseline is the least of the points before a change point that
-	// stand for the usual level when there is no profile.
-	shiftBaseline = time.Hour
+	// LevelWarmUp is how long after a pod's start its points are left out
+	// of a level (after M3): as long as a shift must be held, so that a
+	// cold start alone can never be held long enough to be one, and three
+	// steady looks, longer than most programs take to fill their caches.
+	LevelWarmUp = 15 * time.Minute
 	// DepartureSpread is how many spreads of the same-hour residuals a
 	// seasonal departure needs, against at least DepartureDays earlier
 	// days.
@@ -95,10 +97,12 @@ type prep struct {
 	floors []metrics.Point
 	peers  []metrics.Series
 	// starts are the moments a sibling's series began after the others,
-	// read before the cut: a pod that started.
-	starts []time.Time
-	change *Span
-	u      unit
+	// read before the cut: a pod that started. started is each peer's, by
+	// its index in peers, zero for one that was there from the first.
+	starts  []time.Time
+	started []time.Time
+	change  *Span
+	u       unit
 }
 
 // prepare reads an input as every test does (decision 21): while a change
@@ -148,13 +152,15 @@ func prepare(in Input) (prep, *Result) {
 		note(ps)
 		peers = append(peers, metrics.Series{Labels: s.Labels, Points: ps})
 	}
-	for _, s := range peers {
+	p.started = make([]time.Time, len(peers))
+	for i, s := range peers {
 		if len(s.Points) == 0 {
 			continue
 		}
 		slack := 2 * max(stepOf(s.Points), in.Scrape)
 		if s.Points[0].T.After(earliest.Add(slack)) {
 			p.starts = append(p.starts, s.Points[0].T)
+			p.started[i] = s.Points[0].T
 		}
 	}
 	if !cut.IsZero() {
@@ -165,6 +171,57 @@ func prepare(in Input) (prep, *Result) {
 	}
 	p.points, p.floors, p.peers = points, floors, peers
 	return p, nil
+}
+
+// settled are the points a level is judged on: at a moment within
+// LevelWarmUp of a pod's start (its series' first point, as for the
+// floors), the median of the other pods then, and no point when every pod
+// is starting. A cold start below the usual level is then neither a new
+// level nor where one began. left is how many pods' warm-ups were left
+// out.
+func (p prep) settled() (out []metrics.Point, left int) {
+	if len(p.starts) == 0 || len(p.points) == 0 {
+		return p.points, 0
+	}
+	tol := max(stepOf(p.points), p.in.Scrape) / 2
+	seen := make([]bool, len(p.peers))
+	out = make([]metrics.Point, 0, len(p.points))
+	for _, pt := range p.points {
+		if !p.warming(pt.T, LevelWarmUp) {
+			out = append(out, pt)
+			continue
+		}
+		var others []float64
+		for i, s := range p.peers {
+			v, ok := valueNear(s.Points, pt.T, tol)
+			if !ok {
+				continue
+			}
+			if st := p.started[i]; !st.IsZero() && !pt.T.Before(st) && !pt.T.After(st.Add(LevelWarmUp)) {
+				if !seen[i] {
+					seen[i] = true
+					left++
+				}
+				continue
+			}
+			others = append(others, v)
+		}
+		if len(others) > 0 {
+			out = append(out, metrics.Point{T: pt.T, V: Median(others)})
+		}
+	}
+	return out, left
+}
+
+// warmWords says in a basis that pods' warm-ups were left out.
+func warmWords(left int) string {
+	switch left {
+	case 0:
+		return ""
+	case 1:
+		return fmt.Sprintf("; the first %s of a pod that started left out", duration(LevelWarmUp))
+	}
+	return fmt.Sprintf("; the first %s of %d pods that started left out", duration(LevelWarmUp), left)
 }
 
 func changeName(in Input, c *Span) string {
@@ -305,7 +362,8 @@ func RateAboveHistory(in Input) Result {
 
 // SeasonalDeparture: the series is at least 4 spreads of the same-hour
 // residuals away from the same moment on at least 3 earlier days, for 15
-// minutes (decision 4).
+// minutes (decision 4). The earlier days are in its points, or read apart
+// (Input.Earlier, after M3).
 func SeasonalDeparture(in Input) Result {
 	p, r := prepare(in)
 	if r != nil {
@@ -319,10 +377,16 @@ func SeasonalDeparture(in Input) Result {
 		return fine("its profile is %s: it follows no season", pr.Kind)
 	}
 	season := pr.Season
-	pts := p.points
-	step := stepOf(pts)
+	cur, left := p.settled()
+	step := stepOf(cur)
 	if step <= 0 {
 		return fine("too few points")
+	}
+	// The earlier seasons read apart come before the window's own points.
+	pts := cur
+	if early := until(clean(in.Earlier), cur[0].T.Add(-1)); len(early) > 0 {
+		pts = make([]metrics.Point, 0, len(early)+len(cur))
+		pts = append(append(pts, early...), cur...)
 	}
 	tol := step / 2
 	// earlier are the values of the earlier seasons at the moment t.
@@ -355,7 +419,11 @@ func SeasonalDeparture(in Input) Result {
 		}
 	}
 	if len(levels) == 0 {
-		return fine("fewer than %d earlier days to compare with", DepartureDays)
+		why := fmt.Sprintf("fewer than %d earlier days to compare with", DepartureDays)
+		if need := time.Duration(DepartureDays) * season; !in.Reach.IsZero() && in.Reach.After(p.now.Add(-need)) {
+			why += fmt.Sprintf(": the store reaches back %s, and they need %s", duration(p.now.Sub(in.Reach)), duration(need))
+		}
+		return fine("%s", why)
 	}
 	level := Median(levels)
 	spread := math.Max(MAD(residuals), math.Max(0.01*math.Abs(level), 1e-12))
@@ -369,8 +437,13 @@ func SeasonalDeparture(in Input) Result {
 		m := Median(days)
 		return (pt.V - m) / spread, m, true
 	}
-	// The last 15 minutes, both ends: three looks after the first.
-	recent := pts[searchTime(pts, p.now.Add(-Held)):]
+	// The last 15 minutes, both ends: three looks after the first. A lane
+	// looks a little after its last step, so they end at the last point.
+	end := p.now
+	if last := pts[len(pts)-1].T; last.Before(end) {
+		end = last
+	}
+	recent := pts[searchTime(pts, end.Add(-Held)):]
 	if len(recent) < 2 || recent[len(recent)-1].T.Sub(recent[0].T) < Held-step/2 {
 		return fine("too few points in the last %s", duration(Held))
 	}
@@ -384,7 +457,7 @@ func SeasonalDeparture(in Input) Result {
 		side, expected = sgn(z), m
 	}
 	onset := recent[0].T
-	before := until(pts, recent[0].T.Add(-1))
+	before := until(cur, recent[0].T.Add(-1))
 	for i := len(before) - 1; i >= 0; i-- {
 		z, _, ok := departs(before[i])
 		if !ok || math.Abs(z) < DepartureSpread || sgn(z) != side {
@@ -394,7 +467,7 @@ func SeasonalDeparture(in Input) Result {
 	}
 	last := recent[len(recent)-1]
 	days := len(earlier(last.T))
-	f := p.finding(FindingSeasonalDeparture, pts[0].T)
+	f := p.finding(FindingSeasonalDeparture, cur[0].T)
 	f.Onset, f.Value, f.Baseline = onset, last.V, expected
 	way := "above"
 	if side < 0 {
@@ -403,7 +476,7 @@ func SeasonalDeparture(in Input) Result {
 	f.Detail = fmt.Sprintf("%s is %s, %s its usual %s at this hour on the %d earlier days, since %s.",
 		in.Metric, value(last.V, p.u), way, value(expected, p.u), days, clock(onset))
 	f.Basis = fmt.Sprintf("%s at least %s × the spread of the same hour on %d earlier days (spread %s, now %s ×)",
-		duration(p.now.Sub(onset)), number(DepartureSpread), days, value(spread, p.u), number(math.Abs(last.V-expected)/spread))
+		duration(p.now.Sub(onset)), number(DepartureSpread), days, value(spread, p.u), number(math.Abs(last.V-expected)/spread)) + warmWords(left)
 	p.coincide(f, Held)
 	return fired(f)
 }
@@ -444,77 +517,69 @@ func searchTime(points []metrics.Point, t time.Time) int {
 
 // LevelShift: the series moved to a new level and stayed there 15
 // minutes, by at least max(4 spreads, 10% of the level) from its usual
-// level, 6 spreads for a noisy profile (decisions 3 and 4). With a profile
-// of a day's history or more, the usual level and spread are the
-// profile's, the last 15 minutes must be beyond them, and the onset is
+// level, 6 spreads for a noisy profile (decisions 3 and 4), and outside
+// its usual range (after M3). The usual level, spread and range are the
+// profile's, of a day's history or more: its median, MAD and 1st to 99th
+// percentiles. The last 15 minutes must be beyond them, and the onset is
 // Pettitt's change point where what follows it is shifted (else where the
-// series left its usual level). With none, Pettitt's test must pass
-// (p < 0.01), and the usual level is the points before its change point,
-// at least an hour of them.
+// series left its usual level). With no usable profile there is no usual
+// range to leave, and nothing is raised. A pod's first 15 minutes are left
+// out of the level and of its change point.
 func LevelShift(in Input) Result {
 	p, r := prepare(in)
 	if r != nil {
 		return *r
 	}
-	pts := p.points
+	pr := in.Profile
+	if !usable(pr) {
+		return tooLittle(pr)
+	}
+	if pr.Kind == ProfileConstant {
+		return fine("its profile is constant: any change is a constant break")
+	}
+	pts, left := p.settled()
 	if len(pts) < TrendMinPoints {
 		return fine("too few points: %d", len(pts))
 	}
-	pr := in.Profile
 	vs := valuesOf(pts)
 	first, _, pv := Pettitt(vs)
 	changed := pv < TrendAlpha
-	var base, spread float64
+	base, spread := pr.Median, pr.MAD
 	times := ShiftSpread
-	var usual string
+	if pr.Kind == ProfileNoisy {
+		times = NoisyShiftSpread
+	}
+	need := shiftNeed(times*spread, base, in.Limit, p.u)
+	recentPts := since(pts, p.now.Add(-Held))
+	if len(recentPts) == 0 {
+		return fine("no points in the last %s past a pod's first %s", duration(Held), duration(LevelWarmUp))
+	}
+	recent := Median(valuesOf(recentPts))
+	side := sgn(recent - base)
+	if need <= 0 || math.Abs(recent-base) < need {
+		return fine("moved by %s, under the %s it needs", value(math.Abs(recent-base), p.u), value(need, p.u))
+	}
+	if recent >= pr.Low && recent <= pr.High {
+		return fine("at %s, within its usual range of %s to %s", value(recent, p.u), value(pr.Low, p.u), value(pr.High, p.u))
+	}
+	// The onset is Pettitt's change point where what follows it is
+	// shifted; otherwise the start of the points beyond half the need on
+	// the same side, up to now.
 	var onset time.Time
-	switch {
-	case usable(pr):
-		if pr.Kind == ProfileConstant {
-			return fine("its profile is constant: any change is a constant break")
-		}
-		base, spread = pr.Median, pr.MAD
-		if pr.Kind == ProfileNoisy {
-			times = NoisyShiftSpread
-		}
-		usual = "its profile's, over " + historyWords(pr)
-		need := shiftNeed(times*spread, base, in.Limit, p.u)
-		recent := Median(valuesOf(since(pts, p.now.Add(-Held))))
-		side := sgn(recent - base)
-		if need <= 0 || math.Abs(recent-base) < need {
-			return fine("within %s of its usual level", value(need, p.u))
-		}
-		// The onset is Pettitt's change point where what follows it is
-		// shifted; otherwise the start of the points beyond half the need
-		// on the same side, up to now.
-		if after := vs[first:]; first > 0 && sgn(Median(after)-base) == side && math.Abs(Median(after)-base) >= need {
-			onset = pts[first].T
-		} else {
-			i := len(pts) - 1
-			for i > 0 && sgn(pts[i-1].V-base) == side && math.Abs(pts[i-1].V-base) >= need/2 {
-				i--
-			}
-			onset, changed = pts[i].T, false
-		}
-	case changed:
-		before := pts[:first]
-		if len(before) < TrendMinPoints || before[len(before)-1].T.Sub(before[0].T) < shiftBaseline {
-			return fine("a change at %s with too little before it to compare", clock(pts[first].T))
-		}
-		bv := valuesOf(before)
-		base, spread = Median(bv), MAD(bv)
-		usual = "the " + duration(pts[first].T.Sub(before[0].T)) + " before"
+	if after := vs[first:]; first > 0 && sgn(Median(after)-base) == side && math.Abs(Median(after)-base) >= need {
 		onset = pts[first].T
-	default:
-		return fine("no change point (Pettitt %s)", pWords(pv))
+	} else {
+		i := len(pts) - 1
+		for i > 0 && sgn(pts[i-1].V-base) == side && math.Abs(pts[i-1].V-base) >= need/2 {
+			i--
+		}
+		onset, changed = pts[i].T, false
 	}
 	// The onset is the first point of the new level: a change point read
 	// by ranks can fall a little before it, where the usual level was
 	// itself high or low.
-	half := shiftNeed(times*spread, base, in.Limit, p.u) / 2
-	side := sgn(Median(valuesOf(since(pts, p.now.Add(-Held)))) - base)
 	for i := searchTime(pts, onset); i < len(pts); i++ {
-		if d := pts[i].V - base; sgn(d) == side && math.Abs(d) >= half {
+		if d := pts[i].V - base; sgn(d) == side && math.Abs(d) >= need/2 {
 			onset = pts[i].T
 			break
 		}
@@ -524,12 +589,11 @@ func LevelShift(in Input) Result {
 		return fine("a change at %s, held only %s", clock(onset), duration(p.now.Sub(onset)))
 	}
 	level := Median(valuesOf(after))
-	need := shiftNeed(times*spread, base, in.Limit, p.u)
 	delta := level - base
-	if need <= 0 || math.Abs(delta) < need {
+	if math.Abs(delta) < need {
 		return fine("moved by %s, under the %s it needs", value(math.Abs(delta), p.u), value(need, p.u))
 	}
-	if last := Median(valuesOf(since(pts, p.now.Add(-Held)))); math.Abs(last-base) < need || sgn(last-base) != sgn(delta) {
+	if sgn(delta) != side {
 		return fine("moved at %s, and is back within %s of its usual level", clock(onset), value(need, p.u))
 	}
 	f := p.finding(FindingLevelShift, pts[0].T)
@@ -552,8 +616,12 @@ func LevelShift(in Input) Result {
 	if lim := in.Limit; lim != nil && !lim.Below && lim.Value > 0 {
 		least += " and " + number(LimitShare*100) + "% of " + limitWords(*lim, p.u)
 	}
-	f.Basis = fmt.Sprintf("median %s since %s against a usual %s (%s); %s and %s; %s",
-		value(level, p.u), clock(onset), value(base, p.u), usual, spreads, least, test)
+	way := "above"
+	if side < 0 {
+		way = "below"
+	}
+	f.Basis = fmt.Sprintf("median %s since %s against a usual %s (its profile's, over %s); %s and %s; the last %s %s its usual range of %s to %s; %s%s",
+		value(level, p.u), clock(onset), value(base, p.u), historyWords(pr), spreads, least, duration(Held), way, value(pr.Low, p.u), value(pr.High, p.u), test, warmWords(left))
 	p.coincide(f, Held)
 	return fired(f)
 }
@@ -574,7 +642,9 @@ func shiftNeed(spreads, base float64, lim *Limit, u unit) float64 {
 
 // NotComingBack: the series has not crossed its profile's median for more
 // than 3 times the longest it went without before, and at least an hour
-// (decision 9).
+// (decision 9), and the level it stays at is outside its usual range, the
+// profile's 1st to 99th percentile (after M3). With no usable profile it
+// says no data.
 func NotComingBack(in Input) Result {
 	p, r := prepare(in)
 	if r != nil {
@@ -587,9 +657,12 @@ func NotComingBack(in Input) Result {
 	if pr.LongestMedianGap <= 0 {
 		return fine("its profile has no gap from its median to compare with")
 	}
-	pts := p.points
-	if len(pts) == 0 {
+	pts, left := p.settled()
+	switch {
+	case len(p.points) == 0:
 		return fine("no points since %s", changeName(in, p.change))
+	case len(pts) == 0:
+		return fine("no points past a pod's first %s", duration(LevelWarmUp))
 	}
 	m := pr.Median
 	last := pts[len(pts)-1]
@@ -607,6 +680,14 @@ func NotComingBack(in Input) Result {
 	if away <= need {
 		return fine("away from its median for %s; it needs %s", duration(away), duration(need))
 	}
+	// The level it stays at must be outside its usual range (after M3):
+	// one that settled a little above or below its median, within the
+	// range, has come back to what it usually is.
+	level := Median(valuesOf(pts[i:]))
+	if level >= pr.Low && level <= pr.High {
+		return fine("away from its median for %s, at %s, within its usual range of %s to %s",
+			duration(away), value(level, p.u), value(pr.Low, p.u), value(pr.High, p.u))
+	}
 	way := "above"
 	if side < 0 {
 		way = "below"
@@ -619,8 +700,9 @@ func NotComingBack(in Input) Result {
 	}
 	f.Detail = fmt.Sprintf("It has stayed %s its usual %s for %s, %s; the longest it stayed away before was %s.",
 		way, value(m, p.u), duration(away), known, duration(pr.LongestMedianGap))
-	f.Basis = fmt.Sprintf("no crossing of its median (%s) %s: %s, more than %d × its longest gap of %s and at least %s",
-		value(m, p.u), known, duration(away), GapTimes, duration(pr.LongestMedianGap), duration(AwayAtLeast))
+	f.Basis = fmt.Sprintf("no crossing of its median (%s) %s: %s, more than %d × its longest gap of %s and at least %s; at %s, %s its usual range of %s to %s",
+		value(m, p.u), known, duration(away), GapTimes, duration(pr.LongestMedianGap), duration(AwayAtLeast),
+		value(level, p.u), way, value(pr.Low, p.u), value(pr.High, p.u)) + warmWords(left)
 	p.coincide(f, Held)
 	return fired(f)
 }

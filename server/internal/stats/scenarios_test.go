@@ -221,8 +221,10 @@ func TestTheFlatTop(t *testing.T) {
 }
 
 // The shifted level (level-shift): the p99 latency steps from 50 to 150
-// ms an hour before the zero; read at the steady lane's step, the onset
-// is found within one step.
+// ms an hour before the zero; read at the steady lane's step against a
+// profile of its first six hours, the onset is found within one step.
+// With no profile there is no usual range to leave, and nothing is raised
+// (after M3).
 func TestTheShiftedLevel(t *testing.T) {
 	r := replayOf(t, "level-shift")
 	r.at(zero)
@@ -231,14 +233,21 @@ func TestTheShiftedLevel(t *testing.T) {
 	pts := r.one(sel, zero.Add(-7*time.Hour), zero, step)
 	in := Input{Object: firetest.Object{Cluster: "c", Kind: "Deployment", Namespace: "payments", Name: "ledger-api"},
 		Metric: "http_request_duration_seconds", Query: sel, Check: "app.latency", Points: pts, Now: zero, Scrape: 30 * time.Second}
+	if res := LevelShift(in); res.State != NoData || res.Finding != nil {
+		t.Fatalf("with no profile: %s, %s", res.State, res.Reason)
+	}
+	// Against a profile of its first six hours.
+	pr := Classify(until(pts, zero.Add(-61*time.Minute)), step, false, nil, zero.Add(-61*time.Minute))
+	pr.Kind, pr.HistoryStart = ProfileNoisy, pr.HistoryEnd.Add(-14*24*time.Hour) // as a day's history would make it
+	in.Profile = &pr
 	res := LevelShift(in)
 	if res.State != Fired {
 		t.Fatalf("level shift: %s, %s", res.State, res.Reason)
 	}
 	f := res.Finding
 	t.Logf("level shift: %s | %s", f.Detail, f.Basis)
-	if d := f.Onset.Sub(zero.Add(-time.Hour)); d < -step || d > step {
-		t.Errorf("its onset %v, an hour before the zero is %v", f.Onset, zero.Add(-time.Hour))
+	if d := f.Onset.Sub(zero.Add(-time.Hour)); d < -step || d > step || f.Profile != ProfileNoisy {
+		t.Errorf("its onset %v, an hour before the zero is %v; its profile %s", f.Onset, zero.Add(-time.Hour), f.Profile)
 	}
 	if !near(f.Value, 0.15, 0.01) || !near(f.Baseline, 0.05, 0.005) {
 		t.Errorf("from %v to %v", f.Baseline, f.Value)
@@ -248,16 +257,9 @@ func TestTheShiftedLevel(t *testing.T) {
 	if res := LevelShift(in); res.State != Fired || res.Finding.Onset.Sub(zero.Add(-time.Hour)).Abs() > 30*time.Second {
 		t.Errorf("at the scrape step: %s %+v", res.State, res.Finding)
 	}
-	// Against a profile of its first six hours.
-	pr := Classify(until(pts, zero.Add(-61*time.Minute)), step, false, nil, zero.Add(-61*time.Minute))
-	pr.Kind, pr.HistoryStart = ProfileNoisy, pr.HistoryEnd.Add(-14*24*time.Hour) // as a day's history would make it
-	in.Points, in.Profile = pts, &pr
-	if res := LevelShift(in); res.State != Fired || res.Finding.Onset.Sub(zero.Add(-time.Hour)).Abs() > step || res.Finding.Profile != ProfileNoisy {
-		t.Errorf("against its profile: %s %+v", res.State, res.Finding)
-	}
 	// Before the step, nothing.
 	r.at(zero.Add(-61 * time.Minute))
-	in.Points, in.Profile, in.Now = r.one(sel, zero.Add(-7*time.Hour), zero.Add(-61*time.Minute), step), nil, zero.Add(-61*time.Minute)
+	in.Points, in.Now = r.one(sel, zero.Add(-7*time.Hour), zero.Add(-61*time.Minute), step), zero.Add(-61*time.Minute)
 	if res := LevelShift(in); res.State != Fine {
 		t.Errorf("before the step: %s, %s", res.State, res.Reason)
 	}
