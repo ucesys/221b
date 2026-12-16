@@ -134,6 +134,27 @@ type fakeObservations struct {
 	opened []casework.ObservationInput
 	joined []casework.ObservationInput
 	spans  []stats.Span
+	// byWhom are who opened each anomaly's case (OpenForAnomaly, after M3).
+	byWhom []casework.AnomalyOpener
+}
+
+func (o *fakeObservations) OpenForAnomaly(_ context.Context, in casework.ObservationInput, by casework.AnomalyOpener) (string, int, bool, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, obj := range in.Objects {
+		if c, ok := o.open[obj.Name]; ok {
+			n, _ := caseNumberOf(c)
+			return c, n, true, nil
+		}
+	}
+	o.opened = append(o.opened, in)
+	o.byWhom = append(o.byWhom, by)
+	if o.open == nil {
+		o.open = map[string]string{}
+	}
+	c := fmt.Sprintf("C-%d", 60+len(o.opened))
+	o.open[in.Objects[0].Name] = c
+	return c, 60 + len(o.opened), false, nil
 }
 
 func (o *fakeObservations) OpenForObservation(_ context.Context, in casework.ObservationInput) (string, int, bool, error) {
@@ -249,6 +270,8 @@ type m3 struct {
 	asked    int
 	mu       sync.Mutex
 	diag     []jobs.Event
+	// tri are the Anomaly triage job's events (after M3).
+	tri []jobs.Event
 }
 
 func newM3(t *testing.T, at time.Time, scenarios map[string]time.Time, mod func(*Options)) *m3 {
@@ -261,6 +284,7 @@ func newM3(t *testing.T, at time.Time, scenarios map[string]time.Time, mod func(
 		Tests: m.tests.tests(), ObservationCases: m.cases, Evidence: m.evidence, Verdicts: m.verdicts, History: m.history, Notifier: m.notifier,
 		Planned: m.planned, Exceptions: func(context.Context) ([]lessons.Exception, error) { return m.exc, nil },
 		Diagnose: func(ev jobs.Event) int { m.mu.Lock(); defer m.mu.Unlock(); m.diag = append(m.diag, ev); return 1 },
+		Triage:   func(ev jobs.Event) int { m.mu.Lock(); defer m.mu.Unlock(); m.tri = append(m.tri, ev); return 1 },
 		LanesOn: func(_ context.Context, kind, _ string) []string {
 			m.mu.Lock()
 			defer m.mu.Unlock()
@@ -285,6 +309,13 @@ func (m *m3) diagnoses() []jobs.Event {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return slices.Clone(m.diag)
+}
+
+// triaged are the Anomaly triage job's events the watch fired.
+func (m *m3) triaged() []jobs.Event {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.tri)
 }
 
 func (m *m3) steadyAt(at time.Time) { m.clock.set(at); m.w.Steady(context.Background()) }
@@ -349,7 +380,9 @@ func TestAnAnomalyAloneStartsNothing(t *testing.T) {
 
 // With a second sign it is confirmed: an open alert on one of the
 // workload's pods, or another metric's anomaly on it; confirmed with no
-// case, it starts the Alert diagnosis job, once (decisions 18, 19).
+// case, it starts the Anomaly triage job, once, and no longer the Alert
+// diagnosis job (decisions 18, 19; after M3, the owner, December 16,
+// 2026).
 func TestASecondSignConfirmsAnAnomaly(t *testing.T) {
 	t.Run("an open pod alert", func(t *testing.T) {
 		m := newM3(t, t0.Add(time.Hour), map[string]time.Time{"leak-after-rollout": t0}, nil)
@@ -358,19 +391,24 @@ func TestASecondSignConfirmsAnAnomaly(t *testing.T) {
 		m.tests.set(stats.FindingLevelShift, on("query-engine", "workload.memory-floor", shift))
 		m.steadyAt(t0.Add(time.Hour))
 		a := m.anomalies(AlertKindAnomaly)
-		if len(a) != 1 || !a[0].Confirmed || a[0].ConfirmedBy != ConfirmedAlert || a[0].DiagnosisStarted == nil {
+		if len(a) != 1 || !a[0].Confirmed || a[0].ConfirmedBy != ConfirmedAlert || a[0].DiagnosisStarted != nil {
 			t.Fatalf("the anomaly: %+v", a)
 		}
-		d := m.diagnoses()
-		if len(d) != 1 || d[0].Key != AnomalyKey(AlertKindAnomaly, "c1", a[0].ID) || d[0].Severity != jobs.SeverityWarning || d[0].Kind != jobs.EventAlert {
-			t.Fatalf("diagnoses: %+v", d)
+		if d := m.diagnoses(); len(d) != 0 {
+			t.Fatalf("an anomaly started the Alert diagnosis job: %+v", d)
 		}
-		if al, ok := d[0].Data.(jobs.Alert); !ok || al.Kind != AlertKindAnomaly || al.Reason != "workload.memory-floor" || al.ObjectKind != "Deployment" {
-			t.Fatalf("the diagnosis's alert: %+v", d[0].Data)
+		d := m.triaged()
+		if len(d) != 1 || d[0].Ref != AnomalyKey(AlertKindAnomaly, "c1", a[0].ID) || d[0].Kind != jobs.EventAnomaly || d[0].JobKind != jobs.KindAnomalyTriage {
+			t.Fatalf("triages: %+v", d)
+		}
+		req, ok := d[0].Data.(jobs.TriageRequest)
+		tr, found, _ := m.store.Triage(context.Background(), req.Triage)
+		if !ok || req.Anomaly != a[0].ID || !found || tr.State != TriageAsked || tr.Mode != jobs.ModePilot {
+			t.Fatalf("the triage: %+v %+v", d[0].Data, tr)
 		}
 		m.steadyAt(t0.Add(time.Hour + 5*time.Minute))
-		if len(m.diagnoses()) != 1 || len(m.notifier.messages()) != 0 || len(m.cases.opened) != 0 {
-			t.Fatal("started again, told a channel or opened a case")
+		if len(m.triaged()) != 1 || len(m.diagnoses()) != 0 || len(m.notifier.messages()) != 0 || len(m.cases.opened) != 0 {
+			t.Fatal("started again, diagnosed, told a channel or opened a case")
 		}
 	})
 	t.Run("another metric's anomaly", func(t *testing.T) {
@@ -402,8 +440,8 @@ func TestASecondSignConfirmsAnAnomaly(t *testing.T) {
 				mem = &a
 			}
 		}
-		if mem == nil || !mem.Confirmed || mem.ConfirmedBy != ConfirmedSecondMetric || len(m.diagnoses()) != 1 {
-			t.Fatalf("the memory's anomaly: %+v; diagnoses %d", mem, len(m.diagnoses()))
+		if mem == nil || !mem.Confirmed || mem.ConfirmedBy != ConfirmedSecondMetric || len(m.triaged()) != 1 || len(m.diagnoses()) != 0 {
+			t.Fatalf("the memory's anomaly: %+v; triages %d, diagnoses %d", mem, len(m.triaged()), len(m.diagnoses()))
 		}
 	})
 	t.Run("it lasted", func(t *testing.T) {
@@ -416,7 +454,7 @@ func TestASecondSignConfirmsAnAnomaly(t *testing.T) {
 				t.Fatalf("look %d: %+v", i+1, a)
 			}
 		}
-		if a := m.anomalies(AlertKindAnomaly)[0]; a.ConfirmedBy != ConfirmedLasted || len(m.diagnoses()) != 1 {
+		if a := m.anomalies(AlertKindAnomaly)[0]; a.ConfirmedBy != ConfirmedLasted || len(m.triaged()) != 1 || len(m.diagnoses()) != 0 {
 			t.Fatalf("lasted: %+v", a)
 		}
 	})
@@ -876,11 +914,11 @@ func TestAConstantBreakIsToldToTheJudge(t *testing.T) {
 		if len(m.verdicts.noted) != 1 || len(m.anomalies(AlertKindAnomaly)) != 1 {
 			t.Fatal("a second look of the same break told the judge again, or raised another")
 		}
-		// The verdict comes credible: confirmed by it, and diagnosed.
+		// The verdict comes credible: confirmed by it, and triaged.
 		m.verdicts.state = verdicts.StateCredible
 		m.clock.set(t0.Add(5 * time.Minute))
 		m.w.Look(context.Background())
-		if a := m.anomalies(AlertKindAnomaly)[0]; !a.Confirmed || a.ConfirmedBy != ConfirmedVerdict || len(m.diagnoses()) != 1 {
+		if a := m.anomalies(AlertKindAnomaly)[0]; !a.Confirmed || a.ConfirmedBy != ConfirmedVerdict || len(m.triaged()) != 1 || len(m.diagnoses()) != 0 {
 			t.Fatalf("after a credible verdict: %+v", a)
 		}
 	})
@@ -894,13 +932,13 @@ func TestAConstantBreakIsToldToTheJudge(t *testing.T) {
 		}
 		// Part E's judge hears a credible answer and calls the hook
 		// (verdicts.Options.Confirm): the break of that metric is confirmed
-		// by it and diagnosed; another metric's verdict confirms nothing.
+		// by it and triaged; another metric's verdict confirms nothing.
 		m.w.ConfirmVerdict(context.Background(), verdicts.Verdict{ID: "00000000-0000-4000-8000-00000000fe03", Metric: "another_total", State: verdicts.StateCredible})
 		if a := m.anomalies(AlertKindAnomaly)[0]; a.Confirmed {
 			t.Fatal("confirmed by another metric's verdict")
 		}
 		m.w.ConfirmVerdict(context.Background(), verdicts.Verdict{ID: "00000000-0000-4000-8000-00000000fe01", Metric: "minio_heal_objects_errors_total", State: verdicts.StateCredible})
-		if a := m.anomalies(AlertKindAnomaly)[0]; !a.Confirmed || a.ConfirmedBy != ConfirmedVerdict || len(m.diagnoses()) != 1 {
+		if a := m.anomalies(AlertKindAnomaly)[0]; !a.Confirmed || a.ConfirmedBy != ConfirmedVerdict || len(m.triaged()) != 1 || len(m.diagnoses()) != 0 {
 			t.Fatalf("after the hook: %+v", a)
 		}
 	})
@@ -1010,7 +1048,7 @@ func TestARisingFloorWaitsForTwoSlowLooks(t *testing.T) {
 		}
 	}
 	m.steadyAt(at.Add(30 * time.Minute))
-	if a := m.anomalies(AlertKindAnomaly); len(a) != 1 || !a[0].Confirmed || len(m.diagnoses()) != 1 {
+	if a := m.anomalies(AlertKindAnomaly); len(a) != 1 || !a[0].Confirmed || len(m.triaged()) != 1 || len(m.diagnoses()) != 0 {
 		t.Fatalf("after two slow looks' span: %+v", a)
 	}
 }

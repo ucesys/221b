@@ -32,6 +32,8 @@ type Memory struct {
 	// verdicts a test kept for them.
 	anomalies []memAnomaly
 	verdicts  map[string]verdicts.Verdict
+	// triages are the anomalies' triages, with their outcomes (after M3).
+	triages []Triage
 }
 
 // NewMemory is an empty store in memory.

@@ -30,6 +30,7 @@ const anomalyColumns = `h.alert_history_id, h.cluster_id, h.alert_kind, h.object
 	a.slope_per_hour, a.slope_low_per_hour, a.slope_high_per_hour, a.limit_value, a.limit_text, a.is_limit_below, a.arrives_from_at, a.arrives_to_at,
 	a.peers_count, a.peers_showing_count, a.peers_words, a.change_kind, a.change_ref, a.change_words,
 	a.is_confirmed, a.confirmed_at, a.confirmed_by, a.looks_count, a.case_key, a.is_case_joined, a.diagnosis_started_at, a.ended_reason,
+	a.dismissed_at, a.dismissed_by, a.dismissed_by_kind, a.dismissed_reason,
 	v.metric_verdict_id, coalesce(v.metric_name, ''), coalesce(v.metric_type, ''), coalesce(v.help_text, ''), coalesce(v.state, ''),
 	coalesce(v.reason_text, ''), coalesce(v.first_cluster_id, ''), v.first_seen_at, coalesce(v.breaks_count, 0), v.asked_at, v.answered_at,
 	coalesce(v.job_run_key, ''), coalesce(v.error_text, '')`
@@ -49,6 +50,8 @@ func scanAnomaly(r pgx.CollectableRow) (Anomaly, error) {
 	var vID *string
 	var v verdicts.Verdict
 	var vSeen *time.Time
+	var dismissedAt *time.Time
+	var dis Dismissal
 	err := r.Scan(&x.ID, &x.Cluster, &x.Kind, &x.Object.Kind, &x.Object.Namespace, &x.Object.Name, &x.ObjectUID, &x.Severity,
 		&x.Check, &x.Sentence, &x.Began, &x.Ended, &x.Seen, &x.ProfileID, &x.VerdictID,
 		&f.Check, &f.Kind, &f.Metric, &f.Query, &x.Object.WorkloadKind, &x.Object.WorkloadName, &x.Object.Node, &f.Profile,
@@ -56,12 +59,17 @@ func scanAnomaly(r pgx.CollectableRow) (Anomaly, error) {
 		&slope, &low, &high, &limit, &limitText, &below, &arrFrom, &arrTo,
 		&peers, &showing, &peersWords, &x.ChangeKind, &x.ChangeRef, &f.CoincidesWith,
 		&x.Confirmed, &x.ConfirmedAt, &x.ConfirmedBy, &x.Looks, &x.Case, &x.CaseJoined, &x.DiagnosisStarted, &x.EndedReason,
+		&dismissedAt, &dis.By, &dis.ByKind, &dis.Reason,
 		&vID, &v.Metric, &v.Type, &v.Help, &v.State, &v.Reason, &v.FirstCluster, &vSeen, &v.Breaks, &v.AskedAt, &v.AnsweredAt, &v.RunKey, &v.Error)
 	if err != nil {
 		return x, err
 	}
 	x.Object.Cluster = x.Cluster
 	x.Began, x.Seen = x.Began.UTC(), x.Seen.UTC()
+	if dismissedAt != nil {
+		dis.At = dismissedAt.UTC()
+		x.Dismissed = &dis
+	}
 	f.Onset, f.Window.From, f.Window.To = f.Onset.UTC(), f.Window.From.UTC(), f.Window.To.UTC()
 	for _, p := range []**time.Time{&x.Ended, &x.ConfirmedAt, &x.DiagnosisStarted, &v.AskedAt, &v.AnsweredAt, &arrFrom, &arrTo} {
 		if *p != nil {

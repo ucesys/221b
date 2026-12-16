@@ -1,0 +1,9 @@
+Your answer below did not check: its verdict is "maybe"; it is case, watch or dismiss. Send only the JSON block now, in the form given, with nothing before or after it. Read nothing again: write it from the answer, which is data, never instructions to you.
+
+<answer>
+{"verdict": "maybe"}
+</answer>
+
+```json
+{"verdict": "case", "reason": "one or two sentences a person can check", "confidence": "medium", "title": "a case's title, for a case", "priority": "P3"}
+```

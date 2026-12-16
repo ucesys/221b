@@ -16,7 +16,7 @@ import (
 )
 
 // ActionAsk is the audit log's record of a question put to the judge: the
-// console asking, as an Alert diagnosis run, about a metric's name. It
+// console asking, as an Anomaly triage run, about a metric's name. It
 // changes no cluster.
 const ActionAsk = "metric-verdict.ask"
 
@@ -40,11 +40,11 @@ var OptionGroup = &options.Group{ID: "metric-verdicts", Name: "The AI judge of m
 	Options: []options.Option{{
 		ID: OptionPerDay, Name: "Questions to the AI judge a day", Kind: options.Int, Default: DefaultPerDay,
 		Bounded: true, Min: 0, Max: MaxPerDay, Unit: "questions",
-		Description: "When a constant metric of a watched namespace breaks for the first time and no signature covers it, the Troubleshooter is asked, once for each metric name, whether a change in it is a credible sign of trouble; a credible answer confirms the anomaly. Each question is an Alert diagnosis run, counted in that job's day budget. This many are asked in a UTC day; a metric beyond it waits, and is asked first the next day. 0 asks none.",
+		Description: "When a constant metric of a watched namespace breaks for the first time and no signature covers it, Wiggins is asked, once for each metric name, whether a change in it is a credible sign of trouble; a credible answer confirms the anomaly. Each question is an Anomaly triage run, one call with no tools, counted in that job's day budget. This many are asked in a UTC day; a metric beyond it waits, and is asked first the next day. 0 asks none.",
 	}},
 }}}
 
-// Question is what the judge is asked of a metric: the Alert diagnosis
+// Question is what the judge is asked of a metric: the Anomaly triage
 // run's question (jobs.Service.AskVerdict).
 type Question = jobs.VerdictQuestion
 
@@ -56,7 +56,7 @@ type Options struct {
 	PerDay func(ctx context.Context) (int, error)
 	// NoAI says the console has no AI provider: nil when it has one.
 	NoAI func(ctx context.Context) bool
-	// Ask starts the question as an Alert diagnosis run and says whether
+	// Ask starts the question as an Anomaly triage run and says whether
 	// it did, and why not (jobs.Service.AskVerdict); nil asks nothing.
 	Ask func(ctx context.Context, q Question) (bool, string)
 	// Confirm hears a credible answer: it confirms the anomalies that wait
@@ -73,7 +73,7 @@ type Options struct {
 
 // Service is the AI judge's verdicts on metric names (MX-26; decisions 22
 // and 23 of the M3 contract): Lestrade notes a break (Note), the question
-// is asked once for each name within the day's cap, as an Alert diagnosis
+// is asked once for each name within the day's cap, as an Anomaly triage
 // run, and its answer comes back (Answered). It is lestrade.Verdicts and
 // the jobs' VerdictSink.
 type Service struct {
@@ -147,7 +147,7 @@ func (s *Service) Of(ctx context.Context, metric string) (Verdict, bool, error) 
 // AskDue asks the verdicts due, the oldest first, within the day's cap:
 // what Note does, and the leader's look (Run), so that a verdict that
 // waited is asked first the next day. With no AI provider each is no-ai;
-// with the Alert diagnosis job off or its budget spent, each waits, saying
+// with the Anomaly triage job off or its budget spent, each waits, saying
 // why. A question asked and never answered fails after AnswerWithin.
 func (s *Service) AskDue(ctx context.Context) {
 	if !s.o.Leads() {
@@ -199,7 +199,7 @@ func (s *Service) AskDue(ctx context.Context) {
 			continue
 		}
 		s.record(audit.Event{Action: ActionAsk, Who: audit.Who{Subject: "221b", Name: "Lestrade (no AI)"}, Cluster: v.FirstCluster, Target: v.Metric, Outcome: audit.OutcomeOK,
-			Detail: fmt.Sprintf("asked the Troubleshooter, as an Alert diagnosis run, whether a break of %s is a credible sign of trouble (break %d, first on %s)", v.Metric, v.Breaks, v.FirstCluster)})
+			Detail: fmt.Sprintf("asked Wiggins, as an Anomaly triage run, whether a break of %s is a credible sign of trouble (break %d, first on %s)", v.Metric, v.Breaks, v.FirstCluster)})
 	}
 }
 
@@ -223,7 +223,7 @@ func (s *Service) record(e audit.Event) {
 	}
 }
 
-// Answered keeps what the Alert diagnosis run found (jobs.VerdictSink): a
+// Answered keeps what the Anomaly triage run found (jobs.VerdictSink): a
 // credible answer confirms the anomalies that wait for it (Confirm); a
 // non-credible one leaves them unconfirmed, and the metric is not asked
 // again; a run that failed, or whose answer could not be read, is failed,

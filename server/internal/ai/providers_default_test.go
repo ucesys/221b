@@ -25,7 +25,7 @@ func TestMakeDefaultAndRemove(t *testing.T) {
 
 	// In use: every agent is named, those that are off too, in words.
 	err := w.ai.DeleteProvider(ctx, DefaultProvider)
-	if !errors.Is(err, ErrInvalid) || !strings.HasPrefix(err.Error(), "Anthropic cannot be removed: Sherlock, Troubleshooter") || !strings.Contains(err.Error(), "and Summarizer (off) use it. Move them to another provider first.") {
+	if !errors.Is(err, ErrInvalid) || !strings.HasPrefix(err.Error(), "Anthropic cannot be removed: Sherlock, Troubleshooter") || !strings.Contains(err.Error(), "Summarizer (off) and Wiggins use it. Move them to another provider first.") {
 		t.Fatalf("the default in use: %v", err)
 	}
 

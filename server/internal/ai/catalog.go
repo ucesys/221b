@@ -7,7 +7,10 @@
 // how.
 package ai
 
-import "github.com/ucesys/221b/server/internal/sherlock"
+import (
+	"github.com/ucesys/221b/server/internal/ai/auto"
+	"github.com/ucesys/221b/server/internal/sherlock"
+)
 
 // Info is an agent of the catalog: what it is for and the tools that
 // purpose takes. An administrator may give it fewer, never more.
@@ -21,6 +24,15 @@ type Info struct {
 	On bool `json:"on"`
 	// ViewControl says it may change the person's view: Sherlock only.
 	ViewControl bool `json:"viewControl,omitempty"`
+	// Tier and Effort are its model's tier and its effort in a new
+	// installation, until a SuperAdmin sets them (after M3: Wiggins on
+	// the light tier at low effort); "" is the provider's default model
+	// and the model's own effort, as for every other agent.
+	Tier   string `json:"tier,omitempty"`
+	Effort string `json:"effort,omitempty"`
+	// Alone says it answers its job's one question and nothing else: no
+	// agent hands it work, and it hands none (Wiggins).
+	Alone bool `json:"alone,omitempty"`
 }
 
 // The agents' ids, which are also their keys under agents. in the chart's
@@ -35,6 +47,10 @@ const (
 	ScriptReviewer   = "scriptReviewer"
 	Mycroft          = "mycroft"
 	Summarizer       = "summarizer"
+	// Wiggins triages anomalies (after M3, the owner, December 16, 2026),
+	// after the leader of the Baker Street Irregulars, the scout who
+	// decides what is worth Sherlock's time.
+	Wiggins = "wiggins"
 )
 
 // readTools are the toolbox's tools that read the cluster, Sherlock's own.
@@ -105,6 +121,10 @@ var Catalog = []Info{
 	{ID: Mycroft, Name: "Mycroft", Purpose: "Keeps the infrastructure's knowledge: wiki, runbooks, best practices", On: true, Tools: []string{sherlock.ToolAskKnowledge}},
 	{ID: Summarizer, Name: "Summarizer", Purpose: "Digests of changes, alerts and runs, on the cheapest model", On: false, Tools: with([]string{"cluster_overview", "list_alerts", "list_events", "automation_runs",
 		"list_job_runs", "get_job_run", "list_cases"}, metricTools, []string{sherlock.ToolAskKnowledge})},
+	// Wiggins answers one question with one call and no tools: what it is
+	// given is quoted in its task (after M3).
+	{ID: Wiggins, Name: "Wiggins", Purpose: "Triage: whether an anomaly or a metric's break is worth a case, on a light model, with no tools", On: true, Tools: []string{},
+		Tier: auto.Light, Effort: auto.Low, Alone: true},
 }
 
 // InfoOf finds an agent of the catalog.

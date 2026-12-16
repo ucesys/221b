@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ucesys/221b/server/internal/ai/auto"
 	"github.com/ucesys/221b/server/internal/audit"
 	"github.com/ucesys/221b/server/internal/backup"
 	"github.com/ucesys/221b/server/internal/clusters"
@@ -138,6 +139,14 @@ func TestProvidersAndAgents(t *testing.T) {
 		t.Fatalf("providers: %+v", v.Providers)
 	}
 	for _, a := range v.Agents {
+		// Wiggins starts on the light tier of its provider, at low effort
+		// (after M3); every other agent on the provider's default model.
+		if a.ID == Wiggins {
+			if a.ProviderID != DefaultProvider || a.Model != auto.Haiku || a.DefaultModel || a.Settings.Effort != auto.Low {
+				t.Fatalf("Wiggins does not start on the light tier at low effort: %+v", a)
+			}
+			continue
+		}
 		if a.ProviderID != DefaultProvider || a.Model != "claude-opus-5-5" || !a.DefaultModel {
 			t.Fatalf("an agent does not start on the default: %+v", a)
 		}
@@ -793,8 +802,10 @@ func TestTheCatalog(t *testing.T) {
 		if info.ID != Sherlock && !strings.HasPrefix(promptFile(info.ID), "You are ") {
 			t.Errorf("%s has no core", info.ID)
 		}
-		if len(info.Tools) == 0 {
-			t.Errorf("%s has no tools", info.ID)
+		// Every agent has tools but one that answers its job alone, with
+		// one call and none (Wiggins, after M3).
+		if len(info.Tools) == 0 != info.Alone {
+			t.Errorf("%s: tools %v, alone %v", info.ID, info.Tools, info.Alone)
 		}
 	}
 	seen := map[string]int{}

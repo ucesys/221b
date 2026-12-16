@@ -21,6 +21,7 @@ import (
 	"github.com/ucesys/221b/server/internal/casework"
 	"github.com/ucesys/221b/server/internal/db"
 	"github.com/ucesys/221b/server/internal/firetest"
+	"github.com/ucesys/221b/server/internal/issues"
 	"github.com/ucesys/221b/server/internal/jobs"
 	"github.com/ucesys/221b/server/internal/lessons"
 	"github.com/ucesys/221b/server/internal/metrics"
@@ -155,6 +156,27 @@ type Options struct {
 	// Metadata is a metric's type and help text, as the store says them,
 	// for the judge's question; nil says none.
 	Metadata func(ctx context.Context, cluster, metric string) (typ, help string, err error)
+
+	// --- Anomaly triage (after M3, the owner, December 16, 2026) ---
+
+	// Triage starts the Anomaly triage job on an anomaly
+	// (jobs.Service.Fire), and TriageReady says whether it would run one
+	// now (jobs.Service.Ready of its kind: ErrOff, ErrBudget); nil Triage
+	// triages none. TriageMode is the job's mode (pilot or live).
+	Triage      func(ev jobs.Event) int
+	TriageReady func(ctx context.Context, ev jobs.Event) error
+	TriageMode  func(ctx context.Context) string
+	// TriagesPerDay reads Triages a day (OptionTriagesPerDay); nil is
+	// DefaultTriagesPerDay.
+	TriagesPerDay func(ctx context.Context) (int, error)
+	// Triages keeps the triages; nil is Anomalies, when it keeps them.
+	Triages TriageStore
+	// KnownIssues are the known issues, for the triage's packet; nil is
+	// none.
+	KnownIssues func(ctx context.Context) ([]issues.KnownIssue, error)
+	// DiagnoseAsked starts one Alert diagnosis run a person asked for
+	// (jobs.Service.Diagnose); nil diagnoses none.
+	DiagnoseAsked func(ctx context.Context, ev jobs.Event) error
 }
 
 // Watch is Lestrade, the watch (MX-21): on the replica that reads the
@@ -181,6 +203,9 @@ type Watch struct {
 	// a cluster ("cluster/item"), since their answer over it was cut.
 	splitMu sync.Mutex
 	splitOn map[string]bool
+
+	// known are the anomalies this replica knows were triaged (after M3).
+	known triagedKnown
 }
 
 // splits says a lane asks an item a namespace at a time on a cluster.

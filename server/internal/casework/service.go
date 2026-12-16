@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ucesys/221b/server/internal/audit"
@@ -113,10 +114,12 @@ type Service struct {
 	// mail gathers the changes to email (EM-05).
 	mail mailer
 	// ev is the snapshot of the cases' evidence (evidence.go, MX-28).
-	ev     evidence
-	wg     sync.WaitGroup
-	base   context.Context
-	cancel context.CancelFunc
+	ev evidence
+	// closedHook hears the cases people close (anomalycase.go, after M3).
+	closedHook atomic.Pointer[closedRef]
+	wg         sync.WaitGroup
+	base       context.Context
+	cancel     context.CancelFunc
 }
 
 // New builds the service.

@@ -37,6 +37,10 @@ func (w *wiring) observationsAPI() api.Observations {
 		if lw.profiles != nil {
 			o.Profiles = lw.profiles
 		}
+		// A person's actions on an anomaly, and its triages (after M3).
+		if lw.watch != nil {
+			o.Actions = lw.watch
+		}
 	}
 	if w.timelineW != nil && w.timelineW.timeline != nil {
 		o.Timeline = w.timelineW.timeline // part D's

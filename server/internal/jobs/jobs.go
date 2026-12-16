@@ -39,6 +39,16 @@ const (
 	// EventCase is a case opened, or a person asking for its analysis
 	// again (package casework).
 	EventCase = "case"
+	// EventAnomaly is a confirmed anomaly with no open case on its object,
+	// or a question to the AI judge (after M3): the Anomaly triage job's.
+	EventAnomaly = "anomaly"
+)
+
+// The modes of a job whose kind has them (Kind.Modes, after M3): a pilot
+// records what its agent says and does nothing else; live acts on it.
+const (
+	ModePilot = "pilot"
+	ModeLive  = "live"
 )
 
 // The least severities an alert job may take: warning and above, or
@@ -185,6 +195,32 @@ type Job struct {
 	// jobs.lanes, Phase 14 M3, decision 15): fast, steady, slow and nightly
 	// for Lestrade. Empty is every lane its kind offers.
 	Lanes []string `json:"lanes,omitempty"`
+	// Mode is a job's mode, for a kind that has modes (Kind.Modes, after
+	// M3): ModePilot or ModeLive; "" is ModePilot, its first.
+	Mode string `json:"mode,omitempty"`
+	// Second is the second opinion a job asks in a pilot, for a kind that
+	// takes one (Kind.SecondOpinion): another provider's model asked the
+	// same question; nil for none.
+	Second *SecondOpinion `json:"second,omitempty"`
+}
+
+// SecondOpinion is a provider, by its id, and one of the models it offers
+// its agents.
+type SecondOpinion struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+}
+
+// ModeOf is the job's mode for a kind with modes: ModePilot until someone
+// sets it live; "" for a kind without.
+func (j Job) ModeOf(k Kind) string {
+	if !k.Modes {
+		return ""
+	}
+	if j.Mode == ModeLive {
+		return ModeLive
+	}
+	return ModePilot
 }
 
 // DefaultMinPriority is a job's lowest priority when nobody set one: P3,
@@ -255,6 +291,10 @@ type Event struct {
 	// CasePriority is the priority of the case the event is about, 0 for
 	// P0 to 4 for P4; nil for none. Auto's rules read it (AI-45).
 	CasePriority *int
+	// Asked says a person asked for this run by a click on what it is
+	// about (after M3: Diagnose on an anomaly): the job's least severity
+	// does not hold, and it is no repeat of an earlier run.
+	Asked bool
 }
 
 // Key names what a finding is about (CF-05): the cluster, the object as
@@ -737,6 +777,12 @@ type Kind struct {
 	// as boxes to tick (Job.Lanes): Lestrade's fast, steady, slow and
 	// nightly (Phase 14 M3, decision 15); none for a kind with no lanes.
 	Lanes []string
+	// Modes says its job has a mode, Pilot or Live (Job.Mode; after M3,
+	// the Anomaly triage job), Pilot until someone sets it live.
+	// SecondOpinion says its job may ask another provider's model the
+	// same question in a pilot (Job.Second).
+	Modes         bool
+	SecondOpinion bool
 }
 
 // mayStart refuses what Kind.SuperAdmin leaves to SuperAdmins, said as

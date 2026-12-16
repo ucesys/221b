@@ -144,6 +144,9 @@ type Observations struct {
 	// Backtest replays a signature for backtest_signature, which saves
 	// nothing; nil is firetest.Backtest.
 	Backtest firetest.BacktestFunc
+	// Actions are a person's actions on an anomaly and its triages (the
+	// watch; after M3); nil offers none.
+	Actions AnomalyActions
 }
 
 // toolObserve is what the explaining tools need beyond the store, for the

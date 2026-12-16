@@ -1087,7 +1087,9 @@ func takes(j Job, k Kind, ev Event) bool {
 	if ev.JobKind != "" && ev.JobKind != k.ID {
 		return false
 	}
-	if ev.Kind == EventAlert && j.When.Severity == SeverityError && ev.Severity != SeverityError {
+	// A run a person asked for by a click takes any severity (Diagnose
+	// on an anomaly, after M3).
+	if ev.Kind == EventAlert && j.When.Severity == SeverityError && ev.Severity != SeverityError && !ev.Asked {
 		return false
 	}
 	return true
@@ -1096,7 +1098,7 @@ func takes(j Job, k Kind, ev Event) bool {
 // repeat takes an event in as a repeat of the run it started, when one did
 // within the window (JB-11): that run's repeats count, nothing new runs.
 func (s *Service) repeat(ctx context.Context, j Job, ev Event) (Run, bool) {
-	if ev.Key == "" {
+	if ev.Key == "" || ev.Asked {
 		return Run{}, false
 	}
 	now := s.o.Now().UTC()

@@ -196,7 +196,9 @@ func TestJobsStartOffAndChangesAreAudited(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 4 {
+	// The test kind and the console's own four: the audit, the alert
+	// diagnosis, the anomaly triage (after M3) and the digest.
+	if len(list) != 5 {
 		t.Fatalf("jobs: %d", len(list))
 	}
 	for _, v := range list {

@@ -419,6 +419,10 @@ agents:
     instructions: ""
   summarizer:
     instructions: ""
+  # Wiggins (0.15.0): triages each confirmed anomaly with no open case, in
+  # the Anomaly triage job, on a light model with no tools.
+  wiggins:
+    instructions: ""
 
 secrets:
   # Read Secrets. The Namespaces tab then lists each Secret with its key
@@ -580,7 +584,8 @@ jobs:
   # Jobs (Phase 12, ADR-90 to ADR-93): Cases › Jobs starts the agents on
   # their own, on a schedule or when something happens: the Auditor's
   # nightly audit, the Troubleshooter's diagnosis of a new alert and its
-  # investigation of each new report, the Summarizer's daily digest. All
+  # investigation of each new report, Wiggins' triage of each confirmed
+  # anomaly (Pilot until set Live), the Summarizer's daily digest. All
   # are off until a SuperAdmin turns them on there, each with its own
   # budget. Their output is read-only: runs with a report and findings,
   # kept in the database (<release>-runs held them before 0.13), and

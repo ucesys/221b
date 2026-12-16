@@ -30,4 +30,7 @@ func TestGoldenPrompts(t *testing.T) {
 		w.agents.mu.Unlock()
 		prompttest.Check(t, "job."+kind, task)
 	}
+	// The AI judge's question on a metric, Wiggins' in one call with no
+	// tools (after M3).
+	prompttest.Check(t, "job.metric-verdict", VerdictSystem+"\n\n"+verdictTask(Alert{Name: "minio_heal_objects_errors_total", Reason: "counter", Message: "Number of objects whose heal failed."}, "lakehouse-prod"))
 }

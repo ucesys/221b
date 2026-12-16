@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"github.com/ucesys/221b/server/internal/acks"
 	"github.com/ucesys/221b/server/internal/audit"
 	"github.com/ucesys/221b/server/internal/auth"
+	"github.com/ucesys/221b/server/internal/casework"
 	"github.com/ucesys/221b/server/internal/clusters"
 	"github.com/ucesys/221b/server/internal/firetest"
 	"github.com/ucesys/221b/server/internal/lestrade"
@@ -57,6 +59,33 @@ import (
 //   - POST …/{alertHistoryId}/ack acknowledges one: through the
 //     acknowledgments, key anomaly:<id>, it ends at once, audited as
 //     anomaly.ack. It changes nothing in a cluster.
+//
+// After M3 (the owner, December 16, 2026): Wiggins triages each confirmed
+// anomaly with no open case (the Anomaly triage job), and a person acts on
+// an anomaly. A row of type anomaly carries its newest triage (verdict,
+// reason, confidence, mode, model, and what people did since) and its
+// dismissal; one dismissed, by a person or by Wiggins, is listed only with
+// dismissed=1 (Show dismissed). Whoever may acknowledge it (signed in, and
+// may see its object) may, each action audited, changing nothing in a
+// cluster:
+//
+//   - POST /api/v1/observability/anomalies/{alertHistoryId}/case opens a
+//     case for it, with no AI: at P3, with its evidence snapshot, linked
+//     to it (anomaly.case). Where a case is open on it, its object, its
+//     workload or its node, it is refused with 409 and that case.
+//   - POST …/{alertHistoryId}/diagnose starts one Alert diagnosis run of
+//     it (the Troubleshooter), whatever the job's severity setting,
+//     within its budget, once at a time (anomaly.diagnose). It is refused
+//     with 409 and the reason when the job is off or its budget spent, or
+//     a diagnosis of it is under way.
+//   - POST …/{alertHistoryId}/dismiss {"reason": "…"} dismisses it, a
+//     reason required (anomaly.dismiss); POST …/{alertHistoryId}/restore
+//     restores it (anomaly.restore).
+//
+// A person's action is the outcome Wiggins learns from: a dismissal, a
+// case opened from one Wiggins dismissed or watched, a restore of one it
+// dismissed, and a case it opened closed as not a problem. Each answers
+// the anomaly as GET does, with its triages.
 
 // Anomalies is what the API reads of the early warnings, and how one is
 // ended; lestrade.Store implements it.
@@ -72,6 +101,10 @@ func (s *Server) anomaliesRoutes() {
 	s.handle("POST /api/v1/observability/early-warnings/{alertHistoryId}/ack", "early-warning-ack", s.postEarlyWarningAck)
 	s.handle("GET /api/v1/observability/anomalies/{alertHistoryId}", "anomaly", s.getAnomaly)
 	s.handle("POST /api/v1/observability/anomalies/{alertHistoryId}/ack", "anomaly-ack", s.postAnomalyAck)
+	s.handle("POST /api/v1/observability/anomalies/{alertHistoryId}/case", "anomaly-case", s.postAnomalyCase)
+	s.handle("POST /api/v1/observability/anomalies/{alertHistoryId}/diagnose", "anomaly-diagnose", s.postAnomalyDiagnose)
+	s.handle("POST /api/v1/observability/anomalies/{alertHistoryId}/dismiss", "anomaly-dismiss", s.postAnomalyDismiss)
+	s.handle("POST /api/v1/observability/anomalies/{alertHistoryId}/restore", "anomaly-restore", s.postAnomalyRestore)
 }
 
 // anomaliesAnswer is Observability › Anomalies.
@@ -123,6 +156,72 @@ type anomalyRow struct {
 	Verdict     *anomalyVerdict   `json:"verdict,omitempty"`
 	Finding     *anomalyFinding   `json:"finding,omitempty"`
 	Diagnosis   *anomalyDiagnosis `json:"diagnosis,omitempty"`
+	// After M3: an anomaly's newest triage by Wiggins, and its dismissal.
+	Triage    *anomalyTriage    `json:"triage,omitempty"`
+	Dismissed *anomalyDismissal `json:"dismissed,omitempty"`
+}
+
+// anomalyTriage is a triage of an anomaly by Wiggins, as the row and the
+// drawer say it.
+type anomalyTriage struct {
+	ID         string            `json:"id"`
+	State      string            `json:"state"`
+	Mode       string            `json:"mode"`
+	Verdict    string            `json:"verdict,omitempty"`
+	Reason     string            `json:"reason,omitempty"`
+	Confidence string            `json:"confidence,omitempty"`
+	Title      string            `json:"title,omitempty"`
+	Priority   string            `json:"priority,omitempty"`
+	Model      string            `json:"model,omitempty"`
+	Provider   string            `json:"provider,omitempty"`
+	CostUSD    float64           `json:"costUSD"`
+	RunKey     string            `json:"runKey,omitempty"`
+	Error      string            `json:"error,omitempty"`
+	Case       *anomalyCase      `json:"case,omitempty"`
+	Created    time.Time         `json:"created"`
+	Answered   *time.Time        `json:"answered,omitempty"`
+	Second     *anomalySecond    `json:"second,omitempty"`
+	Outcomes   []anomalyOutcome2 `json:"outcomes"`
+}
+
+type anomalySecond struct {
+	Verdict  string `json:"verdict,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+	Model    string `json:"model,omitempty"`
+	Provider string `json:"provider,omitempty"`
+	Error    string `json:"error,omitempty"`
+}
+
+// anomalyOutcome2 is what a person did with a triaged anomaly.
+type anomalyOutcome2 struct {
+	Kind      string    `json:"kind"`
+	Overruled bool      `json:"overruled"`
+	By        string    `json:"by,omitempty"`
+	At        time.Time `json:"at"`
+}
+
+// anomalyDismissal is an anomaly's dismissal: by a person, or by Wiggins.
+type anomalyDismissal struct {
+	By        string    `json:"by"`
+	ByWiggins bool      `json:"byWiggins,omitempty"`
+	At        time.Time `json:"at"`
+	Reason    string    `json:"reason"`
+}
+
+// triageView is a triage as the API says it.
+func triageView(t lestrade.Triage) *anomalyTriage {
+	v := &anomalyTriage{ID: t.ID, State: t.State, Mode: t.Mode, Verdict: t.Verdict, Reason: t.Reason, Confidence: t.Confidence, Title: t.Title, Priority: t.Priority,
+		Model: t.Model, Provider: t.Provider, CostUSD: t.CostUSD, RunKey: t.RunKey, Error: t.Error, Created: t.Created, Answered: t.Answered, Outcomes: []anomalyOutcome2{}}
+	if n, ok := caseNumber(t.Case); ok {
+		v.Case = &anomalyCase{ID: t.Case, Number: n}
+	}
+	if s := t.Second; s != nil {
+		v.Second = &anomalySecond{Verdict: s.Verdict, Reason: s.Reason, Model: s.Model, Provider: s.Provider, Error: s.Error}
+	}
+	for _, o := range t.Outcomes {
+		v.Outcomes = append(v.Outcomes, anomalyOutcome2{Kind: o.Kind, Overruled: o.Overruled, By: o.By, At: o.At})
+	}
+	return v
 }
 
 // anomalyFinding is what an anomaly or a trend found, as its row says it:
@@ -317,12 +416,29 @@ func (s *Server) getAnomalies(w http.ResponseWriter, r *http.Request) {
 	unconfirmed := yes(r, "unconfirmed")
 	observed := map[string][]lestrade.Anomaly{}
 	if st := s.opts.Observations.Anomalies; st != nil {
-		found, err := st.Anomalies(r.Context(), lestrade.AnomalyQuery{Clusters: ids, At: at, Ended: yes(r, "all"), Unconfirmed: unconfirmed})
+		found, err := st.Anomalies(r.Context(), lestrade.AnomalyQuery{Clusters: ids, At: at, Ended: yes(r, "all"), Unconfirmed: unconfirmed, Dismissed: yes(r, "dismissed")})
 		if err != nil {
 			out.Unread = "The anomalies and trends cannot be read: " + err.Error()
 		}
 		for _, a := range found {
 			observed[a.Cluster] = append(observed[a.Cluster], a)
+		}
+	}
+	// Each anomaly's newest triage, in one read (after M3).
+	triages := map[string]lestrade.Triage{}
+	if act := s.opts.Observations.Actions; act != nil {
+		var list []string
+		for _, as := range observed {
+			for _, a := range as {
+				if a.Kind == lestrade.AlertKindAnomaly {
+					list = append(list, a.ID)
+				}
+			}
+		}
+		if len(list) > 0 {
+			if got, err := act.LatestTriages(r.Context(), list); err == nil {
+				triages = got
+			}
 		}
 	}
 	for _, id := range ids {
@@ -338,6 +454,9 @@ func (s *Server) getAnomalies(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, a := range observed[id] {
 			if row, ok := sc.observation(r.Context(), a, at); ok && (unconfirmed || row.State != lestrade.AnomalyUnconfirmed && row.State != lestrade.AnomalyVerdictPending) {
+				if t, ok := triages[a.ID]; ok && !t.Created.After(at) {
+					row.Triage = triageView(t)
+				}
 				out.Anomalies = append(out.Anomalies, row)
 			}
 		}
@@ -745,15 +864,24 @@ func (sc alertsScope) observation(ctx context.Context, a lestrade.Anomaly, at ti
 	if d := a.DiagnosisStarted; d != nil && !d.After(at) {
 		row.Diagnosis = &anomalyDiagnosis{State: "started", At: d}
 	}
+	// Dismissed, it needs nobody: listed behind Show dismissed (after M3).
+	if d := a.Dismissed; d != nil && !d.At.After(at) {
+		row.Dismissed = &anomalyDismissal{By: d.By, ByWiggins: d.ByKind == lestrade.DismissedByWiggins, At: d.At, Reason: d.Reason}
+		row.NeedsAttention = false
+	}
 	return row, true
 }
 
 // anomalyView is one anomaly or trend: its row, and whether the person may
-// acknowledge it, or who did.
+// acknowledge it, or who did; for an anomaly, whether they may act on it
+// (open a case, ask a diagnosis, dismiss and restore; after M3), and its
+// triages, the newest first.
 type anomalyView struct {
 	anomalyRow
-	MayAck       bool        `json:"mayAck"`
-	Acknowledged *anomalyAck `json:"acknowledged,omitempty"`
+	MayAck       bool             `json:"mayAck"`
+	Acknowledged *anomalyAck      `json:"acknowledged,omitempty"`
+	MayAct       bool             `json:"mayAct"`
+	Triages      []*anomalyTriage `json:"triages,omitempty"`
 }
 
 // observed is an anomaly or a trend by its id, as the person sees it now;
@@ -787,6 +915,18 @@ func (s *Server) observed(w http.ResponseWriter, r *http.Request) (lestrade.Anom
 	view := anomalyView{anomalyRow: row}
 	_, signedIn := auth.SessionFrom(r.Context())
 	view.MayAck = row.Ended == nil && (s.opts.Auth == nil || signedIn)
+	// Whoever may acknowledge it may act on an anomaly (after M3).
+	if act := s.opts.Observations.Actions; act != nil && a.Kind == lestrade.AlertKindAnomaly {
+		view.MayAct = s.opts.Auth == nil || signedIn
+		if list, err := act.TriagesOf(r.Context(), a.ID); err == nil {
+			for _, t := range list {
+				view.Triages = append(view.Triages, triageView(t))
+			}
+			if len(list) > 0 {
+				view.Triage = view.Triages[0]
+			}
+		}
+	}
 	if row.State == lestrade.AnomalyAcknowledged && row.Ended != nil {
 		view.Acknowledged = &anomalyAck{At: *row.Ended}
 		if s.opts.Settings != nil {
@@ -877,4 +1017,184 @@ func (s *Server) postAnomalyAck(w http.ResponseWriter, r *http.Request) {
 	if _, view, ok := s.observed(w, r); ok {
 		writeAnswer(w, r, view)
 	}
+}
+
+// --- A person's actions on an anomaly (after M3) ---
+
+// AnomalyActions are a person's actions on an anomaly and its triages
+// (lestrade.Watch).
+type AnomalyActions interface {
+	OpenCase(ctx context.Context, id string, by casework.Caller) (string, int, error)
+	Diagnose(ctx context.Context, id string) error
+	Dismiss(ctx context.Context, id, by, reason string) (lestrade.Dismissal, error)
+	Restore(ctx context.Context, id, by string) (lestrade.Dismissal, error)
+	TriagesOf(ctx context.Context, id string) ([]lestrade.Triage, error)
+	LatestTriages(ctx context.Context, ids []string) (map[string]lestrade.Triage, error)
+}
+
+// anomalyAction is what each action reads first: who asks, signed in where
+// sign-in is on; the body, as JSON; the anomaly as they may see it (404
+// otherwise); and the actions, on a console that has them. ok is false
+// when it answered.
+func (s *Server) anomalyAction(w http.ResponseWriter, r *http.Request, what string, body any) (lestrade.Anomaly, anomalyView, string, audit.Who, bool) {
+	sess, signedIn := auth.SessionFrom(r.Context())
+	if s.opts.Auth != nil && !signedIn {
+		jsonError(w, http.StatusUnauthorized, "sign in to "+what)
+		return lestrade.Anomaly{}, anomalyView{}, "", audit.Who{}, false
+	}
+	if ct, _, _ := strings.Cut(r.Header.Get("Content-Type"), ";"); strings.TrimSpace(strings.ToLower(ct)) != "application/json" {
+		jsonError(w, http.StatusUnsupportedMediaType, "send it as application/json")
+		return lestrade.Anomaly{}, anomalyView{}, "", audit.Who{}, false
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(body); err != nil && !errors.Is(err, io.EOF) {
+		jsonError(w, http.StatusBadRequest, "the body is not what this action takes: "+err.Error())
+		return lestrade.Anomaly{}, anomalyView{}, "", audit.Who{}, false
+	}
+	if s.opts.Observations.Actions == nil {
+		jsonError(w, http.StatusNotFound, "this console keeps no triages of anomalies")
+		return lestrade.Anomaly{}, anomalyView{}, "", audit.Who{}, false
+	}
+	a, view, ok := s.observed(w, r)
+	if !ok {
+		return a, view, "", audit.Who{}, false
+	}
+	if a.Kind != lestrade.AlertKindAnomaly {
+		jsonError(w, http.StatusConflict, "a trend has a case of its own: open it from its row")
+		return a, view, "", audit.Who{}, false
+	}
+	label, who := "anonymous", audit.Who{}
+	if signedIn {
+		for _, v := range []string{sess.User.Email, sess.User.Name, sess.User.Username, sess.User.Subject} {
+			if v != "" {
+				label = v
+				break
+			}
+		}
+		who = audit.Who{Subject: sess.User.Subject, Email: sess.User.Email, Name: sess.User.Name}
+	}
+	return a, view, label, who, true
+}
+
+// actionRefused answers an action refused, in its own words; false for
+// another error.
+func actionRefused(w http.ResponseWriter, err error) bool {
+	var exists lestrade.CaseExists
+	switch {
+	case errors.As(err, &exists):
+		b, _ := json.Marshal(map[string]any{"error": err.Error(), "case": anomalyCase{ID: exists.Case, Number: exists.Number}})
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write(b)
+		return true
+	case errors.Is(err, lestrade.ErrActionRefused):
+		jsonError(w, http.StatusConflict, err.Error())
+		return true
+	}
+	return false
+}
+
+// auditAction records an action on an anomaly.
+func (s *Server) auditAction(r *http.Request, action string, a lestrade.Anomaly, who audit.Who, outcome, detail string) {
+	if s.opts.Audit == nil {
+		return
+	}
+	s.opts.Audit.Record(audit.Event{Action: action, Who: who, Cluster: a.Cluster, Target: anomalyKey(a.ID), Outcome: outcome, From: fromAddr(r), Detail: detail})
+}
+
+// answerAction answers an action with the anomaly as it is now.
+func (s *Server) answerAction(w http.ResponseWriter, r *http.Request) {
+	if _, view, ok := s.observed(w, r); ok {
+		writeAnswer(w, r, view)
+	}
+}
+
+// postAnomalyCase opens a case for an anomaly, with no AI (after M3).
+func (s *Server) postAnomalyCase(w http.ResponseWriter, r *http.Request) {
+	var in struct{}
+	a, view, _, who, ok := s.anomalyAction(w, r, "open a case", &in)
+	if !ok {
+		return
+	}
+	c, signed := s.caseworkCaller(r)
+	if !signed {
+		jsonError(w, http.StatusUnauthorized, "sign in to open a case")
+		return
+	}
+	key, _, err := s.opts.Observations.Actions.OpenCase(r.Context(), a.ID, c)
+	if err != nil {
+		if actionRefused(w, err) {
+			s.auditAction(r, lestrade.ActionAnomalyCase, a, who, audit.OutcomeDenied, "no case opened for anomaly "+a.ID+": "+err.Error())
+			return
+		}
+		jsonError(w, http.StatusServiceUnavailable, "the case could not be opened: "+err.Error())
+		return
+	}
+	s.auditAction(r, lestrade.ActionAnomalyCase, a, who, audit.OutcomeOK, fmt.Sprintf("case %s opened from anomaly %s (no AI): %s", key, a.ID, view.Sentence))
+	s.answerAction(w, r)
+}
+
+// postAnomalyDiagnose starts one Alert diagnosis run of an anomaly (after
+// M3).
+func (s *Server) postAnomalyDiagnose(w http.ResponseWriter, r *http.Request) {
+	var in struct{}
+	a, view, _, who, ok := s.anomalyAction(w, r, "ask for a diagnosis", &in)
+	if !ok {
+		return
+	}
+	if err := s.opts.Observations.Actions.Diagnose(r.Context(), a.ID); err != nil {
+		if actionRefused(w, err) {
+			s.auditAction(r, lestrade.ActionAnomalyDiagnose, a, who, audit.OutcomeDenied, "no diagnosis of anomaly "+a.ID+": "+err.Error())
+			return
+		}
+		jsonError(w, http.StatusServiceUnavailable, "the diagnosis could not be started: "+err.Error())
+		return
+	}
+	s.auditAction(r, lestrade.ActionAnomalyDiagnose, a, who, audit.OutcomeOK, "an Alert diagnosis run asked of anomaly "+a.ID+": "+view.Sentence)
+	s.answerAction(w, r)
+}
+
+// postAnomalyDismiss dismisses an anomaly, with a reason (after M3).
+func (s *Server) postAnomalyDismiss(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Reason string `json:"reason"`
+	}
+	a, view, label, who, ok := s.anomalyAction(w, r, "dismiss anomalies", &in)
+	if !ok {
+		return
+	}
+	if strings.TrimSpace(in.Reason) == "" {
+		jsonError(w, http.StatusBadRequest, "say why it is dismissed: {\"reason\": \"…\"}")
+		return
+	}
+	d, err := s.opts.Observations.Actions.Dismiss(r.Context(), a.ID, label, in.Reason)
+	if err != nil {
+		if actionRefused(w, err) {
+			return
+		}
+		jsonError(w, http.StatusServiceUnavailable, "the anomaly could not be dismissed: "+err.Error())
+		return
+	}
+	s.auditAction(r, lestrade.ActionAnomalyDismiss, a, who, audit.OutcomeOK, "anomaly "+a.ID+" dismissed: "+d.Reason+" — "+view.Sentence)
+	s.answerAction(w, r)
+}
+
+// postAnomalyRestore restores a dismissed anomaly (after M3).
+func (s *Server) postAnomalyRestore(w http.ResponseWriter, r *http.Request) {
+	var in struct{}
+	a, view, label, who, ok := s.anomalyAction(w, r, "restore anomalies", &in)
+	if !ok {
+		return
+	}
+	d, err := s.opts.Observations.Actions.Restore(r.Context(), a.ID, label)
+	if err != nil {
+		if actionRefused(w, err) {
+			return
+		}
+		jsonError(w, http.StatusServiceUnavailable, "the anomaly could not be restored: "+err.Error())
+		return
+	}
+	s.auditAction(r, lestrade.ActionAnomalyRestore, a, who, audit.OutcomeOK, fmt.Sprintf("anomaly %s restored, dismissed by %s: %s — %s", a.ID, d.By, d.Reason, view.Sentence))
+	s.answerAction(w, r)
 }

@@ -1,0 +1,628 @@
+package lestrade
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+
+	"github.com/ucesys/221b/server/internal/casework"
+	"github.com/ucesys/221b/server/internal/firetest"
+	"github.com/ucesys/221b/server/internal/jobs"
+	"github.com/ucesys/221b/server/internal/metrics"
+	"github.com/ucesys/221b/server/internal/stats"
+)
+
+// --- What Wiggins is given (after M3) ---
+//
+// Gathered without AI and quoted as data, as every job's task frames what
+// it reads: the anomaly's sentence and finding, its chart thinned to about
+// 60 points, the changes in its window, the events and the cluster's
+// alerts on its object and its node, other anomalies on the same workload
+// or node, the matching known issues and accepted exceptions, and the past
+// outcomes of the same check on the same object and workload. A light
+// model on a 24 GB card may have an 8 to 16 thousand token window, so the
+// packet keeps to a token budget: past it, its oldest dated lines go
+// first, then half the chart's points, then the texts are clipped.
+
+// The packet's budget and bounds.
+const (
+	// PacketTokens is the packet's budget, in tokens estimated at four
+	// bytes a token: about 6,000, which leaves room for the instructions
+	// and the answer on an 8 thousand token window.
+	PacketTokens = 6000
+	// chartPoints is how many points the chart is thinned to.
+	chartPoints = 60
+	// packetLines bounds each dated list before the budget is applied.
+	packetLines = 20
+	// packetMatches bounds the known issues and the exceptions.
+	packetMatches = 5
+)
+
+// estimateTokens is a text's tokens, estimated: four bytes a token.
+func estimateTokens(s string) int { return (len(s) + 3) / 4 }
+
+// packetLine is a dated line of one of the packet's lists.
+type packetLine struct {
+	at   time.Time
+	text string
+}
+
+// triagePacket is what the question quotes, and how many of its oldest
+// lines the budget left out.
+type triagePacket struct {
+	text string
+	cut  int
+	// lines counts the dated lines kept, by section, for the tests.
+	lines map[string]int
+}
+
+// packetParts are the packet's sections before the budget.
+type packetParts struct {
+	anomaly string
+	chart   chartPart
+	dated   map[string][]packetLine
+	matches map[string][]string
+}
+
+// chartPart is the chart: its head, and its points.
+type chartPart struct {
+	head   string
+	points []metrics.Point
+	unread string
+}
+
+// datedSections are the dated lists, in the order the packet says them.
+var datedSections = []string{"changes", "events", "alerts", "other-anomalies", "past-outcomes"}
+
+// packet gathers what Wiggins is given about an anomaly, within the budget.
+func (w *Watch) packet(ctx context.Context, a *Anomaly) triagePacket {
+	now := w.o.Now().UTC()
+	onset := a.Finding.Onset
+	if onset.IsZero() {
+		onset = a.Began
+	}
+	from, to := casework.EvidenceWindow(casework.EvidenceAnomaly, onset, now)
+	parts := packetParts{anomaly: w.anomalyPart(ctx, a), dated: map[string][]packetLine{}, matches: map[string][]string{}}
+	parts.chart = w.chartPart(ctx, a, from, to)
+	parts.dated["changes"] = w.changeLines(ctx, a, from, to)
+	parts.dated["events"] = w.eventLines(a, from, to)
+	parts.dated["alerts"] = w.alertLines(ctx, a, from, to)
+	parts.dated["other-anomalies"] = w.otherAnomalyLines(ctx, a, from, to)
+	parts.dated["past-outcomes"] = w.pastLines(ctx, a)
+	parts.matches["known-issues"] = w.knownIssueLines(ctx, a)
+	parts.matches["exceptions"] = w.exceptionLines(ctx, a, now)
+	return fitPacket(parts, PacketTokens)
+}
+
+// fitPacket renders the parts within a budget of tokens: past it, the
+// oldest dated line of any list goes first, one at a time; then the
+// chart's points are halved, down to 12; then each text is clipped.
+func fitPacket(p packetParts, budget int) triagePacket {
+	for _, s := range datedSections {
+		list := p.dated[s]
+		slices.SortFunc(list, func(a, b packetLine) int { return b.at.Compare(a.at) })
+		if len(list) > packetLines {
+			list = list[:packetLines]
+		}
+		p.dated[s] = list
+	}
+	cut := 0
+	for {
+		text := renderPacket(p)
+		if estimateTokens(text) <= budget {
+			return triagePacket{text: text, cut: cut, lines: linesOf(p)}
+		}
+		// The oldest dated line, whichever list it is in.
+		oldest, at := "", time.Time{}
+		for _, s := range datedSections {
+			if list := p.dated[s]; len(list) > 0 {
+				if t := list[len(list)-1].at; oldest == "" || t.Before(at) {
+					oldest, at = s, t
+				}
+			}
+		}
+		switch {
+		case oldest != "":
+			p.dated[oldest] = p.dated[oldest][:len(p.dated[oldest])-1]
+			cut++
+		case len(p.chart.points) > 12:
+			p.chart.points = thin(p.chart.points, len(p.chart.points)/2)
+		default:
+			// The texts themselves: what is left is clipped to the budget.
+			text = clipText(text, budget*4)
+			return triagePacket{text: text, cut: cut, lines: linesOf(p)}
+		}
+	}
+}
+
+func linesOf(p packetParts) map[string]int {
+	out := map[string]int{"chart": len(p.chart.points)}
+	for _, s := range datedSections {
+		out[s] = len(p.dated[s])
+	}
+	return out
+}
+
+// renderPacket is the packet in words, each section quoted.
+func renderPacket(p packetParts) string {
+	var parts []string
+	parts = append(parts, jobs.Quote("anomaly", p.anomaly))
+	var c strings.Builder
+	c.WriteString(p.chart.head)
+	if p.chart.unread != "" {
+		c.WriteString("\n" + p.chart.unread)
+	}
+	for _, pt := range p.chart.points {
+		fmt.Fprintf(&c, "\n%s %s", pt.T.UTC().Format("01-02 15:04"), packetNumber(pt.V))
+	}
+	parts = append(parts, jobs.Quote("chart", c.String()))
+	empty := map[string]string{
+		"changes": "None found: no rollout, Helm revision or planned change on it, its workload or its node in the window.",
+		"events":  "None in the cluster's cache on it, its pods or its node in the window.",
+		"alerts":  "None on it, its pods or its node in the window.", "other-anomalies": "None on the same object, workload or node in the window.",
+		"past-outcomes": "None: this check was not triaged before on this object or its workload.",
+		"known-issues":  "None that names it, its workload or its metric.", "exceptions": "None for this check or this object.",
+	}
+	for _, s := range []string{"changes", "events", "alerts", "other-anomalies"} {
+		parts = append(parts, jobs.Quote(s, linesText(p.dated[s], empty[s])))
+	}
+	for _, s := range []string{"known-issues", "exceptions"} {
+		text := empty[s]
+		if len(p.matches[s]) > 0 {
+			text = strings.Join(p.matches[s], "\n")
+		}
+		parts = append(parts, jobs.Quote(s, text))
+	}
+	parts = append(parts, jobs.Quote("past-outcomes", linesText(p.dated["past-outcomes"], empty["past-outcomes"])))
+	return strings.Join(parts, "\n\n")
+}
+
+func linesText(list []packetLine, empty string) string {
+	if len(list) == 0 {
+		return empty
+	}
+	var out []string
+	for _, l := range list {
+		out = append(out, l.text)
+	}
+	return strings.Join(out, "\n")
+}
+
+// number is a value as the packet says it: four significant figures.
+func packetNumber(v float64) string {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return "none"
+	}
+	return strconv.FormatFloat(v, 'g', 4, 64)
+}
+
+// when is a moment as the packet says it, in UTC.
+func when(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") }
+
+// objectWords names an object with its workload and node.
+func objectWords(o firetest.Object) string {
+	s := o.Kind + " " + o.Name
+	if o.Namespace != "" && o.Kind != "Node" {
+		s = o.Kind + " " + o.Namespace + "/" + o.Name
+	}
+	if o.WorkloadName != "" && !(o.WorkloadKind == o.Kind && o.WorkloadName == o.Name) {
+		s += "; workload " + o.WorkloadKind + " " + o.WorkloadName
+	}
+	if o.Node != "" && o.Kind != "Node" {
+		s += "; node " + o.Node
+	}
+	return s
+}
+
+// anomalyPart is the anomaly and its finding.
+func (w *Watch) anomalyPart(ctx context.Context, a *Anomaly) string {
+	f := a.Finding
+	var b strings.Builder
+	fmt.Fprintf(&b, "check: %s\nobject: %s\nsentence: %s\n", a.Check, objectWords(a.Object), clipText(a.Sentence, 500))
+	fmt.Fprintf(&b, "found by: %s (%s)\n", f.Kind, FindingWords(f.Kind))
+	fmt.Fprintf(&b, "began: %s; confirmed: %s\n", when(firstTime(f.Onset, a.Began)), confirmedWords(a))
+	if f.Metric != "" {
+		fmt.Fprintf(&b, "metric: %s\n", f.Metric)
+	}
+	fmt.Fprintf(&b, "value now: %s; usual level: %s\n", packetNumber(f.Value), packetNumber(f.Baseline))
+	if p := w.profileOf(ctx, a); p != nil {
+		fmt.Fprintf(&b, "usual range: %s to %s (its profile's 1st to 99th percentile; median %s)\n", packetNumber(p.Low), packetNumber(p.High), packetNumber(p.Median))
+	}
+	if f.Profile != "" {
+		fmt.Fprintf(&b, "profile: %s\n", f.Profile)
+	}
+	if f.Limit != nil {
+		fmt.Fprintf(&b, "limit: %s (%s)\n", packetNumber(f.Limit.Value), firstNonEmpty(f.Limit.Text, "its limit"))
+	}
+	if f.Peers != nil && f.Peers.Words != "" {
+		fmt.Fprintf(&b, "peers: %s\n", f.Peers.Words)
+	}
+	if f.CoincidesWith != "" {
+		fmt.Fprintf(&b, "coincides with: %s\n", f.CoincidesWith)
+	}
+	if f.Detail != "" {
+		fmt.Fprintf(&b, "detail: %s\n", clipText(f.Detail, 500))
+	}
+	if f.Basis != "" {
+		fmt.Fprintf(&b, "basis: %s\n", clipText(f.Basis, 500))
+	}
+	return b.String()
+}
+
+func firstTime(list ...time.Time) time.Time {
+	for _, t := range list {
+		if !t.IsZero() {
+			return t
+		}
+	}
+	return time.Time{}
+}
+
+// confirmedWords says what confirmed an anomaly.
+func confirmedWords(a *Anomaly) string {
+	words := map[string]string{ConfirmedLasted: "it lasted, found at three steady looks in a row", ConfirmedSecondMetric: "another metric's anomaly on it, its workload or its node",
+		ConfirmedEarlyWarning: "an early warning there", ConfirmedAlert: "an open alert there", ConfirmedEvent: "a Warning event there", ConfirmedVerdict: "a credible verdict on its metric"}
+	s := firstNonEmpty(words[a.ConfirmedBy], a.ConfirmedBy, "yes")
+	if a.ConfirmedAt != nil {
+		s = when(*a.ConfirmedAt) + ", by " + s
+	}
+	return s
+}
+
+// FindingWords are a finding's kind in words.
+func FindingWords(kind string) string {
+	switch kind {
+	case stats.FindingConstantBreak:
+		return "a change from a constant"
+	case stats.FindingRateAboveHistory:
+		return "a rate above its history"
+	case stats.FindingSeasonalDeparture:
+		return "away from the same hour on earlier days"
+	case stats.FindingLevelShift:
+		return "a level shift"
+	case stats.FindingRisingFloor:
+		return "a rising floor"
+	case stats.FindingNotComingBack:
+		return "not coming back to its usual level"
+	case stats.FindingFlatTop:
+		return "a flat top"
+	case stats.FindingTrendToLimit:
+		return "on course to its limit"
+	}
+	return kind
+}
+
+// profileOf is the profile an anomaly left; nil when it is gone or none
+// is kept.
+func (w *Watch) profileOf(ctx context.Context, a *Anomaly) *stats.Profile {
+	if w.o.Profiles == nil || a.ProfileID == "" {
+		return nil
+	}
+	objs := []firetest.Object{a.Object}
+	if wl := workloadOf(a.Object); wl != nil {
+		objs = append(objs, *wl)
+	}
+	for _, o := range objs {
+		list, err := w.o.Profiles.Of(ctx, a.Cluster, o)
+		if err != nil {
+			continue
+		}
+		for i := range list {
+			if list[i].ID == a.ProfileID {
+				return &list[i]
+			}
+		}
+	}
+	return nil
+}
+
+// chartPart is the anomaly's series from before its onset to now, as the
+// finding writes it, thinned; its first series, or the one of its pod.
+func (w *Watch) chartPart(ctx context.Context, a *Anomaly, from, to time.Time) chartPart {
+	f := a.Finding
+	head := fmt.Sprintf("the series, as written: %s\nfrom %s to %s; time (UTC) and value:", firstNonEmpty(f.Query, "none"), when(from), when(to))
+	if f.Query == "" {
+		return chartPart{head: head, unread: "Not read: the finding names no series."}
+	}
+	q, scrape, err := w.querier(ctx, a.Cluster)
+	if err != nil {
+		return chartPart{head: head, unread: "Not read: the cluster's metrics cannot be asked (" + err.Error() + ")."}
+	}
+	step := casework.EvidenceStep(from, to, scrape)
+	res, err := q.QueryRange(ctx, f.Query, metrics.Range{Start: from, End: to, Step: step})
+	if err != nil {
+		return chartPart{head: head, unread: "Not read: " + err.Error() + "."}
+	}
+	if len(res.Series) == 0 {
+		return chartPart{head: head, unread: "No points in the window."}
+	}
+	s := res.Series[0]
+	for _, x := range res.Series {
+		if x.Labels["pod"] == a.Object.Name && a.Object.Kind == "Pod" {
+			s = x
+		}
+	}
+	if len(res.Series) > 1 {
+		head += fmt.Sprintf(" (the series of %s; %d series in all)", firstNonEmpty(s.Labels["pod"], s.Labels["instance"], "the first"), len(res.Series))
+	}
+	return chartPart{head: head, points: thin(s.Points, chartPoints)}
+}
+
+// thin keeps at most n points, evenly spread, the first and the last
+// among them.
+func thin(list []metrics.Point, n int) []metrics.Point {
+	if n <= 0 || len(list) <= n {
+		return slices.Clone(list)
+	}
+	if n == 1 {
+		return []metrics.Point{list[len(list)-1]}
+	}
+	out := make([]metrics.Point, 0, n)
+	for i := range n {
+		out = append(out, list[i*(len(list)-1)/(n-1)])
+	}
+	return out
+}
+
+// changeLines are the changes on the object, its workload or its node in
+// the window: rollouts, Helm revisions and planned changes, as
+// find_changes reads them.
+func (w *Watch) changeLines(ctx context.Context, a *Anomaly, from, to time.Time) []packetLine {
+	if w.o.Changes == nil {
+		return nil
+	}
+	q, _, err := w.querier(ctx, a.Cluster)
+	if err != nil {
+		return nil
+	}
+	spans, err := w.o.Changes(ctx, q, a.Cluster, from, to)
+	if err != nil {
+		return nil
+	}
+	var out []packetLine
+	for _, s := range spans {
+		if !related(a.Object, s.Object) {
+			continue
+		}
+		text := fmt.Sprintf("%s %s on %s", when(s.Span.From), firstNonEmpty(s.Span.Reason, "change"), objectWords(s.Object))
+		if s.Span.Ref != "" {
+			text += ": " + clipText(s.Span.Ref, 160)
+		}
+		out = append(out, packetLine{at: s.Span.From, text: text})
+	}
+	return out
+}
+
+// eventLines are the cluster's cached events on the object, its pods or
+// its node in the window.
+func (w *Watch) eventLines(a *Anomaly, from, to time.Time) []packetLine {
+	if w.o.Cache == nil {
+		return nil
+	}
+	src := w.o.Cache(a.Cluster)
+	if src == nil {
+		return nil
+	}
+	ns := a.Object.Namespace
+	if a.Object.Kind == "Node" {
+		ns = ""
+	}
+	var out []packetLine
+	for _, obj := range src.Objects("events", ns) {
+		ev, ok := obj.(*corev1.Event)
+		if !ok {
+			continue
+		}
+		at := ev.LastTimestamp.Time
+		if !ev.EventTime.IsZero() && ev.EventTime.After(at) {
+			at = ev.EventTime.Time
+		}
+		if at.IsZero() || at.Before(from) || at.After(to.Add(time.Minute)) {
+			continue
+		}
+		io := ev.InvolvedObject
+		on := firetest.Object{Kind: io.Kind, Namespace: io.Namespace, Name: io.Name}
+		if on.Kind == "Node" {
+			on.Node = on.Name
+		}
+		if !related(a.Object, on) {
+			continue
+		}
+		text := fmt.Sprintf("%s %s %s on %s: %s", when(at), ev.Type, ev.Reason, objectWords(on), clipText(strings.TrimSpace(ev.Message), 200))
+		if ev.Count > 1 {
+			text += fmt.Sprintf(" (%d times)", ev.Count)
+		}
+		out = append(out, packetLine{at: at, text: text})
+	}
+	return out
+}
+
+// alertLines are the cluster's alerts on the object, its pods or its node
+// in the window.
+func (w *Watch) alertLines(ctx context.Context, a *Anomaly, from, to time.Time) []packetLine {
+	if w.o.History == nil {
+		return nil
+	}
+	list, err := w.o.History.Between(ctx, a.Cluster, from, to)
+	if err != nil {
+		return nil
+	}
+	var out []packetLine
+	for _, al := range list {
+		obj := firetest.Object{Kind: al.ObjectKind, Namespace: al.Namespace, Name: al.Name}
+		if obj.Kind == "Node" {
+			obj.Node = obj.Name
+		}
+		if !related(a.Object, obj) {
+			continue
+		}
+		end := "still active"
+		if al.Ended != nil {
+			end = "ended " + when(*al.Ended)
+		}
+		text := fmt.Sprintf("%s %s alert on %s, %s, %s: %s", when(al.Began), al.Kind, objectWords(obj), al.Severity, end, clipText(strings.TrimSpace(al.Reason+" "+al.Message), 200))
+		out = append(out, packetLine{at: al.Began, text: text})
+	}
+	return out
+}
+
+// otherAnomalyLines are the other anomalies and trends on the same
+// object, workload or node in the window.
+func (w *Watch) otherAnomalyLines(ctx context.Context, a *Anomaly, from, to time.Time) []packetLine {
+	if w.o.Anomalies == nil {
+		return nil
+	}
+	list, err := w.o.Anomalies.Between(ctx, a.Cluster, []firetest.Object{a.Object}, from, to)
+	if err != nil {
+		return nil
+	}
+	var out []packetLine
+	for _, b := range list {
+		if b.ID == a.ID {
+			continue
+		}
+		state := "unconfirmed"
+		if b.Confirmed {
+			state = "confirmed"
+		}
+		if b.Ended != nil {
+			state += ", ended " + when(*b.Ended)
+		}
+		text := fmt.Sprintf("%s %s %s on %s (%s): %s", when(b.Began), b.Kind, b.Check, objectWords(b.Object), state, clipText(b.Sentence, 200))
+		out = append(out, packetLine{at: b.Began, text: text})
+	}
+	return out
+}
+
+// pastLines are the past outcomes of the same check on the same object
+// and workload: Wiggins' verdict, and what a person did.
+func (w *Watch) pastLines(ctx context.Context, a *Anomaly) []packetLine {
+	store := w.triages()
+	if store == nil {
+		return nil
+	}
+	list, err := store.PastTriages(ctx, a.Cluster, a.Check, a.Object, a.ID, pastTriages)
+	if err != nil {
+		return nil
+	}
+	var out []packetLine
+	for _, p := range list {
+		text := fmt.Sprintf("%s on %s: Wiggins said %s (%s confidence, %s): %s", when(p.Began), objectWords(p.Object), p.Verdict, p.Confidence, p.Mode, clipText(p.Reason, 200))
+		did := []string{}
+		for _, o := range p.Outcomes {
+			s := outcomeWords(o.Kind)
+			if o.Overruled {
+				s += ", overruling it"
+			}
+			did = append(did, s)
+		}
+		if len(did) == 0 {
+			did = append(did, "nothing")
+		}
+		text += " A person did: " + strings.Join(did, "; ") + "."
+		out = append(out, packetLine{at: p.Created, text: text})
+	}
+	return out
+}
+
+// outcomeWords are a person's outcome in words.
+func outcomeWords(kind string) string {
+	switch kind {
+	case OutcomeDismissed:
+		return "dismissed it"
+	case OutcomeCaseOpened:
+		return "opened a case"
+	case OutcomeRestored:
+		return "restored it"
+	case OutcomeClosedNotAProblem:
+		return "closed its case as not a problem"
+	}
+	return kind
+}
+
+// knownIssueLines are the open known issues that name the object, its
+// workload, its metric or its check.
+func (w *Watch) knownIssueLines(ctx context.Context, a *Anomaly) []string {
+	if w.o.KnownIssues == nil {
+		return nil
+	}
+	list, err := w.o.KnownIssues(ctx)
+	if err != nil {
+		return nil
+	}
+	words := []string{a.Object.Name, a.Finding.Metric, a.Check}
+	if wl := workloadOf(a.Object); wl != nil {
+		words = append(words, wl.Name)
+	}
+	var out []string
+	for _, k := range list {
+		if k.Draft || k.Resolved != nil {
+			continue
+		}
+		text := strings.ToLower(strings.Join(append(append([]string{k.Title, k.Workaround}, k.Symptoms...), k.Services...), " "))
+		match := false
+		for _, word := range words {
+			if len(word) >= 3 && strings.Contains(text, strings.ToLower(word)) {
+				match = true
+			}
+		}
+		if !match {
+			continue
+		}
+		line := fmt.Sprintf("%s: %s", k.ID, clipText(k.Title, 160))
+		if len(k.Symptoms) > 0 {
+			line += "; symptoms: " + clipText(strings.Join(k.Symptoms, "; "), 200)
+		}
+		if k.Workaround != "" {
+			line += "; workaround: " + clipText(k.Workaround, 160)
+		}
+		out = append(out, line)
+		if len(out) == packetMatches {
+			break
+		}
+	}
+	return out
+}
+
+// exceptionLines are the accepted exceptions of the cluster for the check,
+// or for the object, its workload or its node.
+func (w *Watch) exceptionLines(ctx context.Context, a *Anomaly, now time.Time) []string {
+	if w.o.Exceptions == nil {
+		return nil
+	}
+	list, err := w.o.Exceptions(ctx)
+	if err != nil {
+		return nil
+	}
+	names := objectNames(a.Object)
+	var out []string
+	for _, e := range list {
+		if !e.Active(now) || e.Cluster != "" && e.Cluster != a.Cluster {
+			continue
+		}
+		onObject := false
+		res := e.Resource
+		if o, err := jobs.NormalizeObject(res); err == nil {
+			res = o.String()
+		}
+		for _, n := range names {
+			if res != "" && strings.EqualFold(res, n) {
+				onObject = true
+			}
+		}
+		if !onObject && !strings.EqualFold(e.Check, a.Check) {
+			continue
+		}
+		out = append(out, fmt.Sprintf("%s: %s on %s: %s", e.ID, e.Check, firstNonEmpty(e.Resource, "any object"), clipText(e.Reason, 200)))
+		if len(out) == packetMatches {
+			break
+		}
+	}
+	return out
+}

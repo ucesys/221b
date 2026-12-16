@@ -225,7 +225,7 @@ The agents' baseline house instructions (Phase 12), as the data of the
 file from before has no agents block; a key that is no agent is refused.
 */}}
 {{- define "b221.agentBaselines" -}}
-{{- $ids := list "sherlock" "troubleshooter" "changePlanner" "auditor" "hostDoctor" "automationAuthor" "scriptReviewer" "mycroft" "summarizer" }}
+{{- $ids := list "sherlock" "troubleshooter" "changePlanner" "auditor" "hostDoctor" "automationAuthor" "scriptReviewer" "mycroft" "summarizer" "wiggins" }}
 {{- $agents := .Values.agents | default dict }}
 {{- range $k, $_ := $agents }}
 {{- if not (has $k $ids) }}
