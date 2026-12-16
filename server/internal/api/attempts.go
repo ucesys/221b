@@ -82,6 +82,9 @@ var attempts = map[string]string{
 	"job-run":     "job.run",
 	"job-rebuild": "job.run",
 	"run-cancel":  "job.cancel",
+
+	// A person's Diagnose of an anomaly starts an Alert diagnosis run (MX-42).
+	"anomaly-diagnose": "anomaly.diagnose",
 }
 
 // Attempts are the routes whose every attempt is recorded, and the action
