@@ -186,8 +186,16 @@ func newJudge(t *testing.T, st Store) *judgeWorld {
 
 func (w *judgeWorld) alertJob(t *testing.T, on bool) {
 	t.Helper()
-	if err := w.jobs.SetOn(context.Background(), jobs.KindAlert, on, jobs.Person{Name: "Ada", SuperAdmin: true}, ""); err != nil {
+	ada := jobs.Person{Name: "Ada", SuperAdmin: true}
+	if err := w.jobs.SetOn(context.Background(), jobs.KindAlert, on, ada, ""); err != nil {
 		t.Fatal(err)
+	}
+	// The judge's questions come at warning, and the job takes errors
+	// only unless set to warnings.
+	if on {
+		if _, err := w.jobs.Update(context.Background(), jobs.KindAlert, jobs.Change{When: &jobs.When{Event: jobs.EventAlert, Severity: jobs.SeverityWarning}}, ada); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

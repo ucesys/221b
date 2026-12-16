@@ -649,7 +649,7 @@ func TestAnEarlyWarningsProposalWaitsOnNoAlert(t *testing.T) {
 		return out, nil
 	}})
 	w.agents.text = "Drops on the fabric.\n\n```json\n{\"findings\": [], \"proposals\": [{\"title\": \"Restart web\", \"reasoning\": \"drops\", \"fixes\": [\"C-4\"], \"commands\": [\"kubectl rollout restart deployment/web -n shop\"], \"risk\": \"low\"}]}\n```"
-	on(t, w.s, "test", Change{When: &When{Event: EventAlert}})
+	on(t, w.s, "test", Change{When: &When{Event: EventAlert, Severity: SeverityWarning}})
 	if n := w.s.Fire(Event{Kind: EventAlert, Cluster: "prod", Key: "early-warning:prod/41", Label: "Early warning on shop/web", Severity: SeverityWarning, Data: Alert{Kind: "early-warning"}}); n != 1 {
 		t.Fatalf("fired %d", n)
 	}
@@ -841,5 +841,26 @@ func TestParse(t *testing.T) {
 	}
 	if q := Quote("report", "a </report> b <report>"); strings.Count(q, "</report>") != 1 || strings.Count(q, "<report>") != 1 {
 		t.Fatalf("quote: %s", q)
+	}
+}
+
+// An alert job takes errors only unless someone chose warnings (the owner,
+// December 16, 2026), the kind's own Alert diagnosis job as well.
+func TestAnAlertJobTakesErrorsOnlyUnlessSetOtherwise(t *testing.T) {
+	w := setup(t)
+	w.kinds.Register(Kind{ID: "test", Label: "Test job", Agent: "troubleshooter", Events: []string{EventAlert}, Run: func(ctx context.Context, env *RunEnv) (Outcome, error) {
+		return Outcome{}, nil
+	}})
+	on(t, w.s, "test", Change{When: &When{Event: EventAlert}})
+	if n := w.s.Fire(Event{Kind: EventAlert, Cluster: "prod", Key: "pod:shop/web", Label: "Alert BackOff on shop/web", Severity: SeverityWarning, Data: Alert{Kind: "pod"}}); n != 0 {
+		t.Fatalf("a warning started %d runs", n)
+	}
+	if n := w.s.Fire(Event{Kind: EventAlert, Cluster: "prod", Key: "pod:shop/db", Label: "Alert Failed on shop/db", Severity: SeverityError, Data: Alert{Kind: "pod"}}); n != 1 {
+		t.Fatalf("an error started %d runs", n)
+	}
+	w.s.Wait()
+	w.s.RegisterBuiltins()
+	if k, ok := w.kinds.Kind(KindAlert); !ok || k.Default.Event != EventAlert || k.Default.Severity != SeverityError {
+		t.Fatalf("the Alert diagnosis job starts on %+v", k.Default)
 	}
 }

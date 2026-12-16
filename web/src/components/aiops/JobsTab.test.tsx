@@ -186,6 +186,15 @@ describe('AIOps › Jobs', () => {
     expect(vi.mocked(api.updateJob).mock.calls[0]![1].when).toEqual({ event: 'alert', severity: 'error' })
   })
 
+  it('offers errors only first when a job is set to start on alerts (the owner, December 16, 2026)', async () => {
+    const v = view()
+    vi.mocked(api.fetchJobs).mockResolvedValue({ ...v, jobs: v.jobs.map((j) => (j.id === 'alert-diagnosis' ? { ...j, when: {} } : j)) })
+    render(<JobsTab route={route('alert-diagnosis')} />)
+    const panel = await screen.findByTestId('job-panel')
+    fireEvent.click(within(panel).getByTestId('job-event-alert'))
+    expect((within(panel).getByTestId('job-severity') as HTMLSelectElement).value).toBe('error')
+  })
+
   it('offers Rebuild now only where a job has something to rebuild, after asking (KN-29)', async () => {
     const v = view()
     vi.mocked(api.fetchJobs).mockResolvedValue({ ...v, jobs: v.jobs.map((j) => (j.id === 'nightly-audit' ? { ...j, rebuild: true } : j)) })

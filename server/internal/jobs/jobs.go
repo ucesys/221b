@@ -48,6 +48,11 @@ const (
 	SeverityError   = "error"
 )
 
+// DefaultSeverity is an alert job's least severity when nobody chose one:
+// errors only (the owner, December 16, 2026: warnings started runs a person
+// would not act on).
+const DefaultSeverity = SeverityError
+
 // What started a run.
 const (
 	TriggerSchedule = "schedule"

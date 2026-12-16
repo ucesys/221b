@@ -570,6 +570,8 @@ Everything the watch raises is listed under **Observability › Anomalies**, in 
 | **Trend** arriving within a day | Trend, with the time | `warning`; `error` within the hour | When it becomes `error` | When it becomes `error` |
 | **Trend** arriving later | A finding of the Auditor's weekly Capacity review | The finding's | No | No |
 
+*Changed after M3's deploy (the owner, December 16, 2026):* the Alert diagnosis job takes errors only by default, so a confirmed anomaly, a warning, starts a diagnosis only where the job is set to warning and above; an early warning starts one when its signature's severity is `error`, and a trend when it becomes `error`.
+
 The tab opens on what needs someone: early warnings, confirmed anomalies and near trends. Unconfirmed anomalies are one filter away, in the same table. No new severity is needed.
 
 *Corrected in M3:* a trend is raised only when two consecutive slow looks find it (half an hour apart), because the trend test still finds trends that are not there in floors that are much alike; one look alone is recorded and listed nowhere. A trend raised opens a case at once (P2), so that its snapshot has a place, as the drawing shows a case on a warning-level trend; within the hour it becomes an error, its case P1, the channels on for early warnings are told and the diagnosis starts. It ends when two slow looks no longer find it, when it arrives at the limit, or when it is acknowledged; an anomaly, after two steady looks back within its profile. *Show unconfirmed* is off as built in.

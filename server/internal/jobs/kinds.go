@@ -73,7 +73,7 @@ func (s *Service) RegisterBuiltins() {
 		Task:     AlertTask,
 		Reads:    "The alert as the Alerts tab shows it, then on its cluster, read-only: the object, its events, its logs and what it depends on. Run now diagnoses at most three alerts firing now.",
 		Proposes: ProposesFindings,
-		Default:  When{Event: EventAlert, Severity: SeverityWarning},
+		Default:  When{Event: EventAlert, Severity: DefaultSeverity},
 		Budget:   Budget{RunUSD: 2, DayUSD: 10},
 		Events:   []string{EventAlert},
 		Checks:   AlertChecks,

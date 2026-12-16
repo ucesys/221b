@@ -59,7 +59,7 @@ func (s *Service) check(j Job, k Kind) error {
 	}
 	if w.Event == EventAlert {
 		if w.Severity == "" {
-			w.Severity = SeverityWarning
+			w.Severity = DefaultSeverity
 		}
 		if w.Severity != SeverityWarning && w.Severity != SeverityError {
 			return fmt.Errorf("%w: an alert job takes warning and above, or errors only", ErrInvalid)
@@ -177,7 +177,7 @@ func (s *Service) Update(ctx context.Context, id string, c Change, by Person) (V
 				w.Schedule = &sp
 			}
 			if w.Event == EventAlert && w.Severity == "" {
-				w.Severity = SeverityWarning
+				w.Severity = DefaultSeverity
 			}
 			if w.Event != EventAlert {
 				w.Severity = ""

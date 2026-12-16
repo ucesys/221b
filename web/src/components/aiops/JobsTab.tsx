@@ -452,7 +452,7 @@ function draftOf(j: Job, zone: string): Draft {
     scheduled: !!j.when.schedule,
     schedule: j.when.schedule ?? { kind: 'daily', at: '02:00', timeZone: zone },
     events: j.when.event ? [j.when.event] : [],
-    severity: j.when.severity ?? 'warning',
+    severity: j.when.severity ?? 'error',
     allClusters: !j.clusters?.length,
     clusters: j.clusters ?? [],
     runUSD: j.budget.runUSD ? String(j.budget.runUSD) : '',
