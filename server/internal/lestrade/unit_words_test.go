@@ -47,6 +47,9 @@ func TestAWorkloadsVCPUIsToldInVCPU(t *testing.T) {
 			return q, 30 * time.Second, nil
 		}
 	})
+	// The nightly pass ran before the shift: one run after it would hold
+	// the new level in the profile's usual range, where no shift is raised.
+	m.clock.set(shift.Add(-5 * time.Minute))
 	m.w.RunPass(context.Background(), Cluster{ID: "c1"})
 	m.steadyAt(at)
 	var seen bool

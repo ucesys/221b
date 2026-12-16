@@ -1597,7 +1597,7 @@ It is built in four steps, each useful without the next:
   Each of M3's requirements is ticked here when its *Done when* passes on M3's full checks:
   - [x] MX-10 the statistics package: findings with their object, onset and basis, never a sample
   - [x] MX-11 a profile for each watched metric, renewed nightly without the abnormal spans, which chooses its test
-  - [x] MX-12 a rate above its history, a departure from the same hour, a shifted level, a rising floor, a flat top, a trend with its time to the limit (the rest)
+  - [x] MX-12 a rate above its history, a departure from the same hour, a shifted level, a rising floor, a flat top, a trend with its time to the limit (the rest; after M3, December 16, 2026: a shifted level only outside its profile's usual range, none without a profile, a pod's first 15 minutes left out)
   - [x] MX-15 `describe_metric`, `find_changes`, `compare_peers`, `correlate_metrics`, `backtest_signature` and `incident_timeline` (the rest; the evaluation's new questions graded against the Claude API, December 15, 2026)
   - [x] MX-16 the incident timeline, as a tool and as the Timeline tab
   - [x] MX-24 an anomaly unconfirmed until it lasts or a second sign; joining an open case; a trend raised within a day

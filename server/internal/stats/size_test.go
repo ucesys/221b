@@ -75,8 +75,16 @@ func TestAFloorCreepingByKilobytesIsNotRaised(t *testing.T) {
 	}
 }
 
+// steadyProfile is a day's oscillating profile about a median, its range 3
+// spreads either side of it.
+func steadyProfile(median, mad float64) *Profile {
+	return &Profile{Kind: ProfileOscillating, Median: median, MAD: mad, Low: median - 3*mad, High: median + 3*mad,
+		Samples: 576, HistoryStart: t0.Add(-48 * time.Hour), HistoryEnd: t0}
+}
+
 func TestALevelShiftAPersonWouldNotActOnIsNotRaised(t *testing.T) {
-	// 7.71 MiB for ten hours, then 9.94 MiB for fourteen, no profile.
+	// 7.71 MiB for ten hours, then 9.94 MiB for fourteen, against a
+	// profile at 7.71 MiB (with none, no level shift is raised at all).
 	now := t0.Add(24 * time.Hour)
 	pts := made(t0, pstep, 289, func(i int) float64 {
 		if i >= 120 {
@@ -84,7 +92,7 @@ func TestALevelShiftAPersonWouldNotActOnIsNotRaised(t *testing.T) {
 		}
 		return 7.71 * mib
 	})
-	in := input("workload.memory-floor", "container_memory_working_set_bytes", now, pts, nil)
+	in := input("workload.memory-floor", "container_memory_working_set_bytes", now, pts, steadyProfile(7.71*mib, 0.02*mib))
 	in.Unit = metrics.UnitBytes
 	if r := LevelShift(in); r.State != Fired {
 		t.Fatalf("with no limit it is a shift of 29%%: %s", r.Reason)
@@ -107,7 +115,7 @@ func TestAFifthOfAMillicoreIsNoLevelShift(t *testing.T) {
 		}
 		return 0.00168
 	})
-	in := input("workload.cpu", "container_cpu_usage_seconds_total", now, cpu, nil)
+	in := input("workload.cpu", "container_cpu_usage_seconds_total", now, cpu, steadyProfile(0.00168, 0.00001))
 	in.Unit = metrics.UnitVCPU
 	if r := LevelShift(in); r.State == Fired {
 		t.Fatalf("0.0002 vCPU raised: %s", r.Finding.Detail)
@@ -119,7 +127,7 @@ func TestAFifthOfAMillicoreIsNoLevelShift(t *testing.T) {
 		}
 		return 0.05
 	})
-	in.Points = cpu
+	in.Points, in.Profile = cpu, steadyProfile(0.05, 0.001)
 	if r := LevelShift(in); r.State != Fired {
 		t.Errorf("0.1 vCPU more: %s", r.Reason)
 	}

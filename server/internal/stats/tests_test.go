@@ -168,15 +168,16 @@ func TestLevelShift(t *testing.T) {
 	})
 	now := pts[len(pts)-1].T
 	in := input("app.latency", "http_request_duration_seconds", now, pts, nil)
-	f := mustFire(t, "no profile: the six hours before", LevelShift, in, pts[72].T, 0)
-	if !near(f.Value, 0.15, 0.005) || !near(f.Baseline, 0.05, 0.002) || !strings.Contains(f.Detail, "The level moved from 4") {
-		t.Errorf("the shift: %+v", f)
-	}
+	// With no profile there is no usual range to leave (after M3).
+	mustNotFire(t, "no profile", LevelShift, in, NoData)
 	// With a profile, judged against it.
 	quiet := made(t0.Add(-48*time.Hour), pstep, days(2), func(int) float64 { return 0.05 + r.NormFloat64()*0.002 })
 	in.Profile = profileOf(quiet, false)
-	f = mustFire(t, "against its profile", LevelShift, in, pts[72].T, 0)
-	if f.Profile != in.Profile.Kind || !strings.Contains(f.Basis, "its profile's, over 2 days of history") {
+	f := mustFire(t, "against its profile", LevelShift, in, pts[72].T, 0)
+	if !near(f.Value, 0.15, 0.005) || !near(f.Baseline, 0.05, 0.002) || !strings.Contains(f.Detail, "The level moved from 50.1 ms to 153 ms") {
+		t.Errorf("the shift: %+v", f)
+	}
+	if f.Profile != in.Profile.Kind || !strings.Contains(f.Basis, "its profile's, over 2 days of history") || !strings.Contains(f.Basis, "above its usual range of") {
 		t.Errorf("the profile in its basis: %+v", f)
 	}
 	// Only ten minutes of it, with a profile: not held yet.
@@ -193,8 +194,9 @@ func TestLevelShift(t *testing.T) {
 	in.Points, in.Now = pts[:72], pts[71].T
 	mustNotFire(t, "no shift", LevelShift, in, Fine)
 	in.Profile = nil
-	mustNotFire(t, "no shift, no profile", LevelShift, in, Fine)
-	// A small step is under the 10% of the level it needs.
+	mustNotFire(t, "no shift, no profile", LevelShift, in, NoData)
+	// A small step outside its usual range is still under the 10% of the
+	// level it needs.
 	small := made(t0, pstep, 85, func(i int) float64 {
 		if i >= 72 {
 			return 100.5
@@ -202,6 +204,8 @@ func TestLevelShift(t *testing.T) {
 		return 100
 	})
 	in.Points, in.Now = small, small[84].T
+	in.Profile = &Profile{Kind: ProfileOscillating, Median: 100, MAD: 0.05, Low: 99.9, High: 100.1, Samples: 576,
+		HistoryStart: t0.Add(-48 * time.Hour), HistoryEnd: t0}
 	mustNotFire(t, "a step of 0.5%", LevelShift, in, Fine)
 }
 
@@ -507,7 +511,7 @@ func TestASeriesThatLeavesItsProfileYieldsAFinding(t *testing.T) {
 	// Too little history: the tests that need a profile say so.
 	short := ks[ProfileTooLittleHistory].points
 	pr := Classify(short, pstep, false, nil, short[len(short)-1].T)
-	for _, test := range []TestFunc{ConstantBreak, RateAboveHistory, SeasonalDeparture, NotComingBack} {
+	for _, test := range []TestFunc{ConstantBreak, RateAboveHistory, SeasonalDeparture, LevelShift, NotComingBack} {
 		if res := test(Input{Points: short, Profile: &pr, Now: short[len(short)-1].T}); res.State != NoData || !strings.Contains(res.Reason, "too little history") {
 			t.Errorf("too little history: %s, %q", res.State, res.Reason)
 		}
