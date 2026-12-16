@@ -53,6 +53,9 @@ const (
 	// it: Mann–Kendall still gives some false trends on autocorrelated
 	// floors).
 	trendLooks = 2
+	// diagnosedWithin is how long after a diagnosis on an object and a
+	// check no other starts there.
+	diagnosedWithin = 24 * time.Hour
 )
 
 // observeLook is what an anomaly's settling reads once a look.
@@ -232,14 +235,32 @@ func (w *Watch) settle(ctx context.Context, o *observeLook, a *Anomaly, x *found
 		}
 	}
 	// On an object with an open case it starts nothing more; with none,
-	// the Alert diagnosis job by its severity setting (decision 19).
-	if a.Case == "" && a.DiagnosisStarted == nil && w.o.Diagnose != nil {
+	// the Alert diagnosis job by its severity setting (decision 19), when
+	// a profile judged it: one judged against its own window alone (too
+	// little history) is listed, and not diagnosed.
+	if a.Case == "" && a.DiagnosisStarted == nil && w.o.Diagnose != nil && profiled(x.f) {
 		w.diagnose(ctx, a, jobs.SeverityWarning, "Anomaly", title)
 	}
 }
 
-// diagnose starts the Alert diagnosis job on an anomaly or a trend.
+// profiled says a profile judged the finding: one of its kinds, not too
+// little history.
+func profiled(f stats.Finding) bool {
+	return f.Profile != "" && f.Profile != stats.ProfileTooLittleHistory
+}
+
+// diagnose starts the Alert diagnosis job on an anomaly or a trend, at
+// most once a day on its object and check: an anomaly that ends and comes
+// back is the same thing to diagnose.
 func (w *Watch) diagnose(ctx context.Context, a *Anomaly, severity, status, title string) {
+	done, err := w.o.Anomalies.DiagnosedSince(ctx, a.Cluster, a.Kind, a.Check, a.Object, w.o.Now().UTC().Add(-diagnosedWithin))
+	if err != nil {
+		w.o.Logger.Warn("whether its object was diagnosed today cannot be read: the next look tries again", "anomaly", a.ID, "err", err)
+		return
+	}
+	if done {
+		return
+	}
 	key := AnomalyKey(a.Kind, a.Cluster, a.ID)
 	w.o.Diagnose(jobs.Event{Kind: jobs.EventAlert, Cluster: a.Cluster, Key: key, Ref: key, Severity: severity,
 		Label: fmt.Sprintf("%s %s on %s at %s", status, title, a.Object.Name, stamp(a.Began, w.o.Location)),

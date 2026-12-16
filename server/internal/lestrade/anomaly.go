@@ -42,6 +42,10 @@ type AnomalyKeeper interface {
 	SetAnomalyCase(ctx context.Context, id, caseKey string, joined bool) error
 	// AnomalyDiagnosed keeps when its diagnosis started.
 	AnomalyDiagnosed(ctx context.Context, id string, at time.Time) error
+	// DiagnosedSince says whether a diagnosis started at or after since on
+	// an anomaly or a trend (kind) of the cluster's check on the object,
+	// open or ended.
+	DiagnosedSince(ctx context.Context, cluster, kind, check string, obj firetest.Object, since time.Time) (bool, error)
 	// EscalateAnomaly raises its severity, and says it anew.
 	EscalateAnomaly(ctx context.Context, id, severity, sentence string) error
 	// AddAnomalyDeliveries keeps how a trend's channels were told.
@@ -362,6 +366,15 @@ func (m *Memory) AnomalyDiagnosed(_ context.Context, id string, at time.Time) er
 			a.DiagnosisStarted = &t
 		}
 	})
+}
+
+func (m *Memory) DiagnosedSince(_ context.Context, cluster, kind, check string, obj firetest.Object, since time.Time) (bool, error) {
+	for _, a := range m.MemoryAnomalies() {
+		if a.Cluster == cluster && a.Kind == kind && a.Check == check && sameObject(a.Object, obj) && a.DiagnosisStarted != nil && !a.DiagnosisStarted.Before(since) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (m *Memory) EscalateAnomaly(_ context.Context, id, severity, sentence string) error {

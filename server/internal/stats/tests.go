@@ -51,6 +51,20 @@ const (
 	// ErrorWithin the arrival that makes it an error (decision 20).
 	RaiseWithin = 24 * time.Hour
 	ErrorWithin = time.Hour
+	// FloorShare is the least a rising floor must rise over its floors'
+	// span, as a share of where its line began, unless it reaches a known
+	// limit within FloorWithin at its central slope: a floor that creeps
+	// up by kilobytes is not a leak worth raising.
+	FloorShare  = 0.05
+	FloorWithin = 7 * 24 * time.Hour
+	// LimitShare is the least share of a known limit a level shift must
+	// move by, and ShiftVCPU the least move in vCPU of a series counted in
+	// vCPU: a step a person would not act on is not raised.
+	LimitShare = 0.05
+	ShiftVCPU  = 0.01
+	// farArrival is the latest arrival told: a time.Duration holds about
+	// 292 years, and an arrival beyond it would wrap round to the past.
+	farArrival = 100 * 365 * 24 * time.Hour
 )
 
 // Severities of a trend's finding (decision 20).
@@ -464,7 +478,7 @@ func LevelShift(in Input) Result {
 			times = NoisyShiftSpread
 		}
 		usual = "its profile's, over " + historyWords(pr)
-		need := math.Max(times*spread, ShiftShare*math.Abs(base))
+		need := shiftNeed(times*spread, base, in.Limit, p.u)
 		recent := Median(valuesOf(since(pts, p.now.Add(-Held))))
 		side := sgn(recent - base)
 		if need <= 0 || math.Abs(recent-base) < need {
@@ -497,7 +511,7 @@ func LevelShift(in Input) Result {
 	// The onset is the first point of the new level: a change point read
 	// by ranks can fall a little before it, where the usual level was
 	// itself high or low.
-	half := math.Max(times*spread, ShiftShare*math.Abs(base)) / 2
+	half := shiftNeed(times*spread, base, in.Limit, p.u) / 2
 	side := sgn(Median(valuesOf(since(pts, p.now.Add(-Held)))) - base)
 	for i := searchTime(pts, onset); i < len(pts); i++ {
 		if d := pts[i].V - base; sgn(d) == side && math.Abs(d) >= half {
@@ -510,7 +524,7 @@ func LevelShift(in Input) Result {
 		return fine("a change at %s, held only %s", clock(onset), duration(p.now.Sub(onset)))
 	}
 	level := Median(valuesOf(after))
-	need := math.Max(times*spread, ShiftShare*math.Abs(base))
+	need := shiftNeed(times*spread, base, in.Limit, p.u)
 	delta := level - base
 	if need <= 0 || math.Abs(delta) < need {
 		return fine("moved by %s, under the %s it needs", value(math.Abs(delta), p.u), value(need, p.u))
@@ -534,10 +548,28 @@ func LevelShift(in Input) Result {
 	if !changed {
 		test = "the change point test does not place it yet (" + pWords(pv) + "), so the onset is where it left its usual level"
 	}
-	f.Basis = fmt.Sprintf("median %s since %s against a usual %s (%s); %s and at least %s of the level; %s",
-		value(level, p.u), clock(onset), value(base, p.u), usual, spreads, number(ShiftShare*100)+"%", test)
+	least := "at least " + number(ShiftShare*100) + "% of the level"
+	if lim := in.Limit; lim != nil && !lim.Below && lim.Value > 0 {
+		least += " and " + number(LimitShare*100) + "% of " + limitWords(*lim, p.u)
+	}
+	f.Basis = fmt.Sprintf("median %s since %s against a usual %s (%s); %s and %s; %s",
+		value(level, p.u), clock(onset), value(base, p.u), usual, spreads, least, test)
 	p.coincide(f, Held)
 	return fired(f)
+}
+
+// shiftNeed is the least move of a level shift: its spreads, ShiftShare
+// of its level, LimitShare of a known limit above it, and ShiftVCPU for a
+// series in vCPU.
+func shiftNeed(spreads, base float64, lim *Limit, u unit) float64 {
+	need := math.Max(spreads, ShiftShare*math.Abs(base))
+	if lim != nil && !lim.Below && lim.Value > 0 {
+		need = math.Max(need, LimitShare*lim.Value)
+	}
+	if u == unitVCPU {
+		need = math.Max(need, ShiftVCPU)
+	}
+	return need
 }
 
 // NotComingBack: the series has not crossed its profile's median for more
@@ -931,6 +963,9 @@ func RisingFloor(in Input) Result {
 	case tr.Slope.Low <= 0:
 		return fine("the floor's slope could be 0: its range is %s to %s", perHour(tr.Slope.Low, p.u), perHour(tr.Slope.High, p.u))
 	}
+	if r := floorTooSmall(tr, in.Limit, p.now, p.u); r != nil {
+		return *r
+	}
 	sib := p.siblingsOf(tr, fl, false)
 	f := p.finding(FindingRisingFloor, fl.points[0].T)
 	f.Onset = onsetOf(fl.points)
@@ -954,6 +989,25 @@ func RisingFloor(in Input) Result {
 	f.Basis = trendBasis(fl, tr, false) + sib.basis()
 	p.coincide(f, fl.coincideWithin())
 	return fired(f)
+}
+
+// floorTooSmall says why a significant rising floor is too small to
+// raise: it rose under FloorShare of where its line began over its span,
+// and reaches no known limit within FloorWithin. Nil when it is raised.
+func floorTooSmall(tr Trend, lim *Limit, now time.Time, u unit) *Result {
+	start := tr.At(tr.Start)
+	rise := tr.Level - start
+	if start <= 0 || rise >= FloorShare*start {
+		return nil
+	}
+	if lim != nil && !lim.Below && lim.Value > 0 {
+		if in, ok := central(tr, *lim, now); ok && in <= FloorWithin {
+			return nil
+		}
+	}
+	r := fine("the floor rose %s over %s, under the %s it needs (%s of its level), and reaches no limit within %s",
+		value(rise, u), duration(tr.End.Sub(tr.Start)), value(FloorShare*start, u), number(FloorShare*100)+"%", duration(FloorWithin))
+	return &r
 }
 
 // Arrival is when a trend reaches a limit, earliest to latest: the
@@ -996,8 +1050,12 @@ func central(tr Trend, lim Limit, now time.Time) (time.Duration, bool) {
 	return hours(dist / rate), true
 }
 
-// hours is a number of hours as a duration, to the second.
+// hours is a number of hours as a duration, to the second, and at most
+// farArrival: beyond it a time.Duration would overflow and wrap round.
 func hours(h float64) time.Duration {
+	if math.IsNaN(h) || h >= farArrival.Hours() {
+		return farArrival
+	}
 	return time.Duration(math.Round(h*3600)) * time.Second
 }
 

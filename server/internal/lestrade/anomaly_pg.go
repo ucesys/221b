@@ -402,6 +402,20 @@ func (p *PG) AnomalyDiagnosed(ctx context.Context, id string, at time.Time) erro
 	return p.exec(ctx, `UPDATE metric_anomalies SET diagnosis_started_at = coalesce(diagnosis_started_at, $2) WHERE alert_history_id = $1`, id, at.UTC())
 }
 
+func (p *PG) DiagnosedSince(ctx context.Context, cluster, kind, check string, obj firetest.Object, since time.Time) (bool, error) {
+	ns := obj.Namespace
+	if obj.Kind == "Node" {
+		ns = ""
+	}
+	var done bool
+	err := p.d.Do(ctx, func(q db.Querier) error {
+		return q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM alert_history h JOIN metric_anomalies m USING (alert_history_id)
+			WHERE h.cluster_id = $1 AND h.alert_kind = $2 AND h.reason = $3 AND h.object_kind = $4 AND h.object_namespace = $5
+			AND h.object_name = $6 AND m.diagnosis_started_at >= $7)`, cluster, kind, check, obj.Kind, ns, obj.Name, since.UTC()).Scan(&done)
+	})
+	return done, err
+}
+
 func (p *PG) EscalateAnomaly(ctx context.Context, id, severity, sentence string) error {
 	return p.exec(ctx, `UPDATE alert_history SET severity = $2, message = CASE WHEN $3 = '' THEN message ELSE $3 END WHERE alert_history_id = $1`,
 		id, severity, cut(sentence, 500))
