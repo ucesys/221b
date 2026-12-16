@@ -16,6 +16,7 @@ import {
   type JobChange,
   type JobEvent,
   type JobLane,
+  type JobMode,
   type JobsView,
   type JobWhen,
   type RunBrief,
@@ -50,6 +51,7 @@ const EVENT_LABEL: Record<JobEvent, string> = {
   report: 'When a report arrives',
   source: 'When its source changes',
   case: 'When a case is opened',
+  anomaly: 'When an anomaly is confirmed with no open case',
 }
 
 /** A source's Wiki sync job (KN-28): it reads its source, on no cluster. */
@@ -435,6 +437,9 @@ interface Draft {
   catchUp: boolean
   /** The lanes ticked, for a kind that offers lanes (Lestrade's, Phase 14 M3): every one when the job names none. */
   lanes: JobLane[]
+  /** Pilot or live, and the second opinion as provider/model ('' for none), for a kind that has them (the Anomaly triage job, after M3). */
+  mode: JobMode
+  second: string
 }
 
 /** Each lane of Lestrade, the watch, as its box says it (decision 15). */
@@ -461,6 +466,8 @@ function draftOf(j: Job, zone: string): Draft {
     skipOverlap: j.skipOverlap,
     catchUp: j.catchUp,
     lanes: j.lanes?.length ? j.lanes : (j.kindLanes ?? []),
+    mode: j.mode === 'live' ? 'live' : 'pilot',
+    second: j.second?.provider ? `${j.second.provider}/${j.second.model}` : '',
   }
 }
 
@@ -481,6 +488,12 @@ function changeOf(d: Draft, j: Job): JobChange {
   }
   // A kind with lanes is sent the lanes ticked, in its order (Phase 14 M3).
   if (j.kindLanes?.length) c.lanes = j.kindLanes.filter((l) => d.lanes.includes(l))
+  // A kind with a mode and a second opinion is sent both (after M3).
+  if (j.kindModes) c.mode = d.mode
+  if (j.kindSecond) {
+    const at = d.second.indexOf('/')
+    c.second = at > 0 ? { provider: d.second.slice(0, at), model: d.second.slice(at + 1) } : { provider: '', model: '' }
+  }
   // Any job takes a name and instructions of its own; the built-in text is the built-in (JR-06).
   c.name = d.name.trim()
   if (j.builtinTask !== undefined) c.task = d.task.trim() === j.builtinTask.trim() ? '' : d.task
@@ -789,6 +802,10 @@ function JobPanel({ job, view, onSaved, onRemoved, onAdded, onToast }: { job: Jo
               <span className="rk-fhint">A lane not ticked runs nothing on the clusters this job covers. To stop them all, turn the job off.</span>
             </div>
           )}
+          {job.kindModes && (
+            // --- The Anomaly triage job's mode and second opinion (after M3) ---
+            <TriageSettings job={job} draft={draft} set={set} may={may} />
+          )}
           {/* A job no agent does spends nothing and makes no findings: no budget, no lowest priority (owner-44). */}
           {!job.noAI && (
             <>
@@ -812,7 +829,7 @@ function JobPanel({ job, view, onSaved, onRemoved, onAdded, onToast }: { job: Jo
               </span>
             </>
           )}
-          {draft.minPriority !== null && !job.noAI && (
+          {draft.minPriority !== null && !job.noAI && !job.kindModes && (
             // --- A job's lowest priority (Phase 12, wave 6c, CF-33) ---
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--fg2)' }} data-testid="job-min-priority-field">
               Lowest priority
@@ -868,6 +885,72 @@ function JobPanel({ job, view, onSaved, onRemoved, onAdded, onToast }: { job: Jo
 }
 
 const label: React.CSSProperties = { fontSize: 11, letterSpacing: '.06em', textTransform: 'uppercase', color: 'var(--fg2)', fontWeight: 600 }
+
+/** The share of a count, in words: "2 of 9". */
+const ofText = (n: number, of: number) => `${n} of ${of}`
+
+/**
+ * The Anomaly triage job's own settings and record (after M3, the owner,
+ * December 16, 2026): its mode, Pilot until someone sets it Live; its
+ * second opinion, another provider's model asked the same question in a
+ * pilot; its caps; and over the last days its verdicts by kind and how
+ * often people overruled them.
+ */
+function TriageSettings({ job, draft, set, may }: { job: Job; draft: Draft; set: (p: Partial<Draft>) => void; may: boolean }) {
+  const t = job.triage
+  const choices = job.secondChoices ?? []
+  const options: [string, string][] = [['', 'None']]
+  for (const c of choices) for (const m of c.models) options.push([`${c.provider}/${m}`, `${c.providerName} · ${m}`])
+  if (draft.second && !options.some(([v]) => v === draft.second)) options.push([draft.second, `${draft.second} (no longer offered)`])
+  const v = t?.verdicts ?? {}
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }} data-testid="job-triage">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <span style={label}>Mode</span>
+        <div className="rk-seg" role="group" aria-label="Mode" style={{ alignSelf: 'flex-start' }}>
+          {(['pilot', 'live'] as const).map((m) => (
+            <button key={m} type="button" aria-pressed={draft.mode === m} disabled={!may} onClick={() => set({ mode: m })} data-testid={`job-mode-${m}`}>
+              {m === 'pilot' ? 'Pilot' : 'Live'}
+            </button>
+          ))}
+        </div>
+        <span className="rk-fhint" data-testid="job-mode-hint">
+          {draft.mode === 'pilot'
+            ? 'Pilot: each triage is recorded with its verdict, and nothing else is done. Compare the verdicts with what people do before going live.'
+            : 'Live: case opens a case at the priority Wiggins suggests (P3 when none), watch keeps the anomaly listed with its note, dismiss dismisses it.'}
+        </span>
+      </div>
+      {job.kindSecond && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--fg2)' }} data-testid="job-second-field">
+          Second opinion
+          <Select label="Second opinion" value={draft.second} options={options} disabled={!may} onChange={(s) => set({ second: s })} testId="job-second" width={320} />
+          <span className="rk-fhint">
+            In a pilot only: the same question to another provider&rsquo;s model, both verdicts kept, its spend counted on this job&rsquo;s budget.{draft.mode === 'live' && draft.second ? ' Not asked while the job is live.' : ''}
+          </span>
+        </div>
+      )}
+      {t && (
+        <div className="rk-card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12.5 }} data-testid="job-triage-summary">
+          <span style={label}>The last {t.days} days</span>
+          <span data-testid="job-triage-verdicts">
+            Case {v.case ?? 0} · Watch {v.watch ?? 0} · Dismiss {v.dismiss ?? 0}
+            {t.failed ? ` · could not answer ${t.failed}` : ''}
+            {t.waiting ? ` · waiting ${t.waiting}` : ''}
+            {t.notAsked ? ` · not asked ${t.notAsked}` : ''}
+          </span>
+          <span data-testid="job-triage-overruled">{t.outcomes ? `People overruled ${ofText(t.overruled, t.outcomes)} verdicts they acted on.` : 'People have acted on none of its verdicts yet.'}</span>
+          {t.compared > 0 && <span data-testid="job-triage-agreed">The second opinion agreed on {ofText(t.agreed, t.compared)}.</span>}
+          <span data-testid="job-triage-caps">Triages a day: {ofText(t.today, t.perDay)} today (All options › Anomaly triage). The budget above holds too.</span>
+          {t.capped && (
+            <span className="rk-callout" data-tone="warn" style={{ margin: 0 }} data-testid="job-triage-capped">
+              {t.capped}
+            </span>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
 
 /**
  * A job's definition, plainly (JR-05, JR-06): what it does, which agent,

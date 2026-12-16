@@ -1,0 +1,296 @@
+// One metric anomaly and a person's actions on it (after M3, the owner,
+// December 16, 2026), over Observability › Anomalies, in the manner of the
+// early warning's drawer (docs/design/observability/EarlyWarning.html):
+// what it says and on what basis, where it stands, Wiggins' triage (its
+// verdict, why, how sure, Pilot or Live, and what people did since), and
+// the actions: Open a case (no AI), Diagnose (one Alert diagnosis run by
+// the Troubleshooter, whatever the job's severity setting), Dismiss with a
+// reason, and Restore. Whoever may acknowledge it may act on it; each
+// action is in the audit log, and changes nothing in a cluster. *Open on
+// the Timeline* shows its object's hours around it, as its row does.
+import { useCallback, useEffect, useState } from 'react'
+import { CallError } from '../../api/call'
+import { caseHref } from '../../api/casework'
+import { actOnAnomaly, actable, findingLine, OUTCOME_WORDS, readAnomaly, stateWords, triageLine, VERDICT_WORDS, type AnomalyAction, type AnomalyDetail, type Triage } from '../../lib/anomalies'
+import { fmtTs } from '../../lib/format'
+import { timelineHref } from '../../lib/router'
+import { runHref } from '../aiops/jobsRoute'
+import { Drawer } from '../Drawer'
+
+interface Props {
+  /** The anomaly's alert_history_id. */
+  id: string
+  clusterName: (cluster: string) => string
+  onClose: () => void
+  onToast: (msg: string) => void
+  /** Called once an action changed it, so the table reads it again. */
+  onChanged?: () => void
+}
+
+/** What each action says once it is done. */
+const DONE: Record<AnomalyAction, string> = {
+  case: 'Case opened, with the anomaly’s chart. The audit log names you.',
+  diagnose: 'Diagnosis started: the Troubleshooter’s run shows on the row.',
+  dismiss: 'Dismissed: it is listed behind Show dismissed. The audit log names you.',
+  restore: 'Restored: it is listed again.',
+}
+
+/** A triage, as the drawer says it. */
+function TriageView({ t }: { t: Triage }) {
+  const v = t.verdict ? VERDICT_WORDS[t.verdict] : undefined
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12.5 }} data-testid="anomaly-triage" data-state={t.state} data-verdict={t.verdict ?? ''}>
+      <span style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+        {v ? (
+          <span className="rk-tag" data-tone={v.tone} style={{ fontSize: 11, padding: '2px 8px' }} data-testid="anomaly-triage-verdict">
+            {v.label}
+          </span>
+        ) : (
+          <span style={{ color: 'var(--fg3)' }} data-testid="anomaly-triage-verdict">
+            {triageLine(t)}
+          </span>
+        )}
+        <span className="rk-tag" data-tone={t.mode === 'live' ? 'info' : 'mut'} style={{ fontSize: 11, padding: '2px 8px' }} data-testid="anomaly-triage-mode">
+          {t.mode === 'live' ? 'Live' : 'Pilot: recorded only'}
+        </span>
+        {t.confidence && <span style={{ color: 'var(--fg3)' }}>{t.confidence} confidence</span>}
+      </span>
+      {t.reason && (
+        <span data-testid="anomaly-triage-reason">
+          <b>Why:</b> {t.reason}
+        </span>
+      )}
+      {t.verdict === 'case' && t.title && (
+        <span style={{ color: 'var(--fg2)' }}>
+          Its case: {t.title}
+          {t.priority ? ` · ${t.priority}` : ''}
+          {t.case ? (
+            <>
+              {' · '}
+              <a className="rk-link" href={caseHref(t.case.number)}>
+                {t.case.id}
+              </a>
+            </>
+          ) : t.mode === 'pilot' ? (
+            ' · not opened: a pilot does nothing'
+          ) : (
+            ''
+          )}
+        </span>
+      )}
+      {t.second && (
+        <span style={{ color: 'var(--fg2)' }} data-testid="anomaly-triage-second">
+          Second opinion ({t.second.model ?? 'another model'}): {t.second.verdict ? `${VERDICT_WORDS[t.second.verdict].label}${t.second.reason ? ` · ${t.second.reason}` : ''}` : (t.second.error ?? 'none')}
+        </span>
+      )}
+      <span style={{ color: 'var(--fg3)' }}>
+        {[t.model, t.provider].filter(Boolean).join(' on ')}
+        {t.answered ? ` · ${fmtTs(t.answered)}` : ` · ${fmtTs(t.created)}`}
+        {t.runKey ? (
+          <>
+            {' · '}
+            <a className="rk-link" href={runHref(t.runKey)}>
+              {t.runKey}
+            </a>
+          </>
+        ) : null}
+      </span>
+      {t.outcomes.length > 0 && (
+        <span data-testid="anomaly-triage-outcomes">Since: {t.outcomes.map((o) => `${o.by ?? 'someone'} ${OUTCOME_WORDS[o.kind] ?? o.kind}${o.overruled ? ', overruling Wiggins' : ''} (${fmtTs(o.at)})`).join('; ')}</span>
+      )}
+    </div>
+  )
+}
+
+/** The anomaly, over the table: see the top of the file. */
+export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: Props) {
+  const [got, setGot] = useState<{ id: string; a: AnomalyDetail | null; error: string }>({ id: '', a: null, error: '' })
+  const [busy, setBusy] = useState(false)
+  const [refusal, setRefusal] = useState<{ text: string; case?: { id: string; number: number } } | null>(null)
+  const [dismissing, setDismissing] = useState(false)
+  const [reason, setReason] = useState('')
+  const read = useCallback(() => {
+    readAnomaly(id).then(
+      (a) => setGot({ id, a, error: '' }),
+      (e: unknown) => setGot((g) => ({ id, a: g.id === id ? g.a : null, error: e instanceof Error ? e.message : String(e) })),
+    )
+  }, [id])
+  useEffect(() => read(), [read])
+  const a = got.id === id ? got.a : null
+  const error = got.id === id ? got.error : ''
+  const act = async (action: AnomalyAction) => {
+    setBusy(true)
+    setRefusal(null)
+    try {
+      const next = await actOnAnomaly(id, action, reason)
+      setGot({ id, a: next, error: '' })
+      setDismissing(false)
+      setReason('')
+      onToast(DONE[action])
+      onChanged?.()
+    } catch (e) {
+      const c = e instanceof CallError ? (e.body?.case as { id: string; number: number } | undefined) : undefined
+      setRefusal({ text: e instanceof Error ? e.message : String(e), case: c })
+      read()
+    } finally {
+      setBusy(false)
+    }
+  }
+  if (!a) {
+    return (
+      <Drawer label="Anomaly" kicker="Anomaly" title={error ? 'This anomaly could not be read' : 'Reading the anomaly…'} prose onClose={onClose} width={860} testId="anomaly-drawer">
+        <p style={{ margin: 0, color: error ? 'var(--err)' : 'var(--fg3)' }} data-testid="anomaly-drawer-error">
+          {error || 'Reading…'}
+        </p>
+      </Drawer>
+    )
+  }
+  const s = stateWords(a)
+  const may = a.mayAct && actable(a)
+  const first = a.objects[0]
+  const timeline = timelineHref({ cluster: a.cluster, anomaly: a.anomalyId })
+  const footer = (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, width: '100%' }}>
+      {a.case ? (
+        <a className="rk-btn" href={caseHref(a.case.number)} data-testid="anomaly-open-case-link">
+          Open case {a.case.id}
+        </a>
+      ) : (
+        may && (
+          <button className="rk-btn" data-primary="true" disabled={busy} onClick={() => void act('case')} title="Open a case for its object, with its chart, at P3: no AI. The audit log names you." data-testid="anomaly-case">
+            Open a case
+          </button>
+        )
+      )}
+      {may && (
+        <button
+          className="rk-btn"
+          disabled={busy || !!a.diagnosis}
+          onClick={() => void act('diagnose')}
+          title="One Alert diagnosis run by the Troubleshooter, within that job's budget, whatever its severity setting"
+          data-testid="anomaly-diagnose"
+        >
+          {a.diagnosis ? 'Diagnosis started' : 'Diagnose'}
+        </button>
+      )}
+      {may && !a.dismissed && (
+        <button className="rk-btn" disabled={busy} onClick={() => setDismissing(true)} aria-expanded={dismissing} data-testid="anomaly-dismiss">
+          Dismiss…
+        </button>
+      )}
+      {a.mayAct && a.dismissed && (
+        <button className="rk-btn" disabled={busy} onClick={() => void act('restore')} data-testid="anomaly-restore">
+          Restore
+        </button>
+      )}
+      <a className="rk-btn" href={timeline} data-testid="anomaly-timeline">
+        Open on the Timeline
+      </a>
+      <button className="rk-btn" style={{ marginLeft: 'auto' }} onClick={onClose}>
+        Close
+      </button>
+    </div>
+  )
+  const kicker = (
+    <span>
+      Anomaly · <span className="rk-mono">{a.check}</span> · {clusterName(a.cluster)}
+    </span>
+  )
+  const facts = (
+    <span style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
+      <span className="rk-tag" data-tone={s.tone} style={{ fontSize: 11, padding: '2px 8px' }} data-testid="anomaly-drawer-state" data-state={a.state}>
+        {s.label}
+      </span>
+      {s.detail && <span style={{ color: 'var(--fg3)' }}>{s.detail}</span>}
+      {a.dismissed && (
+        <span className="rk-tag" data-tone="mut" style={{ fontSize: 11, padding: '2px 8px' }}>
+          Dismissed
+        </span>
+      )}
+    </span>
+  )
+  const dt = { color: 'var(--fg2)' }
+  return (
+    <Drawer label="Anomaly" kicker={kicker} title={a.sentence} prose facts={facts} onClose={onClose} footer={footer} width={860} testId="anomaly-drawer">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }} data-testid="anomaly-drawer-body" data-id={a.anomalyId}>
+        <p style={{ margin: 0, fontSize: 13.5 }}>{findingLine(a)}</p>
+        {refusal && (
+          <p className="rk-callout" data-tone="warn" style={{ margin: 0, fontSize: 12.5 }} role="alert" data-testid="anomaly-refused">
+            {refusal.text}
+            {refusal.case && (
+              <>
+                {' '}
+                <a className="rk-link" href={caseHref(refusal.case.number)} data-testid="anomaly-refused-case">
+                  Open {refusal.case.id}
+                </a>
+              </>
+            )}
+          </p>
+        )}
+        {a.dismissed && (
+          <p className="rk-callout" data-tone="info" style={{ margin: 0, fontSize: 12.5 }} data-testid="anomaly-dismissed">
+            Dismissed by {a.dismissed.byWiggins ? 'Wiggins, the triage' : a.dismissed.by} at {fmtTs(a.dismissed.at)}: {a.dismissed.reason}
+          </p>
+        )}
+        {dismissing && (
+          <div className="rk-card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }} data-testid="anomaly-dismiss-form">
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, color: 'var(--fg2)' }}>
+              Why is it not worth anyone&rsquo;s time? Wiggins learns from it.
+              <span className="rk-field">
+                <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} maxLength={1000} autoFocus data-testid="anomaly-dismiss-reason" />
+              </span>
+            </label>
+            <span style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <button className="rk-btn" onClick={() => setDismissing(false)}>
+                Cancel
+              </button>
+              <button className="rk-btn" data-primary="true" disabled={busy || !reason.trim()} onClick={() => void act('dismiss')} data-testid="anomaly-dismiss-confirm">
+                Dismiss
+              </button>
+            </span>
+          </div>
+        )}
+        <section aria-label="Wiggins' triage">
+          <h2 className="rk-h" style={{ margin: '0 0 8px' }}>
+            Triage
+          </h2>
+          {a.triage ? (
+            <TriageView t={a.triage} />
+          ) : (
+            <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }} data-testid="anomaly-triage-none">
+              Not triaged: the Anomaly triage job triages a confirmed anomaly with no open case, once a day for its object and check, while it is on.
+            </p>
+          )}
+        </section>
+        <section aria-label="What is known">
+          <h2 className="rk-h" style={{ margin: '0 0 8px' }}>
+            What is known
+          </h2>
+          <dl className="cs-kv" style={{ margin: 0, fontSize: 12.5 }}>
+            <dt style={dt}>Object</dt>
+            <dd className="rk-mono">{first ? (first.namespace ? `${first.namespace} / ${first.name}` : first.name) : '—'}</dd>
+            <dt style={dt}>Began</dt>
+            <dd>{fmtTs(a.began)}</dd>
+            <dt style={dt}>Basis</dt>
+            <dd>{a.finding?.basis || a.basis || '—'}</dd>
+            <dt style={dt}>Raised by</dt>
+            <dd>Lestrade, the watch · no AI</dd>
+            <dt style={dt}>Diagnosis</dt>
+            <dd data-testid="anomaly-diagnosis">{a.diagnosis ? 'Started: the Troubleshooter’s run shows in AIOps › Jobs › Runs' : 'None'}</dd>
+            <dt style={dt}>Case</dt>
+            <dd>
+              {a.case ? (
+                <a className="rk-link" href={caseHref(a.case.number)}>
+                  {a.case.id}
+                </a>
+              ) : (
+                'None'
+              )}
+            </dd>
+          </dl>
+        </section>
+        {!a.mayAct && <p style={{ margin: 0, fontSize: 12, color: 'var(--fg3)' }}>Sign in to act on it.</p>}
+      </div>
+    </Drawer>
+  )
+}

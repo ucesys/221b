@@ -398,3 +398,129 @@ test("leak-day's trend is listed, and not to a person who may not list its names
     await stopScenario(request, 'leak-day')
   }
 })
+
+// --- After M3 (the owner, December 16, 2026; MX-41, MX-42): Wiggins, the
+// Anomaly triage job, and a person's actions on an anomaly ---
+
+// The real server: the job is Wiggins', in Pilot as built in and off, with
+// its caps and its record on its page; it is set Live and back. A
+// confirmed anomaly is not reached in the browser run (the steady lane
+// looks every 5 minutes, and a profile needs the nightly pass), so its
+// Pilot triage with the stand-in model is TestAPilotTriageOnTheStandInModel
+// in Go; the real server's refusals are checked here.
+test('AIOps › Jobs has the Anomaly triage job, Wiggins’, in Pilot with its caps, set Live and back (MX-41)', async ({ page, request }) => {
+  const view = (await (await request.get('/api/v1/jobs')).json()) as {
+    jobs: { id: string; agent?: string; agentName?: string; mode?: string; kindModes?: boolean; on: boolean; budget: { runUSD?: number; dayUSD?: number }; triage?: { perDay: number } }[]
+  }
+  const job = view.jobs.find((j) => j.id === 'anomaly-triage')
+  expect(job, 'the job kind anomaly-triage is registered').toBeTruthy()
+  expect(job!.agent).toBe('wiggins')
+  expect(job!.agentName).toBe('Wiggins')
+  expect(job!.kindModes).toBe(true)
+  expect(job!.budget).toEqual({ runUSD: 0.05, dayUSD: 1 })
+  const wasMode = job!.mode
+  // Wiggins is an agent like the others, on, with no tools.
+  const ai = (await (await request.get('/api/v1/ai')).json()) as { agents: { id: string; enabled: boolean; tools: string[] }[] }
+  const wiggins = ai.agents.find((a) => a.id === 'wiggins')
+  expect(wiggins, 'Wiggins is in the catalogue').toBeTruthy()
+  expect(wiggins!.enabled).toBe(true)
+  expect(wiggins!.tools).toEqual([])
+  try {
+    await page.goto('/#/aiops/jobs/anomaly-triage')
+    const panel = page.getByTestId('job-panel')
+    await expect(panel.getByTestId('job-triage')).toBeVisible({ timeout: 30_000 })
+    if (wasMode !== 'live') await expect(panel.getByTestId('job-mode-pilot')).toHaveAttribute('aria-pressed', 'true')
+    await expect(panel.getByTestId('job-triage-caps')).toContainText('Triages a day:')
+    await expect(panel.getByTestId('job-triage-summary')).toContainText('The last 7 days')
+    await expect(panel.getByTestId('job-second')).toBeVisible()
+    await panel.getByTestId('job-mode-live').click()
+    await expect(panel.getByTestId('job-mode-hint')).toContainText('case opens a case')
+    await panel.getByTestId('job-save').click()
+    await expect.poll(async () => ((await (await request.get('/api/v1/jobs/anomaly-triage')).json()) as { mode?: string }).mode).toBe('live')
+  } finally {
+    expect((await request.put('/api/v1/jobs/anomaly-triage', { headers: SAME, data: { mode: wasMode === 'live' ? 'live' : 'pilot' } })).status()).toBe(200)
+  }
+})
+
+test('the actions on an anomaly refuse what is not there, and what is not JSON (MX-42)', async ({ request }) => {
+  const none = '00000000-0000-4000-8000-0000000000e2'
+  for (const action of ['case', 'diagnose', 'restore']) {
+    const r = await request.post(`/api/v1/observability/anomalies/${none}/${action}`, { headers: SAME, data: {} })
+    expect(r.status(), `${action}: ${await r.text()}`).toBe(404)
+  }
+  const dismiss = await request.post(`/api/v1/observability/anomalies/${none}/dismiss`, { headers: SAME, data: { reason: 'e2e' } })
+  expect(dismiss.status(), await dismiss.text()).toBe(404)
+  const notJSON = await request.post(`/api/v1/observability/anomalies/${none}/dismiss`, { headers: { ...SAME, 'Content-Type': 'text/plain' }, data: 'reason' })
+  expect(notJSON.status()).toBe(415)
+  const listed = await request.get('/api/v1/observability/anomalies?cluster=local&dismissed=1')
+  expect(listed.status(), await listed.text()).toBe(200)
+})
+
+// The drawer and its actions, on rows answered as the API answers them: a
+// Pilot triage by Wiggins on the stand-in model's words, Open a case,
+// Diagnose, Dismiss with a reason, Show dismissed and Restore.
+test('an anomaly’s drawer shows Wiggins’ Pilot triage, and a person opens a case, asks a diagnosis, dismisses and restores it (MX-41, MX-42)', async ({ page }) => {
+  const triage = {
+    id: 'e2e-triage',
+    state: 'answered',
+    mode: 'pilot',
+    verdict: 'dismiss',
+    reason: 'It moved with the rollout in the window: a new level after a planned change.',
+    confidence: 'high',
+    model: 'claude-haiku-5-5',
+    provider: 'Anthropic',
+    costUSD: 0.001,
+    runKey: 'run-1',
+    created: new Date().toISOString(),
+    answered: new Date().toISOString(),
+    outcomes: [],
+  }
+  let row: Record<string, unknown> = { ...CONFIRMED, anomalyId: 'e2e-triaged', triage }
+  const posted: { action: string; body: unknown }[] = []
+  const detail = () => ({ ...row, mayAck: true, mayAct: true, triages: [row.triage] })
+  await page.route(/\/api\/v1\/observability\/anomalies(\?|$)/, async (route) => {
+    const u = new URL(route.request().url())
+    expect(u.searchParams.get('dismissed'), 'the page asks for every row: Show dismissed is its own').toBe('1')
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ at: new Date().toISOString(), clusters: [{ id: 'local', name: 'local' }], anomalies: [row] }) })
+  })
+  await page.route(/\/api\/v1\/observability\/anomalies\/e2e-triaged(\/[a-z]+)?$/, async (route) => {
+    const action = route.request().url().split('/e2e-triaged')[1]?.replace('/', '') ?? ''
+    if (route.request().method() === 'POST') {
+      posted.push({ action, body: route.request().postDataJSON() })
+      if (action === 'case') row = { ...row, case: { id: 'C-901', number: 901 } }
+      if (action === 'diagnose') row = { ...row, diagnosis: { state: 'started' } }
+      if (action === 'dismiss') row = { ...row, needsAttention: false, dismissed: { by: 'e2e@example.com', at: new Date().toISOString(), reason: (route.request().postDataJSON() as { reason: string }).reason } }
+      if (action === 'restore') row = { ...row, needsAttention: true, dismissed: undefined }
+    }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(detail()) })
+  })
+  await page.goto('/#/observability/anomalies')
+  const tr = page.locator('[data-testid="anomaly-row"][data-id="e2e-triaged"]')
+  await expect(tr.getByTestId('anomaly-row-triage')).toHaveText('Wiggins (pilot): Dismiss · high confidence')
+  await tr.getByTestId('anomaly-act').click()
+  await expect(page).toHaveURL(/#\/observability\/anomalies\/anomaly\/e2e-triaged/)
+  const drawer = page.getByTestId('anomaly-drawer')
+  await expect(drawer.getByTestId('anomaly-triage-mode')).toHaveText('Pilot: recorded only')
+  await expect(drawer.getByTestId('anomaly-triage-reason')).toContainText('rollout')
+  await drawer.getByTestId('anomaly-case').click()
+  await expect(drawer.getByTestId('anomaly-open-case-link')).toHaveText('Open case C-901')
+  await drawer.getByTestId('anomaly-diagnose').click()
+  await expect(drawer.getByTestId('anomaly-diagnose')).toHaveText('Diagnosis started')
+  await drawer.getByTestId('anomaly-dismiss').click()
+  await expect(drawer.getByTestId('anomaly-dismiss-confirm')).toBeDisabled()
+  await drawer.getByTestId('anomaly-dismiss-reason').fill('The nightly batch: it does this every night.')
+  await drawer.getByTestId('anomaly-dismiss-confirm').click()
+  await expect(drawer.getByTestId('anomaly-dismissed')).toContainText('The nightly batch')
+  expect(posted.map((p) => p.action)).toEqual(['case', 'diagnose', 'dismiss'])
+  expect(posted[2]!.body).toEqual({ reason: 'The nightly batch: it does this every night.' })
+  // Closed, the table lists it only behind Show dismissed.
+  await page.keyboard.press('Escape')
+  await page.goto('/#/observability/anomalies?show=all')
+  await expect(page.locator('[data-testid="anomaly-row"][data-id="e2e-triaged"]')).toHaveCount(0)
+  await page.getByTestId('anomalies-dismissed').check()
+  await expect(page.locator('[data-testid="anomaly-row"][data-id="e2e-triaged"]').getByTestId('anomaly-row-dismissed')).toHaveText('Dismissed by e2e@example.com')
+  await page.goto('/#/observability/anomalies/anomaly/e2e-triaged?show=all&dismissed=show')
+  await page.getByTestId('anomaly-drawer').getByTestId('anomaly-restore').click()
+  await expect(page.getByTestId('anomaly-drawer').getByTestId('anomaly-dismissed')).toHaveCount(0)
+  expect(posted.map((p) => p.action)).toEqual(['case', 'diagnose', 'dismiss', 'restore'])
+})
