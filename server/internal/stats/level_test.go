@@ -186,16 +186,17 @@ func TestAColdStartIsNoSeasonalDeparture(t *testing.T) {
 }
 
 func TestAColdStartDoesNotCountAsAwayFromItsMedian(t *testing.T) {
-	// The new pod read 0.8 GiB through its first 15 minutes and then 1.94
-	// GiB, just below the median: away from it an hour and five minutes
-	// after the swap counting the cold start, 45 minutes without it.
+	// The new pod read 0.8 GiB through its first 15 minutes and then 1.5
+	// GiB, below its usual range: away from its median an hour and five
+	// minutes after the swap counting the cold start, 45 minutes without
+	// it.
 	now := t0.Add(24 * time.Hour)
 	swap := now.Add(-65 * time.Minute)
 	cold := func(i int) float64 {
 		if i <= int(LevelWarmUp/pstep) {
 			return 0.8 * gib
 		}
-		return 1.94 * gib
+		return 1.5 * gib
 	}
 	in := replaced(now, swap, cold)
 	mustNotFire(t, "45 minutes past its warm-up", NotComingBack, in, Fine)
@@ -221,4 +222,26 @@ func TestAPodsFirstMinutesStillCountForAConstantBreak(t *testing.T) {
 	in := input("metric.constant-break", "fabric_connection_drops_total", now, pool(old, young), pr)
 	in.Peers = []metrics.Series{old, young}
 	mustFire(t, "a new pod's first drop", ConstantBreak, in, now.Add(-5*time.Minute), 0)
+}
+
+func TestAReplacedPodSettlingInsideItsUsualRangeIsComingBack(t *testing.T) {
+	// The new pod settled at 2.3 GiB two hours ago: above its median ever
+	// since, more than the hour it needs, and inside its usual range of
+	// 1.7 to 2.5 GiB. It is where it usually is.
+	now := t0.Add(24 * time.Hour)
+	in := replaced(now, now.Add(-2*time.Hour), func(int) float64 { return 2.3 * gib })
+	r := mustNotFire(t, "settled at 2.3 GiB", NotComingBack, in, Fine)
+	if !strings.Contains(r.Reason, "within its usual range of 1.7 GiB to 2.5 GiB") {
+		t.Errorf("its reason: %s", r.Reason)
+	}
+	// At 2.8 GiB, above the range, it is not coming back: above its
+	// median since the old pod's last point.
+	in = replaced(now, now.Add(-2*time.Hour), func(int) float64 { return 2.8 * gib })
+	f := mustFire(t, "settled at 2.8 GiB", NotComingBack, in, now.Add(-2*time.Hour-pstep), 0)
+	if !strings.Contains(f.Basis, "at 2.8 GiB, above its usual range of 1.7 GiB to 2.5 GiB") {
+		t.Errorf("its basis: %s", f.Basis)
+	}
+	// With too little history, nothing.
+	in.Profile = &Profile{Kind: ProfileTooLittleHistory, Samples: 200, HistoryStart: t0, HistoryEnd: t0.Add(17 * time.Hour)}
+	mustNotFire(t, "too little history", NotComingBack, in, NoData)
 }

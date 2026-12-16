@@ -626,7 +626,9 @@ func shiftNeed(spreads, base float64, lim *Limit, u unit) float64 {
 
 // NotComingBack: the series has not crossed its profile's median for more
 // than 3 times the longest it went without before, and at least an hour
-// (decision 9).
+// (decision 9), and the level it stays at is outside its usual range, the
+// profile's 1st to 99th percentile (after M3). With no usable profile it
+// says no data.
 func NotComingBack(in Input) Result {
 	p, r := prepare(in)
 	if r != nil {
@@ -662,6 +664,14 @@ func NotComingBack(in Input) Result {
 	if away <= need {
 		return fine("away from its median for %s; it needs %s", duration(away), duration(need))
 	}
+	// The level it stays at must be outside its usual range (after M3):
+	// one that settled a little above or below its median, within the
+	// range, has come back to what it usually is.
+	level := Median(valuesOf(pts[i:]))
+	if level >= pr.Low && level <= pr.High {
+		return fine("away from its median for %s, at %s, within its usual range of %s to %s",
+			duration(away), value(level, p.u), value(pr.Low, p.u), value(pr.High, p.u))
+	}
 	way := "above"
 	if side < 0 {
 		way = "below"
@@ -674,8 +684,9 @@ func NotComingBack(in Input) Result {
 	}
 	f.Detail = fmt.Sprintf("It has stayed %s its usual %s for %s, %s; the longest it stayed away before was %s.",
 		way, value(m, p.u), duration(away), known, duration(pr.LongestMedianGap))
-	f.Basis = fmt.Sprintf("no crossing of its median (%s) %s: %s, more than %d × its longest gap of %s and at least %s",
-		value(m, p.u), known, duration(away), GapTimes, duration(pr.LongestMedianGap), duration(AwayAtLeast)) + warmWords(left)
+	f.Basis = fmt.Sprintf("no crossing of its median (%s) %s: %s, more than %d × its longest gap of %s and at least %s; at %s, %s its usual range of %s to %s",
+		value(m, p.u), known, duration(away), GapTimes, duration(pr.LongestMedianGap), duration(AwayAtLeast),
+		value(level, p.u), way, value(pr.Low, p.u), value(pr.High, p.u)) + warmWords(left)
 	p.coincide(f, Held)
 	return fired(f)
 }
