@@ -164,24 +164,24 @@ type anomalyRow struct {
 // anomalyTriage is a triage of an anomaly by Wiggins, as the row and the
 // drawer say it.
 type anomalyTriage struct {
-	ID         string            `json:"id"`
-	State      string            `json:"state"`
-	Mode       string            `json:"mode"`
-	Verdict    string            `json:"verdict,omitempty"`
-	Reason     string            `json:"reason,omitempty"`
-	Confidence string            `json:"confidence,omitempty"`
-	Title      string            `json:"title,omitempty"`
-	Priority   string            `json:"priority,omitempty"`
-	Model      string            `json:"model,omitempty"`
-	Provider   string            `json:"provider,omitempty"`
-	CostUSD    float64           `json:"costUSD"`
-	RunKey     string            `json:"runKey,omitempty"`
-	Error      string            `json:"error,omitempty"`
-	Case       *anomalyCase      `json:"case,omitempty"`
-	Created    time.Time         `json:"created"`
-	Answered   *time.Time        `json:"answered,omitempty"`
-	Second     *anomalySecond    `json:"second,omitempty"`
-	Outcomes   []anomalyOutcome2 `json:"outcomes"`
+	ID         string                 `json:"id"`
+	State      string                 `json:"state"`
+	Mode       string                 `json:"mode"`
+	Verdict    string                 `json:"verdict,omitempty"`
+	Reason     string                 `json:"reason,omitempty"`
+	Confidence string                 `json:"confidence,omitempty"`
+	Title      string                 `json:"title,omitempty"`
+	Priority   string                 `json:"priority,omitempty"`
+	Model      string                 `json:"model,omitempty"`
+	Provider   string                 `json:"provider,omitempty"`
+	CostUSD    float64                `json:"costUSD"`
+	RunKey     string                 `json:"runKey,omitempty"`
+	Error      string                 `json:"error,omitempty"`
+	Case       *anomalyCase           `json:"case,omitempty"`
+	Created    time.Time              `json:"created"`
+	Answered   *time.Time             `json:"answered,omitempty"`
+	Second     *anomalySecond         `json:"second,omitempty"`
+	Outcomes   []anomalyTriageOutcome `json:"outcomes"`
 }
 
 type anomalySecond struct {
@@ -192,8 +192,8 @@ type anomalySecond struct {
 	Error    string `json:"error,omitempty"`
 }
 
-// anomalyOutcome2 is what a person did with a triaged anomaly.
-type anomalyOutcome2 struct {
+// anomalyTriageOutcome is what a person did with a triaged anomaly.
+type anomalyTriageOutcome struct {
 	Kind      string    `json:"kind"`
 	Overruled bool      `json:"overruled"`
 	By        string    `json:"by,omitempty"`
@@ -211,7 +211,7 @@ type anomalyDismissal struct {
 // triageView is a triage as the API says it.
 func triageView(t lestrade.Triage) *anomalyTriage {
 	v := &anomalyTriage{ID: t.ID, State: t.State, Mode: t.Mode, Verdict: t.Verdict, Reason: t.Reason, Confidence: t.Confidence, Title: t.Title, Priority: t.Priority,
-		Model: t.Model, Provider: t.Provider, CostUSD: t.CostUSD, RunKey: t.RunKey, Error: t.Error, Created: t.Created, Answered: t.Answered, Outcomes: []anomalyOutcome2{}}
+		Model: t.Model, Provider: t.Provider, CostUSD: t.CostUSD, RunKey: t.RunKey, Error: t.Error, Created: t.Created, Answered: t.Answered, Outcomes: []anomalyTriageOutcome{}}
 	if n, ok := caseNumber(t.Case); ok {
 		v.Case = &anomalyCase{ID: t.Case, Number: n}
 	}
@@ -219,7 +219,7 @@ func triageView(t lestrade.Triage) *anomalyTriage {
 		v.Second = &anomalySecond{Verdict: s.Verdict, Reason: s.Reason, Model: s.Model, Provider: s.Provider, Error: s.Error}
 	}
 	for _, o := range t.Outcomes {
-		v.Outcomes = append(v.Outcomes, anomalyOutcome2{Kind: o.Kind, Overruled: o.Overruled, By: o.By, At: o.At})
+		v.Outcomes = append(v.Outcomes, anomalyTriageOutcome{Kind: o.Kind, Overruled: o.Overruled, By: o.By, At: o.At})
 	}
 	return v
 }
