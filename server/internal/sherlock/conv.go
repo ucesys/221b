@@ -647,6 +647,15 @@ func (s *Service) CompleteMeasured(ctx context.Context, agent string, who audit.
 	if err != nil {
 		return Completion{}, err
 	}
+	return s.CompleteAgent(ctx, a, q, system, text)
+}
+
+// CompleteAgent is CompleteMeasured with the agent resolved already: a
+// job's step whose Auto the run's rules picked (PickRun, which leaves the
+// agent with no chooser), or an agent on another provider's model for one
+// question (a second opinion, after M3). q names the call for its audit
+// record: who asked, on what cluster, and its label as q.Text.
+func (s *Service) CompleteAgent(ctx context.Context, a Agent, q Question, system, text string) (Completion, error) {
 	if err := s.capsErr(ctx, &a); err != nil {
 		s.record(q, "", nil, Usage{}, 0, audit.OutcomeDenied, err.Error())
 		return Completion{}, err

@@ -262,6 +262,9 @@ func (o *obsStore) Anomalies(_ context.Context, q lestrade.AnomalyQuery) ([]lest
 		if !a.Confirmed && a.Kind == lestrade.AlertKindAnomaly && !q.Unconfirmed {
 			continue
 		}
+		if a.Dismissed != nil && !q.Dismissed {
+			continue
+		}
 		out = append(out, a)
 	}
 	return out, nil

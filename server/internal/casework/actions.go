@@ -870,6 +870,11 @@ func (s *Service) Close(ctx context.Context, id string, in CloseInput, c Caller)
 	s.record(audit.Event{Action: ActionClose, Who: who(c.Person), Cluster: r.Cluster, Target: caseID(n), From: c.From, Outcome: audit.OutcomeOK, Detail: fmt.Sprintf("case %s closed, %s%s", caseID(n), in.Outcome, prefixed(" of ", idOf(end)))})
 	// Its troubleshooting ends and its waiting changes are settled (CF-34, CF-47).
 	s.closed(ctx, n, c.card())
+	// Wiggins learns from a case it opened that a person closed as not a
+	// problem (after M3).
+	if end == 0 {
+		s.tellClosed(ctx, caseID(n), in.Outcome, c.Label())
+	}
 	return s.Get(ctx, c, caseID(n))
 }
 

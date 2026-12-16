@@ -1310,6 +1310,31 @@ func jobReply(question string, round int, last string) (reply, bool) {
 		return jobBlock("**Nightly audit**: the review found what is below. "+summarize(last), map[string]any{"findings": findings,
 			"proposals": []any{map[string]any{"title": "Mark analytics for a default-deny network policy", "reasoning": "Its pods accept traffic from anywhere.", "fixes": []any{1}, "commands": []string{"kubectl label namespace analytics e2e.221b/netpol=wanted"}, "impact": "a label on the namespace; no traffic changes yet", "risk": "low"}},
 			"rechecked": rechecked(question, findings)}), true
+	// --- Wiggins' triage of an anomaly (after M3): dismiss what people
+	// dismissed before, or what a rollout explains; a case for errors or
+	// failures; watch the rest. An anomaly named "unreadable" gets an
+	// answer with no block, and so does the question again. It calls no
+	// tool.
+	case strings.Contains(q, "anomaly triage job") && strings.Contains(q, "<anomaly>"):
+		anomaly := strings.ToLower(between(question, "anomaly"))
+		changes := strings.ToLower(between(question, "changes"))
+		past := strings.ToLower(between(question, "past-outcomes"))
+		switch {
+		case strings.Contains(anomaly, "unreadable"):
+			return reply{text: []string{"It looks ordinary to me."}}, true
+		case strings.Contains(past, "dismissed it"):
+			return jobBlock("Triaged.", map[string]any{"verdict": "dismiss", "reason": "People dismissed this check on this workload before, and nothing new is in the window.", "confidence": "medium"}), true
+		case strings.Contains(changes, "rollout") && !strings.Contains(changes, "none found"):
+			return jobBlock("Triaged.", map[string]any{"verdict": "dismiss", "reason": "It moved with the rollout in the window: a new level after a planned change.", "confidence": "high"}), true
+		case strings.Contains(anomaly, "error") || strings.Contains(anomaly, "fail"):
+			return jobBlock("Triaged.", map[string]any{"verdict": "case", "reason": "A metric of errors moved off its constant, and nothing in the window explains it.", "confidence": "high",
+				"title": "Errors began on " + lineAfter(between(question, "anomaly"), "object: "), "priority": "P2"}), true
+		}
+		return jobBlock("Triaged.", map[string]any{"verdict": "watch", "reason": "Unusual, and nothing says it is a fault yet.", "confidence": "low"}), true
+	case strings.Contains(q, "did not check:") && strings.Contains(q, "<answer>"):
+		// The triage's question again, for the block alone: an answer that
+		// had none stays without one.
+		return reply{text: []string{"It still looks ordinary to me."}}, true
 	// --- The AI judge's question on a metric (Phase 14 M3, MX-26): a
 	// break of a metric that counts errors or failures is a credible sign
 	// of trouble; one of a build, a version or ordinary use is not. It
@@ -1396,4 +1421,16 @@ func setupReply(question string, round int, last string) (reply, bool) {
 		return reply{text: []string{"For the Auditor, a strong model with a long context: it reads a whole cluster's review at once. The knowledge base says: " + summarize(last)}}, true
 	}
 	return reply{}, false
+}
+
+// lineAfter is what follows a prefix on the first line that starts with
+// it; "" for none.
+func lineAfter(s, prefix string) string {
+	for _, line := range strings.Split(s, "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(line), prefix); ok {
+			v, _, _ = strings.Cut(v, ";")
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
 }

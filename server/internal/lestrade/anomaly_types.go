@@ -148,6 +148,10 @@ type Anomaly struct {
 	// Told are the channels a trend that became an error was told
 	// (metric_anomaly_deliveries).
 	Told []Told
+	// Dismissed is its dismissal, by a person or by Wiggins (after M3);
+	// nil while it is not dismissed. A dismissed anomaly is listed only
+	// behind Show dismissed.
+	Dismissed *Dismissal
 }
 
 // AnomalyQuery is what Anomalies lists: the anomalies and trends of some
@@ -159,6 +163,8 @@ type AnomalyQuery struct {
 	At          time.Time
 	Ended       bool
 	Unconfirmed bool
+	// Dismissed adds those dismissed, by a person or by Wiggins (after M3).
+	Dismissed bool
 }
 
 // AnomalyStore is what the other parts read and end of the anomalies and
@@ -192,6 +198,11 @@ type ObservationCases interface {
 	// objects, their workloads or their nodes, and opens none; joined is
 	// false (and caseKey "") when none is open.
 	JoinOpen(ctx context.Context, in casework.ObservationInput) (caseKey string, joined bool, err error)
+	// OpenForAnomaly opens an anomaly's case for a person or for Wiggins
+	// (after M3), at the priority given (P3 when none); existing is true,
+	// with nothing opened, when a case is open on it, one of its objects,
+	// their workloads or their nodes already.
+	OpenForAnomaly(ctx context.Context, in casework.ObservationInput, by casework.AnomalyOpener) (caseKey string, number int, existing bool, err error)
 	// Spans are the cases open on objs, their workloads or their nodes at
 	// any moment from from to to, each a span of reason
 	// mstats.SpanCase whose Ref is the case: for the profiles' exclusions.

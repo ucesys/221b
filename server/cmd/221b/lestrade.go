@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/ucesys/221b/server/internal/api"
 	"github.com/ucesys/221b/server/internal/earlywarnings"
 	"github.com/ucesys/221b/server/internal/firetest"
+	"github.com/ucesys/221b/server/internal/issues"
 	"github.com/ucesys/221b/server/internal/jobs"
 	"github.com/ucesys/221b/server/internal/kube"
 	"github.com/ucesys/221b/server/internal/lestrade"
@@ -142,10 +144,45 @@ func (w *wiring) wireLestrade(ctx context.Context) {
 	if w.cardStore != nil {
 		o.Notifier = w.cardStore
 	}
+	w.triageOptions(&o)
 	lw.watch = lestrade.New(o)
 	w.lestradeReady.Store(lw.watch)
 	jobs.Register(lw.watch.Kind())
+	// The Anomaly triage job's runs are the watch's (after M3), and a
+	// case a person closes as not a problem is an outcome Wiggins learns
+	// from.
+	w.jobsW.svc.SetTriager(lw.watch)
+	if w.caseSvc != nil {
+		w.caseSvc.SetClosedHook(lw.watch.CaseClosed)
+	}
 	go lw.watch.Run(ctx)
+}
+
+// triageOptions are the watch's options of the Anomaly triage job (after
+// M3, the owner, December 16, 2026): the job that triages a confirmed
+// anomaly, its caps, the known issues Wiggins is given, and the diagnosis
+// a person asks for.
+func (w *wiring) triageOptions(o *lestrade.Options) {
+	svc := w.jobsW.svc
+	o.Triage = svc.Fire
+	o.TriageReady = func(ctx context.Context, ev jobs.Event) error { return svc.Ready(ctx, jobs.KindAnomalyTriage, ev) }
+	o.TriageMode = func(ctx context.Context) string { return svc.ModeOf(ctx, jobs.KindAnomalyTriage) }
+	o.DiagnoseAsked = svc.Diagnose
+	reg := w.options()
+	if !slices.Contains(reg.Groups(), lestrade.TriageOptionGroup) {
+		reg.Add(lestrade.TriageOptionGroup, nil)
+	}
+	o.TriagesPerDay = func(ctx context.Context) (int, error) {
+		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		return reg.Int(rctx, lestrade.OptionTriagesPerDay)
+	}
+	o.KnownIssues = func(ctx context.Context) ([]issues.KnownIssue, error) {
+		if w.issueSvc == nil {
+			return nil, nil
+		}
+		return w.issueSvc.Known(ctx, issues.Caller{Person: issues.Person{ID: "system:wiggins", System: true}, Operator: true}, false)
+	}
 }
 
 // profilesAPI is what Administration › Observability › Early warnings

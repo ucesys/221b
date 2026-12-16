@@ -76,10 +76,16 @@ var htmlComment = regexp.MustCompile(`(?s)<!--.*?-->\n?`)
 // routing; the work whose owner it cannot ask is added when its
 // instructions are assembled (OwnWork, PM-D1). Every other agent's are
 // its own, then the rules every agent keeps with what Watson runs (S-1,
-// P-1).
+// P-1). An agent that answers its job alone, with one call and no tools
+// (Wiggins, after M3), keeps its own rules: those of reading, handing
+// work on and asking Mycroft are not its, and a light model's window is
+// small.
 func Core(id string, viewChanges bool) string {
 	if id == Sherlock {
 		return sherlock.FrontDesk(viewChanges) + "\n\n" + promptFile("sherlock") + "\n\n" + sherlock.ClusterTextRule
+	}
+	if info, ok := InfoOf(id); ok && info.Alone {
+		return promptFile(id) + "\n\n" + sherlock.ClusterTextRule
 	}
 	return promptFile(id) + "\n\n" + promptFile("common") + "\n\n" + sherlock.ClusterTextRule
 }

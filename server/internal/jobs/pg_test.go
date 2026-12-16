@@ -62,7 +62,9 @@ func TestJobsInTheDatabase(t *testing.T) {
 		Jobs: map[string]Job{
 			"audit": {ID: "audit", Kind: "audit", Name: "Nightly audit", Task: "Look at everything.", When: When{Schedule: &schedule.Spec{Kind: schedule.Weekly, At: "02:30", Days: []string{"mon", "thu"}, Every: 2, Cron: "30 2 * * 1,4", TimeZone: "Europe/Warsaw"}},
 				Clusters: []string{"local", "prod"}, Budget: Budget{RunUSD: 1.5, DayUSD: 6}, On: true, SkipOverlap: true, CatchUp: true, SetBy: "alice@example.com", SetAt: day1, Since: day1.Add(time.Hour), MinPriority: &p2},
-			"added-1": {ID: "added-1", Kind: "alert", When: When{Event: EventAlert, Severity: SeverityError}, Added: true},
+			// A job's mode and its second opinion (step 0078, after M3).
+			"anomaly-triage": {ID: "anomaly-triage", Kind: "anomaly-triage", When: When{Event: EventAnomaly}, Mode: ModeLive, Second: &SecondOpinion{Provider: "in-house", Model: "qwen3.8-27b"}},
+			"added-1":        {ID: "added-1", Kind: "alert", When: When{Event: EventAlert, Severity: SeverityError}, Added: true},
 		},
 		Handled:  map[string]time.Time{"audit": day1.Add(26 * time.Hour), "backup": day1.Add(3 * time.Hour)},
 		Spend:    map[string]daySpend{"audit": {Day: "2026-11-03", USD: 4.25, Stopped: "the day's budget of $6 is spent"}, "report": {Day: "2026-11-03", USD: 0.125}},
@@ -88,7 +90,12 @@ func TestJobsInTheDatabase(t *testing.T) {
 	// What agents on their own read as is its default, said (owner-40).
 	rec.Settings, rec.Next = Settings{ReaderRole: ReaderViewer}, 2
 	saved(t, doc, other, JobsKey, rec)
-	if n, c := count(t, d, "jobs"), count(t, d, "schedule_claims"); n != 2 || c != 1 {
+	var mode, second, model string
+	if err := d.Pool().QueryRow(context.Background(), `SELECT mode, second_ai_provider_id, second_model FROM jobs WHERE job_id = 'anomaly-triage'`).Scan(&mode, &second, &model); err != nil ||
+		mode != ModeLive || second != "in-house" || model != "qwen3.8-27b" {
+		t.Fatalf("the triage job's row: %q %q %q %v", mode, second, model, err)
+	}
+	if n, c := count(t, d, "jobs"), count(t, d, "schedule_claims"); n != 3 || c != 1 {
 		t.Fatalf("jobs has %d rows, schedule_claims %d", n, c)
 	}
 }

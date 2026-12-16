@@ -294,6 +294,7 @@ vCPU and memory in use come from [metrics-server](https://github.com/kubernetes-
 | Script reviewer | An independent second opinion on a script version, on another provider than the author's. | On every draft the Automation author writes, and on *Review* of a script. | Node facts, `ask_knowledge`. |
 | Mycroft | Keeps the infrastructure's knowledge: the wiki, runbooks, best practices. | When an agent asks the wiki; its sync and drift-check jobs. | `ask_knowledge`. |
 | Summarizer (off by default) | Digests of changes, alerts and runs, on the cheapest model. | The *Daily digest* job. | Overview, alerts, events, Automation runs, `ask_knowledge`. |
+| Wiggins | Triage: whether an anomaly or a metric's break is worth a case, on the light tier of its provider at low effort. | The *Anomaly triage* job: each confirmed anomaly with no open case, and the AI judge's questions on metrics. | No tools: one call, with what it may use quoted in the question. |
 
 Since 0.15 every agent that reads a cluster (all but the Script reviewer and Mycroft) also has `list_metrics` and `query_metrics`, which read the cluster's metrics as the person asking and answer with summaries, never the samples; *Hide application metrics from AI* keeps them to node exporter's, kube-state-metrics' and the kubelet's.
 

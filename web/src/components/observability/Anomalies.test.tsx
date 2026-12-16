@@ -4,7 +4,8 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as lib from '../../lib/anomalies'
-import type { Anomaly, AnomaliesAnswer, EarlyWarningDetail } from '../../lib/anomalies'
+import type { Anomaly, AnomaliesAnswer, AnomalyDetail, EarlyWarningDetail, Triage } from '../../lib/anomalies'
+import { CallError } from '../../api/call'
 import { fmtClock } from '../../lib/format'
 import { setRouteForTests, useRoute } from '../../lib/router'
 import { ANOMALY_COLUMNS, Anomalies } from './Anomalies'
@@ -14,6 +15,8 @@ vi.mock('../../lib/anomalies', async (original) => ({
   readAnomalies: vi.fn(),
   readEarlyWarning: vi.fn(),
   ackEarlyWarning: vi.fn(),
+  readAnomaly: vi.fn(),
+  actOnAnomaly: vi.fn(),
 }))
 const asked = vi.hoisted(() => ({ urls: [] as string[] }))
 vi.mock('../../api/details', () => ({
@@ -402,5 +405,153 @@ describe('anomalies and trends', () => {
     fireEvent.click(rows().find((r) => r.getAttribute('data-id') === 'tr-1')!)
     await waitFor(() => expect(window.location.hash).toBe('#/observability/timeline/tr-1'))
     expect(lib.readEarlyWarning).not.toHaveBeenCalled()
+  })
+})
+
+// --- After M3 (the owner, December 16, 2026): Wiggins' triage on the row,
+// Show dismissed, and a person's four actions in the anomaly's drawer ---
+describe('an anomaly’s triage and a person’s actions', () => {
+  const triage: Triage = {
+    id: 't-1',
+    state: 'answered',
+    mode: 'pilot',
+    verdict: 'case',
+    reason: 'Connections held at the pool’s cap with no change to explain it.',
+    confidence: 'high',
+    title: 'checkout holds its pool at the cap',
+    priority: 'P2',
+    model: 'claude-haiku-5-5',
+    provider: 'Anthropic',
+    costUSD: 0.002,
+    runKey: 'run-31',
+    created: '2026-12-01T13:50:00Z',
+    answered: '2026-12-01T13:50:05Z',
+    second: { verdict: 'watch', model: 'qwen3.8-27b', reason: 'Odd, not a fault yet.' },
+    outcomes: [{ kind: 'dismissed', overruled: true, by: 'olivia@example.com', at: '2026-12-01T14:00:00Z' }],
+  }
+  const an: Anomaly = {
+    ...warning,
+    earlyWarningId: '',
+    anomalyId: 'an-1',
+    type: 'anomaly',
+    signatureId: '',
+    check: 'workload.connections',
+    title: 'workload.connections',
+    metric: 'pool_active_connections',
+    sentence: 'Active connections flat at 200 for 25 minutes',
+    severity: 'warning',
+    objects: [{ kind: 'Deployment', namespace: 'shop', name: 'checkout', value: 200, firstAt: '2026-12-01T13:41:00Z' }],
+    workload: undefined,
+    began: '2026-12-01T13:41:00Z',
+    holdsUntil: undefined,
+    outcomeDueAt: undefined,
+    state: 'confirmed',
+    needsAttention: true,
+    case: undefined,
+    shape: 'flat-top',
+    confirmed: true,
+    confirmedBy: 'second-metric',
+    triage,
+  }
+  const gone: Anomaly = {
+    ...an,
+    anomalyId: 'an-3',
+    sentence: 'Restarts above their history',
+    needsAttention: false,
+    triage: undefined,
+    dismissed: { by: 'Wiggins', byWiggins: true, at: '2026-12-01T13:55:00Z', reason: 'It moved with the rollout.' },
+  }
+  const detailOf = (a: Anomaly, more: Partial<AnomalyDetail> = {}): AnomalyDetail => ({ ...a, mayAck: true, mayAct: true, triages: a.triage ? [a.triage] : [], ...more })
+
+  it('says Wiggins’ triage under the state, and lists a dismissed anomaly only behind Show dismissed', async () => {
+    vi.mocked(lib.readAnomalies).mockResolvedValue({ ...answer, anomalies: [warning, an, gone] })
+    go('#/observability/anomalies?show=all')
+    render(<Page />)
+    await waitFor(() => expect(rows().map((r) => r.getAttribute('data-id'))).not.toContain('an-3'))
+    const row = rows().find((r) => r.getAttribute('data-id') === 'an-1')!
+    expect(within(row).getByTestId('anomaly-row-triage').textContent).toBe('Wiggins (pilot): Worth a case · high confidence')
+    expect(within(row).getByTestId('anomaly-act').getAttribute('href')).toBe('#/observability/anomalies/anomaly/an-1')
+    fireEvent.click(screen.getByTestId('anomalies-dismissed'))
+    await waitFor(() => expect(rows().map((r) => r.getAttribute('data-id'))).toContain('an-3'))
+    expect(window.location.hash).toContain('dismissed=show')
+    const d = rows().find((r) => r.getAttribute('data-id') === 'an-3')!
+    expect(within(d).getByTestId('anomaly-row-dismissed').textContent).toBe('Dismissed by Wiggins')
+  })
+
+  it('opens the anomaly’s drawer with its triage, and Open a case, Diagnose and Dismiss with a reason act on it', async () => {
+    vi.mocked(lib.readAnomalies).mockResolvedValue({ ...answer, anomalies: [an] })
+    vi.mocked(lib.readAnomaly).mockResolvedValue(detailOf(an))
+    vi.mocked(lib.actOnAnomaly).mockImplementation(async (_id, action) => {
+      if (action === 'case') return detailOf({ ...an, case: { id: 'C-61', number: 61 } })
+      if (action === 'diagnose') return detailOf({ ...an, diagnosis: { state: 'started' } })
+      return detailOf({ ...an, needsAttention: false, dismissed: { by: 'ada@example.com', at: '2026-12-01T14:09:00Z', reason: 'The nightly batch.' } })
+    })
+    go('#/observability/anomalies')
+    render(<Page />)
+    await waitFor(() => expect(rows()).toHaveLength(1))
+    fireEvent.click(within(rows()[0]!).getByTestId('anomaly-act'))
+    await waitFor(() => expect(screen.getByTestId('anomaly-drawer-body').getAttribute('data-id')).toBe('an-1'))
+    const t = screen.getByTestId('anomaly-triage')
+    expect(t.getAttribute('data-verdict')).toBe('case')
+    expect(within(t).getByTestId('anomaly-triage-mode').textContent).toBe('Pilot: recorded only')
+    expect(within(t).getByTestId('anomaly-triage-reason').textContent).toContain('pool’s cap')
+    expect(within(t).getByTestId('anomaly-triage-second').textContent).toContain('qwen3.8-27b')
+    expect(within(t).getByTestId('anomaly-triage-outcomes').textContent).toContain('olivia@example.com dismissed it, overruling Wiggins')
+    expect(lib.readEarlyWarning).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByTestId('anomaly-case'))
+    await waitFor(() => expect(screen.getByTestId('anomaly-open-case-link').textContent).toBe('Open case C-61'))
+    expect(lib.actOnAnomaly).toHaveBeenLastCalledWith('an-1', 'case', '')
+    expect(toast).toHaveBeenLastCalledWith(expect.stringContaining('Case opened'))
+
+    fireEvent.click(screen.getByTestId('anomaly-diagnose'))
+    await waitFor(() => expect(screen.getByTestId('anomaly-diagnose').textContent).toBe('Diagnosis started'))
+    expect(lib.actOnAnomaly).toHaveBeenLastCalledWith('an-1', 'diagnose', '')
+
+    // Dismiss asks why first; with none it cannot be sent.
+    fireEvent.click(screen.getByTestId('anomaly-dismiss'))
+    const confirm = screen.getByTestId('anomaly-dismiss-confirm') as HTMLButtonElement
+    expect(confirm.disabled).toBe(true)
+    fireEvent.change(screen.getByTestId('anomaly-dismiss-reason'), { target: { value: 'The nightly batch.' } })
+    expect(confirm.disabled).toBe(false)
+    fireEvent.click(confirm)
+    await waitFor(() => expect(screen.getByTestId('anomaly-dismissed').textContent).toContain('Dismissed by ada@example.com'))
+    expect(lib.actOnAnomaly).toHaveBeenLastCalledWith('an-1', 'dismiss', 'The nightly batch.')
+    expect(screen.getByTestId('anomaly-restore')).toBeTruthy()
+    expect(screen.queryByTestId('anomaly-dismiss')).toBeNull()
+  })
+
+  it('restores a dismissed anomaly, and says why an action was refused, with the case open already', async () => {
+    vi.mocked(lib.readAnomalies).mockResolvedValue({ ...answer, anomalies: [gone] })
+    vi.mocked(lib.readAnomaly).mockResolvedValue(detailOf(gone))
+    vi.mocked(lib.actOnAnomaly).mockImplementation(async (_id, action) => {
+      if (action === 'case') throw new CallError('a case is open on this anomaly’s object, its workload or its node already: C-44', 409, { case: { id: 'C-44', number: 44 } })
+      return detailOf({ ...gone, dismissed: undefined, needsAttention: true })
+    })
+    go('#/observability/anomalies/anomaly/an-3?dismissed=show')
+    render(<Page />)
+    await waitFor(() => expect(screen.getByTestId('anomaly-dismissed').textContent).toContain('Dismissed by Wiggins, the triage'))
+    expect(screen.getByTestId('anomaly-triage-none')).toBeTruthy()
+    fireEvent.click(screen.getByTestId('anomaly-case'))
+    await waitFor(() => expect(screen.getByTestId('anomaly-refused').textContent).toContain('C-44'))
+    expect(screen.getByTestId('anomaly-refused-case').getAttribute('href')).toContain('44')
+    fireEvent.click(screen.getByTestId('anomaly-restore'))
+    await waitFor(() => expect(screen.queryByTestId('anomaly-dismissed')).toBeNull())
+    expect(lib.actOnAnomaly).toHaveBeenLastCalledWith('an-3', 'restore', '')
+  })
+
+  it('offers no action to one who may not act, nor on an anomaly that ended', async () => {
+    vi.mocked(lib.readAnomalies).mockResolvedValue({ ...answer, anomalies: [an] })
+    vi.mocked(lib.readAnomaly).mockResolvedValue(detailOf(an, { mayAct: false }))
+    go('#/observability/anomalies/anomaly/an-1')
+    render(<Page />)
+    await waitFor(() => expect(screen.getByTestId('anomaly-drawer-body')).toBeTruthy())
+    for (const id of ['anomaly-case', 'anomaly-diagnose', 'anomaly-dismiss', 'anomaly-restore']) expect(screen.queryByTestId(id)).toBeNull()
+    cleanup()
+    vi.mocked(lib.readAnomaly).mockResolvedValue(detailOf({ ...an, ended: '2026-12-01T14:05:00Z', state: 'returned' }))
+    render(<Page />)
+    await waitFor(() => expect(screen.getByTestId('anomaly-drawer-body')).toBeTruthy())
+    expect(screen.queryByTestId('anomaly-case')).toBeNull()
+    expect(screen.getByTestId('anomaly-timeline').getAttribute('href')).toBe('#/observability/timeline/an-1')
   })
 })

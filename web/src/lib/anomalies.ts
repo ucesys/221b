@@ -108,6 +108,54 @@ export interface Anomaly {
   finding?: AnomalyFinding
   /** The Alert diagnosis it started, and its run (run-12). */
   diagnosis?: { state: string; runKey?: string }
+  // --- After M3: Wiggins' triage of an anomaly, and its dismissal. ---
+  /** Its newest triage by Wiggins, in the Anomaly triage job. */
+  triage?: Triage
+  /** Who dismissed it, a person or Wiggins, when and why: a dismissed anomaly is listed only behind Show dismissed. */
+  dismissed?: Dismissal
+}
+
+/** Wiggins' verdict on an anomaly: worth a case, to keep listed, or ordinary. */
+export type Verdict = 'case' | 'watch' | 'dismiss'
+
+/** Where a triage stands: waiting for its provider, asked, answered, Wiggins could not answer, or not asked for a cap. */
+export type TriageState = 'waiting' | 'asked' | 'answered' | 'failed' | 'capped'
+
+/** What a person did that says whether Wiggins was right. */
+export type OutcomeKind = 'dismissed' | 'case-opened' | 'restored' | 'closed-not-a-problem'
+
+/** A triage of an anomaly by Wiggins (after M3). */
+export interface Triage {
+  id: string
+  state: TriageState
+  /** A pilot's verdict is recorded and does nothing else; a live one acts. */
+  mode: 'pilot' | 'live'
+  verdict?: Verdict
+  reason?: string
+  confidence?: 'low' | 'medium' | 'high'
+  title?: string
+  priority?: string
+  model?: string
+  provider?: string
+  costUSD: number
+  runKey?: string
+  /** Why it waits, failed or was not asked. */
+  error?: string
+  /** The case a live verdict opened. */
+  case?: { id: string; number: number }
+  created: string
+  answered?: string
+  /** The second opinion, asked in a pilot. */
+  second?: { verdict?: Verdict; reason?: string; model?: string; provider?: string; error?: string }
+  outcomes: { kind: OutcomeKind; overruled: boolean; by?: string; at: string }[]
+}
+
+/** An anomaly's dismissal. */
+export interface Dismissal {
+  by: string
+  byWiggins?: boolean
+  at: string
+  reason: string
 }
 
 /** The answer of the anomalies' API. */
@@ -148,6 +196,7 @@ export function anomaliesPath(clusters: string[], asOf?: string): string {
   q.set('all', '1')
   q.set('duringChange', '1')
   q.set('unconfirmed', '1')
+  q.set('dismissed', '1')
   return '/api/v1/observability/anomalies?' + q.toString()
 }
 
@@ -176,6 +225,8 @@ export interface AnomalyFilter {
   duringChange: boolean
   /** The anomalies not confirmed yet too, which raise nothing (Show unconfirmed). */
   unconfirmed: boolean
+  /** The anomalies dismissed, by a person or by Wiggins, too (Show dismissed; after M3). */
+  dismissed?: boolean
   /** '' for any type. */
   type: '' | AnomalyType
   /** '' for any namespace. */
@@ -190,6 +241,7 @@ export function passes(a: Anomaly, f: AnomalyFilter): boolean {
   if (!f.all && !a.needsAttention) return false
   if (f.all && !f.duringChange && a.type === 'recorded-during-change') return false
   if (!f.unconfirmed && unconfirmedRow(a)) return false
+  if (!f.dismissed && a.dismissed) return false
   if (f.type && a.type !== f.type) return false
   if (f.namespace && !namespacesOf(a).includes(f.namespace)) return false
   return true
@@ -427,4 +479,66 @@ export function warningTimelineHref(w: Pick<EarlyWarningDetail, 'cluster' | 'obj
   const began = Date.parse(w.began)
   const to = w.ended ? Math.min(now, Date.parse(w.ended) + 30 * 60_000) : now
   return timelineHref({ cluster: w.cluster, object, from: began - 60 * 60_000, to: Math.max(to, began) })
+}
+
+// --- One anomaly, and a person's actions on it (after M3) ---
+
+/** One anomaly as its drawer shows it: its row, whether the person may act on it, and its triages, the newest first. */
+export interface AnomalyDetail extends Anomaly {
+  mayAck: boolean
+  mayAct: boolean
+  acknowledged?: { by?: string; at: string }
+  triages?: Triage[]
+}
+
+const anomalyPath = (id: string) => '/api/v1/observability/anomalies/' + encodeURIComponent(id)
+
+/** Reads one anomaly. */
+export function readAnomaly(id: string): Promise<AnomalyDetail> {
+  return call<AnomalyDetail>(anomalyPath(id), {}, true)
+}
+
+/** A person's action on an anomaly: open a case (no AI), ask a diagnosis, dismiss with a reason, restore. */
+export type AnomalyAction = 'case' | 'diagnose' | 'dismiss' | 'restore'
+
+/** Does a person's action on an anomaly, and answers the anomaly as it is now. */
+export function actOnAnomaly(id: string, action: AnomalyAction, reason?: string): Promise<AnomalyDetail> {
+  return call<AnomalyDetail>(anomalyPath(id) + '/' + action, { method: 'POST', body: JSON.stringify(action === 'dismiss' ? { reason: reason ?? '' } : {}) })
+}
+
+/** A verdict in words, with its tone. */
+export const VERDICT_WORDS: Record<Verdict, { label: string; tone: string }> = {
+  case: { label: 'Worth a case', tone: 'err' },
+  watch: { label: 'Watch', tone: 'warn' },
+  dismiss: { label: 'Dismiss', tone: 'mut' },
+}
+
+/** A person's outcome in words. */
+export const OUTCOME_WORDS: Record<OutcomeKind, string> = {
+  dismissed: 'dismissed it',
+  'case-opened': 'opened a case',
+  restored: 'restored it',
+  'closed-not-a-problem': 'closed its case as not a problem',
+}
+
+/** A triage in one line, as the row and the drawer say it: "Wiggins (pilot): Watch · low confidence", or why there is no verdict. */
+export function triageLine(t: Triage): string {
+  const who = `Wiggins${t.mode === 'pilot' ? ' (pilot)' : ''}`
+  switch (t.state) {
+    case 'answered':
+      return `${who}: ${t.verdict ? VERDICT_WORDS[t.verdict].label : 'no verdict'}${t.confidence ? ` · ${t.confidence} confidence` : ''}`
+    case 'waiting':
+      return `${who}: waiting${t.error ? ` · ${t.error.replace(/\.$/, '')}` : ''}`
+    case 'asked':
+      return `${who}: asked`
+    case 'failed':
+      return `${who}: ${(t.error ?? 'could not answer').replace(/^Wiggins /, '').replace(/\.$/, '')}`
+    case 'capped':
+      return `${who}: ${(t.error ?? 'not asked').replace(/\.$/, '')}`
+  }
+}
+
+/** Whether a person may still act on an anomaly now: one that has not ended. */
+export function actable(a: Pick<Anomaly, 'type' | 'ended'>): boolean {
+  return a.type === 'anomaly' && !a.ended
 }

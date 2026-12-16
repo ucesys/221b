@@ -23,6 +23,7 @@ func TestTheExplainingToolsAreGivenAsTheDesignSays(t *testing.T) {
 		Summarizer:       {"describe_metric"},
 		ScriptReviewer:   nil,
 		Mycroft:          nil,
+		Wiggins:          nil,
 	}
 	for _, a := range Catalog {
 		var got []string

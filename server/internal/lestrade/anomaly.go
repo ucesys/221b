@@ -87,6 +87,11 @@ func (q AnomalyQuery) keep(a Anomaly) bool {
 	if !confirmed && (a.Kind == AlertKindTrend || !q.Unconfirmed) {
 		return false
 	}
+	// A dismissed one is listed only behind Show dismissed (after M3), as
+	// it stood at the moment.
+	if a.Dismissed != nil && !a.Dismissed.At.After(q.At) && !q.Dismissed {
+		return false
+	}
 	if a.Ended == nil || a.Ended.After(q.At) {
 		return true
 	}
@@ -96,6 +101,9 @@ func (q AnomalyQuery) keep(a Anomaly) bool {
 // asOfAnomaly is an anomaly as it was at a moment: not yet ended or
 // confirmed if that came later.
 func asOfAnomaly(a Anomaly, at time.Time) Anomaly {
+	if a.Dismissed != nil && a.Dismissed.At.After(at) {
+		a.Dismissed = nil
+	}
 	if a.Ended != nil && a.Ended.After(at) {
 		a.Ended, a.EndedReason = nil, ""
 	}
@@ -156,6 +164,10 @@ func cloneAnomaly(a Anomaly) Anomaly {
 		}
 	}
 	a.Told = slices.Clone(a.Told)
+	if a.Dismissed != nil {
+		d := *a.Dismissed
+		a.Dismissed = &d
+	}
 	if a.Verdict != nil {
 		v := *a.Verdict
 		a.Verdict = &v

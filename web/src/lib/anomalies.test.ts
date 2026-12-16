@@ -65,8 +65,16 @@ const f = (over: Partial<AnomalyFilter> = {}): AnomalyFilter => ({ all: false, d
 
 describe('anomalies', () => {
   it('reads every row once, the toggles being the page’s', () => {
-    expect(anomaliesPath(['local', 'prod'], '2026-12-01T14:00:00Z')).toBe('/api/v1/observability/anomalies?cluster=local&cluster=prod&asOf=2026-12-01T14%3A00%3A00Z&all=1&duringChange=1&unconfirmed=1')
-    expect(anomaliesPath([])).toBe('/api/v1/observability/anomalies?all=1&duringChange=1&unconfirmed=1')
+    expect(anomaliesPath(['local', 'prod'], '2026-12-01T14:00:00Z')).toBe('/api/v1/observability/anomalies?cluster=local&cluster=prod&asOf=2026-12-01T14%3A00%3A00Z&all=1&duringChange=1&unconfirmed=1&dismissed=1')
+    expect(anomaliesPath([])).toBe('/api/v1/observability/anomalies?all=1&duringChange=1&unconfirmed=1&dismissed=1')
+  })
+
+  // After M3: a dismissed anomaly, by a person or by Wiggins, passes only behind Show dismissed.
+  it('keeps a dismissed anomaly behind Show dismissed', () => {
+    const gone = { ...base, earlyWarningId: 'd1', dismissed: { by: 'Wiggins', byWiggins: true, at: '2026-12-01T14:00:00Z', reason: 'A rollout.' } }
+    expect(passes(gone, f())).toBe(false)
+    expect(passes(gone, f({ all: true }))).toBe(false)
+    expect(passes(gone, f({ all: true, dismissed: true }))).toBe(true)
   })
 
   it('shows what needs someone, or all, with the recorded ones as the box says', () => {

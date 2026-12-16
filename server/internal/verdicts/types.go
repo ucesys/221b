@@ -3,7 +3,7 @@
 // namespace's constant series breaks and no signature covers it, the
 // judge is asked, once for each metric name across the console, whether a
 // change in that metric is a credible sign of trouble. The question runs
-// as an Alert diagnosis run, so its spend counts in that job's budget and
+// as an Anomaly triage run (after M3; it was an Alert diagnosis run), so its spend counts in that job's budget and
 // Lestrade spends nothing; at most OptionPerDay are asked in a UTC day.
 //
 // This file holds the types the parts of M3 agreed on (the contract
@@ -18,7 +18,7 @@ const (
 	// StateWaiting: not asked yet, for the day's cap or because the Alert
 	// diagnosis job is off (Reason says which); asked first the next day.
 	StateWaiting = "waiting"
-	// StateAsked: the question is out, as an Alert diagnosis run.
+	// StateAsked: the question is out, as an Anomaly triage run.
 	StateAsked = "asked"
 	// StateCredible: a break of it is a credible sign of trouble; it
 	// confirms the anomaly that waits for it.
@@ -59,7 +59,7 @@ type Verdict struct {
 	// AnsweredAt when it was answered; nil before.
 	AskedAt    *time.Time
 	AnsweredAt *time.Time
-	// RunKey is the Alert diagnosis run that asked it, as people read it
+	// RunKey is the Anomaly triage run that asked it, as people read it
 	// (run-12; job_run_key); "" for none. Error says why it failed; "".
 	RunKey string
 	Error  string

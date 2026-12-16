@@ -399,11 +399,13 @@ func TestAConnectionThatCouldNotBeReadIsReadAgain(t *testing.T) {
 func TestALocalEditIsHeldToTheVersionItRead(t *testing.T) {
 	// The stores that keep versions: the Secrets alone keep none (0
 	// holds to nothing).
-	for name, store := range map[string]func() clusters.Store{
-		"memory":   func() clusters.Store { return clusters.NewMemoryStore() },
-		"database": func() clusters.Store { s, _, _ := clusterstest.PG(t, nil); return s },
+	// Each store is made by its own subtest, so that the database's, with
+	// none to test against, skips that subtest alone.
+	for name, store := range map[string]func(t *testing.T) clusters.Store{
+		"memory":   func(*testing.T) clusters.Store { return clusters.NewMemoryStore() },
+		"database": func(t *testing.T) clusters.Store { s, _, _ := clusterstest.PG(t, nil); return s },
 	} {
-		t.Run(name, func(t *testing.T) { testALocalEditIsHeld(t, store()) })
+		t.Run(name, func(t *testing.T) { testALocalEditIsHeld(t, store(t)) })
 	}
 }
 

@@ -28,7 +28,8 @@ import (
 // metric's anomaly, an early warning, an open pod, node or claim alert, a
 // Warning event, or for a constant break a credible verdict. On an object
 // with an open case it joins the case at once and starts nothing more;
-// confirmed with none, it starts the Alert diagnosis job. A trend arriving
+// confirmed with none, it starts the Anomaly triage job (after M3, the
+// owner, December 16, 2026: it started the Alert diagnosis job). A trend arriving
 // within a day is raised at once with a case (P2), and within the hour
 // becomes an error: the case P1, the channels told once, the diagnosis
 // started. Both end returned when their lane no longer finds them twice
@@ -177,6 +178,8 @@ func (w *Watch) anomalies(ctx context.Context, l *laneLook, founds []found, eval
 		seen[a.ID] = true
 		w.settle(ctx, o, a, &x)
 	}
+	// The triages that wait for their provider are handed again (after M3).
+	w.retryTriages(ctx, l.c.ID)
 	// Back within its profile at two steady looks in a row: returned.
 	for _, a := range o.open {
 		if a.Kind != AlertKindAnomaly || seen[a.ID] || !evaluated[a.Check] || a.Finding.Kind == stats.FindingConstantBreak {
@@ -235,11 +238,13 @@ func (w *Watch) settle(ctx context.Context, o *observeLook, a *Anomaly, x *found
 		}
 	}
 	// On an object with an open case it starts nothing more; with none,
-	// the Alert diagnosis job by its severity setting (decision 19), when
-	// a profile judged it: one judged against its own window alone (too
-	// little history) is listed, and not diagnosed.
-	if a.Case == "" && a.DiagnosisStarted == nil && w.o.Diagnose != nil && profiled(x.f) {
-		w.diagnose(ctx, a, jobs.SeverityWarning, "Anomaly", title)
+	// the Anomaly triage job (after M3: no longer the Alert diagnosis job,
+	// whose severity switch covers the cluster's alerts, early warnings
+	// and trends), when a profile judged it: one judged against its own
+	// window alone (too little history) is listed, and not triaged. One a
+	// person dismissed, or asked a diagnosis of, is not triaged either.
+	if a.Case == "" && a.DiagnosisStarted == nil && a.Dismissed == nil && profiled(x.f) {
+		w.triage(ctx, a)
 	}
 }
 

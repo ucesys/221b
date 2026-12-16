@@ -34,6 +34,11 @@ type Change struct {
 	// Lanes are the lanes it runs, of those its kind offers (Kind.Lanes;
 	// Phase 14 M3, decision 15); empty, or every one, is every lane.
 	Lanes *[]string `json:"lanes,omitempty"`
+	// Mode is pilot or live, for a kind with modes (Kind.Modes); Second the
+	// second opinion asked in a pilot, for a kind that takes one, with an
+	// empty provider for none (after M3).
+	Mode   *string        `json:"mode,omitempty"`
+	Second *SecondOpinion `json:"second,omitempty"`
 }
 
 // MaxTask bounds a job's own instructions, in characters (JR-06).
@@ -96,6 +101,17 @@ func (s *Service) check(j Job, k Kind) error {
 	if n := utf8.RuneCountInString(j.Task); n > MaxTask {
 		return fmt.Errorf("%w: keep the instructions under %d characters (they are %d)", ErrInvalid, MaxTask, n)
 	}
+	if j.Mode != "" && !k.Modes {
+		return fmt.Errorf("%w: %s has no mode to choose", ErrInvalid, k.Label)
+	}
+	if j.Mode != "" && j.Mode != ModePilot && j.Mode != ModeLive {
+		return fmt.Errorf("%w: a job's mode is pilot or live, not %q", ErrInvalid, j.Mode)
+	}
+	// A second opinion is checked against the providers when it is set
+	// (Update): one whose provider went since is said on the run.
+	if j.Second != nil && !k.SecondOpinion {
+		return fmt.Errorf("%w: %s asks no second opinion", ErrInvalid, k.Label)
+	}
 	for _, l := range j.Lanes {
 		if !slices.Contains(k.Lanes, l) {
 			if len(k.Lanes) == 0 {
@@ -105,6 +121,28 @@ func (s *Service) check(j Job, k Kind) error {
 		}
 	}
 	return nil
+}
+
+// checkSecond says whether a second opinion names a provider that can
+// answer and one of the models it offers, as the agents say them; with
+// agents that say none, any provider and model is taken.
+func (s *Service) checkSecond(o SecondOpinion) error {
+	if o.Provider == "" || o.Model == "" {
+		return fmt.Errorf("%w: a second opinion names a provider and one of its models", ErrInvalid)
+	}
+	mc, ok := s.agents().(ModelChooser)
+	if !ok {
+		return nil
+	}
+	for _, c := range mc.ModelChoices(context.Background()) {
+		if c.Provider == o.Provider {
+			if slices.Contains(c.Models, o.Model) {
+				return nil
+			}
+			return fmt.Errorf("%w: %s does not offer %s to the agents", ErrInvalid, c.ProviderName, o.Model)
+		}
+	}
+	return fmt.Errorf("%w: there is no provider %q that can answer now", ErrInvalid, o.Provider)
 }
 
 // lanesOf are the lanes a change keeps: each once, in the kind's order;
@@ -141,7 +179,7 @@ func (s *Service) Update(ctx context.Context, id string, c Change, by Person) (V
 		}
 		kind, before = k, j
 		if k.External != nil {
-			if c.When != nil && k.External.SetSchedule == nil || c.Clusters != nil || c.Budget != nil || c.Name != nil || c.Task != nil || c.MinPriority != nil || c.Lanes != nil {
+			if c.When != nil && k.External.SetSchedule == nil || c.Clusters != nil || c.Budget != nil || c.Name != nil || c.Task != nil || c.MinPriority != nil || c.Lanes != nil || c.Mode != nil || c.Second != nil {
 				what := "run or paused"
 				if k.External.SetSchedule != nil {
 					what = "run, paused or given its schedule"
@@ -214,6 +252,26 @@ func (s *Service) Update(ctx context.Context, id string, c Change, by Person) (V
 				return fmt.Errorf("%w: tick one lane at least, or turn %s off", ErrInvalid, k.Label)
 			}
 			j.Lanes = lanesOf(k, *c.Lanes)
+		}
+		if c.Mode != nil {
+			// The first mode is kept as none: a job never set live is a
+			// pilot.
+			if j.Mode = strings.TrimSpace(*c.Mode); j.Mode == ModePilot && k.Modes {
+				j.Mode = ""
+			}
+		}
+		if c.Second != nil {
+			if second := *c.Second; strings.TrimSpace(second.Provider) == "" {
+				j.Second = nil
+			} else {
+				second.Provider, second.Model = strings.TrimSpace(second.Provider), strings.TrimSpace(second.Model)
+				if !(j.Second != nil && *j.Second == second) {
+					if err := s.checkSecond(second); err != nil {
+						return err
+					}
+				}
+				j.Second = &second
+			}
 		}
 		// Checked here, on the job as it is kept: a change that leaves it
 		// as it was (the page sends every field) is anyone's.
@@ -350,6 +408,18 @@ func (s *Service) describeChange(k Kind, a, b Job) string {
 			return strings.Join(l, ", ")
 		}
 		add("lanes", lanes(a.Lanes), lanes(b.Lanes))
+	}
+	if k.Modes {
+		add("mode", a.ModeOf(k), b.ModeOf(k))
+	}
+	if k.SecondOpinion {
+		second := func(o *SecondOpinion) string {
+			if o == nil {
+				return "none"
+			}
+			return o.Provider + "/" + o.Model
+		}
+		add("second opinion", second(a.Second), second(b.Second))
 	}
 	if a.Task != b.Task {
 		parts = append(parts, fmt.Sprintf("instructions %s → %s", taskWords(a.Task), taskWords(b.Task)))

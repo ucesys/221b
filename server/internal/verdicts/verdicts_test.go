@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -109,19 +110,30 @@ func TestTheVerdictsAreKept(t *testing.T) {
 
 // --- MX-26 with the stand-in model ---
 
-// fakeRunner runs the Troubleshooter on the stand-in model: each task as
-// one message, as the console's own runner sends it, with no tools.
+// fakeRunner runs Wiggins on the stand-in model: each question as one
+// call, as the console's own runner sends it (Complete), with no tools.
+// Its tool loop (Run) is never asked (after M3).
 type fakeRunner struct {
 	client *sherlock.Client
 	mu     sync.Mutex
 	tasks  []string
+	agents []string
+	loops  int
 }
 
 func (r *fakeRunner) Run(ctx context.Context, req jobs.AgentRequest) jobs.AgentResult {
 	r.mu.Lock()
-	r.tasks = append(r.tasks, req.Task)
+	r.loops++
 	r.mu.Unlock()
-	resp, err := r.client.Stream(ctx, sherlock.Request{Model: "claude-opus-5-5", MaxTokens: 1024, Stream: true,
+	return jobs.AgentResult{Err: errors.New("the judge was asked in a tool loop")}
+}
+
+func (r *fakeRunner) Complete(ctx context.Context, req jobs.AgentRequest, system string) jobs.AgentResult {
+	r.mu.Lock()
+	r.tasks = append(r.tasks, req.Task)
+	r.agents = append(r.agents, req.Agent)
+	r.mu.Unlock()
+	resp, err := r.client.Stream(ctx, sherlock.Request{Model: "claude-haiku-5-5", MaxTokens: 1024, Stream: true, System: []sherlock.Block{{Type: "text", Text: system}},
 		Messages: []sherlock.Message{{Role: "user", Content: []sherlock.Block{{Type: "text", Text: req.Task}}}}}, nil)
 	if err != nil {
 		return jobs.AgentResult{Err: err}
@@ -132,13 +144,13 @@ func (r *fakeRunner) Run(ctx context.Context, req jobs.AgentRequest) jobs.AgentR
 			b.WriteString(c.Text)
 		}
 	}
-	return jobs.AgentResult{Text: b.String(), Model: "claude-opus-5-5", CostUSD: 0.01}
+	return jobs.AgentResult{Text: b.String(), Model: "claude-haiku-5-5", CostUSD: 0.01}
 }
 
 func (r *fakeRunner) Usable(string, string) string { return "" }
 
 // judgeWorld is the judge wired as the console wires it: the jobs'
-// service with the Alert diagnosis job, its runs on the stand-in model,
+// service with the Anomaly triage job, its runs on the stand-in model,
 // the verdicts in a store, and the anomalies a credible verdict confirms.
 type judgeWorld struct {
 	fake      *fakeclaude.Fake
@@ -184,18 +196,13 @@ func newJudge(t *testing.T, st Store) *judgeWorld {
 	return w
 }
 
-func (w *judgeWorld) alertJob(t *testing.T, on bool) {
+// triageJob turns the Anomaly triage job on or off: the judge's questions
+// are its runs (after M3), whatever the Alert diagnosis job's severity.
+func (w *judgeWorld) triageJob(t *testing.T, on bool) {
 	t.Helper()
 	ada := jobs.Person{Name: "Ada", SuperAdmin: true}
-	if err := w.jobs.SetOn(context.Background(), jobs.KindAlert, on, ada, ""); err != nil {
+	if err := w.jobs.SetOn(context.Background(), jobs.KindAnomalyTriage, on, ada, ""); err != nil {
 		t.Fatal(err)
-	}
-	// The judge's questions come at warning, and the job takes errors
-	// only unless set to warnings.
-	if on {
-		if _, err := w.jobs.Update(context.Background(), jobs.KindAlert, jobs.Change{When: &jobs.When{Event: jobs.EventAlert, Severity: jobs.SeverityWarning}}, ada); err != nil {
-			t.Fatal(err)
-		}
 	}
 }
 
@@ -246,14 +253,15 @@ func (w *judgeWorld) verdict(t *testing.T, metric string) Verdict {
 //     unconfirmed, and later breaks ask nothing;
 //   - with no provider the state is no-ai, and nothing is asked.
 //
-// Each question is an Alert diagnosis run, which proposes no finding and
+// Each question is an Anomaly triage run, Wiggins' in one call with no
+// tools (after M3: it was an Alert diagnosis run), which proposes no finding and
 // acknowledges nothing, and is audited as metric-verdict.ask.
 func TestTheJudgeIsAskedOnceForEachMetricMX26(t *testing.T) {
 	for name, open := range stores() {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			w := newJudge(t, open(t))
-			w.alertJob(t, true)
+			w.triageJob(t, true)
 			// The first break of a metric: asked, and credible.
 			const errs = "minio_heal_objects_errors_total"
 			if _, err := w.svc.Note(ctx, "prod", errs, "Number of objects whose heal failed.", "counter", w.clock()); err != nil {
@@ -281,7 +289,10 @@ func TestTheJudgeIsAskedOnceForEachMetricMX26(t *testing.T) {
 				t.Errorf("after the breaks: %+v", v)
 			}
 			// The run proposed nothing and acknowledged nothing.
-			runs, _, err := w.jobs.Runs(ctx, jobs.RunFilter{Job: jobs.KindAlert})
+			if w.runner.loops != 0 || len(w.runner.agents) == 0 || w.runner.agents[0] != "wiggins" {
+				t.Fatalf("asked in a tool loop %d times, of %v", w.runner.loops, w.runner.agents)
+			}
+			runs, _, err := w.jobs.Runs(ctx, jobs.RunFilter{Job: jobs.KindAnomalyTriage})
 			if err != nil || len(runs) != 1 || runs[0].Findings != 0 || runs[0].Proposals != 0 || runs[0].Subject != jobs.VerdictKey(errs) || runs[0].Status != jobs.StatusOK {
 				t.Fatalf("the runs: %v %+v", err, runs)
 			}
@@ -369,7 +380,7 @@ func TestTheJudgeIsAskedOnceForEachMetricMX26(t *testing.T) {
 	}
 }
 
-// With the Alert diagnosis job off, a question waits and says so; the
+// With the Anomaly triage job off, a question waits and says so; the
 // stand-in model is not asked. An answer the console cannot read, even
 // asked again for the block alone, fails the verdict, asked again a day
 // later.
@@ -378,13 +389,13 @@ func TestTheJudgeWaitsForItsJobAndFailsOnAnUnreadableAnswer(t *testing.T) {
 	w := newJudge(t, NewMemory())
 	const m = "queue_rejected_errors_total"
 	v, err := w.svc.Note(ctx, "prod", m, "Rejected.", "counter", w.clock())
-	if err != nil || v.State != StateWaiting || !strings.Contains(v.Reason, "Alert diagnosis job is off") || v.AskedAt != nil {
+	if err != nil || v.State != StateWaiting || !strings.Contains(v.Reason, "Anomaly triage job is off") || v.AskedAt != nil {
 		t.Fatalf("with the job off: %v %+v", err, v)
 	}
 	if len(w.fake.Requests()) != 0 {
 		t.Fatal("the model was asked with the job off")
 	}
-	w.alertJob(t, true)
+	w.triageJob(t, true)
 	w.svc.AskDue(ctx)
 	w.jobs.Wait()
 	if v := w.verdict(t, m); v.State != StateCredible {

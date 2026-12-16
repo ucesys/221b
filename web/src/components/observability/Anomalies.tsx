@@ -8,6 +8,12 @@
 // only behind *Show unconfirmed*. An early warning's row opens it over the
 // table, at #/observability/anomalies/<id>; an anomaly's or a trend's
 // opens the Timeline on its object and window (decision 30 of M3).
+//
+// After M3 (the owner, December 16, 2026): an anomaly's row says Wiggins'
+// triage under its state, and its Case column offers *Act…*, which opens
+// the anomaly's drawer at #/observability/anomalies/anomaly/<id>: Open a
+// case, Diagnose, Dismiss and Restore. A dismissed anomaly is listed only
+// behind *Show dismissed*.
 import { useEffect, useMemo, useState } from 'react'
 import type { Me } from '../../api/types'
 import { caseHref } from '../../api/casework'
@@ -25,6 +31,7 @@ import {
   sentenceAt,
   sinceText,
   stateWords,
+  triageLine,
   typeLabel,
   unconfirmedRow,
   type AnomaliesAnswer,
@@ -42,6 +49,7 @@ import { ColumnsMenu } from '../ColumnsMenu'
 import { DataTable } from '../DataTable'
 import { ExportMenu } from '../ExportMenu'
 import { ClockIcon, SearchIcon } from '../Icons'
+import { AnomalyDrawer } from './AnomalyDrawer'
 import { EarlyWarning } from './EarlyWarning'
 
 export interface AnomaliesProps {
@@ -207,12 +215,26 @@ export const ANOMALY_COLUMNS: ColumnDef<AnomalyItem>[] = [
             </span>
           )}
           {s.detail && it.a.state !== 'recorded' && <span style={{ fontSize: 12, color: 'var(--fg3)', overflowWrap: 'anywhere' }}>{s.detail}</span>}
+          {it.a.triage && (
+            <span style={{ fontSize: 12, color: 'var(--fg2)', overflowWrap: 'anywhere' }} data-testid="anomaly-row-triage" data-verdict={it.a.triage.verdict ?? ''}>
+              {triageLine(it.a.triage)}
+            </span>
+          )}
+          {it.a.dismissed && (
+            <span style={{ fontSize: 12, color: 'var(--fg3)' }} data-testid="anomaly-row-dismissed">
+              Dismissed by {it.a.dismissed.byWiggins ? 'Wiggins' : it.a.dismissed.by}
+            </span>
+          )}
         </span>
       )
     },
     export: (it) => {
       const s = stateWords(it.a)
-      return [{ head: 'State', cell: s.detail ? `${s.label}: ${s.detail}` : s.label }]
+      return [
+        { head: 'State', cell: s.detail ? `${s.label}: ${s.detail}` : s.label },
+        { head: 'Triage', cell: it.a.triage ? `${triageLine(it.a.triage)}${it.a.triage.reason ? `: ${it.a.triage.reason}` : ''}` : '' },
+        { head: 'Dismissed', cell: it.a.dismissed ? `${it.a.dismissed.by}: ${it.a.dismissed.reason}` : '' },
+      ]
     },
   },
   {
@@ -226,6 +248,11 @@ export const ANOMALY_COLUMNS: ColumnDef<AnomalyItem>[] = [
         <a className="rk-link" href={caseHref(it.a.case.number)} onClick={(e) => e.stopPropagation()} data-testid="anomaly-case">
           {it.a.case.id}
         </a>
+      ) : it.a.type === 'anomaly' && it.a.anomalyId ? (
+        // A person's actions on an anomaly (after M3): its drawer.
+        <a className="rk-link" href={observabilityHref('anomalies', ['anomaly', it.a.anomalyId])} onClick={(e) => e.stopPropagation()} title="Open a case, ask a diagnosis, dismiss or restore it" data-testid="anomaly-act">
+          Act…
+        </a>
       ) : (
         <span style={{ color: 'var(--fg3)' }}>—</span>
       ),
@@ -236,7 +263,7 @@ export const ANOMALY_COLUMNS: ColumnDef<AnomalyItem>[] = [
 const terms = (it: AnomalyItem): Term[] => [{ kind: 'text', text: searchText(it.a, it.clusterName) }]
 
 /** The rows of these clusters, now (read again every 15 s) or as of a moment (read once). */
-function useAnomalies(clusters: string[], asOf: string): { answer?: AnomaliesAnswer; error: string } {
+function useAnomalies(clusters: string[], asOf: string, again = 0): { answer?: AnomaliesAnswer; error: string } {
   const key = clusters.join('\n')
   const want = key ? key + '\n@' + asOf : ''
   const [state, setState] = useState<{ want: string; answer?: AnomaliesAnswer; error: string }>({ want: '', error: '' })
@@ -254,7 +281,7 @@ function useAnomalies(clusters: string[], asOf: string): { answer?: AnomaliesAns
       live = false
       if (t) clearInterval(t)
     }
-  }, [want, key, asOf])
+  }, [want, key, asOf, again])
   return state.want === want ? state : { error: '' }
 }
 
@@ -333,15 +360,19 @@ export function Anomalies({ route, now, onToast, clusters }: AnomaliesProps) {
   const all = p.get('show') === 'all'
   const duringChange = p.get('recorded') !== 'hide'
   const unconfirmed = p.get('unconfirmed') === 'show'
+  const dismissed = p.get('dismissed') === 'show'
   const type: AnomalyFilter['type'] = TYPES.includes(p.get('type') as AnomalyType) ? (p.get('type') as AnomalyType) : ''
   const namespace = p.get('ns') ?? ''
-  const filter = useMemo<AnomalyFilter>(() => ({ all, duringChange, unconfirmed, type, namespace, cluster: chosen }), [all, duringChange, unconfirmed, type, namespace, chosen])
-  const open = route.path[0] === 'anomalies' ? (route.path[1] ?? '') : ''
+  const filter = useMemo<AnomalyFilter>(() => ({ all, duringChange, unconfirmed, dismissed, type, namespace, cluster: chosen }), [all, duringChange, unconfirmed, dismissed, type, namespace, chosen])
+  // An early warning opens at anomalies/<id>; an anomaly's drawer at anomalies/anomaly/<id> (after M3).
+  const anomalyOpen = route.path[0] === 'anomalies' && route.path[1] === 'anomaly' ? (route.path[2] ?? '') : ''
+  const open = route.path[0] === 'anomalies' && !anomalyOpen && route.path[1] !== 'anomaly' ? (route.path[1] ?? '') : ''
   const set = (changes: Record<string, string | undefined>) => navigate(withParams(currentRoute(), changes), true)
   const names = useMemo(() => new Map(clusters.map((c) => [c.id, c.name])), [clusters])
   // Read by their joined ids (useAnomalies), so a new array of the same ids reads nothing again.
   const ids = chosen ? [chosen] : clusters.map((c) => c.id)
-  const read = useAnomalies(ids, asOf)
+  const [again, setAgain] = useState(0)
+  const read = useAnomalies(ids, asOf, again)
   const answer = read.answer
   const list = useMemo(() => answer?.anomalies ?? [], [answer])
   const counts = countsOf(list, filter)
@@ -436,6 +467,10 @@ export function Anomalies({ route, now, onToast, clusters }: AnomaliesProps) {
           <input type="checkbox" checked={filter.unconfirmed} onChange={(e) => set({ unconfirmed: e.target.checked ? 'show' : undefined })} data-testid="anomalies-unconfirmed" />
           Show unconfirmed
         </label>
+        <label className="rk-check" title="The anomalies a person or Wiggins dismissed, each with who and why" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
+          <input type="checkbox" checked={filter.dismissed} onChange={(e) => set({ dismissed: e.target.checked ? 'show' : undefined })} data-testid="anomalies-dismissed" />
+          Show dismissed
+        </label>
         <label className="rk-check" title="With All: the firings recorded during a planned change, which raised nothing and count for nothing in the score" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
           <input type="checkbox" checked={filter.duringChange} onChange={(e) => set({ recorded: e.target.checked ? undefined : 'hide' })} data-testid="anomalies-recorded" />
           Show recorded during a change
@@ -464,10 +499,10 @@ export function Anomalies({ route, now, onToast, clusters }: AnomaliesProps) {
         rowLabel={(it) => `${typeLabel(it.a).label}, ${sentenceAt(it.a)}, ${it.clusterName}`}
         sort={table.sort}
         onSort={table.onSort}
-        selected={open || null}
+        selected={open || anomalyOpen || null}
         onOpen={openRow}
         now={seen}
-        filters={`${filter.all}|${filter.duringChange}|${filter.unconfirmed}|${filter.type}|${filter.namespace}`}
+        filters={`${filter.all}|${filter.duringChange}|${filter.unconfirmed}|${filter.dismissed}|${filter.type}|${filter.namespace}`}
         empty={
           !loaded
             ? clusters.length === 0
@@ -495,6 +530,7 @@ export function Anomalies({ route, now, onToast, clusters }: AnomaliesProps) {
         arithmetic, with no AI.
       </p>
       {open && <EarlyWarning id={open} now={seen} clusterName={(c) => names.get(c) ?? c} onClose={() => openRow('')} onToast={onToast} />}
+      {anomalyOpen && <AnomalyDrawer id={anomalyOpen} clusterName={(c) => names.get(c) ?? c} onClose={() => navigate(observabilityHref('anomalies', [], params()), true)} onToast={onToast} onChanged={() => setAgain((n) => n + 1)} />}
     </section>
   )
 }

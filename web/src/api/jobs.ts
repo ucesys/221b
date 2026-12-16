@@ -21,7 +21,7 @@ export interface ScheduleSpec {
   timeZone?: string
 }
 
-export type JobEvent = 'alert' | 'report' | 'source' | 'case'
+export type JobEvent = 'alert' | 'report' | 'source' | 'case' | 'anomaly'
 
 export interface JobWhen {
   schedule?: ScheduleSpec
@@ -344,6 +344,16 @@ export interface Job {
   lanes?: JobLane[]
   /** The lanes its kind offers, which its dialog shows as boxes: Lestrade's fast, steady, slow and nightly. Missing for a kind with none. */
   kindLanes?: JobLane[]
+  /** Its mode, for a kind that has one (the Anomaly triage job, after M3): a pilot records its agent's verdicts and does nothing else; live acts on them. */
+  mode?: JobMode
+  kindModes?: boolean
+  /** The second opinion it asks in a pilot, for a kind that takes one: another provider's model, asked the same question. */
+  second?: SecondOpinion
+  kindSecond?: boolean
+  /** The providers and models a second opinion may name. */
+  secondChoices?: ModelChoice[]
+  /** What the Anomaly triage job's page says of its triages: its count cap, its verdicts of the last days, and how often people overruled them. */
+  triage?: TriageSummary
   whenText: string
   next?: string
   nextText?: string
@@ -419,6 +429,46 @@ export interface JobChange {
   catchUp?: boolean
   /** The lanes ticked, for a kind that offers lanes; every one is every lane. */
   lanes?: JobLane[]
+  /** Pilot or live, for a kind that has a mode. */
+  mode?: JobMode
+  /** The second opinion, for a kind that takes one; an empty provider is none. */
+  second?: SecondOpinion
+}
+
+/** A job's mode (after M3). */
+export type JobMode = 'pilot' | 'live'
+
+/** A provider, by its id, and one of the models it offers its agents. */
+export interface SecondOpinion {
+  provider: string
+  model: string
+}
+
+/** A provider that can answer, and the models it offers its agents. */
+export interface ModelChoice {
+  provider: string
+  providerName: string
+  models: string[]
+}
+
+/** The triages of the Anomaly triage job, as its page says them (after M3). */
+export interface TriageSummary {
+  /** The option Triages a day, how many were asked today (UTC), and why an anomaly is only listed now. */
+  perDay: number
+  today: number
+  capped?: string
+  /** The days the rest counts over. */
+  days: number
+  verdicts: Record<string, number>
+  failed: number
+  waiting: number
+  notAsked: number
+  /** Verdicts a person acted on since, and how many of them the person went against. */
+  outcomes: number
+  overruled: number
+  /** Triages a second opinion answered too, and how many of the two verdicts were the same. */
+  compared: number
+  agreed: number
 }
 
 /** A lane of Lestrade, the watch (Phase 14 M3, decision 15). */
