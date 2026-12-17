@@ -103,6 +103,11 @@ func passer(s Store, c *clock, q firetest.Querier, cl *classified, o PassOptions
 	return NewPasser(o)
 }
 
+// limitsOf gives a pass its limits.
+func limitsOf(perCluster int, budget time.Duration) func(context.Context) (Limits, error) {
+	return func(context.Context) (Limits, error) { return Limits{PerCluster: perCluster, Budget: budget}, nil }
+}
+
 var (
 	queryEngine = firetest.Object{Cluster: "c1", Kind: "Deployment", Namespace: "analytics", Name: "query-engine"}
 	minio       = firetest.Object{Cluster: "c1", Kind: "StatefulSet", Namespace: "storage", Name: "minio"}
@@ -218,7 +223,7 @@ func TestAProfileNotRenewedInThreePassesGoesAndTheCapHolds(t *testing.T) {
 			watched := func(context.Context, string) ([]string, error) { return []string{"storage"}, nil }
 			// The cap at one: the catalogue's profile is kept, the namespace's
 			// counted.
-			capped := passer(s, c, q, &classified{}, PassOptions{Watched: watched, cap: 1})
+			capped := passer(s, c, q, &classified{}, PassOptions{Watched: watched, Limits: limitsOf(1, time.Hour)})
 			got, err := capped.Run(ctx, "c1")
 			if err != nil || got.Profiled != 1 || got.Capped != 1 || got.State != PassDone {
 				t.Fatalf("capped: %+v %v", got, err)

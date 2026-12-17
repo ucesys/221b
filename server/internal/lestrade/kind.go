@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/ucesys/221b/server/internal/jobs"
+	"github.com/ucesys/221b/server/internal/profiles"
 	"github.com/ucesys/221b/server/internal/schedule"
 )
 
@@ -54,6 +56,15 @@ func (w *Watch) Report(context.Context) string {
 		s.raised, s.recorded, s.pilot, s.excepted)
 	fmt.Fprintf(&b, "- Results given: followed %d, prevented %d, did not follow %d\n", s.followed, s.prevented, s.notFollowed)
 	fmt.Fprintf(&b, "- Profile tests run: %d; anomalies found: %d, confirmed: %d; trends raised: %d\n\n", s.profiled, s.anomalies, s.confirmed, s.trends)
+	if s.steady > 0 {
+		every := w.laneEvery(LaneSteady)
+		fmt.Fprintf(&b, "### The steady lane\n\n- Looks: %d; longer than their %s: %d\n", s.steady, spanText(every), s.steadyLong)
+		if s.steadyLong > 0 {
+			fmt.Fprintf(&b, "- The longest on one cluster: %s on %s, at %s UTC. A look ends with its interval: what it had not evaluated by then waited for the next.\n",
+				spanText(s.longest.took), s.longest.cluster, s.longest.at.Format("2006-01-02 15:04"))
+		}
+		b.WriteString("\n")
+	}
 	b.WriteString("### Profiles\n\n")
 	if len(s.passes) == 0 {
 		b.WriteString("No nightly pass ran on this replica.\n\n")
@@ -64,6 +75,7 @@ func (w *Watch) Report(context.Context) string {
 	if len(s.passes) > 0 {
 		b.WriteString("\n")
 	}
+	fmt.Fprintf(&b, "The last passes, what changed and what is not really watched yet: [%s](%s).\n\n", profiles.OptionPage, profiles.OptionLink)
 	b.WriteString("### Not evaluated\n\n")
 	if len(s.notEvaluated) == 0 && len(s.failed) == 0 {
 		b.WriteString("Nothing: every signature was evaluated where it applies.\n")
@@ -75,6 +87,18 @@ func (w *Watch) Report(context.Context) string {
 		fmt.Fprintf(&b, "- %s: %s\n", k, s.failed[k])
 	}
 	return b.String()
+}
+
+// spanText is how long something took, for people: "7 minutes", or with its
+// seconds where it was not whole.
+func spanText(d time.Duration) string {
+	if m := d.Round(time.Second); m >= time.Minute {
+		if m%time.Minute == 0 {
+			return fmt.Sprintf("%d %s", int(m/time.Minute), plural(int(m/time.Minute), "minute", "minutes"))
+		}
+		return fmt.Sprintf("%d min %d s", int(m/time.Minute), int(m%time.Minute/time.Second))
+	}
+	return d.Round(time.Millisecond).String()
 }
 
 func sortedKeys[V any](m map[string]V) []string {

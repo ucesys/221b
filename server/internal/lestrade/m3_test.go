@@ -186,10 +186,11 @@ func (o *fakeObservations) JoinOpen(_ context.Context, in casework.ObservationIn
 	return "", false, nil
 }
 
-func (o *fakeObservations) Spans(context.Context, string, []firetest.Object, time.Time, time.Time) ([]stats.Span, error) {
+func (o *fakeObservations) SpansOn(context.Context, string, time.Time, time.Time) (func(...firetest.Object) []stats.Span, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	return slices.Clone(o.spans), nil
+	spans := slices.Clone(o.spans)
+	return func(...firetest.Object) []stats.Span { return slices.Clone(spans) }, nil
 }
 
 // fakeEvidence is part E's snapshot keeper.

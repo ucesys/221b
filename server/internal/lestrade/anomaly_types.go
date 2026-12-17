@@ -203,10 +203,11 @@ type ObservationCases interface {
 	// with nothing opened, when a case is open on it, one of its objects,
 	// their workloads or their nodes already.
 	OpenForAnomaly(ctx context.Context, in casework.ObservationInput, by casework.AnomalyOpener) (caseKey string, number int, existing bool, err error)
-	// Spans are the cases open on objs, their workloads or their nodes at
-	// any moment from from to to, each a span of reason
-	// mstats.SpanCase whose Ref is the case: for the profiles' exclusions.
-	Spans(ctx context.Context, cluster string, objs []firetest.Object, from, to time.Time) ([]mstats.Span, error)
+	// SpansOn reads the cases of a cluster open at any moment from from to to
+	// once, and gives what finds those on an object, its workload or its
+	// node, each a span of reason mstats.SpanCase whose Ref is the case: for
+	// the profiles' exclusions, which ask it of every object.
+	SpansOn(ctx context.Context, cluster string, from, to time.Time) (func(...firetest.Object) []mstats.Span, error)
 }
 
 // Evidence takes charts into a case's snapshot (MX-28; decisions 24 and

@@ -17,7 +17,6 @@ import (
 	"github.com/ucesys/221b/server/internal/clusters"
 	"github.com/ucesys/221b/server/internal/earlywarnings"
 	"github.com/ucesys/221b/server/internal/metrics"
-	"github.com/ucesys/221b/server/internal/profiles"
 )
 
 // --- Administration › Observability › Early warnings (Phase 14 M2,
@@ -58,9 +57,9 @@ type earlyWarningsView struct {
 	SignaturesError string `json:"signaturesError,omitempty"`
 	// Clusters are every cluster, by name, with its watched namespaces.
 	Clusters []watchedCluster `json:"clusters"`
-	// SeriesCap is the most profiles a cluster keeps (decision 13 of
-	// Phase 14 M3, profiles.Cap): the catalogue's, the signatures'
-	// metrics', then the watched namespaces' constant series.
+	// SeriesCap is the most profiles a cluster keeps, the option Profiles a
+	// cluster (MX-43): the catalogue's, the signatures' metrics', then the
+	// watched namespaces' constant series.
 	SeriesCap     int `json:"seriesCap"`
 	MaxNamespaces int `json:"maxNamespaces"`
 }
@@ -176,7 +175,7 @@ func (s *Server) getEarlyWarnings(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) earlyWarningsView(ctx context.Context) (earlyWarningsView, error) {
 	v := earlyWarningsView{At: s.opts.Now().UTC(), Channels: []earlyWarningChannel{}, Silent: []string{}, Signatures: []earlywarnings.SignatureChannels{}, Clusters: []watchedCluster{},
-		SeriesCap: profiles.Cap, MaxNamespaces: earlywarnings.MaxNamespaces}
+		SeriesCap: s.profileLimits(ctx).PerCluster, MaxNamespaces: earlywarnings.MaxNamespaces}
 	list := s.metricClusters()
 	sort.SliceStable(list, func(i, j int) bool { return strings.ToLower(list[i].Name) < strings.ToLower(list[j].Name) })
 	names := map[string]string{}

@@ -388,6 +388,9 @@ type Options struct {
 	// Profiles are what Lestrade watches on each cluster: the profiles
 	// and the nightly passes (Phase 14 M3, MX-11, MX-36); nil keeps none.
 	Profiles profiles.Reader
+	// ProfileLimits reads the limits of the profiles' nightly pass
+	// (profiles.OptionGroup; MX-43); nil is the built-in ones.
+	ProfileLimits func(ctx context.Context) (profiles.Limits, error)
 	// Signatures are the early-warning rules (Phase 14 M2, MX-17 to
 	// MX-20), served under /api/v1/observability/signatures; nil leaves
 	// them out.

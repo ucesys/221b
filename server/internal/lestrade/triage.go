@@ -13,6 +13,7 @@ import (
 	"github.com/ucesys/221b/server/internal/casework"
 	"github.com/ucesys/221b/server/internal/jobs"
 	"github.com/ucesys/221b/server/internal/options"
+	"github.com/ucesys/221b/server/internal/profiles"
 )
 
 // --- Anomaly triage: the watch's side (after M3, the owner, December 16,
@@ -57,7 +58,7 @@ const (
 
 // TriageOptionGroup is the count cap's option, in All options.
 var TriageOptionGroup = &options.Group{ID: "anomaly-triage", Name: "Anomaly triage", Sets: []options.Set{{
-	ID: OptionTriagesPerDay,
+	ID: OptionTriagesPerDay, Page: profiles.OptionPage, Link: profiles.OptionLink,
 	Options: []options.Option{{
 		ID: OptionTriagesPerDay, Name: "Triages a day", Kind: options.Int, Default: DefaultTriagesPerDay,
 		Bounded: true, Min: 0, Max: MaxTriagesPerDay, Unit: "triages",

@@ -678,6 +678,28 @@ func metricSubjects(watched []signatures.Watched, list []stats.Profile) []*subje
 	return out
 }
 
+// profilesOnce gives a cluster's profiles, read once in a look.
+type profilesOnce func(ctx context.Context) ([]stats.Profile, error)
+
+// readProfiles reads a cluster's profiles when a look first needs them, and
+// gives every other part of the look the same: a cluster may keep tens of
+// thousands (MX-43), and each signature that is a profile test reads them.
+func (w *Watch) readProfiles(c Cluster) profilesOnce {
+	var list []stats.Profile
+	read := false
+	return func(ctx context.Context) ([]stats.Profile, error) {
+		if read || w.o.Profiles == nil {
+			return list, nil
+		}
+		got, err := w.o.Profiles.List(ctx, c.ID)
+		if err != nil {
+			return nil, err
+		}
+		list, read = got, true
+		return list, nil
+	}
+}
+
 var promParser = parser.NewParser(parser.Options{})
 
 // metricSelector is a signature's metric as a selector, narrowed to the
@@ -712,7 +734,7 @@ func metricSelector(metric, namespace string) (string, string, error) {
 // (decision 33): the statistics' test of its name on its metric, on each
 // object it applies to, with the object's profile; what fired is a firing
 // as any signature's.
-func (w *Watch) profileSignature(ctx context.Context, c Cluster, q firetest.Querier, scrape time.Duration, wt signatures.Watched, now time.Time) (firetest.Verdict, error) {
+func (w *Watch) profileSignature(ctx context.Context, c Cluster, q firetest.Querier, scrape time.Duration, wt signatures.Watched, now time.Time, profiled profilesOnce) (firetest.Verdict, error) {
 	v := wt.Version
 	if w.o.Tests[v.Detector] == nil {
 		return firetest.Verdict{State: firetest.VerdictNoData, NoData: firetest.NoSeries,
@@ -722,11 +744,9 @@ func (w *Watch) profileSignature(ctx context.Context, c Cluster, q firetest.Quer
 	if err != nil {
 		return firetest.Verdict{}, fmt.Errorf("the metric %q: %w", v.Metric, err)
 	}
-	var list []stats.Profile
-	if w.o.Profiles != nil {
-		if list, err = w.o.Profiles.List(ctx, c.ID); err != nil {
-			return firetest.Verdict{}, err
-		}
+	list, err := profiled(ctx)
+	if err != nil {
+		return firetest.Verdict{}, err
 	}
 	s := &subject{check: func(string) string { return wt.Signature.Check }, title: firstNonEmpty(v.Title, wt.Signature.Check), metric: name,
 		query: "sum by (namespace, pod) (" + sel + ")", by: profiles.ByPod, counter: strings.HasSuffix(name, "_total"), tests: []string{v.Detector},
@@ -768,7 +788,7 @@ func (w *Watch) profileSignature(ctx context.Context, c Cluster, q firetest.Quer
 
 // findingsOn runs a lane's profile tests on a cluster and raises what
 // they find: anomalies on the steady lane, trends on the slow one.
-func (w *Watch) findingsOn(ctx context.Context, c Cluster, watched []signatures.Watched, now time.Time, lane string) {
+func (w *Watch) findingsOn(ctx context.Context, c Cluster, watched []signatures.Watched, now time.Time, lane string, profiled profilesOnce) {
 	if w.o.Anomalies == nil || len(w.o.Tests) == 0 {
 		return
 	}
@@ -780,12 +800,10 @@ func (w *Watch) findingsOn(ctx context.Context, c Cluster, watched []signatures.
 		w.failed(c.ID, "its store cannot be asked: "+err.Error())
 		return
 	}
-	var list []stats.Profile
-	if w.o.Profiles != nil {
-		if list, err = w.o.Profiles.List(ctx, c.ID); err != nil {
-			w.laneQuiet.Failed(w.o.Logger, "the profiles cannot be read: the "+lane+" lane runs no test until they are", err)
-			return
-		}
+	list, err := profiled(ctx)
+	if err != nil {
+		w.laneQuiet.Failed(w.o.Logger, "the profiles cannot be read: the "+lane+" lane runs no test until they are", err)
+		return
 	}
 	subjects := catalogueSubjects(w.o.Catalogue(), list, lane)
 	if lane == LaneSteady {

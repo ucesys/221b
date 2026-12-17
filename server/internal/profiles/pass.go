@@ -32,7 +32,9 @@ import (
 // watched, worked out from the history the store keeps (14 days, or its
 // reach when shorter) at a 5-minute step, without the spans known to be
 // abnormal, which each profile lists. A profile is upserted in place; one
-// not renewed in three passes goes; past the cap the rest are counted.
+// three passes passed over goes; past the cap the rest are counted. The
+// cap and the pass's time are options (options.go), and no namespace is
+// the one always left out (share.go; MX-43).
 
 // The pass's fixed figures.
 const (
@@ -45,14 +47,21 @@ const (
 	CycleWindow = 24 * time.Hour
 	// InFlight is how many queries a pass asks at once (decision 13).
 	InFlight = 4
-	// Renewed is how many passes a profile may go without being renewed:
-	// one not renewed in that many is removed.
+	// Renewed is how many passes may pass a profile over: one not renewed
+	// in that many is removed. A pass that did not reach its part, or
+	// could not read it, does not count.
 	Renewed = 3
 	// StaleAfter is how long a pass may run before another replica takes
 	// it for one whose replica stopped.
 	StaleAfter = 6 * time.Hour
 	// maxExclusions bounds the spans a profile lists.
 	maxExclusions = 100
+	// minPiece is the shortest span an answer the store's caps cut is
+	// asked again in, and maxPoints the most points of one query a part
+	// holds at once, however many pieces it comes in: four parts are
+	// worked out at a time.
+	minPiece  = time.Hour
+	maxPoints = 1_000_000
 )
 
 // ObjectSpan is a span known to be abnormal on an object: a firing, a
@@ -103,20 +112,22 @@ type PassOptions struct {
 	// console's own records: the signatures' firings, the confirmed
 	// anomalies, and the pod, node and claim alerts (decision 14).
 	Abnormal func(ctx context.Context, cluster string, from, to time.Time) ([]ObjectSpan, error)
-	// Cases are the cases open on objects over a span (part E's
-	// ObservationCases.Spans); nil is none.
-	Cases func(ctx context.Context, cluster string, objs []firetest.Object, from, to time.Time) ([]stats.Span, error)
+	// Cases reads the cases of a cluster over a span once, and gives what
+	// finds those on an object (part E's ObservationCases.SpansOn); nil is
+	// none.
+	Cases func(ctx context.Context, cluster string, from, to time.Time) (func(...firetest.Object) []stats.Span, error)
 	// Changes are the planned changes of a cluster over a span, from
 	// kube-state-metrics' history (part D's past changes); nil is none.
 	// Each is extended by planned.Settle.
 	Changes func(ctx context.Context, q firetest.Querier, cluster string, from, to time.Time) ([]ObjectSpan, error)
 	// Reach is the oldest moment a cluster's store holds (part R); false
 	// when it is not known, and the history is then History.
-	Reach  func(ctx context.Context, cluster string) (time.Time, bool)
+	Reach func(ctx context.Context, cluster string) (time.Time, bool)
+	// Limits are read when a pass begins (MX-43); nil, or what cannot be
+	// read, is DefaultLimits.
+	Limits func(ctx context.Context) (Limits, error)
 	Now    func() time.Time
 	Logger *slog.Logger
-	// cap is the cap in a test of this package; 0 is Cap.
-	cap int
 }
 
 // Passer runs the nightly pass.
@@ -167,6 +178,10 @@ type task struct {
 	constant  bool
 	out       []stats.Profile
 	err       error
+	// unreached says the pass's time ended before the part began, or
+	// before it was done; wholeBudget that it was among the first asked,
+	// and so had all of the pass's time.
+	unreached, wholeBudget bool
 }
 
 // run is a pass on one cluster, as it goes.
@@ -179,13 +194,24 @@ type run struct {
 	from, to time.Time
 	owners   *Owners
 	ownersMu sync.Mutex
-	abnormal []ObjectSpan
+	// limit is the cap.
+	limit int
+	// abnormal are the spans known to be abnormal, by the namespace and by
+	// the node they are on; cases finds an object's cases; and excluded
+	// keeps each object's exclusions once worked out, since an object has
+	// a profile for each of its metrics.
+	abnormal   spansByPlace
+	cases      func(...firetest.Object) []stats.Span
+	excludedMu sync.Mutex
+	excluded   map[string][]stats.Span
 }
 
 // Run is the nightly pass on a cluster. It returns the pass as kept, and
 // an error only where the pass could not begin (no source, the store or
 // the database away); an item that could not be read makes the pass
-// partial, and says why.
+// partial, and says why. The store is asked for the time budget and no
+// longer; what was worked out by then is kept, under ctx and not under the
+// budget.
 func (p *Passer) Run(ctx context.Context, cluster string) (Pass, error) {
 	o := p.o
 	now := o.Now().UTC()
@@ -205,6 +231,7 @@ func (p *Passer) Run(ctx context.Context, cluster string) (Pass, error) {
 	if scrape <= 0 {
 		scrape = firetest.DefaultScrape
 	}
+	limits := p.limits(ctx)
 	pass := Pass{ID: db.NewID(), Cluster: cluster, Started: now, State: PassRunning}
 	if err := o.Store.StartPass(ctx, pass); err != nil {
 		return Pass{}, err
@@ -220,11 +247,13 @@ func (p *Passer) Run(ctx context.Context, cluster string) (Pass, error) {
 	if o.Classify == nil {
 		return end(PassFailed, ErrNotWired.Error())
 	}
-	r := &run{p: p, cluster: cluster, q: &counting{q: q}, scrape: scrape, now: now}
+	asking, stop := context.WithTimeout(ctx, limits.Budget)
+	defer stop()
+	r := &run{p: p, cluster: cluster, q: &counting{q: q}, scrape: scrape, now: now, limit: limits.PerCluster, excluded: map[string][]stats.Span{}}
 	r.to = now.Truncate(Step)
 	r.from = r.to.Add(-History)
 	if o.Reach != nil {
-		if oldest, ok := o.Reach(ctx, cluster); ok && oldest.After(r.from) {
+		if oldest, ok := o.Reach(asking, cluster); ok && oldest.After(r.from) {
 			r.from = alignUp(oldest, Step)
 		}
 	}
@@ -236,72 +265,62 @@ func (p *Passer) Run(ctx context.Context, cluster string) (Pass, error) {
 		cache = o.Cache(cluster)
 	}
 	r.owners = NewOwners(r.q, cache, r.to, r.to.Sub(r.from))
-	tasks, err := r.tasks(ctx)
+	tasks, err := r.tasks(asking)
 	if err != nil {
 		pass.Queries = int(r.q.n.Load())
 		return end(PassFailed, err.Error())
 	}
-	if err := r.spans(ctx); err != nil {
+	if err := r.spans(asking); err != nil {
 		pass.Queries = int(r.q.n.Load())
 		return end(PassFailed, "the spans known to be abnormal cannot be read: "+err.Error())
 	}
-	r.each(ctx, tasks)
-
-	// The cap, in the tasks' order: the catalogue, the signatures'
-	// metrics, the watched namespaces' constant series (decision 13).
-	limit := Cap
-	if o.cap > 0 {
-		limit = o.cap
+	asked, err := o.Store.Parts(ctx, cluster)
+	if err != nil {
+		o.Logger.Warn("when each part of the pass was last asked cannot be read: the parts are asked in the cap's order", "cluster", cluster, "err", err)
 	}
-	var kept []stats.Profile
-	var failed []string
-	done := 0
-	for _, t := range tasks {
-		if t.err != nil {
-			failed = append(failed, t.name()+": "+t.err.Error())
-			continue
-		}
-		done++
-		for _, pr := range t.out {
-			if len(kept) >= limit {
-				pass.Capped++
-				continue
-			}
-			pr.PassID, pr.ProfiledAt = pass.ID, now
-			pr.Object.Cluster = cluster
-			kept = append(kept, pr)
-		}
-	}
+	r.each(asking, inTurn(tasks, asked))
 	pass.Queries = int(r.q.n.Load())
-	if done == 0 && len(tasks) > 0 {
-		return end(PassFailed, firstOf(failed))
+	if err == nil {
+		if err := o.Store.SetParts(ctx, cluster, askedAfter(tasks, asked, now)); err != nil {
+			o.Logger.Warn("when each part of the pass was asked cannot be kept: the next pass asks them in this one's order", "cluster", cluster, "err", err)
+		}
 	}
-	if err := o.Store.Upsert(ctx, kept); err != nil {
+	why := whyPartial(tasks, limits.Budget)
+	if len(tasks) > 0 && !slices.ContainsFunc(tasks, func(t *task) bool { return !t.missed() }) {
+		return end(PassFailed, why)
+	}
+	kept, err := o.Store.Kept(ctx, cluster)
+	if err != nil {
+		return end(PassFailed, "the profiles there are cannot be read: "+err.Error())
+	}
+	s := share(cluster, tasks, kept, limits.PerCluster)
+	for i := range s.write {
+		s.write[i].PassID, s.write[i].ProfiledAt = pass.ID, now
+	}
+	if err := o.Store.Upsert(ctx, s.write); err != nil {
 		return end(PassFailed, "the profiles cannot be kept: "+err.Error())
 	}
-	pass.Profiled = len(kept)
-	// A profile not renewed in three passes goes: one last worked out
-	// before the earlier of the two passes before this one.
-	if before, err := o.Store.Passes(ctx, cluster, Renewed-1); err != nil {
-		o.Logger.Warn("the passes before cannot be read: no profile is removed", "cluster", cluster, "err", err)
-	} else if len(before) == Renewed-1 {
-		n, err := o.Store.Remove(ctx, cluster, before[len(before)-1].Started)
-		if err != nil {
-			o.Logger.Warn("the profiles not renewed cannot be removed", "cluster", cluster, "err", err)
-		}
-		pass.Removed = n
+	pass.Profiled, pass.Capped = len(s.write), s.capped
+	if pass.Removed, err = o.Store.PassOver(ctx, cluster, s.notRenewed); err != nil {
+		o.Logger.Warn("the profiles not renewed cannot be counted: none is removed", "cluster", cluster, "err", err)
 	}
-	if len(failed) > 0 {
-		return end(PassPartial, strings.Join(failed, "; "))
+	if why != "" {
+		return end(PassPartial, why)
 	}
 	return end(PassDone, "")
 }
 
-func firstOf(list []string) string {
-	if len(list) == 0 {
-		return ""
+// limits are the pass's, as the options say now.
+func (p *Passer) limits(ctx context.Context) Limits {
+	if p.o.Limits == nil {
+		return DefaultLimits()
 	}
-	return list[0]
+	l, err := p.o.Limits(ctx)
+	if err != nil {
+		p.o.Logger.Warn("the limits of the profiles' pass cannot be read: the built-in ones hold", "err", err)
+		return DefaultLimits()
+	}
+	return l
 }
 
 func alignUp(t time.Time, step time.Duration) time.Time {
@@ -408,9 +427,40 @@ func (r *run) namespaces(ctx context.Context) ([]string, error) {
 	return slices.Compact(out), nil
 }
 
+// spansByPlace are spans by where they are: the namespace of what they are
+// on, and the node it is or ran on.
+type spansByPlace struct{ namespace, node map[string][]ObjectSpan }
+
+func (b *spansByPlace) add(list ...ObjectSpan) {
+	if b.namespace == nil {
+		b.namespace, b.node = map[string][]ObjectSpan{}, map[string][]ObjectSpan{}
+	}
+	for _, s := range list {
+		on := s.Object
+		if on.Kind == "Node" && on.Node != on.Name {
+			b.node[on.Name] = append(b.node[on.Name], s)
+		}
+		if on.Node != "" {
+			b.node[on.Node] = append(b.node[on.Node], s)
+		}
+		if on.Kind != "Node" {
+			b.namespace[on.Namespace] = append(b.namespace[on.Namespace], s)
+		}
+	}
+}
+
+// near are the spans that may concern an object (Concerns): those of its
+// namespace, or of its node when it is one.
+func (b *spansByPlace) near(obj firetest.Object) []ObjectSpan {
+	if obj.Kind == "Node" {
+		return b.node[obj.Name]
+	}
+	return b.namespace[obj.Namespace]
+}
+
 // spans reads what is known to be abnormal over the history once: the
-// console's records and the planned changes, each change extended by
-// planned.Settle.
+// console's records, its cases, and the planned changes, each change
+// extended by planned.Settle.
 func (r *run) spans(ctx context.Context) error {
 	o := r.p.o
 	if o.Abnormal != nil {
@@ -418,7 +468,7 @@ func (r *run) spans(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		r.abnormal = append(r.abnormal, list...)
+		r.abnormal.add(list...)
 	}
 	if o.Changes != nil {
 		list, err := o.Changes(ctx, r.q, r.cluster, r.from, r.to)
@@ -428,25 +478,35 @@ func (r *run) spans(ctx context.Context) error {
 		for _, c := range list {
 			c.Span.Reason = stats.SpanChange
 			c.Span.To = c.Span.To.Add(planned.Settle)
-			r.abnormal = append(r.abnormal, c)
+			r.abnormal.add(c)
+		}
+	}
+	if o.Cases != nil {
+		var err error
+		if r.cases, err = o.Cases(ctx, r.cluster, r.from, r.to); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// each runs the tasks, InFlight at a time; each keeps its own result.
+// each runs the tasks in the order given, InFlight at a time; each keeps
+// its own result. Once ctx ends no other begins, and one it cut short is
+// as if it was never reached.
 func (r *run) each(ctx context.Context, tasks []*task) {
 	sem := make(chan struct{}, InFlight)
 	var wg sync.WaitGroup
-	for _, t := range tasks {
+	for i, t := range tasks {
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+		}
 		if ctx.Err() != nil {
-			t.err = ctx.Err()
+			t.unreached = true
 			continue
 		}
-		wg.Add(1)
-		sem <- struct{}{}
-		go func(t *task) {
-			defer wg.Done()
+		t.wholeBudget = i < InFlight
+		wg.Go(func() {
 			defer func() { <-sem }()
 			switch {
 			case t.item != nil:
@@ -456,7 +516,10 @@ func (r *run) each(ctx context.Context, tasks []*task) {
 			default:
 				t.out, t.err = r.constants(ctx, t.namespace)
 			}
-		}(t)
+			if t.err != nil && ctx.Err() != nil {
+				t.out, t.unreached = nil, true
+			}
+		})
 	}
 	wg.Wait()
 }
@@ -529,16 +592,56 @@ func (r *run) group(ctx context.Context, by string, list []metrics.Series) ([]*o
 	return out, nil
 }
 
-// rangeOf asks a query over the history at the pass's step.
+// rangeOf asks a query from a moment to the pass's, at a step. An answer
+// the store's caps cut is asked again in halves: at the pass's step two
+// weeks of some 60 pods fill one answer.
 func (r *run) rangeOf(ctx context.Context, query string, from time.Time, step time.Duration) ([]metrics.Series, error) {
-	res, err := r.q.QueryRange(ctx, query, metrics.Range{Start: from, End: r.to, Step: step})
-	if err != nil {
+	p := pieces{r: r, query: query, step: step, at: map[string]int{}}
+	if err := p.ask(ctx, from, r.to); err != nil {
 		return nil, err
 	}
-	if len(res.Cut) > 0 {
-		return nil, fmt.Errorf("the store's answer was cut: %s", strings.Join(res.Cut, "; "))
+	return p.series, nil
+}
+
+// pieces is a query's answer as its pieces come in, in order.
+type pieces struct {
+	r      *run
+	query  string
+	step   time.Duration
+	series []metrics.Series
+	at     map[string]int
+	points int
+}
+
+func (p *pieces) ask(ctx context.Context, from, to time.Time) error {
+	res, err := p.r.q.QueryRange(ctx, p.query, metrics.Range{Start: from, End: to, Step: p.step})
+	if err != nil {
+		return err
 	}
-	return res.Series, nil
+	if len(res.Cut) > 0 {
+		half := (to.Sub(from) / 2).Truncate(p.step)
+		if half < max(minPiece, p.step) {
+			return fmt.Errorf("the store's answer was cut: %s", strings.Join(res.Cut, "; "))
+		}
+		if err := p.ask(ctx, from, from.Add(half)); err != nil {
+			return err
+		}
+		return p.ask(ctx, from.Add(half+p.step), to)
+	}
+	for _, s := range res.Series {
+		if p.points += len(s.Points); p.points > maxPoints {
+			return fmt.Errorf("its series hold more than %d points over the history: they are too many to work out at once", maxPoints)
+		}
+		k := seriesKey(s.Labels)
+		i, ok := p.at[k]
+		if !ok {
+			p.at[k] = len(p.series)
+			p.series = append(p.series, s)
+			continue
+		}
+		p.series[i].Points = slices.Concat(p.series[i].Points, s.Points)
+	}
+	return nil
 }
 
 // item profiles one catalogue item in one namespace (or the cluster).
@@ -569,10 +672,12 @@ func (r *run) item(ctx context.Context, it Item, namespace string) ([]stats.Prof
 		return nil, err
 	}
 	var out []stats.Profile
+	// The samples of the whole part say whether a flat object is constant.
+	x := r.extremes(query, "")
 	for _, g := range groups {
 		k := keyText(g.obj)
 		pr, err := r.profile(ctx, g, it.Counter, func(points []metrics.Point) (bool, float64, error) {
-			return r.constantOver(ctx, query, points)
+			return x.constant(ctx, g.obj, points)
 		})
 		if err != nil {
 			return nil, err
@@ -716,10 +821,7 @@ func uniqueSorted(list []string) []string {
 // abnormal spans left out, classified; constant only when its least and
 // greatest values over the history, outside those spans, are one.
 func (r *run) profile(ctx context.Context, g *objectSeries, counter bool, constant func([]metrics.Point) (bool, float64, error)) (stats.Profile, error) {
-	ex, err := r.exclusions(ctx, g.obj)
-	if err != nil {
-		return stats.Profile{}, err
-	}
+	ex := r.exclusions(g.obj)
 	pooled := Pool(g.series)
 	kept := outside(pooled, ex)
 	pr := r.p.o.Classify(kept, Step, counter, ex, r.to)
@@ -768,43 +870,97 @@ func flat(ps []metrics.Point) bool {
 	return true
 }
 
-// constantOver says whether a query's least and greatest samples over the
-// span of points are one, and its value.
-func (r *run) constantOver(ctx context.Context, query string, points []metrics.Point) (bool, float64, error) {
-	lo, err := Over(query, "min_over_time", Step)
-	if err != nil {
-		return false, 0, err
+// extremes are the least and the greatest sample of a query in each step
+// of the history: of each object (by what the series are labelled by), or
+// of every series together (by ""). They are asked once for a part, when
+// its first flat object needs them, so that a part costs two queries for
+// them and not two for each profile.
+type extremes struct {
+	r         *run
+	query, by string
+	read      bool
+	// at are the samples' bounds by object and moment.
+	at map[string]map[int64]bounds
+}
+
+type bounds struct{ lo, hi float64 }
+
+func (r *run) extremes(query, by string) *extremes { return &extremes{r: r, query: query, by: by} }
+
+func (x *extremes) ask(ctx context.Context) error {
+	if x.read {
+		return nil
 	}
-	hi, err := Over(query, "max_over_time", Step)
-	if err != nil {
-		return false, 0, err
-	}
-	from := points[0].T
-	keep := map[int64]bool{}
-	for _, p := range points {
-		keep[p.T.UnixMilli()] = true
-	}
-	values := map[float64]bool{}
-	for _, q := range []string{lo, hi} {
-		ss, err := r.rangeOf(ctx, q, from, Step)
-		if err != nil {
-			return false, 0, err
+	at := map[string]map[int64]bounds{}
+	add := func(object string, series []metrics.Series) {
+		m := at[object]
+		if m == nil {
+			m = map[int64]bounds{}
+			at[object] = m
 		}
-		for _, s := range ss {
+		for _, s := range series {
 			for _, p := range s.Points {
-				if keep[p.T.UnixMilli()] {
-					values[p.V] = true
+				t := p.T.UnixMilli()
+				b, ok := m[t]
+				switch {
+				case math.IsNaN(p.V):
+					// No number is equal to it: never constant.
+					b = bounds{math.Inf(-1), math.Inf(1)}
+				case !ok:
+					b = bounds{p.V, p.V}
+				default:
+					b = bounds{min(b.lo, p.V), max(b.hi, p.V)}
 				}
+				m[t] = b
 			}
 		}
 	}
-	if len(values) != 1 {
+	for _, fn := range []string{"min_over_time", "max_over_time"} {
+		q, err := Over(x.query, fn, Step)
+		if err != nil {
+			return err
+		}
+		series, err := x.r.rangeOf(ctx, q, x.r.from, Step)
+		if err != nil {
+			return err
+		}
+		if x.by == "" {
+			add("", series)
+			continue
+		}
+		groups, err := x.r.group(ctx, x.by, series)
+		if err != nil {
+			return err
+		}
+		for _, g := range groups {
+			add(keyText(g.obj), g.series)
+		}
+	}
+	x.at, x.read = at, true
+	return nil
+}
+
+// constant says whether the samples at the points' moments are one value,
+// and that value.
+func (x *extremes) constant(ctx context.Context, obj firetest.Object, points []metrics.Point) (bool, float64, error) {
+	if err := x.ask(ctx); err != nil {
+		return false, 0, err
+	}
+	object := ""
+	if x.by != "" {
+		object = keyText(obj)
+	}
+	m := x.at[object]
+	all, any := bounds{math.Inf(1), math.Inf(-1)}, false
+	for _, p := range points {
+		if b, ok := m[p.T.UnixMilli()]; ok {
+			all, any = bounds{min(all.lo, b.lo), max(all.hi, b.hi)}, true
+		}
+	}
+	if !any || all.lo != all.hi {
 		return false, 0, nil
 	}
-	for v := range values {
-		return true, v, nil
-	}
-	return false, 0, nil
+	return true, all.lo, nil
 }
 
 func samples(ss []metrics.Series) int {
@@ -817,22 +973,25 @@ func samples(ss []metrics.Series) int {
 
 // exclusions are an object's spans known to be abnormal over the history:
 // the console's records on it, its pods, or its node as decision 14 says,
-// its planned changes, and its cases (part E).
-func (r *run) exclusions(ctx context.Context, obj firetest.Object) ([]stats.Span, error) {
+// its planned changes, and its cases (part E). They are worked out once
+// for an object, and shared by its profiles.
+func (r *run) exclusions(obj firetest.Object) []stats.Span {
+	r.excludedMu.Lock()
+	defer r.excludedMu.Unlock()
+	k := keyText(obj)
+	if out, ok := r.excluded[k]; ok {
+		return out
+	}
 	var out []stats.Span
-	for _, a := range r.abnormal {
+	for _, a := range r.abnormal.near(obj) {
 		if Concerns(obj, a.Object, a.Span.Reason) {
 			out = append(out, clip(a.Span, r.from, r.to))
 		}
 	}
-	if f := r.p.o.Cases; f != nil {
+	if r.cases != nil {
 		o := obj
 		o.Cluster = r.cluster
-		list, err := f(ctx, r.cluster, []firetest.Object{o}, r.from, r.to)
-		if err != nil {
-			return nil, err
-		}
-		for _, s := range list {
+		for _, s := range r.cases(o) {
 			s.Reason = stats.SpanCase
 			out = append(out, clip(s, r.from, r.to))
 		}
@@ -842,7 +1001,8 @@ func (r *run) exclusions(ctx context.Context, obj firetest.Object) ([]stats.Span
 	if len(out) > maxExclusions {
 		out = out[len(out)-maxExclusions:]
 	}
-	return out, nil
+	r.excluded[k] = out
+	return out
 }
 
 // Concerns says whether a span on an object (a pod's, a node's, a
@@ -935,21 +1095,9 @@ func covered(spans []stats.Span, from, to time.Time) time.Duration {
 // signature profiles a metric a signature names, on each object it has
 // series on.
 func (r *run) signature(ctx context.Context, s SignatureMetric) ([]stats.Profile, error) {
-	ms, err := promParser.ParseMetricSelector(s.Metric)
+	ms, name, err := selectorOf(s)
 	if err != nil {
-		return nil, fmt.Errorf("the metric %q is not a selector: %w", s.Metric, err)
-	}
-	name := ""
-	for _, m := range ms {
-		if m.Name == labels.MetricName && m.Type == labels.MatchEqual {
-			name = m.Value
-		}
-	}
-	if name == "" {
-		return nil, fmt.Errorf("the metric %q names no metric", s.Metric)
-	}
-	if s.Namespace != "" {
-		ms = append(ms, labels.MustNewMatcher(labels.MatchEqual, "namespace", s.Namespace))
+		return nil, err
 	}
 	sel := selectorText(ms)
 	counter := strings.HasSuffix(name, "_total")
@@ -976,13 +1124,18 @@ func (r *run) signature(ctx context.Context, s SignatureMetric) ([]stats.Profile
 		if err != nil {
 			return nil, err
 		}
+		by := x.by
+		if by != ByPod {
+			by = ""
+		}
+		least := r.extremes(x.query, by)
 		for _, g := range groups {
 			query := x.query
 			if x.by == ByPod {
 				query = strings.Replace(query, sel, withPods(ms, g.obj), 1)
 			}
 			pr, err := r.profile(ctx, g, counter, func(points []metrics.Point) (bool, float64, error) {
-				return r.constantOver(ctx, query, points)
+				return least.constant(ctx, g.obj, points)
 			})
 			if err != nil {
 				return nil, err
@@ -995,6 +1148,28 @@ func (r *run) signature(ctx context.Context, s SignatureMetric) ([]stats.Profile
 		}
 	}
 	return out, nil
+}
+
+// selectorOf is a signature's metric as matchers, narrowed to the
+// namespace it applies to, and the metric's name.
+func selectorOf(s SignatureMetric) ([]*labels.Matcher, string, error) {
+	ms, err := promParser.ParseMetricSelector(s.Metric)
+	if err != nil {
+		return nil, "", fmt.Errorf("the metric %q is not a selector: %w", s.Metric, err)
+	}
+	name := ""
+	for _, m := range ms {
+		if m.Name == labels.MetricName && m.Type == labels.MatchEqual {
+			name = m.Value
+		}
+	}
+	if name == "" {
+		return nil, "", fmt.Errorf("the metric %q names no metric", s.Metric)
+	}
+	if s.Namespace != "" {
+		ms = append(ms, labels.MustNewMatcher(labels.MatchEqual, "namespace", s.Namespace))
+	}
+	return ms, name, nil
 }
 
 // selectorText writes matchers as one selector, its name first.
@@ -1081,10 +1256,7 @@ func (r *run) constants(ctx context.Context, namespace string) ([]stats.Profile,
 			if len(values) == 0 {
 				continue
 			}
-			ex, err := r.exclusions(ctx, g.obj)
-			if err != nil {
-				return nil, err
-			}
+			ex := r.exclusions(g.obj)
 			if changed[k] {
 				// A series of the object changed: only within the spans known
 				// to be abnormal may it stay constant.
@@ -1103,7 +1275,7 @@ func (r *run) constants(ctx context.Context, namespace string) ([]stats.Profile,
 				HistoryStart: r.from, HistoryEnd: r.to, Series: len(g.series), Exclusions: ex, Excluded: covered(ex, r.from, r.to)}
 			out = append(out, pr)
 		}
-		if len(out) >= Cap {
+		if len(out) >= r.limit {
 			break
 		}
 	}

@@ -3,6 +3,7 @@ package profiles
 import (
 	"cmp"
 	"context"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -16,11 +17,15 @@ import (
 // (Memory). Both keep the same promises, tested by one set of tests. It
 // is the profiles' repository, and implements Reader.
 type Store interface {
-	Reader
+	Reviewer
 	// List are every profile of a cluster, in the order of the cap
 	// (the catalogue, then the signatures' metrics, then the watched
 	// namespaces'), each with its exclusions.
 	List(ctx context.Context, cluster string) ([]stats.Profile, error)
+	// Constants are the constant profiles of a cluster's watched
+	// namespaces, in List's order, without their exclusions: what the fast
+	// lane reads every 30 seconds.
+	Constants(ctx context.Context, cluster string) ([]stats.Profile, error)
 	// Newest is when a cluster's profiles were last worked out: the
 	// newest profile's profiled_at, or the last pass's start when that is
 	// later; zero for neither.
@@ -33,20 +38,25 @@ type Store interface {
 	// FailStale ends as failed the passes of a cluster still running that
 	// began before a moment: a replica that stopped in the middle of one.
 	FailStale(ctx context.Context, cluster string, before, at time.Time) error
-	// Passes are a cluster's last n passes that ended done or partial,
-	// the newest first.
-	Passes(ctx context.Context, cluster string, n int) ([]Pass, error)
+	// Parts are when each part of a cluster's pass was last asked, and
+	// SetParts keeps that in place of what it was.
+	Parts(ctx context.Context, cluster string) (map[PartKey]time.Time, error)
+	SetParts(ctx context.Context, cluster string, asked map[PartKey]time.Time) error
 	// Upsert writes profiles in place, by what they are of (the cluster,
 	// the catalogue item, the metric and the object), with their
-	// exclusions; a new one is given its ID.
+	// exclusions; a new one is given its ID. Of two of the same, the later
+	// is kept. A kind that changed is kept beside the new one, with when.
 	Upsert(ctx context.Context, list []stats.Profile) error
-	// Remove deletes a cluster's profiles last worked out before a moment,
-	// and says how many.
-	Remove(ctx context.Context, cluster string, before time.Time) (int, error)
+	// Kept is what each profile of a cluster is of.
+	Kept(ctx context.Context, cluster string) ([]Kept, error)
+	// PassOver counts a pass that did not renew these profiles of a
+	// cluster, deletes those that Renewed passes in a row passed over, and
+	// says how many. Upsert starts the count again.
+	PassOver(ctx context.Context, cluster string, ids []string) (int, error)
 }
 
 // KeepPasses is how many passes of a cluster are kept: enough to say the
-// last few nights, and to tell which profiles were not renewed in three.
+// last two weeks.
 const KeepPasses = 14
 
 // profileKey is what a profile is of: its unique key.
@@ -91,12 +101,16 @@ func compareProfiles(a, b stats.Profile) int {
 type Memory struct {
 	mu       sync.Mutex
 	profiles map[profileKey]stats.Profile
+	marks    map[profileKey]mark
 	passes   []Pass
+	parts    map[string]map[PartKey]time.Time
 	ids      int
 }
 
 // NewMemory is an empty store in memory.
-func NewMemory() *Memory { return &Memory{profiles: map[profileKey]stats.Profile{}} }
+func NewMemory() *Memory {
+	return &Memory{profiles: map[profileKey]stats.Profile{}, marks: map[profileKey]mark{}, parts: map[string]map[PartKey]time.Time{}}
+}
 
 var _ Store = (*Memory)(nil)
 
@@ -268,7 +282,7 @@ func (m *Memory) Passes(_ context.Context, cluster string, n int) ([]Pass, error
 	defer m.mu.Unlock()
 	var out []Pass
 	for _, p := range m.passes {
-		if p.Cluster == cluster && (p.State == PassDone || p.State == PassPartial) {
+		if p.Cluster == cluster {
 			out = append(out, clonePass(p))
 		}
 	}
@@ -284,9 +298,17 @@ func (m *Memory) Upsert(_ context.Context, list []stats.Profile) error {
 	defer m.mu.Unlock()
 	for _, p := range list {
 		k := keyOf(p)
+		mk := m.marks[k]
 		if old, ok := m.profiles[k]; ok {
 			p.ID = old.ID
+			if old.Kind != p.Kind {
+				mk.kindBefore, mk.changed = old.Kind, p.ProfiledAt
+			}
+		} else {
+			mk = mark{first: p.ProfiledAt}
 		}
+		mk.passedOver = 0
+		m.marks[k] = mk
 		if p.ID == "" {
 			m.ids++
 			p.ID = memoryID(m.ids)
@@ -310,15 +332,68 @@ func memoryID(n int) string {
 	return string(b)
 }
 
-func (m *Memory) Remove(_ context.Context, cluster string, before time.Time) (int, error) {
+func (m *Memory) Constants(_ context.Context, cluster string) ([]stats.Profile, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	var out []stats.Profile
+	for _, p := range m.profiles {
+		if p.Object.Cluster == cluster && p.WatchedFor == stats.WatchedNamespace && p.Kind == stats.ProfileConstant {
+			c := cloneProfile(p)
+			c.Exclusions = nil
+			out = append(out, c)
+		}
+	}
+	slices.SortFunc(out, compareProfiles)
+	return out, nil
+}
+
+func (m *Memory) Parts(_ context.Context, cluster string) (map[PartKey]time.Time, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return maps.Clone(m.parts[cluster]), nil
+}
+
+func (m *Memory) SetParts(_ context.Context, cluster string, asked map[PartKey]time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.parts[cluster] = maps.Clone(asked)
+	return nil
+}
+
+func (m *Memory) Kept(_ context.Context, cluster string) ([]Kept, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []Kept
+	for _, p := range m.profiles {
+		if p.Object.Cluster == cluster {
+			out = append(out, Kept{ID: p.ID, WatchedFor: p.WatchedFor, CatalogueKey: p.CatalogueKey, Metric: p.Metric,
+				ObjectKind: p.Object.Kind, Namespace: p.Object.Namespace, Name: p.Object.Name})
+		}
+	}
+	slices.SortFunc(out, func(a, b Kept) int { return cmp.Compare(a.ID, b.ID) })
+	return out, nil
+}
+
+func (m *Memory) PassOver(_ context.Context, cluster string, ids []string) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	over := map[string]bool{}
+	for _, id := range ids {
+		over[id] = true
+	}
 	n := 0
 	for k, p := range m.profiles {
-		if p.Object.Cluster == cluster && p.ProfiledAt.Before(before) {
-			delete(m.profiles, k)
-			n++
+		if p.Object.Cluster != cluster || !over[p.ID] {
+			continue
 		}
+		mk := m.marks[k]
+		if mk.passedOver++; mk.passedOver >= Renewed {
+			delete(m.profiles, k)
+			delete(m.marks, k)
+			n++
+			continue
+		}
+		m.marks[k] = mk
 	}
 	return n, nil
 }
