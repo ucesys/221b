@@ -30,7 +30,7 @@ func NewPG(d *db.DB) *PG { return &PG{d: d} }
 const firingColumns = `h.alert_history_id, h.cluster_id, h.object_kind, h.object_namespace, h.object_name, h.severity, h.reason, h.message,
 	h.began_at, h.ended_at, h.seen_at, f.signature_id, f.signature_version_id, f.group_alert_history_id, f.is_pilot, f.is_raised,
 	f.fired_value, f.workload_kind, f.workload_name, f.node_name, f.is_during_change, f.change_kind, f.change_ref, f.change_words, f.holds_until,
-	f.outcome_due_at, f.ended_reason, f.result, f.result_at, f.outcome_seen_kind, f.outcome_seen_at, f.acted_ref, f.case_key`
+	f.outcome_due_at, f.ended_reason, f.result, f.result_at, f.outcome_seen_kind, f.outcome_seen_at, f.acted_ref, f.case_key, coalesce(f.anomaly_number, 0)`
 
 const firingFrom = ` FROM alert_history h JOIN signature_firings f ON f.alert_history_id = h.alert_history_id`
 
@@ -39,7 +39,7 @@ func scanFiring(r pgx.CollectableRow) (Firing, error) {
 	err := r.Scan(&f.ID, &f.Cluster, &f.Object.Kind, &f.Object.Namespace, &f.Object.Name, &f.Severity, &f.Check, &f.Sentence,
 		&f.Began, &f.Ended, &f.Seen, &f.SignatureID, &f.VersionID, &f.Group, &f.Pilot, &f.Raised,
 		&f.Value, &f.Object.WorkloadKind, &f.Object.WorkloadName, &f.Object.Node, &f.DuringChange, &f.ChangeKind, &f.ChangeRef, &f.ChangeWords, &f.HoldsUntil,
-		&f.OutcomeDue, &f.EndedReason, &f.Result, &f.ResultAt, &f.OutcomeSeenKind, &f.OutcomeSeenAt, &f.ActedRef, &f.Case)
+		&f.OutcomeDue, &f.EndedReason, &f.Result, &f.ResultAt, &f.OutcomeSeenKind, &f.OutcomeSeenAt, &f.ActedRef, &f.Case, &f.Number)
 	f.Object.Cluster = f.Cluster
 	f.Began, f.Seen, f.HoldsUntil, f.OutcomeDue = f.Began.UTC(), f.Seen.UTC(), f.HoldsUntil.UTC(), f.OutcomeDue.UTC()
 	for _, p := range []**time.Time{&f.Ended, &f.ResultAt, &f.OutcomeSeenAt} {
@@ -141,7 +141,7 @@ func (p *PG) Add(ctx context.Context, list []Firing) error {
 		return nil
 	}
 	return p.d.Tx(ctx, func(tx pgx.Tx) error {
-		for _, f := range list {
+		for i, f := range list {
 			if f.ID == "" || f.Group == "" {
 				return fmt.Errorf("a firing needs its id and its warning's")
 			}
@@ -156,13 +156,20 @@ func (p *PG) Add(ctx context.Context, list []Firing) error {
 				f.Began.UTC(), utcOrNil(f.Ended), later(f.Seen, f.Began).UTC()); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `INSERT INTO signature_firings (alert_history_id, signature_id, signature_version_id, group_alert_history_id,
+			var number *int64
+			if err := tx.QueryRow(ctx, `INSERT INTO signature_firings (alert_history_id, signature_id, signature_version_id, group_alert_history_id,
 				is_pilot, is_raised, fired_value, workload_kind, workload_name, node_name, is_during_change, change_kind, change_ref,
-				change_words, holds_until, outcome_due_at, ended_reason, case_key)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
+				change_words, holds_until, outcome_due_at, ended_reason, case_key, anomaly_number)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, CASE WHEN $19 THEN nextval('anomaly_numbers') END)
+				RETURNING anomaly_number`,
 				f.ID, f.SignatureID, f.VersionID, f.Group, f.Pilot, f.Raised, f.Value, f.Object.WorkloadKind, f.Object.WorkloadName,
-				f.Object.Node, f.DuringChange, f.ChangeKind, f.ChangeRef, f.ChangeWords, f.HoldsUntil.UTC(), f.OutcomeDue.UTC(), f.EndedReason, f.Case); err != nil {
+				f.Object.Node, f.DuringChange, f.ChangeKind, f.ChangeRef, f.ChangeWords, f.HoldsUntil.UTC(), f.OutcomeDue.UTC(), f.EndedReason, f.Case,
+				f.numbered()).Scan(&number); err != nil {
 				return err
+			}
+			list[i].Number = 0
+			if number != nil {
+				list[i].Number = *number
 			}
 		}
 		return nil

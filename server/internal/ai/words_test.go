@@ -68,6 +68,12 @@ func TestNoTextOfTheServerSaysCPU(t *testing.T) {
 				if err != nil {
 					return true
 				}
+				// The unit of a finding on a count of a process's threads,
+				// "0.2 threads an hour" (MX-46): these two words whole, in the
+				// one file that names units, under the same ruling.
+				if (s == "thread" || s == "threads") && filepath.ToSlash(path) == "../../internal/stats/words.go" {
+					return true
+				}
 				for _, a := range allowed {
 					s = strings.ReplaceAll(s, a, "")
 				}

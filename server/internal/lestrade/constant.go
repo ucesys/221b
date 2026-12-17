@@ -151,6 +151,7 @@ func (w *Watch) constantBreaks(ctx context.Context, c Cluster, watched []signatu
 					continue
 				}
 				a.Seen, a.Looks = now, a.Looks+1
+				w.rate(ctx, a, &x, now)
 			} else {
 				n := newAnomaly(AlertKindAnomaly, x, now)
 				n.Sentence = anomalySentence(n.Finding, cm.name)

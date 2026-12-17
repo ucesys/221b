@@ -15,19 +15,25 @@
 // its object and window is a link under Since (MX-45, which changed
 // decision 30 of M3). The State column says two short lines, which fit the
 // row; every word is in the drawer. A dismissed anomaly is listed only
-// behind *Show dismissed*.
+// behind *Show dismissed*. Each row has its number, A-123, and its risk,
+// rated with no AI: the low ones are hidden until asked for, and a line
+// says how many are (MX-46).
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import type { Me } from '../../api/types'
 import { caseHref } from '../../api/casework'
 import {
   ANOMALIES_EVERY_MS,
+  anomalyLabel,
   countsOf,
   findingLine,
+  hiddenByRisk,
   namespaceChoices,
   objectText,
   observed,
   passes,
   readAnomalies,
+  RISK_WORDS,
+  riskRank,
   rowHref,
   rowId,
   rowState,
@@ -121,8 +127,46 @@ function ShapeGlyph({ tone, shape }: { tone: string; shape?: FindingKind }) {
   )
 }
 
-/** The columns as drawn: Type, Shape, What it says, Object, Cluster, Since, State, Case. */
+/** The columns as drawn: ID, Risk, Type, Shape, What it says, Object, Cluster, Since, State, Case. */
 export const ANOMALY_COLUMNS: ColumnDef<AnomalyItem>[] = [
+  {
+    id: 'id',
+    label: 'ID',
+    hint: 'Its number, for people to call it by; the search finds it',
+    width: '78px',
+    min: 78,
+    defaultDir: 'desc',
+    sortValue: (it) => it.a.number ?? 0,
+    cell: (it) => (
+      <span className="rk-mono" style={ONE_LINE} data-testid="anomaly-id">
+        {anomalyLabel(it.a) || '—'}
+      </span>
+    ),
+    export: (it) => [{ head: 'ID', cell: anomalyLabel(it.a) }],
+  },
+  {
+    id: 'risk',
+    label: 'Risk',
+    hint: 'How much it matters, rated with no AI from its usual range, its limit and its replicas; the drawer says why',
+    width: '84px',
+    min: 84,
+    defaultDir: 'desc',
+    sortValue: (it) => riskRank(it.a),
+    cell: (it) => {
+      const r = it.a.risk
+      if (!r) return <span style={{ color: 'var(--fg3)' }}>—</span>
+      const w = RISK_WORDS[r.level]
+      return (
+        <span className="rk-tag" data-tone={w.tone} style={{ fontSize: 11, padding: '2px 8px' }} title={r.reason} data-testid="anomaly-risk" data-risk={r.level}>
+          {w.label}
+        </span>
+      )
+    },
+    export: (it) => [
+      { head: 'Risk', cell: it.a.risk ? RISK_WORDS[it.a.risk.level].label : '' },
+      { head: 'Why this risk', cell: it.a.risk?.reason ?? '' },
+    ],
+  },
   {
     id: 'type',
     label: 'Type',
@@ -336,7 +380,9 @@ export function Anomalies({ route, now, onToast, clusters }: AnomaliesProps) {
   const dismissed = p.get('dismissed') === 'show'
   const type: AnomalyFilter['type'] = TYPES.includes(p.get('type') as AnomalyType) ? (p.get('type') as AnomalyType) : ''
   const namespace = p.get('ns') ?? ''
-  const filter = useMemo<AnomalyFilter>(() => ({ all, duringChange, unconfirmed, dismissed, type, namespace, cluster: chosen }), [all, duringChange, unconfirmed, dismissed, type, namespace, chosen])
+  // Medium and up unless the address says any, or high only.
+  const risk: AnomalyFilter['risk'] = p.get('risk') === 'any' ? '' : p.get('risk') === 'high' ? 'high' : 'medium'
+  const filter = useMemo<AnomalyFilter>(() => ({ all, duringChange, unconfirmed, dismissed, risk, type, namespace, cluster: chosen }), [all, duringChange, unconfirmed, dismissed, risk, type, namespace, chosen])
   // An early warning opens at anomalies/<id>; an anomaly's drawer at anomalies/anomaly/<id> (after M3).
   const anomalyOpen = route.path[0] === 'anomalies' && route.path[1] === 'anomaly' ? (route.path[2] ?? '') : ''
   const open = route.path[0] === 'anomalies' && !anomalyOpen && route.path[1] !== 'anomaly' ? (route.path[1] ?? '') : ''
@@ -349,6 +395,7 @@ export function Anomalies({ route, now, onToast, clusters }: AnomaliesProps) {
   const answer = read.answer
   const list = useMemo(() => answer?.anomalies ?? [], [answer])
   const counts = countsOf(list, filter)
+  const hidden = hiddenByRisk(list, filter)
   const items = useMemo<AnomalyItem[]>(() => list.filter((a) => passes(a, filter)).map((a) => ({ a, clusterName: names.get(a.cluster) ?? a.cluster })), [list, names, filter])
   const query = p.get('q') ?? ''
   // The page's now ticks once a minute; a warning raised since began after
@@ -418,6 +465,16 @@ export function Anomalies({ route, now, onToast, clusters }: AnomaliesProps) {
           </span>
         </label>
         <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: 'var(--fg3)' }}>
+          Risk
+          <span className="rk-field" style={{ width: 160 }}>
+            <select value={risk || 'any'} onChange={(e) => set({ risk: e.target.value === 'medium' ? undefined : e.target.value })} aria-label="Risk" data-testid="anomalies-risk">
+              <option value="medium">Medium and up</option>
+              <option value="high">High only</option>
+              <option value="any">Any risk</option>
+            </select>
+          </span>
+        </label>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: 'var(--fg3)' }}>
           Type
           <span className="rk-field" style={{ width: 200 }}>
             <select value={filter.type} onChange={(e) => set({ type: e.target.value || undefined })} aria-label="Type" data-testid="anomalies-type">
@@ -470,18 +527,26 @@ export function Anomalies({ route, now, onToast, clusters }: AnomaliesProps) {
           {[...failed.map((c) => `${names.get(c.id) ?? c.id}: ${c.error}`), ...(read.error && answer ? [`${read.error} The rows are as last read.`] : [])].join(' · ')}
         </p>
       )}
+      {hidden > 0 && (
+        <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg2)' }} data-testid="anomalies-hidden">
+          {hidden} {risk === 'high' ? 'of medium or low risk' : 'low-risk'} hidden ·{' '}
+          <button className="rk-link" style={{ border: 0, padding: 0, background: 'none', font: 'inherit', cursor: 'pointer' }} onClick={() => set({ risk: 'any' })} data-testid="anomalies-show-hidden">
+            Show {hidden === 1 ? 'it' : 'them'}
+          </button>
+        </p>
+      )}
       <DataTable<AnomalyItem>
         label="Anomalies"
         rows={table.shown}
         cols={table.cols}
         rowKey={(it) => rowId(it.a)}
-        rowLabel={(it) => `${typeLabel(it.a).label}, ${sentenceAt(it.a)}, ${it.clusterName}`}
+        rowLabel={(it) => `${anomalyLabel(it.a) ? anomalyLabel(it.a) + ', ' : ''}${typeLabel(it.a).label}, ${sentenceAt(it.a)}, ${it.clusterName}`}
         sort={table.sort}
         onSort={table.onSort}
         selected={open || anomalyOpen || null}
         onOpen={openRow}
         now={seen}
-        filters={`${filter.all}|${filter.duringChange}|${filter.unconfirmed}|${filter.dismissed}|${filter.type}|${filter.namespace}`}
+        filters={`${filter.all}|${filter.duringChange}|${filter.unconfirmed}|${filter.dismissed}|${risk}|${filter.type}|${filter.namespace}`}
         empty={
           !loaded
             ? clusters.length === 0
@@ -491,15 +556,17 @@ export function Anomalies({ route, now, onToast, clusters }: AnomaliesProps) {
                 : 'Reading the anomalies…'
             : query
               ? 'Nothing matches this search.'
-              : filter.all
-                ? asOf
-                  ? 'Nothing was raised or recorded around then.'
-                  : 'Nothing was raised or recorded in the last day.'
-                : asOf
-                  ? 'Nothing needed attention then.'
-                  : chosen
-                    ? `Nothing needs attention on ${names.get(chosen) ?? chosen} right now.`
-                    : 'Nothing needs attention right now, on any cluster.'
+              : hidden > 0
+                ? `Nothing of ${risk === 'high' ? 'high' : 'medium or high'} risk here.`
+                : filter.all
+                  ? asOf
+                    ? 'Nothing was raised or recorded around then.'
+                    : 'Nothing was raised or recorded in the last day.'
+                  : asOf
+                    ? 'Nothing needed attention then.'
+                    : chosen
+                      ? `Nothing needs attention on ${names.get(chosen) ?? chosen} right now.`
+                      : 'Nothing needs attention right now, on any cluster.'
         }
         rowAttr="id"
         rowTestId="anomaly-row"
@@ -507,7 +574,7 @@ export function Anomalies({ route, now, onToast, clusters }: AnomaliesProps) {
       />
       <p style={{ margin: 0, fontSize: 12, color: 'var(--fg3)' }}>
         Early warnings, confirmed anomalies and trends arriving within a day need someone. Unconfirmed anomalies and firings recorded during a planned change are listed here and raise nothing. Lestrade, the watch, raises them by rules and
-        arithmetic, with no AI.
+        arithmetic, and rates their risk, with no AI.
       </p>
       {open && <EarlyWarning id={open} now={seen} clusterName={(c) => names.get(c) ?? c} onClose={close} onToast={onToast} />}
       {anomalyOpen && <AnomalyDrawer id={anomalyOpen} clusterName={(c) => names.get(c) ?? c} onClose={close} onToast={onToast} onChanged={() => setAgain((n) => n + 1)} />}

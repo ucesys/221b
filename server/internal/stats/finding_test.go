@@ -92,7 +92,7 @@ func TestAFindingMarshalsInTheDesignsShape(t *testing.T) {
 		Limit: &Limit{Value: 262144}, Window: Span{From: now.Add(-time.Hour), To: now}, Arrives: &Span{From: now, To: now}}
 	b3, _ := json.Marshal(node)
 	if s := string(b3); !strings.Contains(s, `"object":"Node/w-07"`) || !strings.Contains(s, `"metric":"node_nf_conntrack_entries"`) ||
-		!strings.Contains(s, `"limit":"262144"`) || !strings.Contains(s, `"reachesLimitIn":"now"`) || strings.Contains(s, "peers") || strings.Contains(s, "onset") {
+		!strings.Contains(s, `"limit":"262144 connections"`) || !strings.Contains(s, `"reachesLimitIn":"now"`) || strings.Contains(s, "peers") || strings.Contains(s, "onset") {
 		t.Errorf("a node's: %s", s)
 	}
 }
@@ -108,6 +108,7 @@ func TestWords(t *testing.T) {
 		{0.15, unitSeconds, "150 ms"}, {2.5, unitSeconds, "2.5 s"}, {0.91, unitRatio, "91%"}, {200, unitNumber, "200"},
 		{123456, unitNumber, "123456"}, {0.000123, unitNumber, "0.000123"},
 		{0.302, unitVCPU, "0.302 vCPU"}, {2.5, unitVCPU, "2.5 vCPU"}, {50 << 20, unitBytesPerSec, "50 MiB/s"}, {12, unitPerSec, "12/s"},
+		{0.2, unitThreads, "0.2 threads"}, {1, unitThreads, "1 thread"}, {14, unitRestarts, "14 restarts"}, {3, unitErrors, "3 errors"}, {2, unitConnections, "2 connections"},
 	} {
 		if got := value(c.v, c.u); got != c.want {
 			t.Errorf("value(%v) = %q, want %q", c.v, got, c.want)
@@ -118,8 +119,15 @@ func TestWords(t *testing.T) {
 		t.Error("units from names")
 	}
 	if unitFor(metrics.UnitVCPU, "container_cpu_usage_seconds_total") != unitVCPU || unitFor(metrics.UnitRatio, "container_cpu_cfs_throttled_periods_total") != unitRatio ||
-		unitFor("", "container_memory_working_set_bytes") != unitBytes {
+		unitFor("", "container_memory_working_set_bytes") != unitBytes || unitFor(metrics.UnitCount, "container_threads") != unitThreads ||
+		unitFor("", `kube_pod_container_status_restarts_total{namespace="a"}`) != unitRestarts || unitFor(metrics.UnitCount, "queue_depth") != unitNumber {
 		t.Error("the catalogue's units")
+	}
+	if got := perHour(0.2, unitFor(metrics.UnitCount, "container_threads")); got != "0.2 threads an hour" {
+		t.Errorf("a slope in threads: %q", got)
+	}
+	if UnitName(metrics.UnitCount, "container_threads") != "threads" || UnitName("", "x_bytes") != "bytes" || UnitName(metrics.UnitCount, "queue_depth") != "" {
+		t.Error("the units' names")
 	}
 	for _, c := range []struct {
 		from, to time.Duration

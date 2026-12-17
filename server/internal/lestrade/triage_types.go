@@ -73,13 +73,39 @@ const (
 	ActionAnomalyTriage = "anomaly.triage"
 )
 
+// The kinds of a person's reason to dismiss (metric_anomalies.
+// dismissed_reason_kind; MX-46).
+const (
+	// DismissNormal: normal for this workload. The next nightly passes
+	// count the anomaly's hours in the usual range (Abnormal).
+	DismissNormal = "normal"
+	// DismissAccepted: known and accepted.
+	DismissAccepted = "accepted"
+	// DismissTooSmall: too small to matter.
+	DismissTooSmall = "too-small"
+	// DismissOther: another reason, in the person's words.
+	DismissOther = "other"
+)
+
+// dismissWords are the kinds in words; DismissOther has none of its own.
+var dismissWords = map[string]string{DismissNormal: "Normal for this workload", DismissAccepted: "Known and accepted", DismissTooSmall: "Too small to matter", DismissOther: ""}
+
 // Dismissal is an anomaly's dismissal: when, by whom (a person by the
-// label the records name them by, or Wiggins), and why.
+// label the records name them by, or Wiggins), and why: the reason in
+// words, and for a person's its kind (a Dismiss constant; "" for one kept
+// before the kinds were).
 type Dismissal struct {
-	At     time.Time
-	By     string
-	ByKind string
-	Reason string
+	At         time.Time
+	By         string
+	ByKind     string
+	Reason     string
+	ReasonKind string
+}
+
+// teaches says whether a dismissal teaches the profile: a person's, as
+// normal for the workload. Wiggins' teaches nothing.
+func (d *Dismissal) teaches() bool {
+	return d != nil && d.ByKind == DismissedByPerson && d.ReasonKind == DismissNormal
 }
 
 // Triage is one triage of an anomaly: a row of anomaly_triages, with the
@@ -167,6 +193,16 @@ type PastTriage struct {
 	Dismissed *Dismissal
 }
 
+// PastDismissal is an anomaly of the same check on the same object or
+// workload that a person dismissed and Wiggins never answered on, with the
+// person's reason, for Wiggins to learn from (MX-46).
+type PastDismissal struct {
+	Object   firetest.Object
+	Began    time.Time
+	Sentence string
+	Dismissal
+}
+
 // TriageCounts are the triages made since a moment, by state and verdict,
 // with the outcomes people gave since and how often a second opinion
 // agreed.
@@ -209,6 +245,10 @@ type TriageStore interface {
 	// cluster's check on the object or its workload, the newest first, at
 	// most limit.
 	PastTriages(ctx context.Context, cluster, check string, obj firetest.Object, exclude string, limit int) ([]PastTriage, error)
+	// PastDismissals are the other anomalies of the cluster's check on the
+	// object or its workload that a person dismissed and that have no
+	// answered triage, the newest dismissal first, at most limit.
+	PastDismissals(ctx context.Context, cluster, check string, obj firetest.Object, exclude string, limit int) ([]PastDismissal, error)
 	// TriagesOfCase are the triages whose live verdict opened a case.
 	TriagesOfCase(ctx context.Context, caseKey string) ([]Triage, error)
 	// AddOutcome keeps a person's outcome with a triage.

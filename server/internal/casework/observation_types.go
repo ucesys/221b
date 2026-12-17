@@ -47,6 +47,8 @@ type ObservationInput struct {
 	// the alert_history_id: the key the Alert diagnosis job's run and the
 	// acknowledgment take too.
 	Key string
+	// Number is what people call it by, A-123; "" for none.
+	Number string
 	// Check is the check name (workload.memory-floor), Title says it for
 	// people, Kind is the finding kind (stats.Finding…).
 	Check string

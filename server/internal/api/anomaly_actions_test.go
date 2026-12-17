@@ -46,11 +46,11 @@ func (f *fakeActions) OpenCase(_ context.Context, id string, by casework.Caller)
 
 func (f *fakeActions) Diagnose(_ context.Context, id string) error { return f.refused("diagnose", id) }
 
-func (f *fakeActions) Dismiss(_ context.Context, id, by, reason string) (lestrade.Dismissal, error) {
+func (f *fakeActions) Dismiss(_ context.Context, id, by, kind, reason string) (lestrade.Dismissal, error) {
 	if err := f.refused("dismiss", id); err != nil {
 		return lestrade.Dismissal{}, err
 	}
-	d := lestrade.Dismissal{At: time.Now().UTC(), By: by, ByKind: lestrade.DismissedByPerson, Reason: reason}
+	d := lestrade.Dismissal{At: time.Now().UTC(), By: by, ByKind: lestrade.DismissedByPerson, Reason: reason, ReasonKind: kind}
 	f.obs.mu.Lock()
 	defer f.obs.mu.Unlock()
 	for i := range f.obs.list {
@@ -138,6 +138,8 @@ func TestAPersonActsOnAnAnomaly(t *testing.T) {
 		{viewer, "a2", "dismiss", "", http.StatusUnsupportedMediaType},
 		{viewer, "a2", "dismiss", "{}", http.StatusBadRequest},
 		{viewer, "a2", "dismiss", `{"reason":"  "}`, http.StatusBadRequest},
+		{viewer, "a2", "dismiss", `{"kind":"other"}`, http.StatusBadRequest},
+		{viewer, "a2", "dismiss", `{"kind":"bored","reason":"x"}`, http.StatusBadRequest},
 		{viewer, "a2", "case", `{"x":1}`, http.StatusBadRequest},
 	} {
 		if code, b := post(c.client, c.id, c.action, c.body); code != c.want {
@@ -192,7 +194,7 @@ func TestAPersonActsOnAnAnomaly(t *testing.T) {
 		t.Fatalf("diagnose: %d %s", code, b)
 	}
 	// Dismiss: hidden behind Show dismissed; restore: back.
-	if code, b := post(viewer, "a2", "dismiss", `{"reason":"The nightly batch."}`); code != http.StatusOK || !strings.Contains(b, `"dismissed":{"by":"viewer@corp.example"`) {
+	if code, b := post(viewer, "a2", "dismiss", `{"kind":"normal","reason":"The nightly batch."}`); code != http.StatusOK || !strings.Contains(b, `"dismissed":{"by":"viewer@corp.example"`) || !strings.Contains(b, `"reasonKind":"normal"`) {
 		t.Fatalf("dismiss: %d %s", code, b)
 	}
 	ids := func(q string) string {

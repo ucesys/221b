@@ -24,7 +24,48 @@ const (
 	unitVCPU
 	unitBytesPerSec
 	unitPerSec
+	// The counts whose metric says what is counted (MX-46).
+	unitThreads
+	unitRestarts
+	unitErrors
+	unitConnections
 )
+
+// counted says what a count counts, one and many, by its metric's name.
+var counted = map[string]unit{
+	"container_threads":                        unitThreads,
+	"process_threads":                          unitThreads,
+	"kube_pod_container_status_restarts_total": unitRestarts,
+	"node_network_receive_errs_total":          unitErrors,
+	"node_network_transmit_errs_total":         unitErrors,
+	"node_nf_conntrack_entries":                unitConnections,
+}
+
+var countWords = map[unit][2]string{
+	unitThreads:     {"thread", "threads"},
+	unitRestarts:    {"restart", "restarts"},
+	unitErrors:      {"error", "errors"},
+	unitConnections: {"connection", "connections"},
+}
+
+// bareName is a metric's name without its selector or function's tail.
+func bareName(metric string) string {
+	if i := strings.IndexAny(metric, "{[( "); i >= 0 {
+		return metric[:i]
+	}
+	return metric
+}
+
+// UnitName names the unit a metric's values are in, for one who reads them
+// as bare numbers: "threads", "bytes", "vCPU"; "" when nothing says it.
+func UnitName(declared, metric string) string {
+	u := unitFor(declared, metric)
+	if w, ok := countWords[u]; ok {
+		return w[1]
+	}
+	return map[unit]string{unitBytes: "bytes", unitSeconds: "seconds", unitRatio: "a share, where 1 is all of it", unitVCPU: "vCPU",
+		unitBytesPerSec: "bytes a second", unitPerSec: "events a second"}[u]
+}
 
 // unitFor is the unit a catalogue gives (a metrics.Unit constant), or the
 // one the metric's name says when it gives none.
@@ -43,7 +84,8 @@ func unitFor(declared, metric string) unit {
 	case metrics.UnitPerSec:
 		return unitPerSec
 	case metrics.UnitCount:
-		return unitNumber
+		// unitNumber where the name does not say what is counted.
+		return counted[bareName(metric)]
 	}
 	return unitOf(metric)
 }
@@ -52,9 +94,9 @@ func unitFor(declared, metric string) unit {
 // charts do: _bytes, _seconds, _ratio; a plain number otherwise. A
 // counter's _total is looked through.
 func unitOf(metric string) unit {
-	name := metric
-	if i := strings.IndexAny(name, "{[( "); i >= 0 {
-		name = name[:i]
+	name := bareName(metric)
+	if u, ok := counted[name]; ok {
+		return u
 	}
 	name = strings.TrimSuffix(name, "_total")
 	switch {
@@ -68,8 +110,15 @@ func unitOf(metric string) unit {
 	return unitNumber
 }
 
-// value says v in u: 8 GiB, 150 ms, 91%, 200.
+// value says v in u: 8 GiB, 150 ms, 91%, 200, 12 threads.
 func value(v float64, u unit) string {
+	if w, ok := countWords[u]; ok {
+		n := number(v)
+		if n == "1" {
+			return n + " " + w[0]
+		}
+		return n + " " + w[1]
+	}
 	switch u {
 	case unitBytes:
 		a := math.Abs(v)

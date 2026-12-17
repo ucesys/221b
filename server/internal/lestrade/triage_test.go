@@ -470,7 +470,7 @@ func TestOutcomesAreKeptAndGivenBack(t *testing.T) {
 	w.runner.answers = []string{`{"verdict": "case", "reason": "Memory up by half.", "confidence": "high", "title": "t"}`}
 	a := w.confirm(t0.Add(time.Hour))
 	// A person dismisses what Wiggins said was a case: overruled.
-	if _, err := w.w.Dismiss(ctx, a.ID, "ada@example.com", "The nightly batch: it does this every night."); err != nil {
+	if _, err := w.w.Dismiss(ctx, a.ID, "ada@example.com", DismissOther, "The nightly batch: it does this every night."); err != nil {
 		t.Fatal(err)
 	}
 	tr := w.triagesOf(t, a.ID)[0]
@@ -494,7 +494,7 @@ func TestOutcomesAreKeptAndGivenBack(t *testing.T) {
 	calls := w.runner.asked()
 	last := calls[len(calls)-1].Task
 	past := quoted(last, "past-outcomes")
-	if !strings.Contains(past, "Wiggins said case (high confidence, pilot)") || !strings.Contains(past, "A person did: dismissed it, overruling it.") {
+	if !strings.Contains(past, "Wiggins said case (high confidence, pilot)") || !strings.Contains(past, "A person did: dismissed it: “The nightly batch: it does this every night.”, overruling it.") {
 		t.Fatalf("the past outcomes given:\n%s", past)
 	}
 }
@@ -573,13 +573,13 @@ func TestEachOutcomeIsKept(t *testing.T) {
 		w := newTriage(t, nil)
 		w.runner.answers = []string{`{"verdict": "dismiss", "reason": "A rollout.", "confidence": "high"}`}
 		a := w.confirm(t0.Add(time.Hour))
-		if _, err := w.w.Dismiss(ctx, a.ID, "ada", " "); !errors.Is(err, ErrActionRefused) {
+		if _, err := w.w.Dismiss(ctx, a.ID, "ada", DismissOther, " "); !errors.Is(err, ErrActionRefused) {
 			t.Fatalf("no reason: %v", err)
 		}
-		if _, err := w.w.Dismiss(ctx, a.ID, "ada", "Planned."); err != nil {
+		if _, err := w.w.Dismiss(ctx, a.ID, "ada", "", "Planned."); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := w.w.Dismiss(ctx, a.ID, "ada", "Planned."); !errors.Is(err, ErrActionRefused) {
+		if _, err := w.w.Dismiss(ctx, a.ID, "ada", "", "Planned."); !errors.Is(err, ErrActionRefused) {
 			t.Fatalf("dismissed twice: %v", err)
 		}
 		if _, err := w.w.Restore(ctx, a.ID, "ada"); err != nil {
@@ -1002,6 +1002,7 @@ func TestGoldenTriagePrompts(t *testing.T) {
 	confirmed := at.Add(15 * time.Minute)
 	a := &Anomaly{ID: "a1", Kind: AlertKindAnomaly, Cluster: "c1", Check: "workload.memory-floor", Sentence: "query-engine: memory working set moved from 2.1 GiB to 3.4 GiB.",
 		Object: leakEngine, Confirmed: true, ConfirmedAt: &confirmed, ConfirmedBy: ConfirmedAlert, Began: at,
+		Number: 123, Risk: Risk{Level: RiskMedium, Reason: "More than 20% above its usual range."},
 		Finding: stats.Finding{Kind: stats.FindingLevelShift, Metric: "container_memory_working_set_bytes", Value: 3.4e9, Baseline: 2.1e9, Profile: stats.ProfileOscillating,
 			Detail: "memory working set moved from 2.1 GiB to 3.4 GiB", Basis: "median of 30 minutes against 4.0 × MAD of its profile"}}
 	w := New(Options{Now: func() time.Time { return at.Add(30 * time.Minute) }})
@@ -1012,7 +1013,7 @@ func TestGoldenTriagePrompts(t *testing.T) {
 	}
 	p.dated["changes"] = []packetLine{{at: at.Add(-10 * time.Minute), text: "2026-12-16 09:00 UTC change on Deployment analytics/query-engine: rollout of Deployment query-engine"}}
 	p.dated["alerts"] = []packetLine{{at: at.Add(-5 * time.Minute), text: "2026-12-16 09:05 UTC pod alert on Pod analytics/query-engine-7c8b5-m9q4z, failed, still active: OOMKilled"}}
-	p.dated["past-outcomes"] = []packetLine{{at: at.Add(-24 * time.Hour), text: "2026-12-15 09:00 UTC on Deployment analytics/query-engine: Wiggins said watch (low confidence, pilot): Unusual. A person did: dismissed it."}}
+	p.dated["past-outcomes"] = []packetLine{{at: at.Add(-24 * time.Hour), text: "2026-12-15 09:00 UTC on Deployment analytics/query-engine: Wiggins said watch (low confidence, pilot): Unusual. A person did: dismissed it: “Normal for this workload”."}}
 	task := triageTask("lakehouse-prod", "c1", fitPacket(p, PacketTokens).text)
 	prompttest.Check(t, "job.anomaly-triage", TriageSystem+"\n\n"+task)
 	prompttest.Check(t, "job.anomaly-triage-again", repairTriage(`its verdict is "maybe"; it is case, watch or dismiss`, `{"verdict": "maybe"}`))

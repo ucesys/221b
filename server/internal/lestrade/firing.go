@@ -43,6 +43,10 @@ type Firing struct {
 	ID      string
 	Group   string
 	Cluster string
+	// Number is what people call its warning by, A-123 (NumberText;
+	// MX-46): a warning's first firing has it, as the store gave it; 0 on
+	// the others, and on a pilot's.
+	Number int64
 	// SignatureID and VersionID are what fired; Check is the signature's
 	// check name, kept as the row's reason.
 	SignatureID string
@@ -93,6 +97,10 @@ type Firing struct {
 	// Case is the case its warning opened or joined (C-12); "" for none.
 	Case string
 }
+
+// numbered says whether a firing has a number: the first of a warning that
+// is listed, so not a pilot's.
+func (f Firing) numbered() bool { return f.ID == f.Group && !f.Pilot }
 
 // Key is the warning's alert key on its cluster, as the acknowledgments
 // keep it: early-warning:<id>.
@@ -312,7 +320,8 @@ type Store interface {
 	Pending(ctx context.Context) ([]Pending, error)
 	// Add records firings, each its row of alert_history and its row of
 	// signature_firings, in one transaction; a warning's first firing
-	// comes before the others of its warning.
+	// comes before the others of its warning, and is given its Number in
+	// list.
 	Add(ctx context.Context, list []Firing) error
 	// Touch marks firings found again, and extends their holds.
 	Touch(ctx context.Context, list []Touch) error

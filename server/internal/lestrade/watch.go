@@ -656,6 +656,7 @@ func (l *look) fire(ctx context.Context, wt signatures.Watched, hits []firetest.
 	}
 	for _, f := range added {
 		if f.ID == f.Group && f.Raised {
+			groups[f.Group][0].Number = f.Number
 			w.raise(ctx, l.c, wt, groups[f.Group], changes[f.ID])
 		}
 	}
@@ -856,7 +857,7 @@ func (w *Watch) raise(ctx context.Context, c Cluster, wt signatures.Watched, mem
 	}
 	told := "told nobody: no channel is switched on for early warnings"
 	if w.o.Notifier != nil {
-		msg := cards.EarlyWarningMessage{Cluster: c.ID, ClusterName: c.Name, Check: sig.Check, Title: title, Severity: ver.Severity, Sentence: sentence,
+		msg := cards.EarlyWarningMessage{Cluster: c.ID, ClusterName: c.Name, Number: NumberText(head.Number), Check: sig.Check, Title: title, Severity: ver.Severity, Sentence: sentence,
 			Basis: basis, Checks: slices.Clone(ver.Checks), Objects: objects, Change: change, Began: head.Began, Path: Path(head.ID)}
 		list := w.o.Notifier.EarlyWarning(ctx, msg, slices.Clone(ver.Channels))
 		if len(list) > 0 {
@@ -874,7 +875,7 @@ func (w *Watch) raise(ctx context.Context, c Cluster, wt signatures.Watched, mem
 	}
 	caseKey := ""
 	if w.o.Cases != nil {
-		id, _, joined, err := w.o.Cases.OpenForEarlyWarning(ctx, casework.EarlyWarningInput{Cluster: c.ID, Key: EventKey(c.ID, head.ID), Check: sig.Check,
+		id, _, joined, err := w.o.Cases.OpenForEarlyWarning(ctx, casework.EarlyWarningInput{Cluster: c.ID, Key: EventKey(c.ID, head.ID), Number: NumberText(head.Number), Check: sig.Check,
 			Title: title, Severity: ver.Severity, Sentence: sentence, Basis: basis, Checks: slices.Clone(ver.Checks), Objects: objs,
 			KnownIssue: ver.KnownIssue, Began: head.Began})
 		if err != nil {

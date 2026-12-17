@@ -32,6 +32,8 @@ type Memory struct {
 	// verdicts a test kept for them.
 	anomalies []memAnomaly
 	verdicts  map[string]verdicts.Verdict
+	// numbers is the last number given (anomaly_numbers).
+	numbers int64
 	// triages are the anomalies' triages, with their outcomes (after M3).
 	triages []Triage
 }
@@ -217,7 +219,13 @@ func (m *Memory) Add(_ context.Context, list []Firing) error {
 		}
 		known[f.ID] = true
 	}
-	for _, f := range list {
+	for i, f := range list {
+		f.Number = 0
+		if f.numbered() {
+			m.numbers++
+			f.Number = m.numbers
+		}
+		list[i].Number = f.Number
 		f.Result, f.ResultAt, f.OutcomeSeenAt = signatures.ResultPending, nil, nil
 		m.firings = append(m.firings, cloneFiring(f))
 	}

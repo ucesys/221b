@@ -545,24 +545,85 @@ describe('an anomaly’s triage and a person’s actions', () => {
 
     fireEvent.click(screen.getByTestId('anomaly-case'))
     await waitFor(() => expect(screen.getByTestId('anomaly-open-case-link').textContent).toBe('Open case C-61'))
-    expect(lib.actOnAnomaly).toHaveBeenLastCalledWith('an-1', 'case', '')
+    expect(lib.actOnAnomaly).toHaveBeenLastCalledWith('an-1', 'case', undefined)
     expect(toast).toHaveBeenLastCalledWith(expect.stringContaining('Case opened'))
 
     fireEvent.click(screen.getByTestId('anomaly-diagnose'))
     await waitFor(() => expect(screen.getByTestId('anomaly-diagnose').textContent).toBe('Diagnosis started'))
-    expect(lib.actOnAnomaly).toHaveBeenLastCalledWith('an-1', 'diagnose', '')
+    expect(lib.actOnAnomaly).toHaveBeenLastCalledWith('an-1', 'diagnose', undefined)
 
-    // Dismiss asks why first; with none it cannot be sent.
+    // Dismiss asks why first, in a dialog that says what it does; another reason needs words.
     fireEvent.click(screen.getByTestId('anomaly-dismiss'))
-    const confirm = screen.getByTestId('anomaly-dismiss-confirm') as HTMLButtonElement
+    const dialog = screen.getByRole('alertdialog', { name: 'Dismiss this anomaly?' })
+    expect(within(dialog).getByTestId('anomaly-dismiss-does').textContent).toContain('It leaves the list for everyone')
+    const confirm = within(dialog).getByTestId('confirm-ok') as HTMLButtonElement
     expect(confirm.disabled).toBe(true)
-    fireEvent.change(screen.getByTestId('anomaly-dismiss-reason'), { target: { value: 'The nightly batch.' } })
+    fireEvent.click(within(dialog).getByTestId('anomaly-dismiss-other'))
+    expect(confirm.disabled).toBe(true)
+    fireEvent.change(within(dialog).getByTestId('anomaly-dismiss-reason'), { target: { value: ' The nightly batch. ' } })
     expect(confirm.disabled).toBe(false)
     fireEvent.click(confirm)
     await waitFor(() => expect(screen.getByTestId('anomaly-dismissed').textContent).toContain('Dismissed by ada@example.com'))
-    expect(lib.actOnAnomaly).toHaveBeenLastCalledWith('an-1', 'dismiss', 'The nightly batch.')
+    expect(lib.actOnAnomaly).toHaveBeenLastCalledWith('an-1', 'dismiss', { kind: 'other', reason: 'The nightly batch.' })
+    expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(screen.getByTestId('anomaly-restore')).toBeTruthy()
     expect(screen.queryByTestId('anomaly-dismiss')).toBeNull()
+  })
+
+  it('says what each quick reason to dismiss does, and why it was refused, over the drawer (MX-46)', async () => {
+    const it1: Anomaly = { ...an, number: 123, risk: { level: 'medium', reason: 'More than 20% above its usual range.' } }
+    vi.mocked(lib.readAnomalies).mockResolvedValue({ ...answer, anomalies: [it1] })
+    vi.mocked(lib.readAnomaly).mockResolvedValue(detailOf(it1))
+    vi.mocked(lib.actOnAnomaly).mockRejectedValue(new CallError('this anomaly is dismissed already', 409, {}))
+    go('#/observability/anomalies/anomaly/an-1')
+    render(<Page />)
+    expect((await screen.findByTestId('anomaly-drawer-id')).textContent).toBe('A-123')
+    expect(screen.getByTestId('anomaly-drawer-risk').textContent).toBe('Medium risk')
+    expect(screen.getByTestId('anomaly-risk-why').textContent).toBe('Medium. More than 20% above its usual range.')
+    fireEvent.click(screen.getByTestId('anomaly-dismiss'))
+    const dialog = screen.getByRole('alertdialog', { name: 'Dismiss A-123?' })
+    const confirm = within(dialog).getByTestId('confirm-ok') as HTMLButtonElement
+    expect(within(dialog).queryByTestId('anomaly-dismiss-learns')).toBeNull()
+    for (const k of ['accepted', 'too-small', 'normal']) {
+      fireEvent.click(within(dialog).getByTestId(`anomaly-dismiss-${k}`))
+      expect(confirm.disabled).toBe(false)
+    }
+    expect(within(dialog).getByTestId('anomaly-dismiss-learns').textContent).toContain('If this is a slow leak, that accepts the leak too')
+    fireEvent.click(confirm)
+    await waitFor(() => expect(within(dialog).getByRole('alert').textContent).toBe('this anomaly is dismissed already'))
+    expect(lib.actOnAnomaly).toHaveBeenLastCalledWith('an-1', 'dismiss', { kind: 'normal', reason: '' })
+    expect(screen.queryByTestId('anomaly-refused')).toBeNull()
+    fireEvent.click(within(dialog).getByText('Cancel'))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(screen.getByTestId('anomaly-drawer-body')).toBeTruthy()
+  })
+
+  it('shows each row’s number and risk, hides the low ones until asked, and says how many (MX-46)', async () => {
+    const low: Anomaly = { ...an, anomalyId: 'an-4', number: 124, risk: { level: 'low', reason: 'Inside its usual range.' } }
+    const high: Anomaly = { ...an, anomalyId: 'an-5', number: 125, risk: { level: 'high', reason: 'On course to reach the memory limit within 24 hours.' } }
+    const medium: Anomaly = { ...an, number: 123, risk: { level: 'medium', reason: 'More than 20% above its usual range.' } }
+    vi.mocked(lib.readAnomalies).mockResolvedValue({ ...answer, anomalies: [low, medium, high, recorded] })
+    go('#/observability/anomalies?show=all')
+    render(<Page />)
+    const ids = () => rows().map((r) => within(r).getByTestId('anomaly-id').textContent)
+    // One with no risk, recorded during a change, is never hidden by it.
+    await waitFor(() => expect(ids().sort()).toEqual(['A-123', 'A-125', '—']))
+    expect(screen.getByTestId('anomalies-hidden').textContent).toBe('1 low-risk hidden · Show it')
+    expect(screen.getByTestId('anomalies-all').textContent).toBe('All 3')
+    expect(
+      within(rows().find((r) => r.textContent!.includes('A-125'))!)
+        .getByTestId('anomaly-risk')
+        .getAttribute('title'),
+    ).toContain('within 24 hours')
+    fireEvent.change(screen.getByTestId('anomalies-risk'), { target: { value: 'high' } })
+    await waitFor(() => expect(ids().sort()).toEqual(['A-125', '—']))
+    expect(screen.getByTestId('anomalies-hidden').textContent).toContain('2 of medium or low risk hidden')
+    fireEvent.click(screen.getByTestId('anomalies-show-hidden'))
+    await waitFor(() => expect(ids()).toHaveLength(4))
+    expect(window.location.hash).toContain('risk=any')
+    expect(screen.queryByTestId('anomalies-hidden')).toBeNull()
+    fireEvent.change(screen.getByTestId('anomalies-search'), { target: { value: 'a-124' } })
+    await waitFor(() => expect(ids()).toEqual(['A-124']))
   })
 
   it('charts its series with the usual range of its profile, in words too (MX-45)', async () => {
@@ -657,7 +718,7 @@ describe('an anomaly’s triage and a person’s actions', () => {
     expect(screen.getByTestId('anomaly-refused-case').getAttribute('href')).toContain('44')
     fireEvent.click(screen.getByTestId('anomaly-restore'))
     await waitFor(() => expect(screen.queryByTestId('anomaly-dismissed')).toBeNull())
-    expect(lib.actOnAnomaly).toHaveBeenLastCalledWith('an-3', 'restore', '')
+    expect(lib.actOnAnomaly).toHaveBeenLastCalledWith('an-3', 'restore', undefined)
   })
 
   it('offers no action to one who may not act, nor on an anomaly that ended', async () => {

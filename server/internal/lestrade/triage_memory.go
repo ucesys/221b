@@ -171,6 +171,30 @@ func (m *Memory) PastTriages(_ context.Context, cluster, check string, obj firet
 	return out, nil
 }
 
+func (m *Memory) PastDismissals(_ context.Context, cluster, check string, obj firetest.Object, exclude string, limit int) ([]PastDismissal, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	answered := map[string]bool{}
+	for _, t := range m.triages {
+		if t.State == TriageAnswered {
+			answered[t.Anomaly] = true
+		}
+	}
+	var out []PastDismissal
+	for _, a := range m.anomalies {
+		if a.ID == exclude || a.Kind != AlertKindAnomaly || a.Cluster != cluster || a.Check != check || a.Dismissed == nil ||
+			a.Dismissed.ByKind != DismissedByPerson || answered[a.ID] || !sameOrSibling(a.Object, obj) {
+			continue
+		}
+		out = append(out, PastDismissal{Object: a.Object, Began: a.Began, Sentence: a.Sentence, Dismissal: *a.Dismissed})
+	}
+	slices.SortFunc(out, func(a, b PastDismissal) int { return b.At.Compare(a.At) })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
 // sameOrSibling says whether two objects are one, or two of one workload.
 func sameOrSibling(a, b firetest.Object) bool {
 	if sameObject(a, b) {

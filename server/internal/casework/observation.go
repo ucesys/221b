@@ -242,6 +242,9 @@ func (s *Service) joinObservation(ctx context.Context, c observationCase, in Obs
 // observationWhy says why an observation joined a case: "a trend on the
 // same workload".
 func observationWhy(in ObservationInput, why string) string {
+	if in.Number != "" {
+		return in.what() + " " + in.Number + ", " + why
+	}
 	if in.what() == "anomaly" {
 		return "an anomaly " + why
 	}
@@ -275,9 +278,18 @@ func observationDetail(in ObservationInput) string {
 		b.WriteString("\n\nBegan " + in.Began.UTC().Format("2006-01-02 15:04") + " UTC.")
 	}
 	if in.Check != "" {
-		b.WriteString("\n\nCheck " + in.Check + ", found by Lestrade, the watch (no AI).")
+		b.WriteString("\n\nCheck " + in.Check + ", found by Lestrade, the watch (no AI)" + numberedAs(in.what(), in.Number) + ".")
 	}
 	return clip(b.String(), MaxDetail)
+}
+
+// numberedAs names what opened a case as Observability › Anomalies lists
+// it: ", as anomaly A-12"; "" when it has no number.
+func numberedAs(what, number string) string {
+	if number == "" {
+		return ""
+	}
+	return ", as " + what + " " + number
 }
 
 // Spans are the spans the cases on the objects were open in, within from
