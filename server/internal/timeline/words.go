@@ -76,18 +76,27 @@ func onsetText(f stats.Finding, o firetest.Object) string {
 	return text
 }
 
-// trendText is a trend's raising as a line says it: "Trend raised:
+// named is what kind of thing was raised, with the number people call it
+// by (MX-46): "Anomaly A-12"; one without is its kind alone.
+func named(kind string, number int64) string {
+	if n := lestrade.NumberText(number); n != "" {
+		return kind + " " + n
+	}
+	return kind
+}
+
+// trendText is a trend's raising as a line says it: "Trend A-12 raised:
 // reaches the 8 GiB limit in 5 to 7 hours".
 func trendText(a lestrade.Anomaly) string {
 	f := a.Finding
 	if f.Limit == nil || f.Arrives == nil || f.Arrives.From.IsZero() {
-		return "Trend raised: " + strings.TrimSuffix(firstText(a.Sentence, f.Detail, a.Check), ".")
+		return named("Trend", a.Number) + " raised: " + strings.TrimSuffix(firstText(a.Sentence, f.Detail, a.Check), ".")
 	}
 	limit := valueWords(f.Limit.Value, unitOf(f.Metric))
 	if limit == "" {
 		limit = f.Limit.Text
 	}
-	return fmt.Sprintf("Trend raised: reaches the %s limit %s", limit, inWords(f.Arrives.From.Sub(a.Began), f.Arrives.To.Sub(a.Began)))
+	return fmt.Sprintf("%s raised: reaches the %s limit %s", named("Trend", a.Number), limit, inWords(f.Arrives.From.Sub(a.Began), f.Arrives.To.Sub(a.Began)))
 }
 
 // inWords says when a range of arrivals is from now: "in 5 to 7 hours",

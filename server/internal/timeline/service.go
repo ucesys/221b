@@ -588,7 +588,7 @@ func (b *building) warnings(ctx context.Context) {
 			if on == nil {
 				continue
 			}
-			text := "Early warning: " + cmp.Or(h.Sentence, w.Version.Title, h.Check)
+			text := named("Early warning", h.Number) + ": " + cmp.Or(h.Sentence, w.Version.Title, h.Check)
 			b.add(Event{At: h.Began.UTC(), Kind: KindEarlyWarning, Text: strings.TrimSuffix(text, "."), Source: SourceObservability, Link: lestrade.Path(h.ID), Ref: h.ID, Object: *on})
 		}
 		if !at.After(b.req.From) {
@@ -625,7 +625,7 @@ func (b *building) anomalies(ctx context.Context) {
 			b.add(Event{At: f.Onset.UTC(), Kind: KindMetric, Text: onsetText(f, o), Source: SourcePrometheus, Link: link, Ref: a.ID, Object: o})
 		}
 		if !a.Began.Before(b.req.From) && !a.Began.After(b.req.To) {
-			kind, text := KindAnomaly, "Anomaly: "+strings.TrimSuffix(cmp.Or(a.Sentence, f.Detail, a.Check), ".")
+			kind, text := KindAnomaly, named("Anomaly", a.Number)+": "+strings.TrimSuffix(cmp.Or(a.Sentence, f.Detail, a.Check), ".")
 			if a.Kind == lestrade.AlertKindTrend {
 				kind, text = KindTrend, trendText(a)
 			}

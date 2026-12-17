@@ -146,7 +146,7 @@ func newDay(t *testing.T) *day {
 	}
 	limit := stats.Limit{Value: 8 * gib, Text: "the container's memory limit"}
 	anomalies := &anomalyStore{list: []lestrade.Anomaly{{
-		ID: "11111111-2222-4333-8444-555555555555", Cluster: cluster, Kind: lestrade.AlertKindTrend, Check: "workload.memory-floor", Severity: "warning",
+		ID: "11111111-2222-4333-8444-555555555555", Number: 12, Cluster: cluster, Kind: lestrade.AlertKindTrend, Check: "workload.memory-floor", Severity: "warning",
 		Sentence: "engine-executor: the memory floor reaches the 8 GiB limit in 5 to 7 hours.", Object: engine, Began: trend, Seen: zero,
 		Finding: stats.Finding{Kind: stats.FindingRisingFloor, Check: "workload.memory-floor", Object: engine, Metric: "container_memory_working_set_bytes",
 			Query:  `sum by (pod) (container_memory_working_set_bytes{namespace="analytics", pod=~"engine-executor-[0-9]+", container!="", container!="POD"})`,
@@ -207,7 +207,7 @@ func TestTheDesignsDayInOrderMX16(t *testing.T) {
 	want := []string{
 		"09:10  change         Helm release engine revision 41 deployed (chart engine 4.1.0) (221B record)",
 		"09:12  metric         Memory floor of engine-executor starts rising, on all 6 replicas (Prometheus)",
-		"11:10  trend          Trend raised: reaches the 8 GiB limit in 5 to 7 hours (Observability)",
+		"11:10  trend          Trend A-12 raised: reaches the 8 GiB limit in 5 to 7 hours (Observability)",
 		"16:25  kubernetes     engine-executor-2 restarted, reason OOMKilled (kube-state-metrics)",
 		"16:2?  metric         engine_query_duration_seconds p99 doubles (Prometheus)",
 		"16:27  alert          Alert: engine-executor-2, OOMKilled (Kubernetes)",
