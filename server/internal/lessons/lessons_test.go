@@ -452,7 +452,7 @@ func TestNewExceptionAPI(t *testing.T) {
 	if code != http.StatusCreated || out["resource"] != nil || out["check"] != "title:volume # full" || out["title"] != "Volume 91% full" || out["clusterName"] != "prod" || out["ruleMeaning"] != nil || out["expires"] != nil {
 		t.Fatalf("cluster-wide: %d %v", code, out)
 	}
-	if !strings.Contains(w.audit.String(), "exception EX-1 created in Mycroft › Exceptions (A container runs as root) on shop/Deployment/web, validation rule pod.root-user, until 2026-12-31") {
+	if !strings.Contains(w.audit.String(), "exception EX-1 created in Library › Exceptions (A container runs as root) on shop/Deployment/web, validation rule pod.root-user, until 2026-12-31") {
 		t.Fatalf("audit: %s", w.audit.String())
 	}
 	// The list: names and meanings, and the form's clusters with the rules seen, sorted, once each.

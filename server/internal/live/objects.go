@@ -9,7 +9,7 @@ import (
 	"github.com/ucesys/221b/server/internal/kube"
 )
 
-// The objects the New exception form suggests (Mycroft › Exceptions):
+// The objects the New exception form suggests (Library › Exceptions):
 // every object the console keeps of the cluster, by kind, namespace and
 // name, searched by what someone types. The index is built from the
 // watches' caches, not from the views' rows (most views exist only while a

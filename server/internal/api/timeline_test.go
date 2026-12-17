@@ -128,6 +128,17 @@ func TestTheTimelineAsTheirsMX16(t *testing.T) {
 	if code != http.StatusOK || a.Object == nil || a.Object.Name != "engine-executor" || !a.From.Equal(leakTrend.Finding.Onset.Add(-2*time.Hour)) || !a.To.Equal(clk.now().Truncate(time.Second)) {
 		t.Fatalf("by the anomaly: %d %+v %s", code, a, body)
 	}
+	// A window with no metric finding: the object's memory, then its vCPU,
+	// and what they are (MX-44); the trend's day has neither.
+	quiet := "/api/v1/observability/timeline?cluster=local&object=Pod/analytics/engine-executor-1&from=" + leakDayZero.Add(-11*time.Hour).Format(time.RFC3339) + "&to=" + leakDayZero.Add(-10*time.Hour).Format(time.RFC3339)
+	code, a, body = askTimeline(t, admin, srv.URL+quiet)
+	if code != http.StatusOK || a.Chart == nil || a.Chart.Key != "memory" || a.Chart.State != metrics.ChartReady || len(a.More) != 1 || a.More[0].Key != "cpu" || a.Shaded != nil ||
+		a.ChartWords != "No metric finding in this window: memory of analytics/engine-executor-1, with its vCPU below." || a.NoChart != "" {
+		t.Fatalf("a window with no finding: %d %s", code, body)
+	}
+	if code, a, body := askTimeline(t, admin, srv.URL+"/api/v1/observability/timeline?cluster=local"); code != http.StatusOK || a.Chart != nil || !strings.HasPrefix(a.NoChart, "No chart: this is the whole cluster.") {
+		t.Fatalf("the whole cluster: %d %s", code, body)
+	}
 	// What is not a timeline.
 	for q, want := range map[string]int{
 		"?cluster=local&object=StatefulSet/engine-executor":                        http.StatusBadRequest,
@@ -163,6 +174,10 @@ func TestTheTimelineAsTheirsMX16(t *testing.T) {
 	if code, a, body := askTimeline(t, admin, srv.URL+"/api/v1/observability/timeline?cluster=local"); code != http.StatusOK || len(a.Cut) != 1 || !strings.Contains(a.Cut[0], "the cluster's store: metrics are off") {
 		t.Fatalf("metrics off: %d %s", code, body)
 	}
+	// An object's window says why it has no chart (MX-44).
+	if code, a, body := askTimeline(t, admin, srv.URL+path); code != http.StatusOK || a.Chart != nil || !strings.HasPrefix(a.NoChart, "No chart: metrics are off") {
+		t.Fatalf("metrics off, an object: %d %s", code, body)
+	}
 }
 
 // evidenceRecorder is part E's Evidence until the join.
@@ -183,6 +198,17 @@ func (e *evidenceRecorder) Snapshot(ctx context.Context, q firetest.Querier, cas
 		e.asked = err == nil
 	}
 	return nil
+}
+
+// readyCharts is a Builder of a window with no finding, its charts ready.
+type readyCharts []string
+
+func (r readyCharts) Build(_ context.Context, _ timeline.Viewer, req timeline.Request) (timeline.Answer, error) {
+	var out []metrics.ChartAnswer
+	for _, k := range r {
+		out = append(out, metrics.ChartAnswer{Chart: metrics.Chart{Key: k}, State: metrics.ChartReady})
+	}
+	return timeline.Answer{Request: req, Chart: &out[0], More: out[1:]}, nil
 }
 
 // TestAddTheTimelineToACaseMX16: *Add to case* adds the ordered list as an
@@ -255,6 +281,20 @@ func TestAddTheTimelineToACaseMX16(t *testing.T) {
 	}
 	if !strings.Contains(c.Chart.Lines[0].Query, "min_over_time((sum by (pod) (container_memory_working_set_bytes") {
 		t.Errorf("kept as narrowed or as something else: %s", c.Chart.Lines[0].Query)
+	}
+	// A window with no finding: the object's charts that have a series are
+	// kept, here its memory alone (MX-44); then both, where both have.
+	quiet := `{"cluster": "local", "object": "Pod/analytics/engine-executor-1", "from": "` + leakDayZero.Add(-11*time.Hour).Format(time.RFC3339) + `", "to": "` + leakDayZero.Add(-10*time.Hour).Format(time.RFC3339) + `", "case": "C-1"}`
+	for i, want := range []string{`"charts":1`, `"charts":2`} {
+		if i == 1 {
+			o.Timeline.Builder = readyCharts{"memory", "cpu"}
+		}
+		if resp, b := send(t, sam, "POST", srv.URL+"/api/v1/observability/timeline/case", quiet); resp.StatusCode != http.StatusOK || !strings.Contains(b, want) {
+			t.Fatalf("a window with no finding added: %d %s, want %s", resp.StatusCode, b, want)
+		}
+	}
+	if len(ev.charts) != 4 || ev.charts[1].Chart.Key != "memory" || ev.charts[2].Chart.Key != "memory" || ev.charts[3].Chart.Key != "cpu" || ev.charts[1].AlertHistoryID != "" {
+		t.Fatalf("evidence of a window with no finding: %+v", ev.charts)
 	}
 	resp, b = send(t, sam, "GET", srv.URL+casework.Prefix+"/C-1", "")
 	if resp.StatusCode != http.StatusOK || !strings.Contains(b, "Timeline of StatefulSet analytics/engine-executor on local") || !strings.Contains(b, "engine-executor-2 restarted, reason OOMKilled") {

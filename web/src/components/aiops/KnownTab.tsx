@@ -1,4 +1,4 @@
-// AIOps › Mycroft › Known issues (CS-13, CS-14; wave 6): the shared
+// AIOps › Library › Known issues (CS-13, CS-14; wave 6): the shared
 // answers to repeat problems. Operators list them open, resolved or
 // proposed, and write them in a drawer: title, symptoms in users' words,
 // services, status, workaround, expected fix, owner, the dated updates,

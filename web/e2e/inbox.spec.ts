@@ -218,7 +218,7 @@ test('the area’s addresses of before the rename, #/cases/…, open their new p
   await expect(page.getByTestId('case-drawer')).toContainText(`C-${n}`)
   // A known issue, as a Confluence page linked it.
   await page.goto(`/#/cases/known/${kiId}`)
-  await expect(page).toHaveURL(new RegExp(`#/aiops/mycroft/known/${kiId}$`))
+  await expect(page).toHaveURL(new RegExp(`#/aiops/library/known/${kiId}$`))
   await expect(page.getByTestId('known-drawer')).toBeVisible()
   // A proposed change, as a notification linked it.
   await page.goto('/#/cases/inbox?proposal=PC-900')
@@ -343,7 +343,7 @@ test('a page asked of Mycroft that fails is in the Inbox, with a link to ask aga
       .getByRole('button', { name: /^Close/ })
       .last()
       .click()
-    await expect(page).toHaveURL(/#\/aiops\/mycroft\/sources\/added$/)
+    await expect(page).toHaveURL(/#\/aiops\/library\/sources\/added$/)
     // Dismissed, it is gone, and stays gone.
     await page.goto(`/#/aiops/inbox/knowledge/${id}`)
     await page.getByTestId('failed-page-dismiss').click()

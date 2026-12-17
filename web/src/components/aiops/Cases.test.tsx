@@ -138,8 +138,11 @@ describe('the Cases shell (CS-01, CS-02)', () => {
     setIssueMeForTests(op)
     vi.mocked(issues.fetchKnownIssue).mockResolvedValue(known('KI-1'))
     const moved: [string, string][] = [
-      ['#/cases/known/KI-1', '#/aiops/mycroft/known/KI-1'],
+      ['#/cases/known/KI-1', '#/aiops/library/known/KI-1'],
       ['#/c/dev/cases/inbox/case/1', '#/c/dev/aiops/inbox/case/1'],
+      // The Mycroft tab is the Library (MX-44): its addresses too, with what follows them.
+      ['#/aiops/mycroft/known/KI-1', '#/aiops/library/known/KI-1'],
+      ['#/c/dev/aiops/mycroft/known?show=all', '#/c/dev/aiops/library/known?show=all'],
     ]
     for (const [old, now] of moved) {
       window.history.replaceState(null, '', '/' + old)
@@ -245,9 +248,9 @@ describe('the known-issue editor (CS-13, CS-14)', () => {
 })
 
 describe('the known issues table (wave 6g)', () => {
-  const opAccess: CasesAccess = { show: true, approver: true, operator: true, reporter: true, console: true, superAdmin: true, tabs: ['inbox', 'jobs', 'mycroft'] }
+  const opAccess: CasesAccess = { show: true, approver: true, operator: true, reporter: true, console: true, superAdmin: true, tabs: ['inbox', 'jobs', 'library'] }
   // As Mycroft hands it over: the sub-tab's path, and the show filter in the query.
-  const at = (q = '') => ({ ...parseHash('#/aiops/mycroft/known' + q), path: ['known'] })
+  const at = (q = '') => ({ ...parseHash('#/aiops/library/known' + q), path: ['known'] })
   const ids = () => screen.getAllByTestId(/^known-row-/).map((r) => r.getAttribute('data-testid')!.replace('known-row-', ''))
   const head = (col: string) => document.querySelector(`[data-testid="known-table"] button[data-col="${col}"]`)!
 

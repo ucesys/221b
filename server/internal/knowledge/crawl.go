@@ -23,7 +23,7 @@ import (
 	"github.com/ucesys/221b/server/internal/scrub"
 )
 
-// --- Mycroft tab (Phase 12, wave 5, MY-06, ADR-119) ---
+// --- Library tab (Mycroft’s until 0.15.0; Phase 12, wave 5, MY-06, ADR-119) ---
 //
 // The crawl of a web address that a person adds: the page at the address
 // and the pages of the same site (scheme, host and port) it links to,

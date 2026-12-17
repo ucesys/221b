@@ -335,7 +335,7 @@ describe('one drawer for every case (CU-09, CU-10)', () => {
     expect(screen.queryByTestId('case-rca-fix')).toBeNull()
     expect(txt(form)).not.toContain('Fix applied')
     expect(form.querySelectorAll('textarea')).toHaveLength(4)
-    // The hint: the RCA stays on the case, for the agents; nothing of Mycroft › RCAs (a saved fix is Mycroft › Fixes, wave 6g).
+    // The hint: the RCA stays on the case, for the agents; nothing of Library › RCAs (a saved fix is Library › Fixes, wave 6g).
     expect(txt(form)).toContain('the RCA stays on the case, where the agents read it when they analyze a like case later')
     expect(txt(form)).not.toContain('RCAs')
     fireEvent.change(screen.getByTestId('case-fix-text'), { target: { value: 'Raised the limit.' } })
@@ -397,7 +397,7 @@ describe('one drawer for every case (CU-09, CU-10)', () => {
     await closeAs('fix')
     const box = screen.getByTestId('case-save-fix') as HTMLInputElement
     expect(box.checked).toBe(true)
-    expect(txt(screen.getByTestId('case-fix-form'))).toContain('It becomes a fix in Mycroft › Fixes')
+    expect(txt(screen.getByTestId('case-fix-form'))).toContain('It becomes a fix in Library › Fixes')
     fireEvent.click(box)
     expect(box.checked).toBe(false)
     fireEvent.change(screen.getByTestId('case-fix-text'), { target: { value: 'Restarted it.' } })
@@ -405,8 +405,8 @@ describe('one drawer for every case (CU-09, CU-10)', () => {
     await waitFor(() => expect(api.fixCase).toHaveBeenCalledWith('C-12', 'Restarted it.', undefined, false, false))
     const saved = await screen.findByTestId('case-saved-fix')
     expect(txt(saved)).toBe('F-3')
-    expect(saved.getAttribute('href')).toBe('#/aiops/mycroft/fixes/F-3')
-    expect(txt(screen.getByTestId('case-closed'))).toContain('Saved as F-3 in Mycroft › Fixes.')
+    expect(saved.getAttribute('href')).toBe('#/aiops/library/fixes/F-3')
+    expect(txt(screen.getByTestId('case-closed'))).toContain('Saved as F-3 in Library › Fixes.')
   })
 
   it('a draft’s fix fills What was done only when it is empty', async () => {
@@ -563,7 +563,7 @@ describe('one drawer for every case (CU-09, CU-10)', () => {
     fireEvent.change(screen.getByTestId('case-exception-reason'), { target: { value: 'Batch jobs run unlimited here.' } })
     fireEvent.click(screen.getByTestId('case-exception-save'))
     await waitFor(() => expect(api.closeException).toHaveBeenCalledWith('C-20', 'Batch jobs run unlimited here.', undefined))
-    expect(screen.getByTestId('case-closed-exception').getAttribute('href')).toBe('#/aiops/mycroft/exceptions/EX-3')
+    expect(screen.getByTestId('case-closed-exception').getAttribute('href')).toBe('#/aiops/library/exceptions/EX-3')
   })
 
   it('reopens a closed case only with a reason', async () => {

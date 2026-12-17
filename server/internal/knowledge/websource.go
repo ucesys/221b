@@ -190,5 +190,5 @@ type skippedLister interface {
 }
 
 // maxSkippedKept bounds the items left out a source's read records in
-// the manifest, for AIOps › Mycroft › Sources; the count is whole.
+// the manifest, for AIOps › Library › Sources; the count is whole.
 const maxSkippedKept = 100

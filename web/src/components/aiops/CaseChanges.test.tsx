@@ -91,7 +91,7 @@ afterEach(() => {
 describe('a proposed change names what it resolves (CF-25)', () => {
   it('links a case to its drawer and a known issue to Mycroft', () => {
     expect(resolvedHref('C-12')).toBe('#/aiops/inbox/case/12')
-    expect(resolvedHref('ki-3')).toBe('#/aiops/mycroft/known/KI-3')
+    expect(resolvedHref('ki-3')).toBe('#/aiops/library/known/KI-3')
     expect(resolvedHref('run-7')).toBeNull()
   })
 
@@ -103,7 +103,7 @@ describe('a proposed change names what it resolves (CF-25)', () => {
     const links = within(row).getAllByTestId('resolves-link')
     expect(links.map(txt)).toEqual(['C-12', 'KI-3'])
     expect(links[0]!.getAttribute('href')).toBe('#/aiops/inbox/case/12')
-    expect(links[1]!.getAttribute('href')).toBe('#/aiops/mycroft/known/KI-3')
+    expect(links[1]!.getAttribute('href')).toBe('#/aiops/library/known/KI-3')
     expect(links[1]!.getAttribute('title')).toBe('Linked by Ann')
     cleanup()
 
@@ -125,7 +125,7 @@ describe('a proposed change names what it resolves (CF-25)', () => {
       within(cell)
         .getAllByRole('link')
         .map((a) => a.getAttribute('href')),
-    ).toEqual(['#/aiops/inbox/case/12', '#/aiops/mycroft/known/KI-3'])
+    ).toEqual(['#/aiops/inbox/case/12', '#/aiops/library/known/KI-3'])
     expect(title.export(row, NOW)).toContainEqual({ head: 'Title', cell: 'Add a default-deny policy to analytics (resolves C-12, KI-3)' })
     // A change that names nothing shows nothing more.
     expect(proposalRow(card()).resolves).toBeUndefined()

@@ -768,7 +768,7 @@ func (s *Service) newChecks(ctx context.Context, run string, findings []jobs.Fin
 }
 
 // ChecksSeen are the check ids (validation rules) seen on each cluster,
-// which Mycroft › Exceptions' New exception offers (build 14); none when
+// which Library › Exceptions' New exception offers (build 14); none when
 // they cannot be read.
 func (s *Service) ChecksSeen(ctx context.Context) map[string][]string {
 	var rec checksRecord

@@ -107,7 +107,14 @@ describe("the cluster's own alerts", () => {
     expect(rows()).toHaveLength(3)
     const own = rows().filter((r) => within(r).getByTestId('alert-sev').textContent === 'Cluster’s own')
     expect(own).toHaveLength(2)
-    expect(within(own[0]!).getByTestId('alert-said').textContent).toMatch(/^(ExecutorRestarting: An engine executor is restarting\.|KubePersistentVolumeFillingUp: The volume is only 3% free\.)$/)
+    expect(
+      own
+        .map((r) => [within(r).getByTestId('alert-says-head').textContent, within(r).getByTestId('alert-says-text').textContent, within(r).getByTestId('alert-object-type').textContent, within(r).getByTestId('alert-state').textContent])
+        .sort(),
+    ).toEqual([
+      ['ExecutorRestarting', 'An engine executor is restarting.', 'Pod', 'Active'],
+      ['KubePersistentVolumeFillingUp', 'The volume is only 3% free.', 'Volume claim', 'Active'],
+    ])
     const tones = own.map((r) => within(r).getByTestId('alert-sev').getAttribute('data-tone')).sort()
     expect(tones).toEqual(['err', 'warn'])
     const objects = own.map((r) => within(r).getByTestId('alert-object').textContent).sort()

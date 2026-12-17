@@ -25,11 +25,11 @@ describe('the item open in Cases (IB-11)', () => {
     expect(of('#/aiops/reports/7')).toEqual({ kind: 'case', id: 'C-7' })
     expect(of('#/aiops/known/KI-3')).toEqual({ kind: 'known', id: 'KI-3' })
     // Mycroft's (wave 5).
-    expect(of('#/aiops/mycroft/exceptions/EX-2')).toEqual({ kind: 'exception', id: 'EX-2' })
+    expect(of('#/aiops/library/exceptions/EX-2')).toEqual({ kind: 'exception', id: 'EX-2' })
     // No RCAs of their own since wave 6e: an old RCA's address names nothing.
-    expect(of('#/aiops/mycroft/rcas/RCA-1')).toBeNull()
-    expect(of('#/aiops/mycroft/wiki/pages/runbooks/dns.md')).toEqual({ kind: 'page', id: 'runbooks/dns.md' })
-    expect(of('#/aiops/mycroft/wiki/drafts')).toBeNull()
+    expect(of('#/aiops/library/rcas/RCA-1')).toBeNull()
+    expect(of('#/aiops/library/wiki/pages/runbooks/dns.md')).toEqual({ kind: 'page', id: 'runbooks/dns.md' })
+    expect(of('#/aiops/library/wiki/drafts')).toBeNull()
     expect(of('#/aiops/inbox?proposal=c4')).toEqual({ kind: 'proposal', id: 'PC-4' })
     expect(of('#/aiops/inbox?report=7')).toEqual({ kind: 'case', id: 'C-7' })
     expect(of('#/aiops/jobs/runs/run-9')).toEqual({ kind: 'run', id: 'run-9' })

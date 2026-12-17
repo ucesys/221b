@@ -1,12 +1,12 @@
-// AIOps › Mycroft › Wiki (Phase 12, KN-09, KN-10, KN-12, MY-02 to MY-08):
+// AIOps › Library › Wiki (Phase 12, KN-09, KN-10, KN-12, MY-02 to MY-08):
 // Mycroft's wiki. Pages: browse the approved pages, each with its sources
 // and their dates and whether it is stale, and search them and the
 // sources' excerpts. Drafts: the runs of changes waiting for review, with
-// every page's diff. Each view has its address: #/aiops/mycroft/wiki[/drafts],
-// a page #/aiops/mycroft/wiki/pages/<kind>/<name>.md. Since MY-11 notes and
+// every page's diff. Each view has its address: #/aiops/library/wiki[/drafts],
+// a page #/aiops/library/wiki/pages/<kind>/<name>.md. Since MY-11 notes and
 // documents are added in Administration › AI › Knowledge only (its Uploaded documents
 // section since 0.12.1): the Add view's old address opens it there. Since
-// 0.12.1 what Mycroft reads is AIOps › Mycroft › Sources, a sub-tab of its
+// 0.12.1 what Mycroft reads is AIOps › Library › Sources, a sub-tab of its
 // own (MycroftSources.tsx); the Sources view's old address leads there.
 // ?pages=<path>,<path> shows only those pages (Review those pages, after a
 // source item was removed or excluded).
@@ -19,15 +19,15 @@
 // whether a wiki is kept at all, and what the person may do. With no store
 // it says so and offers the setup, rather than waiting (MY-02).
 //
-// Its views switch in the toolbar row every Mycroft sub-tab has (CF-55),
-// below the intro, and its sections stay in the Mycroft column.
+// Its views switch in the toolbar row every Library sub-tab has (CF-55),
+// below the intro, and its sections stay in the Library column.
 //
 // A wiki of hundreds of pages (Phase 12.1, KN-36): the page list filters
 // as it is typed, by title or path, sorts by title or by last update,
 // shows the stale pages alone, and groups the pages by kind in groups
 // that fold, each a page at a time, as a table.
 // The full-text search of the pages, the sources and the records is the
-// one at the top of Mycroft (MycroftSearch.tsx, KN-35). A wiki kept in
+// one at the top of the Library (MycroftSearch.tsx, KN-35). A wiki kept in
 // the database store says when that store is nearly full (KN-37).
 import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
 import { CallError } from '../../api/call'
@@ -81,15 +81,15 @@ export function pagesShown(pages: WikiPage[], filter: string, staleOnly: boolean
 export type WikiView = 'pages' | 'drafts'
 const VIEWS: WikiView[] = ['pages', 'drafts']
 
-/** What a route opens: a view, or a page (#/aiops/mycroft/wiki/pages/<kind>/<name>.md). */
+/** What a route opens: a view, or a page (#/aiops/library/wiki/pages/<kind>/<name>.md). */
 export function wikiRoute(route: Route): { view: WikiView; page: string } {
-  let segs = route.path[0] === 'mycroft' ? route.path.slice(1) : route.path
+  let segs = route.path[0] === 'library' ? route.path.slice(1) : route.path
   if (segs[0] === 'wiki' || segs[0] === 'knowledge') segs = segs.slice(1)
   if (VIEWS.includes(segs[0] as WikiView) && segs[0] !== 'pages') return { view: segs[0] as WikiView, page: '' }
   return { view: 'pages', page: segs.join('/') || route.params.get('page') || '' }
 }
 
-/** The Wiki of AIOps › Mycroft. onPages hears how many approved pages there are. */
+/** The Wiki of AIOps › Library. onPages hears how many approved pages there are. */
 export function KnowledgeTab({ route, onToast, onPages }: { route: Route; onToast?: (msg: string) => void; onPages?: (n: number) => void }): JSX.Element {
   const { view, page: open } = wikiRoute(route)
   // Review those pages (0.12.1): only the pages named, until Show all.
@@ -307,7 +307,7 @@ export function KnowledgeTab({ route, onToast, onPages }: { route: Route; onToas
               </span>
             ) : kept.length === 0 ? (
               <span className="rk-fhint" data-testid="knowledge-filter-none">
-                No page’s title or path has that. The search at the top of Mycroft searches the pages’ text and the sources too.
+                No page’s title or path has that. The search at the top of the Library searches the pages’ text and the sources too.
               </span>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }} data-testid="knowledge-groups">
@@ -361,7 +361,7 @@ export function KnowledgeTab({ route, onToast, onPages }: { route: Route; onToas
             <PageView key={open} path={open} wiki={wiki} onChanged={refresh} onToast={onToast} />
           ) : (
             <p className="rk-fhint" style={{ flex: '1 1 400px', margin: 0 }}>
-              Pick a page, or filter the list. The search at the top of Mycroft searches the pages’ text, the sources, the known issues, the fixes and the exceptions.
+              Pick a page, or filter the list. The search at the top of the Library searches the pages’ text, the sources, the known issues, the fixes and the exceptions.
             </p>
           )}
         </div>

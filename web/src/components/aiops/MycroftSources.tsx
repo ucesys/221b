@@ -1,9 +1,9 @@
-// AIOps › Mycroft › Sources (0.12.1): what the agents can draw on. Since
+// AIOps › Library › Sources (0.12.1): what the agents can draw on. Since
 // phase-13.1-ai (KN-50) it lists sources, not files: one row a source
 // (GET /api/v1/knowledge/sources) with its kind, its items (and how many
 // failed or are excluded), on or off, and when its last Wiki sync finished
 // with a short result; a live source is looked up when asked, a source
-// never read says Never. Opening a source (#/aiops/mycroft/sources/<id>)
+// never read says Never. Opening a source (#/aiops/library/sources/<id>)
 // lists its items: uploaded documents and notes, web site pages,
 // Confluence pages, git files, S3 objects, the console's records and the
 // fixes, and a live source's addresses, looked up when asked and never
@@ -32,7 +32,7 @@
 // document in the search and says whether Mycroft writes pages from it by
 // itself. Sources themselves are changed in
 // Administration › AI › Knowledge. Admins and SuperAdmins see this page; a Viewer is
-// told so. #/aiops/mycroft/wiki/sources, the Wiki's old Sources view, leads
+// told so. #/aiops/library/wiki/sources, the Wiki's old Sources view, leads
 // here (lib/router.ts).
 import { useEffect, useState, type JSX } from 'react'
 import { CallError } from '../../api/call'
@@ -185,7 +185,7 @@ export function itemsText(s: SourceSummary): { count: string; more: string } {
   return { count: nWord(s.items, 'item', 'items'), more }
 }
 
-/** AIOps › Mycroft › Sources: the sources, or the items of the one opened. */
+/** AIOps › Library › Sources: the sources, or the items of the one opened. */
 export function MycroftSources({ open = '', item = '', onToast }: { open?: string; item?: string; onToast?: (msg: string) => void }): JSX.Element {
   return open ? <SourceItems key={open} source={open} item={item} onToast={onToast} /> : <SourceList />
 }
@@ -560,7 +560,7 @@ function SourceItems({ source, item, onToast }: { source: string; item: string; 
       {open ? (
         <ItemDrawer it={open} mayWrite={!!data?.mayRemove} onClose={() => setOpen(null)} />
       ) : (
-        asked?.item && <ItemDrawer key={asked.id} it={asked.item} mayWrite={!!data?.mayRemove} onClose={() => navigate(keepPage(aiopsHref('mycroft', ['sources', source])), true)} />
+        asked?.item && <ItemDrawer key={asked.id} it={asked.item} mayWrite={!!data?.mayRemove} onClose={() => navigate(keepPage(aiopsHref('library', ['sources', source])), true)} />
       )}
       {excluding && (
         <ExcludeDialog

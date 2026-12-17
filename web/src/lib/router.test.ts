@@ -7,6 +7,7 @@ import {
   settingsHref,
   apiPath,
   aiopsHref,
+  AIOPS_TABS,
   clusterHref,
   clusterPageHref,
   FIRST_TAB,
@@ -189,16 +190,16 @@ describe('the AIOps area (CS-01, CS-06)', () => {
     // No carry-over marks since wave 6: the address is the case's own number.
     expect(parseHash('#/aiops/cases/7').params.get('was')).toBeNull()
     expect(parseHash('#/aiops/cases')).toMatchObject({ view: 'aiops', path: ['inbox'] })
-    expect(parseHash('#/aiops/known/KI-3')).toMatchObject({ view: 'aiops', path: ['mycroft', 'known', 'KI-3'] })
-    expect(parseHash('#/aiops/knowledge/apps/shop')).toMatchObject({ path: ['mycroft', 'wiki', 'apps', 'shop'] })
-    // Mycroft's own tabs (Phase 12, wave 5, MY-01): exceptions left the wiki.
-    expect(parseHash('#/aiops/knowledge/exceptions/EX-3')).toMatchObject({ view: 'aiops', path: ['mycroft', 'exceptions', 'EX-3'] })
+    expect(parseHash('#/aiops/known/KI-3')).toMatchObject({ view: 'aiops', path: ['library', 'known', 'KI-3'] })
+    expect(parseHash('#/aiops/knowledge/apps/shop')).toMatchObject({ path: ['library', 'wiki', 'apps', 'shop'] })
+    // The Library's own tabs (Phase 12, wave 5, MY-01): exceptions left the wiki.
+    expect(parseHash('#/aiops/knowledge/exceptions/EX-3')).toMatchObject({ view: 'aiops', path: ['library', 'exceptions', 'EX-3'] })
     // Add moved to Administration › AI › Knowledge (MY-11).
-    expect(parseHash('#/aiops/mycroft/wiki/add')).toMatchObject({ view: 'admin', path: ['ai', 'knowledge', 'added'] })
-    // The Wiki's Sources view is Mycroft's Sources sub-tab (0.12.1).
-    expect(parseHash('#/aiops/mycroft/wiki/sources')).toMatchObject({ view: 'aiops', path: ['mycroft', 'sources'] })
-    expect(parseHash('#/aiops/knowledge/sources')).toMatchObject({ view: 'aiops', path: ['mycroft', 'sources'] })
-    expect(parseHash('#/aiops/mycroft/sources')).toMatchObject({ view: 'aiops', path: ['mycroft', 'sources'] })
+    expect(parseHash('#/aiops/library/wiki/add')).toMatchObject({ view: 'admin', path: ['ai', 'knowledge', 'added'] })
+    // The Wiki's Sources view is the Library's Sources sub-tab (0.12.1).
+    expect(parseHash('#/aiops/library/wiki/sources')).toMatchObject({ view: 'aiops', path: ['library', 'sources'] })
+    expect(parseHash('#/aiops/knowledge/sources')).toMatchObject({ view: 'aiops', path: ['library', 'sources'] })
+    expect(parseHash('#/aiops/library/sources')).toMatchObject({ view: 'aiops', path: ['library', 'sources'] })
     expect(parseHash('#/c/dev/aiops/runs/run-4')).toMatchObject({ view: 'aiops', cluster: 'dev', path: ['jobs', 'runs', 'run-4'] })
     expect(parseHash('#/aiops/bogus')).toMatchObject({ view: 'aiops', path: ['inbox'] })
   })
@@ -239,8 +240,8 @@ describe('the AIOps area (CS-01, CS-06)', () => {
     const cases: [string, string][] = [
       ['#/cases', '#/aiops/inbox'],
       ['#/cases/inbox/case/1', '#/aiops/inbox/case/1'],
-      ['#/cases/known/KI-1', '#/aiops/mycroft/known/KI-1'],
-      ['#/cases/mycroft/known/KI-1', '#/aiops/mycroft/known/KI-1'],
+      ['#/cases/known/KI-1', '#/aiops/library/known/KI-1'],
+      ['#/cases/mycroft/known/KI-1', '#/aiops/library/known/KI-1'],
       ['#/cases/inbox?proposal=PC-1', '#/aiops/inbox?proposal=PC-1'],
       ['#/c/dev/cases/jobs/runs/run-4', '#/c/dev/aiops/jobs/runs/run-4'],
       ['#/cases/mycroft/rules/pod.privileged', '#/aiops/jobs/rules/pod.privileged'],
@@ -257,13 +258,44 @@ describe('the AIOps area (CS-01, CS-06)', () => {
     expect(aiopsItemOf(parseHash('#/cases/inbox?proposal=PC-1'))).toEqual({ kind: 'proposal', id: 'PC-1' })
   })
 
+  it('names the Mycroft tab Library, and keeps every address of before, deeper parts and query too (MX-44)', () => {
+    expect(AIOPS_TABS.map((t) => [t.id, t.label])).toEqual([
+      ['inbox', 'Inbox'],
+      ['jobs', 'Jobs'],
+      ['library', 'Library'],
+    ])
+    // Links kept in cases, messages and wiki pages: each is the same page,
+    // and the new address is what the page puts in its place.
+    const addresses: [string, string][] = [
+      ['#/aiops/mycroft', '#/aiops/library'],
+      ['#/aiops/mycroft/wiki', '#/aiops/library/wiki'],
+      ['#/aiops/mycroft?q=disk', '#/aiops/library?q=disk'],
+      ['#/aiops/mycroft/wiki/pages/runbooks/restart%20dns.md', '#/aiops/library/wiki/pages/runbooks/restart%20dns.md'],
+      ['#/aiops/mycroft/known/KI-3', '#/aiops/library/known/KI-3'],
+      ['#/aiops/mycroft/known?open=true&q=pay', '#/aiops/library/known?open=true&q=pay'],
+      ['#/aiops/mycroft/exceptions/EX-3', '#/aiops/library/exceptions/EX-3'],
+      ['#/aiops/mycroft/fixes/F-3', '#/aiops/library/fixes/F-3'],
+      ['#/aiops/mycroft/sources/vendor/%2Fblog%2Fold%20page.html?kind=web', '#/aiops/library/sources/vendor/%2Fblog%2Fold%20page.html?kind=web'],
+      ['#/aiops/mycroft/wiki/sources', '#/aiops/library/sources'],
+      ['#/c/dev/aiops/mycroft/known/KI-3?page=2', '#/c/dev/aiops/library/known/KI-3?page=2'],
+      ['#/cases/mycroft/fixes/F-3', '#/aiops/library/fixes/F-3'],
+    ]
+    for (const [old, now] of addresses) {
+      const r = parseHash(old)
+      expect(withParams(r, {}), old).toBe(now)
+      expect(parseHash(now), old).toMatchObject({ view: 'aiops', cluster: r.cluster, path: r.path })
+      expect(aiopsItemOf(r), old).toEqual(aiopsItemOf(parseHash(now)))
+    }
+    expect(aiopsItemOf(parseHash('#/aiops/mycroft/known/KI-3'))).toEqual({ kind: 'known', id: 'KI-3' })
+  })
+
   it('builds its links in the cluster open now, and keeps parameters', () => {
     setRouteForTests('#/')
     expect(aiopsHref()).toBe('#/aiops/inbox')
     expect(aiopsHref('reports', ['12'], { open: 'true' })).toBe('#/aiops/reports/12?open=true')
     setRouteForTests('#/c/dev/pods')
     expect(aiopsHref('known')).toBe('#/c/dev/aiops/known')
-    expect(withParams(parseHash('#/aiops/mycroft/known?open=true'), { q: 'pay' })).toBe('#/aiops/mycroft/known?open=true&q=pay')
+    expect(withParams(parseHash('#/aiops/library/known?open=true'), { q: 'pay' })).toBe('#/aiops/library/known?open=true&q=pay')
     setRouteForTests('#/')
   })
 })

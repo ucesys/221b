@@ -134,7 +134,7 @@ var BuiltinRules = []KindRules{{KindAudit, "Nightly audit", AuditChecks}, {KindA
 
 // Rules is the list of validation rules (check ids) as it stands
 // (ADR-138): the built-in catalogues, with what a SuperAdmin added,
-// changed, retired or replaced in AIOps › Mycroft › Validation rules
+// changed, retired or replaced in AIOps › Jobs › Validation rules
 // (package casework keeps them). A kind's agent is told the rules it is
 // offered; a finding is valid with any rule of its kind, retired or
 // replaced ones too, so the cases and exceptions keyed by them still

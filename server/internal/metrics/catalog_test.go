@@ -141,6 +141,11 @@ func TestEveryCataloguedQueryIsScopedAndReadsRawSeries(t *testing.T) {
 		if len(charts) == 0 {
 			t.Fatalf("%+v: no charts", tg)
 		}
+		over, err := Overview(tg, w)
+		if err != nil || len(over) == 0 {
+			t.Fatalf("%+v: no overview: %v", tg, err)
+		}
+		charts = append(charts, over...)
 		for _, c := range charts {
 			if len(MetricsOf(c)) == 0 {
 				t.Errorf("%s %s reads no metric", tg.Kind, c.Key)
@@ -227,6 +232,37 @@ func TestAWorkloadsPodsByTheirNames(t *testing.T) {
 
 // What cannot be charted is refused before any query is written: a name
 // that could break out of its quotes, a node with no address.
+// TestTheOverviewIsMemoryThenVCPU: what the Timeline of a window with no
+// metric finding draws (MX-44): the catalogue's own charts, a node's memory
+// as what is left of it, a claim's space.
+func TestTheOverviewIsMemoryThenVCPU(t *testing.T) {
+	w := WindowOf(drawingEnd, time.Hour, 30*time.Second)
+	for _, c := range []struct {
+		target Target
+		want   string
+	}{
+		{Target{Kind: ChartPod, Namespace: "web", Name: "shop-0"}, "memory cpu"},
+		{Target{Kind: ChartWorkload, WorkloadKind: "deployments", Namespace: "web", Name: "shop"}, "memory cpu"},
+		{Target{Kind: ChartNode, Name: "node-1", Address: "192.0.2.10"}, "memory-available cpu"},
+		{Target{Kind: ChartClaim, Namespace: "web", Name: "data-db-0"}, "space"},
+	} {
+		charts, err := Overview(c.target, w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var keys []string
+		for _, ch := range charts {
+			keys = append(keys, ch.Key)
+		}
+		if got := strings.Join(keys, " "); got != c.want {
+			t.Errorf("%s: %s, want %s", c.target.Kind, got, c.want)
+		}
+	}
+	if _, err := Overview(Target{Kind: ChartPod, Namespace: "web", Name: "no\"such"}, w); err == nil {
+		t.Error("an overview of a name no object has")
+	}
+}
+
 func TestTheCatalogueRefusesWhatItCannotChart(t *testing.T) {
 	w := WindowOf(drawingEnd, time.Hour, 30*time.Second)
 	for _, tg := range []Target{

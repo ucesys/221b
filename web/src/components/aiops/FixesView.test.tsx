@@ -55,7 +55,7 @@ const LIST: api.Fix[] = [
 const ids = () => screen.getAllByTestId('fix-row').map((r) => r.getAttribute('data-id'))
 const head = (col: string) => document.querySelector(`[data-testid="fixes-table"] button[data-col="${col}"]`)!
 
-describe('AIOps › Mycroft › Fixes (wave 6g)', () => {
+describe('AIOps › Library › Fixes (wave 6g)', () => {
   beforeAll(() => {
     Element.prototype.scrollIntoView = () => {}
     // jsdom has no scrollTo on elements; the drawer scrolls its body to the top.
@@ -91,7 +91,7 @@ describe('AIOps › Mycroft › Fixes (wave 6g)', () => {
     expect(ids()).toEqual(['F-4'])
     const c = screen.getByTestId('fix-contradicts')
     expect(c.textContent).toBe('contradicts F-1')
-    expect(c.querySelector('a')!.getAttribute('href')).toBe('#/aiops/mycroft/fixes/F-1')
+    expect(c.querySelector('a')!.getAttribute('href')).toBe('#/aiops/library/fixes/F-1')
     // Inactive: a duplicate names what it duplicates.
     fireEvent.click(screen.getByTestId('fixes-show-inactive'))
     expect(ids().sort()).toEqual(['F-5', 'F-6'])
@@ -151,7 +151,7 @@ describe('AIOps › Mycroft › Fixes (wave 6g)', () => {
     const pages = await screen.findAllByTestId('fix-page')
     expect(pages).toHaveLength(1)
     expect(pages[0]!.textContent).toContain('Label new namespaces · Runbook')
-    expect(pages[0]!.querySelector('a')!.getAttribute('href')).toBe('#/aiops/mycroft/wiki/pages/runbook/namespace-labels.md')
+    expect(pages[0]!.querySelector('a')!.getAttribute('href')).toBe('#/aiops/library/wiki/pages/runbook/namespace-labels.md')
   })
 
   it('says no page draws on a fix yet, and shows nothing when the wiki cannot be read (KN-34)', async () => {
@@ -219,7 +219,7 @@ describe('AIOps › Mycroft › Fixes (wave 6g)', () => {
     fireEvent.click(screen.getByTestId('confirm-ok'))
     await waitFor(() => expect(api.deleteFix).toHaveBeenCalledWith('F-3'))
     expect(confirm).not.toHaveBeenCalled()
-    await waitFor(() => expect(window.location.hash).toBe('#/aiops/mycroft/fixes'))
+    await waitFor(() => expect(window.location.hash).toBe('#/aiops/library/fixes'))
   })
 
   it('offers no changes to someone who only reads', async () => {
@@ -236,8 +236,8 @@ describe('AIOps › Mycroft › Fixes (wave 6g)', () => {
   })
 
   it('is Mycroft’s Fixes sub-tab, with the active count', async () => {
-    const access: CasesAccess = { show: true, approver: true, operator: true, reporter: false, console: true, superAdmin: true, tabs: ['inbox', 'jobs', 'mycroft'] }
-    render(<MycroftTab route={parseHash('#/aiops/mycroft/fixes/F-3')} access={access} />)
+    const access: CasesAccess = { show: true, approver: true, operator: true, reporter: false, console: true, superAdmin: true, tabs: ['inbox', 'jobs', 'library'] }
+    render(<MycroftTab route={parseHash('#/aiops/library/fixes/F-3')} access={access} />)
     expect(await screen.findByTestId('mycroft-fixes')).toBeTruthy()
     expect(screen.getByTestId('mycroft-sub-fixes').getAttribute('aria-pressed')).toBe('true')
     await waitFor(() => expect(screen.getByTestId('mycroft-sub-fixes').textContent).toBe('Fixes3'))

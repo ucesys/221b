@@ -142,7 +142,7 @@ const PAGE: api.RulesPage = {
 
 const ids = () => screen.getAllByTestId('rule-row').map((r) => r.getAttribute('data-id'))
 
-describe('AIOps › Mycroft › Validation rules (ADR-138)', () => {
+describe('AIOps › Jobs › Validation rules (ADR-138)', () => {
   beforeAll(() => {
     Element.prototype.scrollIntoView = () => {}
     Element.prototype.scrollTo = () => {}
@@ -413,7 +413,7 @@ describe('AIOps › Mycroft › Validation rules (ADR-138)', () => {
       within(d)
         .getAllByTestId('rule-exception')
         .map((a) => a.getAttribute('href')),
-    ).toEqual(['#/aiops/mycroft/exceptions/EX-3'])
+    ).toEqual(['#/aiops/library/exceptions/EX-3'])
     expect(
       within(d)
         .getAllByTestId('rule-run')
@@ -437,7 +437,7 @@ describe('AIOps › Mycroft › Validation rules (ADR-138)', () => {
   })
 
   it('is a sub-tab of Jobs at #/aiops/jobs/rules, where the old Mycroft address leads (CF-89)', async () => {
-    for (const hash of ['#/aiops/jobs/rules/pod.crashloop', '#/aiops/mycroft/rules/pod.crashloop']) {
+    for (const hash of ['#/aiops/jobs/rules/pod.crashloop', '#/aiops/library/rules/pod.crashloop']) {
       render(<JobsArea route={parseHash(hash)} />)
       expect(screen.getByTestId('jobs-sub-rules').getAttribute('aria-pressed')).toBe('true')
       expect(screen.getByTestId('jobs-sub-rules').textContent).toBe('Validation rules')

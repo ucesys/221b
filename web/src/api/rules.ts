@@ -1,4 +1,4 @@
-// The validation rules (Phase 12, ADR-138), listed in AIOps › Mycroft ›
+// The validation rules (Phase 12, ADR-138), listed in AIOps › Library ›
 // Validation rules: the check ids the agents name their findings by. The
 // built-in ones ship in code; a SuperAdmin adds rules, changes their
 // meaning, case type and jobs, retires them (the agents are no longer

@@ -487,7 +487,7 @@ type Question struct {
 	Context string
 	// Exceptions says ask_knowledge may give the accepted exceptions the
 	// question matches (KN-32): the asker sees the cases, who read the
-	// exceptions in Mycroft › Exceptions, or a job whose answers stay
+	// exceptions in Library › Exceptions, or a job whose answers stay
 	// with them. Never for a reporter's question (the report triage);
 	// false gives none.
 	Exceptions bool

@@ -546,7 +546,7 @@ Wiggins and the Anomaly triage job, and a person's actions on an anomaly (MX-41,
 - **Past outcomes are the same check's on the same object or a pod of the same workload**, answered, the five newest, each with Wiggins' verdict, its mode and what people did.
 - **A person's Diagnose** is `jobs.Service.Diagnose`: an event a person asked for (`Event.Asked`) passes the job's least severity and is no repeat of an earlier run, so a second click after the first run ended runs again; one under way on the same anomaly is refused. It is refused too, with why, when no Alert diagnosis job that covers the cluster is on, or its day's budget is spent. The anomaly's row then says *diagnosis started*, as it did.
 - **The second opinion is built** (`ai.Service.AgentOn`, `RunEnv.CompleteOn`): Wiggins with its own instructions, caps and spend on another provider's model, for one call, cost nothing deep in the AI plumbing. It is a job setting, asked in Pilot only; the choices are the providers that can answer now and the models each offers its agents; its spend is the run's, its verdict and error are kept beside Wiggins', and the job's page says how often the two agreed.
-- **The anomaly's drawer opens from *Act…* in the Case column**, at `#/observability/anomalies/anomaly/<id>`: a row still opens the Timeline on its anomaly (decision 30). The drawer follows the early warning's: what it says, where it stands, the triage, and the actions in its footer.
+- **The anomaly's drawer opens from *Act…* in the Case column** (changed on December 17: the row opens it, MX-45), at `#/observability/anomalies/anomaly/<id>`: a row still opens the Timeline on its anomaly (decision 30). The drawer follows the early warning's: what it says, where it stands, the triage, and the actions in its footer.
 - **The job's page hides *Lowest priority***: the job makes no findings.
 - **The triage's cost is money, `numeric(14,6)`**, as the data model's rule says, and the provider is kept by name, as a run keeps it.
 - **The stand-in model triages**: dismiss when the past outcomes say a person dismissed it, or a rollout is in the window; case for a metric of errors or failures; watch otherwise; an anomaly named *unreadable* gets an answer with no block, twice.
@@ -567,6 +567,48 @@ The level shift, not coming back and the seasonal departure (MX-12), on the owne
 - **Beyond the store's reach nothing is read.** Where part R's reach is known and later than three seasons and the window back, the look reads nothing for that object, and the test says "fewer than 3 earlier days to compare with: the store reaches back …, and they need …" (`stats.Input.Reach`). A fine answer is not listed anywhere, so the reason is in the test's answer and the logs, not on a page. A weekly season needs three weeks, beyond Thanos's 14 days of raw data.
 - **The departure's last 15 minutes end at its last point**, not at the look: a look comes a little after the step its points end on, so the last 15 minutes before it held 10 minutes of points and the departure was never held. Found by the lane's test.
 - **A backtest of a departure reads three weeks more before its window**, the longest season's three, so that it is replayed as the lanes now judge it; before, it could never fire either.
+
+**After M3 (December 17, 2026)**
+
+The owner's to-do list of December 16 and 17, built on `99f49026` in three parts: the limits of the profiles and the page to review them (MX-43), the Alerts table, *As of*, the Library tab and the Timeline's chart (MX-44), and an anomaly's drawer with its usual range and the early warnings beside it (MX-45). Left for the owner: a usual range for each hour of the day, the second opinion, and how long Prometheus keeps its data.
+
+*The profiles (MX-43)*
+
+- **The parts go by when they were last asked, not last renewed** (`series_profile_parts`). By renewal, a part that always fails, or that has nothing in it, would go first every night and use the budget.
+- **A part cut by the budget goes first the next night, with a whole budget; cut again there, it waits its turn.** Otherwise a few parts too large for any budget would stop all the others.
+- **Passes missed are counted on the profile** (`passed_over_count`). The rule before, *older than the third last pass*, cannot tell a part that was not reached from one that was asked and found nothing.
+- **Profiles whose part gave no answer hold their places under the cap**, so that a cluster never keeps more than the option says.
+- **A cap lowered takes effect over three passes**: what is past it counts as passed over, and goes by the same rule as a gone object.
+- **The signatures' metrics take turns too**, a place to each signature, so that one that matches thousands of series does not take all that is left.
+- **A pass names at most five parts it could not read and counts the rest**: with a store away, the reason would otherwise be thousands of lines.
+- **A steady look ends with its interval, as before, and one that reached it counts as long.** A longer deadline would let looks pile up; the tests' windows follow the 5 minutes, so it is no option.
+- **The two limits are one set and Triages a day stays its own**: the page saves both sets with one Save bar, and shows what one saved if the other is refused.
+- **What changed is kept on the profile's row** (the kind before, when it changed, when it was made), not as a history: the page compares with the pass before and no further.
+- **The page's lists hold the first 100 rows with the count of all**; the CSV has every profile. It is built in the browser as the other exports are, so it has the same guard against formulas.
+
+*Alerts, As of, Library and the Timeline (MX-44)*
+
+- **A resolved alert is named by what was wrong**, not by its object's state now (*OOMKilled*, not *Running*): the State column already says it is resolved.
+- **The type of a claim reads *Volume claim***, in the table, the events' *Kind* and *Object type*: *Claim* alone says little in a column of its own.
+- **The events' export has two new columns, *State* and *Object type***: the table's export and the events' would otherwise disagree.
+- **The old addresses are mapped in the router, and the address bar is corrected in place**, as CF-104 did for `#/cases/…`: a link in a case, a message or a wiki page is never rewritten, so the mapping has no end date.
+- **The API path `/api/v1/aiops/mycroft/search`, the component files and the test ids keep *mycroft***: nobody reads them, and the path is an API others may call. The source *Added in Mycroft* keeps its stored name.
+- **Validation rules texts say *Jobs › Validation rules***: they still sent people to Mycroft, where the rules have not been since CF-89.
+- **The state without a finding is a drawing of its own** (`TimelineNoFinding`), as `AlertsClusterOwn` is: `Timeline` stays the record of the window with a finding.
+- **A node's chart is its available memory against its total**, from the two series its drawer's Memory chart subtracts: it is what the owner asked to see, and it asks the store for nothing new.
+- **The line says *No metric finding began in this window* when the window lists a trend, an anomaly or an early warning whose series moved before it**: *No metric finding* would contradict the table below.
+- **A whole cluster's timeline has no chart, says so, and offers the objects its lines are about** in the Object filter: a cluster's memory would be a new shape and answers no question about one alert.
+- **An empty second chart is shown with its own words** (*No series matched…*) when the first has data, as in the drawers.
+- ***Add to case* keeps every chart that is drawn with data**: the case shows what the person saw.
+- **The Timeline's window and *Add to case* dialogs close like *As of***: the same dialog shape with another behaviour would be the next report.
+
+*An anomaly's row and drawer (MX-45)*
+
+- **An anomaly's and a trend's row opens its drawer** (MX-45, the owner, December 17, 2026), which changes decision 30 of M3; the Timeline is a link in both. *Act…* went, since the row opens the same drawer.
+- **The table's rows are 76 px, with two short lines in State**: the table gives every row one height (its windowing counts on it), so the cell's words had to be bounded, not the row stretched.
+- **A counter's usual range is its hourly increase**, 0 to the most in any hour of its profile: the profile's percentiles of a counter are of its running total.
+- **The chart is an endpoint apart from the anomaly's**, so that the drawer opens when the store does not answer.
+- **"Beside" is `related`, the rule of the second sign** (decision 18), from 30 minutes before the onset; in the packet the early warnings are cut last of the dated lines.
 
 ### Points the owner may want to look at
 

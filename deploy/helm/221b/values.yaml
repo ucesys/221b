@@ -849,7 +849,7 @@ knowledge:
   # console reach them on egressPorts. Empty adds no rule: with
   # sherlock.egress on (the default) the console reaches any address on 443
   # already; list them when it is off, or for a store on another port.
-  # The web sites people add in Cases › Mycroft › Wiki › Add are read from
+  # The web sites people add in Administration › AI › Knowledge are read from
   # the console too (Phase 12, wave 5): list theirs here as well, with 80
   # in egressPorts for an http site.
   egressCIDRs: []

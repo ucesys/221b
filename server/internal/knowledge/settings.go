@@ -88,7 +88,7 @@ type Source struct {
 	Pages int `json:"pages,omitempty"`
 	// Excluded are the items of a web site, Confluence space, repository
 	// or bucket that are never read (0.12.1, KN-45, exclude.go): set from
-	// AIOps › Mycroft › Sources, kept when the source is edited.
+	// AIOps › Library › Sources, kept when the source is edited.
 	Excluded []Exclusion `json:"excluded,omitempty"`
 	// MigratedFrom are the web pages of Added in Mycroft this web site was
 	// made from at the upgrade (KN-46): their excerpts stay until its first
@@ -235,7 +235,7 @@ func (s Settings) withDefaults() Settings {
 	if !slices.ContainsFunc(s.Sources, func(x Source) bool { return x.Kind == SourceUpload }) {
 		s.Sources = append(s.Sources, Source{ID: "documents", Name: "Uploaded documents", Kind: SourceUpload})
 	}
-	// --- Mycroft tab (Phase 12, wave 5) ---
+	// --- Library tab (Mycroft’s until 0.15.0; Phase 12, wave 5) ---
 	// What people add in Administration › AI › Knowledge's Added in Mycroft card (MY-04, MY-11).
 	if !slices.ContainsFunc(s.Sources, func(x Source) bool { return x.ID == AddedSourceID }) {
 		s.Sources = append(s.Sources, Source{ID: AddedSourceID, Name: "Added in Mycroft", Kind: SourceUpload})
@@ -615,7 +615,7 @@ func (s *Service) SaveSourceWith(ctx context.Context, c Caller, x Source, ch Cre
 				return err
 			}
 			x.Trust, x.Product, x.ProductVersion, x.FollowsClusters = in.Trust, in.Product, in.ProductVersion, in.FollowsClusters
-			// Exclusions are made in AIOps › Mycroft › Sources only.
+			// Exclusions are made in AIOps › Library › Sources only.
 			x.Excluded, x.MigratedFrom = nil, nil
 			set.Sources = append(set.Sources, x)
 		} else {

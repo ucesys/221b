@@ -1,9 +1,10 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import type { AlertEntry, AlertRow } from '../api/types'
 import { isUnasked, useAlertsAsOf, type AnsweredAlert, type ClusterAlerts, type OwnAlertsState } from '../api/alertsAcross'
 import { EventType } from '../columns/cells'
-import { agoText, alertReason, contextOf, countText, isActive, kindLabel, metaText, minutesOf, openLabel, searchText, sevLabel, type AlertKind } from '../lib/alerts'
-import { fileStamp, fmtClock, fmtMinutes, fmtTs } from '../lib/format'
+import { agoText, alertSays, contextOf, countText, isActive, kindLabel, metaText, minutesOf, openLabel, searchText, sevLabel, type AlertKind } from '../lib/alerts'
+import { momentText } from '../lib/asOf'
+import { fileStamp, fmtClock, fmtDay, fmtMinutes, fmtTs } from '../lib/format'
 import { noneText } from '../lib/loading'
 import { clusterHref, currentRoute, navigate, timelineHref, withParams, type Route, type Tab } from '../lib/router'
 import { peekParam, type Peek } from '../lib/peek'
@@ -12,12 +13,14 @@ import { caseHref } from '../api/casework'
 import { csvText, type ColumnDef, type ExportFormat, type Term } from '../lib/table'
 import { useTable } from '../lib/useTable'
 import { download, xlsxBytes, type Cell } from '../lib/xlsx'
+import { ColumnsMenu } from './ColumnsMenu'
 import { DataTable } from './DataTable'
 import { Drawer } from './Drawer'
 import { ExportMenu } from './ExportMenu'
-import { ClockIcon, SearchIcon } from './Icons'
+import { SearchIcon } from './Icons'
+import { AsOfControl } from './observability/AsOfControl'
 import { AskSherlock } from './Sherlock'
-import { AlertAckTag, AlertReports } from './aiops/AlertReports'
+import { AlertAck, AlertReports } from './aiops/AlertReports'
 import { troubleshootQuestion } from '../lib/sherlock'
 
 /** The kind filter: Kubernetes' kinds, and the cluster's own alerts (MX-27). */
@@ -48,7 +51,7 @@ const SORT_LABEL: Record<SortCol, string> = {
   src: 'reporter',
 }
 
-const EVENT_HEAD = ['Cluster', 'Section', 'Severity', 'Kind', 'Object', 'Where', 'Type', 'Reason', 'Message', 'Count', 'First seen', 'Last seen', 'Reported by']
+const EVENT_HEAD = ['Cluster', 'Section', 'Severity', 'State', 'Kind', 'Object', 'Object type', 'Where', 'Type', 'Reason', 'Message', 'Count', 'First seen', 'Last seen', 'Reported by']
 
 function sortEvents(events: AlertEntry[], s: Sort, now: number): AlertEntry[] {
   if (s.col === 'i') return s.dir === 'asc' ? events : [...events].reverse()
@@ -85,15 +88,20 @@ function sectionName(r: AlertRow): string {
   return r.role === 'control-plane' ? 'Control-plane nodes' : 'Worker nodes'
 }
 
-function eventCells(r: AlertRow, cluster: string): Cell[][] {
-  const sev = sevLabel(r).label + (r.ack ? ' (acknowledged)' : '')
-  const where = r.kind === 'node' ? metaText(r) : (r.namespace ?? '')
-  return r.events.map((e) => [cluster, sectionName(r), sev, kindLabel(r), r.name, where, e.type ?? '', e.reason, e.message, e.count, e.first ? fmtTs(e.first) : '', e.last ? fmtTs(e.last) : '', e.reportedBy ?? ''])
+function eventCells(it: AlertItem): Cell[][] {
+  const { r, own } = it
+  const sev = (own ? (r.severity === 'error' ? 'Error' : 'Warning') : sevLabel(r).label) + (r.ack ? ' (acknowledged)' : '')
+  const type = objectOf(it).kind
+  // The cluster's own are no node of the cluster, though their row stands in for one.
+  const section = own ? 'Cluster’s own' : sectionName(r)
+  const kind = own ? type : kindLabel(r)
+  const where = own || r.kind !== 'node' ? (r.namespace ?? '') : metaText(r)
+  return r.events.map((e) => [it.clusterName, section, sev, stateOf(it), kind, r.name, type, where, e.type ?? '', e.reason, e.message, e.count, e.first ? fmtTs(e.first) : '', e.last ? fmtTs(e.last) : '', e.reportedBy ?? ''])
 }
 
 /** Every event of the alerts, each with its cluster's name, in a file named after one cluster or after all. */
 function exportEvents(items: AlertItem[], format: ExportFormat, cluster: string | undefined, what: string, onToast: (m: string) => void) {
-  const cells = items.flatMap((it) => eventCells(it.r, it.clusterName))
+  const cells = items.flatMap((it) => eventCells(it))
   const base = `${(cluster || 'clusters').replace(/[^A-Za-z0-9._-]+/g, '-')}-${what}-${fileStamp()}`
   if (format === 'xlsx') download(xlsxBytes('Alerts', EVENT_HEAD, cells), base + '.xlsx')
   else if (format === 'csv') download(csvText(EVENT_HEAD, cells), base + '.csv', 'text/csv')
@@ -121,6 +129,7 @@ function AlertCard({
   clusters,
   troubleshoot,
   volumeHref,
+  hour,
   past,
 }: {
   r: AlertRow
@@ -134,6 +143,8 @@ function AlertCard({
   troubleshoot: ReactNode
   /** The claim's drawer on its cluster's Storage tab (ST-21). */
   volumeHref?: string
+  /** The hour it began in, on the Timeline of its object (MX-44). */
+  hour: string
   /** The alert as the history of alerts kept it, As of a past moment: nothing is done to it from here. */
   past?: boolean
 }) {
@@ -150,7 +161,11 @@ function AlertCard({
   // An acknowledged alert is yellow (asked at the Phase 4 review); its
   // object's state keeps its own colour, so Ready and Unknown still differ.
   const sev = r.ack ? { ...sevLabel(r), tone: 'warn' } : sevLabel(r)
-  const ctx = contextOf(r, now)
+  const says = alertSays(r)
+  // What its object's state says is of now: an alert of a past moment has its own words alone.
+  const ctx = past ? { text: '', mono: false } : contextOf(r, now)
+  // Its whole message, where the paragraph of its object's state has it not (a claim's, a resolved alert's).
+  const message = says.whole && !ctx.text.toLowerCase().includes(says.whole.replace(/[.\s]+$/, '').toLowerCase()) ? says.whole : ''
   const events = sortEvents(r.events, sort, now)
   const th = (col: SortCol, label: string, right = false) => {
     const act = sort.col === col
@@ -187,7 +202,6 @@ function AlertCard({
           {r.name}
         </span>
         <span style={{ fontSize: 12, color: 'var(--fg3)' }}>{metaText(r)}</span>
-        {r.ack && <AlertAckTag ack={r.ack} />}
         <span style={{ flex: '1 1 auto' }} />
         {r.status && (
           <span className="rk-pill" data-tone={r.statusTone}>
@@ -212,6 +226,9 @@ function AlertCard({
         <button className="rk-btn" onClick={onOpen} data-testid="alert-open">
           {openLabel(r)}
         </button>
+        <a className="rk-btn" href={hour} title="What happened to it around when the alert began, with its chart" data-testid="alert-timeline">
+          Open this hour on the Timeline
+        </a>
         {volumeHref && (
           // ST-21: the claim's drawer on the Storage tab, its row selected.
           <a className="rk-btn" href={volumeHref} data-testid="alert-open-volume">
@@ -220,6 +237,17 @@ function AlertCard({
         )}
         <ExportMenu onExport={onExport} disabled={!r.events.length} what="these events" />
       </div>
+      {r.ack && (
+        <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--line)' }}>
+          <AlertAck ack={r.ack} />
+        </div>
+      )}
+      {(message || past) && (
+        <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--line)' }} data-testid="alert-message">
+          <p style={{ margin: 0, fontWeight: 600, overflowWrap: 'anywhere' }}>{says.head}</p>
+          {message && <p style={{ margin: '4px 0 0', color: 'var(--fg2)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{message}</p>}
+        </div>
+      )}
       {ctx.text && (
         <p
           className={ctx.mono ? 'rk-mono' : undefined}
@@ -246,8 +274,8 @@ function AlertCard({
                 <span role="cell">
                   <EventType type={e.type} />
                 </span>
-                <span role="cell">
-                  <span className="rk-t" data-tone={e.tone} style={{ fontWeight: 600 }} title={e.reason}>
+                <span className="rk-wrap" role="cell" style={{ overflowWrap: 'anywhere' }}>
+                  <span className="rk-t" data-tone={e.tone} style={{ fontWeight: 600 }}>
                     {e.reason}
                   </span>
                 </span>
@@ -421,7 +449,7 @@ export function rowOfOwn(e: AnsweredAlert): AlertRow {
 
 /** An own alert's object as the table names it. */
 function ownObject(e: AnsweredAlert): { name: string; kind: string } {
-  const kind = e.objectKind === 'PersistentVolumeClaim' ? 'Claim' : e.objectKind || 'Cluster'
+  const kind = e.objectKind === 'PersistentVolumeClaim' ? 'Volume claim' : e.objectKind || 'Cluster'
   if (kind === 'Cluster') return { name: 'the whole cluster', kind }
   return { name: e.namespace && kind !== 'Namespace' ? `${e.namespace} / ${e.name}` : e.name, kind }
 }
@@ -484,10 +512,25 @@ function endedText(it: AlertItem): string {
   return isActive(it.r) ? 'still active' : 'resolved'
 }
 
-/** What an alert said, as the table says it. */
-function saidOf(it: AlertItem): string {
-  if (it.own) return (it.own.reason ?? '') + (it.own.message ? `: ${it.own.message}` : '')
-  return alertReason(it.r)
+/** What an alert says, as the table says it: its reason, then its message. */
+function saysOf(it: AlertItem): { head: string; text: string } {
+  if (it.own) return { head: it.own.reason ?? it.own.own?.rule ?? '', text: it.own.message ?? '' }
+  return alertSays(it.r)
+}
+
+/** An alert's state in one word (MX-44): who acknowledged it, when and why are in its drawer. */
+export function stateOf(it: AlertItem): 'Active' | 'Acknowledged' | 'Resolved' {
+  if (!activeThen(it)) return 'Resolved'
+  return it.r.ack ? 'Acknowledged' : 'Active'
+}
+
+/** The states in the order of who needs someone first. */
+const STATE_RANK = { Active: 0, Acknowledged: 1, Resolved: 2 }
+
+/** The object of a Kubernetes alert as the Timeline names it. */
+function timelineObject(r: AlertRow): { kind: string; namespace?: string; name: string } {
+  if (r.kind === 'node') return { kind: 'Node', name: r.name }
+  return { kind: r.kind === 'pod' ? 'Pod' : 'PersistentVolumeClaim', namespace: r.namespace, name: r.name }
 }
 
 /** The object as the table names it, of either kind of alert. */
@@ -525,7 +568,7 @@ export function beganOf(r: AlertRow): string | undefined {
 
 /** The object as the table names it: "namespace / name" and its kind. */
 function objectText(r: AlertRow): { name: string; kind: string } {
-  return { name: r.namespace ? `${r.namespace} / ${r.name}` : r.name, kind: r.kind === 'pod' ? 'Pod' : r.kind === 'pvc' ? 'Claim' : 'Node' }
+  return { name: r.namespace ? `${r.namespace} / ${r.name}` : r.name, kind: r.kind === 'pod' ? 'Pod' : r.kind === 'pvc' ? 'Volume claim' : 'Node' }
 }
 
 /** Where the object's own drawer is, in its cluster's Kubernetes area. */
@@ -535,18 +578,35 @@ function objectPeek(r: AlertRow): { tab: Tab; peek: Peek } {
   return { tab: 'storage', peek: { kind: 'claim', namespace: r.namespace ?? '', name: r.name } }
 }
 
+/** One line of a cell, cut where its column ends, whole in its hover. */
+const ONE_LINE: CSSProperties = { display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
+
+/** A moment in a narrow column: its day, then its time under it. */
+function Moment({ at }: { at: string | undefined }) {
+  if (!at) return <>—</>
+  return (
+    <span title={fmtTs(at, { seconds: true })}>
+      <span style={{ display: 'block' }}>{fmtDay(at)}</span> <span style={{ display: 'block', fontSize: 12, color: 'var(--fg3)' }}>{fmtClock(at)}</span>
+    </span>
+  )
+}
+
+/** A row's height: two lines, as What it says and the moments take. */
+const ROW_HEIGHT = 52
+
 /**
- * The columns of the drawn table: Alert, What it said, Object, Cluster, Began, Ended, Lasted, Case.
- * Each row is a grid of its own, so no width is sized by its content (auto),
- * which would differ from row to row: a time is 170px wide.
+ * The columns of the drawn table: Alert, What it says, Object, Object type,
+ * Cluster, State, Began, Ended, Lasted, Case. Each row is a grid of its
+ * own, so no width is sized by its content (auto), which would differ from
+ * row to row; together they fit a window 1280px wide (MX-44).
  */
 export const ALERT_COLUMNS: ColumnDef<AlertItem>[] = [
   {
     id: 'alert',
     label: 'Alert',
-    width: '130px',
-    min: 130,
-    sortValue: (it) => (isActive(it.r) ? 0 : 2) + (it.r.ack ? 1 : 0) + ':' + alertTag(it.r, it.own).label,
+    width: '126px',
+    min: 126,
+    sortValue: (it) => STATE_RANK[stateOf(it)] + ':' + alertTag(it.r, it.own).label,
     cell: (it) => {
       const t = alertTag(it.r, it.own)
       return (
@@ -555,75 +615,100 @@ export const ALERT_COLUMNS: ColumnDef<AlertItem>[] = [
         </span>
       )
     },
-    export: (it) => [{ head: 'Alert', cell: alertTag(it.r, it.own).label + (it.r.ack ? ' (acknowledged)' : '') }],
+    export: (it) => [{ head: 'Alert', cell: alertTag(it.r, it.own).label }],
   },
   {
     id: 'said',
-    label: 'What it said',
-    width: 'minmax(240px, 3fr)',
-    min: 240,
-    sortValue: (it) => saidOf(it),
-    cell: (it) => (
-      <span className="rk-wrap" style={{ color: 'var(--fg)' }} data-testid="alert-said">
-        {it.own ? (
-          <>
-            <span className="rk-mono">{it.own.reason}</span>
-            {it.own.message ? `: ${it.own.message}` : ''}
-          </>
-        ) : (
-          alertReason(it.r)
-        )}
-        {it.r.ack && (
-          <span style={{ display: 'block', marginTop: 3 }}>
-            <AlertAckTag ack={it.r.ack} />
-          </span>
-        )}
-      </span>
-    ),
-    export: (it) => [{ head: 'What it said', cell: saidOf(it) }],
-  },
-  {
-    id: 'object',
-    label: 'Object',
-    width: 'minmax(200px, 2fr)',
-    min: 200,
-    sortValue: (it) => objectOf(it).name,
+    label: 'What it says',
+    width: 'minmax(220px, 3fr)',
+    min: 220,
+    sortValue: (it) => `${saysOf(it).head}: ${saysOf(it).text}`,
+    // Two lines, as Anomalies has: what, then why. The whole message is in the drawer.
     cell: (it) => {
-      const o = objectOf(it)
+      const s = saysOf(it)
       return (
-        <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-          <span className="rk-mono" style={{ overflowWrap: 'anywhere' }} data-testid="alert-object">
-            {o.name}
-          </span>
-          <span style={{ fontSize: 12, color: 'var(--fg3)' }}>{o.kind}</span>
+        <span style={{ display: 'block', minWidth: 0 }} data-testid="alert-said">
+          <b style={{ ...ONE_LINE, fontWeight: 600 }} title={s.head} data-testid="alert-says-head">
+            {s.head}
+          </b>
+          {s.text && (
+            <span style={{ ...ONE_LINE, fontSize: 12, color: 'var(--fg3)' }} title={s.text} data-testid="alert-says-text">
+              {s.text}
+            </span>
+          )}
         </span>
       )
     },
     export: (it) => [
-      { head: 'Object', cell: objectOf(it).name },
-      { head: 'Kind', cell: objectOf(it).kind },
+      { head: 'What it says', cell: saysOf(it).head },
+      { head: 'Message', cell: it.own ? saysOf(it).text : alertSays(it.r).whole || saysOf(it).text },
     ],
+  },
+  {
+    id: 'object',
+    label: 'Object',
+    width: 'minmax(170px, 2fr)',
+    min: 170,
+    sortValue: (it) => objectOf(it).name,
+    cell: (it) => (
+      <span
+        className="rk-mono"
+        style={{ display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2, overflow: 'hidden', whiteSpace: 'normal', overflowWrap: 'anywhere', fontSize: 12 }}
+        title={objectOf(it).name}
+        data-testid="alert-object"
+      >
+        {objectOf(it).name}
+      </span>
+    ),
+    export: (it) => [{ head: 'Object', cell: objectOf(it).name }],
+  },
+  {
+    id: 'type',
+    label: 'Object type',
+    width: '108px',
+    min: 108,
+    sortValue: (it) => objectOf(it).kind,
+    cell: (it) => (
+      <span title={objectOf(it).kind} data-testid="alert-object-type">
+        {objectOf(it).kind}
+      </span>
+    ),
+    export: (it) => [{ head: 'Object type', cell: objectOf(it).kind }],
   },
   {
     id: 'cluster',
     label: 'Cluster',
-    width: 'minmax(110px, 1fr)',
-    min: 110,
+    width: 'minmax(100px, 1fr)',
+    min: 100,
     sortValue: (it) => it.clusterName,
-    cell: (it) => <span data-testid="alert-cluster">{it.clusterName}</span>,
+    cell: (it) => (
+      <span title={it.clusterName} data-testid="alert-cluster">
+        {it.clusterName}
+      </span>
+    ),
     export: (it) => [{ head: 'Cluster', cell: it.clusterName }],
+  },
+  {
+    id: 'state',
+    label: 'State',
+    hint: 'Who acknowledged an alert, when and why are in its drawer',
+    width: '112px',
+    min: 112,
+    sortValue: (it) => STATE_RANK[stateOf(it)],
+    cell: (it) => <span data-testid="alert-state">{stateOf(it)}</span>,
+    export: (it) => [{ head: 'State', cell: stateOf(it) }],
   },
   {
     id: 'began',
     label: 'Began',
     hint: 'When the history of alerts saw it begin; before it had, the earliest of its events the cluster still keeps',
-    width: '170px',
-    min: 170,
+    width: '108px',
+    min: 108,
     defaultDir: 'desc',
     sortValue: (it) => beganAt(it) ?? '',
     cell: (it) => (
       <span className="rk-num" data-testid="alert-began">
-        {fmtTs(beganAt(it))}
+        <Moment at={beganAt(it)} />
       </span>
     ),
     export: (it) => [{ head: 'Began', cell: beganAt(it) ?? '' }],
@@ -631,12 +716,12 @@ export const ALERT_COLUMNS: ColumnDef<AlertItem>[] = [
   {
     id: 'ended',
     label: 'Ended',
-    width: '170px',
-    min: 170,
+    width: '108px',
+    min: 108,
     sortValue: (it) => (activeThen(it) ? '0' : '1' + (it.ended ?? '')),
     cell: (it) => (
       <span className={it.ended ? 'rk-num' : undefined} style={{ color: activeThen(it) ? 'var(--fg2)' : 'var(--fg3)' }} data-testid="alert-ended">
-        {endedText(it)}
+        {it.past && it.ended ? <Moment at={it.ended} /> : endedText(it)}
       </span>
     ),
     export: (it) => [{ head: 'Ended', cell: it.past && it.ended ? it.ended : endedText(it) }],
@@ -644,8 +729,8 @@ export const ALERT_COLUMNS: ColumnDef<AlertItem>[] = [
   {
     id: 'lasted',
     label: 'Lasted',
-    width: '80px',
-    min: 80,
+    width: '82px',
+    min: 82,
     defaultDir: 'desc',
     sortValue: (it, now) => lastedOf(it, now) ?? -1,
     cell: (it, now) => {
@@ -713,92 +798,6 @@ interface Props {
   /** The cluster chosen in the filter; '' for all. */
   chosen: string
   onChoose: (cluster: string) => void
-}
-
-/** A moment for a datetime-local field, in the browser's time, to the minute. */
-export function localInput(at: string | number): string {
-  const d = new Date(at)
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
-}
-
-/** A moment as the banner says it: "Tuesday, December 1, 2026 at 2:00pm UTC". */
-export function momentText(at: string): string {
-  const d = new Date(at)
-  if (Number.isNaN(d.getTime())) return at
-  return `${d.toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })} at ${fmtClock(d)}`
-}
-
-/** The As of control (MX-35): now, until someone sets a moment; Now goes back. */
-function AsOfControl({ asOf, now, keptDays, onSet }: { asOf: string; now: number; keptDays?: number; onSet: (asOf: string | undefined) => void }) {
-  const [open, setOpen] = useState(false)
-  const [value, setValue] = useState('')
-  const max = localInput(now)
-  const min = keptDays ? localInput(now - keptDays * 86_400_000) : undefined
-  const show = () => {
-    const t = new Date(value).getTime()
-    if (Number.isNaN(t)) return
-    setOpen(false)
-    // A moment from now on is now.
-    onSet(t >= now ? undefined : new Date(t).toISOString().replace(/\.\d+Z$/, 'Z'))
-  }
-  return (
-    <span style={{ position: 'relative', display: 'inline-flex' }}>
-      <button
-        className="rk-btn"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        data-active={asOf ? 'true' : undefined}
-        style={asOf ? { borderColor: 'var(--info)', color: 'var(--info)' } : undefined}
-        title="Show the alerts that were active at a past moment, from the history of alerts"
-        onClick={() => {
-          setValue(asOf ? localInput(asOf) : max)
-          setOpen(!open)
-        }}
-        data-testid="alert-asof"
-      >
-        <ClockIcon />
-        As of: {asOf ? fmtTs(asOf) : 'now'}
-      </button>
-      {open && (
-        <div
-          role="dialog"
-          aria-label="As of"
-          className="rk-card"
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') setOpen(false)
-            if (e.key === 'Enter') show()
-          }}
-          style={{ position: 'absolute', top: 'calc(100% + 6px)', left: 0, zIndex: 30, padding: 12, display: 'flex', flexDirection: 'column', gap: 10, width: 280, maxWidth: 'calc(100vw - 32px)' }}
-          data-testid="alert-asof-dialog"
-        >
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12.5 }}>
-            The alerts that were active at
-            <span className="rk-field">
-              <input type="datetime-local" value={value} min={min} max={max} step={60} onChange={(e) => setValue(e.target.value)} autoFocus data-testid="alert-asof-input" />
-            </span>
-          </label>
-          {keptDays ? <span style={{ fontSize: 12, color: 'var(--fg3)' }}>Alerts are kept for {keptDays} days.</span> : null}
-          <span style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-            {asOf && (
-              <button
-                className="rk-btn"
-                onClick={() => {
-                  setOpen(false)
-                  onSet(undefined)
-                }}
-              >
-                Now
-              </button>
-            )}
-            <button className="rk-btn" data-primary="true" disabled={!value} onClick={show} data-testid="alert-asof-show">
-              Show
-            </button>
-          </span>
-        </div>
-      )}
-    </span>
-  )
 }
 
 /**
@@ -871,8 +870,6 @@ export function AlertsTab({ route, now, onToast, clusters, alerts, chosen, onCho
     .map((o) => o.state.since)
     .filter((x): x is string => !!x)
     .sort()[0]
-  // The hour on the Timeline: the moment shown, on the cluster chosen or the first.
-  const hourCluster = chosen || clusters[0]?.id
   const table = useTable<AlertItem>({ id: 'observability-alerts', columns: ALERT_COLUMNS, rows: inKind, terms: alertTerms, now, defaultSort: { col: 'alert', dir: 'asc' }, query, onQuery: (v) => set({ q: v || undefined }) })
   const hiddenRecovered = activeOnly ? all.filter((it) => !isActive(it.r)).length : 0
   const hiddenAcked = hideAcked ? all.filter((it) => it.r.ack && (!activeOnly || isActive(it.r))).length : 0
@@ -922,7 +919,7 @@ export function AlertsTab({ route, now, onToast, clusters, alerts, chosen, onCho
           </button>
         </div>
       )}
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px 12px' }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px 12px' }} data-testid="alert-filters">
         <div className="rk-seg" role="group" aria-label="Kind of object">
           {/* The cluster's own only where a cluster's are read: the console reads metrics there. */}
           {KINDS.filter(([k]) => k !== 'own' || ownStates.length > 0 || counts.own > 0).map(([k, label]) => (
@@ -931,10 +928,18 @@ export function AlertsTab({ route, now, onToast, clusters, alerts, chosen, onCho
             </button>
           ))}
         </div>
-        <AsOfControl asOf={asOf} now={now} keptDays={answer?.keptDays} onSet={(t) => set({ asOf: t, open: undefined })} />
+        <AsOfControl
+          asOf={asOf}
+          now={now}
+          keptDays={answer?.keptDays}
+          onSet={(t) => set({ asOf: t, open: undefined })}
+          label="The alerts that were active at"
+          title="Show the alerts that were active at a past moment, from the history of alerts"
+          testId="alert-asof"
+        />
         <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: 'var(--fg3)' }}>
           Cluster
-          <span className="rk-field" style={{ width: 180 }}>
+          <span className="rk-field" style={{ width: 160 }}>
             <select value={chosen} onChange={(e) => onChoose(e.target.value)} aria-label="Cluster" data-testid="alert-cluster-filter">
               <option value="">All clusters</option>
               {clusters.map((c) => (
@@ -965,18 +970,18 @@ export function AlertsTab({ route, now, onToast, clusters, alerts, chosen, onCho
             </span>
           )}
         </label>
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px 12px' }} data-testid="alert-tools">
         <label className="rk-field" style={{ width: 260 }}>
           <SearchIcon />
           <span className="rk-sr">Search alerts</span>
           <input type="search" placeholder="Search objects or messages" value={table.query} onChange={(e) => table.setQuery(e.target.value)} data-testid="alert-search" />
         </label>
         <span style={{ flex: '1 1 auto' }} />
-        {hourCluster && (
-          <a className="rk-btn" href={hourHref(hourCluster, asOf || now, now)} title={`The hour ${asOf ? 'around that moment' : 'to now'} on the Timeline of ${names.get(hourCluster) ?? hourCluster}`} data-testid="alert-hour">
-            Open this hour on the Timeline
-          </a>
-        )}
-        <ExportMenu onExport={(f) => exportEvents(table.shown, f, chosen ? names.get(chosen) : undefined, 'alerts', onToast)} disabled={!table.shown.length} what="every event of the alerts shown" />
+        <span className="rk-tools" style={{ gap: 8 }}>
+          <ColumnsMenu cols={ALERT_COLUMNS} hidden={table.hidden} defaults={table.defaults} onChange={table.setHidden} compact={false} />
+          <ExportMenu onExport={(f) => exportEvents(table.shown, f, chosen ? names.get(chosen) : undefined, 'alerts', onToast)} disabled={!table.shown.length} what="every event of the alerts shown" />
+        </span>
       </div>
       {failed.length > 0 && (
         <p className="rk-callout" data-tone="warn" style={{ margin: 0, fontSize: 12.5 }} data-testid="alert-unread">
@@ -1023,6 +1028,7 @@ export function AlertsTab({ route, now, onToast, clusters, alerts, chosen, onCho
         }
         rowAttr="alert"
         rowTestId="alert-row"
+        rowHeight={ROW_HEIGHT}
       />
       <p style={{ margin: 0, fontSize: 12, color: 'var(--fg3)' }}>
         {answer?.keptDays ? `Alerts are kept for ${answer.keptDays} days. ` : ''}
@@ -1069,6 +1075,7 @@ export function AlertsTab({ route, now, onToast, clusters, alerts, chosen, onCho
             clusters={[openItem.cluster, openItem.clusterName]}
             troubleshoot={troubleshoot(openItem)}
             volumeHref={openItem.r.kind === 'pvc' ? clusterHref(openItem.cluster, 'storage', [], { peek: `claim:${openItem.r.namespace}/${openItem.r.name}` }) : undefined}
+            hour={hourHref(openItem.cluster, beganAt(openItem) ?? (asOf || now), now, timelineObject(openItem.r))}
             past={openItem.past}
           />
         </Drawer>

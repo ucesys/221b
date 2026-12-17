@@ -26,8 +26,8 @@ export function SeverityPill({ severity }: { severity: Finding['severity'] }) {
   )
 }
 
-/** A known issue's page in Mycroft › Known issues. */
-export const knownHref = (id: string) => aiopsHref('mycroft', ['known', id])
+/** A known issue's page in Library › Known issues. */
+export const knownHref = (id: string) => aiopsHref('library', ['known', id])
 
 /** The object a finding is about, linked, with its cluster. */
 export function FindingObject({ f }: { f: Finding }) {

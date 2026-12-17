@@ -122,6 +122,111 @@ test('each injected fault appears within 30 seconds', async ({ page, request }) 
   await expect(row(page, `pod:${f.unschedulable}`)).toHaveCount(0)
 })
 
+// MX-44: the owner saw the filter line run past the page and the rows
+// crowded. The controls fit on their two lines and the table in its card
+// at a laptop's width and at 1440, with every column drawn shown.
+for (const width of [1280, 1440]) {
+  test(`nothing on Alerts is cut or scrolls sideways at ${width}px, the search, columns and download on a line of their own (MX-44)`, async ({ page, request }) => {
+    const node = await worker(request)
+    const f = await cluster.alertFaults(node)
+    await cluster.cordon(node, true)
+    try {
+      await page.setViewportSize({ width, height: 900 })
+      await open(page, '#/observability/alerts?show=all')
+      const pull = row(page, `pod:${f.pull}`)
+      await expect(pull.getByTestId('alert-sev')).toHaveText('Failed to start', { timeout: 45_000 })
+      await expect(pull.getByTestId('alert-object-type')).toHaveText('Pod')
+      await expect(pull.getByTestId('alert-state')).toHaveText('Active')
+      // What it says: two lines, the first bold, neither highlighted.
+      const [head, text] = [pull.getByTestId('alert-says-head'), pull.getByTestId('alert-says-text')]
+      await expect(head).toHaveText(/^(ErrImagePull|ImagePullBackOff)$/)
+      await expect(head).toHaveCSS('font-weight', '600')
+      await expect(text).toHaveCSS('font-weight', '400')
+      expect((await text.boundingBox())!.y).toBeGreaterThan((await head.boundingBox())!.y + 8)
+      for (const l of [head, text]) await expect(l).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      await expect(row(page, `node:${node}`).getByTestId('alert-object-type')).toHaveText('Node')
+      // The filters on one line, the tools on the next, every control whole and inside the page.
+      const filters = (await page.getByTestId('alert-filters').boundingBox())!
+      const tools = (await page.getByTestId('alert-tools').boundingBox())!
+      expect(filters.height, 'the filters are on one line').toBeLessThan(44)
+      expect(tools.height, 'the tools are on one line').toBeLessThan(44)
+      expect(tools.y).toBeGreaterThanOrEqual(filters.y + filters.height)
+      const cut = await page.evaluate(() => {
+        const out: string[] = []
+        for (const line of document.querySelectorAll('[data-testid="alert-filters"], [data-testid="alert-tools"]')) {
+          for (const el of line.querySelectorAll<HTMLElement>('button, select, label, input[type=search]')) {
+            const b = el.getBoundingClientRect()
+            const name = (el.getAttribute('aria-label') ?? el.textContent ?? el.tagName).slice(0, 40)
+            if (b.left < 0 || b.right > document.documentElement.clientWidth) out.push(`${name} runs past the page`)
+            if (el.tagName !== 'INPUT' && el.scrollWidth > el.clientWidth + 1) out.push(`${name} is cut`)
+          }
+        }
+        return out
+      })
+      expect(cut).toEqual([])
+      for (const name of ['Columns', 'Export']) await expect(page.getByTestId('alert-tools').getByRole('button', { name })).toBeVisible()
+      // Neither the page, nor its pane, nor the table scrolls sideways.
+      const wide = await page.getByRole('grid', { name: 'Alerts' }).evaluate((grid) => {
+        const out: string[] = []
+        for (const e of [grid, ...grid.querySelectorAll('*')]) if (['auto', 'scroll'].includes(getComputedStyle(e).overflowX) && e.scrollWidth > e.clientWidth) out.push(`${e.className} ${e.scrollWidth} in ${e.clientWidth}`)
+        for (let e: Element | null = grid.parentElement; e; e = e.parentElement) if (e.scrollWidth > e.clientWidth) out.push(`${e.tagName}.${e.className} ${e.scrollWidth} in ${e.clientWidth}`)
+        return out
+      })
+      expect(wide).toEqual([])
+      // The state and the type are whole words, and so is every column's name.
+      const short = await page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>('[data-testid="alert-state"], [data-testid="alert-object-type"], [role="columnheader"]')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent),
+      )
+      expect(short).toEqual([])
+      // A column put away is gone from the table, and comes back.
+      await page.getByTestId('alert-tools').getByRole('button', { name: 'Columns' }).click()
+      await page.getByRole('group', { name: 'Columns to show' }).getByLabel('Object type').click()
+      await expect(page.getByTestId('alert-object-type')).toHaveCount(0)
+      await page.getByRole('group', { name: 'Columns to show' }).getByLabel('Object type').click()
+      await page.keyboard.press('Escape')
+      await expect(pull.getByTestId('alert-object-type')).toHaveText('Pod')
+      // The hour on the Timeline is in the drawer, about the alert's object; not among the filters.
+      await expect(page.getByTestId('observability-alerts').getByText('Open this hour on the Timeline')).toHaveCount(0)
+      const card = await openAlert(page, `pod:${f.pull}`)
+      await card.getByTestId('alert-timeline').click()
+      await expect(page).toHaveURL(new RegExp(`#/observability/timeline\\?cluster=local&object=${encodeURIComponent('Pod/' + f.pull)}&from=`))
+      await expect(page.getByTestId('timeline-object').locator('option:checked')).toContainText(f.pull.split('/')[1]!)
+    } finally {
+      await cluster.cordon(node, false)
+      await f.cleanup()
+    }
+  })
+}
+
+test('As of closes on a click outside it or Escape, here and on Anomalies, and applies nothing (MX-44)', async ({ page }) => {
+  for (const [hash, id] of [
+    ['#/observability/alerts', 'alert-asof'],
+    ['#/observability/anomalies', 'anomalies-asof'],
+  ] as const) {
+    await open(page, hash)
+    const dialog = page.getByRole('dialog', { name: 'As of' })
+    const typed = async () => {
+      await page.getByTestId(id).click()
+      await expect(dialog).toBeVisible()
+      await page.getByTestId(`${id}-input`).fill('2026-01-02T03:04')
+    }
+    await typed()
+    // On the page's heading, and on the bar's tab, whose link it does not follow.
+    await page.mouse.click(400, 850)
+    await expect(dialog).toHaveCount(0)
+    await typed()
+    const tab = (await page.locator('[data-observability-tab="timeline"]').boundingBox())!
+    await page.mouse.click(tab.x + tab.width / 2, tab.y + tab.height / 2)
+    await expect(dialog).toHaveCount(0)
+    await typed()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(page).toHaveURL(new RegExp(`${hash}$`))
+    await expect(page.getByTestId(id)).toHaveText(/As of: now/)
+    await expect(page.getByTestId(id)).toBeFocused()
+  }
+})
+
 test('Observability counts every cluster’s alerts on its bar; the cluster open loads them only for its banners, and the Inbox its count (check-29)', async ({ page, request }) => {
   const streams: URLSearchParams[] = []
   page.on('request', (r) => {
@@ -216,6 +321,9 @@ test('an acknowledged alert leaves the banners for everyone, and stays here and 
     await expect(pull.getByTestId('alert-sev')).toHaveAttribute('data-tone', 'warn')
     await expect(card.getByTestId('alert-sev')).toHaveAttribute('data-tone', 'warn')
     await expect(card.getByTestId('alert-acked')).toHaveAttribute('data-tone', 'warn')
+    // One word in the table; who and when in the drawer (MX-44).
+    await expect(pull.getByTestId('alert-state')).toHaveText('Acknowledged')
+    await expect(pull).not.toContainText('Acknowledged by')
     // The tab's name keeps its colour while any alert is on, acknowledged or not.
     await expect(page.locator('[data-observability-tab="alerts"]')).toHaveAttribute('data-tone', /^(err|warn)$/)
     // Everyone sees it: the server marks the row.

@@ -142,7 +142,7 @@ test('a case opened by hand about any words: New case, its drawer, priority P0 t
   // The fix shows once, as Fix applied above; the RCA stays on the case, with no id and no Mycroft link.
   await expect(drawer.getByTestId('case-fix-applied')).toContainText('Cleaned /var/tmp and rotated the logs.')
   await expect(drawer.getByTestId('case-rca-fix-applied')).toHaveCount(0)
-  await expect(drawer.getByTestId('case-rca')).not.toContainText('Mycroft')
+  await expect(drawer.getByTestId('case-rca')).not.toContainText(/Mycroft|Library/)
   const fixed = (await (await page.request.get(`/api/v1/aiops/cases/C-${number}`)).json()) as { rca?: { id?: string; fix: string } }
   expect(fixed.rca).toMatchObject({ fix: 'Cleaned /var/tmp and rotated the logs.' })
   expect(fixed.rca?.id).toBeUndefined()

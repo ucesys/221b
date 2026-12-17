@@ -1,4 +1,4 @@
-// Mycroft › Exceptions › New exception (build 14): an exception made by
+// Library › Exceptions › New exception (build 14): an exception made by
 // hand, not from a case. The approvers pick a connected cluster by its
 // name, name the object (or leave it empty for the cluster as a whole),
 // pick a validation rule seen on that cluster or type one (an id, or a
@@ -170,7 +170,7 @@ export function NewExceptionDrawer({ clusters, onClose, onCreated }: { clusters:
   return (
     <Drawer
       label="New exception"
-      kicker="Mycroft › Exceptions"
+      kicker="Library › Exceptions"
       title="New exception"
       onClose={onClose}
       width={640}

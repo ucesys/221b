@@ -1,12 +1,29 @@
-// AIOps › Mycroft's sub-tabs share one column and one page layout
+// AIOps › Library's sub-tabs share one column and one page layout
 // (CF-55): at 1440px the Sources (0.12.1; and an opened source's items, KN-50), Known issues, Exceptions and Fixes tables are as
 // wide as each other and start at the same left edge, whatever they hold
 // (an empty one keeps its header), and the Wiki sits in the same column.
 // Each page's intro line spans the column, as on Jobs. Validation rules,
 // in Jobs since CF-89, keep the same page layout and table in the Jobs
-// column, as wide as Mycroft's. At a phone's width their toolbar wraps
+// column, as wide as the Library's. At a phone's width their toolbar wraps
 // inside the screen.
 import { expect, test } from './test'
+
+test('the Mycroft tab is named Library, and its addresses of before open it, what follows them included (MX-44)', async ({ page }) => {
+  await page.goto('/#/aiops/library/known')
+  await expect(page.getByTestId('mycroft-tab')).toBeVisible({ timeout: 20_000 })
+  await expect(page.locator('[data-cases-tab="library"]')).toHaveText(/^Library/)
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('AIOps: Library')
+  for (const [old, now, shown] of [
+    ['#/aiops/mycroft', '#/aiops/library', 'knowledge-tab'],
+    ['#/aiops/mycroft/known?show=all', '#/aiops/library/known?show=all', 'cases-known'],
+    ['#/aiops/mycroft/fixes', '#/aiops/library/fixes', 'fixes-table'],
+    ['#/cases/mycroft/exceptions', '#/aiops/library/exceptions', 'exceptions-table'],
+  ] as const) {
+    await page.goto('/' + old)
+    await expect(page).toHaveURL((u) => u.hash === now)
+    await expect(page.getByTestId(shown)).toBeVisible({ timeout: 20_000 })
+  }
+})
 
 const TABLES = [
   ['sources', 'sources-table'],
@@ -15,14 +32,14 @@ const TABLES = [
   ['fixes', 'fixes-table'],
 ] as const
 
-test('the Mycroft tables are one width and start at one left edge at 1440px, and the toolbar wraps on a phone (CF-55)', async ({ page }) => {
+test('the Library tables are one width and start at one left edge at 1440px, and the toolbar wraps on a phone (CF-55)', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('/#/aiops/mycroft/known')
+  await page.goto('/#/aiops/library/known')
   await expect(page.getByTestId('mycroft-tab')).toBeVisible({ timeout: 20_000 })
   const boxes: { sub: string; x: number; width: number }[] = []
   for (const [sub, id] of TABLES) {
     await page.getByTestId(`mycroft-sub-${sub}`).click()
-    await expect(page).toHaveURL(new RegExp(`#/aiops/mycroft/${sub}$`))
+    await expect(page).toHaveURL(new RegExp(`#/aiops/library/${sub}$`))
     const table = page.getByTestId(id)
     await expect(table).toBeVisible({ timeout: 20_000 })
     await expect(table.locator('thead th').first()).toBeVisible()
@@ -54,7 +71,7 @@ test('the Mycroft tables are one width and start at one left edge at 1440px, and
   expect(Math.abs(mycroft.width - inbox.width)).toBeLessThanOrEqual(2)
   expect(first.width).toBeGreaterThan(1000)
   // The Wiki's page fills the same column as the others' pages.
-  await page.goto('/#/aiops/mycroft/known')
+  await page.goto('/#/aiops/library/known')
   const known = (await page.getByTestId('cases-known').boundingBox())!
   await page.getByTestId('mycroft-sub-wiki').click()
   await expect(page.getByTestId('knowledge-tab')).toBeVisible()
@@ -62,7 +79,7 @@ test('the Mycroft tables are one width and start at one left edge at 1440px, and
   expect(Math.abs(wiki.x - known.x)).toBeLessThanOrEqual(2)
   expect(Math.abs(wiki.width - known.width)).toBeLessThanOrEqual(2)
   // No Validation rules here: they are in Jobs (CF-89), where their
-  // table is as wide as Mycroft's and starts at the same left edge.
+  // table is as wide as the Library's and starts at the same left edge.
   await expect(page.getByTestId('mycroft-sub-rules')).toHaveCount(0)
   await page.goto('/#/aiops/jobs/rules')
   const rulesTable = page.getByTestId('rules-table')

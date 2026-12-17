@@ -11,7 +11,7 @@ import type { AlertCovers } from '../../api/casework'
 import type { AlertRow } from '../../api/types'
 import { forgetSharedForTests } from '../../lib/cases'
 import { CasesSettings } from '../CasesSettings'
-import { AlertAckTag, AlertCase } from './AlertReports'
+import { AlertAck, AlertCase } from './AlertReports'
 
 vi.mock('../../api/casework', async (original) => {
   const real = await original<typeof import('../../api/casework')>()
@@ -88,16 +88,18 @@ describe('the case on an alert (CF-77)', () => {
 
 describe('a job’s acknowledgement (CF-79)', () => {
   it('says the job and links its run and the case', () => {
-    render(<AlertAckTag ack={{ by: 'Alert diagnosis', at: '2026-11-09T10:00:00Z', run: 'run-7', case: 'C-3' }} />)
+    render(<AlertAck ack={{ by: 'Alert diagnosis', at: '2026-11-09T10:00:00Z', run: 'run-7', case: 'C-3' }} />)
     const tag = screen.getByTestId('alert-acked')
-    expect(txt(tag)).toContain('Acknowledged by Alert diagnosis')
+    expect(txt(tag)).toContain('Acknowledged by the job Alert diagnosis at ')
+    expect(txt(tag)).toContain('Its run sent what it found to a case.')
+    expect(tag.getAttribute('data-tone')).toBe('warn')
     expect(tag.getAttribute('data-job')).toBe('true')
     expect(screen.getByTestId('alert-ack-run').getAttribute('href')).toBe('#/aiops/jobs/runs/run-7')
     expect(screen.getByTestId('alert-ack-case').getAttribute('href')).toBe('#/aiops/inbox/case/3')
   })
 
   it('says a person’s as before, without links', () => {
-    render(<AlertAckTag ack={{ by: 'ann@corp.example', at: '2026-11-09T10:00:00Z' }} />)
+    render(<AlertAck ack={{ by: 'ann@corp.example', at: '2026-11-09T10:00:00Z' }} />)
     expect(txt(screen.getByTestId('alert-acked'))).toContain('Acknowledged by ann@corp.example')
     expect(screen.getByTestId('alert-acked').getAttribute('data-job')).toBeNull()
     expect(screen.queryByTestId('alert-ack-run')).toBeNull()
@@ -107,36 +109,38 @@ describe('a job’s acknowledgement (CF-79)', () => {
 
 describe('what a job concluded on, and the alert’s reason (CF-82, CF-84)', () => {
   it('says a job diagnosed the alert as expected, with the agent’s reason and its run', () => {
-    render(<AlertAckTag ack={{ by: 'Alert diagnosis', at: '2026-11-09T10:00:00Z', run: 'run-17', expected: true, why: 'r620-worker is annotated nodepower/status: asleep.' }} />)
+    render(<AlertAck ack={{ by: 'Alert diagnosis', at: '2026-11-09T10:00:00Z', run: 'run-17', expected: true, why: 'r620-worker is annotated nodepower/status: asleep.' }} />)
     const tag = screen.getByTestId('alert-acked')
-    expect(txt(tag)).toBe('Acknowledged by Alert diagnosis: expected — r620-worker is annotated nodepower/status: asleep., run-17')
+    expect(txt(tag)).toContain('Its run diagnosed the alert as expected, the system working as intended:')
+    expect(txt(screen.getByTestId('alert-ack-why'))).toBe('r620-worker is annotated nodepower/status: asleep.')
     expect(tag.getAttribute('data-variant')).toBe('expected')
-    expect(tag.getAttribute('title')).toContain('the system working as intended')
     expect(screen.getByTestId('alert-ack-run').getAttribute('href')).toBe('#/aiops/jobs/runs/run-17')
     expect(screen.queryByTestId('alert-ack-case')).toBeNull()
   })
 
   it('says expected without a reason for what was below the job’s lowest priority', () => {
-    render(<AlertAckTag ack={{ by: 'Alert diagnosis', at: '2026-11-09T10:00:00Z', run: 'run-18', expected: true }} />)
+    render(<AlertAck ack={{ by: 'Alert diagnosis', at: '2026-11-09T10:00:00Z', run: 'run-18', expected: true }} />)
     const tag = screen.getByTestId('alert-acked')
-    expect(txt(tag)).toBe('Acknowledged by Alert diagnosis: expected, run-18')
-    expect(tag.getAttribute('title')).toContain('below the job’s lowest priority')
+    expect(txt(tag)).toContain('diagnosed the alert as expected: what it found is below the job’s lowest priority.')
+    expect(screen.queryByTestId('alert-ack-why')).toBeNull()
   })
 
-  it('cuts a long reason, whole in the hover', () => {
-    const why = 'x'.repeat(150)
-    render(<AlertAckTag ack={{ by: 'Alert diagnosis', at: '2026-11-09T10:00:00Z', run: 'run-18', expected: true, why }} />)
-    const tag = screen.getByTestId('alert-acked')
-    expect(txt(tag)).toContain('x'.repeat(99) + '…')
-    expect(tag.getAttribute('title')).toContain(why)
+  it('says a long reason whole, over as many lines as it has (MX-44)', () => {
+    const why = 'The first node sleeps at night. '.repeat(20) + '\nThe second never does.'
+    render(<AlertAck ack={{ by: 'Alert diagnosis', at: '2026-11-09T10:00:00Z', run: 'run-18', expected: true, why }} />)
+    const said = screen.getByTestId('alert-ack-why')
+    expect(said.textContent).toBe(why)
+    expect(said.style.whiteSpace).toBe('pre-wrap')
+    expect(said.style.textOverflow).toBe('')
+    expect(txt(screen.getByTestId('alert-acked'))).not.toContain('…')
   })
 
   it('says an exception covers what the job found, linking it', () => {
-    render(<AlertAckTag ack={{ by: 'Alert diagnosis', at: '2026-11-09T10:00:00Z', run: 'run-19', exception: 'EX-3' }} />)
+    render(<AlertAck ack={{ by: 'Alert diagnosis', at: '2026-11-09T10:00:00Z', run: 'run-19', exception: 'EX-3' }} />)
     const tag = screen.getByTestId('alert-acked')
-    expect(txt(tag)).toBe('Acknowledged by Alert diagnosis: covered by EX-3, run-19')
+    expect(txt(tag)).toContain('An exception covers what its run found, so no case was opened.')
     expect(tag.getAttribute('data-variant')).toBe('exception')
-    expect(screen.getByTestId('alert-ack-exception').getAttribute('href')).toBe('#/aiops/mycroft/exceptions/EX-3')
+    expect(screen.getByTestId('alert-ack-exception').getAttribute('href')).toBe('#/aiops/library/exceptions/EX-3')
   })
 
   it('opens New case named by the alert’s reason, with its key', async () => {

@@ -1,6 +1,6 @@
-// AIOps › Jobs › Validation rules (Phase 12, ADR-138; in Mycroft until
+// AIOps › Jobs › Validation rules (Phase 12, ADR-138; in Mycroft, now the Library, until
 // CF-89): the check ids the agents name their findings by, as a table as
-// wide as the Mycroft tables, sortable by any column, filtered by state,
+// wide as the Library tables, sortable by any column, filtered by state,
 // job and words. Since CF-85 it is one table: the rules, the ids the agents made
 // up that are unlisted (other.…), and the rules the daily
 // housekeeping suggests from them are rows alike, each with the same

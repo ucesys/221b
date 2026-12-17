@@ -9,7 +9,7 @@ import (
 	"github.com/ucesys/221b/server/internal/db"
 )
 
-// --- AIOps › Mycroft › Fixes (CF-51) ---
+// --- AIOps › Library › Fixes (CF-51) ---
 //
 // The fixes under /api/v1/aiops/fixes: those who see the cases read
 // them; those who work the cases edit, accept, turn off and delete them.

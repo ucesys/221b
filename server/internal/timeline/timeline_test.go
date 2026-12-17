@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/rest"
 
 	"github.com/ucesys/221b/server/internal/alerthistory"
@@ -460,5 +461,154 @@ func TestTheOrderOfOneMinute(t *testing.T) {
 	}
 	if len(ans.Events) != MaxLines || !slices.ContainsFunc(ans.Cut, func(c string) bool { return strings.HasPrefix(c, "5 more lines") }) {
 		t.Fatalf("%d lines, cut %v", len(ans.Events), ans.Cut)
+	}
+}
+
+// --- A window with no metric finding (MX-44) ---
+
+// overviewOf builds the timeline of an object over a quiet hour of leak-day, two
+// hours before its release, as the console sees it.
+func overviewOf(t *testing.T, d *day, o firetest.Object) Answer {
+	t.Helper()
+	o.Cluster = cluster
+	ans, err := d.svc.Build(context.Background(), Viewer{Querier: d.as(t, consoleGrant), May: everyone}, Request{Cluster: cluster, Object: o, From: zero.Add(-11 * time.Hour), To: zero.Add(-10 * time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range ans.Events {
+		if e.Kind == KindMetric {
+			t.Fatalf("the quiet hour has a metric finding: %s", line(e))
+		}
+	}
+	return ans
+}
+
+// TestAWindowWithNoFindingHasTheObjectsOwnCharts: with no metric finding
+// in the window a pod and a workload are charted by their memory, then
+// their vCPU; a node by its available memory and vCPU; a claim by its
+// space used, each as the drawers ask them, unshaded, and the answer says
+// what it shows (MX-44). Until then it was the vCPU alone, unexplained.
+func TestAWindowWithNoFindingHasTheObjectsOwnCharts(t *testing.T) {
+	d := newDay(t)
+	node := ""
+	for _, n := range d.cache.Objects("nodes", "") {
+		node = n.(*corev1.Node).Name
+		break
+	}
+	// A claim some pod mounts: the store has its space.
+	res, err := d.as(t, consoleGrant).Query(context.Background(), "kubelet_volume_stats_used_bytes", zero)
+	if err != nil || len(res.Series) == 0 {
+		t.Fatalf("no claim in the store: %v", err)
+	}
+	claim := res.Series[0].Labels["namespace"] + "/" + res.Series[0].Labels["persistentvolumeclaim"]
+	ns, name, _ := strings.Cut(claim, "/")
+	for _, tc := range []struct {
+		object firetest.Object
+		words  string
+		charts []string
+		query  string
+	}{
+		{firetest.Object{Kind: "Pod", Namespace: "analytics", Name: "engine-executor-1"}, "No metric finding in this window: memory of analytics/engine-executor-1, with its vCPU below.", []string{"memory", "cpu"},
+			`sum(container_memory_working_set_bytes{namespace="analytics",pod="engine-executor-1",container!="",container!="POD"})`},
+		{engine, "No metric finding in this window: memory of StatefulSet analytics/engine-executor, with its vCPU below.", []string{"memory", "cpu"}, `container_memory_working_set_bytes{namespace="analytics"`},
+		{firetest.Object{Kind: "Node", Name: node}, "No metric finding in this window: available memory of node " + node + ", with its vCPU below.", []string{"memory-available", "cpu"}, `node_memory_MemAvailable_bytes{instance=~`},
+		{firetest.Object{Kind: "PersistentVolumeClaim", Namespace: ns, Name: name}, "No metric finding in this window: space used of volume claim " + claim + ".", []string{"space"}, `max(kubelet_volume_stats_used_bytes{namespace=`},
+	} {
+		ans := overviewOf(t, d, tc.object)
+		if ans.Chart == nil {
+			t.Errorf("%s %s: no chart: %q", tc.object.Kind, tc.object.Name, ans.NoChart)
+			continue
+		}
+		got := []string{ans.Chart.Key}
+		for _, m := range ans.More {
+			got = append(got, m.Key)
+		}
+		if !slices.Equal(got, tc.charts) || ans.ChartWords != tc.words || ans.NoChart != "" || ans.Shaded != nil {
+			t.Errorf("%s %s: charts %v, %q, %q, shaded %v", tc.object.Kind, tc.object.Name, got, ans.ChartWords, ans.NoChart, ans.Shaded)
+		}
+		if ans.Chart.State != metrics.ChartReady || !strings.Contains(ans.Chart.Queries[0], tc.query) {
+			t.Errorf("%s %s: %s %s %v", tc.object.Kind, tc.object.Name, ans.Chart.State, ans.Chart.Message, ans.Chart.Queries)
+		}
+	}
+}
+
+// A window with a finding has its chart alone, as before, and no words of
+// its own; its restarts and the other moments are the marks either way.
+func TestAWindowWithAFindingIsItsChartAlone(t *testing.T) {
+	d := newDay(t)
+	ans, err := d.svc.Build(context.Background(), Viewer{Querier: d.as(t, consoleGrant), May: everyone}, Request{Cluster: cluster, Object: engine, From: zero.Add(-9 * time.Hour), To: zero})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ans.Chart == nil || ans.Chart.Key != "finding" || len(ans.More) != 0 || ans.ChartWords != "" || ans.NoChart != "" || ans.Shaded == nil {
+		t.Fatalf("chart %+v, more %d, %q %q", ans.Chart, len(ans.More), ans.ChartWords, ans.NoChart)
+	}
+	// The hour of the first restart: the trend's onset is before it, so no
+	// finding begins here unless another series moved; its restart is a mark.
+	d.anomalies.list[0].Began = oom2.Add(-10 * time.Minute)
+	d.svc.o.RankChanges = func(_, _ []metrics.Series, _ time.Duration) []stats.Change { return nil }
+	pod := firetest.Object{Cluster: cluster, Kind: "Pod", Namespace: "analytics", Name: "engine-executor-2"}
+	ans, err = d.svc.Build(context.Background(), Viewer{Querier: d.as(t, consoleGrant), May: everyone}, Request{Cluster: cluster, Object: pod, From: oom2.Add(-30 * time.Minute), To: oom2.Add(30 * time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ans.Chart == nil || ans.Chart.Key != "memory" || len(ans.More) != 1 || !strings.HasSuffix(ans.ChartWords, ": memory of analytics/engine-executor-2, with its vCPU below.") {
+		t.Fatalf("chart %+v, %q %q", ans.Chart, ans.ChartWords, ans.NoChart)
+	}
+	if !slices.ContainsFunc(ans.Marks, func(e Event) bool {
+		return e.Kind == KindKubernetes && strings.Contains(e.Text, "restarted, reason OOMKilled")
+	}) {
+		t.Errorf("its restart is no mark: %+v", ans.Marks)
+	}
+}
+
+// With nothing to draw the answer says why, in one line: the whole
+// cluster, no store, a node of no address, a kind with no charts, a window
+// before the store's data, an object the store knows nothing of.
+func TestATimelineWithNoChartSaysWhy(t *testing.T) {
+	d := newDay(t)
+	q := d.as(t, consoleGrant)
+	for name, tc := range map[string]struct {
+		object firetest.Object
+		q      firetest.Querier
+		from   time.Time
+		want   string
+	}{
+		"the whole cluster":     {firetest.Object{}, q, zero.Add(-time.Hour), "No chart: this is the whole cluster. Choose an object, "},
+		"no store":              {engine, nil, zero.Add(-time.Hour), "No chart: the cluster's store cannot be asked."},
+		"the cluster, no store": {firetest.Object{}, nil, zero.Add(-time.Hour), "No chart: this is the whole cluster."},
+		"a node not listed":     {firetest.Object{Kind: "Node", Name: "gone-1"}, q, zero.Add(-time.Hour), "No chart: the cluster lists no address of node gone-1 now"},
+		"a kind not charted":    {firetest.Object{Kind: "Namespace", Name: "web"}, q, zero.Add(-time.Hour), "No chart: the console charts pods, workloads, nodes and volume claims, and this is a Namespace."},
+		"before the store's":    {engine, q, zero.Add(-40 * 24 * time.Hour), "No chart: the cluster's store holds data from "},
+		"nothing in the store":  {firetest.Object{Kind: "Pod", Namespace: "web", Name: "never-ran-0"}, q, zero.Add(-time.Hour), "No chart: the cluster's store holds no memory or vCPU of web/never-ran-0 in this window."},
+		"no claim in the store": {firetest.Object{Kind: "PersistentVolumeClaim", Namespace: "web", Name: "never-was"}, q, zero.Add(-time.Hour), "No chart: the cluster's store holds no space used of volume claim web/never-was in this window."},
+	} {
+		v := Viewer{May: everyone}
+		if tc.q != nil {
+			v.Querier = tc.q
+		}
+		ans, err := d.svc.Build(context.Background(), v, Request{Cluster: cluster, Object: tc.object, From: tc.from, To: tc.from.Add(time.Hour)})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if ans.Chart != nil || len(ans.More) != 0 || ans.ChartWords != "" || !strings.HasPrefix(ans.NoChart, tc.want) || strings.Contains(ans.NoChart, "\n") {
+			t.Errorf("%s: %q, chart %+v", name, ans.NoChart, ans.Chart)
+		}
+	}
+}
+
+// A person's charts are asked with their own rights: one whose scoper
+// refuses what is charted is told so, and sees no series.
+func TestTheObjectsOwnChartsAreTheViewers(t *testing.T) {
+	d := newDay(t)
+	v := Viewer{Querier: d.as(t, promscope.Grant{Namespaces: []string{"web"}}), May: everyone}
+	for _, o := range []firetest.Object{engine, {Kind: "Node", Name: d.cache.Objects("nodes", "")[0].(*corev1.Node).Name}} {
+		ans, err := d.svc.Build(context.Background(), v, Request{Cluster: cluster, Object: o, From: zero.Add(-11 * time.Hour), To: zero.Add(-10 * time.Hour)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ans.Chart != nil || !strings.HasPrefix(ans.NoChart, "No chart: ") {
+			t.Errorf("%s: drawn for a viewer of web: %+v %q", o.Kind, ans.Chart, ans.NoChart)
+		}
 	}
 }

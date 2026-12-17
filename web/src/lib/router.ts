@@ -216,27 +216,31 @@ export function parseHash(hash: string): Route {
   // one opens the same page under #/aiops, and AIOpsPage puts the new
   // address in its place.
   if (first === 'aiops' || first === 'cases') {
+    // The Library was the Mycroft tab until 0.15.0 (MX-44). Its old
+    // addresses are kept in cases, messages and wiki pages: each opens the
+    // same page, its deeper parts and query too, for good.
+    if (segs[1] === 'mycroft') segs[1] = 'library'
     // Old addresses of tabs that moved: Runs under Jobs; cases and reports
-    // in the Inbox; known issues and the wiki under Mycroft.
+    // in the Inbox; known issues and the wiki in the Library.
     const moved = dict<string[]>({
       cases: ['inbox', 'case'],
       reports: ['inbox', 'report'],
-      known: ['mycroft', 'known'],
-      knowledge: ['mycroft', 'wiki'],
+      known: ['library', 'known'],
+      knowledge: ['library', 'wiki'],
     })
-    // --- Mycroft tab (Phase 12, wave 5) ---
+    // --- Library tab (Mycroft’s until 0.15.0; Phase 12, wave 5) ---
     // Since wave 6e an RCA is part of its case, and past RCAs are found by
-    // searching the closed cases: Mycroft › RCAs' old addresses, and the
+    // searching the closed cases: Library › RCAs' old addresses, and the
     // wiki's before it, open the Inbox showing all (an RCA's id opens
     // nothing now).
-    if ((segs[1] === 'mycroft' || segs[1] === 'knowledge') && segs[2] === 'rcas') {
+    if ((segs[1] === 'library' || segs[1] === 'knowledge') && segs[2] === 'rcas') {
       const params = new URLSearchParams(query)
       params.set('show', 'all')
       return { cluster, view: 'aiops', tab: FIRST_TAB, path: ['inbox'], params }
     }
     // Add moved to Administration › AI › Knowledge (MY-11), its Uploaded documents
     // section since 0.12.1: the Wiki's Add view's old addresses open it there.
-    if (((segs[1] === 'mycroft' && segs[2] === 'wiki') || segs[1] === 'knowledge') && segs[segs[1] === 'mycroft' ? 3 : 2] === 'add')
+    if (((segs[1] === 'library' && segs[2] === 'wiki') || segs[1] === 'knowledge') && segs[segs[1] === 'library' ? 3 : 2] === 'add')
       return {
         cluster: LOCAL,
         view: 'admin',
@@ -244,29 +248,29 @@ export function parseHash(hash: string): Route {
         path: ['ai', 'knowledge', 'added'],
         params: new URLSearchParams(query),
       }
-    // The Wiki's Sources view became Mycroft's own Sources sub-tab (0.12.1).
-    if (((segs[1] === 'mycroft' && segs[2] === 'wiki') || segs[1] === 'knowledge') && segs[segs[1] === 'mycroft' ? 3 : 2] === 'sources')
+    // The Wiki's Sources view became the Library's own Sources sub-tab (0.12.1).
+    if (((segs[1] === 'library' && segs[2] === 'wiki') || segs[1] === 'knowledge') && segs[segs[1] === 'library' ? 3 : 2] === 'sources')
       return {
         cluster,
         view: 'aiops',
         tab: FIRST_TAB,
-        path: ['mycroft', 'sources'],
+        path: ['library', 'sources'],
         params: new URLSearchParams(query),
       }
-    // The wiki's exceptions are Mycroft's tab of their own now:
-    // #/aiops/knowledge/exceptions/EX-3 opens #/aiops/mycroft/exceptions/EX-3.
+    // The wiki's exceptions are a tab of their own in the Library now:
+    // #/aiops/knowledge/exceptions/EX-3 opens #/aiops/library/exceptions/EX-3.
     if (segs[1] === 'knowledge' && segs[2] === 'exceptions')
       return {
         cluster,
         view: 'aiops',
         tab: FIRST_TAB,
-        path: ['mycroft', ...segs.slice(2)],
+        path: ['library', ...segs.slice(2)],
         params: new URLSearchParams(query),
       }
-    // --- end of the Mycroft tab.
+    // --- end of the Library tab.
     // Validation rules moved from Mycroft to Jobs (CF-89):
     // #/aiops/mycroft/rules/<id>/<section> opens #/aiops/jobs/rules/<id>/<section>.
-    if (segs[1] === 'mycroft' && segs[2] === 'rules')
+    if (segs[1] === 'library' && segs[2] === 'rules')
       return {
         cluster,
         view: 'aiops',
@@ -281,7 +285,7 @@ export function parseHash(hash: string): Route {
         cluster,
         view: 'aiops',
         tab: FIRST_TAB,
-        path: [...(segs.length > 2 || to[0] === 'mycroft' ? to : ['inbox']), ...segs.slice(2)],
+        path: [...(segs.length > 2 || to[0] === 'library' ? to : ['inbox']), ...segs.slice(2)],
         params,
       }
     }
@@ -448,7 +452,7 @@ export function adminPath(segs: string[]): string[] {
 // --- Cases (Phase 12, CS-01) ---
 
 /** The tabs of the AIOps area, in order (CS-02); the others are tabs that moved, which old addresses still name. */
-export type AIOpsTab = 'inbox' | 'cases' | 'runs' | 'reports' | 'known' | 'jobs' | 'knowledge' | 'mycroft'
+export type AIOpsTab = 'inbox' | 'cases' | 'runs' | 'reports' | 'known' | 'jobs' | 'knowledge' | 'library'
 
 export const AIOPS_TABS: { id: AIOpsTab; label: string; tip: string }[] = [
   {
@@ -462,9 +466,9 @@ export const AIOPS_TABS: { id: AIOpsTab; label: string; tip: string }[] = [
     tip: "The agents' schedules and triggers, and each run with its report, what its findings did and its proposed changes",
   },
   {
-    id: 'mycroft',
-    label: 'Mycroft',
-    tip: 'The wiki, known issues, accepted exceptions and saved fixes',
+    id: 'library',
+    label: 'Library',
+    tip: 'Mycroft’s wiki, known issues, accepted exceptions and saved fixes',
   },
 ]
 

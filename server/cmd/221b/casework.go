@@ -168,7 +168,7 @@ func (w *wiring) wireCasework(ctx context.Context) error {
 	// cluster; the exceptions go stale after Administration › AI › Cases' days.
 	caseSvc.SetLessons(lessonsSvc)
 	lessonsSvc.SetStaleDays(caseSvc.StaleDays)
-	// Mycroft › Exceptions names each exception's cluster, and New
+	// Library › Exceptions names each exception's cluster, and New
 	// exception offers the connected clusters with the validation rules
 	// seen on each (build 14).
 	lessonsSvc.SetClusters(caseSvc.ClusterList, caseSvc.ChecksSeen)

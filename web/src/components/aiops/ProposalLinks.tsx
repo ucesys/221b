@@ -31,7 +31,7 @@ export function CaseLink({ p }: { p: Pick<Proposal, 'source'> }) {
   )
 }
 
-/** Where what a change resolves opens: a case's drawer, or a known issue in Mycroft; null for anything else. */
+/** Where what a change resolves opens: a case's drawer, or a known issue in the Library; null for anything else. */
 export function resolvedHref(id: string): string | null {
   if (/^C-\d+$/i.test(id)) return caseHref(id)
   if (/^KI-\d+$/i.test(id)) return knownHref(id.toUpperCase())

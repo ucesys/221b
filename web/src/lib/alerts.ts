@@ -359,14 +359,17 @@ function reasonText(msg: string | undefined): string {
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 
-/**
- * An alert's name by its reason, short (CF-84), as the server names it for
- * the cases (jobs.Alert.Named): "Pod status Unknown: node r620-worker stopped
- * reporting", "CrashLoopBackOff: back-off restarting failed container",
- * "Node not ready: kubelet stopped reporting"; the status, or the kind, when
- * nothing says why.
- */
-export function alertReason(r: AlertRow): string {
+/** What an alert says in two lines (MX-44): its reason, then its message, short, with the whole of it for the drawer. */
+export interface AlertSays {
+  /** Its first line: "CrashLoopBackOff", "Node not ready". */
+  head: string
+  /** Its second: the message's first sentence, as alertReason shortens it; '' when nothing says more. */
+  text: string
+  /** The message as Kubernetes wrote it, uncut. */
+  whole: string
+}
+
+function partsOf(r: AlertRow): { head: string; text: string; whole: string } {
   let reason = (r.waiting || r.lastReason || '').trim()
   let message = (r.waitingMessage || r.why || r.lastMessage || '').trim()
   const problem = r.kind === 'node' ? r.problems?.[0] : undefined
@@ -380,16 +383,39 @@ export function alertReason(r: AlertRow): string {
   }
   const status = (r.status ?? '').trim()
   const msg = reasonText(message)
-  let out: string
   if (r.kind === 'pod' && same(status, 'Unknown')) {
-    out = r.node ? `Pod status Unknown: node ${r.node} stopped reporting` : 'Pod status Unknown: its node stopped reporting'
-  } else if (r.kind === 'node' && ['unknown', 'not ready', 'notready'].includes(status.toLowerCase())) {
-    const why = reasonText(reason)
-    out = 'Node not ready' + (why && !same(why, 'not ready') ? `: ${why}` : msg ? `: ${msg}` : '')
-  } else {
-    const head = r.kind === 'node' && reason ? reason : status || reason || r.kind
-    out = msg && !same(msg, head) ? `${head}: ${msg}` : reason && !same(reason, head) ? `${head}: ${reason}` : head
+    return { head: 'Pod status Unknown', text: r.node ? `node ${r.node} stopped reporting` : 'its node stopped reporting', whole: message }
   }
+  if (r.kind === 'node' && ['unknown', 'not ready', 'notready'].includes(status.toLowerCase())) {
+    const why = reasonText(reason)
+    return { head: 'Node not ready', text: why && !same(why, 'not ready') ? why : msg, whole: message }
+  }
+  const head = r.kind === 'node' && reason ? reason : status || reason || r.kind
+  return { head, text: msg && !same(msg, head) ? msg : reason && !same(reason, head) ? reason : '', whole: message }
+}
+
+/**
+ * The two lines the Alerts table says an alert in, and its whole message.
+ * A resolved alert is named by what was wrong, not by its object's state
+ * now ("Running"): the State column says it is resolved.
+ */
+export function alertSays(r: AlertRow): AlertSays {
+  const p = partsOf(r)
+  const reason = (r.waiting || r.lastReason || r.events[0]?.reason || '').trim()
+  if (!isActive(r) && reason && !same(reason, p.head)) return { head: reason, text: same(p.text, reason) ? '' : capFirst(p.text), whole: p.whole }
+  return { head: p.head, text: capFirst(p.text), whole: p.whole }
+}
+
+/**
+ * An alert's name by its reason, short (CF-84), as the server names it for
+ * the cases (jobs.Alert.Named): "Pod status Unknown: node r620-worker stopped
+ * reporting", "CrashLoopBackOff: back-off restarting failed container",
+ * "Node not ready: kubelet stopped reporting"; the status, or the kind, when
+ * nothing says why.
+ */
+export function alertReason(r: AlertRow): string {
+  const p = partsOf(r)
+  const out = p.text ? `${p.head}: ${p.text}` : p.head
   return out.length > MAX_REASON ? out.slice(0, MAX_REASON - 1) + '…' : out
 }
 

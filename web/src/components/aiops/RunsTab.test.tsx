@@ -192,7 +192,7 @@ describe('AIOps › Runs', () => {
     const links = within(filed!).getAllByTestId('run-proposal-resolves-link')
     expect(links.map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
       ['C-31', '#/aiops/inbox/case/31'],
-      ['KI-2', '#/aiops/mycroft/known/KI-2'],
+      ['KI-2', '#/aiops/library/known/KI-2'],
     ])
     expect(refused!.getAttribute('data-filed')).toBe('false')
     expect(within(refused!).getByTestId('run-proposal-error').textContent).toContain('not filed: names no case it resolves')
@@ -255,8 +255,8 @@ describe('AIOps › Runs', () => {
         .map((el) => el.getAttribute('data-routing')),
     ).toEqual(['reopened', 'seen', 'known', 'excepted', 'invalid'])
     expect(within(detail).getByTestId('finding-run-12.1-routing-case').getAttribute('href')).toBe('#/aiops/inbox/case/12')
-    expect(within(detail).getByTestId('finding-run-12.2-routing-known').getAttribute('href')).toBe('#/aiops/mycroft/known/KI-3')
-    expect(within(detail).getByTestId('finding-run-12.3-routing-exception').getAttribute('href')).toBe('#/aiops/mycroft/exceptions/EX-2')
+    expect(within(detail).getByTestId('finding-run-12.2-routing-known').getAttribute('href')).toBe('#/aiops/library/known/KI-3')
+    expect(within(detail).getByTestId('finding-run-12.3-routing-exception').getAttribute('href')).toBe('#/aiops/library/exceptions/EX-2')
     expect(within(detail).getByTestId('finding-run-12.4-new-check').textContent).toBe('new validation rule')
     expect(within(detail).getByTestId('finding-run-12.5-invalid').textContent).toContain('is not in the list')
   })

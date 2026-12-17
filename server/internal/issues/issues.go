@@ -189,7 +189,7 @@ type Case struct {
 	PossibleDuplicateOf int            `json:"possibleDuplicateOf,omitempty"`
 	Previous            *PreviousClose `json:"previous,omitempty"`
 	// Exception is the accepted exception a case closed as exception made
-	// ("EX-3"); RCA the id Mycroft › RCAs gave the RCA of a case fixed
+	// ("EX-3"); RCA the id Library › RCAs gave the RCA of a case fixed
 	// before wave 6e ("RCA-4"). RCACause is the cause its RCA gives, for
 	// finding past RCAs among the cases: the RCA is the case's (CF-44).
 	Exception string `json:"exception,omitempty"`

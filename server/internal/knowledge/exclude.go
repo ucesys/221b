@@ -15,7 +15,7 @@ import (
 )
 
 // Exclusions (0.12.1, KN-45). A SuperAdmin excludes an item of a web
-// site, a Confluence space, a repository or a bucket from AIOps › Mycroft
+// site, a Confluence space, a repository or a bucket from AIOps › Library
 // › Sources: its excerpts are emptied at once (as a removed document's
 // are, its manifest entry marked gone and the index read again) and it
 // joins its source's Excluded list, with who, when and why, kept with the
@@ -155,7 +155,7 @@ func itemRoot(x Source, id string) string {
 	return ""
 }
 
-// RelPath is an item's id, or an exclusion's pattern, as Mycroft ›
+// RelPath is an item's id, or an exclusion's pattern, as Library ›
 // Sources shows it: relative to its source's root (KN-49). A web site's
 // keeps its leading /, and a page outside the start address's directory
 // is shown with its host; "" for a Confluence page (shown by its title)
@@ -184,7 +184,7 @@ func RelPath(x Source, id string) string {
 }
 
 // Shown is an item's id, or a pattern, with its source's name leading,
-// as Mycroft › Sources shows it ("docs › runbooks/a.md"); "" when it is
+// as Library › Sources shows it ("docs › runbooks/a.md"); "" when it is
 // not shown by a path.
 func Shown(x Source, id string) string {
 	if p := RelPath(x, id); p != "" {

@@ -22,7 +22,7 @@ const view = (name: string | null) => ({ rows: (name && state.rows[name]) || [],
 vi.mock('../api/acks', () => ({ useAlerts: () => view('alerts'), acknowledge: vi.fn() }))
 vi.mock('../api/live', async (original) => ({ ...(await original<typeof import('../api/live')>()), useView: (name: string | null) => view(name), useLiveMeta: () => ({ settings: {} }) }))
 vi.mock('../api/storage', async (original) => ({ ...(await original<typeof import('../api/storage')>()), useStorageScope: () => ({ classes: true, volumes: true, attachments: true }) }))
-vi.mock('./aiops/AlertReports', () => ({ AlertAckTag: () => null, AlertReports: () => null }))
+vi.mock('./aiops/AlertReports', () => ({ AlertAck: () => null, AlertReports: () => null }))
 vi.mock('./Sherlock', async (original) => ({ ...(await original<typeof import('./Sherlock')>()), AskSherlock: () => null }))
 
 const NONE = /\bNo (nodes|pods|services|bindings|roles|volumes|claims|identity|Ingress|\w+ problems|\w+ alerts|namespaces|binding)|Nothing|Nobody|None\./

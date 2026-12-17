@@ -16,7 +16,7 @@ import (
 
 // --- What Mycroft draws on (0.12.1, KN-47, MY-12 to MY-14) ---
 //
-// AIOps › Mycroft › Sources lists every item the agents can draw on, a page
+// AIOps › Library › Sources lists every item the agents can draw on, a page
 // at a time (a source may hold thousands): the uploaded documents and
 // notes, a web site's pages, Confluence pages, a repository's files, a
 // bucket's objects, the console's records and the fixes, and the live
@@ -268,7 +268,7 @@ func (s *Service) RemoveUpload(ctx context.Context, c Caller, source, name strin
 	return RemoveResult{Removed: true, Pages: s.pageBriefs(pages)}, nil
 }
 
-// SourceItem is one item the agents can draw on, as AIOps › Mycroft ›
+// SourceItem is one item the agents can draw on, as AIOps › Library ›
 // Sources lists it (KN-47).
 type SourceItem struct {
 	Source     string     `json:"source"`
@@ -362,7 +362,7 @@ func (s *Service) Items(ctx context.Context, c Caller, q ItemsQuery) (ItemsPage,
 	out := ItemsPage{Items: []SourceItem{}, Offset: q.Offset, Limit: q.Limit, MayExclude: c.SuperAdmin, MayRemove: true, MayTrust: c.SuperAdmin,
 		Sources: []ItemSource{{ID: UploadsSource, Name: "Uploaded documents", Kind: UploadsSource}}}
 	// Then every source by itself, those of uploaded documents too: a
-	// source opened in Mycroft › Sources names itself (KN-50).
+	// source opened in Library › Sources names itself (KN-50).
 	for _, x := range set.Sources {
 		out.Sources = append(out.Sources, ItemSource{ID: x.ID, Name: x.Name, Kind: x.Kind, Off: x.Off})
 	}

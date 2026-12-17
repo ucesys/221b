@@ -33,7 +33,7 @@ describe('lookups keyed by outside names (web-lib#6)', () => {
       expect(typeof parseHash(`#/${name}`).tab).toBe('string')
     }
     expect(parseHash('#/executions').tab).toBe('run-history')
-    expect(parseHash('#/aiops/known/K-1').path).toEqual(['mycroft', 'known', 'K-1'])
+    expect(parseHash('#/aiops/known/K-1').path).toEqual(['library', 'known', 'K-1'])
     for (const name of NAMES) expect(inboxKindOf(name)).toBeNull()
     expect(inboxKindOf('approvals')).toBe('approval')
   })

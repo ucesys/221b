@@ -6,7 +6,7 @@ import "sync/atomic"
 //
 // People read a check id as a validation rule; the screens show what the
 // rule means beside its id, from the validation rules as they stand
-// (Mycroft › Validation rules), or the built-in catalogues until the
+// (Jobs › Validation rules), or the built-in catalogues until the
 // console has them.
 
 // meaningOf is the editable list's meaning, once the console gives it
@@ -14,7 +14,7 @@ import "sync/atomic"
 var meaningOf atomic.Pointer[func(string) string]
 
 // SetRuleMeaning makes RuleMeaning read the validation rules as they stand
-// (Mycroft › Validation rules: built-in, edited and added, CF-71).
+// (Jobs › Validation rules: built-in, edited and added, CF-71).
 func SetRuleMeaning(f func(id string) string) {
 	if f != nil {
 		meaningOf.Store(&f)

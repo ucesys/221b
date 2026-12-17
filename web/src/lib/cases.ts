@@ -121,7 +121,7 @@ export function casesAccess(me: Me | null, im: IssueMe | null): CasesAccess {
   const tabs: AIOpsTab[] = []
   if (approver || operator || console || reporter) tabs.push('inbox')
   if (console) tabs.push('jobs')
-  if (console || operator || reporter) tabs.push('mycroft')
+  if (console || operator || reporter) tabs.push('library')
   return { show: tabs.length > 0, approver, operator, reporter, console, superAdmin: !!me && me.admin, asksPages: !!me && (me.admin || (me.roles ?? []).includes('admin')), tabs }
 }
 

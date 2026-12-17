@@ -163,6 +163,12 @@ export function fmtTs(at: string | Date | null | undefined, opts: { seconds?: bo
   return `${dateText(d, timeFormat)} ${clockText(d, timeFormat, !!opts.seconds)} ${zoneText(d)}`.trim()
 }
 
+/** A day: "2026-05-03", as fmtTs starts. */
+export function fmtDay(at: string | Date | null | undefined): string {
+  const d = parse(at)
+  return d ? dateText(d, timeFormat) : '—'
+}
+
 /** A time of day: "1:34pm PDT"; with seconds where they matter, "1:34:07pm PDT". */
 export function fmtClock(at: string | Date | null | undefined, opts: { seconds?: boolean } = {}): string {
   const d = parse(at)

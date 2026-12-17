@@ -20,7 +20,7 @@ describe('what a page loads of the alerts (check-29)', () => {
 
   it('is their count in the Inbox, and nothing in the rest of AIOps', () => {
     expect(on('aiops', 'aiops', 'inbox')).toBe('count')
-    for (const t of ['jobs', 'mycroft', null] as const) expect(on('aiops', 'aiops', t)).toBe('none')
+    for (const t of ['jobs', 'library', null] as const) expect(on('aiops', 'aiops', t)).toBe('none')
   })
 })
 
@@ -47,6 +47,6 @@ it('opens the AIOps tab asked for, or the first offered', () => {
   expect(aiopsTabOf(undefined, ['inbox', 'jobs'])).toBe('inbox')
   expect(aiopsTabOf('jobs', ['inbox', 'jobs'])).toBe('jobs')
   expect(aiopsTabOf('jobs', ['inbox'])).toBe('inbox')
-  expect(aiopsTabOf(undefined, ['mycroft'])).toBe('mycroft')
+  expect(aiopsTabOf(undefined, ['library'])).toBe('library')
   expect(aiopsTabOf('inbox', [])).toBeNull()
 })

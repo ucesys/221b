@@ -48,11 +48,12 @@ import { fmtTs } from '../../lib/format'
 import { currentRoute, navigate, observabilityHref, timelineHref, withParams, type Route } from '../../lib/router'
 import type { ColumnDef, Term } from '../../lib/table'
 import { useTable } from '../../lib/useTable'
-import { localInput, momentText } from '../AlertsTab'
+import { momentText } from '../../lib/asOf'
 import { ColumnsMenu } from '../ColumnsMenu'
 import { DataTable } from '../DataTable'
 import { ExportMenu } from '../ExportMenu'
-import { ClockIcon, SearchIcon } from '../Icons'
+import { SearchIcon } from '../Icons'
+import { AsOfControl } from './AsOfControl'
 import { AnomalyDrawer } from './AnomalyDrawer'
 import { EarlyWarning } from './EarlyWarning'
 
@@ -324,73 +325,6 @@ function useAnomalies(clusters: string[], asOf: string, again = 0): { answer?: A
   return state.want === want ? state : { error: '' }
 }
 
-/** The As of control, as Alerts has it: now until someone sets a moment. */
-function AsOf({ asOf, now, keptDays, onSet }: { asOf: string; now: number; keptDays?: number; onSet: (asOf: string | undefined) => void }) {
-  const [open, setOpen] = useState(false)
-  const [value, setValue] = useState('')
-  const max = localInput(now)
-  const show = () => {
-    const t = new Date(value).getTime()
-    if (Number.isNaN(t)) return
-    setOpen(false)
-    onSet(t >= now ? undefined : new Date(t).toISOString().replace(/\.\d+Z$/, 'Z'))
-  }
-  return (
-    <span style={{ position: 'relative', display: 'inline-flex' }}>
-      <button
-        className="rk-btn"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        style={asOf ? { borderColor: 'var(--info)', color: 'var(--info)' } : undefined}
-        title="Show what was active at a past moment, from the history of alerts and firings"
-        onClick={() => {
-          setValue(asOf ? localInput(asOf) : max)
-          setOpen(!open)
-        }}
-        data-testid="anomalies-asof"
-      >
-        <ClockIcon />
-        As of: {asOf ? fmtTs(asOf) : 'now'}
-      </button>
-      {open && (
-        <div
-          role="dialog"
-          aria-label="As of"
-          className="rk-card"
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') setOpen(false)
-            if (e.key === 'Enter') show()
-          }}
-          style={{ position: 'absolute', top: 'calc(100% + 6px)', left: 0, zIndex: 30, padding: 12, display: 'flex', flexDirection: 'column', gap: 10, width: 280, maxWidth: 'calc(100vw - 32px)' }}
-        >
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12.5 }}>
-            What was active at
-            <span className="rk-field">
-              <input type="datetime-local" value={value} min={keptDays ? localInput(now - keptDays * 86_400_000) : undefined} max={max} step={60} onChange={(e) => setValue(e.target.value)} autoFocus data-testid="anomalies-asof-input" />
-            </span>
-          </label>
-          <span style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-            {asOf && (
-              <button
-                className="rk-btn"
-                onClick={() => {
-                  setOpen(false)
-                  onSet(undefined)
-                }}
-              >
-                Now
-              </button>
-            )}
-            <button className="rk-btn" data-primary="true" disabled={!value} onClick={show} data-testid="anomalies-asof-show">
-              Show
-            </button>
-          </span>
-        </div>
-      )}
-    </span>
-  )
-}
-
 /** Observability › Anomalies: see the top of the file. */
 export function Anomalies({ route, now, onToast, clusters }: AnomaliesProps) {
   const p = route.params
@@ -461,7 +395,15 @@ export function Anomalies({ route, now, onToast, clusters }: AnomaliesProps) {
             All <span style={{ color: 'var(--fg3)', fontWeight: 400 }}>{counts.all}</span>
           </button>
         </div>
-        <AsOf asOf={asOf} now={now} keptDays={answer?.keptDays} onSet={(t) => set({ asOf: t })} />
+        <AsOfControl
+          asOf={asOf}
+          now={now}
+          keptDays={answer?.keptDays}
+          onSet={(t) => set({ asOf: t })}
+          label="What was active at"
+          title="Show what was active at a past moment, from the history of alerts and firings"
+          testId="anomalies-asof"
+        />
         <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: 'var(--fg3)' }}>
           Cluster
           <span className="rk-field" style={{ width: 170 }}>

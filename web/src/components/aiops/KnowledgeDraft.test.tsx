@@ -62,7 +62,7 @@ describe('a draft that contradicts a fix (KN-33)', () => {
         added: 9,
         removed: 0,
         state: 'waiting',
-        sources: [{ key: 'fixes:F-3', title: 'Fix F-3: Disk pressure on workers', date: '2026-11-01T09:00:00Z', url: '#/aiops/mycroft/fixes/F-3' }],
+        sources: [{ key: 'fixes:F-3', title: 'Fix F-3: Disk pressure on workers', date: '2026-11-01T09:00:00Z', url: '#/aiops/library/fixes/F-3' }],
         contradicts: [{ fix: 'F-7', title: 'Grow the disk', cases: 4, why: 'the source deletes logs where F-7 grows the disk' }],
       },
     ],
@@ -74,9 +74,9 @@ describe('a draft that contradicts a fix (KN-33)', () => {
     fireEvent.click(screen.getByTestId('knowledge-run-open'))
     const flag = screen.getByTestId('knowledge-page-contradicts')
     expect(flag.textContent).toBe('Contradicts F-7 “Grow the disk”, used in 4 cases: the source deletes logs where F-7 grows the disk. Decide which is right before approving.')
-    expect(flag.querySelector('a')!.getAttribute('href')).toBe('#/aiops/mycroft/fixes/F-7')
+    expect(flag.querySelector('a')!.getAttribute('href')).toBe('#/aiops/library/fixes/F-7')
     const source = screen.getByText('Fix F-3: Disk pressure on workers')
-    expect(source.getAttribute('href')).toBe('#/aiops/mycroft/fixes/F-3')
+    expect(source.getAttribute('href')).toBe('#/aiops/library/fixes/F-3')
   })
 
   it('shows no flag when no page contradicts a fix', () => {

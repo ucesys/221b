@@ -180,7 +180,7 @@ func (s *Service) syncKind(x Source) jobs.Kind {
 		k.Events = []string{jobs.EventSource}
 	case SourceFixes:
 		k.Does = "Offers Mycroft each fix proven in cases that no runbook draws on, when the housekeeping finds one, and drafts a runbook from it"
-		k.Reads = fmt.Sprintf("The active fixes of AIOps › Mycroft › Fixes seen in %d cases or more, each once and again when it changes: its problem, cause, steps, the changes that worked and prevention; never who made it or the cases' names. Pending and inactive fixes never.", ProvenCases)
+		k.Reads = fmt.Sprintf("The active fixes of AIOps › Library › Fixes seen in %d cases or more, each once and again when it changes: its problem, cause, steps, the changes that worked and prevention; never who made it or the cases' names. Pending and inactive fixes never.", ProvenCases)
 		k.Default = jobs.When{Event: jobs.EventSource}
 		k.Events = []string{jobs.EventSource}
 	case SourceConsole:
@@ -327,7 +327,7 @@ func syncFacts(r SyncResult, x Source) []jobs.Fact {
 	}
 	out = append(out, props)
 	if len(r.Fixes) > 0 {
-		out = append(out, jobs.Fact{Label: "Fixes given", Text: strings.Join(r.Fixes, ", "), Href: "#/aiops/mycroft/fixes"})
+		out = append(out, jobs.Fact{Label: "Fixes given", Text: strings.Join(r.Fixes, ", "), Href: "#/aiops/library/fixes"})
 	}
 	if len(r.Contradictions) > 0 {
 		out = append(out, jobs.Fact{Label: "Contradicting a fix", Text: n(len(r.Contradictions), "page says", "pages say") + " otherwise than a fix; the reviewer decides", Tone: "warn", Href: DraftHref(r.Run)})

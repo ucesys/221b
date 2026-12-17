@@ -35,14 +35,15 @@ export function AIOpsPage({ route, me, onToast, alerts, clusterName }: Props) {
   const label = AIOPS_TABS.find((t) => t.id === tab)?.label ?? 'AIOps'
   // The old Administration › Approvals link (CS-06) shows the Inbox's
   // address once it has opened it; an old Mycroft › Validation rules link
-  // the rules' address in Jobs (CF-89); and an address of before CF-104,
-  // #/cases/…, its address under #/aiops.
-  const old = typeof window !== 'undefined' && /^#\/(c\/[^/]+\/)?(admin\/approvals|cases(\/|\?|$)|aiops\/mycroft\/rules)/.test(window.location.hash)
+  // the rules' address in Jobs (CF-89); an address of before CF-104,
+  // #/cases/…, its address under #/aiops; and one of before MX-44,
+  // #/aiops/mycroft/…, its address under #/aiops/library.
+  const old = typeof window !== 'undefined' && /^#\/(c\/[^/]+\/)?(admin\/approvals|cases(\/|\?|$)|aiops\/mycroft(\/|\?|$))/.test(window.location.hash)
   useEffect(() => {
     if (old) navigate(withParams(route, {}), true)
   }, [old, route])
-  // The Inbox, Mycroft and Jobs take the wide column (CF-66).
-  const wide = tab === 'inbox' || tab === 'mycroft' || tab === 'jobs'
+  // The Inbox, the Library and Jobs take the wide column (CF-66).
+  const wide = tab === 'inbox' || tab === 'library' || tab === 'jobs'
   return (
     <main className={'rk-main cs-page' + (wide ? ' cs-page-inbox' : '')} aria-label="AIOps" data-testid="cases-page">
       <h1 className="rk-sr">AIOps: {label}</h1>
@@ -61,7 +62,7 @@ export function AIOpsPage({ route, me, onToast, alerts, clusterName }: Props) {
         <>
           {tab === 'inbox' && <InboxTab route={route} access={access} onToast={onToast} alerts={alerts} clusterName={clusterName} />}
           {tab === 'jobs' && <JobsArea route={route} onToast={onToast} rules={access.superAdmin} />}
-          {tab === 'mycroft' && <MycroftTab route={route} access={access} onToast={onToast} />}
+          {tab === 'library' && <MycroftTab route={route} access={access} onToast={onToast} />}
         </>
       )}
     </main>

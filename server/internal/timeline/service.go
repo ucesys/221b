@@ -218,9 +218,7 @@ func (s *Service) Build(ctx context.Context, v Viewer, req Request) (Answer, err
 	if s.o.Reach != nil {
 		out.Reach = s.o.Reach(ctx, req.Cluster)
 	}
-	if v.Querier != nil {
-		out.Chart, out.Shaded = b.chart(ctx, events, out.Reach)
-	}
+	b.charts(ctx, events, &out)
 	out.Cut = b.cut
 	if out.Events == nil {
 		out.Events = []Event{}
