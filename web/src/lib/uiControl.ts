@@ -97,7 +97,7 @@ export const TAB_SPECS: Record<Tab, TabSpec> = {
     filters: {
       kind: {
         type: 'enum',
-        values: ['all', 'pods', 'nodes', 'volumes'],
+        values: ['all', 'kubernetes', 'pods', 'nodes', 'volumes', 'prometheus'],
         none: 'all',
       },
       show: { type: 'enum', values: ['active', 'all'], none: 'active' },

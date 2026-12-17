@@ -9,6 +9,10 @@ import (
 // The kinds a place names besides Kubernetes' own: a Helm release.
 const kindRelease = "Release"
 
+// HelmRelease is the kind of a release as an object (Act.Objects), as the
+// Timeline names one.
+const HelmRelease = "HelmRelease"
+
 // ref names a pod's controller.
 type ref struct{ kind, name string }
 
@@ -28,6 +32,18 @@ func (p place) top() (ref, bool) {
 		return ref{}, false
 	}
 	return p.owners[len(p.owners)-1], true
+}
+
+// object is a place as the object it is; every one of a kind in a
+// namespace is the namespace's.
+func (p place) object(cluster string) firetest.Object {
+	switch {
+	case p.kind == kindRelease:
+		return firetest.Object{Cluster: cluster, Kind: HelmRelease, Namespace: p.ns, Name: p.name}
+	case p.name == "":
+		return firetest.Object{Cluster: cluster, Kind: "Namespace", Namespace: p.ns, Name: p.ns}
+	}
+	return placeObject(cluster, p)
 }
 
 // subject is the object asked about, completed from the cluster's cache:

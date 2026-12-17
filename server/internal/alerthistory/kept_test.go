@@ -88,3 +88,38 @@ func mustKept(t *testing.T, r Repo) Kept {
 	}
 	return k
 }
+
+// Since is the moment from which the history says all that was active: when
+// it began to be kept, and after a sweep what the sweep deleted before, where
+// that is later (MX-47).
+func TestSinceWhenTheHistorySaysAllThatWasActive(t *testing.T) {
+	for name, open := range repos() {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			repo := open(t)
+			r := repo.(interface {
+				Repo
+				Keeper
+			})
+			began, err := r.Since(ctx)
+			if err != nil || began == nil || !began.Equal(*mustKept(t, repo).Since) {
+				t.Fatalf("%v %v", began, err)
+			}
+			// A sweep of before it began changes nothing.
+			at := began.Add(time.Hour)
+			if _, err := r.Sweep(ctx, at, began.Add(-time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			if s, err := r.Since(ctx); err != nil || s == nil || !s.Equal(*began) {
+				t.Fatalf("%v %v, want %v", s, err, began)
+			}
+			before := began.Add(48 * time.Hour)
+			if _, err := r.Sweep(ctx, at.Add(90*24*time.Hour), before); err != nil {
+				t.Fatal(err)
+			}
+			if s, err := r.Since(ctx); err != nil || s == nil || !s.Equal(before) {
+				t.Fatalf("%v %v, want %v", s, err, before)
+			}
+		})
+	}
+}

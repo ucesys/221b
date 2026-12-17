@@ -189,11 +189,11 @@ var statTools = []tool{
 		run:   (*Toolbox).backtestSignature,
 	},
 	{
-		def: sherlock.ToolDef{Name: "incident_timeline", Description: "Everything that happened on and around an object in the time window, in order: Helm revisions, Watson commands and approved changes, restarts with their reason, generation and replica changes, node conditions and cordons, metric moments, trends, anomalies and early warnings, alerts, the cluster's own alerts and cases, each with its source. Without an object, the whole cluster. At most 50 lines; the window is at most 7 days (default 6h).", InputSchema: metricsSchema(nil, map[string]string{
+		def: sherlock.ToolDef{Name: "incident_timeline", Description: "Everything that happened on and around an object in the time window, in order: Helm revisions, Watson commands and approved changes, rollouts and replica changes, pods deleted, nodes cordoned, restarts with their reason, node conditions, metric moments, trends, anomalies and early warnings, alerts of Kubernetes and of the cluster's Prometheus, and cases, each with its source; and how many alerts were already active when the window starts. Without an object, the whole cluster. At most 50 lines; the window is at most 7 days (default 6h).", InputSchema: metricsSchema(nil, map[string]string{
 			"kind":      "enum:Pod,Deployment,StatefulSet,DaemonSet,Node,PersistentVolumeClaim|The object's kind; none for the whole cluster.",
 			"namespace": "string|Its namespace (none for a node).",
 			"name":      "string|Its name.",
-			"show":      "enum:everything,changes,alerts,anomalies|Which lines (default everything).",
+			"show":      "enum:everything,changes,kubernetes,alerts,anomalies|Which lines (default everything); kubernetes is restarts and node conditions.",
 		})},
 		label: func(in map[string]any) string {
 			if str(in, "name") == "" {
@@ -1501,8 +1501,8 @@ func (tb *Toolbox) incidentTimeline(ctx context.Context, in map[string]any) sher
 	if show == "" {
 		show = timeline.ShowEverything
 	}
-	if !slices.Contains([]string{timeline.ShowEverything, timeline.ShowChanges, timeline.ShowAlerts, timeline.ShowAnomalies}, show) {
-		return sherlock.ToolResult{Text: "show is everything, changes, alerts or anomalies.", Error: true}
+	if !slices.Contains(timeline.Shows, show) {
+		return sherlock.ToolResult{Text: "show is everything, changes, kubernetes, alerts or anomalies.", Error: true}
 	}
 	m, o, fail := tb.observeOf(ctx)
 	if fail != nil {
@@ -1551,6 +1551,9 @@ func (tb *Toolbox) incidentTimeline(ctx context.Context, in map[string]any) sher
 	}
 	if len(a.Cut) > 0 {
 		out["unread"] = a.Cut
+	}
+	if w := strings.TrimSpace(a.Already.Words() + ". " + a.Already.UnreadWords()); w != "." {
+		out["alreadyActive"] = strings.TrimPrefix(w, ". ")
 	}
 	if len(lines) == 0 {
 		out["note"] = "Nothing happened on this object in this window that the console knows of and the person asking may see."

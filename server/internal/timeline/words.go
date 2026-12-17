@@ -145,6 +145,50 @@ func objectWords(o firetest.Object) string {
 	return o.Name
 }
 
+// namedObject names an object whole, with its kind and namespace:
+// "StatefulSet analytics/engine-executor", "node w-07".
+func namedObject(o firetest.Object) string {
+	switch o.Kind {
+	case "", metrics.ObjectCluster, "Node", "Namespace":
+		return objectWords(o)
+	case "HelmRelease":
+		return "Helm release " + o.Namespace + "/" + o.Name
+	}
+	return o.Kind + " " + o.Namespace + "/" + o.Name
+}
+
+// andMore lists the first names, and counts the rest.
+func andMore(names []string) string {
+	if len(names) <= maxNamed {
+		return strings.Join(names, " and ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(names[:maxNamed], ", "), len(names)-maxNamed)
+}
+
+// Words say what was already wrong when the window starts, for people:
+// "3 alerts were already active when this window starts"; "" for none.
+func (a *Already) Words() string {
+	switch {
+	case a == nil || a.Count == 0:
+		return ""
+	case a.Count == 1:
+		return "1 alert was already active when this window starts"
+	}
+	return fmt.Sprintf("%d alerts were already active when this window starts", a.Count)
+}
+
+// UnreadWords say which source could not be read, and why; "" for none.
+func (a *Already) UnreadWords() string {
+	if a == nil {
+		return ""
+	}
+	var out []string
+	for _, u := range a.Unread {
+		out = append(out, fmt.Sprintf("The %s alerts already active when this window starts are not known: %s.", u.Source, strings.TrimSuffix(u.Why, ".")))
+	}
+	return strings.Join(out, " ")
+}
+
 // unitOf is the unit of a metric's values, from its name.
 func unitOf(metric string) string {
 	switch {

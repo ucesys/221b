@@ -3,8 +3,9 @@
 // anomalies, deployments and changes to the environment, each with where
 // it came from, under a chart of what moved, as drawn
 // (docs/design/observability/Timeline.html): the cluster, the object, the
-// window, Everything / Changes / Alerts / Anomalies; the chart of the
-// earliest metric moment with its moments dashed, the span from its onset
+// window, Everything / Changes / Kubernetes / Alerts / Anomalies; what was
+// already wrong when the window starts (MX-47); the chart of the earliest
+// metric moment with its moments dashed, the span from its onset
 // shaded and the span before the store's reach hatched; the table; Add to
 // case; Ask Sherlock about this window (hidden with no AI provider). A
 // window with no metric finding has the object's own charts in its place,
@@ -396,6 +397,21 @@ export function Timeline({ route, now, onToast, clusters }: TimelineProps) {
       {a && a.cut.length > 0 && (
         <p className="rk-callout" data-tone="info" style={{ margin: 0, fontSize: 12.5 }} data-testid="timeline-cut">
           Not read: {a.cut.join(' · ')}
+        </p>
+      )}
+      {a?.already && (a.already.words || a.already.unread) && (
+        <p className="rk-callout" data-tone={a.already.words ? 'warn' : 'info'} style={{ margin: 0, fontSize: 12.5 }} data-testid="timeline-already">
+          {a.already.words && (
+            <>
+              <b>{a.already.words}.</b>{' '}
+              {a.already.link && (
+                <a className="rk-link" href={a.already.link} data-testid="timeline-already-link">
+                  {a.already.count === 1 ? 'See it' : 'See them'} in Alerts as of {clock(a.from)}
+                </a>
+              )}{' '}
+            </>
+          )}
+          {a.already.unread && <span data-testid="timeline-already-unread">{a.already.unread}</span>}
         </p>
       )}
       {a?.chart && a.chartWords && (

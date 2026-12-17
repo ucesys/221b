@@ -20,6 +20,7 @@ import (
 	"github.com/ucesys/221b/server/internal/lestrade"
 	"github.com/ucesys/221b/server/internal/live"
 	"github.com/ucesys/221b/server/internal/metrics"
+	"github.com/ucesys/221b/server/internal/planned"
 	"github.com/ucesys/221b/server/internal/timeline"
 )
 
@@ -105,7 +106,10 @@ type timelineAnswer struct {
 	More       []metrics.ChartAnswer `json:"more,omitempty"`
 	ChartWords string                `json:"chartWords,omitempty"`
 	NoChart    string                `json:"noChart,omitempty"`
-	Shaded     *struct {
+	// Already is what was already wrong when the window starts (MX-47);
+	// none where nothing was.
+	Already *timelineAlready `json:"already,omitempty"`
+	Shaded  *struct {
 		From time.Time `json:"from"`
 		To   time.Time `json:"to"`
 	} `json:"shaded,omitempty"`
@@ -113,6 +117,16 @@ type timelineAnswer struct {
 	Events []timelineEvent `json:"events"`
 	Cut    []string        `json:"cut"`
 	Reach  *metrics.Reach  `json:"reach,omitempty"`
+}
+
+// timelineAlready is the line at the top: how many alerts were active when
+// the window starts, in words, and where Observability › Alerts lists them;
+// and the sources that could not say, which is not none.
+type timelineAlready struct {
+	Count  int    `json:"count"`
+	Words  string `json:"words,omitempty"`
+	Link   string `json:"link,omitempty"`
+	Unread string `json:"unread,omitempty"`
 }
 
 func objectOfAnswer(o firetest.Object) *timelineObject {
@@ -133,6 +147,9 @@ func answerOf(a timeline.Answer) timelineAnswer {
 			From time.Time `json:"from"`
 			To   time.Time `json:"to"`
 		}{a.Shaded.From, a.Shaded.To}
+	}
+	if w := a.Already; w != nil {
+		out.Already = &timelineAlready{Count: w.Count, Words: w.Words(), Link: w.Link, Unread: w.UnreadWords()}
 	}
 	conv := func(e timeline.Event) timelineEvent {
 		return timelineEvent{At: e.At, About: e.About, Kind: e.Kind, Text: e.Text, Source: e.Source, Link: e.Link, Object: objectOfAnswer(e.Object)}
@@ -247,6 +264,7 @@ func (s *Server) timelineRequest(ctx context.Context, q timelineQuery) (timeline
 // console's records.
 func (s *Server) timelineViewer(r *http.Request, cluster string) (timeline.Viewer, string, int, error) {
 	var v timeline.Viewer
+	v.MayRecord = func(kind string) bool { return s.mayActRecord(r, kind) }
 	p := s.person(r)
 	cl := s.clusterOf(cluster)
 	if p.Nobody() {
@@ -302,6 +320,24 @@ func (s *Server) timelineViewer(r *http.Request, cluster string) (timeline.Viewe
 	return v, why, 0, nil
 }
 
+// mayActRecord says the person may see the console's own record of a change
+// made through it, where the console keeps it: Watson's commands are the
+// audit log's, a SuperAdmin's (Observability › Activity), as Automation's
+// runs are; proposed changes are of who may approve them and a SuperViewer;
+// fixes of who reads the cases.
+func (s *Server) mayActRecord(r *http.Request, kind string) bool {
+	switch kind {
+	case planned.KindWatsonCommand, planned.KindConsoleDelete, planned.KindAutomationRun:
+		return s.isSuperAdmin(r)
+	case planned.KindApprovedChange:
+		return s.maySeeCards(r)
+	case planned.KindCaseFix:
+		c, ok := s.fixesCaller(r)
+		return ok && (c.Read || c.Change)
+	}
+	return false
+}
+
 // mayTimeline says the person may see a record about o: a node's when
 // they may list nodes, a release's when they may read where Helm keeps
 // it, a namespaced object's when the namespace is theirs; one of the
@@ -345,6 +381,13 @@ func (s *Server) buildTimeline(r *http.Request, q timelineQuery) (timeline.Answe
 		if a.NoChart == timeline.NoChartStore {
 			a.NoChart = "No chart: " + strings.TrimSuffix(why, ".") + "."
 		}
+		if a.Already != nil {
+			for i := range a.Already.Unread {
+				if a.Already.Unread[i].Why == timeline.CutNoStore {
+					a.Already.Unread[i].Why = why
+				}
+			}
+		}
 	}
 	return a, v, 0, nil
 }
@@ -372,6 +415,12 @@ func timelineNote(a timeline.Answer) string {
 		what += " on " + a.Cluster
 	}
 	fmt.Fprintf(&b, "Timeline of %s, %s to %s UTC:\n", what, a.From.UTC().Format("Jan 2 15:04"), a.To.UTC().Format("Jan 2 15:04"))
+	if w := a.Already.Words(); w != "" {
+		b.WriteString(w + ".\n")
+	}
+	if w := a.Already.UnreadWords(); w != "" {
+		b.WriteString(w + "\n")
+	}
 	for _, e := range a.Events {
 		about := ""
 		if e.About {

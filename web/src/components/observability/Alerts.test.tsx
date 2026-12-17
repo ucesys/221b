@@ -108,7 +108,7 @@ describe('Observability › Alerts (MX-34)', () => {
   it('lists the active alerts of every cluster in the drawn columns', () => {
     render(<Page />)
     const head = screen.getAllByRole('columnheader').map((h) => h.textContent?.replace(/[↑↓]/g, '').trim())
-    expect(head).toEqual(['Alert', 'What it says', 'Object', 'Object type', 'Cluster', 'State', 'Began', 'Ended', 'Lasted', 'Case'])
+    expect(head).toEqual(['Alert', 'What it says', 'Source', 'Object', 'Object type', 'Cluster', 'State', 'Began', 'Ended', 'Lasted', 'Case'])
     expect(rows()).toHaveLength(4)
     expect(col('alert-cluster').sort()).toEqual(['dev', 'dev', 'prod', 'prod'])
     expect(col('alert-object')).toContain('web / api-1')
@@ -332,7 +332,7 @@ describe('Observability › Alerts, tidied (MX-44)', () => {
     expect(decodeURIComponent(href)).toContain(`object=${object.kind}/`)
   })
 
-  it('exports the type of object and the state, and names the cluster’s own as its own', () => {
+  it('exports the type of object and the state, and the source of each', () => {
     alerts[0]!.own = [
       {
         cluster: 'local',
@@ -358,7 +358,8 @@ describe('Observability › Alerts, tidied (MX-44)', () => {
     const cell = (name: string, column: string) => lines.find((l) => l[head!.indexOf('Object')] === name)![head!.indexOf(column)]
     expect([cell('api-1', 'Object type'), cell('worker-1', 'Object type'), cell('data-0', 'Object type')]).toEqual(['Pod', 'Node', 'Volume claim'])
     expect([cell('api-1', 'State'), cell('worker-9', 'State')]).toEqual(['Active', 'Acknowledged'])
-    expect([cell('data-db-0', 'Section'), cell('data-db-0', 'Kind'), cell('data-db-0', 'Object type')]).toEqual(['Cluster’s own', 'Volume claim', 'Volume claim'])
+    expect([cell('data-db-0', 'Section'), cell('data-db-0', 'Kind'), cell('data-db-0', 'Object type')]).toEqual(['Prometheus', 'Volume claim', 'Volume claim'])
+    expect([cell('data-db-0', 'Source'), cell('api-1', 'Source')]).toEqual(['Prometheus', 'Kubernetes'])
   })
 })
 

@@ -344,3 +344,77 @@ func TestTargetsCaseObjectsAndCommands(t *testing.T) {
 		}
 	}
 }
+
+// Acted is everything done through the console to the cluster in the time,
+// each once with what its record names, in time order; one on nothing the
+// console knows as an object is there with the record's own words, and is
+// still on no object's timeline and under way on none (MX-47).
+func TestActedIsWhatTheConsoleDidToTheClusterInTheTime(t *testing.T) {
+	ctx := context.Background()
+	c, clk := cluster(), &clock{t0}
+	l := &log{}
+	from, to := t0.Add(time.Minute), t0.Add(31*time.Minute)
+	l.add(t0, watson.ActionApprove, "alice", "kubectl cordon w-01", "") // before
+	l.add(t0.Add(2*time.Minute), watson.ActionApprove, "alice", "kubectl rollout restart statefulset engine-executor -n analytics", "")
+	l.add(t0.Add(3*time.Minute), watson.ActionApprove, "alice", "helm rollback engine 3 -n analytics", "")
+	l.add(t0.Add(4*time.Minute), watson.ActionApprove, "alice", "kubectl annotate storageclass fast tier=1", "")
+	l.add(t0.Add(5*time.Minute), watson.ActionApprove, "alice", "kubectl get pods -n analytics", "")
+	l.add(t0.Add(40*time.Minute), watson.ActionApprove, "alice", "kubectl drain w-01", "") // after
+	runs := []automation.Run{{ID: 7, Script: "net-reset", Cluster: "c1", State: automation.RunSucceeded, Nodes: []automation.NodeResult{
+		{Node: "w-01", State: automation.NodeChanged, Started: ptr.To(t0.Add(6 * time.Minute)), Ended: ptr.To(t0.Add(7 * time.Minute))}}}}
+	fx := []fixes.Fix{
+		{ID: "F-3", Cluster: "c1", Resource: "analytics/Pod/engine-executor-0", Cases: []fixes.Seen{{Case: "C-12", At: t0.Add(8 * time.Minute)}}},
+		{ID: "F-4", Cluster: "c1", Resource: "the disk of w-01 at 90%", Cases: []fixes.Seen{{Case: "C-13", At: t0.Add(9 * time.Minute)}}},
+		{ID: "F-5", Cluster: "c2", Resource: "analytics/Pod/engine-executor-0", Cases: []fixes.Seen{{Case: "C-14", At: t0.Add(9 * time.Minute)}}},
+	}
+	list := []cards.Card{card("PC-9", cards.Applied, t0.Add(10*time.Minute), "statefulset analytics/engine-executor", "deployment analytics/web")}
+	tr := tracker(c, clk, Options{Audit: l.read, Runs: func(context.Context) ([]automation.Run, error) { return runs, nil },
+		Fixes: func(context.Context) ([]fixes.Fix, error) { return fx, nil },
+		Cards: func(context.Context, string) ([]cards.Card, error) { return list, nil }})
+	tr.Scan("c1", t0)
+	acted := func() ([]string, error) {
+		got, err := tr.Acted(ctx, "c1", from, to)
+		var out []string
+		for _, a := range got {
+			var on []string
+			for _, o := range a.Objects {
+				if o.Cluster != "c1" {
+					t.Errorf("%s on %+v", a.Words, o)
+				}
+				on = append(on, o.Kind+" "+o.Namespace+"/"+o.Name)
+			}
+			out = append(out, a.Words+" -> "+strings.Join(on, ", ")+a.Named)
+		}
+		return out, err
+	}
+	got, err := acted()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"Watson: kubectl rollout restart statefulset engine-executor -n analytics -> StatefulSet analytics/engine-executor",
+		"Watson: helm rollback engine 3 -n analytics -> HelmRelease analytics/engine",
+		"Watson: kubectl annotate storageclass fast tier=1 -> ",
+		"Automation run #7 of net-reset on node w-01 -> Node /w-01",
+		"fix F-3 recorded on case C-12 -> Pod analytics/engine-executor-0",
+		"fix F-4 recorded on case C-13 -> the disk of w-01 at 90%",
+		"proposed change PC-9: Restart the executors -> StatefulSet analytics/engine-executor, Deployment analytics/web",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	// On no object, they are on none's timeline and under way on none.
+	on, err := tr.ActedOn(ctx, firetest.Object{Cluster: "c1", Kind: "Node", Name: "w-01"}, from, to)
+	if err != nil || len(on) != 1 || on[0].Kind != KindAutomationRun {
+		t.Fatalf("%v %+v", err, on)
+	}
+	if ch, ok := tr.UnderWay(ctx, firetest.Object{Cluster: "c1", Kind: "Pod", Namespace: "elsewhere", Name: "x"}, t0.Add(4*time.Minute)); ok {
+		t.Fatalf("under way on a pod it does not name: %+v", ch)
+	}
+	// A source that cannot be read is said, and the others still answer.
+	tr.o.Fixes = func(context.Context) ([]fixes.Fix, error) { return nil, errors.New("the fixes are away") }
+	tr.rec.fixesAt = time.Time{}
+	if got, err := acted(); err == nil || len(got) != 5 {
+		t.Fatalf("%v %v", err, got)
+	}
+}

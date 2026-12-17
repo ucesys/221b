@@ -235,6 +235,32 @@ func (t *Tracker) ActedOn(ctx context.Context, obj firetest.Object, from, to tim
 	return out, err
 }
 
+// Acted is everything done through the console to a cluster that began
+// between from and to, the oldest first: what ActedOn says of one object,
+// of them all, each once with the objects its record names, and what is on
+// no object the console knows (Phase 14, MX-47). Whoever shows it asks
+// whether the person may see its objects, or else the record itself.
+func (t *Tracker) Acted(ctx context.Context, cluster string, from, to time.Time) ([]Act, error) {
+	acts, err := t.actsErr(ctx, cluster, true)
+	var out []Act
+	for _, a := range acts {
+		if a.Began.Before(from) || a.Began.After(to) {
+			continue
+		}
+		o := Act{Change: a.Change, Named: a.named}
+		seen := map[firetest.Object]bool{}
+		for _, p := range a.places {
+			if obj := p.object(cluster); !seen[obj] {
+				seen[obj] = true
+				o.Objects = append(o.Objects, obj)
+			}
+		}
+		out = append(out, o)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Began.Before(out[j].Began) })
+	return out, err
+}
+
 // activeAt says whether a change counts at the moment at: begun by then,
 // and not ended, or ended less than Settle before it. One with no end of
 // record counts for at most MaxInFlight when it comes from a record.
