@@ -9,6 +9,7 @@
 // Written to M2's contract. Only the last test runs on part C alone: the
 // others need a live signature, which only part A's API can make, and the
 // message sink, which is part E's. Each such test says what it needs.
+import AxeBuilder from '@axe-core/playwright'
 import type { APIRequestContext, Page } from '@playwright/test'
 import { E2E_DEV, signInAs } from './accounts'
 import { cluster, inKind } from './cluster'
@@ -334,7 +335,7 @@ const UNCONFIRMED = observedRow({
 // Lestrade will raise them (decision 17); the server's filtering of a
 // Viewer's rows is the test after this one's, at the join, and
 // TestTheAnomaliesAndTrendsThePersonMaySee in Go.
-test('Anomalies lists a trend and a confirmed anomaly, an unconfirmed one only behind Show unconfirmed, and a row opens the Timeline (MX-24)', async ({ page }) => {
+test('Anomalies lists a trend and a confirmed anomaly, an unconfirmed one only behind Show unconfirmed, and a row opens its drawer, the Timeline a link in both (MX-24, MX-45)', async ({ page }) => {
   await page.route(/\/api\/v1\/observability\/anomalies(\?|$)/, async (route) => {
     const u = new URL(route.request().url())
     expect(u.searchParams.get('unconfirmed'), 'the page asks for every row: the switch is its own').toBe('1')
@@ -362,9 +363,206 @@ test('Anomalies lists a trend and a confirmed anomaly, an unconfirmed one only b
   // Type: Trend.
   await page.getByTestId('anomalies-type').selectOption('trend')
   await expect(rows).toHaveCount(1)
-  // A trend's row opens the Timeline on it; it has no page of its own.
+  // A trend's row opens its drawer over the table; it opened the Timeline
+  // until MX-45 (the owner, December 17, 2026), which is a link in both.
+  await page.route(/\/api\/v1\/observability\/anomalies\/e2e-trend$/, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...TREND, mayAck: true, mayAct: true, triages: [], warnings: [] }) }))
   await trend.click()
+  await expect(page).toHaveURL(/#\/observability\/anomalies\/anomaly\/e2e-trend\?/)
+  const drawer = page.getByRole('dialog', { name: 'Trend' })
+  await expect(drawer.getByTestId('anomaly-timeline')).toHaveAttribute('href', '#/observability/timeline/e2e-trend')
+  await page.keyboard.press('Escape')
+  await expect(drawer).toHaveCount(0)
+  await trend.getByTestId('anomaly-row-timeline').click()
   await expect(page).toHaveURL(/#\/observability\/timeline\/e2e-trend$/)
+})
+
+// MX-45 (the owner, December 17, 2026: "State column content does not fit
+// the row and misaligned"): checked by geometry, with the longest content
+// the column can have, at the two widths the design is drawn for.
+test('the State column fits its row, under its header, with its longest content (MX-45)', async ({ page }) => {
+  const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString().replace(/\.\d+Z$/, 'Z')
+  const pilot = (verdict: string | undefined, over: Record<string, unknown> = {}) => ({
+    id: 't',
+    state: 'answered',
+    mode: 'pilot',
+    verdict,
+    confidence: 'medium',
+    reason: 'It moved with the rollout in the window.',
+    costUSD: 0.004,
+    created: at(20),
+    outcomes: [],
+    ...over,
+  })
+  const dismissed = { by: 'on-call.platform.lead@corp.example', at: at(5), reason: 'A planned load test.' }
+  const warning = {
+    earlyWarningId: 'geo-warning',
+    type: 'early-warning',
+    cluster: 'local',
+    signatureId: 's',
+    check: 'engine.fabric-drop',
+    title: 'Fabric connection drop between executors',
+    metric: 'fabric_connection_drops_total',
+    sentence: 'engine-executor-3: fabric_connection_drops_total rose by 3',
+    basis: 'Followed by loss of the executor within 20 minutes in 4 of 5 past occurrences.',
+    severity: 'error',
+    objects: [{ kind: 'Pod', namespace: 'analytics', name: 'engine-executor-3', node: 'worker-07', value: 3, firstAt: at(7) }],
+    began: at(7),
+    holdsUntil: at(-23),
+    outcomeDueAt: at(-13),
+    state: 'waiting',
+    needsAttention: true,
+    told: [
+      { channel: 'a', name: '#ops-early-warnings', at: at(7) },
+      { channel: 'b', name: 'platform on-call pager', at: at(7), error: 'timeout' },
+    ],
+    case: { id: 'C-1042', number: 1042 },
+  }
+  const anomalies = [
+    warning,
+    { ...warning, earlyWarningId: 'geo-held', state: 'held', needsAttention: false, ended: at(2) },
+    {
+      ...warning,
+      earlyWarningId: 'geo-recorded',
+      type: 'recorded-during-change',
+      state: 'recorded',
+      needsAttention: false,
+      case: undefined,
+      change: { kind: 'rollout', words: 'rolling restart of StatefulSet engine-executor started through Watson at 12:18' },
+    },
+    { ...TREND, anomalyId: 'geo-trend', finding: { ...TREND.finding, arrives: { from: at(-300), to: at(-420) } }, case: { id: 'C-1043', number: 1043 } },
+    { ...TREND, anomalyId: 'geo-trend-ended', state: 'returned', needsAttention: false, ended: at(3) },
+    { ...CONFIRMED, anomalyId: 'geo-pilot', triage: pilot('case'), dismissed },
+    { ...CONFIRMED, anomalyId: 'geo-ended', state: 'returned', needsAttention: false, ended: at(3), triage: pilot('dismiss'), dismissed, case: { id: 'C-1044', number: 1044 } },
+    { ...CONFIRMED, anomalyId: 'geo-waiting', diagnosis: { state: 'started' }, triage: pilot(undefined, { state: 'waiting', error: 'the provider Anthropic did not answer: 529 overloaded.' }) },
+    { ...CONFIRMED, anomalyId: 'geo-capped', confirmedBy: 'early-warning', triage: pilot(undefined, { state: 'capped', error: 'not asked: the 50 triages of the day are used' }) },
+    { ...UNCONFIRMED, anomalyId: 'geo-unconfirmed' },
+    { ...UNCONFIRMED, anomalyId: 'geo-pending', state: 'verdict-pending', shape: 'constant-break' },
+  ]
+  await page.route(/\/api\/v1\/observability\/anomalies(\?|$)/, (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ at: new Date().toISOString(), clusters: [{ id: 'local', name: 'local' }], anomalies }) }),
+  )
+  for (const width of [1280, 1440]) {
+    await page.setViewportSize({ width, height: 1100 })
+    await page.goto('/#/observability/anomalies?show=all&unconfirmed=show&dismissed=show')
+    await expect(page.getByTestId('anomaly-row')).toHaveCount(anomalies.length)
+    const wrong = await page.evaluate(() => {
+      const out: string[] = []
+      const textBoxes = (el: Element) => {
+        const boxes: { text: string; r: DOMRect }[] = []
+        const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+        while (walk.nextNode()) {
+          const n = walk.currentNode as Text
+          const range = document.createRange()
+          range.selectNodeContents(n)
+          for (const r of range.getClientRects()) if (r.width > 0) boxes.push({ text: n.data, r })
+        }
+        return boxes
+      }
+      const label = textBoxes(document.querySelector('[data-col="state"]')!)[0]!.r.left
+      const rows = [...document.querySelectorAll('[data-testid="anomaly-row"]')]
+      rows.forEach((row, i) => {
+        const id = row.getAttribute('data-id') ?? ''
+        const r = row.getBoundingClientRect()
+        // Nothing of any column leaves its row, and no row lies over the next.
+        for (const el of row.querySelectorAll('.rk-cell *')) {
+          const b = el.getBoundingClientRect()
+          if (b.top < r.top - 0.5 || b.bottom > r.bottom + 0.5) out.push(`${id}: ${el.textContent?.slice(0, 40)} leaves its row by ${Math.max(r.top - b.top, b.bottom - r.bottom).toFixed(1)} px`)
+        }
+        const next = rows[i + 1]?.getBoundingClientRect()
+        if (next && next.top < r.bottom - 0.5) out.push(`${id}: lies over the row after it`)
+        // The Type's words stay within their pill.
+        const pill = row.querySelector('[data-testid="anomaly-type"]')!
+        for (const t of textBoxes(pill)) if (t.r.right > pill.getBoundingClientRect().right + 0.5) out.push(`${id}: "${t.text}" runs out of its pill`)
+        // The State column: every word whole, inside its cell, under its header.
+        const state = row.querySelector('[data-testid="anomaly-state"]')!
+        const cell = state.closest('.rk-cell')!.getBoundingClientRect()
+        for (const t of textBoxes(state)) {
+          if (t.r.left < cell.left || t.r.right > cell.right + 0.5 || t.r.top < r.top || t.r.bottom > r.bottom + 0.5) out.push(`${id}: "${t.text}" does not fit the State cell`)
+        }
+        for (const line of state.children) {
+          const left = line.getBoundingClientRect().left
+          if (Math.abs(left - label) > 1) out.push(`${id}: "${line.textContent}" starts ${(left - label).toFixed(1)} px from its header`)
+        }
+      })
+      return out
+    })
+    expect(wrong, `at ${width} px`).toEqual([])
+    // The page itself does not scroll sideways for it.
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `at ${width} px`).toBeLessThanOrEqual(0)
+  }
+})
+
+// The drawer's chart and the early warnings beside it (MX-45), on answers
+// of the API's contract: the band, the median, the onset and the limit in
+// the browser's own canvas, each named in words, in both themes; and the
+// drawer with the store away.
+test('an anomaly’s drawer charts its series with the usual range, and lists the early warnings beside it (MX-45)', async ({ page }) => {
+  const now = Math.floor(Date.now() / 1000)
+  const iso = (s: number) => new Date(s * 1000).toISOString().replace(/\.\d+Z$/, 'Z')
+  const GiB = 1024 ** 3
+  const chart = {
+    state: 'ready',
+    metric: 'container_memory_working_set_bytes',
+    line: 'the median across its pods',
+    quantity: 'level',
+    unit: 'bytes',
+    window: { from: iso(now - 4 * 3600), to: iso(now) },
+    onset: iso(now - 2 * 3600),
+    points: Array.from({ length: 49 }, (_, i) => [now - 4 * 3600 + i * 300, String((i < 24 ? 2.1 + 0.1 * Math.sin(i) : 3.4) * GiB)]),
+    usual: { low: 1.8 * GiB, high: 2.5 * GiB, median: 2.1 * GiB, kind: 'oscillating', words: 'oscillating, from 14 days', historyStart: iso(now - 14 * 86400), historyEnd: iso(now) },
+    limit: { value: 4 * GiB, text: 'the memory limit' },
+  }
+  const warning = {
+    earlyWarningId: 'e2e-beside',
+    title: 'Fabric connection drop between executors',
+    check: 'engine.fabric-drop',
+    sentence: 'rose by 3',
+    severity: 'error',
+    object: 'Pod web/checkout-5c9',
+    objects: 1,
+    began: iso(now - 2 * 3600 - 600),
+    state: 'held',
+    ended: iso(now - 3600),
+  }
+  const row = { ...CONFIRMED, anomalyId: 'e2e-chart' }
+  let answer: Record<string, unknown> = chart
+  await page.route(/\/api\/v1\/observability\/anomalies(\?|$)/, (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ at: iso(now), clusters: [{ id: 'local', name: 'local' }], anomalies: [row] }) }),
+  )
+  await page.route(/\/api\/v1\/observability\/anomalies\/e2e-chart$/, (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...row, mayAck: true, mayAct: true, triages: [], warnings: [warning] }) }),
+  )
+  await page.route(/\/api\/v1\/observability\/anomalies\/e2e-chart\/chart$/, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(answer) }))
+  const drawer = page.getByTestId('anomaly-drawer')
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto('/#/observability/anomalies')
+    await page.evaluate((t) => window.localStorage.setItem('221b.theme', JSON.stringify(t)), theme)
+    await page.reload()
+    await expect(page.locator('.rk').first()).toHaveAttribute('data-theme', theme)
+    await page.locator('[data-testid="anomaly-row"][data-id="e2e-chart"]').click()
+    await expect(drawer.getByTestId('anomaly-chart').locator('canvas').first()).toBeVisible()
+    await expect(drawer.getByTestId('anomaly-chart-band')).toHaveText('usual range 1.8 GiB to 2.5 GiB')
+    await expect(drawer.getByTestId('anomaly-chart-usual')).toContainText('oscillating, from 14 days')
+    await expect(drawer.getByTestId('anomaly-chart')).toContainText('the memory limit')
+    await page.evaluate(() => Promise.allSettled(document.getAnimations().map((a) => a.finished)))
+    const axe = await new AxeBuilder({ page }).include('[data-testid="anomaly-drawer"]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
+    expect(
+      axe.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`),
+      theme,
+    ).toEqual([])
+    await page.keyboard.press('Escape')
+  }
+  await page.locator('[data-testid="anomaly-row"][data-id="e2e-chart"]').click()
+  await expect(drawer.getByTestId('anomaly-warning')).toHaveCount(1)
+  await expect(drawer.getByTestId('anomaly-warning').getByRole('link')).toHaveAttribute('href', '#/observability/anomalies/e2e-beside')
+  // The store away: the drawer opens with everything else, and says so.
+  await page.keyboard.press('Escape')
+  answer = { ...chart, state: 'unreachable', message: 'The metrics store did not answer.', points: [] }
+  await page.locator('[data-testid="anomaly-row"][data-id="e2e-chart"]').click()
+  await expect(drawer.getByTestId('anomaly-chart')).toContainText('The metrics store did not answer.')
+  await expect(drawer.getByTestId('anomaly-chart-usual')).toContainText('Its usual range is 1.8 GiB to 2.5 GiB')
+  await expect(drawer.getByTestId('anomaly-case')).toBeVisible()
+  await expect(drawer.getByTestId('anomaly-warning')).toHaveCount(1)
 })
 
 // NEEDS THE JOIN: part B's Lestrade raising leak-day's trend (part D's
@@ -494,10 +692,29 @@ test('an anomaly’s drawer shows Wiggins’ Pilot triage, and a person opens a 
     }
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(detail()) })
   })
+  // Its chart has an answer of its own (MX-45), here of a console with no source.
+  const chartAt = new Date().toISOString()
+  await page.route(/\/api\/v1\/observability\/anomalies\/e2e-triaged\/chart$/, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        state: 'off',
+        message: 'This cluster has no metrics source.',
+        metric: CONFIRMED.metric,
+        line: 'the median across its pods',
+        quantity: 'level',
+        window: { from: chartAt, to: chartAt },
+        onset: chartAt,
+        points: [],
+        noUsual: 'Its profile is no longer kept.',
+      }),
+    }),
+  )
   await page.goto('/#/observability/anomalies')
   const tr = page.locator('[data-testid="anomaly-row"][data-id="e2e-triaged"]')
-  await expect(tr.getByTestId('anomaly-row-triage')).toHaveText('Wiggins (pilot): Dismiss · high confidence')
-  await tr.getByTestId('anomaly-act').click()
+  await expect(tr.getByTestId('anomaly-row-triage')).toHaveText('Wiggins: Dismiss · pilot')
+  await tr.click()
   await expect(page).toHaveURL(/#\/observability\/anomalies\/anomaly\/e2e-triaged/)
   const drawer = page.getByTestId('anomaly-drawer')
   await expect(drawer.getByTestId('anomaly-triage-mode')).toHaveText('Pilot: recorded only')
@@ -518,7 +735,7 @@ test('an anomaly’s drawer shows Wiggins’ Pilot triage, and a person opens a 
   await page.goto('/#/observability/anomalies?show=all')
   await expect(page.locator('[data-testid="anomaly-row"][data-id="e2e-triaged"]')).toHaveCount(0)
   await page.getByTestId('anomalies-dismissed').check()
-  await expect(page.locator('[data-testid="anomaly-row"][data-id="e2e-triaged"]').getByTestId('anomaly-row-dismissed')).toHaveText('Dismissed by e2e@example.com')
+  await expect(page.locator('[data-testid="anomaly-row"][data-id="e2e-triaged"]').getByTestId('anomaly-row-dismissed')).toHaveText('Dismissed by a person')
   await page.goto('/#/observability/anomalies/anomaly/e2e-triaged?show=all&dismissed=show')
   await page.getByTestId('anomaly-drawer').getByTestId('anomaly-restore').click()
   await expect(page.getByTestId('anomaly-drawer').getByTestId('anomaly-dismissed')).toHaveCount(0)

@@ -15,6 +15,7 @@ import (
 	"github.com/ucesys/221b/server/internal/firetest"
 	"github.com/ucesys/221b/server/internal/jobs"
 	"github.com/ucesys/221b/server/internal/metrics"
+	"github.com/ucesys/221b/server/internal/signatures"
 	"github.com/ucesys/221b/server/internal/stats"
 )
 
@@ -23,12 +24,15 @@ import (
 // Gathered without AI and quoted as data, as every job's task frames what
 // it reads: the anomaly's sentence and finding, its chart thinned to about
 // 60 points, the changes in its window, the events and the cluster's
-// alerts on its object and its node, other anomalies on the same workload
-// or node, the matching known issues and accepted exceptions, and the past
-// outcomes of the same check on the same object and workload. A light
-// model on a 24 GB card may have an 8 to 16 thousand token window, so the
-// packet keeps to a token budget: past it, its oldest dated lines go
-// first, then half the chart's points, then the texts are clipped.
+// alerts on its object and its node, the early warnings raised there
+// (MX-45), other anomalies on the same workload or node, the matching known
+// issues and accepted exceptions, and the past outcomes of the same check
+// on the same object and workload. A light model on a 24 GB card may have
+// an 8 to 16 thousand token window, so the packet keeps to a token budget:
+// past it, its oldest dated lines go first, whichever list they are in but
+// the early warnings'; then the oldest early warnings, which are few and
+// each say what usually follows; then half the chart's points, then the
+// texts are clipped.
 
 // The packet's budget and bounds.
 const (
@@ -40,6 +44,8 @@ const (
 	chartPoints = 60
 	// packetLines bounds each dated list before the budget is applied.
 	packetLines = 20
+	// packetWarnings bounds the early warnings, the newest kept.
+	packetWarnings = 8
 	// packetMatches bounds the known issues and the exceptions.
 	packetMatches = 5
 )
@@ -78,7 +84,11 @@ type chartPart struct {
 }
 
 // datedSections are the dated lists, in the order the packet says them.
-var datedSections = []string{"changes", "events", "alerts", "other-anomalies", "past-outcomes"}
+var datedSections = []string{"changes", "events", "alerts", warningsSection, "other-anomalies", "past-outcomes"}
+
+// warningsSection is the list of the early warnings beside the anomaly,
+// cut only once every other dated line is gone.
+const warningsSection = "early-warnings"
 
 // packet gathers what Wiggins is given about an anomaly, within the budget.
 func (w *Watch) packet(ctx context.Context, a *Anomaly) triagePacket {
@@ -93,6 +103,7 @@ func (w *Watch) packet(ctx context.Context, a *Anomaly) triagePacket {
 	parts.dated["changes"] = w.changeLines(ctx, a, from, to)
 	parts.dated["events"] = w.eventLines(a, from, to)
 	parts.dated["alerts"] = w.alertLines(ctx, a, from, to)
+	parts.dated[warningsSection] = w.warningLines(ctx, a, now)
 	parts.dated["other-anomalies"] = w.otherAnomalyLines(ctx, a, from, to)
 	parts.dated["past-outcomes"] = w.pastLines(ctx, a)
 	parts.matches["known-issues"] = w.knownIssueLines(ctx, a)
@@ -101,14 +112,19 @@ func (w *Watch) packet(ctx context.Context, a *Anomaly) triagePacket {
 }
 
 // fitPacket renders the parts within a budget of tokens: past it, the
-// oldest dated line of any list goes first, one at a time; then the
-// chart's points are halved, down to 12; then each text is clipped.
+// oldest dated line of any list but the early warnings' goes first, one at
+// a time; then the oldest early warnings; then the chart's points are
+// halved, down to 12; then each text is clipped.
 func fitPacket(p packetParts, budget int) triagePacket {
 	for _, s := range datedSections {
 		list := p.dated[s]
 		slices.SortFunc(list, func(a, b packetLine) int { return b.at.Compare(a.at) })
-		if len(list) > packetLines {
-			list = list[:packetLines]
+		most := packetLines
+		if s == warningsSection {
+			most = packetWarnings
+		}
+		if len(list) > most {
+			list = list[:most]
 		}
 		p.dated[s] = list
 	}
@@ -118,14 +134,21 @@ func fitPacket(p packetParts, budget int) triagePacket {
 		if estimateTokens(text) <= budget {
 			return triagePacket{text: text, cut: cut, lines: linesOf(p)}
 		}
-		// The oldest dated line, whichever list it is in.
+		// The oldest dated line, whichever list it is in; the early
+		// warnings' only when no other is left.
 		oldest, at := "", time.Time{}
 		for _, s := range datedSections {
+			if s == warningsSection {
+				continue
+			}
 			if list := p.dated[s]; len(list) > 0 {
 				if t := list[len(list)-1].at; oldest == "" || t.Before(at) {
 					oldest, at = s, t
 				}
 			}
+		}
+		if oldest == "" && len(p.dated[warningsSection]) > 0 {
+			oldest = warningsSection
 		}
 		switch {
 		case oldest != "":
@@ -165,11 +188,12 @@ func renderPacket(p packetParts) string {
 	empty := map[string]string{
 		"changes": "None found: no rollout, Helm revision or planned change on it, its workload or its node in the window.",
 		"events":  "None in the cluster's cache on it, its pods or its node in the window.",
-		"alerts":  "None on it, its pods or its node in the window.", "other-anomalies": "None on the same object, workload or node in the window.",
-		"past-outcomes": "None: this check was not triaged before on this object or its workload.",
-		"known-issues":  "None that names it, its workload or its metric.", "exceptions": "None for this check or this object.",
+		"alerts":  "None on it, its pods or its node in the window.", warningsSection: "None raised on it, its workload or its node around it.",
+		"other-anomalies": "None on the same object, workload or node in the window.",
+		"past-outcomes":   "None: this check was not triaged before on this object or its workload.",
+		"known-issues":    "None that names it, its workload or its metric.", "exceptions": "None for this check or this object.",
 	}
-	for _, s := range []string{"changes", "events", "alerts", "other-anomalies"} {
+	for _, s := range []string{"changes", "events", "alerts", warningsSection, "other-anomalies"} {
 		parts = append(parts, jobs.Quote(s, linesText(p.dated[s], empty[s])))
 	}
 	for _, s := range []string{"known-issues", "exceptions"} {
@@ -231,7 +255,13 @@ func (w *Watch) anomalyPart(ctx context.Context, a *Anomaly) string {
 		fmt.Fprintf(&b, "metric: %s\n", f.Metric)
 	}
 	fmt.Fprintf(&b, "value now: %s; usual level: %s\n", packetNumber(f.Value), packetNumber(f.Baseline))
-	if p := w.profileOf(ctx, a); p != nil {
+	switch p := w.profileOf(ctx, a); {
+	case p == nil:
+	case p.Counter && p.Constant == nil:
+		// A counter's percentiles are of its running total: its usual range
+		// is what it rises by in an hour.
+		fmt.Fprintf(&b, "usual range: a counter, up by at most %s in any hour of its profile's history\n", packetNumber(p.MaxHourlyIncrease))
+	default:
 		fmt.Fprintf(&b, "usual range: %s to %s (its profile's 1st to 99th percentile; median %s)\n", packetNumber(p.Low), packetNumber(p.High), packetNumber(p.Median))
 	}
 	if f.Profile != "" {
@@ -455,6 +485,10 @@ func (w *Watch) alertLines(ctx context.Context, a *Anomaly, from, to time.Time) 
 	}
 	var out []packetLine
 	for _, al := range list {
+		// An early warning is said in its own list, never twice.
+		if al.Kind == signatures.AlertKind {
+			continue
+		}
 		obj := firetest.Object{Kind: al.ObjectKind, Namespace: al.Namespace, Name: al.Name}
 		if obj.Kind == "Node" {
 			obj.Node = obj.Name
@@ -470,6 +504,49 @@ func (w *Watch) alertLines(ctx context.Context, a *Anomaly, from, to time.Time) 
 		out = append(out, packetLine{at: al.Began, text: text})
 	}
 	return out
+}
+
+// warningLines are the early warnings raised on the object, its workload
+// or its node around the anomaly (Beside), as the anomaly's drawer lists
+// them: what each said, what its signature predicts, and where it stands.
+func (w *Watch) warningLines(ctx context.Context, a *Anomaly, now time.Time) []packetLine {
+	if w.o.Store == nil {
+		return nil
+	}
+	list, err := w.o.Store.Warnings(ctx, Beside(*a, now))
+	if err != nil {
+		return nil
+	}
+	var out []packetLine
+	for _, wn := range list {
+		h := wn.Head()
+		on := wn.On(a.Object)
+		text := fmt.Sprintf("%s %s early warning %s on %s", when(h.Began), h.Severity, h.Check, objectWords(on[0].Object))
+		if len(wn.Firings) > 1 {
+			text += fmt.Sprintf(" (%d objects in all)", len(wn.Firings))
+		}
+		text += ", " + warningStateWords(wn, now) + ": " + clipText(strings.Join(strings.Fields(firstNonEmpty(h.Sentence, wn.Version.Title)), " "), 160)
+		if p := wn.Version.Predicts; p != "" {
+			text += "; predicts " + clipText(p, 120)
+		}
+		out = append(out, packetLine{at: h.Began, text: text})
+	}
+	return out
+}
+
+// warningStateWords say where an early warning stands.
+func warningStateWords(wn Warning, now time.Time) string {
+	end := wn.Ended(now)
+	if end == nil {
+		return "waiting for its outcome"
+	}
+	switch wn.State(now) {
+	case StateOutcome:
+		return "its outcome seen " + when(*end)
+	case StateAcknowledged:
+		return "acknowledged " + when(*end)
+	}
+	return "ended " + when(*end) + " with no outcome"
 }
 
 // otherAnomalyLines are the other anomalies and trends on the same

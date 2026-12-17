@@ -527,7 +527,7 @@ function addressMoment(t: number | string | undefined): string | undefined {
  * "#/observability/timeline?cluster=dev&object=StatefulSet/analytics/engine-executor&from=…&to=…",
  * the object as Kind/namespace/name (Kind/name for one of no namespace); or, for an anomaly or a
  * trend, "#/observability/timeline/<alertHistoryId>", which opens on its object and window
- * (decision 30 of the M3 contract). Reading it is the Timeline's.
+ * (decision 30 of the M3 contract): a link in its row and in its drawer (MX-45). Reading it is the Timeline's.
  */
 export function timelineHref(link: TimelineLink): string {
   if (link.anomaly) return observabilityHref('timeline', [link.anomaly])

@@ -250,9 +250,14 @@ func (p *PG) Warnings(ctx context.Context, q Query) ([]Warning, error) {
 			clusters = []string{}
 		}
 		at := q.At.UTC()
+		// A span's warnings may have begun and ended before it was over.
+		oldest, endedAfter := at.Add(-maxAge), at.Add(-Within)
+		if !q.Since.IsZero() {
+			oldest, endedAfter = q.Since.UTC().Add(-maxAge), q.Since.UTC().Add(-time.Microsecond)
+		}
 		heads, err := p.firings(ctx, dq, `f.group_alert_history_id = f.alert_history_id AND NOT f.is_pilot
 			AND (cardinality($1::text[]) = 0 OR h.cluster_id = ANY($1)) AND h.began_at <= $2 AND h.began_at > $3
-			AND (h.ended_at IS NULL OR h.ended_at > $4)`, clusters, at, at.Add(-maxAge), at.Add(-Within))
+			AND (h.ended_at IS NULL OR h.ended_at > $4)`, clusters, at, oldest, endedAfter)
 		if err != nil {
 			return err
 		}
@@ -262,7 +267,7 @@ func (p *PG) Warnings(ctx context.Context, q Query) ([]Warning, error) {
 		}
 		for _, w := range list {
 			if q.keep(w) {
-				out = append(out, asOf(w, q.At))
+				out = append(out, q.said(w))
 			}
 		}
 		return nil

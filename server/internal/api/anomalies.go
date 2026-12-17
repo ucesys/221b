@@ -55,7 +55,10 @@ import (
 //     which raise nothing and are listed only behind Show unconfirmed
 //     (decision 17), and type= (repeatable) to keep some types;
 //   - GET /api/v1/observability/anomalies/{alertHistoryId} is one anomaly
-//     or trend (its row opens the Timeline on it; decision 30);
+//     or trend, as its drawer shows it, with the early warnings beside it
+//     (MX-45); its Timeline is a link there and in its row;
+//   - GET …/{alertHistoryId}/chart is its series with its usual range
+//     (MX-45; anomalychart.go);
 //   - POST …/{alertHistoryId}/ack acknowledges one: through the
 //     acknowledgments, key anomaly:<id>, it ends at once, audited as
 //     anomaly.ack. It changes nothing in a cluster.
@@ -100,6 +103,7 @@ func (s *Server) anomaliesRoutes() {
 	s.handle("GET /api/v1/observability/early-warnings/{alertHistoryId}", "early-warning", s.getEarlyWarning)
 	s.handle("POST /api/v1/observability/early-warnings/{alertHistoryId}/ack", "early-warning-ack", s.postEarlyWarningAck)
 	s.handle("GET /api/v1/observability/anomalies/{alertHistoryId}", "anomaly", s.getAnomaly)
+	s.handle("GET /api/v1/observability/anomalies/{alertHistoryId}/chart", "anomaly-chart", s.getAnomalyChart)
 	s.handle("POST /api/v1/observability/anomalies/{alertHistoryId}/ack", "anomaly-ack", s.postAnomalyAck)
 	s.handle("POST /api/v1/observability/anomalies/{alertHistoryId}/case", "anomaly-case", s.postAnomalyCase)
 	s.handle("POST /api/v1/observability/anomalies/{alertHistoryId}/diagnose", "anomaly-diagnose", s.postAnomalyDiagnose)
@@ -882,25 +886,30 @@ type anomalyView struct {
 	Acknowledged *anomalyAck      `json:"acknowledged,omitempty"`
 	MayAct       bool             `json:"mayAct"`
 	Triages      []*anomalyTriage `json:"triages,omitempty"`
+	// Warnings are the early warnings raised on its object, its workload or
+	// its node around it, the newest first, that the person may see;
+	// WarningsUnread says why they could not be read (MX-45).
+	Warnings       []besideWarning `json:"warnings"`
+	WarningsUnread string          `json:"warningsUnread,omitempty"`
 }
 
-// observed is an anomaly or a trend by its id, as the person sees it now;
-// false (answered) when there is none they may see.
-func (s *Server) observed(w http.ResponseWriter, r *http.Request) (lestrade.Anomaly, anomalyView, bool) {
+// observedRow is an anomaly or a trend by its id and its row, as the
+// person sees it now; false (answered) when there is none they may see.
+func (s *Server) observedRow(w http.ResponseWriter, r *http.Request) (lestrade.Anomaly, anomalyRow, bool) {
 	st := s.opts.Observations.Anomalies
 	if st == nil {
 		jsonError(w, http.StatusNotFound, "this console keeps no anomalies or trends")
-		return lestrade.Anomaly{}, anomalyView{}, false
+		return lestrade.Anomaly{}, anomalyRow{}, false
 	}
 	a, found, err := st.Anomaly(r.Context(), r.PathValue("alertHistoryId"))
 	if err != nil {
 		jsonError(w, http.StatusServiceUnavailable, "the anomaly cannot be read: "+err.Error())
-		return a, anomalyView{}, false
+		return a, anomalyRow{}, false
 	}
 	const none = "no anomaly or trend has this id, or none you may see"
 	if !found || s.opts.Clusters != nil && !s.knownCluster(a.Cluster) {
 		jsonError(w, http.StatusNotFound, none)
-		return a, anomalyView{}, false
+		return a, anomalyRow{}, false
 	}
 	var nss []string
 	if a.Object.Namespace != "" {
@@ -910,9 +919,23 @@ func (s *Server) observed(w http.ResponseWriter, r *http.Request) (lestrade.Anom
 	row, ok := sc.observation(r.Context(), a, s.opts.Now().UTC())
 	if !sc.shown || !ok {
 		jsonError(w, http.StatusNotFound, none)
+		return a, anomalyRow{}, false
+	}
+	return a, row, true
+}
+
+// observed is an anomaly or a trend by its id, as its drawer shows it to
+// the person now; false (answered) when there is none they may see.
+func (s *Server) observed(w http.ResponseWriter, r *http.Request) (lestrade.Anomaly, anomalyView, bool) {
+	a, row, ok := s.observedRow(w, r)
+	if !ok {
 		return a, anomalyView{}, false
 	}
 	view := anomalyView{anomalyRow: row}
+	var err error
+	if view.Warnings, err = s.warningsBeside(r, a, s.opts.Now().UTC()); err != nil {
+		view.WarningsUnread = "The early warnings beside it cannot be read: " + err.Error()
+	}
 	_, signedIn := auth.SessionFrom(r.Context())
 	view.MayAck = row.Ended == nil && (s.opts.Auth == nil || signedIn)
 	// Whoever may acknowledge it may act on an anomaly (after M3).

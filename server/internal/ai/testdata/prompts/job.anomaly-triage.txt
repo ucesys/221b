@@ -38,6 +38,10 @@ None in the cluster's cache on it, its pods or its node in the window.
 2026-12-16 09:05 UTC pod alert on Pod analytics/query-engine-7c8b5-m9q4z, failed, still active: OOMKilled
 </alerts>
 
+<early-warnings>
+None raised on it, its workload or its node around it.
+</early-warnings>
+
 <other-anomalies>
 None on the same object, workload or node in the window.
 </other-anomalies>

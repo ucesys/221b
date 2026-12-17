@@ -11,10 +11,13 @@ import {
   observed,
   outcomesText,
   passes,
+  rowHref,
   rowId,
+  rowState,
   scoreText,
   searchText,
   sentenceAt,
+  stateTip,
   stateWords,
   toldText,
   typeLabel,
@@ -238,6 +241,40 @@ describe('anomalies', () => {
     // Its sentence is what it found: no time of day is added.
     expect(sentenceAt(trend)).toBe(trend.sentence)
     expect(objectText(trend)).toEqual({ name: 'analytics / engine-executor', kind: 'StatefulSet' })
+  })
+
+  // MX-45: the State column says two short lines; the State cell holds about 34 characters of each.
+  it('says a row’s state in two short lines, and every word in its tip', () => {
+    const at = '2026-12-01T12:00:00Z'
+    const triage = { id: 't', state: 'answered', mode: 'pilot', verdict: 'watch', confidence: 'medium', reason: 'Odd.', costUSD: 0, created: at, outcomes: [] } as const
+    const dismissed = { by: 'on-call.platform.lead@corp.example', at, reason: 'A planned load test.' }
+    const asked: Anomaly = { ...flat, triage: { ...triage, outcomes: [] } }
+    expect(rowState(base)).toMatchObject({ label: 'Waiting for the outcome', line: `until ${fmtClock(base.holdsUntil)}`, quiet: false })
+    expect(rowState({ ...base, told: [] }).line).toBe(`until ${fmtClock(base.holdsUntil)} · told nobody`)
+    expect(rowState({ ...base, told: [{ ...base.told[0]!, error: 'timeout' }] }).line).toContain(' · 1 not told')
+    expect(rowState(recorded)).toMatchObject({ label: 'Counts for nothing in the score', line: '', quiet: true })
+    expect(rowState(asked)).toMatchObject({ line: 'Wiggins: Watch · pilot', kind: 'triage' })
+    expect(rowState({ ...asked, triage: { ...triage, mode: 'live', state: 'capped', verdict: undefined, outcomes: [] } }).line).toBe('Wiggins: not asked')
+    // Dismissed says so before anything else; ended says when.
+    expect(rowState({ ...asked, dismissed })).toMatchObject({ line: 'Dismissed by a person', kind: 'dismissed' })
+    expect(rowState({ ...asked, dismissed: { ...dismissed, byWiggins: true } }).line).toBe('Dismissed by Wiggins')
+    expect(rowState({ ...asked, state: 'returned', ended: at })).toMatchObject({ label: 'Ended: back to usual', line: `at ${fmtClock(at)}` })
+    // The zone once, where both times have the same.
+    expect(rowState(trend).line).toMatch(/^arrives \S+ to \S+ \S+$/)
+    const tip = stateTip({ ...asked, dismissed })
+    expect(tip).toContain('Confirmed by a second sign: another metric’s anomaly there')
+    expect(tip).toContain('Wiggins (pilot): Watch · medium confidence: Odd.')
+    expect(tip).toContain('Dismissed by on-call.platform.lead@corp.example: A planned load test.')
+    for (const a of [base, { ...base, told: [] }, ended, recorded, asked, { ...asked, dismissed }, { ...trend, state: 'returned', ended: at }, trend, quiet, pending] as Anomaly[]) {
+      const s = rowState(a)
+      expect(Math.max(s.label.length, s.line.length), `${s.label} / ${s.line}`).toBeLessThanOrEqual(34)
+    }
+  })
+
+  it('opens an early warning’s page, and an anomaly’s or a trend’s drawer, from its row (MX-45)', () => {
+    expect(rowHref(base)).toBe(`#/observability/anomalies/${base.earlyWarningId}`)
+    expect(rowHref(trend, { show: 'all' })).toBe('#/observability/anomalies/anomaly/tr-1?show=all')
+    expect(rowHref(flat)).toBe('#/observability/anomalies/anomaly/an-1')
   })
 
   it('opens an early warning’s object on the Timeline, from an hour before it fired', () => {

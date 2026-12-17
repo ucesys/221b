@@ -6,12 +6,13 @@
 // the type, the namespace and the search) are applied here, so that each
 // is instant. Phase 14 M3 (MX-24) adds the metric anomalies, confirmed or
 // not, and the trends toward a limit: each row says what the test found
-// and on what basis, never a sample, and opens the Timeline on its object
-// and window.
+// and on what basis, never a sample. Its row opens its drawer, with its
+// chart, its usual range and the early warnings beside it; the Timeline on
+// its object and window is a link (MX-45).
 
 import { call } from '../api/call'
 import { fmtClock, fmtMinutes, minutesSince } from './format'
-import { timelineHref } from './router'
+import { observabilityHref, timelineHref } from './router'
 
 /** What a row is: an early warning that was raised, a firing recorded during a planned change, which raises nothing, a metric anomaly or a trend (M3). */
 export type AnomalyType = 'early-warning' | 'recorded-during-change' | 'anomaly' | 'trend'
@@ -98,7 +99,7 @@ export interface Anomaly {
   told: { channel: string; name?: string; at: string; error?: string }[]
   case?: { id: string; number: number }
   // --- An anomaly's or a trend's row (M3): earlyWarningId is empty for these. ---
-  /** Its alert_history_id: its row opens the Timeline on it (timelineHref). */
+  /** Its alert_history_id: its drawer's address, and its Timeline's (timelineHref). */
   anomalyId?: string
   /** The finding's kind, for the row's glyph. */
   shape?: FindingKind
@@ -277,9 +278,14 @@ export function unconfirmedRow(a: Pick<Anomaly, 'state'>): boolean {
   return a.state === 'unconfirmed' || a.state === 'verdict-pending'
 }
 
-/** An anomaly's or a trend's row (M3): it opens the Timeline, not a page of its own. */
+/** An anomaly's or a trend's row (M3), which opens the anomaly's drawer; the others open an early warning's. */
 export function observed(a: Pick<Anomaly, 'type'>): boolean {
   return a.type === 'anomaly' || a.type === 'trend'
+}
+
+/** Where a row opens, over the table: an early warning at anomalies/<id>, an anomaly or a trend at anomalies/anomaly/<id>. */
+export function rowHref(a: Pick<Anomaly, 'type' | 'earlyWarningId' | 'anomalyId'>, params: Record<string, string> = {}): string {
+  return observabilityHref('anomalies', observed(a) ? ['anomaly', rowId(a)] : [rowId(a)], params)
 }
 
 /** A row's key: an early warning's first firing, or an anomaly's alert_history_id. */
@@ -365,8 +371,11 @@ export function toldText(a: Pick<Anomaly, 'told'>): string {
   return parts.join(' · ')
 }
 
-/** The State column: a pill, and the line under it. */
-export function stateWords(a: Anomaly): { label: string; tone: string; detail: string } {
+/** What a state's words are made of. */
+type StateOf = Pick<Anomaly, 'type' | 'state' | 'began' | 'ended' | 'holdsUntil' | 'told' | 'change' | 'diagnosis' | 'confirmedBy' | 'finding'>
+
+/** A state in all its words, as a drawer says it: a pill, and the line beside it. The table's row says rowState. */
+export function stateWords(a: StateOf): { label: string; tone: string; detail: string } {
   const at = a.ended ? `at ${fmtClock(a.ended)}` : ''
   switch (a.state) {
     case 'waiting':
@@ -397,6 +406,69 @@ export function stateWords(a: Anomaly): { label: string; tone: string; detail: s
     case 'arrived':
       return { label: 'Reached its limit', tone: 'err', detail: at }
   }
+}
+
+/** A range of two times of day with the zone said once: "9:00am to 11:00am PST". */
+function clockRange(from: string, to: string): string {
+  const a = fmtClock(from)
+  const b = fmtClock(to)
+  if (a === b) return a
+  const zone = b.slice(b.lastIndexOf(' '))
+  return b.includes(' ') && a.endsWith(zone) ? `${a.slice(0, -zone.length)} to ${b}` : `${a} to ${b}`
+}
+
+/** A triage in the few words the table's row has room for: "Wiggins: Watch · pilot". */
+function triageShort(t: Triage): string {
+  const pilot = t.mode === 'pilot' ? ' · pilot' : ''
+  switch (t.state) {
+    case 'answered':
+      return `Wiggins: ${t.verdict ? VERDICT_WORDS[t.verdict].label : 'no verdict'}${pilot}`
+    case 'waiting':
+      return `Wiggins: waiting${pilot}`
+    case 'asked':
+      return `Wiggins: asked${pilot}`
+    case 'failed':
+      return `Wiggins: no answer${pilot}`
+    case 'capped':
+      return `Wiggins: not asked${pilot}`
+  }
+}
+
+/**
+ * The State column's two short lines, which fit its row (MX-45): a label,
+ * and the one thing that matters most beside it: that it was dismissed,
+ * when it ended, what Wiggins said, else what stateWords' detail says in
+ * short. All the words (stateWords, triageLine) are in the row's drawer,
+ * and in the cell's tip.
+ */
+export function rowState(a: Anomaly): { label: string; tone: string; quiet: boolean; line: string; kind: 'dismissed' | 'triage' | '' } {
+  const s = stateWords(a)
+  const quiet = a.state === 'recorded' || unconfirmedRow(a)
+  const label = a.state === 'returned' && a.type !== 'trend' ? 'Ended: back to usual' : s.label
+  const out = { label, tone: s.tone, quiet, line: '', kind: '' as const }
+  if (a.dismissed) return { ...out, line: `Dismissed by ${a.dismissed.byWiggins ? 'Wiggins' : 'a person'}`, kind: 'dismissed' }
+  if (a.state === 'recorded') return out
+  if (a.ended) return { ...out, line: `at ${fmtClock(a.ended)}` }
+  if (a.triage) return { ...out, line: triageShort(a.triage), kind: 'triage' }
+  if (a.state === 'waiting') {
+    const missed = a.told.filter((t) => t.error).length
+    return { ...out, line: `until ${fmtClock(a.holdsUntil ?? a.began)}${a.told.length === 0 ? ' · told nobody' : missed ? ` · ${missed} not told` : ''}` }
+  }
+  const arrives = a.state === 'confirmed' && a.type === 'trend' ? a.finding?.arrives : undefined
+  if (arrives) return { ...out, line: `arrives ${clockRange(arrives.from, arrives.to)}` }
+  return { ...out, line: s.detail }
+}
+
+/** Every word of a row's state, as its cell's tip says it. */
+export function stateTip(a: Anomaly): string {
+  const s = stateWords(a)
+  return [
+    s.detail ? `${s.label}: ${s.detail}` : s.label,
+    a.triage ? `${triageLine(a.triage)}${a.triage.reason ? `: ${a.triage.reason}` : ''}` : '',
+    a.dismissed ? `Dismissed by ${a.dismissed.byWiggins ? 'Wiggins' : a.dismissed.by}: ${a.dismissed.reason}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n')
 }
 
 /** The sentence with its time of day, in the browser's time: the server's sentence of an early warning carries none. An anomaly's or a trend's says what it found as it is. */
@@ -489,6 +561,44 @@ export interface AnomalyDetail extends Anomaly {
   mayAct: boolean
   acknowledged?: { by?: string; at: string }
   triages?: Triage[]
+  /** The early warnings raised on its object, its workload or its node around it, the newest first (MX-45). */
+  warnings?: BesideWarning[]
+  /** Why they could not be read. */
+  warningsUnread?: string
+}
+
+/** An early warning beside an anomaly, as its drawer lists it. */
+export interface BesideWarning {
+  earlyWarningId: string
+  title: string
+  check: string
+  sentence: string
+  severity: 'error' | 'warning'
+  object: string
+  objects: number
+  began: string
+  ended?: string
+  state: AnomalyState
+}
+
+/** An anomaly's series over its window, with the usual range of its profile (MX-45). */
+export interface AnomalyChart {
+  state: 'ready' | 'empty' | 'off' | 'refused' | 'unreachable'
+  message?: string
+  metric: string
+  /** What the line is of the metric: "the median across its pods". */
+  line: string
+  /** The values as they are, or a counter's increase over each hour. */
+  quantity: 'level' | 'hourly-increase'
+  /** '' or absent when the metric's name tells none. */
+  unit?: 'vcpu' | 'bytes' | 'ratio' | 'count' | 'bytes-per-s' | 'per-s' | 'seconds'
+  window: { from: string; to: string }
+  onset: string
+  points: [number, string][]
+  /** The profile's usual range; absent with noUsual, which says why. */
+  usual?: { low: number; high: number; median?: number; kind: string; words: string; historyStart: string; historyEnd: string }
+  noUsual?: string
+  limit?: { value: number; text: string }
 }
 
 const anomalyPath = (id: string) => '/api/v1/observability/anomalies/' + encodeURIComponent(id)
@@ -496,6 +606,11 @@ const anomalyPath = (id: string) => '/api/v1/observability/anomalies/' + encodeU
 /** Reads one anomaly. */
 export function readAnomaly(id: string): Promise<AnomalyDetail> {
   return call<AnomalyDetail>(anomalyPath(id), {}, true)
+}
+
+/** Reads one anomaly's chart, as the person may read its series. */
+export function readAnomalyChart(id: string): Promise<AnomalyChart> {
+  return call<AnomalyChart>(anomalyPath(id) + '/chart', {}, true)
 }
 
 /** A person's action on an anomaly: open a case (no AI), ask a diagnosis, dismiss with a reason, restore. */

@@ -153,6 +153,19 @@ func increase(points []metrics.Point) float64 {
 // of its points (a sliding hour), not counting a step across a gap of
 // more than two steps (left out as abnormal, or not scraped).
 func maxHourlyIncrease(points []metrics.Point, step time.Duration) float64 {
+	var best float64
+	for _, p := range HourlyIncrease(points, step) {
+		best = math.Max(best, p.V)
+	}
+	return best
+}
+
+// HourlyIncrease is, at each point of a counter, its increase over the
+// hour before it, resets allowed for, not counting a step across a gap of
+// more than two steps: the quantity a profile's MaxHourlyIncrease is the
+// greatest of, so that a chart may draw the two together (MX-45). In the
+// first hour of the points it is the increase since the first of them.
+func HourlyIncrease(points []metrics.Point, step time.Duration) []metrics.Point {
 	gap := 2 * step
 	if gap <= 0 {
 		gap = time.Hour
@@ -169,15 +182,15 @@ func maxHourlyIncrease(points []metrics.Point, step time.Duration) float64 {
 		}
 		cum[i] = cum[i-1] + d
 	}
-	var best float64
+	out := make([]metrics.Point, len(points))
 	j := 0
 	for i := range points {
 		for points[i].T.Sub(points[j].T) > time.Hour {
 			j++
 		}
-		best = math.Max(best, cum[i]-cum[j])
+		out[i] = metrics.Point{T: points[i].T, V: cum[i] - cum[j]}
 	}
-	return best
+	return out
 }
 
 // quietCounter says a counter did not increase in at least 90% of the

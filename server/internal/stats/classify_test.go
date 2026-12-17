@@ -161,3 +161,35 @@ func TestClassifyReadsUpToNow(t *testing.T) {
 		t.Errorf("no points: %+v", pr)
 	}
 }
+
+// The increase over each sliding hour is what MaxHourlyIncrease is the
+// greatest of: a reset and a gap as it counts them (MX-45).
+func TestHourlyIncreaseIsWhatTheProfileIsTheGreatestOf(t *testing.T) {
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	var points []metrics.Point
+	v := 100.0
+	for i := range 60 {
+		switch {
+		case i == 20:
+			v += 3
+		case i == 25:
+			v = 2 // a reset: 2 since it
+		case i == 40:
+			at = at.Add(time.Hour) // a gap
+			v += 50
+		}
+		points = append(points, metrics.Point{T: at.Add(time.Duration(i) * 5 * time.Minute), V: v})
+	}
+	got := HourlyIncrease(points, 5*time.Minute)
+	if len(got) != len(points) {
+		t.Fatalf("%d points of %d", len(got), len(points))
+	}
+	for i, want := range map[int]float64{0: 0, 19: 0, 20: 3, 25: 5, 31: 5, 32: 2, 38: 0, 40: 0, 59: 0} {
+		if got[i].V != want || !got[i].T.Equal(points[i].T) {
+			t.Errorf("at point %d: %v, want %v", i, got[i].V, want)
+		}
+	}
+	if most := Classify(points, 5*time.Minute, true, nil, time.Time{}).MaxHourlyIncrease; most != 5 {
+		t.Errorf("the profile's: %v", most)
+	}
+}
