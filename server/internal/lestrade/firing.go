@@ -212,6 +212,44 @@ type Query struct {
 	// in the day before it.
 	Ended        bool
 	DuringChange bool
+	// Since, when set, asks instead for the raised warnings that were
+	// active at any moment from Since to At (Ended and DuringChange say
+	// nothing then), each with all its firings, so that its state may be
+	// said as it is now. On keeps those that fired on an object, its
+	// workload or its node, as related says it (MX-45).
+	Since time.Time
+	On    *firetest.Object
+}
+
+// BesideBefore is how long before an anomaly's onset the early warnings
+// beside it begin: one that was still active then counts (MX-45).
+const BesideBefore = 30 * time.Minute
+
+// Beside is the query of the early warnings beside an anomaly or a trend:
+// those raised on its object, its workload or its node that were active
+// at any moment from a little before its onset to its end, or to now.
+func Beside(a Anomaly, now time.Time) Query {
+	onset := a.Finding.Onset
+	if onset.IsZero() || !a.Began.IsZero() && onset.After(a.Began) {
+		onset = a.Began
+	}
+	to := now
+	if a.Ended != nil && a.Ended.Before(to) {
+		to = *a.Ended
+	}
+	obj := a.Object
+	return Query{Clusters: []string{a.Cluster}, At: to, Since: onset.Add(-BesideBefore), On: &obj}
+}
+
+// On are the warning's firings on an object, its workload or its node.
+func (w Warning) On(o firetest.Object) []Firing {
+	var out []Firing
+	for _, f := range w.Firings {
+		if related(o, f.Object) {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // Within is how far back a Query's Ended and DuringChange reach.
@@ -228,6 +266,13 @@ func (q Query) keep(w Warning) bool {
 	if h.Pilot || h.Began.After(q.At) || len(q.Clusters) > 0 && !slices.Contains(q.Clusters, h.Cluster) {
 		return false
 	}
+	if q.On != nil && len(asOf(w, q.At).On(*q.On)) == 0 {
+		return false
+	}
+	if !q.Since.IsZero() {
+		e := w.Ended(q.At)
+		return h.Raised && (e == nil || !e.Before(q.Since))
+	}
 	if !h.Raised {
 		return q.DuringChange && h.Began.After(q.At.Add(-Within))
 	}
@@ -236,6 +281,15 @@ func (q Query) keep(w Warning) bool {
 	}
 	e := w.Ended(q.At)
 	return q.Ended && e != nil && e.After(q.At.Add(-Within))
+}
+
+// said is a warning as a query's answer says it: as of its moment, or
+// whole for one that asks for a span.
+func (q Query) said(w Warning) Warning {
+	if !q.Since.IsZero() {
+		return w
+	}
+	return asOf(w, q.At)
 }
 
 // asOf keeps of a warning the firings that had begun at a moment.

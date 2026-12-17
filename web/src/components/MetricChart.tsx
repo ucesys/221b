@@ -12,7 +12,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 export type MetricUnit = 'vcpu' | 'bytes' | 'ratio' | 'count' | 'bytes-per-s' | 'per-s' | 'seconds' | 'number'
 
 /** How a line is drawn: the object's own figure, or a mark beside it. */
-export type LineRole = 'use' | 'request' | 'limit' | 'requested' | 'allocatable' | 'size' | 'bars'
+export type LineRole = 'use' | 'request' | 'limit' | 'requested' | 'allocatable' | 'size' | 'bars' | 'median'
 
 /** One line: [seconds, "value"] points, as Prometheus writes them. */
 export interface ChartLine {
@@ -109,8 +109,23 @@ export interface ChartMoment {
   text: string
 }
 
+/** The usual range of the chart's own figure: a shaded band with dashed edges, named in the legend (MX-45). */
+export interface ChartBand {
+  low: number
+  high: number
+  /** Its words in the legend, before its two values: "usual range". */
+  name: string
+}
+
+/** A band in words: "usual range 1.8 GiB to 2.5 GiB". */
+function bandText(b: ChartBand, unit: MetricUnit): string {
+  return b.low === b.high ? `${b.name} ${fUnit(b.low, unit)}` : `${b.name} ${fUnit(b.low, unit)} to ${fUnit(b.high, unit)}`
+}
+
 interface Props {
   title: string
+  /** The title is a metric's name, written as it is. */
+  code?: boolean
   subtitle?: string
   unit: MetricUnit
   lines: ChartLine[]
@@ -118,6 +133,8 @@ interface Props {
   start: number
   end: number
   moments?: ChartMoment[]
+  /** The usual range of the figure, shaded behind the lines. */
+  band?: ChartBand
   /** Said in the middle of the plot, in place of lines: "No series matched". */
   empty?: ReactNode
   /** The place of a chart that waits for the store's scrapes, drawn as waiting is: its words under it. */
@@ -276,6 +293,8 @@ export function looks(lines: ChartLine[], ink: Pick<Ink, 'series' | 'fg3' | 'err
       case 'request':
       case 'requested':
         return { color: ink.fg3, dash: [3, 3] }
+      case 'median':
+        return { color: ink.fg3, dash: [8, 4, 2, 4] }
       case 'limit':
       case 'allocatable':
       case 'size':
@@ -318,30 +337,63 @@ function optionOf(p: Props, ink: Ink, long: boolean) {
       axisLabel: { color: ink.fg3, fontSize: 10.5, formatter: (v: number) => fUnit(v, p.unit) },
       splitLine: { lineStyle: { color: ink.line } },
     },
-    series: p.lines.map((l, i) => {
-      const data = valuesOf(l, p.unit)
-      const lk = look[i] ?? { color: ink.fg3, dash: null }
-      const base = { name: l.name, data, color: lk.color }
-      if (l.role === 'bars') return { ...base, type: 'bar', stack: 'bars', barMaxWidth: 6 }
-      return {
-        ...base,
-        type: 'line',
-        showSymbol: false,
-        connectNulls: false,
-        lineStyle: { width: lk.dash ? 1.3 : 1.6, type: lk.dash ?? 'solid', color: lk.color },
-        ...(i === 0 && p.moments?.length
-          ? {
-              markLine: {
-                silent: true,
-                symbol: 'none',
-                lineStyle: { color: ink.fg3, type: [4, 3], width: 1 },
-                label: { color: ink.fg3, fontSize: 10.5, formatter: (m: { name: string }) => m.name, position: 'insideEndTop' },
-                data: p.moments.map((m) => ({ name: m.text, xAxis: m.at })),
-              },
-            }
-          : {}),
-      }
-    }),
+    series: [
+      ...p.lines.map((l, i) => {
+        const data = valuesOf(l, p.unit)
+        const lk = look[i] ?? { color: ink.fg3, dash: null }
+        const base = { name: l.name, data, color: lk.color }
+        if (l.role === 'bars') return { ...base, type: 'bar', stack: 'bars', barMaxWidth: 6 }
+        return {
+          ...base,
+          type: 'line',
+          showSymbol: false,
+          connectNulls: false,
+          lineStyle: { width: lk.dash ? 1.3 : 1.6, type: lk.dash ?? 'solid', color: lk.color },
+          ...(i === 0 && p.moments?.length
+            ? {
+                markLine: {
+                  silent: true,
+                  symbol: 'none',
+                  lineStyle: { color: ink.fg3, type: [4, 3], width: 1 },
+                  // Along its line, as it always was; with a band, above the chart, where no line crosses its words.
+                  label: { color: ink.fg3, fontSize: 10.5, formatter: (m: { name: string }) => m.name, position: p.band ? 'end' : 'insideEndTop' },
+                  data: p.moments.map((m) => ({ name: m.text, xAxis: m.at, ...(p.band ? { label: { align: m.at > (p.start + p.end) / 2 ? 'right' : 'left' } } : {}) })),
+                },
+              }
+            : {}),
+        }
+      }),
+      ...(p.band ? [bandSeries(p.band, p.start, ink)] : []),
+    ],
+  }
+}
+
+/**
+ * The band: a shaded area between its two values, with dashed edges. Its
+ * two points widen the value axis to hold it; they lie well before the
+ * window, so the tooltip, which names the nearest points, never finds them.
+ */
+function bandSeries(b: ChartBand, start: number, ink: Ink) {
+  const color = ink.series[1] ?? ink.fg3
+  return {
+    name: b.name,
+    type: 'line',
+    data: [
+      [start - 86_400_000, b.low],
+      [start - 86_400_000, b.high],
+    ],
+    silent: true,
+    showSymbol: false,
+    lineStyle: { width: 0, opacity: 0 },
+    z: 1,
+    markArea: { silent: true, label: { show: false }, itemStyle: { color, opacity: 0.16 }, data: [[{ yAxis: b.low }, { yAxis: b.high }]] },
+    markLine: {
+      silent: true,
+      symbol: 'none',
+      label: { show: false },
+      lineStyle: { color, type: [2, 3], width: 1 },
+      data: b.low === b.high ? [{ yAxis: b.low }] : [{ yAxis: b.low }, { yAxis: b.high }],
+    },
   }
 }
 
@@ -400,15 +452,15 @@ export function MetricChart(p: Props) {
       themes?.disconnect()
       chart?.dispose()
     }
-  }, [plotted, long, onNarrow, p.lines, p.start, p.end, p.moments])
+  }, [plotted, long, onNarrow, p.lines, p.start, p.end, p.moments, p.band])
 
   const now = p.now ?? (plotted ? newest(p.lines, p.unit) : '')
-  const label = summary(p.title, plotted ? p.lines : [], p.unit) + (plotted && p.before ? ` Nothing is held ${p.before.caption}.` : '')
+  const label = summary(p.title, plotted ? p.lines : [], p.unit) + (plotted && p.band ? ` The ${bandText(p.band, p.unit)}.` : '') + (plotted && p.before ? ` Nothing is held ${p.before.caption}.` : '')
   const height = p.height ?? 170
   return (
     <section className="rk-card" aria-label={p.title} data-testid={p.testId} data-state={p.state} style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0, gridColumn: p.wide ? '1 / -1' : undefined }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '4px 10px' }}>
-        <h3 className="rk-h" style={{ whiteSpace: 'nowrap' }}>
+        <h3 className={p.code ? 'rk-mono' : 'rk-h'} style={p.code ? { margin: 0, fontSize: 12.5, fontWeight: 600, overflowWrap: 'anywhere', minWidth: 0 } : { whiteSpace: 'nowrap' }}>
           {p.title}
         </h3>
         {p.subtitle && <span style={{ fontSize: 12.5, color: 'var(--fg3)' }}>{p.subtitle}</span>}
@@ -469,6 +521,23 @@ export function MetricChart(p: Props) {
               </span>
             ))}
           {plotted && p.lines.length > 12 && <span>and {p.lines.length - 12} more</span>}
+          {plotted && p.band && (
+            <span style={{ whiteSpace: 'nowrap' }} data-testid={p.testId ? `${p.testId}-band` : undefined}>
+              <span
+                aria-hidden="true"
+                style={{
+                  display: 'inline-block',
+                  width: 14,
+                  height: 9,
+                  border: '1px dashed var(--info)',
+                  background: 'color-mix(in srgb, var(--info) 16%, transparent)',
+                  verticalAlign: '-1px',
+                  marginRight: 5,
+                }}
+              />
+              {bandText(p.band, p.unit)}
+            </span>
+          )}
           {p.note && <span style={{ color: 'var(--fg3)' }}>{p.note}</span>}
         </div>
       )}

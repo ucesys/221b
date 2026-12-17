@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Anomaly · details</title>
+<link rel="stylesheet" href="observability.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap">
+</head>
+<body>
+<div style="max-width: 860px; margin: 0 auto; background: #fff; min-height: 100vh; display: flex; flex-direction: column">
+<div style="padding: 18px 24px; border-bottom: 1px solid #e1e4e8; display: flex; flex-direction: column; gap: 8px">
+<div class="dim">Anomaly · <span class="mono">workload.memory-floor</span> · lakehouse-prod</div>
+<h1>query-engine: memory working set moved from 2.1 GiB to 3.4 GiB</h1>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px"><span class="pill mut">Confirmed by a second sign</span><span class="dim">an early warning there</span></div>
+</div>
+<div style="padding: 18px 24px; display: flex; flex-direction: column; gap: 18px">
+<p style="margin: 0; font-size: 13.5px">level shift · median of 30 minutes against 4.0 × MAD of its profile</p>
+<div class="card ch">
+<div class="chh"><h2 class="mono" style="margin: 0">container_memory_working_set_bytes</h2><span class="dim">the median across its pods</span><span class="mono dim" style="margin-left: auto">3.4 GiB now</span></div>
+<svg viewBox="0 0 780 190" role="img" aria-label="The median across its pods, from 1.9 GiB to 3.4 GiB, last 3.4 GiB. Its usual range is 1.8 GiB to 2.5 GiB, with a median of 2.1 GiB. It left the range at 13:12, where it began. The limit is 4 GiB.">
+<path d="M48 164H770" stroke="#c9cfd6"/><path d="M48 128H770M48 92H770M48 56H770M48 20H770" stroke="#eceef1"/>
+<rect x="48" y="74" width="722" height="25" fill="#e4edfb"/>
+<path d="M48 74H770M48 99H770" stroke="#1f5dbd" stroke-dasharray="2 3"/>
+<path d="M48 88H770" stroke="#5b636e" stroke-width="1.3" stroke-dasharray="8 4 2 4"/>
+<path d="M48 20H770" stroke="#b52c22" stroke-width="1.3" stroke-dasharray="6 4"/>
+<polyline points="48,90 78,84 108,91 138,86 168,94 198,85 228,90 258,83 288,92 318,87 348,90 378,86 408,89 438,60 468,48 498,44 528,42 558,45 588,41 618,44 648,40 678,43 708,42 738,44 770,42" fill="none" stroke="#0a6e69" stroke-width="1.8" stroke-linejoin="round"/>
+<path d="M414 12v152" stroke="#5b636e" stroke-dasharray="4 3"/><text x="420" y="14" font-size="11" fill="#3f4651">began 13:12</text>
+<text x="8" y="168" font-size="11" fill="#5b636e">0 B</text><text x="4" y="96" font-size="11" fill="#5b636e">2 GiB</text><text x="4" y="24" font-size="11" fill="#5b636e">4 GiB</text>
+<text x="48" y="182" font-size="11" fill="#5b636e">11:12</text><text x="742" y="182" font-size="11" fill="#5b636e">14:40</text>
+</svg>
+<div class="lg"><span><i class="sw" style="border-color: #0a6e69"></i>the median across its pods</span><span><i class="sw" style="border-color: #5b636e; border-top-style: dashed"></i>usual median</span><span><i class="sw" style="border-color: #b52c22; border-top-style: dashed"></i>the memory limit</span><span><i aria-hidden="true" style="display: inline-block; width: 14px; height: 9px; border: 1px dashed #1f5dbd; background: #e4edfb; vertical-align: -1px; margin-right: 5px"></i>usual range 1.8 GiB to 2.5 GiB</span></div>
+<p class="dim" style="margin: 0; font-size: 12px">The band is its usual range, the 1st to the 99th percentile of its profile: oscillating, from 14 days.</p>
+</div>
+<div><h2>Triage</h2>
+<div style="display: flex; flex-direction: column; gap: 6px"><span style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px"><span class="pill warn">Watch</span><span class="pill mut">Pilot: recorded only</span><span class="dim">medium confidence</span></span>
+<span><b>Why:</b> Memory took a new level with no rollout in the window, and a fabric drop fired on one of its pods.</span>
+<span class="dim">claude-haiku on Anthropic · Dec 17, 13:28 · <a href="#top">run-31</a></span></div></div>
+<div><h2>Early warnings beside it</h2>
+<div class="card box"><table aria-label="Early warnings beside it"><thead><tr><th>What it says</th><th>Object</th><th>Began</th><th>State</th></tr></thead><tbody>
+<tr><td><a href="EarlyWarning.html">Fabric connection drop between executors</a><br><span class="dim mono">engine.fabric-drop</span></td><td class="mono">Pod analytics/query-engine-7c8b5-m9q4z</td><td style="white-space: nowrap">Dec 17, 13:24</td><td><span class="pill info">Waiting for the outcome</span></td></tr>
+<tr><td><a href="EarlyWarning.html">Restarts above their history</a><br><span class="dim mono">engine.restarts</span></td><td class="mono">Pod analytics/query-engine-7c8b5-x2k8d</td><td style="white-space: nowrap">Dec 17, 12:51</td><td><span class="pill mut">Ended: hold time passed</span></td></tr>
+</tbody></table></div>
+<p class="dim" style="margin: 8px 0 0; font-size: 12px">Raised on its object, its workload or its node, from 30 minutes before it began until now.</p></div>
+<div><h2>What is known</h2>
+<dl><dt>Object</dt><dd class="mono">analytics / query-engine</dd>
+<dt>Began</dt><dd>Dec 17, 13:12</dd>
+<dt>Basis</dt><dd>median of 30 minutes against 4.0 × MAD of its profile</dd>
+<dt>Raised by</dt><dd>Lestrade, the watch · no AI</dd>
+<dt>Diagnosis</dt><dd>None</dd>
+<dt>Case</dt><dd>None</dd></dl></div>
+</div>
+<div style="margin-top: auto; padding: 14px 24px; border-top: 1px solid #e1e4e8; display: flex; flex-wrap: wrap; gap: 10px">
+<button class="btn pri">Open a case</button><button class="btn">Diagnose</button><button class="btn">Dismiss…</button><a class="btn" href="Timeline.html">Open on the Timeline</a><a class="btn" href="Anomalies.html" style="margin-left: auto">Close</a>
+</div>
+</div>
+</body>
+</html>

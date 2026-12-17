@@ -1604,9 +1604,10 @@ It is built in four steps, each useful without the next:
   - [x] MX-26 a constant metric's first break judged once for each metric name, within a day's cap
   - [x] MX-27 the cluster's own firing alerts under Alerts
   - [x] MX-28 a case's snapshot of the series that explain it
-- **After M3** (the owner, December 16, 2026): a confirmed anomaly starts no Alert diagnosis run; Wiggins, a light agent with no tools, triages it in the Anomaly triage job, and a person acts on it. Two new requirements, the next free numbers ([observability.md](observability.md#requirements)):
+- **After M3** (the owner, December 16, 2026): a confirmed anomaly starts no Alert diagnosis run; Wiggins, a light agent with no tools, triages it in the Anomaly triage job, and a person acts on it. New requirements ([observability.md](observability.md#requirements)):
   - [x] MX-41 Wiggins and the Anomaly triage job: the triage's start, its packet within its budget of tokens, its checked answer, Pilot and Live, the caps, the judge on Wiggins, a second opinion in a pilot
   - [x] MX-42 a person's actions on an anomaly: open a case, diagnose, dismiss and restore, each audited, and the outcome Wiggins learns from
+  - [x] MX-45 (December 17, 2026) the State column fits its row; an anomaly's and a trend's row opens its drawer, with the Timeline a link in both; the drawer's chart with the usual range of its profile, and the early warnings beside it, which Wiggins' packet lists too
 - [ ] **M4. Learn**: signatures suggested from closed cases, similar cases, the Capacity review
 
 This phase changes one line of the Scope above, changed with M1: the console keeps a history of its alerts (and, from M3, a small snapshot of a case's evidence), and still no metrics or logs; it reads metrics from each cluster's own Prometheus.

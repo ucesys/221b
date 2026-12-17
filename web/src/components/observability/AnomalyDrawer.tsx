@@ -1,21 +1,23 @@
-// One metric anomaly and a person's actions on it (after M3, the owner,
-// December 16, 2026), over Observability › Anomalies, in the manner of the
-// early warning's drawer (docs/design/observability/EarlyWarning.html):
-// what it says and on what basis, where it stands, Wiggins' triage (its
-// verdict, why, how sure, Pilot or Live, and what people did since), and
-// the actions: Open a case (no AI), Diagnose (one Alert diagnosis run by
+// One metric anomaly or trend (after M3, the owner, December 16 and 17,
+// 2026), over Observability › Anomalies, where its row opens it, as
+// docs/design/observability/AnomalyDrawer.html draws it: what it says and
+// on what basis, where it stands, its chart with the usual range of its
+// profile and the early warnings raised beside it (MX-45), Wiggins' triage
+// (its verdict, why, how sure, Pilot or Live, and what people did since),
+// and a person's actions on an anomaly: Open a case (no AI), Diagnose (one Alert diagnosis run by
 // the Troubleshooter, whatever the job's severity setting), Dismiss with a
 // reason, and Restore. Whoever may acknowledge it may act on it; each
 // action is in the audit log, and changes nothing in a cluster. *Open on
-// the Timeline* shows its object's hours around it, as its row does.
+// the Timeline* shows its object's hours around it, as its row's link does.
 import { useCallback, useEffect, useState } from 'react'
 import { CallError } from '../../api/call'
 import { caseHref } from '../../api/casework'
-import { actOnAnomaly, actable, findingLine, OUTCOME_WORDS, readAnomaly, stateWords, triageLine, VERDICT_WORDS, type AnomalyAction, type AnomalyDetail, type Triage } from '../../lib/anomalies'
+import { actOnAnomaly, actable, findingLine, OUTCOME_WORDS, readAnomaly, stateWords, rowHref, triageLine, VERDICT_WORDS, type AnomalyAction, type AnomalyDetail, type BesideWarning, type Triage } from '../../lib/anomalies'
 import { fmtTs } from '../../lib/format'
 import { timelineHref } from '../../lib/router'
 import { runHref } from '../aiops/jobsRoute'
 import { Drawer } from '../Drawer'
+import { AnomalyChart } from './AnomalyChart'
 
 interface Props {
   /** The anomaly's alert_history_id. */
@@ -102,6 +104,76 @@ function TriageView({ t }: { t: Triage }) {
   )
 }
 
+/** An early warning beside it, with its state in the words of its own row. */
+function WarningRow({ w }: { w: BesideWarning }) {
+  const s = stateWords({ type: 'early-warning', state: w.state, ended: w.ended, told: [], began: w.began })
+  const cell = { padding: '9px 12px', borderTop: '1px solid var(--line)', verticalAlign: 'top' } as const
+  return (
+    <tr data-testid="anomaly-warning" data-id={w.earlyWarningId}>
+      <td style={cell}>
+        <a className="rk-link" href={rowHref({ type: 'early-warning', earlyWarningId: w.earlyWarningId, anomalyId: '' })} title={w.sentence}>
+          {w.title || w.check}
+        </a>
+        <br />
+        <span className="rk-mono" style={{ color: 'var(--fg3)' }}>
+          {w.check}
+        </span>
+      </td>
+      <td style={{ ...cell, overflowWrap: 'anywhere' }} className="rk-mono">
+        {w.object}
+        {w.objects > 1 ? ` and ${w.objects - 1} more` : ''}
+      </td>
+      <td style={{ ...cell, whiteSpace: 'nowrap' }}>{fmtTs(w.began)}</td>
+      <td style={cell}>
+        <span className="rk-tag" data-tone={s.tone} style={{ fontSize: 11, padding: '2px 8px', whiteSpace: 'nowrap' }}>
+          {s.label}
+        </span>
+      </td>
+    </tr>
+  )
+}
+
+/** The early warnings raised on its object, its workload or its node around it (MX-45). */
+function Beside({ a }: { a: AnomalyDetail }) {
+  const list = a.warnings ?? []
+  const until = a.ended ? 'it ended' : 'now'
+  const th = { padding: '8px 12px', textAlign: 'left', fontSize: 11.5, fontWeight: 600, color: 'var(--fg2)', whiteSpace: 'nowrap' } as const
+  return (
+    <section aria-label="Early warnings beside it" data-testid="anomaly-warnings">
+      <h2 className="rk-h" style={{ margin: '0 0 8px' }}>
+        Early warnings beside it
+      </h2>
+      {list.length > 0 && (
+        <div className="rk-card" style={{ overflowX: 'auto', marginBottom: 8 }} tabIndex={0} role="group" aria-label="Early warnings beside it, as a table">
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
+            <thead>
+              <tr>
+                {['What it says', 'Object', 'Began', 'State'].map((h) => (
+                  <th key={h} scope="col" style={th}>
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((w) => (
+                <WarningRow key={w.earlyWarningId} w={w} />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p style={{ margin: 0, fontSize: 12, color: 'var(--fg3)' }} data-testid="anomaly-warnings-words">
+        {a.warningsUnread
+          ? `They could not be read: ${a.warningsUnread}`
+          : list.length > 0
+            ? `Raised on its object, its workload or its node, from 30 minutes before it began until ${until}.`
+            : `None on its object, its workload or its node, from 30 minutes before it began until ${until}.`}
+      </p>
+    </section>
+  )
+}
+
 /** The anomaly, over the table: see the top of the file. */
 export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: Props) {
   const [got, setGot] = useState<{ id: string; a: AnomalyDetail | null; error: string }>({ id: '', a: null, error: '' })
@@ -146,6 +218,7 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
     )
   }
   const s = stateWords(a)
+  const kind = a.type === 'trend' ? 'Trend' : 'Anomaly'
   const may = a.mayAct && actable(a)
   const first = a.objects[0]
   const timeline = timelineHref({ cluster: a.cluster, anomaly: a.anomalyId })
@@ -193,7 +266,7 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
   )
   const kicker = (
     <span>
-      Anomaly · <span className="rk-mono">{a.check}</span> · {clusterName(a.cluster)}
+      {kind} · <span className="rk-mono">{a.check}</span> · {clusterName(a.cluster)}
     </span>
   )
   const facts = (
@@ -211,7 +284,7 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
   )
   const dt = { color: 'var(--fg2)' }
   return (
-    <Drawer label="Anomaly" kicker={kicker} title={a.sentence} prose facts={facts} onClose={onClose} footer={footer} width={860} testId="anomaly-drawer">
+    <Drawer label={kind} kicker={kicker} title={a.sentence} prose facts={facts} onClose={onClose} footer={footer} width={860} testId="anomaly-drawer">
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }} data-testid="anomaly-drawer-body" data-id={a.anomalyId}>
         <p style={{ margin: 0, fontSize: 13.5 }}>{findingLine(a)}</p>
         {refusal && (
@@ -250,18 +323,22 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
             </span>
           </div>
         )}
-        <section aria-label="Wiggins' triage">
-          <h2 className="rk-h" style={{ margin: '0 0 8px' }}>
-            Triage
-          </h2>
-          {a.triage ? (
-            <TriageView t={a.triage} />
-          ) : (
-            <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }} data-testid="anomaly-triage-none">
-              Not triaged: the Anomaly triage job triages a confirmed anomaly with no open case, once a day for its object and check, while it is on.
-            </p>
-          )}
-        </section>
+        <AnomalyChart id={id} />
+        {a.type === 'anomaly' && (
+          <section aria-label="Wiggins' triage">
+            <h2 className="rk-h" style={{ margin: '0 0 8px' }}>
+              Triage
+            </h2>
+            {a.triage ? (
+              <TriageView t={a.triage} />
+            ) : (
+              <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }} data-testid="anomaly-triage-none">
+                Not triaged: the Anomaly triage job triages a confirmed anomaly with no open case, once a day for its object and check, while it is on.
+              </p>
+            )}
+          </section>
+        )}
+        <Beside a={a} />
         <section aria-label="What is known">
           <h2 className="rk-h" style={{ margin: '0 0 8px' }}>
             What is known
@@ -289,7 +366,7 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
             </dd>
           </dl>
         </section>
-        {!a.mayAct && <p style={{ margin: 0, fontSize: 12, color: 'var(--fg3)' }}>Sign in to act on it.</p>}
+        {!a.mayAct && a.type === 'anomaly' && <p style={{ margin: 0, fontSize: 12, color: 'var(--fg3)' }}>Sign in to act on it.</p>}
       </div>
     </Drawer>
   )

@@ -4,7 +4,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as lib from '../../lib/anomalies'
-import type { Anomaly, AnomaliesAnswer, AnomalyDetail, EarlyWarningDetail, Triage } from '../../lib/anomalies'
+import type { Anomaly, AnomaliesAnswer, AnomalyChart, AnomalyDetail, EarlyWarningDetail, Triage } from '../../lib/anomalies'
 import { CallError } from '../../api/call'
 import { fmtClock } from '../../lib/format'
 import { setRouteForTests, useRoute } from '../../lib/router'
@@ -16,7 +16,14 @@ vi.mock('../../lib/anomalies', async (original) => ({
   readEarlyWarning: vi.fn(),
   ackEarlyWarning: vi.fn(),
   readAnomaly: vi.fn(),
+  readAnomalyChart: vi.fn(),
   actOnAnomaly: vi.fn(),
+}))
+// The canvas is the browser's: here the chart records what it was given.
+const drawn = vi.hoisted(() => [] as { series: { name: string; markArea?: { data: unknown }; markLine?: { data: unknown } }[] }[])
+vi.mock('../echartsParts', () => ({
+  init: () => ({ group: '', setOption: (o: (typeof drawn)[number]) => drawn.push(o), on: () => {}, dispatchAction: () => {}, resize: () => {}, dispose: () => {} }),
+  connect: () => {},
 }))
 const asked = vi.hoisted(() => ({ urls: [] as string[] }))
 vi.mock('../../api/details', () => ({
@@ -79,6 +86,23 @@ const answer: AnomaliesAnswer = {
   anomalies: [warning, held, recorded],
 }
 
+const GiB = 1024 ** 3
+const chartAnswer: AnomalyChart = {
+  state: 'ready',
+  metric: 'container_memory_working_set_bytes',
+  line: 'the median across its pods',
+  quantity: 'level',
+  unit: 'bytes',
+  window: { from: '2026-12-01T11:41:00Z', to: '2026-12-01T14:09:31Z' },
+  onset: '2026-12-01T13:41:00Z',
+  points: [
+    [Date.parse('2026-12-01T12:00:00Z') / 1000, String(2 * GiB)],
+    [Date.parse('2026-12-01T14:00:00Z') / 1000, String(3 * GiB)],
+  ],
+  usual: { low: 1.5 * GiB, high: 2.5 * GiB, median: 2 * GiB, kind: 'oscillating', words: 'oscillating, from 14 days', historyStart: '2026-11-17T00:00:00Z', historyEnd: '2026-12-01T00:00:00Z' },
+  limit: { value: 4 * GiB, text: 'the memory limit' },
+}
+
 const detail: EarlyWarningDetail = {
   ...warning,
   holdsUntil: warning.holdsUntil!,
@@ -118,6 +142,8 @@ beforeEach(() => {
   )
   vi.mocked(lib.readAnomalies).mockResolvedValue(answer)
   vi.mocked(lib.readEarlyWarning).mockResolvedValue(detail)
+  vi.mocked(lib.readAnomalyChart).mockResolvedValue(chartAnswer)
+  drawn.length = 0
   vi.mocked(lib.ackEarlyWarning).mockResolvedValue({ ...detail, state: 'acknowledged', needsAttention: false, mayAck: false, ended: '2026-12-01T14:09:31Z' })
 })
 
@@ -146,7 +172,8 @@ describe('Observability › Anomalies', () => {
     expect(within(r).getByTestId('anomaly-since').textContent).toBe('7m')
     expect(within(r).getByTestId('anomaly-state').textContent).toContain('Waiting for the outcome')
     // No channel switched on: told to nobody, and it says so (decision 3).
-    expect(within(r).getByTestId('anomaly-state').textContent).toContain('told nobody: no channel is switched on for early warnings')
+    expect(within(r).getByTestId('anomaly-state').textContent).toContain('told nobody')
+    expect(within(r).getByTestId('anomaly-state').getAttribute('title')).toContain('told nobody: no channel is switched on for early warnings')
     expect(within(r).getByTestId('anomaly-case').getAttribute('href')).toBe('#/aiops/inbox/case/52')
     expect(screen.getByTestId('anomalies-needs').textContent).toBe('Needs attention 1')
     expect(screen.getByTestId('anomalies-all').textContent).toBe('All 3')
@@ -271,7 +298,7 @@ describe('a warning raised since the page last ticked (it ticks once a minute)',
 
 // Phase 14 M3 (MX-24): the anomalies and trends, as drawn: the Type filter
 // with Anomaly and Trend, Show unconfirmed, the Shape glyph of each
-// finding's kind, the states in words; a row opens the Timeline on it.
+// finding's kind, the states in words; a row opens its drawer (MX-45).
 describe('anomalies and trends', () => {
   const trend: Anomaly = {
     ...warning,
@@ -348,7 +375,7 @@ describe('anomalies and trends', () => {
     expect(within(t).getByTestId('anomaly-shape').getAttribute('data-shape')).toBe('rising-floor')
     expect(within(t).getByTestId('anomaly-sentence').textContent).toBe(trend.sentence)
     expect(t.textContent).toContain('workload.memory-floor · rising floor · since the 09:10 rollout of engine revision 41 · all 6 replicas')
-    expect(within(t).getByTestId('anomaly-state').textContent).toBe(`Diagnosed` + `arrives ${fmtClock('2026-12-01T16:10:00Z')} to ${fmtClock('2026-12-01T18:10:00Z')}`)
+    expect(within(t).getByTestId('anomaly-state').textContent).toMatch(/^Diagnosedarrives \S+( \S+)? to \S+ \S+$/)
     expect(within(t).getByTestId('anomaly-case').textContent).toBe('C-51')
     expect(within(t).getByTestId('anomaly-object').textContent).toBe('analytics / engine-executor')
     const a = byId('an-1')
@@ -397,14 +424,29 @@ describe('anomalies and trends', () => {
     )
   })
 
-  it('opens the Timeline on an anomaly’s or a trend’s object and window', async () => {
+  // MX-45 (the owner, December 17, 2026) changed decision 30 of M3: the row opened the Timeline.
+  it('opens a trend’s drawer from its row, over the table, with the Timeline a link in both', async () => {
     vi.mocked(lib.readAnomalies).mockResolvedValue(observedAnswer)
+    vi.mocked(lib.readAnomaly).mockResolvedValue({ ...trend, mayAck: true, mayAct: true, triages: [], warnings: [] })
     go('#/observability/anomalies')
     render(<Page />)
     await waitFor(() => expect(rows()).toHaveLength(3))
     fireEvent.click(rows().find((r) => r.getAttribute('data-id') === 'tr-1')!)
-    await waitFor(() => expect(window.location.hash).toBe('#/observability/timeline/tr-1'))
+    await waitFor(() => expect(window.location.hash).toBe('#/observability/anomalies/anomaly/tr-1'))
     expect(lib.readEarlyWarning).not.toHaveBeenCalled()
+    const drawer = await screen.findByRole('dialog', { name: 'Trend' })
+    expect((await within(drawer).findByTestId('anomaly-timeline')).getAttribute('href')).toBe('#/observability/timeline/tr-1')
+    // A trend has no triage and no action of its own: its case and its diagnosis are the watch's.
+    expect(within(drawer).queryByTestId('anomaly-triage-none')).toBeNull()
+    expect(within(drawer).queryByTestId('anomaly-case')).toBeNull()
+    // The rows carry the same link; an early warning's has none, its page has it.
+    const link = (id: string) => within(rows().find((r) => r.getAttribute('data-id') === id)!).queryByTestId('anomaly-row-timeline')
+    expect(link('tr-1')!.getAttribute('href')).toBe('#/observability/timeline/tr-1')
+    expect(link('an-1')!.getAttribute('aria-label')).toBe('Timeline of shop / checkout')
+    expect(link('ew-1')).toBeNull()
+    // Close goes back to the table; so does its own row.
+    fireEvent.click(within(drawer).getAllByRole('button', { name: 'Close' })[0]!)
+    await waitFor(() => expect(window.location.hash).toBe('#/observability/anomalies'))
   })
 })
 
@@ -469,8 +511,10 @@ describe('an anomaly’s triage and a person’s actions', () => {
     render(<Page />)
     await waitFor(() => expect(rows().map((r) => r.getAttribute('data-id'))).not.toContain('an-3'))
     const row = rows().find((r) => r.getAttribute('data-id') === 'an-1')!
-    expect(within(row).getByTestId('anomaly-row-triage').textContent).toBe('Wiggins (pilot): Worth a case · high confidence')
-    expect(within(row).getByTestId('anomaly-act').getAttribute('href')).toBe('#/observability/anomalies/anomaly/an-1')
+    expect(within(row).getByTestId('anomaly-row-triage').textContent).toBe('Wiggins: Worth a case · pilot')
+    // Every word is in the cell's tip, and in the drawer the row opens.
+    expect(within(row).getByTestId('anomaly-state').getAttribute('title')).toContain('Wiggins (pilot): Worth a case · high confidence: Connections held')
+    expect(within(row).queryByTestId('anomaly-act')).toBeNull()
     fireEvent.click(screen.getByTestId('anomalies-dismissed'))
     await waitFor(() => expect(rows().map((r) => r.getAttribute('data-id'))).toContain('an-3'))
     expect(window.location.hash).toContain('dismissed=show')
@@ -489,7 +533,7 @@ describe('an anomaly’s triage and a person’s actions', () => {
     go('#/observability/anomalies')
     render(<Page />)
     await waitFor(() => expect(rows()).toHaveLength(1))
-    fireEvent.click(within(rows()[0]!).getByTestId('anomaly-act'))
+    fireEvent.click(rows()[0]!)
     await waitFor(() => expect(screen.getByTestId('anomaly-drawer-body').getAttribute('data-id')).toBe('an-1'))
     const t = screen.getByTestId('anomaly-triage')
     expect(t.getAttribute('data-verdict')).toBe('case')
@@ -519,6 +563,82 @@ describe('an anomaly’s triage and a person’s actions', () => {
     expect(lib.actOnAnomaly).toHaveBeenLastCalledWith('an-1', 'dismiss', 'The nightly batch.')
     expect(screen.getByTestId('anomaly-restore')).toBeTruthy()
     expect(screen.queryByTestId('anomaly-dismiss')).toBeNull()
+  })
+
+  it('charts its series with the usual range of its profile, in words too (MX-45)', async () => {
+    vi.mocked(lib.readAnomalies).mockResolvedValue({ ...answer, anomalies: [an] })
+    vi.mocked(lib.readAnomaly).mockResolvedValue(detailOf(an))
+    go('#/observability/anomalies/anomaly/an-1')
+    render(<Page />)
+    expect((await screen.findByTestId('anomaly-chart-usual')).textContent).toBe('The band is its usual range, the 1st to the 99th percentile of its profile: oscillating, from 14 days.')
+    expect(lib.readAnomalyChart).toHaveBeenCalledWith('an-1')
+    const chart = screen.getByTestId('anomaly-chart')
+    expect(screen.getByTestId('anomaly-chart-band').textContent).toBe('usual range 1.5 GiB to 2.5 GiB')
+    for (const words of ['the median across its pods', 'usual median', 'the memory limit']) expect(chart.textContent).toContain(words)
+    await waitFor(() => expect(drawn.length).toBeGreaterThan(0))
+    const series = drawn.at(-1)!.series
+    expect(series.map((s) => s.name)).toEqual(['the median across its pods', 'usual median', 'the memory limit', 'usual range'])
+    expect(series[3]!.markArea!.data).toEqual([[{ yAxis: 1.5 * GiB }, { yAxis: 2.5 * GiB }]])
+    // The onset, marked with its time.
+    expect(series[0]!.markLine!.data).toEqual([{ name: `began ${fmtClock(chartAnswer.onset)}`, xAxis: Date.parse(chartAnswer.onset), label: { align: 'right' } }])
+  })
+
+  it('says what a counter’s band is, why there is none, and opens with the store away (MX-45)', async () => {
+    vi.mocked(lib.readAnomalies).mockResolvedValue({ ...answer, anomalies: [an] })
+    vi.mocked(lib.readAnomaly).mockResolvedValue(detailOf(an))
+    const show = async (c: AnomalyChart | Error) => {
+      cleanup()
+      if (c instanceof Error) vi.mocked(lib.readAnomalyChart).mockRejectedValue(c)
+      else vi.mocked(lib.readAnomalyChart).mockResolvedValue(c)
+      go('#/observability/anomalies/anomaly/an-1')
+      render(<Page />)
+      await screen.findByTestId('anomaly-drawer-body')
+      await waitFor(() => expect(screen.getByTestId('anomaly-chart').textContent).not.toContain('Reading its series'))
+      return screen.getByTestId('anomaly-chart').textContent ?? ''
+    }
+    const counter = await show({ ...chartAnswer, unit: 'count', quantity: 'hourly-increase', line: 'its increase over each hour', usual: { ...chartAnswer.usual!, low: 0, high: 12, median: undefined }, limit: undefined })
+    expect(counter).toContain('The band is what it usually rises by in an hour, 0 to 12')
+    expect(counter).not.toContain('usual median')
+    const young = await show({ ...chartAnswer, usual: undefined, noUsual: 'Its usual range is not known: 1 day of history, and a profile needs 3.' })
+    expect(young).toContain('1 day of history')
+    expect(screen.queryByTestId('anomaly-chart-band')).toBeNull()
+    // With the store away: why, the usual range in words, and every other part of the drawer.
+    const away = await show({ ...chartAnswer, state: 'unreachable', message: 'The metrics store did not answer.', points: [] })
+    expect(away).toContain('The metrics store did not answer.')
+    expect(away).toContain('Its usual range is 1.5 GiB to 2.5 GiB, the 1st to the 99th percentile')
+    expect(screen.getByTestId('anomaly-triage')).toBeTruthy()
+    expect(screen.getByTestId('anomaly-case')).toBeTruthy()
+    expect(await show(new Error('the console did not answer'))).toContain('the console did not answer')
+    expect(screen.getByTestId('anomaly-triage')).toBeTruthy()
+  })
+
+  it('lists the early warnings beside it, each with a link to its page (MX-45)', async () => {
+    const beside = {
+      earlyWarningId: 'ew-7',
+      title: 'Fabric connection drop between executors',
+      check: 'engine.fabric-drop',
+      sentence: 'rose by 3',
+      severity: 'error',
+      object: 'Pod shop/checkout-5c9',
+      objects: 2,
+      began: '2026-12-01T13:30:00Z',
+      state: 'waiting',
+    } as const
+    vi.mocked(lib.readAnomalies).mockResolvedValue({ ...answer, anomalies: [an] })
+    vi.mocked(lib.readAnomaly).mockResolvedValue(detailOf(an, { warnings: [beside, { ...beside, earlyWarningId: 'ew-8', objects: 1, state: 'held', ended: '2026-12-01T13:59:00Z' }] }))
+    go('#/observability/anomalies/anomaly/an-1')
+    render(<Page />)
+    const list = await screen.findAllByTestId('anomaly-warning')
+    expect(list.map((r) => r.getAttribute('data-id'))).toEqual(['ew-7', 'ew-8'])
+    expect(within(list[0]!).getByRole('link', { name: beside.title }).getAttribute('href')).toBe('#/observability/anomalies/ew-7')
+    expect(list[0]!.textContent).toContain('Pod shop/checkout-5c9 and 1 more')
+    expect(list[0]!.textContent).toContain('Waiting for the outcome')
+    expect(list[1]!.textContent).toContain('Ended: hold time passed')
+    expect(screen.getByTestId('anomaly-warnings-words').textContent).toContain('from 30 minutes before it began until now')
+    cleanup()
+    vi.mocked(lib.readAnomaly).mockResolvedValue(detailOf(an, { warnings: [], warningsUnread: 'the history cannot be read' }))
+    render(<Page />)
+    expect((await screen.findByTestId('anomaly-warnings-words')).textContent).toBe('They could not be read: the history cannot be read')
   })
 
   it('restores a dismissed anomaly, and says why an action was refused, with the case open already', async () => {

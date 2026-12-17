@@ -2,6 +2,8 @@ package lestrade
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -10,6 +12,7 @@ import (
 	"github.com/ucesys/221b/server/internal/db/dbtest"
 	"github.com/ucesys/221b/server/internal/firetest"
 	"github.com/ucesys/221b/server/internal/signatures"
+	"github.com/ucesys/221b/server/internal/stats"
 )
 
 // kept is a store under test, with the signatures' rows its firings need.
@@ -221,6 +224,70 @@ func TestTheStoresKeepWarnings(t *testing.T) {
 			// Pilots are never listed.
 			if list, _ := s.Warnings(ctx, Query{At: t0, Ended: true, DuringChange: true}); len(list) != 2 {
 				t.Fatalf("pilots listed: %d", len(list))
+			}
+		})
+	}
+}
+
+// The warnings beside an anomaly (MX-45): those raised on its object, its
+// workload or its node that were active at any moment from a little before
+// its onset to its end, however long ago that was, each with all its
+// firings and its state as it is now; never a recorded or a pilot's one.
+func TestTheStoresFindTheWarningsBesideAnAnomaly(t *testing.T) {
+	for name, mk := range stores() {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			s, watch := mk(t)
+			watch(fabSig, fabVers)
+			id := func(n int) string { return fmt.Sprintf("0193a000-0000-7000-8000-0000000001%02d", n) }
+			engine := pod("executor-3", "w-07")
+			other := pod("coordinator-0", "w-09")
+			other.WorkloadName = "coordinator"
+			onNode := pod("coordinator-1", "w-07")
+			onNode.WorkloadName = "coordinator"
+			onset, over := t0, t0.Add(2*time.Hour)
+			recorded := firing(id(5), id(5), engine, t0.Add(10*time.Minute))
+			recorded.Raised, recorded.DuringChange, recorded.Ended = false, true, &recorded.Began
+			pilot := firing(id(6), id(6), engine, t0.Add(10*time.Minute))
+			pilot.Raised, pilot.Pilot, pilot.Ended = false, true, &pilot.Began
+			list := []Firing{
+				firing(id(1), id(1), engine, t0.Add(-50*time.Minute)), // its hold passed 20 minutes before the onset
+				firing(id(2), id(2), engine, t0.Add(-70*time.Minute)), // 40 minutes before
+				firing(id(3), id(3), other, t0.Add(30*time.Minute)),   // another object
+				firing(id(4), id(4), onNode, t0.Add(40*time.Minute)),  // a pod of its node
+				firing(id(7), id(7), engine, over.Add(time.Minute)),   // after it ended
+				firing(id(8), id(8), other, over.Add(-2*time.Minute)), // its second object joins on the workload
+				firing(id(9), id(8), engine, over.Add(-time.Minute)),  // the one that joined
+				firing(id(10), id(8), onNode, over.Add(time.Minute)),  // and one after the span
+				recorded, pilot,
+			}
+			if err := s.Add(ctx, list); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.End(ctx, id(4), t0.Add(45*time.Minute), EndedAcknowledged); err != nil {
+				t.Fatal(err)
+			}
+			a := Anomaly{Cluster: "c1", Object: engine, Began: onset.Add(10 * time.Minute), Ended: &over, Finding: stats.Finding{Onset: onset}}
+			// Asked 20 days later: the history keeps it.
+			now := t0.Add(20 * 24 * time.Hour)
+			got, err := s.Warnings(ctx, Beside(a, now))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var ids []string
+			for _, w := range got {
+				ids = append(ids, w.Head().ID)
+			}
+			if want := []string{id(8), id(4), id(1)}; !slices.Equal(ids, want) {
+				t.Fatalf("beside it: %v, want %v", ids, want)
+			}
+			if len(got[0].Firings) != 3 || len(got[0].On(engine)) != 2 || got[1].State(now) != StateAcknowledged || got[2].State(now) != StateHeld {
+				t.Errorf("not whole, or not as they are now: %d firings, %d on it, %s, %s", len(got[0].Firings), len(got[0].On(engine)), got[1].State(now), got[2].State(now))
+			}
+			// Another cluster's object of the same name has none.
+			a.Cluster = "c2"
+			if got, _ := s.Warnings(ctx, Beside(a, now)); len(got) != 0 {
+				t.Errorf("another cluster's: %d", len(got))
 			}
 		})
 	}

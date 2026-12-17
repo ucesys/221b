@@ -6,15 +6,17 @@
 // The server keeps to what the person may see; the toggles here filter
 // what it answered, at once, and an anomaly not confirmed yet is listed
 // only behind *Show unconfirmed*. An early warning's row opens it over the
-// table, at #/observability/anomalies/<id>; an anomaly's or a trend's
-// opens the Timeline on its object and window (decision 30 of M3).
+// table, at #/observability/anomalies/<id>.
 //
-// After M3 (the owner, December 16, 2026): an anomaly's row says Wiggins'
-// triage under its state, and its Case column offers *Act…*, which opens
-// the anomaly's drawer at #/observability/anomalies/anomaly/<id>: Open a
-// case, Diagnose, Dismiss and Restore. A dismissed anomaly is listed only
+// After M3 (the owner, December 16 and 17, 2026): an anomaly's or a trend's
+// row opens its drawer, at #/observability/anomalies/anomaly/<id>: its
+// chart with the usual range, the early warnings beside it, Wiggins'
+// triage, and Open a case, Diagnose, Dismiss and Restore. The Timeline on
+// its object and window is a link under Since (MX-45, which changed
+// decision 30 of M3). The State column says two short lines, which fit the
+// row; every word is in the drawer. A dismissed anomaly is listed only
 // behind *Show dismissed*.
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import type { Me } from '../../api/types'
 import { caseHref } from '../../api/casework'
 import {
@@ -26,14 +28,16 @@ import {
   observed,
   passes,
   readAnomalies,
+  rowHref,
   rowId,
+  rowState,
   searchText,
   sentenceAt,
   sinceText,
+  stateTip,
   stateWords,
   triageLine,
   typeLabel,
-  unconfirmedRow,
   type AnomaliesAnswer,
   type Anomaly,
   type AnomalyFilter,
@@ -71,9 +75,28 @@ export interface AnomalyItem {
 }
 
 /**
+ * A row's height: what it says is at most two lines and a third under
+ * them, and every cell keeps within it. The table gives each row this
+ * height, so a cell that needs more would run over the next (MX-45).
+ */
+const ROW_HEIGHT = 76
+
+/** At most two lines of a cell's text; the rest is in its tip and in the drawer. */
+const TWO_LINES: CSSProperties = { display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', whiteSpace: 'normal', overflowWrap: 'anywhere' }
+
+/** One line of it. */
+const ONE_LINE: CSSProperties = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
+
+/** The line under what a row says: its check, and on what basis. */
+function saysUnder(a: Anomaly): string {
+  if (a.type === 'recorded-during-change') return a.change ? `${a.change.words} · raised nothing` : 'raised nothing'
+  return observed(a) ? findingLine(a) : a.basis.replace(/\.$/, '')
+}
+
+/**
  * The shape of each kind of finding, sketched as drawn: the row holds no
- * samples, and none are drawn; the chart is on the warning's page or the
- * Timeline. An early warning's change from a constant is a step, flat then up.
+ * samples, and none are drawn; the chart is on the warning's page or in the
+ * anomaly's drawer. An early warning's change from a constant is a step, flat then up.
  */
 const SHAPES: Record<FindingKind | 'step', string> = {
   step: '0,19 44,19 46,5 72,5',
@@ -102,8 +125,9 @@ export const ANOMALY_COLUMNS: ColumnDef<AnomalyItem>[] = [
   {
     id: 'type',
     label: 'Type',
-    width: '150px',
-    min: 150,
+    // As wide as its longest pill, *Recorded during a change*.
+    width: '176px',
+    min: 176,
     sortValue: (it) => (it.a.needsAttention ? 0 : 1) + ':' + typeLabel(it.a).label,
     cell: (it) => {
       const t = typeLabel(it.a)
@@ -118,7 +142,7 @@ export const ANOMALY_COLUMNS: ColumnDef<AnomalyItem>[] = [
   {
     id: 'shape',
     label: 'Shape',
-    hint: 'What kind of change fired it, sketched; the warning’s page and the Timeline chart its values',
+    hint: 'What kind of change fired it, sketched; the warning’s page and the anomaly’s drawer chart its values',
     width: '90px',
     min: 90,
     sortValue: (it) => it.a.shape ?? '',
@@ -132,14 +156,14 @@ export const ANOMALY_COLUMNS: ColumnDef<AnomalyItem>[] = [
     min: 260,
     sortValue: (it) => it.a.sentence,
     cell: (it) => (
-      <span className="rk-wrap" style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-        <b style={{ fontWeight: it.a.needsAttention ? 600 : 400 }} data-testid="anomaly-sentence">
+      <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+        <b style={{ ...TWO_LINES, fontWeight: it.a.needsAttention ? 600 : 400 }} title={sentenceAt(it.a)} data-testid="anomaly-sentence">
           {sentenceAt(it.a)}
         </b>
-        <span style={{ fontSize: 12, color: 'var(--fg3)' }}>
+        <span style={{ ...ONE_LINE, fontSize: 12, color: 'var(--fg3)' }} title={`${it.a.check} · ${saysUnder(it.a)}`}>
           <span className="rk-mono">{it.a.check}</span>
           {' · '}
-          {it.a.type === 'recorded-during-change' ? (it.a.change ? `${it.a.change.words} · raised nothing` : 'raised nothing') : observed(it.a) ? findingLine(it.a) : it.a.basis.replace(/\.$/, '')}
+          {saysUnder(it.a)}
         </span>
       </span>
     ),
@@ -159,10 +183,12 @@ export const ANOMALY_COLUMNS: ColumnDef<AnomalyItem>[] = [
       const o = objectText(it.a)
       return (
         <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-          <span className="rk-mono" style={{ overflowWrap: 'anywhere' }} data-testid="anomaly-object">
+          <span className="rk-mono" style={TWO_LINES} title={o.name} data-testid="anomaly-object">
             {o.name}
           </span>
-          <span style={{ fontSize: 12, color: 'var(--fg3)' }}>{o.kind}</span>
+          <span style={{ ...ONE_LINE, fontSize: 12, color: 'var(--fg3)' }} title={o.kind}>
+            {o.kind}
+          </span>
         </span>
       )
     },
@@ -178,21 +204,40 @@ export const ANOMALY_COLUMNS: ColumnDef<AnomalyItem>[] = [
     width: 'minmax(110px, 1fr)',
     min: 110,
     sortValue: (it) => it.clusterName,
-    cell: (it) => <span data-testid="anomaly-cluster">{it.clusterName}</span>,
+    cell: (it) => (
+      <span style={ONE_LINE} title={it.clusterName} data-testid="anomaly-cluster">
+        {it.clusterName}
+      </span>
+    ),
     export: (it) => [{ head: 'Cluster', cell: it.clusterName }],
   },
   {
     id: 'since',
     label: 'Since',
-    hint: 'How long ago its first firing was',
+    hint: 'How long ago its first firing was; for an anomaly or a trend, its Timeline',
     width: '80px',
     min: 80,
     defaultDir: 'desc',
     // The newest first, as ascending ages are.
     sortValue: (it) => -Date.parse(it.a.began),
     cell: (it, now) => (
-      <span className="rk-num" title={fmtTs(it.a.began)} data-testid="anomaly-since">
-        {sinceText(it.a, now)}
+      <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', minWidth: 0 }}>
+        <span className="rk-num" title={fmtTs(it.a.began)} data-testid="anomaly-since">
+          {sinceText(it.a, now)}
+        </span>
+        {observed(it.a) && (
+          <a
+            className="rk-link"
+            style={{ fontSize: 12 }}
+            href={timelineHref({ cluster: it.a.cluster, anomaly: it.a.anomalyId })}
+            onClick={(e) => e.stopPropagation()}
+            title="Its object’s hours around it, on the Timeline"
+            aria-label={`Timeline of ${objectText(it.a).name}`}
+            data-testid="anomaly-row-timeline"
+          >
+            Timeline
+          </a>
+        )}
       </span>
     ),
     export: (it) => [{ head: 'Began', cell: it.a.began }],
@@ -203,26 +248,25 @@ export const ANOMALY_COLUMNS: ColumnDef<AnomalyItem>[] = [
     width: 'minmax(220px, 2fr)',
     min: 220,
     sortValue: (it) => it.a.state,
+    // Two short lines, which fit the row and the column's least width; every word is in the tip and the drawer.
     cell: (it) => {
-      const s = stateWords(it.a)
+      const s = rowState(it.a)
       return (
-        <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2, minWidth: 0 }} data-testid="anomaly-state" data-state={it.a.state}>
-          {it.a.state === 'recorded' || unconfirmedRow(it.a) ? (
-            <span style={{ color: it.a.state === 'recorded' ? 'var(--fg2)' : 'var(--fg3)' }}>{s.label}</span>
+        <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2, minWidth: 0 }} title={stateTip(it.a)} data-testid="anomaly-state" data-state={it.a.state}>
+          {s.quiet ? (
+            <span style={{ fontSize: 12, color: it.a.state === 'recorded' ? 'var(--fg2)' : 'var(--fg3)' }}>{s.label}</span>
           ) : (
             <span className="rk-tag" data-tone={s.tone} style={{ fontSize: 11, padding: '2px 8px', whiteSpace: 'nowrap' }}>
               {s.label}
             </span>
           )}
-          {s.detail && it.a.state !== 'recorded' && <span style={{ fontSize: 12, color: 'var(--fg3)', overflowWrap: 'anywhere' }}>{s.detail}</span>}
-          {it.a.triage && (
-            <span style={{ fontSize: 12, color: 'var(--fg2)', overflowWrap: 'anywhere' }} data-testid="anomaly-row-triage" data-verdict={it.a.triage.verdict ?? ''}>
-              {triageLine(it.a.triage)}
-            </span>
-          )}
-          {it.a.dismissed && (
-            <span style={{ fontSize: 12, color: 'var(--fg3)' }} data-testid="anomaly-row-dismissed">
-              Dismissed by {it.a.dismissed.byWiggins ? 'Wiggins' : it.a.dismissed.by}
+          {s.line && (
+            <span
+              style={{ fontSize: 12, color: 'var(--fg3)' }}
+              data-testid={s.kind === 'triage' ? 'anomaly-row-triage' : s.kind === 'dismissed' ? 'anomaly-row-dismissed' : undefined}
+              data-verdict={s.kind === 'triage' ? (it.a.triage?.verdict ?? '') : undefined}
+            >
+              {s.line}
             </span>
           )}
         </span>
@@ -247,11 +291,6 @@ export const ANOMALY_COLUMNS: ColumnDef<AnomalyItem>[] = [
       it.a.case ? (
         <a className="rk-link" href={caseHref(it.a.case.number)} onClick={(e) => e.stopPropagation()} data-testid="anomaly-case">
           {it.a.case.id}
-        </a>
-      ) : it.a.type === 'anomaly' && it.a.anomalyId ? (
-        // A person's actions on an anomaly (after M3): its drawer.
-        <a className="rk-link" href={observabilityHref('anomalies', ['anomaly', it.a.anomalyId])} onClick={(e) => e.stopPropagation()} title="Open a case, ask a diagnosis, dismiss or restore it" data-testid="anomaly-act">
-          Act…
         </a>
       ) : (
         <span style={{ color: 'var(--fg3)' }}>—</span>
@@ -385,14 +424,12 @@ export function Anomalies({ route, now, onToast, clusters }: AnomaliesProps) {
   const table = useTable<AnomalyItem>({ id: 'observability-anomalies', columns: ANOMALY_COLUMNS, rows: items, terms, now: seen, defaultSort: { col: 'since', dir: 'asc' }, query, onQuery: (v) => set({ q: v || undefined }) })
   const failed = (answer?.clusters ?? []).filter((c) => c.error && (!chosen || c.id === chosen))
   const params = () => Object.fromEntries([...currentRoute().params.entries()])
-  // An anomaly's or a trend's row opens the Timeline on it; an early warning's, its page over the table.
+  // A row opens over the table: an early warning's page, an anomaly's or a trend's drawer. The open one closes.
+  const close = () => navigate(observabilityHref('anomalies', [], params()), true)
   const openRow = (id: string) => {
-    const a = id ? list.find((x) => rowId(x) === id) : undefined
-    if (a && observed(a)) {
-      navigate(timelineHref({ cluster: a.cluster, anomaly: id }))
-      return
-    }
-    navigate(observabilityHref('anomalies', id && id !== open ? [id] : [], params()), true)
+    const a = list.find((x) => rowId(x) === id)
+    if (!a || id === (anomalyOpen || open)) close()
+    else navigate(rowHref(a, params()), true)
   }
   const loaded = !!answer
   return (
@@ -524,13 +561,14 @@ export function Anomalies({ route, now, onToast, clusters }: AnomaliesProps) {
         }
         rowAttr="id"
         rowTestId="anomaly-row"
+        rowHeight={ROW_HEIGHT}
       />
       <p style={{ margin: 0, fontSize: 12, color: 'var(--fg3)' }}>
         Early warnings, confirmed anomalies and trends arriving within a day need someone. Unconfirmed anomalies and firings recorded during a planned change are listed here and raise nothing. Lestrade, the watch, raises them by rules and
         arithmetic, with no AI.
       </p>
-      {open && <EarlyWarning id={open} now={seen} clusterName={(c) => names.get(c) ?? c} onClose={() => openRow('')} onToast={onToast} />}
-      {anomalyOpen && <AnomalyDrawer id={anomalyOpen} clusterName={(c) => names.get(c) ?? c} onClose={() => navigate(observabilityHref('anomalies', [], params()), true)} onToast={onToast} onChanged={() => setAgain((n) => n + 1)} />}
+      {open && <EarlyWarning id={open} now={seen} clusterName={(c) => names.get(c) ?? c} onClose={close} onToast={onToast} />}
+      {anomalyOpen && <AnomalyDrawer id={anomalyOpen} clusterName={(c) => names.get(c) ?? c} onClose={close} onToast={onToast} onChanged={() => setAgain((n) => n + 1)} />}
     </section>
   )
 }

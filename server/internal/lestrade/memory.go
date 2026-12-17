@@ -289,7 +289,7 @@ func (m *Memory) Warnings(_ context.Context, q Query) ([]Warning, error) {
 		}
 		w := m.warning(f.Group)
 		if q.keep(w) {
-			out = append(out, asOf(w, q.At))
+			out = append(out, q.said(w))
 		}
 	}
 	slices.SortFunc(out, newestFirst)
