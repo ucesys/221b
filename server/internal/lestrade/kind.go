@@ -65,6 +65,14 @@ func (w *Watch) Report(context.Context) string {
 		}
 		b.WriteString("\n")
 	}
+	if len(s.constants) > 0 {
+		b.WriteString("### The constant series\n\n")
+		for _, k := range sortedKeys(s.constants) {
+			fmt.Fprintf(&b, "- %s: %d metrics, more than the %d a look asks: they take turns, each asked once in %s about all that changed since.\n",
+				k, s.constants[k], MaxConstantMetrics, spanText(round(s.constants[k], w.o.Every)))
+		}
+		b.WriteString("\n")
+	}
 	b.WriteString("### Profiles\n\n")
 	if len(s.passes) == 0 {
 		b.WriteString("No nightly pass ran on this replica.\n\n")

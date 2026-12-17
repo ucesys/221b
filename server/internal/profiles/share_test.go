@@ -350,9 +350,9 @@ func TestANamespaceLargerThanOneAnswerIsProfiled(t *testing.T) {
 	if want := int(History/Step) + 1; p.Samples != want {
 		t.Fatalf("%d samples, want the whole history's %d, each once", p.Samples, want)
 	}
-	// One too many for the memory of a part is refused, and says so.
+	// More than a part may hold at once are read in pieces too (MX-48).
 	b.workloads = spaces(1, 300)
-	if got, err = b.passer(s, c, PassOptions{Catalogue: restartsOnly}).Run(context.Background(), "c1"); err != nil || got.State != PassFailed || !strings.Contains(got.Error, "too many to work out at once") {
+	if got, err = b.passer(s, c, PassOptions{Catalogue: restartsOnly}).Run(context.Background(), "c1"); err != nil || got.State != PassDone || got.Profiled != 300 {
 		t.Fatalf("%+v %v", got, err)
 	}
 }
@@ -465,7 +465,7 @@ func TestAPassNamesAFewOfItsFailures(t *testing.T) {
 		tasks = append(tasks, &task{item: &it, namespace: fmt.Sprint("n", i), err: errors.New("no answer")})
 	}
 	tasks = append(tasks, &task{item: &it, namespace: "late", unreached: true})
-	got := whyPartial(tasks, 5*time.Minute)
+	got := whyPartial(tasks, nil, 5*time.Minute)
 	if !strings.HasPrefix(got, "the time budget of 5 minutes ended: 1 of 10 parts were not reached") || !strings.Contains(got, "in n4: no answer; and 4 more of 10 parts could not be read") ||
 		strings.Contains(got, "in n5") {
 		t.Fatal(got)

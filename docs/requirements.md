@@ -1613,6 +1613,7 @@ It is built in four steps, each useful without the next:
   - [x] MX-43 the nightly pass's limits as options, the cap shared evenly and the passes going on where the last stopped; the steady looks timed; Administration › Observability › Profiles
   - [x] MX-44 Alerts read at a glance with the rest in the drawer, its columns menu and its controls on two lines; *As of* closed by a click outside or Escape; the AIOps tab Mycroft named Library; the Timeline's charts of a window with no finding
   - [x] MX-45 the State column fits its row; an anomaly's and a trend's row opens its drawer, with the Timeline a link in both; the drawer's chart with the usual range of its profile, and the early warnings beside it, which Wiggins' packet lists too
+  - [x] MX-48 the profiles of very large namespaces, read in pieces within the store's limits; the pods all tied to their workloads; what stays cut said; the fast lane's constant metrics in turns
 - [ ] **M4. Learn**: signatures suggested from closed cases, similar cases, the Capacity review
 
 This phase changes one line of the Scope above, changed with M1: the console keeps a history of its alerts (and, from M3, a small snapshot of a case's evidence), and still no metrics or logs; it reads metrics from each cluster's own Prometheus.

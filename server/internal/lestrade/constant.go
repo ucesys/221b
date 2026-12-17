@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/ucesys/221b/server/internal/firetest"
@@ -20,14 +21,81 @@ import (
 // Every 30 s, the watched namespaces' constant series, as the nightly pass
 // profiled them, get M2's invariant break: one query a metric name, with
 // the namespaces' matcher (firetest.Expr), at most MaxConstantMetrics names
-// a cluster. A break no signature covers is an anomaly, unconfirmed, of
+// a look and a cluster. Where there are more, the names asked longest ago go
+// first, so that none is the one always left out, and a name's test reaches
+// back to when it was last asked, so that no break falls between (MX-48). A
+// break no signature covers is an anomaly, unconfirmed, of
 // check metric.constant-break; the judge is told of it (Verdicts.Note),
 // and a credible verdict on its metric confirms it.
 
-// MaxConstantMetrics is how many metric names of constant series the fast
-// lane watches on a cluster (decision 15): the namespaces listed first
-// first, then by name.
+// MaxConstantMetrics is how many metric names of constant series one look
+// of the fast lane asks of a cluster (decision 15). More take turns.
 const MaxConstantMetrics = 100
+
+// constantTurns is when the fast lane asked each metric of constant series
+// of each cluster.
+type constantTurns struct {
+	mu sync.Mutex
+	on map[string]map[string]constantTurn
+}
+
+// constantTurn is when a metric was last asked, and last answered for.
+type constantTurn struct{ asked, answered time.Time }
+
+// next are the metrics a look asks of a cluster, the least recently asked
+// first, with when each was last answered for.
+func (t *constantTurns) next(cluster string, list []constantMetric) ([]constantMetric, map[string]time.Time) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	was := t.on[cluster]
+	is := make(map[string]constantTurn, len(list))
+	for _, m := range list {
+		is[m.name] = was[m.name]
+	}
+	if t.on == nil {
+		t.on = map[string]map[string]constantTurn{}
+	}
+	t.on[cluster] = is
+	list = slices.Clone(list)
+	slices.SortStableFunc(list, func(a, b constantMetric) int { return is[a.name].asked.Compare(is[b.name].asked) })
+	list = list[:min(len(list), MaxConstantMetrics)]
+	answered := make(map[string]time.Time, len(list))
+	for _, m := range list {
+		answered[m.name] = is[m.name].answered
+	}
+	return list, answered
+}
+
+// took says a metric had its turn at now, and whether it was answered. One
+// a look did not reach has not, and goes first in the next.
+func (t *constantTurns) took(cluster, metric string, now time.Time, answered bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	turn := t.on[cluster][metric]
+	if turn.asked = now; answered {
+		turn.answered = now
+	}
+	t.on[cluster][metric] = turn
+}
+
+// round is how long the metrics of constant series take to be asked once
+// each, so many of them, at a look every so often.
+func round(metrics int, every time.Duration) time.Duration {
+	return time.Duration((metrics+MaxConstantMetrics-1)/MaxConstantMetrics) * every
+}
+
+// reaching is the scrape interval whose firing window reaches back to the
+// metric's last answer, where the store's own does not: at most two rounds.
+func reaching(scrape, every, round time.Duration, last, now time.Time) time.Duration {
+	if last.IsZero() {
+		return scrape
+	}
+	back := min(now.Sub(last)+every, 2*round)
+	if back <= firetest.Window(scrape) {
+		return scrape
+	}
+	return back / 4
+}
 
 // constantMetric is a metric of constant series, and their profiles by
 // object.
@@ -37,8 +105,7 @@ type constantMetric struct {
 	profiles   map[string]stats.Profile
 }
 
-// constantMetrics are a cluster's metrics of constant series watched, at
-// most MaxConstantMetrics, in the cap's order.
+// constantMetrics are a cluster's metrics of constant series watched.
 func constantMetrics(list []stats.Profile) []constantMetric {
 	var out []constantMetric
 	at := map[string]int{}
@@ -48,9 +115,6 @@ func constantMetrics(list []stats.Profile) []constantMetric {
 		}
 		i, ok := at[p.Metric]
 		if !ok {
-			if len(out) >= MaxConstantMetrics {
-				continue
-			}
 			i = len(out)
 			at[p.Metric] = i
 			out = append(out, constantMetric{name: p.Metric, profiles: map[string]stats.Profile{}})
@@ -86,7 +150,7 @@ func (w *Watch) constantBreaks(ctx context.Context, c Cluster, watched []signatu
 		w.laneQuiet.Failed(w.o.Logger, "the profiles cannot be read: no constant series is watched until they are", err)
 		return
 	}
-	cms := constantMetrics(list)
+	cms := slices.DeleteFunc(constantMetrics(list), func(m constantMetric) bool { return covers(watched, m.name) })
 	if len(cms) == 0 {
 		return
 	}
@@ -103,17 +167,22 @@ func (w *Watch) constantBreaks(ctx context.Context, c Cluster, watched []signatu
 	if !ok {
 		return
 	}
+	turns := round(len(cms), w.o.Every)
+	w.count(func(s *dayCounts) { s.constantsOn(c.ID, len(cms)) })
+	cms, last := w.constants.next(c.ID, cms)
 	seen := map[string]bool{}
 	for _, cm := range cms {
 		if ctx.Err() != nil {
 			return
 		}
-		if covers(watched, cm.name) {
-			continue
-		}
+		scrape := reaching(scrape, w.o.Every, turns, last[cm.name], now)
 		spec := firetest.Spec{Check: profiles.CheckConstantBreak, Detector: firetest.DetectorInvariantBreak,
 			Metric: cm.name + "{" + profiles.OneOf("namespace", cm.namespaces) + "}"}
 		v, err := w.o.Evaluate(ctx, q, spec, now, scrape)
+		if err != nil && ctx.Err() != nil {
+			return
+		}
+		w.constants.took(c.ID, cm.name, now, err == nil)
 		if err != nil {
 			w.failed(cm.name+" on "+c.ID, err.Error())
 			continue
@@ -194,7 +263,7 @@ func (w *Watch) constantBreaks(ctx context.Context, c Cluster, watched []signatu
 		if a.Kind != AlertKindAnomaly || a.Check != profiles.CheckConstantBreak || seen[a.ID] {
 			continue
 		}
-		if now.Sub(a.Seen) >= breakHold {
+		if now.Sub(a.Seen) >= max(breakHold, 2*turns) {
 			if _, err := w.o.Anomalies.EndAnomaly(ctx, a.ID, now, AnomalyReturned); err != nil {
 				w.o.Logger.Warn("a constant break cannot be ended", "anomaly", a.ID, "err", err)
 			}

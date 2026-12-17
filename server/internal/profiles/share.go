@@ -3,6 +3,7 @@ package profiles
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -263,8 +264,8 @@ func (d *deal) inTurns() []place {
 const partsSaid = 5
 
 // whyPartial says why a pass was not whole: the parts its time did not
-// reach, and those that could not be read.
-func whyPartial(tasks []*task, budget time.Duration) string {
+// reach, those that could not be read, and the answers that stayed cut.
+func whyPartial(tasks []*task, shorts []Short, budget time.Duration) string {
 	unreached := 0
 	var failed []string
 	for _, t := range tasks {
@@ -282,7 +283,34 @@ func whyPartial(tasks []*task, budget time.Duration) string {
 	if more := len(failed) - partsSaid; more > 0 {
 		failed = append(failed[:partsSaid], fmt.Sprintf("and %d more of %d parts could not be read", more, len(tasks)))
 	}
-	return strings.Join(append(out, failed...), "; ")
+	out = append(out, failed...)
+	for i, s := range shorts {
+		if i == partsSaid {
+			out = append(out, fmt.Sprintf("and %d more answers of the store were cut", len(shorts)-i))
+			break
+		}
+		out = append(out, s.String())
+	}
+	return strings.Join(out, "; ")
+}
+
+// String says it for people.
+func (s Short) String() string {
+	where := "in " + s.Namespace
+	if s.Namespace == "" {
+		where = "on the cluster"
+	}
+	return fmt.Sprintf("%s %s of %s series of %s could be read: one name there has more of them than an answer of the store keeps, and what they are of is left out",
+		where, thousands(s.Kept), thousands(s.Of), s.Metric)
+}
+
+// thousands writes a count as people read it: 12,345.
+func thousands(n int) string {
+	s := strconv.Itoa(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
 }
 
 func budgetText(d time.Duration) string {
