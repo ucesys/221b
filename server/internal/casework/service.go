@@ -51,10 +51,10 @@ type Options struct {
 	Issues *issues.Service
 	// Jobs runs the case analysis job; nil analyses nothing.
 	Jobs Runner
-	// Lessons keeps the exceptions (Mycroft › Exceptions); nil is a
+	// Lessons keeps the exceptions (Library › Exceptions); nil is a
 	// keeper of its own in memory.
 	Lessons *lessons.Service
-	// Fixes keeps the fixes (Mycroft › Fixes, CF-50); nil saves none.
+	// Fixes keeps the fixes (Library › Fixes, CF-50); nil saves none.
 	Fixes *fixes.Service
 	// Runbooks offers Mycroft the fixes proven in cases, from the
 	// housekeeping (KN-34); nil offers none.

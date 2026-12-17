@@ -266,7 +266,7 @@ describe('the area switch (CF-88)', () => {
   })
 
   it('keeps Cases selected in Administration after coming from Cases', () => {
-    bar(admin, '#/aiops/mycroft/wiki')
+    bar(admin, '#/aiops/library/wiki')
     expect(pressed()).toEqual(['cases'])
     cleanup()
     bar(admin, '#/admin/settings/general')

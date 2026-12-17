@@ -805,7 +805,7 @@ function Closed({ c }: { c: Case }) {
           <a className="rk-link rk-mono" href={fixHref(c.fix)} data-testid="case-saved-fix">
             {c.fix}
           </a>{' '}
-          in Mycroft › Fixes.
+          in Library › Fixes.
         </span>
       )}
       {c.outcome === 'fix' && (
@@ -1854,7 +1854,7 @@ function FixFields({ c, busy, text, onText, rca, onRCA, onDrafted, onCancel, act
       <label className="cs-inline" style={{ alignItems: 'flex-start', color: 'var(--fg)' }}>
         <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} data-testid="case-save-fix" />
         <span>
-          Save fix <span className="tb-hint">It becomes a fix in Mycroft › Fixes, given to the agents for the cases like it.</span>
+          Save fix <span className="tb-hint">It becomes a fix in Library › Fixes, given to the agents for the cases like it.</span>
         </span>
       </label>
       <FormButtons busy={busy || drafting} ready={ready} label="Close as fixed" testId="case-fix-save" onCancel={onCancel} onSave={save} err={err} />
@@ -2112,7 +2112,7 @@ function ExceptionFields({ c, busy, onCancel, act, err, onDone }: FormProps) {
       <span className="tb-hint" style={{ fontSize: 12.5 }}>
         The agents stop reporting {k ? <span className="rk-mono">{k.check}</span> : 'this validation rule'}
         {k ? (k.object ? ` on ${k.object}` : ' cluster-wide') : ''}
-        {k?.cluster ? ` in ${k.cluster}` : ''}. Mycroft › Exceptions lists it, with how often it matched; it can be removed there.
+        {k?.cluster ? ` in ${k.cluster}` : ''}. Library › Exceptions lists it, with how often it matched; it can be removed there.
       </span>
       <label className="cs-lbl">
         Justification (required)

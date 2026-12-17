@@ -100,7 +100,12 @@ type timelineAnswer struct {
 	To      time.Time            `json:"to"`
 	Show    string               `json:"show"`
 	Chart   *metrics.ChartAnswer `json:"chart,omitempty"`
-	Shaded  *struct {
+	// More are the charts below it, and ChartWords what they show, where
+	// the window holds no metric finding; NoChart why there is none (MX-44).
+	More       []metrics.ChartAnswer `json:"more,omitempty"`
+	ChartWords string                `json:"chartWords,omitempty"`
+	NoChart    string                `json:"noChart,omitempty"`
+	Shaded     *struct {
 		From time.Time `json:"from"`
 		To   time.Time `json:"to"`
 	} `json:"shaded,omitempty"`
@@ -118,7 +123,7 @@ func objectOfAnswer(o firetest.Object) *timelineObject {
 }
 
 func answerOf(a timeline.Answer) timelineAnswer {
-	out := timelineAnswer{Cluster: a.Cluster, Object: objectOfAnswer(a.Object), From: a.From, To: a.To, Show: a.Show, Chart: a.Chart, Cut: a.Cut, Reach: a.Reach,
+	out := timelineAnswer{Cluster: a.Cluster, Object: objectOfAnswer(a.Object), From: a.From, To: a.To, Show: a.Show, Chart: a.Chart, More: a.More, ChartWords: a.ChartWords, NoChart: a.NoChart, Cut: a.Cut, Reach: a.Reach,
 		Marks: []timelineEvent{}, Events: []timelineEvent{}}
 	if out.Cut == nil {
 		out.Cut = []string{}
@@ -337,6 +342,9 @@ func (s *Server) buildTimeline(r *http.Request, q timelineQuery) (timeline.Answe
 	if why != "" {
 		// Why the store was not asked, in place of the Builder's own words.
 		a.Cut = append([]string{"the cluster's store: " + why}, slices.DeleteFunc(a.Cut, func(c string) bool { return c == timeline.CutNoStore })...)
+		if a.NoChart == timeline.NoChartStore {
+			a.NoChart = "No chart: " + strings.TrimSuffix(why, ".") + "."
+		}
 	}
 	return a, v, 0, nil
 }
@@ -469,10 +477,19 @@ func (s *Server) postTimelineCase(w http.ResponseWriter, r *http.Request) {
 		if a.Shaded != nil && a.Shaded.Ref != "" {
 			in.AlertHistoryID = a.Shaded.Ref
 		}
-		if err := s.opts.Timeline.Evidence.Snapshot(r.Context(), v.Querier, caseKey, []casework.EvidenceChartInput{in}); err != nil {
+		charts := []casework.EvidenceChartInput{in}
+		// The object's other figures, where no finding picked one: those with something to keep.
+		for _, m := range a.More {
+			if m.State == metrics.ChartReady {
+				also := in
+				also.Chart = m.Chart
+				charts = append(charts, also)
+			}
+		}
+		if err := s.opts.Timeline.Evidence.Snapshot(r.Context(), v.Querier, caseKey, charts); err != nil {
 			out.Message = "the list is on the case; its chart could not be kept: " + err.Error()
 		} else {
-			out.Charts = 1
+			out.Charts = len(charts)
 		}
 	}
 	record(a.Cluster, audit.OutcomeOK, fmt.Sprintf("timeline of %s added: %d lines, %d charts%s", a.Cluster, out.Lines, out.Charts, prefixed("; ", out.Message)))

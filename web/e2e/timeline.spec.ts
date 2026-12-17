@@ -13,7 +13,7 @@
 // (timeline_test.go, TestTheDesignsDayInOrderMX16).
 import type { APIRequestContext } from '@playwright/test'
 import { E2E_DEV, signInAs } from './accounts'
-import { cluster, inKind } from './cluster'
+import { cluster, healthyWorkers, inKind, snapshot } from './cluster'
 import { expect, test } from './test'
 
 const SAME = { 'Sec-Fetch-Site': 'same-origin' }
@@ -95,10 +95,43 @@ test("leak-day's timeline lists in the page what the API lists, in its order, ea
     await expect(page.getByTestId('timeline-text')).toHaveText(events.map((e) => e.text))
     await expect(page.getByTestId('timeline-source')).toHaveText(events.map((e) => e.source))
     await expect(page.getByTestId('timeline-chart')).toBeVisible()
+    // Each heading stands over what is in its column, not left of it (MX-44).
+    const lefts = await page.getByTestId('timeline-table').evaluate((t) => {
+      const left = (e: Element) => e.getBoundingClientRect().left + parseFloat(getComputedStyle(e).paddingLeft)
+      return [[...t.querySelectorAll('[role=columnheader]')].map(left), [...t.querySelector('[data-testid=timeline-line]')!.children].map(left)]
+    })
+    expect(lefts[0]).toEqual(lefts[1])
     // Show: the changes alone.
     await page.locator('[data-show="changes"]').click()
     await expect(page.getByTestId('timeline-line').first()).toHaveAttribute('data-kind', 'change')
     for (const k of await page.getByTestId('timeline-line').evaluateAll((els) => els.map((e) => e.getAttribute('data-kind')))) expect(['change', 'kubernetes']).toContain(k)
+  } finally {
+    await request.delete(`${SIM}/sim/prometheus/scenarios/leak-day`)
+  }
+})
+
+test("a window with no finding has the object's own charts and says what they are; the whole cluster says why it has none (MX-44)", async ({ page, request }) => {
+  const zero = await startScenario(request, 'leak-day')
+  try {
+    // An hour before the executors' memory began to climb.
+    const window = { from: moment(zero - 11 * 3_600_000), to: moment(zero - 10 * 3_600_000) }
+    const q = new URLSearchParams({ cluster: 'local', object: 'Pod/analytics/engine-executor-1', ...window })
+    await page.goto(`/#/observability/timeline?${q}`)
+    await expect(page.getByTestId('timeline-chart-words')).toHaveText('No metric finding in this window: memory of analytics/engine-executor-1, with its vCPU below.')
+    await expect(page.getByTestId('timeline-chart')).toBeVisible()
+    await expect(page.getByTestId('timeline-chart')).toContainText('Memory')
+    await expect(page.getByTestId('timeline-no-chart')).toHaveCount(0)
+    await expect(page.getByTestId('timeline-chart-cpu')).toBeVisible()
+    // A node: the memory available, and its vCPU.
+    const node = healthyWorkers(await snapshot(request))[0]!.name
+    q.set('object', `Node/${node}`)
+    await page.goto(`/#/observability/timeline?${q}`)
+    await expect(page.getByTestId('timeline-chart-words')).toHaveText(`No metric finding in this window: available memory of node ${node}, with its vCPU below.`)
+    await expect(page.getByTestId('timeline-chart')).toContainText('Memory available')
+    // The whole cluster: one line says why, and the table stays.
+    await page.goto(`/#/observability/timeline?${new URLSearchParams({ cluster: 'local', ...window })}`)
+    await expect(page.getByTestId('timeline-no-chart')).toHaveText(/^No chart: this is the whole cluster\./)
+    await expect(page.getByTestId('timeline-chart')).toHaveCount(0)
   } finally {
     await request.delete(`${SIM}/sim/prometheus/scenarios/leak-day`)
   }

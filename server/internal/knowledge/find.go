@@ -9,11 +9,11 @@ import (
 	"unicode"
 )
 
-// --- One search across Mycroft (Phase 12.1, KN-35) ---
+// --- One search across the Library (Phase 12.1, KN-35) ---
 //
 // People search the wiki's approved pages, the sources' excerpts and the
 // console's own records (the known issues, the fixes and the accepted
-// exceptions) in one box at the top of AIOps › Mycroft. The records are
+// exceptions) in one box at the top of AIOps › Library. The records are
 // ranked in the same BM25 as the wiki (index.go), scored among the index's
 // documents, so one list holds every kind ranked together; equal scores
 // keep FindKinds' order. Which records a person may see is their

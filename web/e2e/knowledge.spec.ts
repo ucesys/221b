@@ -4,13 +4,13 @@
 // a source names a credential of Administration › Credentials (0.12.1, CR-11),
 // whose token never comes back from any endpoint; the
 // webhook refuses a call without its token; and Administration › AI › Issues has no
-// Confluence publisher or API tokens any more (0.12.1). AIOps › Mycroft (Phase 12, wave 5, MY-01
+// Confluence publisher or API tokens any more (0.12.1). AIOps › Library (Phase 12, wave 5, MY-01
 // to MY-10): its sub-tabs and addresses, the Wiki in the default store
 // (never loading for good), and, since MY-11, adding in Administration › AI ›
 // Knowledge's Uploaded documents section (0.12.1) with a store (the
 // simulator's fake S3 bucket): a note under Notes and a CSV document under
-// Documents, listed in AIOps › Mycroft › Sources, and removed again. An S3
-// bucket's item is excluded in Mycroft › Sources and included again. A source's Test is in its dialog, with the values as typed (KN-26). A page's own actions (KN-23, KN-24): This is outdated…
+// Documents, listed in AIOps › Library › Sources, and removed again. An S3
+// bucket's item is excluded in Library › Sources and included again. A source's Test is in its dialog, with the values as typed (KN-26). A page's own actions (KN-23, KN-24): This is outdated…
 // sends a correction, and a page retired by one person and approved by
 // another leaves the agents' index, then comes back the same way.
 import { createHash, createHmac } from 'node:crypto'
@@ -139,12 +139,12 @@ test('Administration › AI › Knowledge takes a live source, listed as Live, n
   expect((await page.request.delete(`/api/v1/credentials/${credId}`, { headers: SAME_ORIGIN })).status()).toBe(204)
 })
 
-// --- Mycroft tab (Phase 12, wave 5) ---
+// --- Library tab (Mycroft’s until 0.15.0; Phase 12, wave 5) ---
 
 const SIM = process.env.E2E_SIM_URL ?? 'http://127.0.0.1:7443'
 
-test('AIOps › Mycroft has Wiki, Known issues and Exceptions (no RCAs: an RCA is part of its case); the Wiki is kept in the database by default', async ({ page }) => {
-  await page.goto('/#/aiops/mycroft')
+test('AIOps › Library has Wiki, Known issues and Exceptions (no RCAs: an RCA is part of its case); the Wiki is kept in the database by default', async ({ page }) => {
+  await page.goto('/#/aiops/library')
   const tab = page.getByTestId('mycroft-tab')
   await expect(tab).toBeVisible({ timeout: 20_000 })
   await expect(page.getByTestId('mycroft-sub-wiki')).toHaveAttribute('aria-pressed', 'true')
@@ -158,17 +158,17 @@ test('AIOps › Mycroft has Wiki, Known issues and Exceptions (no RCAs: an RCA i
   // Sources is a sub-tab of its own (0.12.1); the Wiki has no Sources view.
   await expect(page.getByTestId('knowledge-view-sources')).toHaveCount(0)
   await page.getByTestId('mycroft-sub-sources').click()
-  await expect(page).toHaveURL(/#\/aiops\/mycroft\/sources$/)
+  await expect(page).toHaveURL(/#\/aiops\/library\/sources$/)
   await expect(page.getByTestId('sources-table')).toBeVisible({ timeout: 20_000 })
   // The old address opens the Sources sub-tab (the router maps it; the address stays as typed).
-  await page.goto('/#/aiops/mycroft/wiki/sources')
+  await page.goto('/#/aiops/library/wiki/sources')
   await expect(page.getByTestId('mycroft-sub-sources')).toHaveAttribute('aria-pressed', 'true')
-  await page.goto('/#/aiops/mycroft')
+  await page.goto('/#/aiops/library')
 
   for (const [sub, url, view] of [
-    ['known', /#\/aiops\/mycroft\/known$/, 'known-tab'],
-    ['exceptions', /#\/aiops\/mycroft\/exceptions$/, 'knowledge-exceptions'],
-    ['wiki', /#\/aiops\/mycroft\/wiki$/, 'knowledge-tab'],
+    ['known', /#\/aiops\/library\/known$/, 'known-tab'],
+    ['exceptions', /#\/aiops\/library\/exceptions$/, 'knowledge-exceptions'],
+    ['wiki', /#\/aiops\/library\/wiki$/, 'knowledge-tab'],
   ] as const) {
     await page.getByTestId(`mycroft-sub-${sub}`).click()
     await expect(page).toHaveURL(url)
@@ -176,7 +176,7 @@ test('AIOps › Mycroft has Wiki, Known issues and Exceptions (no RCAs: an RCA i
     if (sub !== 'known') await expect(page.getByTestId(view)).toBeVisible()
   }
   await expect(page.getByTestId('mycroft-sub-rcas')).toHaveCount(0)
-  // The old addresses open the new places. Mycroft › RCAs' old addresses, and the wiki's before it, open the Inbox showing all, closed cases too: past RCAs are found by searching them.
+  // The old addresses open the new places. Library › RCAs' old addresses, and the wiki's before it, open the Inbox showing all, closed cases too: past RCAs are found by searching them.
   for (const old of ['/#/cases/mycroft/rcas', '/#/cases/mycroft/rcas/RCA-1', '/#/cases/knowledge/rcas/RCA-1']) {
     await page.goto(old)
     await expect(page.getByTestId('inbox-show-all')).toHaveAttribute('aria-pressed', 'true')
@@ -195,7 +195,7 @@ test('AIOps › Mycroft has Wiki, Known issues and Exceptions (no RCAs: an RCA i
   await expect(page.getByTestId('uploads-refused')).toHaveCount(0)
 })
 
-test('Administration › AI › Knowledge › Uploaded documents with a store: a note under Notes and a CSV under Documents become sources the wiki quotes, listed in Mycroft › Sources, and are removed', async ({ page }) => {
+test('Administration › AI › Knowledge › Uploaded documents with a store: a note under Notes and a CSV under Documents become sources the wiki quotes, listed in Library › Sources, and are removed', async ({ page }) => {
   test.skip(inKind, 'the fake S3 bucket is the simulator’s')
   test.setTimeout(120_000)
   await page.goto('/#/admin/ai/knowledge/added')
@@ -252,14 +252,14 @@ test('Administration › AI › Knowledge › Uploaded documents with a store: a
     await card.getByTestId('uploads-tab-notes').click()
     await expect(row('E2E zephyr backups').getByTestId('uploads-state')).toHaveAttribute('data-state', 'read')
 
-    // AIOps › Mycroft › Sources lists Added in Mycroft as a source of uploaded
+    // AIOps › Library › Sources lists Added in Mycroft as a source of uploaded
     // documents (one row a source, KN-50); opened, it lists them; the search quotes them.
-    await page.goto('/#/aiops/mycroft/sources')
+    await page.goto('/#/aiops/library/sources')
     const added = page.locator('[data-testid=sources-row][data-id="added"]')
     await expect(added.getByTestId('sources-row-kind')).toHaveText('Uploaded documents', { timeout: 20_000 })
     await expect(page.getByTestId('sources-item')).toHaveCount(0)
     await added.getByTestId('sources-row-open').click()
-    await expect(page).toHaveURL(/#\/aiops\/mycroft\/sources\/added$/)
+    await expect(page).toHaveURL(/#\/aiops\/library\/sources\/added$/)
     const items = page.getByTestId('sources-item')
     await expect(items.filter({ hasText: 'E2E zephyr backups' })).toBeVisible({ timeout: 20_000 })
     await expect(items.filter({ hasText: 'e2e-quokka-hosts.csv' })).toBeVisible()
@@ -350,7 +350,7 @@ test('a wiki page: This is outdated… sends a correction; Retire page asked by 
   const word = `wombat${stamp}`
   // An approved page, written straight into the bucket as a person would.
   await putSimObject(prefix + path, `---\ntitle: E2E ${word} backups\nkind: system\n---\n\n# E2E ${word} backups\n\nThe ${word} backups are kept 30 days on nas-1.\n`)
-  await page.goto('/#/aiops/mycroft/wiki')
+  await page.goto('/#/aiops/library/wiki')
   await expect(page.getByTestId('knowledge-tab')).toBeVisible({ timeout: 20_000 })
   const api = (p: string, method = 'GET', body?: unknown, on = page) =>
     on.evaluate(
@@ -365,7 +365,7 @@ test('a wiki page: This is outdated… sends a correction; Retire page asked by 
   expect(saved.status, saved.body).toBe(200)
   const other = await signInAs(browser, E2E_ADMIN2)
   try {
-    await page.goto('/#/aiops/mycroft/wiki/' + path)
+    await page.goto('/#/aiops/library/wiki/' + path)
     const view = page.getByTestId('knowledge-page')
     await expect(view).toContainText(`kept 30 days on nas-1`, { timeout: 15_000 })
     expect((await api(`/api/v1/knowledge/search?q=${word}`)).body).toContain(path)
@@ -451,7 +451,7 @@ test('a wiki page: This is outdated… sends a correction; Retire page asked by 
 // at once as a run of it: the fake model cut its answer to the batch of
 // both documents (the runbook carries its mark), so the batch was split
 // and each asked again (KN-27). Run now runs the job again. Settings
-// starts no sync; its items are listed under Mycroft › Wiki › Sources.
+// starts no sync; its items are listed under Library › Wiki › Sources.
 // Removing the source removes its job.
 test('Administration › AI › Knowledge reads an S3 bucket of documents through its Wiki sync job in AIOps › Jobs', async ({ page }) => {
   test.skip(inKind, 'the fake S3 bucket is the simulator’s')
@@ -606,9 +606,9 @@ test('Administration › AI › Knowledge reads an S3 bucket of documents throug
     await expect.poll(async () => (await cluster.auditLog()).some((r) => r.action === 'knowledge.source' && String(r.target) === ID), { timeout: 15_000 }).toBe(true)
     expect(JSON.stringify(await cluster.auditLog())).not.toContain(SECRET)
 
-    // Mycroft › Sources lists it as one row (KN-50): its kind, its items, on,
+    // Library › Sources lists it as one row (KN-50): its kind, its items, on,
     // and its last Wiki sync (Run now, which read nothing changed); opened, it lists its items alone.
-    await page.goto('/#/aiops/mycroft/sources')
+    await page.goto('/#/aiops/library/sources')
     await expect(page.getByTestId('mycroft-sources')).toBeVisible({ timeout: 20_000 })
     const source = page.locator(`[data-testid=sources-row][data-id="${ID}"]`)
     await expect(source.getByTestId('sources-row-kind')).toHaveText('S3 bucket', { timeout: 20_000 })
@@ -616,7 +616,7 @@ test('Administration › AI › Knowledge reads an S3 bucket of documents throug
     await expect(source.getByTestId('sources-row-state')).toHaveText('On')
     await expect(source.getByTestId('sources-row-synced')).toContainText(' · nothing changed')
     await source.getByTestId('sources-row-open').click()
-    await expect(page).toHaveURL(new RegExp(`#/aiops/mycroft/sources/${ID}$`))
+    await expect(page).toHaveURL(new RegExp(`#/aiops/library/sources/${ID}$`))
     await expect(page.getByTestId('sources-open-name')).toHaveText(NAME)
     const item = (key: string) => page.locator(`[data-testid=sources-item][data-id="${key}"]`)
     await expect(item('docs/backup-windows.csv')).toBeVisible({ timeout: 20_000 })
@@ -665,16 +665,16 @@ test('Administration › AI › Knowledge reads an S3 bucket of documents throug
   await api('/api/v1/sherlock/config', 'PUT', { ...SHERLOCK, clusters: {} })
 })
 
-// Mycroft › Exceptions (build 14): New exception made by hand, shown with
+// Library › Exceptions (build 14): New exception made by hand, shown with
 // its Justification, Cluster by name, Object and Validation rule with what
 // it means; turned off it is Inactive, saying by whom, and Make active
 // again brings it back, refused while another active exception covers the
 // same cluster, object and rule. The object is suggested as it is typed.
-test('Mycroft › Exceptions: New exception, Inactive with why, and Make active again (refused while another covers it)', async ({ page }) => {
+test('Library › Exceptions: New exception, Inactive with why, and Make active again (refused while another covers it)', async ({ page }) => {
   const SAME = { 'Sec-Fetch-Site': 'same-origin' }
   const stamp = Date.now().toString(36)
   const object = `e2e-${stamp}/Deployment/web`
-  await page.goto('/#/aiops/mycroft/exceptions')
+  await page.goto('/#/aiops/library/exceptions')
   await expect(page.getByTestId('knowledge-exceptions')).toBeVisible({ timeout: 20_000 })
   const listed = (await (await page.request.get('/api/v1/aiops/exceptions')).json()) as { clusters?: { id: string; name: string }[] }
   const where = listed.clusters?.[0]
@@ -689,7 +689,7 @@ test('Mycroft › Exceptions: New exception, Inactive with why, and Make active 
   await form.getByTestId('exception-new-reason').fill('The image needs root; tracked elsewhere.')
   await form.getByTestId('exception-new-save').click()
   await expect(form).toHaveCount(0)
-  await expect(page).toHaveURL(/#\/aiops\/mycroft\/exceptions\/EX-\d+$/)
+  await expect(page).toHaveURL(/#\/aiops\/library\/exceptions\/EX-\d+$/)
   const first = decodeURIComponent(page.url().split('/').pop()!)
   const drawer = page.getByTestId('exception-drawer')
   await expect(drawer).toBeVisible()
@@ -724,7 +724,7 @@ test('Mycroft › Exceptions: New exception, Inactive with why, and Make active 
   expect(second.status()).toBe(201)
   const secondId = ((await second.json()) as { id: string }).id
   // Changed behind the page's back: read again.
-  await page.goto(`/#/aiops/mycroft/exceptions/${first}`)
+  await page.goto(`/#/aiops/library/exceptions/${first}`)
   await page.reload()
   await page.getByTestId('exception-drawer').getByTestId('exception-drawer-reactivate').click()
   await page.getByTestId('confirm-ok').click()
@@ -735,7 +735,7 @@ test('Mycroft › Exceptions: New exception, Inactive with why, and Make active 
   // The object is suggested as it is typed: an object of the cluster
   // (Kubernetes' own ClusterRoleBinding, in the simulator and in kind),
   // shown with its kind, picked from the list, is the exception's object.
-  await page.goto('/#/aiops/mycroft/exceptions')
+  await page.goto('/#/aiops/library/exceptions')
   await expect(page.getByTestId('knowledge-exceptions')).toBeVisible({ timeout: 20_000 })
   await page.getByTestId('exceptions-new').click()
   const pickForm = page.getByTestId('exception-new')
@@ -753,7 +753,7 @@ test('Mycroft › Exceptions: New exception, Inactive with why, and Make active 
   await pickForm.getByTestId('exception-new-reason').fill('Picked from the suggestions.')
   await pickForm.getByTestId('exception-new-save').click()
   await expect(pickForm).toHaveCount(0)
-  await expect(page).toHaveURL(/#\/aiops\/mycroft\/exceptions\/EX-\d+$/)
+  await expect(page).toHaveURL(/#\/aiops\/library\/exceptions\/EX-\d+$/)
   const picked = decodeURIComponent(page.url().split('/').pop()!)
   await expect(page.getByTestId('exception-drawer').getByTestId('exception-details')).toContainText('ClusterRoleBinding/cluster-admin')
   expect((await page.request.delete(`/api/v1/aiops/exceptions/${picked}`, { headers: SAME })).status()).toBeLessThan(300)

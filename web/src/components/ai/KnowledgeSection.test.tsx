@@ -500,7 +500,7 @@ describe('Administration › AI › Knowledge', () => {
     expect((await within(section).findAllByTestId('uploads-tab-notes')).length).toBe(1)
     expect(screen.queryByTestId('knowledge-documents')).toBeNull()
     expect(screen.queryByTestId('knowledge-added')).toBeNull()
-    expect(screen.getByTestId('knowledge-items-link').getAttribute('href')).toBe('#/aiops/mycroft/sources')
+    expect(screen.getByTestId('knowledge-items-link').getAttribute('href')).toBe('#/aiops/library/sources')
     await waitFor(() => expect(scrolled).toHaveBeenCalled())
   })
 

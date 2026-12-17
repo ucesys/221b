@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// AIOps › Mycroft › Sources lists sources, not files (KN-50): one row a
+// AIOps › Library › Sources lists sources, not files (KN-50): one row a
 // source, with its items, those failed and excluded, on or off, and its
 // last sync.
 func TestTheSourcesAreListedWithTheirLastSyncKN50(t *testing.T) {

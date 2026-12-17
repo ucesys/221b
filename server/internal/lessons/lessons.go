@@ -347,7 +347,7 @@ func (s *Service) fitExceptions(r *exceptionsRecord) ([]byte, error) {
 			return b, nil
 		}
 		if !drop() {
-			return nil, fmt.Errorf("%w: the accepted exceptions fill their record; remove some in AIOps › Mycroft › Exceptions first", ErrFull)
+			return nil, fmt.Errorf("%w: the accepted exceptions fill their record; remove some in AIOps › Library › Exceptions first", ErrFull)
 		}
 	}
 }
@@ -469,15 +469,15 @@ func (s *Service) AddException(ctx context.Context, in NewException, by Person) 
 	}
 	s.record(audit.Event{Action: ActionExceptionAdd, Who: by.who(), Cluster: e.Cluster, Target: e.ID, From: by.From, Outcome: audit.OutcomeOK,
 		Detail: fmt.Sprintf("exception %s %s (%s) on %s, validation rule %s, %s: %s", e.ID, of(e), e.Title, orNone(e.Resource), e.Check, until, e.Reason)})
-	// --- Mycroft tab (Phase 12, wave 5, MY-09) ---
+	// --- Library tab (Mycroft’s until 0.15.0; Phase 12, wave 5, MY-09) ---
 	// An exception is the console's record only, listed in AIOps ›
-	// Mycroft › Exceptions: no wiki page is written for it any more; the
+	// Library › Exceptions: no wiki page is written for it any more; the
 	// agents are told the active ones in their task (FX-04).
 	return e, nil
 }
 
 // of says how an exception was made: for its case, its finding, or by a
-// person in Mycroft › Exceptions (New exception).
+// person in Library › Exceptions (New exception).
 func of(e Exception) string {
 	switch {
 	case e.Case != "":
@@ -485,7 +485,7 @@ func of(e Exception) string {
 	case e.Finding != "":
 		return "accepted for finding " + e.Finding
 	}
-	return "created in Mycroft › Exceptions"
+	return "created in Library › Exceptions"
 }
 
 // covering names the active exception, other than e, that covers what e

@@ -27,7 +27,7 @@ import (
 // Since ADR-138 it also looks at the ids the agents made up (other.<slug>):
 // an exact repeat found often enough, with no variant, is promoted to a
 // validation rule as it is (undone by retiring it); the other candidates,
-// with their likely variants, are suggested in AIOps › Mycroft ›
+// with their likely variants, are suggested in AIOps › Library ›
 // Validation rules for a person to promote, edit or dismiss.
 //
 // Since the phase 12 review (W-9) it also puts a case and its work right
@@ -65,7 +65,7 @@ func (s *Service) Housekeep(ctx context.Context) (string, error) {
 			if d.What == fixes.ReasonDuplicate {
 				dup = append(dup, fmt.Sprintf("- %s made inactive: a duplicate of %s, which keeps its cases", d.ID, d.Of))
 			} else {
-				pend = append(pend, fmt.Sprintf("- %s and %s pending: they fix the same problem differently; accept the right one in AIOps › Mycroft › Fixes", d.ID, d.Of))
+				pend = append(pend, fmt.Sprintf("- %s and %s pending: they fix the same problem differently; accept the right one in AIOps › Library › Fixes", d.ID, d.Of))
 			}
 		}
 		n += section(&b, "Fixes made inactive as duplicates", dup)
@@ -117,10 +117,10 @@ func (s *Service) Housekeep(ctx context.Context) (string, error) {
 		}
 		var auto, sugg []string
 		for _, r := range done.Promoted {
-			auto = append(auto, fmt.Sprintf("- %s promoted to a validation rule as it is: an exact repeat with no variant; it means “%s”, case type %s. Undo: retire it in AIOps › Mycroft › Validation rules", r.ID, r.Says, r.Type))
+			auto = append(auto, fmt.Sprintf("- %s promoted to a validation rule as it is: an exact repeat with no variant; it means “%s”, case type %s. Undo: retire it in AIOps › Jobs › Validation rules", r.ID, r.Says, r.Type))
 		}
 		for _, x := range done.Suggested {
-			sugg = append(sugg, fmt.Sprintf("- %s suggested, from %s: found in %d runs on %d clusters; promote, edit or dismiss it in AIOps › Mycroft › Validation rules or the Inbox", x.ID, strings.Join(x.From, ", "), x.Runs, x.Clusters))
+			sugg = append(sugg, fmt.Sprintf("- %s suggested, from %s: found in %d runs on %d clusters; promote, edit or dismiss it in AIOps › Jobs › Validation rules or the Inbox", x.ID, strings.Join(x.From, ", "), x.Runs, x.Clusters))
 		}
 		n += section(&b, "Validation rules promoted (exact repeats)", auto)
 		n += section(&b, "Validation rules suggested", sugg)

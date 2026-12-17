@@ -52,7 +52,7 @@ func (x Source) trustLevel() string {
 
 // levelOf is the trust level of one of a source's items (KN-61): an
 // uploaded document's own, chosen at its upload or on its row in AIOps ›
-// Mycroft › Sources, else its source's. doc is the document's manifest
+// Library › Sources, else its source's. doc is the document's manifest
 // entry (a section's is its document's), nil for none.
 func (x Source) levelOf(doc *ItemState) string {
 	if x.Kind == SourceUpload && doc != nil && doc.Trust != "" {

@@ -687,7 +687,7 @@ func New(o Options) *Server {
 	if o.Fixes != nil {
 		s.fixesRoutes()
 	}
-	// --- One search across Mycroft (Phase 12.1, KN-35) ---
+	// --- One search across the Library (Phase 12.1, KN-35) ---
 	if o.Knowledge != nil || o.Issues != nil || o.Lessons != nil || o.Fixes != nil {
 		s.mycroftSearchRoutes()
 	}

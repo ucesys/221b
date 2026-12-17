@@ -96,5 +96,5 @@ export const fetchCaseObjects = (cluster: string, q: string, limit = 20) => call
 /** Make active again (build 14): refused (409) while an active one covers the same cluster, object and rule. */
 export const reactivateException = (id: string) => call<AcceptedException>('/api/v1/aiops/exceptions/' + enc(id) + '/reactivate', { method: 'POST' })
 
-/** Where an exception opens: AIOps › Mycroft › Exceptions (MY-01). */
-export const exceptionHref = (id: string) => `#/aiops/mycroft/exceptions/${enc(id)}`
+/** Where an exception opens: AIOps › Library › Exceptions (MY-01). */
+export const exceptionHref = (id: string) => `#/aiops/library/exceptions/${enc(id)}`

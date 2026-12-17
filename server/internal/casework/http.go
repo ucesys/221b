@@ -34,7 +34,7 @@ const (
 	// SettingsPath Administration › AI › Cases (CF-19).
 	SimilarPath  = "/api/v1/aiops/similar"
 	SettingsPath = "/api/v1/aiops/settings"
-	// RulesPath is AIOps › Mycroft › Validation rules (ADR-138).
+	// RulesPath is AIOps › Jobs › Validation rules (ADR-138).
 	RulesPath = "/api/v1/aiops/rules"
 )
 

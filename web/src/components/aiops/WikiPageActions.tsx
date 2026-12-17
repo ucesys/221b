@@ -1,5 +1,5 @@
 // A wiki page's own actions (Phase 12, KN-23, KN-24), in its view in
-// AIOps › Mycroft › Wiki and in the Inbox:
+// AIOps › Library › Wiki and in the Inbox:
 //
 // - This is outdated…: an Admin or a SuperAdmin (who may add to the wiki)
 //   writes what is outdated and what is true now. It becomes a note of

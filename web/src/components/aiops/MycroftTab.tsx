@@ -1,19 +1,19 @@
-// AIOps › Mycroft (Phase 12, wave 5, MY-01, ADR-118): what the console
+// AIOps › Library (Phase 12, wave 5, MY-01, ADR-118): what the console
 // knows and what people decided, in sub-tabs. Wiki is Mycroft's wiki (its
-// pages and the drafts to review) at #/aiops/mycroft/wiki[/...]; it has no
+// pages and the drafts to review) at #/aiops/library/wiki[/...]; it has no
 // Add: notes and documents are added in Administration › AI › Knowledge's Uploaded
 // documents section (MY-11, 0.12.1). Sources, since 0.12.1, is what
-// the agents can draw on, with the exclusions, at #/aiops/mycroft/sources:
+// the agents can draw on, with the exclusions, at #/aiops/library/sources:
 // one row a source since phase-13.1-ai, its items at
-// #/aiops/mycroft/sources/<id>, an item's details at
+// #/aiops/library/sources/<id>, an item's details at
 // …/sources/<id>/<item> (MycroftSources.tsx; the Wiki's old
 // Sources view leads there). Known issues at
-// #/aiops/mycroft/known[/<id>]; Exceptions, the agent-found cases people
+// #/aiops/library/known[/<id>]; Exceptions, the agent-found cases people
 // accepted as they are (the console's records, not the wiki's), at
-// #/aiops/mycroft/exceptions[/<id>]. Since wave 6e there is no RCAs tab:
+// #/aiops/library/exceptions[/<id>]. Since wave 6e there is no RCAs tab:
 // an RCA is part of the case it was fixed with, found by searching the
 // closed cases in the Inbox (lib/router.ts sends its old addresses there).
-// Since wave 6g, Fixes at #/aiops/mycroft/fixes[/<id>]: what worked
+// Since wave 6g, Fixes at #/aiops/library/fixes[/<id>]: what worked
 // before, saved when a case is closed as Fixed, given to the agents.
 // Validation rules, a sub-tab here since ADR-138, moved to AIOps › Jobs
 // in CF-89 (#/aiops/jobs/rules; the old addresses lead there).
@@ -46,9 +46,9 @@ const SUBS: { id: MycroftSub; label: string; tip: string }[] = [
 ]
 
 /** A sub-tab's address. */
-export const mycroftHref = (sub: MycroftSub) => `#/aiops/mycroft/${sub}`
+export const mycroftHref = (sub: MycroftSub) => `#/aiops/library/${sub}`
 
-/** The sub-tab a route opens: #/aiops/mycroft is the Wiki. */
+/** The sub-tab a route opens: #/aiops/library is the Wiki. */
 export function mycroftSub(route: Route): MycroftSub {
   const s = route.path[1] ?? 'wiki'
   return SUBS.some((x) => x.id === s) ? (s as MycroftSub) : 'wiki'
@@ -82,7 +82,7 @@ export function MycroftTab({ route, access, onToast }: { route: Route; access: C
   return (
     <div className="cs-col cs-col-inbox" data-testid="mycroft-tab">
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-        <div className="rk-seg" role="group" aria-label="Mycroft">
+        <div className="rk-seg" role="group" aria-label="Library">
           {SUBS.map((s) => (
             <button
               key={s.id}

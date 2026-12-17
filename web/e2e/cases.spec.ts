@@ -1,5 +1,5 @@
 // The Cases area (Phase 12, CS-01 to CS-20, IN-01): the third area of the
-// top bar with its tabs Inbox, Jobs and Mycroft, the Inbox, a report triaged end to end against the issue service,
+// top bar with its tabs Inbox, Jobs and Library, the Inbox, a report triaged end to end against the issue service,
 // and the ways into the report page, which open it in a new tab with the
 // text handed over, never sent by itself.
 import type { Page } from '@playwright/test'
@@ -43,7 +43,7 @@ test('Cases is the third area, with its tabs, no count on the switch, and kept i
   await cases.click()
   await expect(page).toHaveURL(/#\/aiops\/inbox$/)
   await expect(cases).toHaveAttribute('aria-pressed', 'true')
-  await expect(page.getByTestId('cases-nav').locator('[data-cases-tab]')).toHaveText(['Inbox', 'Jobs', 'Mycroft'].map((t) => new RegExp(`^${t}`)))
+  await expect(page.getByTestId('cases-nav').locator('[data-cases-tab]')).toHaveText(['Inbox', 'Jobs', 'Library'].map((t) => new RegExp(`^${t}`)))
   // The report, a case of its own (CU-01).
   const row = page.locator(`[data-inbox-row="case:${n}"]`)
   await expect(row).toBeVisible()

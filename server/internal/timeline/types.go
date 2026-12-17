@@ -91,9 +91,15 @@ type Event struct {
 type Answer struct {
 	Request
 	// Chart is the series of the earliest metric moment, drawn as its
-	// finding reads it, with its limit; with no moment, the catalogue's
-	// first chart for the object; nil for none (decision 29).
+	// finding reads it, with its limit (decision 29); with no moment, the
+	// object's memory (a claim's space used), and More its vCPU, below it
+	// (MX-44). Nil for none, and NoChart says why in one line.
 	Chart *metrics.ChartAnswer
+	More  []metrics.ChartAnswer
+	// ChartWords says what the charts show where the window holds no
+	// metric finding; "" where the chart is a finding's.
+	ChartWords string
+	NoChart    string
 	// Shaded is the span from the onset to the end; nil for none.
 	Shaded *stats.Span
 	// Marks are the moments drawn on the chart, dashed; Events the lines

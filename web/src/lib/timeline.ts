@@ -42,8 +42,14 @@ export interface TimelineAnswer {
   object?: TimelineObject
   from: string
   to: string
-  /** The series of the earliest metric moment, or the catalogue's first chart for the object; none for none. */
+  /** The series of the earliest metric moment; with none in the window, the object's memory (a claim's space used). None for none. */
   chart?: MetricChartAnswer
+  /** The charts below it, where the window holds no metric finding: the object's vCPU. */
+  more?: MetricChartAnswer[]
+  /** What the charts show where the window holds no metric finding. */
+  chartWords?: string
+  /** Why there is no chart, in one line. */
+  noChart?: string
   /** From the onset to the end, drawn shaded. */
   shaded?: { from: string; to: string }
   marks: TimelineEvent[]
@@ -130,6 +136,18 @@ export function objectWords(o: TimelineObject | undefined): string {
   if (!o || !o.kind) return 'The whole cluster'
   if (o.kind === 'Node') return `node ${o.name}`
   return o.namespace ? `${o.namespace} / ${o.name}` : o.name
+}
+
+/** The kinds of object a timeline charts. */
+const CHARTED = new Set(['Pod', 'StatefulSet', 'Deployment', 'DaemonSet', 'ReplicaSet', 'Job', 'CronJob', 'Node', 'PersistentVolumeClaim'])
+
+/** The objects the lines of a whole cluster's timeline are about, each once, in the order of their first line: the ones it can be narrowed to. */
+export function objectsOf(events: TimelineEvent[]): TimelineObject[] {
+  const out = new Map<string, TimelineObject>()
+  for (const { object: o } of events) {
+    if (o && CHARTED.has(o.kind)) out.set(`${o.kind}/${o.namespace ?? ''}/${o.name}`, o)
+  }
+  return [...out.values()]
 }
 
 /** What Sherlock is asked about a window. */

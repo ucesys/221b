@@ -6,7 +6,7 @@ import { setRouteForTests } from '../../lib/router'
 import { lastSyncedText, MycroftSources, PAGE_POLL_MS } from './MycroftSources'
 import { MYCROFT_TABLE_MIN } from './mycroftTable'
 
-// AIOps › Mycroft › Sources (0.12.1): one row a source since
+// AIOps › Library › Sources (0.12.1): one row a source since
 // phase-13.1-ai (KN-50); an opened source's items, paged on the server,
 // with the exclusions.
 
@@ -88,7 +88,7 @@ function stub(over: Record<string, Answer> = {}) {
 
 const itemCalls = () => calls.filter((c) => c.url.startsWith('/api/v1/knowledge/items?') || c.url === '/api/v1/knowledge/items').map((c) => c.url)
 
-describe('AIOps › Mycroft › Sources', () => {
+describe('AIOps › Library › Sources', () => {
   beforeAll(() => {
     Element.prototype.scrollTo = () => {}
   })
@@ -133,7 +133,7 @@ describe('AIOps › Mycroft › Sources', () => {
     expect(cell(3, 'sources-row-synced')).toBe(`${at} · with every source`)
     expect(cell(4, 'sources-row-synced')).toBe(at)
     expect(cell(5, 'sources-row-synced')).toBe('Looked up when asked')
-    expect(within(rows[0]!).getByTestId('sources-row-open').getAttribute('href')).toBe('#/aiops/mycroft/sources/vendor')
+    expect(within(rows[0]!).getByTestId('sources-row-open').getAttribute('href')).toBe('#/aiops/library/sources/vendor')
     expect(screen.getByTestId('sources-table').style.minWidth).toBe(`${MYCROFT_TABLE_MIN}px`)
     expect(screen.getByTestId('sources-settings-link').getAttribute('href')).toBe('#/admin/ai/knowledge')
     expect(screen.queryByTestId('sources-item')).toBeNull()
@@ -156,7 +156,7 @@ describe('AIOps › Mycroft › Sources', () => {
     expect(itemsUrl({ source: 'uploads', type: '', state: 'excluded', q: 'blog post', offset: 50, limit: 50 })).toBe('/api/v1/knowledge/items?source=uploads&state=excluded&q=blog+post&offset=50&limit=50')
   })
 
-  it('lists the items in a Mycroft table; live sources are their addresses, never copied', async () => {
+  it('lists the items in a Library table; live sources are their addresses, never copied', async () => {
     stub()
     render(<MycroftSources open="vendor" />)
     const rows = await screen.findAllByTestId('sources-item')
@@ -179,7 +179,7 @@ describe('AIOps › Mycroft › Sources', () => {
     expect(itemCalls()[0]).toBe('/api/v1/knowledge/items?source=vendor&limit=50')
     expect(screen.queryByTestId('sources-filter-source')).toBeNull()
     expect(screen.getByTestId('sources-open-name').textContent).toBe('Vendor docs')
-    expect(screen.getByTestId('sources-back').getAttribute('href')).toBe('#/aiops/mycroft/sources')
+    expect(screen.getByTestId('sources-back').getAttribute('href')).toBe('#/aiops/library/sources')
     fireEvent.change(screen.getByTestId('sources-filter-type'), { target: { value: 'webPage' } })
     fireEvent.change(screen.getByTestId('sources-filter-state'), { target: { value: 'read' } })
     await waitFor(() => expect(itemCalls().at(-1)).toBe('/api/v1/knowledge/items?source=vendor&type=webPage&state=read&limit=50'))
@@ -210,18 +210,18 @@ describe('AIOps › Mycroft › Sources', () => {
       },
     })
     try {
-      at('#/aiops/mycroft/sources/vendor?page=3')
+      at('#/aiops/library/sources/vendor?page=3')
       render(<MycroftSources open="vendor" />)
       expect((await screen.findAllByTestId('sources-item'))[0]!.dataset.id).toBe('n100')
       expect(itemCalls()).toEqual(['/api/v1/knowledge/items?source=vendor&offset=100&limit=50'])
       cleanup()
-      at('#/aiops/mycroft/sources/vendor?page=99')
+      at('#/aiops/library/sources/vendor?page=99')
       render(<MycroftSources open="vendor" />)
       await waitFor(() => expect(screen.getAllByTestId('sources-item').map((r) => r.dataset.id)).toHaveLength(20))
       expect(itemCalls().at(-1)).toBe('/api/v1/knowledge/items?source=vendor&offset=300&limit=50')
       cleanup()
       calls = []
-      at('#/aiops/mycroft/sources/vendor?size=all')
+      at('#/aiops/library/sources/vendor?size=all')
       render(<MycroftSources open="vendor" />)
       await waitFor(() => expect(screen.getAllByTestId('sources-item')).toHaveLength(320))
       expect(itemCalls()).toEqual(['/api/v1/knowledge/items?source=vendor&limit=200', '/api/v1/knowledge/items?source=vendor&offset=200&limit=200'])
@@ -315,14 +315,14 @@ describe('AIOps › Mycroft › Sources', () => {
   })
 
   it('opens the item the address names, to ask for its page again, and says when it is gone (owner-38)', async () => {
-    window.history.replaceState(null, '', '/#/aiops/mycroft/sources/vendor/x')
+    window.history.replaceState(null, '', '/#/aiops/library/sources/vendor/x')
     stub({ items: () => page({ items: [note], total: 80 }), detail: () => ({ item: site, excerpts: ['First part.'], excerptCount: 1, pages: [], provenance: true }) })
     render(<MycroftSources open="vendor" item={site.id} />)
     const drawer = await screen.findByTestId('sources-item-drawer')
     expect(calls.some((c) => c.url.includes('items/detail?source=vendor&id=' + encodeURIComponent(site.id)))).toBe(true)
     expect(await within(drawer).findByTestId('sources-item-write-page')).toHaveProperty('disabled', false)
     fireEvent.click(within(drawer).getByRole('button', { name: /^Close/ }))
-    await waitFor(() => expect(window.location.hash).toBe('#/aiops/mycroft/sources/vendor'))
+    await waitFor(() => expect(window.location.hash).toBe('#/aiops/library/sources/vendor'))
     cleanup()
     stub({ detail: () => new Response(JSON.stringify({ error: 'no item' }), { status: 404 }) })
     render(<MycroftSources open="vendor" item="/gone.html" />)
@@ -335,7 +335,7 @@ describe('AIOps › Mycroft › Sources', () => {
     render(<MycroftSources open="old-wiki" />)
     expect((await screen.findByTestId('sources-gone')).textContent).toContain('There is no source “old-wiki”: it was removed')
     expect(screen.queryByTestId('sources-items-table')).toBeNull()
-    expect(screen.getByTestId('sources-back').getAttribute('href')).toBe('#/aiops/mycroft/sources')
+    expect(screen.getByTestId('sources-back').getAttribute('href')).toBe('#/aiops/library/sources')
   })
 
   it('offers an Admin, who is no SuperAdmin, to write a page from an item (web-api#3, web-components#8)', async () => {
@@ -364,7 +364,7 @@ describe('AIOps › Mycroft › Sources', () => {
     fireEvent.click(screen.getByTestId('confirm-ok'))
     const impact = await screen.findByTestId('source-impact')
     expect(impact.textContent).toContain('4 items excluded')
-    expect(within(impact).getByTestId('source-impact-review').getAttribute('href')).toBe('#/aiops/mycroft/wiki?pages=pages%2Frunbook%2Fa.md')
+    expect(within(impact).getByTestId('source-impact-review').getAttribute('href')).toBe('#/aiops/library/wiki?pages=pages%2Frunbook%2Fa.md')
     const post = calls.find((c) => c.url === '/api/v1/knowledge/sources/vendor/exclusions' && c.init?.method === 'POST')!
     expect(JSON.parse(String(post.init?.body))).toEqual({ pattern: '/blog/*', reason: 'stale posts' })
     fireEvent.change(screen.getByTestId('sources-filter-state'), { target: { value: 'excluded' } })

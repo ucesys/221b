@@ -1,5 +1,5 @@
 // Saved fixes (Phase 12, wave 6g): a case closed as Fixed with Save fix
-// on (the default) becomes a fix in AIOps › Mycroft › Fixes, which the
+// on (the default) becomes a fix in AIOps › Library › Fixes, which the
 // case links ("Saved as F-n"); the fix is active, lists the case under
 // Seen in, and is edited there. The Fixes, Known issues and Exceptions
 // tables sort by their Updated column, newest first, either way.
@@ -34,7 +34,7 @@ test.afterAll(async ({ browser }) => {
   await page.close()
 })
 
-test('closing a case as Fixed with Save fix on saves a fix: the case links it, Mycroft › Fixes lists it active with the case, and it is edited there (wave 6g)', async ({ page }) => {
+test('closing a case as Fixed with Save fix on saves a fix: the case links it, Library › Fixes lists it active with the case, and it is edited there (wave 6g)', async ({ page }) => {
   await page.goto('/#/nodes')
   await expect(page.getByTestId('cluster-state')).toHaveText('Connected')
   expect(await call(page, '/api/v1/jobs/case-analysis', { on: false })).toBe(200)
@@ -50,20 +50,20 @@ test('closing a case as Fixed with Save fix on saves a fix: the case links it, M
   await drawer.getByTestId('case-rca-cause').fill('The cache had no size limit.')
   // Save fix is on unless someone turns it off.
   await expect(drawer.getByTestId('case-save-fix')).toBeChecked()
-  await expect(drawer.getByTestId('case-fix-form')).toContainText('Mycroft › Fixes')
+  await expect(drawer.getByTestId('case-fix-form')).toContainText('Library › Fixes')
   await drawer.getByTestId('case-fix-save').click()
   await expect(drawer.getByTestId('case-status')).toHaveText('Closed: fixed')
   const saved = drawer.getByTestId('case-saved-fix')
   await expect(saved).toHaveText(/^F-\d+$/)
-  await expect(saved).toHaveAttribute('href', /^#\/aiops\/mycroft\/fixes\/F-\d+$/)
+  await expect(saved).toHaveAttribute('href', /^#\/aiops\/library\/fixes\/F-\d+$/)
   await expect(drawer.getByTestId('case-closed')).toContainText(/Saved as F-\d+/)
   fixId = ((await saved.textContent()) ?? '').trim()
   const kase = (await (await page.request.get(`/api/v1/aiops/cases/${c.id}`)).json()) as { fix?: string }
   expect(kase.fix).toBe(fixId)
 
-  // Mycroft › Fixes: active, newest first, with the case under Seen in.
+  // Library › Fixes: active, newest first, with the case under Seen in.
   await saved.click()
-  await expect(page).toHaveURL(new RegExp(`#/aiops/mycroft/fixes/${fixId}$`))
+  await expect(page).toHaveURL(new RegExp(`#/aiops/library/fixes/${fixId}$`))
   await expect(page.getByTestId('mycroft-sub-fixes')).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByTestId('fixes-show-active')).toHaveAttribute('aria-pressed', 'true')
   const row = page.locator(`[data-testid="fix-row"][data-id="${fixId}"]`)
@@ -89,7 +89,7 @@ test('closing a case as Fixed with Save fix on saves a fix: the case links it, M
 
   // The table sorts by Updated: newest first, so the fix just edited leads; a click turns it round.
   await fd.getByRole('button', { name: 'Close fix' }).last().click()
-  await expect(page).toHaveURL(/#\/aiops\/mycroft\/fixes$/)
+  await expect(page).toHaveURL(/#\/aiops\/library\/fixes$/)
   const updated = page.getByTestId('fixes-table').locator('th:has(button[data-col="updated"])')
   await expect(updated).toHaveAttribute('aria-sort', 'descending')
   await expect(page.getByTestId('fix-row').first()).toHaveAttribute('data-id', fixId)
@@ -101,7 +101,7 @@ test('closing a case as Fixed with Save fix on saves a fix: the case links it, M
 })
 
 test('Known issues and Exceptions sort by their Updated column, either way (wave 6g)', async ({ page }) => {
-  await page.goto('/#/aiops/mycroft/known')
+  await page.goto('/#/aiops/library/known')
   const known = page.getByTestId('known-table')
   await expect(known).toBeVisible({ timeout: 20_000 })
   const ku = known.locator('th:has(button[data-col="updated"])')

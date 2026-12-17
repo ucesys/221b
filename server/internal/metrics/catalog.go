@@ -156,6 +156,50 @@ func Catalogue(t Target, w Window) ([]Chart, error) {
 	return nil, fmt.Errorf("%w: no charts for %q", ErrTarget, t.Kind)
 }
 
+// Overview is what an object is charted by where nothing else says which of
+// its figures matters (the Timeline of a window with no metric finding,
+// MX-44): the catalogue's memory, then its vCPU; a node's memory as what is
+// left of it, from the series its Memory chart reads; a claim's space.
+func Overview(t Target, w Window) ([]Chart, error) {
+	charts, err := Catalogue(t, w)
+	if err != nil {
+		return nil, err
+	}
+	want := []string{"memory", "cpu"}
+	if t.Kind == ChartClaim {
+		want = []string{"space"}
+	}
+	var out []Chart
+	for _, key := range want {
+		for _, ch := range charts {
+			if ch.Key != key {
+				continue
+			}
+			if t.Kind == ChartNode && key == "memory" {
+				ch = nodeMemoryAvailable(t)
+			}
+			out = append(out, ch)
+		}
+	}
+	return out, nil
+}
+
+// nodeMemoryAvailable is a node's available memory against its total: the
+// two series the Memory chart of its drawer subtracts.
+func nodeMemoryAvailable(t Target) Chart {
+	in := nodeInstance(t)
+	return Chart{Key: "memory-available", Title: "Memory available", Subtitle: "what processes can still take, against the node's total", Unit: UnitBytes, Lines: []Line{
+		{Key: "available", Name: "available", Role: RoleUse, Main: true, Query: fmt.Sprintf(`node_memory_MemAvailable_bytes{%s}`, in)},
+		{Key: "total", Name: "total", Role: RoleSize, Query: fmt.Sprintf(`node_memory_MemTotal_bytes{%s}`, in)},
+	}}
+}
+
+// nodeInstance selects a node's series of node exporter, whose instance is
+// the node's address and the exporter's port.
+func nodeInstance(t Target) string {
+	return fmt.Sprintf(`instance=~%s`, q(regexp.QuoteMeta(t.Address)+`:[0-9]+`))
+}
+
 // nameRE is an object's name: a DNS subdomain, as Kubernetes allows.
 var nameRE = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$`)
 
@@ -280,8 +324,7 @@ const (
 )
 
 func nodeCharts(t Target, w Window) []Chart {
-	// Node exporter's instance is the node's address and its port.
-	in := fmt.Sprintf(`instance=~%s`, q(regexp.QuoteMeta(t.Address)+`:[0-9]+`))
+	in := nodeInstance(t)
 	node := fmt.Sprintf(`node=%s`, q(t.Name))
 	rate := dur(w.Rate)
 	ne := func(metric, extra string) string {

@@ -24,14 +24,14 @@ function Harness() {
   )
 }
 
-describe('One search across Mycroft (KN-35)', () => {
+describe('One search across the Library (KN-35)', () => {
   beforeAll(() => {
     Element.prototype.scrollIntoView = () => {}
   })
   beforeEach(() => {
     urls = []
     reply = () => answer()
-    window.location.hash = '#/aiops/mycroft/wiki'
+    window.location.hash = '#/aiops/library/wiki'
     vi.stubGlobal('fetch', async (url: string) => {
       urls.push(String(url))
       return new Response(JSON.stringify(reply(String(url))))
@@ -82,7 +82,7 @@ describe('One search across Mycroft (KN-35)', () => {
     fireEvent.keyDown(box, { key: 'ArrowUp' })
     expect(screen.getAllByTestId('mycroft-search-hit')[1]!.getAttribute('aria-selected')).toBe('true')
     fireEvent.keyDown(box, { key: 'Enter' })
-    expect(window.location.hash).toBe('#/aiops/mycroft/wiki/pages/runbook/checkout.md')
+    expect(window.location.hash).toBe('#/aiops/library/wiki/pages/runbook/checkout.md')
     expect((box as HTMLInputElement).value).toBe('')
     expect(screen.getByTestId('sub-tab')).toBeTruthy()
     fireEvent.change(box, { target: { value: 'checkout' } })
@@ -101,15 +101,15 @@ describe('One search across Mycroft (KN-35)', () => {
     vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ error: 'no' }), { status: 403 }))
     render(<Harness />)
     fireEvent.change(screen.getByTestId('mycroft-search'), { target: { value: 'anything' } })
-    expect((await screen.findByTestId('mycroft-search-error')).textContent).toBe('Your roles let you search nothing in Mycroft.')
+    expect((await screen.findByTestId('mycroft-search-error')).textContent).toBe('Your roles let you search nothing in the Library.')
   })
 
   it('opens each kind where it lives', () => {
-    expect(hits.map(findHref)).toEqual(['#/aiops/mycroft/known/KI-3', '#/aiops/mycroft/wiki/pages/runbook/checkout.md', '#/aiops/mycroft/exceptions/EX-4', 'https://wiki.example.com/shop'])
-    expect(findHref({ kind: 'fix', id: 'F-2', title: '', text: '', score: 0 })).toBe('#/aiops/mycroft/fixes/F-2')
-    expect(findHref({ kind: 'excerpt', title: '', text: '', score: 0 })).toBe('#/aiops/mycroft/sources')
+    expect(hits.map(findHref)).toEqual(['#/aiops/library/known/KI-3', '#/aiops/library/wiki/pages/runbook/checkout.md', '#/aiops/library/exceptions/EX-4', 'https://wiki.example.com/shop'])
+    expect(findHref({ kind: 'fix', id: 'F-2', title: '', text: '', score: 0 })).toBe('#/aiops/library/fixes/F-2')
+    expect(findHref({ kind: 'excerpt', title: '', text: '', score: 0 })).toBe('#/aiops/library/sources')
     // web-api#13: a note's or an uploaded document's excerpt, with no address, opens its own source.
-    expect(findHref({ kind: 'excerpt', title: 'Backups', source: 'added:note Backups.md', text: '', score: 0 })).toBe('#/aiops/mycroft/sources/added')
+    expect(findHref({ kind: 'excerpt', title: 'Backups', source: 'added:note Backups.md', text: '', score: 0 })).toBe('#/aiops/library/sources/added')
   })
 
   it('marks each word that starts with a term searched, whatever its case', () => {

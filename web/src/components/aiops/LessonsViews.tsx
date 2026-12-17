@@ -1,4 +1,4 @@
-// AIOps › Mycroft › Exceptions (Phase 12, FX-06, MY-01; wave 6). An
+// AIOps › Library › Exceptions (Phase 12, FX-06, MY-01; wave 6). An
 // exception is an agent-found case someone closed as intended or
 // acceptable, with why and until when; while it is active the
 // agents stop reporting the same check on the same object, it counts the
@@ -124,7 +124,7 @@ export function exceptionsShown(list: AcceptedException[], show: Show, open = ''
 }
 
 /** Where a closed drawer goes back to. */
-const LIST = '#/aiops/mycroft/exceptions'
+const LIST = '#/aiops/library/exceptions'
 
 const time = (at?: string) => (at ? Date.parse(at) || null : null)
 /** When it last changed: older records have no updated, so when it was removed or made. */

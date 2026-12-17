@@ -33,7 +33,7 @@ vi.mock('../../api/rules', async (original) => ({
   fetchRules: vi.fn(() => Promise.resolve({ rules: [], found: [], suggestions: [], jobs: [], types: [], mayChange: true })),
 }))
 
-const access: CasesAccess = { show: true, approver: true, operator: true, reporter: false, console: true, superAdmin: true, tabs: ['inbox', 'jobs', 'mycroft'] }
+const access: CasesAccess = { show: true, approver: true, operator: true, reporter: false, console: true, superAdmin: true, tabs: ['inbox', 'jobs', 'library'] }
 
 // Each sub-tab: its page, the filter first in its toolbar, its main
 // action last (Fixes has none, so the spacer is), and its table.
@@ -56,7 +56,7 @@ const LEADS: [MycroftSub, string, string][] = [
   ],
 ]
 
-describe('AIOps › Mycroft: one column and one page layout for every sub-tab (CF-55)', () => {
+describe('AIOps › Library: one column and one page layout for every sub-tab (CF-55)', () => {
   beforeAll(() => {
     Element.prototype.scrollIntoView = () => {}
   })
@@ -65,8 +65,8 @@ describe('AIOps › Mycroft: one column and one page layout for every sub-tab (C
     forgetSharedForTests()
   })
 
-  it.each(SUBS)('%s is a MycroftPage in the Mycroft column: intro, then one toolbar row with the filter first and the action last', async (sub, page, filter, action, table) => {
-    render(<MycroftTab route={parseHash(`#/aiops/mycroft/${sub}`)} access={access} />)
+  it.each(SUBS)('%s is a MycroftPage in the Library column: intro, then one toolbar row with the filter first and the action last', async (sub, page, filter, action, table) => {
+    render(<MycroftTab route={parseHash(`#/aiops/library/${sub}`)} access={access} />)
     const root = screen.getByTestId('mycroft-tab')
     expect(root.classList.contains('cs-col')).toBe(true)
     const el = await screen.findByTestId(page)
@@ -93,13 +93,13 @@ describe('AIOps › Mycroft: one column and one page layout for every sub-tab (C
   })
 
   it.each(LEADS)('%s says plainly what it holds', async (sub, page, lead) => {
-    render(<MycroftTab route={parseHash(`#/aiops/mycroft/${sub}`)} access={access} />)
+    render(<MycroftTab route={parseHash(`#/aiops/library/${sub}`)} access={access} />)
     const el = await screen.findByTestId(page)
     expect(el.querySelector('.cs-lead')!.textContent).toBe(lead)
   })
 
   it('has no Validation rules, which are in Jobs since CF-89', () => {
-    render(<MycroftTab route={parseHash('#/aiops/mycroft/wiki')} access={access} />)
+    render(<MycroftTab route={parseHash('#/aiops/library/wiki')} access={access} />)
     expect(
       screen
         .getAllByRole('button')
@@ -110,7 +110,7 @@ describe('AIOps › Mycroft: one column and one page layout for every sub-tab (C
   })
 
   it('searches every sub-tab from one box beside them: the results take the sub-tab’s place until a sub-tab is picked (KN-35)', async () => {
-    render(<MycroftTab route={parseHash('#/aiops/mycroft/known')} access={access} />)
+    render(<MycroftTab route={parseHash('#/aiops/library/known')} access={access} />)
     expect(await screen.findByTestId('cases-known')).toBeTruthy()
     fireEvent.change(screen.getByTestId('mycroft-search'), { target: { value: 'memory' } })
     expect((await screen.findByTestId('mycroft-search-hit')).textContent).toContain('F-2')

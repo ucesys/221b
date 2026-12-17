@@ -6,16 +6,22 @@
 // window, Everything / Changes / Alerts / Anomalies; the chart of the
 // earliest metric moment with its moments dashed, the span from its onset
 // shaded and the span before the store's reach hatched; the table; Add to
-// case; Ask Sherlock about this window (hidden with no AI provider).
+// case; Ask Sherlock about this window (hidden with no AI provider). A
+// window with no metric finding has the object's own charts in its place,
+// its memory and its vCPU, and says so; one with nothing to chart says why
+// (MX-44, TimelineNoFinding.html).
 // Its address is written by timelineHref and read by timelineLinkOf
 // (lib/router.ts); the server answers GET /api/v1/observability/timeline.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Me } from '../../api/types'
+import { localInput } from '../../lib/asOf'
 import { fmtTs } from '../../lib/format'
 import { navigate, timelineHref, timelineLinkOf, type Route, type TimelineLink } from '../../lib/router'
-import { addToCase, DEFAULT_WINDOW_MS, KIND_WORDS, MAX_WINDOW_MS, objectWords, readTimeline, SHOWS, sherlockQuestion, type TimelineAnswer, type TimelineEvent, type TimelineShow } from '../../lib/timeline'
+import { addToCase, DEFAULT_WINDOW_MS, KIND_WORDS, MAX_WINDOW_MS, objectsOf, objectWords, readTimeline, SHOWS, sherlockQuestion, type TimelineAnswer, type TimelineEvent, type TimelineShow } from '../../lib/timeline'
 import { ClockIcon } from '../Icons'
 import { beforeReach, MetricChart } from '../MetricChart'
+import type { MetricChartAnswer } from '../MetricsTab'
+import { Popover } from '../Popover'
 import { AskSherlock } from '../Sherlock'
 
 export interface TimelineProps {
@@ -25,13 +31,6 @@ export interface TimelineProps {
   onToast: (msg: string) => void
   /** The clusters the area shows, as Alerts has them. */
   clusters: { id: string; name: string }[]
-}
-
-/** A moment for a datetime-local field, in the browser's time, to the minute. */
-function localInput(ms: number): string {
-  const d = new Date(ms)
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
 /** A time of day as the table says it: "16:25". */
@@ -82,17 +81,7 @@ function WindowControl({ from, to, now, onSet }: { from: string; to: string; now
         {windowText(from, to) || 'The window'}
       </button>
       {open && (
-        <div
-          role="dialog"
-          aria-label="The window"
-          className="rk-card"
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') setOpen(false)
-            if (e.key === 'Enter') show()
-          }}
-          style={{ position: 'absolute', top: 'calc(100% + 6px)', left: 0, zIndex: 30, padding: 12, display: 'flex', flexDirection: 'column', gap: 10, width: 300, maxWidth: 'calc(100vw - 32px)' }}
-          data-testid="timeline-window-dialog"
-        >
+        <Popover label="The window" onClose={() => setOpen(false)} width={300} testId="timeline-window-dialog">
           <div className="rk-seg" role="group" aria-label="The last">
             {(
               [
@@ -117,13 +106,13 @@ function WindowControl({ from, to, now, onSet }: { from: string; to: string; now
           <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12.5 }}>
             From
             <span className="rk-field">
-              <input type="datetime-local" value={a} max={localInput(now)} step={60} onChange={(e) => setA(e.target.value)} data-testid="timeline-from" />
+              <input type="datetime-local" value={a} max={localInput(now)} step={60} onChange={(e) => setA(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && show()} data-testid="timeline-from" />
             </span>
           </label>
           <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12.5 }}>
             To
             <span className="rk-field">
-              <input type="datetime-local" value={b} max={localInput(now)} step={60} onChange={(e) => setB(e.target.value)} data-testid="timeline-to" />
+              <input type="datetime-local" value={b} max={localInput(now)} step={60} onChange={(e) => setB(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && show()} data-testid="timeline-to" />
             </span>
           </label>
           {err && (
@@ -136,7 +125,7 @@ function WindowControl({ from, to, now, onSet }: { from: string; to: string; now
               Show
             </button>
           </span>
-        </div>
+        </Popover>
       )}
     </span>
   )
@@ -154,7 +143,7 @@ function AddToCase({ link, show, onToast, initial }: { link: TimelineLink; show:
     try {
       const r = await addToCase(link, show, c)
       setOpen(false)
-      onToast(`Added the timeline to ${r.case}: ${r.lines} lines${r.charts ? ' and its chart' : ''}.${r.message ? ' ' + r.message.charAt(0).toUpperCase() + r.message.slice(1) + '.' : ''}`)
+      onToast(`Added the timeline to ${r.case}: ${r.lines} lines${r.charts > 1 ? ' and its charts' : r.charts ? ' and its chart' : ''}.${r.message ? ' ' + r.message.charAt(0).toUpperCase() + r.message.slice(1) + '.' : ''}`)
     } catch (e) {
       onToast(`Not added: ${(e as Error).message}`)
     } finally {
@@ -167,30 +156,20 @@ function AddToCase({ link, show, onToast, initial }: { link: TimelineLink; show:
         {initial ? `Add to case ${initial}` : 'Add to case'}
       </button>
       {open && (
-        <div
-          role="dialog"
-          aria-label="Add to case"
-          className="rk-card"
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') setOpen(false)
-            if (e.key === 'Enter') void add()
-          }}
-          style={{ position: 'absolute', top: 'calc(100% + 6px)', right: 0, zIndex: 30, padding: 12, display: 'flex', flexDirection: 'column', gap: 10, width: 300, maxWidth: 'calc(100vw - 32px)' }}
-          data-testid="timeline-add-dialog"
-        >
+        <Popover label="Add to case" onClose={() => setOpen(false)} align="right" width={300} testId="timeline-add-dialog">
           <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12.5 }}>
             The case
             <span className="rk-field">
-              <input value={id} placeholder="C-51" onChange={(e) => setId(e.target.value)} autoFocus data-testid="timeline-add-case" />
+              <input value={id} placeholder="C-51" onChange={(e) => setId(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !busy && void add()} autoFocus data-testid="timeline-add-case" />
             </span>
           </label>
-          <span style={{ fontSize: 12, color: 'var(--fg3)' }}>Its lines go on the case as an internal note, and its chart is kept with the case.</span>
+          <span style={{ fontSize: 12, color: 'var(--fg3)' }}>Its lines go on the case as an internal note, and what it charts is kept with the case.</span>
           <span style={{ display: 'flex', justifyContent: 'flex-end' }}>
             <button className="rk-btn" data-primary="true" disabled={busy || !/^(c-)?\d+$/i.test(id.trim())} onClick={() => void add()} data-testid="timeline-add-go">
               Add
             </button>
           </span>
-        </div>
+        </Popover>
       )}
     </span>
   )
@@ -241,6 +220,39 @@ function Shade({ shaded, start, end, children }: { shaded?: { from: string; to: 
           }}
         />
       )}
+    </div>
+  )
+}
+
+/** One chart over the window, with the moments of the table dashed. */
+function WindowChart({ ch, a, shaded, testId }: { ch: MetricChartAnswer; a: TimelineAnswer; shaded?: TimelineAnswer['shaded']; testId: string }) {
+  const start = Date.parse(a.from)
+  const end = Date.parse(a.to)
+  return (
+    <div className="rk-card" style={{ padding: '12px 14px' }}>
+      <Shade shaded={shaded} start={start} end={end}>
+        <MetricChart
+          title={ch.title}
+          subtitle={ch.subtitle}
+          unit={ch.unit}
+          lines={ch.state === 'ready' ? ch.series : []}
+          start={start}
+          end={end}
+          moments={a.marks.map((m) => ({ at: Date.parse(m.at), text: `${clock(m.at)} ${m.text}` }))}
+          empty={ch.state === 'ready' ? undefined : ch.message || 'No series matched in this window'}
+          waiting={ch.state === 'waiting'}
+          before={beforeReach(ch.reach ?? a.reach, start, end)}
+          wide
+          height={220}
+          testId={testId}
+          state={ch.state}
+        />
+      </Shade>
+      <p style={{ margin: '6px 0 0', fontSize: 12, color: 'var(--fg3)' }}>
+        {shaded ? 'The shaded span is where the series left its profile. ' : ''}
+        {a.marks.length > 0 || shaded ? 'Dashed lines are the moments listed below. ' : ''}
+        {ch.spread ? `${ch.spread} pods: the highest, the median and the lowest at each moment.` : ''}
+      </p>
     </div>
   )
 }
@@ -309,13 +321,14 @@ export function Timeline({ route, now, onToast, clusters }: TimelineProps) {
   // change: an anomaly's opens on its object and window, which the answer
   // names.
   const here = (): TimelineLink => (a ? { cluster: a.cluster, object: a.object, from: a.from, to: a.to } : asked)
-  const start = a ? Date.parse(a.from) : 0
-  const end = a ? Date.parse(a.to) : 0
-  const ch = a?.chart
   const objects = useMemo(() => {
     const out: { value: string; label: string; object?: TimelineLink['object'] }[] = []
     if (a?.object) out.push({ value: 'object', label: objectWords(a.object), object: a.object })
     out.push({ value: 'cluster', label: 'The whole cluster' })
+    // The whole cluster's: what its lines are about, each a timeline of its own, with its charts (MX-44).
+    if (a && !a.object)
+      for (const o of objectsOf(a.events))
+        out.push({ value: `${o.kind}/${o.namespace ?? ''}/${o.name}`, label: `${objectWords(o)}${o.kind === 'Node' ? '' : ` (${o.kind === 'PersistentVolumeClaim' ? 'volume claim' : o.kind})`}`, object: o })
     return out
   }, [a])
   return (
@@ -385,37 +398,27 @@ export function Timeline({ route, now, onToast, clusters }: TimelineProps) {
           Not read: {a.cut.join(' · ')}
         </p>
       )}
-      {a && ch && (
-        <div className="rk-card" style={{ padding: '12px 14px' }}>
-          <Shade shaded={a.shaded} start={start} end={end}>
-            <MetricChart
-              title={ch.title}
-              subtitle={ch.subtitle}
-              unit={ch.unit}
-              lines={ch.state === 'ready' ? ch.series : []}
-              start={start}
-              end={end}
-              moments={a.marks.map((m) => ({ at: Date.parse(m.at), text: `${clock(m.at)} ${m.text}` }))}
-              empty={ch.state === 'ready' ? undefined : ch.message || 'No series matched in this window'}
-              waiting={ch.state === 'waiting'}
-              before={beforeReach(ch.reach ?? a.reach, start, end)}
-              wide
-              height={220}
-              testId="timeline-chart"
-              state={ch.state}
-            />
-          </Shade>
-          <p style={{ margin: '6px 0 0', fontSize: 12, color: 'var(--fg3)' }}>{a.shaded ? 'The shaded span is where the series left its profile. ' : ''}Dashed lines are the moments listed below.</p>
-        </div>
+      {a?.chart && a.chartWords && (
+        <p style={{ margin: 0, fontSize: 13 }} data-testid="timeline-chart-words">
+          {a.chartWords}
+        </p>
+      )}
+      {a?.chart && <WindowChart ch={a.chart} a={a} shaded={a.shaded} testId="timeline-chart" />}
+      {a?.chart && (a.more ?? []).map((m) => <WindowChart key={m.key} ch={m} a={a} testId={`timeline-chart-${m.key}`} />)}
+      {a && !a.chart && a.noChart && (
+        <p style={{ margin: 0, fontSize: 13, color: 'var(--fg2)' }} data-testid="timeline-no-chart">
+          {a.noChart}
+        </p>
       )}
       {a && (
         <div className="rk-card" style={{ overflowX: 'auto' }}>
           <div className="rk-grid" role="table" aria-label="What happened" style={{ ['--cols' as string]: '80px 130px minmax(320px, 1fr) 180px', minWidth: 710 }} data-testid="timeline-table">
             <div className="rk-gh" role="row">
-              <span role="columnheader">Time</span>
-              <span role="columnheader">Kind</span>
-              <span role="columnheader">What happened</span>
-              <span role="columnheader">From</span>
+              {['Time', 'Kind', 'What happened', 'From'].map((h) => (
+                <span key={h} role="columnheader" style={{ padding: '9px 10px' }}>
+                  {h}
+                </span>
+              ))}
             </div>
             {a.events.map((e, i) => (
               <Line key={i} e={e} />

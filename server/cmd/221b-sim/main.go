@@ -47,7 +47,7 @@ func main() {
 	claudeOnly := flag.Bool("claude-only", false, "serve only the fake Claude API, at / and /claude")
 	sshHost := flag.String("ssh-host", "", "also serve a fake SSH host outside Kubernetes at this address (for example 127.0.0.1:7522), which a console can add, pair with the account admin and the password \"host-password\", and run Automation on")
 	sshHostOnly := flag.Bool("ssh-host-only", false, "serve only the fake SSH host, at -ssh-host")
-	// --- Mycroft tab (Phase 12, wave 5) ---
+	// --- Library tab (Mycroft’s until 0.15.0; Phase 12, wave 5) ---
 	wikiBucket := flag.String("fake-s3-bucket", "sim-wiki", "serve a fake S3 bucket of this name, path-style at http://<listen>/<bucket>, for Mycroft's wiki (region us-east-1, access key \"sim-access-key\", secret \"sim-secret-key\"); empty: none")
 	docsBucket := flag.String("fake-s3-docs", "sim-docs", "serve a second fake S3 bucket of this name, as -fake-s3-bucket does, with a few documents for a Mycroft source (KN-25): a Markdown runbook and a CSV under docs/, and a picture Mycroft skips; empty: none")
 	oidc := flag.String("oidc-issuer", "", "serve a simulated OpenID Connect provider at this URL, which must be this server's address plus /oidc (for example http://127.0.0.1:7443/oidc); accounts: admin@corp.example, dev@corp.example and viewer@corp.example with the password \"password\"")

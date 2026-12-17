@@ -217,12 +217,19 @@ func seriesKey(l map[string]string) string {
 	return strings.Join(ks, ",")
 }
 
-// chart is the chart of the earliest metric moment: a finding's series as
-// it reads it (its floors, for a rising floor) with its limit, shaded from
-// its onset; a metric moment's line, shaded from its onset; with no
-// moment, the catalogue's first chart of the object, not shaded.
-func (b *building) chart(ctx context.Context, events []Event, reach *metrics.Reach) (*metrics.ChartAnswer, *stats.Span) {
-	w := metrics.WindowOf(b.req.To, b.req.To.Sub(b.req.From), b.scrape)
+// Why a timeline has no chart (Answer.NoChart), where the store was not
+// asked: the Timeline's API says in NoChartStore's place what stopped it.
+const (
+	NoChartStore   = "No chart: the cluster's store cannot be asked."
+	noChartCluster = "No chart: this is the whole cluster. Choose an object, or open the Timeline from an alert or an anomaly, to chart its memory and vCPU."
+)
+
+// charts are what the timeline draws above its lines: the chart of the
+// earliest metric moment (decision 29), a finding's series as it reads it
+// (its floors, for a rising floor) with its limit, shaded from its onset,
+// or a metric moment's line, shaded from its onset; with no moment, the
+// object's own figures (overview, MX-44); or why there is none.
+func (b *building) charts(ctx context.Context, events []Event, out *Answer) {
 	var first *Event
 	for i := range events {
 		if events[i].Kind == KindMetric {
@@ -230,18 +237,27 @@ func (b *building) chart(ctx context.Context, events []Event, reach *metrics.Rea
 			break
 		}
 	}
+	if b.v.Querier == nil {
+		out.NoChart = NoChartStore
+		if b.req.Object.Kind == "" {
+			out.NoChart = noChartCluster
+		}
+		return
+	}
+	w := metrics.WindowOf(b.req.To, b.req.To.Sub(b.req.From), b.scrape)
+	if first == nil {
+		b.overview(ctx, w, events, out)
+		return
+	}
 	var ch metrics.Chart
-	var shaded *stats.Span
-	switch {
-	case first != nil && b.findings[first.Ref] != nil:
-		f := b.findings[first.Ref]
+	if f := b.findings[first.Ref]; f != nil {
 		ch = b.findingChart(ctx, f.Finding, f.Object)
 		end := b.req.To
 		if e := f.Ended; e != nil && e.Before(end) {
 			end = *e
 		}
-		shaded = &stats.Span{From: f.Finding.Onset, To: end, Reason: stats.SpanAnomaly, Ref: f.ID}
-	case first != nil:
+		out.Shaded = &stats.Span{From: f.Finding.Onset, To: end, Reason: stats.SpanAnomaly, Ref: f.ID}
+	} else {
 		b.mu.Lock()
 		for _, m := range b.found {
 			if m.event.At.Equal(first.At) && m.event.Text == first.Text {
@@ -249,23 +265,106 @@ func (b *building) chart(ctx context.Context, events []Event, reach *metrics.Rea
 			}
 		}
 		b.mu.Unlock()
-		shaded = &stats.Span{From: first.At, To: b.req.To}
-	default:
-		t, ok := b.target()
-		if !ok {
-			return nil, nil
-		}
-		charts, err := metrics.Catalogue(t, w)
-		if err != nil || len(charts) == 0 {
-			return nil, nil
-		}
-		ch = charts[0]
+		out.Shaded = &stats.Span{From: first.At, To: b.req.To}
 	}
 	if len(ch.Lines) == 0 {
-		return nil, nil
+		out.Shaded, out.NoChart = nil, "No chart: what moved in this window has no series to draw."
+		return
 	}
-	ans := metrics.Charts(ctx, ranger{b.v.Querier}, nil, []metrics.Chart{ch}, w, reach)
-	return &ans[0], shaded
+	out.Chart = &metrics.Charts(ctx, ranger{b.v.Querier}, nil, []metrics.Chart{ch}, w, out.Reach)[0]
+}
+
+// overview charts a window that holds no metric finding (MX-44): the
+// object's memory, then its vCPU; a node's available memory and vCPU; a
+// claim's space used, all as the catalogue asks them, as the viewer. With
+// nothing to draw it says why, in one line.
+func (b *building) overview(ctx context.Context, w metrics.Window, events []Event, out *Answer) {
+	o := b.req.Object
+	if o.Kind == "" || o.Kind == metrics.ObjectCluster {
+		out.NoChart = noChartCluster
+		return
+	}
+	t, ok := b.target()
+	if !ok {
+		out.NoChart = fmt.Sprintf("No chart: the console charts pods, workloads, nodes and volume claims, and this is a %s.", o.Kind)
+		if o.Kind == "Node" {
+			out.NoChart = fmt.Sprintf("No chart: the cluster lists no address of node %s now, and its series are found by it.", o.Name)
+		}
+		return
+	}
+	shapes, err := metrics.Overview(t, w)
+	if err != nil {
+		out.NoChart = "No chart: " + err.Error() + "."
+		return
+	}
+	answers := metrics.Charts(ctx, ranger{b.v.Querier}, nil, shapes, w, out.Reach)
+	if !slices.ContainsFunc(answers, func(a metrics.ChartAnswer) bool { return a.State == metrics.ChartReady }) {
+		out.NoChart = b.nothingDrawn(answers, t, out.Reach)
+		return
+	}
+	// An anomaly or a trend raised in the window whose series moved before
+	// it is listed: no finding began here, which is what is said.
+	head := "No metric finding in this window"
+	if slices.ContainsFunc(events, func(e Event) bool { return e.Kind == KindTrend || e.Kind == KindAnomaly || e.Kind == KindEarlyWarning }) {
+		head = "No metric finding began in this window"
+	}
+	out.ChartWords = head + ": " + figure(t) + " of " + fullName(o)
+	if len(answers) > 1 {
+		out.ChartWords += ", with its vCPU below"
+	}
+	out.ChartWords += "."
+	out.Chart, out.More = &answers[0], answers[1:]
+}
+
+// nothingDrawn says why no chart of the object has a series: the store
+// holds nothing that far back, or what its first chart says.
+func (b *building) nothingDrawn(answers []metrics.ChartAnswer, t metrics.Target, reach *metrics.Reach) string {
+	if slices.ContainsFunc(answers, func(a metrics.ChartAnswer) bool { return a.State != metrics.ChartEmpty }) {
+		for _, a := range answers {
+			if a.State != metrics.ChartEmpty && a.Message != "" {
+				return "No chart: " + strings.TrimSuffix(a.Message, ".") + "."
+			}
+		}
+		if answers[0].State == metrics.ChartWaiting {
+			return "No chart yet: the cluster's store has just started."
+		}
+	}
+	if reach != nil && reach.From.After(b.req.From) && !reach.From.Before(b.req.To) {
+		return fmt.Sprintf("No chart: the cluster's store holds data from %s UTC on, after this window.", reach.From.UTC().Format("Jan 2, 2006 15:04"))
+	}
+	what := figure(t)
+	if len(answers) > 1 {
+		what += " or vCPU"
+	}
+	return fmt.Sprintf("No chart: the cluster's store holds no %s of %s in this window.", what, fullName(b.req.Object))
+}
+
+// figure is what the first chart of an overview shows, in words.
+func figure(t metrics.Target) string {
+	switch t.Kind {
+	case metrics.ChartNode:
+		return "available memory"
+	case metrics.ChartClaim:
+		return "space used"
+	}
+	return "memory"
+}
+
+// fullName names the object a timeline is of, its namespace too.
+func fullName(o firetest.Object) string {
+	name := o.Name
+	if o.Namespace != "" {
+		name = o.Namespace + "/" + name
+	}
+	switch o.Kind {
+	case "Node":
+		return "node " + name
+	case "PersistentVolumeClaim":
+		return "volume claim " + name
+	case "Pod":
+		return name
+	}
+	return o.Kind + " " + name
 }
 
 // findingChart draws a finding's series as it reads it: a rising floor's

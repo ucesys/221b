@@ -105,7 +105,7 @@ func (s *Service) MigrateWebItems(ctx context.Context) (int, error) {
 			Detail: fmt.Sprintf("source %s (web) made from the web page %q added in Mycroft (KN-46): %s, 0 links deep, 1 page; its excerpts stay until its first read", x.ID, x.MigratedFrom[0], x.URL)})
 	}
 	if len(left) > 0 {
-		s.o.Logger.Warn("some web pages added in Mycroft stay as they are: no web site could be made of them (at most 50 sources, or an address no longer valid); remove them in AIOps › Mycroft › Sources if they are not wanted", "pages", len(left))
+		s.o.Logger.Warn("some web pages added in Mycroft stay as they are: no web site could be made of them (at most 50 sources, or an address no longer valid); remove them in AIOps › Library › Sources if they are not wanted", "pages", len(left))
 	}
 	if len(made) > 0 {
 		s.syncKinds(ctx)

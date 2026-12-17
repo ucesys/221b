@@ -35,14 +35,16 @@
 <label><span class="dim">Cluster </span><select style="font: inherit; min-height: 32px; border: 1px solid #c9cfd6; border-radius: 8px; background: #fff; padding: 0 8px"><option>All clusters</option><option>lakehouse-prod</option></select></label>
 <label style="display: flex; align-items: center; gap: 6px"><input type="checkbox" checked>Hide resolved</label>
 <label style="display: flex; align-items: center; gap: 6px"><input type="checkbox">Hide acknowledged</label>
+</div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
 <input style="font: inherit; min-height: 30px; border: 1px solid #c9cfd6; border-radius: 8px; padding: 0 10px; width: 240px" type="search" placeholder="Search objects or messages" aria-label="Search">
-<span style="margin-left: auto"></span><a class="btn" href="Timeline.html">Open this hour on the Timeline</a><button class="btn">Export</button>
+<span style="margin-left: auto"></span><button class="btn" aria-label="Columns"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M6.2 3v10M9.8 3v10"/></svg>Columns</button><button class="btn">Export</button>
 </div>
 <div class="card box"><table aria-label="The cluster's own alerts">
-<thead><tr><th>Alert</th><th>What it said</th><th>Object</th><th>Cluster</th><th>Began</th><th>Ended</th><th>Lasted</th><th>Case</th></tr></thead>
+<thead><tr><th>Alert</th><th>What it says</th><th>Object</th><th>Object type</th><th>Cluster</th><th>State</th><th>Began</th><th>Ended</th><th>Lasted</th><th>Case</th></tr></thead>
 <tbody>
-<tr style="background: #f2f7f7"><td><span class="pill warn">Cluster's own</span></td><td><span class="mono">ExecutorRestarting</span>: An engine executor is restarting.</td><td><span class="mono">analytics / engine-executor-4</span><br><span class="dim">Pod</span></td><td>lakehouse-prod</td><td>Dec 4, 17:00</td><td>still active</td><td>2m</td><td>—</td></tr>
-<tr><td><span class="pill err">Cluster's own</span></td><td><span class="mono">KubePersistentVolumeFillingUp</span>: The PersistentVolume claimed by data-db-0 in Namespace shop is only 3% free.</td><td><span class="mono">shop / data-db-0</span><br><span class="dim">Claim</span></td><td>lakehouse-prod</td><td>Dec 4, 15:41</td><td>still active</td><td>1h 21m</td><td>—</td></tr>
+<tr style="background: #f2f7f7"><td><span class="pill warn">Cluster's own</span></td><td><b><span class="mono">ExecutorRestarting</span></b><br><span class="dim" style="white-space: nowrap">An engine executor is restarting.</span></td><td><span class="mono">analytics / engine-executor-4</span></td><td>Pod</td><td>lakehouse-prod</td><td>Active</td><td>Dec 4<br>17:00</td><td>still active</td><td>2m</td><td>—</td></tr>
+<tr><td><span class="pill err">Cluster's own</span></td><td><b><span class="mono">KubePersistentVolumeFillingUp</span></b><br><span class="dim" style="white-space: nowrap">The PersistentVolume claimed by data-db-0 in…</span></td><td><span class="mono">shop / data-db-0</span></td><td>Volume claim</td><td>lakehouse-prod</td><td>Active</td><td>Dec 4<br>15:41</td><td>still active</td><td>1h 21m</td><td>—</td></tr>
 </tbody></table></div>
 <p class="dim" style="margin: 0">Alerts are kept for 90 days. The cluster's own alerts are its Prometheus' alerting rules, read from its store's <span class="mono">ALERTS</span> series, which reach back to Nov 19, 17:02 (the store keeps 15 days); 221B keeps none of them. Rules of severity <span class="mono">info</span> or <span class="mono">none</span>, <span class="mono">Watchdog</span> and <span class="mono">InfoInhibitor</span> are left out.</p>
 </main>

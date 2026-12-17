@@ -10,11 +10,11 @@ import { setRouteForTests, useRoute } from '../../lib/router'
 import { download } from '../../lib/xlsx'
 import { fmtTs } from '../../lib/format'
 import { acknowledge } from '../../api/acks'
-import { ALERT_COLUMNS } from '../AlertsTab'
-import { AlertsTab, alertTag, beganOf, momentText } from '../AlertsTab'
+import { momentText } from '../../lib/asOf'
+import { ALERT_COLUMNS, AlertsTab, alertTag, beganOf, hourHref } from '../AlertsTab'
 
 vi.mock('../../api/acks', async (original) => ({ ...(await original<typeof import('../../api/acks')>()), acknowledge: vi.fn(() => Promise.resolve()) }))
-vi.mock('../aiops/AlertReports', () => ({ AlertAckTag: () => <span data-testid="ack-tag" />, AlertReports: () => null }))
+vi.mock('../aiops/AlertReports', async (original) => ({ ...(await original<typeof import('../aiops/AlertReports')>()), AlertReports: () => null }))
 vi.mock('../Sherlock', async (original) => ({
   ...(await original<typeof import('../Sherlock')>()),
   AskSherlock: ({ question, testId }: { question: string; testId?: string }) => <button data-testid={testId} data-question={question} />,
@@ -108,7 +108,7 @@ describe('Observability › Alerts (MX-34)', () => {
   it('lists the active alerts of every cluster in the drawn columns', () => {
     render(<Page />)
     const head = screen.getAllByRole('columnheader').map((h) => h.textContent?.replace(/[↑↓]/g, '').trim())
-    expect(head).toEqual(['Alert', 'What it said', 'Object', 'Cluster', 'Began', 'Ended', 'Lasted', 'Case'])
+    expect(head).toEqual(['Alert', 'What it says', 'Object', 'Object type', 'Cluster', 'State', 'Began', 'Ended', 'Lasted', 'Case'])
     expect(rows()).toHaveLength(4)
     expect(col('alert-cluster').sort()).toEqual(['dev', 'dev', 'prod', 'prod'])
     expect(col('alert-object')).toContain('web / api-1')
@@ -122,7 +122,9 @@ describe('Observability › Alerts (MX-34)', () => {
     render(<Page />)
     const api = rows().find((r) => r.textContent?.includes('api-1'))!
     expect(within(api).getByTestId('alert-sev').textContent).toBe('Failed to start')
-    expect(within(api).getByTestId('alert-said').textContent).toContain('CrashLoopBackOff: back-off restarting failed container')
+    // Two lines, as Anomalies has: what, bold, then why (MX-44).
+    expect(within(api).getByTestId('alert-says-head').textContent).toBe('CrashLoopBackOff')
+    expect(within(api).getByTestId('alert-says-text').textContent).toBe('Back-off restarting failed container')
     expect(api.textContent).toContain('still active')
     expect(api.textContent).toContain('30m')
     expect(alertTag(alert('node', 'n', { status: 'NotReady', severity: 'error' })).label).toBe('Node not ready')
@@ -235,6 +237,131 @@ describe('Observability › Alerts (MX-34)', () => {
   })
 })
 
+// --- The table read at a glance, the rest in the drawer (MX-44) ---
+
+const WHY = 'The node sleeps at night, on purpose.\n' + 'Its power schedule says so, and the agent checked it. '.repeat(8)
+
+describe('Observability › Alerts, tidied (MX-44)', () => {
+  beforeEach(() => {
+    alerts[1]!.rows.push(alert('pod', 'sleeper-0', { status: 'Unknown', node: 'worker-3', ack: { by: 'Alert diagnosis', at: '2026-12-01T12:30:00Z', run: 'run-9', expected: true, why: WHY }, events: [entry('NodeLost')] }))
+  })
+  const rowOf = (name: string) => rows().find((r) => r.textContent?.includes(name))!
+
+  it('says the state in one word, the type of object in a column of its own, and nothing highlighted under What it says', () => {
+    go('#/observability/alerts?show=all')
+    render(<Page />)
+    const state = (n: string) => within(rowOf(n)).getByTestId('alert-state').textContent
+    expect([state('api-1'), state('worker-9'), state('sleeper-0'), state('old-1')]).toEqual(['Active', 'Acknowledged', 'Acknowledged', 'Resolved'])
+    const type = (n: string) => within(rowOf(n)).getByTestId('alert-object-type').textContent
+    expect([type('api-1'), type('worker-1'), type('data-0')]).toEqual(['Pod', 'Node', 'Volume claim'])
+    // The object's own cell names it alone.
+    expect(within(rowOf('data-0')).getByTestId('alert-object').parentElement!.textContent).toBe('web / data-0')
+    for (const r of rows()) {
+      const said = within(r).getByTestId('alert-said')
+      expect(said.querySelector('.rk-tag, [data-tone], a')).toBeNull()
+      expect(within(r).getByTestId('alert-says-head').style.fontWeight).toBe('600')
+    }
+    // Who acknowledged it and why are not in the table.
+    expect(screen.getByRole('grid', { name: 'Alerts' }).textContent).not.toMatch(/Acknowledged by|diagnosis|sleeps/)
+  })
+
+  it('says who acknowledged an alert, when and why in its drawer, whole, with its run', () => {
+    go('#/observability/alerts?open=dev%2Fpod%3Aweb%2Fsleeper-0')
+    render(<Page />)
+    const ack = within(screen.getByTestId('alert-drawer')).getByTestId('alert-acked')
+    expect(ack.textContent).toContain(`Acknowledged by the job Alert diagnosis at ${fmtTs('2026-12-01T12:30:00Z', { seconds: true })}`)
+    expect(within(ack).getByTestId('alert-ack-why').textContent).toBe(WHY)
+    expect(within(ack).getByTestId('alert-ack-run').getAttribute('href')).toBe('#/aiops/jobs/runs/run-9')
+  })
+
+  it('says the whole message in the drawer, where the table shortens it', () => {
+    const long = 'Back-off restarting failed container. ' + 'The container asks for a file it cannot find, and says so at length. '.repeat(5).trim()
+    alerts[0]!.rows.push(alert('pvc', 'data-9', { events: [entry('ProvisioningFailed', { message: long })] }))
+    go('#/observability/alerts?open=local%2Fpvc%3Aweb%2Fdata-9')
+    render(<Page />)
+    expect(within(rowOf('data-9')).getByTestId('alert-says-text').textContent!.length).toBeLessThan(60)
+    const said = screen.getByTestId('alert-message')
+    expect(said.textContent).toContain(long)
+    expect(said.querySelectorAll('p')[1]!.style.whiteSpace).toBe('pre-wrap')
+  })
+
+  it('sorts by the type of object and by the state', () => {
+    render(<Page />)
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: /^Object type/ }))
+    })
+    expect(col('alert-object-type')).toEqual([...col('alert-object-type')].sort())
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: /^State/ }))
+    })
+    expect(col('alert-state')).toEqual(['Active', 'Active', 'Active', 'Acknowledged', 'Acknowledged'])
+  })
+
+  it('has the search, the columns and the download on a line of their own, and no Timeline among the filters', () => {
+    render(<Page />)
+    const filters = screen.getByTestId('alert-filters')
+    const tools = screen.getByTestId('alert-tools')
+    expect(within(tools).getByTestId('alert-search')).toBeTruthy()
+    expect(within(tools).getByRole('button', { name: 'Columns' })).toBeTruthy()
+    expect(within(tools).getByRole('button', { name: 'Export' })).toBeTruthy()
+    expect(within(filters).queryByTestId('alert-search')).toBeNull()
+    expect(within(filters).queryByRole('button', { name: 'Export' })).toBeNull()
+    expect(screen.queryByText('Open this hour on the Timeline')).toBeNull()
+    // The menu hides a column, and the choice is kept.
+    fireEvent.click(within(tools).getByRole('button', { name: 'Columns' }))
+    fireEvent.click(within(screen.getByRole('group', { name: 'Columns to show' })).getByLabelText('Cluster'))
+    expect(screen.queryAllByTestId('alert-cluster')).toHaveLength(0)
+    expect(screen.queryAllByTestId('alert-object-type').length).toBeGreaterThan(0)
+    cleanup()
+    render(<Page />)
+    expect(screen.queryAllByTestId('alert-cluster')).toHaveLength(0)
+    fireEvent.click(within(screen.getByTestId('alert-tools')).getByRole('button', { name: /^Columns/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Reset to default' }))
+    expect(screen.queryAllByTestId('alert-cluster').length).toBeGreaterThan(0)
+  })
+
+  it.each([
+    ['local%2Fpod%3Aweb%2Fapi-1', '2026-12-01T13:30:00Z', { kind: 'Pod', namespace: 'web', name: 'api-1' }, 'local'],
+    ['local%2Fnode%3Aworker-1', '2026-12-01T13:52:00Z', { kind: 'Node', name: 'worker-1' }, 'local'],
+    ['dev%2Fpvc%3Aweb%2Fdata-0', '2026-12-01T11:47:00Z', { kind: 'PersistentVolumeClaim', namespace: 'web', name: 'data-0' }, 'dev'],
+  ])('opens the hour it began on the Timeline of its object, from its drawer: %s', (open, began, object, cluster) => {
+    go('#/observability/alerts?open=' + open)
+    render(<Page />)
+    const href = within(screen.getByTestId('alert-drawer')).getByTestId('alert-timeline').getAttribute('href')!
+    expect(href).toBe(hourHref(cluster, began, NOW, object))
+    expect(decodeURIComponent(href)).toContain(`object=${object.kind}/`)
+  })
+
+  it('exports the type of object and the state, and names the cluster’s own as its own', () => {
+    alerts[0]!.own = [
+      {
+        cluster: 'local',
+        key: 'prometheus:Filling:1',
+        kind: 'prometheus',
+        objectKind: 'PersistentVolumeClaim',
+        namespace: 'shop',
+        name: 'data-db-0',
+        severity: 'error',
+        reason: 'Filling',
+        message: 'Nearly full.',
+        began: '2026-12-01T13:00:00Z',
+        own: { rule: 'Filling', labels: {} },
+      },
+    ]
+    render(<Page />)
+    fireEvent.click(within(screen.getByTestId('alert-tools')).getByRole('button', { name: 'Export' }))
+    fireEvent.click(screen.getByText('CSV'))
+    const [head, ...lines] = String(vi.mocked(download).mock.calls[0]![0])
+      .replace(/^\uFEFF/, '')
+      .split('\r\n')
+      .map((l) => l.split(','))
+    const cell = (name: string, column: string) => lines.find((l) => l[head!.indexOf('Object')] === name)![head!.indexOf(column)]
+    expect([cell('api-1', 'Object type'), cell('worker-1', 'Object type'), cell('data-0', 'Object type')]).toEqual(['Pod', 'Node', 'Volume claim'])
+    expect([cell('api-1', 'State'), cell('worker-9', 'State')]).toEqual(['Active', 'Acknowledged'])
+    expect([cell('data-db-0', 'Section'), cell('data-db-0', 'Kind'), cell('data-db-0', 'Object type')]).toEqual(['Cluster’s own', 'Volume claim', 'Volume claim'])
+  })
+})
+
 // --- As of a past moment (MX-35) ---
 
 /** What the history answers as of 2026-12-01T14:00:00Z: made up, as the drawn screen. */
@@ -320,7 +447,9 @@ describe('Observability › Alerts as of a past moment (MX-35)', () => {
     expect(screen.getByTestId('alert-asof').textContent).toContain(`As of: ${fmtTs('2026-12-01T14:00:00Z')}`)
     const indexer = rows().find((r) => r.textContent?.includes('indexer-1'))!
     expect(within(indexer).getByTestId('alert-sev').textContent).toBe('Failed to start')
-    expect(within(indexer).getByTestId('alert-said').textContent).toContain('ImagePullBackOff: back-off pulling image')
+    expect(within(indexer).getByTestId('alert-says-head').textContent).toBe('ImagePullBackOff')
+    expect(within(indexer).getByTestId('alert-says-text').textContent).toBe('Back-off pulling image')
+    expect(within(indexer).getByTestId('alert-state').textContent).toBe('Resolved')
     expect(within(indexer).getByTestId('alert-began').textContent).toBe(fmtTs('2026-12-01T13:38:00Z'))
     expect(within(indexer).getByTestId('alert-ended').textContent).toBe(fmtTs('2026-12-01T15:02:00Z'))
     expect(within(indexer).getByTestId('alert-lasted').textContent).toBe('1h 24m')
@@ -330,6 +459,7 @@ describe('Observability › Alerts as of a past moment (MX-35)', () => {
     // Still active: no end, and it has lasted until now.
     const report = rows().find((r) => r.textContent?.includes('report-29pzq'))!
     expect(within(report).getByTestId('alert-ended').textContent).toBe('still active')
+    expect(within(report).getByTestId('alert-state').textContent).toBe('Active')
     expect(within(report).getByTestId('alert-cluster').textContent).toBe('dev')
     expect(within(report).getByTestId('alert-lasted').textContent).toBe('19d')
     // Every alert listed was active then: there is no Hide resolved.
@@ -397,6 +527,10 @@ describe('Observability › Alerts as of a past moment (MX-35)', () => {
     expect(within(drawer).queryByTestId('alert-ack')).toBeNull()
     expect(within(drawer).queryByTestId('alert-troubleshoot')).toBeNull()
     expect(within(drawer).getByTestId('alert-open')).toBeTruthy()
+    // Its own words alone: nothing is made up of its object's state now.
+    expect(within(drawer).getByTestId('alert-message').textContent).toBe('Node not readyThe kubelet stopped posting node status.')
+    expect(within(drawer).queryByTestId('alert-context')).toBeNull()
+    expect(within(drawer).getByTestId('alert-timeline').getAttribute('href')).toBe(hourHref('local', '2026-12-01T13:52:00Z', NOW, { kind: 'Node', name: 'worker-037' }))
   })
 
   it('an alert still active then keeps the acknowledgment it has now', async () => {

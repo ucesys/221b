@@ -187,7 +187,7 @@ function FailedPageDrawer({ r, onClose, onChanged, onToast }: { r: FailedPage; o
           </p>
         )}
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <a className="rk-btn" data-primary="true" href={aiopsHref('mycroft', ['sources', r.source, r.item])} data-testid="failed-page-again">
+          <a className="rk-btn" data-primary="true" href={aiopsHref('library', ['sources', r.source, r.item])} data-testid="failed-page-again">
             Ask again…
           </a>
           <button className="rk-btn" disabled={busy} onClick={dismiss} data-testid="failed-page-dismiss">

@@ -14,10 +14,10 @@ import (
 	"github.com/ucesys/221b/server/internal/scrub"
 )
 
-// --- One search across Mycroft (Phase 12.1, KN-35) ---
+// --- One search across the Library (Phase 12.1, KN-35) ---
 //
 // GET /api/v1/aiops/mycroft/search?q=&kind=&limit= searches, for the
-// person asking, what AIOps › Mycroft holds, ranked together
+// person asking, what AIOps › Library holds, ranked together
 // (knowledge.Index.Find): the wiki's approved pages and the sources'
 // excerpts for who reads the wiki; the known issues as the issue service
 // lists them to them (drafts and resolved ones for an operator only); the
@@ -133,7 +133,7 @@ func (s *Server) getMycroftSearch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(may) == 0 {
-		jsonError(w, http.StatusForbidden, "Your roles let you search none of Mycroft’s wiki, known issues, fixes or exceptions.")
+		jsonError(w, http.StatusForbidden, "Your roles let you search none of the Library’s wiki, known issues, fixes or exceptions.")
 		return
 	}
 	kinds := slices.DeleteFunc(slices.Clone(knowledge.FindKinds), func(k string) bool { return !may[k] })

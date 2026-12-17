@@ -676,7 +676,7 @@ func (s *Service) Known(ctx context.Context, id string, in KnownLink, c Caller) 
 type FixInput struct {
 	Text string      `json:"text"`
 	RCA  *Completion `json:"rca,omitempty"`
-	// SaveFix saves the fix in Mycroft › Fixes (CF-50); absent is on.
+	// SaveFix saves the fix in Library › Fixes (CF-50); absent is on.
 	SaveFix *bool `json:"saveFix,omitempty"`
 	// NoValidation closes an agent-found case without waiting for a run
 	// of its job to re-check the fix (CF-109): the person checked it, or
@@ -969,7 +969,7 @@ func (s *Service) Exception(ctx context.Context, id string, in ExceptionInput, c
 }
 
 // Reopen opens a closed case again, with a reason (CF-02): its history
-// stays, and an RCA stays in Mycroft. One closed as an exception loses
+// stays, and an RCA stays in the Library. One closed as an exception loses
 // it, which only those who may approve proposed changes do.
 func (s *Service) Reopen(ctx context.Context, id, reason string, c Caller) (View, error) {
 	reason = clip(reason, 500)

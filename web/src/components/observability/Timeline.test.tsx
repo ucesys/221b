@@ -169,6 +169,64 @@ describe('the Timeline', () => {
     expect(toasts[0]).toBe('Added the timeline to C-51: 6 lines and its chart.')
   })
 
+  it('charts the object itself where the window holds no metric finding, its vCPU below, and says so (MX-44)', async () => {
+    const own = (key: string, title: string) => ({ ...DAY.chart!, key, title, subtitle: '' })
+    answer = () =>
+      json({
+        ...DAY,
+        object: { kind: 'Pod', namespace: 'analytics', name: 'api-1' },
+        shaded: undefined,
+        chart: own('memory', 'Memory'),
+        more: [own('cpu', 'vCPU')],
+        chartWords: 'No metric finding in this window: memory of analytics/api-1, with its vCPU below.',
+      })
+    go('#/observability/timeline?cluster=local&object=Pod%2Fanalytics%2Fapi-1')
+    render(<Page />)
+    await waitFor(() => expect(lines()).toHaveLength(6))
+    expect(screen.getByTestId('timeline-chart-words').textContent).toBe('No metric finding in this window: memory of analytics/api-1, with its vCPU below.')
+    expect(charts.slice(-2).map((c) => c.title)).toEqual(['Memory', 'vCPU'])
+    // The restart is a mark on both.
+    for (const c of charts.slice(-2)) expect(c.moments?.map((m) => m.text).join()).toContain('engine-executor-2 restarted')
+    expect(screen.queryByTestId('timeline-no-chart')).toBeNull()
+  })
+
+  it('says why there is no chart, in one line, and lets the whole cluster be narrowed to what its lines are about (MX-44)', async () => {
+    const pod = { kind: 'Pod', namespace: 'analytics', name: 'engine-executor-2' }
+    answer = () =>
+      json({
+        ...DAY,
+        object: undefined,
+        chart: undefined,
+        shaded: undefined,
+        noChart: 'No chart: this is the whole cluster. Choose an object, or open the Timeline from an alert or an anomaly, to chart its memory and vCPU.',
+        events: DAY.events.map((e, i) => ({ ...e, object: i === 0 ? { kind: 'HelmRelease', namespace: 'analytics', name: 'engine' } : i < 3 ? { kind: 'Node', name: 'w-07' } : pod })),
+      })
+    go('#/observability/timeline?cluster=local')
+    render(<Page />)
+    await waitFor(() => expect(lines()).toHaveLength(6))
+    expect(charts).toHaveLength(0)
+    expect(screen.getByTestId('timeline-no-chart').textContent).toMatch(/^No chart: this is the whole cluster\./)
+    const object = screen.getByTestId('timeline-object') as HTMLSelectElement
+    expect([...object.options].map((o) => o.textContent)).toEqual(['The whole cluster', 'node w-07', 'analytics / engine-executor-2 (Pod)'])
+    fireEvent.change(object, { target: { value: 'Pod/analytics/engine-executor-2' } })
+    const q = new URLSearchParams(window.location.hash.split('?')[1])
+    expect(q.get('object')).toBe('Pod/analytics/engine-executor-2')
+    expect(q.get('from')).toBe(DAY.from)
+  })
+
+  it('closes the window’s dialog on a click outside or Escape, applying nothing (MX-44)', async () => {
+    go('#/observability/timeline?cluster=local')
+    render(<Page />)
+    await waitFor(() => expect(lines()).toHaveLength(6))
+    for (const close of [() => fireEvent.click(document.querySelector('.rk-ddcatch') ?? document.body), () => fireEvent.keyDown(document.body, { key: 'Escape' })]) {
+      fireEvent.click(screen.getByTestId('timeline-window'))
+      fireEvent.change(screen.getByTestId('timeline-from'), { target: { value: '2026-12-04T10:00' } })
+      close()
+      expect(screen.queryByTestId('timeline-window-dialog')).toBeNull()
+      expect(window.location.hash).toBe('#/observability/timeline?cluster=local')
+    }
+  })
+
   it('says why it could not be read', async () => {
     answer = () => new Response(JSON.stringify({ error: 'you may not see this object' }), { status: 403, headers: { 'Content-Type': 'application/json' } })
     go('#/observability/timeline?cluster=local&object=StatefulSet%2Fanalytics%2Fengine-executor')

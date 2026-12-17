@@ -48,7 +48,7 @@ func (x *site) reset() {
 	x.mu.Unlock()
 }
 
-// itemsOf lists every item of a source, as AIOps › Mycroft › Sources does.
+// itemsOf lists every item of a source, as AIOps › Library › Sources does.
 func itemsOf(t *testing.T, f *fixture, q ItemsQuery) map[string]SourceItem {
 	t.Helper()
 	q.Limit = MaxItemsLimit
@@ -326,7 +326,7 @@ func TestExclusionPatterns(t *testing.T) {
 	}
 }
 
-// Mycroft › Sources shows an item's path relative to its source's root,
+// Library › Sources shows an item's path relative to its source's root,
 // the source's name leading, and offers Exclude everything under … below
 // the root only, the pattern keeping the full id (KN-49).
 func TestPathsRelativeToTheSource(t *testing.T) {
