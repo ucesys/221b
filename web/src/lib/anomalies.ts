@@ -72,6 +72,10 @@ export interface AnomalyObject {
 
 /** One row of the table: an early warning, all its objects. */
 export interface Anomaly {
+  /** What people call it by: 123 is A-123 (MX-46). */
+  number?: number
+  /** How much it matters, and why (MX-46); none for a firing recorded during a change, nor for one of before it was rated. */
+  risk?: { level: RiskLevel; reason: string }
   earlyWarningId: string
   type: AnomalyType
   cluster: string
@@ -151,12 +155,20 @@ export interface Triage {
   outcomes: { kind: OutcomeKind; overruled: boolean; by?: string; at: string }[]
 }
 
+/** How much an anomaly matters, rated with no AI. */
+export type RiskLevel = 'low' | 'medium' | 'high'
+
+/** The kind of a person's reason to dismiss. */
+export type DismissKind = 'normal' | 'accepted' | 'too-small' | 'other'
+
 /** An anomaly's dismissal. */
 export interface Dismissal {
   by: string
   byWiggins?: boolean
   at: string
   reason: string
+  /** A person's; none for one of before the kinds were. */
+  reasonKind?: DismissKind
 }
 
 /** The answer of the anomalies' API. */
@@ -228,12 +240,38 @@ export interface AnomalyFilter {
   unconfirmed: boolean
   /** The anomalies dismissed, by a person or by Wiggins, too (Show dismissed; after M3). */
   dismissed?: boolean
+  /** The least risk shown; '' for any (MX-46). One with no risk is always shown. */
+  risk?: '' | RiskLevel
   /** '' for any type. */
   type: '' | AnomalyType
   /** '' for any namespace. */
   namespace: string
   /** '' for every cluster. */
   cluster: string
+}
+
+const RISK_RANK: Record<RiskLevel, number> = { low: 1, medium: 2, high: 3 }
+
+/** A risk in words, with its tone. */
+export const RISK_WORDS: Record<RiskLevel, { label: string; tone: string }> = {
+  high: { label: 'High', tone: 'err' },
+  medium: { label: 'Medium', tone: 'warn' },
+  low: { label: 'Low', tone: 'mut' },
+}
+
+/** A row's risk as a number to sort by, the highest the greatest; 0 for none. */
+export function riskRank(a: Pick<Anomaly, 'risk'>): number {
+  return a.risk ? RISK_RANK[a.risk.level] : 0
+}
+
+/** What people call an anomaly, a trend or an early warning by: A-123; '' for none. */
+export function anomalyLabel(a: { number?: number }): string {
+  return a.number ? `A-${a.number}` : ''
+}
+
+/** How many rows only the least risk keeps from the table. */
+export function hiddenByRisk(list: Anomaly[], f: AnomalyFilter): number {
+  return f.risk ? list.filter((a) => passes(a, { ...f, risk: '' }) && !passes(a, f)).length : 0
 }
 
 /** Whether a row passes the toggles, the search aside. */
@@ -243,6 +281,7 @@ export function passes(a: Anomaly, f: AnomalyFilter): boolean {
   if (f.all && !f.duringChange && a.type === 'recorded-during-change') return false
   if (!f.unconfirmed && unconfirmedRow(a)) return false
   if (!f.dismissed && a.dismissed) return false
+  if (f.risk && a.risk && RISK_RANK[a.risk.level] < RISK_RANK[f.risk]) return false
   if (f.type && a.type !== f.type) return false
   if (f.namespace && !namespacesOf(a).includes(f.namespace)) return false
   return true
@@ -270,7 +309,7 @@ export function namespaceChoices(list: Anomaly[]): string[] {
 
 /** What the search matches a row by, lower case. */
 export function searchText(a: Anomaly, clusterName = ''): string {
-  return [a.sentence, a.check, a.title, a.metric, clusterName, a.workload?.name ?? '', ...a.objects.flatMap((o) => [o.namespace ?? '', o.name, o.node ?? ''])].join(' ').toLowerCase()
+  return [anomalyLabel(a), a.sentence, a.check, a.title, a.metric, clusterName, a.workload?.name ?? '', ...a.objects.flatMap((o) => [o.namespace ?? '', o.name, o.node ?? ''])].join(' ').toLowerCase()
 }
 
 /** An anomaly not confirmed yet, which raises nothing: listed only behind Show unconfirmed (decision 17). */
@@ -569,6 +608,7 @@ export interface AnomalyDetail extends Anomaly {
 
 /** An early warning beside an anomaly, as its drawer lists it. */
 export interface BesideWarning {
+  number?: number
   earlyWarningId: string
   title: string
   check: string
@@ -616,10 +656,18 @@ export function readAnomalyChart(id: string): Promise<AnomalyChart> {
 /** A person's action on an anomaly: open a case (no AI), ask a diagnosis, dismiss with a reason, restore. */
 export type AnomalyAction = 'case' | 'diagnose' | 'dismiss' | 'restore'
 
-/** Does a person's action on an anomaly, and answers the anomaly as it is now. */
-export function actOnAnomaly(id: string, action: AnomalyAction, reason?: string): Promise<AnomalyDetail> {
-  return call<AnomalyDetail>(anomalyPath(id) + '/' + action, { method: 'POST', body: JSON.stringify(action === 'dismiss' ? { reason: reason ?? '' } : {}) })
+/** Does a person's action on an anomaly, a dismissal with its reason, and answers the anomaly as it is now. */
+export function actOnAnomaly(id: string, action: AnomalyAction, why?: { kind: DismissKind; reason: string }): Promise<AnomalyDetail> {
+  return call<AnomalyDetail>(anomalyPath(id) + '/' + action, { method: 'POST', body: JSON.stringify(action === 'dismiss' ? (why ?? {}) : {}) })
 }
+
+/** The reasons the Dismiss dialog offers, in its order; only other needs a person's words. */
+export const DISMISS_KINDS: { kind: DismissKind; label: string; hint: string }[] = [
+  { kind: 'normal', label: 'Normal for this workload', hint: 'It does this as part of its work' },
+  { kind: 'accepted', label: 'Known and accepted', hint: 'It is real, and nothing will be done about it' },
+  { kind: 'too-small', label: 'Too small to matter', hint: '' },
+  { kind: 'other', label: 'Other', hint: 'In your own words' },
+]
 
 /** A verdict in words, with its tone. */
 export const VERDICT_WORDS: Record<Verdict, { label: string; tone: string }> = {

@@ -30,6 +30,8 @@ type EarlyWarningInput struct {
 	// id is the warning's first firing's alert_history_id: the key the
 	// Alert diagnosis job's run and the acknowledgment take too.
 	Key string
+	// Number is what people call the warning by, A-123; "" for none.
+	Number string
 	// Check is the signature's check name (engine.fabric-drop), Title its
 	// title.
 	Check string

@@ -240,7 +240,7 @@ func (p *PG) PastTriages(ctx context.Context, cluster, check string, obj firetes
 	var out []PastTriage
 	err := p.d.Do(ctx, func(q db.Querier) error {
 		rows, err := q.Query(ctx, `SELECT `+triageColumns+`, h.object_kind, h.object_namespace, h.object_name, m.workload_kind, m.workload_name, m.node_name,
-				h.began_at, h.message, m.dismissed_at, m.dismissed_by, m.dismissed_by_kind, m.dismissed_reason
+				h.began_at, h.message, m.dismissed_at, m.dismissed_by, m.dismissed_by_kind, m.dismissed_reason, m.dismissed_reason_kind
 			FROM anomaly_triages t JOIN alert_history h ON h.alert_history_id = t.alert_history_id JOIN metric_anomalies m ON m.alert_history_id = t.alert_history_id
 			WHERE h.cluster_id = $1 AND h.reason = $2 AND t.state = 'answered' AND t.alert_history_id <> $9::uuid
 				AND (h.object_kind = $3 AND h.object_namespace = $4 AND h.object_name = $5
@@ -254,7 +254,7 @@ func (p *PG) PastTriages(ctx context.Context, cluster, check string, obj firetes
 			var dAt *time.Time
 			var d Dismissal
 			t, err := scanTriage(r, &pt.Object.Kind, &pt.Object.Namespace, &pt.Object.Name, &pt.Object.WorkloadKind, &pt.Object.WorkloadName, &pt.Object.Node,
-				&pt.Began, &pt.Sentence, &dAt, &d.By, &d.ByKind, &d.Reason)
+				&pt.Began, &pt.Sentence, &dAt, &d.By, &d.ByKind, &d.Reason, &d.ReasonKind)
 			pt.Triage, pt.Began, pt.Object.Cluster = t, pt.Began.UTC(), cluster
 			if dAt != nil {
 				d.At = dAt.UTC()
@@ -278,6 +278,41 @@ func (p *PG) PastTriages(ctx context.Context, cluster, check string, obj firetes
 		}
 		out = list
 		return nil
+	})
+	return out, err
+}
+
+func (p *PG) PastDismissals(ctx context.Context, cluster, check string, obj firetest.Object, exclude string, limit int) ([]PastDismissal, error) {
+	kind, ns, name := objectArgs(obj)
+	wk, wn := obj.WorkloadKind, obj.WorkloadName
+	if w := workloadOf(obj); w != nil {
+		wk, wn = w.Kind, w.Name
+	}
+	if !isID(exclude) {
+		exclude = "00000000-0000-0000-0000-000000000000"
+	}
+	var out []PastDismissal
+	err := p.d.Do(ctx, func(q db.Querier) error {
+		rows, err := q.Query(ctx, `SELECT h.object_kind, h.object_namespace, h.object_name, m.workload_kind, m.workload_name, m.node_name, h.began_at, h.message,
+				m.dismissed_at, m.dismissed_by, m.dismissed_by_kind, m.dismissed_reason, m.dismissed_reason_kind
+			FROM alert_history h JOIN metric_anomalies m ON m.alert_history_id = h.alert_history_id
+			WHERE h.cluster_id = $1 AND h.alert_kind = 'anomaly' AND h.reason = $2 AND m.dismissed_at IS NOT NULL AND m.dismissed_by_kind = 'person'
+				AND h.alert_history_id <> $9::uuid
+				AND (h.object_kind = $3 AND h.object_namespace = $4 AND h.object_name = $5
+					OR $6 <> '' AND m.workload_kind = $6 AND m.workload_name = $7 AND h.object_namespace = $8)
+				AND NOT EXISTS (SELECT 1 FROM anomaly_triages t WHERE t.alert_history_id = h.alert_history_id AND t.state = 'answered')
+			ORDER BY m.dismissed_at DESC, h.alert_history_id DESC LIMIT $10`, cluster, check, kind, ns, name, wk, wn, obj.Namespace, exclude, limit)
+		if err != nil {
+			return err
+		}
+		out, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (PastDismissal, error) {
+			var d PastDismissal
+			err := r.Scan(&d.Object.Kind, &d.Object.Namespace, &d.Object.Name, &d.Object.WorkloadKind, &d.Object.WorkloadName, &d.Object.Node, &d.Began, &d.Sentence,
+				&d.At, &d.By, &d.ByKind, &d.Reason, &d.ReasonKind)
+			d.Began, d.At, d.Object.Cluster = d.Began.UTC(), d.At.UTC(), cluster
+			return d, err
+		})
+		return err
 	})
 	return out, err
 }
@@ -332,8 +367,8 @@ func (p *PG) DismissAnomaly(ctx context.Context, id string, d Dismissal) (bool, 
 	}
 	var done bool
 	err := p.d.Do(ctx, func(q db.Querier) error {
-		tag, err := q.Exec(ctx, `UPDATE metric_anomalies SET dismissed_at = $2, dismissed_by = $3, dismissed_by_kind = $4, dismissed_reason = $5
-			WHERE alert_history_id = $1 AND dismissed_at IS NULL`, id, d.At.UTC(), cut(d.By, 200), d.ByKind, cut(d.Reason, 1000))
+		tag, err := q.Exec(ctx, `UPDATE metric_anomalies SET dismissed_at = $2, dismissed_by = $3, dismissed_by_kind = $4, dismissed_reason = $5, dismissed_reason_kind = $6
+			WHERE alert_history_id = $1 AND dismissed_at IS NULL`, id, d.At.UTC(), cut(d.By, 200), d.ByKind, cut(d.Reason, 1100), d.ReasonKind)
 		done = err == nil && tag.RowsAffected() > 0
 		return err
 	})
@@ -347,8 +382,8 @@ func (p *PG) RestoreAnomaly(ctx context.Context, id string) (Dismissal, bool, er
 	var d Dismissal
 	var at *time.Time
 	err := p.d.Tx(ctx, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `SELECT dismissed_at, dismissed_by, dismissed_by_kind, dismissed_reason FROM metric_anomalies WHERE alert_history_id = $1 FOR UPDATE`, id).
-			Scan(&at, &d.By, &d.ByKind, &d.Reason)
+		err := tx.QueryRow(ctx, `SELECT dismissed_at, dismissed_by, dismissed_by_kind, dismissed_reason, dismissed_reason_kind FROM metric_anomalies WHERE alert_history_id = $1 FOR UPDATE`, id).
+			Scan(&at, &d.By, &d.ByKind, &d.Reason, &d.ReasonKind)
 		if errors.Is(err, pgx.ErrNoRows) || err == nil && at == nil {
 			at = nil
 			return nil
@@ -356,7 +391,7 @@ func (p *PG) RestoreAnomaly(ctx context.Context, id string) (Dismissal, bool, er
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE metric_anomalies SET dismissed_at = NULL, dismissed_by = '', dismissed_by_kind = '', dismissed_reason = '' WHERE alert_history_id = $1`, id)
+		_, err = tx.Exec(ctx, `UPDATE metric_anomalies SET dismissed_at = NULL, dismissed_by = '', dismissed_by_kind = '', dismissed_reason = '', dismissed_reason_kind = '' WHERE alert_history_id = $1`, id)
 		return err
 	})
 	if err != nil || at == nil {

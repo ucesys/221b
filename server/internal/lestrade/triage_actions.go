@@ -180,19 +180,35 @@ func (w *Watch) Diagnose(ctx context.Context, id string) error {
 	return nil
 }
 
-// MaxDismissReason bounds a dismissal's reason, in bytes.
+// MaxDismissReason bounds what a person writes of a dismissal's reason, in
+// bytes.
 const MaxDismissReason = 1000
 
-// Dismiss dismisses an anomaly for a person, with their reason: it is
-// listed only behind Show dismissed. A dismissal is an outcome Wiggins
-// learns from.
-func (w *Watch) Dismiss(ctx context.Context, id, by, reason string) (Dismissal, error) {
+// Dismiss dismisses an anomaly for a person, for a reason of a kind (a
+// Dismiss constant; "" is DismissOther), with their own words, which only
+// DismissOther needs: it is listed only behind Show dismissed. A dismissal
+// is an outcome Wiggins learns from, and one as normal for the workload
+// teaches its profile too (MX-46).
+func (w *Watch) Dismiss(ctx context.Context, id, by, kind, reason string) (Dismissal, error) {
 	reason = strings.TrimSpace(reason)
-	if reason == "" {
+	if kind == "" {
+		kind = DismissOther
+	}
+	words, known := dismissWords[kind]
+	if !known {
+		return Dismissal{}, refusal(fmt.Sprintf("%q is no kind of reason: it is normal, accepted, too-small or other", kind))
+	}
+	if reason == "" && words == "" {
 		return Dismissal{}, refusal("say why it is dismissed")
 	}
 	if len(reason) > MaxDismissReason {
 		return Dismissal{}, refusal(fmt.Sprintf("keep the reason under %d characters", MaxDismissReason))
+	}
+	switch {
+	case words != "" && reason != "":
+		reason = words + ": " + reason
+	case words != "":
+		reason = words + "."
 	}
 	a, err := w.actionAnomaly(ctx, id)
 	if err != nil {
@@ -205,7 +221,7 @@ func (w *Watch) Dismiss(ctx context.Context, id, by, reason string) (Dismissal, 
 	if a.Dismissed != nil {
 		return Dismissal{}, refusal("this anomaly is dismissed already")
 	}
-	d := Dismissal{At: w.o.Now().UTC(), By: by, ByKind: DismissedByPerson, Reason: reason}
+	d := Dismissal{At: w.o.Now().UTC(), By: by, ByKind: DismissedByPerson, Reason: reason, ReasonKind: kind}
 	done, err := store.DismissAnomaly(ctx, a.ID, d)
 	if err != nil {
 		return Dismissal{}, err

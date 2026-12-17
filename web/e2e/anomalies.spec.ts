@@ -437,13 +437,13 @@ test('the State column fits its row, under its header, with its longest content 
     { ...CONFIRMED, anomalyId: 'geo-capped', confirmedBy: 'early-warning', triage: pilot(undefined, { state: 'capped', error: 'not asked: the 50 triages of the day are used' }) },
     { ...UNCONFIRMED, anomalyId: 'geo-unconfirmed' },
     { ...UNCONFIRMED, anomalyId: 'geo-pending', state: 'verdict-pending', shape: 'constant-break' },
-  ]
+  ].map((a, i) => ({ ...a, number: 123450 + i, risk: { level: ['high', 'medium', 'low'][i % 3], reason: 'More than 20% above its usual range.' } }))
   await page.route(/\/api\/v1\/observability\/anomalies(\?|$)/, (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ at: new Date().toISOString(), clusters: [{ id: 'local', name: 'local' }], anomalies }) }),
   )
   for (const width of [1280, 1440]) {
     await page.setViewportSize({ width, height: 1100 })
-    await page.goto('/#/observability/anomalies?show=all&unconfirmed=show&dismissed=show')
+    await page.goto('/#/observability/anomalies?show=all&unconfirmed=show&dismissed=show&risk=any')
     await expect(page.getByTestId('anomaly-row')).toHaveCount(anomalies.length)
     const wrong = await page.evaluate(() => {
       const out: string[] = []
@@ -578,9 +578,13 @@ test("leak-day's trend is listed, and not to a person who may not list its names
     const trends = async (r: APIRequestContext) => {
       const res = await r.get('/api/v1/observability/anomalies?cluster=local&unconfirmed=1&all=1')
       expect(res.status(), await res.text()).toBe(200)
-      return ((await res.json()) as { anomalies: { type: string; objects: { namespace?: string }[] }[] }).anomalies.filter((a) => a.type === 'trend' || a.type === 'anomaly')
+      return ((await res.json()) as { anomalies: { number?: number; risk?: { level: string; reason: string }; type: string; objects: { namespace?: string }[] }[] }).anomalies.filter((a) => a.type === 'trend' || a.type === 'anomaly')
     }
     await expect.poll(async () => (await trends(request)).filter((a) => a.type === 'trend' && a.objects.some((o) => o.namespace === 'analytics')).length, { timeout: RAISED_WITHIN, intervals: [5_000] }).toBeGreaterThan(0)
+    // Numbered, and of high risk: it reaches its limit within the day (MX-46).
+    const leak = (await trends(request)).find((a) => a.type === 'trend')!
+    expect(leak.number).toBeGreaterThan(0)
+    expect(leak.risk).toMatchObject({ level: 'high', reason: expect.stringContaining('within 24 hours') })
     await cluster.onlyDev(['web'])
     const page = await signInAs(browser, E2E_DEV)
     try {
@@ -673,7 +677,7 @@ test('an anomaly’s drawer shows Wiggins’ Pilot triage, and a person opens a 
     answered: new Date().toISOString(),
     outcomes: [],
   }
-  let row: Record<string, unknown> = { ...CONFIRMED, anomalyId: 'e2e-triaged', triage }
+  let row: Record<string, unknown> = { ...CONFIRMED, anomalyId: 'e2e-triaged', number: 321, risk: { level: 'low', reason: 'Inside its usual range.' }, triage }
   const posted: { action: string; body: unknown }[] = []
   const detail = () => ({ ...row, mayAck: true, mayAct: true, triages: [row.triage] })
   await page.route(/\/api\/v1\/observability\/anomalies(\?|$)/, async (route) => {
@@ -713,6 +717,12 @@ test('an anomaly’s drawer shows Wiggins’ Pilot triage, and a person opens a 
   )
   await page.goto('/#/observability/anomalies')
   const tr = page.locator('[data-testid="anomaly-row"][data-id="e2e-triaged"]')
+  // Its risk is low: hidden until asked for, and the page says so (MX-46).
+  await expect(page.getByTestId('anomalies-hidden')).toContainText('1 low-risk hidden')
+  await expect(tr).toHaveCount(0)
+  await page.getByTestId('anomalies-show-hidden').click()
+  await expect(tr.getByTestId('anomaly-id')).toHaveText('A-321')
+  await expect(tr.getByTestId('anomaly-risk')).toHaveText('Low')
   await expect(tr.getByTestId('anomaly-row-triage')).toHaveText('Wiggins: Dismiss · pilot')
   await tr.click()
   await expect(page).toHaveURL(/#\/observability\/anomalies\/anomaly\/e2e-triaged/)
@@ -724,19 +734,32 @@ test('an anomaly’s drawer shows Wiggins’ Pilot triage, and a person opens a 
   await drawer.getByTestId('anomaly-diagnose').click()
   await expect(drawer.getByTestId('anomaly-diagnose')).toHaveText('Diagnosis started')
   await drawer.getByTestId('anomaly-dismiss').click()
-  await expect(drawer.getByTestId('anomaly-dismiss-confirm')).toBeDisabled()
-  await drawer.getByTestId('anomaly-dismiss-reason').fill('The nightly batch: it does this every night.')
-  await drawer.getByTestId('anomaly-dismiss-confirm').click()
+  // In a dialog over the drawer, which says what it does and offers the reasons (MX-46).
+  const dialog = page.getByRole('alertdialog', { name: 'Dismiss A-321?' })
+  await expect(dialog.getByTestId('anomaly-dismiss-does')).toContainText('Nothing changes on the cluster')
+  await expect(dialog.getByTestId('confirm-ok')).toBeDisabled()
+  await dialog.getByTestId('anomaly-dismiss-normal').check()
+  await expect(dialog.getByTestId('anomaly-dismiss-learns')).toContainText('slow leak')
+  await expect(dialog).toBeInViewport({ ratio: 1 })
+  // Escape leaves the dialog, and the drawer stays.
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(drawer).toBeVisible()
+  await drawer.getByTestId('anomaly-dismiss').click()
+  await dialog.getByTestId('anomaly-dismiss-other').check()
+  await dialog.getByTestId('anomaly-dismiss-reason').fill('The nightly batch: it does this every night.')
+  await dialog.getByTestId('confirm-ok').click()
   await expect(drawer.getByTestId('anomaly-dismissed')).toContainText('The nightly batch')
   expect(posted.map((p) => p.action)).toEqual(['case', 'diagnose', 'dismiss'])
-  expect(posted[2]!.body).toEqual({ reason: 'The nightly batch: it does this every night.' })
+  expect(posted[2]!.body).toEqual({ kind: 'other', reason: 'The nightly batch: it does this every night.' })
   // Closed, the table lists it only behind Show dismissed.
   await page.keyboard.press('Escape')
-  await page.goto('/#/observability/anomalies?show=all')
+  await page.goto('/#/observability/anomalies?show=all&risk=any')
+  await expect(page.getByTestId('observability-anomalies')).not.toHaveAttribute('data-unread')
   await expect(page.locator('[data-testid="anomaly-row"][data-id="e2e-triaged"]')).toHaveCount(0)
   await page.getByTestId('anomalies-dismissed').check()
   await expect(page.locator('[data-testid="anomaly-row"][data-id="e2e-triaged"]').getByTestId('anomaly-row-dismissed')).toHaveText('Dismissed by a person')
-  await page.goto('/#/observability/anomalies/anomaly/e2e-triaged?show=all&dismissed=show')
+  await page.goto('/#/observability/anomalies/anomaly/e2e-triaged?show=all&dismissed=show&risk=any')
   await page.getByTestId('anomaly-drawer').getByTestId('anomaly-restore').click()
   await expect(page.getByTestId('anomaly-drawer').getByTestId('anomaly-dismissed')).toHaveCount(0)
   expect(posted.map((p) => p.action)).toEqual(['case', 'diagnose', 'dismiss', 'restore'])

@@ -9,9 +9,9 @@
 <body>
 <div style="max-width: 860px; margin: 0 auto; background: #fff; min-height: 100vh; display: flex; flex-direction: column">
 <div style="padding: 18px 24px; border-bottom: 1px solid #e1e4e8; display: flex; flex-direction: column; gap: 8px">
-<div class="dim">Anomaly · <span class="mono">workload.memory-floor</span> · lakehouse-prod</div>
+<div class="dim"><span class="mono">A-128</span> · Anomaly · <span class="mono">workload.memory-floor</span> · lakehouse-prod</div>
 <h1>query-engine: memory working set moved from 2.1 GiB to 3.4 GiB</h1>
-<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px"><span class="pill mut">Confirmed by a second sign</span><span class="dim">an early warning there</span></div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px"><span class="pill mut">Confirmed by a second sign</span><span class="dim">an early warning there</span><span class="pill warn">Medium risk</span></div>
 </div>
 <div style="padding: 18px 24px; display: flex; flex-direction: column; gap: 18px">
 <p style="margin: 0; font-size: 13.5px">level shift · median of 30 minutes against 4.0 × MAD of its profile</p>
@@ -37,20 +37,21 @@
 <span class="dim">claude-haiku on Anthropic · Dec 17, 13:28 · <a href="#top">run-31</a></span></div></div>
 <div><h2>Early warnings beside it</h2>
 <div class="card box"><table aria-label="Early warnings beside it"><thead><tr><th>What it says</th><th>Object</th><th>Began</th><th>State</th></tr></thead><tbody>
-<tr><td><a href="EarlyWarning.html">Fabric connection drop between executors</a><br><span class="dim mono">engine.fabric-drop</span></td><td class="mono">Pod analytics/query-engine-7c8b5-m9q4z</td><td style="white-space: nowrap">Dec 17, 13:24</td><td><span class="pill info">Waiting for the outcome</span></td></tr>
-<tr><td><a href="EarlyWarning.html">Restarts above their history</a><br><span class="dim mono">engine.restarts</span></td><td class="mono">Pod analytics/query-engine-7c8b5-x2k8d</td><td style="white-space: nowrap">Dec 17, 12:51</td><td><span class="pill mut">Ended: hold time passed</span></td></tr>
+<tr><td><a href="EarlyWarning.html">A-127 · Fabric connection drop between executors</a><br><span class="dim mono">engine.fabric-drop</span></td><td class="mono">Pod analytics/query-engine-7c8b5-m9q4z</td><td style="white-space: nowrap">Dec 17, 13:24</td><td><span class="pill info">Waiting for the outcome</span></td></tr>
+<tr><td><a href="EarlyWarning.html">A-126 · Restarts above their history</a><br><span class="dim mono">engine.restarts</span></td><td class="mono">Pod analytics/query-engine-7c8b5-x2k8d</td><td style="white-space: nowrap">Dec 17, 12:51</td><td><span class="pill mut">Ended: hold time passed</span></td></tr>
 </tbody></table></div>
 <p class="dim" style="margin: 8px 0 0; font-size: 12px">Raised on its object, its workload or its node, from 30 minutes before it began until now.</p></div>
 <div><h2>What is known</h2>
 <dl><dt>Object</dt><dd class="mono">analytics / query-engine</dd>
 <dt>Began</dt><dd>Dec 17, 13:12</dd>
+<dt>Risk</dt><dd>Medium. More than 20% above its usual range.</dd>
 <dt>Basis</dt><dd>median of 30 minutes against 4.0 × MAD of its profile</dd>
 <dt>Raised by</dt><dd>Lestrade, the watch · no AI</dd>
 <dt>Diagnosis</dt><dd>None</dd>
 <dt>Case</dt><dd>None</dd></dl></div>
 </div>
 <div style="margin-top: auto; padding: 14px 24px; border-top: 1px solid #e1e4e8; display: flex; flex-wrap: wrap; gap: 10px">
-<button class="btn pri">Open a case</button><button class="btn">Diagnose</button><button class="btn">Dismiss…</button><a class="btn" href="Timeline.html">Open on the Timeline</a><a class="btn" href="Anomalies.html" style="margin-left: auto">Close</a>
+<button class="btn pri">Open a case</button><button class="btn">Diagnose</button><a class="btn" href="AnomalyDismiss.html">Dismiss…</a><a class="btn" href="Timeline.html">Open on the Timeline</a><a class="btn" href="Anomalies.html" style="margin-left: auto">Close</a>
 </div>
 </div>
 </body>

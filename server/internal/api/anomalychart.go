@@ -334,6 +334,7 @@ func (s *Server) personQuerier(r *http.Request, cluster string) (firetest.Querie
 // besideWarning is an early warning beside an anomaly, as its drawer lists
 // it: its page has the rest.
 type besideWarning struct {
+	Number         int64      `json:"number,omitempty"`
 	EarlyWarningID string     `json:"earlyWarningId"`
 	Title          string     `json:"title"`
 	Check          string     `json:"check"`
@@ -376,7 +377,7 @@ func (s *Server) warningsBeside(r *http.Request, a lestrade.Anomaly, now time.Ti
 		if o.Namespace != "" && o.Kind != "Node" {
 			name = o.Kind + " " + o.Namespace + "/" + o.Name
 		}
-		out = append(out, besideWarning{EarlyWarningID: row.EarlyWarningID, Title: row.Title, Check: row.Check, Sentence: row.Sentence, Severity: row.Severity,
+		out = append(out, besideWarning{Number: row.Number, EarlyWarningID: row.EarlyWarningID, Title: row.Title, Check: row.Check, Sentence: row.Sentence, Severity: row.Severity,
 			Object: name, Objects: len(row.Objects), Began: row.Began, Ended: row.Ended, State: row.State})
 		if len(out) == maxBeside {
 			break

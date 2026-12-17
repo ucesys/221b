@@ -337,7 +337,7 @@ var leakEngine = firetest.Object{Cluster: "c1", Kind: "Deployment", Namespace: "
 // shift is a level shift the stand-in finds.
 // It was judged against a profile: one judged with too little history is
 // not diagnosed (TestAnAnomalyJudgedWithoutAProfileIsNotDiagnosed).
-var shift = stats.Finding{Detail: "memory working set moved from 2.1 GiB to 3.4 GiB", Basis: "median of 30 minutes against 4.0 × MAD of its profile", Value: 3.4e9, Baseline: 2.1e9,
+var shift = stats.Finding{Detail: "memory working set moved from 2.1 GiB to 3.4 GiB", Basis: "median of 30 minutes against 4.0 × MAD of its profile", Value: 4.4e9, Baseline: 2.1e9,
 	Profile: stats.ProfileOscillating}
 
 // An anomaly alone starts nothing: it is listed only behind Show
@@ -563,7 +563,7 @@ func TestATrendIsRaisedWithinADayAndBecomesAnErrorWithinTheHour(t *testing.T) {
 		t.Fatalf("the case as an error: %+v", m.cases.opened)
 	}
 	msgs := m.notifier.messages()
-	if len(msgs) != 1 || msgs[0].Severity != "error" || msgs[0].Path != "#/observability/timeline/"+tr.ID || msgs[0].Check != "workload.memory-floor" {
+	if len(msgs) != 1 || msgs[0].Severity != "error" || msgs[0].Path != "#/observability/anomalies/anomaly/"+tr.ID || msgs[0].Number != "A-1" || msgs[0].Check != "workload.memory-floor" {
 		t.Fatalf("told: %+v", msgs)
 	}
 	if len(m.notifier.to[0]) != 0 {
@@ -1040,7 +1040,8 @@ func TestARisingFloorWaitsForTwoSlowLooks(t *testing.T) {
 	m := newM3(t, t0.Add(time.Hour), map[string]time.Time{"leak-after-rollout": t0}, nil)
 	m.history.alerts = []alerthistory.Alert{{ID: "a1", Cluster: "c1", Kind: "pod", ObjectKind: "Pod", Namespace: "analytics", Name: "query-engine-7c8b5-m9q4z",
 		Severity: "failed", Began: t0.Add(50 * time.Minute), Seen: t0.Add(3 * time.Hour)}}
-	m.tests.set(stats.FindingRisingFloor, on("query-engine", "workload.memory-floor", stats.Finding{Detail: "memory floor rising", Profile: stats.ProfileOscillating}))
+	m.tests.set(stats.FindingRisingFloor, on("query-engine", "workload.memory-floor", stats.Finding{Detail: "memory floor rising", Profile: stats.ProfileOscillating,
+		Value: 4.4e9, Baseline: 2.1e9}))
 	at := t0.Add(time.Hour)
 	for i := 0; i < 6; i++ {
 		m.steadyAt(at.Add(time.Duration(i) * 5 * time.Minute))

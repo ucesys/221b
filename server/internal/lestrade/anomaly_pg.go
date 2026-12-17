@@ -30,7 +30,7 @@ const anomalyColumns = `h.alert_history_id, h.cluster_id, h.alert_kind, h.object
 	a.slope_per_hour, a.slope_low_per_hour, a.slope_high_per_hour, a.limit_value, a.limit_text, a.is_limit_below, a.arrives_from_at, a.arrives_to_at,
 	a.peers_count, a.peers_showing_count, a.peers_words, a.change_kind, a.change_ref, a.change_words,
 	a.is_confirmed, a.confirmed_at, a.confirmed_by, a.looks_count, a.case_key, a.is_case_joined, a.diagnosis_started_at, a.ended_reason,
-	a.dismissed_at, a.dismissed_by, a.dismissed_by_kind, a.dismissed_reason,
+	a.dismissed_at, a.dismissed_by, a.dismissed_by_kind, a.dismissed_reason, a.dismissed_reason_kind, a.anomaly_number, a.risk_level, a.risk_reason_text,
 	v.metric_verdict_id, coalesce(v.metric_name, ''), coalesce(v.metric_type, ''), coalesce(v.help_text, ''), coalesce(v.state, ''),
 	coalesce(v.reason_text, ''), coalesce(v.first_cluster_id, ''), v.first_seen_at, coalesce(v.breaks_count, 0), v.asked_at, v.answered_at,
 	coalesce(v.job_run_key, ''), coalesce(v.error_text, '')`
@@ -59,7 +59,7 @@ func scanAnomaly(r pgx.CollectableRow) (Anomaly, error) {
 		&slope, &low, &high, &limit, &limitText, &below, &arrFrom, &arrTo,
 		&peers, &showing, &peersWords, &x.ChangeKind, &x.ChangeRef, &f.CoincidesWith,
 		&x.Confirmed, &x.ConfirmedAt, &x.ConfirmedBy, &x.Looks, &x.Case, &x.CaseJoined, &x.DiagnosisStarted, &x.EndedReason,
-		&dismissedAt, &dis.By, &dis.ByKind, &dis.Reason,
+		&dismissedAt, &dis.By, &dis.ByKind, &dis.Reason, &dis.ReasonKind, &x.Number, &x.Risk.Level, &x.Risk.Reason,
 		&vID, &v.Metric, &v.Type, &v.Help, &v.State, &v.Reason, &v.FirstCluster, &vSeen, &v.Breaks, &v.AskedAt, &v.AnsweredAt, &v.RunKey, &v.Error)
 	if err != nil {
 		return x, err
@@ -324,13 +324,15 @@ func (p *PG) RaiseAnomaly(ctx context.Context, a Anomaly) (Anomaly, bool, error)
 			metric_name, series_query, workload_kind, workload_name, node_name, profile_kind, onset_at, window_start_at, window_end_at,
 			detail_text, basis_text, observed_value, baseline_value, slope_per_hour, slope_low_per_hour, slope_high_per_hour, limit_value,
 			limit_text, is_limit_below, arrives_from_at, arrives_to_at, peers_count, peers_showing_count, peers_words, change_kind, change_ref,
-			change_words, is_confirmed, confirmed_at, confirmed_by, looks_count, case_key, is_case_joined, diagnosis_started_at, ended_reason)
+			change_words, is_confirmed, confirmed_at, confirmed_by, looks_count, case_key, is_case_joined, diagnosis_started_at, ended_reason,
+			risk_level, risk_reason_text)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26,
-			$27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, '')`,
+			$27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, '', $40, $41)`,
 			a.ID, orNil(a.ProfileID), orNil(a.VerdictID), a.Check, f.Kind, f.Metric, f.Query, a.Object.WorkloadKind, a.Object.WorkloadName,
 			a.Object.Node, f.Profile, onset.UTC(), from, to, f.Detail, f.Basis, finite(f.Value), finite(f.Baseline), slope, low, high, limit,
 			limitText, below, arrFrom, arrTo, peers, showing, peersWords, a.ChangeKind, a.ChangeRef, f.CoincidesWith,
-			a.Confirmed, nullTime(a.ConfirmedAt), a.ConfirmedBy, max(a.Looks, 0), a.Case, a.CaseJoined, nullTime(a.DiagnosisStarted))
+			a.Confirmed, nullTime(a.ConfirmedAt), a.ConfirmedBy, max(a.Looks, 0), a.Case, a.CaseJoined, nullTime(a.DiagnosisStarted),
+			a.Risk.Level, a.Risk.Reason)
 		return err
 	})
 	if err != nil {
@@ -425,6 +427,10 @@ func (p *PG) DiagnosedSince(ctx context.Context, cluster, kind, check string, ob
 	return done, err
 }
 
+func (p *PG) SetAnomalyRisk(ctx context.Context, id string, r Risk) error {
+	return p.exec(ctx, `UPDATE metric_anomalies SET risk_level = $2, risk_reason_text = $3 WHERE alert_history_id = $1`, id, r.Level, cut(r.Reason, 500))
+}
+
 func (p *PG) EscalateAnomaly(ctx context.Context, id, severity, sentence string) error {
 	return p.exec(ctx, `UPDATE alert_history SET severity = $2, message = CASE WHEN $3 = '' THEN message ELSE $3 END WHERE alert_history_id = $1`,
 		id, severity, cut(sentence, 500))
@@ -459,7 +465,8 @@ func (p *PG) Abnormal(ctx context.Context, cluster string, from, to time.Time) (
 			FROM alert_history h LEFT JOIN signature_firings f ON f.alert_history_id = h.alert_history_id
 				LEFT JOIN metric_anomalies a ON a.alert_history_id = h.alert_history_id
 			WHERE h.cluster_id = $1 AND h.began_at <= $3 AND coalesce(h.ended_at, greatest(h.seen_at, coalesce(f.holds_until, h.seen_at))) >= $2
-				AND (h.alert_kind = 'early-warning' AND f.alert_history_id IS NOT NULL OR h.alert_kind IN ('anomaly', 'trend') AND a.is_confirmed)
+				AND (h.alert_kind = 'early-warning' AND f.alert_history_id IS NOT NULL OR h.alert_kind IN ('anomaly', 'trend') AND a.is_confirmed
+					AND NOT (a.dismissed_at IS NOT NULL AND a.dismissed_by_kind = 'person' AND a.dismissed_reason_kind = 'normal'))
 			ORDER BY h.began_at, h.alert_history_id`, cluster, from.UTC(), to.UTC())
 		if err != nil {
 			return err

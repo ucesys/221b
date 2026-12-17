@@ -46,6 +46,8 @@ type AnomalyKeeper interface {
 	// an anomaly or a trend (kind) of the cluster's check on the object,
 	// open or ended.
 	DiagnosedSince(ctx context.Context, cluster, kind, check string, obj firetest.Object, since time.Time) (bool, error)
+	// SetAnomalyRisk keeps how much it matters now, and why (MX-46).
+	SetAnomalyRisk(ctx context.Context, id string, r Risk) error
 	// EscalateAnomaly raises its severity, and says it anew.
 	EscalateAnomaly(ctx context.Context, id, severity, sentence string) error
 	// AddAnomalyDeliveries keeps how a trend's channels were told.
@@ -54,7 +56,9 @@ type AnomalyKeeper interface {
 	SetAnomalyVerdict(ctx context.Context, id, verdictID string) error
 	// Abnormal are the spans of a cluster the console's own records say
 	// were abnormal (decision 14): its signatures' firings, and its
-	// confirmed anomalies and trends, each on its object.
+	// confirmed anomalies and trends, each on its object; not those a
+	// person dismissed as normal for the workload, whose hours the
+	// profile then learns from (MX-46).
 	Abnormal(ctx context.Context, cluster string, from, to time.Time) ([]profiles.ObjectSpan, error)
 }
 
@@ -68,9 +72,10 @@ var (
 // trend:<cluster>/<id>.
 func AnomalyKey(kind, cluster, id string) string { return kind + ":" + cluster + "/" + id }
 
-// TimelinePath is an anomaly's or a trend's place in the console: the
-// Timeline on its object and window (decision 30).
-func TimelinePath(id string) string { return "#/observability/timeline/" + id }
+// DrawerPath is an anomaly's or a trend's place in the console: its drawer
+// over Observability › Anomalies, which links to its Timeline (MX-46; a
+// trend's message opened the Timeline before).
+func DrawerPath(id string) string { return "#/observability/anomalies/anomaly/" + id }
 
 // keep says whether an anomaly belongs in a query's answer, as of its
 // moment: one confirmed then (a trend once raised), or with Unconfirmed
@@ -317,6 +322,8 @@ func (m *Memory) RaiseAnomaly(_ context.Context, a Anomaly) (Anomaly, bool, erro
 	}
 	a.Began, a.Seen = a.Began.UTC(), later(a.Seen, a.Began).UTC()
 	a.Object.Cluster = a.Cluster
+	m.numbers++
+	a.Number = m.numbers
 	m.anomalies = append(m.anomalies, memAnomaly{cloneAnomaly(a)})
 	return m.shown(a), true, nil
 }
@@ -394,6 +401,10 @@ func (m *Memory) DiagnosedSince(_ context.Context, cluster, kind, check string, 
 	return false, nil
 }
 
+func (m *Memory) SetAnomalyRisk(_ context.Context, id string, r Risk) error {
+	return m.update(id, func(a *Anomaly) { a.Risk = r })
+}
+
 func (m *Memory) EscalateAnomaly(_ context.Context, id, severity, sentence string) error {
 	return m.update(id, func(a *Anomaly) {
 		a.Severity, a.Finding.Severity = severity, severity
@@ -437,7 +448,7 @@ func (m *Memory) Abnormal(_ context.Context, cluster string, from, to time.Time)
 		if a.Ended != nil {
 			end = *a.Ended
 		}
-		if a.Cluster != cluster || !a.Confirmed || a.Began.After(to) || end.Before(from) {
+		if a.Cluster != cluster || !a.Confirmed || a.Dismissed.teaches() || a.Began.After(to) || end.Before(from) {
 			continue
 		}
 		out = append(out, profiles.ObjectSpan{Object: a.Object, Span: stats.Span{From: a.Began, To: later(end, a.Began), Reason: stats.SpanAnomaly, Ref: a.ID}})

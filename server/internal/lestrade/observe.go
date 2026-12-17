@@ -130,6 +130,7 @@ func newAnomaly(kind string, x found, now time.Time) Anomaly {
 	if x.profile != nil {
 		a.ProfileID = x.profile.ID
 	}
+	a.Risk = RateRisk(x.f, x.profile, now)
 	return a
 }
 
@@ -161,6 +162,7 @@ func (w *Watch) anomalies(ctx context.Context, l *laneLook, founds []found, eval
 				continue
 			}
 			a.Looks, a.Seen = looks, l.now
+			w.rate(ctx, a, &x, l.now)
 		} else {
 			n := newAnomaly(AlertKindAnomaly, x, l.now)
 			n.Sentence = anomalySentence(n.Finding, x.subj.title)
@@ -193,9 +195,23 @@ func (w *Watch) anomalies(ctx context.Context, l *laneLook, founds []found, eval
 	}
 }
 
+// rate keeps an open anomaly's or trend's risk as this look finds it, when
+// it changed (MX-46).
+func (w *Watch) rate(ctx context.Context, a *Anomaly, x *found, now time.Time) {
+	r := RateRisk(x.f, x.profile, now)
+	if r == a.Risk {
+		return
+	}
+	if err := w.o.Anomalies.SetAnomalyRisk(ctx, a.ID, r); err != nil {
+		w.o.Logger.Warn("an anomaly's risk cannot be kept: the next look tries again", "anomaly", a.ID, "err", err)
+		return
+	}
+	a.Risk = r
+}
+
 // observation is an anomaly or a trend as the cases take it.
 func (w *Watch) observation(a *Anomaly, title string, checks []string, severity string) casework.ObservationInput {
-	return casework.ObservationInput{Cluster: a.Cluster, Key: AnomalyKey(a.Kind, a.Cluster, a.ID), Check: a.Check, Title: title, Kind: a.Kind,
+	return casework.ObservationInput{Cluster: a.Cluster, Key: AnomalyKey(a.Kind, a.Cluster, a.ID), Number: NumberText(a.Number), Check: a.Check, Title: title, Kind: a.Kind,
 		Severity: severity, Sentence: a.Sentence, Basis: a.Finding.Basis, Checks: checks, Objects: []firetest.Object{a.Object}, Began: a.Began}
 }
 
@@ -234,7 +250,7 @@ func (w *Watch) settle(ctx context.Context, o *observeLook, a *Anomaly, x *found
 		w.count(func(s *dayCounts) { s.confirmed++ })
 		if w.o.Audit != nil {
 			w.o.Audit.Record(audit.Event{Action: ActionAnomalyRaise, Who: Who, Cluster: a.Cluster, Target: a.Check, Outcome: audit.OutcomeOK,
-				Detail: fmt.Sprintf("anomaly %s confirmed (%s) by Lestrade (no AI): %s%s", a.ID, by, a.Sentence, prefixedText(" Case ", a.Case))})
+				Detail: fmt.Sprintf("anomaly %s confirmed (%s) by Lestrade (no AI): %s%s", a.Named(), by, a.Sentence, prefixedText(" Case ", a.Case))})
 		}
 	}
 	// On an object with an open case it starts nothing more; with none,
@@ -242,8 +258,10 @@ func (w *Watch) settle(ctx context.Context, o *observeLook, a *Anomaly, x *found
 	// whose severity switch covers the cluster's alerts, early warnings
 	// and trends), when a profile judged it: one judged against its own
 	// window alone (too little history) is listed, and not triaged. One a
-	// person dismissed, or asked a diagnosis of, is not triaged either.
-	if a.Case == "" && a.DiagnosisStarted == nil && a.Dismissed == nil && profiled(x.f) {
+	// person dismissed, or asked a diagnosis of, is not triaged either,
+	// nor is one of low risk (MX-46): it is when a later look rates it
+	// higher.
+	if a.Case == "" && a.DiagnosisStarted == nil && a.Dismissed == nil && a.Risk.Level != RiskLow && profiled(x.f) {
 		w.triage(ctx, a)
 	}
 }
@@ -494,6 +512,7 @@ func (w *Watch) trends(ctx context.Context, l *laneLook, founds []found, evaluat
 			continue
 		}
 		a.Looks, a.Seen = looks, l.now
+		w.rate(ctx, a, &x, l.now)
 		if a.Confirmed {
 			if severity == "error" && a.Severity != "error" {
 				w.escalate(ctx, a, x, sentence, checks)
@@ -549,7 +568,7 @@ func (w *Watch) raiseTrend(ctx context.Context, a *Anomaly, x found, checks []st
 	}
 	if w.o.Audit != nil {
 		w.o.Audit.Record(audit.Event{Action: ActionTrendRaise, Who: Who, Cluster: a.Cluster, Target: a.Check, Outcome: audit.OutcomeOK,
-			Detail: fmt.Sprintf("trend %s raised by Lestrade (no AI): %s%s", a.ID, a.Sentence, prefixedText(" Case ", a.Case))})
+			Detail: fmt.Sprintf("trend %s raised by Lestrade (no AI): %s%s", a.Named(), a.Sentence, prefixedText(" Case ", a.Case))})
 	}
 	if a.Severity == "error" {
 		w.tellAndDiagnose(ctx, a, x.subj.title, checks)
@@ -581,10 +600,10 @@ func (w *Watch) escalate(ctx context.Context, a *Anomaly, x found, sentence stri
 // trend that became an error, once, and starts its diagnosis.
 func (w *Watch) tellAndDiagnose(ctx context.Context, a *Anomaly, title string, checks []string) {
 	if w.o.Notifier != nil && len(a.Told) == 0 {
-		msg := cards.EarlyWarningMessage{Cluster: a.Cluster, ClusterName: w.clusterName(a.Cluster), Check: a.Check, Title: title, Severity: "error",
+		msg := cards.EarlyWarningMessage{Cluster: a.Cluster, ClusterName: w.clusterName(a.Cluster), Number: NumberText(a.Number), Check: a.Check, Title: title, Severity: "error",
 			Sentence: a.Sentence, Basis: a.Finding.Basis, Checks: slices.Clone(checks),
 			Objects: []cards.EarlyWarningObject{{Kind: a.Object.Kind, Namespace: a.Object.Namespace, Name: a.Object.Name, Node: a.Object.Node}},
-			Change:  a.Finding.CoincidesWith, Began: a.Began, Path: TimelinePath(a.ID)}
+			Change:  a.Finding.CoincidesWith, Began: a.Began, Path: DrawerPath(a.ID)}
 		list := w.o.Notifier.EarlyWarning(ctx, msg, nil)
 		if len(list) > 0 {
 			if err := w.o.Anomalies.AddAnomalyDeliveries(ctx, a.ID, list); err != nil {

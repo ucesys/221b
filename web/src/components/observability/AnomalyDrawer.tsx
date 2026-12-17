@@ -5,17 +5,36 @@
 // profile and the early warnings raised beside it (MX-45), Wiggins' triage
 // (its verdict, why, how sure, Pilot or Live, and what people did since),
 // and a person's actions on an anomaly: Open a case (no AI), Diagnose (one Alert diagnosis run by
-// the Troubleshooter, whatever the job's severity setting), Dismiss with a
-// reason, and Restore. Whoever may acknowledge it may act on it; each
+// the Troubleshooter, whatever the job's severity setting), Dismiss, in a
+// dialog that says what it does and takes the reason (MX-46), and Restore. Whoever may acknowledge it may act on it; each
 // action is in the audit log, and changes nothing in a cluster. *Open on
 // the Timeline* shows its object's hours around it, as its row's link does.
 import { useCallback, useEffect, useState } from 'react'
 import { CallError } from '../../api/call'
 import { caseHref } from '../../api/casework'
-import { actOnAnomaly, actable, findingLine, OUTCOME_WORDS, readAnomaly, stateWords, rowHref, triageLine, VERDICT_WORDS, type AnomalyAction, type AnomalyDetail, type BesideWarning, type Triage } from '../../lib/anomalies'
+import {
+  actOnAnomaly,
+  actable,
+  anomalyLabel,
+  DISMISS_KINDS,
+  findingLine,
+  OUTCOME_WORDS,
+  readAnomaly,
+  RISK_WORDS,
+  stateWords,
+  rowHref,
+  triageLine,
+  VERDICT_WORDS,
+  type AnomalyAction,
+  type AnomalyDetail,
+  type BesideWarning,
+  type DismissKind,
+  type Triage,
+} from '../../lib/anomalies'
 import { fmtTs } from '../../lib/format'
 import { timelineHref } from '../../lib/router'
 import { runHref } from '../aiops/jobsRoute'
+import { ConfirmDialog } from '../ConfirmDialog'
 import { Drawer } from '../Drawer'
 import { AnomalyChart } from './AnomalyChart'
 
@@ -112,6 +131,7 @@ function WarningRow({ w }: { w: BesideWarning }) {
     <tr data-testid="anomaly-warning" data-id={w.earlyWarningId}>
       <td style={cell}>
         <a className="rk-link" href={rowHref({ type: 'early-warning', earlyWarningId: w.earlyWarningId, anomalyId: '' })} title={w.sentence}>
+          {anomalyLabel(w) ? `${anomalyLabel(w)} · ` : ''}
           {w.title || w.check}
         </a>
         <br />
@@ -174,13 +194,66 @@ function Beside({ a }: { a: AnomalyDetail }) {
   )
 }
 
+/** The Dismiss dialog: what a dismissal does, and why it is one (MX-46). */
+function DismissDialog({ a, busy, error, onDismiss, onCancel }: { a: AnomalyDetail; busy: boolean; error?: string; onDismiss: (why: { kind: DismissKind; reason: string }) => void; onCancel: () => void }) {
+  const [kind, setKind] = useState<DismissKind | ''>('')
+  const [reason, setReason] = useState('')
+  const name = anomalyLabel(a)
+  return (
+    <ConfirmDialog
+      title={name ? `Dismiss ${name}?` : 'Dismiss this anomaly?'}
+      confirm="Dismiss"
+      busy={busy}
+      disabled={!kind || (kind === 'other' && !reason.trim())}
+      error={error}
+      onConfirm={() => kind && onDismiss({ kind, reason: reason.trim() })}
+      onCancel={onCancel}
+    >
+      <p style={{ margin: 0 }}>{a.sentence}</p>
+      <ul style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 4, color: 'var(--fg2)' }} data-testid="anomaly-dismiss-does">
+        <li>
+          It leaves the list for everyone. It stays behind <b>Show dismissed</b>, where <b>Restore</b> brings it back.
+        </li>
+        <li>Nothing changes on the cluster.</li>
+        <li>If it ends and starts again later, it is listed again.</li>
+        <li>Wiggins, the triage, is given your reason the next time this happens here.</li>
+      </ul>
+      <fieldset style={{ margin: 0, padding: 0, border: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <legend style={{ padding: 0, marginBottom: 6, fontWeight: 600 }}>Why?</legend>
+        {DISMISS_KINDS.map((k) => (
+          <label key={k.kind} className="rk-check" style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
+            <input type="radio" name="dismiss-kind" checked={kind === k.kind} onChange={() => setKind(k.kind)} data-testid={`anomaly-dismiss-${k.kind}`} />
+            <span>
+              {k.label}
+              {k.hint && <span style={{ color: 'var(--fg3)' }}> · {k.hint}</span>}
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      {kind === 'normal' && (
+        <p className="rk-callout" data-tone="warn" style={{ margin: 0, fontSize: 12.5 }} data-testid="anomaly-dismiss-learns">
+          From the next nightly pass, these hours count in its usual range, so the same values are no longer an anomaly. If this is a slow leak, that accepts the leak too. Restore undoes it at the pass after.
+        </p>
+      )}
+      {kind && (
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, color: 'var(--fg2)' }}>
+          {kind === 'other' ? 'Your reason' : 'More, if you like'}
+          <span className="rk-field">
+            <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} maxLength={900} data-testid="anomaly-dismiss-reason" />
+          </span>
+        </label>
+      )}
+    </ConfirmDialog>
+  )
+}
+
 /** The anomaly, over the table: see the top of the file. */
 export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: Props) {
   const [got, setGot] = useState<{ id: string; a: AnomalyDetail | null; error: string }>({ id: '', a: null, error: '' })
   const [busy, setBusy] = useState(false)
   const [refusal, setRefusal] = useState<{ text: string; case?: { id: string; number: number } } | null>(null)
   const [dismissing, setDismissing] = useState(false)
-  const [reason, setReason] = useState('')
+  const [notDismissed, setNotDismissed] = useState('')
   const read = useCallback(() => {
     readAnomaly(id).then(
       (a) => setGot({ id, a, error: '' }),
@@ -190,19 +263,22 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
   useEffect(() => read(), [read])
   const a = got.id === id ? got.a : null
   const error = got.id === id ? got.error : ''
-  const act = async (action: AnomalyAction) => {
+  const act = async (action: AnomalyAction, why?: { kind: DismissKind; reason: string }) => {
     setBusy(true)
     setRefusal(null)
+    setNotDismissed('')
     try {
-      const next = await actOnAnomaly(id, action, reason)
+      const next = await actOnAnomaly(id, action, why)
       setGot({ id, a: next, error: '' })
       setDismissing(false)
-      setReason('')
       onToast(DONE[action])
       onChanged?.()
     } catch (e) {
       const c = e instanceof CallError ? (e.body?.case as { id: string; number: number } | undefined) : undefined
-      setRefusal({ text: e instanceof Error ? e.message : String(e), case: c })
+      const text = e instanceof Error ? e.message : String(e)
+      // The dialog says why a dismissal was refused: it is over the drawer.
+      if (action === 'dismiss') setNotDismissed(text)
+      else setRefusal({ text, case: c })
       read()
     } finally {
       setBusy(false)
@@ -247,7 +323,7 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
         </button>
       )}
       {may && !a.dismissed && (
-        <button className="rk-btn" disabled={busy} onClick={() => setDismissing(true)} aria-expanded={dismissing} data-testid="anomaly-dismiss">
+        <button className="rk-btn" disabled={busy} onClick={() => setDismissing(true)} aria-haspopup="dialog" data-testid="anomaly-dismiss">
           Dismiss…
         </button>
       )}
@@ -266,6 +342,14 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
   )
   const kicker = (
     <span>
+      {anomalyLabel(a) && (
+        <>
+          <span className="rk-mono" data-testid="anomaly-drawer-id">
+            {anomalyLabel(a)}
+          </span>
+          {' · '}
+        </>
+      )}
       {kind} · <span className="rk-mono">{a.check}</span> · {clusterName(a.cluster)}
     </span>
   )
@@ -275,6 +359,11 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
         {s.label}
       </span>
       {s.detail && <span style={{ color: 'var(--fg3)' }}>{s.detail}</span>}
+      {a.risk && (
+        <span className="rk-tag" data-tone={RISK_WORDS[a.risk.level].tone} style={{ fontSize: 11, padding: '2px 8px' }} title={a.risk.reason} data-testid="anomaly-drawer-risk" data-risk={a.risk.level}>
+          {RISK_WORDS[a.risk.level].label} risk
+        </span>
+      )}
       {a.dismissed && (
         <span className="rk-tag" data-tone="mut" style={{ fontSize: 11, padding: '2px 8px' }}>
           Dismissed
@@ -305,24 +394,6 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
             Dismissed by {a.dismissed.byWiggins ? 'Wiggins, the triage' : a.dismissed.by} at {fmtTs(a.dismissed.at)}: {a.dismissed.reason}
           </p>
         )}
-        {dismissing && (
-          <div className="rk-card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }} data-testid="anomaly-dismiss-form">
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, color: 'var(--fg2)' }}>
-              Why is it not worth anyone&rsquo;s time? Wiggins learns from it.
-              <span className="rk-field">
-                <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} maxLength={1000} autoFocus data-testid="anomaly-dismiss-reason" />
-              </span>
-            </label>
-            <span style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-              <button className="rk-btn" onClick={() => setDismissing(false)}>
-                Cancel
-              </button>
-              <button className="rk-btn" data-primary="true" disabled={busy || !reason.trim()} onClick={() => void act('dismiss')} data-testid="anomaly-dismiss-confirm">
-                Dismiss
-              </button>
-            </span>
-          </div>
-        )}
         <AnomalyChart id={id} />
         {a.type === 'anomaly' && (
           <section aria-label="Wiggins' triage">
@@ -333,7 +404,9 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
               <TriageView t={a.triage} />
             ) : (
               <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }} data-testid="anomaly-triage-none">
-                Not triaged: the Anomaly triage job triages a confirmed anomaly with no open case, once a day for its object and check, while it is on.
+                {a.risk?.level === 'low'
+                  ? 'Not triaged: its risk is low. Wiggins is asked if it rises.'
+                  : 'Not triaged: the Anomaly triage job triages a confirmed anomaly of medium or high risk with no open case, once a day for its object and check, while it is on.'}
               </p>
             )}
           </section>
@@ -348,6 +421,8 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
             <dd className="rk-mono">{first ? (first.namespace ? `${first.namespace} / ${first.name}` : first.name) : '—'}</dd>
             <dt style={dt}>Began</dt>
             <dd>{fmtTs(a.began)}</dd>
+            <dt style={dt}>Risk</dt>
+            <dd data-testid="anomaly-risk-why">{a.risk ? `${RISK_WORDS[a.risk.level].label}. ${a.risk.reason}` : 'Not rated: it was raised before the risks were'}</dd>
             <dt style={dt}>Basis</dt>
             <dd>{a.finding?.basis || a.basis || '—'}</dd>
             <dt style={dt}>Raised by</dt>
@@ -366,6 +441,18 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
             </dd>
           </dl>
         </section>
+        {dismissing && (
+          <DismissDialog
+            a={a}
+            busy={busy}
+            error={notDismissed}
+            onDismiss={(why) => void act('dismiss', why)}
+            onCancel={() => {
+              setDismissing(false)
+              setNotDismissed('')
+            }}
+          />
+        )}
         {!a.mayAct && a.type === 'anomaly' && <p style={{ margin: 0, fontSize: 12, color: 'var(--fg3)' }}>Sign in to act on it.</p>}
       </div>
     </Drawer>

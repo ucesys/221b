@@ -36,6 +36,13 @@ export function ConfirmDialog({ title, children, confirm, danger, busy, disabled
   useEffect(() => {
     ;(cancel.current ?? ok.current)?.focus()
   }, [])
+  // Refused, the confirming button that was disabled while it worked has
+  // dropped focus out of the dialog: back to Cancel.
+  const was = useRef(busy)
+  useEffect(() => {
+    if (was.current && !busy) (cancel.current ?? ok.current)?.focus()
+    was.current = busy
+  }, [busy])
   const stop = (e: { stopPropagation: () => void }) => e.stopPropagation()
   return createPortal(
     <div style={{ position: 'fixed', inset: 0, zIndex: 60, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, whiteSpace: 'normal' }} onClick={stop} onMouseDown={stop} onKeyDown={stop}>

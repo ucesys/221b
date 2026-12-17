@@ -97,8 +97,10 @@ const (
 // Anomaly is an anomaly or a trend: its row of alert_history and its row
 // of metric_anomalies.
 type Anomaly struct {
-	// ID is its alert_history_id; Cluster the cluster's id.
+	// ID is its alert_history_id; Number what people call it by, A-123
+	// (NumberText; MX-46); Cluster the cluster's id.
 	ID      string
+	Number  int64
 	Cluster string
 	// Kind is AlertKindAnomaly or AlertKindTrend (alert_kind); Check the
 	// check name (the row's reason); Severity the worst it reached;
@@ -124,6 +126,8 @@ type Anomaly struct {
 	ConfirmedAt *time.Time
 	ConfirmedBy string
 	Looks       int
+	// Risk is how much it matters, as its last look rated it (MX-46).
+	Risk Risk
 	// Began is the look that found it, Seen the last look that found it
 	// still, Ended when it ended (nil while it holds), and EndedReason why
 	// (AnomalyReturned, AnomalyAcknowledged or AnomalyArrived; "" while it

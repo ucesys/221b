@@ -31,6 +31,8 @@ type EarlyWarningMessage struct {
 	// Cluster is the cluster's id, ClusterName its name.
 	Cluster     string
 	ClusterName string
+	// Number is what people call it by, A-123; "" for none.
+	Number string
 	// Check is the signature's check name (engine.fabric-drop), Title its
 	// title.
 	Check string
@@ -349,6 +351,7 @@ type warning struct {
 // text a person reads, or a time; no number of the store but what the
 // sentence says.
 type warningSummary struct {
+	Number      string          `json:"number,omitempty"`
 	Cluster     string          `json:"cluster"`
 	ClusterName string          `json:"clusterName"`
 	Check       string          `json:"check"`
@@ -404,7 +407,7 @@ func (s *Store) warningFor(msg EarlyWarningMessage, link string) warning {
 			cluster = clean(msg.Cluster, MaxTitle)
 		}
 	}
-	sum := warningSummary{Cluster: clean(msg.Cluster, MaxTitle), ClusterName: cluster, Check: clean(msg.Check, MaxTitle), Title: clean(msg.Title, MaxTitle),
+	sum := warningSummary{Number: clean(msg.Number, 32), Cluster: clean(msg.Cluster, MaxTitle), ClusterName: cluster, Check: clean(msg.Check, MaxTitle), Title: clean(msg.Title, MaxTitle),
 		Severity: "warning", Sentence: clean(msg.Sentence, maxWarningText), Basis: clean(msg.Basis, maxWarningText), Change: clean(msg.Change, maxWarningText),
 		Began: msg.Began.UTC(), Objects: []warningObject{}}
 	if msg.Severity == "error" {
@@ -422,7 +425,11 @@ func (s *Store) warningFor(msg EarlyWarningMessage, link string) warning {
 		}
 		sum.Objects = append(sum.Objects, warningObject{Kind: clean(o.Kind, 64), Namespace: clean(o.Namespace, 253), Name: clean(o.Name, 253), Node: clean(o.Node, 253)})
 	}
-	lines := []string{fmt.Sprintf("Early warning on %s (%s): %s", sum.ClusterName, severityWord(sum.Severity), sum.Sentence)}
+	what := "Early warning"
+	if sum.Number != "" {
+		what += " " + sum.Number
+	}
+	lines := []string{fmt.Sprintf("%s on %s (%s): %s", what, sum.ClusterName, severityWord(sum.Severity), sum.Sentence)}
 	if sum.Basis != "" {
 		lines = append(lines, sum.Basis)
 	}

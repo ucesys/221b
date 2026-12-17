@@ -137,8 +137,17 @@ func (w *Watch) triageMode(ctx context.Context) string {
 func (w *Watch) triageEvent(a *Anomaly, t Triage, at time.Time) jobs.Event {
 	key := AnomalyKey(a.Kind, a.Cluster, a.ID)
 	return jobs.Event{Kind: jobs.EventAnomaly, Cluster: a.Cluster, Key: fmt.Sprintf("%s#%s@%d", key, t.ID, at.Unix()), Ref: key, Severity: a.Severity,
-		Label: fmt.Sprintf("Triage of %s on %s at %s", a.Check, a.Object.Name, stamp(a.Began, w.o.Location)), JobKind: jobs.KindAnomalyTriage,
+		Label: fmt.Sprintf("Triage of %s%s on %s at %s", prefixNumber(a.Number), a.Check, a.Object.Name, stamp(a.Began, w.o.Location)), JobKind: jobs.KindAnomalyTriage,
 		Data: jobs.TriageRequest{Cluster: a.Cluster, Anomaly: a.ID, Triage: t.ID}}
+}
+
+// prefixNumber is an anomaly's number before its check, "A-12, "; "" for
+// none.
+func prefixNumber(n int64) string {
+	if n <= 0 {
+		return ""
+	}
+	return NumberText(n) + ", "
 }
 
 // triage starts the Anomaly triage job on a confirmed anomaly with no open
@@ -406,7 +415,11 @@ func (w *Watch) Triage(ctx context.Context, env *jobs.RunEnv) (jobs.Outcome, err
 	if t.Mode == jobs.ModePilot && env.Job.Second != nil && env.Kind.SecondOpinion {
 		t.Second = w.secondOpinion(ctx, env, a.Cluster, task, *env.Job.Second)
 	}
-	report := fmt.Sprintf("**Wiggins**: %s (%s confidence). %s", t.Verdict, t.Confidence, t.Reason)
+	on := ""
+	if n := NumberText(a.Number); n != "" {
+		on = " on " + n
+	}
+	report := fmt.Sprintf("**Wiggins**%s: %s (%s confidence). %s", on, t.Verdict, t.Confidence, t.Reason)
 	if t.Mode == jobs.ModeLive {
 		report += "\n\n" + w.act(ctx, &a, &t)
 	} else {
@@ -529,7 +542,7 @@ func (w *Watch) act(ctx context.Context, a *Anomaly, t *Triage) string {
 	}
 	if w.o.Audit != nil {
 		w.o.Audit.Record(audit.Event{Action: ActionAnomalyTriage, Who: wigginsWho, Cluster: a.Cluster, Target: AnomalyKey(a.Kind, a.Cluster, a.ID), Outcome: audit.OutcomeOK,
-			Detail: fmt.Sprintf("anomaly %s triaged by Wiggins (AI, %s): %s, %s confidence: %s %s", a.ID, t.Model, t.Verdict, t.Confidence, t.Reason, said)})
+			Detail: fmt.Sprintf("anomaly %s triaged by Wiggins (AI, %s): %s, %s confidence: %s %s", a.Named(), t.Model, t.Verdict, t.Confidence, t.Reason, said)})
 	}
 	return said
 }

@@ -9,7 +9,23 @@
 import { useCallback, useEffect, useState } from 'react'
 import { caseHref } from '../../api/casework'
 import { useDetails } from '../../api/details'
-import { ackEarlyWarning, minutesLeft, objectText, outcomesText, readEarlyWarning, resultText, scoreText, sentenceAt, stateWords, toldText, warningTimelineHref, withinText, type EarlyWarningDetail } from '../../lib/anomalies'
+import {
+  ackEarlyWarning,
+  anomalyLabel,
+  minutesLeft,
+  objectText,
+  outcomesText,
+  readEarlyWarning,
+  resultText,
+  RISK_WORDS,
+  scoreText,
+  sentenceAt,
+  stateWords,
+  toldText,
+  warningTimelineHref,
+  withinText,
+  type EarlyWarningDetail,
+} from '../../lib/anomalies'
 import { fmtClock, fmtTs } from '../../lib/format'
 import { peekParam } from '../../lib/peek'
 import { apiPath, clusterHref, observabilityHref } from '../../lib/router'
@@ -155,6 +171,14 @@ export function EarlyWarning({ id, now, clusterName, onClose, onToast }: Props) 
   )
   const kicker = (
     <span>
+      {anomalyLabel(w) && (
+        <>
+          <span className="rk-mono" data-testid="early-warning-id">
+            {anomalyLabel(w)}
+          </span>
+          {' · '}
+        </>
+      )}
       Early warning ·{' '}
       <a className="rk-link rk-mono" href={observabilityHref('signatures', [w.signatureId])}>
         {w.check}
@@ -167,6 +191,11 @@ export function EarlyWarning({ id, now, clusterName, onClose, onToast }: Props) 
       <span className="rk-tag" data-tone={w.severity === 'error' ? 'err' : 'warn'} style={{ fontSize: 11, padding: '2px 8px' }}>
         {w.severity === 'error' ? 'Error' : 'Warning'}
       </span>
+      {w.risk && (
+        <span className="rk-tag" data-tone={RISK_WORDS[w.risk.level].tone} style={{ fontSize: 11, padding: '2px 8px' }} title={w.risk.reason} data-testid="early-warning-risk">
+          {RISK_WORDS[w.risk.level].label} risk
+        </span>
+      )}
       <span className="rk-tag" data-tone={s.tone} style={{ fontSize: 11, padding: '2px 8px' }} data-testid="early-warning-state" data-state={w.state}>
         {s.label}
         {w.state === 'waiting' ? ` · ${left === 1 ? '1 minute' : `${left} minutes`} left` : ''}

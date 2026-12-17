@@ -15,6 +15,7 @@ import (
 	"github.com/ucesys/221b/server/internal/firetest"
 	"github.com/ucesys/221b/server/internal/jobs"
 	"github.com/ucesys/221b/server/internal/metrics"
+	"github.com/ucesys/221b/server/internal/profiles"
 	"github.com/ucesys/221b/server/internal/signatures"
 	"github.com/ucesys/221b/server/internal/stats"
 )
@@ -30,8 +31,9 @@ import (
 // on the same object and workload. A light model on a 24 GB card may have
 // an 8 to 16 thousand token window, so the packet keeps to a token budget:
 // past it, its oldest dated lines go first, whichever list they are in but
-// the early warnings'; then the oldest early warnings, which are few and
-// each say what usually follows; then half the chart's points, then the
+// the early warnings' and the past outcomes that give a person's reason;
+// then the oldest of those (MX-46); then the oldest early warnings, which
+// are few and each say what usually follows; then half the chart's points, then the
 // texts are clipped.
 
 // The packet's budget and bounds.
@@ -57,6 +59,9 @@ func estimateTokens(s string) int { return (len(s) + 3) / 4 }
 type packetLine struct {
 	at   time.Time
 	text string
+	// reason says the line gives a person's reason to dismiss: it is cut
+	// only once every line without one is gone.
+	reason bool
 }
 
 // triagePacket is what the question quotes, and how many of its oldest
@@ -113,7 +118,8 @@ func (w *Watch) packet(ctx context.Context, a *Anomaly) triagePacket {
 
 // fitPacket renders the parts within a budget of tokens: past it, the
 // oldest dated line of any list but the early warnings' goes first, one at
-// a time; then the oldest early warnings; then the chart's points are
+// a time, those that give a person's reason last; then the oldest early
+// warnings; then the chart's points are
 // halved, down to 12; then each text is clipped.
 func fitPacket(p packetParts, budget int) triagePacket {
 	for _, s := range datedSections {
@@ -134,25 +140,13 @@ func fitPacket(p packetParts, budget int) triagePacket {
 		if estimateTokens(text) <= budget {
 			return triagePacket{text: text, cut: cut, lines: linesOf(p)}
 		}
-		// The oldest dated line, whichever list it is in; the early
-		// warnings' only when no other is left.
-		oldest, at := "", time.Time{}
-		for _, s := range datedSections {
-			if s == warningsSection {
-				continue
-			}
-			if list := p.dated[s]; len(list) > 0 {
-				if t := list[len(list)-1].at; oldest == "" || t.Before(at) {
-					oldest, at = s, t
-				}
-			}
-		}
-		if oldest == "" && len(p.dated[warningsSection]) > 0 {
-			oldest = warningsSection
-		}
+		// The oldest dated line, whichever list it is in; one that gives a
+		// person's reason when no other is left, and the early warnings'
+		// last.
+		oldest, i := oldestLine(p.dated)
 		switch {
 		case oldest != "":
-			p.dated[oldest] = p.dated[oldest][:len(p.dated[oldest])-1]
+			p.dated[oldest] = slices.Delete(slices.Clone(p.dated[oldest]), i, i+1)
 			cut++
 		case len(p.chart.points) > 12:
 			p.chart.points = thin(p.chart.points, len(p.chart.points)/2)
@@ -162,6 +156,30 @@ func fitPacket(p packetParts, budget int) triagePacket {
 			return triagePacket{text: text, cut: cut, lines: linesOf(p)}
 		}
 	}
+}
+
+// oldestLine is the dated line to cut next: its list and its place there;
+// "" when none is left.
+func oldestLine(dated map[string][]packetLine) (string, int) {
+	rank := func(section string, l packetLine) int {
+		switch {
+		case section == warningsSection:
+			return 2
+		case l.reason:
+			return 1
+		}
+		return 0
+	}
+	in, at := "", 0
+	var next packetLine
+	for _, s := range datedSections {
+		for i, l := range dated[s] {
+			if in == "" || rank(s, l) < rank(in, next) || rank(s, l) == rank(in, next) && l.at.Before(next.at) {
+				in, at, next = s, i, l
+			}
+		}
+	}
+	return in, at
 }
 
 func linesOf(p packetParts) map[string]int {
@@ -190,7 +208,7 @@ func renderPacket(p packetParts) string {
 		"events":  "None in the cluster's cache on it, its pods or its node in the window.",
 		"alerts":  "None on it, its pods or its node in the window.", warningsSection: "None raised on it, its workload or its node around it.",
 		"other-anomalies": "None on the same object, workload or node in the window.",
-		"past-outcomes":   "None: this check was not triaged before on this object or its workload.",
+		"past-outcomes":   "None: this check was not triaged, nor dismissed by a person, before on this object or its workload.",
 		"known-issues":    "None that names it, its workload or its metric.", "exceptions": "None for this check or this object.",
 	}
 	for _, s := range []string{"changes", "events", "alerts", warningsSection, "other-anomalies"} {
@@ -254,6 +272,12 @@ func (w *Watch) anomalyPart(ctx context.Context, a *Anomaly) string {
 	if f.Metric != "" {
 		fmt.Fprintf(&b, "metric: %s\n", f.Metric)
 	}
+	if unit := stats.UnitName(unitOfCheck(a.Check), f.Metric); unit != "" {
+		fmt.Fprintf(&b, "its values below and in the chart are in: %s\n", unit)
+	}
+	if a.Risk.Level != "" {
+		fmt.Fprintf(&b, "risk, rated with no AI: %s. %s\n", a.Risk.Level, a.Risk.Reason)
+	}
 	fmt.Fprintf(&b, "value now: %s; usual level: %s\n", packetNumber(f.Value), packetNumber(f.Baseline))
 	switch p := w.profileOf(ctx, a); {
 	case p == nil:
@@ -283,6 +307,17 @@ func (w *Watch) anomalyPart(ctx context.Context, a *Anomaly) string {
 		fmt.Fprintf(&b, "basis: %s\n", clipText(f.Basis, 500))
 	}
 	return b.String()
+}
+
+// unitOfCheck is the unit the catalogue gives a check's values; "" for a
+// check that is no item of it.
+func unitOfCheck(check string) string {
+	for _, it := range profiles.Catalogue() {
+		if it.Key == check {
+			return it.Unit
+		}
+	}
+	return ""
 }
 
 func firstTime(list ...time.Time) time.Time {
@@ -577,8 +612,20 @@ func (w *Watch) otherAnomalyLines(ctx context.Context, a *Anomaly, from, to time
 	return out
 }
 
+// pastReason bounds a person's reason to dismiss in a line, in bytes.
+const pastReason = 200
+
+// dismissedWords say a person's dismissal with its reason: "dismissed it:
+// “Normal for this workload.”".
+func dismissedWords(d *Dismissal) string {
+	return "dismissed it: “" + clipText(strings.Join(strings.Fields(d.Reason), " "), pastReason) + "”"
+}
+
 // pastLines are the past outcomes of the same check on the same object
-// and workload: Wiggins' verdict, and what a person did.
+// and workload, the newest pastTriages in all: Wiggins' verdict and what a
+// person did, with their reason when they dismissed it; and the anomalies a
+// person dismissed that Wiggins was not asked about, or did not answer on
+// (MX-46).
 func (w *Watch) pastLines(ctx context.Context, a *Anomaly) []packetLine {
 	store := w.triages()
 	if store == nil {
@@ -592,18 +639,38 @@ func (w *Watch) pastLines(ctx context.Context, a *Anomaly) []packetLine {
 	for _, p := range list {
 		text := fmt.Sprintf("%s on %s: Wiggins said %s (%s confidence, %s): %s", when(p.Began), objectWords(p.Object), p.Verdict, p.Confidence, p.Mode, clipText(p.Reason, 200))
 		did := []string{}
+		reason := p.Dismissed != nil && p.Dismissed.ByKind == DismissedByPerson && p.Dismissed.Reason != ""
+		said := false
 		for _, o := range p.Outcomes {
 			s := outcomeWords(o.Kind)
+			if o.Kind == OutcomeDismissed && reason {
+				s, said = dismissedWords(p.Dismissed), true
+			}
 			if o.Overruled {
 				s += ", overruling it"
 			}
 			did = append(did, s)
 		}
+		if reason && !said {
+			did = append(did, dismissedWords(p.Dismissed))
+		}
 		if len(did) == 0 {
 			did = append(did, "nothing")
 		}
 		text += " A person did: " + strings.Join(did, "; ") + "."
-		out = append(out, packetLine{at: p.Created, text: text})
+		out = append(out, packetLine{at: p.Created, text: text, reason: reason})
+	}
+	alone, err := store.PastDismissals(ctx, a.Cluster, a.Check, a.Object, a.ID, pastTriages)
+	if err != nil {
+		w.o.Logger.Debug("the dismissals of before cannot be read: the packet goes without", "anomaly", a.ID, "err", err)
+	}
+	for _, d := range alone {
+		out = append(out, packetLine{at: d.At, reason: true,
+			text: fmt.Sprintf("%s on %s: Wiggins gave no verdict. A person did: %s.", when(d.Began), objectWords(d.Object), dismissedWords(&d.Dismissal))})
+	}
+	slices.SortStableFunc(out, func(a, b packetLine) int { return b.at.Compare(a.at) })
+	if len(out) > pastTriages {
+		out = out[:pastTriages]
 	}
 	return out
 }
