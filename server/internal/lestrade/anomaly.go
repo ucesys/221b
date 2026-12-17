@@ -344,8 +344,10 @@ func (m *Memory) SawAnomaly(_ context.Context, id string, at time.Time, looks in
 	})
 }
 
-// sighted is a finding as a later look found it: the figures now, its
-// onset, check and object as first found.
+// sighted is a finding as a later look found it: the figures now, the
+// profile it was judged against now (an anomaly raised with too little
+// history is judged against the profile the next pass makes), its onset,
+// check and object as first found.
 func sighted(was, now stats.Finding) stats.Finding {
 	now.Kind, now.Check, now.Object, now.Onset = was.Kind, was.Check, was.Object, was.Onset
 	if now.Window.From.IsZero() || was.Window.From.Before(now.Window.From) && !was.Window.From.IsZero() {
@@ -353,6 +355,9 @@ func sighted(was, now stats.Finding) stats.Finding {
 	}
 	if now.Severity == "" {
 		now.Severity = was.Severity
+	}
+	if now.Profile == "" {
+		now.Profile = was.Profile
 	}
 	return now
 }

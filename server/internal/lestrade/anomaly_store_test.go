@@ -146,6 +146,43 @@ func TestTheAnomaliesAreKeptAndReadBack(t *testing.T) {
 	}
 }
 
+// A later look keeps the profile the anomaly was judged against then, and
+// its usual level: one raised with too little history and seen again after
+// the nightly pass made a noisy profile says noisy, as its triage read it.
+// A look that names no profile keeps the one before (December 16, 2026).
+func TestALaterLookKeepsTheProfileItWasJudgedAgainst(t *testing.T) {
+	for name, mk := range anomalyStores() {
+		t.Run(name, func(t *testing.T) {
+			s, _ := mk(t)
+			ctx := context.Background()
+			f := floorFinding(t0)
+			f.Profile, f.Baseline = stats.ProfileTooLittleHistory, 0
+			got, created, err := s.RaiseAnomaly(ctx, Anomaly{Kind: AlertKindAnomaly, Cluster: "c1", Check: "workload.memory-floor", Severity: "warning",
+				Object: engine(), Finding: f, Began: t0, Seen: t0, Looks: 1})
+			if err != nil || !created {
+				t.Fatalf("raised: %v %v", created, err)
+			}
+			later := floorFinding(t0.Add(5 * time.Minute))
+			later.Profile, later.Baseline = stats.ProfileNoisy, 4.4e7
+			if err := s.SawAnomaly(ctx, got.ID, t0.Add(5*time.Minute), 2, later); err != nil {
+				t.Fatal(err)
+			}
+			x, _, err := s.Anomaly(ctx, got.ID)
+			if err != nil || x.Finding.Profile != stats.ProfileNoisy || x.Finding.Baseline != 4.4e7 {
+				t.Fatalf("after a look against a noisy profile: profile %q, baseline %v, %v", x.Finding.Profile, x.Finding.Baseline, err)
+			}
+			none := floorFinding(t0.Add(10 * time.Minute))
+			none.Profile, none.Baseline = "", 4.5e7
+			if err := s.SawAnomaly(ctx, got.ID, t0.Add(10*time.Minute), 3, none); err != nil {
+				t.Fatal(err)
+			}
+			if x, _, _ = s.Anomaly(ctx, got.ID); x.Finding.Profile != stats.ProfileNoisy || x.Finding.Baseline != 4.5e7 {
+				t.Fatalf("after a look that names none: profile %q, baseline %v", x.Finding.Profile, x.Finding.Baseline)
+			}
+		})
+	}
+}
+
 // What Anomalies lists as of a moment: the confirmed ones and the raised
 // trends active then; the unconfirmed behind Show unconfirmed; the ended
 // in the 24 hours before behind Ended; a trend of one look never; and,

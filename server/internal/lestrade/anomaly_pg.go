@@ -391,8 +391,9 @@ func (p *PG) SawAnomaly(ctx context.Context, id string, at time.Time, looks int,
 			detail_text = CASE WHEN $4 = '' THEN detail_text ELSE $4 END, basis_text = CASE WHEN $5 = '' THEN basis_text ELSE $5 END,
 			observed_value = $6, slope_per_hour = coalesce($7, slope_per_hour), slope_low_per_hour = coalesce($8, slope_low_per_hour),
 			slope_high_per_hour = coalesce($9, slope_high_per_hour), arrives_from_at = coalesce($10, arrives_from_at),
-			arrives_to_at = coalesce($11, arrives_to_at) WHERE alert_history_id = $1`,
-			id, max(looks, 0), later(f.Window.To, at).UTC(), f.Detail, f.Basis, finite(f.Value), slope, low, high, arrFrom, arrTo)
+			arrives_to_at = coalesce($11, arrives_to_at), profile_kind = CASE WHEN $12 = '' THEN profile_kind ELSE $12 END,
+			baseline_value = $13 WHERE alert_history_id = $1`,
+			id, max(looks, 0), later(f.Window.To, at).UTC(), f.Detail, f.Basis, finite(f.Value), slope, low, high, arrFrom, arrTo, f.Profile, finite(f.Baseline))
 		return err
 	})
 }
