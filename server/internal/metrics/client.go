@@ -89,6 +89,9 @@ type StoreError struct {
 	// for an answer that is not its API's.
 	Type    string
 	Message string
+	// TooLarge says the answer was past MaxBody, and was not read: one to
+	// fewer series or a shorter window may be.
+	TooLarge bool
 }
 
 func (e *StoreError) Error() string {
@@ -490,7 +493,7 @@ func (c *Client) get(ctx context.Context, path string, p url.Values) ([]byte, er
 		return nil, err
 	}
 	if int64(len(resp.Body)) > c.lim.MaxBody {
-		return nil, &StoreError{Status: resp.Status, Message: fmt.Sprintf("the answer is larger than %d MiB, and is not read: ask for fewer series or a shorter window", c.lim.MaxBody>>20)}
+		return nil, &StoreError{Status: resp.Status, TooLarge: true, Message: fmt.Sprintf("the answer is larger than %d MiB, and is not read: ask for fewer series or a shorter window", c.lim.MaxBody>>20)}
 	}
 	if resp.Status/100 != 2 {
 		var env envelope

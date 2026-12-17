@@ -215,6 +215,9 @@ type Watch struct {
 	// one ran out of time before it.
 	firstMu sync.Mutex
 	firstOn map[string]string
+
+	// constants are the turns of the fast lane's constant series (MX-48).
+	constants constantTurns
 }
 
 // splits says a lane asks an item a namespace at a time on a cluster.
@@ -254,6 +257,21 @@ type dayCounts struct {
 	// the longest of them on one cluster.
 	steady, steadyLong int
 	longest            clusterLook
+	// constants are the clusters with more metrics of constant series than
+	// a look of the fast lane asks, and how many (MX-48).
+	constants map[string]int
+}
+
+// constantsOn counts a cluster's metrics of constant series, where they
+// take turns.
+func (s *dayCounts) constantsOn(cluster string, metrics int) {
+	if metrics <= MaxConstantMetrics {
+		return
+	}
+	if s.constants == nil {
+		s.constants = map[string]int{}
+	}
+	s.constants[cluster] = max(s.constants[cluster], metrics)
 }
 
 // clusterLook is one look of a lane at one cluster: when it began, and how

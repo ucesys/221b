@@ -12,6 +12,7 @@ import (
 
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/promql/parser"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/ucesys/221b/server/internal/firetest"
 	"github.com/ucesys/221b/server/internal/metrics"
@@ -174,13 +175,17 @@ type Owners struct {
 	asked map[string]bool
 	all   bool
 	r     *metrics.Resolver
+	// names are the pods known, by namespace, and shorts what could not be
+	// read whole.
+	names  map[string][]string
+	shorts []Short
 }
 
 type podRef struct{ namespace, name string }
 
 // NewOwners ties pods to workloads as of at, looking back over look.
 func NewOwners(q firetest.Querier, cache platform.Source, at time.Time, look time.Duration) *Owners {
-	return &Owners{q: q, cache: cache, at: at, look: max(look, 5*time.Minute), pods: map[podRef]firetest.Object{}, asked: map[string]bool{}}
+	return &Owners{q: q, cache: cache, at: at, look: max(look, 5*time.Minute), pods: map[podRef]firetest.Object{}, asked: map[string]bool{}, names: map[string][]string{}}
 }
 
 // lookback is a range as PromQL writes it.
@@ -195,65 +200,61 @@ func lookback(d time.Duration) string {
 	return fmt.Sprintf("%ds", max(s, 1))
 }
 
-// Learn reads the owners of a namespace's pods from the store, once.
+// Learn reads the owners of a namespace's pods from the store, once, and
+// every one of them, in as many questions as their number needs (MX-48).
+// What could not be read is asked again by the next call.
 func (o *Owners) Learn(ctx context.Context, namespace string) error {
 	if o.asked[namespace] || o.all {
 		return nil
 	}
-	o.asked[namespace] = true
 	// "" is every namespace at once: the lanes ask the cluster in one go.
 	ns := `namespace!=""`
 	if namespace != "" {
 		ns = labels.MustNewMatcher(labels.MatchEqual, "namespace", namespace).String()
 	}
-	w := lookback(o.look)
-	res, err := o.q.Query(ctx, fmt.Sprintf(`last_over_time(kube_pod_info{%s}[%s])`, ns, w), o.at)
-	if err != nil {
+	read := func(metric, label string, each func(ls map[string]string)) error {
+		kept, of, err := askWhole(ctx, o.q, fmt.Sprintf(`last_over_time(%s{%s}[%s])`, metric, ns, lookback(o.look)), label, o.at, func(list []metrics.Series, _ bool) {
+			for _, s := range list {
+				each(s.Labels)
+			}
+		})
+		if err == nil && of > kept {
+			o.shorts = append(o.shorts, Short{Namespace: namespace, Metric: metric, Kept: kept, Of: of})
+		}
 		return err
 	}
 	rs := map[string]string{}
-	for _, s := range res.Series {
-		ref := podRef{s.Labels["namespace"], s.Labels["pod"]}
-		kind, name := s.Labels["created_by_kind"], s.Labels["created_by_name"]
-		if ref.name == "" {
-			continue
+	learn := func(ref podRef, obj firetest.Object) {
+		if _, ok := o.pods[ref]; !ok {
+			o.names[ref.namespace] = append(o.names[ref.namespace], ref.name)
 		}
-		obj := firetest.Object{Kind: kind, Namespace: ref.namespace, Name: name, Node: s.Labels["node"]}
 		o.pods[ref] = obj
-		if kind == "ReplicaSet" {
-			rs[ref.namespace+"/"+name] = ""
+		if obj.Kind == "ReplicaSet" {
+			rs[ref.namespace+"/"+obj.Name] = ""
 		}
 	}
-	if namespace == "" {
-		for k := range o.asked {
-			o.asked[k] = true
+	if err := read("kube_pod_info", "pod", func(ls map[string]string) {
+		if ref := (podRef{ls["namespace"], ls["pod"]}); ref.name != "" {
+			learn(ref, firetest.Object{Kind: ls["created_by_kind"], Namespace: ref.namespace, Name: ls["created_by_name"], Node: ls["node"]})
 		}
-		o.all = true
-	}
-	res, err = o.q.Query(ctx, fmt.Sprintf(`last_over_time(kube_pod_owner{%s}[%s])`, ns, w), o.at)
-	if err != nil {
+	}); err != nil {
 		return err
 	}
-	for _, s := range res.Series {
-		ref := podRef{s.Labels["namespace"], s.Labels["pod"]}
-		if _, ok := o.pods[ref]; ok || ref.name == "" {
-			continue
+	if err := read("kube_pod_owner", "pod", func(ls map[string]string) {
+		ref := podRef{ls["namespace"], ls["pod"]}
+		if _, ok := o.pods[ref]; !ok && ref.name != "" {
+			learn(ref, firetest.Object{Kind: ls["owner_kind"], Namespace: ref.namespace, Name: ls["owner_name"]})
 		}
-		kind, name := s.Labels["owner_kind"], s.Labels["owner_name"]
-		o.pods[ref] = firetest.Object{Kind: kind, Namespace: ref.namespace, Name: name}
-		if kind == "ReplicaSet" {
-			rs[ref.namespace+"/"+name] = ""
-		}
+	}); err != nil {
+		return err
 	}
 	if len(rs) > 0 {
-		res, err = o.q.Query(ctx, fmt.Sprintf(`last_over_time(kube_replicaset_owner{%s}[%s])`, ns, w), o.at)
-		if err != nil {
-			return err
-		}
-		for _, s := range res.Series {
-			if _, ok := rs[s.Labels["namespace"]+"/"+s.Labels["replicaset"]]; ok && s.Labels["owner_kind"] == "Deployment" && s.Labels["owner_name"] != "" {
-				rs[s.Labels["namespace"]+"/"+s.Labels["replicaset"]] = s.Labels["owner_name"]
+		if err := read("kube_replicaset_owner", "replicaset", func(ls map[string]string) {
+			if _, ok := rs[ls["namespace"]+"/"+ls["replicaset"]]; ok && ls["owner_kind"] == "Deployment" && ls["owner_name"] != "" {
+				rs[ls["namespace"]+"/"+ls["replicaset"]] = ls["owner_name"]
 			}
+		}); err != nil {
+			return err
 		}
 	}
 	for ref, obj := range o.pods {
@@ -271,7 +272,34 @@ func (o *Owners) Learn(ctx context.Context, namespace string) error {
 			o.pods[ref] = obj
 		}
 	}
+	o.asked[namespace] = true
+	o.all = o.all || namespace == ""
 	return nil
+}
+
+// Short is an answer about a namespace ("" for the cluster) that the
+// store's caps cut and no narrower question made whole: how many of its
+// series were read.
+type Short struct {
+	Namespace, Metric string
+	Kept, Of          int
+}
+
+// Shorts are the answers about owners that could not be read whole.
+func (o *Owners) Shorts() []Short { return o.shorts }
+
+// Pods are the pods of a namespace learned so far and those of the cache,
+// sorted.
+func (o *Owners) Pods(namespace string) []string {
+	out := slices.Clone(o.names[namespace])
+	if o.cache != nil {
+		for _, obj := range o.cache.Objects("pods", namespace) {
+			if m, ok := obj.(metav1.Object); ok && m.GetNamespace() == namespace {
+				out = append(out, m.GetName())
+			}
+		}
+	}
+	return uniqueSorted(out)
 }
 
 // Workload is a pod's workload, its kind one the profiles keep
@@ -302,15 +330,19 @@ func workloadKind(k string) bool { return k == "Deployment" || k == "StatefulSet
 func (o *Owners) Node(ctx context.Context, instance string) (string, error) {
 	if o.nodes == nil {
 		o.nodes = map[string]string{}
-		res, err := o.q.Query(ctx, fmt.Sprintf(`last_over_time(kube_node_info[%s])`, lookback(o.look)), o.at)
+		kept, of, err := askWhole(ctx, o.q, fmt.Sprintf(`last_over_time(kube_node_info[%s])`, lookback(o.look)), "node", o.at, func(list []metrics.Series, _ bool) {
+			for _, s := range list {
+				if ip, node := s.Labels["internal_ip"], s.Labels["node"]; ip != "" && node != "" {
+					o.nodes[ip] = node
+				}
+			}
+		})
 		if err != nil {
 			o.nodes = nil
 			return "", err
 		}
-		for _, s := range res.Series {
-			if ip, node := s.Labels["internal_ip"], s.Labels["node"]; ip != "" && node != "" {
-				o.nodes[ip] = node
-			}
+		if of > kept {
+			o.shorts = append(o.shorts, Short{Metric: "kube_node_info", Kept: kept, Of: of})
 		}
 	}
 	return o.nodes[hostOf(instance)], nil

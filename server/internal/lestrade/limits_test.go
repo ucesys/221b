@@ -3,6 +3,7 @@ package lestrade
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -163,5 +164,109 @@ func TestTheNightlyPassGoesByItsLimits(t *testing.T) {
 	}
 	if r := m.w.Report(ctx); !strings.Contains(r, "[Administration › Observability › Profiles](#/admin/observability/profiles)") {
 		t.Fatalf("the day's record does not lead to the page:\n%s", r)
+	}
+}
+
+// A cluster with more metrics of constant series than a look asks has none
+// left out: they take turns, the least recently asked first; a break
+// between two turns of its metric is found at the next; and Lestrade's
+// record says how many there are and how often each is asked (MX-48).
+func TestTheConstantSeriesTakeTurns(t *testing.T) {
+	// 450 metrics are five looks, two and a half minutes: longer than the
+	// two minutes a test reaches back by itself. The break is at t0, and the
+	// round begins a look later each time, so that it falls at each place.
+	const others = 449
+	for shift := range 5 {
+		t.Run(fmt.Sprint("begun ", shift, " looks later"), func(t *testing.T) {
+			began := t0.Add(-5*time.Minute + time.Duration(shift)*30*time.Second - 10*time.Second)
+			asked := map[string][]time.Time{}
+			perLook := 0
+			m := newM3(t, began, map[string]time.Time{"constant-break": t0}, func(o *Options) {
+				o.Evaluate = func(ctx context.Context, q firetest.Querier, spec firetest.Spec, now time.Time, scrape time.Duration) (firetest.Verdict, error) {
+					name, _, _ := strings.Cut(spec.Metric, "{")
+					asked[name] = append(asked[name], now)
+					perLook++
+					return firetest.Evaluate(ctx, q, spec, now, scrape)
+				}
+			})
+			v := 0.0
+			var list []stats.Profile
+			for i := range others + 1 {
+				// The one that breaks is the last by name.
+				metric := "minio_heal_objects_errors_total"
+				if i > 0 {
+					metric = fmt.Sprintf("made_up_%03d_total", i)
+				}
+				list = append(list, stats.Profile{Object: firetest.Object{Cluster: "c1", Kind: "StatefulSet", Namespace: "storage", Name: "minio"}, WatchedFor: stats.WatchedNamespace,
+					Metric: metric, Kind: stats.ProfileConstant, Constant: &v, HistoryStart: began.Add(-48 * time.Hour), HistoryEnd: began, ProfiledAt: began})
+			}
+			ctx := context.Background()
+			if err := m.profiles.Upsert(ctx, list); err != nil {
+				t.Fatal(err)
+			}
+			for look := range 20 {
+				perLook = 0
+				m.clock.set(began.Add(time.Duration(look) * 30 * time.Second))
+				m.w.Look(ctx)
+				if perLook != 100 {
+					t.Fatalf("look %d asked %d metrics", look, perLook)
+				}
+			}
+			if len(asked) != others+1 {
+				t.Fatalf("%d of %d metrics were asked", len(asked), others+1)
+			}
+			for name, times := range asked {
+				for i := 1; i < len(times); i++ {
+					if gap := times[i].Sub(times[i-1]); gap > 150*time.Second {
+						t.Fatalf("%s was asked after %s", name, gap)
+					}
+				}
+			}
+			if a := m.anomalies(AlertKindAnomaly); len(a) != 1 || a[0].Finding.Metric != "minio_heal_objects_errors_total" {
+				t.Fatalf("the break: %+v", a)
+			}
+			if r := m.w.Report(ctx); !strings.Contains(r, "### The constant series\n\n- c1: 450 metrics, more than the 100 a look asks: they take turns, each asked once in 2 min 30 s about all that changed since.\n") {
+				t.Fatalf("the day's record:\n%s", r)
+			}
+			if r := m.w.Report(ctx); strings.Contains(r, "### The constant series") {
+				t.Fatalf("a day with none:\n%s", r)
+			}
+		})
+	}
+}
+
+// A hundred metrics or fewer are asked at every look, as they were, with
+// the store's own window. The one left out, or not reached, goes first in
+// the next look; one that was asked and not answered waits its turn.
+func TestAHundredConstantSeriesAreAskedAtEveryLook(t *testing.T) {
+	var list []constantMetric
+	for i := range MaxConstantMetrics {
+		list = append(list, constantMetric{name: fmt.Sprint("m", i)})
+	}
+	var turns constantTurns
+	for look := range 3 {
+		now := t0.Add(time.Duration(look) * 30 * time.Second)
+		got, last := turns.next("c1", list)
+		if len(got) != MaxConstantMetrics {
+			t.Fatalf("look %d: %d metrics", look, len(got))
+		}
+		for _, m := range got {
+			if s := reaching(30*time.Second, 30*time.Second, round(len(list), 30*time.Second), last[m.name], now.Add(time.Hour)); s != 30*time.Second {
+				t.Fatalf("its window is %s", firetest.Window(s))
+			}
+			turns.took("c1", m.name, now, true)
+		}
+	}
+	list = append(list, constantMetric{name: "new"})
+	got, last := turns.next("c1", list)
+	if len(got) != MaxConstantMetrics || got[0].name != "new" || !last["new"].IsZero() {
+		t.Fatalf("a new one does not go first: %+v", got[0])
+	}
+	// The look ends at its 40th; the new one was not answered.
+	for i, m := range got[:40] {
+		turns.took("c1", m.name, t0.Add(2*time.Minute), i > 0)
+	}
+	if got, last = turns.next("c1", list); got[0].name != "m39" || got[60].name != "m99" || got[61].name != "m0" || !turns.on["c1"]["new"].answered.IsZero() || last["m0"] != t0.Add(2*time.Minute) {
+		t.Fatalf("after a look cut short: %s, %s, %s", got[0].name, got[60].name, got[61].name)
 	}
 }
