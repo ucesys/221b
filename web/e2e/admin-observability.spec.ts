@@ -3,8 +3,9 @@
 // (make e2e-sim starts it with -prometheus), the source is found, edited,
 // tested in steps and confirmed, with the store's retention and interval;
 // the Role is shown where the permission is missing; the monitors that
-// honour labels are listed; History's option; and nobody but a SuperAdmin
-// gets the page or its API.
+// honour labels are listed; History's option; Profiles' limits and review
+// (MX-43); and nobody but a SuperAdmin gets the page or its API.
+import { readFile } from 'node:fs/promises'
 import type { Page } from '@playwright/test'
 import { E2E_DEV, signInAs } from './accounts'
 import { expect, test } from './test'
@@ -126,6 +127,71 @@ test('History sets the days of the history with its Save bar, and says how far b
   await expect(page.getByTestId('admin-early-warnings')).toContainText('Namespaces whose constant metrics are watched')
 })
 
+test('Profiles sets the limits of the nightly pass, and shows the passes, what they cover and every profile as a CSV (MX-43)', async ({ page }) => {
+  await open(page, '#/admin/observability/profiles')
+  await expect(page.getByTestId('admin-profiles')).toBeVisible()
+  const n = (v: number) => v.toLocaleString('en-US')
+  // The three settings, each with its range, and saved together.
+  const field = (id: string) => page.locator(`[data-testid=profiles-field][data-option="${id}"]`)
+  const cap = field('observability.profiles_per_cluster').locator('input')
+  const minutes = field('observability.pass_minutes').locator('input')
+  const triages = field('observability.triages_per_day').locator('input')
+  await expect(field('observability.profiles_per_cluster')).toContainText('20,000 as built in, from 100 to 100,000.')
+  await expect(field('observability.pass_minutes')).toContainText('60 as built in, from 5 to 300.')
+  await expect(field('observability.triages_per_day')).toContainText('50 as built in, from 0 to 500.')
+  const was = [await cap.inputValue(), await minutes.inputValue(), await triages.inputValue()] as const
+  const fill = async (v: readonly [string, string, string]) => {
+    await cap.fill(v[0])
+    await minutes.fill(v[1])
+    await triages.fill(v[2])
+  }
+  const save = async () => {
+    await page.getByTestId('profiles-save').click()
+    await expect(page.getByTestId('save-bar')).toContainText('Saved.')
+  }
+  await cap.fill('99')
+  await expect(field('observability.profiles_per_cluster')).toContainText('From 100 to 100,000.')
+  await fill(['15000', '45', '40'])
+  await save()
+  try {
+    const opts = (await (await page.request.get('/api/v1/admin/options')).json()) as { sets: { options: { id: string; value: number }[] }[] }
+    const value = (id: string) => opts.sets.flatMap((s) => s.options).find((o) => o.id === id)?.value
+    expect([value('observability.profiles_per_cluster'), value('observability.pass_minutes'), value('observability.triages_per_day')]).toEqual([15000, 45, 40])
+    await expect(page.getByTestId('profiles-count')).toContainText('of at most 15,000')
+  } finally {
+    await fill(was)
+    await save()
+  }
+
+  // What the server has of the cluster is what the page says.
+  const v = (await (await page.request.get('/api/v1/admin/observability/profiles?cluster=local')).json()) as {
+    kept: boolean
+    passes: { state: string; queries: number }[]
+    profiles: number
+    kinds: { count: number }[]
+    tooLittle: { count: number; rows: unknown[] }
+  }
+  expect(v.kept).toBe(true)
+  expect(v.kinds.reduce((a, k) => a + k.count, 0)).toBe(v.profiles)
+  await page.reload()
+  await page.getByTestId('profiles-cluster').selectOption('local')
+  await expect(page.getByTestId('profiles-cluster')).toHaveValue('local')
+  if (v.passes.length > 0) {
+    await expect(page.getByTestId('profiles-pass').first()).toBeVisible()
+    await expect(page.getByTestId('profiles-count')).toContainText('of at most')
+  } else {
+    await expect(page.getByTestId('profiles-passes-none')).toContainText('No pass yet')
+  }
+  if (v.profiles > 0) {
+    await expect(page.getByTestId('profiles-count')).toContainText(n(v.profiles))
+    const [file] = await Promise.all([page.waitForEvent('download'), page.getByTestId('profiles-csv').click()])
+    expect(file.suggestedFilename()).toMatch(/-profiles-\d{8}-\d{4}\.csv$/)
+    const text = await readFile(await file.path(), 'utf8')
+    expect(text.split('\r\n')[0]).toContain('Object kind,Namespace,Object,Check,Metric,Watched for,Kind,Usual level')
+    expect(text.trim().split('\r\n')).toHaveLength(v.profiles + 1)
+  }
+})
+
 test('someone who is not a SuperAdmin is refused the page and its API (MX-36)', async ({ browser, request }) => {
   const me = (await (await request.get('/api/v1/me')).json()) as { mode: string }
   test.skip(me.mode === 'none', 'sign-in is off on this console')
@@ -138,6 +204,8 @@ test('someone who is not a SuperAdmin is refused the page and its API (MX-36)', 
     for (const [method, path] of [
       ['GET', '/api/v1/admin/metrics/sources'],
       ['GET', '/api/v1/admin/observability/history'],
+      ['GET', '/api/v1/admin/observability/profiles'],
+      ['GET', '/api/v1/admin/observability/profiles/local'],
       ['POST', '/api/v1/admin/metrics/sources/local/test'],
       ['PUT', '/api/v1/admin/metrics/sources/local'],
       ['POST', '/api/v1/admin/metrics/sources/local/role'],

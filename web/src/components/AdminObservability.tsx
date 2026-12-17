@@ -3,7 +3,8 @@
 // the monitors that honour their targets' labels (the drawing
 // AdminObservability); the source's dialog (AdminSourceDialog); History,
 // how long alerts and firings are kept (AdminHistory); Early warnings, the
-// channels told and the namespaces watched (AdminEarlyWarnings, M2). Logs
+// channels told and the namespaces watched (AdminEarlyWarnings, M2);
+// Profiles, the nightly pass's limits and its review (AdminProfiles). Logs
 // (a later iteration) has its place, as drawn, with nothing to set yet. A
 // SuperAdmin's page: Administration refuses it to anyone else, and so does
 // the server.
@@ -12,11 +13,12 @@ import { everyText, fetchMetricSources, keepsText, type MetricSourceRow, type Me
 import { adminHref, navigate, observabilityHref } from '../lib/router'
 import { AdminEarlyWarnings } from './AdminEarlyWarnings'
 import { AdminHistory } from './AdminHistory'
+import { AdminProfiles } from './AdminProfiles'
 import { SourceDialog } from './AdminSourceDialog'
 import { InstallMonitoring } from './InstallMonitoring'
 import { Loading } from './Loading'
 
-export type ObservabilitySection = 'sources' | 'logs' | 'early-warnings' | 'history'
+export type ObservabilitySection = 'sources' | 'logs' | 'early-warnings' | 'history' | 'profiles'
 
 const GROUPS: { label: string; sections: { id: ObservabilitySection; label: string; hint: string }[] }[] = [
   {
@@ -31,6 +33,7 @@ const GROUPS: { label: string; sections: { id: ObservabilitySection; label: stri
     sections: [
       { id: 'early-warnings', label: 'Early warnings', hint: 'Channels that are told; namespaces whose constant metrics are watched' },
       { id: 'history', label: 'History', hint: 'How long alerts and firings are kept' },
+      { id: 'profiles', label: 'Profiles', hint: 'How each metric usually moves, worked out every night' },
     ],
   },
 ]
@@ -94,6 +97,7 @@ export function AdminObservability({ path, onToast }: { path: string[]; onToast:
         </h2>
         {section === 'sources' && <MetricsSources onToast={onToast} />}
         {section === 'history' && <AdminHistory />}
+        {section === 'profiles' && <AdminProfiles onToast={onToast} />}
         {section === 'early-warnings' && <AdminEarlyWarnings onToast={onToast} />}
         {section === 'logs' && <LogsPlace />}
       </section>
