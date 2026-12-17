@@ -200,6 +200,23 @@ func (l *laneLook) rangeOf(ctx context.Context, query string, window, step time.
 	return series, nil
 }
 
+// rangeWhole asks a subject's query over a window ending now, at a step,
+// with every series of it: a catalogue item's answer that the store's caps
+// cut is asked again by parts of its pods' names, as the nightly pass asks
+// it (MX-48). Another's, a signature's own query, is asked as it is
+// written. What could not be read is logged.
+func (l *laneLook) rangeWhole(ctx context.Context, s *subject, query string, window, step time.Duration) ([]metrics.Series, error) {
+	if s.item == nil || s.by == "" {
+		return l.rangeOf(ctx, query, window, step)
+	}
+	end := l.now.Truncate(step)
+	list, short, err := profiles.WholeRange(ctx, l.q, query, s.by, metrics.Range{Start: end.Add(-window), End: end, Step: step})
+	if short != "" {
+		l.w.o.Logger.Warn("a lane's answer was cut: the objects beyond it are not evaluated", "cluster", l.c.ID, "item", s.item.Key, "cut", short)
+	}
+	return list, err
+}
+
 // rangeCut asks a query over a window ending now, at a step, and says
 // how the store's caps cut the answer (nothing when they did not).
 func (l *laneLook) rangeCut(ctx context.Context, query string, window, step time.Duration) ([]metrics.Series, []string, error) {
@@ -348,20 +365,22 @@ func (l *laneLook) evaluate(ctx context.Context, s *subject) ([]found, error) {
 // evaluateIn runs a subject's tests on the objects of its query. When
 // whole is set and the store's caps cut the answer, it evaluates nothing
 // and says so (cut), for the caller to ask a namespace at a time;
-// otherwise it evaluates what the answer holds and logs the cut.
+// otherwise it reads the answer whole, in pieces where the caps cut it.
 func (l *laneLook) evaluateIn(ctx context.Context, s *subject, whole bool) (out []found, cut bool, err error) {
 	w := l.w
 	tests := laneTests(l.lane, s.tests)
 	window := l.window(s)
-	series, cuts, err := l.rangeCut(ctx, s.query, window, laneStep)
-	if err != nil {
-		return nil, false, err
-	}
-	if len(cuts) > 0 {
-		if whole {
+	var series []metrics.Series
+	if whole {
+		var cuts []string
+		if series, cuts, err = l.rangeCut(ctx, s.query, window, laneStep); err == nil && len(cuts) > 0 {
 			return nil, true, nil
 		}
-		w.o.Logger.Warn("a lane's answer was cut: the objects beyond it are not evaluated", "cluster", l.c.ID, "cut", strings.Join(cuts, "; "))
+	} else {
+		series, err = l.rangeWhole(ctx, s, s.query, window, laneStep)
+	}
+	if err != nil {
+		return nil, false, err
 	}
 	groups, order, err := l.group(ctx, s.by, series)
 	if err != nil {
@@ -524,11 +543,24 @@ func (l *laneLook) limits(ctx context.Context, s *subject) (map[string]float64, 
 	if s.limitQuery == "" {
 		return out, nil
 	}
-	res, err := l.q.Query(ctx, s.limitQuery, l.now)
-	if err != nil {
-		return nil, err
+	var list []metrics.Series
+	if s.item != nil && s.by != "" {
+		all, short, err := profiles.Whole(ctx, l.q, s.limitQuery, s.by, l.now)
+		if err != nil {
+			return nil, err
+		}
+		if short != "" {
+			l.w.o.Logger.Warn("the limits of a lane's objects were cut", "cluster", l.c.ID, "item", s.item.Key, "cut", short)
+		}
+		list = all
+	} else {
+		res, err := l.q.Query(ctx, s.limitQuery, l.now)
+		if err != nil {
+			return nil, err
+		}
+		list = res.Series
 	}
-	groups, _, err := l.group(ctx, s.by, res.Series)
+	groups, _, err := l.group(ctx, s.by, list)
 	if err != nil {
 		return nil, err
 	}
@@ -578,7 +610,7 @@ func (l *laneLook) floors(ctx context.Context, s *subject, groups map[string]*ob
 		if err != nil {
 			return nil, err
 		}
-		series, err := l.rangeOf(ctx, q, max(window, 6*b), b)
+		series, err := l.rangeWhole(ctx, s, q, max(window, 6*b), b)
 		if err != nil {
 			return nil, err
 		}

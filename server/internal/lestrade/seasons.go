@@ -105,15 +105,25 @@ func (l *laneLook) earlierSeasons(ctx context.Context, s *subject, groups map[st
 			}
 			for back := 1; back <= earlierSeasons; back++ {
 				at := end.Add(-time.Duration(back) * season)
-				res, err := l.q.QueryRange(ctx, q, metrics.Range{Start: at.Add(-window), End: at, Step: laneStep})
+				r := metrics.Range{Start: at.Add(-window), End: at, Step: laneStep}
+				var list []metrics.Series
+				var cut string
+				var err error
+				if s.item != nil && s.by != "" {
+					list, cut, err = profiles.WholeRange(ctx, l.q, q, s.by, r)
+				} else {
+					var res metrics.Result
+					res, err = l.q.QueryRange(ctx, q, r)
+					list, cut = res.Series, strings.Join(res.Cut, "; ")
+				}
 				if err != nil {
 					l.w.o.Logger.Debug("an earlier season cannot be read: the departure has too few earlier days", "cluster", l.c.ID, "err", err)
 					continue
 				}
-				if len(res.Cut) > 0 {
-					l.w.o.Logger.Warn("an earlier season's answer was cut", "cluster", l.c.ID, "cut", strings.Join(res.Cut, "; "))
+				if cut != "" {
+					l.w.o.Logger.Warn("an earlier season's answer was cut", "cluster", l.c.ID, "cut", cut)
 				}
-				for _, sr := range res.Series {
+				for _, sr := range list {
 					if k := match(sr.Labels); k != "" {
 						read[k] = append(read[k], sr)
 					}

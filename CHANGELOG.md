@@ -26,8 +26,10 @@ What changed in each release of 221B, for people who use it and people who insta
 - For maintainers: the server's module requires `github.com/prometheus/prometheus` v0.316.0 (Prometheus 3.16) and Go 1.26.7 or later, and `make e2e-sim` starts its simulated cluster with a Prometheus.
 - **The cap of profiles a cluster rises from 2,000 to 20,000** (MX-43, the owner, December 17, 2026), and a schema step (`0079`) adds four columns of `series_profiles` and the table `series_profile_parts`; it changes no data. A cluster that was past 2,000 gets more profiles on the first night, so more tests in each steady look: lower *Profiles a cluster* if the store is slow.
 - **The AIOps tab Mycroft is named Library** (the owner, December 17, 2026; MX-44): its addresses are `#/aiops/library/…`, and every `#/aiops/mycroft/…` address opens the same place. The agent is still Mycroft, and the API's path is unchanged.
-- **The events exported from Observability › Alerts have two new columns**, *State* and *Object type*, and a volume claim's kind reads *Volume claim* (MX-44): a script that reads the file by the columns' places needs a look.
+- **The events exported from Observability › Alerts have three new columns**, *State* and *Object type* (MX-44) and, last, *Source* (MX-47), and a volume claim's kind reads *Volume claim*: a script that reads the file by the columns' places needs a look.
 - **A row of Anomalies opens the anomaly's drawer, not the Timeline** (MX-45, the owner, December 17, 2026), for an anomaly and for a trend; the Timeline is a link in the row and in the drawer, at the address it had. *Act…* left the Case column. `GET /api/v1/observability/anomalies/{id}/chart` is new, and the answer of one anomaly has `warnings`.
+- **The Timeline's *Changes* no longer lists restarts and a node's conditions** (MX-47, the owner, December 17, 2026): they are under *Kubernetes*, beside it. An address with `show=changes` opens the changes alone.
+- **Anomalies shows medium and high risk only, until asked** (the owner, December 17, 2026; MX-46): a line says how many low ones are hidden and shows them. Wiggins is no longer asked about a low one until it rises. The export has new columns, *ID*, *Risk* and *Why this risk*, at the front. Dismissing takes a kind of reason (`POST …/dismiss` with `{"kind": "normal" | "accepted" | "too-small" | "other", "reason": "…"}`; a reason with no kind is *other*), and a trend's message opens its drawer, not the Timeline; a webhook's body has a new field, `number`. A schema step (`0080`) adds the numbers, the risk and the kind of reason, and numbers what is kept from the oldest.
 
 ### Added
 
@@ -86,6 +88,13 @@ What changed in each release of 221B, for people who use it and people who insta
 - **Observability › Alerts has a columns menu**, and the type of object and the state as columns that sort and are exported (MX-44).
 - **An anomaly's drawer shows what is usual** (MX-45): its series from two hours before it began, read with the reader's own rights, with the usual range of its profile as a shaded band, its median, the onset and the limit, and the same in words (*oscillating, from 14 days*). A counter is shown as what it rises by in an hour. With too little history it says so, and with the store away the drawer still opens.
 - **The early warnings beside an anomaly** (MX-45): those raised on the same object, its workload or its node around it, in the drawer with a link to each, and in what Wiggins is given, within the same budget of tokens.
+- **An anomaly has an ID and a risk level** (MX-46): every anomaly, trend and early warning is `A-123`, in the table, its search, the drawer, the Timeline, messages, cases and records; and each is rated *High*, *Medium* or *Low* at every look, with no AI, with one sentence that says why (its usual range, its limit and how soon it reaches it, how many replicas show it). The table filters by it.
+- **Dismiss explains itself** (MX-46): a dialog says what a dismissal does and asks why, *Normal for this workload*, *Known and accepted*, *Too small to matter* or *Other*. *Normal for this workload* lets the workload's profile learn from those hours at the next nightly pass, and *Restore* undoes it at the pass after. Wiggins is given people's reasons with the next triages of the same check, those of anomalies it never triaged included, within the same budget of tokens.
+- **A finding about a count names its unit** (MX-46): *0.2 threads an hour*.
+- **The whole cluster's Timeline has what was done through the console** (MX-47, the owner, December 17, 2026): Watson's commands, approved changes, automation runs on a node and fixes recorded on a case, each as the person may see what it was done to, with a link to its record for who may open it.
+- **The Timeline says what was already wrong** (MX-47): how many alerts were active when the window starts, from the history of alerts and from the cluster's Prometheus, with a link to Alerts as of that moment; a source that could not be read is named.
+- **Alerts says where each alert comes from** (MX-47): a column *Source*, *Kubernetes* or *Prometheus*, with a filter for each. The Timeline uses the same two words.
+- **Profiles of very large namespaces** (MX-48, the owner, December 17, 2026): a namespace or a workload of any number of pods gets its profiles, the same as if it were read whole, within the same limits on the metrics store. Before, a metric on more than about 250 pods over 14 days had none.
 
 ### Changed
 
@@ -99,6 +108,8 @@ What changed in each release of 221B, for people who use it and people who insta
 - The cap of profiles a cluster rises from 2,000 to 20,000, and is shared evenly among the namespaces. Before, the last namespaces in the alphabet had none past it.
 - A nightly pass that runs out of time keeps what it worked out, and the next begins with the parts it did not reach. A profile whose part was not reached or could not be read is no longer deleted.
 - **Observability › Alerts is read at a glance** (the owner, December 17, 2026; MX-44): *What it says* in two plain lines, the state in one word, the filters on one line with the search, the columns and the download on the next, whole from 1280 px on. Who acknowledged an alert, when and why, and its whole message are in its drawer, never cut. *Open this hour on the Timeline* is in the drawer, about the alert's own object.
+- **What Alerts called *Cluster's own* is *Prometheus*** (MX-47), and such an alert's tag is its rule's name. Addresses with `kind=own` still open it.
+- **The fast lane's constant metrics take turns** past 100 a cluster, with no break missed between two turns; before, those past the first 100 were never watched. Lestrade's run report says how many there are and how often each is asked.
 
 ### Fixed
 
@@ -131,6 +142,9 @@ What changed in each release of 221B, for people who use it and people who insta
 - The drawer of an alert of a past moment no longer says *Last exit … (code ?)*, and the Timeline's headings stand over their columns (MX-44).
 - The State column of Anomalies fits its row and stands under its header, at 1280 and 1440 px (MX-45). Every word is in the drawer, the cell's tip and the export.
 - Wiggins was told a counter's usual range as percentiles of its running total; it is told the most it rose by in an hour.
+- Past 1,000 pods in 14 days, replaced ones included, some pods were not tied to their workload and nobody was told: the workload had a profile from some of its pods, or none. The steady lane's looks had the same fault past 1,000 pods in a cluster.
+- When the owners of a namespace's pods could not be read once, the rest of that pass took its pods for nobody's, and its profiles were counted as not found.
+- The steady and slow lanes evaluate every workload of a namespace past 1,000 pods, and read all their limits (MX-48). The workloads beyond the store's answer were not looked at, and only the server's log said so.
 
 ## 0.14.1 (unreleased)
 

@@ -610,6 +610,50 @@ The owner's to-do list of December 16 and 17, built on `99f49026` in three parts
 - **The chart is an endpoint apart from the anomaly's**, so that the drawer opens when the store does not answer.
 - **"Beside" is `related`, the rule of the second sign** (decision 18), from 30 minutes before the onset; in the packet the early warnings are cut last of the dated lines.
 
+**After M3, the second list (December 17, 2026)**
+
+The owner's list of twelve, built on `68cf859c` in three parts: an anomaly's ID, its risk and the Dismiss dialog (MX-46), what was done on the Timeline and where an alert comes from (MX-47), and the profiles of very large namespaces (MX-48).
+
+*IDs, risk and Dismiss (MX-46)*
+
+- **One series of numbers for anomalies, trends and early warnings**, `A-1` up, from a sequence. They are in one table, so two of them never share a number. The number is a column beside the key, as a case's is; addresses and records keep the console's own id. What was kept is numbered from the oldest. A pilot's firing and one recorded during a change have none: they raised nothing.
+- **The risk is arithmetic, at every look**, so it follows the anomaly, with no AI and no spend. The cut-offs are constants in `lestrade/risk.go`: 20% past the edge of the usual range is medium; within 10% of the limit is high outside the usual range and medium inside it; reaching the limit within 24 hours is high, within 7 days medium; with no usual range, moving by at least the usual level is medium; two replicas raise it one level. They are not options; the owner sees how real anomalies spread and may change them.
+- **An early warning takes its signature's severity**: error is high, warning is medium. So none is ever hidden as built in.
+- **A row with no level is never hidden**: one recorded during a change, or that ended before the upgrade.
+- **Wiggins is not asked about a low one**, and is when it rises, at most once a day as before. A person may still open a case or ask a diagnosis.
+- **The table hides low ones on *All* too**, with the line that says how many: a filter that changed with the other filter would surprise more.
+- **Only a person's *Normal for this workload* teaches the profile.** A confirmed anomaly's time is left out of its profile; one dismissed so is not. Wiggins' dismissals teach nothing: it would teach itself. The dialog says that a slow leak is accepted too.
+- **`POST …/dismiss` with a reason and no kind is *other***, so a client of the release before keeps working.
+- **At most five past outcomes, each reason cut to 200 bytes**, are in Wiggins' question, and they go before the early warnings when it is over its budget: dismissals cannot make it longer.
+- **The word *threads*** is allowed as the unit of a count of a process's threads, under decision 16 of M3; it still may not be said for vCPU.
+
+*The Timeline and the source of an alert (MX-47)*
+
+- A change on no object the console knows is shown only to who may open its record (audit log and runs: SuperAdmin; proposed changes: approvers and a SuperViewer; fixes: readers of the cases). Reason: the Timeline must not show more than the page that keeps the record.
+- Restarts and a node's conditions are not changes; rollouts, replicas, deleted pods and cordons are, though kube-state-metrics says them. Reason: someone or something did the second group.
+- An alert source that cannot say what was active at the window's start is named and never counted as none; this includes a window before the history or the store begins. Reason: a missing source would read as "nothing was wrong".
+- The sixth button, *Kubernetes*, and not a second control. Reason: one line from 1280 px, one click, and the count shows it is the three kinds after it.
+- **The count's link searches for the object's name only where that search shows exactly the counted alerts.** Alerts has no filter by object; otherwise the link is of the cluster and the moment alone.
+- **Kubernetes as one choice is a sixth button**, after *All*: All, Kubernetes, Pods, Nodes, Volumes, Prometheus. It fits: at 1280 px the filters end near 1,120 px of 1,256. The Cluster select is 140 px wide instead of 160 to leave room for the "N hidden" counts. Both source buttons are hidden where no cluster's Prometheus alerts are read, since every alert is Kubernetes' there.
+- **The table's least width stays 1,204 px.** To make room for Source (98 px), the least widths of *What it says* (220 to 164), *Object* (170 to 150) and a few others shrank; the first two grow with the window.
+- ***Source* is the last column of the events' export**, so the older columns keep their places. The section reads *Prometheus*.
+- **`Detector` (planned) is unchanged.** Lestrade implements it in a test, and part A owns that package. The whole cluster's records come from a new method, `Tracker.Acted`.
+- **The history of alerts says from when it is whole** (`Since`): when it began, or what its last sweep deleted before. A window starting earlier is said to be not known, not counted from what is left.
+- **The line at the top shows whatever the filter**: it is about the window, not about a kind of line.
+- **The kind on a Prometheus alert's Timeline line is still *Prometheus alert***; only the column From changed.
+
+*Very large namespaces (MX-48)*
+
+- **A set of whole workloads, then slices of time**, not pods by hash: a median needs every pod of the workload at that moment, so a workload's pods are never in two sets.
+- **The whole is asked first, always**, so a small namespace costs nothing more. A large part wastes that one query; guessing from the number of pods would split metrics that only a few pods have.
+- **A part is still what the time budget counts.** Going on inside a part would need half-made profiles kept between nights.
+- **Names are split by one character from their end**: pods' names begin alike and end apart, and PromQL has no hash of a label.
+- **A workload with a pod of more than 1,000 series of a metric is left out for that metric and said**, not worked out from some of them. Such a pass is *partial* every night until the metric or the watched namespace changes.
+- **A query cut off at the time limit is tried once more, a quarter as long, for a part**: a store that answers nothing would otherwise use up the pass.
+- **The constant metrics take turns, instead of a fair choice of 100**: a fair choice still leaves the same names out; turns with a longer reach leave none out at the same load.
+- **The steady and slow lanes read a large namespace the same way** (added at the join): part C found that their looks stopped at 1,000 pods of a namespace. A catalogue item's answer that is cut is asked again by parts of the pods' names, its limits, floors and earlier seasons too, up to 2,000,000 points; past that the log says what was not read. A signature's own query is asked as its author wrote it: a name added to each of its selectors could change what it means.
+- **A catalogue item's *constant* is judged over its whole namespace, not the object**, as since M3: a flat workload beside another with a different value is *quiet counter* or *noisy*. Left as it is, since changing it changes which tests run on a workload. The owner's to decide.
+
 ### Points the owner may want to look at
 
 - **Which Service is proposed first.** The design proposes the operator's headless `prometheus-operated` first. It serves every Prometheus of its namespace, so the stack's own Service (`<release>-kube-prometheus-stack-prometheus`) may be the better default. Rancher's monitoring is the same case.

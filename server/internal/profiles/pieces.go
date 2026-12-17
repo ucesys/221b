@@ -86,13 +86,18 @@ func narrow(query string, ms ...*labels.Matcher) (string, error) {
 // Where one value alone has more series than an answer keeps, its answer
 // is given as short, and kept and of count its series.
 func askWhole(ctx context.Context, q firetest.Querier, query, label string, at time.Time, fold func(list []metrics.Series, short bool)) (kept, of int, err error) {
+	return askParts(ctx, q, query, label, at, func(text string) (metrics.Result, error) { return q.Query(ctx, text, at) }, fold)
+}
+
+// askParts is askWhole for a question of any form: one asks a text.
+func askParts(ctx context.Context, q firetest.Querier, query, label string, at time.Time, one func(text string) (metrics.Result, error), fold func(list []metrics.Series, short bool)) (kept, of int, err error) {
 	var ask func(ms []*labels.Matcher, depth int) error
 	ask = func(ms []*labels.Matcher, depth int) error {
 		text, err := narrow(query, ms...)
 		if err != nil {
 			return err
 		}
-		res, err := q.Query(ctx, text, at)
+		res, err := one(text)
 		if err != nil {
 			return err
 		}
@@ -131,6 +136,52 @@ func askWhole(ctx context.Context, q firetest.Querier, query, label string, at t
 	}
 	err = ask(nil, 0)
 	return kept, of, err
+}
+
+// maxLook is the most points a lane's look holds of one question: some
+// 6,900 pods over a day at 5 minutes.
+const maxLook = 2_000_000
+
+// errEnough stops a question whose answers hold maxLook points.
+var errEnough = errors.New("enough points")
+
+// Whole asks a query at a moment, and WholeRange over a window, and answer
+// every series of it, in as many pieces as the store's caps need, for the
+// lanes' looks at a namespace past one answer (MX-48). The label is what
+// tells its series apart (pod, instance). short says, in words, what could
+// not be read; "" when all was.
+func Whole(ctx context.Context, q firetest.Querier, query, label string, at time.Time) (list []metrics.Series, short string, err error) {
+	return whole(ctx, q, query, label, at, func(text string) (metrics.Result, error) { return q.Query(ctx, text, at) })
+}
+
+// WholeRange is Whole over a window.
+func WholeRange(ctx context.Context, q firetest.Querier, query, label string, r metrics.Range) (list []metrics.Series, short string, err error) {
+	return whole(ctx, q, query, label, r.End, func(text string) (metrics.Result, error) { return q.QueryRange(ctx, text, r) })
+}
+
+func whole(ctx context.Context, q firetest.Querier, query, label string, at time.Time, one func(text string) (metrics.Result, error)) ([]metrics.Series, string, error) {
+	var list []metrics.Series
+	points := 0
+	kept, of, err := askParts(ctx, q, query, label, at, func(text string) (metrics.Result, error) {
+		if points >= maxLook {
+			return metrics.Result{}, errEnough
+		}
+		return one(text)
+	}, func(some []metrics.Series, _ bool) {
+		list = append(list, some...)
+		for _, s := range some {
+			points += len(s.Points)
+		}
+	})
+	switch {
+	case errors.Is(err, errEnough):
+		return list, fmt.Sprintf("only the first %d series, %d points, were read", len(list), points), nil
+	case err != nil:
+		return nil, "", err
+	case of > kept:
+		return list, fmt.Sprintf("%d of the %d series of one %s are left out", of-kept, of, label), nil
+	}
+	return list, "", nil
 }
 
 // split parts a label's values in up to k, by one character of the value
