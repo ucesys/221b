@@ -75,6 +75,27 @@ func builtinsNamed(typ string) []schema.GroupResource {
 	return out
 }
 
+// NamespacedResource is the built-in kind in a namespace that a TYPE
+// argument names, spelled as kubectl takes it (builtinsNamed): false for
+// any other, a custom kind or a kind of no namespace (a node, a namespace,
+// a storage class). What the console's records say of a command reads its
+// TYPE with it (planned, MX-49).
+func NamespacedResource(typ string) (schema.GroupResource, bool) {
+	if rs := builtinsNamed(typ); len(rs) > 0 {
+		return rs[0], true
+	}
+	return schema.GroupResource{}, false
+}
+
+// NamespacedResources are the built-in kinds in a namespace, each once.
+func NamespacedResources() []schema.GroupResource {
+	var out []schema.GroupResource
+	for _, k := range builtinKinds {
+		out = append(out, k.resource)
+	}
+	return out
+}
+
 // checkBuiltin says why a TYPE argument that names a built-in kind is not
 // it on this cluster: a custom kind whose full name is a short name (po)
 // comes first. What Watson takes it for is then not what kubectl changes.

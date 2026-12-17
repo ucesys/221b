@@ -371,7 +371,7 @@ func (b *building) recordLink(c planned.Change) string {
 	case planned.KindCaseFix:
 		return "#/aiops/library/fixes/" + url.PathEscape(c.Ref)
 	case planned.KindWatsonCommand, planned.KindConsoleDelete:
-		line := strings.TrimPrefix(c.Words, "Watson: ")
+		line := cmp.Or(c.Search, strings.TrimPrefix(c.Words, "Watson: "))
 		// The log keeps the command quoted: its search finds one up to its
 		// first quote or backslash, which are escaped there.
 		if i := strings.IndexAny(line, `"\\`); i > 0 {
@@ -388,6 +388,10 @@ func (b *building) recordLink(c planned.Change) string {
 func (b *building) acted(ctx context.Context) {
 	if b.req.Object.Kind == "" {
 		b.actedAcross(ctx)
+		return
+	}
+	if !planned.Detects(b.req.Object.Kind) && b.req.Object.Kind != metrics.ObjectCluster {
+		b.actedNamed(ctx)
 		return
 	}
 	if b.s.o.Planned == nil {
@@ -409,11 +413,39 @@ func (b *building) acted(ctx context.Context) {
 	}
 }
 
+// actedNamed adds what someone did through the console to an object the
+// Detector does not follow (a ConfigMap, a Secret, a volume claim, a Helm
+// release; MX-49): the records that name it, as the whole cluster's
+// timeline has them. One that also names what is no object of a namespace
+// is shown to whoever may see its record alone.
+func (b *building) actedNamed(ctx context.Context) {
+	if b.s.o.Acted == nil {
+		return
+	}
+	o := b.req.Object
+	if !b.may(o) {
+		return
+	}
+	list, err := b.s.o.Acted(ctx, b.req.Cluster, b.req.From, b.req.To)
+	if err != nil {
+		b.cutf("what was done through the console: %v", err)
+	}
+	for _, c := range list {
+		if !slices.ContainsFunc(c.Objects, func(n firetest.Object) bool {
+			return n.Kind == o.Kind && n.Namespace == o.Namespace && n.Name == o.Name
+		}) || c.Others && !b.mayRecord(c.Kind) {
+			continue
+		}
+		b.add(Event{At: c.Began.UTC(), Kind: KindChange, Text: sentence(c.Words), Source: SourceRecord, Link: b.recordLink(c.Change), Ref: c.Ref, Object: o})
+	}
+}
+
 // actedAcross adds what someone did through the console to anything in the
 // cluster (MX-47): each change once, on those of its objects the viewer may
 // see, which its line names. One on no object the console knows is shown
 // to whoever may see its record where the console keeps it, and to nobody
-// else.
+// else; so is one that also names what is no object of a namespace (a
+// namespace, a storage class, a custom kind's; MX-49).
 func (b *building) actedAcross(ctx context.Context) {
 	if b.s.o.Acted == nil {
 		return
@@ -436,10 +468,10 @@ func (b *building) actedAcross(ctx context.Context) {
 			names = append(names, namedObject(o))
 		}
 		switch {
-		case len(names) > 0:
-		case len(c.Objects) > 0 || !b.mayRecord(c.Kind):
+		case len(names) > 0 && !c.Others:
+		case len(c.Objects) > 0 && !c.Others, !b.mayRecord(c.Kind):
 			continue
-		case c.Named != "":
+		case len(names) == 0 && c.Named != "":
 			names = []string{c.Named}
 		}
 		if n++; n > maxActs {

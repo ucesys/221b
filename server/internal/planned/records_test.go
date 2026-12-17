@@ -418,3 +418,107 @@ func TestActedIsWhatTheConsoleDidToTheClusterInTheTime(t *testing.T) {
 		t.Fatalf("%v %v", err, got)
 	}
 }
+
+// A Watson command on any object of a namespace names it (MX-49): a
+// ConfigMap, a Secret, a Service, an Ingress, a claim, every Secret of a
+// namespace. One on an object of no namespace but a node (a namespace, a
+// storage class) or of a custom kind names none. A command on a Secret is
+// said with the values it sets hidden, and its record is found by the start
+// of its line, before the first of them. The Detector still follows pods,
+// workloads and nodes alone: none of these is under way on, or acted on, a
+// claim.
+func TestAWatsonCommandOnAnyObjectOfANamespaceMX49(t *testing.T) {
+	ctx := context.Background()
+	c, clk := cluster(), &clock{t0}
+	l := &log{}
+	lines := []string{
+		"kubectl annotate configmap app-config -n shop note=v2 --overwrite",
+		"kubectl delete secret db-creds -n shop",
+		"kubectl annotate secret db-creds -n shop --overwrite password=hunter2",
+		"kubectl label secrets -l app=pay team=red -n shop --overwrite",
+		`kubectl patch pvc data-0 -n shop --type merge -p '{"spec":{"resources":{"requests":{"storage":"150Gi"}}}}'`,
+		"kubectl label svc web tier=front -n shop",
+		"kubectl annotate ingress.networking.k8s.io/web note=x -n shop --overwrite",
+		"kubectl label namespace shop team=red",
+		"kubectl annotate storageclass fast tier=1",
+		"kubectl label configmap/app-config namespace/shop team=red -n shop",
+		"kubectl annotate certificates.cert-manager.io web note=x -n shop",
+	}
+	for i, line := range lines {
+		// As Watson records it (DB-74).
+		l.add(t0.Add(time.Duration(i+2)*time.Minute), watson.ActionApprove, "alice", watson.MaskLine(line), "")
+	}
+	tr := tracker(c, clk, Options{Audit: l.read})
+	tr.Scan("c1", t0)
+	got, err := tr.Acted(ctx, "c1", t0, t0.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, a := range got {
+		var on []string
+		for _, o := range a.Objects {
+			on = append(on, o.Kind+" "+o.Namespace+"/"+o.Name)
+		}
+		out = append(out, a.Kind+" "+a.Words+" -> "+strings.Join(on, ", "))
+	}
+	want := []string{
+		"watson-command Watson: kubectl annotate configmap app-config -n shop note=v2 --overwrite -> ConfigMap shop/app-config",
+		"console-delete Watson: kubectl delete secret db-creds -n shop -> Secret shop/db-creds",
+		"watson-command Watson: kubectl annotate secret db-creds --overwrite password=*** -n shop -> Secret shop/db-creds",
+		"watson-command Watson: kubectl label secrets --selector=*** team=*** --overwrite -n shop -> Namespace shop/shop",
+		`watson-command Watson: kubectl patch pvc data-0 -n shop --type merge -p '{"spec":{"resources":{"requests":{"storage":"150Gi"}}}}' -> PersistentVolumeClaim shop/data-0`,
+		"watson-command Watson: kubectl label svc web tier=front -n shop -> Service shop/web",
+		"watson-command Watson: kubectl annotate ingress.networking.k8s.io/web note=x -n shop --overwrite -> Ingress shop/web",
+		"watson-command Watson: kubectl label namespace shop team=red -> ",
+		"watson-command Watson: kubectl annotate storageclass fast tier=1 -> ",
+		"watson-command Watson: kubectl label configmap/app-config namespace/shop team=red -n shop -> ConfigMap shop/app-config",
+		"watson-command Watson: kubectl annotate certificates.cert-manager.io web note=x -n shop -> ",
+	}
+	if strings.Join(out, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("got\n%s\nwant\n%s", strings.Join(out, "\n"), strings.Join(want, "\n"))
+	}
+	for _, a := range got {
+		if strings.Contains(a.Words, "hunter2") || strings.Contains(a.Words, "pay") || strings.Contains(a.Search, "hunter2") {
+			t.Errorf("a Secret's value: %+v", a)
+		}
+	}
+	// What names more than objects of a namespace says so; a Secret's
+	// record is found by the start of its line.
+	for i, w := range []struct {
+		others bool
+		search string
+	}{{false, ""}, {false, "kubectl delete secret db-creds -n shop"}, {false, "kubectl annotate secret db-creds -n shop --overwrite"}, {false, "kubectl label secrets -l"},
+		{false, ""}, {false, ""}, {false, ""}, {true, ""}, {true, ""}, {true, ""}, {true, ""}} {
+		if got[i].Others != w.others || got[i].Search != w.search {
+			t.Errorf("%s: others %v, search %q", got[i].Words, got[i].Others, got[i].Search)
+		}
+	}
+	// Under way on, and acted on, nothing the Detector follows.
+	claim := firetest.Object{Cluster: "c1", Kind: "PersistentVolumeClaim", Namespace: "shop", Name: "data-0"}
+	if ch, ok := tr.UnderWay(ctx, claim, t0.Add(6*time.Minute)); ok {
+		t.Errorf("under way on the claim: %+v", ch)
+	}
+	if on, err := tr.ActedOn(ctx, claim, t0, t0.Add(time.Hour)); err != nil || len(on) != 0 {
+		t.Errorf("acted on the claim: %v %+v", err, on)
+	}
+	if on, err := tr.ActedOn(ctx, firetest.Object{Cluster: "c1", Kind: "ConfigMap", Namespace: "shop", Name: "app-config"}, t0, t0.Add(time.Hour)); err != nil || len(on) != 0 {
+		t.Errorf("acted on the ConfigMap: %v %+v", err, on)
+	}
+}
+
+// The kinds of Kubernetes' own in a namespace that Watson knows each have
+// their kind's name.
+func TestEveryNamespacedKindHasItsName(t *testing.T) {
+	for _, gr := range watson.NamespacedResources() {
+		if namespacedKinds[gr.Resource] == "" {
+			t.Errorf("no kind for %s", gr)
+		}
+	}
+	for typ, want := range map[string]string{"cm": "ConfigMap", "secret": "Secret", "pvc": "PersistentVolumeClaim", "ing": "Ingress", "deploy": "Deployment",
+		"configmaps.v1.": "ConfigMap", "configmaps.example.com": "", "namespace": "", "storageclass": "", "clusterrole": "", "certificates.cert-manager.io": "", "pv": ""} {
+		if got := commandKind(typ); got != want {
+			t.Errorf("%s: %q, want %q", typ, got, want)
+		}
+	}
+}

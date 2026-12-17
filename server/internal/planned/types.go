@@ -56,6 +56,11 @@ type Change struct {
 	// zero while it is under way.
 	Began time.Time
 	Ended time.Time
+	// Search is what finds a Watson command's record in the audit log
+	// where its Words say less than the record: the start of the command
+	// as recorded, before the first value it sets on a Secret (MX-49); ""
+	// where the Words are the command.
+	Search string
 }
 
 // Act is something done through the console, for the Timeline of a whole
@@ -64,10 +69,16 @@ type Change struct {
 type Act struct {
 	Change
 	// Objects are what its record names, each once: pods, workloads and
-	// nodes; a Helm release (Kind "HelmRelease"); a namespace, where a
-	// command names every one of a kind in it. None where the record names
-	// nothing the console knows as an object.
+	// nodes; a Helm release (Kind "HelmRelease"); any other of Kubernetes'
+	// own kinds in a namespace that a command names, a ConfigMap, a Secret,
+	// a Service (MX-49); a namespace, where a command names every one of a
+	// kind in it. None where the record names nothing the console knows as
+	// an object.
 	Objects []firetest.Object
+	// Others says a command also names what is none of Objects: an object
+	// of no namespace but a node (a namespace, a storage class), or of a
+	// custom kind. It is then shown as one on no object (MX-49).
+	Others bool
 	// Named is what the record says it was about in its own words, where
 	// there are no Objects: a fix's "the disk of w-01 at 90%"; "" for none.
 	Named string

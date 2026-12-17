@@ -26,11 +26,14 @@ import (
 // fixes saved from cases.
 
 // act is a change in the console's records, on the places it names: none
-// where it names nothing that is a pod, a workload, a node or a release,
-// which is then on no object's timeline, and under way on none.
+// where it names nothing that is a pod, a workload, a node, a release or
+// another of Kubernetes' own kinds in a namespace, which is then on no
+// object's timeline, and under way on none.
 type act struct {
 	Change
 	places []place
+	// others says a command also names what is no place (Act.Others).
+	others bool
 	// named is what the record says it was about, where it is no place.
 	named string
 	// who approved a Watson command, which its lapse or refusal names.
@@ -194,12 +197,16 @@ func watsonActs(events []audit.Event, cluster string, m *memory) []act {
 			if err != nil || !c.Change || c.DryRun() {
 				continue
 			}
-			places := commandPlaces(c, m)
+			places, others := commandPlaces(c, m)
 			kind := KindWatsonCommand
 			if deletes(c) {
 				kind = KindConsoleDelete
 			}
-			out = append(out, act{Change: Change{Kind: kind, Words: "Watson: " + line, Began: e.Time}, places: places, who: e.Who})
+			ch := Change{Kind: kind, Words: "Watson: " + line, Began: e.Time}
+			if onSecret(places) {
+				ch.Words, ch.Search = "Watson: "+secretWords(c), recordedStart(line)
+			}
+			out = append(out, act{Change: ch, places: places, others: others, who: e.Who})
 			open[line] = append(open[line], len(out)-1)
 		case watson.ActionResult, watson.ActionLapse, watson.ActionRefuse:
 			q := open[line]
@@ -232,26 +239,97 @@ func deletes(c *watson.Command) bool {
 	return false
 }
 
+// onSecret says a command acts on a Secret, or on every one in a
+// namespace.
+func onSecret(places []place) bool {
+	for _, p := range places {
+		if p.kind == "Secret" {
+			return true
+		}
+	}
+	return false
+}
+
+// secretWords say a command on a Secret for the Timeline (MX-49): its
+// tool, verb, the objects it names and its flags, with the value of every
+// KEY=VALUE it sets (a label's, an annotation's, which can hold the
+// Secret's data) and of every flag hidden, and its namespace. A word that
+// is not plain (a quote, a space) is hidden whole. The record keeps the
+// command as Watson recorded it (DB-74), for those who may open it.
+func secretWords(c *watson.Command) string {
+	words := append([]string{c.Tool}, c.Verb...)
+	for _, a := range c.Args {
+		if k, _, set := strings.Cut(a, "="); set {
+			if plainWord(k) {
+				words = append(words, k+"="+watson.Hidden)
+			} else {
+				words = append(words, watson.Hidden)
+			}
+			continue
+		}
+		if !plainWord(a) {
+			a = watson.Hidden
+		}
+		words = append(words, a)
+	}
+	if c.Namespace != "" {
+		words = append(words, "-n", c.Namespace)
+	}
+	return strings.Join(words, " ")
+}
+
+// plainWord says a word holds only what names a kind, an object, a key or
+// a flag.
+func plainWord(w string) bool {
+	if w == "" {
+		return false
+	}
+	for _, r := range w {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', strings.ContainsRune("-_./:@+,", r):
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// recordedStart is the start of a command as the audit log records it, up
+// to its first word that sets a value or is quoted: what finds the record
+// in the log's search, with nothing the command sets in it.
+func recordedStart(line string) string {
+	var out []string
+	for _, w := range strings.Fields(line) {
+		if strings.ContainsAny(w, "=\"'\\`#") {
+			break
+		}
+		out = append(out, w)
+	}
+	return strings.Join(out, " ")
+}
+
 // commandPlaces are what a command acts on: the objects kubectl names
 // (TYPE NAME…, TYPE/NAME…, a type with no name for every one of it in the
 // namespace, as with -l or --all), the nodes of cordon, uncordon, drain and
-// taint, the release of helm upgrade, rollback and uninstall.
-func commandPlaces(c *watson.Command, m *memory) []place {
+// taint, the release of helm upgrade, rollback and uninstall. Others says
+// it also names what is no place: an object of no namespace but a node, or
+// of a custom kind (MX-49).
+func commandPlaces(c *watson.Command, m *memory) (out []place, others bool) {
 	ns := c.Namespace
 	if ns == "" {
 		ns = "default"
 	}
 	if len(c.Verb) == 0 {
-		return nil
+		return nil, false
 	}
 	if c.Tool == "helm" {
 		switch c.Verb[0] {
 		case "upgrade", "install", "rollback", "uninstall", "delete", "del", "un":
 			if len(c.Positionals) > 0 {
-				return []place{{kind: kindRelease, ns: ns, name: c.Positionals[0]}}
+				return []place{{kind: kindRelease, ns: ns, name: c.Positionals[0]}}, false
 			}
 		}
-		return nil
+		return nil, false
 	}
 	var words []string
 	for _, p := range c.Positionals {
@@ -264,49 +342,57 @@ func commandPlaces(c *watson.Command, m *memory) []place {
 	}
 	switch c.Verb[0] {
 	case "cordon", "uncordon", "drain":
-		var out []place
 		for _, n := range words {
 			out = append(out, place{kind: "Node", name: n})
 		}
-		return out
+		return out, false
 	}
 	if len(words) == 0 {
-		return nil
+		return nil, false
 	}
-	var out []place
+	add := func(kind, name string) {
+		p, ok := named(kind, ns, name, m)
+		if !ok {
+			others = true
+			return
+		}
+		out = append(out, p)
+	}
 	if strings.Contains(words[0], "/") {
 		for _, w := range words {
 			t, n, _ := strings.Cut(w, "/")
-			out = append(out, named(kindOf(t), ns, n, m)...)
+			add(commandKind(t), n)
 		}
-		return out
+		return out, others
 	}
 	for _, t := range strings.Split(words[0], ",") {
-		k := kindOf(t)
+		k := commandKind(t)
 		if len(words) == 1 {
-			out = append(out, named(k, ns, "", m)...)
+			add(k, "")
 			continue
 		}
 		for _, n := range words[1:] {
-			out = append(out, named(k, ns, n, m)...)
+			add(k, n)
 		}
 	}
-	return out
+	return out, others
 }
 
-func named(kind, ns, name string, m *memory) []place {
+// named is the place a command names; false for none the console knows: a
+// kind of no namespace but a node, a custom kind, every node.
+func named(kind, ns, name string, m *memory) (place, bool) {
 	switch kind {
 	case "", kindRelease:
-		return nil
+		return place{}, false
 	case "Node":
 		if name == "" {
-			return nil
+			return place{}, false
 		}
-		return []place{{kind: "Node", name: name}}
+		return place{kind: "Node", name: name}, true
 	case "Pod":
-		return []place{m.podPlace(ns, name)}
+		return m.podPlace(ns, name), true
 	}
-	return []place{{kind: kind, ns: ns, name: name}}
+	return place{kind: kind, ns: ns, name: name}, true
 }
 
 // cardActs are the proposed changes approved, running or done, each from
@@ -349,9 +435,11 @@ func cardActs(list []cards.Card, m *memory) []act {
 			}
 			line, _ := ac.Args["command"].(string)
 			if cmd, err := watson.Parse(line); err == nil && cmd.Change {
-				for _, p := range commandPlaces(cmd, m) {
+				places, others := commandPlaces(cmd, m)
+				for _, p := range places {
 					addPlace(p)
 				}
+				a.others = a.others || others
 			}
 		}
 		out = append(out, a)

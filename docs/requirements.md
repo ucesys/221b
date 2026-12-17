@@ -1616,6 +1616,7 @@ It is built in four steps, each useful without the next:
   - [x] MX-46 an anomaly's number (`A-123`) and its risk level with why, the low ones hidden until asked for; the Dismiss dialog and its kinds of reason, *Normal for this workload* teaching the profile; people's reasons in Wiggins' packet; a count's unit in a finding
   - [x] MX-47 the whole cluster's Timeline with what was done through the console, *Changes* apart from *Kubernetes*, and what was already wrong when the window starts; the *Source* of an alert, Kubernetes or Prometheus, on Alerts and the Timeline
   - [x] MX-48 the profiles of very large namespaces, read in pieces within the store's limits; the pods all tied to their workloads; what stays cut said; the fast lane's constant metrics in turns
+  - [x] MX-49 a Watson command on any object of a namespace on the whole cluster's Timeline for who may see the namespace, its record a SuperAdmin's; a Secret by its name, no value; an object of no namespace but a node a SuperAdmin's
 - [ ] **M4. Learn**: signatures suggested from closed cases, similar cases, the Capacity review
 
 This phase changes one line of the Scope above, changed with M1: the console keeps a history of its alerts (and, from M3, a small snapshot of a case's evidence), and still no metrics or logs; it reads metrics from each cluster's own Prometheus.
