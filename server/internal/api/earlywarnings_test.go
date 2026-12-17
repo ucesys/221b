@@ -56,7 +56,7 @@ func TestEarlyWarningsPage(t *testing.T) {
 		return v
 	}
 	v := get()
-	if v.Lestrade != nil || v.Link != "https://221b.example.com" || v.Live != 2 || v.Pilot != 1 || !reflect.DeepEqual(v.Silent, []string{"kafka.under-replicated"}) || v.SeriesCap != profiles.Cap || v.Clusters[0].Watched != nil {
+	if v.Lestrade != nil || v.Link != "https://221b.example.com" || v.Live != 2 || v.Pilot != 1 || !reflect.DeepEqual(v.Silent, []string{"kafka.under-replicated"}) || v.SeriesCap != profiles.DefaultPerCluster || v.Clusters[0].Watched != nil {
 		t.Fatalf("the page: %+v", v)
 	}
 	named := map[string][]string{}

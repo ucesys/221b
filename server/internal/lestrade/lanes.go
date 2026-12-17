@@ -1,8 +1,10 @@
 package lestrade
 
 import (
+	"cmp"
 	"context"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ucesys/221b/server/internal/alerthistory"
@@ -112,6 +114,7 @@ func (w *Watch) lane(ctx context.Context, lane string) {
 	if !w.leads() {
 		return
 	}
+	began := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, max(w.laneEvery(lane), time.Minute))
 	defer cancel()
 	now := w.o.Now().UTC()
@@ -125,23 +128,94 @@ func (w *Watch) lane(ctx context.Context, lane string) {
 		}
 	}
 	var states []signatures.ClusterState
-	for _, c := range w.o.Clusters() {
+	var took []clusterLook
+	var waiting []string
+	for _, c := range w.inTurn(lane, w.o.Clusters()) {
 		if ctx.Err() != nil {
-			return
+			waiting = append(waiting, c.ID)
+			continue
 		}
 		if !w.laneOn(ctx, lane, c.ID) {
 			continue
 		}
+		at := time.Now()
+		profiled := w.readProfiles(c)
 		if len(watched) > 0 && w.o.Store != nil {
-			states = append(states, w.lookAt(ctx, c, watched, now, lane)...)
+			states = append(states, w.lookAt(ctx, c, watched, now, lane, profiled)...)
 		}
-		w.findingsOn(ctx, c, watched, now, lane)
+		w.findingsOn(ctx, c, watched, now, lane, profiled)
+		took = append(took, clusterLook{cluster: c.ID, at: now, took: time.Since(at)})
+	}
+	w.beginWith(lane, waiting)
+	if lane == LaneSteady {
+		w.steadyTook(took, waiting, time.Since(began), ctx.Err() != nil)
 	}
 	if len(states) > 0 && w.o.Repo != nil {
 		if err := w.o.Repo.SetClusterStates(ctx, states); err != nil {
 			w.o.Logger.Warn("the signatures' states on the clusters cannot be kept", "err", err)
 		}
 	}
+}
+
+// inTurn are the clusters in the order a lane's look takes them: as they
+// are listed, beginning with the one its last look did not reach. A look
+// ends with its interval, so that under a fixed order clusters whose looks
+// fill it would leave the same last ones unwatched.
+func (w *Watch) inTurn(lane string, list []Cluster) []Cluster {
+	w.firstMu.Lock()
+	first := w.firstOn[lane]
+	w.firstMu.Unlock()
+	i := slices.IndexFunc(list, func(c Cluster) bool { return c.ID == first })
+	if i <= 0 {
+		return list
+	}
+	return slices.Concat(list[i:], list[:i])
+}
+
+// beginWith keeps the cluster a lane's next look begins with: the first
+// this one did not reach.
+func (w *Watch) beginWith(lane string, waiting []string) {
+	w.firstMu.Lock()
+	defer w.firstMu.Unlock()
+	if w.firstOn == nil {
+		w.firstOn = map[string]string{}
+	}
+	if len(waiting) == 0 {
+		delete(w.firstOn, lane)
+		return
+	}
+	w.firstOn[lane] = waiting[0]
+}
+
+// steadyTook counts a look of the steady lane, and says one that took
+// longer than its interval, once, with what each cluster took (MX-43). The
+// interval is the look's budget: what it had not done by then, it left.
+func (w *Watch) steadyTook(took []clusterLook, waiting []string, all time.Duration, cut bool) {
+	if len(took) == 0 {
+		return
+	}
+	every := w.laneEvery(LaneSteady)
+	long := cut || all >= every
+	longest := slices.MaxFunc(took, func(a, b clusterLook) int { return cmp.Compare(a.took, b.took) })
+	w.count(func(s *dayCounts) {
+		s.steady++
+		if !long {
+			return
+		}
+		s.steadyLong++
+		if longest.took > s.longest.took {
+			s.longest = longest
+		}
+	})
+	if !long {
+		return
+	}
+	var each []string
+	for _, t := range took {
+		each = append(each, t.cluster+" "+t.took.Round(time.Second).String())
+	}
+	w.o.Logger.Warn("a steady look took longer than its interval: what it had not evaluated by then waits for the next", "every", every, "took", all.Round(time.Second),
+		"clusters", strings.Join(each, ", "), "notReached", strings.Join(waiting, ", "))
 }
 
 // Nightly is one look of the nightly lane: on each cluster it runs on,

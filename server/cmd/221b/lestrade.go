@@ -99,12 +99,14 @@ func (w *wiring) wireLestrade(ctx context.Context) {
 		Slow:      lw.slowEvery,
 		Profiles:  lw.profiles,
 		Anomalies: lw.store,
-		Metadata:  w.lestradeMetadata,
-		Tests:     lestradeTests(), // part A's statistics
-		Classify:  lestradeClassify(),
-		Cycle:     lestradeCycle(),
-		Changes:   w.lestradeChanges, // part D's past changes and the Helm revisions, as spans
-		Reach:     w.lestradeReach,   // part R's reach of the store
+		// After M3: how much the nightly pass keeps and how long it asks.
+		ProfileLimits: w.profileLimits(),
+		Metadata:      w.lestradeMetadata,
+		Tests:         lestradeTests(), // part A's statistics
+		Classify:      lestradeClassify(),
+		Cycle:         lestradeCycle(),
+		Changes:       w.lestradeChanges, // part D's past changes and the Helm revisions, as spans
+		Reach:         w.lestradeReach,   // part R's reach of the store
 	}
 	// Part E's: the cases of anomalies and trends and the case's snapshot
 	// (*casework.Service), and the judge (*verdicts.Service); each only
@@ -182,6 +184,19 @@ func (w *wiring) triageOptions(o *lestrade.Options) {
 			return nil, nil
 		}
 		return w.issueSvc.Known(ctx, issues.Caller{Person: issues.Person{ID: "system:wiggins", System: true}, Operator: true}, false)
+	}
+}
+
+// profileLimits reads the options of the profiles' nightly pass (MX-43).
+func (w *wiring) profileLimits() func(ctx context.Context) (profiles.Limits, error) {
+	reg := w.options()
+	if !slices.Contains(reg.Groups(), profiles.OptionGroup) {
+		reg.Add(profiles.OptionGroup, nil)
+	}
+	return func(ctx context.Context) (profiles.Limits, error) {
+		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		return profiles.OptionReader(reg.Int).Limits(rctx)
 	}
 }
 

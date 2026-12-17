@@ -46,6 +46,9 @@ func (s *Server) metricSourcesRoutes() {
 	s.handle("POST /api/v1/admin/metrics/sources/{cluster}/role", "metric-source-role", s.postMetricSourceRole)
 	// What History's option sets (observabilityhistory.go).
 	s.handle("GET /api/v1/admin/observability/history", "observability-history", s.getObservabilityHistory)
+	// The review of the profiles (observabilityprofiles.go).
+	s.handle("GET /api/v1/admin/observability/profiles", "observability-profiles", s.getObservabilityProfiles)
+	s.handle("GET /api/v1/admin/observability/profiles/{cluster}", "observability-profiles-list", s.getObservabilityProfileList)
 }
 
 // metricSourcesView is the page: whether the chart lets the console ask

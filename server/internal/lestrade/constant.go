@@ -81,7 +81,7 @@ func (w *Watch) constantBreaks(ctx context.Context, c Cluster, watched []signatu
 	if w.o.Profiles == nil || w.o.Anomalies == nil || w.o.Evaluate == nil {
 		return
 	}
-	list, err := w.o.Profiles.List(ctx, c.ID)
+	list, err := w.o.Profiles.Constants(ctx, c.ID)
 	if err != nil {
 		w.laneQuiet.Failed(w.o.Logger, "the profiles cannot be read: no constant series is watched until they are", err)
 		return

@@ -102,10 +102,9 @@ func TestTheProfilesAreKeptAndReadBack(t *testing.T) {
 	}
 }
 
-// A pass left running by a replica that stopped ends failed; only passes
-// that ended done or partial are the passes a profile is renewed by; a
-// cluster keeps its newest KeepPasses; Remove deletes the profiles last
-// worked out before a moment.
+// A pass left running by a replica that stopped ends failed; a cluster
+// keeps its newest KeepPasses, however they went; PassOver deletes the
+// profiles that Renewed passes in a row did not renew, and no other.
 func TestThePassesAndTheRemoval(t *testing.T) {
 	for name, mk := range stores() {
 		t.Run(name, func(t *testing.T) {
@@ -142,10 +141,8 @@ func TestThePassesAndTheRemoval(t *testing.T) {
 			if !list[0].Started.After(list[1].Started) {
 				t.Fatalf("not the newest first: %+v", list[:2])
 			}
-			for _, p := range list {
-				if p.State != PassDone {
-					t.Fatalf("a failed pass among those that renew: %+v", p)
-				}
+			if p := list[KeepPasses-1]; !p.Started.Equal(t0.Add(2*time.Hour)) || p.State != PassDone {
+				t.Fatalf("the oldest kept: %+v", p)
 			}
 			old, young := sample("", t0), sample("", t0.Add(5*time.Hour))
 			young.Object.Name = "query-engine"
@@ -153,10 +150,37 @@ func TestThePassesAndTheRemoval(t *testing.T) {
 			if err := s.Upsert(ctx, []stats.Profile{old, young}); err != nil {
 				t.Fatal(err)
 			}
-			n, err := s.Remove(ctx, "c1", t0.Add(time.Hour))
-			if err != nil || n != 1 {
-				t.Fatalf("removed %d %v", n, err)
+			kept, err := s.Kept(ctx, "c1")
+			if err != nil || len(kept) != 2 {
+				t.Fatalf("kept: %+v %v", kept, err)
 			}
+			over := ""
+			for _, k := range kept {
+				if k.Name == old.Object.Name {
+					over = k.ID
+					if k.WatchedFor != old.WatchedFor || k.CatalogueKey != old.CatalogueKey || k.Metric != old.Metric || k.ObjectKind != "StatefulSet" || k.Namespace != "analytics" {
+						t.Fatalf("what it is of: %+v", k)
+					}
+				}
+			}
+			passOver := func(want int) {
+				t.Helper()
+				if n, err := s.PassOver(ctx, "c1", []string{over}); err != nil || n != want {
+					t.Fatalf("passed over: removed %d, want %d: %v", n, want, err)
+				}
+			}
+			// Renewed between, it starts again.
+			passOver(0)
+			passOver(0)
+			if err := s.Upsert(ctx, []stats.Profile{old}); err != nil {
+				t.Fatal(err)
+			}
+			passOver(0)
+			passOver(0)
+			if n, err := s.PassOver(ctx, "c2", []string{over}); err != nil || n != 0 {
+				t.Fatalf("another cluster's pass: %d %v", n, err)
+			}
+			passOver(1)
 			if all, _ := s.List(ctx, "c1"); len(all) != 1 || all[0].Object.Name != "query-engine" {
 				t.Fatalf("left: %+v", all)
 			}

@@ -18,12 +18,6 @@ import (
 // recording rule, as the drawers' charts do (metrics.Catalogue), and each
 // still passes the console's own Scoper before it is sent.
 
-// Cap is the most profiles a cluster keeps (decision 13): the catalogue's
-// first, then the metrics signatures name, then the watched namespaces'
-// constant series in their order. What is left out is counted
-// (series_profile_passes.capped_count) and shown.
-const Cap = 2000
-
 // The placeholder a workload's or a claim's query is filled with, one
 // namespace at a time: the namespace as PromQL quotes it.
 const namespaceSlot = "$namespace"

@@ -152,6 +152,7 @@ describe('AdminEarlyWarnings', () => {
     expect(rows[3]!.textContent).toContain('Watched once the nightly pass profiles them')
     expect(cell(4, 'early-warnings-series')).toBe('—')
     expect(cell(4, 'early-warnings-state')).toBe('Not watched')
+    expect(screen.getByTestId('admin-early-warnings').textContent).toContain('the places left are shared evenly among these namespaces')
     expect(screen.getByTestId('admin-early-warnings').textContent).toContain('Each cluster keeps at most 2,000 profiles')
   })
 

@@ -125,6 +125,10 @@ type Options struct {
 	// profiles.Catalogue).
 	Profiles  profiles.Store
 	Catalogue profiles.CatalogueFunc
+	// ProfileLimits reads the pass's limits, how many profiles a cluster
+	// keeps and how long a pass may ask its store (profiles.OptionGroup;
+	// MX-43), as each begins; nil is profiles.DefaultLimits.
+	ProfileLimits func(ctx context.Context) (profiles.Limits, error)
 	// Anomalies keeps the anomalies and trends; nil raises none.
 	Anomalies AnomalyKeeper
 	// ObservationCases opens or joins an anomaly's or a trend's case and
@@ -206,6 +210,11 @@ type Watch struct {
 
 	// known are the anomalies this replica knows were triaged (after M3).
 	known triagedKnown
+
+	// firstOn is the cluster a lane's next look begins with, when its last
+	// one ran out of time before it.
+	firstMu sync.Mutex
+	firstOn map[string]string
 }
 
 // splits says a lane asks an item a namespace at a time on a cluster.
@@ -241,6 +250,18 @@ type dayCounts struct {
 	anomalies, confirmed int
 	trends, profiled     int
 	passes               []string
+	// The steady lane's looks, those longer than its interval (MX-43), and
+	// the longest of them on one cluster.
+	steady, steadyLong int
+	longest            clusterLook
+}
+
+// clusterLook is one look of a lane at one cluster: when it began, and how
+// long it took.
+type clusterLook struct {
+	cluster string
+	at      time.Time
+	took    time.Duration
 }
 
 // New makes the watch.
@@ -328,7 +349,7 @@ func (w *Watch) Look(ctx context.Context) {
 			continue
 		}
 		if len(watched) > 0 {
-			states = append(states, w.lookAt(ctx, c, watched, now, LaneFast)...)
+			states = append(states, w.lookAt(ctx, c, watched, now, LaneFast, w.readProfiles(c))...)
 		}
 		w.constantBreaks(ctx, c, watched, now)
 	}
@@ -357,7 +378,7 @@ func LaneOf(v signatures.Version) string {
 
 // lookAt evaluates the signatures of a lane on one cluster, and says
 // where each could be evaluated.
-func (w *Watch) lookAt(ctx context.Context, c Cluster, watched []signatures.Watched, now time.Time, lane string) []signatures.ClusterState {
+func (w *Watch) lookAt(ctx context.Context, c Cluster, watched []signatures.Watched, now time.Time, lane string, profiled profilesOnce) []signatures.ClusterState {
 	var states []signatures.ClusterState
 	mine := slices.DeleteFunc(slices.Clone(watched), func(wt signatures.Watched) bool { return LaneOf(wt.Version) != lane })
 	if len(mine) == 0 {
@@ -394,7 +415,7 @@ func (w *Watch) lookAt(ctx context.Context, c Cluster, watched []signatures.Watc
 		var v firetest.Verdict
 		switch {
 		case slices.Contains(firetest.ProfileTestDetectors, wt.Version.Detector):
-			v, err = w.profileSignature(ctx, c, q, scrape, wt, now)
+			v, err = w.profileSignature(ctx, c, q, scrape, wt, now, profiled)
 		case wt.Version.Detector == firetest.DetectorTargetNotScraped && w.o.TargetsGone != nil:
 			v, err = w.o.TargetsGone(ctx, q, now, scrape)
 		case wt.Version.Detector != firetest.DetectorTargetNotScraped && w.o.Evaluate != nil:

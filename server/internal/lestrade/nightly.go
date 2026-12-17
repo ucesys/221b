@@ -27,7 +27,7 @@ func (w *Watch) newPasser() *profiles.Passer {
 	}
 	o := profiles.PassOptions{Store: w.o.Profiles, Catalogue: w.o.Catalogue, Classify: w.o.Classify, Cycle: w.o.Cycle,
 		Querier: w.querier, Cache: w.o.Cache, Watched: w.o.WatchedNamespaces, Changes: w.o.Changes, Reach: w.o.Reach,
-		Now: w.o.Now, Logger: w.o.Logger, Abnormal: w.abnormal}
+		Limits: w.o.ProfileLimits, Now: w.o.Now, Logger: w.o.Logger, Abnormal: w.abnormal}
 	if w.o.Cache != nil {
 		o.Namespaces = func(_ context.Context, cluster string) ([]string, error) {
 			src := w.o.Cache(cluster)
@@ -53,7 +53,7 @@ func (w *Watch) newPasser() *profiles.Passer {
 		}
 	}
 	if w.o.ObservationCases != nil {
-		o.Cases = w.o.ObservationCases.Spans
+		o.Cases = w.o.ObservationCases.SpansOn
 	}
 	return profiles.NewPasser(o)
 }

@@ -245,8 +245,11 @@ export function AdminEarlyWarnings({ onToast }: { onToast?: (msg: string) => voi
         <h3 style={h3}>Namespaces whose constant metrics are watched</h3>
         <p className="rk-fhint" style={{ margin: 0 }}>
           Lestrade always watches every metric a live signature names. Here you add, for each cluster, the namespaces in which it also watches every <strong>constant</strong> metric: one that keeps the same value, usually 0, such as a
-          counter of dropped connections. Which metrics are constant is found by the nightly pass, from their recent history. Each cluster keeps at most {view.seriesCap.toLocaleString('en-US')} profiles: the catalogue’s of its nodes, claims
-          and workloads first, then the metrics signatures name, then these namespaces’ constant series.
+          counter of dropped connections. Which metrics are constant is found by the nightly pass, from their recent history. Each cluster keeps at most {view.seriesCap.toLocaleString('en-US')} profiles, set in{' '}
+          <a className="rk-link" href={adminHref('observability', ['profiles'])}>
+            Profiles
+          </a>
+          : the catalogue’s of its nodes, claims and workloads first, then the metrics signatures name, then these namespaces’ constant series.
         </p>
         <div style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse' }} aria-label="Namespaces watched, by cluster">
@@ -268,7 +271,7 @@ export function AdminEarlyWarnings({ onToast }: { onToast?: (msg: string) => voi
         </div>
         <p className="rk-fhint" style={{ margin: 0 }}>
           A change in one that no signature covers is listed under Anomalies as unconfirmed, and the Troubleshooter is asked once for each metric name whether such a change is a credible sign of trouble, within the Alert diagnosis job’s
-          budget. With no AI provider the change is listed, and waits. Beyond the cap of {view.seriesCap.toLocaleString('en-US')} profiles a cluster, the namespaces listed first are watched first.
+          budget. With no AI provider the change is listed, and waits. Beyond the cap of {view.seriesCap.toLocaleString('en-US')} profiles a cluster, the places left are shared evenly among these namespaces.
         </p>
       </div>
       <SaveBar changed={count > 0} busy={busy} onSave={() => void save()} save={save} onUndo={() => setDraft(draftOf(view))} error={error} saved={note} testId="early-warnings-save" what="Administration › Observability › Early warnings" />

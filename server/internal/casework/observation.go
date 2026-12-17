@@ -285,28 +285,24 @@ func observationDetail(in ObservationInput) string {
 // their workloads or their nodes, from when it opened to when it closed,
 // or to to while it is open; each with the case's id.
 func (s *Service) Spans(ctx context.Context, cluster string, objs []firetest.Object, from, to time.Time) ([]stats.Span, error) {
+	on, err := s.SpansOn(ctx, cluster, from, to)
+	if err != nil {
+		return nil, err
+	}
+	return on(objs...), nil
+}
+
+// SpansOn reads the cluster's cases open within from to to once, and gives
+// what finds their spans on objects, as Spans does: the profiles' nightly
+// pass asks it of every object of a cluster.
+func (s *Service) SpansOn(ctx context.Context, cluster string, from, to time.Time) (func(...firetest.Object) []stats.Span, error) {
 	lines, err := s.o.Issues.Index(ctx)
 	if err != nil {
 		return nil, err
 	}
-	want := map[string]bool{}
-	for _, o := range objs {
-		for _, x := range []string{objectOfFiring(o), workloadOf(o)} {
-			if x != "" {
-				want[strings.ToLower(normObject(x))] = true
-			}
-		}
-		node := o.Node
-		if o.Kind == "Node" {
-			node = firstOf(node, o.Name)
-		}
-		if node != "" {
-			want[strings.ToLower(normObject("Node/"+node))] = true
-		}
-	}
-	var out []stats.Span
+	on := map[string][]stats.Span{}
 	for _, l := range lines {
-		if l.Cluster != cluster || !want[strings.ToLower(normObject(l.Object))] {
+		if l.Cluster != cluster {
 			continue
 		}
 		began, ended := l.Created, to
@@ -322,8 +318,31 @@ func (s *Service) Spans(ctx context.Context, cluster string, objs []firetest.Obj
 		if !ended.After(began) {
 			continue
 		}
-		out = append(out, stats.Span{From: began.UTC(), To: ended.UTC(), Reason: stats.SpanCase, Ref: caseID(l.Number)})
+		k := strings.ToLower(normObject(l.Object))
+		on[k] = append(on[k], stats.Span{From: began.UTC(), To: ended.UTC(), Reason: stats.SpanCase, Ref: caseID(l.Number)})
 	}
-	slices.SortFunc(out, func(a, b stats.Span) int { return a.From.Compare(b.From) })
-	return out, nil
+	return func(objs ...firetest.Object) []stats.Span {
+		var out []stats.Span
+		seen := map[string]bool{}
+		for _, o := range objs {
+			node := o.Node
+			if o.Kind == "Node" {
+				node = firstOf(node, o.Name)
+			}
+			names := []string{objectOfFiring(o), workloadOf(o)}
+			if node != "" {
+				names = append(names, "Node/"+node)
+			}
+			for _, n := range names {
+				k := strings.ToLower(normObject(n))
+				if n == "" || seen[k] {
+					continue
+				}
+				seen[k] = true
+				out = append(out, on[k]...)
+			}
+		}
+		slices.SortFunc(out, func(a, b stats.Span) int { return a.From.Compare(b.From) })
+		return out
+	}, nil
 }
