@@ -38,8 +38,9 @@ func (s *Service) kickIndex() {
 			if _, err := s.SyncIndex(ctx); errors.Is(err, errNotReadYet) {
 				s.o.Logger.Debug("the knowledge index waits for the first read of the wiki")
 			} else if err != nil {
-				s.o.Logger.Warn("the knowledge index could not be brought up to the wiki; the next read of the wiki tries again", "err", err)
+				s.indexFailed.Failed(s.o.Logger, "the knowledge index could not be brought up to the wiki; the next read of the wiki tries again", err)
 			} else {
+				s.indexFailed.Worked(s.o.Logger, "the knowledge index is brought up to the wiki again")
 				// The embeddings run by themselves, so a long pass never
 				// holds back the next Sync, a removal's (knowledge#6).
 				s.kickEmbed()

@@ -19,7 +19,7 @@ func TestTheLogSaysAnOutageOnce(t *testing.T) {
 	if testing.Short() {
 		t.Skip("an outage of half a minute")
 	}
-	away, cfg, _, _ := plantedDatabase(t)
+	away, cfg, direct, _ := plantedDatabase(t)
 	c := newSimCluster(t)
 	con := c.start(t, consoleOptions{database: &cfg})
 	if con.url == "" {
@@ -30,6 +30,11 @@ func TestTheLogSaysAnOutageOnce(t *testing.T) {
 	for _, path := range []string{"/api/v1/jobs", "/api/v1/sherlock/spend"} {
 		con.get(b, path)
 	}
+	// What the start does once in the background (the built-ins'
+	// backtests, the credentials' move, the knowledge index) is done
+	// before the outage, or its lines land in the outage's half minute
+	// as often as not, and are counted with the outage's.
+	settled(t, c, direct)
 	before := len(con.logs.String())
 	away.Cut()
 	// An audit event of the outage, a sign-in's: one from before it may

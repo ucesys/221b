@@ -339,8 +339,11 @@ type Service struct {
 	// index in memory. indexMu guards indexRunning, a Sync of it under
 	// way, and indexDirty, another wanted after it. sourcesSaved says the
 	// default sources were written as rows.
-	pg           *PGIndex
-	indexMu      sync.Mutex
+	pg      *PGIndex
+	indexMu sync.Mutex
+	// indexFailed keeps a sync the database's absence stops out of the
+	// log after its first time (DB-15).
+	indexFailed  db.Quiet
 	indexRunning bool
 	indexDirty   bool
 	// embedRunning and embedDirty are the same for the embeddings' passes,

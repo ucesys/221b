@@ -662,7 +662,7 @@ The owner's list of twelve, built on `68cf859c` in three parts: an anomaly's ID,
 - **Lestrade is not changed** (`planned.Detects`): a Watson command on a claim does not hold the claim's firings as during a change. The owner may want it to.
 - **An object's own Timeline, for a kind Lestrade does not follow** (a ConfigMap or Secret opened by its address, a claim), lists the commands that name it. Nothing was added to the object picker.
 - **The constant check** is the item above, now built (MX-50).
-- **Fixed at the join:** `cmd/221b`'s `TestTheLogSaysAnOutageOnce` failed about one run in eight, on the code before too, with 27 lines in the outage's half minute against 25. Three were the start-up backtest of the built-in signatures, a line for each, all saying the database was away; one was the recount of the runs kept, said at every tick. The backtests the database's absence stops are now one line, and the recount says it once until it works (DB-15).
+- **Fixed at the join:** `cmd/221b`'s `TestTheLogSaysAnOutageOnce` failed about one run in eight, on the code before too, with 27 lines in the outage's half minute against 25. Three were the start-up backtest of the built-in signatures, a line for each, all saying the database was away; one was the recount of the runs kept, said at every tick. The backtests the database's absence stops are now one line, and the recount and the knowledge index's sync say it once until they work (DB-15). That was not enough, 3 of 8 runs still over: what the start does once in the background landed in the outage's half minute as often as not. The test now waits for the start to settle (`settled`, as the console tests do) before the outage: 8 of 8.
 
 ### Points the owner may want to look at
 

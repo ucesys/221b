@@ -149,7 +149,7 @@ What changed in each release of 221B, for people who use it and people who insta
 - When the owners of a namespace's pods could not be read once, the rest of that pass took its pods for nobody's, and its profiles were counted as not found.
 - The steady and slow lanes evaluate every workload of a namespace past 1,000 pods, and read all their limits (MX-48). The workloads beyond the store's answer were not looked at, and only the server's log said so.
 - The Timeline's table keeps its height under a chart when Sherlock's panel is open or the window is short; it shrank to a line.
-- In a database outage the log says once that the built-in signatures' backtests could not start, not once for each signature and cluster, and once that the runs kept could not be counted for the validation rules, not at every tick (DB-15).
+- In a database outage the log says once that the built-in signatures' backtests could not start, not once for each signature and cluster, once that the runs kept could not be counted for the validation rules, not at every tick, and once that the knowledge index could not be brought up to the wiki, not at each read of the wiki (DB-15).
 - A test of the nightly pass (a pass whose time ends goes on where it stopped) failed in most runs on some machines: four parts are asked at once, and which five questions reached its made-up store first decided which namespaces were answered. The store now answers the five namespaces whose turn it is.
 
 ## 0.14.1 (unreleased)
