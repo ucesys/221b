@@ -19,20 +19,26 @@ import (
 )
 
 // What a Request shows (Request.Show): the page's Everything, Changes,
-// Alerts and Anomalies.
+// Kubernetes, Alerts and Anomalies. Changes are what someone or something
+// changed; what happened to a container or a node by itself, a restart or
+// a node's condition, is under Kubernetes (MX-47).
 const (
 	ShowEverything = "everything"
 	ShowChanges    = "changes"
+	ShowKubernetes = "kubernetes"
 	ShowAlerts     = "alerts"
 	ShowAnomalies  = "anomalies"
 )
+
+// Shows are what a Request may show, in the page's order.
+var Shows = []string{ShowEverything, ShowChanges, ShowKubernetes, ShowAlerts, ShowAnomalies}
 
 // The kinds of line (Event.Kind). At the same minute they are in this
 // order, cause before effect (decision 28): a change, Kubernetes, a
 // metric, a trend, an anomaly or an early warning, an alert, a case.
 const (
-	KindChange       = "change"        // a Helm revision, a Watson command, an approved change, a script run or a fix
-	KindKubernetes   = "kubernetes"    // a restart with its reason, a generation or replica change, a node condition or cordon
+	KindChange       = "change"        // a Helm revision, a Watson command, an approved change, a script run or a fix; a rollout, replicas changed, a pod deleted, a node cordoned
+	KindKubernetes   = "kubernetes"    // a restart with its reason, a node's condition
 	KindMetric       = "metric"        // a metric moment: a trend's onset, a series that moved
 	KindTrend        = "trend"         // a trend raised
 	KindAnomaly      = "anomaly"       // an anomaly raised
@@ -42,14 +48,17 @@ const (
 	KindCase         = "case"          // a case opened on the object
 )
 
-// Where a line comes from (Event.Source), as the table says it.
+// Where a line comes from (Event.Source), as the table says it. An alert's
+// source is in the same two words as the Source column of Observability ›
+// Alerts: Kubernetes for what 221B sees in the cluster, Prometheus for the
+// rules of the cluster's own (MX-47).
 const (
 	SourceRecord             = "221B record"
 	SourceKubeStateMetrics   = "kube-state-metrics"
 	SourcePrometheus         = "Prometheus"
 	SourceObservability      = "Observability"
-	SourceObservabilityAlert = "Observability › Alerts"
-	SourcePrometheusAlert    = "Prometheus alert"
+	SourceObservabilityAlert = "Kubernetes"
+	SourcePrometheusAlert    = "Prometheus"
 )
 
 // Request is what a timeline is asked for: a cluster or one of its
@@ -87,9 +96,31 @@ type Event struct {
 	Object firetest.Object
 }
 
+// Already is what was already wrong when a window starts (MX-47): the
+// alerts active at that moment, of the window's object and what relates to
+// it, as the viewer may see them, from the history of alerts and from the
+// store's ALERTS.
+type Already struct {
+	// Count is how many there were, of the sources that were read.
+	Count int
+	// Unread are the sources that could not be read, each with why: what
+	// they would say is not known, and is not none.
+	Unread []Unread
+	// Link is Observability › Alerts as of the window's start, narrowed to
+	// the object where the page's search shows exactly these; "" for none.
+	Link string
+}
+
+// Unread is a source of alerts that could not be read: Source one of
+// SourceObservabilityAlert and SourcePrometheusAlert, and Why.
+type Unread struct{ Source, Why string }
+
 // Answer is a timeline (at most 200 lines).
 type Answer struct {
 	Request
+	// Already is what was already wrong when the window starts; nil where
+	// nothing was, and every source was read.
+	Already *Already
 	// Chart is the series of the earliest metric moment, drawn as its
 	// finding reads it, with its limit (decision 29); with no moment, the
 	// object's memory (a claim's space used), and More its vCPU, below it
@@ -124,6 +155,11 @@ type Viewer struct {
 	// own records (the history, cases, changes). Nil sees none of them:
 	// the console's own Viewer gives one that answers true.
 	May func(firetest.Object) bool
+	// MayRecord says whether the viewer may see the console's own record of
+	// a change, by its kind (planned.KindWatsonCommand, …), wherever the
+	// console shows it: the rule for a line on no object the console knows,
+	// and for a link to the record. Nil sees none of them.
+	MayRecord func(kind string) bool
 }
 
 // Builder builds a timeline.

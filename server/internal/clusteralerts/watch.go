@@ -117,7 +117,7 @@ func (w *Watcher) lookAt(ctx context.Context, c Cluster) int {
 	}
 	alerts, _, err := Read(ctx, src.Querier, ReadOptions{Cluster: c.ID, Alerts: src.Alerts, Store: src.Store, Resolve: src.Resolve})
 	if err != nil {
-		w.o.Logger.Warn("the cluster's own alerts cannot be read", "cluster", c.ID, "err", err)
+		w.o.Logger.Warn("Prometheus' alerts cannot be read", "cluster", c.ID, "err", err)
 		return 0
 	}
 	now := map[string]bool{}
@@ -168,7 +168,7 @@ func Event(a Alert, clusterName string) jobs.Event {
 		msg = "The cluster's Prometheus rule " + a.Name + " is firing."
 	}
 	return jobs.Event{Kind: jobs.EventAlert, Cluster: a.Cluster, Key: key, Ref: key, Severity: sev,
-		Label: fmt.Sprintf("The cluster's own alert %s on %s in %s", a.Name, where, clusterName),
+		Label: fmt.Sprintf("The Prometheus alert %s on %s in %s", a.Name, where, clusterName),
 		Data: jobs.Alert{Cluster: a.Cluster, Key: a.Key, Kind: Kind, ObjectKind: a.Object.Kind, Severity: sev,
 			Name: firstOf(a.Object.Name, clusterName), Namespace: a.Object.Namespace, Node: a.Object.Node, Status: "Firing", Reason: a.Name, Message: msg}}
 }

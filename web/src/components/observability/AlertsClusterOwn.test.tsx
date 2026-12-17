@@ -1,4 +1,4 @@
-// Observability › Alerts, the cluster's own (MX-27; AlertsClusterOwn): the
+// Observability › Alerts, Prometheus' (MX-27, MX-47; AlertsClusterOwn): the
 // rules the cluster's Prometheus fires itself are rows of their own kind,
 // behind their own filter, and open a drawer of their rule, words, labels
 // and the hour on the Timeline; As of a past moment they come from the
@@ -101,11 +101,11 @@ afterEach(() => {
   resetAlertsAcrossForTests()
 })
 
-describe("the cluster's own alerts", () => {
-  it('are rows of their own kind, tagged, with the rule and its words, behind their filter', () => {
+describe("Prometheus' alerts", () => {
+  it('are rows of their own source, tagged with their rule, with its words, behind their filter', () => {
     render(<Page />)
     expect(rows()).toHaveLength(3)
-    const own = rows().filter((r) => within(r).getByTestId('alert-sev').textContent === 'Cluster’s own')
+    const own = rows().filter((r) => within(r).getByTestId('alert-source').textContent === 'Prometheus')
     expect(own).toHaveLength(2)
     expect(
       own
@@ -115,26 +115,68 @@ describe("the cluster's own alerts", () => {
       ['ExecutorRestarting', 'An engine executor is restarting.', 'Pod', 'Active'],
       ['KubePersistentVolumeFillingUp', 'The volume is only 3% free.', 'Volume claim', 'Active'],
     ])
-    const tones = own.map((r) => within(r).getByTestId('alert-sev').getAttribute('data-tone')).sort()
-    expect(tones).toEqual(['err', 'warn'])
+    // The tag says what is wrong, as the other rows' do: the rule, whole in
+    // its hover, with its severity's colour (MX-47).
+    const tags = own.map((r) => within(r).getByTestId('alert-sev')).map((t) => [t.textContent, t.getAttribute('title'), t.getAttribute('data-tone')])
+    expect(tags.sort()).toEqual([
+      ['ExecutorRestarting', 'ExecutorRestarting', 'warn'],
+      ['KubePersistentVolumeFillingUp', 'KubePersistentVolumeFillingUp', 'err'],
+    ])
     const objects = own.map((r) => within(r).getByTestId('alert-object').textContent).sort()
     expect(objects).toEqual(['analytics / engine-executor-4', 'shop / data-db-0'])
-    // The filter: Cluster's own 2.
-    const btn = document.querySelector('[data-kind="own"]')!
-    expect(btn.textContent).toContain('Cluster’s own')
+    // The filter: Prometheus 2.
+    const btn = document.querySelector('[data-kind="prometheus"]')!
+    expect(btn.textContent).toContain('Prometheus')
     expect(btn.textContent).toContain('2')
     fireEvent.click(btn)
     expect(rows()).toHaveLength(2)
-    expect(window.location.hash).toContain('kind=own')
+    expect(window.location.hash).toContain('kind=prometheus')
     // The note says where they come from and how far back.
-    expect(screen.getByTestId('alert-own-note').textContent).toContain('read from its store’s ALERTS series, which reach back to')
+    expect(screen.getByTestId('alert-own-note').textContent).toContain('Prometheus alerts are the alerting rules of the cluster’s own Prometheus, read from its store’s ALERTS series, which reach back to')
+  })
+
+  it('and Kubernetes’ are one choice each, and an old address for the cluster’s own still opens Prometheus’ (MX-47)', () => {
+    alerts[0]!.rows = [pod, { ...pod, key: 'node:worker-1', kind: 'node', name: 'worker-1', namespace: undefined, status: 'NotReady', severity: 'error' }]
+    render(<Page />)
+    const buttons = () => [...document.querySelectorAll('[data-kind]')].map((b) => [b.textContent, b.getAttribute('aria-pressed')])
+    expect(buttons().map(([t]) => t)).toEqual(['All 4', 'Kubernetes 2', 'Pods 1', 'Nodes 1', 'Volumes 0', 'Prometheus 2'])
+    fireEvent.click(document.querySelector('[data-kind="kubernetes"]')!)
+    expect(window.location.hash).toContain('kind=kubernetes')
+    expect(screen.getAllByTestId('alert-source').map((s) => s.textContent)).toEqual(['Kubernetes', 'Kubernetes'])
+    cleanup()
+    go('#/observability/alerts?kind=own')
+    render(<Page />)
+    expect(screen.getAllByTestId('alert-source').map((s) => s.textContent)).toEqual(['Prometheus', 'Prometheus'])
+    expect(buttons().at(-1)).toEqual(['Prometheus 2', 'true'])
+  })
+
+  it('are found by their source in the search, and sorted by it (MX-47)', () => {
+    go('#/observability/alerts?q=prometheus')
+    render(<Page />)
+    expect(screen.getAllByTestId('alert-source').map((s) => s.textContent)).toEqual(['Prometheus', 'Prometheus'])
+    cleanup()
+    go('#/observability/alerts')
+    render(<Page />)
+    const head = within(screen.getByRole('columnheader', { name: /^Source/ })).getByRole('button')
+    fireEvent.click(head)
+    expect(screen.getAllByTestId('alert-source').map((s) => s.textContent)).toEqual(['Kubernetes', 'Prometheus', 'Prometheus'])
+    fireEvent.click(head)
+    expect(screen.getAllByTestId('alert-source').map((s) => s.textContent)).toEqual(['Prometheus', 'Prometheus', 'Kubernetes'])
+  })
+
+  it('leave no choice of source where no cluster’s are read', () => {
+    alerts[0]!.own = undefined
+    alerts[0]!.ownState = undefined
+    render(<Page />)
+    expect([...document.querySelectorAll('[data-kind]')].map((b) => b.getAttribute('data-kind'))).toEqual(['all', 'pods', 'nodes', 'volumes'])
   })
 
   it('open a drawer of their rule, words, runbook and labels, and the hour on the Timeline; no Acknowledge', () => {
     go('#/observability/alerts?open=' + encodeURIComponent('local/prometheus:ExecutorRestarting:3d7621dda5844e33'))
     render(<Page />)
     const card = screen.getByTestId('alert-own')
-    expect(card.textContent).toContain('Cluster’s own · warning')
+    expect(card.textContent).toContain('Prometheus · warning')
+    expect(screen.getByTestId('alert-drawer').textContent).toContain('Pod on lakehouse-prod · Prometheus alert')
     expect(card.textContent).toContain('Rule ExecutorRestarting, severity warning')
     expect(screen.getByTestId('alert-own-summary').textContent).toBe('An engine executor is restarting.')
     expect(card.textContent).toContain('engine-executor restarted in the last 5 minutes.')
@@ -146,7 +188,7 @@ describe("the cluster's own alerts", () => {
     expect(href).toContain('object=Pod%2Fanalytics%2Fengine-executor-4')
     expect(href).toContain('from=2026-12-04T16%3A02%3A00Z')
     expect(href).toContain('to=2026-12-04T17%3A02%3A00Z')
-    expect(screen.getByTestId('alert-troubleshoot').getAttribute('data-question')).toContain('The cluster’s own Prometheus rule ExecutorRestarting is firing on Pod analytics / engine-executor-4')
+    expect(screen.getByTestId('alert-troubleshoot').getAttribute('data-question')).toContain('The Prometheus rule ExecutorRestarting of this cluster is firing on Pod analytics / engine-executor-4')
   })
 
   it('leave a runbook that is not a web address unlinked', () => {
@@ -158,9 +200,9 @@ describe("the cluster's own alerts", () => {
 
   it('say why none are shown where they could not be read', () => {
     alerts[0]!.own = []
-    alerts[0]!.ownState = { state: 'failed', message: 'the cluster’s own alerts cannot be read from its store: unreachable' }
+    alerts[0]!.ownState = { state: 'failed', message: 'Prometheus’ alerts cannot be read from the cluster’s store: unreachable' }
     render(<Page />)
-    expect(screen.getByTestId('alert-own-unread').textContent).toBe('lakehouse-prod: its own alerts are not shown: the cluster’s own alerts cannot be read from its store: unreachable')
+    expect(screen.getByTestId('alert-own-unread').textContent).toBe('lakehouse-prod: its Prometheus alerts are not shown: Prometheus’ alerts cannot be read from the cluster’s store: unreachable')
   })
 
   it('come from the answer of the moment As of, and a moment before the reach says so', async () => {
@@ -182,10 +224,15 @@ describe("the cluster's own alerts", () => {
     expect(within(rows()[0]!).getByTestId('alert-object').textContent).toBe('analytics / engine-executor-2')
     expect(within(rows()[0]!).getByTestId('alert-ended').textContent).toBe('still active')
     unmount()
-    answer = { ...then, asOf: '2026-11-01T00:00:00Z', alerts: [], clusters: [{ id: 'local', own: { state: 'too-early', message: 'the cluster’s store holds data from 2026-11-19T17:02:00Z on, so its own alerts of that moment are gone' } }] }
+    answer = {
+      ...then,
+      asOf: '2026-11-01T00:00:00Z',
+      alerts: [],
+      clusters: [{ id: 'local', own: { state: 'too-early', message: 'the cluster’s store holds data from 2026-11-19T17:02:00Z on, so Prometheus’ alerts of that moment are gone' } }],
+    }
     go('#/observability/alerts?asOf=2026-11-01T00%3A00%3A00Z')
     render(<Page />)
-    await waitFor(() => expect(screen.getByTestId('alert-own-unread').textContent).toContain('so its own alerts of that moment are gone'))
+    await waitFor(() => expect(screen.getByTestId('alert-own-unread').textContent).toContain('so Prometheus’ alerts of that moment are gone'))
   })
 
   it('are kept apart from the rows when the answer is read', () => {

@@ -1604,7 +1604,7 @@ It is built in four steps, each useful without the next:
   - [x] MX-16 the incident timeline, as a tool and as the Timeline tab
   - [x] MX-24 an anomaly unconfirmed until it lasts or a second sign; joining an open case; a trend raised within a day
   - [x] MX-26 a constant metric's first break judged once for each metric name, within a day's cap
-  - [x] MX-27 the cluster's own firing alerts under Alerts
+  - [x] MX-27 the cluster's own firing alerts under Alerts (named *Prometheus* since MX-47)
   - [x] MX-28 a case's snapshot of the series that explain it
 - **After M3** (the owner, December 16, 2026): a confirmed anomaly starts no Alert diagnosis run; Wiggins, a light agent with no tools, triages it in the Anomaly triage job, and a person acts on it. New requirements ([observability.md](observability.md#requirements)):
   - [x] MX-41 Wiggins and the Anomaly triage job: the triage's start, its packet within its budget of tokens, its checked answer, Pilot and Live, the caps, the judge on Wiggins, a second opinion in a pilot
@@ -1613,7 +1613,8 @@ It is built in four steps, each useful without the next:
   - [x] MX-43 the nightly pass's limits as options, the cap shared evenly and the passes going on where the last stopped; the steady looks timed; Administration › Observability › Profiles
   - [x] MX-44 Alerts read at a glance with the rest in the drawer, its columns menu and its controls on two lines; *As of* closed by a click outside or Escape; the AIOps tab Mycroft named Library; the Timeline's charts of a window with no finding
   - [x] MX-45 the State column fits its row; an anomaly's and a trend's row opens its drawer, with the Timeline a link in both; the drawer's chart with the usual range of its profile, and the early warnings beside it, which Wiggins' packet lists too
-  - [ ] MX-46 an anomaly's number (`A-123`) and its risk level with why, the low ones hidden until asked for; the Dismiss dialog and its kinds of reason, *Normal for this workload* teaching the profile; people's reasons in Wiggins' packet; a count's unit in a finding
+  - [x] MX-46 an anomaly's number (`A-123`) and its risk level with why, the low ones hidden until asked for; the Dismiss dialog and its kinds of reason, *Normal for this workload* teaching the profile; people's reasons in Wiggins' packet; a count's unit in a finding
+  - [x] MX-47 the whole cluster's Timeline with what was done through the console, *Changes* apart from *Kubernetes*, and what was already wrong when the window starts; the *Source* of an alert, Kubernetes or Prometheus, on Alerts and the Timeline
 - [ ] **M4. Learn**: signatures suggested from closed cases, similar cases, the Capacity review
 
 This phase changes one line of the Scope above, changed with M1: the console keeps a history of its alerts (and, from M3, a small snapshot of a case's evidence), and still no metrics or logs; it reads metrics from each cluster's own Prometheus.

@@ -61,9 +61,11 @@ func (w *wiring) wireTimeline(ctx context.Context) {
 	}
 	if w.planned != nil {
 		o.Planned = w.planned
+		o.Acted = w.planned.Acted
 	}
 	if w.alertHistory != nil {
 		o.History = w.alertHistory.Between
+		o.Active, o.HistorySince = w.alertHistory.Active, w.alertHistory.Since
 	}
 	if w.lestrade != nil && w.lestrade.store != nil {
 		o.Warnings = w.lestrade.store.Warnings

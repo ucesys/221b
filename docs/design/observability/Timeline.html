@@ -33,9 +33,10 @@
 <label><span class="dim">Cluster </span><select style="font: inherit; min-height: 32px; border: 1px solid #c9cfd6; border-radius: 8px; background: #fff; padding: 0 8px"><option>lakehouse-prod</option></select></label>
 <label><span class="dim">Object </span><select style="font: inherit; min-height: 32px; border: 1px solid #c9cfd6; border-radius: 8px; background: #fff; padding: 0 8px"><option>analytics / engine-executor</option><option>The whole cluster</option></select></label>
 <button class="btn"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.3 1.6"/></svg>Dec 4, 09:00 to 18:00</button>
-<div class="seg" role="group" aria-label="Show"><button class="on" aria-pressed="true">Everything</button><button aria-pressed="false">Changes</button><button aria-pressed="false">Alerts</button><button aria-pressed="false">Anomalies</button></div>
+<div class="seg" role="group" aria-label="Show"><button class="on" aria-pressed="true">Everything</button><button aria-pressed="false">Changes</button><button aria-pressed="false">Kubernetes</button><button aria-pressed="false">Alerts</button><button aria-pressed="false">Anomalies</button></div>
 <span style="margin-left: auto"></span><button class="btn">Add to case C-51</button><button class="btn">Ask Sherlock about this window</button>
 </div>
+<p style="margin: 0; padding: 9px 14px; border-radius: 10px; background: #fbeed6; color: #13161b"><b>1 alert was already active when this window starts.</b> <a href="Alerts.html">See it in Alerts as of 09:00</a></p>
 <div class="card" style="padding: 12px 14px">
 <h2>Memory in use, lowest value in each 20 minutes · <span class="mono">engine-executor</span> · 6 replicas</h2>
 <svg viewBox="0 0 1360 250" role="img" aria-label="The memory floor is level until the 09:10 rollout, then rises steadily towards the 8 GiB limit, which the first replica reaches at 16:25." style="width: 100%; height: auto">
@@ -58,7 +59,8 @@
 <tr><td class="mono">14:02</td><td><span class="pill err">Early warning</span></td><td>Early warning: fabric drops on <span class="mono">engine-executor-3</span></td><td class="dim">Observability</td></tr>
 <tr><td class="mono">16:25</td><td><span class="pill err">Kubernetes</span></td><td><span class="mono">engine-executor-2</span> restarted, reason OOMKilled</td><td class="dim">kube-state-metrics</td></tr>
 <tr><td class="mono">16:25</td><td><span class="pill warn">Metric</span></td><td>Query latency p99 doubles</td><td class="dim">Prometheus</td></tr>
-<tr><td class="mono">16:27</td><td><span class="pill err">Alert</span></td><td>Alert: <span class="mono">engine-executor-2</span> restarting</td><td class="dim">Observability › Alerts</td></tr>
+<tr><td class="mono">16:27</td><td><span class="pill err">Alert</span></td><td>Alert: <span class="mono">engine-executor-2</span> restarting</td><td class="dim">Kubernetes</td></tr>
+<tr><td class="mono">16:27</td><td><span class="pill err">Prometheus alert</span></td><td>Prometheus alert <span class="mono">ExecutorRestarting</span> firing on <span class="mono">engine-executor-2</span></td><td class="dim">Prometheus</td></tr>
 <tr><td class="mono">17:00</td><td><span class="pill err">Kubernetes</span></td><td><span class="mono">engine-executor-4</span> restarted, reason OOMKilled</td><td class="dim">kube-state-metrics</td></tr>
 </tbody></table></div>
 </main>

@@ -7,14 +7,14 @@ import type { MetricChartAnswer } from '../components/MetricsTab'
 import { call } from '../api/call'
 import type { TimelineLink } from './router'
 
-/** What the page shows: Everything, Changes, Alerts or Anomalies. */
-export type TimelineShow = 'everything' | 'changes' | 'alerts' | 'anomalies'
+/** What the page shows: Everything, Changes, Kubernetes (restarts and a node's conditions), Alerts or Anomalies. */
+export type TimelineShow = 'everything' | 'changes' | 'kubernetes' | 'alerts' | 'anomalies'
 
 /** A line's kind. At the same minute they come in this order, cause before effect. */
 export type TimelineKind = 'change' | 'kubernetes' | 'metric' | 'trend' | 'anomaly' | 'early-warning' | 'alert' | 'cluster-alert' | 'case'
 
-/** Where a line comes from, as the table says it. */
-export type TimelineSource = '221B record' | 'kube-state-metrics' | 'Prometheus' | 'Observability' | 'Observability › Alerts' | 'Prometheus alert'
+/** Where a line comes from, as the table says it: an alert's in the two words of the Source column of Alerts, Kubernetes and Prometheus. */
+export type TimelineSource = '221B record' | 'kube-state-metrics' | 'Prometheus' | 'Observability' | 'Kubernetes'
 
 /** What a timeline or a line is about; no kind is the whole cluster. */
 export interface TimelineObject {
@@ -36,12 +36,26 @@ export interface TimelineEvent {
   object?: TimelineObject
 }
 
+/** What was already wrong when the window starts (MX-47). */
+export interface TimelineAlready {
+  /** How many alerts were active then, of the sources that were read. */
+  count: number
+  /** "3 alerts were already active when this window starts"; none for none. */
+  words?: string
+  /** Alerts, as of that moment. */
+  link?: string
+  /** The sources that could not say, and why: not known is not none. */
+  unread?: string
+}
+
 /** The answer: the window asked for, its chart, its marks and its lines. */
 export interface TimelineAnswer {
   cluster: string
   object?: TimelineObject
   from: string
   to: string
+  /** What was already wrong when it starts; none where nothing was. */
+  already?: TimelineAlready
   /** The series of the earliest metric moment; with none in the window, the object's memory (a claim's space used). None for none. */
   chart?: MetricChartAnswer
   /** The charts below it, where the window holds no metric finding: the object's vCPU. */
@@ -62,10 +76,11 @@ export interface TimelineAnswer {
   reach?: StoreReach
 }
 
-/** The page's four choices, in order. */
+/** The page's choices, in order: a change is what someone or something did, and what Kubernetes saw by itself, a restart or a node's condition, is not one. */
 export const SHOWS: [TimelineShow, string][] = [
   ['everything', 'Everything'],
   ['changes', 'Changes'],
+  ['kubernetes', 'Kubernetes'],
   ['alerts', 'Alerts'],
   ['anomalies', 'Anomalies'],
 ]

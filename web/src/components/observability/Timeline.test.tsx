@@ -53,8 +53,8 @@ const DAY: TimelineAnswer = {
     { at: '2026-12-04T09:12:00Z', kind: 'metric', text: 'Memory floor of engine-executor starts rising, on all 6 replicas', source: 'Prometheus' },
     { at: '2026-12-04T11:10:00Z', kind: 'trend', text: 'Trend raised: reaches the 8 GiB limit in 5 to 7 hours', source: 'Observability' },
     { at: '2026-12-04T16:25:00Z', about: true, kind: 'kubernetes', text: 'engine-executor-2 restarted, reason OOMKilled', source: 'kube-state-metrics' },
-    { at: '2026-12-04T16:27:00Z', kind: 'alert', text: 'Alert: engine-executor-2, OOMKilled', source: 'Observability › Alerts' },
-    { at: '2026-12-04T16:27:00Z', about: true, kind: 'cluster-alert', text: 'Prometheus alert ExecutorRestarting firing on engine-executor-2', source: 'Prometheus alert' },
+    { at: '2026-12-04T16:27:00Z', kind: 'alert', text: 'Alert: engine-executor-2, OOMKilled', source: 'Kubernetes' },
+    { at: '2026-12-04T16:27:00Z', about: true, kind: 'cluster-alert', text: 'Prometheus alert ExecutorRestarting firing on engine-executor-2', source: 'Prometheus' },
   ],
   cut: ['the early warnings: the database is away'],
   reach: { from: '2026-12-04T08:00:00Z', basis: 'retention', retentionSeconds: 86400 },
@@ -107,7 +107,7 @@ describe('the Timeline', () => {
     expect(asked[0]!.url).toBe('/api/v1/observability/timeline?cluster=local&object=StatefulSet%2Fanalytics%2Fengine-executor&from=2026-12-04T09%3A00%3A00Z&to=2026-12-04T18%3A00%3A00Z')
     expect(lines().map((l) => within(l).getByTestId('timeline-text').textContent)).toEqual(DAY.events.map((e) => e.text))
     expect(lines().map((l) => l.getAttribute('data-kind'))).toEqual(['change', 'metric', 'trend', 'kubernetes', 'alert', 'cluster-alert'])
-    expect(lines().map((l) => within(l).getByTestId('timeline-source').textContent)).toEqual(['221B record', 'Prometheus', 'Observability', 'kube-state-metrics', 'Observability › Alerts', 'Prometheus alert'])
+    expect(lines().map((l) => within(l).getByTestId('timeline-source').textContent)).toEqual(['221B record', 'Prometheus', 'Observability', 'kube-state-metrics', 'Kubernetes', 'Prometheus'])
     expect(within(lines()[0]!).getByRole('link').getAttribute('href')).toBe('#/helm/analytics/engine')
     expect(within(lines()[3]!).getByTestId('timeline-time').getAttribute('title')).toMatch(/^Within a scrape of /)
     expect(screen.getByTestId('timeline-cut').textContent).toBe('Not read: the early warnings: the database is away')
@@ -146,6 +146,40 @@ describe('the Timeline', () => {
     // The whole cluster.
     fireEvent.change(screen.getByTestId('timeline-object'), { target: { value: 'cluster' } })
     expect(new URLSearchParams(window.location.hash.split('?')[1]).get('object')).toBeNull()
+  })
+
+  it('offers what Kubernetes saw beside the changes (MX-47)', async () => {
+    go('#/observability/timeline?cluster=local')
+    render(<Page />)
+    await waitFor(() => expect(lines()).toHaveLength(6))
+    expect([...document.querySelectorAll('[data-show]')].map((b) => b.textContent)).toEqual(['Everything', 'Changes', 'Kubernetes', 'Alerts', 'Anomalies'])
+    fireEvent.click(document.querySelector('[data-show="kubernetes"]')!)
+    await waitFor(() => expect(asked.at(-1)!.url).toContain('&show=kubernetes'))
+  })
+
+  it('says what was already wrong when the window starts, with the alerts of that moment, and what could not be read (MX-47)', async () => {
+    const link = '#/observability/alerts?asOf=2026-12-04T09%3A00%3A00Z&cluster=local'
+    const already = { count: 3, words: '3 alerts were already active when this window starts', link }
+    const page = async (a?: TimelineAnswer['already']) => {
+      cleanup()
+      answer = () => json({ ...DAY, already: a })
+      go('#/observability/timeline?cluster=local')
+      render(<Page />)
+      await waitFor(() => expect(lines()).toHaveLength(6))
+      return screen.queryByTestId('timeline-already')
+    }
+    const p = (await page(already))!
+    expect(p.textContent).toMatch(/^3 alerts were already active when this window starts\. See them in Alerts as of \d\d:00/)
+    expect(within(p).getByTestId('timeline-already-link').getAttribute('href')).toBe(link)
+    expect(screen.queryByTestId('timeline-already-unread')).toBeNull()
+    // One is singular.
+    expect((await page({ count: 1, words: '1 alert was already active when this window starts', link }))!.textContent).toContain('starts. See it in Alerts')
+    // None, every source read: no line. None of those read: the rest is not known.
+    expect(await page(undefined)).toBeNull()
+    const unread = 'The Prometheus alerts already active when this window starts are not known: metrics are off.'
+    const q = (await page({ count: 0, unread }))!
+    expect(q.textContent).toBe(unread)
+    expect(within(q).queryByRole('link')).toBeNull()
   })
 
   it("opens on an anomaly's object and window", async () => {

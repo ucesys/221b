@@ -137,6 +137,7 @@ for (const width of [1280, 1440]) {
       await expect(pull.getByTestId('alert-sev')).toHaveText('Failed to start', { timeout: 45_000 })
       await expect(pull.getByTestId('alert-object-type')).toHaveText('Pod')
       await expect(pull.getByTestId('alert-state')).toHaveText('Active')
+      await expect(pull.getByTestId('alert-source')).toHaveText('Kubernetes')
       // What it says: two lines, the first bold, neither highlighted.
       const [head, text] = [pull.getByTestId('alert-says-head'), pull.getByTestId('alert-says-text')]
       await expect(head).toHaveText(/^(ErrImagePull|ImagePullBackOff)$/)
@@ -173,9 +174,11 @@ for (const width of [1280, 1440]) {
         return out
       })
       expect(wide).toEqual([])
-      // The state and the type are whole words, and so is every column's name.
+      // The state, the source and the type are whole words, and so is every column's name.
       const short = await page.evaluate(() =>
-        [...document.querySelectorAll<HTMLElement>('[data-testid="alert-state"], [data-testid="alert-object-type"], [role="columnheader"]')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent),
+        [...document.querySelectorAll<HTMLElement>('[data-testid="alert-state"], [data-testid="alert-source"], [data-testid="alert-object-type"], [role="columnheader"]')]
+          .filter((e) => e.scrollWidth > e.clientWidth + 1)
+          .map((e) => e.textContent),
       )
       expect(short).toEqual([])
       // A column put away is gone from the table, and comes back.

@@ -54,9 +54,46 @@ type ClusterKept struct {
 	Oldest  time.Time `json:"oldest"`
 }
 
+// Since is the moment from which the history says all that was active: when
+// it began to be kept or, after a sweep, the moment the sweep deleted what
+// ended before; nil where neither is known. An alert active at an earlier
+// moment may not be in it.
+func (m *Memory) Since(context.Context) (*time.Time, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return wholeSince(m.since, m.swept), nil
+}
+
+func (p *PG) Since(ctx context.Context) (*time.Time, error) {
+	var since *time.Time
+	var swept *Sweep
+	err := p.d.Do(ctx, func(q db.Querier) (err error) {
+		since, swept, err = keptFrom(ctx, q)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return wholeSince(since, swept), nil
+}
+
+func wholeSince(since *time.Time, swept *Sweep) *time.Time {
+	out := since
+	if swept != nil && (out == nil || swept.Before.After(*out)) {
+		out = &swept.Before
+	}
+	if out == nil {
+		return nil
+	}
+	t := *out
+	return &t
+}
+
 // Keeper says what the history keeps; *PG and *Memory implement it.
 type Keeper interface {
 	Kept(ctx context.Context) (Kept, error)
+	// Since is the moment from which the history says all that was active.
+	Since(ctx context.Context) (*time.Time, error)
 }
 
 // kept puts the counts in order, every kind of Kinds there, then any
@@ -160,25 +197,8 @@ func (p *PG) Kept(ctx context.Context) (Kept, error) {
 		}); err != nil {
 			return err
 		}
-		var at time.Time
-		switch err := q.QueryRow(ctx, `SELECT applied_at FROM schema_migrations WHERE name = $1`, historyStep).Scan(&at); {
-		case errors.Is(err, pgx.ErrNoRows):
-		case err != nil:
-			return err
-		default:
-			at = at.UTC()
-			since = &at
-		}
-		var s Sweep
-		switch err := q.QueryRow(ctx, `SELECT swept_at, swept_before, alerts_deleted FROM alert_history_sweeps ORDER BY swept_at DESC LIMIT 1`).Scan(&s.At, &s.Before, &s.Deleted); {
-		case errors.Is(err, pgx.ErrNoRows):
-		case err != nil:
-			return err
-		default:
-			s.At, s.Before = s.At.UTC(), s.Before.UTC()
-			swept = &s
-		}
-		return nil
+		since, swept, err = keptFrom(ctx, q)
+		return err
 	})
 	if err != nil {
 		return Kept{}, err
@@ -186,4 +206,28 @@ func (p *PG) Kept(ctx context.Context) (Kept, error) {
 	k := kept(kinds, clusters, since)
 	k.LastSweep = swept
 	return k, nil
+}
+
+// keptFrom is when the history began to be kept and its last sweep, each
+// nil where it is not known.
+func keptFrom(ctx context.Context, q db.Querier) (since *time.Time, swept *Sweep, err error) {
+	var at time.Time
+	switch err := q.QueryRow(ctx, `SELECT applied_at FROM schema_migrations WHERE name = $1`, historyStep).Scan(&at); {
+	case errors.Is(err, pgx.ErrNoRows):
+	case err != nil:
+		return nil, nil, err
+	default:
+		at = at.UTC()
+		since = &at
+	}
+	var s Sweep
+	switch err := q.QueryRow(ctx, `SELECT swept_at, swept_before, alerts_deleted FROM alert_history_sweeps ORDER BY swept_at DESC LIMIT 1`).Scan(&s.At, &s.Before, &s.Deleted); {
+	case errors.Is(err, pgx.ErrNoRows):
+	case err != nil:
+		return nil, nil, err
+	default:
+		s.At, s.Before = s.At.UTC(), s.Before.UTC()
+		swept = &s
+	}
+	return since, swept, nil
 }

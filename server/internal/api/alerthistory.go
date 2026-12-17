@@ -479,7 +479,7 @@ func (s *Server) ownAlerts(r *http.Request, cluster string, asOf *time.Time) own
 		state.Since = &since
 		if asOf != nil && asOf.Before(since) {
 			state.State = OwnTooEarly
-			state.Message = fmt.Sprintf("the cluster's store keeps %s of data, so its own alerts of that moment are gone: they are read from its ALERTS series, which 221B does not keep", keptWords(time.Duration(t.RetentionSeconds)*time.Second))
+			state.Message = fmt.Sprintf("the cluster's store keeps %s of data, so Prometheus' alerts of that moment are gone: they are read from its ALERTS series, which 221B does not keep", keptWords(time.Duration(t.RetentionSeconds)*time.Second))
 			return ownAlertsRead{state: state}
 		}
 	}
@@ -501,7 +501,7 @@ func (s *Server) ownAlerts(r *http.Request, cluster string, asOf *time.Time) own
 		state.Since = &from
 		if asOf != nil && asOf.Before(from) {
 			state.State = OwnTooEarly
-			state.Message = "the cluster's store holds data from " + from.Format(time.RFC3339) + " on, so its own alerts of that moment are gone: they are read from its ALERTS series, which 221B does not keep"
+			state.Message = "the cluster's store holds data from " + from.Format(time.RFC3339) + " on, so Prometheus' alerts of that moment are gone: they are read from its ALERTS series, which 221B does not keep"
 			return ownAlertsRead{state: state}
 		}
 	}
@@ -517,7 +517,7 @@ func (s *Server) ownAlerts(r *http.Request, cluster string, asOf *time.Time) own
 	}
 	list, cut, err := clusteralerts.Read(ctx, q, o)
 	if err != nil {
-		state.State, state.Message = OwnFailed, "the cluster's own alerts cannot be read from its store: "+err.Error()
+		state.State, state.Message = OwnFailed, "Prometheus' alerts cannot be read from the cluster's store: "+err.Error()
 		return out
 	}
 	if len(cut) > 0 {

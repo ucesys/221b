@@ -8,9 +8,11 @@
           "type": "enum",
           "values": [
             "all",
+            "kubernetes",
             "pods",
             "nodes",
-            "volumes"
+            "volumes",
+            "prometheus"
           ],
           "none": "all"
         },

@@ -485,7 +485,7 @@ export function aiopsHref(tab: AIOpsTab = 'inbox', path: string[] = [], params: 
 export type ObservabilityTab = 'alerts' | 'anomalies' | 'timeline' | 'signatures' | 'activity'
 
 export const OBSERVABILITY_TABS: { id: ObservabilityTab; label: string; tip: string }[] = [
-  { id: 'alerts', label: 'Alerts', tip: 'Kubernetes’ own alerts: pods, nodes and volume claims, across clusters' },
+  { id: 'alerts', label: 'Alerts', tip: 'What 221B sees in Kubernetes, its pods, nodes and volume claims, and what the clusters’ Prometheus rules raise' },
   { id: 'anomalies', label: 'Anomalies', tip: 'Everything that comes from metrics: early warnings, anomalies and trends, for nodes, workloads and applications' },
   { id: 'timeline', label: 'Timeline', tip: 'Alerts, anomalies, deployments and changes to the environment, in the order they happened' },
   { id: 'signatures', label: 'Signatures', tip: 'Early-warning rules: what a metric does, what it predicts, and how often it has been right' },

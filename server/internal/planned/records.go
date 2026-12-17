@@ -25,10 +25,14 @@ import (
 // is read from its card, an Automation run from its record, a fix from the
 // fixes saved from cases.
 
-// act is a change in the console's records, on the places it names.
+// act is a change in the console's records, on the places it names: none
+// where it names nothing that is a pod, a workload, a node or a release,
+// which is then on no object's timeline, and under way on none.
 type act struct {
 	Change
 	places []place
+	// named is what the record says it was about, where it is no place.
+	named string
 	// who approved a Watson command, which its lapse or refusal names.
 	who audit.Who
 }
@@ -191,9 +195,6 @@ func watsonActs(events []audit.Event, cluster string, m *memory) []act {
 				continue
 			}
 			places := commandPlaces(c, m)
-			if len(places) == 0 {
-				continue
-			}
 			kind := KindWatsonCommand
 			if deletes(c) {
 				kind = KindConsoleDelete
@@ -353,9 +354,7 @@ func cardActs(list []cards.Card, m *memory) []act {
 				}
 			}
 		}
-		if len(a.places) > 0 {
-			out = append(out, a)
-		}
+		out = append(out, a)
 	}
 	return out
 }
@@ -396,12 +395,15 @@ func runActs(runs []automation.Run, cluster string) []act {
 func fixActs(list []fixes.Fix, cluster string, m *memory) []act {
 	var out []act
 	for _, f := range list {
-		p, ok := caseObjectPlace(f.Resource)
-		if !ok {
-			continue
-		}
-		if p.kind == "Pod" {
-			p = m.podPlace(p.ns, p.name)
+		var places []place
+		named := ""
+		if p, ok := caseObjectPlace(f.Resource); ok {
+			if p.kind == "Pod" {
+				p = m.podPlace(p.ns, p.name)
+			}
+			places = []place{p}
+		} else {
+			named = strings.TrimSpace(f.Resource)
 		}
 		for _, s := range f.Cases {
 			cl := s.Cluster
@@ -411,7 +413,7 @@ func fixActs(list []fixes.Fix, cluster string, m *memory) []act {
 			if cl != cluster || s.At.IsZero() {
 				continue
 			}
-			out = append(out, act{Change: Change{Kind: KindCaseFix, Words: "fix " + f.ID + " recorded on case " + s.Case, Ref: f.ID, Began: s.At, Ended: s.At}, places: []place{p}})
+			out = append(out, act{Change: Change{Kind: KindCaseFix, Words: "fix " + f.ID + " recorded on case " + s.Case, Ref: f.ID, Began: s.At, Ended: s.At}, places: places, named: named})
 		}
 	}
 	return out

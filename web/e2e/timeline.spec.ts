@@ -1,11 +1,11 @@
-// Observability › Timeline and the cluster's own alerts (Phase 14 M3,
-// MX-16, MX-27), on the simulator's kube-prometheus-stack with no AI
+// Observability › Timeline and Prometheus' alerts (Phase 14 M3, MX-16,
+// MX-27, MX-47), on the simulator's kube-prometheus-stack with no AI
 // provider:
 // - leak-day's day, replayed with its zero now: the page lists the same
 //   lines as the API, in its order, each with its source; its 221B records
 //   are those the live run makes (the Helm release's Secrets the simulator
 //   makes when the scenario starts), the rest are the store's;
-// - fabric-drop's firing rule is a row of Alerts as the cluster's own, a
+// - fabric-drop's firing rule is a row of Alerts as Prometheus', a
 //   person who may not list its namespace does not see it, and As of a
 //   past moment of leak-day shows its rule from ALERTS.
 // The trend raised at 11:10 and the pod alert at 16:27 of the design's day
@@ -87,7 +87,7 @@ test("leak-day's timeline lists in the page what the API lists, in its order, ea
     const sources = Object.fromEntries(events.map((e) => [e.text, e.source]))
     expect(sources['Helm release engine revision 41 deployed (chart engine 4.1.0)']).toBe('221B record')
     expect(sources['engine-executor-2 restarted, reason OOMKilled']).toBe('kube-state-metrics')
-    expect(sources['Prometheus alert ExecutorRestarting firing on engine-executor-2']).toBe('Prometheus alert')
+    expect(sources['Prometheus alert ExecutorRestarting firing on engine-executor-2']).toBe('Prometheus')
     // The page: the same lines, in the same order.
     await page.goto(`/#/observability/timeline?${q}`)
     const lines = page.getByTestId('timeline-line')
@@ -101,10 +101,13 @@ test("leak-day's timeline lists in the page what the API lists, in its order, ea
       return [[...t.querySelectorAll('[role=columnheader]')].map(left), [...t.querySelector('[data-testid=timeline-line]')!.children].map(left)]
     })
     expect(lefts[0]).toEqual(lefts[1])
-    // Show: the changes alone.
+    // Show: the changes alone, which a restart is not; what Kubernetes saw is a choice of its own (MX-47).
     await page.locator('[data-show="changes"]').click()
     await expect(page.getByTestId('timeline-line').first()).toHaveAttribute('data-kind', 'change')
-    for (const k of await page.getByTestId('timeline-line').evaluateAll((els) => els.map((e) => e.getAttribute('data-kind')))) expect(['change', 'kubernetes']).toContain(k)
+    for (const k of await page.getByTestId('timeline-line').evaluateAll((els) => els.map((e) => e.getAttribute('data-kind')))) expect(k).toBe('change')
+    await page.locator('[data-show="kubernetes"]').click()
+    await expect(page.getByTestId('timeline-text')).toHaveText(events.filter((e) => e.kind === 'kubernetes').map((e) => e.text))
+    expect(events.filter((e) => e.kind === 'kubernetes').map((e) => e.text)).toContain('engine-executor-2 restarted, reason OOMKilled')
   } finally {
     await request.delete(`${SIM}/sim/prometheus/scenarios/leak-day`)
   }
@@ -137,14 +140,87 @@ test("a window with no finding has the object's own charts and says what they ar
   }
 })
 
-test("fabric-drop's firing rule is the cluster's own under Alerts, and not a Viewer's of another namespace (MX-27)", async ({ page, browser, request }) => {
+test('a window that starts with an alert firing says so, and leads to the alerts of that moment (MX-47)', async ({ page, request }) => {
+  const zero = await startScenario(request, 'leak-day')
+  try {
+    // Three minutes after engine-executor-2 was killed: its rule fires.
+    const from = moment(Math.floor((zero - 92 * 60_000) / 60_000) * 60_000)
+    const q = new URLSearchParams({ cluster: 'local', object: EXECUTORS, from, to: moment(zero) })
+    await page.goto(`/#/observability/timeline?${q}`)
+    const already = page.getByTestId('timeline-already')
+    await expect(already).toContainText('1 alert was already active when this window starts.')
+    // This console's history of alerts began after that: not known, which is not none.
+    await expect(page.getByTestId('timeline-already-unread')).toContainText('The Kubernetes alerts already active when this window starts are not known: the history of alerts goes back to ')
+    await page.getByTestId('timeline-already-link').click()
+    await expect(page.getByTestId('alert-asof-banner')).toBeVisible()
+    await expect(page.getByTestId('alert-row')).toHaveCount(1)
+    await expect(page.getByTestId('alert-object')).toHaveText('analytics / engine-executor-2')
+    await expect(page.getByTestId('alert-source')).toHaveText('Prometheus')
+  } finally {
+    await request.delete(`${SIM}/sim/prometheus/scenarios/leak-day`)
+  }
+})
+
+test("the whole cluster's Timeline has what was done through the console, with its record (MX-47)", async ({ page, request }) => {
+  // Watson is on where Sherlock is; a command typed in it needs no key.
+  const sherlock = { clusters: { local: true }, model: 'claude-opus-5-5', dailyUSD: 20, monthlyUSD: 200 }
+  const on = await request.put('/api/v1/sherlock/config', { data: sherlock, headers: SAME })
+  expect(on.status(), await on.text()).toBe(200)
+  const was = (await (await request.get('/api/v1/watson/config')).json()) as { twoPerson: boolean }
+  expect((await request.put('/api/v1/watson/config', { data: { twoPerson: false }, headers: SAME })).status()).toBe(200)
+  const node = healthyWorkers(await snapshot(request))[0]!.name
+  const label = `e2e-timeline-${Date.now()}`
+  const command = `kubectl label node ${node} ${label}=x`
+  try {
+    const sent = await request.post('/api/v1/watson/commands', { data: { command, from: 'End-to-end test', run: true }, headers: SAME })
+    expect(sent.status(), await sent.text()).toBe(202)
+    const id = ((await sent.json()) as { id: string }[])[0]!.id
+    const item = async () => (await (await request.get(`/api/v1/watson/commands/${id}`)).json()) as { status: string; plan?: { ready: boolean; dryRunning?: boolean } }
+    await expect.poll(async () => (await item()).plan?.ready && !(await item()).plan?.dryRunning, { timeout: 60_000 }).toBe(true)
+    const approved = await request.post(`/api/v1/watson/commands/${id}/approve`, { headers: SAME })
+    expect(approved.status(), await approved.text()).toBe(200)
+    await expect.poll(async () => (await item()).status, { timeout: 60_000 }).toBe('done')
+    // The records are read again every few seconds.
+    const q = new URLSearchParams({ cluster: 'local', show: 'changes' })
+    await expect
+      .poll(
+        async () => {
+          const r = await request.get(`/api/v1/observability/timeline?${q}`)
+          expect(r.status(), await r.text()).toBe(200)
+          return ((await r.json()) as { events: Line[] }).events.map((e) => `${e.kind} ${e.text} (${e.source})`)
+        },
+        { timeout: 60_000 },
+      )
+      .toContain(`change Watson: ${command} (221B record)`)
+    await page.goto(`/#/observability/timeline?${q}`)
+    const line = page.getByTestId('timeline-line').filter({ hasText: label })
+    await expect(line).toHaveCount(1)
+    // To its record: the audit log, on the approval of this command.
+    await line.getByRole('link').click()
+    await expect(page).toHaveURL(/#\/observability\/activity\/audit\?/)
+    await expect(page.getByTestId('admin-logs')).toContainText(label)
+  } finally {
+    await request.put('/api/v1/watson/config', { data: { twoPerson: was.twoPerson }, headers: SAME })
+    await request.post('/api/v1/watson/commands', { data: { command: `kubectl label node ${node} ${label}-`, from: 'End-to-end test', run: true }, headers: SAME })
+    await request.post('/api/v1/watson/clear', { headers: SAME })
+    await request.put('/api/v1/sherlock/config', { data: { ...sherlock, clusters: {} }, headers: SAME })
+  }
+})
+
+test("fabric-drop's firing rule is Prometheus' under Alerts, and not a Viewer's of another namespace (MX-27)", async ({ page, browser, request }) => {
   // The restart thirty seconds ago: the rule fires for four minutes.
   await startScenario(request, 'fabric-drop', '-13m30s')
   try {
-    await page.goto('/#/observability/alerts?kind=own')
+    await page.goto('/#/observability/alerts?kind=prometheus')
     const row = page.getByTestId('alert-row').filter({ hasText: 'ExecutorRestarted' })
     await expect(row).toHaveCount(1, { timeout: 30_000 })
-    await expect(row.getByTestId('alert-sev')).toHaveText('Cluster’s own')
+    await expect(row.getByTestId('alert-sev')).toHaveText('ExecutorRestarted')
+    await expect(row.getByTestId('alert-source')).toHaveText('Prometheus')
+    // All that 221B sees in the cluster is one choice too, and does not have it (MX-47).
+    await page.locator('[data-kind="kubernetes"]').click()
+    await expect(page.getByTestId('alert-row').filter({ hasText: 'ExecutorRestarted' })).toHaveCount(0)
+    for (const s of await page.getByTestId('alert-source').allTextContents()) expect(s).toBe('Kubernetes')
+    await page.locator('[data-kind="prometheus"]').click()
     await expect(row.getByTestId('alert-object')).toHaveText('analytics / executor-3')
     await row.click()
     await expect(page.getByTestId('alert-own-summary')).toHaveText('An executor restarted.')
@@ -179,6 +255,7 @@ test("As of a past moment, leak-day's rule is shown from ALERTS (MX-27)", async 
     expect(r.status(), await r.text()).toBe(200)
     const own = ((await r.json()) as { alerts: { kind: string; name: string; reason: string }[] }).alerts.filter((a) => a.kind === 'prometheus')
     expect(own.map((a) => `${a.reason} ${a.name}`)).toEqual(['ExecutorRestarting engine-executor-2'])
+    // The filter's old name in an address still opens it.
     await page.goto(`/#/observability/alerts?asOf=${encodeURIComponent(asOf)}&kind=own`)
     const row = page.getByTestId('alert-row').filter({ hasText: 'ExecutorRestarting' })
     await expect(row).toHaveCount(1)

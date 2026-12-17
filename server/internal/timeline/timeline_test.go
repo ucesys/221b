@@ -210,10 +210,10 @@ func TestTheDesignsDayInOrderMX16(t *testing.T) {
 		"11:10  trend          Trend raised: reaches the 8 GiB limit in 5 to 7 hours (Observability)",
 		"16:25  kubernetes     engine-executor-2 restarted, reason OOMKilled (kube-state-metrics)",
 		"16:2?  metric         engine_query_duration_seconds p99 doubles (Prometheus)",
-		"16:27  alert          Alert: engine-executor-2, OOMKilled (Observability › Alerts)",
-		"16:27  cluster-alert  Prometheus alert ExecutorRestarting firing on engine-executor-2 (Prometheus alert)",
+		"16:27  alert          Alert: engine-executor-2, OOMKilled (Kubernetes)",
+		"16:27  cluster-alert  Prometheus alert ExecutorRestarting firing on engine-executor-2 (Prometheus)",
 		"17:00  kubernetes     engine-executor-4 restarted, reason OOMKilled (kube-state-metrics)",
-		"17:02  cluster-alert  Prometheus alert ExecutorRestarting firing on engine-executor-4 (Prometheus alert)",
+		"17:02  cluster-alert  Prometheus alert ExecutorRestarting firing on engine-executor-4 (Prometheus)",
 	}
 	matches := len(got) == len(want)
 	for i := 0; matches && i < len(want); i++ {
@@ -290,8 +290,9 @@ func TestTheDesignsDayInOrderMX16(t *testing.T) {
 	if want := []string{"09:10 change", "11:10 trend", "16:25 kubernetes", "17:00 kubernetes"}; !slices.Equal(marks, want) {
 		t.Errorf("marks %v, want %v", marks, want)
 	}
-	// Show: the changes, the alerts, the anomalies.
-	for show, want := range map[string][]string{ShowChanges: {KindChange, KindKubernetes, KindKubernetes}, ShowAlerts: {KindAlert, KindClusterAlert, KindClusterAlert}, ShowAnomalies: {KindMetric, KindTrend, KindMetric}} {
+	// Show: the changes, which a restart is not, what Kubernetes saw, the
+	// alerts, the anomalies.
+	for show, want := range map[string][]string{ShowChanges: {KindChange}, "kubernetes": {KindKubernetes, KindKubernetes}, ShowAlerts: {KindAlert, KindClusterAlert, KindClusterAlert}, ShowAnomalies: {KindMetric, KindTrend, KindMetric}} {
 		r := req
 		r.Show = show
 		a, err := d.svc.Build(context.Background(), Viewer{Querier: d.as(t, consoleGrant), May: everyone}, r)

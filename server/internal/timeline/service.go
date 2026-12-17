@@ -26,6 +26,7 @@ import (
 	"github.com/ucesys/221b/server/internal/platform"
 	"github.com/ucesys/221b/server/internal/profiles"
 	"github.com/ucesys/221b/server/internal/stats"
+	"github.com/ucesys/221b/server/internal/watson"
 )
 
 // The limits of a timeline (decision 28).
@@ -41,6 +42,11 @@ const (
 	Doubles = 1.8
 	// floorWindow is a floor's window with no cycle known (decision 5).
 	floorWindow = 30 * time.Minute
+	// maxActs is how many of the changes made through the console a whole
+	// cluster's timeline takes, the earliest first, as its lines are kept.
+	maxActs = MaxLines
+	// maxNamed is how many of a change's objects its line names.
+	maxNamed = 2
 	// maxAppHistograms is how many of an object's application histograms
 	// are looked at for metric moments.
 	maxAppHistograms = 5
@@ -54,8 +60,8 @@ var (
 	// ErrWindow is a window that is not one: its end before its start, or
 	// longer than MaxWindow.
 	ErrWindow = errors.New("a timeline's window ends after it starts and is at most 7 days long")
-	// ErrShow is a Show that is none of the four.
-	ErrShow = errors.New("show is everything, changes, alerts or anomalies")
+	// ErrShow is a Show that is none of Shows.
+	ErrShow = errors.New("show is everything, changes, kubernetes, alerts or anomalies")
 	// ErrNotYours is an object the viewer may not see.
 	ErrNotYours = errors.New("you may not see this object")
 )
@@ -70,6 +76,15 @@ type Options struct {
 	// Planned is what the console did to an object (Watson's commands,
 	// approved changes, script runs, fixes: planned.Detector.ActedOn).
 	Planned planned.Detector
+	// Acted is what the console did to a whole cluster, for a timeline of
+	// no object (planned.Tracker.Acted).
+	Acted func(ctx context.Context, cluster string, from, to time.Time) ([]planned.Act, error)
+	// Active are the history's alerts that were active at a moment
+	// (alerthistory.Repo.Active), and HistorySince from when on the history
+	// says all of them (its Since), for what was already wrong when a
+	// window starts.
+	Active       func(ctx context.Context, clusters []string, at time.Time) ([]alerthistory.Alert, error)
+	HistorySince func(ctx context.Context) (*time.Time, error)
 	// History is the history of alerts: those that began in a window
 	// (alerthistory.Repo.Between).
 	History func(ctx context.Context, cluster string, from, to time.Time) ([]alerthistory.Alert, error)
@@ -131,6 +146,11 @@ type building struct {
 	// metric moments RankChanges gave.
 	findings map[string]*lestrade.Anomaly
 	found    []moment
+	// already is what was already wrong when the window starts; the alerts
+	// then that are and are not on this timeline are kept for its link.
+	already       Already
+	related, rest []string
+	reach         *metrics.Reach
 }
 
 func (b *building) add(es ...Event) {
@@ -153,7 +173,7 @@ func (s *Service) Build(ctx context.Context, v Viewer, req Request) (Answer, err
 	if req.Show == "" {
 		req.Show = ShowEverything
 	}
-	if !slices.Contains([]string{ShowEverything, ShowChanges, ShowAlerts, ShowAnomalies}, req.Show) {
+	if !slices.Contains(Shows, req.Show) {
 		return Answer{}, ErrShow
 	}
 	if !req.To.After(req.From) || req.To.Sub(req.From) > MaxWindow {
@@ -179,15 +199,20 @@ func (s *Service) Build(ctx context.Context, v Viewer, req Request) (Answer, err
 		}
 	}
 	b.complete()
+	if s.o.Reach != nil {
+		b.reach = s.o.Reach(ctx, req.Cluster)
+	}
 	// The console's records, then the store's.
 	b.helm()
 	b.acted(ctx)
 	b.history(ctx)
+	b.activeAtStart(ctx)
 	b.warnings(ctx)
 	b.anomalies(ctx)
 	b.cases(ctx)
 	if v.Querier == nil {
 		b.cutf("%s", CutNoStore)
+		b.unread(SourcePrometheusAlert, CutNoStore)
 	} else {
 		var wg sync.WaitGroup
 		for _, f := range []func(context.Context){b.restarts, b.nodeConditions, b.pastChanges, b.clusterAlerts, b.moments} {
@@ -215,9 +240,8 @@ func (s *Service) Build(ctx context.Context, v Viewer, req Request) (Answer, err
 			out.Marks = append(out.Marks, e)
 		}
 	}
-	if s.o.Reach != nil {
-		out.Reach = s.o.Reach(ctx, req.Cluster)
-	}
+	out.Reach = b.reach
+	out.Already = b.alreadyActive()
 	b.charts(ctx, events, &out)
 	out.Cut = b.cut
 	if out.Events == nil {
@@ -328,10 +352,45 @@ func (b *building) releaseRelates(r *kube.HelmRelease) bool {
 	return false
 }
 
+// mayRecord says the viewer may see the console's own record of a change
+// of a kind.
+func (b *building) mayRecord(kind string) bool { return b.v.MayRecord != nil && b.v.MayRecord(kind) }
+
+// recordLink is where a change's record opens: the proposed change, the
+// runs, the fix, the audit log on the command; "" where the viewer may not
+// see it there.
+func (b *building) recordLink(c planned.Change) string {
+	if !b.mayRecord(c.Kind) {
+		return ""
+	}
+	switch c.Kind {
+	case planned.KindApprovedChange:
+		return "#/aiops/inbox/proposal/" + url.PathEscape(c.Ref)
+	case planned.KindAutomationRun:
+		return clusterLink(b.req.Cluster, "run-history")
+	case planned.KindCaseFix:
+		return "#/aiops/library/fixes/" + url.PathEscape(c.Ref)
+	case planned.KindWatsonCommand, planned.KindConsoleDelete:
+		line := strings.TrimPrefix(c.Words, "Watson: ")
+		// The log keeps the command quoted: its search finds one up to its
+		// first quote or backslash, which are escaped there.
+		if i := strings.IndexAny(line, `"\\`); i > 0 {
+			line = strings.TrimSpace(line[:i])
+		}
+		q := url.Values{"action": {watson.ActionApprove}, "cluster": {b.req.Cluster}, "q": {line}}
+		return "#/observability/activity/audit?" + q.Encode()
+	}
+	return ""
+}
+
 // acted adds what someone did to the object through the console: Watson's
 // commands, approved changes, script runs, fixes.
 func (b *building) acted(ctx context.Context) {
-	if b.s.o.Planned == nil || b.req.Object.Kind == "" {
+	if b.req.Object.Kind == "" {
+		b.actedAcross(ctx)
+		return
+	}
+	if b.s.o.Planned == nil {
 		return
 	}
 	list, err := b.s.o.Planned.ActedOn(ctx, b.req.Object, b.req.From, b.req.To)
@@ -346,8 +405,133 @@ func (b *building) acted(ctx context.Context) {
 		if !b.may(on) {
 			continue
 		}
-		b.add(Event{At: c.Began.UTC(), Kind: KindChange, Text: sentence(c.Words), Source: SourceRecord, Ref: c.Ref, Object: on})
+		b.add(Event{At: c.Began.UTC(), Kind: KindChange, Text: sentence(c.Words), Source: SourceRecord, Link: b.recordLink(c), Ref: c.Ref, Object: on})
 	}
+}
+
+// actedAcross adds what someone did through the console to anything in the
+// cluster (MX-47): each change once, on those of its objects the viewer may
+// see, which its line names. One on no object the console knows is shown
+// to whoever may see its record where the console keeps it, and to nobody
+// else.
+func (b *building) actedAcross(ctx context.Context) {
+	if b.s.o.Acted == nil {
+		return
+	}
+	list, err := b.s.o.Acted(ctx, b.req.Cluster, b.req.From, b.req.To)
+	if err != nil {
+		b.cutf("what was done through the console: %v", err)
+	}
+	n, more := 0, 0
+	for _, c := range list {
+		var on firetest.Object
+		var names []string
+		for _, o := range c.Objects {
+			if !b.may(o) {
+				continue
+			}
+			if len(names) == 0 {
+				on = o
+			}
+			names = append(names, namedObject(o))
+		}
+		switch {
+		case len(names) > 0:
+		case len(c.Objects) > 0 || !b.mayRecord(c.Kind):
+			continue
+		case c.Named != "":
+			names = []string{c.Named}
+		}
+		if n++; n > maxActs {
+			more++
+			continue
+		}
+		text := sentence(c.Words)
+		// Watson's command and a run's line name their object themselves.
+		if len(names) > 0 && (c.Kind == planned.KindApprovedChange || c.Kind == planned.KindCaseFix) {
+			text += ", on " + andMore(names)
+		}
+		b.add(Event{At: c.Began.UTC(), Kind: KindChange, Text: text, Source: SourceRecord, Link: b.recordLink(c.Change), Ref: c.Ref, Object: on})
+	}
+	if more > 0 {
+		b.cutf("%d more changes made through the console in the window are not shown: a timeline takes the first %d; narrow the window", more, maxActs)
+	}
+}
+
+// unread keeps that a source of alerts could not say what was active when
+// the window starts.
+func (b *building) unread(source, why string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.already.Unread = append(b.already.Unread, Unread{Source: source, Why: why})
+}
+
+// activeThen keeps an alert that was active when the window starts, by the
+// words the search of Observability › Alerts looks in: one on this
+// timeline is counted.
+func (b *building) activeThen(related bool, words ...string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	text := strings.ToLower(strings.Join(words, " "))
+	if !related {
+		b.rest = append(b.rest, text)
+		return
+	}
+	b.already.Count++
+	b.related = append(b.related, text)
+}
+
+// activeAtStart counts the history's alerts that were active when the
+// window starts: history's own lines are of those that began after.
+func (b *building) activeAtStart(ctx context.Context) {
+	if b.s.o.Active == nil {
+		b.unread(SourceObservabilityAlert, "this console keeps no history of alerts")
+		return
+	}
+	if b.s.o.HistorySince != nil {
+		since, err := b.s.o.HistorySince(ctx)
+		if err != nil {
+			b.unread(SourceObservabilityAlert, err.Error())
+			return
+		}
+		if since != nil && b.req.From.Before(*since) {
+			b.unread(SourceObservabilityAlert, "the history of alerts goes back to "+since.UTC().Format(time.RFC3339))
+			return
+		}
+	}
+	list, err := b.s.o.Active(ctx, []string{b.req.Cluster}, b.req.From)
+	if err != nil {
+		b.unread(SourceObservabilityAlert, err.Error())
+		return
+	}
+	for _, a := range list {
+		o := b.withWorkload(firetest.Object{Cluster: a.Cluster, Kind: a.ObjectKind, Namespace: a.Namespace, Name: a.Name})
+		if b.may(o) {
+			b.activeThen(b.relates(o), SourceObservabilityAlert, a.Cluster, a.Namespace, a.Name, a.Reason, a.Message)
+		}
+	}
+}
+
+// alreadyActive is what was already wrong when the window starts, with the
+// page of Alerts that lists it; nil for nothing.
+func (b *building) alreadyActive() *Already {
+	a := b.already
+	if a.Count == 0 && len(a.Unread) == 0 {
+		return nil
+	}
+	slices.SortFunc(a.Unread, func(x, y Unread) int { return cmp.Compare(x.Source, y.Source) })
+	if a.Count > 0 {
+		q := url.Values{"cluster": {b.req.Cluster}, "asOf": {b.req.From.Format(time.RFC3339)}}
+		// The page has no filter by object: its search is one where it
+		// shows these alerts and no other of the moment.
+		name := strings.ToLower(b.req.Object.Name)
+		if name != "" && !slices.ContainsFunc(b.related, func(s string) bool { return !strings.Contains(s, name) }) &&
+			!slices.ContainsFunc(b.rest, func(s string) bool { return strings.Contains(s, name) }) {
+			q.Set("q", b.req.Object.Name)
+		}
+		a.Link = "#/observability/alerts?" + q.Encode()
+	}
+	return &a
 }
 
 // history adds the alerts of the history that began in the window.
@@ -702,12 +886,13 @@ func (b *building) pastChanges(ctx context.Context) {
 		default:
 			text = c.Kind + " " + c.Name + " rolling out or changing its replicas"
 		}
-		b.add(Event{At: c.From, About: true, Kind: KindKubernetes, Text: text, Source: SourceKubeStateMetrics, Object: o})
+		b.add(Event{At: c.From, About: true, Kind: KindChange, Text: text, Source: SourceKubeStateMetrics, Object: o})
 	}
 }
 
-// clusterAlerts adds when each of the cluster's own alerts began firing,
-// from ALERTS (clusteralerts.Firings).
+// clusterAlerts adds when each of the alerts of the cluster's Prometheus
+// began firing, from ALERTS (clusteralerts.Firings), and counts those that
+// fired already when the window starts.
 func (b *building) clusterAlerts(ctx context.Context) {
 	var resolve clusteralerts.Resolve
 	if b.res != nil {
@@ -715,15 +900,29 @@ func (b *building) clusterAlerts(ctx context.Context) {
 	}
 	list, _, err := clusteralerts.Firings(ctx, b.v.Querier, b.req.Cluster, b.req.From, b.req.To, b.step(), b.st, resolve)
 	if err != nil {
-		b.cutf("the cluster's own alerts: %v", err)
+		b.cutf("Prometheus' alerts: %v", err)
+		b.unread(SourcePrometheusAlert, err.Error())
 		return
 	}
+	early := b.reach != nil && !b.reach.From.IsZero() && b.req.From.Before(b.reach.From)
+	if early {
+		b.unread(SourcePrometheusAlert, "the cluster's store holds data from "+b.reach.From.UTC().Format(time.RFC3339)+" on")
+	}
 	for _, f := range list {
+		o := b.withWorkload(f.Object)
+		related := b.relates(o)
 		if !f.Began {
+			// It fired at the window's first moment.
+			if !early {
+				words := []string{SourcePrometheusAlert, b.req.Cluster, o.Namespace, o.Name, f.Name}
+				for _, v := range f.Labels {
+					words = append(words, v)
+				}
+				b.activeThen(related, words...)
+			}
 			continue
 		}
-		o := b.withWorkload(f.Object)
-		if !b.relates(o) {
+		if !related {
 			continue
 		}
 		q := url.Values{"cluster": {b.req.Cluster}, "asOf": {f.From.UTC().Format(time.RFC3339)}, "open": {b.req.Cluster + "/" + f.Key}}
@@ -848,7 +1047,9 @@ func less(a, b Event) bool {
 func shows(show, kind string) bool {
 	switch show {
 	case ShowChanges:
-		return kind == KindChange || kind == KindKubernetes
+		return kind == KindChange
+	case ShowKubernetes:
+		return kind == KindKubernetes
 	case ShowAlerts:
 		return kind == KindAlert || kind == KindClusterAlert
 	case ShowAnomalies:

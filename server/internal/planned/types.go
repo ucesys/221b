@@ -58,6 +58,21 @@ type Change struct {
 	Ended time.Time
 }
 
+// Act is something done through the console, for the Timeline of a whole
+// cluster (Tracker.Acted): its Change, whose On is not set, and what it was
+// done to.
+type Act struct {
+	Change
+	// Objects are what its record names, each once: pods, workloads and
+	// nodes; a Helm release (Kind "HelmRelease"); a namespace, where a
+	// command names every one of a kind in it. None where the record names
+	// nothing the console knows as an object.
+	Objects []firetest.Object
+	// Named is what the record says it was about in its own words, where
+	// there are no Objects: a fix's "the disk of w-01 at 90%"; "" for none.
+	Named string
+}
+
 // Detector says whether a change is under way, and what was done.
 type Detector interface {
 	// UnderWay is a change under way on obj or its node at the moment at,
