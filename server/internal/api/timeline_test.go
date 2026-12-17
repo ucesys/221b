@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -34,6 +35,7 @@ import (
 	"github.com/ucesys/221b/server/internal/stats"
 	"github.com/ucesys/221b/server/internal/timeline"
 	"github.com/ucesys/221b/server/internal/views"
+	"github.com/ucesys/221b/server/internal/watson"
 )
 
 // --- Observability › Timeline's API (Phase 14 M3, MX-16) ---
@@ -404,5 +406,82 @@ func TestTheWholeClustersTimelineMX47(t *testing.T) {
 	if code, a, body := askTimeline(t, admin, srv.URL+path); code != http.StatusOK || a.Already == nil || a.Already.Count != 1 ||
 		!strings.HasPrefix(a.Already.Unread, "The Prometheus alerts already active when this window starts are not known: metrics are off") {
 		t.Fatalf("metrics off: %d %s", code, body)
+	}
+}
+
+// TestAWatsonCommandOnAnyObjectOfANamespaceMX49: Watson's commands as the
+// audit log records them, read by the Tracker. A Viewer of web sees those
+// on a ConfigMap and a Secret of web, with no link, and not one on a
+// ConfigMap of analytics or on the namespace itself; a SuperAdmin sees them
+// all, with their links. A value set on a Secret is never in the answer,
+// nor a command Watson does not run.
+func TestAWatsonCommandOnAnyObjectOfANamespaceMX49(t *testing.T) {
+	var local *source
+	var events []audit.Event
+	for i, line := range []string{
+		"kubectl annotate configmap shop-config -n web note=v2 --overwrite",
+		"kubectl annotate secret shop-db -n web --overwrite password=hunter2",
+		"kubectl label configmap engine-config -n analytics team=red",
+		"kubectl label namespace web team=red",
+		"kubectl create secret generic shop-key --from-literal=key=hunter2 -n web",
+	} {
+		// Newest first, as the log gives them, and as Watson records them.
+		events = append([]audit.Event{{Time: leakDayZero.Add(-time.Hour + time.Duration(i)*time.Minute), Action: watson.ActionApprove, Cluster: clusters.LocalID,
+			Who: audit.Who{Subject: "ops", Name: "ops"}, Outcome: audit.OutcomeOK, Detail: "command=" + strconv.Quote(watson.MaskLine(line))}}, events...)
+	}
+	timelined := func(o *Options) {
+		tr := planned.New(planned.Options{Audit: func(context.Context) ([]audit.Event, error) { return events, nil }, Now: o.Now})
+		o.Timeline = &TimelineOptions{Anomalies: trendStore{}, Builder: timeline.New(timeline.Options{
+			Cache: func(string) (platform.Source, bool) { return local, true },
+			Acted: tr.Acted,
+			Now:   o.Now,
+		})}
+	}
+	from := oom2.Add(3 * time.Minute)
+	path := "/api/v1/observability/timeline?cluster=local&show=changes&from=" + from.Format(time.RFC3339) + "&to=" + leakDayZero.Format(time.RFC3339)
+	lines := func(a timelineAnswer) []string {
+		var out []string
+		for _, e := range a.Events {
+			if strings.HasPrefix(e.Text, "Watson: ") {
+				out = append(out, e.Text+" | "+e.Link)
+			}
+		}
+		return out
+	}
+	srv, clk, local := ownSetup(t, nil, 0, timelined)
+	clk.set(leakDayZero.Add(30 * time.Minute))
+	admin := signIn(t, srv, "ops@corp.example")
+	code, a, body := askTimeline(t, admin, srv.URL+path)
+	audited := "#/observability/activity/audit?action=watson.approve&cluster=local&q="
+	want := []string{
+		"Watson: kubectl annotate configmap shop-config -n web note=v2 --overwrite | " + audited + "kubectl+annotate+configmap+shop-config+-n+web+note%3Dv2+--overwrite",
+		"Watson: kubectl annotate secret shop-db --overwrite password=*** -n web | " + audited + "kubectl+annotate+secret+shop-db+-n+web+--overwrite",
+		"Watson: kubectl label configmap engine-config -n analytics team=red | " + audited + "kubectl+label+configmap+engine-config+-n+analytics+team%3Dred",
+		"Watson: kubectl label namespace web team=red | " + audited + "kubectl+label+namespace+web+team%3Dred",
+	}
+	if got := lines(a); code != http.StatusOK || strings.Join(got, "\n") != strings.Join(want, "\n") || strings.Contains(body, "hunter2") || strings.Contains(body, "shop-key") {
+		t.Fatalf("a SuperAdmin: %d\n%s\nwant\n%s\n%s", code, strings.Join(got, "\n"), strings.Join(want, "\n"), body)
+	}
+	// A Viewer of web.
+	srv, clk, local = ownSetup(t, map[string]bool{"pods/": true, "pods/default": true, "pods/kube-system": true, "pods/analytics": true}, 0, timelined)
+	clk.set(leakDayZero.Add(30 * time.Minute))
+	viewer := signIn(t, srv, "viewer@corp.example")
+	code, a, body = askTimeline(t, viewer, srv.URL+path)
+	want = []string{
+		"Watson: kubectl annotate configmap shop-config -n web note=v2 --overwrite | ",
+		"Watson: kubectl annotate secret shop-db --overwrite password=*** -n web | ",
+	}
+	if got := lines(a); code != http.StatusOK || strings.Join(got, "\n") != strings.Join(want, "\n") || strings.Contains(body, "hunter2") || strings.Contains(body, "engine-config") ||
+		strings.Contains(body, "namespace web") || strings.Contains(body, "activity/audit") {
+		t.Fatalf("a Viewer of web: %d\n%s\nwant\n%s\n%s", code, strings.Join(got, "\n"), strings.Join(want, "\n"), body)
+	}
+	var on []string
+	for _, e := range a.Events {
+		if strings.HasPrefix(e.Text, "Watson: ") && e.Object != nil {
+			on = append(on, e.Object.Kind+" "+e.Object.Namespace+"/"+e.Object.Name)
+		}
+	}
+	if strings.Join(on, ", ") != "ConfigMap web/shop-config, Secret web/shop-db" {
+		t.Errorf("the lines' objects: %v", on)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/ucesys/221b/server/internal/firetest"
+	"github.com/ucesys/221b/server/internal/watson"
 )
 
 // The kinds a place names besides Kubernetes' own: a Helm release.
@@ -17,9 +18,11 @@ const HelmRelease = "HelmRelease"
 type ref struct{ kind, name string }
 
 // place is what a change is on: a pod, a workload, a node or a Helm
-// release. A name of "" is every one of its kind in the namespace (kubectl
-// rollout restart deployment -n shop). A pod's place carries its node and
-// its controllers, nearest first, so that its siblings know of it.
+// release; from a command, any other of Kubernetes' own kinds in a
+// namespace too (MX-49). A name of "" is every one of its kind in the
+// namespace (kubectl rollout restart deployment -n shop). A pod's place
+// carries its node and its controllers, nearest first, so that its
+// siblings know of it.
 type place struct {
 	kind, ns, name string
 	node           string
@@ -123,7 +126,10 @@ func (p place) match(s subject) (candidate, bool) {
 			return candidate{rank: 0, on: s.obj}, true
 		}
 	default:
-		if s.ns != p.ns {
+		// What the records name of other kinds (a ConfigMap, a Secret, a
+		// claim) is on the whole cluster's Timeline and the object's own,
+		// and under way on nothing (MX-49).
+		if s.ns != p.ns || !Detects(p.kind) {
 			return candidate{}, false
 		}
 		if s.kind == p.kind && (p.name == "" || p.name == s.name) {
@@ -165,6 +171,45 @@ func kindOf(t string) string {
 		return "Node"
 	case "release":
 		return kindRelease
+	}
+	return ""
+}
+
+// Detects says whether the Detector knows the changes on an object of a
+// kind: a pod, a workload, a node (UnderWay, ActedOn, and so Lestrade's
+// during_change and prevented). A Watson command on another object in a
+// namespace (a ConfigMap, a Secret, a Service, a volume claim) is in Acted
+// with it alone (MX-49).
+func Detects(kind string) bool {
+	switch kind {
+	case "Pod", "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob", "Node":
+		return true
+	}
+	return false
+}
+
+// namespacedKinds are the kinds of Kubernetes' own resources that are in a
+// namespace, those Watson knows (watson.NamespacedResources), by resource.
+var namespacedKinds = map[string]string{
+	"pods": "Pod", "services": "Service", "configmaps": "ConfigMap", "secrets": "Secret", "serviceaccounts": "ServiceAccount",
+	"persistentvolumeclaims": "PersistentVolumeClaim", "replicationcontrollers": "ReplicationController", "endpoints": "Endpoints",
+	"events": "Event", "limitranges": "LimitRange", "resourcequotas": "ResourceQuota", "podtemplates": "PodTemplate",
+	"deployments": "Deployment", "statefulsets": "StatefulSet", "daemonsets": "DaemonSet", "replicasets": "ReplicaSet",
+	"controllerrevisions": "ControllerRevision", "jobs": "Job", "cronjobs": "CronJob", "horizontalpodautoscalers": "HorizontalPodAutoscaler",
+	"ingresses": "Ingress", "networkpolicies": "NetworkPolicy", "poddisruptionbudgets": "PodDisruptionBudget", "leases": "Lease",
+	"endpointslices": "EndpointSlice", "csistoragecapacities": "CSIStorageCapacity",
+}
+
+// commandKind is the kind a kubectl command's TYPE names: those of kindOf,
+// and any other of Kubernetes' own in a namespace (MX-49); "" for a kind of
+// no namespace but a node (a namespace, a storage class, a ClusterRole)
+// and for a custom kind, whose scope the record does not say.
+func commandKind(t string) string {
+	if k := kindOf(t); k != "" {
+		return k
+	}
+	if gr, ok := watson.NamespacedResource(strings.TrimSpace(t)); ok {
+		return namespacedKinds[gr.Resource]
 	}
 	return ""
 }

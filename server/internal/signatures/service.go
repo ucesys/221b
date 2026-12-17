@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/ucesys/221b/server/internal/db"
 	"github.com/ucesys/221b/server/internal/firetest"
 	"github.com/ucesys/221b/server/internal/metrics"
 	"github.com/ucesys/221b/server/internal/signatures/builtin"
@@ -521,14 +522,25 @@ func (s *Service) backtestBuiltins(ctx context.Context, checks, clusters []strin
 		s.o.Logger.Warn("the built-in signatures made could not be read for their backtests", "err", err)
 		return
 	}
+	// The database away is one reason for them all, said once: a line
+	// for each signature and cluster said the same thing in an outage.
+	var away []string
+	var awayErr error
 	for _, e := range list {
 		if !slices.Contains(checks, e.Signature.Check) {
 			continue
 		}
 		for _, cluster := range clusters {
 			if _, _, err := s.StartBacktest(ctx, e.Signature.ID, cluster, ""); err != nil {
+				if db.IsUnavailable(err) {
+					away, awayErr = append(away, e.Signature.Check+" on "+cluster), err
+					continue
+				}
 				s.o.Logger.Info("a built-in signature was not backtested on a cluster", "check", e.Signature.Check, "cluster", cluster, "why", err)
 			}
 		}
+	}
+	if len(away) > 0 {
+		s.o.Logger.Info("built-in signatures were not backtested", "count", len(away), "which", strings.Join(away, ", "), "why", awayErr)
 	}
 }

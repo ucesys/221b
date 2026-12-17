@@ -261,3 +261,76 @@ func TestASourceOfAlertsThatCannotBeReadIsNotNone(t *testing.T) {
 		}
 	}
 }
+
+// TestAWatsonCommandOnAnyObjectOfANamespaceMX49: a Watson command on a
+// ConfigMap, a Secret or a claim is shown to whoever may see its namespace,
+// and to no viewer of another; its link to the record only to who may see
+// the record, a Secret's found by the start of its line. One that names a
+// namespace or a storage class too, or alone, is the record's viewers'
+// only. A claim's own timeline and a ConfigMap's have their commands.
+func TestAWatsonCommandOnAnyObjectOfANamespaceMX49(t *testing.T) {
+	obj := func(kind, ns, name string) firetest.Object {
+		return firetest.Object{Cluster: cluster, Kind: kind, Namespace: ns, Name: name}
+	}
+	act := func(min int, words, search string, others bool, on ...firetest.Object) planned.Act {
+		return planned.Act{Change: planned.Change{Kind: planned.KindWatsonCommand, Words: "Watson: " + words, Search: search, Began: zero.Add(time.Duration(min-60) * time.Minute)}, Objects: on, Others: others}
+	}
+	list := []planned.Act{
+		act(1, "kubectl annotate configmap app-config -n web note=v2 --overwrite", "", false, obj("ConfigMap", "web", "app-config")),
+		act(2, "kubectl annotate secret db-creds --overwrite password=*** -n web", "kubectl annotate secret db-creds -n web --overwrite", false, obj("Secret", "web", "db-creds")),
+		act(3, "kubectl patch pvc data-0 -n web --type merge", "", false, obj("PersistentVolumeClaim", "web", "data-0")),
+		act(4, "kubectl label configmap engine-config -n analytics team=red", "", false, obj("ConfigMap", "analytics", "engine-config")),
+		act(5, "kubectl label configmap/app-config namespace/web team=red -n web", "", true, obj("ConfigMap", "web", "app-config")),
+		act(6, "kubectl label namespace web team=red", "", true),
+	}
+	svc := New(Options{Acted: func(context.Context, string, time.Time, time.Time) ([]planned.Act, error) { return list, nil }})
+	lines := func(v Viewer, o firetest.Object) []string {
+		t.Helper()
+		a, err := svc.Build(context.Background(), v, Request{Cluster: cluster, Object: o, From: zero.Add(-time.Hour), To: zero, Show: ShowChanges})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, e := range a.Events {
+			out = append(out, e.Text+" | "+e.Object.Kind+" "+e.Object.Namespace+"/"+e.Object.Name+" | "+e.Link)
+		}
+		return out
+	}
+	audit := "#/observability/activity/audit?action=watson.approve&cluster=lakehouse-prod&q="
+	admin := Viewer{May: everyone, MayRecord: func(string) bool { return true }}
+	want := []string{
+		"Watson: kubectl annotate configmap app-config -n web note=v2 --overwrite | ConfigMap web/app-config | " + audit + "kubectl+annotate+configmap+app-config+-n+web+note%3Dv2+--overwrite",
+		"Watson: kubectl annotate secret db-creds --overwrite password=*** -n web | Secret web/db-creds | " + audit + "kubectl+annotate+secret+db-creds+-n+web+--overwrite",
+		"Watson: kubectl patch pvc data-0 -n web --type merge | PersistentVolumeClaim web/data-0 | " + audit + "kubectl+patch+pvc+data-0+-n+web+--type+merge",
+		"Watson: kubectl label configmap engine-config -n analytics team=red | ConfigMap analytics/engine-config | " + audit + "kubectl+label+configmap+engine-config+-n+analytics+team%3Dred",
+		"Watson: kubectl label configmap/app-config namespace/web team=red -n web | ConfigMap web/app-config | " + audit + "kubectl+label+configmap%2Fapp-config+namespace%2Fweb+team%3Dred+-n+web",
+		"Watson: kubectl label namespace web team=red |  / | " + audit + "kubectl+label+namespace+web+team%3Dred",
+	}
+	if got := lines(admin, firetest.Object{}); !slices.Equal(got, want) {
+		t.Errorf("who sees all:\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	web := Viewer{May: func(o firetest.Object) bool { return o.Namespace == "web" }}
+	want = []string{
+		"Watson: kubectl annotate configmap app-config -n web note=v2 --overwrite | ConfigMap web/app-config | ",
+		"Watson: kubectl annotate secret db-creds --overwrite password=*** -n web | Secret web/db-creds | ",
+		"Watson: kubectl patch pvc data-0 -n web --type merge | PersistentVolumeClaim web/data-0 | ",
+	}
+	if got := lines(web, firetest.Object{}); !slices.Equal(got, want) {
+		t.Errorf("a viewer of web:\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	other := Viewer{May: func(o firetest.Object) bool { return o.Namespace == "shop" }}
+	if got := lines(other, firetest.Object{}); len(got) != 0 {
+		t.Errorf("a viewer of shop:\n%s", strings.Join(got, "\n"))
+	}
+	// An object's own timeline: the claim's, the ConfigMap's (without the
+	// line that names a namespace too, for a viewer of web).
+	if got := lines(web, obj("PersistentVolumeClaim", "web", "data-0")); !slices.Equal(got, want[2:]) {
+		t.Errorf("the claim's:\n%s", strings.Join(got, "\n"))
+	}
+	if got := lines(web, obj("ConfigMap", "web", "app-config")); !slices.Equal(got, want[:1]) {
+		t.Errorf("the ConfigMap's:\n%s", strings.Join(got, "\n"))
+	}
+	if got := lines(admin, obj("ConfigMap", "web", "app-config")); len(got) != 2 || !strings.Contains(got[1], "namespace/web") {
+		t.Errorf("the ConfigMap's, who sees all:\n%s", strings.Join(got, "\n"))
+	}
+}
