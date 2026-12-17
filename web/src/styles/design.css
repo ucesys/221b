@@ -2472,6 +2472,12 @@ button.rk-gr:hover .rk-pname {
     animation: none;
   }
 }
+/* A pane scrolls, so a card in it keeps its height: one that scrolls
+   sideways would else shrink to its border where the pane is short, with
+   Sherlock's panel open. */
+.rk-pane > .rk-card {
+  flex-shrink: 0;
+}
 @media (min-width: 900px) {
   .rk {
     height: 100vh;

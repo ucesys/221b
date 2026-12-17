@@ -258,6 +258,11 @@ function WindowChart({ ch, a, shaded, testId }: { ch: MetricChartAnswer; a: Time
   )
 }
 
+/** A sentence of the server's with its moments, which it writes in UTC, as the reader's clock has them. */
+function inReadersTime(text: string): string {
+  return text.replace(/\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\b/g, (at) => fmtTs(at))
+}
+
 /** One line of the table. */
 function Line({ e }: { e: TimelineEvent }) {
   const k = KIND_WORDS[e.kind] ?? { label: e.kind, tone: 'info' }
@@ -411,7 +416,7 @@ export function Timeline({ route, now, onToast, clusters }: TimelineProps) {
               )}{' '}
             </>
           )}
-          {a.already.unread && <span data-testid="timeline-already-unread">{a.already.unread}</span>}
+          {a.already.unread && <span data-testid="timeline-already-unread">{inReadersTime(a.already.unread)}</span>}
         </p>
       )}
       {a?.chart && a.chartWords && (

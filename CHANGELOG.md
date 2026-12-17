@@ -145,6 +145,7 @@ What changed in each release of 221B, for people who use it and people who insta
 - Past 1,000 pods in 14 days, replaced ones included, some pods were not tied to their workload and nobody was told: the workload had a profile from some of its pods, or none. The steady lane's looks had the same fault past 1,000 pods in a cluster.
 - When the owners of a namespace's pods could not be read once, the rest of that pass took its pods for nobody's, and its profiles were counted as not found.
 - The steady and slow lanes evaluate every workload of a namespace past 1,000 pods, and read all their limits (MX-48). The workloads beyond the store's answer were not looked at, and only the server's log said so.
+- The Timeline's table keeps its height under a chart when Sherlock's panel is open or the window is short; it shrank to a line.
 
 ## 0.14.1 (unreleased)
 

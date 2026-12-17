@@ -6,6 +6,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TimelineAnswer } from '../../lib/timeline'
+import { fmtTs } from '../../lib/format'
 import { parseHash, setRouteForTests, timelineHref, timelineLinkOf, useRoute } from '../../lib/router'
 import { Timeline, windowText } from './Timeline'
 
@@ -179,6 +180,10 @@ describe('the Timeline', () => {
     const unread = 'The Prometheus alerts already active when this window starts are not known: metrics are off.'
     const q = (await page({ count: 0, unread }))!
     expect(q.textContent).toBe(unread)
+    // A moment in it is the reader's, not the server's UTC.
+    cleanup()
+    const from = (await page({ count: 0, unread: 'The history of alerts goes back to 2026-12-01T09:18:00Z.' }))!
+    expect(from.textContent).toBe(`The history of alerts goes back to ${fmtTs('2026-12-01T09:18:00Z')}.`)
     expect(within(q).queryByRole('link')).toBeNull()
   })
 

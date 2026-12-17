@@ -195,6 +195,9 @@ test("the whole cluster's Timeline has what was done through the console, with i
     await page.goto(`/#/observability/timeline?${q}`)
     const line = page.getByTestId('timeline-line').filter({ hasText: label })
     await expect(line).toHaveCount(1)
+    // Under the chart, with Sherlock's panel open: the table keeps its height.
+    await line.scrollIntoViewIfNeeded()
+    await expect(line).toBeInViewport()
     // To its record: the audit log, on the approval of this command.
     await line.getByRole('link').click()
     await expect(page).toHaveURL(/#\/observability\/activity\/audit\?/)
