@@ -690,10 +690,12 @@ func (r *run) item(ctx context.Context, it Item, namespace string) ([]stats.Prof
 	}
 	p := &part{r: r, by: it.By, namespace: namespace, everyPod: it.By == ByPod, query: hist}
 	var limits map[string]float64
-	// The samples of the whole part say whether a flat object is constant.
-	x := &extremes{p: p, query: query}
 	var out []stats.Profile
 	err = p.each(ctx, func(_ *shard, objs []*pooledObject) error {
+		// An object's own samples say whether it is constant, not the whole
+		// part's: a workload whose restarts stay at 0 is constant beside
+		// one whose restarts do not (the owner, December 17, 2026).
+		x := &extremes{p: p, query: query, objs: objs}
 		if limits == nil {
 			var err error
 			if limits, err = r.limits(ctx, it, namespace); err != nil {
@@ -876,6 +878,11 @@ func (r *run) profile(ctx context.Context, g *pooledObject, counter bool, x *ext
 		if ok {
 			pr.Kind, pr.Constant = stats.ProfileConstant, &v
 			pr.Median, pr.Min, pr.Max, pr.Low, pr.High, pr.MAD = v, v, v, v, v, 0
+		} else {
+			// Its pods' own samples are not one value, though their median
+			// is: it is not constant. Classify gave it a constant, so this
+			// was never said before.
+			pr.Constant = nil
 		}
 	}
 	if pr.Kind == stats.ProfileConstant && pr.Constant == nil {
@@ -899,20 +906,15 @@ func flat(ps []metrics.Point) bool {
 	return true
 }
 
-// extremes are the least and the greatest sample of a part's query in
-// each step of the history: of every series together, or of each object.
-// They are asked once for a part (of each object, once for a shard), when
-// its first flat object needs them, so that a part costs two queries for
-// them and not two for each profile.
+// extremes are the least and the greatest sample of each object's series
+// of a part's query, at its points outside the abnormal spans. They are
+// asked once for a shard, when its first flat object needs them, so that a
+// part costs two queries for them and not two for each profile.
 type extremes struct {
 	p     *part
 	query string
 	read  bool
-	// at are the bounds of every series together, by moment.
-	at map[int64]bounds
-	// objs, when set, are the objects whose own bounds are read, and of
-	// those bounds of the flat ones, at their points outside the abnormal
-	// spans.
+	// objs are the shard's objects, and of the bounds of the flat ones.
 	objs []*pooledObject
 	of   map[string]*bounds
 }
@@ -947,38 +949,10 @@ func (x *extremes) ask(ctx context.Context) error {
 		}
 		texts = append(texts, q)
 	}
-	if x.objs != nil {
-		if err := x.askEach(ctx, texts); err != nil {
-			return err
-		}
-		x.read = true
-		return nil
+	if err := x.askEach(ctx, texts); err != nil {
+		return err
 	}
-	if x.p.large {
-		// The store takes the least and the greatest of the series itself,
-		// and a sum, which no number it is made of can make none.
-		texts = []string{"min(" + texts[0] + ")", "max(" + texts[1] + ")", "sum(" + texts[0] + ")", "sum(" + texts[1] + ")"}
-	}
-	at := map[int64]bounds{}
-	for i, q := range texts {
-		if err := x.p.read(ctx, q, everything(), maxPoints, func(list []metrics.Series) error {
-			for _, s := range list {
-				for _, p := range s.Points {
-					if i > 1 && !math.IsNaN(p.V) {
-						continue
-					}
-					t := p.T.UnixMilli()
-					b := at[t]
-					b.add(p.V)
-					at[t] = b
-				}
-			}
-			return nil
-		}); err != nil {
-			return err
-		}
-	}
-	x.at, x.read = at, true
+	x.read = true
 	return nil
 }
 
@@ -1041,17 +1015,8 @@ func (x *extremes) constant(ctx context.Context, obj firetest.Object, points []m
 		return false, 0, err
 	}
 	var all bounds
-	if x.objs != nil {
-		if b := x.of[keyText(obj)]; b != nil {
-			all = *b
-		}
-	} else {
-		for _, p := range points {
-			if b, ok := x.at[p.T.UnixMilli()]; ok {
-				all.add(b.lo)
-				all.add(b.hi)
-			}
-		}
+	if b := x.of[keyText(obj)]; b != nil {
+		all = *b
 	}
 	if !all.any || all.lo != all.hi {
 		return false, 0, nil
@@ -1216,12 +1181,9 @@ func (r *run) signature(ctx context.Context, s SignatureMetric) ([]stats.Profile
 		if x.by != ByPod {
 			p.namespace = ""
 		}
-		whole := &extremes{p: p, query: x.query}
 		if err := p.each(ctx, func(_ *shard, objs []*pooledObject) error {
-			least := whole
-			if x.by == ByPod {
-				least = &extremes{p: p, query: x.query, objs: objs}
-			}
+			// Each object's own samples, a node's too.
+			least := &extremes{p: p, query: x.query, objs: objs}
 			for _, o := range objs {
 				query := x.query
 				if x.by == ByPod {

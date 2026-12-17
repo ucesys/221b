@@ -460,7 +460,7 @@ M3 was built from `0.15.0` at `bbead7fd`: part R first, then the contract commit
 *Part B: profiles and Lestrade's lanes (MX-11, MX-21, MX-24, MX-36)*
 - An object's series is the median across its pods at each moment; its peers are the pods' own series.
 - A pod is tied to its workload through the cache, then `kube_pod_info`, `kube_pod_owner` and `kube_replicaset_owner`, then its ReplicaSet's name less the hash. Pods of a Job, a static pod or a bare ReplicaSet are left out, because a profile has no kind for them.
-- An object is constant only when the lowest and highest values over 5-minute buckets, outside the abnormal spans, are one; a series Classify calls constant on averages is otherwise noisy, or a quiet counter for a counter.
+- An object is constant only when the lowest and highest values over 5-minute buckets, outside the abnormal spans, are one; a series Classify calls constant on averages is otherwise noisy, or a quiet counter for a counter. (*Corrected, MX-50:* until then the second half was not so: Classify's constant was kept.)
 - A node's items are asked of the whole cluster and tied to nodes by `kube_node_info`'s `internal_ip`; `node.filesystem` is the least free space across real filesystems.
 - A watched namespace's constant series are its application metrics, found by `count by (__name__)` and then one `X unless changes(X[…]) > 0` for each name.
 - "Not renewed in 3 passes" counts from the older of the two passes before that were done or partial; a failed pass does not count. A cluster keeps its last 14 passes, and a pass still running after 6 hours is marked failed.
@@ -652,7 +652,7 @@ The owner's list of twelve, built on `68cf859c` in three parts: an anomaly's ID,
 - **A query cut off at the time limit is tried once more, a quarter as long, for a part**: a store that answers nothing would otherwise use up the pass.
 - **The constant metrics take turns, instead of a fair choice of 100**: a fair choice still leaves the same names out; turns with a longer reach leave none out at the same load.
 - **The steady and slow lanes read a large namespace the same way** (added at the join): part C found that their looks stopped at 1,000 pods of a namespace. A catalogue item's answer that is cut is asked again by parts of the pods' names, its limits, floors and earlier seasons too, up to 2,000,000 points; past that the log says what was not read. A signature's own query is asked as its author wrote it: a name added to each of its selectors could change what it means.
-- **A catalogue item's *constant* is judged over its whole namespace, not the object**, as since M3: a flat workload beside another with a different value is *quiet counter* or *noisy*. Left as it is, since changing it changes which tests run on a workload. The owner's to decide.
+- **A catalogue item's *constant* was judged over its whole namespace's part, not the object**, as since M3. *Changed after this list (MX-50; the owner agreed, December 17, 2026):* each object by its own samples. Building it showed this line was wrong: when the part's samples were not one the check changed nothing, so a flat workload beside a busy one was *constant* all along, and so was a workload whose pods moved under a flat median. That one is now a *quiet counter* or *noisy*; the flat one stays *constant*.
 
 ### Points the owner may want to look at
 

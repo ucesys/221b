@@ -110,6 +110,7 @@ What changed in each release of 221B, for people who use it and people who insta
 - **Observability › Alerts is read at a glance** (the owner, December 17, 2026; MX-44): *What it says* in two plain lines, the state in one word, the filters on one line with the search, the columns and the download on the next, whole from 1280 px on. Who acknowledged an alert, when and why, and its whole message are in its drawer, never cut. *Open this hour on the Timeline* is in the drawer, about the alert's own object.
 - **What Alerts called *Cluster's own* is *Prometheus*** (MX-47), and such an alert's tag is its rule's name. Addresses with `kind=own` still open it.
 - **The fast lane's constant metrics take turns** past 100 a cluster, with no break missed between two turns; before, those past the first 100 were never watched. Lestrade's run report says how many there are and how often each is asked.
+- **A workload is constant by its own samples** (MX-50, the owner, December 17, 2026): whether a workload, pod or node is *constant* is decided by the lowest and highest samples of its own series. A workload whose pods' samples move while their median, or a 5-minute average, stays flat is no longer *constant*: it is a *quiet counter* for a counter, or *noisy*. The check of the samples was meant to say this since M3, and said nothing when they moved. A quiet workload beside a busy one in the same namespace was, and stays, *constant*. The next nightly pass may change some profiles from *constant*, and with them the tests that run.
 
 ### Fixed
 
@@ -146,6 +147,7 @@ What changed in each release of 221B, for people who use it and people who insta
 - When the owners of a namespace's pods could not be read once, the rest of that pass took its pods for nobody's, and its profiles were counted as not found.
 - The steady and slow lanes evaluate every workload of a namespace past 1,000 pods, and read all their limits (MX-48). The workloads beyond the store's answer were not looked at, and only the server's log said so.
 - The Timeline's table keeps its height under a chart when Sherlock's panel is open or the window is short; it shrank to a line.
+- A test of the nightly pass (a pass whose time ends goes on where it stopped) failed in most runs on some machines: four parts are asked at once, and which five questions reached its made-up store first decided which namespaces were answered. The store now answers the five namespaces whose turn it is.
 
 ## 0.14.1 (unreleased)
 

@@ -211,15 +211,18 @@ func TestAPassWhoseTimeEndsGoesOnWhereItStopped(t *testing.T) {
 			c := &clock{t: t0}
 			s := mk(t)
 			b := &bigStore{workloads: spaces(20, 2)}
-			// Each pass answers for 5 namespaces, then its time runs out.
-			left := 0
+			// Each pass answers for the 5 namespaces whose turn it is, then
+			// its time runs out. Which 5 are answered does not depend on
+			// whose question reaches the store first: 4 parts are asked at
+			// once, and the first 5 questions to arrive were once answered,
+			// which in some runs were not the first 5 parts.
+			var turn map[string]bool
 			var mu sync.Mutex
-			b.ask = func(ctx context.Context, _ string) error {
+			b.ask = func(ctx context.Context, ns string) error {
 				mu.Lock()
-				left--
-				stuck := left < 0
+				ok := turn[ns]
 				mu.Unlock()
-				if stuck {
+				if !ok {
 					<-ctx.Done()
 				}
 				return ctx.Err()
@@ -230,7 +233,10 @@ func TestAPassWhoseTimeEndsGoesOnWhereItStopped(t *testing.T) {
 			for night := range 5 {
 				c.set(t0.Add(time.Duration(night) * 24 * time.Hour))
 				mu.Lock()
-				left = 5
+				turn = map[string]bool{}
+				for i := range 5 {
+					turn[fmt.Sprintf("ns-%03d", (5*night+i)%20)] = true
+				}
 				mu.Unlock()
 				got, err := b.passer(s, c, PassOptions{Catalogue: restartsOnly, Limits: limitsOf(1000, time.Second)}).Run(context.Background(), "c1")
 				if err != nil {
