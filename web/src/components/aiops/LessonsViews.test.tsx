@@ -3,7 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { CallError } from '../../api/call'
 import * as api from '../../api/lessons'
 import * as fixes from '../../api/fixes'
-import { parseHash } from '../../lib/router'
+import { parseHash, setRouteForTests } from '../../lib/router'
 import type { CasesAccess } from '../../lib/cases'
 import * as views from './LessonsViews'
 import { ExceptionsView } from './LessonsViews'
@@ -104,6 +104,7 @@ describe('AIOps › Library: exceptions (FX-06, MY-01); no RCAs since wave 6e', 
 
   it('shows an exception a link names, even when it no longer applies, and no Remove to a reader', async () => {
     vi.mocked(api.fetchExceptions).mockResolvedValue({ exceptions: [ex('EX-3', 'active', 'No network policy'), ex('EX-2', 'removed', 'Volume full')], mayChange: false })
+    setRouteForTests('#/aiops/library/exceptions/EX-2')
     render(<ExceptionsView open="EX-2" />)
     const cards = await screen.findAllByTestId('exception')
     expect(cards.map((c) => c.getAttribute('data-id'))).toEqual(['EX-2', 'EX-3'])
@@ -113,7 +114,9 @@ describe('AIOps › Library: exceptions (FX-06, MY-01); no RCAs since wave 6e', 
     expect(within(drawer).getByTestId('exception-drawer-inactive').textContent).toMatch(/^turned off by sam, /)
     expect(drawer.textContent).toContain('netpol.missing')
     expect(drawer.textContent).toContain('Shop sits behind its own firewall.')
-    expect(within(drawer).getByTestId('exception-case').getAttribute('href')).toBe('#/aiops/inbox/case/5')
+    // Over the Library, which stays (MX-57).
+    expect(within(drawer).getByTestId('exception-case').getAttribute('href')).toBe('#/aiops/library/exceptions/EX-2?peek=case%3A5')
+    setRouteForTests('#/')
     expect(
       within(drawer)
         .getByText(/run run-4/)

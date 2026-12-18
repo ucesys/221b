@@ -4,7 +4,7 @@ import { askSherlock, newSherlockChat, stopSherlock, SherlockError, usd, type As
 import { useShowCosts } from '../lib/costs'
 import { saveTestCase } from '../api/ai'
 import { Markdown } from '../lib/markdown'
-import { peekClickHash } from '../lib/peek'
+import { clusterObjectLink, parsePeek } from '../lib/peek'
 import { clusterHref, currentRoute, FIRST_TAB } from '../lib/router'
 import { canPopOut, parseRef, post, refTarget, type RefTarget } from '../lib/sherlock'
 import { CheckIcon, CopyIcon, CrossIcon, SendIcon, SherlockIcon, WatsonIcon } from './Icons'
@@ -767,9 +767,11 @@ export function SherlockPane({ cluster, clusterName, state, inWindow, controls, 
       )
     }
     if ('peek' in t) {
-      // The drawer opens over a cluster's tabs; from the home page or a
-      // connection's page, the link goes to the first tab with it open.
-      if (currentRoute().view !== 'tabs') {
+      // The drawer opens over the page you are on, read in the cluster
+      // Sherlock answers about (MX-58); from a connection's page, which has
+      // no drawers, the link goes to the first tab with it open.
+      const p = parsePeek(t.peek)
+      if (currentRoute().view === 'cluster' || !p) {
         return (
           <a href={clusterHref(cluster, FIRST_TAB, [], { peek: t.peek })} className="rk-link rk-cite" title={title} data-cite={url}>
             {label}
@@ -777,7 +779,7 @@ export function SherlockPane({ cluster, clusterName, state, inWindow, controls, 
         )
       }
       return (
-        <a href={peekClickHash(t.peek)} data-peek={t.peek} className="rk-link rk-cite" title={title} data-cite={url}>
+        <a {...clusterObjectLink(cluster, p)} className="rk-link rk-cite" title={title} data-cite={url}>
           {label}
         </a>
       )
@@ -946,12 +948,6 @@ export function SherlockPane({ cluster, clusterName, state, inWindow, controls, 
       {inWindow && <span hidden data-testid="sherlock-window" />}
     </section>
   )
-}
-
-/** What a link from Sherlock's window opens in the main one. */
-export function openTarget(t: RefTarget): string | null {
-  if ('peek' in t) return peekClickHash(t.peek)
-  return t.href
 }
 
 export { canPopOut }

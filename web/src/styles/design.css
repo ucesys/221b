@@ -3208,6 +3208,14 @@ button.rk-gr:hover .rk-pname {
 .rk-toast > button:hover {
   background: rgba(127, 127, 127, 0.2);
 }
+/* What the toast is about, opened over the page (MX-57): in the toast's own colours. */
+.rk-toast > a {
+  flex: none;
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  white-space: nowrap;
+}
 /* A tab whose name carries a state: the Alerts tab while it has alerts. */
 .rk-tab[data-tone='err'],
 .rk-ddopt[data-tone='err'] {

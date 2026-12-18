@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { modelLabel } from '../../api/ai'
 import { Loading } from '../Loading'
-import { caseHref } from '../../api/casework'
+import { caseLink, type PeekAttrs } from '../../lib/peek'
 import { cancelRun, fetchRun, HEALTH_LABEL, healthTone, mergedNote, runLimits, runStatus, usd, type Finding, type FindingRouting, type Routed, type Run, type RunFact } from '../../api/jobs'
 import { useAIOpsItem } from '../../lib/aiopsItem'
 import { useShowCosts } from '../../lib/costs'
@@ -16,16 +16,16 @@ import { useRunNames } from './runNames'
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
-/** Where a run's reference leads: a report, or an alert's cluster. */
-export function refLink(ref: string | undefined): { href: string; label: string } | null {
+/** Where a run's reference leads: a report or a case, over the page (MX-57), or an alert's cluster. */
+export function refLink(ref: string | undefined): { link: PeekAttrs; label: string } | null {
   if (!ref) return null
   const [kind, rest] = [ref.slice(0, ref.indexOf(':')), ref.slice(ref.indexOf(':') + 1)]
   // --- Cases replace reports (Phase 12, wave 5): a report is case C-<n>, and a case's analysis links to the case.
-  if (kind === 'report') return { href: caseHref(rest), label: `C-${rest}` }
-  if (kind === 'case') return { href: caseHref(rest), label: rest }
+  if (kind === 'report') return { link: caseLink(rest), label: `C-${rest}` }
+  if (kind === 'case') return { link: caseLink(rest), label: rest }
   if (kind === 'alert') {
     const cluster = rest.slice(0, rest.indexOf('/'))
-    return { href: alertsHref(cluster || 'local'), label: 'the alert' }
+    return { link: { href: alertsHref(cluster || 'local') }, label: 'the alert' }
   }
   return null
 }
@@ -230,7 +230,7 @@ export function RunDetail({ id, onToast }: { id: string; onToast?: (msg: string)
         )}
         {ref && (
           <Fact label="About">
-            <a className="rk-link" href={ref.href} data-testid="run-ref">
+            <a className="rk-link" {...ref.link} data-testid="run-ref">
               {ref.label}
             </a>
           </Fact>
@@ -296,7 +296,7 @@ export function RunDetail({ id, onToast }: { id: string; onToast?: (msg: string)
               {run.verifiedCases!.map((id, i) => (
                 <span key={id}>
                   {i > 0 ? ', ' : ''}
-                  <a className="rk-link rk-mono" href={caseHref(id)}>
+                  <a className="rk-link rk-mono" {...caseLink(id)}>
                     {id}
                   </a>
                 </span>

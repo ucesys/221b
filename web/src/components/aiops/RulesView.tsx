@@ -24,7 +24,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { CallError } from '../../api/call'
 import { Loading } from '../Loading'
-import { CASE_STATUS, CASE_TYPE_IDS, caseHref, caseTypeText, OUTCOMES, type CaseStatus, type Outcome } from '../../api/casework'
+import { caseLink } from '../../lib/peek'
+import { CASE_STATUS, CASE_TYPE_IDS, caseTypeText, OUTCOMES, type CaseStatus, type Outcome } from '../../api/casework'
 import { exceptionHref } from '../../api/lessons'
 import {
   activateRule,
@@ -286,7 +287,7 @@ function CasesSummary({ total, open, list }: { total: number; open: number; list
       {shown.map((c, i) => (
         <span key={c.id}>
           {i ? ', ' : ''}
-          <a className="rk-link rk-mono" href={caseHref(c.id)}>
+          <a className="rk-link rk-mono" {...caseLink(c.id)}>
             {c.id}
           </a>
         </span>
@@ -640,7 +641,7 @@ function FindingRouting({ f }: { f: FoundFinding }) {
         </span>
       )}
       {f.case ? (
-        <a className="rk-link rk-mono" href={caseHref(f.case)}>
+        <a className="rk-link rk-mono" {...caseLink(f.case)}>
           {f.case}
         </a>
       ) : f.knownIssue ? (
@@ -758,7 +759,7 @@ function BehindLists({ b, jobs, names, at, showIds }: { b: Partial<Behind>; jobs
               <ul style={listStyle}>
                 {rows.map((c) => (
                   <li key={c.id} data-testid="rule-case" data-open={c.open ? 'true' : 'false'}>
-                    <a className="rk-link rk-mono" href={caseHref(c.id)}>
+                    <a className="rk-link rk-mono" {...caseLink(c.id)}>
                       {c.id}
                     </a>{' '}
                     <Tag tone={c.open ? 'warn' : 'muted'} testId="rule-case-status">

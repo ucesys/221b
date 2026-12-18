@@ -171,7 +171,14 @@ describe('Observability › Alerts (MX-34)', () => {
     expect(window.location.hash).toContain('open=dev%2Fpvc%3Aweb%2Fdata-0')
     const drawer = screen.getByTestId('alert-drawer')
     expect(within(within(drawer).getByRole('table', { name: 'Events about data-0' })).getAllByRole('columnheader')[0]!.textContent).toContain('Type')
-    expect(within(drawer).getByTestId('alert-open-volume').getAttribute('href')).toBe('#/c/dev/storage?peek=claim%3Aweb%2Fdata-0')
+    // The claim opens over the page, in its own cluster (MX-58): the drawer stays open under it.
+    expect(within(drawer).getByTestId('alert-open-volume').getAttribute('href')).toBe('#/c/dev/observability/alerts?open=dev%2Fpvc%3Aweb%2Fdata-0&peek=claim%3Aweb%2Fdata-0')
+    expect(within(drawer).getByTestId('alert-open-volume').getAttribute('data-peek-cluster')).toBe('dev')
+    expect(
+      within(rows().find((r) => r.textContent?.includes('data-0'))!)
+        .getByTestId('alert-object-link')
+        .getAttribute('data-peek'),
+    ).toBe('claim:web/data-0')
     await act(async () => {
       fireEvent.click(within(drawer).getByTestId('alert-ack'))
     })

@@ -169,10 +169,10 @@ test('a run’s finding becomes a case; the next run of the same problem joins i
   const after = await getCase(page, f.case!)
   expect(after.seen?.count ?? 0).toBeGreaterThan(before.seen?.count ?? 0)
 
-  // The case's link opens its drawer in the Inbox, with the check and how often it was seen.
+  // The case's link opens its drawer over the run (MX-57), with the check and how often it was seen.
   await page.goto(`/#/aiops/jobs/runs/${second.id}`)
   await page.getByTestId(`finding-${again!.id}-routing-case`).click()
-  await expect(page).toHaveURL(new RegExp(`#/aiops/inbox/case/${after.number}$`))
+  await expect(page).toHaveURL(new RegExp(`#/aiops/jobs/runs/${second.id}\\?peek=case%3A${after.number}$`))
   const drawer = page.getByTestId('case-drawer')
   await expect(drawer.getByTestId('case-source-kind')).toHaveText('Agent')
   await expect(drawer.getByTestId('case-key')).toContainText(f.key?.check ?? '')

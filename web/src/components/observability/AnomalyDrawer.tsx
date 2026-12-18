@@ -9,9 +9,10 @@
 // dialog that says what it does and takes the reason (MX-46), and Restore. Whoever may acknowledge it may act on it; each
 // action is in the audit log, and changes nothing in a cluster. *Open on
 // the Timeline* shows its object's hours around it, as its row's link does.
+// Its case and its objects open over the page (MX-57, MX-58): opening a
+// case leaves the person here, with a toast that links it.
 import { useCallback, useEffect, useState } from 'react'
 import { CallError } from '../../api/call'
-import { caseHref } from '../../api/casework'
 import {
   actOnAnomaly,
   actable,
@@ -32,10 +33,13 @@ import {
   type Triage,
 } from '../../lib/anomalies'
 import { fmtTs } from '../../lib/format'
+import { caseLink } from '../../lib/peek'
 import { timelineHref } from '../../lib/router'
+import { caseOpenedToast, showToast } from '../../lib/toast'
 import { runHref } from '../aiops/jobsRoute'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { Drawer } from '../Drawer'
+import { ObjectName } from '../ObjectName'
 import { AnomalyChart } from './AnomalyChart'
 
 interface Props {
@@ -88,7 +92,7 @@ function TriageView({ t }: { t: Triage }) {
           {t.case ? (
             <>
               {' · '}
-              <a className="rk-link" href={caseHref(t.case.number)}>
+              <a className="rk-link" {...caseLink(t.case.number)}>
                 {t.case.id}
               </a>
             </>
@@ -123,14 +127,22 @@ function TriageView({ t }: { t: Triage }) {
   )
 }
 
+/** A beside warning's object as the server writes it, "Kind namespace/name" or "Kind name"; null for what does not read so. */
+export function besideObject(text: string): { kind: string; namespace?: string; name: string } | null {
+  const m = /^(\S+) (?:([^/\s]+)\/)?([^/\s]+)$/.exec(text)
+  return m ? { kind: m[1]!, namespace: m[2], name: m[3]! } : null
+}
+
 /** An early warning beside it, with its state in the words of its own row. */
-function WarningRow({ w }: { w: BesideWarning }) {
+function WarningRow({ w, cluster }: { w: BesideWarning; cluster: string }) {
+  const o = besideObject(w.object)
+  const open = rowHref({ type: 'early-warning', earlyWarningId: w.earlyWarningId, anomalyId: '' })
   const s = stateWords({ type: 'early-warning', state: w.state, ended: w.ended, told: [], began: w.began })
   const cell = { padding: '9px 12px', borderTop: '1px solid var(--line)', verticalAlign: 'top' } as const
   return (
     <tr data-testid="anomaly-warning" data-id={w.earlyWarningId}>
       <td style={cell}>
-        <a className="rk-link" href={rowHref({ type: 'early-warning', earlyWarningId: w.earlyWarningId, anomalyId: '' })} title={w.sentence}>
+        <a className="rk-link" href={open} title={w.sentence} data-testid="anomaly-warning-link">
           {anomalyLabel(w) ? `${anomalyLabel(w)} · ` : ''}
           {w.title || w.check}
         </a>
@@ -139,9 +151,17 @@ function WarningRow({ w }: { w: BesideWarning }) {
           {w.check}
         </span>
       </td>
-      <td style={{ ...cell, overflowWrap: 'anywhere' }} className="rk-mono">
-        {w.object}
-        {w.objects > 1 ? ` and ${w.objects - 1} more` : ''}
+      <td style={{ ...cell, overflowWrap: 'anywhere' }}>
+        {o ? <ObjectName cluster={cluster} kind={o.kind} namespace={o.namespace} name={o.name} showKind testId="anomaly-warning-object" /> : <span className="rk-mono">{w.object}</span>}
+        {w.objects > 1 && (
+          <>
+            {' '}
+            {/* The warning lists them all, each a link of its own. */}
+            <a className="rk-link" href={open} title="The early warning lists every object" data-testid="anomaly-warning-more">
+              and {w.objects - 1} more
+            </a>
+          </>
+        )}
       </td>
       <td style={{ ...cell, whiteSpace: 'nowrap' }}>{fmtTs(w.began)}</td>
       <td style={cell}>
@@ -177,7 +197,7 @@ function Beside({ a }: { a: AnomalyDetail }) {
             </thead>
             <tbody>
               {list.map((w) => (
-                <WarningRow key={w.earlyWarningId} w={w} />
+                <WarningRow key={w.earlyWarningId} w={w} cluster={a.cluster} />
               ))}
             </tbody>
           </table>
@@ -271,7 +291,9 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
       const next = await actOnAnomaly(id, action, why)
       setGot({ id, a: next, error: '' })
       setDismissing(false)
-      onToast(DONE[action])
+      // The case opened stays a link away: the person stays here (MX-57).
+      if (action === 'case' && next.case) showToast(caseOpenedToast(next.case, 'with the anomaly’s chart. The audit log names you'))
+      else onToast(DONE[action])
       onChanged?.()
     } catch (e) {
       const c = e instanceof CallError ? (e.body?.case as { id: string; number: number } | undefined) : undefined
@@ -296,12 +318,11 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
   const s = stateWords(a)
   const kind = a.type === 'trend' ? 'Trend' : 'Anomaly'
   const may = a.mayAct && actable(a)
-  const first = a.objects[0]
   const timeline = timelineHref({ cluster: a.cluster, anomaly: a.anomalyId })
   const footer = (
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, width: '100%' }}>
       {a.case ? (
-        <a className="rk-btn" href={caseHref(a.case.number)} data-testid="anomaly-open-case-link">
+        <a className="rk-btn" {...caseLink(a.case.number)} data-testid="anomaly-open-case-link">
           Open case {a.case.id}
         </a>
       ) : (
@@ -382,7 +403,7 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
             {refusal.case && (
               <>
                 {' '}
-                <a className="rk-link" href={caseHref(refusal.case.number)} data-testid="anomaly-refused-case">
+                <a className="rk-link" {...caseLink(refusal.case.number)} data-testid="anomaly-refused-case">
                   Open {refusal.case.id}
                 </a>
               </>
@@ -417,8 +438,23 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
             What is known
           </h2>
           <dl className="cs-kv" style={{ margin: 0, fontSize: 12.5 }}>
-            <dt style={dt}>Object</dt>
-            <dd className="rk-mono">{first ? (first.namespace ? `${first.namespace} / ${first.name}` : first.name) : '—'}</dd>
+            <dt style={dt}>{a.objects.length > 1 ? 'Objects' : 'Object'}</dt>
+            <dd data-testid="anomaly-objects">
+              {a.objects.length === 0
+                ? '—'
+                : a.objects.map((o, i) => (
+                    <span key={`${o.kind}/${o.namespace ?? ''}/${o.name}`}>
+                      {i > 0 && ', '}
+                      <ObjectName cluster={a.cluster} kind={o.kind} namespace={o.namespace} name={o.name} showKind testId="anomaly-object" />
+                    </span>
+                  ))}
+              {a.workload && a.objects.some((o) => o.kind === 'Pod') && (
+                <>
+                  {' · of '}
+                  <ObjectName cluster={a.cluster} kind={a.workload.kind} namespace={a.workload.namespace} name={a.workload.name} showKind testId="anomaly-workload" />
+                </>
+              )}
+            </dd>
             <dt style={dt}>Began</dt>
             <dd>{fmtTs(a.began)}</dd>
             <dt style={dt}>Risk</dt>
@@ -432,7 +468,7 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
             <dt style={dt}>Case</dt>
             <dd>
               {a.case ? (
-                <a className="rk-link" href={caseHref(a.case.number)}>
+                <a className="rk-link" {...caseLink(a.case.number)}>
                   {a.case.id}
                 </a>
               ) : (

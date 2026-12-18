@@ -14,10 +14,12 @@
 // (MX-44, TimelineNoFinding.html).
 // Its address is written by timelineHref and read by timelineLinkOf
 // (lib/router.ts); the server answers GET /api/v1/observability/timeline.
+// A line's case or object opens over the page (MX-57, MX-58).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Me } from '../../api/types'
 import { localInput } from '../../lib/asOf'
 import { fmtTs } from '../../lib/format'
+import { stayLink } from '../../lib/peek'
 import { navigate, timelineHref, timelineLinkOf, type Route, type TimelineLink } from '../../lib/router'
 import { addToCase, DEFAULT_WINDOW_MS, KIND_WORDS, MAX_WINDOW_MS, numberMarks, objectsOf, objectWords, readTimeline, SHOWS, sherlockQuestion, type TimelineAnswer, type TimelineEvent, type TimelineShow } from '../../lib/timeline'
 import { ClockIcon } from '../Icons'
@@ -290,7 +292,7 @@ function Line({ e, numbered, n, lit }: { e: TimelineEvent; numbered: boolean; n?
       </span>
       <span className="rk-wrap" role="cell" data-testid="timeline-text">
         {e.link ? (
-          <a className="rk-link" href={e.link}>
+          <a className="rk-link" {...stayLink(e.link)}>
             {e.text}
           </a>
         ) : (
@@ -313,7 +315,9 @@ export function Timeline({ route, now, onToast, clusters }: TimelineProps) {
   // With no cluster named, the first the person may see.
   const cluster = link.cluster && clusters.some((c) => c.id === link.cluster) ? link.cluster : (clusters[0]?.id ?? link.cluster)
   const asked: TimelineLink = useMemo(() => ({ ...link, cluster }), [link, cluster])
-  const key = JSON.stringify([asked, show])
+  // An anomaly's is read by its id alone: the address's cluster, which an
+  // object opened over the page moves (MX-58), changes nothing in it.
+  const key = JSON.stringify([link.anomaly ? { anomaly: link.anomaly } : asked, show])
   const [state, setState] = useState<{ key: string; answer?: TimelineAnswer; error?: string }>({ key: '' })
   useEffect(() => {
     let live = true
@@ -390,7 +394,8 @@ export function Timeline({ route, now, onToast, clusters }: TimelineProps) {
         <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: 'var(--fg3)' }}>
           Cluster
           <span className="rk-field" style={{ width: 180 }}>
-            <select value={cluster} onChange={(e) => go({ cluster: e.target.value, from: a?.from, to: a?.to })} aria-label="Cluster" data-testid="timeline-cluster">
+            {/* An anomaly's Timeline is of its own cluster, whichever the address names. */}
+            <select value={link.anomaly && a ? a.cluster : cluster} onChange={(e) => go({ cluster: e.target.value, from: a?.from, to: a?.to })} aria-label="Cluster" data-testid="timeline-cluster">
               {clusters.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}

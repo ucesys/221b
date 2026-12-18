@@ -6,10 +6,9 @@ import { agoText, alertSays, contextOf, countText, isActive, kindLabel, metaText
 import { momentText } from '../lib/asOf'
 import { fileStamp, fmtClock, fmtDay, fmtMinutes, fmtTs } from '../lib/format'
 import { noneText } from '../lib/loading'
-import { clusterHref, currentRoute, navigate, timelineHref, withParams, type Route, type Tab } from '../lib/router'
-import { peekParam, type Peek } from '../lib/peek'
+import { currentRoute, navigate, timelineHref, withParams, type Route } from '../lib/router'
+import { caseLink, clusterObjectLink, kindPeek, type Peek, type PeekAttrs } from '../lib/peek'
 import { acknowledge } from '../api/acks'
-import { caseHref } from '../api/casework'
 import { csvText, type ColumnDef, type ExportFormat, type Term } from '../lib/table'
 import { useTable } from '../lib/useTable'
 import { download, xlsxBytes, type Cell } from '../lib/xlsx'
@@ -152,8 +151,8 @@ function AlertCard({
   clusters: string[]
   /** Sherlock's Troubleshoot, which asks in the cluster the dock is on, or a way there. */
   troubleshoot: ReactNode
-  /** The claim's drawer on its cluster's Storage tab (ST-21). */
-  volumeHref?: string
+  /** The claim's drawer, over the page in its cluster (ST-21, MX-58). */
+  volumeHref?: PeekAttrs
   /** The hour it began in, on the Timeline of its object (MX-44). */
   hour: string
   /** The alert as the history of alerts kept it, As of a past moment: nothing is done to it from here. */
@@ -241,8 +240,8 @@ function AlertCard({
           Open this hour on the Timeline
         </a>
         {volumeHref && (
-          // ST-21: the claim's drawer on the Storage tab, its row selected.
-          <a className="rk-btn" href={volumeHref} data-testid="alert-open-volume">
+          // ST-21: the claim's drawer; over the page, in its cluster, since MX-58.
+          <a className="rk-btn" {...volumeHref} data-testid="alert-open-volume">
             Open volume
           </a>
         )}
@@ -343,12 +342,8 @@ function OwnAlertCard({ e, cluster, now, past, troubleshoot }: { e: AnsweredAler
   const tone = e.severity === 'error' ? 'err' : 'warn'
   const labels = Object.entries(own?.labels ?? {}).sort(([a], [b]) => a.localeCompare(b))
   const runbook = runbookHref(own?.runbookUrl)
-  const peek =
-    e.objectKind === 'Pod' && e.namespace
-      ? clusterHref(cluster, 'pods', [], { peek: peekParam({ kind: 'pod', namespace: e.namespace, name: e.name }) })
-      : e.objectKind === 'Node'
-        ? clusterHref(cluster, 'nodes', [], { peek: peekParam({ kind: 'node', name: e.name }) })
-        : undefined
+  // Its pod or node over the page, in its cluster (MX-58).
+  const peek = e.objectKind === 'Pod' && e.namespace ? clusterObjectLink(cluster, { kind: 'pod', namespace: e.namespace, name: e.name }) : e.objectKind === 'Node' ? clusterObjectLink(cluster, { kind: 'node', name: e.name }) : undefined
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-testid="alert-own" data-alert={e.key}>
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 14px', fontSize: 12.5, color: 'var(--fg3)' }}>
@@ -407,7 +402,7 @@ function OwnAlertCard({ e, cluster, now, past, troubleshoot }: { e: AnsweredAler
         </a>
         {!past && troubleshoot}
         {peek && (
-          <a className="rk-btn" href={peek}>
+          <a className="rk-btn" {...peek} data-testid="alert-own-object">
             Open {e.objectKind === 'Pod' ? 'pod' : 'node'}
           </a>
         )}
@@ -587,11 +582,17 @@ function objectText(r: AlertRow): { name: string; kind: string } {
   return { name: r.namespace ? `${r.namespace} / ${r.name}` : r.name, kind: r.kind === 'pod' ? 'Pod' : r.kind === 'pvc' ? 'Volume claim' : 'Node' }
 }
 
-/** Where the object's own drawer is, in its cluster's Kubernetes area. */
-function objectPeek(r: AlertRow): { tab: Tab; peek: Peek } {
-  if (r.kind === 'node') return { tab: 'nodes', peek: { kind: 'node', name: r.name } }
-  if (r.kind === 'pod') return { tab: 'pods', peek: { kind: 'pod', namespace: r.namespace ?? '', name: r.name } }
-  return { tab: 'storage', peek: { kind: 'claim', namespace: r.namespace ?? '', name: r.name } }
+/** The object's own drawer, opened over the page in its cluster (MX-58). */
+function objectPeek(r: AlertRow): Peek {
+  if (r.kind === 'node') return { kind: 'node', name: r.name }
+  if (r.kind === 'pod') return { kind: 'pod', namespace: r.namespace ?? '', name: r.name }
+  return { kind: 'claim', namespace: r.namespace ?? '', name: r.name }
+}
+
+/** The object of a row: a Kubernetes alert's, or the one a Prometheus alert names, where it has a pane; none for the whole cluster. */
+function rowPeek(it: AlertItem): Peek | null {
+  if (!it.own) return objectPeek(it.r)
+  return it.own.objectKind ? kindPeek(it.own.objectKind, it.own.namespace, it.own.name) : null
 }
 
 /** One line of a cell, cut where its column ends, whole in its hover. */
@@ -683,16 +684,25 @@ export const ALERT_COLUMNS: ColumnDef<AlertItem>[] = [
     width: 'minmax(150px, 2fr)',
     min: 150,
     sortValue: (it) => objectOf(it).name,
-    cell: (it) => (
-      <span
-        className="rk-mono"
-        style={{ display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2, overflow: 'hidden', whiteSpace: 'normal', overflowWrap: 'anywhere', fontSize: 12 }}
-        title={objectOf(it).name}
-        data-testid="alert-object"
-      >
-        {objectOf(it).name}
-      </span>
-    ),
+    cell: (it) => {
+      const p = rowPeek(it)
+      return (
+        <span
+          className="rk-mono"
+          style={{ display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2, overflow: 'hidden', whiteSpace: 'normal', overflowWrap: 'anywhere', fontSize: 12 }}
+          title={objectOf(it).name}
+          data-testid="alert-object"
+        >
+          {p ? (
+            <a className="rk-link" {...clusterObjectLink(it.cluster, p)} data-testid="alert-object-link">
+              {objectOf(it).name}
+            </a>
+          ) : (
+            objectOf(it).name
+          )}
+        </span>
+      )
+    },
     export: (it) => [{ head: 'Object', cell: objectOf(it).name }],
   },
   {
@@ -787,7 +797,7 @@ export const ALERT_COLUMNS: ColumnDef<AlertItem>[] = [
     sortValue: (it) => it.r.ack?.case ?? '',
     cell: (it) =>
       it.r.ack?.case ? (
-        <a className="rk-link" href={caseHref(it.r.ack.case)} onClick={(e) => e.stopPropagation()} data-testid="alert-case">
+        <a className="rk-link" {...caseLink(it.r.ack.case)} onClick={(e) => e.stopPropagation()} data-testid="alert-case">
           {it.r.ack.case}
         </a>
       ) : (
@@ -926,10 +936,7 @@ export function AlertsTab({ route, now, onToast, clusters, alerts, chosen, onCho
       onToast(`Not saved: ${(e as Error).message}`)
     }
   }
-  const objectHref = (it: AlertItem) => {
-    const o = objectPeek(it.r)
-    return clusterHref(it.cluster, o.tab, [], { peek: peekParam(o.peek) })
-  }
+  const objectHref = (it: AlertItem) => clusterObjectLink(it.cluster, objectPeek(it.r)).href
   const troubleshoot = (it: AlertItem) =>
     // Sherlock answers in the cluster the dock is on: elsewhere, a way to move there with this alert open.
     it.cluster === route.cluster ? (
@@ -1110,13 +1117,13 @@ export function AlertsTab({ route, now, onToast, clusters, alerts, chosen, onCho
             onOpen={() => navigate(objectHref(openItem))}
             onPod={(key) => {
               const [ns = '', name = ''] = key.split('/', 2)
-              navigate(clusterHref(openItem.cluster, 'pods', [], { peek: peekParam({ kind: 'pod', namespace: ns, name }) }))
+              navigate(clusterObjectLink(openItem.cluster, { kind: 'pod', namespace: ns, name }).href)
             }}
             onExport={(f) => exportEvents([openItem], f, openItem.clusterName, `${openItem.r.kind}-${openItem.r.name}-events`, onToast)}
             onAck={(on) => ack(openItem, on)}
             clusters={[openItem.cluster, openItem.clusterName]}
             troubleshoot={troubleshoot(openItem)}
-            volumeHref={openItem.r.kind === 'pvc' ? clusterHref(openItem.cluster, 'storage', [], { peek: `claim:${openItem.r.namespace}/${openItem.r.name}` }) : undefined}
+            volumeHref={openItem.r.kind === 'pvc' ? clusterObjectLink(openItem.cluster, { kind: 'claim', namespace: openItem.r.namespace ?? '', name: openItem.r.name }) : undefined}
             hour={hourHref(openItem.cluster, beganAt(openItem) ?? (asOf || now), now, timelineObject(openItem.r))}
             past={openItem.past}
           />

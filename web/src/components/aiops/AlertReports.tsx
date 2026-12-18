@@ -9,16 +9,20 @@
 // CF-79 a job's acknowledgement links its run and the case. Since CF-82 a
 // job acknowledges an alert its run concluded on without a case too: covered
 // by an exception, or diagnosed as expected, with why; and since CF-84 New
-// Case names the alert by its reason and keeps its key.
+// Case names the alert by its reason and keeps its key. Since MX-57 a case
+// opened here leaves the person on Alerts, with a toast that links it, and
+// every case link opens the case over the page.
 import { useState } from 'react'
 import type { AlertRow } from '../../api/types'
-import { caseHref, coversOf, createCase, fetchAlertCovers, type AlertCovers, type CasesView } from '../../api/casework'
+import { coversOf, createCase, fetchAlertCovers, type AlertCovers, type CasesView } from '../../api/casework'
 import { fetchServices, type IssueService, type OpReport } from '../../api/issues'
 import { exceptionHref } from '../../api/lessons'
 import { alertReason } from '../../lib/alerts'
 import { useIssueMe, useShared } from '../../lib/cases'
 import { fmtTs } from '../../lib/format'
-import { aiopsHref, navigate } from '../../lib/router'
+import { caseLink } from '../../lib/peek'
+import { aiopsHref } from '../../lib/router'
+import { caseOpenedToast, showToast } from '../../lib/toast'
 import { useOpenReports } from './count'
 import { loadWaiting, WAITING_CASES } from './InboxCases'
 import { runHref } from './jobsRoute'
@@ -46,15 +50,20 @@ export function AlertCase({ row, cluster }: { row: AlertRow; cluster: string }) 
   const covers = useShared<AlertCovers>(may && cluster ? alertCoversKey(cluster) : null, (background) => fetchAlertCovers(cluster, background))
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
+  // The case just opened here, until the covers are read again: then they
+  // alone say it, and once it is closed New case is back.
+  const [made, setMade] = useState<{ c: { id: string; number: number; title: string }; before: AlertCovers | null } | null>(null)
   if (!may) return null
-  const covering = coversOf(covers.value, row.key, alertObject(row))
+  const read = coversOf(covers.value, row.key, alertObject(row))
+  const fresh = made && made.before === covers.value && !read.some((x) => x.number === made.c.number) ? made.c : null
+  const covering = fresh ? [{ ...fresh, priority: alertSeverity(row.severity) === 'critical' ? 0 : 2 }, ...read] : read
   const c = covering[0]
   if (c) {
     const more = covering.length - 1
     return (
       <a
         className="rk-btn"
-        href={caseHref(c.number)}
+        {...caseLink(c.number)}
         title={`${c.id}, P${c.priority}: ${c.title}. An open case about this alert${more ? `; ${more} more open ${more === 1 ? 'case covers' : 'cases cover'} it too` : ''}.`}
         data-testid="alert-case-link"
         data-case={c.id}
@@ -69,9 +78,13 @@ export function AlertCase({ row, cluster }: { row: AlertRow; cluster: string }) 
     setErr('')
     try {
       const c = await createCase({ fromAlert: { cluster, key: row.key, name: alertReason(row), severity: alertSeverity(row.severity), object: alertObject(row), summary: row.why ?? row.lastMessage ?? row.waitingMessage } })
-      navigate(caseHref(c.number))
+      // The person stays on Alerts (MX-57): the toast and the button link the case.
+      setMade({ c, before: covers.value })
+      showToast(caseOpenedToast(c))
+      covers.reload()
     } catch (e) {
       setErr(errText(e))
+    } finally {
       setBusy(false)
     }
   }
@@ -105,10 +118,10 @@ export function AlertAck({ ack }: { ack: NonNullable<AlertRow['ack']> }) {
     exception: 'An exception covers what its run found, so no case was opened.',
     expected: ack.why ? 'Its run diagnosed the alert as expected, the system working as intended:' : 'Its run diagnosed the alert as expected: what it found is below the job’s lowest priority.',
   }[variant]
-  const links: [string, string, string, string][] = []
-  if (ack.case) links.push(['Case', ack.case, caseHref(ack.case), 'alert-ack-case'])
-  if (ack.exception) links.push(['Exception', ack.exception, exceptionHref(ack.exception), 'alert-ack-exception'])
-  if (ack.run) links.push(['Run', ack.run, runHref(ack.run), 'alert-ack-run'])
+  const links: [string, string, { href: string; 'data-peek'?: string }, string][] = []
+  if (ack.case) links.push(['Case', ack.case, caseLink(ack.case), 'alert-ack-case'])
+  if (ack.exception) links.push(['Exception', ack.exception, { href: exceptionHref(ack.exception) }, 'alert-ack-exception'])
+  if (ack.run) links.push(['Run', ack.run, { href: runHref(ack.run) }, 'alert-ack-run'])
   return (
     <div className="rk-callout" data-tone="warn" style={{ margin: 0, fontSize: 12.5 }} data-testid="alert-acked" data-job={job ? 'true' : undefined} data-variant={variant}>
       <p style={{ margin: 0, overflowWrap: 'anywhere' }}>
@@ -126,10 +139,10 @@ export function AlertAck({ ack }: { ack: NonNullable<AlertRow['ack']> }) {
       )}
       {links.length > 0 && (
         <p style={{ margin: '6px 0 0', display: 'flex', flexWrap: 'wrap', gap: '2px 16px' }}>
-          {links.map(([what, id, href, testId]) => (
+          {links.map(([what, id, attrs, testId]) => (
             <span key={testId}>
               {what}{' '}
-              <a className="rk-link" href={href} data-testid={testId}>
+              <a className="rk-link" {...attrs} data-testid={testId}>
                 {id}
               </a>
             </span>

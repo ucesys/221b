@@ -135,6 +135,7 @@ afterEach(() => {
   vi.clearAllMocks()
   forgetSharedForTests()
   window.history.replaceState(null, '', '/')
+  setRouteForTests('#/')
 })
 
 describe('one drawer for every case (CU-09, CU-10)', () => {
@@ -431,6 +432,8 @@ describe('one drawer for every case (CU-09, CU-10)', () => {
     const rca: api.CaseRCA = { case: 'C-12', title: 't', priority: 1, cause: 'The limit.', fix: 'Raised the limit.', prevention: 'Load tests.', text: 'Seen at the sale.', by: 'Olivia', at: '2026-11-06T12:00:00Z', cases: ['C-3', 'C-4'] }
     const closed = { status: 'closed' as const, outcome: 'fix' as const, pending: false, fixApplied: { text: 'Raised the limit.', by: 'Olivia', at: '2026-11-06T12:00:00Z' } }
     vi.mocked(api.fetchCase).mockResolvedValue(kase({ ...closed, rca }))
+    // In the Inbox, the cases it links open in the Inbox's own drawer.
+    setRouteForTests('#/aiops/inbox/case/12')
     const { unmount } = render(<CaseDrawer id="12" onClose={() => undefined} />)
     const sec = await screen.findByTestId('case-rca')
     // Fix applied says what was done above; the RCA does not say it again.
@@ -441,6 +444,16 @@ describe('one drawer for every case (CU-09, CU-10)', () => {
     expect(txt(screen.getByTestId('case-rca-together'))).toBe('Closed together with C-3, C-4 (one RCA)')
     expect(screen.getAllByTestId('case-rca-together-link').map((a) => a.getAttribute('href'))).toEqual(['#/aiops/inbox/case/3', '#/aiops/inbox/case/4'])
     unmount()
+    // Over another page (MX-57), they open over it in its place, the page kept.
+    setRouteForTests('#/observability/anomalies?show=all&peek=case%3A12')
+    const over = render(<CaseDrawer id="12" onClose={() => undefined} />)
+    await screen.findByTestId('case-rca')
+    expect(screen.getAllByTestId('case-rca-together-link').map((a) => [a.getAttribute('href'), a.getAttribute('data-peek')])).toEqual([
+      ['#/observability/anomalies?show=all&peek=case%3A3', 'case:3'],
+      ['#/observability/anomalies?show=all&peek=case%3A4', 'case:4'],
+    ])
+    over.unmount()
+    setRouteForTests('#/aiops/inbox/case/12')
     // An old case: its RCA had an id, which opens nothing now; a fix other than Fix applied's shows in the RCA.
     vi.mocked(api.fetchCase).mockResolvedValue(kase({ ...closed, rca: { ...rca, id: 'RCA-4', fix: 'Raised the limit and the requests.', cases: undefined } }))
     render(<CaseDrawer id="12" onClose={() => undefined} />)
@@ -1190,6 +1203,7 @@ describe('one case for one failure (CF-117 to CF-119)', () => {
     const merged = podCase({ status: 'closed', outcome: 'duplicate', duplicateOf: 'C-13', mergedInto: 'C-13', pending: false, mergeSuggestion: undefined, explanation: 'Merged into C-13' })
     vi.mocked(api.mergeCase).mockResolvedValue(merged)
     const toast = vi.fn()
+    setRouteForTests('#/aiops/inbox/case/15')
     render(<CaseDrawer id="15" onClose={() => undefined} onToast={toast} />)
     const hint = await screen.findByTestId('case-merge-suggestion')
     expect(txt(hint)).toContain('The analysis says this case has the same cause as C-13 r620-worker stopped reporting.')

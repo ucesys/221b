@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useState, type JSX, type ReactNode } from 'react'
 import { CallError } from '../../api/call'
 import { Loading } from '../Loading'
-import { caseHref } from '../../api/casework'
+import { caseLink } from '../../lib/peek'
 import { deleteFix, fetchFixes, fixHref, saveFix, type Fix, type FixPatch, type FixStatus } from '../../api/fixes'
 import { fetchPages, fixSourceKey, pageHref, type WikiPage } from '../../api/knowledge'
 import { fmtTs } from '../../lib/format'
@@ -511,7 +511,7 @@ function FixDrawer({ f, may, onClose, onChanged, onToast }: { f: Fix; may: boole
                 {cases.map((s, i) => (
                   <li key={s.case + i} className="cs-msg" data-testid="fix-seen-case">
                     <span className="cs-meta">
-                      <a className="rk-link rk-mono" href={caseHref(s.case)}>
+                      <a className="rk-link rk-mono" {...caseLink(s.case)}>
                         {s.case}
                       </a>
                       {s.cluster ? ` · ${s.cluster}` : ''} · {fmtTs(s.at)}

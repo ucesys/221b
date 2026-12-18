@@ -12,6 +12,8 @@ import { PolicyPanel } from './PolicyPanel'
 import { ServicePanel } from './ServicePanel'
 import { StorageClassPanel } from './StorageClassPanel'
 import { StoragePanel } from './StoragePanel'
+import { CaseDrawer } from './aiops/CaseDrawer'
+import { reloadSharedStarting } from '../lib/cases'
 
 interface Props {
   route: Route
@@ -23,7 +25,9 @@ interface Props {
 /**
  * The details of one object over whatever tab is open (?peek=): a link to
  * a single node, pod, Service, object or policy opens it here rather than
- * switching tabs. Closing it leaves the tab as it was.
+ * switching tabs. Closing it leaves the tab as it was. Since MX-57 and
+ * MX-58 it is over every page, and a case opens here too, as the Inbox
+ * shows it: its words for one the person may not see are the Inbox's.
  */
 export function PeekPane({ route, cluster, now, onToast }: Props) {
   const peek = parsePeek(route.params.get('peek'))
@@ -40,7 +44,7 @@ export function PeekPane({ route, cluster, now, onToast }: Props) {
       const target = a?.getAttribute('data-peek')
       if (!target) return
       e.preventDefault()
-      navigate(peekClickHash(target))
+      navigate(peekClickHash(target, a?.getAttribute('data-peek-cluster') ?? undefined))
     }
     document.addEventListener('click', onClick)
     return () => document.removeEventListener('click', onClick)
@@ -108,6 +112,9 @@ export function PeekPane({ route, cluster, now, onToast }: Props) {
         )
       case 'policy':
         return policies.loaded || policies.unasked ? <PolicyPanel key={peek.key} keyOf={peek.key} m={modelOf(policies.rows)} unasked={policies.unasked} now={now} onClose={close} onToast={onToast} /> : null
+      case 'case':
+        // What the case's drawer changes, the page's lists of cases say at once.
+        return <CaseDrawer key={`case:${peek.number}`} id={String(peek.number)} onClose={close} onChanged={() => reloadSharedStarting('cases.')} onToast={onToast} />
     }
   }
 }

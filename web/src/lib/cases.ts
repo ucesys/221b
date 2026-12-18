@@ -312,6 +312,15 @@ function entryFor<T>(key: string, load: (background: boolean) => Promise<T>): Sh
   return e
 }
 
+/**
+ * Reads again at once every shared list whose key starts so, that a page
+ * shows: a case changed in its drawer over a page (MX-57) is said at once
+ * by the page's own lists of cases, such as an alert's.
+ */
+export function reloadSharedStarting(prefix: string): void {
+  for (const [key, e] of shared) if (key.startsWith(prefix) && e.listeners.size > 0) e.load()
+}
+
 /** For tests: forgets every shared list. */
 export function forgetSharedForTests(): void {
   for (const e of shared.values()) clearInterval(e.timer)

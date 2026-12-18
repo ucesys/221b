@@ -5,10 +5,21 @@
 // tab that lists them, filtered.
 //
 // Targets: node:‹name›, pod:‹ns›/‹name›, service:‹ns›/‹name›,
-// object:‹Kind›/‹ns›/‹name›, policy:‹policy view key›, and the Storage
-// drawers (ST-13, ST-17): claim:‹ns›/‹name›, volume:‹name›, class:‹name›.
+// object:‹Kind›/‹ns›/‹name›, policy:‹policy view key›, the Storage
+// drawers (ST-13, ST-17): claim:‹ns›/‹name›, volume:‹name›, class:‹name›,
+// and a case (MX-57): case:‹number›.
+//
+// Opening a case or an object never takes you away from the page you are
+// on (the owner, December 18, 2026): it opens over it, on every page, and
+// the page keeps its filters, its scroll and its open drawer. An object is
+// read in the cluster of the address. Observability's and AIOps' pages
+// span clusters, and their address's cluster is only the one the dock is
+// on: a link to an object of another cluster moves the address to that
+// cluster, with the page the same, as the dock follows a case (MX-58).
 
-import { currentRoute, href, withParams, type Tab } from './router'
+import { caseHref } from '../api/casework'
+import { isWatchedKind } from './kinds'
+import { clusterHref, currentRoute, FIRST_TAB, href, parseHash, withParams, type Tab } from './router'
 
 /** The drawer tab a link opens on, where it is not the first: a chart's object opens on Metrics. */
 export type PeekTab = 'metrics'
@@ -22,6 +33,7 @@ export type Peek = (
   | { kind: 'claim'; namespace: string; name: string }
   | { kind: 'volume'; name: string }
   | { kind: 'class'; name: string }
+  | { kind: 'case'; number: number }
 ) & { tab?: PeekTab }
 
 /** The tab a peek parameter ends with: "pod:web/api-0@metrics". A name has no @. */
@@ -46,6 +58,8 @@ function target(p: Peek): string {
       return `object:${p.type}/${p.namespace}/${p.name}`
     case 'policy':
       return `policy:${p.key}`
+    case 'case':
+      return `case:${p.number}`
   }
 }
 
@@ -77,6 +91,8 @@ export function parsePeek(s: string | null | undefined): Peek | null {
     }
     case 'policy':
       return { kind, key: rest }
+    case 'case':
+      return /^[1-9]\d{0,8}$/.test(rest) ? { kind, number: Number(rest) } : null
   }
   return null
 }
@@ -140,7 +156,124 @@ export function objectLink(tab: Tab, path: string[] = [], params: Record<string,
   return p ? peekLink(p) : { href: href(tab, path, params) }
 }
 
-/** Where a click on a link with data-peek should go now: the page as it is, with that target over it. */
-export function peekClickHash(target: string): string {
-  return withParams(currentRoute(), { peek: target })
+/** The attributes of a link that opens over the page: data-peek-cluster names the cluster the object is read in, where it is not the address's. */
+export interface PeekAttrs {
+  href: string
+  'data-peek'?: string
+  'data-peek-cluster'?: string
+}
+
+/** The pages whose content is not the address's cluster's: they span clusters, and the dock alone is on that cluster. */
+function spansClusters(view: string): boolean {
+  return view === 'observability' || view === 'aiops'
+}
+
+/**
+ * Where a click on a link with data-peek should go now: the page as it
+ * is, with that target over it; in the object's cluster, where the page
+ * spans clusters.
+ */
+export function peekClickHash(target: string, cluster?: string): string {
+  const here = currentRoute()
+  return withParams(cluster && spansClusters(here.view) ? { ...here, cluster } : here, { peek: target })
+}
+
+/** A case's number from "C-12", "12" or 12; 0 for what is none. */
+function caseNo(id: number | string): number {
+  const s = String(id).replace(/^C-/i, '')
+  return /^[1-9]\d{0,8}$/.test(s) ? Number(s) : 0
+}
+
+/**
+ * The attributes of a link to a case (MX-57): its drawer over the page you
+ * are on. On the Inbox, which lists the cases, it opens there, as it
+ * always has.
+ */
+export function caseLink(id: number | string): PeekAttrs {
+  const n = caseNo(id)
+  const here = currentRoute()
+  if (!n || (here.view === 'aiops' && here.path[0] === 'inbox')) return { href: caseHref(id) }
+  return peekLink({ kind: 'case', number: n })
+}
+
+/**
+ * The pane of one Kubernetes object by its kind (MX-58): a pod, a Service,
+ * a node, a claim, a volume or a class has its own; another kind 221B reads
+ * the generic one. Null for what has none: a namespace is a list, and a
+ * kind 221B does not read cannot be shown.
+ */
+export function kindPeek(kind: string, namespace: string | undefined, name: string): Peek | null {
+  if (!name) return null
+  switch (kind) {
+    case 'Node':
+      return { kind: 'node', name }
+    case 'PersistentVolume':
+      return { kind: 'volume', name }
+    case 'StorageClass':
+      return { kind: 'class', name }
+  }
+  if (!namespace) return null
+  switch (kind) {
+    case 'Pod':
+      return { kind: 'pod', namespace, name }
+    case 'Service':
+      return { kind: 'service', namespace, name }
+    case 'PersistentVolumeClaim':
+      return { kind: 'claim', namespace, name }
+    case 'Namespace':
+      return null
+  }
+  // An event is a line of its object's, not an object of its own.
+  return isWatchedKind(kind) && kind !== 'Event' ? { kind: 'object', type: kind, namespace, name } : null
+}
+
+/** The tab that lists a target, where a link leaves the page for another cluster's. */
+function tabOf(p: Peek): Tab {
+  switch (p.kind) {
+    case 'node':
+      return 'nodes'
+    case 'pod':
+      return 'pods'
+    case 'service':
+      return 'services'
+    case 'claim':
+    case 'volume':
+    case 'class':
+      return 'storage'
+  }
+  return FIRST_TAB
+}
+
+/**
+ * The attributes of a link to an object of a cluster (MX-58): over the
+ * page you are on. A page that spans clusters keeps itself and moves its
+ * address to the object's cluster, where the object is read; the
+ * Kubernetes area's tabs, Home and Administration are one cluster's, so
+ * an object of another opens on that cluster's tab that lists it.
+ */
+export function clusterObjectLink(cluster: string, p: Peek): PeekAttrs {
+  const here = currentRoute()
+  if (!cluster || cluster === here.cluster) return peekLink(p)
+  const param = peekParam(p)
+  if (spansClusters(here.view)) return { href: withParams({ ...here, cluster }, { peek: param }), 'data-peek': param, 'data-peek-cluster': cluster }
+  return { href: clusterHref(cluster, tabOf(p), [], { peek: param }) }
+}
+
+/** Whether an object, not a case, is open over the page: its link may have moved the address to the object's cluster (MX-58). */
+export function objectOver(params: URLSearchParams): boolean {
+  const p = parsePeek(params.get('peek'))
+  return !!p && p.kind !== 'case'
+}
+
+/**
+ * A link the server wrote, opened over the page where it names one case
+ * or one object of a cluster's tab with ?peek= (the Timeline's lines); any
+ * other is kept as it is.
+ */
+export function stayLink(hash: string): PeekAttrs {
+  const to = parseHash(hash)
+  const p = to.view === 'tabs' ? parsePeek(to.params.get('peek')) : null
+  if (p && p.kind !== 'case') return clusterObjectLink(to.cluster, p)
+  if (to.view === 'aiops' && to.path[0] === 'inbox' && to.path[1] === 'case' && to.path.length === 3 && caseNo(to.path[2]!)) return caseLink(to.path[2]!)
+  return { href: hash }
 }

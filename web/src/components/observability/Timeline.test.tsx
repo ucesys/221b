@@ -201,6 +201,45 @@ describe('the Timeline', () => {
     expect(asked[0]!.url).toBe('/api/v1/observability/timeline?anomaly=a1')
   })
 
+  it("shows an anomaly's own cluster, and reads it once whichever cluster the address moves to (MX-58)", async () => {
+    answer = () => json({ ...DAY, cluster: 'dev' })
+    go('#/observability/timeline/a1')
+    render(<Page />)
+    await waitFor(() => expect(lines()).toHaveLength(6))
+    // Its cluster is the anomaly's, not the address's (local).
+    expect((screen.getByTestId('timeline-cluster') as HTMLSelectElement).value).toBe('dev')
+    // An object of its cluster opened over the page moves the address there: nothing is read again.
+    act(() => go('#/c/dev/observability/timeline/a1?peek=pod%3Aanalytics%2Fengine-executor-2'))
+    expect(lines()).toHaveLength(6)
+    expect(asked).toHaveLength(1)
+    go('#/')
+  })
+
+  it("opens a line's case and object over the page, in the timeline's cluster (MX-57, MX-58)", async () => {
+    const events: TimelineEvent[] = [
+      { at: '2026-12-04T16:25:00Z', about: true, kind: 'kubernetes', text: 'engine-executor-2 restarted', source: 'kube-state-metrics', link: '#/c/dev/pods?peek=pod%3Aanalytics%2Fengine-executor-2' },
+      { at: '2026-12-04T16:26:00Z', about: true, kind: 'kubernetes', text: 'Node w-07 not ready', source: 'kube-state-metrics', link: '#/c/dev/nodes?peek=node%3Aw-07' },
+      { at: '2026-12-04T16:40:00Z', kind: 'case', text: 'Case C-12 opened', source: '221B record', link: '#/aiops/inbox/case/12' },
+      { at: '2026-12-04T16:41:00Z', kind: 'alert', text: 'Alert: engine-executor-2, OOMKilled', source: 'Kubernetes', link: '#/observability/alerts?q=engine-executor-2' },
+    ]
+    answer = () => json({ ...DAY, cluster: 'dev', object: undefined, marks: [], events })
+    // The dock on local, the timeline of dev.
+    go('#/observability/timeline?cluster=dev&from=2026-12-04T09%3A00%3A00Z&to=2026-12-04T18%3A00%3A00Z')
+    render(<Page />)
+    await waitFor(() => expect(lines()).toHaveLength(4))
+    const here = window.location.hash
+    const link = (i: number) => within(lines()[i]!).getByRole('link')
+    expect(link(0).getAttribute('data-peek')).toBe('pod:analytics/engine-executor-2')
+    expect(link(0).getAttribute('data-peek-cluster')).toBe('dev')
+    expect(link(0).getAttribute('href')).toBe(`${here.replace('#/', '#/c/dev/')}&peek=pod%3Aanalytics%2Fengine-executor-2`)
+    expect(link(1).getAttribute('data-peek')).toBe('node:w-07')
+    expect(link(2).getAttribute('data-peek')).toBe('case:12')
+    expect(link(2).getAttribute('href')).toBe(`${here}&peek=case%3A12`)
+    // Another page of the console stays a link to it.
+    expect(link(3).getAttribute('href')).toBe('#/observability/alerts?q=engine-executor-2')
+    expect(link(3).getAttribute('data-peek')).toBeNull()
+  })
+
   it('adds the timeline to a case', async () => {
     go('#/observability/timeline?cluster=local&object=StatefulSet%2Fanalytics%2Fengine-executor&case=C-51')
     render(<Page />)

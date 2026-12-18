@@ -183,7 +183,11 @@ test('a proposed change someone else approved first is refused with who and when
   const row = page.locator('[data-inbox-row="proposal:PC-900"]')
   await expect(row).toHaveAttribute('aria-label', /^Proposed change PC-900: /)
   const obj = row.getByTestId('object-link')
-  await expect(obj.locator('a')).toHaveAttribute('href', `#/pods?open=${encodeURIComponent(pod)}`)
+  // It opens over the Inbox as its address is (MX-58), and its address opens the same in a new tab.
+  const [ns, name] = pod.split('/') as [string, string]
+  const peek = `peek=pod%3A${encodeURIComponent(ns)}%2F${encodeURIComponent(name)}`
+  await expect(obj.locator('a')).toHaveAttribute('data-peek', `pod:${pod}`)
+  await expect(obj.locator('a')).toHaveAttribute('href', `#/aiops/inbox?kind=proposals&${peek}`)
   await expect(obj.getByTestId('object-age')).toHaveText(/^running \d+/)
   await row.locator('[role=rowheader]').click()
   await expect(page).toHaveURL(/#\/aiops\/inbox\/proposal\/PC-900$/)
@@ -196,10 +200,15 @@ test('a proposed change someone else approved first is refused with who and when
   await expect(drawer.getByTestId('proposal-state')).toHaveText('Approved, running')
   await expect(drawer.getByTestId('proposal-approve')).toHaveCount(0)
   await expect(drawer.getByTestId('proposal-run-watson')).toHaveCount(0)
-  // The object opens on its page in the Kubernetes area.
+  // The object opens over the Inbox, and closed, the Inbox is as it was (MX-58).
   await page.keyboard.press('Escape')
+  await expect(page).toHaveURL(/#\/aiops\/inbox$/)
   await obj.locator('a').click()
-  await expect(page).toHaveURL(new RegExp(`#/pods\\?open=${encodeURIComponent(pod).replace(/[.]/g, '\\.')}`))
+  await expect(page).toHaveURL(new RegExp(`#/aiops/inbox\\?${peek}$`))
+  await expect(page.getByTestId('pod-panel')).toContainText(name)
+  await page.keyboard.press('Escape')
+  await expect(page).toHaveURL(/#\/aiops\/inbox$/)
+  await expect(row).toBeVisible()
 })
 
 test('the area’s addresses of before the rename, #/cases/…, open their new place under #/aiops/… (CF-104)', async ({ page }) => {

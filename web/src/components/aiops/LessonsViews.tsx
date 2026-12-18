@@ -27,7 +27,8 @@ import { useSorted, type SortCol } from '../../lib/useSorted'
 import { SortTh } from '../automation/SortTh'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { Drawer } from '../Drawer'
-import { caseHref, runHref } from './jobsRoute'
+import { caseLink } from '../../lib/peek'
+import { runHref } from './jobsRoute'
 import { NewExceptionDrawer } from './NewException'
 import { ObjectLink } from './ObjectLink'
 import { EmptyRow, MycroftPage, MycroftTable } from './MycroftPage'
@@ -477,7 +478,7 @@ function ExceptionDrawer({ e, may, now, onRemove, onReactivate, onClose }: { e: 
         {(e.case || (e.finding && e.run)) && (
           <Line label="From">
             {e.case ? (
-              <a className="rk-link" href={caseHref(e.case)} data-testid="exception-case">
+              <a className="rk-link" {...caseLink(e.case)} data-testid="exception-case">
                 case {e.case}
               </a>
             ) : null}

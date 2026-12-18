@@ -8,6 +8,7 @@ import type { Anomaly, AnomaliesAnswer, AnomalyChart, AnomalyDetail, EarlyWarnin
 import { CallError } from '../../api/call'
 import { fmtClock } from '../../lib/format'
 import { setRouteForTests, useRoute } from '../../lib/router'
+import { onShowToast, type ToastMessage } from '../../lib/toast'
 import { ANOMALY_COLUMNS, Anomalies } from './Anomalies'
 
 vi.mock('../../lib/anomalies', async (original) => ({
@@ -174,11 +175,24 @@ describe('Observability › Anomalies', () => {
     // No channel switched on: told to nobody, and it says so (decision 3).
     expect(within(r).getByTestId('anomaly-state').textContent).toContain('told nobody')
     expect(within(r).getByTestId('anomaly-state').getAttribute('title')).toContain('told nobody: no channel is switched on for early warnings')
-    expect(within(r).getByTestId('anomaly-case').getAttribute('href')).toBe('#/aiops/inbox/case/52')
+    // Its case and its object open over the page (MX-57, MX-58).
+    expect(within(r).getByTestId('anomaly-case').getAttribute('href')).toBe('#/observability/anomalies?peek=case%3A52')
+    expect(within(r).getByTestId('anomaly-case').getAttribute('data-peek')).toBe('case:52')
+    const pod = within(r).getByTestId('anomaly-object-name-link')
+    expect(pod.getAttribute('href')).toBe('#/observability/anomalies?peek=pod%3Aanalytics%2Fengine-executor-3')
+    expect(pod.getAttribute('data-peek')).toBe('pod:analytics/engine-executor-3')
+    expect(pod.getAttribute('data-peek-cluster')).toBeNull()
     expect(screen.getByTestId('anomalies-needs').textContent).toBe('Needs attention 1')
     expect(screen.getByTestId('anomalies-all').textContent).toBe('All 3')
     fireEvent.click(screen.getByTestId('anomalies-all'))
     await waitFor(() => expect(rows()).toHaveLength(3))
+    // An object of another cluster than the address's opens in its own: the page moves to it, the same.
+    const other = within(rows()[2]!).getByTestId('anomaly-object-name-link')
+    expect(other.getAttribute('href')).toBe('#/c/dev/observability/anomalies?show=all&peek=pod%3Abatch%2Frunner-1')
+    expect(other.getAttribute('data-peek-cluster')).toBe('dev')
+    // A click on it opens nothing else: the table's row stays closed.
+    fireEvent.click(other)
+    expect(screen.queryByTestId('early-warning')).toBeNull()
     expect(rows().map((x) => within(x).getByTestId('anomaly-state').getAttribute('data-state'))).toEqual(['waiting', 'held', 'recorded'])
     expect(screen.getByText('Counts for nothing in the score')).toBeTruthy()
     // The recorded ones go with the box.
@@ -229,9 +243,13 @@ describe('Observability › Anomalies', () => {
     expect(within(drawer).getByTestId('early-warning-checks').querySelectorAll('li')).toHaveLength(2)
     // The chart says plainly why it has no series.
     expect(within(drawer).getByTestId('early-warning-chart').textContent).toContain('You may not list pods in analytics')
-    expect(screen.getByTestId('early-warning-case').getAttribute('href')).toBe('#/aiops/inbox/case/52')
+    // Its case, its pod and the objects of the warning open over the page (MX-57, MX-58).
+    expect(screen.getByTestId('early-warning-case').getAttribute('href')).toBe('#/observability/anomalies/ew-1?peek=case%3A52')
     expect(screen.getByTestId('early-warning-signature').getAttribute('href')).toContain('#/observability/signatures/sig-1')
     expect(screen.getByTestId('early-warning-object').textContent).toBe('Open pod')
+    expect(screen.getByTestId('early-warning-object').getAttribute('href')).toBe('#/observability/anomalies/ew-1?peek=pod%3Aanalytics%2Fengine-executor-3')
+    expect(within(drawer).getByTestId('early-warning-object-name-link').getAttribute('data-peek')).toBe('pod:analytics/engine-executor-3')
+    expect(within(drawer).getByTestId('early-warning-object-node-link').getAttribute('data-peek')).toBe('node:w-07')
     // Its object's hours on the Timeline (M3): the workload, from an hour before it fired.
     const tl = screen.getByTestId('early-warning-timeline')
     expect(tl.textContent).toBe('Open on the Timeline')
@@ -619,10 +637,22 @@ describe('an anomaly’s triage and a person’s actions', () => {
     expect(within(t).getByTestId('anomaly-triage-outcomes').textContent).toContain('olivia@example.com dismissed it, overruling Wiggins')
     expect(lib.readEarlyWarning).not.toHaveBeenCalled()
 
+    // Its object is a link, with its kind (MX-58).
+    const obj = within(screen.getByTestId('anomaly-objects')).getByTestId('anomaly-object')
+    expect(obj.textContent).toBe('Deployment shop / checkout')
+    expect(obj.getAttribute('data-kind')).toBe('Deployment')
+    expect(within(obj).getByRole('link').getAttribute('href')).toBe('#/observability/anomalies/anomaly/an-1?peek=object%3ADeployment%2Fshop%2Fcheckout')
+
+    // Open a case: the person stays here, and the toast links the case over the page (MX-57).
+    const toasts: ToastMessage[] = []
+    const stop = onShowToast((m) => toasts.push(m))
     fireEvent.click(screen.getByTestId('anomaly-case'))
     await waitFor(() => expect(screen.getByTestId('anomaly-open-case-link').textContent).toBe('Open case C-61'))
     expect(lib.actOnAnomaly).toHaveBeenLastCalledWith('an-1', 'case', undefined)
-    expect(toast).toHaveBeenLastCalledWith(expect.stringContaining('Case opened'))
+    expect(toasts).toEqual([{ text: 'Case C-61 opened, with the anomaly’s chart. The audit log names you.', link: { label: 'Open C-61', href: '#/observability/anomalies/anomaly/an-1?peek=case%3A61', 'data-peek': 'case:61' } }])
+    stop()
+    expect(window.location.hash).toBe('#/observability/anomalies/anomaly/an-1')
+    expect(screen.getByTestId('anomaly-open-case-link').getAttribute('data-peek')).toBe('case:61')
 
     fireEvent.click(screen.getByTestId('anomaly-diagnose'))
     await waitFor(() => expect(screen.getByTestId('anomaly-diagnose').textContent).toBe('Diagnosis started'))
@@ -773,7 +803,11 @@ describe('an anomaly’s triage and a person’s actions', () => {
     const list = await screen.findAllByTestId('anomaly-warning')
     expect(list.map((r) => r.getAttribute('data-id'))).toEqual(['ew-7', 'ew-8'])
     expect(within(list[0]!).getByRole('link', { name: beside.title }).getAttribute('href')).toBe('#/observability/anomalies/ew-7')
-    expect(list[0]!.textContent).toContain('Pod shop/checkout-5c9 and 1 more')
+    // Its object opens over the page, with its kind; the warning lists the rest (MX-58).
+    expect(list[0]!.textContent).toContain('Pod shop / checkout-5c9 and 1 more')
+    expect(within(list[0]!).getByTestId('anomaly-warning-object-link').getAttribute('data-peek')).toBe('pod:shop/checkout-5c9')
+    expect(within(list[0]!).getByTestId('anomaly-warning-more').getAttribute('href')).toBe('#/observability/anomalies/ew-7')
+    expect(within(list[1]!).queryByTestId('anomaly-warning-more')).toBeNull()
     expect(list[0]!.textContent).toContain('Waiting for the outcome')
     expect(list[1]!.textContent).toContain('Ended: hold time passed')
     expect(screen.getByTestId('anomaly-warnings-words').textContent).toContain('from 30 minutes before it began until now')

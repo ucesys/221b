@@ -27,6 +27,8 @@ import { AdminPageView } from './components/AdminPage'
 import { TipLayer } from './components/TipLayer'
 import { LoadingMessage } from './components/Loading'
 import { Toast } from './components/Toast'
+import { objectOver, peekClickHash } from './lib/peek'
+import { onShowToast, type ToastMessage } from './lib/toast'
 import { TopBar, type Theme } from './components/TopBar'
 import { StarPrompt } from './components/StarPrompt'
 import { alertBannersShown, badgeOf, badgeOfCount, bannersOf, tabTone } from './lib/alerts'
@@ -39,7 +41,7 @@ import { alertsHref, apiPath, clusterHref, clusterPageHref, currentRoute, FIRST_
 import { askSherlock, useSherlock } from './api/sherlock'
 import { askedText, sendToWatson, useWatson, WatsonError, watsonShows, type Send, type WatsonItem } from './api/watson'
 import { canPopOut, clusterTroubleshootQuestion, focusPopup, onPop, opensHere, popOut, post, reviewQuestion, usePopped, WINDOW_VIEWS, type Pane } from './lib/sherlock'
-import { openTarget, SherlockContext, SherlockPane } from './components/Sherlock'
+import { SherlockContext, SherlockPane } from './components/Sherlock'
 import { Dock, PoppedOutFab, type DockMode } from './components/Dock'
 import { autoRunReads, WatsonContext, watsonOff, WatsonPane } from './components/Watson'
 import { askContext, useUIControl } from './lib/uiWindow'
@@ -179,8 +181,10 @@ function Shell() {
   const { clusters, loaded: clustersLoaded } = useClusters()
   const [theme, setTheme] = useState<Theme>(initialTheme)
   const [editing, setEditing] = useState<Editing>(undefined)
-  const [toast, setToast] = useState('')
+  const [toast, setToast] = useState<string | ToastMessage>('')
   const clearToast = useCallback(() => setToast(''), [])
+  // A toast with a link, from deep in a page (MX-57).
+  useEffect(() => onShowToast(setToast), [])
   const closeEditor = useCallback(() => setEditing(undefined), [])
 
   const changeTheme = (t: Theme) => {
@@ -338,7 +342,9 @@ function Shell() {
         if (m.type !== 'open') return
         const here = currentRoute()
         if (!opensHere(m, WINDOW_ID, here.cluster)) return
-        const hash = m.cluster === here.cluster && here.view === 'tabs' ? openTarget(m.target) : 'peek' in m.target ? clusterHref(m.cluster, FIRST_TAB, [], { peek: m.target.peek }) : m.target.href
+        // Over the page, as a link in the page opens it (MX-58), on a page that spans clusters in the object's.
+        const over = here.view !== 'cluster' && (m.cluster === here.cluster || here.view === 'observability' || here.view === 'aiops')
+        const hash = 'peek' in m.target ? (over ? peekClickHash(m.target.peek, m.cluster) : clusterHref(m.cluster, FIRST_TAB, [], { peek: m.target.peek })) : m.target.href
         if (hash) navigate(hash)
         window.focus()
       }),
@@ -421,10 +427,14 @@ function Shell() {
   // and close the answer's stream. It follows once the answer is done, and
   // a move after Sherlock's own navigation is Sherlock's (web-lib#10).
   const answering = useAnswering()
+  // Nor while an object is open over the page: its link moved the address
+  // to the object's cluster, where it is read (MX-58). Closed, the dock
+  // goes back to the item's.
+  const peekedObject = objectOver(route.params)
   useEffect(() => {
-    if (answering || !itemCluster || itemCluster === route.cluster || !clusters.some((c) => c.id === itemCluster)) return
+    if (answering || peekedObject || !itemCluster || itemCluster === route.cluster || !clusters.some((c) => c.id === itemCluster)) return
     followUp(() => navigate(withParams({ ...currentRoute(), cluster: itemCluster }, {}), true))
-  }, [answering, itemCluster, route.cluster, clusters])
+  }, [answering, peekedObject, itemCluster, route.cluster, clusters])
   // Open in Watson: Watson's pane on that cluster, the command in its box.
   const [watsonFill, setWatsonFill] = useState<WatsonFill | null>(null)
   useEffect(
@@ -726,7 +736,8 @@ function Shell() {
               />
             )}
             {popped && <PoppedOutFab onFocus={() => focusPopup()} onDock={() => post({ type: 'close' })} />}
-            {view === 'tabs' && <PeekPane route={route} cluster={live.cluster} now={now} onToast={setToast} />}
+            {/* Over every page since MX-57 and MX-58: a case or an object opens over the page you are on. */}
+            {view !== 'cluster' && <PeekPane route={route} cluster={live.cluster} now={now} onToast={setToast} />}
             {popped && <ViewAnnouncer />}
             {editing === null && <ClusterEditor key="+" orig={null} now={now} onClose={closeEditor} onSaved={onSaved} onRemoved={onRemoved} />}
             {editing && editOrig && <ClusterEditor key={editing} orig={editOrig} now={now} onClose={closeEditor} onSaved={onSaved} onRemoved={onRemoved} />}

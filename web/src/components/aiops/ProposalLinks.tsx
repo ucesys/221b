@@ -3,6 +3,7 @@
 // resolves, and the objects its actions act on.
 import { caseOf, proposalId, targetResource, type Proposal } from '../../api/cards'
 import { caseHref } from '../../api/casework'
+import { caseLink } from '../../lib/peek'
 import { aiopsHref } from '../../lib/router'
 import { knownHref } from './FindingParts'
 
@@ -61,14 +62,15 @@ export function Resolves({ ids, testId = 'resolves', by, label = true, titles }:
     <span data-testid={testId} style={{ display: 'inline-flex', gap: 4, flexWrap: 'wrap', alignItems: 'baseline' }}>
       {label && <span>Resolves </span>}
       {ids.map((id, i) => {
-        const href = resolvedHref(id)
+        // A case opens over the page, in the Inbox its own drawer (MX-57).
+        const link = /^C-\d+$/i.test(id) ? caseLink(id) : resolvedHref(id) ? { href: resolvedHref(id)! } : null
         const who = by?.[id]
         const tip = who ? (who === 'agent' ? 'Named by the agent that proposed it' : `Linked by ${who}`) : undefined
         const title = titleOf(id, titles)
         return (
           <span key={id}>
-            {href ? (
-              <a className="rk-link rk-mono" href={href} title={tip} data-testid={`${testId}-link`}>
+            {link ? (
+              <a className="rk-link rk-mono" {...link} title={tip} data-testid={`${testId}-link`}>
                 {id.toUpperCase()}
               </a>
             ) : (

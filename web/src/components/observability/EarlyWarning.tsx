@@ -5,9 +5,9 @@
 // check first, the objects of the warning, and Acknowledge, which ends it
 // for everyone. Lestrade raised it with no AI; the case and its diagnosis
 // are AIOps'. *Open on the Timeline* shows its object's hours around it
-// (Phase 14 M3).
+// (Phase 14 M3). Its case and its objects open over the page (MX-57,
+// MX-58), in the warning's cluster.
 import { useCallback, useEffect, useState } from 'react'
-import { caseHref } from '../../api/casework'
 import { useDetails } from '../../api/details'
 import {
   ackEarlyWarning,
@@ -27,9 +27,10 @@ import {
   type EarlyWarningDetail,
 } from '../../lib/anomalies'
 import { fmtClock, fmtTs } from '../../lib/format'
-import { peekParam } from '../../lib/peek'
-import { apiPath, clusterHref, observabilityHref } from '../../lib/router'
+import { caseLink, clusterObjectLink } from '../../lib/peek'
+import { apiPath, observabilityHref } from '../../lib/router'
 import { Drawer } from '../Drawer'
+import { ObjectName } from '../ObjectName'
 import { beforeReach, MetricChart, type MetricUnit } from '../MetricChart'
 import { WaitingWords, type MetricChartAnswer, type MetricsView } from '../MetricsTab'
 
@@ -135,11 +136,7 @@ export function EarlyWarning({ id, now, clusterName, onClose, onToast }: Props) 
   const left = w.state === 'waiting' ? minutesLeft(w.holdsUntil, now) : 0
   const pod = w.objects.find((o) => o.kind === 'Pod' && o.namespace)
   const node = w.objects.find((o) => o.kind === 'Node')
-  const objectHref = pod
-    ? clusterHref(w.cluster, 'pods', [], { peek: peekParam({ kind: 'pod', namespace: pod.namespace!, name: pod.name }) })
-    : node
-      ? clusterHref(w.cluster, 'nodes', [], { peek: peekParam({ kind: 'node', name: node.name }) })
-      : undefined
+  const objectAttrs = pod ? clusterObjectLink(w.cluster, { kind: 'pod', namespace: pod.namespace!, name: pod.name }) : node ? clusterObjectLink(w.cluster, { kind: 'node', name: node.name }) : undefined
   const told = w.told.length ? w.told.map((t) => `${t.name || t.channel} ${t.error ? `not told: ${t.error}` : `at ${fmtClock(t.at, { seconds: true })}`}`).join('; ') : toldText(w)
   const footer = (
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, width: '100%' }}>
@@ -149,15 +146,15 @@ export function EarlyWarning({ id, now, clusterName, onClose, onToast }: Props) 
         </button>
       )}
       {w.case && (
-        <a className="rk-btn" href={caseHref(w.case.number)} data-testid="early-warning-case">
+        <a className="rk-btn" {...caseLink(w.case.number)} data-testid="early-warning-case">
           Open case {w.case.id}
         </a>
       )}
       <a className="rk-btn" href={warningTimelineHref(w, now)} data-testid="early-warning-timeline">
         Open on the Timeline
       </a>
-      {objectHref && (
-        <a className="rk-btn" href={objectHref} data-testid="early-warning-object">
+      {objectAttrs && (
+        <a className="rk-btn" {...objectAttrs} data-testid="early-warning-object">
           {pod ? 'Open pod' : 'Open node'}
         </a>
       )}
@@ -248,7 +245,7 @@ export function EarlyWarning({ id, now, clusterName, onClose, onToast }: Props) 
               <dt style={dt}>Case</dt>
               <dd>
                 {w.case ? (
-                  <a className="rk-link" href={caseHref(w.case.number)}>
+                  <a className="rk-link" {...caseLink(w.case.number)}>
                     {w.case.id}
                   </a>
                 ) : w.type === 'recorded-during-change' ? (
@@ -295,13 +292,11 @@ export function EarlyWarning({ id, now, clusterName, onClose, onToast }: Props) 
               <tbody>
                 {w.objects.map((o) => (
                   <tr key={`${o.kind}/${o.namespace ?? ''}/${o.name}`} style={{ borderTop: '1px solid var(--line)' }} data-testid="early-warning-object-row">
-                    <td className="rk-mono" style={{ padding: '8px 10px', overflowWrap: 'anywhere' }}>
-                      {o.namespace ? `${o.namespace} / ${o.name}` : o.name}
+                    <td style={{ padding: '8px 10px', overflowWrap: 'anywhere' }}>
+                      <ObjectName cluster={w.cluster} kind={o.kind} namespace={o.namespace} name={o.name} testId="early-warning-object-name" />
                     </td>
                     <td style={{ padding: '8px 10px' }}>{o.kind}</td>
-                    <td className="rk-mono" style={{ padding: '8px 10px' }}>
-                      {o.node ?? '—'}
-                    </td>
+                    <td style={{ padding: '8px 10px' }}>{o.node && o.kind !== 'Node' ? <ObjectName cluster={w.cluster} kind="Node" name={o.node} testId="early-warning-object-node" /> : <span className="rk-mono">{o.node ?? '—'}</span>}</td>
                     <td className="rk-num" style={{ padding: '8px 10px' }}>
                       {o.value}
                     </td>

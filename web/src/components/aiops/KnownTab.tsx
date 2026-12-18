@@ -11,7 +11,7 @@
 import { useEffect, useState } from 'react'
 import { acceptKnown, addKnownUpdate, createKnown, fetchKnownIssue, fetchReport, fetchServices, followKnownIssue, saveKnown, triageReport, type KnownInput, type KnownStatus, type OpKnown } from '../../api/issues'
 import { Loading } from '../Loading'
-import { caseHref } from '../../api/casework'
+import { caseLink } from '../../lib/peek'
 import { useIssueMe, useShared, type CasesAccess } from '../../lib/cases'
 import { fmtTs } from '../../lib/format'
 import { aiopsHref, navigate, withParams, type Route } from '../../lib/router'
@@ -541,7 +541,7 @@ export function KnownDrawer({ id, from, operator, onClose, onSaved, onToast }: D
               {(cases) => (
                 <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }} data-testid="known-linked">
                   {cases.map((id) => (
-                    <a key={id} className="rk-link rk-mono" href={caseHref(id)}>
+                    <a key={id} className="rk-link rk-mono" {...caseLink(id)}>
                       {id}
                     </a>
                   ))}

@@ -12,7 +12,7 @@
 import AxeBuilder from '@axe-core/playwright'
 import type { APIRequestContext, Page } from '@playwright/test'
 import { E2E_DEV, signInAs } from './accounts'
-import { cluster, inKind } from './cluster'
+import { cluster, inKind, podRows, snapshot } from './cluster'
 import { expect, test } from './test'
 
 const SAME = { 'Sec-Fetch-Site': 'same-origin' }
@@ -554,7 +554,7 @@ test('an anomaly’s drawer charts its series with the usual range, and lists th
   }
   await page.locator('[data-testid="anomaly-row"][data-id="e2e-chart"]').click()
   await expect(drawer.getByTestId('anomaly-warning')).toHaveCount(1)
-  await expect(drawer.getByTestId('anomaly-warning').getByRole('link')).toHaveAttribute('href', '#/observability/anomalies/e2e-beside')
+  await expect(drawer.getByTestId('anomaly-warning').getByTestId('anomaly-warning-link')).toHaveAttribute('href', '#/observability/anomalies/e2e-beside')
   // The store away: the drawer opens with everything else, and says so.
   await page.keyboard.press('Escape')
   answer = { ...chart, state: 'unreachable', message: 'The metrics store did not answer.', points: [] }
@@ -775,4 +775,106 @@ test('an anomaly’s drawer shows Wiggins’ Pilot triage, and a person opens a 
   await page.getByTestId('anomaly-drawer').getByTestId('anomaly-restore').click()
   await expect(page.getByTestId('anomaly-drawer').getByTestId('anomaly-dismissed')).toHaveCount(0)
   expect(posted.map((p) => p.action)).toEqual(['case', 'diagnose', 'dismiss', 'restore'])
+})
+
+// MX-57 and MX-58 (the owner, December 18, 2026: "When opening case from
+// Anomalies page, stay on that page" and "Anomaly's object must be a link
+// in the drawer"): the anomaly is the API's contract, answered here around
+// a real case and a real pod; the case opened, the pod and a pod that is
+// gone each open over the page, and closed, the page is as it was.
+test('a case opened from an anomaly’s drawer, and its objects, open over Anomalies, which stays as it was (MX-57, MX-58)', async ({ page }) => {
+  await page.goto('/#/nodes')
+  await expect(page.getByTestId('cluster-state')).toHaveText('Connected')
+  const pod = podRows(await snapshot(page.request, ['pods'])).find((p) => p.status === 'Running')!
+  const [ns, name] = pod.key.split('/') as [string, string]
+  const made = await page.request.post('/api/v1/aiops/cases', { headers: SAME, data: { title: `e2e: a case over Anomalies ${Date.now()}`, priority: 3 } })
+  expect(made.status(), await made.text()).toBe(201)
+  const c = (await made.json()) as { id: string; number: number }
+  const firstAt = new Date().toISOString()
+  let row: Record<string, unknown> = {
+    ...CONFIRMED,
+    anomalyId: 'e2e-over',
+    number: 457,
+    risk: { level: 'medium', reason: 'Above its usual range.' },
+    objects: [
+      { kind: 'Pod', namespace: ns, name, value: 200, firstAt },
+      { kind: 'Pod', namespace: ns, name: 'e2e-gone-0', value: 190, firstAt },
+    ],
+  }
+  const detail = () => ({ ...row, mayAck: true, mayAct: true, triages: [] })
+  await page.route(/\/api\/v1\/observability\/anomalies(\?|$)/, (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ at: new Date().toISOString(), clusters: [{ id: 'local', name: 'local' }], anomalies: [row] }) }),
+  )
+  await page.route(/\/api\/v1\/observability\/anomalies\/e2e-over(\/case)?$/, async (route) => {
+    if (route.request().method() === 'POST') row = { ...row, case: { id: c.id, number: c.number } }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(detail()) })
+  })
+  await page.route(/\/api\/v1\/observability\/anomalies\/e2e-over\/chart$/, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        state: 'off',
+        message: 'This cluster has no metrics source.',
+        metric: CONFIRMED.metric,
+        line: 'the median across its pods',
+        quantity: 'level',
+        window: { from: firstAt, to: firstAt },
+        onset: firstAt,
+        points: [],
+      }),
+    }),
+  )
+  try {
+    await page.goto('/#/observability/anomalies?show=all&risk=any')
+    await page.locator('[data-testid="anomaly-row"][data-id="e2e-over"]').click()
+    const drawer = page.getByTestId('anomaly-drawer')
+    await expect(drawer.getByTestId('anomaly-drawer-body')).toHaveAttribute('data-id', 'e2e-over')
+    await expect(page).toHaveURL(/#\/observability\/anomalies\/anomaly\/e2e-over\?show=all&risk=any$/)
+    const here = page.url()
+
+    // Its objects are links, with their kind; one opens over the page, and closed, the drawer is there.
+    const objects = drawer.getByTestId('anomaly-objects')
+    await expect(objects).toHaveText(`Pod ${ns} / ${name}, Pod ${ns} / e2e-gone-0`)
+    await objects.getByRole('link', { name: `${ns} / ${name}` }).click()
+    await expect(page).toHaveURL(`${here}&peek=pod%3A${encodeURIComponent(ns)}%2F${encodeURIComponent(name)}`)
+    await expect(page.getByTestId('pod-panel')).toContainText(name)
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('pod-panel')).toHaveCount(0)
+    await expect(page).toHaveURL(here)
+    await expect(drawer).toBeVisible()
+    // A pod that is gone still links, and its pane says so in words.
+    await objects.getByRole('link', { name: `${ns} / e2e-gone-0` }).click()
+    await expect(page.getByTestId('pod-deleted')).toContainText('It is gone from the cluster')
+    await page.keyboard.press('Escape')
+    await expect(page).toHaveURL(here)
+
+    // Open a case: the page stays, and the toast links the case.
+    await drawer.getByTestId('anomaly-case').click()
+    const toast = page.getByRole('status').filter({ hasText: `Case ${c.id} opened` })
+    await expect(toast).toBeVisible()
+    await expect(page).toHaveURL(here)
+    await toast.getByTestId('toast-link').click()
+    await expect(page).toHaveURL(`${here}&peek=case%3A${c.number}`)
+    const kase = page.getByTestId('case-drawer')
+    await expect(kase).toContainText(c.id)
+    // Closed, Anomalies is as it was: its filters, its drawer.
+    await page.keyboard.press('Escape')
+    await expect(kase).toHaveCount(0)
+    await expect(page).toHaveURL(here)
+    await expect(drawer.getByTestId('anomaly-drawer-body')).toHaveAttribute('data-id', 'e2e-over')
+    await expect(page.getByTestId('anomalies-all')).toHaveAttribute('aria-pressed', 'true')
+    // Open case C-n opens it over the page too; its address opens both on its own, as a new tab does.
+    const link = drawer.getByTestId('anomaly-open-case-link')
+    await expect(link).toHaveText(`Open case ${c.id}`)
+    await link.click()
+    await expect(kase).toContainText(c.id)
+    await page.keyboard.press('Escape')
+    const href = await link.getAttribute('href')
+    await page.goto('/' + href!)
+    await expect(kase).toContainText(c.id)
+    await expect(drawer.getByTestId('anomaly-drawer-body')).toHaveAttribute('data-id', 'e2e-over')
+  } finally {
+    await page.request.post(`/api/v1/aiops/cases/${c.id}/close`, { headers: SAME, data: { outcome: 'noAction', explanation: 'e2e: done' } })
+  }
 })

@@ -99,11 +99,15 @@ test('each injected fault appears within 30 seconds', async ({ page, request }) 
     await page.getByTestId('alert-cluster-filter').selectOption('')
     await expect(page).not.toHaveURL(/cluster=/)
 
-    // Opening the pod shows its details, in its cluster's Kubernetes area.
+    // Opening the pod shows its details over the page (MX-58): closed,
+    // the alert's drawer is still open under it.
     const pullCard = await openAlert(page, `pod:${f.pull}`)
     await pullCard.getByTestId('alert-open').click()
-    await expect(page).toHaveURL(/#\/pods\?peek=pod/)
+    await expect(page).toHaveURL(/#\/observability\/alerts\?.*open=.*&peek=pod/)
     await expect(page.getByTestId('pod-panel')).toContainText(f.pull.split('/')[1]!)
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('pod-panel')).toHaveCount(0)
+    await expect(pullCard).toBeVisible()
     await page.keyboard.press('Escape')
 
     // Every Kubernetes tab gets a banner that leads to Observability with the cluster chosen.
@@ -293,10 +297,10 @@ test('a cordoned node is a node warning until it is uncordoned', async ({ page, 
     await expect(c).toHaveAttribute('data-severity', 'warning')
     await expect(c.getByTestId('alert-context')).toContainText('Cordoned')
     await expect(c.locator('[data-testid="alert-event"][data-reason="Unschedulable"]')).toContainText('Node spec')
-    // Opening a node shows its details, on its cluster's Nodes tab.
+    // Opening a node shows its details over the page (MX-58).
     await c.getByTestId('alert-open').click()
     await expect(page.getByTestId('node-panel')).toContainText(node)
-    await expect(page).toHaveURL(new RegExp(`#/nodes\\?peek=node%3A${node}`))
+    await expect(page).toHaveURL(new RegExp(`#/observability/alerts\\?.*&peek=node%3A${node}`))
     await page.keyboard.press('Escape')
   } finally {
     await cluster.cordon(node, false)

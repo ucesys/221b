@@ -314,7 +314,7 @@ export function runColumns(costs: boolean, names: RunNames): ColumnDef<RunBrief>
             {ref && (
               <>
                 {' · '}
-                <a className="rk-link" href={ref.href} onClick={(e) => e.stopPropagation()}>
+                <a className="rk-link" {...ref.link} onClick={(e) => e.stopPropagation()}>
                   {ref.label}
                 </a>
               </>

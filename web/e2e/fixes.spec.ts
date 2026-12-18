@@ -73,7 +73,8 @@ test('closing a case as Fixed with Save fix on saves a fix: the case links it, L
   await expect(fd).toBeVisible()
   const seen = fd.getByTestId('fix-seen')
   await expect(seen).toContainText(c.id)
-  await expect(seen.getByRole('link', { name: c.id })).toHaveAttribute('href', `#/aiops/inbox/case/${c.number}`)
+  // Over the Library, which stays (MX-57).
+  await expect(seen.getByRole('link', { name: c.id })).toHaveAttribute('href', `#/aiops/library/fixes/${fixId}?peek=case%3A${c.number}`)
 
   // Edit its steps and save: the drawer and the API say the new steps.
   await fd.getByTestId('fix-edit').click()

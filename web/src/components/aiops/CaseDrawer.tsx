@@ -50,7 +50,6 @@ import {
   NO_VALIDATION_HINT,
   NO_VALIDATION_WHEN,
   applyOffer,
-  caseHref,
   caseNumber,
   caseShownStatus,
   caseStage,
@@ -101,6 +100,7 @@ import { exceptionHref } from '../../api/lessons'
 import { LiveContext } from '../../api/live'
 import { alertKeyOf, isActive } from '../../lib/alerts'
 import { useAIOpsItem } from '../../lib/aiopsItem'
+import { caseLink } from '../../lib/peek'
 import { fmtAge, fmtClock, fmtTs } from '../../lib/format'
 import { alertsHref, useRoute, aiHref } from '../../lib/router'
 import { openWatson } from '../../lib/watsonFill'
@@ -167,10 +167,10 @@ function today(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-/** A case named "C-12", linked to its drawer. */
+/** A case named "C-12", linked to its drawer: in the Inbox, or over the page where this drawer is open over another (MX-57). */
 export function CaseLink({ id, testId }: { id: string; testId?: string }) {
   return (
-    <a className="rk-link rk-mono" href={caseHref(id)} data-testid={testId}>
+    <a className="rk-link rk-mono" {...caseLink(id)} data-testid={testId}>
       {/^c-/i.test(id) ? id.toUpperCase() : `C-${id}`}
     </a>
   )

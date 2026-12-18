@@ -4,7 +4,7 @@ import { CallError } from '../../api/call'
 import * as api from '../../api/fixes'
 import * as knowledge from '../../api/knowledge'
 import type { CasesAccess } from '../../lib/cases'
-import { parseHash } from '../../lib/router'
+import { parseHash, setRouteForTests } from '../../lib/router'
 import { FixesView, fixPatchOf, fixesShown } from './FixesView'
 import { MycroftTab } from './MycroftTab'
 import { MYCROFT_TABLE_MIN } from './mycroftTable'
@@ -124,12 +124,15 @@ describe('AIOps › Library › Fixes (wave 6g)', () => {
   })
 
   it('opens a fix a link names in a drawer with every field and the cases it was seen in', async () => {
+    setRouteForTests('#/aiops/library/fixes/F-3')
     render(<FixesView open="F-3" />)
     const drawer = await screen.findByTestId('fix-drawer')
     for (const t of ['Pods are refused.', 'No Pod Security label.', 'Label the namespace.', '$ kubectl label namespace shop', 'Label namespaces when they are made.', 'Namespace/shop', 'Super Admin']) expect(drawer.textContent).toContain(t)
     const seen = within(drawer).getAllByTestId('fix-seen-case')
     expect(seen).toHaveLength(1)
-    expect(seen[0]!.querySelector('a')!.getAttribute('href')).toBe('#/aiops/inbox/case/13')
+    // Over the Library, which stays (MX-57).
+    expect(seen[0]!.querySelector('a')!.getAttribute('href')).toBe('#/aiops/library/fixes/F-3?peek=case%3A13')
+    setRouteForTests('#/')
     expect(
       screen
         .getAllByTestId('fix-row')

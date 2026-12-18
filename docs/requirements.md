@@ -1625,6 +1625,8 @@ It is built in four steps, each useful without the next:
   - [x] MX-54 a label's and an annotation's value set on a Secret hidden in its command's record, the key kept
   - [x] MX-55 a series with no recent point judged on nothing, and what is open on it ended as *no data*
   - [x] MX-56 an anomaly's drawer charts on past its end, to now, read again each minute, its span shaded and its end marked; a line that stopped says since when
+  - [x] MX-57 a case opens over the page you are on, not in the Inbox: its link on every page outside the Inbox, and a case opened from Alerts or an anomaly's drawer leaves you there, with a toast that opens it
+  - [x] MX-58 an object is a link that opens it over the page, in its own cluster: in an anomaly's drawer with its kind, on Anomalies, early warnings, Alerts, the Timeline and AIOps; one that is gone still opens and says so
 - [ ] **M4. Learn**: signatures suggested from closed cases, similar cases, the Capacity review
 
 This phase changes one line of the Scope above, changed with M1: the console keeps a history of its alerts (and, from M3, a small snapshot of a case's evidence), and still no metrics or logs; it reads metrics from each cluster's own Prometheus.

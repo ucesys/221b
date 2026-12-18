@@ -20,7 +20,6 @@
 // says how many are (MX-46).
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import type { Me } from '../../api/types'
-import { caseHref } from '../../api/casework'
 import {
   ANOMALIES_EVERY_MS,
   anomalyLabel,
@@ -52,12 +51,14 @@ import {
   type FindingKind,
 } from '../../lib/anomalies'
 import { fmtClock, fmtTs } from '../../lib/format'
+import { caseLink } from '../../lib/peek'
 import { currentRoute, navigate, observabilityHref, timelineHref, withParams, type Route } from '../../lib/router'
 import type { ColumnDef, Term } from '../../lib/table'
 import { useTable } from '../../lib/useTable'
 import { momentText } from '../../lib/asOf'
 import { ColumnsMenu } from '../ColumnsMenu'
 import { DataTable } from '../DataTable'
+import { ObjectName } from '../ObjectName'
 import { ExportMenu } from '../ExportMenu'
 import { SearchIcon } from '../Icons'
 import { AsOfControl } from './AsOfControl'
@@ -291,10 +292,12 @@ export const ANOMALY_COLUMNS: ColumnDef<AnomalyItem>[] = [
     sortValue: (it) => objectText(it.a).name,
     cell: (it) => {
       const o = objectText(it.a)
+      // The one object, or the workload its objects share, opens over the page (MX-58); several of no workload are listed in its drawer.
+      const one = it.a.objects.length === 1 ? it.a.objects[0]! : it.a.workload
       return (
         <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-          <span className="rk-mono" style={TWO_LINES} title={o.name} data-testid="anomaly-object">
-            {o.name}
+          <span style={TWO_LINES} title={o.name} data-testid="anomaly-object">
+            {one ? <ObjectName cluster={it.a.cluster} kind={one.kind} namespace={one.namespace} name={one.name} label={o.name} testId="anomaly-object-name" /> : <span className="rk-mono">{o.name}</span>}
           </span>
           <span style={{ ...ONE_LINE, fontSize: 12, color: 'var(--fg3)' }} title={o.kind}>
             {o.kind}
@@ -399,7 +402,7 @@ export const ANOMALY_COLUMNS: ColumnDef<AnomalyItem>[] = [
     sortValue: (it) => it.a.case?.number ?? 0,
     cell: (it) =>
       it.a.case ? (
-        <a className="rk-link" href={caseHref(it.a.case.number)} onClick={(e) => e.stopPropagation()} data-testid="anomaly-case">
+        <a className="rk-link" {...caseLink(it.a.case.number)} onClick={(e) => e.stopPropagation()} data-testid="anomaly-case">
           {it.a.case.id}
         </a>
       ) : (

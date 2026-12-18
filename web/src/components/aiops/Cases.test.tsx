@@ -5,7 +5,7 @@ import { fetchApprovals } from '../../api/automation'
 import { fetchCases, type CaseBrief } from '../../api/casework'
 import type { Me } from '../../api/types'
 import { forgetSharedForTests, setIssueMeForTests } from '../../lib/cases'
-import { parseHash } from '../../lib/router'
+import { parseHash, setRouteForTests } from '../../lib/router'
 import { servicesForAlert } from './AlertReports'
 import { AIOpsPage } from './AIOpsPage'
 import { inputOf, KnownDrawer, KnownTab } from './KnownTab'
@@ -228,12 +228,15 @@ describe('the known-issue editor (CS-13, CS-14)', () => {
 
   it('shows how often the agents still see it, and the cases closed as it (wave 6)', async () => {
     vi.mocked(issues.fetchKnownIssue).mockResolvedValue(known('KI-3', { status: 'resolved', stillPresent: { count: 4, last: '2026-11-06T06:00:00Z' }, cases: ['C-20', 'C-21'] }))
+    setRouteForTests('#/aiops/library/known/KI-3')
     render(<KnownDrawer id="KI-3" from={0} operator onClose={() => undefined} onSaved={() => undefined} />)
     const still = await screen.findByTestId('known-still-present')
     expect(still.textContent).toContain('×4')
     expect(still.textContent).toContain('the next run of each job that saw it checks again')
     const linked = screen.getByTestId('known-linked')
-    expect([...linked.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual(['#/aiops/inbox/case/20', '#/aiops/inbox/case/21'])
+    // Over the Library, which stays (MX-57).
+    expect([...linked.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual(['#/aiops/library/known/KI-3?peek=case%3A20', '#/aiops/library/known/KI-3?peek=case%3A21'])
+    setRouteForTests('#/')
   })
 
   it('lets someone who is not an operator read it and follow it, not edit it', async () => {
