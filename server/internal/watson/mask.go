@@ -26,7 +26,10 @@ var secretFlags = map[string]bool{"--password": true, "--token": true, "--kube-t
 // apart from the flag or after an =; a list (a=b,c=d) hides each value.
 // --set-file, -f and --values name a file, whose path stays; the release,
 // the chart and the other words are not parameters, and stay. The value
-// of --password, --token and --kube-token is hidden whole.
+// of --password, --token and --kube-token is hidden whole. kubectl label
+// and annotate on a Secret hide the value of every label and annotation
+// they set, and of their selector, the key kept: one can hold what the
+// Secret holds (MX-54), as the Timeline says them (MX-49).
 // A line with nothing to hide is returned as it is; one that cannot be
 // read as words (a quote not closed) is cut before its first such flag.
 func MaskLine(line string) string {
@@ -47,10 +50,22 @@ func MaskLine(line string) string {
 	// kubectl patch's patch can hold anything it sets, a Secret's data
 	// included: hidden, unless it is the claim size Watson patches.
 	patchLine := words[0] == "kubectl" && slices.Contains(words, "patch")
+	onSecret := setsOnSecret(line, words)
 	for i := 0; i < len(words); i++ {
 		w := words[i]
+		if onSecret && i > 0 && !strings.HasPrefix(w, "-") && strings.Contains(w, "=") {
+			// A label or an annotation the command sets.
+			if m := maskOne(w); m != w {
+				words[i], plain[i], changed = quoteHidden(m), true, true
+			}
+			continue
+		}
 		name, value, joined := strings.Cut(w, "=")
 		literal, param := paramFlags[name]
+		if onSecret && (name == "-l" || name == "--selector") {
+			// The selector names the labels' values.
+			literal, param = false, true
+		}
 		secret := secretFlags[name]
 		if patchLine && (name == "--patch" || name == "-p") {
 			v := value
@@ -97,6 +112,33 @@ func MaskLine(line string) string {
 		}
 	}
 	return strings.Join(words, " ")
+}
+
+// setsOnSecret says a line is kubectl label or annotate on a Secret: its
+// TYPE, or one of its TYPE/NAME, is a Secret. A line Watson cannot parse is
+// one when it names label or annotate and a Secret anywhere, so that what
+// it would set stays hidden.
+func setsOnSecret(line string, words []string) bool {
+	isSecret := func(t string) bool {
+		t, _, _ = strings.Cut(strings.ToLower(t), ".")
+		return t == "secret" || t == "secrets"
+	}
+	c, err := Parse(line)
+	if err != nil {
+		if words[0] != "kubectl" || !slices.Contains(words, "label") && !slices.Contains(words, "annotate") {
+			return false
+		}
+		return slices.ContainsFunc(words, func(w string) bool { return strings.Contains(strings.ToLower(w), "secret") })
+	}
+	if c.Tool != "kubectl" || len(c.Verb) == 0 || c.Verb[0] != "label" && c.Verb[0] != "annotate" || len(c.Positionals) == 0 {
+		return false
+	}
+	for _, p := range c.Positionals {
+		if t, _, ok := strings.Cut(p, "/"); ok && isSecret(t) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(strings.Split(c.Positionals[0], ","), isSecret)
 }
 
 // quoteHidden writes a value with its parameters hidden in single quotes,
