@@ -34,6 +34,8 @@ export type Peek = (
   | { kind: 'volume'; name: string }
   | { kind: 'class'; name: string }
   | { kind: 'case'; number: number }
+  | { kind: 'anomaly'; id: string }
+  | { kind: 'warning'; id: string }
 ) & { tab?: PeekTab }
 
 /** The tab a peek parameter ends with: "pod:web/api-0@metrics". A name has no @. */
@@ -60,6 +62,9 @@ function target(p: Peek): string {
       return `policy:${p.key}`
     case 'case':
       return `case:${p.number}`
+    case 'anomaly':
+    case 'warning':
+      return `${p.kind}:${p.id}`
   }
 }
 
@@ -93,6 +98,9 @@ export function parsePeek(s: string | null | undefined): Peek | null {
       return { kind, key: rest }
     case 'case':
       return /^[1-9]\d{0,8}$/.test(rest) ? { kind, number: Number(rest) } : null
+    case 'anomaly':
+    case 'warning':
+      return /^[A-Za-z0-9-]{1,64}$/.test(rest) ? { kind, id: rest } : null
   }
   return null
 }
@@ -165,7 +173,7 @@ export interface PeekAttrs {
 
 /** The pages whose content is not the address's cluster's: they span clusters, and the dock alone is on that cluster. */
 function spansClusters(view: string): boolean {
-  return view === 'observability' || view === 'aiops'
+  return view === 'observability' || view === 'aiops' || view === 'home'
 }
 
 /**
@@ -259,10 +267,21 @@ export function clusterObjectLink(cluster: string, p: Peek): PeekAttrs {
   return { href: clusterHref(cluster, tabOf(p), [], { peek: param }) }
 }
 
+/**
+ * The attributes of a link to an anomaly, a trend or an early warning: its
+ * drawer over the page you are on (MX-59, as MX-57 for a case). On
+ * Observability › Anomalies, which lists them, it opens there.
+ */
+export function anomalyLink(type: string, id: string, onPage: string): PeekAttrs {
+  const here = currentRoute()
+  if (!/^[A-Za-z0-9-]{1,64}$/.test(id) || (here.view === 'observability' && here.path[0] === 'anomalies')) return { href: onPage }
+  return peekLink(type === 'early-warning' ? { kind: 'warning', id } : { kind: 'anomaly', id })
+}
+
 /** Whether an object, not a case, is open over the page: its link may have moved the address to the object's cluster (MX-58). */
 export function objectOver(params: URLSearchParams): boolean {
   const p = parsePeek(params.get('peek'))
-  return !!p && p.kind !== 'case'
+  return !!p && p.kind !== 'case' && p.kind !== 'anomaly' && p.kind !== 'warning'
 }
 
 /**

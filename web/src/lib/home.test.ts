@@ -101,13 +101,14 @@ describe('the dashboard (MX-59)', () => {
     expect(stripReason(cluster({ nodes: { total: 3, ready: 2, controlPlane: 1, cordoned: 0, errors: 0, warnings: 0 } }))).toBe('1 node is not ready.')
   })
 
-  it('opens an object in its pane over the page on this cluster, and on its tab elsewhere or where there is no pane', () => {
+  it('opens an object in its pane over the page, in its own cluster, and on its tab where there is no pane', () => {
     expect(peekOfObject({ kind: 'Node', name: 'n1' })).toEqual({ kind: 'node', name: 'n1' })
     expect(peekOfObject({ kind: 'PersistentVolumeClaim', namespace: 'web', name: 'data' })).toEqual({ kind: 'claim', namespace: 'web', name: 'data' })
     expect(peekOfObject({ kind: 'StatefulSet', namespace: 'web', name: 'db' })).toEqual({ kind: 'object', type: 'StatefulSet', namespace: 'web', name: 'db' })
     expect(peekOfObject({ kind: 'HelmRelease', namespace: 'web', name: 'shop' })).toBeNull()
     expect(itemObjectLink('local', { kind: 'Pod', namespace: 'web', name: 'shop' })).toEqual({ href: '#/?peek=pod%3Aweb%2Fshop', 'data-peek': 'pod:web/shop' })
-    expect(itemObjectLink('dev', { kind: 'Node', name: 'n1' })).toEqual({ href: '#/c/dev/nodes?open=n1' })
+    // Another cluster's object opens over Home too, the address carrying its cluster (#/c/<id>/home).
+    expect(itemObjectLink('dev', { kind: 'Node', name: 'n1' })).toEqual({ href: '#/c/dev/home?peek=node%3An1', 'data-peek': 'node:n1', 'data-peek-cluster': 'dev' })
     expect(itemObjectLink('local', { kind: 'HelmRelease', namespace: 'web', name: 'shop' })).toEqual({ href: '#/helm/web/shop' })
   })
 

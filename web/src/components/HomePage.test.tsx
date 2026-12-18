@@ -148,13 +148,14 @@ describe('the home page (MX-59)', () => {
     const [node, pod] = within(section('alerts')!).getAllByTestId('home-item-object')
     expect(node!.getAttribute('data-peek')).toBe('node:n2')
     expect(node!.getAttribute('href')).toBe('#/?peek=node%3An2')
-    // Another cluster's object opens on its own tabs: the peek reads the cluster open.
-    expect(pod!.getAttribute('data-peek')).toBeNull()
-    expect(pod!.getAttribute('href')).toBe('#/c/dev/namespaces/web?open=Pod%2Fshop-1')
+    // Another cluster's object opens over Home too, in its own cluster.
+    expect(pod!.getAttribute('data-peek')).toBe('pod:web/shop-1')
+    expect(pod!.getAttribute('data-peek-cluster')).toBe('dev')
+    expect(pod!.getAttribute('href')).toBe('#/c/dev/home?peek=pod%3Aweb%2Fshop-1')
     expect(within(section('anomalies')!).getByTestId('home-item-object').getAttribute('data-peek')).toBe('object:Deployment/web/shop')
-    expect(within(section('anomalies')!).getByTestId('home-item-open').getAttribute('href')).toBe('#/observability/anomalies/anomaly/h9')
-    expect(within(section('cases')!).getByTestId('home-item-open').getAttribute('href')).toBe('#/aiops/inbox/case/7')
-    expect(within(section('changes')!).getByTestId('home-item-open').getAttribute('href')).toBe('#/aiops/inbox/case/7')
+    expect(within(section('anomalies')!).getByTestId('home-item-open').getAttribute('data-peek')).toBe('anomaly:h9')
+    expect(within(section('cases')!).getByTestId('home-item-open').getAttribute('data-peek')).toBe('case:7')
+    expect(within(section('changes')!).getByTestId('home-item-open').getAttribute('data-peek')).toBe('case:7')
   })
 
   it('says in one line what is empty, and what is not set up, rather than an error', async () => {

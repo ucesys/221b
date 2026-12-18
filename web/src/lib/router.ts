@@ -154,8 +154,10 @@ export function parseHash(hash: string): Route {
     segs = segs.slice(2)
   }
   const first = segs[0] ?? ''
-  // Nothing at all, or #/home: the home page.
-  if (cluster === LOCAL && !h.startsWith('c/') && (first === '' || first === 'home'))
+  // Nothing at all, or #/home: the home page. #/c/<id>/home is Home too, its
+  // cluster the one an object open over it is read in (MX-59); #/c/<id>
+  // alone is that cluster's first tab.
+  if (first === 'home' || (cluster === LOCAL && !h.startsWith('c/') && first === ''))
     return {
       cluster,
       view: 'home',
@@ -717,7 +719,7 @@ export function withParams(route: Route, changes: Record<string, string | string
   const merged: Record<string, string | string[] | undefined> = {}
   for (const [k, v] of route.params.entries()) merged[k] = v
   Object.assign(merged, changes)
-  if (route.view === 'home') return HOME + query(merged)
+  if (route.view === 'home') return (route.cluster === LOCAL ? HOME : prefix(route.cluster) + 'home') + query(merged)
   if (route.view === 'admin' || route.view === 'aiops' || route.view === 'observability') return prefix(route.cluster) + [route.view, ...route.path.map(encodeURIComponent)].join('/') + query(merged)
   return clusterHref(route.cluster, route.tab, route.path, merged)
 }

@@ -164,7 +164,7 @@ The screens are under [Design](#design).
 
 ### Home
 
-*Changed after M3 (the owner, December 18, 2026; MX-59):* the home page, `#/` and `#/home`, is a dashboard of what needs attention across the clusters. It was a card per cluster with its health and bars, which answered which cluster needs attention but not what in it. It now reads, in one answer (`GET /api/v1/home?attention=1`, every 15 seconds), the sections the person's role lets them see, each counted on the server and read from its own domain as its page reads it, with the same rights:
+*Changed after M3 (the owner, December 18, 2026; MX-59):* the home page, `#/` and `#/home`, is a dashboard of what needs attention across the clusters. It was a card per cluster with its health and bars, which answered which cluster needs attention but not what in it. It now reads, in one answer (`GET /api/v1/home?attention=1`, every 15 seconds), the sections the person's role lets them see, each counted on the server and read from its own domain as its page reads it, with the same rights: Each item opens over Home: an object in its own cluster, which Home's address then carries (`#/c/<id>/home`), a case in its drawer, and an anomaly, a trend or an early warning in its drawer (`?peek=anomaly:<id>`, `warning:<id>`), as Observability › Anomalies opens it.
 
 - **Alerts firing**: what Observability › Alerts has firing now on every cluster, Kubernetes' not acknowledged and the clusters' own Prometheus alerts, the errors first, counted by tone;
 - **Anomalies**: the anomalies and trends that need attention, by risk, counted high, medium and low; **Early warnings**: those still active;

@@ -13,6 +13,8 @@ import { ServicePanel } from './ServicePanel'
 import { StorageClassPanel } from './StorageClassPanel'
 import { StoragePanel } from './StoragePanel'
 import { CaseDrawer } from './aiops/CaseDrawer'
+import { AnomalyDrawer } from './observability/AnomalyDrawer'
+import { EarlyWarning } from './observability/EarlyWarning'
 import { reloadSharedStarting } from '../lib/cases'
 
 interface Props {
@@ -20,6 +22,8 @@ interface Props {
   cluster: ClusterInfo | null
   now: number
   onToast: (msg: string) => void
+  /** A cluster's name by its id, for an anomaly's or a warning's drawer; the id where none is given. */
+  clusterName?: (cluster: string) => string
 }
 
 /**
@@ -27,9 +31,11 @@ interface Props {
  * a single node, pod, Service, object or policy opens it here rather than
  * switching tabs. Closing it leaves the tab as it was. Since MX-57 and
  * MX-58 it is over every page, and a case opens here too, as the Inbox
- * shows it: its words for one the person may not see are the Inbox's.
+ * shows it: its words for one the person may not see are the Inbox's. An
+ * anomaly, a trend or an early warning opens its drawer here too (MX-59).
  */
-export function PeekPane({ route, cluster, now, onToast }: Props) {
+export function PeekPane({ route, cluster, now, onToast, clusterName }: Props) {
+  const named = clusterName ?? ((c: string) => c)
   const peek = parsePeek(route.params.get('peek'))
   const nodes = useView<NodeRow>(peek?.kind === 'node' ? 'nodes' : null)
   const policies = useView<PolicyRow>(peek?.kind === 'policy' ? 'policies-brief' : null)
@@ -115,6 +121,10 @@ export function PeekPane({ route, cluster, now, onToast }: Props) {
       case 'case':
         // What the case's drawer changes, the page's lists of cases say at once.
         return <CaseDrawer key={`case:${peek.number}`} id={String(peek.number)} onClose={close} onChanged={() => reloadSharedStarting('cases.')} onToast={onToast} />
+      case 'anomaly':
+        return <AnomalyDrawer key={`anomaly:${peek.id}`} id={peek.id} clusterName={named} onClose={close} onToast={onToast} />
+      case 'warning':
+        return <EarlyWarning key={`warning:${peek.id}`} id={peek.id} now={now} clusterName={named} onClose={close} onToast={onToast} />
     }
   }
 }

@@ -1,5 +1,6 @@
 import { envOf } from '../api/clusters'
 import { rowHref, type Anomaly } from '../lib/anomalies'
+import { anomalyLink, stayLink } from '../lib/peek'
 import { proposalHref } from './aiops/ProposalLinks'
 import { Loading } from './Loading'
 import { useHome, type HomeCluster, type HomeItem, type HomeSection, type HomeSpend } from '../api/home'
@@ -88,7 +89,7 @@ function Lead({ id, it }: { id: HomeSectionId; it: HomeItem }) {
     case 'warnings':
       return it.id ? (
         <span>
-          <a href={rowHref({ type: it.type as Anomaly['type'], anomalyId: it.id, earlyWarningId: it.id })} className="rk-mono" style={{ ...TARGET, color: 'var(--accent)' }} data-testid="home-item-open">
+          <a {...anomalyLink(it.type ?? '', it.id, rowHref({ type: it.type as Anomaly['type'], anomalyId: it.id, earlyWarningId: it.id }))} className="rk-mono" style={{ ...TARGET, color: 'var(--accent)' }} data-testid="home-item-open">
             {it.ref || 'Open'}
           </a>{' '}
           {text}
@@ -109,7 +110,7 @@ function Lead({ id, it }: { id: HomeSectionId; it: HomeItem }) {
       )
     case 'changes':
       return it.link ? (
-        <a href={it.link} style={{ minHeight: 24, display: 'inline-block', lineHeight: '24px', color: 'inherit' }} title="Open its record" data-testid="home-item-open">
+        <a {...stayLink(it.link)} style={{ minHeight: 24, display: 'inline-block', lineHeight: '24px', color: 'inherit' }} title="Open its record" data-testid="home-item-open">
           {text}
         </a>
       ) : (

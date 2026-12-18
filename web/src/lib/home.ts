@@ -5,11 +5,10 @@
 import type { HomeCluster, HomeObject, HomeSection, HomeSpend, HomeUse } from '../api/home'
 import type { Tone } from '../api/types'
 import { stateOf } from '../api/clusters'
-import { caseHref } from '../api/casework'
 import { usd } from '../api/sherlock'
 import { fMem, fVCPU, nWord, pct, pctTxt } from './format'
-import { peekLink, type Peek } from './peek'
-import { aiopsHref, clusterHref, currentRoute, LOCAL, observabilityHref } from './router'
+import { clusterObjectLink, type Peek, type PeekAttrs } from './peek'
+import { aiopsHref, clusterHref, LOCAL, observabilityHref } from './router'
 
 export interface Health {
   tone: Tone
@@ -184,26 +183,17 @@ function objectTabHref(cluster: string, o: HomeObject): string {
 }
 
 /**
- * The link of an item's object (MX-58, MX-59): over the page where the peek
- * reads the object's cluster, which is the console's own on Home; on its
- * tab in its own cluster otherwise, and for what has no pane. Part P makes
- * the peek name the cluster (lib/peek.ts); this is where Home's links take
- * that up.
+ * The link of an item's object (MX-58, MX-59): over Home, in the object's
+ * own cluster, which Home's address then carries (#/c/<id>/home); on its
+ * tab in its cluster for what has no pane.
  */
-export function itemObjectLink(cluster: string, o: HomeObject): { href: string; 'data-peek'?: string } {
+export function itemObjectLink(cluster: string, o: HomeObject): PeekAttrs {
   const p = peekOfObject(o)
-  if (p && cluster === currentRoute().cluster) return peekLink(p)
-  return { href: objectTabHref(cluster, o) }
+  return p ? clusterObjectLink(cluster, p) : { href: objectTabHref(cluster, o) }
 }
 
-/**
- * A case's link, over the page: a stand-in, with the same name and
- * signature, for lib/peek.ts's caseLink, which part P adds (MX-57); until
- * then the case opens in the Inbox.
- */
-export function caseLink(number: number): { href: string; 'data-peek'?: string } {
-  return { href: caseHref(number) }
-}
+/** A case's link: its drawer over the page (lib/peek.ts, MX-57). */
+export { caseLink } from './peek'
 
 /** An object in words: "Pod web/shop", "Node worker-1". */
 export function objectWords(o: HomeObject): string {

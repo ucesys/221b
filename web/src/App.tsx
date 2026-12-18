@@ -737,7 +737,7 @@ function Shell() {
             )}
             {popped && <PoppedOutFab onFocus={() => focusPopup()} onDock={() => post({ type: 'close' })} />}
             {/* Over every page since MX-57 and MX-58: a case or an object opens over the page you are on. */}
-            {view !== 'cluster' && <PeekPane route={route} cluster={live.cluster} now={now} onToast={setToast} />}
+            {view !== 'cluster' && <PeekPane route={route} cluster={live.cluster} now={now} onToast={setToast} clusterName={(c) => clusters.find((x) => x.id === c)?.name ?? c} />}
             {popped && <ViewAnnouncer />}
             {editing === null && <ClusterEditor key="+" orig={null} now={now} onClose={closeEditor} onSaved={onSaved} onRemoved={onRemoved} />}
             {editing && editOrig && <ClusterEditor key={editing} orig={editOrig} now={now} onClose={closeEditor} onSaved={onSaved} onRemoved={onRemoved} />}
