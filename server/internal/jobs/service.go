@@ -543,6 +543,23 @@ func spentToday(rec jobsRecord, id string, now time.Time) daySpend {
 	return d
 }
 
+// SpentToday is what every job spent today, and how many jobs spent
+// anything: what the home page says of them (MX-59).
+func (s *Service) SpentToday(ctx context.Context) (usd float64, jobs int, err error) {
+	rec, err := s.loadJobs(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	today := day(s.o.Now())
+	for _, d := range rec.Spend {
+		if d.Day == today && d.USD > 0 {
+			usd += d.USD
+			jobs++
+		}
+	}
+	return round(usd), jobs, nil
+}
+
 // round keeps cents' fractions out of the records.
 func round(usd float64) float64 { return math.Round(usd*10000) / 10000 }
 

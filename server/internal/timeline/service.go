@@ -184,20 +184,7 @@ func (s *Service) Build(ctx context.Context, v Viewer, req Request) (Answer, err
 	if req.Object.Kind != "" && (v.May == nil || !v.May(req.Object)) {
 		return Answer{}, ErrNotYours
 	}
-	b := &building{s: s, v: v, req: req, scrape: 30 * time.Second}
-	if s.o.Store != nil {
-		if sc, st := s.o.Store(ctx, req.Cluster); sc > 0 {
-			b.scrape, b.st = sc, st
-		} else {
-			b.st = st
-		}
-	}
-	if s.o.Cache != nil {
-		if c, ok := s.o.Cache(req.Cluster); ok && c != nil {
-			b.cache = c
-			b.res = metrics.NewResolver(c)
-		}
-	}
+	b := s.start(ctx, v, req)
 	b.complete()
 	if s.o.Reach != nil {
 		b.reach = s.o.Reach(ctx, req.Cluster)
@@ -251,6 +238,56 @@ func (s *Service) Build(ctx context.Context, v Viewer, req Request) (Answer, err
 		out.Marks = []Event{}
 	}
 	return out, nil
+}
+
+// start is a building of req as v: the cluster's scrape interval and its
+// store's labels, and its cache.
+func (s *Service) start(ctx context.Context, v Viewer, req Request) *building {
+	b := &building{s: s, v: v, req: req, scrape: 30 * time.Second}
+	if s.o.Store != nil {
+		if sc, st := s.o.Store(ctx, req.Cluster); sc > 0 {
+			b.scrape, b.st = sc, st
+		} else {
+			b.st = st
+		}
+	}
+	if s.o.Cache != nil {
+		if c, ok := s.o.Cache(req.Cluster); ok && c != nil {
+			b.cache = c
+			b.res = metrics.NewResolver(c)
+		}
+	}
+	return b
+}
+
+// Changes are the lines Show changes has on a whole cluster's timeline over
+// a window, as v may see them, newest first: the Helm revisions, what was
+// done through the console and, with a Querier, what kube-state-metrics saw
+// change. It reads nothing else and draws no chart, so that the home page
+// can ask it of every cluster each time it is read (MX-59). Cut says what
+// could not be read, as a timeline's does.
+func (s *Service) Changes(ctx context.Context, v Viewer, cluster string, from, to time.Time) ([]Event, []string, error) {
+	if !to.After(from) || to.Sub(from) > MaxWindow {
+		return nil, nil, ErrWindow
+	}
+	req := Request{Cluster: cluster, From: from.UTC(), To: to.UTC(), Show: ShowChanges}
+	req.Object.Cluster = cluster
+	b := s.start(ctx, v, req)
+	b.helm()
+	b.acted(ctx)
+	if v.Querier == nil {
+		b.cutf("%s", CutNoStore)
+	} else {
+		b.pastChanges(ctx)
+	}
+	var out []Event
+	for _, e := range b.ordered() {
+		if e.Kind == KindChange {
+			out = append(out, e)
+		}
+	}
+	slices.Reverse(out)
+	return out, b.cut, nil
 }
 
 // complete fills in the requested object from the cache: a pod's node and

@@ -844,13 +844,15 @@ const admin =
 /**
  * The pages view_admin opens (SR-12), each in the cluster the person is on
  * so the conversation stays with them: Administration's pages (CU-18:
- * Auth's, AI's, Credentials, Settings', Logs', Toolbox and Backup), as
+ * Auth's, Clusters, AI's, Credentials, Settings', Logs', Toolbox and Backup), as
  * their own links address them, and the home and connection pages. The
  * server's description names the same ids (testdata/ui_admin.json).
  */
 export const ADMIN_VIEW_PAGES: Record<string, AdminViewPage> = {
   home: { label: 'the home page', access: 'all', hash: () => '#/' },
   connection: { label: 'this cluster’s connection page', access: 'all', hash: (c) => clusterPageHref(c) },
+  // The connections, from the home page (MX-59): the console's, whatever cluster is open.
+  clusters: { label: 'Administration › Clusters', area: 'clusters', access: 'all', hash: () => adminHref('clusters') },
   roles: { label: 'Administration › Auth › Roles', area: 'auth', auth: 'roles', access: 'signed', hash: auth('roles'), item: true, table: 'admin-roles' },
   permissions: { label: 'Administration › Auth › Permissions', area: 'auth', auth: 'permissions', access: 'signed', hash: auth('permissions'), item: true, table: 'admin-permissions' },
   users: { label: 'Administration › Auth › Users', area: 'auth', auth: 'users', access: 'super', hash: auth('users'), item: true, table: 'admin-users' },

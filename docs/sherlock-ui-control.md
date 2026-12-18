@@ -100,7 +100,7 @@ These apply on top of the requirements for every phase (X-01 to X-17). Those tha
 | `view_details` | Opens or closes the details pane of an object, as a link does with `peek`. | Objects you may see (P6U-07). |
 | `view_highlight` | Scrolls a row into view and marks it for a few seconds. | One row, not saved, no focus change. |
 | `view_aiops` | Opens a page of the AIOps area: the Inbox (pending or all, with its search), a case by its id, Jobs › Runs or a run by its id (SR-09). | Those four pages, in the cluster you are on; what they show comes through their API as for your own click. |
-| `view_admin` | Opens the home page, the connection page, a page of Administration or a section of Settings, with a role's, person's, provider's or agent's drawer and the search of Roles, Permissions or Users (SR-12). | Pages the person's role opens (SR-13); it only navigates. |
+| `view_admin` | Opens the home page, the connection page, Administration › Clusters (MX-59), a page of Administration or a section of Settings, with a role's, person's, provider's or agent's drawer and the search of Roles, Permissions or Users (SR-12). | Pages the person's role opens (SR-13); it only navigates. |
 
 ## Where the work lands
 

@@ -16,7 +16,7 @@ Done when people sign in through OIDC or LDAP, or with local users the console k
 
 ### 2. Clusters
 
-Done when the console has a connected cluster. The cluster it runs in counts; add the others with **Add a cluster** on the home page, pasting a token or kubeconfig into the dialog. Every later step works on the clusters the console knows. See the README's *Set up a remote cluster*.
+Done when the console has a connected cluster. The cluster it runs in counts; add the others with **Add a cluster** on **Administration › Clusters**, pasting a token or kubeconfig into the dialog. Every later step works on the clusters the console knows. See the README's *Set up a remote cluster*.
 
 ### 3. Metrics
 

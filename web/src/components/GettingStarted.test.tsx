@@ -120,7 +120,7 @@ describe('Getting started', () => {
     expect(leftText(viewOf({ jobs: 'open' }))).toBe('1 step left')
     expect(leftText(viewOf({}))).toBe('Every step done or dismissed')
     expect(shortWhere('AIOps › Jobs, and Administration › Settings › Watson')).toBe('Jobs')
-    expect(shortWhere('Home › Clusters')).toBe('Clusters')
+    expect(shortWhere('Administration › Clusters')).toBe('Clusters')
     expect(shortWhere('Administration › Observability › Metrics sources')).toBe('Metrics sources')
   })
 })

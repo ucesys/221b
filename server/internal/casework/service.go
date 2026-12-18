@@ -267,6 +267,14 @@ func (c Caller) issue() issues.Caller {
 // key is whose a draft is.
 func (c Caller) key() string { return c.issue().ID }
 
+// Key is how the cases name the caller: a case assigned to it is theirs,
+// under Mine (the home page counts them, MX-59).
+func (c Caller) Key() string { return c.key() }
+
+// MayRead says whether the caller reads the cases: who works them, the
+// console-wide roles and those who may edit jobs.
+func (c Caller) MayRead() bool { return c.Approver || c.Read }
+
 // actor is the caller as a case's history and its last change name them
 // (CF-35).
 func (c Caller) actor() issues.Actor {

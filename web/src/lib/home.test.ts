@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { HomeCluster } from '../api/home'
-import { activeAlerts, alertTone, healthOf, nodeTone, podLine, podsReady, podTone, resourceLine, storageTone } from './home'
+import { activeAlerts, alertTone, byText, healthOf, itemObjectLink, nodeTone, peekOfObject, podLine, podsReady, podTone, resourceLine, spendText, storageTone, stripReason } from './home'
 
 const GI = 1024 * 1024 * 1024
 
@@ -90,5 +90,33 @@ describe('home', () => {
     const jobs = podLine(cluster({ pods: { ...cluster().pods, total: 330, completed: 300 } }))
     expect(jobs.text).toBe('30 of 330 (9%)')
     expect(jobs.tip).toContain('300 completed, which take no slot')
+  })
+})
+
+describe('the dashboard (MX-59)', () => {
+  it('says why on a tile in one line, and nothing for a healthy cluster', () => {
+    expect(stripReason(cluster())).toBe('')
+    expect(stripReason(cluster({ state: 'disconnected', message: 'connection refused' }))).toBe('Can’t connect: connection refused')
+    expect(stripReason(cluster({ state: 'failed' }))).toBe('Can’t start')
+    expect(stripReason(cluster({ nodes: { total: 3, ready: 2, controlPlane: 1, cordoned: 0, errors: 0, warnings: 0 } }))).toBe('1 node is not ready.')
+  })
+
+  it('opens an object in its pane over the page on this cluster, and on its tab elsewhere or where there is no pane', () => {
+    expect(peekOfObject({ kind: 'Node', name: 'n1' })).toEqual({ kind: 'node', name: 'n1' })
+    expect(peekOfObject({ kind: 'PersistentVolumeClaim', namespace: 'web', name: 'data' })).toEqual({ kind: 'claim', namespace: 'web', name: 'data' })
+    expect(peekOfObject({ kind: 'StatefulSet', namespace: 'web', name: 'db' })).toEqual({ kind: 'object', type: 'StatefulSet', namespace: 'web', name: 'db' })
+    expect(peekOfObject({ kind: 'HelmRelease', namespace: 'web', name: 'shop' })).toBeNull()
+    expect(itemObjectLink('local', { kind: 'Pod', namespace: 'web', name: 'shop' })).toEqual({ href: '#/?peek=pod%3Aweb%2Fshop', 'data-peek': 'pod:web/shop' })
+    expect(itemObjectLink('dev', { kind: 'Node', name: 'n1' })).toEqual({ href: '#/c/dev/nodes?open=n1' })
+    expect(itemObjectLink('local', { kind: 'HelmRelease', namespace: 'web', name: 'shop' })).toEqual({ href: '#/helm/web/shop' })
+  })
+
+  it('words a section’s count by tone, risk or whose, and today’s spend', () => {
+    expect(byText('alerts', { state: 'ready', count: 3, items: [], by: { err: 1, warn: 2 } })).toBe('1 error · 2 warnings')
+    expect(byText('anomalies', { state: 'ready', count: 4, items: [], by: { medium: 3, none: 1 } })).toBe('3 medium · 1 not rated')
+    expect(byText('cases', { state: 'ready', count: 4, items: [], by: { mine: 0 } })).toBe('')
+    expect(spendText({ state: 'ready', day: '2026-12-18', jobsUSD: 0 }, true)).toBe('$0.00 by jobs')
+    expect(spendText({ state: 'ready', day: '2026-12-18', aiUSD: 2, aiAsked: 1 }, true)).toBe('$2.00 on AI (1 request)')
+    expect(spendText({ state: 'ready', day: '2026-12-18', aiUSD: 2 }, false)).toBe('')
   })
 })

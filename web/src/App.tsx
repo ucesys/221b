@@ -217,7 +217,7 @@ function Shell() {
   useEffect(() => {
     document.title =
       view === 'home'
-        ? 'Clusters · 221B'
+        ? 'Home · 221B'
         : view === 'admin'
           ? 'Administration · 221B'
           : view === 'aiops'
@@ -632,9 +632,9 @@ function Shell() {
               />
             )}
             {view === 'home' ? (
-              <HomePage me={me} onAdd={() => setEditing(null)} onEdit={(id) => setEditing(id)} />
+              <HomePage me={me} now={now} />
             ) : view === 'admin' ? (
-              <AdminPageView route={route} me={me} now={now} cluster={live.cluster} onToast={setToast} settings={live.settings} refreshedAt={live.refreshedAt} />
+              <AdminPageView route={route} me={me} now={now} cluster={live.cluster} onToast={setToast} settings={live.settings} refreshedAt={live.refreshedAt} onEditCluster={setEditing} />
             ) : view === 'observability' ? (
               <ObservabilityPage route={route} me={me} now={now} onToast={setToast} />
             ) : view === 'aiops' ? (

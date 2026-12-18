@@ -110,7 +110,7 @@ export function isAutomationTab(tab: Tab | null): boolean {
 /** The connection of the cluster the console was started against. */
 export const LOCAL = 'local'
 
-/** The page: every cluster at a glance (the landing page), a cluster's tabs, its own page (its connection, P3-07), the Administration area (RB-41), or Sherlock in a window of its own (P5-08). */
+/** The page: what needs attention across the clusters (the landing page, MX-59), a cluster's tabs, its own page (its connection, P3-07), the Administration area (RB-41), or Sherlock in a window of its own (P5-08). */
 export type View = 'home' | 'tabs' | 'cluster' | 'sherlock' | 'watson' | 'assistants' | 'admin' | 'aiops' | 'observability'
 
 /** The first tab, where a cluster opens: Nodes, since Alerts moved to Observability (MX-34). */
@@ -408,10 +408,12 @@ export function clusterHref(cluster: string, tab: Tab, path: string[] = [], para
  * Credentials, Settings, Observability, Toolbox and Backup. Approvals moved to
  * AIOps › Inbox (CS-06); Logs moved to Observability › Activity, and
  * Observability, where the metrics sources are defined, took its place (MX-36, MX-37).
+ * Clusters, the connections, came from the home page when it became a
+ * dashboard (MX-59).
  */
-export type AdminPage = 'auth' | 'ai' | 'credentials' | 'settings' | 'observability' | 'toolbox' | 'backup'
+export type AdminPage = 'auth' | 'clusters' | 'ai' | 'credentials' | 'settings' | 'observability' | 'toolbox' | 'backup'
 
-export const ADMIN_PAGES: AdminPage[] = ['auth', 'ai', 'credentials', 'settings', 'observability', 'toolbox', 'backup']
+export const ADMIN_PAGES: AdminPage[] = ['auth', 'clusters', 'ai', 'credentials', 'settings', 'observability', 'toolbox', 'backup']
 
 /** Administration › Auth's pages, in order. */
 export type AuthPage = 'roles' | 'permissions' | 'users' | 'run-profiles'

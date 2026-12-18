@@ -535,7 +535,7 @@ export function TopBar({ cluster, counts, tones, labelTones, tab, stream, update
           minHeight: 52,
         }}
       >
-        <a className="rk-home" href={HOME} aria-label="Home: every cluster" title="Home: every cluster at a glance" aria-current={route.view === 'home' ? 'page' : undefined} data-testid="home-link">
+        <a className="rk-home" href={HOME} aria-label="Home: what needs attention" title="Home: what needs attention across the clusters" aria-current={route.view === 'home' ? 'page' : undefined} data-testid="home-link">
           <Logo />
         </a>
         <ClusterMenu cluster={cluster} stream={stream} route={route} me={me} onEdit={onEditCluster} />

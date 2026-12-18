@@ -1044,6 +1044,17 @@ type Overview struct {
 	ClassifierOff string `json:"classifierOff,omitempty"`
 }
 
+// Spend is what the agents spent this day and month, every agent's on every
+// provider together, as the ledger says now; false where there is no
+// engine to keep one. The home page reads it alone, not the whole overview
+// (MX-59).
+func (s *Service) Spend(ctx context.Context) (sherlock.Spend, bool) {
+	if s.engine == nil {
+		return sherlock.Spend{}, false
+	}
+	return s.engine.Ledger().Now(ctx), true
+}
+
 // View is the overview.
 func (s *Service) View(ctx context.Context) Overview {
 	snap := s.read(ctx)

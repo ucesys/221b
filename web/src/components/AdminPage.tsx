@@ -4,6 +4,7 @@ import { ME_UNREAD, useMeRead } from '../api/auth'
 import { Loading } from './Loading'
 import { ADMIN_PAGES, adminHref, AUTH_PAGES, authHref, currentRoute, HOME, navigate, withParams, type AdminPage as Page, type AuthPage, type Route } from '../lib/router'
 import { AdminObservability } from './AdminObservability'
+import { AdminClusters } from './AdminClusters'
 import { RunProfilesSection } from './automation/RunProfilesSection'
 import { PermissionsPage } from './PermissionsPage'
 import { RolesPage } from './RolesPage'
@@ -23,11 +24,13 @@ export interface AdminProps {
   onToast: (msg: string) => void
 }
 
-// The tabs (CU-18, 0.12.1): Auth, AI (the agents' pages and AIOps'; not a
+// The tabs (CU-18, 0.12.1): Auth, Clusters (MX-59), AI (the agents' pages and AIOps'; not a
 // tab named AIOps, which the main app's area is), Credentials, Settings,
 // Observability (in the place Logs had, MX-36), Toolbox and Backup.
 const PAGES: { id: Page; label: string; tip: string }[] = [
   { id: 'auth', label: 'Auth', tip: 'Roles, Permissions and, for SuperAdmins, Users and Run profiles: who may do what' },
+  // The connections, from the home page (MX-59): everyone reads them, a SuperAdmin adds and edits them.
+  { id: 'clusters', label: 'Clusters', tip: 'The clusters this console manages and how it reaches each; a SuperAdmin adds and edits them' },
   { id: 'ai', label: 'AI', tip: 'SuperAdmin only: the agents’ providers, agents, limits and knowledge, and AIOps’ SLA, issues, cases and jobs' },
   { id: 'credentials', label: 'Credentials', tip: 'SuperAdmin only: the tokens and keys the console signs in with' },
   { id: 'settings', label: 'Settings', tip: 'SuperAdmin only: getting started, general, Watson and repositories' },
@@ -105,6 +108,8 @@ export function closeAdmin(): void {
 interface Props extends AdminProps {
   settings: Settings | null
   refreshedAt: Date | null
+  /** Opens the connection editor, for Clusters: null to add one, an id to edit it. */
+  onEditCluster?: (id: string | null) => void
 }
 
 /**
@@ -170,12 +175,12 @@ function useCredentialsSoon(on: boolean, page: Page): number {
 }
 
 /**
- * The Administration area (RB-41; CU-18): Auth, AI, Credentials, Settings,
+ * The Administration area (RB-41; CU-18): Auth, Clusters, AI, Credentials, Settings,
  * Observability, Toolbox and Backup under one heading. Back or Escape returns to
  * where it was opened from. An address of before shows the page it leads
  * to, and the address bar is put right (CU-19).
  */
-export function AdminPageView({ route, me, now, cluster, onToast, settings, refreshedAt }: Props) {
+export function AdminPageView({ route, me, now, cluster, onToast, settings, refreshedAt, onEditCluster }: Props) {
   const meRead = useMeRead()
   const offered = pagesFor(me)
   const asked = route.path[0] as Page | undefined
@@ -263,6 +268,7 @@ export function AdminPageView({ route, me, now, cluster, onToast, settings, refr
         {me && refused && knowledge && <AdminKnowledge onToast={onToast} focus={route.path[2] === 'added' || route.path[2] === 'uploads'} />}
         {me && refused && !knowledge && <Refusal label={label} signedIn />}
         {me && !refused && page === 'auth' && <Auth {...props} sub={sub} offered={authOffered} />}
+        {me && !refused && page === 'clusters' && <AdminClusters me={me} now={now} onEdit={onEditCluster} />}
         {me && !refused && page === 'toolbox' && <AdminToolbox {...props} />}
         {me && !refused && page === 'observability' && <AdminObservability path={route.path} onToast={onToast} />}
         {me && !refused && (page === 'ai' || page === 'credentials' || page === 'settings') && <SettingsPanel route={route} settings={settings} refreshedAt={refreshedAt} onToast={onToast} />}

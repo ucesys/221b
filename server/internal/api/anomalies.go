@@ -445,18 +445,11 @@ func (s *Server) getAnomalies(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := s.opts.Now().UTC()
-	at := now
+	ask := anomalyAsk{At: now, Ended: yes(r, "all"), DuringChange: yes(r, "duringChange"), Unconfirmed: yes(r, "unconfirmed"), Dismissed: yes(r, "dismissed")}
 	if asOf != nil {
-		at = *asOf
+		ask.At = *asOf
 	}
-	var ids []string
-	if s.opts.Clusters == nil {
-		ids = []string{clusters.LocalID}
-	} else {
-		for _, sum := range s.opts.Clusters.List() {
-			ids = append(ids, sum.ID)
-		}
-	}
+	ids := s.clusterIDs()
 	if only := r.URL.Query()["cluster"]; len(only) > 0 {
 		ids = slices.DeleteFunc(ids, func(id string) bool { return !slices.Contains(only, id) })
 	}
@@ -470,13 +463,61 @@ func (s *Server) getAnomalies(w http.ResponseWriter, r *http.Request) {
 		writeAnswer(w, r, out)
 		return
 	}
+	read, err := s.anomalyRows(r, ids, ask)
+	if err != nil {
+		jsonError(w, http.StatusServiceUnavailable, "the early warnings cannot be read: "+err.Error())
+		return
+	}
+	out.Clusters, out.Anomalies, out.Unread = read.clusters, read.rows, read.unread
+	if types := r.URL.Query()["type"]; len(types) > 0 {
+		out.Anomalies = slices.DeleteFunc(out.Anomalies, func(a anomalyRow) bool { return !slices.Contains(types, a.Type) })
+	}
+	writeAnswer(w, r, out)
+}
+
+// clusterIDs are the console's clusters, by id.
+func (s *Server) clusterIDs() []string {
+	if s.opts.Clusters == nil {
+		return []string{clusters.LocalID}
+	}
+	var ids []string
+	for _, sum := range s.opts.Clusters.List() {
+		ids = append(ids, sum.ID)
+	}
+	return ids
+}
+
+// anomalyAsk is what the anomalies are asked for: those active at a moment,
+// and with the flags those that ended in the day before it, the firings
+// recorded during a planned change, the anomalies not confirmed yet and
+// the dismissed ones.
+type anomalyAsk struct {
+	At                                          time.Time
+	Ended, DuringChange, Unconfirmed, Dismissed bool
+}
+
+// anomaliesRead is what anomalyRows read: each cluster as the person sees
+// it, the rows newest first, and why the anomalies and trends could not be
+// read when only the early warnings could.
+type anomaliesRead struct {
+	clusters []alertsCluster
+	rows     []anomalyRow
+	unread   string
+}
+
+// anomalyRows are the rows of Observability › Anomalies of these clusters,
+// as the person sees them: Observability › Anomalies and the home page
+// (MX-59) read them alike. An error is the early warnings', which could
+// not be read.
+func (s *Server) anomalyRows(r *http.Request, ids []string, ask anomalyAsk) (anomaliesRead, error) {
+	out := anomaliesRead{clusters: []alertsCluster{}, rows: []anomalyRow{}}
+	at := ask.At
 	var list []lestrade.Warning
 	if s.opts.Anomalies != nil {
-		q := lestrade.Query{Clusters: ids, At: at, Ended: yes(r, "all"), DuringChange: yes(r, "duringChange")}
+		q := lestrade.Query{Clusters: ids, At: at, Ended: ask.Ended, DuringChange: ask.DuringChange}
 		var err error
 		if list, err = s.opts.Anomalies.Warnings(r.Context(), q); err != nil {
-			jsonError(w, http.StatusServiceUnavailable, "the early warnings cannot be read: "+err.Error())
-			return
+			return out, err
 		}
 	}
 	byCluster := map[string][]lestrade.Warning{}
@@ -484,12 +525,11 @@ func (s *Server) getAnomalies(w http.ResponseWriter, r *http.Request) {
 		byCluster[wn.Head().Cluster] = append(byCluster[wn.Head().Cluster], wn)
 	}
 	// The anomalies and trends (M3): those not confirmed only when asked.
-	unconfirmed := yes(r, "unconfirmed")
 	observed := map[string][]lestrade.Anomaly{}
 	if st := s.opts.Observations.Anomalies; st != nil {
-		found, err := st.Anomalies(r.Context(), lestrade.AnomalyQuery{Clusters: ids, At: at, Ended: yes(r, "all"), Unconfirmed: unconfirmed, Dismissed: yes(r, "dismissed")})
+		found, err := st.Anomalies(r.Context(), lestrade.AnomalyQuery{Clusters: ids, At: at, Ended: ask.Ended, Unconfirmed: ask.Unconfirmed, Dismissed: ask.Dismissed})
 		if err != nil {
-			out.Unread = "The anomalies and trends cannot be read: " + err.Error()
+			out.unread = "The anomalies and trends cannot be read: " + err.Error()
 		}
 		for _, a := range found {
 			observed[a.Cluster] = append(observed[a.Cluster], a)
@@ -514,29 +554,26 @@ func (s *Server) getAnomalies(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, id := range ids {
 		sc := s.scopeOf(r, id, append(namespacesOf(byCluster[id]), observedNamespaces(observed[id])...))
-		out.Clusters = append(out.Clusters, sc.cluster)
+		out.clusters = append(out.clusters, sc.cluster)
 		if !sc.shown {
 			continue
 		}
 		for _, wn := range byCluster[id] {
 			if row, ok := sc.anomaly(wn, at); ok {
-				out.Anomalies = append(out.Anomalies, row)
+				out.rows = append(out.rows, row)
 			}
 		}
 		for _, a := range observed[id] {
-			if row, ok := sc.observation(r.Context(), a, at); ok && (unconfirmed || row.State != lestrade.AnomalyUnconfirmed && row.State != lestrade.AnomalyVerdictPending) {
+			if row, ok := sc.observation(r.Context(), a, at); ok && (ask.Unconfirmed || row.State != lestrade.AnomalyUnconfirmed && row.State != lestrade.AnomalyVerdictPending) {
 				if t, ok := triages[a.ID]; ok && !t.Created.After(at) {
 					row.Triage = triageView(t)
 				}
-				out.Anomalies = append(out.Anomalies, row)
+				out.rows = append(out.rows, row)
 			}
 		}
 	}
-	if types := r.URL.Query()["type"]; len(types) > 0 {
-		out.Anomalies = slices.DeleteFunc(out.Anomalies, func(a anomalyRow) bool { return !slices.Contains(types, a.Type) })
-	}
-	slices.SortStableFunc(out.Anomalies, func(a, b anomalyRow) int { return b.Began.Compare(a.Began) })
-	writeAnswer(w, r, out)
+	slices.SortStableFunc(out.rows, func(a, b anomalyRow) int { return b.Began.Compare(a.Began) })
+	return out, nil
 }
 
 func writeAnswer(w http.ResponseWriter, r *http.Request, v any) {

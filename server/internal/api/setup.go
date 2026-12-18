@@ -124,7 +124,7 @@ var setupDefs = []setupDef{
 		"#/admin/auth/users", "Administration › Auth › Users", "local users are added with Add user; OIDC and LDAP are set in the chart (auth.mode)", "docs/getting-started.md#1-sign-in"},
 	{"clusters", "Clusters: connect the clusters to manage",
 		"Every later step works on the clusters the console knows, so they come before what reads them.",
-		"#/home", "Home › Clusters", "Add a cluster, then paste its token or kubeconfig in the dialog", "docs/getting-started.md#2-clusters"},
+		"#/admin/clusters", "Administration › Clusters", "Add a cluster, then paste its token or kubeconfig in the dialog", "docs/getting-started.md#2-clusters"},
 	{"metrics", "Metrics: a Prometheus for each cluster",
 		"Charts and early warnings read each cluster's Prometheus, and none of it needs AI, so a cluster's metrics source comes right after the cluster, before the AI provider.",
 		"#/admin/observability", "Administration › Observability › Metrics sources", "Install monitoring where a cluster has no Prometheus; where one was found, confirm it and Test it", "docs/getting-started.md#3-metrics"},

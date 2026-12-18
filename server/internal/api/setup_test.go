@@ -61,6 +61,10 @@ func TestGettingStarted(t *testing.T) {
 	if v.Next != "clusters" && v.Next != "metrics" {
 		t.Errorf("next: %q", v.Next)
 	}
+	// Clusters are added on Administration › Clusters, not the home page (MX-59).
+	if st := stepOf(v, "clusters"); st.Link != "#/admin/clusters" || st.Where != "Administration › Clusters" {
+		t.Errorf("clusters: %+v", st)
+	}
 	// Metrics: the connected cluster has no source, and says so.
 	if st := stepOf(v, "metrics"); st.State != StepOpen || st.Detail != "No cluster has a metrics source that passes its test yet. Here has none." ||
 		st.Link != "#/admin/observability" || st.Where != "Administration › Observability › Metrics sources" || st.Docs != "docs/getting-started.md#3-metrics" {

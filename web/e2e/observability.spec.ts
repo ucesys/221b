@@ -109,8 +109,8 @@ test('Alerts is under Observability with a cluster filter; #/alerts and #/c/<id>
   // The Kubernetes area has no Alerts tab now.
   await open(page, '#/pods')
   await expect(page.locator('[data-tab=alerts]')).toHaveCount(0)
-  // The home page still says how many, and leads there with the cluster chosen.
-  await open(page, '#/')
+  // The cluster's card (on its connection page since MX-59) still says how many, and leads there with the cluster chosen.
+  await open(page, '#/cluster')
   const card = page.locator('[data-testid=home-card][data-cluster=local]')
   await expect(card.getByTestId('home-alerts')).toHaveText(/^\d+Alerts?$/)
   await expect(card.getByTestId('home-alerts')).toHaveAttribute('href', '#/observability/alerts?cluster=local')
@@ -138,7 +138,7 @@ test('the audit log and the Toolbox sessions are under Observability › Activit
   // Administration: Observability in the place Logs had.
   await page.getByTestId('admin-link').click()
   await expect(page.getByTestId('admin-page')).toBeVisible()
-  await expect(page.locator('[data-admin-page]')).toHaveText(['Auth', 'AI', /^Credentials/, 'Settings', 'Observability', 'Toolbox', 'Backup'])
+  await expect(page.locator('[data-admin-page]')).toHaveText(['Auth', 'Clusters', 'AI', /^Credentials/, 'Settings', 'Observability', 'Toolbox', 'Backup'])
   await expect(page.locator('[data-admin-page=logs]')).toHaveCount(0)
   await page.locator('[data-admin-page=observability]').click()
   await expect(page.getByTestId('admin-observability')).toContainText('Metrics sources')

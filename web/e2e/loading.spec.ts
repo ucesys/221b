@@ -201,14 +201,14 @@ for (const width of WIDTHS) {
 
     test('a refresh in the background shows nothing, however long it takes', async ({ page }) => {
       await page.goto('/#/')
-      await expect(page.getByTestId('home-cards')).toBeVisible()
+      await expect(page.getByTestId('home-strip')).toBeVisible()
       await expectHidden(page)
       const go = await hold(page, /\/api\/v1\/home(\?|$)/)
-      // The home page is read again every 5 seconds.
-      await page.waitForRequest(/\/api\/v1\/home(\?|$)/, { timeout: 15_000 })
+      // The home page is read again every 15 seconds, with its sections (MX-59).
+      await page.waitForRequest(/\/api\/v1\/home(\?|$)/, { timeout: 25_000 })
       await page.waitForTimeout(2500)
       await expectHidden(page)
-      await expect(page.getByTestId('home-cards')).toBeVisible()
+      await expect(page.getByTestId('home-strip')).toBeVisible()
       go()
     })
 

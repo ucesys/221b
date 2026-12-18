@@ -454,7 +454,7 @@ test('Sherlock moves to a window of its own, with Watson, and back, and the main
   await expect(page.getByTestId('sherlock-question').last()).toHaveText(q)
 })
 
-test('Sherlock answers through an OpenAI-compatible gateway set on the Settings page, and a home card asks to troubleshoot the cluster, or audit it when healthy (Phase 6 review)', async ({ page }) => {
+test('Sherlock answers through an OpenAI-compatible gateway set on the Settings page, and a cluster’s card asks to troubleshoot the cluster, or audit it when healthy (Phase 6 review)', async ({ page }) => {
   await open(page)
   // The fake's address as the console reaches it: the default provider's.
   const cfg = (await page.evaluate(async () => (await fetch('/api/v1/sherlock/config')).json())) as { provider: { endpoint: string } }
@@ -498,10 +498,10 @@ test('Sherlock answers through an OpenAI-compatible gateway set on the Settings 
     expect(sent.join('\n')).toContain('"tool_call_id"')
     expect(sent.join('\n')).not.toContain(KEY)
 
-    // A home card's button opens the cluster with the question in the box:
-    // Troubleshoot while it has errors or warnings, Audit, the review, while
-    // it is healthy.
-    await page.goto('/#/')
+    // A cluster card's button (on its connection page since MX-59) opens
+    // the cluster with the question in the box: Troubleshoot while it has
+    // errors or warnings, Audit, the review, while it is healthy.
+    await page.goto('/#/cluster')
     const card = page.locator('[data-testid=home-card][data-cluster=local]')
     const healthy = (await card.getAttribute('data-health')) === 'ok'
     await expect(card.getByTestId('home-review')).toHaveText(healthy ? 'Audit' : 'Troubleshoot')

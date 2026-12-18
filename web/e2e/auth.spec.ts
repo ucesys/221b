@@ -69,10 +69,10 @@ test('a viewer uses the tabs but has no Settings; a SuperAdmin can change them (
   await expect(page.getByTestId('account-role')).toHaveText(/^(Viewer|SuperViewer|Admin|No role)$/)
   await page.keyboard.press('Escape')
   // Settings is for SuperAdmins (RB-47): Administration does not offer it, and the page refuses a link to it.
-  // Auth is the tab a viewer has, with Roles and Permissions and no Users (CU-18).
+  // Auth is the tab a viewer has, with Roles and Permissions and no Users (CU-18), and Clusters, which everyone reads (MX-59).
   await page.getByTestId('admin-link').click()
   await expect(page.getByTestId('admin-page')).toBeVisible()
-  await expect(page.locator('[data-admin-page]')).toHaveCount(1)
+  await expect(page.locator('[data-admin-page]')).toHaveText(['Auth', 'Clusters'])
   await expect(page.locator('[data-admin-page=auth]')).toHaveAttribute('aria-current', 'page')
   await expect(page.getByTestId('auth-permissions')).toBeVisible()
   await expect(page.getByTestId('auth-users')).toHaveCount(0)
