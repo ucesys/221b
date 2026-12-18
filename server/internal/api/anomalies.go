@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -48,8 +49,9 @@ import (
 //
 // Phase 14 M3 (MX-24) adds what the steady and slow lanes find: a metric
 // anomaly, confirmed or not, and a trend toward a limit, each a row of
-// type anomaly or trend with its finding (figures and a basis, never a
-// sample), filtered by access as a warning's objects are:
+// type anomaly or trend with its finding (figures and a basis) and the
+// points of its own series Lestrade kept for its Shape (MX-52), filtered by
+// access as a warning's objects are:
 //
 //   - the list takes unconfirmed=1 for the anomalies not confirmed yet,
 //     which raise nothing and are listed only behind Show unconfirmed
@@ -172,9 +174,46 @@ type anomalyRow struct {
 	// Risk is how much it matters, and why (MX-46); none for a firing
 	// recorded during a planned change, and for one that was not rated.
 	Risk *anomalyRisk `json:"risk,omitempty"`
+	// Sketch is an anomaly's or a trend's own series over its window, as
+	// Lestrade kept it at its looks, for the row's Shape (MX-52); none for
+	// an early warning, a constant's break and one of before it.
+	Sketch *anomalySketch `json:"sketch,omitempty"`
 	// After M3: an anomaly's newest triage by Wiggins, and its dismissal.
 	Triage    *anomalyTriage    `json:"triage,omitempty"`
 	Dismissed *anomalyDismissal `json:"dismissed,omitempty"`
+}
+
+// anomalySketch is the points of an anomaly's own series, as few and as
+// short as a line 72 pixels wide needs: [seconds, "value"], as Prometheus
+// writes them and the drawer's chart has them, each value to four
+// significant figures, so that a list of 500 rows stays small. Usual is the
+// usual range they are drawn against; nil for none.
+type anomalySketch struct {
+	Points [][2]any      `json:"points"`
+	Usual  *anomalyRange `json:"usual,omitempty"`
+}
+
+type anomalyRange struct {
+	Low  float64 `json:"low"`
+	High float64 `json:"high"`
+}
+
+// sketchView is an anomaly's points as of a moment: none after it, nil
+// with fewer than two left, which draw no line.
+func sketchView(a lestrade.Anomaly, at time.Time) *anomalySketch {
+	out := &anomalySketch{Points: [][2]any{}}
+	for _, pt := range a.Points {
+		if !pt.T.After(at) {
+			out.Points = append(out.Points, [2]any{pt.T.Unix(), strconv.FormatFloat(pt.V, 'g', 4, 64)})
+		}
+	}
+	if len(out.Points) < 2 {
+		return nil
+	}
+	if u := a.Usual; u != nil {
+		out.Usual = &anomalyRange{Low: u.Low, High: u.High}
+	}
+	return out
 }
 
 // anomalyRisk is a row's risk: low, medium or high, and why.
@@ -842,7 +881,7 @@ func (sc alertsScope) observation(ctx context.Context, a lestrade.Anomaly, at ti
 	confirmed := state == lestrade.AnomalyConfirmed || ended != nil && a.Confirmed
 	row := anomalyRow{Number: a.Number, Risk: riskView(a.Risk), AnomalyID: a.ID, Type: typ, Cluster: a.Cluster, Check: check, Title: check, Metric: f.Metric, Sentence: a.Sentence, Basis: f.Basis,
 		Severity: a.Severity, Objects: []anomalyObject{}, Began: a.Began, Ended: ended, State: state, NeedsAttention: state == lestrade.AnomalyConfirmed,
-		Told: []anomalyTold{}, Shape: f.Kind, Confirmed: &confirmed}
+		Told: []anomalyTold{}, Shape: f.Kind, Confirmed: &confirmed, Sketch: sketchView(a, at)}
 	if row.Sentence == "" {
 		row.Sentence = f.Detail
 	}

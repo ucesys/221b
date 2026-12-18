@@ -6,6 +6,7 @@ import (
 
 	"github.com/ucesys/221b/server/internal/casework"
 	"github.com/ucesys/221b/server/internal/firetest"
+	"github.com/ucesys/221b/server/internal/metrics"
 	// The package is imported as mstats here: watch.go declares a type
 	// named stats, the day's counts, and a file cannot import a name the
 	// package declares.
@@ -128,6 +129,12 @@ type Anomaly struct {
 	Looks       int
 	// Risk is how much it matters, as its last look rated it (MX-46).
 	Risk Risk
+	// Points are its own series over its window, at most SketchPoints, in
+	// time order, and Usual the usual range they are drawn against (nil
+	// for none), as its last look kept them (MX-52; metric_anomaly_points).
+	// None for a constant's break and for one of before them.
+	Points []metrics.Point
+	Usual  *Usual
 	// Began is the look that found it, Seen the last look that found it
 	// still, Ended when it ended (nil while it holds), and EndedReason why
 	// (AnomalyReturned, AnomalyAcknowledged or AnomalyArrived; "" while it

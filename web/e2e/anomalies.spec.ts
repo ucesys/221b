@@ -569,7 +569,7 @@ test('an anomaly’s drawer charts its series with the usual range, and lists th
 // scenario) on its slow lane, at the interval the join's wiring gives the
 // browser run. A namespace-bound person who may not list analytics does
 // not see it, nor any anomaly there, even behind the switch.
-test("leak-day's trend is listed, and not to a person who may not list its namespace (MX-24)", async ({ browser, request }) => {
+test("leak-day's trend is listed, drawing its own points, and not to a person who may not list its namespace (MX-24, MX-52)", async ({ browser, page: admin, request }) => {
   const me = (await (await request.get('/api/v1/me')).json()) as { mode: string }
   test.skip(me.mode === 'none', 'sign-in is off on this console')
   await proxySource(request)
@@ -578,13 +578,25 @@ test("leak-day's trend is listed, and not to a person who may not list its names
     const trends = async (r: APIRequestContext) => {
       const res = await r.get('/api/v1/observability/anomalies?cluster=local&unconfirmed=1&all=1')
       expect(res.status(), await res.text()).toBe(200)
-      return ((await res.json()) as { anomalies: { number?: number; risk?: { level: string; reason: string }; type: string; objects: { namespace?: string }[] }[] }).anomalies.filter((a) => a.type === 'trend' || a.type === 'anomaly')
+      return (
+        (await res.json()) as {
+          anomalies: { anomalyId?: string; number?: number; risk?: { level: string; reason: string }; type: string; objects: { namespace?: string }[]; sketch?: { points: [number, string][] } }[]
+        }
+      ).anomalies.filter((a) => a.type === 'trend' || a.type === 'anomaly')
     }
     await expect.poll(async () => (await trends(request)).filter((a) => a.type === 'trend' && a.objects.some((o) => o.namespace === 'analytics')).length, { timeout: RAISED_WITHIN, intervals: [5_000] }).toBeGreaterThan(0)
     // Numbered, and of high risk: it reaches its limit within the day (MX-46).
     const leak = (await trends(request)).find((a) => a.type === 'trend')!
     expect(leak.number).toBeGreaterThan(0)
     expect(leak.risk).toMatchObject({ level: 'high', reason: expect.stringContaining('within 24 hours') })
+    // Its Shape is its own series, the points Lestrade kept from its slow looks (MX-52).
+    const pts = leak.sketch?.points ?? []
+    expect(pts.length, 'the trend has its points').toBeGreaterThan(1)
+    expect(pts.length).toBeLessThanOrEqual(40)
+    await admin.goto('/#/observability/anomalies')
+    const shape = admin.locator(`[data-testid="anomaly-row"][data-id="${leak.anomalyId}"]`).getByTestId('anomaly-shape')
+    await expect(shape).toHaveAttribute('data-drawn', 'points')
+    await expect(shape.getByTestId('anomaly-shape-line')).toHaveCount(1)
     await cluster.onlyDev(['web'])
     const page = await signInAs(browser, E2E_DEV)
     try {

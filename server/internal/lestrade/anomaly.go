@@ -10,6 +10,7 @@ import (
 	"github.com/ucesys/221b/server/internal/cards"
 	"github.com/ucesys/221b/server/internal/db"
 	"github.com/ucesys/221b/server/internal/firetest"
+	"github.com/ucesys/221b/server/internal/metrics"
 	"github.com/ucesys/221b/server/internal/profiles"
 	"github.com/ucesys/221b/server/internal/stats"
 	"github.com/ucesys/221b/server/internal/verdicts"
@@ -48,6 +49,10 @@ type AnomalyKeeper interface {
 	DiagnosedSince(ctx context.Context, cluster, kind, check string, obj firetest.Object, since time.Time) (bool, error)
 	// SetAnomalyRisk keeps how much it matters now, and why (MX-46).
 	SetAnomalyRisk(ctx context.Context, id string, r Risk) error
+	// KeepAnomalyPoints keeps its points in place of those it had, at most
+	// MaxSketchPoints in time order, and the usual range they are drawn
+	// against (nil for none; MX-52).
+	KeepAnomalyPoints(ctx context.Context, id string, points []metrics.Point, usual *Usual) error
 	// EscalateAnomaly raises its severity, and says it anew.
 	EscalateAnomaly(ctx context.Context, id, severity, sentence string) error
 	// AddAnomalyDeliveries keeps how a trend's channels were told.
@@ -169,6 +174,11 @@ func cloneAnomaly(a Anomaly) Anomaly {
 		}
 	}
 	a.Told = slices.Clone(a.Told)
+	a.Points = slices.Clone(a.Points)
+	if a.Usual != nil {
+		u := *a.Usual
+		a.Usual = &u
+	}
 	if a.Dismissed != nil {
 		d := *a.Dismissed
 		a.Dismissed = &d
@@ -403,6 +413,20 @@ func (m *Memory) DiagnosedSince(_ context.Context, cluster, kind, check string, 
 
 func (m *Memory) SetAnomalyRisk(_ context.Context, id string, r Risk) error {
 	return m.update(id, func(a *Anomaly) { a.Risk = r })
+}
+
+func (m *Memory) KeepAnomalyPoints(_ context.Context, id string, points []metrics.Point, usual *Usual) error {
+	if len(points) > MaxSketchPoints {
+		return fmt.Errorf("%d points: an anomaly keeps at most %d", len(points), MaxSketchPoints)
+	}
+	return m.update(id, func(a *Anomaly) {
+		a.Points = slices.Clone(points)
+		a.Usual = nil
+		if usual != nil {
+			u := *usual
+			a.Usual = &u
+		}
+	})
 }
 
 func (m *Memory) EscalateAnomaly(_ context.Context, id, severity, sentence string) error {

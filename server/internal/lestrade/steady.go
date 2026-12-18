@@ -115,6 +115,9 @@ type found struct {
 	f       stats.Finding
 	profile *stats.Profile
 	subj    *subject
+	// series is the object's own series as its row draws it, from what the
+	// lane read for the tests (drawnSeries; MX-52); nil for none.
+	series []metrics.Point
 }
 
 // objKey names an object in a look's maps.
@@ -501,7 +504,11 @@ func (l *laneLook) evaluateIn(ctx context.Context, s *subject, whole bool) (out 
 			if f.Profile == "" && prof != nil {
 				f.Profile = prof.Kind
 			}
-			out = append(out, found{obj: g.obj, f: f, profile: prof, subj: s})
+			counter := s.counter
+			if prof != nil {
+				counter = prof.Counter
+			}
+			out = append(out, found{obj: g.obj, f: f, profile: prof, subj: s, series: drawnSeries(g.series, counter, prof)})
 			break
 		}
 	}

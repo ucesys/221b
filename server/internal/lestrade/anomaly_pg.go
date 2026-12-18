@@ -12,14 +12,15 @@ import (
 	"github.com/ucesys/221b/server/internal/cards"
 	"github.com/ucesys/221b/server/internal/db"
 	"github.com/ucesys/221b/server/internal/firetest"
+	"github.com/ucesys/221b/server/internal/metrics"
 	"github.com/ucesys/221b/server/internal/profiles"
 	"github.com/ucesys/221b/server/internal/stats"
 	"github.com/ucesys/221b/server/internal/verdicts"
 )
 
 // The anomalies and trends in the database: alert_history's rows of kind
-// anomaly and trend, their rows of metric_anomalies, and
-// metric_anomaly_deliveries. The verdict on a metric is read from
+// anomaly and trend, their rows of metric_anomalies,
+// metric_anomaly_deliveries, and metric_anomaly_points (MX-52). The verdict on a metric is read from
 // metric_verdicts by its key, and a channel's name from
 // notification_channels; neither is written here.
 
@@ -31,6 +32,7 @@ const anomalyColumns = `h.alert_history_id, h.cluster_id, h.alert_kind, h.object
 	a.peers_count, a.peers_showing_count, a.peers_words, a.change_kind, a.change_ref, a.change_words,
 	a.is_confirmed, a.confirmed_at, a.confirmed_by, a.looks_count, a.case_key, a.is_case_joined, a.diagnosis_started_at, a.ended_reason,
 	a.dismissed_at, a.dismissed_by, a.dismissed_by_kind, a.dismissed_reason, a.dismissed_reason_kind, a.anomaly_number, a.risk_level, a.risk_reason_text,
+	a.usual_low_value, a.usual_high_value,
 	v.metric_verdict_id, coalesce(v.metric_name, ''), coalesce(v.metric_type, ''), coalesce(v.help_text, ''), coalesce(v.state, ''),
 	coalesce(v.reason_text, ''), coalesce(v.first_cluster_id, ''), v.first_seen_at, coalesce(v.breaks_count, 0), v.asked_at, v.answered_at,
 	coalesce(v.job_run_key, ''), coalesce(v.error_text, '')`
@@ -52,6 +54,7 @@ func scanAnomaly(r pgx.CollectableRow) (Anomaly, error) {
 	var vSeen *time.Time
 	var dismissedAt *time.Time
 	var dis Dismissal
+	var usualLow, usualHigh *float64
 	err := r.Scan(&x.ID, &x.Cluster, &x.Kind, &x.Object.Kind, &x.Object.Namespace, &x.Object.Name, &x.ObjectUID, &x.Severity,
 		&x.Check, &x.Sentence, &x.Began, &x.Ended, &x.Seen, &x.ProfileID, &x.VerdictID,
 		&f.Check, &f.Kind, &f.Metric, &f.Query, &x.Object.WorkloadKind, &x.Object.WorkloadName, &x.Object.Node, &f.Profile,
@@ -60,12 +63,16 @@ func scanAnomaly(r pgx.CollectableRow) (Anomaly, error) {
 		&peers, &showing, &peersWords, &x.ChangeKind, &x.ChangeRef, &f.CoincidesWith,
 		&x.Confirmed, &x.ConfirmedAt, &x.ConfirmedBy, &x.Looks, &x.Case, &x.CaseJoined, &x.DiagnosisStarted, &x.EndedReason,
 		&dismissedAt, &dis.By, &dis.ByKind, &dis.Reason, &dis.ReasonKind, &x.Number, &x.Risk.Level, &x.Risk.Reason,
+		&usualLow, &usualHigh,
 		&vID, &v.Metric, &v.Type, &v.Help, &v.State, &v.Reason, &v.FirstCluster, &vSeen, &v.Breaks, &v.AskedAt, &v.AnsweredAt, &v.RunKey, &v.Error)
 	if err != nil {
 		return x, err
 	}
 	x.Object.Cluster = x.Cluster
 	x.Began, x.Seen = x.Began.UTC(), x.Seen.UTC()
+	if usualLow != nil && usualHigh != nil {
+		x.Usual = &Usual{Low: *usualLow, High: *usualHigh}
+	}
 	if dismissedAt != nil {
 		dis.At = dismissedAt.UTC()
 		x.Dismissed = &dis
@@ -106,7 +113,8 @@ func scanAnomaly(r pgx.CollectableRow) (Anomaly, error) {
 	return x, nil
 }
 
-// anomalies reads anomalies by a condition on h and a, with what they told.
+// anomalies reads anomalies by a condition on h and a, with what they told
+// and their points.
 func (p *PG) anomalies(ctx context.Context, q db.Querier, where string, args ...any) ([]Anomaly, error) {
 	rows, err := q.Query(ctx, `SELECT `+anomalyColumns+anomalyFrom+` WHERE h.alert_kind IN ('anomaly', 'trend') AND `+where+`
 		ORDER BY h.began_at DESC, h.alert_history_id`, args...)
@@ -137,6 +145,26 @@ func (p *PG) anomalies(ctx context.Context, q db.Querier, where string, args ...
 		}
 		t.At = t.At.UTC()
 		list[at[id]].Told = append(list[at[id]].Told, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	// Their points, in time order (metric_anomaly_points_sampled).
+	rows, err = q.Query(ctx, `SELECT alert_history_id, sampled_at, value FROM metric_anomaly_points
+		WHERE alert_history_id = ANY($1::uuid[]) ORDER BY alert_history_id, sampled_at`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var pt metrics.Point
+		if err := rows.Scan(&id, &pt.T, &pt.V); err != nil {
+			return nil, err
+		}
+		pt.T = pt.T.UTC()
+		list[at[id]].Points = append(list[at[id]].Points, pt)
 	}
 	return list, rows.Err()
 }
@@ -429,6 +457,35 @@ func (p *PG) DiagnosedSince(ctx context.Context, cluster, kind, check string, ob
 
 func (p *PG) SetAnomalyRisk(ctx context.Context, id string, r Risk) error {
 	return p.exec(ctx, `UPDATE metric_anomalies SET risk_level = $2, risk_reason_text = $3 WHERE alert_history_id = $1`, id, r.Level, cut(r.Reason, 500))
+}
+
+func (p *PG) KeepAnomalyPoints(ctx context.Context, id string, points []metrics.Point, usual *Usual) error {
+	if len(points) > MaxSketchPoints {
+		return fmt.Errorf("%d points: an anomaly keeps at most %d", len(points), MaxSketchPoints)
+	}
+	at, vs := make([]time.Time, len(points)), make([]float64, len(points))
+	for i, pt := range points {
+		at[i], vs[i] = pt.T.UTC(), finite(pt.V)
+	}
+	var low, high *float64
+	if usual != nil {
+		low, high = nullable(finite(usual.Low), true), nullable(finite(usual.High), true)
+	}
+	return p.d.Tx(ctx, func(tx pgx.Tx) error {
+		// The anomaly's row first: it takes the anomaly's turn, so that two
+		// looks at once keep one look's points whole.
+		tag, err := tx.Exec(ctx, `UPDATE metric_anomalies SET usual_low_value = $2, usual_high_value = $3 WHERE alert_history_id = $1`, id, low, high)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM metric_anomaly_points WHERE alert_history_id = $1`, id); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO metric_anomaly_points (alert_history_id, position, sampled_at, value)
+			SELECT $1, p.n - 1, p.sampled_at, p.value FROM unnest($2::timestamptz[], $3::double precision[]) WITH ORDINALITY AS p (sampled_at, value, n)`,
+			id, at, vs)
+		return err
+	})
 }
 
 func (p *PG) EscalateAnomaly(ctx context.Context, id, severity, sentence string) error {

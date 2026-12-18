@@ -403,6 +403,82 @@ describe('anomalies and trends', () => {
     )
   })
 
+  // MX-52: the Shape is the row's own series, as Lestrade kept it, not one sketch a kind.
+  const sketched: Anomaly = {
+    ...trend,
+    sketch: {
+      // 09:00 to 11:10, every 10 minutes: flat at 2.2 GB, then up to 5.4 GB.
+      points: Array.from({ length: 14 }, (_, i) => [Date.parse('2026-12-01T09:00:00Z') / 1000 + i * 600, String(i < 2 ? 2.2e9 : 2.2e9 + (i - 1) * 0.25e9)] as [number, string]),
+      usual: { low: 1.8e9, high: 2.6e9 },
+    },
+  }
+
+  it("draws a row's own points: its line, its usual range as a band, a tick at its onset, named by its kind (MX-52)", async () => {
+    vi.mocked(lib.readAnomalies).mockResolvedValue({ ...answer, anomalies: [sketched, flat] })
+    go('#/observability/anomalies?show=all')
+    render(<Page />)
+    await waitFor(() => expect(rows()).toHaveLength(2))
+    const t = rows().find((r) => r.getAttribute('data-id') === 'tr-1')!
+    const svg = within(t).getByTestId('anomaly-shape')
+    expect(svg.getAttribute('data-drawn')).toBe('points')
+    expect(svg.getAttribute('data-shape')).toBe('rising-floor')
+    // Its line: one vertex a point, the first at the left edge, the last at the right, rising.
+    const xy = within(t)
+      .getByTestId('anomaly-shape-line')
+      .getAttribute('points')!
+      .split(' ')
+      .map((p) => {
+        const [x = NaN, y = NaN] = p.split(',').map(Number)
+        return { x, y }
+      })
+    expect(xy).toHaveLength(14)
+    const none = { x: NaN, y: NaN }
+    const [first = none, second = none] = xy
+    const last = xy[13] ?? none
+    expect(first.x).toBe(1)
+    expect(last.x).toBe(71)
+    expect(first.y).toBe(second.y)
+    expect(last.y).toBeLessThan(first.y)
+    // The usual range is a band behind it, from 2.6 GB down to 1.8 GB on the line's scale.
+    const band = within(t).getByTestId('anomaly-shape-usual')
+    const top = Number(band.getAttribute('y'))
+    const bottom = top + Number(band.getAttribute('height'))
+    expect(bottom).toBe(20)
+    expect(top).toBeGreaterThan(last.y)
+    expect(top).toBeLessThan(first.y)
+    // The onset, 09:12, is a tick at its moment: 12 minutes of 130 across 70 pixels.
+    const tick = within(t).getByTestId('anomaly-shape-onset')
+    expect(Number(tick.getAttribute('x1'))).toBeCloseTo(1 + (12 / 130) * 70, 0)
+    // The kind is its name, and in its tip.
+    expect(within(t).getByRole('img', { name: 'rising floor' })).toBe(svg)
+    expect(within(t).getByTestId('anomaly-shape-tip').getAttribute('title')).toMatch(/^Rising floor: its own values from .+ to .+; the band is its usual range; the tick its onset$/)
+  })
+
+  it("keeps its kind's sketch without points, and an early warning its step; the column still sorts by kind (MX-52)", async () => {
+    const noRange: Anomaly = { ...sketched, anomalyId: 'tr-2', sketch: { points: sketched.sketch!.points } }
+    const one: Anomaly = { ...sketched, anomalyId: 'tr-3', sketch: { points: sketched.sketch!.points.slice(0, 1) } }
+    vi.mocked(lib.readAnomalies).mockResolvedValue({ ...answer, anomalies: [warning, flat, noRange, one] })
+    go('#/observability/anomalies?show=all')
+    render(<Page />)
+    await waitFor(() => expect(rows()).toHaveLength(4))
+    const byId = (id: string) => rows().find((r) => r.getAttribute('data-id') === id)!
+    const f = within(byId('an-1')).getByTestId('anomaly-shape')
+    expect(f.getAttribute('data-drawn')).toBe('kind')
+    expect(f.getAttribute('data-shape')).toBe('flat-top')
+    expect(within(byId('an-1')).getByRole('img', { name: 'flat top' })).toBe(f)
+    expect(within(byId('an-1')).getByTestId('anomaly-shape-tip').getAttribute('title')).toBe('Flat top, sketched: its drawer charts its values')
+    expect(within(byId('an-1')).queryByTestId('anomaly-shape-line')).toBeNull()
+    const w = within(byId('ew-1')).getByTestId('anomaly-shape')
+    expect([w.getAttribute('data-drawn'), w.getAttribute('data-shape')]).toEqual(['kind', 'step'])
+    // Points with no usual range draw no band; one point draws no line.
+    expect(within(byId('tr-2')).getByTestId('anomaly-shape').getAttribute('data-drawn')).toBe('points')
+    expect(within(byId('tr-2')).queryByTestId('anomaly-shape-usual')).toBeNull()
+    expect(within(byId('tr-3')).getByTestId('anomaly-shape').getAttribute('data-drawn')).toBe('kind')
+    // Sorted by the kind, points or none.
+    const shape = ANOMALY_COLUMNS.find((c) => c.id === 'shape')!
+    expect([sketched, flat, warning].map((a) => shape.sortValue({ a, clusterName: 'lakehouse-prod' }, NOW))).toEqual(['rising-floor', 'flat-top', ''])
+  })
+
   it('filters by Anomaly and Trend', async () => {
     vi.mocked(lib.readAnomalies).mockResolvedValue(observedAnswer)
     go('#/observability/anomalies?show=all&unconfirmed=show')

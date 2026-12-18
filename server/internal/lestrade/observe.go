@@ -178,6 +178,7 @@ func (w *Watch) anomalies(ctx context.Context, l *laneLook, founds []found, eval
 			a = &o.open[len(o.open)-1]
 		}
 		seen[a.ID] = true
+		w.keepSketch(ctx, a, &x, l.now)
 		w.settle(ctx, o, a, &x)
 	}
 	// The triages that wait for their provider are handed again (after M3).
@@ -500,6 +501,7 @@ func (w *Watch) trends(ctx context.Context, l *laneLook, founds []found, evaluat
 				continue
 			}
 			seen[got.ID] = true
+			w.keepSketch(ctx, &got, &x, l.now)
 			continue
 		}
 		seen[a.ID] = true
@@ -513,6 +515,7 @@ func (w *Watch) trends(ctx context.Context, l *laneLook, founds []found, evaluat
 		}
 		a.Looks, a.Seen = looks, l.now
 		w.rate(ctx, a, &x, l.now)
+		w.keepSketch(ctx, a, &x, l.now)
 		if a.Confirmed {
 			if severity == "error" && a.Severity != "error" {
 				w.escalate(ctx, a, x, sentence, checks)

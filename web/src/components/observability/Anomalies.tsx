@@ -25,6 +25,7 @@ import {
   ANOMALIES_EVERY_MS,
   anomalyLabel,
   countsOf,
+  FINDING_WORDS,
   findingLine,
   hiddenByRisk,
   namespaceChoices,
@@ -50,7 +51,7 @@ import {
   type AnomalyType,
   type FindingKind,
 } from '../../lib/anomalies'
-import { fmtTs } from '../../lib/format'
+import { fmtClock, fmtTs } from '../../lib/format'
 import { currentRoute, navigate, observabilityHref, timelineHref, withParams, type Route } from '../../lib/router'
 import type { ColumnDef, Term } from '../../lib/table'
 import { useTable } from '../../lib/useTable'
@@ -101,9 +102,9 @@ function saysUnder(a: Anomaly): string {
 }
 
 /**
- * The shape of each kind of finding, sketched as drawn: the row holds no
- * samples, and none are drawn; the chart is on the warning's page or in the
- * anomaly's drawer. An early warning's change from a constant is a step, flat then up.
+ * The shape of each kind of finding, sketched: what a row draws when it has no points of
+ * its own (an early warning, a constant's break, and an anomaly found before its points
+ * were kept). An early warning's change from a constant is a step, flat then up.
  */
 const SHAPES: Record<FindingKind | 'step', string> = {
   step: '0,19 44,19 46,5 72,5',
@@ -117,13 +118,77 @@ const SHAPES: Record<FindingKind | 'step', string> = {
   'trend-to-limit': '0,17 20,15 40,11 56,7 72,3',
 }
 
-/** A row's Shape glyph: the finding's kind (M3), or an early warning's step. */
-function ShapeGlyph({ tone, shape }: { tone: string; shape?: FindingKind }) {
-  const kind = shape && SHAPES[shape] ? shape : 'step'
+/** The Shape's size: as wide as the column, as tall as a line of text and a half. */
+const SHAPE_W = 72
+const SHAPE_H = 22
+
+/** What a row's Shape is drawn from: its points, at least two that are numbers, and their first and last moments; or none. */
+function sketchPoints(a: Anomaly): { pts: { t: number; v: number }[]; t0: number; t1: number } | null {
+  const pts = (a.sketch?.points ?? []).map(([t, v]) => ({ t, v: Number(v) })).filter((p) => Number.isFinite(p.t) && Number.isFinite(p.v))
+  const first = pts[0]
+  const last = pts[pts.length - 1]
+  return pts.length >= 2 && first && last ? { pts, t0: first.t, t1: last.t } : null
+}
+
+/**
+ * The Shape's box, which holds its tip: a title attribute, as the Risk's is, since an SVG's
+ * own <title> is a box of no size at the page's corner, outside the row.
+ */
+const SHAPE_BOX: CSSProperties = { display: 'inline-flex', verticalAlign: 'middle' }
+
+/** A sentence's first letter in capitals. */
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+
+/**
+ * A row's Shape (MX-52): an anomaly's or a trend's own series over its window, as Lestrade
+ * kept it, with its usual range as a faint band and a tick at its onset, in the row's tone;
+ * without points, the sketch of its kind (M3), or an early warning's step. Its name is the
+ * kind's, in the tip and for a screen reader; the drawer charts every value.
+ */
+function ShapeGlyph({ a, tone }: { a: Anomaly; tone: string }) {
+  const kind = a.shape && SHAPES[a.shape] ? a.shape : 'step'
+  const words = kind === 'step' ? 'early warning' : FINDING_WORDS[kind]
+  const stroke = `var(--${tone === 'mut' ? 'fg3' : tone})`
+  const drawn = a.type === 'anomaly' || a.type === 'trend' ? sketchPoints(a) : null
+  if (!drawn) {
+    const tip = `${capital(words)}, sketched: ${kind === 'step' ? 'its page' : 'its drawer'} charts its values`
+    return (
+      <span title={tip} style={SHAPE_BOX} data-testid="anomaly-shape-tip">
+        <svg width={SHAPE_W} height={SHAPE_H} viewBox={`0 0 ${SHAPE_W} ${SHAPE_H}`} fill="none" role="img" aria-label={words} data-testid="anomaly-shape" data-shape={kind} data-drawn="kind">
+          <polyline points={SHAPES[kind]} stroke={stroke} strokeWidth="1.6" strokeLinejoin="round" />
+        </svg>
+      </span>
+    )
+  }
+  const usual = a.sketch?.usual
+  const { pts, t0, t1 } = drawn
+  const values = pts.map((p) => p.v)
+  let lo = Math.min(...values)
+  let hi = Math.max(...values)
+  if (usual && Number.isFinite(usual.low) && Number.isFinite(usual.high)) {
+    lo = Math.min(lo, usual.low)
+    hi = Math.max(hi, usual.high)
+  }
+  // A flat line is drawn in the middle.
+  if (hi === lo) {
+    lo -= 1
+    hi += 1
+  }
+  const x = (t: number) => 1 + ((t - t0) / Math.max(1, t1 - t0)) * (SHAPE_W - 2)
+  const y = (v: number) => SHAPE_H - 2 - ((v - lo) / (hi - lo)) * (SHAPE_H - 4)
+  const r = (n: number) => Math.round(n * 10) / 10
+  const line = pts.map((p) => `${r(x(p.t))},${r(y(p.v))}`).join(' ')
+  const onsetMs = Date.parse(a.finding?.onset ?? '')
+  const onset = Number.isFinite(onsetMs) && onsetMs / 1000 >= t0 && onsetMs / 1000 <= t1 ? r(x(onsetMs / 1000)) : null
+  const tip = [`${capital(words)}: its own values from ${fmtClock(new Date(t0 * 1000))} to ${fmtClock(new Date(t1 * 1000))}`, usual ? 'the band is its usual range' : '', onset !== null ? 'the tick its onset' : ''].filter(Boolean).join('; ')
   return (
-    <svg width="72" height="22" viewBox="0 0 72 22" fill="none" aria-hidden="true" data-testid="anomaly-shape" data-shape={kind}>
-      <polyline points={SHAPES[kind]} stroke={`var(--${tone === 'mut' ? 'fg3' : tone})`} strokeWidth="1.6" strokeLinejoin="round" />
-    </svg>
+    <span title={tip} style={SHAPE_BOX} data-testid="anomaly-shape-tip">
+      <svg width={SHAPE_W} height={SHAPE_H} viewBox={`0 0 ${SHAPE_W} ${SHAPE_H}`} fill="none" role="img" aria-label={words} data-testid="anomaly-shape" data-shape={kind} data-drawn="points">
+        {usual && <rect data-testid="anomaly-shape-usual" x="0" width={SHAPE_W} y={r(y(usual.high))} height={Math.max(1, r(y(usual.low) - y(usual.high)))} fill="var(--fg3)" fillOpacity="0.18" />}
+        {onset !== null && <line data-testid="anomaly-shape-onset" x1={onset} x2={onset} y1="1" y2={SHAPE_H - 1} stroke={stroke} strokeOpacity="0.55" strokeWidth="1" />}
+        <polyline data-testid="anomaly-shape-line" points={line} stroke={stroke} strokeWidth="1.4" strokeLinejoin="round" strokeLinecap="round" />
+      </svg>
+    </span>
   )
 }
 
@@ -187,11 +252,11 @@ export const ANOMALY_COLUMNS: ColumnDef<AnomalyItem>[] = [
   {
     id: 'shape',
     label: 'Shape',
-    hint: 'What kind of change fired it, sketched; the warning’s page and the anomaly’s drawer chart its values',
+    hint: 'Its own values over its window, with its usual range and its onset; sorted by the kind of change, which its tip names. An early warning’s is sketched: its page charts its values',
     width: '90px',
     min: 90,
     sortValue: (it) => it.a.shape ?? '',
-    cell: (it) => <ShapeGlyph tone={typeLabel(it.a).tone} shape={it.a.shape} />,
+    cell: (it) => <ShapeGlyph a={it.a} tone={typeLabel(it.a).tone} />,
     export: () => [],
   },
   {

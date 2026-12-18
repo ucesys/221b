@@ -70,6 +70,12 @@ export interface AnomalyObject {
   outcome?: { kind: string; at: string }
 }
 
+/** An anomaly's own points, for its row's Shape (MX-52). */
+export interface AnomalySketch {
+  points: [number, string][]
+  usual?: { low: number; high: number }
+}
+
 /** One row of the table: an early warning, all its objects. */
 export interface Anomaly {
   /** What people call it by: 123 is A-123 (MX-46). */
@@ -105,8 +111,14 @@ export interface Anomaly {
   // --- An anomaly's or a trend's row (M3): earlyWarningId is empty for these. ---
   /** Its alert_history_id: its drawer's address, and its Timeline's (timelineHref). */
   anomalyId?: string
-  /** The finding's kind, for the row's glyph. */
+  /** The finding's kind: the Shape's name, and its sketch where the row has no points. */
   shape?: FindingKind
+  /**
+   * Its own series over its window, as Lestrade kept it at its looks (MX-52): points as
+   * [seconds, "value"], in time order, and the usual range they are drawn against. None for
+   * an early warning, a constant's break and one found before 0.15.0 kept them.
+   */
+  sketch?: AnomalySketch
   confirmed?: boolean
   confirmedBy?: ConfirmedBy
   verdict?: { state: VerdictState; reason?: string }
