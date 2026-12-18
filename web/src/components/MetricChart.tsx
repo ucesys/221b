@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 
 // A chart of a metric over time (MX-09), the shared piece beside
 // DataTable: drawn with Apache ECharts on canvas, in the app's theme
@@ -106,7 +106,109 @@ export function waitingWords(c: { reach?: StoreReach; waitSeconds?: number }, en
 /** A moment marked on the chart: a pod started, a warning fired. */
 export interface ChartMoment {
   at: number
+  /** What happened, with its time: what its marker's tooltip and name say. */
   text: string
+  /** Its number, which its line of the table beside the chart carries too; none where there is no table. */
+  n?: number
+  /** Its kind's tone, as the table's tag has it: info, warn, err. */
+  tone?: string
+}
+
+/**
+ * A marker in the strip above the plot (MX-51): one moment, or several so
+ * close that their markers would overlap. Its words are on hover and focus,
+ * never on the plot, where a sentence along each line ran off the chart and
+ * over the axis, and a busy window was a wall of text.
+ */
+export interface MomentMarker {
+  moments: ChartMoment[]
+  /** "3", "3–5", "3+"; "" for moments with no number, drawn as a dot. */
+  label: string
+  tone?: string
+  /** Its left edge and its width in the plot's box, in pixels. */
+  left: number
+  width: number
+  /** The tooltip: a line for each moment. */
+  tip: string
+  /** Its accessible name. */
+  name: string
+}
+
+/** The most moments a marker's tooltip lists; the rest are counted. */
+export const TIP_MOMENTS = 8
+
+/** Room between two markers, in pixels: with the narrowest, 18 px, their centres are 25 px apart, past the 24 px a target needs. */
+const MARKER_GAP = 7
+
+/** A marker's width for its label, at the strip's 10.5 px figures; a dot's is the narrowest's. */
+function markerWidth(label: string): number {
+  return Math.max(18, Math.round(label.length * 6.5 + 10))
+}
+
+/** A marker's label: its one number, the range of up to three, the first of more ("3+"). */
+function labelOf(ms: ChartMoment[]): string {
+  const ns = ms.flatMap((m) => (m.n === undefined ? [] : [m.n]))
+  if (ns.length === 0) return ''
+  const lo = Math.min(...ns)
+  if (ns.length === 1) return String(lo)
+  return ns.length <= 3 ? `${lo}–${Math.max(...ns)}` : `${lo}+`
+}
+
+const TONES = ['err', 'warn', 'info']
+
+/** The strongest tone of a marker's moments: an error over a warning over the rest. */
+function toneOf(ms: ChartMoment[]): string | undefined {
+  return TONES.find((t) => ms.some((m) => m.tone === t)) ?? ms.find((m) => m.tone)?.tone
+}
+
+/** A marker's moments in words, the first TIP_MOMENTS of them and how many more. */
+function wordsOf(ms: ChartMoment[]): string[] {
+  const out = ms.slice(0, TIP_MOMENTS).map((m) => (m.n === undefined ? m.text : `${m.n} · ${m.text}`))
+  if (ms.length > TIP_MOMENTS) out.push(`and ${ms.length - TIP_MOMENTS} more`)
+  return out
+}
+
+/**
+ * The markers of a window's moments, in time order, for a plot box width
+ * pixels wide with the grid's room around the plot: a moment whose marker
+ * would overlap the one before shares it. linked: a click finds them in the
+ * table beside the chart, which the tooltip says.
+ */
+export function markersOf(moments: ChartMoment[], start: number, end: number, width: number, grid: { left: number; right: number }, linked = false): MomentMarker[] {
+  if (end <= start) return []
+  const plot = Math.max(0, width - grid.left - grid.right)
+  const xOf = (at: number) => grid.left + ((at - start) / (end - start)) * plot
+  const sorted = moments.filter((m) => m.at >= start && m.at <= end).sort((a, b) => a.at - b.at || (a.n ?? 0) - (b.n ?? 0))
+  const groups: { moments: ChartMoment[]; x: number; left: number; width: number }[] = []
+  let floor = 0
+  for (const m of sorted) {
+    const x = xOf(m.at)
+    const g = groups[groups.length - 1]
+    const own = markerWidth(labelOf([m]))
+    if (g && x - own / 2 < g.left + g.width + MARKER_GAP) {
+      g.moments.push(m)
+      g.width = markerWidth(labelOf(g.moments))
+      g.left = Math.max(g.x - g.width / 2, groups.length > 1 ? floor : 0)
+      continue
+    }
+    if (g) floor = g.left + g.width + MARKER_GAP
+    groups.push({ moments: [m], x, left: Math.max(x - own / 2, floor), width: own })
+  }
+  // Kept within the box at its right edge, each left of the next.
+  let limit = width
+  for (let i = groups.length - 1; i >= 0; i--) {
+    const g = groups[i]!
+    g.left = Math.max(0, Math.min(g.left, limit - g.width))
+    limit = g.left - MARKER_GAP
+  }
+  return groups.map((g) => {
+    const label = labelOf(g.moments)
+    const words = wordsOf(g.moments)
+    const one = g.moments.length === 1
+    const hint = linked ? [`Click to see ${one ? 'it' : 'them'} in the table below.`] : []
+    const head = label ? `${one ? 'Moment' : 'Moments'} ${label}` : one ? 'Moment' : `${g.moments.length} moments`
+    return { moments: g.moments, label, tone: toneOf(g.moments), left: Math.round(g.left), width: g.width, tip: [...words, ...hint].join('\n'), name: `${head}: ${one ? g.moments[0]!.text : words.join('; ')}` }
+  })
 }
 
 /** The usual range of the chart's own figure: a shaded band with dashed edges, named in the legend (MX-45). */
@@ -150,6 +252,8 @@ interface Props {
   wide?: boolean
   height?: number
   onNarrow?: (start: number, end: number) => void
+  /** A marker clicked, or Enter on it: its moments, to be found in a table beside the chart. With none the markers only say what they mark. */
+  onMoments?: (moments: ChartMoment[]) => void
   testId?: string
   state?: string
 }
@@ -157,7 +261,20 @@ interface Props {
 const GROUP = '221b-metrics'
 
 /** Where the plot sits in its box, which the span before the store's reach is drawn over. */
-const GRID = { left: 48, right: 12, top: 18, bottom: 22 }
+export const GRID = { left: 48, right: 12, top: 18, bottom: 22 }
+
+/** The grid of a chart with moments: room above the plot for their markers' strip. */
+const MARKED = { ...GRID, top: 26 }
+
+/** Where the plot sits in its box, with moments marked or not: what anything laid over the plot measures by. */
+export function gridOf(marked: boolean): typeof GRID {
+  return marked ? MARKED : GRID
+}
+
+/** A title that starts with a metric's name, as Prometheus spells it (engine_query_duration_seconds p99): written as it is, never in capitals. */
+export function namedByMetric(title: string): boolean {
+  return /^[a-zA-Z_:][a-zA-Z0-9_:]*_[a-zA-Z0-9_:]*(\s|$)/.test(title)
+}
 
 /** A value in its unit, short: 0.81, 7.1 GiB, 4%, 96 MiB/s. */
 export function fUnit(v: number, unit: MetricUnit): string {
@@ -306,10 +423,11 @@ export function looks(lines: ChartLine[], ink: Pick<Ink, 'series' | 'fg3' | 'err
 
 function optionOf(p: Props, ink: Ink, long: boolean) {
   const look = looks(p.lines, ink)
+  const moments = (p.moments ?? []).filter((m) => m.at >= p.start && m.at <= p.end)
   return {
     animation: false,
     textStyle: { fontFamily: ink.font },
-    grid: { ...GRID },
+    grid: { ...gridOf(moments.length > 0) },
     tooltip: {
       trigger: 'axis',
       confine: true,
@@ -349,15 +467,15 @@ function optionOf(p: Props, ink: Ink, long: boolean) {
           showSymbol: false,
           connectNulls: false,
           lineStyle: { width: lk.dash ? 1.3 : 1.6, type: lk.dash ?? 'solid', color: lk.color },
-          ...(i === 0 && p.moments?.length
+          ...(i === 0 && moments.length
             ? {
                 markLine: {
                   silent: true,
                   symbol: 'none',
-                  lineStyle: { color: ink.fg3, type: [4, 3], width: 1 },
-                  // Along its line, as it always was; with a band, above the chart, where no line crosses its words.
-                  label: { color: ink.fg3, fontSize: 10.5, formatter: (m: { name: string }) => m.name, position: p.band ? 'end' : 'insideEndTop' },
-                  data: p.moments.map((m) => ({ name: m.text, xAxis: m.at, ...(p.band ? { label: { align: m.at > (p.start + p.end) / 2 ? 'right' : 'left' } } : {}) })),
+                  // Light, under the lines: its words are its marker's, in the strip above the plot (MX-51).
+                  lineStyle: { color: ink.fg3, type: [4, 3], width: 1, opacity: 0.45 },
+                  label: { show: false },
+                  data: moments.map((m) => ({ name: m.text, xAxis: m.at })),
                 },
               }
             : {}),
@@ -406,6 +524,22 @@ export function MetricChart(p: Props) {
   const look = useMemo(() => looks(p.lines, { series: ['var(--accent)', 'var(--info)', 'var(--warn)', 'var(--y-bool)', 'var(--ok)', 'var(--fg3)', 'var(--y-key)', 'var(--err)'], fg3: 'var(--fg3)', err: 'var(--err)' }), [p.lines])
   const plotted = p.lines.length > 0 && !p.empty
   const { onNarrow } = p
+  const marked = plotted && (p.moments ?? []).some((m) => m.at >= p.start && m.at <= p.end)
+  const grid = gridOf(marked)
+  // The plot's width, which tells how close two moments' markers are.
+  const plotBox = useRef<HTMLDivElement>(null)
+  const [width, setWidth] = useState(0)
+  useLayoutEffect(() => {
+    const el = plotBox.current
+    if (!el || !marked) return
+    setWidth(el.clientWidth)
+    if (typeof ResizeObserver === 'undefined') return
+    const o = new ResizeObserver(() => setWidth(el.clientWidth))
+    o.observe(el)
+    return () => o.disconnect()
+  }, [marked])
+  // Before it is measured (and where nothing is laid out), as wide as a drawer's chart.
+  const markers = useMemo(() => (marked ? markersOf(p.moments ?? [], p.start, p.end, width || 960, grid, !!p.onMoments) : []), [marked, p.moments, p.start, p.end, width, grid, p.onMoments])
   const props = useRef(p)
   useEffect(() => {
     props.current = p
@@ -457,10 +591,11 @@ export function MetricChart(p: Props) {
   const now = p.now ?? (plotted ? newest(p.lines, p.unit) : '')
   const label = summary(p.title, plotted ? p.lines : [], p.unit) + (plotted && p.band ? ` The ${bandText(p.band, p.unit)}.` : '') + (plotted && p.before ? ` Nothing is held ${p.before.caption}.` : '')
   const height = p.height ?? 170
+  const code = p.code ?? namedByMetric(p.title)
   return (
     <section className="rk-card" aria-label={p.title} data-testid={p.testId} data-state={p.state} style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0, gridColumn: p.wide ? '1 / -1' : undefined }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '4px 10px' }}>
-        <h3 className={p.code ? 'rk-mono' : 'rk-h'} style={p.code ? { margin: 0, fontSize: 12.5, fontWeight: 600, overflowWrap: 'anywhere', minWidth: 0 } : { whiteSpace: 'nowrap' }}>
+        <h3 className={code ? 'rk-mono' : 'rk-h'} style={code ? { margin: 0, fontSize: 12.5, fontWeight: 600, overflowWrap: 'anywhere', minWidth: 0 } : { whiteSpace: 'nowrap' }}>
           {p.title}
         </h3>
         {p.subtitle && <span style={{ fontSize: 12.5, color: 'var(--fg3)' }}>{p.subtitle}</span>}
@@ -471,17 +606,18 @@ export function MetricChart(p: Props) {
         )}
       </div>
       {plotted ? (
-        <div style={{ position: 'relative', height, width: '100%' }}>
+        <div ref={plotBox} style={{ position: 'relative', height, width: '100%' }}>
           <div ref={box} role="img" aria-label={label} style={{ position: 'absolute', inset: 0 }} data-testid={p.testId ? `${p.testId}-plot` : undefined} />
+          {markers.length > 0 && <Markers markers={markers} onMoments={p.onMoments} testId={p.testId} />}
           {p.before && p.end > p.start && (
             <div
               data-testid={p.testId ? `${p.testId}-before-reach` : undefined}
               style={{
                 position: 'absolute',
-                top: GRID.top,
-                bottom: GRID.bottom,
-                left: GRID.left,
-                width: `calc((100% - ${GRID.left + GRID.right}px) * ${Math.max(0, Math.min(1, (p.before.from - p.start) / (p.end - p.start)))})`,
+                top: grid.top,
+                bottom: grid.bottom,
+                left: grid.left,
+                width: `calc((100% - ${grid.left + grid.right}px) * ${Math.max(0, Math.min(1, (p.before.from - p.start) / (p.end - p.start)))})`,
                 pointerEvents: 'none',
                 // As MetricsStates draws it: light lines over the sunken ground.
                 backgroundColor: 'var(--sunken)',
@@ -549,6 +685,49 @@ export function MetricChart(p: Props) {
         </details>
       )}
     </section>
+  )
+}
+
+/**
+ * The strip of markers above the plot: one stop for Tab, the arrows move
+ * along it. Each says what it marks on hover and focus (the page's
+ * tooltip); a click or Enter hands its moments to onMoments.
+ */
+function Markers({ markers, onMoments, testId }: { markers: MomentMarker[]; onMoments?: (ms: ChartMoment[]) => void; testId?: string }) {
+  const [active, setActive] = useState(0)
+  const strip = useRef<HTMLDivElement>(null)
+  const at = Math.min(active, markers.length - 1)
+  const total = markers.reduce((n, m) => n + m.moments.length, 0)
+  const move = (e: KeyboardEvent, i: number) => {
+    const keys: Record<string, number> = { ArrowRight: i + 1, ArrowDown: i + 1, ArrowLeft: i - 1, ArrowUp: i - 1, Home: 0, End: markers.length - 1 }
+    if (!(e.key in keys)) return
+    const to = Math.max(0, Math.min(markers.length - 1, keys[e.key]!))
+    e.preventDefault()
+    setActive(to)
+    strip.current?.querySelectorAll<HTMLElement>('button')[to]?.focus()
+  }
+  return (
+    <div ref={strip} role="group" aria-label={total === 1 ? 'The moment marked' : `The ${total} moments marked`} style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 0 }} data-testid={testId ? `${testId}-markers` : undefined}>
+      {markers.map((m, i) => (
+        <button
+          key={`${m.moments[0]?.at}/${m.label}/${i}`}
+          type="button"
+          className="rk-tag rk-marker"
+          data-tone={m.tone}
+          data-dot={m.label ? undefined : true}
+          data-tip={m.tip}
+          aria-label={m.name}
+          tabIndex={i === at ? 0 : -1}
+          onFocus={() => setActive(i)}
+          onKeyDown={(e) => move(e, i)}
+          onClick={() => onMoments?.(m.moments)}
+          style={{ left: m.left, width: m.width, cursor: onMoments ? 'pointer' : 'default' }}
+          data-testid={testId ? `${testId}-marker` : undefined}
+        >
+          {m.label || <span className="rk-ring" aria-hidden="true" />}
+        </button>
+      ))}
+    </div>
   )
 }
 

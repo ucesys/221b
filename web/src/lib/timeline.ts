@@ -98,6 +98,32 @@ export const KIND_WORDS: Record<TimelineKind, { label: string; tone: string }> =
   case: { label: 'Case', tone: 'info' },
 }
 
+/** A mark as the chart numbers it (MX-51): its number, its line of the table, if it is listed, and its kind's tone. */
+export interface NumberedMark {
+  n: number
+  /** Its line's place in the answer's events; none for a mark the table does not list. */
+  row?: number
+  tone: string
+  mark: TimelineEvent
+}
+
+/**
+ * The marks numbered in time order, from 1, each tied to its line of the
+ * table: the line with its moment, its kind and its words that no mark
+ * before took. The server takes the marks from the lines it lists.
+ */
+export function numberMarks(marks: TimelineEvent[], events: TimelineEvent[]): NumberedMark[] {
+  const used = new Set<number>()
+  return marks
+    .map((mark, i) => ({ mark, i, at: Date.parse(mark.at) }))
+    .sort((a, b) => a.at - b.at || a.i - b.i)
+    .map(({ mark }, k) => {
+      const row = events.findIndex((e, j) => !used.has(j) && e.at === mark.at && e.kind === mark.kind && e.text === mark.text)
+      if (row >= 0) used.add(row)
+      return { n: k + 1, row: row >= 0 ? row : undefined, tone: KIND_WORDS[mark.kind]?.tone ?? 'info', mark }
+    })
+}
+
 /** The longest window, and the one with none asked for. */
 export const MAX_WINDOW_MS = 7 * 86_400_000
 export const DEFAULT_WINDOW_MS = 6 * 3_600_000

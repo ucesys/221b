@@ -5,8 +5,9 @@
 // (docs/design/observability/Timeline.html): the cluster, the object, the
 // window, Everything / Changes / Kubernetes / Alerts / Anomalies; what was
 // already wrong when the window starts (MX-47); the chart of the earliest
-// metric moment with its moments dashed, the span from its onset
-// shaded and the span before the store's reach hatched; the table; Add to
+// metric moment with its moments dashed, each numbered above the plot as
+// its line of the table is (MX-51), the span from its onset shaded and the
+// span before the store's reach hatched; the table; Add to
 // case; Ask Sherlock about this window (hidden with no AI provider). A
 // window with no metric finding has the object's own charts in its place,
 // its memory and its vCPU, and says so; one with nothing to chart says why
@@ -18,9 +19,9 @@ import type { Me } from '../../api/types'
 import { localInput } from '../../lib/asOf'
 import { fmtTs } from '../../lib/format'
 import { navigate, timelineHref, timelineLinkOf, type Route, type TimelineLink } from '../../lib/router'
-import { addToCase, DEFAULT_WINDOW_MS, KIND_WORDS, MAX_WINDOW_MS, objectsOf, objectWords, readTimeline, SHOWS, sherlockQuestion, type TimelineAnswer, type TimelineEvent, type TimelineShow } from '../../lib/timeline'
+import { addToCase, DEFAULT_WINDOW_MS, KIND_WORDS, MAX_WINDOW_MS, numberMarks, objectsOf, objectWords, readTimeline, SHOWS, sherlockQuestion, type TimelineAnswer, type TimelineEvent, type TimelineShow } from '../../lib/timeline'
 import { ClockIcon } from '../Icons'
-import { beforeReach, MetricChart } from '../MetricChart'
+import { beforeReach, gridOf, MetricChart, type ChartMoment } from '../MetricChart'
 import type { MetricChartAnswer } from '../MetricsTab'
 import { Popover } from '../Popover'
 import { AskSherlock } from '../Sherlock'
@@ -181,7 +182,7 @@ function AddToCase({ link, show, onToast, initial }: { link: TimelineLink; show:
  * drawn: MetricChart has no shaded span of its own, so it is laid over the
  * plot's canvas, which the chart leaves its grid's room around.
  */
-function Shade({ shaded, start, end, children }: { shaded?: { from: string; to: string }; start: number; end: number; children: React.ReactNode }) {
+function Shade({ shaded, start, end, marked, children }: { shaded?: { from: string; to: string }; start: number; end: number; marked: boolean; children: React.ReactNode }) {
   const box = useRef<HTMLDivElement>(null)
   const [plot, setPlot] = useState<{ left: number; top: number; width: number; height: number } | null>(null)
   useLayoutEffect(() => {
@@ -192,13 +193,14 @@ function Shade({ shaded, start, end, children }: { shaded?: { from: string; to: 
       if (!c) return
       const a = el.getBoundingClientRect()
       const b = c.getBoundingClientRect()
-      // The chart's grid: 48 px left, 12 right, 18 top, 22 bottom.
-      setPlot({ left: b.left - a.left + 48, top: b.top - a.top + 18, width: Math.max(0, b.width - 60), height: Math.max(0, b.height - 40) })
+      // The chart's grid, with room above the plot where moments are marked.
+      const g = gridOf(marked)
+      setPlot({ left: b.left - a.left + g.left, top: b.top - a.top + g.top, width: Math.max(0, b.width - g.left - g.right), height: Math.max(0, b.height - g.top - g.bottom) })
     }
     measure()
     const t = setInterval(measure, 500)
     return () => clearInterval(t)
-  }, [shaded])
+  }, [shaded, marked])
   const f = shaded ? Math.max(start, Date.parse(shaded.from)) : NaN
   const t = shaded ? Math.min(end, Date.parse(shaded.to)) : NaN
   const ok = plot && Number.isFinite(f) && Number.isFinite(t) && t > f && end > start
@@ -225,13 +227,13 @@ function Shade({ shaded, start, end, children }: { shaded?: { from: string; to: 
   )
 }
 
-/** One chart over the window, with the moments of the table dashed. */
-function WindowChart({ ch, a, shaded, testId }: { ch: MetricChartAnswer; a: TimelineAnswer; shaded?: TimelineAnswer['shaded']; testId: string }) {
+/** One chart over the window, with the moments of the table dashed and numbered as its lines are. */
+function WindowChart({ ch, a, moments, onMoments, shaded, testId }: { ch: MetricChartAnswer; a: TimelineAnswer; moments: ChartMoment[]; onMoments: (ms: ChartMoment[]) => void; shaded?: TimelineAnswer['shaded']; testId: string }) {
   const start = Date.parse(a.from)
   const end = Date.parse(a.to)
   return (
     <div className="rk-card" style={{ padding: '12px 14px' }}>
-      <Shade shaded={shaded} start={start} end={end}>
+      <Shade shaded={shaded} start={start} end={end} marked={ch.state === 'ready' && moments.some((m) => m.at >= start && m.at <= end)}>
         <MetricChart
           title={ch.title}
           subtitle={ch.subtitle}
@@ -239,7 +241,8 @@ function WindowChart({ ch, a, shaded, testId }: { ch: MetricChartAnswer; a: Time
           lines={ch.state === 'ready' ? ch.series : []}
           start={start}
           end={end}
-          moments={a.marks.map((m) => ({ at: Date.parse(m.at), text: `${clock(m.at)} ${m.text}` }))}
+          moments={moments}
+          onMoments={onMoments}
           empty={ch.state === 'ready' ? undefined : ch.message || 'No series matched in this window'}
           waiting={ch.state === 'waiting'}
           before={beforeReach(ch.reach ?? a.reach, start, end)}
@@ -251,7 +254,7 @@ function WindowChart({ ch, a, shaded, testId }: { ch: MetricChartAnswer; a: Time
       </Shade>
       <p style={{ margin: '6px 0 0', fontSize: 12, color: 'var(--fg3)' }}>
         {shaded ? 'The shaded span is where the series left its profile. ' : ''}
-        {a.marks.length > 0 || shaded ? 'Dashed lines are the moments listed below. ' : ''}
+        {a.marks.length > 0 ? 'The numbers over the chart are the moments numbered in the table below: point at one to read it, click it to find its line. ' : ''}
         {ch.spread ? `${ch.spread} pods: the highest, the median and the lowest at each moment.` : ''}
       </p>
     </div>
@@ -263,11 +266,20 @@ function inReadersTime(text: string): string {
   return text.replace(/\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\b/g, (at) => fmtTs(at))
 }
 
-/** One line of the table. */
-function Line({ e }: { e: TimelineEvent }) {
+/** One line of the table; numbered: its marker's number on the chart, where it has one. */
+function Line({ e, numbered, n, lit }: { e: TimelineEvent; numbered: boolean; n?: number; lit: boolean }) {
   const k = KIND_WORDS[e.kind] ?? { label: e.kind, tone: 'info' }
   return (
-    <div className="rk-gr rk-top" role="row" data-testid="timeline-line" data-kind={e.kind}>
+    <div className="rk-gr rk-top" role="row" data-testid="timeline-line" data-kind={e.kind} data-lit={lit || undefined} tabIndex={n === undefined ? undefined : -1}>
+      {numbered && (
+        <span role="cell">
+          {n !== undefined && (
+            <span className="rk-tag rk-marker" data-tone={k.tone} title={`Marked ${n} on the chart`} data-testid="timeline-mark">
+              {n}
+            </span>
+          )}
+        </span>
+      )}
       <span className="rk-num" role="cell" title={(e.about ? 'Within a scrape of ' : '') + fmtTs(e.at, { seconds: true })} data-testid="timeline-time">
         {clock(e.at)}
       </span>
@@ -337,6 +349,31 @@ export function Timeline({ route, now, onToast, clusters }: TimelineProps) {
         out.push({ value: `${o.kind}/${o.namespace ?? ''}/${o.name}`, label: `${objectWords(o)}${o.kind === 'Node' ? '' : ` (${o.kind === 'PersistentVolumeClaim' ? 'volume claim' : o.kind})`}`, object: o })
     return out
   }, [a])
+  // The marks, numbered as the chart and the table show them (MX-51); one array for each answer, so the chart is drawn once.
+  const numbered = useMemo(() => (a ? numberMarks(a.marks, a.events) : []), [a])
+  const moments = useMemo<ChartMoment[]>(() => numbered.map((x) => ({ at: Date.parse(x.mark.at), text: `${clock(x.mark.at)} ${x.mark.text}`, n: x.n, tone: x.tone })), [numbered])
+  const numberOfRow = useMemo(() => new Map(numbered.flatMap((x) => (x.row === undefined ? [] : [[x.row, x.n] as const]))), [numbered])
+  const rowOfNumber = useMemo(() => new Map(numbered.flatMap((x) => (x.row === undefined ? [] : [[x.n, x.row] as const]))), [numbered])
+  const table = useRef<HTMLDivElement>(null)
+  const [lit, setLit] = useState<Set<number>>(() => new Set())
+  const unlit = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(unlit.current), [])
+  // A marker clicked: its lines, found, scrolled to and lit for a moment; the first takes the focus.
+  const find = (ms: ChartMoment[]) => {
+    const rows = ms.flatMap((m) => {
+      const r = m.n === undefined ? undefined : rowOfNumber.get(m.n)
+      return r === undefined ? [] : [r]
+    })
+    if (rows.length === 0) return
+    const el = table.current?.querySelectorAll<HTMLElement>('[data-testid="timeline-line"]')[Math.min(...rows)]
+    el?.focus({ preventScroll: true })
+    el?.scrollIntoView?.({ block: 'center', behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+    setLit(new Set(rows))
+    clearTimeout(unlit.current)
+    unlit.current = setTimeout(() => setLit(new Set()), 2500)
+  }
+  // The table numbers its lines where the chart has their markers.
+  const numbers = !!a?.chart && a.chart.state === 'ready' && numberOfRow.size > 0
   return (
     <section
       className="rk-pane"
@@ -424,8 +461,8 @@ export function Timeline({ route, now, onToast, clusters }: TimelineProps) {
           {a.chartWords}
         </p>
       )}
-      {a?.chart && <WindowChart ch={a.chart} a={a} shaded={a.shaded} testId="timeline-chart" />}
-      {a?.chart && (a.more ?? []).map((m) => <WindowChart key={m.key} ch={m} a={a} testId={`timeline-chart-${m.key}`} />)}
+      {a?.chart && <WindowChart ch={a.chart} a={a} moments={moments} onMoments={find} shaded={a.shaded} testId="timeline-chart" />}
+      {a?.chart && (a.more ?? []).map((m) => <WindowChart key={m.key} ch={m} a={a} moments={moments} onMoments={find} testId={`timeline-chart-${m.key}`} />)}
       {a && !a.chart && a.noChart && (
         <p style={{ margin: 0, fontSize: 13, color: 'var(--fg2)' }} data-testid="timeline-no-chart">
           {a.noChart}
@@ -433,8 +470,21 @@ export function Timeline({ route, now, onToast, clusters }: TimelineProps) {
       )}
       {a && (
         <div className="rk-card" style={{ overflowX: 'auto' }}>
-          <div className="rk-grid" role="table" aria-label="What happened" style={{ ['--cols' as string]: '80px 130px minmax(320px, 1fr) 180px', minWidth: 710 }} data-testid="timeline-table">
+          <div
+            ref={table}
+            className="rk-grid"
+            role="table"
+            aria-label="What happened"
+            style={{ ['--cols' as string]: numbers ? '48px 80px 130px minmax(320px, 1fr) 180px' : '80px 130px minmax(320px, 1fr) 180px', minWidth: numbers ? 758 : 710 }}
+            data-testid="timeline-table"
+          >
             <div className="rk-gh" role="row">
+              {numbers && (
+                <span role="columnheader" style={{ padding: '9px 10px' }}>
+                  <span aria-hidden="true">#</span>
+                  <span className="rk-sr">On the chart</span>
+                </span>
+              )}
               {['Time', 'Kind', 'What happened', 'From'].map((h) => (
                 <span key={h} role="columnheader" style={{ padding: '9px 10px' }}>
                   {h}
@@ -442,7 +492,7 @@ export function Timeline({ route, now, onToast, clusters }: TimelineProps) {
               ))}
             </div>
             {a.events.map((e, i) => (
-              <Line key={i} e={e} />
+              <Line key={i} e={e} numbered={numbers} n={numbers ? numberOfRow.get(i) : undefined} lit={lit.has(i)} />
             ))}
           </div>
           {a.events.length === 0 && (

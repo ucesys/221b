@@ -3,17 +3,19 @@
 // kinds and sources, the chart has the marks and the span before the
 // store's reach, Show and the window are kept in the address, and Add to
 // case sends the timeline to a case.
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { TimelineAnswer } from '../../lib/timeline'
+import { numberMarks, type TimelineAnswer, type TimelineEvent } from '../../lib/timeline'
+import type { ChartMoment } from '../MetricChart'
 import { fmtTs } from '../../lib/format'
 import { parseHash, setRouteForTests, timelineHref, timelineLinkOf, useRoute } from '../../lib/router'
 import { Timeline, windowText } from './Timeline'
 
-const charts: { moments?: { at: number; text: string }[]; before?: { from: number; caption: string }; title: string; lines: unknown[] }[] = []
+type Drawn = { moments?: ChartMoment[]; onMoments?: (ms: ChartMoment[]) => void; before?: { from: number; caption: string }; title: string; lines: unknown[] }
+const charts: Drawn[] = []
 vi.mock('../MetricChart', async (original) => ({
   ...(await original<typeof import('../MetricChart')>()),
-  MetricChart: (p: { title: string; moments?: { at: number; text: string }[]; before?: { from: number; caption: string }; lines: unknown[] }) => {
+  MetricChart: (p: Drawn) => {
     charts.push(p)
     return <div data-testid="timeline-chart">{p.title}</div>
   },
@@ -116,6 +118,11 @@ describe('the Timeline', () => {
     const c = charts.at(-1)!
     expect(c.title).toBe('Memory in use, lowest value in each 20 minutes')
     expect(c.moments?.map((m) => m.at)).toEqual([Date.parse('2026-12-04T09:10:00Z'), Date.parse('2026-12-04T16:25:00Z')])
+    // Numbered in time order, in their kinds' tones, as their lines are (MX-51).
+    expect(c.moments?.map((m) => [m.n, m.tone])).toEqual([
+      [1, 'info'],
+      [2, 'err'],
+    ])
     expect(c.before).toBeUndefined()
     expect(screen.getByTestId('timeline-object').textContent).toContain('analytics / engine-executor')
     expect(screen.getByTestId('timeline-window').textContent).toBe(windowText(DAY.from, DAY.to))
@@ -272,6 +279,50 @@ describe('the Timeline', () => {
     render(<Page />)
     await waitFor(() => expect(screen.getByTestId('timeline-error').textContent).toContain('you may not see this object'))
   })
+
+  it('numbers the lines the chart marks, and a marker clicked finds its line and lights it (MX-51)', async () => {
+    go(timelineHref({ cluster: 'local', object: { kind: 'StatefulSet', namespace: 'analytics', name: 'engine-executor' }, from: DAY.from, to: DAY.to }))
+    render(<Page />)
+    await waitFor(() => expect(lines()).toHaveLength(6))
+    // Only the marked lines have a number, the chart's.
+    expect(lines().map((l) => within(l).queryByTestId('timeline-mark')?.textContent ?? '')).toEqual(['1', '', '', '2', '', ''])
+    expect(within(lines()[3]!).getByTestId('timeline-mark').dataset.tone).toBe('err')
+    expect(screen.getAllByRole('columnheader')[0]!.textContent).toBe('#On the chart')
+    const scrolled: Element[] = []
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this)
+    }
+    const c = charts.at(-1)!
+    act(() => c.onMoments!([c.moments![1]!]))
+    expect(lines()[3]!.dataset.lit).toBe('true')
+    expect(lines().filter((l) => l.dataset.lit)).toHaveLength(1)
+    expect(document.activeElement).toBe(lines()[3])
+    expect(scrolled).toEqual([lines()[3]])
+    // A marker of two lights both, and the light goes.
+    vi.useFakeTimers()
+    try {
+      act(() => c.onMoments!(c.moments!))
+      expect(
+        lines()
+          .filter((l) => l.dataset.lit)
+          .map((l) => lines().indexOf(l)),
+      ).toEqual([0, 3])
+      expect(document.activeElement).toBe(lines()[0])
+      act(() => vi.advanceTimersByTime(3000))
+      expect(lines().filter((l) => l.dataset.lit)).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('has no numbers where there is no chart (MX-51)', async () => {
+    answer = () => json({ ...DAY, chart: undefined, shaded: undefined, noChart: 'No chart: the cluster’s store cannot be asked.' })
+    go('#/observability/timeline?cluster=local')
+    render(<Page />)
+    await waitFor(() => expect(lines()).toHaveLength(6))
+    expect(screen.queryAllByTestId('timeline-mark')).toHaveLength(0)
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Time', 'Kind', 'What happened', 'From'])
+  })
 })
 
 describe('a Timeline address', () => {
@@ -288,5 +339,21 @@ describe('a Timeline address', () => {
     // What does not read is left out.
     expect(timelineLinkOf(parseHash('#/observability/timeline?cluster=local&object=StatefulSet%2F%2Fx&from=yesterday'))).toEqual({ cluster: 'local' })
     expect(timelineLinkOf(parseHash('#/observability/timeline'))).toEqual({ cluster: 'local' })
+  })
+})
+
+describe('the marks numbered (MX-51)', () => {
+  const ev = (at: string, kind: TimelineEvent['kind'], text: string): TimelineEvent => ({ at, kind, text, source: 'Kubernetes' })
+  it('numbers them in time order and ties each to the line with its moment, kind and words that no mark before took', () => {
+    const a = ev('2026-12-04T10:00:00Z', 'kubernetes', 'api-1 restarted')
+    const b = ev('2026-12-04T09:00:00Z', 'change', 'deployed')
+    const lines = [b, ev('2026-12-04T09:30:00Z', 'metric', 'memory rises'), a, { ...a }]
+    const got = numberMarks([a, b, { ...a }, ev('2026-12-04T11:00:00Z', 'trend', 'not listed')], lines)
+    expect(got.map((x) => [x.n, x.mark.text, x.row, x.tone])).toEqual([
+      [1, 'deployed', 0, 'info'],
+      [2, 'api-1 restarted', 2, 'err'],
+      [3, 'api-1 restarted', 3, 'err'],
+      [4, 'not listed', undefined, 'warn'],
+    ])
   })
 })

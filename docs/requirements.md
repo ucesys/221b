@@ -1618,6 +1618,8 @@ It is built in four steps, each useful without the next:
   - [x] MX-48 the profiles of very large namespaces, read in pieces within the store's limits; the pods all tied to their workloads; what stays cut said; the fast lane's constant metrics in turns
   - [x] MX-49 a Watson command on any object of a namespace on the whole cluster's Timeline for who may see the namespace, its record a SuperAdmin's; a Secret by its name, no value; an object of no namespace but a node a SuperAdmin's
   - [x] MX-50 a workload is *constant* by its own samples, not its namespace's
+- **After M3** (the owner, December 18, 2026), from the owner's use of the deployed build ([observability.md](observability.md#requirements)):
+  - [x] MX-51 a chart's moments as numbered markers above the plot, in their kind's tone, close ones sharing one; the same numbers on the Timeline's lines, a marker finding and lighting its line; no words on the plot; a metric's name as a title not in capitals
   - [x] MX-53 a Watson command or an approved change on a volume claim, its resize among them, is a planned change on the claim for Lestrade; an object's own Timeline keeps what also names no object of a namespace to its record's viewers
   - [x] MX-54 a label's and an annotation's value set on a Secret hidden in its command's record, the key kept
 - [ ] **M4. Learn**: signatures suggested from closed cases, similar cases, the Capacity review

@@ -11,6 +11,7 @@
 // The trend raised at 11:10 and the pod alert at 16:27 of the design's day
 // are 221B records a replay cannot make: the Go test seeds them
 // (timeline_test.go, TestTheDesignsDayInOrderMX16).
+import AxeBuilder from '@axe-core/playwright'
 import type { APIRequestContext } from '@playwright/test'
 import { E2E_DEV, signInAs } from './accounts'
 import { cluster, healthyWorkers, inKind, snapshot } from './cluster'
@@ -68,12 +69,13 @@ test("leak-day's timeline lists in the page what the API lists, in its order, ea
     const q = new URLSearchParams({ cluster: 'local', object: EXECUTORS, from, to })
     // The release's Secrets reach the console's cache on its next watch.
     let events: Line[] = []
+    let marks: Line[] = []
     await expect
       .poll(
         async () => {
           const r = await request.get(`/api/v1/observability/timeline?${q}`)
           expect(r.status(), await r.text()).toBe(200)
-          events = ((await r.json()) as { events: Line[] }).events
+          ;({ events, marks } = (await r.json()) as { events: Line[]; marks: Line[] })
           return events.map((e) => e.text)
         },
         { timeout: 30_000 },
@@ -95,6 +97,34 @@ test("leak-day's timeline lists in the page what the API lists, in its order, ea
     await expect(page.getByTestId('timeline-text')).toHaveText(events.map((e) => e.text))
     await expect(page.getByTestId('timeline-source')).toHaveText(events.map((e) => e.source))
     await expect(page.getByTestId('timeline-chart')).toBeVisible()
+    // The chart's moments: no words on the plot, a numbered marker for each above it, and the same number on its line (MX-51).
+    expect(marks.map((m) => m.text)).toContain('engine-executor-4 restarted, reason OOMKilled')
+    await expect(page.getByTestId('timeline-mark')).toHaveText(marks.map((_, i) => String(i + 1)))
+    const markers = page.getByTestId('timeline-chart-marker')
+    await expect(markers.first()).toHaveText('1')
+    // None overlaps another or leaves the chart, and a title that is a metric's name (the p99 of the application's histogram, before Lestrade raises its trend) is not in capitals.
+    const boxes = await markers.evaluateAll((els) => els.map((e) => e.getBoundingClientRect()).map((r) => ({ left: r.left, right: r.right, top: r.top })))
+    const chartBox = (await page.getByTestId('timeline-chart').boundingBox())!
+    boxes.forEach((b, i) => {
+      expect(b.left).toBeGreaterThanOrEqual(chartBox.x)
+      expect(b.right).toBeLessThanOrEqual(chartBox.x + chartBox.width)
+      if (i > 0) expect(b.left).toBeGreaterThan(boxes[i - 1]!.right)
+    })
+    const heading = page.getByTestId('timeline-chart').getByRole('heading')
+    if ((await heading.textContent())?.includes('_')) await expect(heading).toHaveCSS('text-transform', 'none')
+    // Pointing at one says what it marks; clicking it finds and lights its line.
+    const last = page.locator('[data-testid="timeline-chart-marker"][aria-label*="engine-executor-4 restarted"]')
+    await last.hover()
+    await expect(page.getByTestId('tip')).toContainText('engine-executor-4 restarted, reason OOMKilled')
+    await last.click()
+    const row = page.getByTestId('timeline-line').filter({ hasText: 'engine-executor-4 restarted, reason OOMKilled' })
+    await expect(row).toHaveAttribute('data-lit', 'true')
+    await expect(row).toBeInViewport()
+    await expect(row).toBeFocused()
+    await expect(row.getByTestId('timeline-mark')).toHaveText((await last.textContent()) ?? '')
+    // The markers and the numbers pass the accessibility checks, a target's size among them.
+    const axe = await new AxeBuilder({ page }).include('[data-testid="timeline-chart"]').include('[data-testid="timeline-table"]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
+    expect(axe.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)).toEqual([])
     // Each heading stands over what is in its column, not left of it (MX-44).
     const lefts = await page.getByTestId('timeline-table').evaluate((t) => {
       const left = (e: Element) => e.getBoundingClientRect().left + parseFloat(getComputedStyle(e).paddingLeft)

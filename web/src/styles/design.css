@@ -719,6 +719,34 @@ a:hover {
   color: var(--info);
   background: var(--info-weak);
 }
+/* A moment's marker above a chart, and its number on its line of a table (MX-51): a tag in its kind's tone. */
+.rk-marker {
+  justify-content: center;
+  padding: 0;
+  border: 1px solid currentColor;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 15px;
+  min-width: 18px;
+}
+button.rk-marker {
+  position: absolute;
+  top: 3px;
+  z-index: 1;
+}
+/* A moment with no number, on a chart with no table beside it: a ring. */
+button.rk-marker[data-dot] {
+  border-color: transparent;
+  background: transparent;
+}
+.rk-ring {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 2px solid var(--fg3);
+  background: var(--surface);
+}
 .rk-dot {
   width: 7px;
   height: 7px;
@@ -2309,6 +2337,11 @@ button.rk-mxc:hover {
 }
 .rk-gr[data-sel='true'] {
   background: var(--sel);
+}
+/* A line found from its marker on the chart, for a moment. */
+.rk-gr[data-lit='true'] {
+  background: var(--sel);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 .rk-gr.rk-top {
   align-items: start;

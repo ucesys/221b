@@ -20,7 +20,7 @@ vi.mock('../../lib/anomalies', async (original) => ({
   actOnAnomaly: vi.fn(),
 }))
 // The canvas is the browser's: here the chart records what it was given.
-const drawn = vi.hoisted(() => [] as { series: { name: string; markArea?: { data: unknown }; markLine?: { data: unknown } }[] }[])
+const drawn = vi.hoisted(() => [] as { series: { name: string; markArea?: { data: unknown }; markLine?: { data: unknown; label?: unknown } }[] }[])
 vi.mock('../echartsParts', () => ({
   init: () => ({ group: '', setOption: (o: (typeof drawn)[number]) => drawn.push(o), on: () => {}, dispatchAction: () => {}, resize: () => {}, dispose: () => {} }),
   connect: () => {},
@@ -640,8 +640,13 @@ describe('an anomaly’s triage and a person’s actions', () => {
     const series = drawn.at(-1)!.series
     expect(series.map((s) => s.name)).toEqual(['the median across its pods', 'usual median', 'the memory limit', 'usual range'])
     expect(series[3]!.markArea!.data).toEqual([[{ yAxis: 1.5 * GiB }, { yAxis: 2.5 * GiB }]])
-    // The onset, marked with its time.
-    expect(series[0]!.markLine!.data).toEqual([{ name: `began ${fmtClock(chartAnswer.onset)}`, xAxis: Date.parse(chartAnswer.onset), label: { align: 'right' } }])
+    // The onset, marked: its line light and wordless, its marker above the plot saying when it began (MX-51).
+    expect(series[0]!.markLine!.data).toEqual([{ name: `began ${fmtClock(chartAnswer.onset)}`, xAxis: Date.parse(chartAnswer.onset) }])
+    expect(series[0]!.markLine!.label).toEqual({ show: false })
+    const marker = within(chart).getByTestId('anomaly-chart-marker')
+    expect(marker.getAttribute('aria-label')).toBe(`Moment: began ${fmtClock(chartAnswer.onset)}`)
+    expect(marker.dataset.tip).toBe(`began ${fmtClock(chartAnswer.onset)}`)
+    expect(marker.textContent).toBe('')
   })
 
   it('says what a counter’s band is, why there is none, and opens with the store away (MX-45)', async () => {
