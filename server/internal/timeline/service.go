@@ -406,7 +406,9 @@ func (b *building) acted(ctx context.Context) {
 		if on.Kind == "" {
 			on = b.req.Object
 		}
-		if !b.may(on) {
+		// One whose command also names what is no object of a namespace is
+		// shown to whoever may see its record alone, as actedAcross does.
+		if !b.may(on) || c.Others && !b.mayRecord(c.Kind) {
 			continue
 		}
 		b.add(Event{At: c.Began.UTC(), Kind: KindChange, Text: sentence(c.Words), Source: SourceRecord, Link: b.recordLink(c), Ref: c.Ref, Object: on})
@@ -414,8 +416,7 @@ func (b *building) acted(ctx context.Context) {
 }
 
 // actedNamed adds what someone did through the console to an object the
-// Detector does not follow (a ConfigMap, a Secret, a volume claim, a Helm
-// release; MX-49): the records that name it, as the whole cluster's
+// Detector does not follow (a ConfigMap, a Secret, a Helm release; MX-49): the records that name it, as the whole cluster's
 // timeline has them. One that also names what is no object of a namespace
 // is shown to whoever may see its record alone.
 func (b *building) actedNamed(ctx context.Context) {

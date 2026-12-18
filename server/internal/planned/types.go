@@ -61,6 +61,11 @@ type Change struct {
 	// as recorded, before the first value it sets on a Secret (MX-49); ""
 	// where the Words are the command.
 	Search string
+	// Others says its command also names what is no object of a
+	// namespace but a node (a namespace, a storage class, a custom kind's):
+	// whoever shows it on one object shows it only to whoever may see its
+	// record, as the whole cluster's Timeline does (MX-49, MX-53).
+	Others bool
 }
 
 // Act is something done through the console, for the Timeline of a whole
@@ -75,10 +80,11 @@ type Act struct {
 	// kind in it. None where the record names nothing the console knows as
 	// an object.
 	Objects []firetest.Object
-	// Others says a command also names what is none of Objects: an object
-	// of no namespace but a node (a namespace, a storage class), or of a
-	// custom kind. It is then shown as one on no object (MX-49).
-	Others bool
+	// Its Change's Others says a command also names what is none of
+	// Objects: an object of no namespace but a node (a namespace, a storage
+	// class), or of a custom kind. It is then shown as one on no object
+	// (MX-49).
+	//
 	// Named is what the record says it was about in its own words, where
 	// there are no Objects: a fix's "the disk of w-01 at 90%"; "" for none.
 	Named string

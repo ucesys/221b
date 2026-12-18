@@ -146,7 +146,8 @@ func (p place) match(s subject) (candidate, bool) {
 
 // kindOf is the Kubernetes kind a kubectl TYPE, a Watson target's kind or
 // a case's object names, for the kinds a change on a pod's workload or
-// node is made through; "" for any other.
+// node is made through, and a volume claim, which a resize changes
+// (MX-53); "" for any other.
 func kindOf(t string) string {
 	t = strings.ToLower(strings.TrimSpace(t))
 	if i := strings.IndexByte(t, '.'); i >= 0 {
@@ -169,6 +170,8 @@ func kindOf(t string) string {
 		return "CronJob"
 	case "no", "node", "nodes":
 		return "Node"
+	case "pvc", "persistentvolumeclaim", "persistentvolumeclaims":
+		return "PersistentVolumeClaim"
 	case "release":
 		return kindRelease
 	}
@@ -177,12 +180,15 @@ func kindOf(t string) string {
 
 // Detects says whether the Detector knows the changes on an object of a
 // kind: a pod, a workload, a node (UnderWay, ActedOn, and so Lestrade's
-// during_change and prevented). A Watson command on another object in a
-// namespace (a ConfigMap, a Secret, a Service, a volume claim) is in Acted
-// with it alone (MX-49).
+// during_change and prevented), and a volume claim, whose changes are
+// what the console's records say was done to it: a resize through Watson
+// is planned, and what the claim's series do while it settles is held as
+// during a change (MX-53). A Watson command on another object in a
+// namespace (a ConfigMap, a Secret, a Service) is in Acted with it alone
+// (MX-49).
 func Detects(kind string) bool {
 	switch kind {
-	case "Pod", "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob", "Node":
+	case "Pod", "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob", "Node", "PersistentVolumeClaim":
 		return true
 	}
 	return false

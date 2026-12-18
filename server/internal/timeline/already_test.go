@@ -267,13 +267,14 @@ func TestASourceOfAlertsThatCannotBeReadIsNotNone(t *testing.T) {
 // and to no viewer of another; its link to the record only to who may see
 // the record, a Secret's found by the start of its line. One that names a
 // namespace or a storage class too, or alone, is the record's viewers'
-// only. A claim's own timeline and a ConfigMap's have their commands.
+// only. A ConfigMap's own timeline has its commands; a claim's are the
+// Detector's since MX-53 (claim_test.go).
 func TestAWatsonCommandOnAnyObjectOfANamespaceMX49(t *testing.T) {
 	obj := func(kind, ns, name string) firetest.Object {
 		return firetest.Object{Cluster: cluster, Kind: kind, Namespace: ns, Name: name}
 	}
 	act := func(min int, words, search string, others bool, on ...firetest.Object) planned.Act {
-		return planned.Act{Change: planned.Change{Kind: planned.KindWatsonCommand, Words: "Watson: " + words, Search: search, Began: zero.Add(time.Duration(min-60) * time.Minute)}, Objects: on, Others: others}
+		return planned.Act{Change: planned.Change{Kind: planned.KindWatsonCommand, Words: "Watson: " + words, Search: search, Began: zero.Add(time.Duration(min-60) * time.Minute), Others: others}, Objects: on}
 	}
 	list := []planned.Act{
 		act(1, "kubectl annotate configmap app-config -n web note=v2 --overwrite", "", false, obj("ConfigMap", "web", "app-config")),
@@ -322,11 +323,8 @@ func TestAWatsonCommandOnAnyObjectOfANamespaceMX49(t *testing.T) {
 	if got := lines(other, firetest.Object{}); len(got) != 0 {
 		t.Errorf("a viewer of shop:\n%s", strings.Join(got, "\n"))
 	}
-	// An object's own timeline: the claim's, the ConfigMap's (without the
-	// line that names a namespace too, for a viewer of web).
-	if got := lines(web, obj("PersistentVolumeClaim", "web", "data-0")); !slices.Equal(got, want[2:]) {
-		t.Errorf("the claim's:\n%s", strings.Join(got, "\n"))
-	}
+	// An object's own timeline: the ConfigMap's (without the line that
+	// names a namespace too, for a viewer of web).
 	if got := lines(web, obj("ConfigMap", "web", "app-config")); !slices.Equal(got, want[:1]) {
 		t.Errorf("the ConfigMap's:\n%s", strings.Join(got, "\n"))
 	}

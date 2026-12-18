@@ -494,12 +494,13 @@ func TestAWatsonCommandOnAnyObjectOfANamespaceMX49(t *testing.T) {
 			t.Errorf("%s: others %v, search %q", got[i].Words, got[i].Others, got[i].Search)
 		}
 	}
-	// Under way on, and acted on, nothing the Detector follows.
+	// Under way on, and acted on, nothing the Detector follows but the
+	// claim, which it follows since MX-53.
 	claim := firetest.Object{Cluster: "c1", Kind: "PersistentVolumeClaim", Namespace: "shop", Name: "data-0"}
-	if ch, ok := tr.UnderWay(ctx, claim, t0.Add(6*time.Minute)); ok {
-		t.Errorf("under way on the claim: %+v", ch)
+	if ch, ok := tr.UnderWay(ctx, claim, t0.Add(6*time.Minute)); !ok || ch.On != claim {
+		t.Errorf("under way on the claim: %+v %v", ch, ok)
 	}
-	if on, err := tr.ActedOn(ctx, claim, t0, t0.Add(time.Hour)); err != nil || len(on) != 0 {
+	if on, err := tr.ActedOn(ctx, claim, t0, t0.Add(time.Hour)); err != nil || len(on) != 1 {
 		t.Errorf("acted on the claim: %v %+v", err, on)
 	}
 	if on, err := tr.ActedOn(ctx, firetest.Object{Cluster: "c1", Kind: "ConfigMap", Namespace: "shop", Name: "app-config"}, t0, t0.Add(time.Hour)); err != nil || len(on) != 0 {

@@ -224,9 +224,11 @@ func (t *Tracker) ActedOn(ctx context.Context, obj firetest.Object, from, to tim
 		if a.Began.Before(from) || a.Began.After(to) {
 			continue
 		}
+		ch := a.Change
+		ch.Others = a.others
 		for _, p := range a.places {
 			if c, ok := p.match(s); ok && !c.sibling {
-				out = append(out, c.with(a.Change).change)
+				out = append(out, c.with(ch).change)
 				break
 			}
 		}
@@ -247,7 +249,8 @@ func (t *Tracker) Acted(ctx context.Context, cluster string, from, to time.Time)
 		if a.Began.Before(from) || a.Began.After(to) {
 			continue
 		}
-		o := Act{Change: a.Change, Named: a.named, Others: a.others}
+		o := Act{Change: a.Change, Named: a.named}
+		o.Others = a.others
 		seen := map[firetest.Object]bool{}
 		for _, p := range a.places {
 			if obj := p.object(cluster); !seen[obj] {
