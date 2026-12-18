@@ -45,6 +45,13 @@ const (
 	maxWindow    = 24 * time.Hour
 	// noCycle is the floor's span of a series with no cycle (decision 5).
 	noCycle = 30 * time.Minute
+	// StaleAfter is how long an object's series may have no point before a
+	// look takes it as stopped (MX-55): three of the lane's steps, so a
+	// scrape or two missed is not enough. Its earlier points are then no
+	// ground for a finding: a Deployment scaled to zero kept the window's
+	// old points for hours, and with them an anomaly raised and a case
+	// opened on a workload with no pods.
+	StaleAfter = 3 * laneStep
 )
 
 // cycleBuckets are the spans a cycle is rounded up to, so that the lanes
@@ -144,6 +151,30 @@ type laneLook struct {
 	reach                 time.Time
 	reachRead, reachKnown bool
 	seasonal              int
+	// stale are the object and check pairs (staleKey) whose series had no
+	// point in the last StaleAfter, which the look judged nothing on;
+	// fresh says some series of the look had one, so the store is current
+	// (MX-55). The lane's subjects are evaluated one after the other.
+	stale map[string]bool
+	fresh bool
+}
+
+// staleKey names an object's check for laneLook.stale.
+func staleKey(o firetest.Object, check string) string { return objKey(o) + "|" + check }
+
+// stopped says whether an open anomaly's series stopped: its object's
+// check was stale in this look while the store was current (MX-55).
+func (l *laneLook) stopped(a Anomaly) bool { return l.fresh && l.stale[staleKey(a.Object, a.Check)] }
+
+// lastPoint is the newest moment of any of the series; false for none.
+func lastPoint(series []metrics.Series) (time.Time, bool) {
+	var last time.Time
+	for _, s := range series {
+		if n := len(s.Points); n > 0 && s.Points[n-1].T.After(last) {
+			last = s.Points[n-1].T
+		}
+	}
+	return last, !last.IsZero()
 }
 
 // newLaneLook starts a lane's look at a cluster.
@@ -159,7 +190,7 @@ func (w *Watch) newLaneLook(ctx context.Context, c Cluster, lane string, now tim
 	if w.o.Cache != nil {
 		cache = w.o.Cache(c.ID)
 	}
-	return &laneLook{w: w, c: c, q: q, scrape: scrape, now: now, lane: lane, owners: profiles.NewOwners(q, cache, now, maxWindow)}, nil
+	return &laneLook{w: w, c: c, q: q, scrape: scrape, now: now, lane: lane, owners: profiles.NewOwners(q, cache, now, maxWindow), stale: map[string]bool{}}, nil
 }
 
 // pastChanges are the planned changes of the look's window, read once.
@@ -421,6 +452,19 @@ func (l *laneLook) evaluateIn(ctx context.Context, s *subject, whole bool) (out 
 		if prof == nil && s.onlyProfiled {
 			continue
 		}
+		mine := tests
+		if s.testsFor != nil {
+			mine = laneTests(l.lane, s.testsFor(prof))
+		}
+		// A series with no point lately is of an object that sends none
+		// now: its old points say nothing of it (MX-55).
+		if last, ok := lastPoint(g.series); !ok || l.now.Sub(last) > StaleAfter {
+			for _, test := range mine {
+				l.stale[staleKey(g.obj, s.check(test))] = true
+			}
+			continue
+		}
+		l.fresh = true
 		// A change under way holds the tests' judgement (decision 21).
 		if w.o.Planned != nil {
 			if _, ok := w.o.Planned.UnderWay(ctx, g.obj, l.now); ok {
@@ -466,10 +510,6 @@ func (l *laneLook) evaluateIn(ctx context.Context, s *subject, whole bool) (out 
 		}
 		if prof != nil && prof.Query != "" {
 			query = prof.Query
-		}
-		mine := tests
-		if s.testsFor != nil {
-			mine = laneTests(l.lane, s.testsFor(prof))
 		}
 		for _, test := range mine {
 			fn := w.o.Tests[test]
@@ -798,7 +838,7 @@ func (w *Watch) profileSignature(ctx context.Context, c Cluster, q firetest.Quer
 			s.profiles[objKey(p.Object)] = p
 		}
 	}
-	l := &laneLook{w: w, c: c, q: q, scrape: scrape, now: now, lane: LaneOf(v)}
+	l := &laneLook{w: w, c: c, q: q, scrape: scrape, now: now, lane: LaneOf(v), stale: map[string]bool{}}
 	var cache platform.Source
 	if w.o.Cache != nil {
 		cache = w.o.Cache(c.ID)

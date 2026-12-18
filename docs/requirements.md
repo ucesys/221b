@@ -1623,6 +1623,8 @@ It is built in four steps, each useful without the next:
   - [x] MX-52 the Shape column draws the anomaly's own series, kept with it, with its usual range and its onset
   - [x] MX-53 a Watson command or an approved change on a volume claim, its resize among them, is a planned change on the claim for Lestrade; an object's own Timeline keeps what also names no object of a namespace to its record's viewers
   - [x] MX-54 a label's and an annotation's value set on a Secret hidden in its command's record, the key kept
+  - [x] MX-55 a series with no recent point judged on nothing, and what is open on it ended as *no data*
+  - [x] MX-56 an anomaly's drawer charts on past its end, to now, read again each minute, its span shaded and its end marked; a line that stopped says since when
 - [ ] **M4. Learn**: signatures suggested from closed cases, similar cases, the Capacity review
 
 This phase changes one line of the Scope above, changed with M1: the console keeps a history of its alerts (and, from M3, a small snapshot of a case's evidence), and still no metrics or logs; it reads metrics from each cluster's own Prometheus.

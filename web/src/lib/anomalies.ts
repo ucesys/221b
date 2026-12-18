@@ -20,8 +20,8 @@ export type AnomalyType = 'early-warning' | 'recorded-during-change' | 'anomaly'
 /** Where a warning stands: waiting for its outcome (active), ended by the outcome, its hold time or an acknowledgment, or recorded during a change. */
 export type AnomalyState = 'waiting' | 'outcome' | 'held' | 'acknowledged' | 'recorded'
 
-/** Where an anomaly or a trend stands (M3): found and not confirmed (listed only behind Show unconfirmed), confirmed and active, waiting for the judge's verdict on its metric, or ended: back within its profile, acknowledged, or a trend that reached its limit. */
-export type ObservationState = 'unconfirmed' | 'confirmed' | 'verdict-pending' | 'returned' | 'acknowledged' | 'arrived'
+/** Where an anomaly or a trend stands (M3): found and not confirmed (listed only behind Show unconfirmed), confirmed and active, waiting for the judge's verdict on its metric, or ended: back within its profile, its series stopped (no-data, MX-55), acknowledged, or a trend that reached its limit. */
+export type ObservationState = 'unconfirmed' | 'confirmed' | 'verdict-pending' | 'returned' | 'no-data' | 'acknowledged' | 'arrived'
 
 /** The test that found an anomaly or a trend: the row's Shape glyph. */
 export type FindingKind = 'constant-break' | 'rate-above-history' | 'seasonal-departure' | 'level-shift' | 'rising-floor' | 'not-coming-back' | 'flat-top' | 'trend-to-limit'
@@ -454,6 +454,9 @@ export function stateWords(a: StateOf): { label: string; tone: string; detail: s
     }
     case 'returned':
       return { label: a.type === 'trend' ? 'Ended: no longer on course' : 'Ended: back within its profile', tone: 'mut', detail: at }
+    case 'no-data':
+      // Its object sends nothing now (MX-55): scaled to zero, deleted, or no longer scraped. Nothing says it came back to usual.
+      return { label: 'Ended: no data', tone: 'mut', detail: at ? `${at} · its series stopped` : 'its series stopped' }
     case 'arrived':
       return { label: 'Reached its limit', tone: 'err', detail: at }
   }
@@ -651,6 +654,11 @@ export interface AnomalyChart {
   usual?: { low: number; high: number; median?: number; kind: string; words: string; historyStart: string; historyEnd: string }
   noUsual?: string
   limit?: { value: number; text: string }
+  /** When it ended and why, for the chart to mark; absent while it holds (MX-56). */
+  ended?: string
+  endedReason?: ObservationState
+  /** The line's last point, when the store has none since: the object sends nothing now (MX-55). */
+  noDataSince?: string
 }
 
 const anomalyPath = (id: string) => '/api/v1/observability/anomalies/' + encodeURIComponent(id)

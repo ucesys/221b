@@ -183,14 +183,24 @@ func (w *Watch) anomalies(ctx context.Context, l *laneLook, founds []found, eval
 	}
 	// The triages that wait for their provider are handed again (after M3).
 	w.retryTriages(ctx, l.c.ID)
-	// Back within its profile at two steady looks in a row: returned.
+	// Back within its profile at two steady looks in a row: returned; its
+	// series stopped meanwhile: no data (MX-55). A look in which no series
+	// at all was current ends nothing: the store is behind, which says
+	// nothing of the objects.
+	if !l.fresh {
+		return
+	}
 	for _, a := range o.open {
 		if a.Kind != AlertKindAnomaly || seen[a.ID] || !evaluated[a.Check] || a.Finding.Kind == stats.FindingConstantBreak {
 			continue
 		}
 		if l.now.Sub(a.Seen) >= 2*w.o.Steady-w.o.Steady/2 {
-			if _, err := w.o.Anomalies.EndAnomaly(ctx, a.ID, l.now, AnomalyReturned); err != nil {
-				w.o.Logger.Warn("an anomaly back within its profile cannot be ended", "anomaly", a.ID, "err", err)
+			reason := AnomalyReturned
+			if l.stopped(a) {
+				reason = AnomalyNoData
+			}
+			if _, err := w.o.Anomalies.EndAnomaly(ctx, a.ID, l.now, reason); err != nil {
+				w.o.Logger.Warn("an anomaly no longer found cannot be ended", "anomaly", a.ID, "reason", reason, "err", err)
 			}
 		}
 	}
@@ -538,13 +548,22 @@ func (w *Watch) trends(ctx context.Context, l *laneLook, founds []found, evaluat
 		}
 		w.raiseTrend(ctx, a, x, checks, l.scrape)
 	}
+	// As for an anomaly: not found at two slow looks, returned or, its
+	// series stopped, no data; nothing ends in a look with nothing current.
+	if !l.fresh {
+		return
+	}
 	for _, a := range o.open {
 		if a.Kind != AlertKindTrend || seen[a.ID] || !evaluated[a.Check] {
 			continue
 		}
 		if l.now.Sub(a.Seen) >= 2*w.o.Slow-w.o.Slow/2 {
-			if _, err := w.o.Anomalies.EndAnomaly(ctx, a.ID, l.now, AnomalyReturned); err != nil {
-				w.o.Logger.Warn("a trend no longer found cannot be ended", "trend", a.ID, "err", err)
+			reason := AnomalyReturned
+			if l.stopped(a) {
+				reason = AnomalyNoData
+			}
+			if _, err := w.o.Anomalies.EndAnomaly(ctx, a.ID, l.now, reason); err != nil {
+				w.o.Logger.Warn("a trend no longer found cannot be ended", "trend", a.ID, "reason", reason, "err", err)
 			}
 		}
 	}

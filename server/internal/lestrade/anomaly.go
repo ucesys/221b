@@ -283,7 +283,7 @@ func (m *Memory) EndAnomaly(_ context.Context, id string, at time.Time, reason s
 
 // endReason says whether a reason is one an anomaly ends for.
 func endReason(r string) bool {
-	return r == AnomalyReturned || r == AnomalyAcknowledged || r == AnomalyArrived
+	return r == AnomalyReturned || r == AnomalyNoData || r == AnomalyAcknowledged || r == AnomalyArrived
 }
 
 func (m *Memory) Between(_ context.Context, cluster string, objs []firetest.Object, from, to time.Time) ([]Anomaly, error) {

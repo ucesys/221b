@@ -39,6 +39,9 @@ type chartAnswer struct {
 		Value float64
 		Text  string
 	}
+	Ended       *time.Time
+	EndedReason string
+	NoDataSince *time.Time
 }
 
 // keptProfiles is a reader of the profiles a test gives it.
@@ -63,6 +66,9 @@ type seriesStore struct {
 	mu      sync.Mutex
 	queries []string
 	value   func(query string, t time.Time) float64
+	// until, when set, is the last moment the series has points: the
+	// object sends nothing after it (MX-55).
+	until time.Time
 }
 
 func (s *seriesStore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -80,6 +86,9 @@ func (s *seriesStore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var pts []string
 	for t := at("start"); t <= at("end"); t += at("step") {
+		if !s.until.IsZero() && time.Unix(int64(t), 0).After(s.until) {
+			break
+		}
 		pts = append(pts, fmt.Sprintf(`[%d,"%g"]`, int64(t), s.value(q.Get("query"), time.Unix(int64(t), 0))))
 	}
 	fmt.Fprintf(w, `{"status":"success","data":{"resultType":"matrix","result":[{"metric":{},"values":[%s]}]}}`, strings.Join(pts, ","))
@@ -222,9 +231,14 @@ func TestAnAnomalysChartAndItsUsualRange(t *testing.T) {
 	if _, y, body := askChart(t, c, srv, "c-gone"); y.State != "ready" || y.Usual != nil || !strings.Contains(y.NoUsual, "no longer kept") {
 		t.Errorf("no profile: %s", body)
 	}
-	// One that ended is drawn to its end.
-	if _, e, body := askChart(t, c, srv, "c-ended"); !e.Window.To.Equal(end) {
+	// One that ended is drawn on past its end, to now, its end and why
+	// said for the chart to mark (MX-56).
+	if _, e, body := askChart(t, c, srv, "c-ended"); e.Window.To.Before(now) || !e.Window.From.Equal(onset.Add(-2*time.Hour)) ||
+		e.Ended == nil || !e.Ended.Equal(end) || e.EndedReason != lestrade.AnomalyReturned || e.NoDataSince != nil {
 		t.Errorf("the ended one's window: %s", body)
+	}
+	if _, g, body := askChart(t, c, srv, "c-gauge"); g.Ended != nil || g.EndedReason != "" {
+		t.Errorf("one that holds is said to have ended: %s", body)
 	}
 	if code, _, _ := askChart(t, c, srv, "nope"); code != http.StatusNotFound {
 		t.Errorf("one that is none: %d", code)
@@ -338,5 +352,62 @@ func TestTheEarlyWarningsBesideAnAnomaly(t *testing.T) {
 	}
 	if strings.Contains(body, "dns") || strings.Contains(body, "kube-system") {
 		t.Errorf("a warning the person may not see is told: %s", body)
+	}
+}
+
+// An anomaly whose object stopped sending: its chart runs to now, and says
+// since when the store has no point of it (MX-55, MX-56).
+func TestAnAnomalysChartSaysWhenItsSeriesStoppedMX56(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	onset := now.Add(-5 * time.Hour)
+	stopped := now.Add(-3 * time.Hour)
+	shop := firetest.Object{Cluster: "local", Kind: "Deployment", Namespace: "web", Name: "shop", WorkloadKind: "Deployment", WorkloadName: "shop"}
+	memory := `sum by (namespace, pod) (container_memory_working_set_bytes{namespace="web",pod=~"shop-.+"})`
+	end := now.Add(-time.Hour)
+	a := lestrade.Anomaly{ID: "c-stopped", Cluster: "local", Kind: lestrade.AlertKindAnomaly, Check: "workload.memory-floor", Object: shop, Confirmed: true, Began: onset, Seen: stopped,
+		Ended: &end, EndedReason: lestrade.AnomalyNoData,
+		Finding: stats.Finding{Kind: stats.FindingRisingFloor, Check: "workload.memory-floor", Object: shop, Metric: "container_memory_working_set_bytes", Query: memory, Onset: onset}}
+	store := &seriesStore{value: func(string, time.Time) float64 { return 3e9 }, until: stopped}
+	srv, _, c := chartWorld(t, nil, store, []lestrade.Anomaly{a}, nil)
+	_, got, body := askChart(t, c, srv, "c-stopped")
+	if got.State != "ready" || got.Window.To.Before(now) || got.Ended == nil || got.EndedReason != lestrade.AnomalyNoData {
+		t.Fatalf("the chart of one whose series stopped: %s", body)
+	}
+	if got.NoDataSince == nil || got.NoDataSince.After(stopped) || stopped.Sub(*got.NoDataSince) > 5*time.Minute {
+		t.Fatalf("no data since %v, the series' last point near %v: %s", got.NoDataSince, stopped, body)
+	}
+	// A line that goes on to now says nothing of the kind.
+	store.mu.Lock()
+	store.until = time.Time{}
+	store.mu.Unlock()
+	if _, on, body := askChart(t, c, srv, "c-stopped"); on.NoDataSince != nil {
+		t.Fatalf("a line that goes on is said to have stopped: %s", body)
+	}
+}
+
+// The chart's window: from two hours before the onset to now, at most
+// seven days; longer, one that holds keeps the seven days to now, one that
+// ended its start, or the seven days to its end (MX-56).
+func TestAnAnomalysChartWindowMX56(t *testing.T) {
+	now := time.Date(2026, 12, 18, 18, 0, 0, 0, time.UTC)
+	day := 24 * time.Hour
+	at := func(d time.Duration) time.Time { return now.Add(d) }
+	ptr := func(t time.Time) *time.Time { return &t }
+	for _, c := range []struct {
+		name     string
+		onset    time.Time
+		ended    *time.Time
+		from, to time.Time
+	}{
+		{"holds", at(-5 * time.Hour), nil, at(-7 * time.Hour), now},
+		{"ended an hour ago", at(-5 * time.Hour), ptr(at(-time.Hour)), at(-7 * time.Hour), now},
+		{"holds for ten days", at(-10 * day), nil, at(-7 * day), now},
+		{"ended nine days ago, after a day", at(-10 * day), ptr(at(-9 * day)), at(-10*day - 2*time.Hour), at(-3*day - 2*time.Hour)},
+		{"lasted nine days", at(-10 * day), ptr(at(-day)), at(-8 * day), at(-day)},
+	} {
+		from, to := chartWindow(c.onset, c.ended, now)
+		if !from.Equal(c.from) || !to.Equal(c.to) {
+			t.Errorf("%s: %v to %v, want %v to %v", c.name, from, to, c.from, c.to)
+		}
 	}
 }

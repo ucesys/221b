@@ -243,6 +243,10 @@ interface Props {
   waiting?: boolean
   /** The span before the store's reach, drawn hatched with its caption. */
   before?: { from: number; caption: string }
+  /** A span picked out, tinted as the Timeline's is: an anomaly from its onset to its end (MX-56). Its name is said to a screen reader. */
+  shade?: { from: number; to: number; name: string }
+  /** The span from a moment to the window's end, veiled so its lines read lighter, its caption in its corner: after an anomaly ended (MX-56). */
+  after?: { from: number; caption: string }
   /** What the corner says beside the title; the newest values when not given. */
   now?: string
   /** The legend's note, after the swatches. */
@@ -589,7 +593,15 @@ export function MetricChart(p: Props) {
   }, [plotted, long, onNarrow, p.lines, p.start, p.end, p.moments, p.band])
 
   const now = p.now ?? (plotted ? newest(p.lines, p.unit) : '')
-  const label = summary(p.title, plotted ? p.lines : [], p.unit) + (plotted && p.band ? ` The ${bandText(p.band, p.unit)}.` : '') + (plotted && p.before ? ` Nothing is held ${p.before.caption}.` : '')
+  const label =
+    summary(p.title, plotted ? p.lines : [], p.unit) +
+    (plotted && p.band ? ` The ${bandText(p.band, p.unit)}.` : '') +
+    (plotted && p.before ? ` Nothing is held ${p.before.caption}.` : '') +
+    (plotted && p.shade ? ` Shaded: ${p.shade.name}.` : '') +
+    (plotted && p.after ? ` Lighter: ${p.after.caption}.` : '')
+  // Where a moment falls across the plot, 0 to 1.
+  const across = (t: number) => (p.end > p.start ? Math.max(0, Math.min(1, (t - p.start) / (p.end - p.start))) : 0)
+  const plotWidth = `(100% - ${grid.left + grid.right}px)`
   const height = p.height ?? 170
   const code = p.code ?? namedByMetric(p.title)
   return (
@@ -630,6 +642,49 @@ export function MetricChart(p: Props) {
             >
               <span style={{ fontSize: 11, color: 'var(--fg2)', textAlign: 'center', padding: '0 6px' }}>{p.before.caption}</span>
             </div>
+          )}
+          {p.shade && across(p.shade.to) > across(p.shade.from) && (
+            <div
+              aria-hidden="true"
+              data-testid={p.testId ? `${p.testId}-shade` : undefined}
+              style={{
+                position: 'absolute',
+                pointerEvents: 'none',
+                top: grid.top,
+                bottom: grid.bottom,
+                left: `calc(${grid.left}px + ${plotWidth} * ${across(p.shade.from)})`,
+                width: `calc(${plotWidth} * ${across(p.shade.to) - across(p.shade.from)})`,
+                background: 'var(--warn-bg, rgba(240, 180, 60, 0.16))',
+                opacity: 0.6,
+              }}
+            />
+          )}
+          {p.after && across(p.after.from) < 1 && (
+            <div
+              aria-hidden="true"
+              data-testid={p.testId ? `${p.testId}-after` : undefined}
+              style={{
+                position: 'absolute',
+                pointerEvents: 'none',
+                top: grid.top,
+                bottom: grid.bottom,
+                left: `calc(${grid.left}px + ${plotWidth} * ${across(p.after.from)})`,
+                right: grid.right,
+                // The card's ground over the lines, half through: they read lighter, still there.
+                background: 'var(--surface)',
+                opacity: 0.5,
+                borderLeft: '1px dashed var(--fg3)',
+              }}
+            />
+          )}
+          {p.after && across(p.after.from) < 1 && (
+            <span
+              aria-hidden="true"
+              data-testid={p.testId ? `${p.testId}-after-caption` : undefined}
+              style={{ position: 'absolute', pointerEvents: 'none', top: grid.top + 2, right: grid.right + 4, fontSize: 11, color: 'var(--fg2)', whiteSpace: 'nowrap' }}
+            >
+              {p.after.caption}
+            </span>
           )}
         </div>
       ) : p.waiting ? (

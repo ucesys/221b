@@ -23,7 +23,9 @@ import (
 //
 //   - GET /api/v1/observability/anomalies/{alertHistoryId}/chart is the
 //     anomaly's or the trend's own series from two hours before its onset
-//     to its end, or to now, read from the cluster's store as the person,
+//     to now, past its end (MX-56: what the metric did after it is the
+//     first thing asked of one that ended), at most seven days from that
+//     start, read from the cluster's store as the person,
 //     with the usual range its profile gives (series_profile_id): the 1st
 //     to the 99th percentile and the median, the profile's kind and the
 //     span of its history. It is apart from the anomaly's own answer, so
@@ -75,6 +77,36 @@ type anomalyChart struct {
 	Usual   *anomalyUsual `json:"usual,omitempty"`
 	NoUsual string        `json:"noUsual,omitempty"`
 	Limit   *anomalyLimit `json:"limit,omitempty"`
+	// Ended is when it ended and EndedReason why (lestrade's reasons),
+	// for the chart to mark; none while it holds (MX-56).
+	Ended       *time.Time `json:"ended,omitempty"`
+	EndedReason string     `json:"endedReason,omitempty"`
+	// NoDataSince is the series' last point when the store has none in
+	// the window's last lestrade.StaleAfter: the object was scaled to
+	// zero, deleted or is no longer scraped (MX-55, MX-56).
+	NoDataSince *time.Time `json:"noDataSince,omitempty"`
+}
+
+// chartWindow is what an anomaly's chart reads: from two hours before its
+// onset to now, past its end (MX-56), at most MaxEvidenceWindow. Longer,
+// one that holds keeps the last seven days to now, as before; one that
+// ended keeps its start and runs on to seven days after it, or, ended
+// later than that, the seven days to its end.
+func chartWindow(onset time.Time, ended *time.Time, now time.Time) (time.Time, time.Time) {
+	from, to := onset.Add(-casework.EvidenceBefore), now
+	if onset.IsZero() || from.After(to) {
+		from = to.Add(-casework.EvidenceBefore)
+	}
+	if to.Sub(from) <= casework.MaxEvidenceWindow {
+		return from, to
+	}
+	switch {
+	case ended == nil:
+		return to.Add(-casework.MaxEvidenceWindow), to
+	case ended.Sub(from) <= casework.MaxEvidenceWindow:
+		return from, from.Add(casework.MaxEvidenceWindow)
+	}
+	return ended.Add(-casework.MaxEvidenceWindow), *ended
 }
 
 // anomalyUsual is a profile's usual range, and the history it is from.
@@ -110,12 +142,17 @@ func (s *Server) anomalyChart(r *http.Request, a lestrade.Anomaly) anomalyChart 
 	if onset.IsZero() {
 		onset = a.Began
 	}
-	to := s.opts.Now().UTC().Truncate(time.Second)
-	if a.Ended != nil && a.Ended.Before(to) {
-		to = a.Ended.UTC()
+	now := s.opts.Now().UTC().Truncate(time.Second)
+	var ended *time.Time
+	if a.Ended != nil && !a.Ended.After(now) {
+		e := a.Ended.UTC()
+		ended = &e
 	}
-	from, to := casework.EvidenceWindow(casework.EvidenceAnomaly, onset, to)
+	from, to := chartWindow(onset, ended, now)
 	out := anomalyChart{State: anomalyChartEmpty, Metric: f.Metric, Unit: unitOfMetric(f.Metric), Quantity: quantityLevel, Window: anomalyWindow{From: from, To: to}, Onset: onset, Points: [][2]any{}}
+	if ended != nil {
+		out.Ended, out.EndedReason = ended, firstOf(a.EndedReason, lestrade.AnomalyReturned)
+	}
 	check := firstOf(a.Check, f.Check)
 	item, known := profiles.ItemOf(check)
 	if known {
@@ -174,6 +211,12 @@ func (s *Server) anomalyChart(r *http.Request, a lestrade.Anomaly) anomalyChart 
 	if len(out.Points) == 0 {
 		out.Message = "The store holds no points of it in this window, or none you may see."
 		return out
+	}
+	// The window runs to now: a line that stops well before it is of an
+	// object that sends nothing now (MX-55), which the chart says.
+	if last := points[len(points)-1].T; to.Equal(now) && now.Sub(last) > lestrade.StaleAfter {
+		l := last.UTC()
+		out.NoDataSince = &l
 	}
 	out.State = anomalyChartReady
 	return out

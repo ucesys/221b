@@ -54,6 +54,11 @@ const (
 	// AnomalyReturned: ended, back within its profile (2 steady looks) or,
 	// for a trend, no longer found (2 slow looks).
 	AnomalyReturned = "returned"
+	// AnomalyNoData: ended because its object's series stopped: no point
+	// in the last StaleAfter at two looks in a row, while the cluster's
+	// other series went on (MX-55). The object was scaled to zero, deleted
+	// or is no longer scraped; nothing says it came back to usual.
+	AnomalyNoData = "no-data"
 	// AnomalyAcknowledged: ended by an acknowledgment.
 	AnomalyAcknowledged = "acknowledged"
 	// AnomalyArrived: a trend that reached its limit.
@@ -137,8 +142,8 @@ type Anomaly struct {
 	Usual  *Usual
 	// Began is the look that found it, Seen the last look that found it
 	// still, Ended when it ended (nil while it holds), and EndedReason why
-	// (AnomalyReturned, AnomalyAcknowledged or AnomalyArrived; "" while it
-	// holds).
+	// (AnomalyReturned, AnomalyNoData, AnomalyAcknowledged or
+	// AnomalyArrived; "" while it holds).
 	Began       time.Time
 	Seen        time.Time
 	Ended       *time.Time
@@ -188,7 +193,7 @@ type AnomalyStore interface {
 	// Anomaly is one, by its alert_history_id; false when there is none.
 	Anomaly(ctx context.Context, id string) (Anomaly, bool, error)
 	// EndAnomaly ends one at a moment, for a reason (AnomalyReturned,
-	// AnomalyAcknowledged or AnomalyArrived); false when it had ended
+	// AnomalyNoData, AnomalyAcknowledged or AnomalyArrived); false when it had ended
 	// already.
 	EndAnomaly(ctx context.Context, id string, at time.Time, reason string) (bool, error)
 	// Between are those of a cluster on objs (every object when none),
