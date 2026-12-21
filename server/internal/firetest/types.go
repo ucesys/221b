@@ -100,6 +100,11 @@ const (
 	DetectorFlatTop = "flat-top"
 	// DetectorTrendToLimit: the series is on course to reach its limit.
 	DetectorTrendToLimit = "trend-to-limit"
+	// DetectorLeak: memory or threads of a subset of a workload's pods
+	// climb without stopping, not following vCPU, to a ceiling (MX-63).
+	// A catalogue test only, not a signature's detector: it is not among
+	// ProfileTestDetectors.
+	DetectorLeak = "leak"
 )
 
 // ProfileTestDetectors are the detectors that are profile tests, in the

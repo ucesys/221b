@@ -54,6 +54,7 @@ const (
 	FindingNotComingBack     = firetest.DetectorNotComingBack
 	FindingFlatTop           = firetest.DetectorFlatTop
 	FindingTrendToLimit      = firetest.DetectorTrendToLimit
+	FindingLeak              = firetest.DetectorLeak
 )
 
 // What a test answers (Result.State), as a signature's firing test does.
@@ -235,6 +236,11 @@ type Finding struct {
 	// Severity is "" for none; a trend is warning, or error when it
 	// arrives within the hour.
 	Severity string
+	// Leak is what the leak test found; nil for another finding (MX-63).
+	Leak *Leak
+	// Together is what the workload's other metric did meanwhile; nil
+	// when it was not read (MX-61).
+	Together *Together
 }
 
 // Input is what a test is given: the object's series at the lane's step,
@@ -279,6 +285,17 @@ type Input struct {
 	// can say why.
 	Earlier []metrics.Point
 	Reach   time.Time
+	// Companion is the workload's other metric over the same points, its
+	// pods pooled: vCPU for memory and threads, memory for vCPU; nil when
+	// it has none (MX-61, MX-63). CompanionName names it ("vCPU").
+	Companion     []metrics.Point
+	CompanionName string
+	// Restarts are when the object's pods restarted or were killed over
+	// the points (MX-63).
+	Restarts []time.Time
+	// Thresholds are the detection's figures; the zero value is
+	// DefaultThresholds.
+	Thresholds Thresholds
 }
 
 // Result is a test's answer: State is Fine, Fired or NoData, Reason why

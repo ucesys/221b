@@ -129,6 +129,9 @@ type Options struct {
 	// keeps and how long a pass may ask its store (profiles.OptionGroup;
 	// MX-43), as each begins; nil is profiles.DefaultLimits.
 	ProfileLimits func(ctx context.Context) (profiles.Limits, error)
+	// Thresholds reads the detection's figures (DetectionOptionGroup;
+	// MX-60 to MX-65) at each look; nil is stats.DefaultThresholds.
+	Thresholds func(ctx context.Context) (stats.Thresholds, error)
 	// Anomalies keeps the anomalies and trends; nil raises none.
 	Anomalies AnomalyKeeper
 	// ObservationCases opens or joins an anomaly's or a trend's case and
@@ -1058,4 +1061,18 @@ func (w *Watch) count(f func(s *dayCounts)) {
 func (w *Watch) failed(where, why string) {
 	w.o.Logger.Warn("Lestrade could not evaluate", "where", where, "why", why)
 	w.count(func(s *dayCounts) { s.failed[where] = why })
+}
+
+// thresholds are the detection's figures as they are now; the built-in
+// ones when they cannot be read.
+func (w *Watch) thresholds(ctx context.Context) stats.Thresholds {
+	if w.o.Thresholds == nil {
+		return stats.DefaultThresholds()
+	}
+	t, err := w.o.Thresholds(ctx)
+	if err != nil {
+		w.o.Logger.Warn("the detection's thresholds cannot be read: the built-in ones are used", "err", err)
+		return stats.DefaultThresholds()
+	}
+	return t
 }
