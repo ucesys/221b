@@ -740,7 +740,7 @@ button.rk-marker[data-dot] {
   border-color: transparent;
   background: transparent;
 }
-.rk-ring {
+.rk-mark-ring {
   width: 9px;
   height: 9px;
   border-radius: 50%;

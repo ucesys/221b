@@ -779,7 +779,7 @@ function Markers({ markers, onMoments, testId }: { markers: MomentMarker[]; onMo
           style={{ left: m.left, width: m.width, cursor: onMoments ? 'pointer' : 'default' }}
           data-testid={testId ? `${testId}-marker` : undefined}
         >
-          {m.label || <span className="rk-ring" aria-hidden="true" />}
+          {m.label || <span className="rk-mark-ring" aria-hidden="true" />}
         </button>
       ))}
     </div>
