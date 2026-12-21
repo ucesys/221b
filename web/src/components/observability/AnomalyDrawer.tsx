@@ -18,6 +18,11 @@
 // page (MX-64); *Normal for this workload* dismisses it as normal in one
 // click, as the dialog's first reason does, with a toast that says what it
 // did; the dialog stays for the other reasons (MX-66).
+//
+// The owner's seventh list (December 21, 2026): its header says Active or
+// Past, and Dismiss is offered on one that ended too, so one rated high
+// leaves Needs attention; on one Wiggins dismissed that still needs a
+// person as well (MX-70).
 import { useCallback, useEffect, useState } from 'react'
 import { CallError } from '../../api/call'
 import {
@@ -29,9 +34,11 @@ import {
   eventText,
   findingLine,
   leakText,
+  mayDismiss,
   normalDone,
   OUTCOME_WORDS,
   peersSayMore,
+  phaseTag,
   podsText,
   readAnomaly,
   RISK_WORDS,
@@ -395,7 +402,7 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
           Normal for this workload
         </button>
       )}
-      {may && !a.dismissed && (
+      {a.mayAct && mayDismiss(a) && (
         <button className="rk-btn" disabled={busy} onClick={() => setDismissing(true)} aria-haspopup="dialog" data-testid="anomaly-dismiss">
           Dismiss…
         </button>
@@ -426,8 +433,12 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
       {kind} · <span className="rk-mono">{a.check}</span> · {clusterName(a.cluster)}
     </span>
   )
+  const phase = phaseTag(a)
   const facts = (
     <span style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
+      <span className="rk-tag" data-tone={phase.tone} style={{ fontSize: 11, padding: '2px 8px' }} data-testid="anomaly-drawer-phase">
+        {phase.label}
+      </span>
       <span className="rk-tag" data-tone={s.tone} style={{ fontSize: 11, padding: '2px 8px' }} data-testid="anomaly-drawer-state" data-state={a.state}>
         {s.label}
       </span>

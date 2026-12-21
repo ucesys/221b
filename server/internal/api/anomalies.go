@@ -106,6 +106,14 @@ import (
 // case opened from one Wiggins dismissed or watched, a restore of one it
 // dismissed, and a case it opened closed as not a problem. Each answers
 // the anomaly as GET does, with its triages.
+//
+// Since the owner's seventh list (December 21, 2026), each row says whether
+// it holds at the moment (active) or ended, and an anomaly its highest risk
+// at any look (peakRisk). An anomaly rated high, once confirmed, needs
+// attention until a person dismisses it (MX-70): after it ended, in every
+// list for as long as it is kept, and after Wiggins dismissed it. A person
+// may dismiss and restore an anomaly that ended, and dismiss one such that
+// Wiggins dismissed, their dismissal taking the place of its.
 
 // Anomalies is what the API reads of the early warnings, and how one is
 // ended; lestrade.Store implements it.
@@ -182,7 +190,10 @@ type anomalyRow struct {
 	Diagnosis   *anomalyDiagnosis `json:"diagnosis,omitempty"`
 	// Risk is how much it matters, and why (MX-46); none for a firing
 	// recorded during a planned change, and for one that was not rated.
-	Risk *anomalyRisk `json:"risk,omitempty"`
+	// PeakRisk is the highest level any look rated an anomaly or a trend
+	// (MX-70), which a person's mark does not lower; "" for none.
+	Risk     *anomalyRisk `json:"risk,omitempty"`
+	PeakRisk string       `json:"peakRisk,omitempty"`
 	// Sketch is an anomaly's or a trend's own series over its window, as
 	// Lestrade kept it at its looks, for the row's Shape (MX-52); none for
 	// an early warning, a constant's break and one of before it.
@@ -193,6 +204,10 @@ type anomalyRow struct {
 	// Event is the cluster event it is part of, its first anomaly's id
 	// (MX-64); "" when it fired alone.
 	Event string `json:"event,omitempty"`
+	// Active is a row that holds at the moment, Past one that ended: the
+	// tag of its State (MX-70). A past anomaly rated high needs attention
+	// until a person dismisses it.
+	Active bool `json:"active"`
 }
 
 // anomalySketch is the points of an anomaly's own series, as few and as
@@ -689,6 +704,7 @@ func (sc alertsScope) anomaly(wn lestrade.Warning, at time.Time) (anomalyRow, bo
 		Title: v.Title, Metric: v.Metric, Sentence: lestrade.Sentence(seen, v), Basis: lestrade.Basis(v), Severity: h.Severity,
 		Objects: []anomalyObject{}, Began: h.Began, HoldsUntil: wn.HoldsUntil(), OutcomeDueAt: h.OutcomeDue, Ended: wn.Ended(at),
 		State: wn.State(at), NeedsAttention: wn.Active(at), Told: []anomalyTold{}}
+	row.Active = row.Ended == nil
 	if !h.Raised {
 		row.Type, row.Risk = anomalyRecorded, nil
 	}
@@ -968,9 +984,12 @@ func (sc alertsScope) observation(ctx context.Context, a lestrade.Anomaly, at ti
 		check = f.Check
 	}
 	confirmed := state == lestrade.AnomalyConfirmed || ended != nil && a.Confirmed
-	row := anomalyRow{Number: a.Number, Risk: riskView(a.Risk), AnomalyID: a.ID, Type: typ, Cluster: a.Cluster, Check: check, Title: check, Metric: f.Metric, Sentence: a.Sentence, Basis: f.Basis,
-		Severity: a.Severity, Objects: []anomalyObject{}, Began: a.Began, Ended: ended, State: state, NeedsAttention: state == lestrade.AnomalyConfirmed,
-		Told: []anomalyTold{}, Shape: f.Kind, Confirmed: &confirmed, Sketch: sketchView(a, at)}
+	// Rated high at any look, it needs attention until a person dismisses
+	// it, ended or dismissed by Wiggins (MX-70).
+	held := lestrade.HeldForAPerson(a, at)
+	row := anomalyRow{Number: a.Number, Risk: riskView(a.Risk), PeakRisk: a.PeakRisk, AnomalyID: a.ID, Type: typ, Cluster: a.Cluster, Check: check, Title: check, Metric: f.Metric, Sentence: a.Sentence, Basis: f.Basis,
+		Severity: a.Severity, Objects: []anomalyObject{}, Began: a.Began, Ended: ended, State: state, NeedsAttention: state == lestrade.AnomalyConfirmed || held,
+		Active: ended == nil, Told: []anomalyTold{}, Shape: f.Kind, Confirmed: &confirmed, Sketch: sketchView(a, at)}
 	if row.Sentence == "" {
 		row.Sentence = f.Detail
 	}
@@ -1035,10 +1054,11 @@ func (sc alertsScope) observation(ctx context.Context, a lestrade.Anomaly, at ti
 	if d := a.DiagnosisStarted; d != nil && !d.After(at) {
 		row.Diagnosis = &anomalyDiagnosis{State: "started", At: d}
 	}
-	// Dismissed, it needs nobody: listed behind Show dismissed (after M3).
+	// Dismissed, it needs nobody: listed behind Show dismissed (after M3);
+	// but one held for a person, which Wiggins dismissed (MX-70).
 	if d := a.Dismissed; d != nil && !d.At.After(at) {
 		row.Dismissed = &anomalyDismissal{By: d.By, ByWiggins: d.ByKind == lestrade.DismissedByWiggins, At: d.At, Reason: d.Reason, ReasonKind: d.ReasonKind}
-		row.NeedsAttention = false
+		row.NeedsAttention = held
 	}
 	return row, true
 }

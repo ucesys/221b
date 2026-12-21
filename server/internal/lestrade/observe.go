@@ -1,6 +1,7 @@
 package lestrade
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math"
@@ -122,6 +123,17 @@ func anomalySentence(f stats.Finding, title string) string {
 	return objectName(f.Object) + ": " + strings.TrimSuffix(firstNonEmpty(f.Detail, strings.ToLower(title)+" left its profile"), ".") + "."
 }
 
+// sightedSentence is what an open anomaly says once a later look found it
+// again: what this look found, not what the first did, so a leak raised at
+// its ceiling that climbs again says so (MX-71). "" keeps what it said,
+// where this look's finding says nothing, as the store keeps its detail.
+func sightedSentence(a Anomaly, f stats.Finding, title string) string {
+	if f.Detail == "" {
+		return ""
+	}
+	return anomalySentence(sighted(a.Finding, f), title)
+}
+
 // newAnomaly is a finding as a row to raise, at its risk.
 func newAnomaly(kind string, x found, risk Risk, now time.Time) Anomaly {
 	obj := x.obj
@@ -162,11 +174,12 @@ func (w *Watch) anomalies(ctx context.Context, l *laneLook, founds []found, eval
 			if l.now.Sub(a.Seen) <= contiguous {
 				looks = a.Looks + 1
 			}
-			if err := w.o.Anomalies.SawAnomaly(ctx, a.ID, l.now, looks, x.f); err != nil {
+			sentence := sightedSentence(*a, x.f, x.subj.title)
+			if err := w.o.Anomalies.SawAnomaly(ctx, a.ID, l.now, looks, x.f, sentence); err != nil {
 				w.failed(l.c.ID, "an anomaly cannot be kept: "+err.Error())
 				continue
 			}
-			a.Looks, a.Seen = looks, l.now
+			a.Looks, a.Seen, a.Sentence = looks, l.now, cmp.Or(sentence, a.Sentence)
 			a.Finding.Kind = sightedKind(a.Finding.Kind, x.f.Kind)
 			w.rate(ctx, a, &x, l.now)
 		} else {
@@ -537,7 +550,9 @@ func (w *Watch) trends(ctx context.Context, l *laneLook, founds []found, evaluat
 		if l.now.Sub(a.Seen) <= w.o.Slow+w.o.Slow/2 {
 			looks = a.Looks + 1
 		}
-		if err := w.o.Anomalies.SawAnomaly(ctx, a.ID, l.now, looks, x.f); err != nil {
+		// A trend's sentence changes when it is raised or escalated, as
+		// before: its arrival is said as of then.
+		if err := w.o.Anomalies.SawAnomaly(ctx, a.ID, l.now, looks, x.f, ""); err != nil {
 			w.failed(l.c.ID, "a trend cannot be kept: "+err.Error())
 			continue
 		}

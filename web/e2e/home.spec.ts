@@ -86,6 +86,35 @@ test('an item’s object opens over the home page, which stays (MX-59)', async (
   await expect(page.getByTestId('home-strip')).toBeVisible()
 })
 
+// MX-70: the home page's anomalies say Active or Past, as the Anomalies
+// page's State does; the server's answer, with its anomalies the API's
+// contract: an active one first, then a past one rated high.
+test('the home page tags each anomaly Active or Past (MX-70)', async ({ page }) => {
+  const at = new Date().toISOString()
+  await page.route(/\/api\/v1\/home\?attention=1$/, async (route) => {
+    const body = (await (await route.fetch()).json()) as { attention?: Record<string, unknown> }
+    body.attention = {
+      ...body.attention,
+      anomalies: {
+        state: 'ready',
+        count: 2,
+        by: { high: 1, medium: 1 },
+        items: [
+          { cluster: 'local', id: 'e2e-active', ref: 'A-401', type: 'anomaly', level: 'medium', tone: 'warn', text: 'Active connections flat at 200', at },
+          { cluster: 'local', id: 'e2e-past', ref: 'A-402', type: 'anomaly', level: 'high', tone: 'warn', text: 'Memory at its ceiling of 8 GiB', at, past: true },
+        ],
+      },
+    }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
+  })
+  await page.goto('/')
+  const anomalies = section(page, 'anomalies')
+  await expect(anomalies.getByTestId('home-item')).toHaveCount(2, { timeout: 30_000 })
+  await expect(anomalies.getByTestId('home-item-phase')).toHaveText(['Active', 'Past'])
+  await expect(section(page, 'alerts').getByTestId('home-item-phase')).toHaveCount(0)
+  expect(await violations(page)).toEqual([])
+})
+
 test('each cluster’s page has its card, with the figures the Nodes tab has (MX-59)', async ({ page, request }) => {
   await page.goto('/#/cluster')
   const card = page.locator('[data-testid=home-card][data-cluster=local]')

@@ -158,7 +158,9 @@ test('fabric-drop raises its early warning within a scrape and a look, listed un
   const tr = page.locator(`[data-testid="anomaly-row"][data-id="${row.earlyWarningId}"]`)
   await expect(tr).toBeVisible({ timeout: 30_000 })
   await expect(tr.getByTestId('anomaly-type')).toHaveText('Early warning')
-  await expect(tr.getByTestId('anomaly-state')).toContainText('Waiting for the outcome')
+  // Its tag, Active, and what it says now (MX-70).
+  await expect(tr.getByTestId('anomaly-phase')).toHaveText('Active')
+  await expect(tr.getByTestId('anomaly-state')).toContainText(/[Uu]ntil /)
   await tr.click()
   await expect(page).toHaveURL(new RegExp(`#/observability/anomalies/${row.earlyWarningId}`))
   const drawer = page.getByTestId('early-warning')
@@ -775,6 +777,76 @@ test('an anomaly’s drawer shows Wiggins’ Pilot triage, and a person opens a 
   await page.getByTestId('anomaly-drawer').getByTestId('anomaly-restore').click()
   await expect(page.getByTestId('anomaly-drawer').getByTestId('anomaly-dismissed')).toHaveCount(0)
   expect(posted.map((p) => p.action)).toEqual(['case', 'diagnose', 'dismiss', 'restore'])
+})
+
+// MX-70 (the owner, December 21, 2026): "High risk anomaly should stay in
+// Needs attention even after it's back to normal until 'Dismissed'", and
+// "It would need to show active/past status in the table on Anomalies
+// page". The rows are the API's contract: an active anomaly, and a past
+// one rated high, newer, that waits for a person; Needs attention lists the
+// active one first, each row tagged; the past one's drawer says Past and
+// offers Dismiss, and dismissed, it leaves Needs attention.
+test('a past anomaly rated high stays in Needs attention, after the active ones, until a person dismisses it (MX-70)', async ({ page }) => {
+  const ended = new Date(Date.now() - 20 * 60_000).toISOString().replace(/\.\d+Z$/, 'Z')
+  const active = { ...CONFIRMED, anomalyId: 'e2e-active', number: 401, risk: { level: 'medium', reason: 'It holds.' }, peakRisk: 'medium', active: true }
+  let past: Record<string, unknown> = {
+    ...CONFIRMED,
+    anomalyId: 'e2e-past',
+    number: 402,
+    sentence: 'Memory at its ceiling of 8 GiB',
+    began: new Date(Date.now() - 60 * 60_000).toISOString().replace(/\.\d+Z$/, 'Z'),
+    ended,
+    state: 'returned',
+    active: false,
+    risk: { level: 'high', reason: 'At its limit.' },
+    peakRisk: 'high',
+  }
+  const posted: string[] = []
+  await page.route(/\/api\/v1\/observability\/anomalies(\?|$)/, (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ at: new Date().toISOString(), clusters: [{ id: 'local', name: 'local' }], anomalies: [past, active] }) }),
+  )
+  await page.route(/\/api\/v1\/observability\/anomalies\/e2e-past(\/[a-z]+)?$/, async (route) => {
+    const action = route.request().url().split('/e2e-past')[1]?.replace('/', '') ?? ''
+    if (action === 'chart')
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ state: 'off', message: 'No source.', metric: CONFIRMED.metric, line: '', quantity: 'level', window: { from: ended, to: ended }, onset: ended, points: [] }),
+      })
+    if (route.request().method() === 'POST') {
+      posted.push(action)
+      if (action === 'dismiss') past = { ...past, needsAttention: false, dismissed: { by: 'e2e@example.com', at: new Date().toISOString(), reason: 'Looked at it.', reasonKind: 'other' } }
+    }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...past, mayAck: false, mayAct: true, triages: [] }) })
+  })
+  await page.goto('/#/observability/anomalies')
+  const rows = page.getByTestId('anomaly-row')
+  await expect(rows).toHaveCount(2)
+  // The active one first, though the past one began later; each says which it is.
+  await expect(rows.nth(0)).toHaveAttribute('data-id', 'e2e-active')
+  await expect(rows.nth(1)).toHaveAttribute('data-id', 'e2e-past')
+  await expect(rows.nth(0).getByTestId('anomaly-phase')).toHaveText('Active')
+  await expect(rows.nth(1).getByTestId('anomaly-phase')).toHaveText('Past')
+  await expect(rows.nth(1).getByTestId('anomaly-state')).toContainText('Back to usual at ')
+  // All lists by the table's sort: the newest first.
+  await page.getByTestId('anomalies-all').click()
+  await expect(rows.nth(0)).toHaveAttribute('data-id', 'e2e-past')
+  await page.getByTestId('anomalies-needs').click()
+  await rows.nth(1).click()
+  const drawer = page.getByTestId('anomaly-drawer')
+  await expect(drawer.getByTestId('anomaly-drawer-phase')).toHaveText('Past')
+  await expect(drawer.getByTestId('anomaly-case')).toHaveCount(0)
+  await drawer.getByTestId('anomaly-dismiss').click()
+  const dialog = page.getByRole('alertdialog', { name: 'Dismiss A-402?' })
+  await expect(dialog).toBeVisible()
+  await dialog.getByTestId('anomaly-dismiss-other').check()
+  await dialog.getByTestId('anomaly-dismiss-reason').fill('Looked at it.')
+  await dialog.getByTestId('confirm-ok').click()
+  await expect(drawer.getByTestId('anomaly-dismissed')).toContainText('Looked at it.')
+  expect(posted).toEqual(['dismiss'])
+  await page.keyboard.press('Escape')
+  await expect(rows).toHaveCount(1)
+  await expect(rows.nth(0)).toHaveAttribute('data-id', 'e2e-active')
 })
 
 // MX-57 and MX-58 (the owner, December 18, 2026: "When opening case from

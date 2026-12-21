@@ -1,6 +1,7 @@
 package lestrade
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -215,11 +216,13 @@ func (w *Watch) constantBreaks(ctx context.Context, c Cluster, watched []signatu
 			a := o.openOf(AlertKindAnomaly, profiles.CheckConstantBreak, obj)
 			created := false
 			if a != nil {
-				if err := w.o.Anomalies.SawAnomaly(ctx, a.ID, now, a.Looks+1, f); err != nil {
+				// What it went to is this look's (MX-71).
+				sentence := sightedSentence(*a, f, cm.name)
+				if err := w.o.Anomalies.SawAnomaly(ctx, a.ID, now, a.Looks+1, f, sentence); err != nil {
 					w.failed(c.ID, "an anomaly cannot be kept: "+err.Error())
 					continue
 				}
-				a.Seen, a.Looks = now, a.Looks+1
+				a.Seen, a.Looks, a.Sentence = now, a.Looks+1, cmp.Or(sentence, a.Sentence)
 				w.rate(ctx, a, &x, now)
 			} else {
 				n := newAnomaly(AlertKindAnomaly, x, w.riskOf(ctx, &x, now), now)

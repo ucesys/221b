@@ -30,6 +30,7 @@ import type { Me } from '../../api/types'
 import {
   ANOMALIES_EVERY_MS,
   actable,
+  activeFirst,
   actOnAnomaly,
   anomalyLabel,
   AS_NORMAL,
@@ -37,6 +38,7 @@ import {
   FINDING_WORDS,
   findingLine,
   hiddenByRisk,
+  isActive,
   namespaceChoices,
   normalDone,
   objectText,
@@ -424,22 +426,19 @@ export const ANOMALY_COLUMNS: ColumnDef<AnomalyItem>[] = [
     label: 'State',
     width: 'minmax(220px, 2fr)',
     min: 220,
-    sortValue: (it) => it.a.state,
-    // Two short lines, which fit the row and the column's least width; every word is in the tip and the drawer.
+    // Active before Past, then by the state (MX-70).
+    sortValue: (it) => (isActive(it.a) ? 0 : 1) + ':' + it.a.state,
+    // Two short lines, which fit the row and the column's least width: the tag, Active or Past, and what it says now (MX-70); every word is in the tip and the drawer.
     cell: (it) => {
       const s = rowState(it.a)
       return (
-        <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2, minWidth: 0 }} title={stateTip(it.a)} data-testid="anomaly-state" data-state={it.a.state}>
-          {s.quiet ? (
-            <span style={{ fontSize: 12, color: it.a.state === 'recorded' ? 'var(--fg2)' : 'var(--fg3)' }}>{s.label}</span>
-          ) : (
-            <span className="rk-tag" data-tone={s.tone} style={{ fontSize: 11, padding: '2px 8px', whiteSpace: 'nowrap' }}>
-              {s.label}
-            </span>
-          )}
+        <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2, minWidth: 0 }} title={stateTip(it.a)} data-testid="anomaly-state" data-state={it.a.state} data-phase={s.tag}>
+          <span className="rk-tag" data-tone={s.tone} style={{ fontSize: 11, padding: '2px 8px', whiteSpace: 'nowrap' }} data-testid="anomaly-phase">
+            {s.tag}
+          </span>
           {s.line && (
             <span
-              style={{ fontSize: 12, color: 'var(--fg3)' }}
+              style={{ fontSize: 12, color: it.a.state === 'recorded' ? 'var(--fg2)' : 'var(--fg3)' }}
               data-testid={s.kind === 'triage' ? 'anomaly-row-triage' : s.kind === 'dismissed' ? 'anomaly-row-dismissed' : undefined}
               data-verdict={s.kind === 'triage' ? (it.a.triage?.verdict ?? '') : undefined}
             >
@@ -562,6 +561,8 @@ export function Anomalies({ route, now, onToast, clusters }: AnomaliesProps) {
   // newer (read again every 15 s).
   const seen = Math.max(now, answer?.at && !asOf ? Date.parse(answer.at) : 0)
   const table = useTable<AnomalyItem>({ id: 'observability-anomalies', columns: ANOMALY_COLUMNS, rows: items, terms, now: seen, defaultSort: { col: 'since', dir: 'asc' }, query, onQuery: (v) => set({ q: v || undefined }) })
+  // Needs attention lists the rows that hold first, then the past ones that wait for a person's dismissal (MX-70).
+  const shown = useMemo(() => (filter.all ? table.shown : activeFirst(table.shown, (it) => it.a)), [filter.all, table.shown])
   const failed = (answer?.clusters ?? []).filter((c) => c.error && (!chosen || c.id === chosen))
   const params = () => Object.fromEntries([...currentRoute().params.entries()])
   // A row opens over the table: an early warning's page, an anomaly's or a trend's drawer. The open one closes.
@@ -696,7 +697,7 @@ export function Anomalies({ route, now, onToast, clusters }: AnomaliesProps) {
       )}
       <DataTable<AnomalyItem>
         label="Anomalies"
-        rows={table.shown}
+        rows={shown}
         cols={table.cols}
         rowKey={(it) => rowId(it.a)}
         rowLabel={(it) => `${anomalyLabel(it.a) ? anomalyLabel(it.a) + ', ' : ''}${typeLabel(it.a).label}, ${sentenceAt(it.a)}, ${it.clusterName}`}
@@ -732,8 +733,8 @@ export function Anomalies({ route, now, onToast, clusters }: AnomaliesProps) {
         rowHeight={ROW_HEIGHT}
       />
       <p style={{ margin: 0, fontSize: 12, color: 'var(--fg3)' }}>
-        Early warnings, confirmed anomalies and trends arriving within a day need someone. Unconfirmed anomalies and firings recorded during a planned change are listed here and raise nothing. Lestrade, the watch, raises them by rules and
-        arithmetic, and rates their risk, with no AI.
+        Early warnings, confirmed anomalies and trends arriving within a day need someone; an anomaly rated high needs someone after it ended too, until a person dismisses it. Unconfirmed anomalies and firings recorded during a planned
+        change are listed here and raise nothing. Lestrade, the watch, raises them by rules and arithmetic, and rates their risk, with no AI.
       </p>
       {open && <EarlyWarning id={open} now={seen} clusterName={(c) => names.get(c) ?? c} onClose={close} onToast={onToast} />}
       {anomalyOpen && <AnomalyDrawer id={anomalyOpen} clusterName={(c) => names.get(c) ?? c} onClose={close} onToast={onToast} onChanged={() => setAgain((n) => n + 1)} />}

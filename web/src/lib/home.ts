@@ -2,7 +2,7 @@
 // how much of its vCPU, memory and pod room is taken; and since MX-59 how
 // its dashboard words and links what needs attention.
 
-import type { HomeCluster, HomeObject, HomeSection, HomeSpend, HomeUse } from '../api/home'
+import type { HomeCluster, HomeItem, HomeObject, HomeSection, HomeSpend, HomeUse } from '../api/home'
 import type { Tone } from '../api/types'
 import { stateOf } from '../api/clusters'
 import { usd } from '../api/sherlock'
@@ -210,6 +210,12 @@ export const SECTION_WORDS: Record<HomeSectionId, { title: string; none: string;
   cases: { title: 'Cases waiting', none: 'No case waits.', all: 'The Inbox' },
   proposals: { title: 'Waiting for your approval', none: 'No proposed change waits for you.', all: 'All proposed changes' },
   changes: { title: 'Recent changes', none: 'Nothing changed in the last 6 hours.', all: 'The Timeline' },
+}
+
+/** An anomaly's or an early warning's tag, as the Anomalies page's State column says it (MX-70): Active, or Past for one that ended and waits for a person's dismissal; none for another section's item. */
+export function itemPhase(id: HomeSectionId, it: Pick<HomeItem, 'past'>): { label: 'Active' | 'Past'; tone: string } | null {
+  if (id !== 'anomalies' && id !== 'warnings') return null
+  return it.past ? { label: 'Past', tone: 'mut' } : { label: 'Active', tone: 'info' }
 }
 
 /** A section's count by tone, risk or whose, in words: "2 errors · 1 warning", "1 high · 3 medium", "1 yours". */

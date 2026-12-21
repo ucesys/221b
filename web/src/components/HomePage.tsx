@@ -5,7 +5,7 @@ import { proposalHref } from './aiops/ProposalLinks'
 import { Loading } from './Loading'
 import { useHome, type HomeCluster, type HomeItem, type HomeSection, type HomeSpend } from '../api/home'
 import type { Me } from '../api/types'
-import { byText, caseLink, healthOf, itemObjectLink, objectWords, SECTION_WORDS, sectionHref, spendText, stripReason, type HomeSectionId } from '../lib/home'
+import { byText, caseLink, healthOf, itemObjectLink, itemPhase, objectWords, SECTION_WORDS, sectionHref, spendText, stripReason, type HomeSectionId } from '../lib/home'
 import { useShowCosts } from '../lib/costs'
 import { fmtAge, fmtTs, nWord } from '../lib/format'
 import { adminHref, aiHref, aiopsHref, clusterHref, FIRST_TAB } from '../lib/router'
@@ -121,12 +121,20 @@ function Lead({ id, it }: { id: HomeSectionId; it: HomeItem }) {
 }
 
 function Item({ id, it, now }: { id: HomeSectionId; it: HomeItem; now: number }) {
+  const phase = itemPhase(id, it)
   const meta = [it.clusterName || it.cluster, it.level, it.mine ? 'yours' : '', id === 'proposals' || id === 'changes' ? it.detail : '', it.at ? fmtAge(it.at, now) + ' ago' : ''].filter(Boolean).join(' · ')
   return (
     <li style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '6px 0', borderTop: '1px solid var(--line)', minWidth: 0 }} data-testid="home-item" data-tone={it.tone}>
       {it.tone && <span className="rk-pill" data-tone={it.tone} style={{ padding: 0, width: 8, height: 8, minWidth: 8, marginTop: 6 }} aria-label={it.tone === 'err' ? 'Error' : 'Warning'} role="img" />}
       <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, fontSize: 12.5 }}>
         <span style={{ overflowWrap: 'anywhere' }}>
+          {phase && (
+            <>
+              <span className="rk-tag" data-tone={phase.tone} style={{ fontSize: 11, padding: '1px 6px' }} data-testid="home-item-phase">
+                {phase.label}
+              </span>{' '}
+            </>
+          )}
           <Lead id={id} it={it} />
         </span>
         {id === 'alerts' && it.detail && <span style={{ color: 'var(--fg2)', overflowWrap: 'anywhere' }}>{it.detail}</span>}

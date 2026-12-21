@@ -184,11 +184,11 @@ func (w *Watch) Diagnose(ctx context.Context, id string) error {
 // bytes.
 const MaxDismissReason = 1000
 
-// Dismiss dismisses an anomaly for a person, for a reason of a kind (a
-// Dismiss constant; "" is DismissOther), with their own words, which only
-// DismissOther needs: it is listed only behind Show dismissed. A dismissal
-// is an outcome Wiggins learns from, and one as normal for the workload
-// teaches its profile too (MX-46).
+// Dismiss dismisses an anomaly for a person, open or ended (MX-70), for a
+// reason of a kind (a Dismiss constant; "" is DismissOther), with their own
+// words, which only DismissOther needs: it is listed only behind Show
+// dismissed. A dismissal is an outcome Wiggins learns from, and one as
+// normal for the workload teaches its profile too (MX-46).
 func (w *Watch) Dismiss(ctx context.Context, id, by, kind, reason string) (Dismissal, error) {
 	reason = strings.TrimSpace(reason)
 	if kind == "" {
@@ -218,10 +218,14 @@ func (w *Watch) Dismiss(ctx context.Context, id, by, kind, reason string) (Dismi
 	if store == nil {
 		return Dismissal{}, ErrNoTriageKept
 	}
-	if a.Dismissed != nil {
+	// One Wiggins dismissed that still needs a person, rated high, is
+	// theirs to dismiss (MX-70): their dismissal takes the place of
+	// Wiggins'.
+	now := w.o.Now().UTC()
+	if a.Dismissed != nil && !HeldForAPerson(a, now) {
 		return Dismissal{}, refusal("this anomaly is dismissed already")
 	}
-	d := Dismissal{At: w.o.Now().UTC(), By: by, ByKind: DismissedByPerson, Reason: reason, ReasonKind: kind}
+	d := Dismissal{At: now, By: by, ByKind: DismissedByPerson, Reason: reason, ReasonKind: kind}
 	done, err := store.DismissAnomaly(ctx, a.ID, d)
 	if err != nil {
 		return Dismissal{}, err

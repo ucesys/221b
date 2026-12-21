@@ -133,8 +133,12 @@ export interface Anomaly {
   ended?: string
   /** An early warning's state, or an anomaly's or a trend's (M3). */
   state: AnomalyState | ObservationState
-  /** Raised and still active. */
+  /** Raised and still active; or an anomaly rated high at any look that ended, or that Wiggins dismissed, until a person dismisses it (MX-70). */
   needsAttention: boolean
+  /** It holds at the moment: Active, else Past, the State column's tag (MX-70). The server answers it with every row; a row without it is read by its end. */
+  active?: boolean
+  /** The highest risk any look rated it (MX-70), which a person's mark does not lower; none for an early warning. */
+  peakRisk?: RiskLevel
   change?: { kind: string; words: string; ref?: string }
   /** The channels told; none: told to nobody. */
   told: { channel: string; name?: string; at: string; error?: string }[]
@@ -325,7 +329,8 @@ export function passes(a: Anomaly, f: AnomalyFilter): boolean {
   if (!f.all && !a.needsAttention) return false
   if (f.all && !f.duringChange && a.type === 'recorded-during-change') return false
   if (!f.unconfirmed && unconfirmedRow(a)) return false
-  if (!f.dismissed && a.dismissed) return false
+  // One Wiggins dismissed that still needs a person is in Needs attention (MX-70).
+  if (!f.dismissed && a.dismissed && !a.needsAttention) return false
   if (f.risk && a.risk && RISK_RANK[a.risk.level] < RISK_RANK[f.risk]) return false
   if (f.type && a.type !== f.type) return false
   if (f.namespace && !namespacesOf(a).includes(f.namespace)) return false
@@ -586,29 +591,75 @@ function triageShort(t: Triage): string {
   }
 }
 
-/**
- * The State column's two short lines, which fit its row (MX-45): a label,
- * and the one thing that matters most beside it: that it was dismissed,
- * when it ended, what Wiggins said, else what stateWords' detail says in
- * short. All the words (stateWords, triageLine) are in the row's drawer,
- * and in the cell's tip.
- */
-export function rowState(a: Anomaly): { label: string; tone: string; quiet: boolean; line: string; kind: 'dismissed' | 'triage' | '' } {
-  const s = stateWords(a)
-  const quiet = a.state === 'recorded' || unconfirmedRow(a)
-  const label = a.state === 'returned' && a.type !== 'trend' ? 'Ended: back to usual' : s.label
-  const out = { label, tone: s.tone, quiet, line: '', kind: '' as const }
-  if (a.dismissed) return { ...out, line: `Dismissed by ${a.dismissed.byWiggins ? 'Wiggins' : 'a person'}`, kind: 'dismissed' }
-  if (a.state === 'recorded') return out
-  if (a.ended) return { ...out, line: `at ${fmtClock(a.ended)}` }
-  if (a.triage) return { ...out, line: triageShort(a.triage), kind: 'triage' }
-  if (a.state === 'waiting') {
-    const missed = a.told.filter((t) => t.error).length
-    return { ...out, line: `until ${fmtClock(a.holdsUntil ?? a.began)}${a.told.length === 0 ? ' · told nobody' : missed ? ` · ${missed} not told` : ''}` }
+/** Whether a row holds at the moment (MX-70), as the server says it. */
+export function isActive(a: Pick<Anomaly, 'active' | 'ended'>): boolean {
+  return a.active ?? !a.ended
+}
+
+/** The State column's tag, and the drawer's and the home page's (MX-70): Active while it holds, Past once it ended; red where what it came to is (an outcome seen, a limit reached). */
+export function phaseTag(a: Pick<Anomaly, 'active' | 'ended' | 'state'> & Partial<Pick<Anomaly, 'type'>>): { label: 'Active' | 'Past'; tone: string } {
+  if (isActive(a)) return { label: 'Active', tone: a.state === 'recorded' || unconfirmedRow(a) ? 'mut' : 'info' }
+  return { label: 'Past', tone: a.state === 'outcome' || a.state === 'arrived' ? 'err' : 'mut' }
+}
+
+/** Needs attention's order (MX-70): the rows that hold first, then the past ones that wait for a person's dismissal, each in the order given. */
+export function activeFirst<T>(list: T[], of: (t: T) => Pick<Anomaly, 'active' | 'ended'>): T[] {
+  return [...list.filter((t) => isActive(of(t))), ...list.filter((t) => !isActive(of(t)))]
+}
+
+/** What a state says in the State column's second line, in short: "Lasted three looks", "Back to usual at 3:12pm PST". */
+function stateShort(a: Anomaly): string {
+  const at = a.ended ? ` at ${fmtClock(a.ended)}` : ''
+  switch (a.state) {
+    case 'waiting': {
+      const missed = a.told.filter((t) => t.error).length
+      const until = fmtClock(a.holdsUntil ?? a.began)
+      if (a.told.length === 0) return `Until ${until} · told nobody`
+      return missed ? `Until ${until} · ${missed} not told` : `Waiting until ${until}`
+    }
+    case 'outcome':
+      return `Outcome seen${at}`
+    case 'held':
+      return `Hold time passed${at}`
+    case 'acknowledged':
+      return `Acknowledged${at}`
+    case 'recorded':
+      return 'Counts for nothing in the score'
+    case 'unconfirmed':
+      return 'Unconfirmed'
+    case 'verdict-pending':
+      return 'Verdict pending'
+    case 'confirmed': {
+      if (a.type === 'trend') {
+        const arrives = a.finding?.arrives
+        return arrives ? `Arrives ${clockRange(arrives.from, arrives.to)}` : a.diagnosis ? 'Diagnosed' : 'Raised'
+      }
+      if (a.diagnosis) return 'Diagnosis started'
+      const by = a.confirmedBy ?? 'lasted'
+      return by === 'lasted' ? 'Lasted three looks' : by === 'verdict' ? 'Confirmed by its verdict' : 'Confirmed by a second sign'
+    }
+    case 'returned':
+      return a.type === 'trend' ? `No longer on course${at}` : `Back to usual${at}`
+    case 'no-data':
+      return `Its series stopped${at}`
+    case 'arrived':
+      return `Reached its limit${at}`
   }
-  const arrives = a.state === 'confirmed' && a.type === 'trend' ? a.finding?.arrives : undefined
-  if (arrives) return { ...out, line: `arrives ${clockRange(arrives.from, arrives.to)}` }
-  return { ...out, line: s.detail }
+}
+
+/**
+ * The State column's two short lines, which fit its row (MX-45, MX-70):
+ * the tag, Active or Past, and the one thing that matters most of it: that
+ * it was dismissed, what Wiggins said while it holds, else what its state
+ * says now, in short. All the words (stateWords, triageLine) are in the
+ * row's drawer, and in the cell's tip.
+ */
+export function rowState(a: Anomaly): { tag: 'Active' | 'Past'; tone: string; line: string; kind: 'dismissed' | 'triage' | '' } {
+  const tag = phaseTag(a)
+  const out = { tag: tag.label, tone: tag.tone, line: stateShort(a), kind: '' as const }
+  if (a.dismissed) return { ...out, line: `Dismissed by ${a.dismissed.byWiggins ? 'Wiggins' : 'a person'}`, kind: 'dismissed' }
+  if (a.triage && !a.ended && a.state !== 'recorded') return { ...out, line: triageShort(a.triage), kind: 'triage' }
+  return out
 }
 
 /** Every word of a row's state, as its cell's tip says it. */
@@ -844,7 +895,12 @@ export function triageLine(t: Triage): string {
   }
 }
 
-/** Whether a person may still act on an anomaly now: one that has not ended. */
+/** Whether a person may still act on an anomaly now: one that has not ended. Dismiss is mayDismiss's. */
 export function actable(a: Pick<Anomaly, 'type' | 'ended'>): boolean {
   return a.type === 'anomaly' && !a.ended
+}
+
+/** Whether a person may dismiss an anomaly: open or ended, so a past one rated high leaves Needs attention (MX-70); one Wiggins dismissed that still needs attention too, their dismissal taking the place of its. */
+export function mayDismiss(a: Pick<Anomaly, 'type' | 'dismissed' | 'needsAttention'>): boolean {
+  return a.type === 'anomaly' && (!a.dismissed || (!!a.dismissed.byWiggins && a.needsAttention))
 }

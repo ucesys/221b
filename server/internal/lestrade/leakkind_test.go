@@ -27,7 +27,7 @@ func TestAnOpenAnomalyALaterLookFindsALeakBecomesTheLeakMX63(t *testing.T) {
 			later.Kind = stats.FindingLeak
 			later.Onset = t0.Add(-3 * time.Hour)
 			later.Leak = &stats.Leak{Stage: stats.LeakAtCeiling, ClimbFor: 9 * time.Hour, Ceiling: 8e9, Pods: 1, PodsOf: 3}
-			if err := s.SawAnomaly(ctx, a.ID, t0.Add(5*time.Minute), 2, later); err != nil {
+			if err := s.SawAnomaly(ctx, a.ID, t0.Add(5*time.Minute), 2, later, ""); err != nil {
 				t.Fatal(err)
 			}
 			got, _, _ := s.Anomaly(ctx, a.ID)
@@ -36,7 +36,7 @@ func TestAnOpenAnomalyALaterLookFindsALeakBecomesTheLeakMX63(t *testing.T) {
 			}
 			shifted := later
 			shifted.Kind, shifted.Leak = stats.FindingLevelShift, nil
-			if err := s.SawAnomaly(ctx, a.ID, t0.Add(10*time.Minute), 3, shifted); err != nil {
+			if err := s.SawAnomaly(ctx, a.ID, t0.Add(10*time.Minute), 3, shifted, ""); err != nil {
 				t.Fatal(err)
 			}
 			if got, _, _ = s.Anomaly(ctx, a.ID); got.Finding.Kind != stats.FindingLeak {

@@ -1637,6 +1637,9 @@ It is built in four steps, each useful without the next:
   - [x] MX-65 stricter profiles: a noisy profile's usual range widened, a volume judged only by its fill rate toward its capacity (ProfileDays in the rating is part R's); a profile of fewer than *ProfileDays* of history, as one of too little history, rated above low only by harm
   - [x] MX-66 *Normal for this workload* in one click, in the drawer and on the row, as the dialog's first reason, with a toast that says what it did
   - [x] MX-67 Wiggins given the same rules: the signs of harm on the object, the leak's stage, what the other metric did, how many replicas show it and the past dismissals; its instructions judge by harm, a move with nothing harmed watch or dismiss, never case
+- **The seventh list (the owner, December 21, 2026)**, from the owner's use of the deployed build ([observability.md](observability.md#requirements)):
+  - [x] MX-70 an anomaly rated high at any look stays in Needs attention after it ended, and after Wiggins dismissed it, until a person dismisses it; Dismiss and Restore on an anomaly that ended; each row, the drawer and the home page say *Active* or *Past*, the active ones first in Needs attention
+  - [x] MX-71 an anomaly's sentence follows what its last look found, not its first
 - [ ] **M4. Learn**: signatures suggested from closed cases, similar cases, the Capacity review
 
 This phase changes one line of the Scope above, changed with M1: the console keeps a history of its alerts (and, from M3, a small snapshot of a case's evidence), and still no metrics or logs; it reads metrics from each cluster's own Prometheus.
