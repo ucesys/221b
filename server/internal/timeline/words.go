@@ -20,12 +20,16 @@ import (
 // checkWords name what a catalogue's check watches (decision 16), as a
 // line says it. A check left out is named by its metric (the threads'
 // check among them: owner-42's test of the server's words reads any
-// "threads" as processing capacity).
+// "threads" as processing capacity). Sockets and open files are said as
+// counts, so that a leak's line reads "Socket count of engine starts
+// climbing like a leak" (MX-80).
 var checkWords = map[string]string{
 	"workload.memory-floor":   "Memory",
 	"workload.cpu-throttling": "vCPU throttling",
 	"workload.cpu":            "vCPU",
 	"workload.restarts":       "Restarts",
+	"workload.sockets":        "Socket count",
+	"workload.open-files":     "Open file count",
 	"node.memory-available":   "Available memory",
 	"node.filesystem":         "Free disk",
 	"node.conntrack":          "Conntrack entries",

@@ -29,9 +29,13 @@ type Thresholds struct {
 	// move together (MX-61).
 	TogetherShare float64
 	// The least move that counts, whatever it is in percent (MX-62): of
-	// vCPU, of memory in bytes, of threads, and of a volume as a share of
-	// its capacity.
-	MinVCPU, MinBytes, MinThreads, MinVolumeShare float64
+	// vCPU, of memory in bytes, of threads, of sockets and of open files
+	// (MX-80), and of a volume as a share of its capacity. A pod's sockets
+	// move by tens with its connections and pools, and 50 more that are
+	// never closed is what a person would look into; every socket is an
+	// open file too, so open files need twice that, 100, a tenth of 1,024,
+	// the smallest soft limit of open files in common use.
+	MinVCPU, MinBytes, MinThreads, MinSockets, MinFiles, MinVolumeShare float64
 	// HoldOff is how long after an anomaly ends the same series and check
 	// raise no new one, unless at a higher risk (MX-64).
 	HoldOff time.Duration
@@ -51,6 +55,8 @@ func DefaultThresholds() Thresholds {
 		MinVCPU:         0.1,
 		MinBytes:        64 << 20,
 		MinThreads:      20,
+		MinSockets:      50,
+		MinFiles:        100,
 		MinVolumeShare:  0.05,
 		HoldOff:         6 * time.Hour,
 		ProfileDays:     7,

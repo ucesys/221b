@@ -16,8 +16,9 @@ import (
 // belong to the same statefulset, deployment, etc. Leaks usually lead to
 // continuous increase and then hitting a ceiling and staying there. CPU
 // charts would not correlate to memory or thread leaks." The leak test
-// replaces rising-floor and flat-top for a workload's memory and threads:
-// it reads each pod's own floors, since a leak on one pod of three does
+// replaces rising-floor and flat-top for a workload's memory and threads,
+// and judges its sockets and open files the same way (MX-80): it reads
+// each pod's own floors, since a leak on one pod of three does
 // not move their median, and raises only a climb that is long, unbroken,
 // not followed by the pods' vCPU, and on a subset of the pods.
 
@@ -69,8 +70,8 @@ type podClimb struct {
 // stageRank orders the stages, the most telling first.
 var stageRank = map[string]int{LeakSawtooth: 0, LeakAtCeiling: 1, LeakArriving: 2, LeakClimbing: 3}
 
-// LeakTest: a workload's memory or threads leak (MX-63; stats.Leak is
-// what it found). It fires only when all
+// LeakTest: a workload's memory, threads, sockets or open files leak
+// (MX-63, MX-80; stats.Leak is what it found). It fires only when all
 // of these hold: the floor of a pod has risen for at least ClimbFor with
 // no dip deeper than DipShare of it, by at least the least move of its
 // unit (MX-62); the pods' vCPU (Input.Companion) did not rise with it by

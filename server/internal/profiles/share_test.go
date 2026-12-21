@@ -389,10 +389,12 @@ func TestTwentyThousandProfiles(t *testing.T) {
 			s := mk(t)
 			b := &bigStore{workloads: spaces(250, 20)}
 			asked := 0
+			items := slices.DeleteFunc(Catalogue(), func(it Item) bool { return it.ObjectKind != ObjectWorkload })
+			// 5,000 workloads, each with a series of every item: what the cap
+			// leaves out grows with the items (5 until MX-80, 7 since).
+			capped := 5000*len(items) - DefaultPerCluster
 			o := PassOptions{
-				Catalogue: func() []Item {
-					return slices.DeleteFunc(Catalogue(), func(it Item) bool { return it.ObjectKind != ObjectWorkload })
-				},
+				Catalogue: func() []Item { return slices.Clone(items) },
 				Cases: func(context.Context, string, time.Time, time.Time) (func(...firetest.Object) []stats.Span, error) {
 					asked++
 					return func(...firetest.Object) []stats.Span {
@@ -404,7 +406,7 @@ func TestTwentyThousandProfiles(t *testing.T) {
 				c.set(t0.Add(time.Duration(night) * 24 * time.Hour))
 				began := time.Now()
 				got, err := b.passer(s, c, o).Run(ctx, "c1")
-				if err != nil || got.State != PassDone || got.Profiled != DefaultPerCluster || got.Capped != 5000 || got.Removed != 0 {
+				if err != nil || got.State != PassDone || got.Profiled != DefaultPerCluster || got.Capped != capped || got.Removed != 0 {
 					t.Fatalf("night %d: %+v %v", night, got, err)
 				}
 				t.Logf("night %d: %s for %d queries", night, time.Since(began), got.Queries)
@@ -426,6 +428,19 @@ func TestTwentyThousandProfiles(t *testing.T) {
 			for ns, n := range perNamespace(t, s) {
 				if n != 80 {
 					t.Fatalf("%s has %d profiles, want 80", ns, n)
+				}
+			}
+			// The cap keeps the workloads' first items: sockets and open
+			// files, the last, take no place of their vCPU (MX-80).
+			list, _ := s.Plain(ctx, "c1")
+			kept := map[string]int{}
+			for _, p := range list {
+				kept[p.CatalogueKey]++
+			}
+			first := []string{"workload.memory-floor", "workload.threads", "workload.cpu-throttling", "workload.cpu"}
+			for _, it := range items {
+				if want := map[bool]int{true: 5000, false: 0}[slices.Contains(first, it.Key)]; kept[it.Key] != want {
+					t.Errorf("%s: %d profiles kept, want %d", it.Key, kept[it.Key], want)
 				}
 			}
 		})

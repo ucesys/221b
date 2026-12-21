@@ -192,7 +192,7 @@ func TestThePassesAndTheRemoval(t *testing.T) {
 // pass's order: nodes, claims, then workloads.
 func TestTheCatalogue(t *testing.T) {
 	want := []string{"node.memory-available", "node.filesystem", "node.conntrack", "node.network-errors", "volume.space",
-		"workload.memory-floor", "workload.threads", "workload.cpu-throttling", "workload.cpu", "workload.restarts"}
+		"workload.memory-floor", "workload.threads", "workload.cpu-throttling", "workload.cpu", "workload.restarts", "workload.sockets", "workload.open-files"}
 	list := Catalogue()
 	if len(list) != len(want) {
 		t.Fatalf("%d items", len(list))

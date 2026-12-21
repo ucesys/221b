@@ -36,8 +36,9 @@ func (in Input) isVolume() bool {
 
 // least is the least move a finding on the input may be raised for
 // (MX-62), and how it is said: MinVCPU of a series in vCPU, MinBytes of
-// one in bytes, MinThreads of threads, and MinVolumeShare of a claim's
-// capacity. 0 for a series of another unit, which no minimum applies to.
+// one in bytes, MinThreads of threads, MinSockets of sockets, MinFiles of
+// open files (MX-80), and MinVolumeShare of a claim's capacity. 0 for a
+// series of another unit, which no minimum applies to.
 func (p prep) least() (float64, string) {
 	th := p.th
 	switch {
@@ -49,6 +50,10 @@ func (p prep) least() (float64, string) {
 		return th.MinBytes, value(th.MinBytes, p.u)
 	case p.u == unitThreads:
 		return th.MinThreads, value(th.MinThreads, p.u)
+	case p.u == unitSockets:
+		return th.MinSockets, value(th.MinSockets, p.u)
+	case p.u == unitFiles:
+		return th.MinFiles, value(th.MinFiles, p.u)
 	}
 	return 0, ""
 }

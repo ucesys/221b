@@ -29,6 +29,9 @@ const (
 	unitRestarts
 	unitErrors
 	unitConnections
+	// A workload's sockets and open files (MX-80).
+	unitSockets
+	unitFiles
 )
 
 // counted says what a count counts, one and many, by its metric's name.
@@ -39,6 +42,9 @@ var counted = map[string]unit{
 	"node_network_receive_errs_total":          unitErrors,
 	"node_network_transmit_errs_total":         unitErrors,
 	"node_nf_conntrack_entries":                unitConnections,
+	"container_sockets":                        unitSockets,
+	"container_file_descriptors":               unitFiles,
+	"process_open_fds":                         unitFiles,
 }
 
 var countWords = map[unit][2]string{
@@ -46,6 +52,8 @@ var countWords = map[unit][2]string{
 	unitRestarts:    {"restart", "restarts"},
 	unitErrors:      {"error", "errors"},
 	unitConnections: {"connection", "connections"},
+	unitSockets:     {"socket", "sockets"},
+	unitFiles:       {"open file", "open files"},
 }
 
 // bareName is a metric's name without its selector or function's tail.
