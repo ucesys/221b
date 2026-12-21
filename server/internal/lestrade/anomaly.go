@@ -347,6 +347,7 @@ func (m *Memory) RaiseAnomaly(_ context.Context, a Anomaly) (Anomaly, bool, erro
 	}
 	a.Began, a.Seen = a.Began.UTC(), later(a.Seen, a.Began).UTC()
 	a.Object.Cluster = a.Cluster
+	a.PeakRisk = a.Risk.Level
 	m.numbers++
 	a.Number = m.numbers
 	m.anomalies = append(m.anomalies, memAnomaly{cloneAnomaly(a)})
@@ -436,8 +437,19 @@ func (m *Memory) DiagnosedSince(_ context.Context, cluster, kind, check string, 
 	return false, nil
 }
 
+// peakOf is the higher of two risk levels (MX-70); "" is below low.
+func peakOf(was, now string) string {
+	if now == "" || was != "" && riskRank(was) >= riskRank(now) {
+		return was
+	}
+	return now
+}
+
 func (m *Memory) SetAnomalyRisk(_ context.Context, id string, r Risk) error {
-	return m.update(id, func(a *Anomaly) { a.Risk = r })
+	return m.update(id, func(a *Anomaly) {
+		a.Risk = r
+		a.PeakRisk = peakOf(a.PeakRisk, r.Level)
+	})
 }
 
 func (m *Memory) KeepAnomalyPoints(_ context.Context, id string, points []metrics.Point, usual *Usual) error {

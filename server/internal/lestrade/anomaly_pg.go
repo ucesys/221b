@@ -31,7 +31,7 @@ const anomalyColumns = `h.alert_history_id, h.cluster_id, h.alert_kind, h.object
 	a.slope_per_hour, a.slope_low_per_hour, a.slope_high_per_hour, a.limit_value, a.limit_text, a.is_limit_below, a.arrives_from_at, a.arrives_to_at,
 	a.peers_count, a.peers_showing_count, a.peers_words, a.change_kind, a.change_ref, a.change_words,
 	a.is_confirmed, a.confirmed_at, a.confirmed_by, a.looks_count, a.case_key, a.is_case_joined, a.diagnosis_started_at, a.ended_reason,
-	a.dismissed_at, a.dismissed_by, a.dismissed_by_kind, a.dismissed_reason, a.dismissed_reason_kind, a.anomaly_number, a.risk_level, a.risk_reason_text,
+	a.dismissed_at, a.dismissed_by, a.dismissed_by_kind, a.dismissed_reason, a.dismissed_reason_kind, a.anomaly_number, a.risk_level, a.risk_reason_text, a.risk_peak_level,
 	a.usual_low_value, a.usual_high_value,
 	a.leak_stage, a.leak_climb_seconds, a.leak_restarts_count, a.leak_ceiling_value, a.leak_pods_count, a.leak_pods_of_count, a.leak_is_following_vcpu,
 	a.together_metric, a.together_change, a.together_is_same, coalesce(a.event_alert_history_id::text, ''),
@@ -69,7 +69,7 @@ func scanAnomaly(r pgx.CollectableRow) (Anomaly, error) {
 		&slope, &low, &high, &limit, &limitText, &below, &arrFrom, &arrTo,
 		&peers, &showing, &peersWords, &x.ChangeKind, &x.ChangeRef, &f.CoincidesWith,
 		&x.Confirmed, &x.ConfirmedAt, &x.ConfirmedBy, &x.Looks, &x.Case, &x.CaseJoined, &x.DiagnosisStarted, &x.EndedReason,
-		&dismissedAt, &dis.By, &dis.ByKind, &dis.Reason, &dis.ReasonKind, &x.Number, &x.Risk.Level, &x.Risk.Reason,
+		&dismissedAt, &dis.By, &dis.ByKind, &dis.Reason, &dis.ReasonKind, &x.Number, &x.Risk.Level, &x.Risk.Reason, &x.PeakRisk,
 		&usualLow, &usualHigh,
 		&leak.Stage, &climb, &leak.Restarts, &ceiling, &leak.Pods, &leak.PodsOf, &leak.FollowsVCPU,
 		&together.Other, &togetherChange, &together.Same, &x.Event,
@@ -442,9 +442,9 @@ func (p *PG) RaiseAnomaly(ctx context.Context, a Anomaly) (Anomaly, bool, error)
 			limit_text, is_limit_below, arrives_from_at, arrives_to_at, peers_count, peers_showing_count, peers_words, change_kind, change_ref,
 			change_words, is_confirmed, confirmed_at, confirmed_by, looks_count, case_key, is_case_joined, diagnosis_started_at, ended_reason,
 			risk_level, risk_reason_text, leak_stage, leak_climb_seconds, leak_restarts_count, leak_ceiling_value, leak_pods_count,
-			leak_pods_of_count, leak_is_following_vcpu, together_metric, together_change, together_is_same, event_alert_history_id)
+			leak_pods_of_count, leak_is_following_vcpu, together_metric, together_change, together_is_same, event_alert_history_id, risk_peak_level)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26,
-			$27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, '', $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52)`,
+			$27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, '', $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $40)`,
 			a.ID, orNil(a.ProfileID), orNil(a.VerdictID), a.Check, f.Kind, f.Metric, f.Query, a.Object.WorkloadKind, a.Object.WorkloadName,
 			a.Object.Node, f.Profile, onset.UTC(), from, to, f.Detail, f.Basis, finite(f.Value), finite(f.Baseline), slope, low, high, limit,
 			limitText, below, arrFrom, arrTo, c.peers, c.showing, c.peersWords, a.ChangeKind, a.ChangeRef, f.CoincidesWith,
@@ -554,7 +554,11 @@ func (p *PG) DiagnosedSince(ctx context.Context, cluster, kind, check string, ob
 }
 
 func (p *PG) SetAnomalyRisk(ctx context.Context, id string, r Risk) error {
-	return p.exec(ctx, `UPDATE metric_anomalies SET risk_level = $2, risk_reason_text = $3 WHERE alert_history_id = $1`, id, r.Level, cut(r.Reason, 500))
+	// The highest level is kept beside the last (MX-70): a lower rating
+	// leaves it.
+	return p.exec(ctx, `UPDATE metric_anomalies SET risk_level = $2, risk_reason_text = $3,
+		risk_peak_level = CASE WHEN array_position(ARRAY['', 'low', 'medium', 'high'], $2::text) > array_position(ARRAY['', 'low', 'medium', 'high'], risk_peak_level)
+			THEN $2::text ELSE risk_peak_level END WHERE alert_history_id = $1`, id, r.Level, cut(r.Reason, 500))
 }
 
 func (p *PG) KeepAnomalyPoints(ctx context.Context, id string, points []metrics.Point, usual *Usual) error {

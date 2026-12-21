@@ -134,6 +134,9 @@ type Anomaly struct {
 	Looks       int
 	// Risk is how much it matters, as its last look rated it (MX-46).
 	Risk Risk
+	// PeakRisk is the highest level Lestrade rated it at any look
+	// (MX-70): a person's mark lowers Risk, never this. "" for none.
+	PeakRisk string
 	// Points are its own series over its window, at most SketchPoints, in
 	// time order, and Usual the usual range they are drawn against (nil
 	// for none), as its last look kept them (MX-52; metric_anomaly_points).
