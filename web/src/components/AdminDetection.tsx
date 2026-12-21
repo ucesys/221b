@@ -34,7 +34,7 @@ export const DETECTION_GROUPS: { title: string; hint: string; fields: { id: stri
     fields: [
       { id: 'observability.detect_min_vcpu', label: 'vCPU', hint: 'A few millicores more is no anomaly.' },
       { id: 'observability.detect_min_mib', label: 'Memory', hint: '' },
-      { id: 'observability.detect_min_threads', label: 'Threads', hint: '' },
+      { id: 'observability.detect_min_threads', label: 'Threads of the process', hint: '' },
       { id: 'observability.detect_min_sockets', label: 'Sockets', hint: '' },
       { id: 'observability.detect_min_files', label: 'Open files', hint: 'Sockets among them.' },
       { id: 'observability.detect_min_volume_percent', label: 'A volume’s space', hint: 'Of the volume’s capacity.' },
