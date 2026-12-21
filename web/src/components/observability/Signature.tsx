@@ -265,7 +265,7 @@ export function Signature({ id, me, now, clusters, onToast, onClose, onOpen, onC
                 <span>{moveWords(detail, move.to)}</span>
                 <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                   <span>{move.reason ? 'Why it may go live untested (recorded)' : 'Why (optional, recorded)'}</span>
-                  <textarea className="rk-field" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} data-testid="signature-move-reason" />
+                  <textarea className="rk-area" rows={3} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} data-testid="signature-move-reason" />
                 </label>
                 <span style={{ display: 'flex', gap: 8 }}>
                   <button className="rk-btn" data-primary="true" disabled={busy || (move.reason && !reason.trim())} onClick={() => void changeState()} data-testid="signature-move-confirm">

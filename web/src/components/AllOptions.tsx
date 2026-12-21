@@ -311,7 +311,7 @@ function Field({ option: o, value, disabled, onChange }: { option: Option; value
       )
     }
     case 'lines':
-      return <textarea className="rk-field rk-mono" rows={3} style={{ width: '100%', maxWidth: 520 }} value={value as string} onChange={(e) => onChange(e.target.value)} {...common} />
+      return <textarea className="rk-area rk-mono" rows={3} style={{ width: '100%', maxWidth: 520 }} value={value as string} onChange={(e) => onChange(e.target.value)} {...common} />
     default:
       return <input className="rk-field" style={{ width: '100%', maxWidth: 360 }} value={value as string} onChange={(e) => onChange(e.target.value)} {...common} />
   }
