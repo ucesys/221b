@@ -9,6 +9,7 @@ import { createPortal } from 'react-dom'
 import { fetchCredentialChoices, type CredentialChoice } from '../api/credentials'
 import { applyMetricsRole, everyText, keepsText, saveMetricSource, testMetricSource, type MetricSourceRow, type MetricTest, type SourceInput, type SourceKind, type TestStep } from '../api/metricSources'
 import { copyText } from '../lib/clipboard'
+import { fmtTs } from '../lib/format'
 import { trapTab } from '../lib/focus'
 import { layer } from '../lib/layer'
 import { useWatsonApi } from './Watson'
@@ -279,7 +280,7 @@ export function SourceDialog({ row, onClose, onSaved }: { row: MetricSourceRow; 
               </div>
               {!test && row.source.lastTest && row.from !== 'none' && (
                 <p className="rk-fhint" style={{ margin: 0 }} data-testid="source-last-test">
-                  Last tested {new Date(row.source.lastTest.testedAt).toLocaleString()}: {row.source.lastTest.ok ? 'passed' : row.source.lastTest.error}
+                  Last tested {fmtTs(row.source.lastTest.testedAt, { seconds: true })}: {row.source.lastTest.ok ? 'passed' : row.source.lastTest.error}
                 </p>
               )}
               {test && (

@@ -174,6 +174,8 @@ func (s *Server) postSherlockAsk(w http.ResponseWriter, r *http.Request) {
 		// change and its view state (P6U-03, P6U-08).
 		Window string `json:"window"`
 		View   string `json:"view"`
+		// Zone is the time zone the person reads times in (MX-77).
+		Zone string `json:"zone"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxQuestionBody))
 	dec.DisallowUnknownFields()
@@ -207,6 +209,7 @@ func (s *Server) postSherlockAsk(w http.ResponseWriter, r *http.Request) {
 		From:         fromAddr(r),
 		Window:       windowID(in.Window),
 		View:         in.View,
+		Zone:         in.Zone,
 		// Read once per question, so a change applies to the next one.
 		ViewChanges: s.sherlockSettings().ChangesView(),
 		// Sherlock's setup skill is a SuperAdmin's (Phase 12, GS-07).

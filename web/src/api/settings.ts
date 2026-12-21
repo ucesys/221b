@@ -1,6 +1,6 @@
 import { unauthorized } from './auth'
 import { call } from './call'
-import type { TimeFormat } from '../lib/format'
+import { serverTimes, type TimeFormat } from '../lib/format'
 import type { Settings } from './types'
 
 /** The refresh rates the Settings page offers, in seconds. */
@@ -36,7 +36,8 @@ export async function saveSettings(patch: { refreshSeconds: number; timeFormat?:
     let msg = `The server answered ${res.status}.`
     try {
       const body = (await res.json()) as { error?: string }
-      if (body.error) msg = body.error
+      // Its times, which it writes in UTC, in the picked zone (MX-77).
+      if (body.error) msg = serverTimes(body.error)
     } catch {
       // Not JSON: keep the status.
     }

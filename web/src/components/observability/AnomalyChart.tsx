@@ -13,6 +13,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { readAnomalyChart, type AnomalyChart as Chart } from '../../lib/anomalies'
 import { fmtClock } from '../../lib/format'
+import { useZone } from '../../lib/zone'
 import { fUnit, MetricChart, type ChartLine, type MetricUnit } from '../MetricChart'
 
 /** The usual range in words: the profile's kind, the span of its history, and what the band is. */
@@ -76,6 +77,8 @@ export function AnomalyChart({ id }: { id: string }) {
   const band = useMemo(() => (c?.state === 'ready' && c.usual ? { low: c.usual.low, high: c.usual.high, name: 'usual range' } : undefined), [c])
   const start = c ? Date.parse(c.window.from) : 0
   const end = c ? Math.max(Date.parse(c.window.to), start + 60_000) : 0
+  // Their words carry times of day, in the picked zone (MX-77).
+  const zone = useZone()
   const moments = useMemo(() => {
     if (!c) return []
     const out = []
@@ -84,14 +87,14 @@ export function AnomalyChart({ id }: { id: string }) {
     const ended = c.ended ? Date.parse(c.ended) : NaN
     if (ended >= start && ended <= end) out.push({ at: ended, text: endedText(c) })
     return out
-  }, [c, start, end])
+  }, [c, start, end, zone]) // eslint-disable-line react-hooks/exhaustive-deps
   // The anomaly's span, from its onset to its end or to now; after its end, lighter.
   const shade = useMemo(() => {
     if (c?.state !== 'ready') return undefined
     const from = Date.parse(c.onset)
     const to = c.ended ? Date.parse(c.ended) : end
     return to > from ? { from, to, name: c.ended ? `the anomaly, from ${fmtClock(c.onset)} to ${fmtClock(c.ended)}` : `the anomaly, from ${fmtClock(c.onset)} on` } : undefined
-  }, [c, end])
+  }, [c, end, zone]) // eslint-disable-line react-hooks/exhaustive-deps
   const after = useMemo(() => (c?.state === 'ready' && c.ended && Date.parse(c.ended) < end ? { from: Date.parse(c.ended), caption: 'after it ended' } : undefined), [c, end])
   const empty: ReactNode = !c ? error || 'Reading its series…' : c.state === 'ready' ? undefined : c.message || 'No points in this window.'
   const said = c ? usualText(c) : ''

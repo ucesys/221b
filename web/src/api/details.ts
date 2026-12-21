@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { jsonHeaders, unauthorized } from './auth'
 import { useRefreshTick } from './live'
+import { serverTimes } from '../lib/format'
 
 export interface Details<T> {
   data: T | null
@@ -18,7 +19,7 @@ export async function errorText(r: Response): Promise<string> {
   if (unauthorized(r)) return 'Your session has ended; sign in again.'
   try {
     const body = (await r.json()) as { error?: string }
-    if (body.error) return body.error
+    if (body.error) return serverTimes(body.error)
   } catch {
     // not JSON
   }

@@ -7,6 +7,7 @@ import type { PinnedWith, PresentedCert } from './certificates'
 import { apiPath } from '../lib/router'
 import { BACKGROUND, unauthorized } from './auth'
 import type { WatsonItem } from './watson'
+import { serverTimes } from '../lib/format'
 
 export type RefKind = 'branch' | 'tag' | 'version'
 
@@ -262,7 +263,7 @@ async function call<T>(method: string, path: string, body?: unknown, background 
   if (unauthorized(res)) throw new AppsError('Your session has ended; sign in again.', 401)
   if (res.status === 204) return undefined as T
   const data = (await res.json().catch(() => null)) as (T & { error?: string }) | null
-  if (!res.ok) throw new AppsError(data?.error || `The console answered ${res.status}.`, res.status)
+  if (!res.ok) throw new AppsError(serverTimes(data?.error) || `The console answered ${res.status}.`, res.status)
   return data as T
 }
 

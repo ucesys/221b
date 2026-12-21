@@ -98,6 +98,7 @@ What changed in each release of 221B, for people who use it and people who insta
 - **The Timeline says what was already wrong** (MX-47): how many alerts were active when the window starts, from the history of alerts and from the cluster's Prometheus, with a link to Alerts as of that moment; a source that could not be read is named.
 - **Alerts says where each alert comes from** (MX-47): a column *Source*, *Kubernetes* or *Prometheus*, with a filter for each. The Timeline uses the same two words.
 - **Profiles of very large namespaces** (MX-48, the owner, December 17, 2026): a namespace or a workload of any number of pods gets its profiles, the same as if it were read whole, within the same limits on the metrics store. Before, a metric on more than about 250 pods over 14 days had none.
+- **Every date and time is in the time zone you pick** (the owner, December 21, 2026; MX-77): a menu right of *Live* in the top bar offers *Local*, the browser's own zone and the default, *UTC*, and every other zone, found by typing; its button names the zone (*PST*, *UTC*, *CET*). This browser keeps the choice. Tables, drawers, charts and their tooltips, the date fields, file names and exported sheets follow it at once, and so do the times the server writes in UTC into its sentences and messages. The Timeline's *Time* says the day where its window crosses midnight in the zone. Sherlock is told the zone with each question and answers in it.
 
 ### Changed
 

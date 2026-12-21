@@ -61,7 +61,7 @@ import {
   type AnomalyType,
   type FindingKind,
 } from '../../lib/anomalies'
-import { fmtClock, fmtTs } from '../../lib/format'
+import { fmtClock, fmtTs, serverTimes } from '../../lib/format'
 import { caseLink } from '../../lib/peek'
 import { currentRoute, navigate, observabilityHref, timelineHref, withParams, type Route } from '../../lib/router'
 import type { ColumnDef, Term } from '../../lib/table'
@@ -116,7 +116,7 @@ const ONE_LINE: CSSProperties = { overflow: 'hidden', textOverflow: 'ellipsis', 
 /** The line under what a row says: its check, and on what basis. */
 function saysUnder(a: Anomaly): string {
   if (a.type === 'recorded-during-change') return a.change ? `${a.change.words} · raised nothing` : 'raised nothing'
-  return observed(a) ? findingLine(a) : a.basis.replace(/\.$/, '')
+  return observed(a) ? findingLine(a) : serverTimes(a.basis.replace(/\.$/, ''))
 }
 
 /**
@@ -345,7 +345,7 @@ export const ANOMALY_COLUMNS: ColumnDef<AnomalyItem>[] = [
     export: (it) => [
       { head: 'What it says', cell: sentenceAt(it.a) },
       { head: 'Signature', cell: it.a.check },
-      { head: 'Basis', cell: observed(it.a) ? findingLine(it.a) : it.a.basis },
+      { head: 'Basis', cell: observed(it.a) ? findingLine(it.a) : serverTimes(it.a.basis) },
     ],
   },
   {

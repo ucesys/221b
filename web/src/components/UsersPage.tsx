@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { changeGroups, changeUser, deleteUser, endSessions, fetchUsers, refreshLdap, setSuperRoles, useAdmin, type LocalGroup, type SuperRole, type UserRow } from '../api/admin'
 import { USER_COLUMNS, userTerms } from '../columns/admin'
 import { holdingParts, isKubeRole, joinable, onlyReporter, passwordProblem, ROLE_NAME, SOURCE_NAME, SUPER_ROLES } from '../lib/admin'
-import { fmtAge, fmtClock, fmtTs, localTimes, nWord } from '../lib/format'
+import { fmtAge, fmtClock, fmtTs, serverTimes, nWord } from '../lib/format'
 import { navigate, authHref } from '../lib/router'
 import { useTable } from '../lib/useTable'
 import type { AdminProps } from './AdminPage'
@@ -311,7 +311,7 @@ function UserDrawer({
           {user.statusNote && (
             <>
               <dt style={{ color: 'var(--fg3)' }}>Status</dt>
-              <dd style={{ margin: 0 }}>{localTimes(user.statusNote)}</dd>
+              <dd style={{ margin: 0 }}>{serverTimes(user.statusNote)}</dd>
             </>
           )}
         </dl>

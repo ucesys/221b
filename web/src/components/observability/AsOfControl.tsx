@@ -3,7 +3,7 @@
 // and Enter in its field, apply the moment typed: a click outside the
 // dialog, or Escape, closes it and changes nothing.
 import { useState } from 'react'
-import { localInput } from '../../lib/asOf'
+import { fromLocalInput, localInput } from '../../lib/asOf'
 import { fmtTs } from '../../lib/format'
 import { ClockIcon } from '../Icons'
 import { Popover } from '../Popover'
@@ -30,7 +30,7 @@ export function AsOfControl({ asOf, now, keptDays, onSet, label, title, testId }
   const max = localInput(now)
   const min = keptDays ? localInput(now - keptDays * 86_400_000) : undefined
   const show = () => {
-    const t = new Date(value).getTime()
+    const t = fromLocalInput(value)
     if (Number.isNaN(t)) return
     setOpen(false)
     // A moment from now on is now.

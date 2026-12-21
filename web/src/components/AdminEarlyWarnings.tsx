@@ -10,6 +10,7 @@ import { useCallback, useEffect, useState, type CSSProperties } from 'react'
 import { testChannel } from '../api/cards'
 import { fetchEarlyWarnings, saveEarlyWarnings, type EarlyWarningChannel, type EarlyWarningsInput, type EarlyWarningsView, type WatchedCluster } from '../api/earlyWarnings'
 import { adminHref, aiopsHref, settingsHref } from '../lib/router'
+import { fmtTs } from '../lib/format'
 import { Loading } from './Loading'
 import { SaveBar } from './SaveBar'
 
@@ -19,7 +20,7 @@ const th: CSSProperties = { textAlign: 'left', padding: '8px 10px', fontSize: 12
 const td: CSSProperties = { padding: '9px 10px', borderBottom: '1px solid var(--line)', verticalAlign: 'top' }
 const h3: CSSProperties = { margin: 0, fontSize: 14, fontWeight: 600 }
 
-const moment = (iso: string) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+const moment = (iso: string) => fmtTs(iso, { seconds: true })
 
 /** The page's edits: each channel's switch, each cluster's namespaces. */
 interface Draft {

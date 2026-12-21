@@ -153,6 +153,8 @@ func (s *Server) askShared(w http.ResponseWriter, r *http.Request, key sherlock.
 		// that window (SR-19).
 		Window string `json:"window"`
 		View   string `json:"view"`
+		// Zone is the time zone the asker reads times in (MX-77).
+		Zone string `json:"zone"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxQuestionBody))
 	dec.DisallowUnknownFields()
@@ -186,6 +188,7 @@ func (s *Server) askShared(w http.ResponseWriter, r *http.Request, key sherlock.
 		Window:        windowID(in.Window),
 		WindowSession: sess.StateID(),
 		View:          in.View,
+		Zone:          in.Zone,
 		ViewChanges:   s.sherlockSettings().ChangesView(),
 		// Asked from a case or a proposed change, Sherlock knows the Cases
 		// pages (IB-10).

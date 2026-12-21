@@ -35,6 +35,7 @@ import { alertBannersShown, badgeOf, badgeOfCount, bannersOf, tabTone } from './
 import { aiopsTabOf, alertsOn, areaOf } from './lib/alertsShown'
 import { casesAccess, useIssueMe, useIssueMeSettled } from './lib/cases'
 import { usePref } from './lib/prefs'
+import { useZone } from './lib/zone'
 import { accessBadge } from './lib/rbac'
 import { findings as policyFindings, flagOf as policyFlag, modelOf as policyModel } from './lib/policies'
 import { alertsHref, apiPath, clusterHref, clusterPageHref, currentRoute, FIRST_TAB, HOME, LOCAL, navigate, OBSERVABILITY_TABS, TABS, isAutomationTab, useRoute, withParams, aiHref, AIOPS_TABS, type Area } from './lib/router'
@@ -166,8 +167,10 @@ type Editing = string | null | undefined
 
 function Shell() {
   const live = useLiveMeta()
-  // Every date and time follows the format the settings carry.
+  // Every date and time follows the format the settings carry,
+  // in the zone the top bar picks: a new zone draws every page again (MX-77).
   setTimeFormat(live.settings?.timeFormat)
+  useZone()
   // Show costs (CF-40): every dollar amount follows the setting the settings carry.
   const showCostsSetting = live.settings?.showCosts
   useEffect(() => {

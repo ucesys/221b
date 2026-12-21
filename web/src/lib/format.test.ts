@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { clockInBrowser, compareNatural, compareValues, fMem, fmtAge, fmtClock, fmtMinutes, fmtTs, fVCPU, localTimes, setTimeFormat, nWord, pct, pctTxt, round, trimNum } from './format'
+import { clockInBrowser, compareNatural, compareValues, fMem, fmtAge, fmtClock, fmtMinutes, fmtTs, fVCPU, serverTimes, setTimeFormat, nWord, pct, pctTxt, round, trimNum } from './format'
 
 describe('numbers', () => {
   it('trims trailing zeros', () => {
@@ -108,8 +108,8 @@ describe('dates and times', () => {
 
   it('turns the server’s UTC times in its sentences into local ones', () => {
     const utc = new Date(Date.UTC(2026, 9, 12, 14, 3, 7))
-    expect(localTimes('Ready since 2026-10-12 14:03:07 UTC.')).toBe(`Ready since ${fmtTs(utc)}.`)
-    expect(localTimes(undefined)).toBeUndefined()
+    expect(serverTimes('Ready since 2026-10-12 14:03:07 UTC.')).toBe(`Ready since ${fmtTs(utc)}.`)
+    expect(serverTimes(undefined)).toBeUndefined()
   })
 })
 

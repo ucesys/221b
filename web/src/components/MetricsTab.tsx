@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useDetails } from '../api/details'
 import { adminHref, apiPath } from '../lib/router'
+import { useZone } from '../lib/zone'
 import { AppMetrics } from './AppMetrics'
 import { beforeReach, cannotFill, fMoment, MetricChart, waitingWords, type ChartLine, type ChartMoment, type MetricUnit, type StoreReach } from './MetricChart'
 
@@ -182,13 +183,14 @@ export function MetricsTab(p: Props) {
   const end = v?.window ? Date.parse(v.window.end) : 0
   // Every chart of a tab reads one store, and carries its reach.
   const reach = v?.charts.find((c) => c.reach)?.reach
-  // A pod's start, where it falls in the window: a new array only with a new answer.
+  // A pod's start, where it falls in the window: a new array only with a new answer, or a new zone for its time (MX-77).
+  const zone = useZone()
   const moments = useMemo<ChartMoment[]>(() => {
     const t = v?.started ? Date.parse(v.started) : NaN
     const from = v?.window ? Date.parse(v.window.start) : 0
     const to = v?.window ? Date.parse(v.window.end) : 0
     return Number.isFinite(t) && t > from && t <= to ? [{ at: t, text: `${fMoment(t)} started` }] : []
-  }, [v])
+  }, [v, zone]) // eslint-disable-line react-hooks/exhaustive-deps
   const where = v ? `${v.clusterName}'s Prometheus` : ''
   const how = source ? (source.kind === 'proxy' ? ', through the API server' : ', at a direct address') : ''
 

@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { fmtHM, fmtShortDay, fmtTs } from '../lib/format'
+import { chosenZone, useZone } from '../lib/zone'
 
 // A chart of a metric over time (MX-09), the shared piece beside
 // DataTable: drawn with Apache ECharts on canvas, in the app's theme
@@ -51,7 +53,7 @@ function days(seconds: number): string {
 
 /** A moment as a caption says it: the day for a long window, else the time. */
 function fWhen(ms: number, long: boolean): string {
-  return long ? new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : fMoment(ms)
+  return long ? fmtShortDay(ms) : fMoment(ms)
 }
 
 /** What puts the store's reach where it is, in words: "this source keeps 3 days". */
@@ -321,10 +323,9 @@ function fSize(b: number): string {
   return `${b < 0 ? '-' : ''}${trim(n)} ${units[i]}`
 }
 
-/** A moment as the charts' axes and tables say it: 14:10, or Dec 4 for a long window. */
+/** A moment as the charts' axes and tables say it, in the picked zone (MX-77): 14:10, or Dec 4, 14:10 for a long window. */
 export function fMoment(ms: number, long = false): string {
-  const d = new Date(ms)
-  return long ? d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ', ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+  return long ? `${fmtShortDay(ms)}, ${fmtHM(ms)}` : fmtHM(ms)
 }
 
 /** The values of a line: [milliseconds, number]; a count is a whole number. */
@@ -430,6 +431,8 @@ function optionOf(p: Props, ink: Ink, long: boolean) {
   const moments = (p.moments ?? []).filter((m) => m.at >= p.start && m.at <= p.end)
   return {
     animation: false,
+    // ECharts knows only the browser's zone and UTC: its ticks fall on UTC's hours when UTC is picked, and every label is written by the app's own formatting (MX-77).
+    useUTC: chosenZone() === 'UTC',
     textStyle: { fontFamily: ink.font },
     grid: { ...gridOf(moments.length > 0) },
     tooltip: {
@@ -447,7 +450,9 @@ function optionOf(p: Props, ink: Ink, long: boolean) {
       max: p.end,
       axisLine: { lineStyle: { color: ink.line2 } },
       axisTick: { show: false },
-      axisLabel: { color: ink.fg3, fontSize: 10.5, hideOverlap: true, formatter: (v: number) => (long ? new Date(v).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : fMoment(v)) },
+      axisLabel: { color: ink.fg3, fontSize: 10.5, hideOverlap: true, formatter: (v: number) => (long ? fmtShortDay(v) : fMoment(v)) },
+      // The tooltip's heading: the moment pointed at, with its day and zone.
+      axisPointer: { label: { formatter: (x: { value: number }) => fmtTs(x.value) } },
       splitLine: { show: false },
     },
     yAxis: {
@@ -548,6 +553,8 @@ export function MetricChart(p: Props) {
   useEffect(() => {
     props.current = p
   })
+  // A new zone draws the chart again in it (MX-77).
+  const zone = useZone()
 
   useEffect(() => {
     const el = box.current
@@ -590,7 +597,7 @@ export function MetricChart(p: Props) {
       themes?.disconnect()
       chart?.dispose()
     }
-  }, [plotted, long, onNarrow, p.lines, p.start, p.end, p.moments, p.band])
+  }, [plotted, long, onNarrow, p.lines, p.start, p.end, p.moments, p.band, zone])
 
   const now = p.now ?? (plotted ? newest(p.lines, p.unit) : '')
   const label =

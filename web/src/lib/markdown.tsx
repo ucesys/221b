@@ -3,6 +3,7 @@
 // elements, never HTML, so nothing in an answer can run in the page.
 
 import { Fragment, type ReactNode } from 'react'
+import { serverTimes } from './format'
 
 /** A list's items; subs[i], when there, holds what is nested under item i (web-lib-cut-13). */
 type ListBody = { items: string[]; subs?: (Block[] | undefined)[] }
@@ -178,7 +179,8 @@ function inline(s: string, link: MarkdownProps['link']): ReactNode {
         return <Fragment key={i}>{el ?? x.text}</Fragment>
       }
       default:
-        return <Fragment key={i}>{x.text}</Fragment>
+        // A time written in UTC reads in the picked zone (MX-77); code stays as written.
+        return <Fragment key={i}>{serverTimes(x.text)}</Fragment>
     }
   })
 }

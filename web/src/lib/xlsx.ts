@@ -1,6 +1,8 @@
 // A real .xlsx built in the browser with no library, ported from the
 // prototype: an uncompressed ZIP of the five XML parts a workbook needs.
 
+import { wallOf } from './zone'
+
 export type Cell = string | number | boolean | null | undefined
 
 function xmlEsc(s: string): string {
@@ -54,8 +56,10 @@ export function zipStore(files: ZipFile[], when = new Date()): Uint8Array {
   const parts: Uint8Array[] = []
   const central: Uint8Array[] = []
   let offset = 0
-  const time = (when.getHours() << 11) | (when.getMinutes() << 5) | (when.getSeconds() >> 1)
-  const date = ((when.getFullYear() - 1980) << 9) | ((when.getMonth() + 1) << 5) | when.getDate()
+  // A ZIP's time has no zone: its files are stamped in the picked one, as the file's name is (MX-77).
+  const w = wallOf(when)
+  const time = (w.hour << 11) | (w.minute << 5) | (w.second >> 1)
+  const date = ((w.year - 1980) << 9) | (w.month << 5) | w.day
   for (const f of files) {
     const name = enc.encode(f.name)
     const data = typeof f.data === 'string' ? enc.encode(f.data) : f.data

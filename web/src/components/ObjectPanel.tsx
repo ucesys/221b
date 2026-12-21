@@ -4,7 +4,7 @@ import { Loading } from './Loading'
 import type { ClusterInfo, ObjectDetails, ObjectRow, PodView } from '../api/types'
 import { Tone } from '../columns/cells'
 import { POD_COLUMNS, podLabel, podTerms } from '../columns/pods'
-import { fMem, fmtAge, fmtTs, localTimes, nWord } from '../lib/format'
+import { fMem, fmtAge, fmtTs, serverTimes, nWord } from '../lib/format'
 import { hiddenText, hides } from '../lib/hidden'
 import { kindNameOf, WORKLOAD_KINDS } from '../lib/kinds'
 import { apiPath, href, navigate } from '../lib/router'
@@ -81,7 +81,7 @@ export function ObjectPanel({ kind, namespace: ns, name, row, gone, cluster, now
   ]
 
   const facts: [string, string][] = [
-    ...(d?.facts ?? []).map((f) => [f.label, localTimes(f.value)] as [string, string]),
+    ...(d?.facts ?? []).map((f) => [f.label, serverTimes(f.value)] as [string, string]),
     ['Namespace', ns],
     ...(head ? ([['Created', `${fmtTs(head.created)} · ${fmtAge(head.created, now)} ago`]] as [string, string][]) : []),
     ...(d

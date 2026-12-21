@@ -3,6 +3,7 @@ import { call, post } from './call'
 import type { Fleet, NodeRow, Snapshot } from './types'
 import { savingFleets } from '../lib/heldFleets'
 import { apiPath } from '../lib/router'
+import { serverTimes } from '../lib/format'
 
 /** What a kubelet is configured to keep from pods, as it says now. */
 export interface KubeletConfig {
@@ -48,7 +49,7 @@ export async function saveFleets(cluster: string, fleets: Fleet[]): Promise<Flee
     let msg = `The server answered ${res.status}.`
     try {
       const body = (await res.json()) as { error?: string }
-      if (body.error) msg = body.error
+      if (body.error) msg = serverTimes(body.error)
     } catch {
       // Not JSON: keep the status.
     }

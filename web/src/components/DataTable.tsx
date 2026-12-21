@@ -3,6 +3,7 @@ import { columnNameWithUnit, columnPads, gridTemplate, type ColumnDef, type Sort
 import { DEFAULT_PAGE_KEYS, pageOf, type PageKeys } from '../lib/pager'
 import { useRoute } from '../lib/router'
 import { useLoading } from '../lib/loading'
+import { useZone } from '../lib/zone'
 import { currentHighlight, highlightIndex, onHighlight, queryOfRows, tableOfRows } from '../lib/tables'
 import { scrollParent, usePageTop } from '../lib/scroll'
 import { filterSignature, useOpenedRow, usePager } from '../lib/usePager'
@@ -171,6 +172,8 @@ const Row = memo(function Row<R>({
   rowTestId?: string
   style?: React.CSSProperties
 }) {
+  // A row is drawn again only when its props change, or the zone of its times does (MX-77).
+  useZone()
   const attrs: Record<string, string> = rowAttr ? { [`data-${rowAttr}`]: rowKey } : {}
   if (rowTestId) attrs['data-testid'] = rowTestId
   return (

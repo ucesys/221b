@@ -3,7 +3,7 @@
 // checked again; and a SuperAdmin's standing approvals and notification
 // channels, in Administration › Settings › Watson.
 import { call, CallError, post } from './call'
-import { fmtTs, localTimes } from '../lib/format'
+import { fmtTs, serverTimes } from '../lib/format'
 import type { Actor } from './actor'
 import type { CaseCommand } from './casework'
 
@@ -230,7 +230,7 @@ export function conflictText(p: Proposal, server = ''): string {
     case 'replaced':
       return `A newer proposed change${p.replacedBy ? `, ${p.replacedBy},` : ''} replaced it at ${fmtTs(p.updated)}.`
   }
-  return server ? localTimes(server) : 'It cannot be decided now.'
+  return server ? serverTimes(server) : 'It cannot be decided now.'
 }
 
 /**
