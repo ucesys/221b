@@ -11,7 +11,7 @@ import { ME_UNREAD, useMeRead } from '../../api/auth'
 import { Loading } from '../Loading'
 import { casesAccess, useIssueMe, useIssueMeSettled } from '../../lib/cases'
 import { aiopsTabOf } from '../../lib/alertsShown'
-import { AIOPS_TABS, navigate, withParams, type Route } from '../../lib/router'
+import { AIOPS_TABS, navigate, parseHash, withParams, type Route } from '../../lib/router'
 import { InboxTab } from './InboxTab'
 import { JobsArea } from './JobsArea'
 import { MycroftTab } from './MycroftTab'
@@ -24,6 +24,9 @@ interface Props {
   alerts?: number
   clusterName?: string
 }
+
+/** An address of before: the Approvals link, #/cases/… and #/aiops/mycroft/…. */
+const OLD = /^#\/(c\/[^/]+\/)?(admin\/approvals|cases(\/|\?|$)|aiops\/mycroft(\/|\?|$))/
 
 export function AIOpsPage({ route, me, onToast, alerts, clusterName }: Props) {
   const im = useIssueMe()
@@ -38,9 +41,15 @@ export function AIOpsPage({ route, me, onToast, alerts, clusterName }: Props) {
   // the rules' address in Jobs (CF-89); an address of before CF-104,
   // #/cases/…, its address under #/aiops; and one of before MX-44,
   // #/aiops/mycroft/…, its address under #/aiops/library.
-  const old = typeof window !== 'undefined' && /^#\/(c\/[^/]+\/)?(admin\/approvals|cases(\/|\?|$)|aiops\/mycroft(\/|\?|$))/.test(window.location.hash)
+  const old = typeof window !== 'undefined' && OLD.test(window.location.hash)
   useEffect(() => {
-    if (old) navigate(withParams(route, {}), true)
+    if (!old) return
+    // Only the address this route was read from: a newer one whose
+    // hashchange is still on its way is left to its own draw. Written
+    // over with the route of before, it took the person back to the page
+    // they were leaving (an old Library address opened after another).
+    const now = withParams(route, {})
+    if (withParams(parseHash(window.location.hash), {}) === now) navigate(now, true)
   }, [old, route])
   // The Inbox, the Library and Jobs take the wide column (CF-66).
   const wide = tab === 'inbox' || tab === 'library' || tab === 'jobs'

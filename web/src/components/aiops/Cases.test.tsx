@@ -5,7 +5,7 @@ import { fetchApprovals } from '../../api/automation'
 import { fetchCases, type CaseBrief } from '../../api/casework'
 import type { Me } from '../../api/types'
 import { forgetSharedForTests, setIssueMeForTests } from '../../lib/cases'
-import { parseHash, setRouteForTests } from '../../lib/router'
+import { parseHash, setRouteForTests, withParams } from '../../lib/router'
 import { servicesForAlert } from './AlertReports'
 import { AIOpsPage } from './AIOpsPage'
 import { inputOf, KnownDrawer, KnownTab } from './KnownTab'
@@ -152,6 +152,23 @@ describe('the Cases shell (CS-01, CS-02)', () => {
       expect(window.history.length).toBe(length)
       cleanup()
     }
+  })
+
+  it('leaves a newer address alone while its change is on its way: an old one opened after another stays where it goes', async () => {
+    setIssueMeForTests(op)
+    // An old Library address was opened and is shown as its new one.
+    window.history.replaceState(null, '', '/#/aiops/library/exceptions/EX-999')
+    const was = parseHash('#/aiops/library/exceptions/EX-999')
+    const { rerender } = render(<AIOpsPage route={was} me={admin} onToast={() => undefined} />)
+    // Another old address is typed; the page draws again before its hashchange is handled.
+    window.history.replaceState(null, '', '/#/cases/knowledge/drafts')
+    rerender(<AIOpsPage route={was} me={admin} onToast={() => undefined} />)
+    await new Promise((r) => setTimeout(r, 20))
+    expect(window.location.hash).toBe('#/cases/knowledge/drafts')
+    // Its change handled, the page draws its route and shows its new address.
+    rerender(<AIOpsPage route={parseHash('#/cases/knowledge/drafts')} me={admin} onToast={() => undefined} />)
+    await waitFor(() => expect(window.location.hash).toBe(withParams(parseHash('#/cases/knowledge/drafts'), {})))
+    expect(window.location.hash).toMatch(/^#\/aiops\/library\//)
   })
 
   it('says so to someone with nothing there', async () => {
