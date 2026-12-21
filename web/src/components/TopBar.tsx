@@ -19,6 +19,7 @@ import { observabilityTabsFor, useObservedClusters } from '../lib/observability'
 // --- end Observability ---
 import { openAdmin, pagesFor } from './AdminPage'
 import { ClusterMenu } from './ClusterMenu'
+import { ZoneMenu } from './ZoneMenu'
 // --- Cases (Phase 12) ---
 import { casesAccess, useIssueMe } from '../lib/cases'
 import { ReportPageLink } from './aiops/ReportPageLink'
@@ -723,6 +724,8 @@ export function TopBar({ cluster, counts, tones, labelTones, tab, stream, update
           {left !== null && since && <RefreshRing left={left} every={every} refreshedAt={since} now={now} />}
           {live ? 'Live' : conn.label}
         </span>
+        {/* The time zone every date and time is shown in, right of Live (MX-77). */}
+        <ZoneMenu now={now} />
         {/* --- Top bar (Phase 12, wave 5, IN-07; wave 6c, CF-41; CF-80): the bell, right of Live, in every area: what waits for this person in AIOps › Inbox. No bell for whoever has no Inbox. --- */}
         {cases.tabs.includes('inbox') && (
           <a

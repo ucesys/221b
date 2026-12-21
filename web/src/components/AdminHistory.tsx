@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useState, type CSSProperties } from 'react'
 import { fetchHistory, keepsText, type HistoryView } from '../api/metricSources'
 import { fetchOptions, saveOptions, type Option, type OptionSet } from '../api/options'
+import { fmtDay, fmtTs } from '../lib/format'
 import { adminHref } from '../lib/router'
 import { Loading } from './Loading'
 import { SaveBar } from './SaveBar'
@@ -16,8 +17,8 @@ export const DAYS_OPTION = 'observability.history_days'
 
 const KIND_LABEL: Record<string, string> = { pod: 'Pod', node: 'Node', pvc: 'Volume claim', 'early-warning': 'Early warning', anomaly: 'Anomaly', trend: 'Trend' }
 
-const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
-const moment = (iso: string) => new Date(iso).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+const day = (iso: string) => fmtDay(iso)
+const moment = (iso: string) => fmtTs(iso)
 
 /** Why a number of days cannot be saved, or "". */
 export function daysProblem(v: number, o: Option | undefined): string {

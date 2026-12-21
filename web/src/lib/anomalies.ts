@@ -11,7 +11,7 @@
 // its object and window is a link (MX-45).
 
 import { call } from '../api/call'
-import { fmtClock, fmtMinutes, minutesSince } from './format'
+import { fmtClock, fmtMinutes, minutesSince, serverTimes } from './format'
 import { observabilityHref, timelineHref } from './router'
 
 /** What a row is: an early warning that was raised, a firing recorded during a planned change, which raises nothing, a metric anomaly or a trend (M3). */
@@ -479,7 +479,7 @@ export function findingLine(a: Anomaly): string {
   if (together) parts.push(together)
   if (a.state === 'verdict-pending') parts.push('no signature covers it · asked once whether it is a credible sign')
   else if (a.state === 'unconfirmed') parts.push(a.verdict?.state === 'not-credible' ? 'judged not a credible sign · raises nothing' : 'no second sign yet · raises nothing')
-  else if (f?.basis) parts.push(f.basis.replace(/\.$/, ''))
+  else if (f?.basis) parts.push(serverTimes(f.basis.replace(/\.$/, '')))
   return parts.join(' · ')
 }
 
@@ -679,8 +679,8 @@ export function stateTip(a: Anomaly): string {
 
 /** The sentence with its time of day, in the browser's time: the server's sentence of an early warning carries none. An anomaly's or a trend's says what it found as it is. */
 export function sentenceAt(a: Pick<Anomaly, 'sentence' | 'began'> & Partial<Pick<Anomaly, 'type'>>): string {
-  if (a.type && observed({ type: a.type })) return a.sentence
-  return `${a.sentence} at ${fmtClock(a.began)}`
+  if (a.type && observed({ type: a.type })) return serverTimes(a.sentence)
+  return `${serverTimes(a.sentence)} at ${fmtClock(a.began)}`
 }
 
 /** How long since it began: "7m", "2h 59m". */

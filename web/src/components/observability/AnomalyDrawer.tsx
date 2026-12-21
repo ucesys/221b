@@ -57,7 +57,7 @@ import {
   type EventAnomaly,
   type Triage,
 } from '../../lib/anomalies'
-import { fmtTs } from '../../lib/format'
+import { fmtTs, serverTimes } from '../../lib/format'
 import { anomalyLink, caseLink } from '../../lib/peek'
 import { timelineHref } from '../../lib/router'
 import { caseOpenedToast, showToast } from '../../lib/toast'
@@ -280,7 +280,7 @@ function DismissDialog({ a, busy, error, onDismiss, onCancel }: { a: AnomalyDeta
       onConfirm={() => kind && onDismiss({ kind, reason: reason.trim() })}
       onCancel={onCancel}
     >
-      <p style={{ margin: 0 }}>{a.sentence}</p>
+      <p style={{ margin: 0 }}>{serverTimes(a.sentence)}</p>
       <ul style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 4, color: 'var(--fg2)' }} data-testid="anomaly-dismiss-does">
         <li>
           It leaves the list for everyone. It stays behind <b>Show dismissed</b>, where <b>Restore</b> brings it back.
@@ -566,7 +566,7 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
               )}
             </dd>
             <dt style={dt}>Basis</dt>
-            <dd>{a.finding?.basis || a.basis || '—'}</dd>
+            <dd>{serverTimes(a.finding?.basis || a.basis) || '—'}</dd>
             <dt style={dt}>Raised by</dt>
             <dd>Lestrade, the watch · no AI</dd>
             <dt style={dt}>Diagnosis</dt>

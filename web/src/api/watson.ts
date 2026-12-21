@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { unauthorized } from './auth'
 import { subscribeAssistant } from './assistants'
 import { apiPath } from '../lib/router'
+import { serverTimes } from '../lib/format'
 
 export interface WatsonLine {
   /** out, err, or info (Watson's own notes). */
@@ -159,7 +160,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   if (unauthorized(res)) throw new WatsonError('Your session has ended; sign in again.', 401)
   if (res.status === 204) return undefined as T
   const data = (await res.json().catch(() => null)) as (T & { error?: string }) | null
-  if (!res.ok) throw new WatsonError(data?.error || `The console answered ${res.status}.`, res.status)
+  if (!res.ok) throw new WatsonError(serverTimes(data?.error) || `The console answered ${res.status}.`, res.status)
   return data as T
 }
 

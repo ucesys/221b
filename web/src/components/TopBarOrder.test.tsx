@@ -100,15 +100,16 @@ afterEach(() => {
 })
 
 describe('the top bar’s icons (CF-41, CF-80)', () => {
-  it('puts Live first, then the bell, the gear and the account; no yellow i', () => {
+  it('puts Live first, then the time zone (MX-77), the bell, the gear and the account; no yellow i', () => {
     bar()
-    const ids = ['live', 'inbox-bell', 'admin-link', 'account']
+    const ids = ['live', 'time-zone', 'inbox-bell', 'admin-link', 'account']
     const els = ids.map((id) => screen.getByTestId(id))
     // Each follows the one before it, side by side.
     for (let i = 1; i < els.length; i++) expect(els[i - 1]!.compareDocumentPosition(els[i]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     const meta = els[0]!.parentElement!
     expect(meta.firstElementChild).toBe(els[0])
-    expect(els[0]!.nextElementSibling).toBe(els[1])
+    // The zone's button sits in its wrapper, right beside Live.
+    expect(els[0]!.nextElementSibling).toBe(els[1]!.parentElement)
     expect(screen.queryByTestId('admin-flag')).toBeNull()
     expect(screen.queryByTestId('alerts-bell')).toBeNull()
   })
@@ -435,7 +436,7 @@ describe('the link to Getting started (MX-40)', () => {
     // Apart from Live: not one of the standing icons, which Live still leads.
     expect(live.parentElement!.contains(link)).toBe(false)
     expect(live.parentElement!.firstElementChild).toBe(live)
-    const ids = ['live', 'inbox-bell', 'admin-link', 'account']
+    const ids = ['live', 'time-zone', 'inbox-bell', 'admin-link', 'account']
     const els = ids.map((id) => screen.getByTestId(id))
     for (let i = 1; i < els.length; i++) expect(els[i - 1]!.compareDocumentPosition(els[i]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })

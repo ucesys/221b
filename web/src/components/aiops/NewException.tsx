@@ -13,12 +13,10 @@ import { createException, fetchCaseObjects, type AcceptedException, type CaseObj
 import { Drawer } from '../Drawer'
 import { Select } from '../Select'
 import { errText } from './parts'
+import { dateInputValue } from '../../lib/format'
 
-/** Today in the browser, as a date input reads it. */
-function today(): string {
-  const d = new Date()
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
+/** Today in the picked zone (MX-77), as a date input reads it. */
+const today = () => dateInputValue()
 
 /** How long typing pauses before the suggestions are asked for. */
 const SUGGEST_DELAY = 200

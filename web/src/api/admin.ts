@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { apiPath } from '../lib/router'
 import { BACKGROUND, unauthorized } from './auth'
 import { readAllPages } from './paging'
+import { serverTimes } from '../lib/format'
 
 export type RoleId = 'superAdmin' | 'superViewer' | 'admin' | 'viewer'
 
@@ -206,7 +207,7 @@ async function failure(res: Response): Promise<AdminError> {
   let msg = `The server answered ${res.status}.`
   try {
     const b = (await res.json()) as { error?: string }
-    if (b.error) msg = b.error
+    if (b.error) msg = serverTimes(b.error)
   } catch {
     // Not JSON: keep the status.
   }

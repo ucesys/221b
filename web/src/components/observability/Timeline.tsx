@@ -20,8 +20,9 @@
 // A line's case or object opens over the page (MX-57, MX-58).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Me } from '../../api/types'
-import { localInput } from '../../lib/asOf'
-import { fmtTs } from '../../lib/format'
+import { fromLocalInput, localInput } from '../../lib/asOf'
+import { fmtHM, fmtShortDay, fmtTs, sameDay, serverTimes } from '../../lib/format'
+import { useZone } from '../../lib/zone'
 import { stayLink } from '../../lib/peek'
 import { navigate, timelineHref, timelineLinkOf, type Route, type TimelineLink } from '../../lib/router'
 import {
@@ -55,20 +56,15 @@ export interface TimelineProps {
   clusters: { id: string; name: string }[]
 }
 
-/** A time of day as the table says it: "16:25". */
-function clock(at: string): string {
-  const d = new Date(at)
-  if (Number.isNaN(d.getTime())) return at
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+/** A time of day as the table says it, in the picked zone (MX-77): "16:25"; with the day, "Dec 4 16:25", in a window that crosses midnight. */
+export function clock(at: string, days = false): string {
+  return days && fmtShortDay(at) ? `${fmtShortDay(at)} ${fmtHM(at)}` : fmtHM(at)
 }
 
 /** The window as its button says it: "Dec 4, 09:00 to 18:00". */
 export function windowText(from: string, to: string): string {
-  const a = new Date(from)
-  const b = new Date(to)
-  if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime())) return ''
-  const day = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-  return day(a) === day(b) ? `${day(a)}, ${clock(from)} to ${clock(to)}` : `${day(a)}, ${clock(from)} to ${day(b)}, ${clock(to)}`
+  if (Number.isNaN(Date.parse(from)) || Number.isNaN(Date.parse(to))) return ''
+  return sameDay(from, to) ? `${fmtShortDay(from)}, ${clock(from)} to ${clock(to)}` : `${fmtShortDay(from)}, ${clock(from)} to ${fmtShortDay(to)}, ${clock(to)}`
 }
 
 /** The window's control: a span ending now, or two moments. */
@@ -78,8 +74,8 @@ function WindowControl({ from, to, now, onSet }: { from: string; to: string; now
   const [b, setB] = useState('')
   const [err, setErr] = useState('')
   const show = () => {
-    const f = new Date(a).getTime()
-    const t = Math.min(new Date(b).getTime(), now)
+    const f = fromLocalInput(a)
+    const t = Math.min(fromLocalInput(b), now)
     if (Number.isNaN(f) || Number.isNaN(t) || t <= f) return setErr('The window ends after it starts.')
     if (t - f > MAX_WINDOW_MS) return setErr('A timeline covers 7 days at most.')
     setOpen(false)
@@ -282,8 +278,8 @@ function WindowChart({ ch, a, moments, onMoments, shaded, testId }: { ch: Metric
   )
 }
 
-/** One line of the table; numbered: its marker's number on the chart, where it has one. */
-function Line({ e, numbered, n, lit }: { e: TimelineEvent; numbered: boolean; n?: number; lit: boolean }) {
+/** One line of the table; numbered: its marker's number on the chart, where it has one; days: its time says the day, the window crossing midnight. */
+function Line({ e, numbered, n, lit, days }: { e: TimelineEvent; numbered: boolean; n?: number; lit: boolean; days: boolean }) {
   const k = KIND_WORDS[e.kind] ?? { label: e.kind, tone: 'info' }
   const sev = e.severity ? SEVERITY_WORDS[e.severity] : undefined
   return (
@@ -298,7 +294,7 @@ function Line({ e, numbered, n, lit }: { e: TimelineEvent; numbered: boolean; n?
         </span>
       )}
       <span className="rk-num" role="cell" title={(e.about ? 'Within a scrape of ' : '') + fmtTs(e.at, { seconds: true })} data-testid="timeline-time">
-        {clock(e.at)}
+        {clock(e.at, days)}
       </span>
       <span role="cell">
         <span className="rk-tag" data-tone={k.tone} style={{ fontSize: 11, padding: '2px 8px', whiteSpace: 'nowrap' }}>
@@ -317,10 +313,10 @@ function Line({ e, numbered, n, lit }: { e: TimelineEvent; numbered: boolean; n?
       <span className="rk-wrap" role="cell" data-testid="timeline-text">
         {e.link ? (
           <a className="rk-link" {...stayLink(e.link)}>
-            {e.text}
+            {serverTimes(e.text)}
           </a>
         ) : (
-          e.text
+          serverTimes(e.text)
         )}
       </span>
       <span role="cell" style={{ color: 'var(--fg3)' }} data-testid="timeline-source">
@@ -379,7 +375,9 @@ export function Timeline({ route, now, onToast, clusters }: TimelineProps) {
   }, [a])
   // The marks, numbered as the chart and the table show them (MX-51); one array for each answer, so the chart is drawn once.
   const numbered = useMemo(() => (a ? numberMarks(a.marks, a.events) : []), [a])
-  const moments = useMemo<ChartMoment[]>(() => numbered.map((x) => ({ at: Date.parse(x.mark.at), text: `${clock(x.mark.at)} ${x.mark.text}`, n: x.n, tone: x.tone })), [numbered])
+  // Its times are in the picked zone, so a new zone draws them again (MX-77).
+  const zone = useZone()
+  const moments = useMemo<ChartMoment[]>(() => numbered.map((x) => ({ at: Date.parse(x.mark.at), text: `${clock(x.mark.at)} ${serverTimes(x.mark.text)}`, n: x.n, tone: x.tone })), [numbered, zone]) // eslint-disable-line react-hooks/exhaustive-deps
   const numberOfRow = useMemo(() => new Map(numbered.flatMap((x) => (x.row === undefined ? [] : [[x.row, x.n] as const]))), [numbered])
   const rowOfNumber = useMemo(() => new Map(numbered.flatMap((x) => (x.row === undefined ? [] : [[x.n, x.row] as const]))), [numbered])
   const table = useRef<HTMLDivElement>(null)
@@ -479,7 +477,7 @@ export function Timeline({ route, now, onToast, clusters }: TimelineProps) {
       {a?.chart && (a.more ?? []).map((m) => <WindowChart key={m.key} ch={m} a={a} moments={moments} onMoments={find} testId={`timeline-chart-${m.key}`} />)}
       {a && !a.chart && a.noChart && (
         <p style={{ margin: 0, fontSize: 13, color: 'var(--fg2)' }} data-testid="timeline-no-chart">
-          {a.noChart}
+          {serverTimes(a.noChart)}
         </p>
       )}
       {a && (
@@ -506,7 +504,7 @@ export function Timeline({ route, now, onToast, clusters }: TimelineProps) {
               ))}
             </div>
             {a.events.map((e, i) => (
-              <Line key={i} e={e} numbered={numbers} n={numbers ? numberOfRow.get(i) : undefined} lit={lit.has(i)} />
+              <Line key={i} e={e} numbered={numbers} n={numbers ? numberOfRow.get(i) : undefined} lit={lit.has(i)} days={!sameDay(a.from, a.to)} />
             ))}
           </div>
           {a.events.length === 0 && (

@@ -468,6 +468,11 @@ type Question struct {
 	WindowSession string
 	// View is that window's view state when asked (P6U-03).
 	View string
+	// Zone is the time zone the person reads times in, by its name
+	// ("Europe/Paris"), as their browser picks it (MX-77): the prompt's
+	// time says it, so the answer gives times there. Empty, or a name
+	// the console does not know, says none.
+	Zone string
 	// ViewChanges offers the UI actions that change the view (P6U-14).
 	ViewChanges bool
 	// Commands is the sentence of the built-in instructions that says what

@@ -5,6 +5,8 @@ import { useEffect, useState } from 'react'
 import { unauthorized } from './auth'
 import { subscribeAssistant } from './assistants'
 import { apiPath } from '../lib/router'
+import { readerZone } from '../lib/zone'
+import { serverTimes } from '../lib/format'
 
 export interface SherlockRef {
   kind: string
@@ -225,7 +227,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   }
   if (unauthorized(res)) throw new SherlockError('Your session has ended; sign in again.', 401)
   const data = (await res.json().catch(() => null)) as (T & { error?: string }) | null
-  if (!res.ok) throw new SherlockError(data?.error || `The console answered ${res.status}.`, res.status)
+  if (!res.ok) throw new SherlockError(serverTimes(data?.error) || `The console answered ${res.status}.`, res.status)
   return data as T
 }
 
@@ -235,7 +237,10 @@ export interface AskContext {
   view: string
 }
 
-export const askSherlock = (cluster: string, question: string, ctx?: AskContext) => call<Conversation>('POST', apiPath('sherlock/ask', cluster), { question, ...(ctx ? { window: ctx.window, view: ctx.view } : {}) })
+/** What a question carries besides its words: the asker's window and view, and the zone they read times in, so Sherlock's answer uses it (MX-77). */
+export const askBody = (question: string, ctx?: AskContext) => ({ question, zone: readerZone(), ...(ctx ? { window: ctx.window, view: ctx.view } : {}) })
+
+export const askSherlock = (cluster: string, question: string, ctx?: AskContext) => call<Conversation>('POST', apiPath('sherlock/ask', cluster), askBody(question, ctx))
 
 /** Sends a window's result of a UI action back to the answer waiting for it (P6U-17). */
 export async function postUIResult(cluster: string, id: string, result: unknown): Promise<void> {

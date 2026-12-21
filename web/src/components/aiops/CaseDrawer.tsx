@@ -101,7 +101,7 @@ import { LiveContext } from '../../api/live'
 import { alertKeyOf, isActive } from '../../lib/alerts'
 import { useAIOpsItem } from '../../lib/aiopsItem'
 import { caseLink } from '../../lib/peek'
-import { fmtAge, fmtClock, fmtTs } from '../../lib/format'
+import { dateInputValue, fmtAge, fmtClock, fmtTs } from '../../lib/format'
 import { alertsHref, useRoute, aiHref } from '../../lib/router'
 import { openWatson } from '../../lib/watsonFill'
 import { Drawer } from '../Drawer'
@@ -161,11 +161,8 @@ const isOutcome = (v: string | undefined): v is Outcome => !!v && (CLOSE_ORDER a
 
 const minutes = (m: number) => (m <= 0 ? 'none' : m % 1440 === 0 ? `${m / 1440} d` : m % 60 === 0 ? `${m / 60} h` : `${m} min`)
 
-/** Today in the browser, as a date input reads it. */
-function today(): string {
-  const d = new Date()
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
+/** Today in the picked zone (MX-77), as a date input reads it. */
+const today = () => dateInputValue()
 
 /** A case named "C-12", linked to its drawer: in the Inbox, or over the page where this drawer is open over another (MX-57). */
 export function CaseLink({ id, testId }: { id: string; testId?: string }) {

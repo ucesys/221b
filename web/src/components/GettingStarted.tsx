@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { dismissSteps, leftText, nextStep, progressText, shortWhere, useSetup, type SetupStep, type SetupView } from '../api/setup'
 import { Loading } from './Loading'
 import { settingsHref } from '../lib/router'
+import { serverTimes } from '../lib/format'
 
 // Getting started (Phase 12, GS-01 to GS-06): the checklist of setting the
 // console up, as the mockup Start.dc.html draws it. The server checks each
@@ -30,7 +31,7 @@ function Step({ st, next, last, busy, onDismiss }: { st: SetupStep; next: boolea
       <span style={{ flex: '1 1 240px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
         <span style={{ fontWeight: next ? 600 : 500 }}>{st.title}</span>
         <span className="rk-fhint" style={{ fontSize: 12 }} data-testid="setup-detail">
-          {st.detail}
+          {serverTimes(st.detail)}
         </span>
         {st.state === 'dismissed' && st.dismissedBy && (
           <span className="rk-fhint" style={{ fontSize: 11.5 }}>

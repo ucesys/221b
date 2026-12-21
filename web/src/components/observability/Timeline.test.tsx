@@ -9,6 +9,8 @@ import { numberMarks, type TimelineAnswer, type TimelineEvent } from '../../lib/
 import type { ChartMoment } from '../MetricChart'
 import { parseHash, setRouteForTests, timelineHref, timelineLinkOf, useRoute } from '../../lib/router'
 import { Timeline, windowText } from './Timeline'
+import { setPref } from '../../lib/prefs'
+import { setZone, ZONE_KEY } from '../../lib/zone'
 
 type Drawn = { moments?: ChartMoment[]; onMoments?: (ms: ChartMoment[]) => void; before?: { from: number; caption: string }; title: string; subtitle?: string; lines: unknown[]; legendOfOne?: boolean }
 const charts: Drawn[] = []
@@ -414,5 +416,42 @@ describe('the marks numbered (MX-51)', () => {
       [3, 'api-1 restarted', 3, 'err'],
       [4, 'not listed', undefined, 'warn'],
     ])
+  })
+})
+
+// MX-77: the times are in the zone the top bar picks, and the Time column
+// says the day where the window crosses midnight in it.
+describe('the Timeline’s times, in the zone picked', () => {
+  afterEach(() => setPref(ZONE_KEY, undefined))
+  const times = () => lines().map((l) => within(l).getByTestId('timeline-time').textContent)
+
+  it('shows hours and minutes in a window of one day, and the day too in one that crosses midnight', async () => {
+    setZone('UTC')
+    go(timelineHref({ cluster: 'local', object: { kind: 'StatefulSet', namespace: 'analytics', name: 'engine-executor' }, from: DAY.from, to: DAY.to }))
+    render(<Page />)
+    await waitFor(() => expect(lines()).toHaveLength(6))
+    expect(times()).toEqual(['09:10', '09:12', '11:10', '16:25', '16:27', '16:27'])
+    expect(screen.getByTestId('timeline-window').textContent).toBe('Dec 4, 09:00 to 18:00')
+    // In Tokyo the same window runs from 6pm on the 4th to 3am on the 5th; the open page follows the pick at once.
+    act(() => setZone('Asia/Tokyo'))
+    expect(times()).toEqual(['Dec 4 18:10', 'Dec 4 18:12', 'Dec 4 20:10', 'Dec 5 01:25', 'Dec 5 01:27', 'Dec 5 01:27'])
+    expect(screen.getByTestId('timeline-window').textContent).toBe('Dec 4, 18:00 to Dec 5, 03:00')
+    expect(within(lines()[0]!).getByTestId('timeline-time').getAttribute('title')).toBe('2026-12-04 6:10:00pm GMT+9')
+    // The chart's marks are drawn again with their times there.
+    expect(charts.at(-1)!.moments?.map((m) => m.text)).toEqual(['18:10 Helm release engine revision 41 deployed', '01:25 engine-executor-2 restarted, reason OOMKilled'])
+  })
+
+  it('reads the window’s fields in the zone picked', async () => {
+    setZone('Asia/Tokyo')
+    go(timelineHref({ cluster: 'local', object: { kind: 'StatefulSet', namespace: 'analytics', name: 'engine-executor' }, from: DAY.from, to: DAY.to }))
+    render(<Page />)
+    await waitFor(() => expect(lines()).toHaveLength(6))
+    fireEvent.click(screen.getByTestId('timeline-window'))
+    expect((screen.getByTestId('timeline-from') as HTMLInputElement).value).toBe('2026-12-04T18:00')
+    fireEvent.change(screen.getByTestId('timeline-from'), { target: { value: '2026-12-04T19:00' } })
+    fireEvent.change(screen.getByTestId('timeline-to'), { target: { value: '2026-12-05T01:00' } })
+    fireEvent.click(screen.getByTestId('timeline-window-show'))
+    const q = new URLSearchParams(window.location.hash.split('?')[1])
+    expect([q.get('from'), q.get('to')]).toEqual(['2026-12-04T10:00:00Z', '2026-12-04T16:00:00Z'])
   })
 })

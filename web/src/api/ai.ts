@@ -3,6 +3,7 @@
 
 import { SherlockError, type SherlockModel, type SherlockProvider } from './sherlock'
 import { unauthorized } from './auth'
+import { serverTimes } from '../lib/format'
 
 export interface KeyInfo {
   set: boolean
@@ -487,7 +488,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   }
   if (unauthorized(res)) throw new SherlockError('Your session has ended; sign in again.', 401)
   const data = (await res.json().catch(() => null)) as (T & { error?: string }) | null
-  if (!res.ok) throw new SherlockError(data?.error || `The console answered ${res.status}.`, res.status)
+  if (!res.ok) throw new SherlockError(serverTimes(data?.error) || `The console answered ${res.status}.`, res.status)
   return data as T
 }
 

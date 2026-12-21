@@ -23,7 +23,7 @@ import {
 } from '../../api/jobs'
 import { hideAmounts, useShowCosts } from '../../lib/costs'
 import { Loading } from '../Loading'
-import { clockInBrowser, fmtTs } from '../../lib/format'
+import { clockInBrowser, fmtTs, serverTimes } from '../../lib/format'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { navigate, type Route, aiHref } from '../../lib/router'
 import type { ColumnDef, Term } from '../../lib/table'
@@ -68,7 +68,7 @@ function clustersText(j: Job, names: Map<string, string>): string {
 /** A job's state in words, its tone, and why. */
 function stateOf(j: Job): [string, 'ok' | 'warn' | undefined, string | undefined] {
   if (!j.on) return ['Paused', undefined, undefined]
-  if (j.stoppedToday) return ['Stopped for the day', 'warn', j.stoppedToday]
+  if (j.stoppedToday) return ['Stopped for the day', 'warn', serverTimes(j.stoppedToday)]
   if (j.agentOff || j.unusable) return ['On, cannot run', 'warn', sentence(j.agentOff || j.unusable || '')]
   return [j.running ? 'On · running' : 'On', 'ok', undefined]
 }
@@ -94,8 +94,8 @@ const stopped = (r: RunBrief) => r.status !== 'running' && r.status !== 'ok' && 
 
 /**
  * When a job runs, as the list shows it: the schedule, its zone under it,
- * and beside the zone the browser's time where the two differ ("UTC ·
- * 6:00pm PST"), as Last run and Next run are in the browser's (R2-16).
+ * and beside the zone the picked zone's time where the two differ ("UTC ·
+ * 6:00pm PST"), as Last run and Next run are in the picked zone (R2-16, MX-77).
  */
 export function WhenCell({ j }: { j: Job }) {
   const text = j.whenText
@@ -108,7 +108,7 @@ export function WhenCell({ j }: { j: Job }) {
       <br />
       <span style={{ color: 'var(--fg2)', fontSize: 12 }} data-testid="job-when-zone">
         {text.slice(cut + 2)}
-        {here && <span title="The same time in your browser's time zone"> · {here}</span>}
+        {here && <span title="The same time in the time zone picked in the top bar"> · {here}</span>}
       </span>
     </>
   )
@@ -683,7 +683,7 @@ function JobPanel({ job, view, onSaved, onRemoved, onAdded, onToast }: { job: Jo
       )}
       {job.stoppedToday && (
         <p className="rk-callout" style={{ margin: 0, fontSize: 12.5 }} data-testid="job-stopped">
-          {hideAmounts(job.stoppedToday, costs)}. It starts again tomorrow (UTC), or when its budget is raised.
+          {hideAmounts(serverTimes(job.stoppedToday), costs)}. It starts again tomorrow (UTC), or when its budget is raised.
         </p>
       )}
       {error && (

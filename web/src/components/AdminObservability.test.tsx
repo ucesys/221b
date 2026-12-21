@@ -8,6 +8,7 @@ import type { MetricSourceRow, MetricSourcesView, MetricTest } from '../api/metr
 import { AdminObservability, sectionOf } from './AdminObservability'
 import { cleaned, formProblem, initialInput, onlyPermissionMissing, SourceDialog } from './AdminSourceDialog'
 import { daysProblem } from './AdminHistory'
+import { fmtDay, fmtTs } from '../lib/format'
 
 type Call = { method: string; url: string; body?: unknown }
 let calls: Call[] = []
@@ -362,9 +363,7 @@ describe('History', () => {
     expect(screen.getAllByTestId('history-kind').map((k) => k.textContent)).toEqual(['Pod11,950', 'Node1,402', 'Volume claim856', 'Early warning12', 'Anomaly36', 'Trend2'])
     expect(screen.getByTestId('history-lowering').getAttribute('data-tone')).toBeNull()
     // When the daily sweep last ran, and what it deleted.
-    expect(screen.getByTestId('history-swept').textContent).toBe(
-      `Last swept ${new Date('2026-12-05T03:00:00Z').toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}: 42 rows older than ${new Date('2026-09-06T03:00:00Z').toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })} deleted.`,
-    )
+    expect(screen.getByTestId('history-swept').textContent).toBe(`Last swept ${fmtTs('2026-12-05T03:00:00Z')}: 42 rows older than ${fmtDay('2026-09-06T03:00:00Z')} deleted.`)
 
     fireEvent.change(days, { target: { value: '0' } })
     expect(screen.getByRole('alert').textContent).toBe('From 1 to 3,650.')

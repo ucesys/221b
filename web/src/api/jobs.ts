@@ -6,6 +6,7 @@
 // what each did.
 import { call, post } from './call'
 import { hideAmounts } from '../lib/costs'
+import { serverTimes } from '../lib/format'
 
 /** A schedule as the console keeps it (package schedule's Spec). */
 export interface ScheduleSpec {
@@ -487,7 +488,7 @@ export async function removeJob(id: string): Promise<void> {
     let msg = `The server answered ${res.status}.`
     try {
       const b = (await res.json()) as { error?: string }
-      if (b.error) msg = b.error
+      if (b.error) msg = serverTimes(b.error)
     } catch {
       // Not JSON.
     }

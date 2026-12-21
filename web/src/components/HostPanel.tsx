@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { cleanupCommand, fetchHosts, removeHost } from '../api/hosts'
 import type { NodeRow } from '../api/types'
 import { copyText } from '../lib/clipboard'
-import { fmtAge, fmtTs, localTimes, nWord } from '../lib/format'
+import { fmtAge, fmtTs, serverTimes, nWord } from '../lib/format'
 import { roleTag } from '../lib/nodes'
 import { useRoute } from '../lib/router'
 import { ConfirmDialog } from './ConfirmDialog'
@@ -127,7 +127,7 @@ export function HostPanel({ r, now, onClose, onToast }: Props) {
         <div style={{ padding: '16px 20px 28px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '20px 28px', alignItems: 'start' }}>
           <Section title="Status" wide>
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }} data-testid="node-status">
-              <span className="rk-pill" data-tone={r.tone} title={localTimes(r.statusTip)} style={{ height: 24, fontSize: 12.5 }}>
+              <span className="rk-pill" data-tone={r.tone} title={serverTimes(r.statusTip)} style={{ height: 24, fontSize: 12.5 }}>
                 <span className="rk-dot" />
                 {r.status}
               </span>
@@ -147,7 +147,7 @@ export function HostPanel({ r, now, onClose, onToast }: Props) {
                 </span>
               )}
             </div>
-            <p style={{ margin: 0, fontSize: 12, color: 'var(--fg2)' }}>{localTimes(r.statusTip)}</p>
+            <p style={{ margin: 0, fontSize: 12, color: 'var(--fg2)' }}>{serverTimes(r.statusTip)}</p>
             <SSHPolicyNote address={h.address} what="host" />
             {error && (
               <p className="rk-t" data-tone="err" role="alert" style={{ margin: 0, fontSize: 12 }}>
