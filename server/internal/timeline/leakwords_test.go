@@ -25,8 +25,8 @@ func TestALeaksLineSaysItIsALeakMX63(t *testing.T) {
 func TestALeakOfSocketsOrOpenFilesSaysWhatItCountsMX80(t *testing.T) {
 	o := firetest.Object{Cluster: "c1", Kind: "Deployment", Namespace: "orders", Name: "engine"}
 	for check, want := range map[string]string{
-		"workload.sockets":    "Socket count of engine starts climbing like a leak, on 1 of 3 replicas",
-		"workload.open-files": "Open file count of engine starts climbing like a leak, on 1 of 3 replicas",
+		"workload.sockets":    "Socket count of Deployment engine starts climbing like a leak, on 1 of 3 replicas",
+		"workload.open-files": "Open file count of Deployment engine starts climbing like a leak, on 1 of 3 replicas",
 	} {
 		f := stats.Finding{Kind: stats.FindingLeak, Check: check, Metric: "container_sockets", Peers: &stats.Peers{Of: 3, Showing: 1}}
 		if got := onsetText(f, o); got != want {
