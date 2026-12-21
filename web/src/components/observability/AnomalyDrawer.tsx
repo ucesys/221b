@@ -313,9 +313,7 @@ function DismissDialog({ a, busy, error, onDismiss, onCancel }: { a: AnomalyDeta
       {kind && (
         <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, color: 'var(--fg2)' }}>
           {kind === 'other' ? 'Your reason' : 'More, if you like'}
-          <span className="rk-field">
-            <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} maxLength={900} data-testid="anomaly-dismiss-reason" />
-          </span>
+          <textarea className="rk-area" value={reason} onChange={(e) => setReason(e.target.value)} rows={3} maxLength={900} data-testid="anomaly-dismiss-reason" />
         </label>
       )}
     </ConfirmDialog>

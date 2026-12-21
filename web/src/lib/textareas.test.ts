@@ -29,4 +29,13 @@ describe('the text areas', () => {
     const cramped = all.filter(({ tag }) => /className="[^"]*\brk-field\b/.test(tag) && !/\b(minHeight|height):/.test(tag)).map(({ file }) => file)
     expect(cramped).toEqual([])
   })
+
+  // Nor inside one: a text area wrapped in a .rk-field box is cut to the
+  // box's 32 px. The reason of an anomaly's Dismiss once was (MX-82).
+  it('are never wrapped in a one-line input', () => {
+    const wrapped = Object.entries(sources)
+      .filter(([, src]) => /<(span|div|label)\b[^>]*className="[^"]*\brk-field\b[^"]*"[^>]*>\s*<textarea\b/.test(src))
+      .map(([file]) => file)
+    expect(wrapped).toEqual([])
+  })
 })
