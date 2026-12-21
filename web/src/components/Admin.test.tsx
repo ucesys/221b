@@ -219,6 +219,19 @@ describe('who is offered which page (RB-41, RB-31)', () => {
     window.history.replaceState(null, '', '#/')
   })
 
+  it('leaves a newer address alone while its change is on its way (MX-81)', async () => {
+    window.history.replaceState(null, '', '#/admin/auth/roles')
+    const { rerender } = render(<AdminPageView {...common('#/admin/auth/roles', me())} settings={null} refreshedAt={null} />)
+    // An address of before is typed; the page draws again before its hashchange is handled.
+    window.history.replaceState(null, '', '#/admin/users/bob')
+    rerender(<AdminPageView {...common('#/admin/auth/roles', me())} settings={null} refreshedAt={null} />)
+    await new Promise((r) => setTimeout(r, 20))
+    expect(window.location.hash).toBe('#/admin/users/bob')
+    rerender(<AdminPageView {...common('#/admin/users/bob', me())} settings={null} refreshedAt={null} />)
+    await waitFor(() => expect(window.location.hash).toBe('#/admin/auth/users/bob'))
+    window.history.replaceState(null, '', '#/')
+  })
+
   it('puts it right also when the page it leads to is open already (owner-56)', async () => {
     const who = me({ automation: true })
     window.history.replaceState(null, '', '#/admin/auth/run-profiles')

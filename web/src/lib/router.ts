@@ -714,6 +714,20 @@ export function navigate(hash: string, replace = false): void {
   }
 }
 
+/**
+ * Puts a route's own address in the bar, in place, for an address of before
+ * (#/alerts, #/admin/users/…, #/cases/…). Only while the bar still shows an
+ * address that route was read from: a newer one whose hashchange is still on
+ * its way is left to its own draw. Written over with the route of before, it
+ * took the person back to the page they were leaving (MX-81).
+ */
+export function putAddress(route: Route): void {
+  if (typeof window === 'undefined') return
+  const now = withParams(route, {})
+  const at = window.location.hash
+  if (at !== now && withParams(parseHash(at), {}) === now) navigate(now, true)
+}
+
 /** Changes some parameters of the current route, keeping the rest. */
 export function withParams(route: Route, changes: Record<string, string | string[] | undefined>): string {
   const merged: Record<string, string | string[] | undefined> = {}

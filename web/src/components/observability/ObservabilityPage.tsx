@@ -9,7 +9,7 @@ import { ME_UNREAD, useMeRead } from '../../api/auth'
 import { useAlertsAcross } from '../../api/alertsAcross'
 import { isSuperAdmin } from '../../lib/adminAccess'
 import { observabilityTabOf, useObservedClusters } from '../../lib/observability'
-import { navigate, OBSERVABILITY_TABS, withParams, type Route } from '../../lib/router'
+import { navigate, OBSERVABILITY_TABS, putAddress, withParams, type Route } from '../../lib/router'
 import { AlertsTab } from '../AlertsTab'
 import { Loading } from '../Loading'
 import { ActivityTab } from './ActivityTab'
@@ -33,10 +33,7 @@ export function ObservabilityPage({ route, me, now, onToast }: Props) {
   const alerts = useAlertsAcross(tab === 'alerts' ? ids : [])
   // An address of before (#/alerts, #/admin/logs/…) shows the page it
   // opens, and the address bar is put right, as Administration's are (CU-19).
-  const canonical = withParams(route, {})
-  useEffect(() => {
-    if (location.hash !== canonical) navigate(canonical, true)
-  }, [canonical, route])
+  useEffect(() => putAddress(route), [route])
   const chosen = route.params.get('cluster') ?? ''
   return (
     <main className="rk-main" style={{ flex: '1 1 auto', display: 'flex', alignItems: 'stretch', minWidth: 0 }} aria-label="Observability" data-testid="observability-page" data-tab={tab}>

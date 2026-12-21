@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { ClusterInfo, Me, Settings } from '../api/types'
 import { ME_UNREAD, useMeRead } from '../api/auth'
 import { Loading } from './Loading'
-import { ADMIN_PAGES, adminHref, AUTH_PAGES, authHref, currentRoute, HOME, navigate, withParams, type AdminPage as Page, type AuthPage, type Route } from '../lib/router'
+import { ADMIN_PAGES, adminHref, AUTH_PAGES, authHref, currentRoute, HOME, navigate, putAddress, type AdminPage as Page, type AuthPage, type Route } from '../lib/router'
 import { AdminObservability } from './AdminObservability'
 import { AdminClusters } from './AdminClusters'
 import { RunProfilesSection } from './automation/RunProfilesSection'
@@ -195,10 +195,7 @@ export function AdminPageView({ route, me, now, cluster, onToast, settings, refr
   // An address of before (#/admin/roles, #/admin/settings/agents/…) is
   // put in the bar as it is now, also when the page it opens is open
   // already: the route is then new, and its address the same.
-  const canonical = withParams(route, {})
-  useEffect(() => {
-    if (location.hash !== canonical) navigate(canonical, true)
-  }, [canonical, route])
+  useEffect(() => putAddress(route), [route])
 
   useEffect(() => {
     heading.current?.focus({ preventScroll: true })

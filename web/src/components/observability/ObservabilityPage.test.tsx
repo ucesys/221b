@@ -112,6 +112,18 @@ describe('the Observability area (MX-33)', () => {
     expect(window.location.hash).toBe('#/observability/activity/sessions?cluster=local')
   })
 
+  it('leaves a newer address alone while its change is on its way (MX-81)', () => {
+    const { rerender } = show('#/observability/anomalies')
+    const was = parseHash('#/observability/anomalies')
+    // An address of before is typed; the page draws again before its hashchange is handled.
+    window.history.replaceState(null, '', '#/admin/logs/audit')
+    rerender(<ObservabilityPage route={was} me={superAdmin} now={0} onToast={() => undefined} />)
+    expect(window.location.hash).toBe('#/admin/logs/audit')
+    // Its change handled, its route is drawn and its address put right.
+    rerender(<ObservabilityPage route={parseHash('#/admin/logs/audit')} me={superAdmin} now={0} onToast={() => undefined} />)
+    expect(window.location.hash).toBe('#/observability/activity/audit')
+  })
+
   it('puts an address of before right in the bar: the Alerts tab’s and Logs’', () => {
     show('#/c/dev/alerts?kind=pods')
     expect(window.location.hash).toBe('#/c/dev/observability/alerts?kind=pods&cluster=dev')
