@@ -28,7 +28,7 @@ import { navigate, timelineHref, timelineLinkOf, type Route, type TimelineLink }
 import {
   addToCase,
   DEFAULT_WINDOW_MS,
-  KIND_WORDS,
+  kindWords,
   MAX_WINDOW_MS,
   numberMarks,
   objectsOf,
@@ -280,7 +280,7 @@ function WindowChart({ ch, a, moments, onMoments, shaded, testId }: { ch: Metric
 
 /** One line of the table; numbered: its marker's number on the chart, where it has one; days: its time says the day, the window crossing midnight. */
 function Line({ e, numbered, n, lit, days }: { e: TimelineEvent; numbered: boolean; n?: number; lit: boolean; days: boolean }) {
-  const k = KIND_WORDS[e.kind] ?? { label: e.kind, tone: 'info' }
+  const k = kindWords(e)
   const sev = e.severity ? SEVERITY_WORDS[e.severity] : undefined
   return (
     <div className="rk-gr rk-top" role="row" data-testid="timeline-line" data-kind={e.kind} data-lit={lit || undefined} tabIndex={n === undefined ? undefined : -1}>
@@ -297,7 +297,7 @@ function Line({ e, numbered, n, lit, days }: { e: TimelineEvent; numbered: boole
         {clock(e.at, days)}
       </span>
       <span role="cell">
-        <span className="rk-tag" data-tone={k.tone} style={{ fontSize: 11, padding: '2px 8px', whiteSpace: 'nowrap' }}>
+        <span className="rk-tag" data-tone={k.tone} style={{ fontSize: 11, padding: '2px 8px', whiteSpace: 'nowrap' }} data-testid="timeline-kind">
           {k.label}
         </span>
       </span>

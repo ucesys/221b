@@ -82,13 +82,24 @@ export const SHOWS: [TimelineShow, string][] = [
 export const KIND_WORDS: Record<TimelineKind, { label: string; tone: string }> = {
   change: { label: 'Change', tone: 'info' },
   kubernetes: { label: 'Kubernetes', tone: 'err' },
-  metric: { label: 'Metric', tone: 'warn' },
+  metric: { label: 'Onset', tone: 'warn' },
   trend: { label: 'Trend', tone: 'warn' },
   anomaly: { label: 'Anomaly', tone: 'warn' },
   'early-warning': { label: 'Early warning', tone: 'err' },
   alert: { label: 'Alert', tone: 'err' },
   'cluster-alert': { label: 'Prometheus alert', tone: 'err' },
   case: { label: 'Case', tone: 'info' },
+}
+
+/**
+ * A line's kind in words, and its tone, as drawn (MX-85). A metric line
+ * linked to its anomaly or trend is where its series began to move, its
+ * Onset; one with no link is a series of the object's that moved most in
+ * the window, on the object's own Timeline: Moved.
+ */
+export function kindWords(e: Pick<TimelineEvent, 'kind' | 'link'>): { label: string; tone: string } {
+  if (e.kind === 'metric' && !e.link) return { label: 'Moved', tone: KIND_WORDS.metric.tone }
+  return KIND_WORDS[e.kind] ?? { label: e.kind, tone: 'info' }
 }
 
 /** A severity in words, and its tone (MX-75). */

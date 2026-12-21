@@ -160,6 +160,24 @@ describe('the Timeline', () => {
     expect(new URLSearchParams(window.location.hash.split('?')[1]).get('object')).toBeNull()
   })
 
+  // MX-85: a metric line is the onset of its anomaly or trend, which it links to, or, on an
+  // object's own Timeline, a series of the object's that moved most: Onset, Moved.
+  it('says a metric line’s kind as what it is: Onset, or Moved (MX-85)', async () => {
+    answer = () =>
+      json({
+        ...DAY,
+        events: [
+          { at: '2026-12-04T09:12:00Z', kind: 'metric', text: 'Memory floor of StatefulSet engine-executor starts rising', source: 'Prometheus', link: '#/observability/timeline/a-1' },
+          { at: '2026-12-04T09:40:00Z', about: true, kind: 'metric', text: 'vCPU of pod engine-executor-0 rose from 0.2 to 1.4', source: 'Prometheus' },
+        ],
+      })
+    go('#/observability/timeline?cluster=local')
+    render(<Page />)
+    await waitFor(() => expect(lines()).toHaveLength(2))
+    expect(lines().map((l) => within(l).getByTestId('timeline-kind').textContent)).toEqual(['Onset', 'Moved'])
+    expect(screen.queryByText('Metric')).toBeNull()
+  })
+
   it('offers what Kubernetes saw beside the changes (MX-47)', async () => {
     go('#/observability/timeline?cluster=local')
     render(<Page />)
