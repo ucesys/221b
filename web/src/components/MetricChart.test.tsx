@@ -173,3 +173,25 @@ describe('a chart with moments', () => {
     ])
   })
 })
+
+describe('a chart’s legend and its numbers (MX-76)', () => {
+  const limit: ChartLine = { line: 'limit', role: 'limit', name: 'limit', points: line.points }
+  const swatches = () => screen.queryByTestId('c-legend')?.textContent ?? ''
+
+  it('drops the legend of a chart of one line where its title names it, and keeps it for two', () => {
+    render(<MetricChart title="vCPU of pod engine-7c8b5-m9q4z" unit="vcpu" lines={[line]} start={START} end={END} legendOfOne={false} testId="c" />)
+    expect(screen.queryByTestId('c-legend')).toBeNull()
+    cleanup()
+    render(<MetricChart title="vCPU of pod engine-7c8b5-m9q4z" unit="vcpu" lines={[line, limit]} start={START} end={END} legendOfOne={false} testId="c" />)
+    expect(swatches()).toBe('p99limit')
+    cleanup()
+    // A drawer's keeps it.
+    render(<MetricChart title="vCPU" unit="vcpu" lines={[line]} start={START} end={END} testId="c" />)
+    expect(swatches()).toBe('p99')
+  })
+
+  it('offers its numbers as Show the numbers', () => {
+    render(<MetricChart title="Memory" unit="bytes" lines={[line]} start={START} end={END} testId="c" />)
+    expect(screen.getByTestId('c-values').querySelector('summary')!.textContent).toBe('Show the numbers')
+  })
+})

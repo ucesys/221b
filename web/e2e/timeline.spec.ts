@@ -1,10 +1,13 @@
 // Observability › Timeline and Prometheus' alerts (Phase 14 M3, MX-16,
-// MX-27, MX-47), on the simulator's kube-prometheus-stack with no AI
-// provider:
+// MX-27, MX-47, MX-72 to MX-76), on the simulator's kube-prometheus-stack
+// with no AI provider:
 // - leak-day's day, replayed with its zero now: the page lists the same
-//   lines as the API, in its order, each with its source; its 221B records
-//   are those the live run makes (the Helm release's Secrets the simulator
-//   makes when the scenario starts), the rest are the store's;
+//   lines as the API, in its order, each with its source and its severity;
+//   its 221B records are those the live run makes (the Helm release's
+//   Secrets the simulator makes when the scenario starts), the rest are the
+//   store's; the alerts are numbered on the chart as the rest are;
+// - a window with no finding charts its object, the whole cluster too,
+//   each chart titled by its metric and its object;
 // - fabric-drop's firing rule is a row of Alerts as Prometheus', a
 //   person who may not list its namespace does not see it, and As of a
 //   past moment of leak-day shows its rule from ALERTS.
@@ -59,7 +62,11 @@ interface Line {
   kind: string
   text: string
   source: string
+  severity?: 'high' | 'medium' | 'low'
+  severityWord?: string
 }
+
+const SEVERITY = { high: 'High', medium: 'Medium', low: 'Low' }
 
 test("leak-day's timeline lists in the page what the API lists, in its order, each with its source (MX-16)", async ({ page, request }) => {
   const zero = await startScenario(request, 'leak-day')
@@ -97,6 +104,21 @@ test("leak-day's timeline lists in the page what the API lists, in its order, ea
     await expect(page.getByTestId('timeline-text')).toHaveText(events.map((e) => e.text))
     await expect(page.getByTestId('timeline-source')).toHaveText(events.map((e) => e.source))
     await expect(page.getByTestId('timeline-chart')).toBeVisible()
+    // Each line's severity, the server's, with the word it was read from for a screen reader and where it is pointed at (MX-75).
+    await expect(page.getByRole('columnheader')).toHaveText(['#On the chart', 'Time', 'Kind', 'Severity', 'What happened', 'From'])
+    await expect(page.getByTestId('timeline-severity')).toHaveText(events.map((e) => (e.severity ? `${SEVERITY[e.severity]}${e.severityWord ? `: ${e.severityWord}` : ''}` : '')))
+    const killed = events.find((e) => e.text === 'engine-executor-2 restarted, reason OOMKilled')!
+    const firing = events.find((e) => e.text.startsWith('Prometheus alert ExecutorRestarting firing on engine-executor-2'))!
+    expect([killed.severity, killed.severityWord, firing.severity, firing.severityWord]).toEqual(['high', 'OOMKilled', 'medium', 'warning (Prometheus)'])
+    expect(events.filter((e) => e.kind === 'change').map((e) => e.severity ?? '')).toEqual(events.filter((e) => e.kind === 'change').map(() => ''))
+    await page.getByTestId('timeline-line').filter({ hasText: firing.text }).getByTestId('timeline-severity').hover()
+    await expect(page.getByTestId('tip')).toHaveText('warning (Prometheus)')
+    // Prometheus' alert is marked on the chart, its number on its line (MX-74).
+    expect(marks.map((m) => m.text)).toContain(firing.text)
+    await expect(page.getByTestId('timeline-line').filter({ hasText: firing.text }).getByTestId('timeline-mark')).toHaveText(String(marks.findIndex((m) => m.text === firing.text) + 1))
+    // Its title names its metric and its object; its numbers are a choice under it (MX-76).
+    await expect(page.getByTestId('timeline-chart').getByRole('heading')).toHaveText(/ of StatefulSet engine-executor/)
+    await expect(page.getByTestId('timeline-chart-values').locator('summary')).toHaveText('Show the numbers')
     // The chart's moments: no words on the plot, a numbered marker for each above it, and the same number on its line (MX-51).
     expect(marks.map((m) => m.text)).toContain('engine-executor-4 restarted, reason OOMKilled')
     await expect(page.getByTestId('timeline-mark')).toHaveText(marks.map((_, i) => String(i + 1)))
@@ -121,7 +143,10 @@ test("leak-day's timeline lists in the page what the API lists, in its order, ea
     await expect(row).toHaveAttribute('data-lit', 'true')
     await expect(row).toBeInViewport()
     await expect(row).toBeFocused()
-    await expect(row.getByTestId('timeline-mark')).toHaveText((await last.textContent()) ?? '')
+    // Prometheus' alert two minutes later is marked too (MX-74), and may share the marker: its first number is this line's, its last the alert's.
+    const [first, end] = ((await last.textContent()) ?? '').split(/[–+]/)
+    await expect(row.getByTestId('timeline-mark')).toHaveText(first!)
+    if (end) await expect(page.getByTestId('timeline-line').filter({ hasText: 'Prometheus alert ExecutorRestarting firing on engine-executor-4' }).getByTestId('timeline-mark')).toHaveText(end)
     // The markers and the numbers pass the accessibility checks, a target's size among them.
     const axe = await new AxeBuilder({ page }).include('[data-testid="timeline-chart"]').include('[data-testid="timeline-table"]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
     expect(axe.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)).toEqual([])
@@ -143,7 +168,7 @@ test("leak-day's timeline lists in the page what the API lists, in its order, ea
   }
 })
 
-test("a window with no finding has the object's own charts and says what they are; the whole cluster says why it has none (MX-44)", async ({ page, request }) => {
+test("a window with no finding has the object's own charts and says what they are, the whole cluster its own (MX-44, MX-72, MX-76)", async ({ page, request }) => {
   const zero = await startScenario(request, 'leak-day')
   try {
     // An hour before the executors' memory began to climb.
@@ -152,40 +177,48 @@ test("a window with no finding has the object's own charts and says what they ar
     await page.goto(`/#/observability/timeline?${q}`)
     await expect(page.getByTestId('timeline-chart-words')).toHaveText('No metric finding in this window: memory of analytics/engine-executor-1, with its vCPU below.')
     await expect(page.getByTestId('timeline-chart')).toBeVisible()
-    await expect(page.getByTestId('timeline-chart')).toContainText('Memory')
+    // Its title names its metric and its object, the line under it its namespace (MX-76); the simulated cluster has no such pod, so no workload is known to name (the Go test has one).
+    await expect(page.getByTestId('timeline-chart').getByRole('heading')).toHaveText('Memory of pod engine-executor-1')
+    await expect(page.getByTestId('timeline-chart').getByText('analytics', { exact: true })).toBeVisible()
     await expect(page.getByTestId('timeline-no-chart')).toHaveCount(0)
     await expect(page.getByTestId('timeline-chart-cpu')).toBeVisible()
+    await expect(page.getByTestId('timeline-chart-cpu').getByRole('heading')).toHaveText('vCPU of pod engine-executor-1')
     // A node: the memory available, and its vCPU.
     const node = healthyWorkers(await snapshot(request))[0]!.name
     q.set('object', `Node/${node}`)
     await page.goto(`/#/observability/timeline?${q}`)
     await expect(page.getByTestId('timeline-chart-words')).toHaveText(`No metric finding in this window: available memory of node ${node}, with its vCPU below.`)
-    await expect(page.getByTestId('timeline-chart')).toContainText('Memory available')
-    // The whole cluster: one line says why, and the table stays.
+    await expect(page.getByTestId('timeline-chart')).toContainText(`Memory available of node ${node}`)
+    // The whole cluster: its own memory and vCPU, and the table stays (MX-72).
     await page.goto(`/#/observability/timeline?${new URLSearchParams({ cluster: 'local', ...window })}`)
-    await expect(page.getByTestId('timeline-no-chart')).toHaveText(/^No chart: this is the whole cluster\./)
-    await expect(page.getByTestId('timeline-chart')).toHaveCount(0)
+    await expect(page.getByTestId('timeline-chart-words')).toHaveText('No metric finding in this window: memory of the whole cluster, with its vCPU below.')
+    await expect(page.getByTestId('timeline-chart').getByRole('heading')).toHaveText('Memory of the cluster')
+    await expect(page.getByTestId('timeline-chart')).toContainText('in use by its pods')
+    await expect(page.getByTestId('timeline-chart-cpu').getByRole('heading')).toHaveText('vCPU of the cluster')
+    await expect(page.getByTestId('timeline-no-chart')).toHaveCount(0)
+    await expect(page.getByTestId('timeline-table')).toBeVisible()
   } finally {
     await request.delete(`${SIM}/sim/prometheus/scenarios/leak-day`)
   }
 })
 
-test('a window that starts with an alert firing says so, and leads to the alerts of that moment (MX-47)', async ({ page, request }) => {
+test('a window that starts with an alert firing says nothing of it, and numbers the alerts in it on the chart (MX-73, MX-74)', async ({ page, request }) => {
   const zero = await startScenario(request, 'leak-day')
   try {
-    // Three minutes after engine-executor-2 was killed: its rule fires.
+    // Three minutes after engine-executor-2 was killed: its rule fires before the window, engine-executor-4's in it.
     const from = moment(Math.floor((zero - 92 * 60_000) / 60_000) * 60_000)
     const q = new URLSearchParams({ cluster: 'local', object: EXECUTORS, from, to: moment(zero) })
+    const r = await request.get(`/api/v1/observability/timeline?${q}`)
+    expect(r.status(), await r.text()).toBe(200)
+    const body = (await r.json()) as { marks: Line[]; already?: unknown }
+    expect(body.already).toBeUndefined()
     await page.goto(`/#/observability/timeline?${q}`)
-    const already = page.getByTestId('timeline-already')
-    await expect(already).toContainText('1 alert was already active when this window starts.')
-    // This console's history of alerts began after that: not known, which is not none.
-    await expect(page.getByTestId('timeline-already-unread')).toContainText('The Kubernetes alerts already active when this window starts are not known: the history of alerts goes back to ')
-    await page.getByTestId('timeline-already-link').click()
-    await expect(page.getByTestId('alert-asof-banner')).toBeVisible()
-    await expect(page.getByTestId('alert-row')).toHaveCount(1)
-    await expect(page.getByTestId('alert-object')).toHaveText('analytics / engine-executor-2')
-    await expect(page.getByTestId('alert-source')).toHaveText('Prometheus')
+    const firing = page.getByTestId('timeline-line').filter({ hasText: 'Prometheus alert ExecutorRestarting firing on engine-executor-4' })
+    await expect(firing).toHaveCount(1)
+    await expect(page.getByTestId('timeline-already')).toHaveCount(0)
+    await expect(page.locator('body')).not.toContainText('already active')
+    await expect(firing.getByTestId('timeline-mark')).toHaveText(String(body.marks.findIndex((m) => m.text.startsWith('Prometheus alert ExecutorRestarting firing on engine-executor-4')) + 1))
+    await expect(firing.getByTestId('timeline-mark')).toHaveAttribute('data-tone', 'err')
   } finally {
     await request.delete(`${SIM}/sim/prometheus/scenarios/leak-day`)
   }

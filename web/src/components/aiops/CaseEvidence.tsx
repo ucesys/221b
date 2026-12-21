@@ -62,6 +62,8 @@ export function CaseEvidence({ caseId }: Props) {
                   end={Date.parse(c.to)}
                   wide
                   state={lines.length ? 'ready' : 'cut'}
+                  // Copied from the Timeline: its title names what a chart of one line draws (MX-76).
+                  legendOfOne={c.reason !== 'timeline'}
                   empty={lines.length ? undefined : cut[0] || 'No line of this chart is yours to see.'}
                   footer={
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>

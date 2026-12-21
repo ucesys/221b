@@ -253,6 +253,8 @@ interface Props {
   note?: ReactNode
   /** Under the legend: a cut answer, a retry. */
   footer?: ReactNode
+  /** False: a chart of one line has no legend, its title naming what it draws (the Timeline's, MX-76). */
+  legendOfOne?: boolean
   wide?: boolean
   height?: number
   onNarrow?: (start: number, end: number) => void
@@ -527,6 +529,7 @@ export function MetricChart(p: Props) {
   const long = p.end - p.start > 36 * 3600_000
   const look = useMemo(() => looks(p.lines, { series: ['var(--accent)', 'var(--info)', 'var(--warn)', 'var(--y-bool)', 'var(--ok)', 'var(--fg3)', 'var(--y-key)', 'var(--err)'], fg3: 'var(--fg3)', err: 'var(--err)' }), [p.lines])
   const plotted = p.lines.length > 0 && !p.empty
+  const legend = plotted && (p.lines.length > 1 || p.legendOfOne !== false)
   const { onNarrow } = p
   const marked = plotted && (p.moments ?? []).some((m) => m.at >= p.start && m.at <= p.end)
   const grid = gridOf(marked)
@@ -702,16 +705,16 @@ export function MetricChart(p: Props) {
         </div>
       )}
       {failed && <p style={{ margin: 0, fontSize: 12, color: 'var(--err)' }}>The chart could not be drawn: {failed}. Its values are in the table below.</p>}
-      {(plotted || p.note) && (
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 14px', fontSize: 11.5, color: 'var(--fg2)' }}>
-          {plotted &&
+      {(legend || (plotted && p.band) || p.note) && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 14px', fontSize: 11.5, color: 'var(--fg2)' }} data-testid={p.testId ? `${p.testId}-legend` : undefined}>
+          {legend &&
             p.lines.slice(0, 12).map((l, i) => (
               <span key={`${l.line}/${l.name}/${i}`} style={{ whiteSpace: 'nowrap' }}>
                 <span aria-hidden="true" style={{ display: 'inline-block', width: 14, height: 0, borderTop: `2px ${look[i]?.dash ? 'dashed' : 'solid'} ${look[i]?.color ?? 'var(--fg3)'}`, verticalAlign: 'middle', marginRight: 5 }} />
                 {l.name}
               </span>
             ))}
-          {plotted && p.lines.length > 12 && <span>and {p.lines.length - 12} more</span>}
+          {legend && p.lines.length > 12 && <span>and {p.lines.length - 12} more</span>}
           {plotted && p.band && (
             <span style={{ whiteSpace: 'nowrap' }} data-testid={p.testId ? `${p.testId}-band` : undefined}>
               <span
@@ -735,7 +738,7 @@ export function MetricChart(p: Props) {
       {p.footer}
       {plotted && (
         <details onToggle={(e) => setShowValues((e.target as HTMLDetailsElement).open)} data-testid={p.testId ? `${p.testId}-values` : undefined}>
-          <summary style={{ fontSize: 12, color: 'var(--fg3)', cursor: 'pointer' }}>The values</summary>
+          <summary style={{ fontSize: 12, color: 'var(--fg3)', cursor: 'pointer' }}>Show the numbers</summary>
           {showValues && <ValuesTable title={p.title} lines={p.lines} unit={p.unit} long={long} />}
         </details>
       )}
