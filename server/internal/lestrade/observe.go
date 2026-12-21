@@ -225,9 +225,17 @@ func (w *Watch) anomalies(ctx context.Context, l *laneLook, founds []found, eval
 
 // rate keeps an open anomaly's or trend's risk as this look finds it, with
 // the harm on its object, when it changed (MX-46, MX-60): one rated by an
-// earlier release is rated again at the first look that finds it.
+// earlier release is rated again at the first look that finds it. One a
+// person marked Expected for this workload stays low with their reason
+// until a sign of harm is seen on it: then its mark is lifted, as Restore
+// does, and it is rated as usual (MX-68).
 func (w *Watch) rate(ctx context.Context, a *Anomaly, x *found, now time.Time) {
-	r := w.riskOf(ctx, x, now)
+	r, h := w.assess(ctx, x, now, a.ID)
+	if a.Dismissed.expected() {
+		if !h.Harmed() || !w.lift(ctx, a, h) {
+			r = MarkedRisk(*a.Dismissed, w.o.Location)
+		}
+	}
 	if r == a.Risk {
 		return
 	}

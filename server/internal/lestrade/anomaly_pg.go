@@ -650,3 +650,23 @@ func (p *PG) Abnormal(ctx context.Context, cluster string, from, to time.Time) (
 	})
 	return out, err
 }
+
+func (p *PG) LatestExpected(ctx context.Context, cluster, check string, obj firetest.Object, since time.Time, exclude string) (Anomaly, bool, error) {
+	kind, ns, name := objectArgs(obj)
+	if !isID(exclude) {
+		exclude = "00000000-0000-0000-0000-000000000000"
+	}
+	var list []Anomaly
+	err := p.d.Do(ctx, func(q db.Querier) error {
+		var err error
+		list, err = p.anomalies(ctx, q, `h.alert_history_id = (SELECT x.alert_history_id FROM alert_history x JOIN metric_anomalies y ON y.alert_history_id = x.alert_history_id
+			WHERE x.cluster_id = $1 AND x.alert_kind = 'anomaly' AND x.reason = $2 AND x.object_kind = $3 AND x.object_namespace = $4 AND x.object_name = $5
+				AND y.dismissed_at >= $6 AND y.dismissed_by_kind = 'person' AND y.dismissed_reason_kind = 'normal' AND x.alert_history_id <> $7::uuid
+			ORDER BY y.dismissed_at DESC, x.alert_history_id DESC LIMIT 1)`, cluster, check, kind, ns, name, since.UTC(), exclude)
+		return err
+	})
+	if err != nil || len(list) == 0 {
+		return Anomaly{}, false, err
+	}
+	return list[0], true, nil
+}

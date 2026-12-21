@@ -2,6 +2,7 @@ package lestrade
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/ucesys/221b/server/internal/firetest"
@@ -76,8 +77,9 @@ const (
 // The kinds of a person's reason to dismiss (metric_anomalies.
 // dismissed_reason_kind; MX-46).
 const (
-	// DismissNormal: normal for this workload. The next nightly passes
-	// count the anomaly's hours in the usual range (Abnormal).
+	// DismissNormal: Expected for this workload (MX-68; "normal" as it is
+	// kept). Its risk is set to low, and the next nightly passes count the
+	// anomaly's hours in the usual range (Abnormal).
 	DismissNormal = "normal"
 	// DismissAccepted: known and accepted.
 	DismissAccepted = "accepted"
@@ -88,7 +90,11 @@ const (
 )
 
 // dismissWords are the kinds in words; DismissOther has none of its own.
-var dismissWords = map[string]string{DismissNormal: "Normal for this workload", DismissAccepted: "Known and accepted", DismissTooSmall: "Too small to matter", DismissOther: ""}
+var dismissWords = map[string]string{DismissNormal: ExpectedWords, DismissAccepted: "Known and accepted", DismissTooSmall: "Too small to matter", DismissOther: ""}
+
+// normalWordsBefore are the words DismissNormal was said in before MX-68,
+// as the dismissals kept then begin.
+const normalWordsBefore = "Normal for this workload"
 
 // Dismissal is an anomaly's dismissal: when, by whom (a person by the
 // label the records name them by, or Wiggins), and why: the reason in
@@ -103,9 +109,26 @@ type Dismissal struct {
 }
 
 // teaches says whether a dismissal teaches the profile: a person's, as
-// normal for the workload. Wiggins' teaches nothing.
+// Expected for this workload. Wiggins' teaches nothing.
 func (d *Dismissal) teaches() bool {
+	return d.expected()
+}
+
+// expected says whether a dismissal is a person's Expected for this
+// workload, which sets the anomaly's risk to low (MX-68).
+func (d *Dismissal) expected() bool {
 	return d != nil && d.ByKind == DismissedByPerson && d.ReasonKind == DismissNormal
+}
+
+// ReasonWords are a dismissal's reason as people and Wiggins read it: one
+// kept as Normal for this workload, before MX-68, in today's words.
+func (d Dismissal) ReasonWords() string {
+	if d.ReasonKind == DismissNormal {
+		if rest, ok := strings.CutPrefix(d.Reason, normalWordsBefore); ok {
+			return ExpectedWords + rest
+		}
+	}
+	return d.Reason
 }
 
 // Triage is one triage of an anomaly: a row of anomaly_triages, with the
@@ -262,6 +285,11 @@ type TriageStore interface {
 	// RestoreAnomaly undoes its dismissal, and says what it was; false
 	// when it was not dismissed.
 	RestoreAnomaly(ctx context.Context, id string) (Dismissal, bool, error)
+	// LatestExpected is the anomaly of the cluster's check on the object,
+	// other than exclude, that a person dismissed as Expected for this
+	// workload (DismissNormal) at or after since, the latest dismissal;
+	// false for none (MX-69).
+	LatestExpected(ctx context.Context, cluster, check string, obj firetest.Object, since time.Time, exclude string) (Anomaly, bool, error)
 }
 
 var (

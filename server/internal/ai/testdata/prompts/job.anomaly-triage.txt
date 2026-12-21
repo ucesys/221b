@@ -61,7 +61,7 @@ None for this check or this object.
 </exceptions>
 
 <past-outcomes>
-2026-12-15 09:00 UTC on Deployment analytics/query-engine: Wiggins said watch (low confidence, pilot): Unusual. A person did: dismissed it: “Normal for this workload”.
+2026-12-15 09:00 UTC on Deployment analytics/query-engine: Wiggins said watch (low confidence, pilot): Unusual. A person did: dismissed it: “Expected for this workload”.
 </past-outcomes>
 
 Answer with exactly one fenced block of JSON, and nothing after it:

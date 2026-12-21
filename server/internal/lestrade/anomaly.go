@@ -575,3 +575,23 @@ func finite(v float64) float64 {
 	}
 	return v
 }
+
+func (m *Memory) LatestExpected(_ context.Context, cluster, check string, obj firetest.Object, since time.Time, exclude string) (Anomaly, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var best *Anomaly
+	for i := range m.anomalies {
+		a := &m.anomalies[i].Anomaly
+		if a.ID == exclude || a.Kind != AlertKindAnomaly || a.Cluster != cluster || a.Check != check || !sameObject(a.Object, obj) ||
+			!a.Dismissed.expected() || a.Dismissed.At.Before(since) {
+			continue
+		}
+		if best == nil || a.Dismissed.At.After(best.Dismissed.At) || a.Dismissed.At.Equal(best.Dismissed.At) && a.ID > best.ID {
+			best = a
+		}
+	}
+	if best == nil {
+		return Anomaly{}, false, nil
+	}
+	return m.shown(*best), true, nil
+}

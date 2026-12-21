@@ -26,7 +26,8 @@ import (
 // it reads: the anomaly's sentence and finding, with the rules it is judged
 // by (MX-67): the signs of harm on its object read as the packet is made,
 // its leak's stage, what the workload's other metric did meanwhile and how
-// many of its replicas show it; its chart thinned to about
+// many of its replicas show it, and when a person or the app concluded it
+// Expected for this workload, why (MX-68, MX-69); its chart thinned to about
 // 60 points, the changes in its window, the events and the cluster's
 // alerts on its object and its node, the early warnings raised there
 // (MX-45), other anomalies on the same workload or node, the matching known
@@ -282,6 +283,15 @@ func (w *Watch) anomalyPart(ctx context.Context, a *Anomaly, harm Harm) string {
 	}
 	if a.Risk.Level != "" {
 		fmt.Fprintf(&b, "risk, rated with no AI: %s. %s\n", a.Risk.Level, a.Risk.Reason)
+	}
+	// Concluded Expected for this workload, by a person's mark or by the
+	// app (MX-68, MX-69): said apart, with who concluded it.
+	if why, ok := a.Risk.ExpectedWhy(); ok {
+		who := "the app, with no AI"
+		if a.Dismissed.expected() {
+			who = "a person"
+		}
+		fmt.Fprintf(&b, "concluded %s by %s: %s\n", ExpectedWords, who, why)
 	}
 	fmt.Fprintf(&b, "signs of harm on it now: %s\n", harm.Words())
 	if f.Leak != nil {
@@ -669,9 +679,10 @@ func (w *Watch) otherAnomalyLines(ctx context.Context, a *Anomaly, from, to time
 const pastReason = 200
 
 // dismissedWords say a person's dismissal with its reason: "dismissed it:
-// “Normal for this workload.”".
+// “Expected for this workload.”", one kept in the words of before MX-68 in
+// today's.
 func dismissedWords(d *Dismissal) string {
-	return "dismissed it: “" + clipText(strings.Join(strings.Fields(d.Reason), " "), pastReason) + "”"
+	return "dismissed it: “" + clipText(strings.Join(strings.Fields(d.ReasonWords()), " "), pastReason) + "”"
 }
 
 // pastLines are the past outcomes of the same check on the same object

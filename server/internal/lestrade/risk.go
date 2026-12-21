@@ -2,10 +2,12 @@ package lestrade
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/ucesys/221b/server/internal/metrics"
 	"github.com/ucesys/221b/server/internal/stats"
 )
 
@@ -143,6 +145,208 @@ func RateRisk(f stats.Finding, p *stats.Profile, h Harm, th stats.Thresholds, no
 		return Risk{RiskMedium, strings.Join(medium, " ")}
 	}
 	return Risk{RiskLow, lowWhy(f, p, ranged, inside, th) + " " + unharmedWords(h, limit != nil)}
+}
+
+// --- Expected for this workload (MX-68, MX-69; the owner, December 20 and
+// 21, 2026) ---
+//
+// A person who marks an anomaly Expected for this workload concludes that
+// it matters little: its risk is set to low, with who marked it and when.
+// The app concludes the same by itself, with no AI, in three cases: a
+// release of the workload at its onset whose new level holds, a person's
+// Expected on the same object and check in the last 30 days for a move no
+// larger, and a leak whose vCPU moved with it. A sign of harm always wins:
+// none of them lowers an anomaly that harmed something, and harm seen
+// later lifts a person's mark.
+
+// ExpectedWords begin the reason of a risk concluded Expected for this
+// workload, by a person or by the app. A person's dismissal of kind
+// DismissNormal is said in the same words.
+const ExpectedWords = "Expected for this workload"
+
+// The figures of the app's conclusions (MX-69).
+const (
+	// releaseBefore and releaseAfter: a release that began from 30
+	// minutes before a finding's onset to 5 minutes after it is the
+	// onset's.
+	releaseBefore = 30 * time.Minute
+	releaseAfter  = 5 * time.Minute
+	// markedWithin is how far back a person's Expected on the same object
+	// and check counts, and markedMore how much further this move may go
+	// than the value it was marked at.
+	markedWithin = 30 * 24 * time.Hour
+	markedMore   = 0.25
+	// holdOver is the span over which a new level must hold: the last two
+	// hours, or since its onset when that is shorter, at least holdLeast.
+	// Its first and its last holdPart are compared, each by its median.
+	holdOver  = 2 * time.Hour
+	holdLeast = time.Hour
+	holdPart  = 30 * time.Minute
+	// holdShare is how far the last part may have moved on, the way the
+	// finding moved, as a share of the first: 5%, the noise of a level.
+	// A climbing kind (a leak, a rising floor) must not climb: 1%.
+	holdShare      = 0.05
+	holdShareClimb = 0.01
+)
+
+// ExpectedWhy is why a risk was concluded Expected for this workload,
+// without ExpectedWords: "marked by Ada at 14:02."; false for a risk that
+// was not.
+func (r Risk) ExpectedWhy() (string, bool) {
+	rest, ok := strings.CutPrefix(r.Reason, ExpectedWords+": ")
+	return rest, ok && r.Level == RiskLow
+}
+
+// MarkedRisk is the risk of an anomaly a person marked Expected for this
+// workload: low, with who marked it and when, in the console's time zone.
+func MarkedRisk(d Dismissal, loc *time.Location) Risk {
+	if loc == nil {
+		loc = time.UTC
+	}
+	return Risk{RiskLow, fmt.Sprintf("%s: marked by %s at %s.", ExpectedWords, firstNonEmpty(d.By, "a person"), d.At.In(loc).Format("15:04"))}
+}
+
+// Expected is what the app concludes Expected for this workload by, read
+// at a look; nil each when there is none.
+type Expected struct {
+	// Release is a release of the workload at the finding's onset, whose
+	// new level holds.
+	Release *Release
+	// Marked is the latest person's Expected on the same object and check
+	// in the last 30 days.
+	Marked *Marked
+}
+
+// Release is a change of a workload: a rollout, a Helm revision or a
+// planned change acted on it. Words name it ("Helm release query-engine revision
+// 15", "the rollout of Deployment query-engine"), At is when it began.
+type Release struct {
+	Words string
+	At    time.Time
+}
+
+// Marked is a person's earlier Expected: who, when, and the value and
+// usual level its anomaly had.
+type Marked struct {
+	By              string
+	At              time.Time
+	Value, Baseline float64
+}
+
+// ConcludeRisk is RateRisk with the app's conclusions (MX-69): a finding
+// rated above low with no sign of harm, every sign read, is low when
+//
+//   - it is a leak whose vCPU moved with it (Leak.FollowsVCPU, or its
+//     other metric moved the same way): most likely its load, as the owner
+//     put it, "cpu charts would not correlat to memory or thread leaks";
+//   - a release of its workload began at its onset and its new level
+//     holds (e.Release; levelHolds says what holds is);
+//   - a person marked the same object and check Expected in the last 30
+//     days, and this move goes no more than 25% further than that one's
+//     value (e.Marked).
+//
+// The first that applies says why, in that order. Its limit is its
+// finding's: on course to it is the trend lane's to raise, as a trend.
+func ConcludeRisk(f stats.Finding, p *stats.Profile, h Harm, th stats.Thresholds, now time.Time, e Expected, loc *time.Location) Risk {
+	r := RateRisk(f, p, h, th, now)
+	if !mayConclude(r, h) {
+		return r
+	}
+	if loc == nil {
+		loc = time.UTC
+	}
+	switch {
+	case leakFollows(f):
+		return Risk{RiskLow, fmt.Sprintf("%s: %s moved with it: most likely its load, not a leak.", ExpectedWords, followerWords(f))}
+	case e.Release != nil:
+		return Risk{RiskLow, fmt.Sprintf("%s: it changed with %s at %s, and nothing was harmed.", ExpectedWords, e.Release.Words, e.Release.At.In(loc).Format("15:04"))}
+	case e.Marked != nil && withinMarked(f, *e.Marked):
+		return Risk{RiskLow, fmt.Sprintf("%s: %s marked the same on %s.", ExpectedWords, firstNonEmpty(e.Marked.By, "a person"), e.Marked.At.In(loc).Format("January 2"))}
+	}
+	return r
+}
+
+// mayConclude says whether a rating may be lowered by a conclusion: above
+// low, with every sign of harm read and none found.
+func mayConclude(r Risk, h Harm) bool {
+	return r.Level != RiskLow && h.Read && h.Unread == "" && !h.Harmed()
+}
+
+// leakFollows says a leak's vCPU, or its other metric, moved with it.
+func leakFollows(f stats.Finding) bool {
+	if f.Kind != stats.FindingLeak {
+		return false
+	}
+	return f.Leak != nil && f.Leak.FollowsVCPU || f.Together != nil && f.Together.Same
+}
+
+// followerWords name what moved with a leak: "its vCPU".
+func followerWords(f stats.Finding) string {
+	if f.Leak != nil && f.Leak.FollowsVCPU || f.Together == nil || f.Together.Other == "" {
+		return "its vCPU"
+	}
+	return "its " + f.Together.Other
+}
+
+// withinMarked says a move goes no more than markedMore further than the
+// one a person marked, the same way.
+func withinMarked(f stats.Finding, m Marked) bool {
+	up := f.Value >= f.Baseline
+	if up != (m.Value >= m.Baseline) {
+		return false
+	}
+	if up {
+		return f.Value <= m.Value*(1+markedMore)
+	}
+	return f.Value >= m.Value*(1-markedMore)
+}
+
+// levelHolds says a finding's new level holds (MX-69): it does not keep
+// moving. Over the last two hours, or since its onset when that is
+// shorter and at least an hour, the median of its last half hour has moved
+// on from that of its first, the way the finding moved, by no more than 5%
+// of it; for a leak or a rising floor, by no more than 1%: it does not
+// climb. A leak climbing to its ceiling within a day or climbing again
+// after a restart, and a finding on course to its limit, do not hold.
+func levelHolds(f stats.Finding, series []metrics.Point, now time.Time) bool {
+	if l := f.Leak; l != nil && (l.Stage == stats.LeakArriving || l.Stage == stats.LeakSawtooth) {
+		return false
+	}
+	if f.Kind == stats.FindingTrendToLimit || f.Arrives != nil {
+		return false
+	}
+	from := now.Add(-holdOver)
+	if f.Onset.After(from) {
+		from = f.Onset
+	}
+	if now.Sub(from) < holdLeast {
+		return false
+	}
+	var first, last []float64
+	for _, pt := range series {
+		if pt.T.Before(from) || pt.T.After(now) || math.IsNaN(pt.V) || math.IsInf(pt.V, 0) {
+			continue
+		}
+		if pt.T.Before(from.Add(holdPart)) {
+			first = append(first, pt.V)
+		}
+		if pt.T.After(now.Add(-holdPart)) {
+			last = append(last, pt.V)
+		}
+	}
+	if len(first) < 3 || len(last) < 3 {
+		return false
+	}
+	a, b := stats.Median(first), stats.Median(last)
+	on := b - a
+	if f.Value < f.Baseline {
+		on = -on
+	}
+	share := holdShare
+	if f.Kind == stats.FindingLeak || f.Kind == stats.FindingRisingFloor {
+		share = holdShareClimb
+	}
+	return on <= share*math.Abs(a)
 }
 
 // stalledShare is how far vCPU and memory must both have fallen, as a

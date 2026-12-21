@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ucesys/221b/server/internal/audit"
 	"github.com/ucesys/221b/server/internal/casework"
 	"github.com/ucesys/221b/server/internal/issues"
 	"github.com/ucesys/221b/server/internal/jobs"
@@ -187,8 +188,9 @@ const MaxDismissReason = 1000
 // Dismiss dismisses an anomaly for a person, for a reason of a kind (a
 // Dismiss constant; "" is DismissOther), with their own words, which only
 // DismissOther needs: it is listed only behind Show dismissed. A dismissal
-// is an outcome Wiggins learns from, and one as normal for the workload
-// teaches its profile too (MX-46).
+// is an outcome Wiggins learns from, and one as Expected for this workload
+// teaches its profile too (MX-46) and sets its risk to low, with who marked
+// it and when (MX-68): the highest it reached stays.
 func (w *Watch) Dismiss(ctx context.Context, id, by, kind, reason string) (Dismissal, error) {
 	reason = strings.TrimSpace(reason)
 	if kind == "" {
@@ -229,6 +231,13 @@ func (w *Watch) Dismiss(ctx context.Context, id, by, kind, reason string) (Dismi
 	if !done {
 		return Dismissal{}, refusal("this anomaly is dismissed already")
 	}
+	if d.expected() {
+		// Kept again at its next look when this fails: rate keeps a
+		// person's mark.
+		if err := w.o.Anomalies.SetAnomalyRisk(ctx, a.ID, MarkedRisk(d, w.o.Location)); err != nil {
+			w.o.Logger.Warn("a marked anomaly's risk cannot be set to low: its next look does", "anomaly", a.ID, "err", err)
+		}
+	}
 	w.learn(ctx, a.ID, OutcomeDismissed, by, "", d.At, nil)
 	return d, nil
 }
@@ -259,6 +268,30 @@ func (w *Watch) Restore(ctx context.Context, id, by string) (Dismissal, error) {
 		w.learn(ctx, a.ID, OutcomeRestored, by, "", w.o.Now().UTC(), func(v string) bool { return v == VerdictDismiss })
 	}
 	return d, nil
+}
+
+// lift undoes a person's Expected on an anomaly harmed since (MX-68), as
+// Restore does, by Lestrade: it is listed again, and the audit log says
+// what harmed it. It says whether the anomaly is no longer dismissed.
+func (w *Watch) lift(ctx context.Context, a *Anomaly, h Harm) bool {
+	store := w.triages()
+	if store == nil {
+		return false
+	}
+	d, done, err := store.RestoreAnomaly(ctx, a.ID)
+	if err != nil {
+		w.o.Logger.Warn("a marked anomaly that was harmed cannot be listed again: the next look tries again", "anomaly", a.ID, "err", err)
+		return false
+	}
+	a.Dismissed = nil
+	if !done {
+		return true
+	}
+	if w.o.Audit != nil {
+		w.o.Audit.Record(audit.Event{Action: ActionAnomalyRestore, Who: Who, Cluster: a.Cluster, Target: "anomaly:" + a.ID, Outcome: audit.OutcomeOK,
+			Detail: fmt.Sprintf("anomaly %s restored by Lestrade (no AI), dismissed by %s: %s — harmed since: %s — %s", a.Named(), d.By, d.ReasonWords(), h.Words(), a.Sentence)})
+	}
+	return true
 }
 
 // TriagesOf are an anomaly's triages, the newest first.

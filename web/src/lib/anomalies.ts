@@ -111,8 +111,11 @@ export interface AnomalySketch {
 export interface Anomaly {
   /** What people call it by: 123 is A-123 (MX-46). */
   number?: number
-  /** How much it matters, and why (MX-46); none for a firing recorded during a change, nor for one of before it was rated. */
-  risk?: { level: RiskLevel; reason: string }
+  /**
+   * How much it matters, and why (MX-46); none for a firing recorded during a change, nor for one of before it was rated.
+   * expected is why it was concluded Expected for this workload, by a person's mark or by the app (MX-68, MX-69).
+   */
+  risk?: { level: RiskLevel; reason: string; expected?: string }
   earlyWarningId: string
   type: AnomalyType
   cluster: string
@@ -795,21 +798,21 @@ export function actOnAnomaly(id: string, action: AnomalyAction, why?: { kind: Di
   return call<AnomalyDetail>(anomalyPath(id) + '/' + action, { method: 'POST', body: JSON.stringify(action === 'dismiss' ? (why ?? {}) : {}) })
 }
 
-/** Why the one click dismisses (MX-66): the dialog's first reason, with no words, the profile learning its hours. */
-export const AS_NORMAL: { kind: DismissKind; reason: string } = { kind: 'normal', reason: '' }
+/** The words of the kind normal (MX-68): the API keeps it as normal. */
+export const EXPECTED_WORDS = 'Expected for this workload'
 
-/** What the one click says it did. */
-export function normalDone(a: { number?: number }): string {
+/** What a dismissal as Expected for this workload says it did (MX-68). */
+export function expectedDone(a: { number?: number }): string {
   const name = anomalyLabel(a) || 'The anomaly'
-  return `${name} dismissed as normal for this workload: from the next nightly pass its profile counts these hours in its usual range. It is listed behind Show dismissed, where Restore undoes it.`
+  return `${name} dismissed as ${EXPECTED_WORDS}: its risk is low, and from the next nightly pass its profile counts these hours in its usual range. It is listed behind Show dismissed, where Restore undoes it.`
 }
 
-/** The reasons the Dismiss dialog offers, in its order; only other needs a person's words. */
-export const DISMISS_KINDS: { kind: DismissKind; label: string; hint: string }[] = [
-  { kind: 'normal', label: 'Normal for this workload', hint: 'It does this as part of its work' },
-  { kind: 'accepted', label: 'Known and accepted', hint: 'It is real, and nothing will be done about it' },
-  { kind: 'too-small', label: 'Too small to matter', hint: '' },
-  { kind: 'other', label: 'Other', hint: 'In your own words' },
+/** The reasons the Dismiss dialog offers, in its order, each with what it does; the first is chosen to begin with, and only other needs a person's words. */
+export const DISMISS_KINDS: { kind: DismissKind; label: string; does: string }[] = [
+  { kind: 'normal', label: EXPECTED_WORDS, does: 'It does this as part of its work. Hides it, sets its risk to low, and its profile counts these hours in its usual range from the next nightly pass' },
+  { kind: 'accepted', label: 'Known and accepted', does: 'It is real, and nothing will be done about it. Only hides it' },
+  { kind: 'too-small', label: 'Too small to matter', does: 'Only hides it' },
+  { kind: 'other', label: 'Other', does: 'In your own words. Only hides it' },
 ]
 
 /** A verdict in words, with its tone. */
