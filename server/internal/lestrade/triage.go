@@ -489,6 +489,13 @@ func (w *Watch) secondOpinion(ctx context.Context, env *jobs.RunEnv, cluster, ta
 	return s
 }
 
+// SuggestsOnly says whether Wiggins' dismiss verdict on an anomaly is only
+// a suggestion (MX-84): one rated high at any look is a person's to
+// dismiss, so it stays in Needs attention until a person decides.
+func SuggestsOnly(a Anomaly) bool {
+	return a.Kind == AlertKindAnomaly && (a.PeakRisk == RiskHigh || a.Risk.Level == RiskHigh)
+}
+
 // wigginsWho is Wiggins in the audit log.
 var wigginsWho = audit.Who{Subject: "221b", Name: "Wiggins (AI triage)"}
 
@@ -535,6 +542,12 @@ func (w *Watch) act(ctx context.Context, a *Anomaly, t *Triage) string {
 	case VerdictWatch:
 		said = "Live: the anomaly stays listed, with Wiggins' note."
 	case VerdictDismiss:
+		// A high one is a person's to dismiss (MX-84): Wiggins' verdict is
+		// kept as its suggestion, and the anomaly stays in Needs attention.
+		if SuggestsOnly(*a) {
+			said = "Live: not dismissed: a high anomaly waits for a person to decide, with Wiggins' suggestion to dismiss it."
+			break
+		}
 		if _, err := w.triages().DismissAnomaly(ctx, a.ID, Dismissal{At: now, By: WigginsName, ByKind: DismissedByWiggins, Reason: t.Reason}); err != nil {
 			return "Live: the anomaly could not be dismissed: " + err.Error()
 		}

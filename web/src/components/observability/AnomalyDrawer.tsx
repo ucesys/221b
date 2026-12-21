@@ -49,12 +49,14 @@ import {
   rowHref,
   togetherText,
   triageLine,
+  verdictOf,
   VERDICT_WORDS,
   type AnomalyAction,
   type AnomalyDetail,
   type BesideWarning,
   type DismissKind,
   type EventAnomaly,
+  type Rated,
   type Triage,
 } from '../../lib/anomalies'
 import { fmtTs, serverTimes } from '../../lib/format'
@@ -86,8 +88,9 @@ const DONE: Record<AnomalyAction, string> = {
 }
 
 /** A triage, as the drawer says it. */
-function TriageView({ t }: { t: Triage }) {
-  const v = t.verdict ? VERDICT_WORDS[t.verdict] : undefined
+function TriageView({ t, a }: { t: Triage; a: Rated }) {
+  // Dismiss on an anomaly rated high is only Wiggins' suggestion (MX-84).
+  const v = t.verdict ? verdictOf(t.verdict, a) : undefined
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12.5 }} data-testid="anomaly-triage" data-state={t.state} data-verdict={t.verdict ?? ''}>
       <span style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
@@ -97,7 +100,7 @@ function TriageView({ t }: { t: Triage }) {
           </span>
         ) : (
           <span style={{ color: 'var(--fg3)' }} data-testid="anomaly-triage-verdict">
-            {triageLine(t)}
+            {triageLine(t, a)}
           </span>
         )}
         <span className="rk-tag" data-tone={t.mode === 'live' ? 'info' : 'mut'} style={{ fontSize: 11, padding: '2px 8px' }} data-testid="anomaly-triage-mode">
@@ -480,7 +483,7 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
               Triage
             </h2>
             {a.triage ? (
-              <TriageView t={a.triage} />
+              <TriageView t={a.triage} a={a} />
             ) : (
               <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }} data-testid="anomaly-triage-none">
                 {a.risk?.level === 'low'

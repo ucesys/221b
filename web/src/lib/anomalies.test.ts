@@ -291,6 +291,20 @@ describe('anomalies', () => {
     expect(expectedDone({ number: 12 })).toContain('A-12 dismissed as Expected for this workload: its risk is low')
   })
 
+  // MX-84: Wiggins only suggests dismissing an anomaly rated high; a person decides. Its row
+  // says so while it is held, past too, and the drawer's line says it.
+  it('says Wiggins’ dismiss on a high anomaly is a suggestion (MX-84)', () => {
+    const at = '2026-12-01T12:00:00Z'
+    const triage = { id: 't', state: 'answered', mode: 'live', verdict: 'dismiss', confidence: 'high', reason: 'It moved with the rollout.', costUSD: 0, created: at, outcomes: [] } as const
+    const high: Anomaly = { ...flat, peakRisk: 'high', risk: { level: 'low', reason: 'Back to its usual range.' }, triage: { ...triage, outcomes: [] } }
+    expect(rowState(high)).toMatchObject({ line: 'Wiggins: Suggests dismissing', kind: 'triage' })
+    expect(rowState({ ...high, ended: '2026-12-01T13:00:00Z' })).toMatchObject({ tag: 'Past', line: 'Wiggins: Suggests dismissing', kind: 'triage' })
+    expect(stateTip(high)).toContain('Wiggins: Suggests dismissing · high confidence: It moved with the rollout.')
+    // A medium one it dismisses, as before.
+    const medium: Anomaly = { ...high, peakRisk: 'medium', risk: { level: 'medium', reason: 'Above its usual range.' } }
+    expect(rowState(medium).line).toBe('Wiggins: Dismiss')
+  })
+
   // MX-45, MX-70: the State column says two short lines, the tag, Active or Past, and what it says
   // now; the State cell holds about 34 characters of each.
   it('says a row’s state in two short lines, and every word in its tip', () => {

@@ -417,7 +417,7 @@ export const ANOMALY_COLUMNS: ColumnDef<AnomalyItem>[] = [
       const s = stateWords(it.a)
       return [
         { head: 'State', cell: s.detail ? `${s.label}: ${s.detail}` : s.label },
-        { head: 'Triage', cell: it.a.triage ? `${triageLine(it.a.triage)}${it.a.triage.reason ? `: ${it.a.triage.reason}` : ''}` : '' },
+        { head: 'Triage', cell: it.a.triage ? `${triageLine(it.a.triage, it.a)}${it.a.triage.reason ? `: ${it.a.triage.reason}` : ''}` : '' },
         { head: 'Dismissed', cell: it.a.dismissed ? `${it.a.dismissed.by}: ${it.a.dismissed.reason}` : '' },
       ]
     },

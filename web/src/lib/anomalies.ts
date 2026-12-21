@@ -578,11 +578,11 @@ function clockRange(from: string, to: string): string {
 }
 
 /** A triage in the few words the table's row has room for: "Wiggins: Watch · pilot". */
-function triageShort(t: Triage): string {
+function triageShort(t: Triage, a?: Rated): string {
   const pilot = t.mode === 'pilot' ? ' · pilot' : ''
   switch (t.state) {
     case 'answered':
-      return `Wiggins: ${t.verdict ? VERDICT_WORDS[t.verdict].label : 'no verdict'}${pilot}`
+      return `Wiggins: ${t.verdict ? verdictOf(t.verdict, a).label : 'no verdict'}${pilot}`
     case 'waiting':
       return `Wiggins: waiting${pilot}`
     case 'asked':
@@ -661,7 +661,7 @@ export function rowState(a: Anomaly): { tag: 'Active' | 'Past'; tone: string; li
   const tag = phaseTag(a)
   const out = { tag: tag.label, tone: tag.tone, line: stateShort(a), kind: '' as const }
   if (a.dismissed) return { ...out, line: `Dismissed by ${a.dismissed.byWiggins ? 'Wiggins' : 'a person'}`, kind: 'dismissed' }
-  if (a.triage && !a.ended && a.state !== 'recorded') return { ...out, line: triageShort(a.triage), kind: 'triage' }
+  if (a.triage && (!a.ended || suggestsOnly(a.triage, a)) && a.state !== 'recorded') return { ...out, line: triageShort(a.triage, a), kind: 'triage' }
   return out
 }
 
@@ -670,7 +670,7 @@ export function stateTip(a: Anomaly): string {
   const s = stateWords(a)
   return [
     s.detail ? `${s.label}: ${s.detail}` : s.label,
-    a.triage ? `${triageLine(a.triage)}${a.triage.reason ? `: ${a.triage.reason}` : ''}` : '',
+    a.triage ? `${triageLine(a.triage, a)}${a.triage.reason ? `: ${a.triage.reason}` : ''}` : '',
     a.dismissed ? `Dismissed by ${a.dismissed.byWiggins ? 'Wiggins' : a.dismissed.by}: ${a.dismissed.reason}` : '',
   ]
     .filter(Boolean)
@@ -873,6 +873,22 @@ export const VERDICT_WORDS: Record<Verdict, { label: string; tone: string }> = {
   dismiss: { label: 'Dismiss', tone: 'mut' },
 }
 
+/** What says an anomaly's risk: its rating now and its highest. */
+export type Rated = Pick<Anomaly, 'peakRisk' | 'risk'>
+
+/** Wiggins' dismiss verdict on an anomaly rated high, which it only suggests (MX-84): a person decides. */
+export const SUGGEST_WORDS = { label: 'Suggests dismissing', tone: 'mut' }
+
+/** Whether Wiggins' verdict on an anomaly is only a suggestion (MX-84): dismiss on one rated high at any look, which stays in Needs attention for a person. */
+export function suggestsOnly(t: Pick<Triage, 'verdict'>, a?: Rated): boolean {
+  return t.verdict === 'dismiss' && !!a && (a.peakRisk === 'high' || a.risk?.level === 'high')
+}
+
+/** A verdict in words for its anomaly: dismiss on one rated high is a suggestion (MX-84). */
+export function verdictOf(v: Verdict, a?: Rated): { label: string; tone: string } {
+  return suggestsOnly({ verdict: v }, a) ? SUGGEST_WORDS : VERDICT_WORDS[v]
+}
+
 /** A person's outcome in words. */
 export const OUTCOME_WORDS: Record<OutcomeKind, string> = {
   dismissed: 'dismissed it',
@@ -882,11 +898,11 @@ export const OUTCOME_WORDS: Record<OutcomeKind, string> = {
 }
 
 /** A triage in one line, as the row and the drawer say it: "Wiggins (pilot): Watch · low confidence", or why there is no verdict. */
-export function triageLine(t: Triage): string {
+export function triageLine(t: Triage, a?: Rated): string {
   const who = `Wiggins${t.mode === 'pilot' ? ' (pilot)' : ''}`
   switch (t.state) {
     case 'answered':
-      return `${who}: ${t.verdict ? VERDICT_WORDS[t.verdict].label : 'no verdict'}${t.confidence ? ` · ${t.confidence} confidence` : ''}`
+      return `${who}: ${t.verdict ? verdictOf(t.verdict, a).label : 'no verdict'}${t.confidence ? ` · ${t.confidence} confidence` : ''}`
     case 'waiting':
       return `${who}: waiting${t.error ? ` · ${t.error.replace(/\.$/, '')}` : ''}`
     case 'asked':
