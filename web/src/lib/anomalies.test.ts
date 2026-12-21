@@ -5,9 +5,9 @@ import {
   arrivesText,
   countsOf,
   eventText,
+  expectedDone,
   findingLine,
   leakText,
-  normalDone,
   podsText,
   togetherText,
   minutesLeft,
@@ -278,7 +278,7 @@ describe('anomalies', () => {
     )
     expect(eventText(4, 'Deployment')).toBe('4 other workloads')
     expect(eventText(1, 'Node')).toBe('1 other node')
-    expect(normalDone({ number: 12 })).toContain('A-12 dismissed as normal for this workload')
+    expect(expectedDone({ number: 12 })).toContain('A-12 dismissed as Expected for this workload: its risk is low')
   })
 
   // MX-45: the State column says two short lines; the State cell holds about 34 characters of each.

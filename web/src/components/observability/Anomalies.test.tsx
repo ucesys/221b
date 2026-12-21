@@ -663,7 +663,9 @@ describe('an anomaly’s triage and a person’s actions', () => {
     const dialog = screen.getByRole('alertdialog', { name: 'Dismiss this anomaly?' })
     expect(within(dialog).getByTestId('anomaly-dismiss-does').textContent).toContain('It leaves the list for everyone')
     const confirm = within(dialog).getByTestId('confirm-ok') as HTMLButtonElement
-    expect(confirm.disabled).toBe(true)
+    // Expected for this workload is chosen to begin with (MX-68).
+    expect((within(dialog).getByTestId('anomaly-dismiss-normal') as HTMLInputElement).checked).toBe(true)
+    expect(confirm.disabled).toBe(false)
     fireEvent.click(within(dialog).getByTestId('anomaly-dismiss-other'))
     expect(confirm.disabled).toBe(true)
     fireEvent.change(within(dialog).getByTestId('anomaly-dismiss-reason'), { target: { value: ' The nightly batch. ' } })
@@ -676,7 +678,7 @@ describe('an anomaly’s triage and a person’s actions', () => {
     expect(screen.queryByTestId('anomaly-dismiss')).toBeNull()
   })
 
-  it('says what each quick reason to dismiss does, and why it was refused, over the drawer (MX-46)', async () => {
+  it('says what each reason to dismiss does, Expected for this workload first and chosen, and why it was refused, over the drawer (MX-46, MX-68)', async () => {
     const it1: Anomaly = { ...an, number: 123, risk: { level: 'medium', reason: 'More than 20% above its usual range.' } }
     vi.mocked(lib.readAnomalies).mockResolvedValue({ ...answer, anomalies: [it1] })
     vi.mocked(lib.readAnomaly).mockResolvedValue(detailOf(it1))
@@ -689,11 +691,22 @@ describe('an anomaly’s triage and a person’s actions', () => {
     fireEvent.click(screen.getByTestId('anomaly-dismiss'))
     const dialog = screen.getByRole('alertdialog', { name: 'Dismiss A-123?' })
     const confirm = within(dialog).getByTestId('confirm-ok') as HTMLButtonElement
-    expect(within(dialog).queryByTestId('anomaly-dismiss-learns')).toBeNull()
-    for (const k of ['accepted', 'too-small', 'normal']) {
+    // The reasons in their order, the first chosen, each saying what it does.
+    const kinds = within(dialog).getAllByRole('radio') as HTMLInputElement[]
+    expect(kinds.map((k) => k.getAttribute('data-testid'))).toEqual(['anomaly-dismiss-normal', 'anomaly-dismiss-accepted', 'anomaly-dismiss-too-small', 'anomaly-dismiss-other'])
+    expect(kinds.map((k) => k.checked)).toEqual([true, false, false, false])
+    expect(kinds[0]!.closest('label')!.textContent).toContain('Expected for this workload')
+    expect(within(dialog).getByTestId('anomaly-dismiss-does-normal').textContent).toContain('sets its risk to low, and its profile counts these hours in its usual range from the next nightly pass')
+    for (const k of ['accepted', 'too-small', 'other']) expect(within(dialog).getByTestId(`anomaly-dismiss-does-${k}`).textContent).toContain('Only hides it')
+    expect(within(dialog).getByTestId('anomaly-dismiss-does-other').textContent).toContain('In your own words')
+    expect(within(dialog).getByTestId('anomaly-dismiss-learns').textContent).toContain('Its risk is set to low')
+    expect(within(dialog).queryByText(/Normal for this workload/)).toBeNull()
+    for (const k of ['accepted', 'too-small']) {
       fireEvent.click(within(dialog).getByTestId(`anomaly-dismiss-${k}`))
       expect(confirm.disabled).toBe(false)
+      expect(within(dialog).queryByTestId('anomaly-dismiss-learns')).toBeNull()
     }
+    fireEvent.click(within(dialog).getByTestId('anomaly-dismiss-normal'))
     expect(within(dialog).getByTestId('anomaly-dismiss-learns').textContent).toContain('If this is a slow leak, that accepts the leak too')
     fireEvent.click(confirm)
     await waitFor(() => expect(within(dialog).getByRole('alert').textContent).toBe('this anomaly is dismissed already'))
@@ -776,44 +789,52 @@ describe('an anomaly’s triage and a person’s actions', () => {
     expect(screen.getByTestId('anomaly-event-others').textContent).toContain('on lakehouse-dev')
   })
 
-  it('dismisses as normal for this workload in one click, in the drawer and on the row, and says what it did (MX-66)', async () => {
+  it('has no one-click button, on the row or in the drawer; Dismiss as Expected says what it did, and the drawer says the conclusion beside the risk (MX-68)', async () => {
     const it1: Anomaly = { ...an, number: 123 }
     vi.mocked(lib.readAnomalies).mockResolvedValue({ ...answer, anomalies: [it1, warning] })
     vi.mocked(lib.readAnomaly).mockResolvedValue(detailOf(it1))
-    vi.mocked(lib.actOnAnomaly).mockResolvedValue(detailOf({ ...it1, needsAttention: false, dismissed: { by: 'ada@example.com', at: '2026-12-01T14:09:00Z', reason: '', reasonKind: 'normal' } }))
-    go('#/observability/anomalies/anomaly/an-1')
-    render(<Page />)
-    // In the drawer: no dialog, the dismissal the dialog's first reason makes, and a toast.
-    fireEvent.click(await screen.findByTestId('anomaly-normal'))
-    await waitFor(() => expect(lib.actOnAnomaly).toHaveBeenCalledWith('an-1', 'dismiss', { kind: 'normal', reason: '' }))
-    expect(screen.queryByRole('alertdialog')).toBeNull()
-    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringContaining('A-123 dismissed as normal for this workload')))
-    await waitFor(() => expect(screen.queryByTestId('anomaly-normal')).toBeNull())
-    expect(screen.queryByTestId('anomaly-dismiss')).toBeNull()
-
-    // On the row: the same, the row not opened; an early warning's row offers it not.
-    cleanup()
-    vi.clearAllMocks()
-    vi.mocked(lib.readAnomalies).mockResolvedValue({ ...answer, anomalies: [it1, warning] })
-    vi.mocked(lib.actOnAnomaly).mockResolvedValue(detailOf({ ...it1, needsAttention: false, dismissed: { by: 'ada@example.com', at: '2026-12-01T14:09:00Z', reason: '', reasonKind: 'normal' } }))
+    const marked = detailOf({
+      ...it1,
+      needsAttention: false,
+      risk: { level: 'low', reason: 'Expected for this workload: marked by ada@example.com at 14:09.', expected: 'marked by ada@example.com at 14:09.' },
+      dismissed: { by: 'ada@example.com', at: '2026-12-01T14:09:00Z', reason: 'Expected for this workload.', reasonKind: 'normal' },
+    })
+    vi.mocked(lib.actOnAnomaly).mockResolvedValue(marked)
     go('#/observability/anomalies')
     render(<Page />)
     await waitFor(() => expect(rows()).toHaveLength(2))
-    const warnRow = rows().find((r) => r.getAttribute('data-id') === 'ew-1')!
-    expect(within(warnRow).queryByTestId('anomaly-row-normal')).toBeNull()
-    const reads = vi.mocked(lib.readAnomalies).mock.calls.length
-    fireEvent.click(within(rows().find((r) => r.getAttribute('data-id') === 'an-1')!).getByTestId('anomaly-row-normal'))
-    await waitFor(() => expect(lib.actOnAnomaly).toHaveBeenCalledWith('an-1', 'dismiss', { kind: 'normal', reason: '' }))
-    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringContaining('A-123 dismissed as normal for this workload')))
-    expect(window.location.hash).toBe('#/observability/anomalies')
-    expect(screen.queryByTestId('anomaly-drawer-body')).toBeNull()
-    // It reads the list again, where the dismissed one is gone.
-    await waitFor(() => expect(vi.mocked(lib.readAnomalies).mock.calls.length).toBeGreaterThan(reads))
+    expect(ANOMALY_COLUMNS.map((c) => c.id)).not.toContain('normal')
+    expect(screen.queryByTestId('anomaly-row-normal')).toBeNull()
+    expect(document.body.textContent).not.toContain('Normal for this workload')
 
-    // A refusal is said in the toast.
-    vi.mocked(lib.actOnAnomaly).mockRejectedValue(new CallError('this anomaly is dismissed already', 409, {}))
-    fireEvent.click(within(rows().find((r) => r.getAttribute('data-id') === 'an-1')!).getByTestId('anomaly-row-normal'))
-    await waitFor(() => expect(toast).toHaveBeenLastCalledWith('A-123 could not be dismissed: this anomaly is dismissed already'))
+    fireEvent.click(rows().find((r) => r.getAttribute('data-id') === 'an-1')!)
+    await waitFor(() => expect(screen.getByTestId('anomaly-drawer-body').getAttribute('data-id')).toBe('an-1'))
+    expect(screen.queryByTestId('anomaly-normal')).toBeNull()
+    expect(screen.queryByTestId('anomaly-risk-expected')).toBeNull()
+    fireEvent.click(screen.getByTestId('anomaly-dismiss'))
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByTestId('confirm-ok'))
+    await waitFor(() => expect(lib.actOnAnomaly).toHaveBeenCalledWith('an-1', 'dismiss', { kind: 'normal', reason: '' }))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringContaining('A-123 dismissed as Expected for this workload: its risk is low')))
+    // The conclusion beside the risk: who marked it and when.
+    await waitFor(() => expect(screen.getByTestId('anomaly-risk-expected').textContent).toBe('Expected for this workload: marked by ada@example.com at 14:09.'))
+    expect(screen.getByTestId('anomaly-risk-why').textContent).toBe('Low. Expected for this workload: marked by ada@example.com at 14:09.')
+    expect(screen.getByTestId('anomaly-dismissed').textContent).toContain('Expected for this workload.')
+
+    // The app's own conclusion is said the same way (MX-69).
+    cleanup()
+    vi.mocked(lib.readAnomaly).mockResolvedValue(
+      detailOf({
+        ...it1,
+        risk: {
+          level: 'low',
+          reason: 'Expected for this workload: it changed with Helm release shop revision 15 at 14:02, and nothing was harmed.',
+          expected: 'it changed with Helm release shop revision 15 at 14:02, and nothing was harmed.',
+        },
+      }),
+    )
+    go('#/observability/anomalies/anomaly/an-1')
+    render(<Page />)
+    await waitFor(() => expect(screen.getByTestId('anomaly-risk-expected').textContent).toBe('Expected for this workload: it changed with Helm release shop revision 15 at 14:02, and nothing was harmed.'))
   })
 
   it('shows each row’s number and risk, hides the low ones until asked, and says how many (MX-46)', async () => {

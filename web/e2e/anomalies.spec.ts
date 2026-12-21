@@ -749,8 +749,9 @@ test('an anomaly’s drawer shows Wiggins’ Pilot triage, and a person opens a 
   // In a dialog over the drawer, which says what it does and offers the reasons (MX-46).
   const dialog = page.getByRole('alertdialog', { name: 'Dismiss A-321?' })
   await expect(dialog.getByTestId('anomaly-dismiss-does')).toContainText('Nothing changes on the cluster')
-  await expect(dialog.getByTestId('confirm-ok')).toBeDisabled()
-  await dialog.getByTestId('anomaly-dismiss-normal').check()
+  // Expected for this workload is first, and chosen to begin with (MX-68).
+  await expect(dialog.getByTestId('anomaly-dismiss-normal')).toBeChecked()
+  await expect(dialog.getByTestId('confirm-ok')).toBeEnabled()
   await expect(dialog.getByTestId('anomaly-dismiss-learns')).toContainText('slow leak')
   await expect(dialog).toBeInViewport({ ratio: 1 })
   // Escape leaves the dialog, and the drawer stays.
@@ -879,13 +880,14 @@ test('a case opened from an anomaly’s drawer, and its objects, open over Anoma
   }
 })
 
-// MX-64 and MX-66 (the owner, December 21, 2026): the rows are the API's
+// MX-64 and MX-68 (the owner, December 21, 2026): the rows are the API's
 // contract, answered here; three anomalies of one cluster event are marked
 // as one, a leak says its stage, what vCPU did and N of M pods, the drawer
-// lists the others of its event, each opening its own drawer; Normal for
-// this workload dismisses as normal in one click, on the row and in the
-// drawer, with a toast that says so.
-test('one cluster event is marked as one, a leak says its stage, and Normal for this workload dismisses in one click (MX-64, MX-66)', async ({ page }) => {
+// lists the others of its event, each opening its own drawer. No row and no
+// drawer has a one-click button (MX-66's, removed by MX-68): Dismiss… with
+// Expected for this workload, chosen to begin with, says what it did, and
+// the drawer says the conclusion beside the risk.
+test('one cluster event is marked as one, a leak says its stage, and Expected for this workload is the Dismiss dialog’s first reason, with no one-click button (MX-64, MX-68)', async ({ page }) => {
   const at = new Date().toISOString()
   const of = (anomalyId: string, number: number, name: string, over: Record<string, unknown> = {}) =>
     observedRow({ ...CONFIRMED, anomalyId, number, event: 'e2e-ev-1', risk: { level: 'medium', reason: 'Its memory is near its limit.' }, objects: [{ kind: 'StatefulSet', namespace: 'web', name, value: 1, firstAt: at }], ...over })
@@ -926,7 +928,17 @@ test('one cluster event is marked as one, a leak says its stage, and Normal for 
       })
     if (route.request().method() === 'POST' && action === 'dismiss') {
       posted.push({ id: id!, body: route.request().postDataJSON() })
-      rows = rows.map((r) => (r.anomalyId === id ? { ...r, needsAttention: false, dismissed: { by: 'e2e@example.com', at: new Date().toISOString(), reason: '', reasonKind: 'normal' } } : r))
+      const why = 'marked by e2e@example.com at 14:02.'
+      rows = rows.map((r) =>
+        r.anomalyId === id
+          ? {
+              ...r,
+              needsAttention: false,
+              risk: { level: 'low', reason: `Expected for this workload: ${why}`, expected: why },
+              dismissed: { by: 'e2e@example.com', at: new Date().toISOString(), reason: 'Expected for this workload.', reasonKind: 'normal' },
+            }
+          : r,
+      )
     }
     const r = rows.find((x) => x.anomalyId === id)!
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...r, mayAck: true, mayAct: true, triages: [], eventOthers: others(id!) }) })
@@ -937,8 +949,9 @@ test('one cluster event is marked as one, a leak says its stage, and Normal for 
   await expect(row('e2e-ev-1').getByTestId('anomaly-event')).toHaveText('1 of 3')
   await expect(row('e2e-alone').getByTestId('anomaly-event')).toHaveCount(0)
   await expect(row('e2e-ev-2').getByTestId('anomaly-says')).toContainText('leak at its ceiling · 2 of 6 pods · vCPU rose 2% meanwhile')
-  // The button fits its row.
-  await expect(row('e2e-ev-2').getByTestId('anomaly-row-normal')).toBeInViewport({ ratio: 1 })
+  // No row has a one-click button, nor a column for it.
+  await expect(page.getByTestId('anomaly-row-normal')).toHaveCount(0)
+  await expect(page.getByRole('columnheader', { name: /Normal/ })).toHaveCount(0)
 
   await row('e2e-ev-2').click()
   const drawer = page.getByTestId('anomaly-drawer')
@@ -951,20 +964,24 @@ test('one cluster event is marked as one, a leak says its stage, and Normal for 
   await expect(page).toHaveURL(/#\/observability\/anomalies\/anomaly\/e2e-ev-3$/)
   await expect(drawer.getByTestId('anomaly-drawer-body')).toHaveAttribute('data-id', 'e2e-ev-3')
 
-  // One click in the drawer: no dialog, dismissed as normal, a toast that says so.
-  await drawer.getByTestId('anomaly-normal').click()
-  await expect(page.getByRole('status').filter({ hasText: 'A-413 dismissed as normal for this workload' })).toBeVisible()
+  // No one-click button in the drawer: Dismiss…, Expected chosen, says what it did.
+  await expect(drawer.getByTestId('anomaly-normal')).toHaveCount(0)
+  await expect(drawer.getByTestId('anomaly-risk-expected')).toHaveCount(0)
+  await drawer.getByTestId('anomaly-dismiss').click()
+  const dialog = page.getByRole('alertdialog', { name: 'Dismiss A-413?' })
+  await expect(dialog.getByTestId('anomaly-dismiss-normal')).toBeChecked()
+  await expect(dialog.getByTestId('anomaly-dismiss-does-normal')).toContainText('sets its risk to low')
+  await expect(dialog.getByTestId('anomaly-dismiss-does-accepted')).toContainText('Only hides it')
+  await expect(dialog).toBeInViewport({ ratio: 1 })
+  await dialog.getByTestId('confirm-ok').click()
+  await expect(page.getByRole('status').filter({ hasText: 'A-413 dismissed as Expected for this workload: its risk is low' })).toBeVisible()
   await expect(page.getByRole('alertdialog')).toHaveCount(0)
   await expect(drawer.getByTestId('anomaly-restore')).toBeVisible()
+  // The conclusion beside the risk: who marked it and when.
+  await expect(drawer.getByTestId('anomaly-risk-expected')).toHaveText('Expected for this workload: marked by e2e@example.com at 14:02.')
+  await expect(drawer.getByTestId('anomaly-drawer-risk')).toHaveAttribute('data-risk', 'low')
   await page.keyboard.press('Escape')
-
-  // One click on a row: the row is not opened, and it leaves the list.
-  await row('e2e-alone').getByTestId('anomaly-row-normal').click()
-  await expect(page.getByRole('status').filter({ hasText: 'A-414 dismissed as normal for this workload' })).toBeVisible()
   await expect(page).toHaveURL(/#\/observability\/anomalies$/)
-  await expect(row('e2e-alone')).toHaveCount(0)
-  expect(posted).toEqual([
-    { id: 'e2e-ev-3', body: { kind: 'normal', reason: '' } },
-    { id: 'e2e-alone', body: { kind: 'normal', reason: '' } },
-  ])
+  await expect(row('e2e-ev-3')).toHaveCount(0)
+  expect(posted).toEqual([{ id: 'e2e-ev-3', body: { kind: 'normal', reason: '' } }])
 })

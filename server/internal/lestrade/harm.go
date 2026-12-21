@@ -176,11 +176,17 @@ type harmEntry struct {
 	once sync.Once
 	look *harmLook
 	th   stats.Thresholds
+	// The cluster's changes of the last day, read at the look's first
+	// anomaly a release may explain (MX-69), and from when.
+	changesOnce sync.Once
+	changes     []profiles.ObjectSpan
+	changesFrom time.Time
+	changesRead bool
 }
 
 // harmAt is the harm of a cluster at a look, read at its first anomaly
 // and shared by the others; and the detection's thresholds, read with it.
-func (w *Watch) harmAt(ctx context.Context, cluster string, at time.Time) (*harmLook, stats.Thresholds) {
+func (w *Watch) harmAt(ctx context.Context, cluster string, at time.Time) *harmEntry {
 	w.harm.mu.Lock()
 	if w.harm.by == nil {
 		w.harm.by = map[string]*harmEntry{}
@@ -195,14 +201,140 @@ func (w *Watch) harmAt(ctx context.Context, cluster string, at time.Time) (*harm
 		e.look = w.readHarm(ctx, cluster, at)
 		e.th = w.thresholds(ctx)
 	})
-	return e.look, e.th
+	return e
 }
 
-// riskOf rates a look's finding with the harm on its object (MX-60).
+// riskOf rates a look's finding with the harm on its object (MX-60), and
+// what the app concludes of it (MX-69).
 func (w *Watch) riskOf(ctx context.Context, x *found, now time.Time) Risk {
+	r, _ := w.assess(ctx, x, now, "")
+	return r
+}
+
+// assess rates a look's finding and says the harm on its object. Above
+// low with nothing harmed, the app's conclusions are read, cheapest first:
+// a leak whose vCPU moved with it needs no read; a release at its onset
+// is looked for in the cluster's changes, read once a look; a person's
+// earlier Expected, in the store. self is the anomaly rated, whose own
+// mark is no earlier one ("" for one not yet raised).
+func (w *Watch) assess(ctx context.Context, x *found, now time.Time, self string) (Risk, Harm) {
 	cluster := firstNonEmpty(x.obj.Cluster, x.f.Object.Cluster)
-	look, th := w.harmAt(ctx, cluster, now)
-	return RateRisk(x.f, x.profile, look.of(x.obj), th, now)
+	e := w.harmAt(ctx, cluster, now)
+	h := e.look.of(x.obj)
+	r := RateRisk(x.f, x.profile, h, e.th, now)
+	if !mayConclude(r, h) {
+		return r, h
+	}
+	var ex Expected
+	if !leakFollows(x.f) && levelHolds(x.f, x.series, now) {
+		ex.Release = w.releaseAt(ctx, e, cluster, x.obj, x.f.Onset)
+	}
+	if !leakFollows(x.f) && ex.Release == nil {
+		ex.Marked = w.markedBefore(ctx, cluster, x, now, self)
+	}
+	return ConcludeRisk(x.f, x.profile, h, e.th, now, ex, w.o.Location), h
+}
+
+// releaseAt is the release of an object's workload that began at an
+// onset, from releaseBefore before it to releaseAfter after: the latest
+// rollout or Helm revision of the cluster's changes, then a planned change
+// acted on it; nil for none. The changes of the last day are read once a
+// look for the cluster; an onset older than that is read alone.
+func (w *Watch) releaseAt(ctx context.Context, e *harmEntry, cluster string, obj firetest.Object, onset time.Time) *Release {
+	if onset.IsZero() {
+		return nil
+	}
+	from, to := onset.Add(-releaseBefore), onset.Add(releaseAfter)
+	var spans []profiles.ObjectSpan
+	if w.o.Changes != nil {
+		e.changesOnce.Do(func() {
+			// An hour more than the day: a change under way when the read
+			// begins shows from its start, which is not when it began.
+			e.changesFrom = e.at.Add(-maxWindow - time.Hour)
+			if q, _, err := w.querier(ctx, cluster); err == nil {
+				if list, err := w.o.Changes(ctx, q, cluster, e.changesFrom, e.at); err == nil {
+					e.changes, e.changesRead = list, true
+				} else {
+					w.o.Logger.Debug("the changes cannot be read: no release explains an anomaly", "cluster", cluster, "err", err)
+				}
+			}
+		})
+		switch {
+		case e.changesRead && !from.Before(e.changesFrom.Add(time.Hour)):
+			spans = e.changes
+		default:
+			if q, _, err := w.querier(ctx, cluster); err == nil {
+				spans, _ = w.o.Changes(ctx, q, cluster, from.Add(-time.Hour), to)
+			}
+		}
+	}
+	var best *Release
+	for _, s := range spans {
+		at := s.Span.From
+		if at.Before(from) || at.After(to) || !ofWorkload(obj, s.Object) {
+			continue
+		}
+		if best == nil || at.After(best.At) {
+			best = &Release{Words: releaseWords(s), At: at}
+		}
+	}
+	if best != nil || w.o.Planned == nil {
+		return best
+	}
+	acted, err := w.o.Planned.ActedOn(ctx, obj, from, to)
+	if err != nil {
+		w.o.Logger.Debug("what was done on an object cannot be read: no planned change explains an anomaly", "object", obj.Name, "err", err)
+		return nil
+	}
+	for _, c := range acted {
+		if c.OnNode || c.Began.Before(from) || c.Began.After(to) {
+			continue
+		}
+		if best == nil || c.Began.After(best.At) {
+			best = &Release{Words: firstNonEmpty(c.Words, ChangeWords(c.Kind, c.On)), At: c.Began}
+		}
+	}
+	return best
+}
+
+// ofWorkload says a change is of an object's workload: on the object, on
+// its workload, or on one of the workload's pods; never on its node.
+func ofWorkload(obj, on firetest.Object) bool {
+	if on.Kind == "Node" {
+		return false
+	}
+	if sameObject(obj, on) {
+		return true
+	}
+	wl := workloadOf(obj)
+	return wl != nil && (sameObject(*wl, on) || profiles.Concerns(*wl, on, ""))
+}
+
+// releaseWords name a change as a conclusion says it: a Helm revision by
+// its record ("Helm release query-engine revision 15"), a rollout by its object.
+func releaseWords(s profiles.ObjectSpan) string {
+	if s.Span.Ref != "" {
+		return s.Span.Ref
+	}
+	return "the rollout of " + s.Object.Kind + " " + s.Object.Name
+}
+
+// markedBefore is the latest person's Expected on the same object and
+// check in the last markedWithin, other than self's; nil for none.
+func (w *Watch) markedBefore(ctx context.Context, cluster string, x *found, now time.Time, self string) *Marked {
+	store := w.triages()
+	if store == nil {
+		return nil
+	}
+	a, ok, err := store.LatestExpected(ctx, cluster, x.f.Check, x.obj, now.Add(-markedWithin), self)
+	if err != nil {
+		w.o.Logger.Debug("the earlier marks cannot be read: none explains an anomaly", "cluster", cluster, "check", x.f.Check, "err", err)
+		return nil
+	}
+	if !ok || a.Dismissed == nil {
+		return nil
+	}
+	return &Marked{By: a.Dismissed.By, At: a.Dismissed.At, Value: a.Finding.Value, Baseline: a.Finding.Baseline}
 }
 
 // readHarm reads the signs of harm of a cluster at a moment: what could

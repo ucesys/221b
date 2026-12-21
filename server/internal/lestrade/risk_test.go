@@ -191,7 +191,7 @@ func TestADismissalAsNormalTeachesTheProfile(t *testing.T) {
 			}{
 				{Dismissal{At: at, By: "ada", ByKind: DismissedByPerson, Reason: "Too small to matter.", ReasonKind: DismissTooSmall}, 1},
 				{Dismissal{At: at, By: WigginsName, ByKind: DismissedByWiggins, Reason: "Normal."}, 1},
-				{Dismissal{At: at, By: "ada", ByKind: DismissedByPerson, Reason: "Normal for this workload.", ReasonKind: DismissNormal}, 0},
+				{Dismissal{At: at, By: "ada", ByKind: DismissedByPerson, Reason: "Expected for this workload.", ReasonKind: DismissNormal}, 0},
 			} {
 				if done, err := st.DismissAnomaly(ctx, a.ID, c.d); err != nil || !done {
 					t.Fatal(done, err)
@@ -262,18 +262,18 @@ func TestWigginsIsGivenWhyAPersonDismissed(t *testing.T) {
 		strings.Contains(got, "ada@example.com") || len(lines[0]) > 450 {
 		t.Fatalf("the past given:\n%s", got)
 	}
-	// One Wiggins triaged, dismissed as normal with a word of the person's.
+	// One Wiggins triaged, dismissed as Expected with a word of the person's (MX-68).
 	if _, err := w.w.Dismiss(ctx, a.ID, "ada", DismissNormal, "It grows with the day's load."); err != nil {
 		t.Fatal(err)
 	}
 	b, _, _ := w.store.Anomaly(ctx, a.ID)
-	if b.Dismissed == nil || b.Dismissed.Reason != "Normal for this workload: It grows with the day's load." || b.Dismissed.ReasonKind != DismissNormal {
+	if b.Dismissed == nil || b.Dismissed.Reason != "Expected for this workload: It grows with the day's load." || b.Dismissed.ReasonKind != DismissNormal {
 		t.Fatalf("the dismissal: %+v", b.Dismissed)
 	}
 	other := b
 	other.ID = "another"
 	p := w.w.pastLines(ctx, &other)
-	if len(p) != 5 || !p[0].reason || !strings.Contains(p[0].text, "Wiggins said watch (low confidence, pilot): Odd. A person did: dismissed it: “Normal for this workload: It grows with the day's load.”.") {
+	if len(p) != 5 || !p[0].reason || !strings.Contains(p[0].text, "Wiggins said watch (low confidence, pilot): Odd. A person did: dismissed it: “Expected for this workload: It grows with the day's load.”.") {
 		t.Fatalf("the triage's line: %+v", p)
 	}
 }
@@ -290,7 +290,7 @@ func TestTheReasonsToDismiss(t *testing.T) {
 			t.Errorf("dismissed as %q with no words", kind)
 		}
 	}
-	for kind, want := range map[string]string{DismissNormal: "Normal for this workload.", DismissAccepted: "Known and accepted.", DismissTooSmall: "Too small to matter."} {
+	for kind, want := range map[string]string{DismissNormal: "Expected for this workload.", DismissAccepted: "Known and accepted.", DismissTooSmall: "Too small to matter."} {
 		d, err := w.w.Dismiss(ctx, a.ID, "ada", kind, "")
 		if err != nil || d.Reason != want || d.ReasonKind != kind {
 			t.Errorf("%s: %+v %v", kind, d, err)

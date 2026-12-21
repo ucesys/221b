@@ -1017,7 +1017,7 @@ func TestGoldenTriagePrompts(t *testing.T) {
 	}
 	p.dated["changes"] = []packetLine{{at: at.Add(-10 * time.Minute), text: "2026-12-16 09:00 UTC change on Deployment analytics/query-engine: rollout of Deployment query-engine"}}
 	p.dated["alerts"] = []packetLine{{at: at.Add(-5 * time.Minute), text: "2026-12-16 09:05 UTC pod alert on Pod analytics/query-engine-7c8b5-m9q4z, failed, still active: OOMKilled"}}
-	p.dated["past-outcomes"] = []packetLine{{at: at.Add(-24 * time.Hour), text: "2026-12-15 09:00 UTC on Deployment analytics/query-engine: Wiggins said watch (low confidence, pilot): Unusual. A person did: dismissed it: “Normal for this workload”."}}
+	p.dated["past-outcomes"] = []packetLine{{at: at.Add(-24 * time.Hour), text: "2026-12-15 09:00 UTC on Deployment analytics/query-engine: Wiggins said watch (low confidence, pilot): Unusual. A person did: dismissed it: “Expected for this workload”."}}
 	task := triageTask("lakehouse-prod", "c1", fitPacket(p, PacketTokens).text)
 	prompttest.Check(t, "job.anomaly-triage", TriageSystem+"\n\n"+task)
 	prompttest.Check(t, "job.anomaly-triage-again", repairTriage(`its verdict is "maybe"; it is case, watch or dismiss`, `{"verdict": "maybe"}`))

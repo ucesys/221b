@@ -15,21 +15,24 @@
 // Since the detection was made precise (the owner, December 21, 2026): it
 // says N of M pods, a leak's stage, what the workload's other metric did,
 // and the others of its cluster event, each a link that opens over the
-// page (MX-64); *Normal for this workload* dismisses it as normal in one
-// click, as the dialog's first reason does, with a toast that says what it
-// did; the dialog stays for the other reasons (MX-66).
+// page (MX-64). Since the owner's review of December 21, 2026 the one-click
+// button of MX-66 is gone: Dismiss… is the only way, its dialog's first
+// reason *Expected for this workload*, chosen to begin with, each reason
+// saying what it does. Expected sets the risk to low with who marked it and
+// when, and the risk says when it, or the app with no AI, concluded so
+// (MX-68, MX-69).
 import { useCallback, useEffect, useState } from 'react'
 import { CallError } from '../../api/call'
 import {
   actOnAnomaly,
   actable,
   anomalyLabel,
-  AS_NORMAL,
   DISMISS_KINDS,
   eventText,
+  EXPECTED_WORDS,
+  expectedDone,
   findingLine,
   leakText,
-  normalDone,
   OUTCOME_WORDS,
   peersSayMore,
   podsText,
@@ -256,7 +259,8 @@ function EventOthers({ a, clusterName }: { a: AnomalyDetail; clusterName: (clust
 
 /** The Dismiss dialog: what a dismissal does, and why it is one (MX-46). */
 function DismissDialog({ a, busy, error, onDismiss, onCancel }: { a: AnomalyDetail; busy: boolean; error?: string; onDismiss: (why: { kind: DismissKind; reason: string }) => void; onCancel: () => void }) {
-  const [kind, setKind] = useState<DismissKind | ''>('')
+  // Expected for this workload is chosen to begin with (MX-68).
+  const [kind, setKind] = useState<DismissKind | ''>('normal')
   const [reason, setReason] = useState('')
   const name = anomalyLabel(a)
   return (
@@ -285,14 +289,18 @@ function DismissDialog({ a, busy, error, onDismiss, onCancel }: { a: AnomalyDeta
             <input type="radio" name="dismiss-kind" checked={kind === k.kind} onChange={() => setKind(k.kind)} data-testid={`anomaly-dismiss-${k.kind}`} />
             <span>
               {k.label}
-              {k.hint && <span style={{ color: 'var(--fg3)' }}> · {k.hint}</span>}
+              <span style={{ color: 'var(--fg3)' }} data-testid={`anomaly-dismiss-does-${k.kind}`}>
+                {' · '}
+                {k.does}
+              </span>
             </span>
           </label>
         ))}
       </fieldset>
       {kind === 'normal' && (
         <p className="rk-callout" data-tone="warn" style={{ margin: 0, fontSize: 12.5 }} data-testid="anomaly-dismiss-learns">
-          From the next nightly pass, these hours count in its usual range, so the same values are no longer an anomaly. If this is a slow leak, that accepts the leak too. Restore undoes it at the pass after.
+          Its risk is set to low, with your name and the time; a sign of harm seen on it later lists it again. From the next nightly pass, these hours count in its usual range, so the same values are no longer an anomaly. If this is a slow
+          leak, that accepts the leak too. Restore undoes it at the pass after.
         </p>
       )}
       {kind && (
@@ -323,24 +331,24 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
   useEffect(() => read(), [read])
   const a = got.id === id ? got.a : null
   const error = got.id === id ? got.error : ''
-  const act = async (action: AnomalyAction, why?: { kind: DismissKind; reason: string }, oneClick = false) => {
+  const act = async (action: AnomalyAction, why?: { kind: DismissKind; reason: string }) => {
     setBusy(true)
     setRefusal(null)
     setNotDismissed('')
     try {
-      const next = await actOnAnomaly(id, action, oneClick ? AS_NORMAL : why)
+      const next = await actOnAnomaly(id, action, why)
       setGot({ id, a: next, error: '' })
       setDismissing(false)
       // The case opened stays a link away: the person stays here (MX-57).
       if (action === 'case' && next.case) showToast(caseOpenedToast(next.case, 'with the anomaly’s chart. The audit log names you'))
-      else if (oneClick) onToast(normalDone(next))
+      else if (action === 'dismiss' && why?.kind === 'normal') onToast(expectedDone(next))
       else onToast(DONE[action])
       onChanged?.()
     } catch (e) {
       const c = e instanceof CallError ? (e.body?.case as { id: string; number: number } | undefined) : undefined
       const text = e instanceof Error ? e.message : String(e)
       // The dialog says why a dismissal was refused: it is over the drawer.
-      if (action === 'dismiss' && !oneClick) setNotDismissed(text)
+      if (action === 'dismiss') setNotDismissed(text)
       else setRefusal({ text, case: c })
       read()
     } finally {
@@ -382,17 +390,6 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
           data-testid="anomaly-diagnose"
         >
           {a.diagnosis ? 'Diagnosis started' : 'Diagnose'}
-        </button>
-      )}
-      {may && !a.dismissed && (
-        <button
-          className="rk-btn"
-          disabled={busy}
-          onClick={() => void act('dismiss', undefined, true)}
-          title="Dismiss it as normal for this workload, in one click: its profile counts these hours in its usual range from the next nightly pass. Restore undoes it. The audit log names you."
-          data-testid="anomaly-normal"
-        >
-          Normal for this workload
         </button>
       )}
       {may && !a.dismissed && (
@@ -542,7 +539,21 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
             <dt style={dt}>Began</dt>
             <dd>{fmtTs(a.began)}</dd>
             <dt style={dt}>Risk</dt>
-            <dd data-testid="anomaly-risk-why">{a.risk ? `${RISK_WORDS[a.risk.level].label}. ${a.risk.reason}` : 'Not rated: it was raised before the risks were'}</dd>
+            <dd data-testid="anomaly-risk-why">
+              {!a.risk ? (
+                'Not rated: it was raised before the risks were'
+              ) : a.risk.expected ? (
+                // The conclusion beside the risk: who marked it and when, or the app's reason (MX-68, MX-69).
+                <>
+                  {RISK_WORDS[a.risk.level].label}.{' '}
+                  <span data-testid="anomaly-risk-expected">
+                    <b>{EXPECTED_WORDS}</b>: {a.risk.expected}
+                  </span>
+                </>
+              ) : (
+                `${RISK_WORDS[a.risk.level].label}. ${a.risk.reason}`
+              )}
+            </dd>
             <dt style={dt}>Basis</dt>
             <dd>{a.finding?.basis || a.basis || '—'}</dd>
             <dt style={dt}>Raised by</dt>

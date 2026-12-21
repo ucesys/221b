@@ -84,11 +84,13 @@ import (
 //     with 409 and the reason when the job is off or its budget spent, or
 //     a diagnosis of it is under way.
 //   - POST …/{alertHistoryId}/dismiss {"kind": "normal", "reason": "…"}
-//     dismisses it (anomaly.dismiss): kind is normal (for this workload:
-//     the nightly pass then counts its hours in the usual range),
+//     dismisses it (anomaly.dismiss): kind is normal (Expected for this
+//     workload: the nightly pass then counts its hours in the usual range,
+//     and its risk is set to low with who marked it and when, MX-68),
 //     accepted, too-small or other, and reason the person's own words,
 //     which other, the kind when none is given, needs (MX-46). POST
-//     …/{alertHistoryId}/restore restores it (anomaly.restore).
+//     …/{alertHistoryId}/restore restores it (anomaly.restore). It answers
+//     the anomaly as it is then.
 //
 // Each row has its number, A-123 to people, and its risk, low, medium or
 // high with why (MX-46): the page hides the low ones until asked.
@@ -228,17 +230,25 @@ func sketchView(a lestrade.Anomaly, at time.Time) *anomalySketch {
 	return out
 }
 
-// anomalyRisk is a row's risk: low, medium or high, and why.
+// anomalyRisk is a row's risk: low, medium or high, and why. Expected is
+// why it was concluded Expected for this workload, by a person's mark or
+// by the app (MX-68, MX-69), the reason without those words; "" when it
+// was not.
 type anomalyRisk struct {
-	Level  string `json:"level"`
-	Reason string `json:"reason"`
+	Level    string `json:"level"`
+	Reason   string `json:"reason"`
+	Expected string `json:"expected,omitempty"`
 }
 
 func riskView(r lestrade.Risk) *anomalyRisk {
 	if r.Level == "" {
 		return nil
 	}
-	return &anomalyRisk{Level: r.Level, Reason: r.Reason}
+	v := &anomalyRisk{Level: r.Level, Reason: r.Reason}
+	if why, ok := r.ExpectedWhy(); ok {
+		v.Expected = why
+	}
+	return v
 }
 
 // anomalyTriage is a triage of an anomaly by Wiggins, as the row and the
@@ -1037,7 +1047,7 @@ func (sc alertsScope) observation(ctx context.Context, a lestrade.Anomaly, at ti
 	}
 	// Dismissed, it needs nobody: listed behind Show dismissed (after M3).
 	if d := a.Dismissed; d != nil && !d.At.After(at) {
-		row.Dismissed = &anomalyDismissal{By: d.By, ByWiggins: d.ByKind == lestrade.DismissedByWiggins, At: d.At, Reason: d.Reason, ReasonKind: d.ReasonKind}
+		row.Dismissed = &anomalyDismissal{By: d.By, ByWiggins: d.ByKind == lestrade.DismissedByWiggins, At: d.At, Reason: d.ReasonWords(), ReasonKind: d.ReasonKind}
 		row.NeedsAttention = false
 	}
 	return row, true

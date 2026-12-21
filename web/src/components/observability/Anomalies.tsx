@@ -21,24 +21,21 @@
 //
 // Since the detection was made precise (the owner, December 21, 2026): a
 // row says N of M pods for every check, a leak's stage and what the other
-// metric did; the rows of one cluster event are marked as one (MX-64); and
-// *Normal for this workload* on an anomaly's row dismisses it as normal in
-// one click, as the drawer's does, with a toast that says what it did
-// (MX-66).
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react'
+// metric did; and the rows of one cluster event are marked as one (MX-64).
+// The one-click *Normal for this workload* of MX-66 is gone from the rows
+// (the owner, December 21, 2026: "Dont put it on the table at all"): the
+// drawer's Dismiss… is the way, with Expected for this workload first in
+// its dialog (MX-68).
+import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import type { Me } from '../../api/types'
 import {
   ANOMALIES_EVERY_MS,
-  actable,
-  actOnAnomaly,
   anomalyLabel,
-  AS_NORMAL,
   countsOf,
   FINDING_WORDS,
   findingLine,
   hiddenByRisk,
   namespaceChoices,
-  normalDone,
   objectText,
   observed,
   passes,
@@ -94,10 +91,6 @@ export interface AnomalyItem {
   clusterName: string
   /** How many rows of the answer its cluster event has, itself among them; none when it fired alone (MX-64). */
   event?: number
-  /** Dismisses it as normal for its workload in one click (MX-66); none where the row offers it not. */
-  onNormal?: (a: Anomaly) => void
-  /** The one click is under way. */
-  busy?: boolean
 }
 
 /**
@@ -268,34 +261,6 @@ export const ANOMALY_COLUMNS: ColumnDef<AnomalyItem>[] = [
       { head: 'Risk', cell: it.a.risk ? RISK_WORDS[it.a.risk.level].label : '' },
       { head: 'Why this risk', cell: it.a.risk?.reason ?? '' },
     ],
-  },
-  {
-    id: 'normal',
-    label: 'Normal?',
-    hint: 'Normal for this workload: dismisses an anomaly as normal in one click, and its profile counts these hours in its usual range from the next nightly pass. Dismiss in its drawer takes the other reasons',
-    width: '112px',
-    min: 112,
-    sortValue: () => 0,
-    cell: (it) =>
-      it.onNormal && actable(it.a) && !it.a.dismissed ? (
-        <button
-          className="rk-btn"
-          style={{ fontSize: 11.5, padding: '2px 8px', whiteSpace: 'normal', lineHeight: 1.25, textAlign: 'left' }}
-          disabled={it.busy}
-          onClick={(e) => {
-            e.stopPropagation()
-            it.onNormal?.(it.a)
-          }}
-          title="Dismiss it as normal for this workload: its profile counts these hours in its usual range from the next nightly pass. The audit log names you."
-          aria-label={`Normal for this workload: dismiss ${anomalyLabel(it.a) || 'this anomaly'}`}
-          data-testid="anomaly-row-normal"
-        >
-          Normal for this workload
-        </button>
-      ) : (
-        <span style={{ color: 'var(--fg3)' }}>—</span>
-      ),
-    export: () => [],
   },
   {
     id: 'type',
@@ -528,34 +493,13 @@ export function Anomalies({ route, now, onToast, clusters }: AnomaliesProps) {
   const list = useMemo(() => answer?.anomalies ?? [], [answer])
   const counts = countsOf(list, filter)
   const hidden = hiddenByRisk(list, filter)
-  // One click, Normal for this workload (MX-66): the toast says what it did, or why it was refused.
-  const [normalizing, setNormalizing] = useState('')
-  const onNormal = useCallback(
-    (a: Anomaly) => {
-      if (!a.anomalyId) return
-      setNormalizing(a.anomalyId)
-      actOnAnomaly(a.anomalyId, 'dismiss', AS_NORMAL)
-        .then(
-          (next) => {
-            onToast(normalDone(next))
-            setAgain((n) => n + 1)
-          },
-          (e: unknown) => onToast(`${anomalyLabel(a) || 'The anomaly'} could not be dismissed: ${e instanceof Error ? e.message : String(e)}`),
-        )
-        .finally(() => setNormalizing(''))
-    },
-    [onToast],
-  )
   // The rows of each cluster event in the answer (MX-64).
   const events = useMemo(() => {
     const n = new Map<string, number>()
     for (const a of list) if (a.event) n.set(a.event, (n.get(a.event) ?? 0) + 1)
     return n
   }, [list])
-  const items = useMemo<AnomalyItem[]>(
-    () => list.filter((a) => passes(a, filter)).map((a) => ({ a, clusterName: names.get(a.cluster) ?? a.cluster, event: a.event ? events.get(a.event) : undefined, onNormal: asOf ? undefined : onNormal, busy: normalizing === a.anomalyId })),
-    [list, names, filter, events, asOf, onNormal, normalizing],
-  )
+  const items = useMemo<AnomalyItem[]>(() => list.filter((a) => passes(a, filter)).map((a) => ({ a, clusterName: names.get(a.cluster) ?? a.cluster, event: a.event ? events.get(a.event) : undefined })), [list, names, filter, events])
   const query = p.get('q') ?? ''
   // The page's now ticks once a minute; a warning raised since began after
   // it, so ages and the warning's chart go by the answer's moment when it is
