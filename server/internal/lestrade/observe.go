@@ -119,8 +119,8 @@ func anomalySentence(f stats.Finding, title string) string {
 	return objectName(f.Object) + ": " + strings.TrimSuffix(firstNonEmpty(f.Detail, strings.ToLower(title)+" left its profile"), ".") + "."
 }
 
-// newAnomaly is a finding as a row to raise.
-func newAnomaly(kind string, x found, now time.Time) Anomaly {
+// newAnomaly is a finding as a row to raise, at its risk.
+func newAnomaly(kind string, x found, risk Risk, now time.Time) Anomaly {
 	obj := x.obj
 	if wl := workloadOf(obj); wl != nil && obj.WorkloadName == "" {
 		obj.WorkloadKind, obj.WorkloadName = wl.Kind, wl.Name
@@ -130,7 +130,7 @@ func newAnomaly(kind string, x found, now time.Time) Anomaly {
 	if x.profile != nil {
 		a.ProfileID = x.profile.ID
 	}
-	a.Risk = RateRisk(x.f, x.profile, now)
+	a.Risk = risk
 	return a
 }
 
@@ -164,7 +164,7 @@ func (w *Watch) anomalies(ctx context.Context, l *laneLook, founds []found, eval
 			a.Looks, a.Seen = looks, l.now
 			w.rate(ctx, a, &x, l.now)
 		} else {
-			n := newAnomaly(AlertKindAnomaly, x, l.now)
+			n := newAnomaly(AlertKindAnomaly, x, w.riskOf(ctx, &x, l.now), l.now)
 			n.Sentence = anomalySentence(n.Finding, x.subj.title)
 			got, created, err := w.o.Anomalies.RaiseAnomaly(ctx, n)
 			if err != nil {
@@ -206,10 +206,11 @@ func (w *Watch) anomalies(ctx context.Context, l *laneLook, founds []found, eval
 	}
 }
 
-// rate keeps an open anomaly's or trend's risk as this look finds it, when
-// it changed (MX-46).
+// rate keeps an open anomaly's or trend's risk as this look finds it, with
+// the harm on its object, when it changed (MX-46, MX-60): one rated by an
+// earlier release is rated again at the first look that finds it.
 func (w *Watch) rate(ctx context.Context, a *Anomaly, x *found, now time.Time) {
-	r := RateRisk(x.f, x.profile, now)
+	r := w.riskOf(ctx, x, now)
 	if r == a.Risk {
 		return
 	}
@@ -503,7 +504,7 @@ func (w *Watch) trends(ctx context.Context, l *laneLook, founds []found, evaluat
 			// Its first look is recorded and raises nothing: a trend is
 			// raised when two slow looks in a row find it (decision 20, as
 			// the lead amended it).
-			n := newAnomaly(AlertKindTrend, x, l.now)
+			n := newAnomaly(AlertKindTrend, x, w.riskOf(ctx, &x, l.now), l.now)
 			n.Severity, n.Sentence = severity, sentence
 			got, _, err := w.o.Anomalies.RaiseAnomaly(ctx, n)
 			if err != nil {

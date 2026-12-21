@@ -49,7 +49,7 @@ func TestAnAnomalyJudgedWithoutAProfileIsNotDiagnosed(t *testing.T) {
 // and trends.
 func TestAnAnomalyThatComesBackIsTriagedOnceADay(t *testing.T) {
 	m := newM3(t, t0.Add(time.Hour), map[string]time.Time{"leak-after-rollout": t0}, nil)
-	finds := on("query-engine", "workload.memory-floor", shift)
+	finds := on("query-engine", "workload.memory-floor", harmedShift)
 	none := func(stats.Input) *stats.Finding { return nil }
 	at := t0.Add(time.Hour)
 	// lasted: three looks; then gone two looks (ended), back for three.

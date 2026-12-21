@@ -221,6 +221,9 @@ type Watch struct {
 
 	// constants are the turns of the fast lane's constant series (MX-48).
 	constants constantTurns
+
+	// harm is the signs of harm each cluster's look read (MX-60).
+	harm harmCache
 }
 
 // splits says a lane asks an item a namespace at a time on a cluster.

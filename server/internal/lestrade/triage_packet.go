@@ -23,7 +23,10 @@ import (
 // --- What Wiggins is given (after M3) ---
 //
 // Gathered without AI and quoted as data, as every job's task frames what
-// it reads: the anomaly's sentence and finding, its chart thinned to about
+// it reads: the anomaly's sentence and finding, with the rules it is judged
+// by (MX-67): the signs of harm on its object read as the packet is made,
+// its leak's stage, what the workload's other metric did meanwhile and how
+// many of its replicas show it; its chart thinned to about
 // 60 points, the changes in its window, the events and the cluster's
 // alerts on its object and its node, the early warnings raised there
 // (MX-45), other anomalies on the same workload or node, the matching known
@@ -103,7 +106,8 @@ func (w *Watch) packet(ctx context.Context, a *Anomaly) triagePacket {
 		onset = a.Began
 	}
 	from, to := casework.EvidenceWindow(casework.EvidenceAnomaly, onset, now)
-	parts := packetParts{anomaly: w.anomalyPart(ctx, a), dated: map[string][]packetLine{}, matches: map[string][]string{}}
+	harm := w.readHarm(ctx, a.Cluster, now).of(a.Object)
+	parts := packetParts{anomaly: w.anomalyPart(ctx, a, harm), dated: map[string][]packetLine{}, matches: map[string][]string{}}
 	parts.chart = w.chartPart(ctx, a, from, to)
 	parts.dated["changes"] = w.changeLines(ctx, a, from, to)
 	parts.dated["events"] = w.eventLines(a, from, to)
@@ -262,8 +266,9 @@ func objectWords(o firetest.Object) string {
 	return s
 }
 
-// anomalyPart is the anomaly and its finding.
-func (w *Watch) anomalyPart(ctx context.Context, a *Anomaly) string {
+// anomalyPart is the anomaly and its finding, with the harm on its object
+// (MX-67).
+func (w *Watch) anomalyPart(ctx context.Context, a *Anomaly, harm Harm) string {
 	f := a.Finding
 	var b strings.Builder
 	fmt.Fprintf(&b, "check: %s\nobject: %s\nsentence: %s\n", a.Check, objectWords(a.Object), clipText(a.Sentence, 500))
@@ -277,6 +282,16 @@ func (w *Watch) anomalyPart(ctx context.Context, a *Anomaly) string {
 	}
 	if a.Risk.Level != "" {
 		fmt.Fprintf(&b, "risk, rated with no AI: %s. %s\n", a.Risk.Level, a.Risk.Reason)
+	}
+	fmt.Fprintf(&b, "signs of harm on it now: %s\n", harm.Words())
+	if f.Leak != nil {
+		fmt.Fprintf(&b, "leak: %s\n", leakWords(*f.Leak))
+	}
+	if f.Together != nil {
+		fmt.Fprintf(&b, "its other metric: %s\n", togetherWords(*f.Together))
+	}
+	if f.Peers != nil && f.Peers.Of > 0 {
+		fmt.Fprintf(&b, "replicas showing it: %d of %d\n", f.Peers.Showing, f.Peers.Of)
 	}
 	fmt.Fprintf(&b, "value now: %s; usual level: %s\n", packetNumber(f.Value), packetNumber(f.Baseline))
 	switch p := w.profileOf(ctx, a); {
@@ -359,8 +374,46 @@ func FindingWords(kind string) string {
 		return "a flat top"
 	case stats.FindingTrendToLimit:
 		return "on course to its limit"
+	case stats.FindingLeak:
+		return "a leak"
 	}
 	return kind
+}
+
+// leakWords say what the leak test found (MX-63): its stage, how long it
+// climbed, on how many pods, whether their vCPU followed it, its restarts
+// and its ceiling.
+func leakWords(l stats.Leak) string {
+	s := fmt.Sprintf("stage %s; its floor climbed for %s", firstNonEmpty(l.Stage, "none"), hoursWords(l.ClimbFor))
+	if l.PodsOf > 0 {
+		s += fmt.Sprintf(", on %d of %d pods", l.Pods, l.PodsOf)
+	}
+	if l.FollowsVCPU {
+		s += "; its pods' vCPU followed it"
+	} else {
+		s += "; its pods' vCPU did not follow it"
+	}
+	if l.Restarts > 0 {
+		s += fmt.Sprintf("; its pods restarted or were killed %s while it climbed", plural(l.Restarts, "once", fmt.Sprintf("%d times", l.Restarts)))
+	}
+	if l.Ceiling != 0 {
+		s += "; it stays at " + packetNumber(l.Ceiling)
+	}
+	return s
+}
+
+// togetherWords say what the workload's other metric did over the finding
+// (MX-61).
+func togetherWords(t stats.Together) string {
+	way := "rose"
+	if t.Change < 0 {
+		way = "fell"
+	}
+	s := fmt.Sprintf("%s %s by %.0f%% over the same span", firstNonEmpty(t.Other, "the other metric"), way, 100*math.Abs(t.Change))
+	if t.Same {
+		return s + ": the two moved together"
+	}
+	return s + ": the two did not move together"
 }
 
 // profileOf is the profile an anomaly left; nil when it is gone or none

@@ -792,7 +792,7 @@ func TestThePacketSaysACountersUsualRangeAsItsIncrease(t *testing.T) {
 	obj := leakEngine
 	obj.Cluster = "c1"
 	m.w.o.Profiles = oneProfile{p: stats.Profile{ID: "p1", Object: obj, Kind: stats.ProfileQuietCounter, Counter: true, Low: 140, High: 310, Median: 200, MaxHourlyIncrease: 2}}
-	got := m.w.anomalyPart(context.Background(), &a)
+	got := m.w.anomalyPart(context.Background(), &a, Harm{Read: true})
 	if strings.Contains(got, "percentile") || strings.Contains(got, "310") || !strings.Contains(got, "up by at most 2 in any hour") {
 		t.Errorf("a counter's usual range:\n%s", got)
 	}
@@ -1002,11 +1002,13 @@ func TestGoldenTriagePrompts(t *testing.T) {
 	confirmed := at.Add(15 * time.Minute)
 	a := &Anomaly{ID: "a1", Kind: AlertKindAnomaly, Cluster: "c1", Check: "workload.memory-floor", Sentence: "query-engine: memory working set moved from 2.1 GiB to 3.4 GiB.",
 		Object: leakEngine, Confirmed: true, ConfirmedAt: &confirmed, ConfirmedBy: ConfirmedAlert, Began: at,
-		Number: 123, Risk: Risk{Level: RiskMedium, Reason: "More than 20% above its usual range."},
+		Number: 123, Risk: Risk{Level: RiskMedium, Reason: "An alert is open on it: pod alert on query-engine-7c8b5-m9q4z, failed: OOMKilled."},
 		Finding: stats.Finding{Kind: stats.FindingLevelShift, Metric: "container_memory_working_set_bytes", Value: 3.4e9, Baseline: 2.1e9, Profile: stats.ProfileOscillating,
-			Detail: "memory working set moved from 2.1 GiB to 3.4 GiB", Basis: "median of 30 minutes against 4.0 × MAD of its profile"}}
+			Detail: "memory working set moved from 2.1 GiB to 3.4 GiB", Basis: "median of 30 minutes against 4.0 × MAD of its profile",
+			Peers: &stats.Peers{Of: 3, Showing: 1, Words: "1 of 3 replicas"}, Together: &stats.Together{Other: "vCPU", Change: 0.04}}}
+	harm := Harm{Read: true, Alerts: []string{"pod alert on query-engine-7c8b5-m9q4z, failed: OOMKilled"}}
 	w := New(Options{Now: func() time.Time { return at.Add(30 * time.Minute) }})
-	p := packetParts{anomaly: w.anomalyPart(context.Background(), a), dated: map[string][]packetLine{}, matches: map[string][]string{}}
+	p := packetParts{anomaly: w.anomalyPart(context.Background(), a, harm), dated: map[string][]packetLine{}, matches: map[string][]string{}}
 	p.chart = chartPart{head: "the series, as written: sum(container_memory_working_set_bytes{namespace=\"analytics\",pod=~\"query-engine-.+\"})\nfrom 2026-12-16 07:10 UTC to 2026-12-16 09:40 UTC; time (UTC) and value:"}
 	for i := 0; i < 6; i++ {
 		p.chart.points = append(p.chart.points, metrics.Point{T: at.Add(time.Duration(i-3) * 30 * time.Minute), V: map[bool]float64{true: 2.1e9, false: 3.4e9}[i < 3]})

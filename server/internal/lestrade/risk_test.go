@@ -13,8 +13,9 @@ import (
 	"github.com/ucesys/221b/server/internal/stats"
 )
 
-// The risk of a finding: from its usual range, its limit, when it reaches
-// it, its kind and its replicas, with why in words (MX-46).
+// The risk of a finding: from its limit and when it reaches it, with why
+// in words (MX-46); how far it moved, its kind and its replicas no longer
+// raise it with nothing harmed (MX-60, MX-63).
 func TestTheRiskOfAFinding(t *testing.T) {
 	prof := &stats.Profile{Kind: stats.ProfileOscillating, Low: 10, High: 20, Median: 15}
 	limit := &stats.Limit{Value: 100, Text: "the memory limit"}
@@ -28,31 +29,28 @@ func TestTheRiskOfAFinding(t *testing.T) {
 		level string
 		why   string
 	}{
-		{"inside its usual range", stats.Finding{Kind: stats.FindingLevelShift, Value: 15, Baseline: 12}, prof, RiskLow, "Inside its usual range."},
-		{"slightly outside it", stats.Finding{Kind: stats.FindingLevelShift, Value: 24, Baseline: 12}, prof, RiskLow, "Less than 20% outside its usual range."},
-		{"well above it", stats.Finding{Kind: stats.FindingLevelShift, Value: 24.1, Baseline: 12}, prof, RiskMedium, "More than 20% above its usual range."},
-		{"well below it", stats.Finding{Kind: stats.FindingLevelShift, Value: 7.9, Baseline: 12}, prof, RiskMedium, "More than 20% below its usual range."},
-		{"no history, moved a little", stats.Finding{Kind: stats.FindingLevelShift, Value: 15, Baseline: 10}, nil, RiskLow, "No usual range to compare with yet, and no limit near."},
-		{"no history, doubled", stats.Finding{Kind: stats.FindingLevelShift, Value: 20, Baseline: 10}, nil, RiskMedium, "at least its usual level"},
-		{"too little history is no range", stats.Finding{Kind: stats.FindingLevelShift, Value: 15, Baseline: 5}, &stats.Profile{Kind: stats.ProfileTooLittleHistory, Low: 10, High: 20}, RiskMedium, "at least its usual level"},
+		{"inside its usual range", stats.Finding{Kind: stats.FindingLevelShift, Value: 15, Baseline: 12}, prof, RiskLow, "Inside its usual range. Nothing was harmed"},
+		{"well above it, nothing harmed", stats.Finding{Kind: stats.FindingLevelShift, Value: 24.1, Baseline: 12}, prof, RiskLow, "Above its usual range. Nothing was harmed"},
+		{"well below it, nothing harmed", stats.Finding{Kind: stats.FindingLevelShift, Value: 7.9, Baseline: 12}, prof, RiskLow, "Below its usual range."},
+		{"no history, doubled", stats.Finding{Kind: stats.FindingLevelShift, Value: 20, Baseline: 10}, nil, RiskLow, "No usual range to compare with yet."},
+		{"too little history", stats.Finding{Kind: stats.FindingLevelShift, Value: 15, Baseline: 5}, &stats.Profile{Kind: stats.ProfileTooLittleHistory, Low: 10, High: 20}, RiskLow, "Too little history"},
 		{"a counter's percentiles are no range", stats.Finding{Kind: stats.FindingLevelShift, Value: 90, Baseline: 80}, &stats.Profile{Kind: stats.ProfileQuietCounter, Counter: true, Low: 1, High: 2}, RiskLow, "No usual range"},
-		{"a constant that changed", stats.Finding{Kind: stats.FindingConstantBreak, Value: 1, Baseline: 0}, nil, RiskMedium, "constant"},
-		{"a rate above its history", stats.Finding{Kind: stats.FindingRateAboveHistory, Value: 1, Baseline: 1}, nil, RiskMedium, "hourly rate"},
-		{"away from the same hour", stats.Finding{Kind: stats.FindingSeasonalDeparture, Value: 15, Baseline: 12}, prof, RiskMedium, "same hour"},
+		{"a constant that changed", stats.Finding{Kind: stats.FindingConstantBreak, Value: 1, Baseline: 0}, prof, RiskLow, "It changed from a value that had been constant. Nothing was harmed"},
+		{"a rate above its history", stats.Finding{Kind: stats.FindingRateAboveHistory, Value: 1, Baseline: 1}, prof, RiskLow, "hourly rate"},
+		{"away from the same hour", stats.Finding{Kind: stats.FindingSeasonalDeparture, Value: 15, Baseline: 12}, prof, RiskLow, "same hour"},
 		{"its limit within a day", stats.Finding{Kind: stats.FindingTrendToLimit, Value: 15, Baseline: 12, Limit: limit, Arrives: day(20 * time.Hour)}, prof, RiskHigh, "reach the memory limit within 24 hours"},
 		{"its limit within a week", stats.Finding{Kind: stats.FindingRisingFloor, Value: 15, Baseline: 12, Limit: limit, Arrives: day(60 * time.Hour)}, prof, RiskMedium, "within 7 days"},
-		{"its limit in a month", stats.Finding{Kind: stats.FindingRisingFloor, Value: 15, Baseline: 12, Limit: limit, Arrives: day(30 * 24 * time.Hour)}, prof, RiskLow, "Inside"},
+		{"its limit in a month", stats.Finding{Kind: stats.FindingRisingFloor, Value: 15, Baseline: 12, Limit: limit, Arrives: day(30 * 24 * time.Hour)}, prof, RiskLow, "Inside its usual range. Nothing was harmed: its limit is not near"},
 		{"its limit by its slope alone", stats.Finding{Kind: stats.FindingRisingFloor, Value: 40, Baseline: 12, Limit: limit, Slope: &stats.Slope{PerHour: 6, Low: 5, High: 7}}, prof, RiskHigh, "within 24 hours"},
 		{"near its limit", stats.Finding{Kind: stats.FindingFlatTop, Value: 90, Baseline: 12, Limit: limit}, prof, RiskHigh, "Within 10% of the memory limit, and outside its usual range."},
 		{"near its limit, the profile's", stats.Finding{Kind: stats.FindingFlatTop, Value: 90, Baseline: 80}, &stats.Profile{Kind: stats.ProfileTooLittleHistory, Limit: limit}, RiskHigh, "Within 10% of the memory limit."},
 		{"near its limit, as usual", stats.Finding{Kind: stats.FindingFlatTop, Value: 95, Baseline: 92, Limit: limit}, &stats.Profile{Kind: stats.ProfileNoisy, Low: 90, High: 99}, RiskMedium, "usual for it"},
 		{"near a limit it falls toward", stats.Finding{Kind: stats.FindingLevelShift, Value: 11, Baseline: 50, Limit: &stats.Limit{Value: 10, Below: true}}, &stats.Profile{Kind: stats.ProfileNoisy, Low: 40, High: 60}, RiskHigh, "Within 10% of its limit"},
 		{"far above a limit it falls toward", stats.Finding{Kind: stats.FindingLevelShift, Value: 45, Baseline: 50, Limit: &stats.Limit{Value: 10, Below: true}}, &stats.Profile{Kind: stats.ProfileNoisy, Low: 40, High: 60}, RiskLow, "Inside"},
-		{"two replicas raise a low one", stats.Finding{Kind: stats.FindingLevelShift, Value: 15, Baseline: 12, Peers: &stats.Peers{Of: 3, Showing: 2}}, prof, RiskMedium, "2 of 3 replicas show it, which raises it one level."},
-		{"and a medium one", stats.Finding{Kind: stats.FindingLevelShift, Value: 30, Baseline: 12, Peers: &stats.Peers{Of: 3, Showing: 3}}, prof, RiskHigh, "3 of 3 replicas"},
+		{"two replicas no longer raise a low one", stats.Finding{Kind: stats.FindingLevelShift, Value: 15, Baseline: 12, Peers: &stats.Peers{Of: 3, Showing: 2}}, prof, RiskLow, "Inside its usual range."},
 		{"one replica raises nothing", stats.Finding{Kind: stats.FindingLevelShift, Value: 15, Baseline: 12, Peers: &stats.Peers{Of: 3, Showing: 1}}, prof, RiskLow, "Inside its usual range."},
 	} {
-		if got := RateRisk(c.f, c.p, t0); got.Level != c.level || !strings.Contains(got.Reason, c.why) {
+		if got := rate(c.f, c.p, Harm{Read: true}, stats.Thresholds{}); got.Level != c.level || !strings.Contains(got.Reason, c.why) {
 			t.Errorf("%s: %+v, want %s with %q", c.name, got, c.level, c.why)
 		}
 	}
@@ -65,34 +63,36 @@ func TestTheRiskOfAFinding(t *testing.T) {
 }
 
 // A low-risk anomaly is confirmed and listed, and Wiggins is not asked; when
-// a later look rates it higher, it is, once (MX-46).
+// a later look rates it higher, it is, once (MX-46): here when an alert
+// opens on one of its pods, a sign of harm (MX-60).
 func TestWigginsIsNotAskedAboutALowRisk(t *testing.T) {
 	w := newTriage(t, nil)
 	w.runner.answers = []string{`{"verdict": "watch", "reason": "Unusual.", "confidence": "low"}`}
-	low := shift
-	low.Value = 2.4e9
-	was := shift
-	shift = low
-	a := w.confirm(t0.Add(time.Hour))
-	shift = was
-	if !a.Confirmed || a.Number != 1 || a.Risk.Level != RiskLow || a.Risk.Reason == "" {
+	w.tests.set(stats.FindingLevelShift, on("query-engine", "workload.memory-floor", shift))
+	for i := range 3 {
+		w.steadyAt(t0.Add(time.Hour + time.Duration(i)*5*time.Minute))
+	}
+	w.jobs.Wait()
+	a, _, _ := w.store.Anomaly(context.Background(), w.anomalies(AlertKindAnomaly)[0].ID)
+	if !a.Confirmed || a.Number != 1 || a.Risk.Level != RiskLow || !strings.Contains(a.Risk.Reason, "Nothing was harmed") {
 		t.Fatalf("the anomaly: number %d, %+v, confirmed %v", a.Number, a.Risk, a.Confirmed)
 	}
 	if calls := w.runner.asked(); len(calls) != 0 || len(w.triagesOf(t, a.ID)) != 0 {
 		t.Fatalf("a low risk was triaged: %+v", calls)
 	}
-	a = w.confirm(t0.Add(65 * time.Minute))
+	a = w.confirm(t0.Add(75 * time.Minute))
 	if a.Risk.Level != RiskMedium || len(w.triagesOf(t, a.ID)) != 1 {
 		t.Fatalf("risen to %+v: %d triages", a.Risk, len(w.triagesOf(t, a.ID)))
 	}
 	calls := w.runner.asked()
-	if len(calls) != 1 || !strings.Contains(calls[0].Task, "risk, rated with no AI: medium. It moved by at least its usual level") || !strings.Contains(calls[0].Task, "are in: bytes") {
+	if len(calls) != 1 || !strings.Contains(calls[0].Task, "risk, rated with no AI: medium. An alert is open on it: pod alert on query-engine-7c8b5-m9q4z, failed: OOMKilled.") ||
+		!strings.Contains(calls[0].Task, "are in: bytes") {
 		t.Fatalf("the question: %+v", calls)
 	}
 	if l := w.w.triageEvent(&a, Triage{ID: "t"}, t0).Label; !strings.HasPrefix(l, "Triage of A-1, workload.memory-floor on query-engine at ") {
 		t.Fatalf("the run's name: %q", l)
 	}
-	w.confirm(t0.Add(70 * time.Minute))
+	w.confirm(t0.Add(80 * time.Minute))
 	if n := len(w.runner.asked()); n != 1 {
 		t.Fatalf("asked %d times", n)
 	}

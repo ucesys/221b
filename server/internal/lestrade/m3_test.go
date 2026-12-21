@@ -340,6 +340,14 @@ var leakEngine = firetest.Object{Cluster: "c1", Kind: "Deployment", Namespace: "
 var shift = stats.Finding{Detail: "memory working set moved from 2.1 GiB to 3.4 GiB", Basis: "median of 30 minutes against 4.0 × MAD of its profile", Value: 4.4e9, Baseline: 2.1e9,
 	Profile: stats.ProfileOscillating}
 
+// harmedShift is the shift on course to its limit within a week, a sign of
+// harm that rates it medium (MX-60): an anomaly of low risk is not triaged.
+var harmedShift = func() stats.Finding {
+	f := shift
+	f.Arrives = &stats.Span{From: t0.Add(72 * time.Hour), To: t0.Add(96 * time.Hour)}
+	return f
+}()
+
 // An anomaly alone starts nothing: it is listed only behind Show
 // unconfirmed, with no diagnosis, no case and no channel; nothing joins
 // with no case open (MX-24, decision 17).
@@ -416,7 +424,7 @@ func TestASecondSignConfirmsAnAnomaly(t *testing.T) {
 		m := newM3(t, t0.Add(time.Hour), map[string]time.Time{"leak-after-rollout": t0}, nil)
 		m.tests.set(stats.FindingLevelShift, func(in stats.Input) *stats.Finding {
 			if in.Object.Name == "query-engine" && (in.Check == "workload.memory-floor" || in.Check == "workload.cpu") {
-				f := shift
+				f := harmedShift
 				return &f
 			}
 			return nil
@@ -447,7 +455,7 @@ func TestASecondSignConfirmsAnAnomaly(t *testing.T) {
 	})
 	t.Run("it lasted", func(t *testing.T) {
 		m := newM3(t, t0.Add(time.Hour), map[string]time.Time{"leak-after-rollout": t0}, nil)
-		m.tests.set(stats.FindingLevelShift, on("query-engine", "workload.memory-floor", shift))
+		m.tests.set(stats.FindingLevelShift, on("query-engine", "workload.memory-floor", harmedShift))
 		for i, want := range []bool{false, false, true} {
 			m.steadyAt(t0.Add(time.Hour + time.Duration(i)*5*time.Minute))
 			a := m.anomalies(AlertKindAnomaly)
@@ -915,11 +923,12 @@ func TestAConstantBreakIsToldToTheJudge(t *testing.T) {
 		if len(m.verdicts.noted) != 1 || len(m.anomalies(AlertKindAnomaly)) != 1 {
 			t.Fatal("a second look of the same break told the judge again, or raised another")
 		}
-		// The verdict comes credible: confirmed by it, and triaged.
+		// The verdict comes credible: confirmed by it; with nothing harmed it
+		// is of low risk, and not triaged (MX-60).
 		m.verdicts.state = verdicts.StateCredible
 		m.clock.set(t0.Add(5 * time.Minute))
 		m.w.Look(context.Background())
-		if a := m.anomalies(AlertKindAnomaly)[0]; !a.Confirmed || a.ConfirmedBy != ConfirmedVerdict || len(m.triaged()) != 1 || len(m.diagnoses()) != 0 {
+		if a := m.anomalies(AlertKindAnomaly)[0]; !a.Confirmed || a.ConfirmedBy != ConfirmedVerdict || a.Risk.Level != RiskLow || len(m.triaged()) != 0 || len(m.diagnoses()) != 0 {
 			t.Fatalf("after a credible verdict: %+v", a)
 		}
 	})
@@ -933,13 +942,14 @@ func TestAConstantBreakIsToldToTheJudge(t *testing.T) {
 		}
 		// Part E's judge hears a credible answer and calls the hook
 		// (verdicts.Options.Confirm): the break of that metric is confirmed
-		// by it and triaged; another metric's verdict confirms nothing.
+		// by it, not triaged with nothing harmed (MX-60); another metric's
+		// verdict confirms nothing.
 		m.w.ConfirmVerdict(context.Background(), verdicts.Verdict{ID: "00000000-0000-4000-8000-00000000fe03", Metric: "another_total", State: verdicts.StateCredible})
 		if a := m.anomalies(AlertKindAnomaly)[0]; a.Confirmed {
 			t.Fatal("confirmed by another metric's verdict")
 		}
 		m.w.ConfirmVerdict(context.Background(), verdicts.Verdict{ID: "00000000-0000-4000-8000-00000000fe01", Metric: "minio_heal_objects_errors_total", State: verdicts.StateCredible})
-		if a := m.anomalies(AlertKindAnomaly)[0]; !a.Confirmed || a.ConfirmedBy != ConfirmedVerdict || len(m.triaged()) != 1 || len(m.diagnoses()) != 0 {
+		if a := m.anomalies(AlertKindAnomaly)[0]; !a.Confirmed || a.ConfirmedBy != ConfirmedVerdict || a.Risk.Level != RiskLow || len(m.triaged()) != 0 || len(m.diagnoses()) != 0 {
 			t.Fatalf("after the hook: %+v", a)
 		}
 	})
