@@ -381,7 +381,7 @@ func (b *building) findingChart(ctx context.Context, f stats.Finding, o firetest
 		q = f.Metric
 	}
 	line := metrics.Line{Key: "use", Name: "in use", Role: metrics.RoleUse, Main: true, By: "pod", Query: q}
-	if f.Kind == stats.FindingRisingFloor {
+	if f.Kind == stats.FindingRisingFloor || f.Kind == stats.FindingLeak {
 		cycle := floorWindow
 		if b.s.o.Profiles != nil {
 			if p, ok, err := b.s.o.Profiles.Profile(ctx, b.req.Cluster, f.Check, f.Metric, o); err == nil && ok && p.Cycle > 0 {

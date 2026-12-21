@@ -87,7 +87,12 @@ func RateRisk(f stats.Finding, p *stats.Profile, h Harm, th stats.Thresholds, no
 		th = stats.DefaultThresholds()
 	}
 	ranged := p != nil && !p.Counter && p.Kind != stats.ProfileTooLittleHistory && p.Kind != ""
-	inside := ranged && f.Value >= p.Low && f.Value <= p.High
+	// The range the tests judge on: a noisy profile's widened (MX-65).
+	var lo, hi float64
+	if ranged {
+		lo, hi, _ = stats.UsualRange(*p)
+	}
+	inside := ranged && f.Value >= lo && f.Value <= hi
 	limit := f.Limit
 	if limit == nil && p != nil {
 		limit = p.Limit
@@ -186,7 +191,7 @@ func lowWhy(f stats.Finding, p *stats.Profile, ranged, inside bool, th stats.Thr
 	switch {
 	case inside:
 		return "Inside its usual range."
-	case ranged && f.Value > p.High:
+	case ranged && f.Value > p.Median:
 		return "Above its usual range."
 	case ranged:
 		return "Below its usual range."

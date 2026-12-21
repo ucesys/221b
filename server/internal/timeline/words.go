@@ -49,6 +49,9 @@ func onsetText(f stats.Finding, o firetest.Object) string {
 	switch f.Kind {
 	case stats.FindingRisingFloor:
 		text = fmt.Sprintf("%s floor of %s starts rising", what, of)
+	case stats.FindingLeak:
+		// A leak's peers are its climbing pods, said below (MX-63).
+		text = fmt.Sprintf("%s of %s starts climbing like a leak", what, of)
 	case stats.FindingTrendToLimit:
 		text = fmt.Sprintf("%s of %s starts toward its limit", what, of)
 	case stats.FindingLevelShift:
