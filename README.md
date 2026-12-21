@@ -36,6 +36,10 @@ Two assistants are built in. **Sherlock** is an AI site reliability engineer: it
 
 Beyond the two assistants, agents of their own purpose work on a schedule or when something happens (AIOps): a nightly audit, the diagnosis of a new alert, the analysis of each case, a wiki of what the organization knows (Mycroft), and changes they propose for a person to approve. **Observability** (0.15) is a fourth area, across clusters and working with no AI provider: every cluster's alerts, kept in a history so that *As of* shows a past moment, and the activity log. The pod, workload, node and volume drawers have a Metrics tab of charts, read from each cluster's own Prometheus through the API server and narrowed to what each person may see; 221B stores no metrics. Where a cluster has no Prometheus, *Install monitoring* installs a preset of the community chart as a release of its own, on one approval.
 
+[![Five sources (monitoring metrics, Kubernetes alerts, the nightly audit, a person's report and the daily digest) are filtered, judged by Lestrade's arithmetic and then an agent, and become a case; the case is triaged and analysed, a person approves a fix that Watson applies, or it is closed without one; what 221B knows is read at each step and grows from each closed case](docs/images/case-pipeline.png)](docs/images/case-pipeline.svg)
+
+*From signal to closed case: what happens in order (solid arrows) and what each step reads (dashed).*
+
 Since 0.13 the console keeps its records in PostgreSQL: the chart's bundled database by default, one member or three with automatic failover, from an image built from [Wolfi](https://github.com/wolfi-dev) packages, or a PostgreSQL you run ([docs/database.md](docs/database.md)).
 
 ## Install and set up
