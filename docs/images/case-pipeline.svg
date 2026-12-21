@@ -62,7 +62,7 @@
 <text x="1543.5" y="29.5" font-size="16" font-weight="600" fill="#FFFFFF" text-anchor="middle"><tspan x="1543.5" dy="0">Solution</tspan></text>
 <rect x="1673" y="0" width="262" height="48" rx="6" fill="#24424F"/>
 <text x="1804" y="29.5" font-size="16" font-weight="600" fill="#FFFFFF" text-anchor="middle"><tspan x="1804" dy="0">Resolution</tspan></text>
-<text x="8" y="349" font-size="15" font-weight="400" fill="#1F2328" text-anchor="start"><tspan x="8" dy="0">K8S Alert</tspan></text>
+<text x="8" y="349" font-size="15" font-weight="400" fill="#1F2328" text-anchor="start"><tspan x="8" dy="0">Kubernetes alert</tspan></text>
 <text x="8" y="206" font-size="15" font-weight="400" fill="#1F2328" text-anchor="start"><tspan x="8" dy="0">Monitoring Metrics</tspan></text>
 <text x="8" y="444" font-size="15" font-weight="400" fill="#1F2328" text-anchor="start"><tspan x="8" dy="0">Nightly audit</tspan></text>
 <text x="8" y="619" font-size="15" font-weight="400" fill="#1F2328" text-anchor="start"><tspan x="8" dy="0">Daily digest</tspan></text>
@@ -99,7 +99,7 @@
 <text x="775" y="628.625" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="775" dy="0">(Summarizer)</tspan></text>
 <rect x="940" y="119" width="180" height="72" rx="8" fill="#FFFFFF" stroke="#3D444D" stroke-width="1.5"/>
 <text x="1030" y="149.125" font-size="15" font-weight="600" fill="#1F2328" text-anchor="middle"><tspan x="1030" dy="0">Anomalies list</tspan></text>
-<text x="1030" y="168.625" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="1030" dy="0">(watch or dismiss)</tspan></text>
+<text x="1030" y="168.625" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="1030" dy="0">(for a person to decide)</tspan></text>
 <rect x="940" y="285" width="180" height="200" rx="8" fill="#FFFFFF" stroke="#3D444D" stroke-width="1.5"/>
 <text x="1030" y="379.125" font-size="15" font-weight="600" fill="#1F2328" text-anchor="middle"><tspan x="1030" dy="0">New Case</tspan></text>
 <text x="1030" y="398.625" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="1030" dy="0">(or joins an open one)</tspan></text>
