@@ -33,6 +33,8 @@ const detection = (): OptionSet => ({
     option('observability.detect_min_vcpu', 'number', 0.1, 0, 16, 'vCPU'),
     option('observability.detect_min_mib', 'int', 64, 0, 65536, 'MiB'),
     option('observability.detect_min_threads', 'int', 20, 0, 10000, 'threads'),
+    option('observability.detect_min_sockets', 'int', 50, 0, 100000, 'sockets'),
+    option('observability.detect_min_files', 'int', 100, 0, 100000, 'open files'),
     option('observability.detect_min_volume_percent', 'number', 5, 0, 50, 'percent of its capacity'),
     option('observability.detect_hold_off_hours', 'int', 6, 0, 72, 'hours'),
     option('observability.detect_profile_days', 'int', 7, 1, 30, 'days'),
@@ -76,6 +78,8 @@ describe('Administration › Observability › Detection', () => {
     expect(input('observability.detect_min_vcpu').step).toBe('any')
     expect(input('observability.detect_climb_hours').step).toBe('1')
     expect(field('observability.detect_min_mib').textContent).toContain('MiB')
+    expect(field('observability.detect_min_files').textContent).toContain('open files')
+    expect(field('observability.detect_min_sockets').textContent).toContain('50 as built in')
     expect(field('observability.detect_hold_off_hours').textContent).toContain('6 as built in')
     expect(screen.getByTestId('detection-all-options').getAttribute('href')).toBe('#/admin/settings/options')
     expect(screen.getByTestId('admin-detection').textContent).toContain('under Detection')
@@ -107,7 +111,7 @@ describe('Administration › Observability › Detection', () => {
     expect(puts).toHaveLength(1)
     expect(puts[0]!.url).toBe(`/api/v1/admin/options/${DETECTION_SET}`)
     expect(puts[0]!.body!.values).toEqual({ 'observability.detect_hold_off_hours': 2, 'observability.detect_min_vcpu': 0.25 })
-    expect(Object.keys(puts[0]!.body!.versions)).toHaveLength(10)
+    expect(Object.keys(puts[0]!.body!.versions)).toHaveLength(12)
     expect(onToast).toHaveBeenCalledWith('The detection’s thresholds are saved: Lestrade goes by them from its next look.')
     expect(field('observability.detect_hold_off_hours').textContent).toContain('set by sam@example.com')
   })

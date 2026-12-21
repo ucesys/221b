@@ -8,10 +8,11 @@ import (
 )
 
 // A workload's memory and threads are judged by the leak test in place of
-// rising-floor and flat-top (MX-63), and a claim's space by its fill rate
-// toward its capacity alone (MX-65).
+// rising-floor and flat-top (MX-63), its sockets and open files by it too
+// (MX-80), and a claim's space by its fill rate toward its capacity alone
+// (MX-65).
 func TestTheCatalogueJudgesLeaksAndVolumesByTheirRulesMX63MX65(t *testing.T) {
-	for _, key := range []string{"workload.memory-floor", "workload.threads"} {
+	for _, key := range []string{"workload.memory-floor", "workload.threads", "workload.sockets", "workload.open-files"} {
 		it, _ := ItemOf(key)
 		if !it.Runs(stats.FindingLeak) || it.Runs(stats.FindingRisingFloor) || it.Runs(stats.FindingFlatTop) {
 			t.Errorf("%s runs %v", key, it.Tests)

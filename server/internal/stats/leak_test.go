@@ -238,3 +238,129 @@ func TestTheLeakTestReadsItsThresholdsMX63(t *testing.T) {
 		t.Fatalf("with ClimbFor 12 hours: %+v", r)
 	}
 }
+
+// --- Sockets and open files (MX-80; the owner, December 21, 2026) ---
+
+// socketsIn and filesIn are the leak test's input on a workload's sockets
+// and its open files.
+func socketsIn(pods ...metrics.Series) Input {
+	in := leakIn(pods...)
+	in.Metric, in.Unit, in.Check = "container_sockets", metrics.UnitCount, "workload.sockets"
+	return in
+}
+
+func filesIn(pods ...metrics.Series) Input {
+	in := leakIn(pods...)
+	in.Metric, in.Unit, in.Check = "container_file_descriptors", metrics.UnitCount, "workload.open-files"
+	return in
+}
+
+// 400 sockets on each of three pods, and on one of them 10 more an hour
+// for ten hours: a leak on 1 of 3, in sockets.
+func TestASocketLeakOnOneOfThreePodsIsRaisedMX80(t *testing.T) {
+	in := socketsIn(pod("api-0", steady(400)), pod("api-1", steady(400)), pod("api-2", climbing(400, 10, lnow.Add(-10*time.Hour), 0, 10)))
+	r := LeakTest(in)
+	if r.State != Fired {
+		t.Fatalf("not raised: %s", r.Reason)
+	}
+	f := r.Finding
+	if f.Kind != FindingLeak || f.Leak.Stage != LeakClimbing || f.Leak.Pods != 1 || f.Leak.PodsOf != 3 || !strings.Contains(f.Peers.Words, "api-2") {
+		t.Fatalf("the finding: %+v %+v", f.Leak, f.Peers)
+	}
+	if !strings.Contains(f.Detail, "pod api-2 (1 of 3 pods climbs)") || !strings.Contains(f.Detail, " sockets to ") || !strings.Contains(f.Detail, "about 10 sockets an hour") {
+		t.Errorf("its detail: %s", f.Detail)
+	}
+	// The same on open files, at 20 more an hour: 200, above the least
+	// move of open files.
+	in = filesIn(pod("api-0", steady(400)), pod("api-1", steady(400)), pod("api-2", climbing(400, 20, lnow.Add(-10*time.Hour), 0, 10)))
+	if r := LeakTest(in); r.State != Fired || r.Finding.Leak.Pods != 1 || !strings.Contains(r.Finding.Detail, "about 20 open files an hour") {
+		t.Fatalf("on open files: %+v", r)
+	}
+}
+
+func TestTheSameClimbOfSocketsOnAllThreePodsIsNoLeakMX80(t *testing.T) {
+	up := climbing(400, 20, lnow.Add(-10*time.Hour), 0, 10)
+	for _, in := range []Input{socketsIn(pod("api-0", up), pod("api-1", up), pod("api-2", up)), filesIn(pod("api-0", up), pod("api-1", up), pod("api-2", up))} {
+		if r := LeakTest(in); r.State != Fine || r.Reason != "all 3 replicas climb: its load or a change" {
+			t.Fatalf("%s, all three climbing: %+v", in.Check, r)
+		}
+	}
+}
+
+func TestSocketsThatClimbWithTheirVCPUAreNoLeakMX80(t *testing.T) {
+	start := lnow.Add(-10 * time.Hour)
+	in := socketsIn(pod("api-0", climbing(400, 10, start, 0, 10)))
+	in.CompanionName = "vCPU"
+	in.Companion = pod("api-0", climbing(0.2, 0.04, start, 0, 0.01)).Points
+	if r := LeakTest(in); r.State != Fine || !strings.Contains(r.Reason, "its vCPU rose") {
+		t.Fatalf("climbing with its vCPU: %+v", r)
+	}
+	in.Companion = pod("api-0", steady(0.2)).Points
+	if r := LeakTest(in); r.State != Fired || r.Finding.Leak.FollowsVCPU {
+		t.Fatalf("with its vCPU steady: %+v", r)
+	}
+}
+
+// From 200 open files at 80 more an hour, from 12 hours ago, to 1,000,
+// under the limit of 1,024, where they stay from 2 hours ago.
+func TestOpenFilesThatReachTheirLimitAndStayAreAtCeilingMX80(t *testing.T) {
+	in := filesIn(pod("api-0", climbing(200, 80, lnow.Add(-12*time.Hour), 1000, 10)))
+	in.Limit = &Limit{Value: 1024, Text: "the limit of open files (ulimit -n)"}
+	r := LeakTest(in)
+	if r.State != Fired || r.Finding.Leak.Stage != LeakAtCeiling || !near(r.Finding.Leak.Ceiling, 1000, 10) {
+		t.Fatalf("at its limit: %+v", r)
+	}
+	if !strings.Contains(r.Finding.Detail, "at the limit of open files (ulimit -n)") || !strings.Contains(r.Finding.Detail, "to 1000 open files") {
+		t.Errorf("its detail: %s", r.Finding.Detail)
+	}
+}
+
+// Sockets have no limit: 800 of them, flat for the day, are no leak.
+func TestASocketPlateauWithNoClimbIsNotRaisedMX80(t *testing.T) {
+	r := LeakTest(socketsIn(pod("api-0", steady(800))))
+	if r.State != Fine || !strings.Contains(r.Reason, "flat at 800 sockets, with no climb of 6 hours before it") {
+		t.Fatalf("flat: %+v", r)
+	}
+}
+
+func TestALeakOfSocketsOrOpenFilesUnderTheLeastMoveIsNotRaisedMX80(t *testing.T) {
+	// 3 more sockets an hour for ten hours: 30, under the 50 a move must be.
+	in := socketsIn(pod("api-0", climbing(100, 3, lnow.Add(-10*time.Hour), 0, 2)))
+	if r := LeakTest(in); r.State != Fine || !strings.Contains(r.Reason, "under the 50 sockets a move must be") {
+		t.Fatalf("30 sockets: %+v", r)
+	}
+	// 8 more open files an hour: 80, under the 100 a move must be.
+	in = filesIn(pod("api-0", climbing(100, 8, lnow.Add(-10*time.Hour), 0, 2)))
+	if r := LeakTest(in); r.State != Fine || !strings.Contains(r.Reason, "under the 100 open files a move must be") {
+		t.Fatalf("80 open files: %+v", r)
+	}
+	// With MinFiles 50 it is a leak.
+	in.Thresholds = DefaultThresholds()
+	in.Thresholds.MinFiles = 50
+	if r := LeakTest(in); r.State != Fired {
+		t.Fatalf("80 open files with MinFiles 50: %s", r.Reason)
+	}
+	in = socketsIn(pod("api-0", climbing(100, 6, lnow.Add(-10*time.Hour), 0, 2)))
+	if r := LeakTest(in); r.State != Fired {
+		t.Fatalf("60 sockets: %s", r.Reason)
+	}
+}
+
+// The words of sockets and open files, one and many.
+func TestTheWordsOfSocketsAndOpenFilesMX80(t *testing.T) {
+	for _, c := range []struct {
+		metric, one, many, name string
+	}{
+		{"container_sockets", "1 socket", "40 sockets", "sockets"},
+		{"container_file_descriptors", "1 open file", "40 open files", "open files"},
+		{"process_open_fds", "1 open file", "40 open files", "open files"},
+	} {
+		u := unitFor(metrics.UnitCount, c.metric)
+		if value(1, u) != c.one || value(40, u) != c.many || UnitName(metrics.UnitCount, c.metric) != c.name {
+			t.Errorf("%s: %q, %q, %q", c.metric, value(1, u), value(40, u), UnitName(metrics.UnitCount, c.metric))
+		}
+	}
+	if got := perHour(2.5, unitFor(metrics.UnitCount, "container_sockets")); got != "2.5 sockets an hour" {
+		t.Errorf("a slope in sockets: %q", got)
+	}
+}

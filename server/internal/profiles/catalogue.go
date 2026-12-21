@@ -19,11 +19,12 @@ import (
 // still passes the console's own Scoper before it is sent.
 //
 // A workload's memory and threads are judged by the leak test in place of
-// rising-floor and flat-top (MX-63): a leak is on some of its pods, climbs
-// without stopping, and stays at its ceiling; a floor that rises on every
-// pod, or with their vCPU, is their load. A claim's space is judged only
-// by its fill rate toward its capacity (MX-65): a volume flat at a quarter
-// of its capacity is nothing to act on, however far above its usual range.
+// rising-floor and flat-top (MX-63), and its sockets and open files by it
+// too (MX-80): a leak is on some of its pods, climbs without stopping, and
+// stays at its ceiling; a floor that rises on every pod, or with their
+// vCPU, is their load. A claim's space is judged only by its fill rate
+// toward its capacity (MX-65): a volume flat at a quarter of its capacity
+// is nothing to act on, however far above its usual range.
 
 // The placeholder a workload's or a claim's query is filled with, one
 // namespace at a time: the namespace as PromQL quotes it.
@@ -102,6 +103,34 @@ var catalogue = []Item{
 		Query:  `sum by (namespace, pod) (kube_pod_container_status_restarts_total{namespace=$namespace})`,
 		Tests:  []string{stats.FindingRateAboveHistory},
 		Checks: []string{"why the containers last ended (OOMKilled, Error)", "the release rolled out before the restarts", "the node the restarted pods run on"}},
+	// A workload's sockets and open files are judged as its threads are
+	// (MX-80), last of its items: where a cluster's cap of profiles bites,
+	// they are left out before its vCPU and restarts. cAdvisor publishes
+	// container_sockets for every container, as it does container_threads;
+	// a socket has no limit of its own, so its ceiling is only a level it
+	// climbed to and stays at.
+	{Key: "workload.sockets", Title: "Sockets", ObjectKind: ObjectWorkload, Metric: "container_sockets", By: ByPod, Unit: "count",
+		Query:  `sum by (namespace, pod) (container_sockets{namespace=$namespace,` + ownContainers + `})`,
+		Tests:  []string{stats.FindingLeak},
+		Checks: []string{"connections opened and never closed, or a pool that grows and is never given back", "the release rolled out before it began", "whether only some of its pods climb"}},
+	// Open files are cAdvisor's container_file_descriptors where the store
+	// has them (an installation may drop them at the scrape, or run cAdvisor
+	// without its process metrics), else process_open_fds, which an
+	// application that publishes its own process metrics has: the one
+	// application's series the catalogue reads, and only where cAdvisor's
+	// is missing. A pod with neither is not watched for them. Their limit is
+	// the soft limit of open files (ulimit -n) as cAdvisor reads it, else
+	// process_max_fds: a limit is of one process, so a pod's is the highest
+	// of its containers', not their sum. Zeros are left out: a running
+	// process always has some files open, so 0 is one not measured.
+	{Key: "workload.open-files", Title: "Open files", ObjectKind: ObjectWorkload, Metric: "container_file_descriptors", By: ByPod, Unit: "count",
+		Query: `(sum by (namespace, pod) (container_file_descriptors{namespace=$namespace,` + ownContainers + `}) > 0)` +
+			` or sum by (namespace, pod) (process_open_fds{namespace=$namespace})`,
+		LimitQuery: `(max by (namespace, pod) (container_ulimits_soft{namespace=$namespace,ulimit="max_open_files",` + ownContainers + `}) > 0)` +
+			` or max by (namespace, pod) (process_max_fds{namespace=$namespace} > 0)`,
+		LimitText: "the limit of open files (ulimit -n)",
+		Tests:     []string{stats.FindingLeak, stats.FindingTrendToLimit},
+		Checks:    []string{"files or connections opened and never closed", "the container's limit of open files against what it holds", "whether only some of its pods climb"}},
 }
 
 // Catalogue is the curated catalogue, in the order the pass profiles it:

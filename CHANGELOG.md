@@ -98,6 +98,7 @@ What changed in each release of 221B, for people who use it and people who insta
 - **The Timeline says what was already wrong** (MX-47): how many alerts were active when the window starts, from the history of alerts and from the cluster's Prometheus, with a link to Alerts as of that moment; a source that could not be read is named.
 - **Alerts says where each alert comes from** (MX-47): a column *Source*, *Kubernetes* or *Prometheus*, with a filter for each. The Timeline uses the same two words.
 - **Profiles of very large namespaces** (MX-48, the owner, December 17, 2026): a namespace or a workload of any number of pods gets its profiles, the same as if it were read whole, within the same limits on the metrics store. Before, a metric on more than about 250 pods over 14 days had none.
+- **A workload's sockets and open files are watched for leaks** (MX-80, the owner, December 21, 2026): two checks, *Sockets* (`workload.sockets`) and *Open files* (`workload.open-files`), judged by the leak test as memory and threads are, on some of the pods, climbing without stopping, not followed by their vCPU, with the same stages. Open files are cAdvisor's, else the application's `process_open_fds`, against the soft limit of open files; sockets have no limit, so their ceiling is a level they stay at. Two new options on Administration › Observability › Detection, *Least move of sockets* (50) and *Least move of open files* (100). A workload with no such series is not watched for them and nothing is said.
 
 ### Changed
 

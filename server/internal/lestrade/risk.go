@@ -213,7 +213,8 @@ func unharmedWords(h Harm, limited bool) string {
 }
 
 // metricWords name a finding's metric as a person says it: vCPU, memory,
-// the threads of the process; "it" for another.
+// the threads of the process, its sockets, its open files; "it" for
+// another.
 func metricWords(f stats.Finding) string {
 	s := strings.ToLower(f.Check + " " + f.Metric)
 	switch {
@@ -223,6 +224,10 @@ func metricWords(f stats.Finding) string {
 		return "memory"
 	case strings.Contains(s, "workload.threads"), strings.Contains(s, "container_threads"):
 		return "the threads of the process"
+	case strings.Contains(s, "workload.sockets"), strings.Contains(s, "container_sockets"):
+		return "its sockets"
+	case strings.Contains(s, "workload.open-files"), strings.Contains(s, "container_file_descriptors"):
+		return "its open files"
 	}
 	return "it"
 }

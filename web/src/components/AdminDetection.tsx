@@ -15,7 +15,7 @@ export const DETECTION_SET = 'observability.detection'
 /** The thresholds, in the groups the page shows them in, each with what it is for in a line. */
 export const DETECTION_GROUPS: { title: string; hint: string; fields: { id: string; label: string; hint: string }[] }[] = [
   {
-    title: 'Leaks of memory and threads',
+    title: 'Leaks',
     hint: 'A leak is on some of a workload’s pods: their floor climbs without stopping, their vCPU does not follow, and it reaches a ceiling and stays there.',
     fields: [
       { id: 'observability.detect_climb_hours', label: 'Climbs for', hint: 'How long a floor rises before it is a leak.' },
@@ -35,6 +35,8 @@ export const DETECTION_GROUPS: { title: string; hint: string; fields: { id: stri
       { id: 'observability.detect_min_vcpu', label: 'vCPU', hint: 'A few millicores more is no anomaly.' },
       { id: 'observability.detect_min_mib', label: 'Memory', hint: '' },
       { id: 'observability.detect_min_threads', label: 'Threads', hint: '' },
+      { id: 'observability.detect_min_sockets', label: 'Sockets', hint: '' },
+      { id: 'observability.detect_min_files', label: 'Open files', hint: 'Sockets among them.' },
       { id: 'observability.detect_min_volume_percent', label: 'A volume’s space', hint: 'Of the volume’s capacity.' },
     ],
   },

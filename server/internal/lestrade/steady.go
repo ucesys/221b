@@ -116,7 +116,8 @@ type subject struct {
 	appliesKind string
 	// companionQuery is the workload's other metric over every object at
 	// once, by the same labels, and companionName names it: vCPU for
-	// memory and threads, memory for vCPU (MX-61, MX-63); "" for none.
+	// memory, threads, sockets and open files, memory for vCPU (MX-61,
+	// MX-63, MX-80); "" for none.
 	companionQuery, companionName string
 	// restartsQuery are its pods' restarts, a counter by pod, for the leak
 	// test's sawtooth (MX-63); "" for none.
@@ -172,8 +173,8 @@ type laneLook struct {
 	// (MX-60 to MX-65); the zero value is stats.DefaultThresholds.
 	th stats.Thresholds
 	// pooledRead are the series read for what else a workload did, by
-	// query and window, each object's pooled: memory's and threads' vCPU
-	// is read once a look.
+	// query and window, each object's pooled: the vCPU of memory, threads,
+	// sockets and open files is read once a look.
 	pooledRead map[string]map[string][]metrics.Point
 }
 
@@ -1043,12 +1044,14 @@ func (w *Watch) findingsOn(ctx context.Context, c Cluster, watched []signatures.
 // (MX-61, MX-63) ---
 
 // companions are the catalogue items whose series is a workload's other
-// metric: vCPU for memory and threads, memory for vCPU. The owner's rule:
-// memory and vCPU that move together are most likely its load; a leak's
-// memory or threads climb while its vCPU does not.
+// metric: vCPU for memory, threads, sockets and open files, memory for
+// vCPU. The owner's rule: memory and vCPU that move together are most
+// likely its load; a leak climbs while its vCPU does not (MX-63, MX-80).
 var companions = map[string]string{
 	"workload.memory-floor": "workload.cpu",
 	"workload.threads":      "workload.cpu",
+	"workload.sockets":      "workload.cpu",
+	"workload.open-files":   "workload.cpu",
 	"workload.cpu":          "workload.memory-floor",
 }
 
@@ -1056,6 +1059,8 @@ var companions = map[string]string{
 var companionNames = map[string]string{
 	"workload.memory-floor": "vCPU",
 	"workload.threads":      "vCPU",
+	"workload.sockets":      "vCPU",
+	"workload.open-files":   "vCPU",
 	"workload.cpu":          "memory",
 }
 

@@ -28,6 +28,8 @@ const (
 	OptionMinVCPU          = "observability.detect_min_vcpu"
 	OptionMinMiB           = "observability.detect_min_mib"
 	OptionMinThreads       = "observability.detect_min_threads"
+	OptionMinSockets       = "observability.detect_min_sockets"
+	OptionMinFiles         = "observability.detect_min_files"
 	OptionMinVolumePercent = "observability.detect_min_volume_percent"
 	OptionHoldOffHours     = "observability.detect_hold_off_hours"
 	OptionProfileDays      = "observability.detect_profile_days"
@@ -53,6 +55,8 @@ var detectionDefaults = func() map[string]float64 {
 		OptionMinVCPU:          d.MinVCPU,
 		OptionMinMiB:           d.MinBytes / (1 << 20),
 		OptionMinThreads:       d.MinThreads,
+		OptionMinSockets:       d.MinSockets,
+		OptionMinFiles:         d.MinFiles,
 		OptionMinVolumePercent: d.MinVolumeShare * 100,
 		OptionHoldOffHours:     d.HoldOff.Hours(),
 		OptionProfileDays:      float64(d.ProfileDays),
@@ -73,7 +77,7 @@ var DetectionOptionGroup = &options.Group{ID: "metric-detection", Name: "Detecti
 	ID: DetectionOptionSet, Name: "What Lestrade raises", Page: DetectionOptionPage, Link: DetectionOptionLink,
 	Options: []options.Option{
 		detectionOption(OptionClimbHours, "Leak: climbs for", options.Int, 1, 72, "hours",
-			"How long the floor of a workload's memory or threads of the process must have risen, with no deeper dip than the next option allows, to be a leak climbing."),
+			"How long the floor of a workload's memory, threads of the process, sockets or open files must have risen, with no deeper dip than the next option allows, to be a leak climbing."),
 		detectionOption(OptionDipPercent, "Leak: deepest dip", options.Number, 0, 50, "percent",
 			"The deepest dip, as a share of the floor, that a climbing floor may show and still be a leak."),
 		detectionOption(OptionLeakMediumHours, "Leak: medium after", options.Int, 1, 168, "hours",
@@ -86,6 +90,10 @@ var DetectionOptionGroup = &options.Group{ID: "metric-detection", Name: "Detecti
 			"A move of memory smaller than this is not raised, however large in percent."),
 		detectionOption(OptionMinThreads, "Least move of threads of the process", options.Int, 0, 10000, "threads",
 			"A move of the threads of the process smaller than this is not raised, however large in percent."),
+		detectionOption(OptionMinSockets, "Least move of sockets", options.Int, 0, 100000, "sockets",
+			"A move of a workload's sockets smaller than this is not raised, however large in percent."),
+		detectionOption(OptionMinFiles, "Least move of open files", options.Int, 0, 100000, "open files",
+			"A move of a workload's open files, sockets among them, smaller than this is not raised, however large in percent."),
 		detectionOption(OptionMinVolumePercent, "Least move of a volume", options.Number, 0, 50, "percent of its capacity",
 			"A move of a volume's space smaller than this share of its capacity is not raised."),
 		detectionOption(OptionHoldOffHours, "Hold-off after an end", options.Int, 0, 72, "hours",
@@ -123,6 +131,8 @@ func (read DetectionOptionReader) Thresholds(ctx context.Context) (stats.Thresho
 		MinVCPU:         v[OptionMinVCPU],
 		MinBytes:        v[OptionMinMiB] * (1 << 20),
 		MinThreads:      v[OptionMinThreads],
+		MinSockets:      v[OptionMinSockets],
+		MinFiles:        v[OptionMinFiles],
 		MinVolumeShare:  v[OptionMinVolumePercent] / 100,
 		HoldOff:         hours(OptionHoldOffHours),
 		ProfileDays:     int(v[OptionProfileDays]),

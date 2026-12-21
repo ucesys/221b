@@ -25,7 +25,8 @@ func TestTheDetectionsThresholdsAreTheOptions(t *testing.T) {
 	}
 	values := map[string]string{
 		lestrade.OptionClimbHours: "8", lestrade.OptionDipPercent: "2.5", lestrade.OptionLeakMediumHours: "24", lestrade.OptionTogetherPercent: "15",
-		lestrade.OptionMinVCPU: "0.25", lestrade.OptionMinMiB: "128", lestrade.OptionMinThreads: "50", lestrade.OptionMinVolumePercent: "10",
+		lestrade.OptionMinVCPU: "0.25", lestrade.OptionMinMiB: "128", lestrade.OptionMinThreads: "50", lestrade.OptionMinSockets: "80",
+		lestrade.OptionMinFiles: "200", lestrade.OptionMinVolumePercent: "10",
 		lestrade.OptionHoldOffHours: "0", lestrade.OptionProfileDays: "14",
 	}
 	save := func(values map[string]string, version int) error {
@@ -42,7 +43,8 @@ func TestTheDetectionsThresholdsAreTheOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	for id, v := range map[string]string{lestrade.OptionClimbHours: "0", lestrade.OptionDipPercent: "51", lestrade.OptionMinVCPU: "-1",
-		lestrade.OptionHoldOffHours: "73", lestrade.OptionProfileDays: "0", lestrade.OptionMinMiB: "1.5"} {
+		lestrade.OptionHoldOffHours: "73", lestrade.OptionProfileDays: "0", lestrade.OptionMinMiB: "1.5", lestrade.OptionMinSockets: "-1",
+		lestrade.OptionMinFiles: "100001"} {
 		if err := save(map[string]string{id: v}, 1); err == nil {
 			t.Errorf("%s = %s was taken", id, v)
 		}
@@ -52,7 +54,7 @@ func TestTheDetectionsThresholdsAreTheOptions(t *testing.T) {
 		t.Errorf("a save was read within the half minute: %+v", th)
 	}
 	want := stats.Thresholds{ClimbFor: 8 * time.Hour, DipShare: 0.025, LeakMediumAfter: 24 * time.Hour, TogetherShare: 0.15, MinVCPU: 0.25,
-		MinBytes: 128 << 20, MinThreads: 50, MinVolumeShare: 0.10, HoldOff: 0, ProfileDays: 14}
+		MinBytes: 128 << 20, MinThreads: 50, MinSockets: 80, MinFiles: 200, MinVolumeShare: 0.10, HoldOff: 0, ProfileDays: 14}
 	if th, err := w.detectionThresholds()(ctx); err != nil || th != want {
 		t.Errorf("as saved: %+v %v", th, err)
 	}
