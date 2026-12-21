@@ -106,6 +106,10 @@ What changed in each release of 221B, for people who use it and people who insta
 
 ### Changed
 
+- **A run's and Lestrade's times in the zone picked** (MX-83, the owner, December 21, 2026): a missed or skipped run's note, an alert's run label and Lestrade's words say their times in UTC with the zone, and the console shows them in the zone picked right of *Live*, as every other time. A channel's message says them in UTC.
+- **Wiggins only suggests dismissing a high anomaly** (MX-84, the owner, December 21, 2026): in Live, Wiggins' dismiss on an anomaly rated high is its suggestion, *Suggests dismissing*, and the anomaly stays in Needs attention for a person to decide. Low and medium ones it dismisses as before.
+- **The Timeline's metric lines say Onset or Moved** (MX-85, the owner, December 21, 2026): *Onset* where an anomaly's or trend's series began to move, *Moved* for a series that moved most on an object's own Timeline, in place of *Metric*.
+- **The README's diagram in the console's words** (MX-86, the owner, December 21, 2026): *Kubernetes alert*, and *Anomalies list (for a person to decide)*.
 - **A level shift is raised only outside its usual range** (the owner, December 16, 2026; MX-12): Lestrade raises a shifted level only when its last 15 minutes lie outside its profile's usual range, the 1st to 99th percentile, besides the least move it needs; with too little history, or no profile, it raises none, where it compared a series with the window before its change point. A pod's first 15 minutes are left out of a level, of a departure from the same hour and of not coming back, and *not coming back* too is raised only where the level it stays at is outside the usual range. So a replaced pod that starts lower, or settles a little higher or lower within the range, is no anomaly.
 - **The cap of what Lestrade watches on a cluster is 2,000 profiles** (MX-36): the catalogue's first, then the signatures' metrics, then the watched namespaces' constant series, where Early warnings said 5,000 series.
 - **Saving Settings › Watson's channels keeps each channel's row** (MX-36): a channel is updated in place and only a removed one deleted, where every save wrote them all anew, which would have taken every signature's link to its channels. The section is *Notification channels*, and *On* reads *Proposed changes*.
@@ -142,6 +146,8 @@ What changed in each release of 221B, for people who use it and people who insta
 
 ### Fixed
 
+- **An address newly typed is kept** (MX-81, the owner, December 21, 2026): Observability and Administration no longer take the person back to the page they were leaving when an address of before is put right while another is on its way, as AIOps since the seventh list's join.
+- **The reason of an anomaly's Dismiss is three rows high** (MX-82, the owner, December 21, 2026: "Input box on Dismiss dialog is too small"): it was cut to one line by a one-line input's box.
 - **The Why of a signature's move is three rows high** (MX-78, the owner, December 21, 2026: "the Why entry field is too small"): its text area was styled as a one-line input, 32 pixels high; All options' list editor too. A test fails on any text area styled so.
 - **Threads of the process** (MX-62): the least move of the leak test on threads, in Administration › Observability › Detection, said *Threads*, which the web's vCPU words test refused.
 - **An anomaly's sentence follows what its last look found** (MX-71): it was written when the anomaly was raised and never again, so a leak raised at its ceiling still said so when a later look found it climbing again.

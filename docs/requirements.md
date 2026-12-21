@@ -1651,6 +1651,13 @@ It is built in four steps, each useful without the next:
   - [x] MX-78 the *Why* of a signature's move a text area of three rows, not a one-line input; no text area of the web app styled as one
   - [x] MX-79 the owner's board *221B: from signal to closed case* in the README's Overview, drawn from its elements by `docs/images/case-pipeline.py`
   - [x] MX-80 the leak test on a workload's sockets and open files, as on its memory and threads: two checks, `workload.sockets` and `workload.open-files`, with the same stages, some of the pods and vCPU not following; open files against their limit, sockets with none; the least move of each an option
+- **The eighth list** (the owner, December 21, 2026), after M3 ([observability.md](observability.md#requirements)):
+  - [x] MX-81 Observability and Administration keep an address newly typed while they put an address of before right: they rewrite only the address their route was read from, as AIOps does since the seventh list's join
+  - [x] MX-82 the reason of an anomaly's Dismiss a text area of three rows; no text area of the web app inside a one-line input's box
+  - [x] MX-83 a missed or skipped run's note, an alert's run label and Lestrade's words (run labels, an early warning's sentence, *marked by … at*, *the rollout at*) say their times in UTC with the zone, and the console shows them in the zone picked (MX-77)
+  - [x] MX-84 Wiggins does not dismiss an anomaly rated high: in Live its dismiss is kept as its suggestion, *Suggests dismissing*, and the anomaly stays in Needs attention for a person to decide; low and medium ones it dismisses as before
+  - [x] MX-85 a Timeline metric line says what it is: *Onset* where its anomaly's or trend's series began to move, *Moved* for a series of an object's that moved most in the window
+  - [x] MX-86 the README's diagram in the console's words: *Kubernetes alert*, and *Anomalies list (for a person to decide)*
 - [ ] **M4. Learn**: signatures suggested from closed cases, similar cases, the Capacity review
 
 This phase changes one line of the Scope above, changed with M1: the console keeps a history of its alerts (and, from M3, a small snapshot of a case's evidence), and still no metrics or logs; it reads metrics from each cluster's own Prometheus.

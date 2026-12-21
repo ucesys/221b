@@ -695,6 +695,11 @@ The owner's list of twelve, built on `68cf859c` in three parts: an anomaly's ID,
 - **Found at the join, an old address opened after another:** AIOps shows an address of before (`#/cases/…`, `#/aiops/mycroft/…`) as its new one in place, and rewrote it with the route it had drawn last. A draw between a newly typed address and its hashchange took the person back to the page they were leaving (the Library's old-address test, one run in about five). It now rewrites only the address that route was read from. Observability and Administration rewrite their addresses the same way and are on the to-do list.
 - **What the upgrade shows:** step `0084` takes each anomaly's last rating as its highest, so the high ones that ended in the last 30 days and no person dismissed are in Needs attention, *Past*, until a person dismisses them.
 
+**After M3, the eighth list (December 21, 2026):** MX-81 to MX-86, the owner's answers to the seventh list's report ("new bug - fix it", "time zone - missed or skipped job runs and lestrade - fix", "add wiggins change", "Input box on Dismiss dialog is too small", the Timeline's *Metric* renamed, "fix the readme diagram"). Built by the lead alone from 165748e0.
+
+- **Decided while building:** Lestrade's and the runs' times are said in UTC on the server and turned into the zone picked by the web (MX-83), not by teaching the web the console's zone: a zone's short name (*CST*) is ambiguous, UTC is not. So a channel's message says UTC where it said the console's zone. A Wiggins triage of a high anomaly says *Suggests dismissing* in Pilot too, which is what Live would do with it (MX-84). *Onset* and *Moved* are told apart by the line's link to its anomaly, which only an onset has (MX-85); the server's kind stays `metric`, so Sherlock's tools and the Show filter are unchanged.
+- **Left as it is:** a high anomaly marked *Expected for this workload* lowers its risk, not its peak, so it stays in Needs attention until a person dismisses it too (asked of the owner).
+
 ### Points the owner may want to look at
 
 - **Which Service is proposed first.** The design proposes the operator's headless `prometheus-operated` first. It serves every Prometheus of its namespace, so the stack's own Service (`<release>-kube-prometheus-stack-prometheus`) may be the better default. Rancher's monitoring is the same case.
