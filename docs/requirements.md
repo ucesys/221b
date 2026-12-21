@@ -1638,8 +1638,6 @@ It is built in four steps, each useful without the next:
   - [x] MX-66 *Normal for this workload* in one click, in the drawer and on the row, as the dialog's first reason, with a toast that says what it did; changed by MX-68: the button removed (the owner, December 21, 2026)
   - [x] MX-67 Wiggins given the same rules: the signs of harm on the object, the leak's stage, what the other metric did, how many replicas show it and the past dismissals; its instructions judge by harm, a move with nothing harmed watch or dismiss, never case
 - **The seventh list** (the owner, December 21, 2026), after M3 ([observability.md](observability.md#requirements)):
-- **The seventh list (the owner, December 21, 2026)**, from the owner's use of the deployed build ([observability.md](observability.md#requirements)):
-- **The seventh list (the owner, December 21, 2026)**, after M3 ([observability.md](observability.md#requirements)):
   - [x] MX-68 *Expected for this workload* in place of *Normal for this workload*, wherever people and Wiggins read it, with no one-click button on the row or in the drawer: the Dismiss dialog's first reason, chosen to begin with, each reason saying what it does; a person's Expected sets the risk to low with who and when, the peak kept, until a sign of harm lists it again; the drawer says the conclusion beside the risk
   - [x] MX-69 the app concludes Expected for this workload by itself, with no AI, of an anomaly rated above low only by its finding: a release of its workload at its onset whose new level holds, a person's Expected on the same object and check in 30 days for a move no more than 25% further, a leak whose vCPU moved with it; a sign of harm always wins; Wiggins' packet says when and why
   - [x] MX-70 an anomaly rated high at any look stays in Needs attention after it ended, and after Wiggins dismissed it, until a person dismisses it; Dismiss and Restore on an anomaly that ended; each row, the drawer and the home page say *Active* or *Past*, the active ones first in Needs attention
@@ -1650,6 +1648,8 @@ It is built in four steps, each useful without the next:
   - [x] MX-75 a Severity column on the Timeline, high, medium or low on one scale from each source's own word, which pointing at it shows; blank for changes and Kubernetes' other lines
   - [x] MX-76 a Timeline chart's title names its metric and its object, with a line under it for the namespace and the workload; a line named for what it is, one line with no legend; *Show the numbers* under every chart; a metric line's words the title's
   - [x] MX-77 every date and time in the time zone picked right of *Live*: *Local* (the default), *UTC*, then every other zone, found by typing, kept in this browser; tables, drawers, charts, date fields and the server's sentences follow it at once; the Timeline's time says its day across midnight; Sherlock told the zone
+  - [x] MX-78 the *Why* of a signature's move a text area of three rows, not a one-line input; no text area of the web app styled as one
+  - [x] MX-79 the owner's board *221B: from signal to closed case* in the README's Overview, drawn from its elements by `docs/images/case-pipeline.py`
   - [x] MX-80 the leak test on a workload's sockets and open files, as on its memory and threads: two checks, `workload.sockets` and `workload.open-files`, with the same stages, some of the pods and vCPU not following; open files against their limit, sockets with none; the least move of each an option
 - [ ] **M4. Learn**: signatures suggested from closed cases, similar cases, the Capacity review
 

@@ -36,6 +36,7 @@ What changed in each release of 221B, for people who use it and people who insta
 
 ### Added
 
+- **The case pipeline in the README** (MX-79, the owner, December 21, 2026): the owner's board *221B: from signal to closed case*, drawn as `docs/images/case-pipeline.svg` from its elements by `docs/images/case-pipeline.py`, in the Overview.
 - **Wiggins triages anomalies** (after M3, the owner, December 16, 2026; MX-41), in the Anomaly triage job: one call with no tools, given the anomaly's finding and chart, the changes, events and alerts near it, other anomalies there, the matching known issues and exceptions, and what people did before on the same check, within about 6,000 tokens. It answers case, watch or dismiss, with why and how sure; an answer that does not check is asked once more, and a provider that does not answer leaves the triage waiting for the next look. In Pilot each verdict is only recorded; in Live, case opens a case at the priority it suggests, watch keeps the anomaly listed with its note, dismiss dismisses it. In a pilot the job may ask a second opinion of another provider's model, and its page shows, for the last 7 days, the verdicts by kind, how often people overruled them and how often the two opinions agreed.
 - **A person acts on an anomaly** (MX-42): its row opens it, with Wiggins' triage, and offers *Open a case* (no AI), *Diagnose* (one Alert diagnosis run, whatever the job's severity setting), *Dismiss* with a reason and *Restore*; a dismissed anomaly is listed behind *Show dismissed*. Each is audited (`anomaly.case`, `anomaly.diagnose`, `anomaly.dismiss`, `anomaly.restore`), and is what Wiggins learns from: given back with its next triages of the same check. API: `POST /api/v1/observability/anomalies/{alertHistoryId}/case|diagnose|dismiss|restore`.
 
@@ -141,6 +142,8 @@ What changed in each release of 221B, for people who use it and people who insta
 
 ### Fixed
 
+- **The Why of a signature's move is three rows high** (MX-78, the owner, December 21, 2026: "the Why entry field is too small"): its text area was styled as a one-line input, 32 pixels high; All options' list editor too. A test fails on any text area styled so.
+- **Threads of the process** (MX-62): the least move of the leak test on threads, in Administration › Observability › Detection, said *Threads*, which the web's vCPU words test refused.
 - **An anomaly's sentence follows what its last look found** (MX-71): it was written when the anomaly was raised and never again, so a leak raised at its ceiling still said so when a later look found it climbing again.
 - **The record of a label or an annotation set on a Secret hides its value** (MX-54): kubectl label and annotate on a Secret are recorded in the audit log, the console's log and notes with each value, and their selector's, as `***`, the key kept. Before, the record kept them whole for a SuperAdmin.
 - **Lestrade no longer finds anomalies in a series that stopped** (MX-55): a Deployment scaled to zero kept its old points in the lanes' windows, and an anomaly was raised on them, and a case opened, hours after its pods were gone; it then ended as back within its profile. A series with no point in the last 15 minutes is now judged on nothing, and what is open on it ends as *Ended: no data* (step `0082` adds the reason).
