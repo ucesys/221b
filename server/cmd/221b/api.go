@@ -37,6 +37,9 @@ func (w *wiring) wireAPI() error {
 		Active: w.activity.Active,
 		Logger: w.log.With("component", "imagecheck"),
 	})
+	// The detection's thresholds are in All options, and on their page,
+	// with the watch or without (MX-60 to MX-65).
+	w.addDetectionOptions()
 	handler := api.New(api.Options{
 		SSH:                     w.sshSvc,
 		KV:                      w.spendBackend,

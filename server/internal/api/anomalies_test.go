@@ -294,6 +294,20 @@ func (o *obsStore) EndAnomaly(_ context.Context, id string, at time.Time, reason
 	return false, nil
 }
 
+// EventAnomalies are a cluster event's anomalies, as lestrade's stores
+// give them (MX-64).
+func (o *obsStore) EventAnomalies(_ context.Context, event string) ([]lestrade.Anomaly, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	var out []lestrade.Anomaly
+	for _, a := range o.list {
+		if event != "" && a.Event == event {
+			out = append(out, a)
+		}
+	}
+	return out, nil
+}
+
 func (o *obsStore) Between(context.Context, string, []firetest.Object, time.Time, time.Time) ([]lestrade.Anomaly, error) {
 	return nil, nil
 }

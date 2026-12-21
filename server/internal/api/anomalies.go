@@ -93,6 +93,15 @@ import (
 // Each row has its number, A-123 to people, and its risk, low, medium or
 // high with why (MX-46): the page hides the low ones until asked.
 //
+// Since the detection was made precise (the owner, December 21, 2026), a
+// finding carries what the leak test found (its stage, how long it
+// climbed, the restarts, how many of the workload's pods climb; MX-63),
+// what the workload's other metric did over the same span (MX-61), and
+// how many of the workload's pods show it (N of M, MX-64). A row of a
+// cluster event names it (event, the first anomaly's id), and one
+// anomaly's answer lists the others of its event the person may see
+// (eventOthers).
+//
 // A person's action is the outcome Wiggins learns from: a dismissal, a
 // case opened from one Wiggins dismissed or watched, a restore of one it
 // dismissed, and a case it opened closed as not a problem. Each answers
@@ -181,6 +190,9 @@ type anomalyRow struct {
 	// After M3: an anomaly's newest triage by Wiggins, and its dismissal.
 	Triage    *anomalyTriage    `json:"triage,omitempty"`
 	Dismissed *anomalyDismissal `json:"dismissed,omitempty"`
+	// Event is the cluster event it is part of, its first anomaly's id
+	// (MX-64); "" when it fired alone.
+	Event string `json:"event,omitempty"`
 }
 
 // anomalySketch is the points of an anomaly's own series, as few and as
@@ -298,19 +310,23 @@ func triageView(t lestrade.Triage) *anomalyTriage {
 // anomalyFinding is what an anomaly or a trend found, as its row says it:
 // two numbers and the words of its basis, never a sample.
 type anomalyFinding struct {
-	Kind          string         `json:"kind"`
-	Onset         time.Time      `json:"onset"`
-	Detail        string         `json:"detail"`
-	Basis         string         `json:"basis"`
-	Value         float64        `json:"value"`
-	Baseline      float64        `json:"baseline"`
-	Slope         *anomalySlope  `json:"slope,omitempty"`
-	Limit         *anomalyLimit  `json:"limit,omitempty"`
-	Arrives       *anomalyWindow `json:"arrives,omitempty"`
-	Peers         *anomalyPeers  `json:"peers,omitempty"`
-	CoincidesWith string         `json:"coincidesWith,omitempty"`
-	Profile       string         `json:"profile,omitempty"`
-	Window        anomalyWindow  `json:"window"`
+	Kind     string         `json:"kind"`
+	Onset    time.Time      `json:"onset"`
+	Detail   string         `json:"detail"`
+	Basis    string         `json:"basis"`
+	Value    float64        `json:"value"`
+	Baseline float64        `json:"baseline"`
+	Slope    *anomalySlope  `json:"slope,omitempty"`
+	Limit    *anomalyLimit  `json:"limit,omitempty"`
+	Arrives  *anomalyWindow `json:"arrives,omitempty"`
+	Peers    *anomalyPeers  `json:"peers,omitempty"`
+	// Leak is what the leak test found (MX-63), Together what the
+	// workload's other metric did meanwhile (MX-61); none for none.
+	Leak          *anomalyLeak     `json:"leak,omitempty"`
+	Together      *anomalyTogether `json:"together,omitempty"`
+	CoincidesWith string           `json:"coincidesWith,omitempty"`
+	Profile       string           `json:"profile,omitempty"`
+	Window        anomalyWindow    `json:"window"`
 }
 
 type anomalySlope struct {
@@ -333,6 +349,42 @@ type anomalyPeers struct {
 	Of      int    `json:"of"`
 	Showing int    `json:"showing"`
 	Words   string `json:"words"`
+}
+
+// anomalyLeak is a leak: its stage, how long its floor rose, the restarts
+// and kills of its pods meanwhile, the ceiling it stays at (none before
+// one), how many of the workload's pods climb of how many, and whether
+// their vCPU followed it.
+type anomalyLeak struct {
+	Stage        string   `json:"stage"`
+	ClimbSeconds int64    `json:"climbSeconds"`
+	Restarts     int      `json:"restarts"`
+	Ceiling      *float64 `json:"ceiling,omitempty"`
+	Pods         int      `json:"pods"`
+	PodsOf       int      `json:"podsOf"`
+	FollowsVCPU  bool     `json:"followsVcpu"`
+}
+
+// anomalyTogether is what the workload's other metric did: its name, its
+// move as a share of its level before, signed, and whether the two moved
+// the same way.
+type anomalyTogether struct {
+	Other  string  `json:"other"`
+	Change float64 `json:"change"`
+	Same   bool    `json:"same"`
+}
+
+// eventAnomaly is another anomaly of a cluster event, as the drawer lists
+// it: a link that opens it over the page.
+type eventAnomaly struct {
+	AnomalyID string    `json:"anomalyId"`
+	Number    int64     `json:"number,omitempty"`
+	Cluster   string    `json:"cluster"`
+	Kind      string    `json:"kind"`
+	Namespace string    `json:"namespace,omitempty"`
+	Name      string    `json:"name"`
+	Onset     time.Time `json:"onset"`
+	State     string    `json:"state"`
 }
 
 type anomalyVerdict struct {
@@ -968,7 +1020,18 @@ func (sc alertsScope) observation(ctx context.Context, a lestrade.Anomaly, at ti
 	if f.Peers != nil {
 		fv.Peers = &anomalyPeers{Of: f.Peers.Of, Showing: f.Peers.Showing, Words: f.Peers.Words}
 	}
+	if l := f.Leak; l != nil {
+		fv.Leak = &anomalyLeak{Stage: l.Stage, ClimbSeconds: int64(l.ClimbFor / time.Second), Restarts: l.Restarts, Pods: l.Pods, PodsOf: l.PodsOf, FollowsVCPU: l.FollowsVCPU}
+		if l.Ceiling != 0 {
+			c := l.Ceiling
+			fv.Leak.Ceiling = &c
+		}
+	}
+	if t := f.Together; t != nil {
+		fv.Together = &anomalyTogether{Other: t.Other, Change: t.Change, Same: t.Same}
+	}
 	row.Finding = fv
+	row.Event = a.Event
 	if d := a.DiagnosisStarted; d != nil && !d.After(at) {
 		row.Diagnosis = &anomalyDiagnosis{State: "started", At: d}
 	}
@@ -995,6 +1058,48 @@ type anomalyView struct {
 	// WarningsUnread says why they could not be read (MX-45).
 	Warnings       []besideWarning `json:"warnings"`
 	WarningsUnread string          `json:"warningsUnread,omitempty"`
+	// EventOthers are the other anomalies of its cluster event that the
+	// person may see, the first raised first (MX-64); EventUnread says why
+	// they could not be read.
+	EventOthers []eventAnomaly `json:"eventOthers,omitempty"`
+	EventUnread string         `json:"eventUnread,omitempty"`
+}
+
+// eventReader is a store that reads a cluster event's anomalies
+// (lestrade's Memory and PG).
+type eventReader interface {
+	EventAnomalies(ctx context.Context, event string) ([]lestrade.Anomaly, error)
+}
+
+// eventOthers are the other anomalies of a's cluster event that the person
+// may see, as of now.
+func (s *Server) eventOthers(r *http.Request, a lestrade.Anomaly, now time.Time) ([]eventAnomaly, error) {
+	st, ok := s.opts.Observations.Anomalies.(eventReader)
+	if a.Event == "" || !ok {
+		return nil, nil
+	}
+	list, err := st.EventAnomalies(r.Context(), a.Event)
+	if err != nil {
+		return nil, err
+	}
+	var out []eventAnomaly
+	for _, b := range list {
+		if b.ID == a.ID || b.Began.After(now) {
+			continue
+		}
+		var nss []string
+		if b.Object.Namespace != "" {
+			nss = []string{b.Object.Namespace}
+		}
+		sc := s.scopeOf(r, b.Cluster, nss)
+		if !sc.shown || !sc.seesObserved(r.Context(), b.Object) {
+			continue
+		}
+		state, _ := observationState(b, now)
+		out = append(out, eventAnomaly{AnomalyID: b.ID, Number: b.Number, Cluster: b.Cluster, Kind: b.Object.Kind, Namespace: b.Object.Namespace,
+			Name: b.Object.Name, Onset: b.Finding.Onset, State: state})
+	}
+	return out, nil
 }
 
 // observedRow is an anomaly or a trend by its id and its row, as the
@@ -1039,6 +1144,9 @@ func (s *Server) observed(w http.ResponseWriter, r *http.Request) (lestrade.Anom
 	var err error
 	if view.Warnings, err = s.warningsBeside(r, a, s.opts.Now().UTC()); err != nil {
 		view.WarningsUnread = "The early warnings beside it cannot be read: " + err.Error()
+	}
+	if view.EventOthers, err = s.eventOthers(r, a, s.opts.Now().UTC()); err != nil {
+		view.EventUnread = "The other anomalies of its event cannot be read: " + err.Error()
 	}
 	_, signedIn := auth.SessionFrom(r.Context())
 	view.MayAck = row.Ended == nil && (s.opts.Auth == nil || signedIn)

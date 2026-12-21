@@ -24,7 +24,33 @@ export type AnomalyState = 'waiting' | 'outcome' | 'held' | 'acknowledged' | 're
 export type ObservationState = 'unconfirmed' | 'confirmed' | 'verdict-pending' | 'returned' | 'no-data' | 'acknowledged' | 'arrived'
 
 /** The test that found an anomaly or a trend: the row's Shape glyph. */
-export type FindingKind = 'constant-break' | 'rate-above-history' | 'seasonal-departure' | 'level-shift' | 'rising-floor' | 'not-coming-back' | 'flat-top' | 'trend-to-limit'
+export type FindingKind = 'constant-break' | 'rate-above-history' | 'seasonal-departure' | 'level-shift' | 'rising-floor' | 'not-coming-back' | 'flat-top' | 'trend-to-limit' | 'leak'
+
+/** A leak's stage (MX-63): its floor climbing, on course to its ceiling within a day, at its ceiling, or climbing again after a restart or a kill. */
+export type LeakStage = 'climbing' | 'arriving' | 'at-ceiling' | 'sawtooth'
+
+/** What the leak test found (MX-63). */
+export interface LeakFinding {
+  stage: LeakStage
+  /** How long its floor has risen. */
+  climbSeconds: number
+  /** The restarts and kills of its pods while it climbed. */
+  restarts: number
+  /** The level it stays at; none before it reaches one. */
+  ceiling?: number
+  /** How many of the workload's pods climb, of how many. */
+  pods: number
+  podsOf: number
+  /** Their vCPU moved with it: a leak's does not. */
+  followsVcpu: boolean
+}
+
+/** What the workload's other metric did over the same span (MX-61): its name, its move as a share of its level before, signed, and whether the two moved the same way. */
+export interface TogetherFinding {
+  other: string
+  change: number
+  same: boolean
+}
 
 /** What confirmed an anomaly: it lasted, or a second sign on the object, its workload or its node. */
 export type ConfirmedBy = 'lasted' | 'second-metric' | 'early-warning' | 'alert' | 'event' | 'verdict'
@@ -46,7 +72,12 @@ export interface AnomalyFinding {
   limit?: { value: number; text: string }
   /** When a trend reaches its limit, earliest to latest. */
   arrives?: { from: string; to: string }
+  /** How many of the workload's pods show it, of how many (N of M, MX-64). */
   peers?: { of: number; showing: number; words: string }
+  /** What the leak test found (MX-63). */
+  leak?: LeakFinding
+  /** What the workload's other metric did meanwhile (MX-61). */
+  together?: TogetherFinding
   /** The planned change it coincides with, named. */
   coincidesWith?: string
   /** The profile it left. */
@@ -130,6 +161,8 @@ export interface Anomaly {
   triage?: Triage
   /** Who dismissed it, a person or Wiggins, when and why: a dismissed anomaly is listed only behind Show dismissed. */
   dismissed?: Dismissal
+  /** The cluster event it is part of, its first anomaly's id (MX-64): anomalies of its cluster whose same check fired with onsets within 5 minutes of each other. */
+  event?: string
 }
 
 /** Wiggins' verdict on an anomaly: worth a case, to keep listed, or ordinary. */
@@ -362,15 +395,80 @@ export const FINDING_WORDS: Record<FindingKind, string> = {
   'not-coming-back': 'not coming back to its usual level',
   'flat-top': 'flat top',
   'trend-to-limit': 'on course to its limit',
+  leak: 'leak',
+}
+
+/** A leak's stage in words. */
+export const LEAK_WORDS: Record<LeakStage, string> = {
+  climbing: 'climbing',
+  arriving: 'on course to its ceiling within a day',
+  'at-ceiling': 'at its ceiling',
+  sawtooth: 'climbing again after a restart',
+}
+
+/** A span of hours in words: "9 hours", "40 minutes". */
+function hoursText(seconds: number): string {
+  const m = Math.round(seconds / 60)
+  if (m < 90) return m === 1 ? '1 minute' : `${m} minutes`
+  const h = Math.round(m / 60)
+  return `${h} hours`
+}
+
+/** How many of the workload's pods show it, of how many: "2 of 6 pods"; '' when that is not known (MX-64). */
+export function podsText(f: AnomalyFinding | undefined): string {
+  const p = f?.peers
+  if (!p || p.of <= 0) return ''
+  return `${p.showing} of ${p.of} ${p.of === 1 ? 'pod' : 'pods'}`
+}
+
+/** Whether the server's words on the pods say more than N of M: "2 of 6 pods" and "all 6 replicas" say no more. */
+export function peersSayMore(f: AnomalyFinding | undefined): boolean {
+  const p = f?.peers
+  if (!p?.words) return false
+  if (!podsText(f)) return true
+  return !(p.words.startsWith(podsText(f)) || p.words === `all ${p.of} replicas` || p.words === `all ${p.of} pods`)
+}
+
+/** What the leak test found, in a line: "at its ceiling, after climbing 9 hours on 2 of 6 pods · 2 restarts · vCPU did not follow" (MX-63). */
+export function leakText(f: AnomalyFinding | undefined): string {
+  const l = f?.leak
+  if (!l) return ''
+  const parts = [`${LEAK_WORDS[l.stage] ?? l.stage}${l.climbSeconds > 0 ? `, after climbing ${hoursText(l.climbSeconds)}` : ''}${l.podsOf > 0 ? ` on ${l.pods} of ${l.podsOf} ${l.podsOf === 1 ? 'pod' : 'pods'}` : ''}`]
+  if (l.restarts > 0) parts.push(l.restarts === 1 ? '1 restart' : `${l.restarts} restarts`)
+  parts.push(l.followsVcpu ? 'vCPU followed it' : 'vCPU did not follow')
+  return parts.join(' · ')
+}
+
+/** What the other metric did, in words: "memory rose 35% with it: most likely its load", "vCPU rose 2% meanwhile" (MX-61). */
+export function togetherText(f: AnomalyFinding | undefined): string {
+  const t = f?.together
+  if (!t) return ''
+  const pct = Math.round(Math.abs(t.change) * 100)
+  const way = t.change >= 0 ? 'rose' : 'fell'
+  if (pct === 0) return `${t.other} stayed level meanwhile`
+  return t.same ? `${t.other} ${way} ${pct}% with it: most likely its load` : `${t.other} ${way} ${pct}% meanwhile`
+}
+
+/** What the others of a cluster event are, by its objects' kind: "4 other workloads", "1 other node" (MX-64). */
+export function eventText(others: number, kind: string): string {
+  const what = kind === 'Node' ? 'node' : kind === 'PersistentVolumeClaim' ? 'volume claim' : kind === 'Cluster' ? 'cluster' : 'workload'
+  return `${others} other ${what}${others === 1 ? '' : 's'}`
 }
 
 /** An anomaly's or a trend's second line: its check, what it found and what goes with it, as drawn. */
 export function findingLine(a: Anomaly): string {
   const f = a.finding
   const parts: string[] = []
-  if (a.shape) parts.push(FINDING_WORDS[a.shape] ?? a.shape)
+  // A leak says its stage (MX-63).
+  if (f?.leak) parts.push(`leak ${LEAK_WORDS[f.leak.stage] ?? f.leak.stage}`)
+  else if (a.shape) parts.push(FINDING_WORDS[a.shape] ?? a.shape)
   if (f?.coincidesWith) parts.push(`since ${f.coincidesWith}`)
-  if (f?.peers?.words) parts.push(f.peers.words)
+  // N of M pods, for every check (MX-64), and the words beside it where they say more.
+  const pods = podsText(f)
+  if (pods) parts.push(pods)
+  if (peersSayMore(f)) parts.push(f!.peers!.words)
+  const together = togetherText(f)
+  if (together) parts.push(together)
   if (a.state === 'verdict-pending') parts.push('no signature covers it · asked once whether it is a credible sign')
   else if (a.state === 'unconfirmed') parts.push(a.verdict?.state === 'not-credible' ? 'judged not a credible sign · raises nothing' : 'no second sign yet · raises nothing')
   else if (f?.basis) parts.push(f.basis.replace(/\.$/, ''))
@@ -619,6 +717,22 @@ export interface AnomalyDetail extends Anomaly {
   warnings?: BesideWarning[]
   /** Why they could not be read. */
   warningsUnread?: string
+  /** The other anomalies of its cluster event the person may see, the first raised first (MX-64). */
+  eventOthers?: EventAnomaly[]
+  /** Why they could not be read. */
+  eventUnread?: string
+}
+
+/** Another anomaly of a cluster event, as the drawer lists it: a link that opens it over the page. */
+export interface EventAnomaly {
+  anomalyId: string
+  number?: number
+  cluster: string
+  kind: string
+  namespace?: string
+  name: string
+  onset: string
+  state: ObservationState
 }
 
 /** An early warning beside an anomaly, as its drawer lists it. */
@@ -679,6 +793,15 @@ export type AnomalyAction = 'case' | 'diagnose' | 'dismiss' | 'restore'
 /** Does a person's action on an anomaly, a dismissal with its reason, and answers the anomaly as it is now. */
 export function actOnAnomaly(id: string, action: AnomalyAction, why?: { kind: DismissKind; reason: string }): Promise<AnomalyDetail> {
   return call<AnomalyDetail>(anomalyPath(id) + '/' + action, { method: 'POST', body: JSON.stringify(action === 'dismiss' ? (why ?? {}) : {}) })
+}
+
+/** Why the one click dismisses (MX-66): the dialog's first reason, with no words, the profile learning its hours. */
+export const AS_NORMAL: { kind: DismissKind; reason: string } = { kind: 'normal', reason: '' }
+
+/** What the one click says it did. */
+export function normalDone(a: { number?: number }): string {
+  const name = anomalyLabel(a) || 'The anomaly'
+  return `${name} dismissed as normal for this workload: from the next nightly pass its profile counts these hours in its usual range. It is listed behind Show dismissed, where Restore undoes it.`
 }
 
 /** The reasons the Dismiss dialog offers, in its order; only other needs a person's words. */

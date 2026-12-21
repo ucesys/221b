@@ -581,10 +581,15 @@ func LevelShift(in Input) Result {
 		return *r
 	}
 	// The onset is Pettitt's change point where what follows it is
-	// shifted; otherwise the start of the points beyond half the need on
-	// the same side, up to now.
+	// shifted and what precedes it is not; otherwise the start of the
+	// points beyond half the need on the same side, up to now. Once a held
+	// shift's start has left the window, every point is shifted and
+	// Pettitt, which favours the ends, places its change at a little noise
+	// near now: taken as the onset, the shift was "held only" minutes, and
+	// ended and was raised again every few looks (MX-64).
 	var onset time.Time
-	if after := vs[first:]; first > 0 && sgn(Median(after)-base) == side && math.Abs(Median(after)-base) >= need {
+	if after := vs[first:]; first > 0 && sgn(Median(after)-base) == side && math.Abs(Median(after)-base) >= need &&
+		(sgn(Median(vs[:first])-base) != side || math.Abs(Median(vs[:first])-base) < need) {
 		onset = pts[first].T
 	} else {
 		i := len(pts) - 1

@@ -48,7 +48,9 @@ func TestAnAnomalyJudgedWithoutAProfileIsNotDiagnosed(t *testing.T) {
 // 2026): its severity switch covers the cluster's alerts, early warnings
 // and trends.
 func TestAnAnomalyThatComesBackIsTriagedOnceADay(t *testing.T) {
-	m := newM3(t, t0.Add(time.Hour), map[string]time.Time{"leak-after-rollout": t0}, nil)
+	// It comes back ten minutes after it ended: with no hold-off, which
+	// would hold it off (MX-64, TestAnEndedAnomalyHoldsOffANewOneMX64).
+	m := newM3(t, t0.Add(time.Hour), map[string]time.Time{"leak-after-rollout": t0}, noHoldOff)
 	finds := on("query-engine", "workload.memory-floor", harmedShift)
 	none := func(stats.Input) *stats.Finding { return nil }
 	at := t0.Add(time.Hour)
@@ -138,5 +140,15 @@ func TestTheStoresSayWhetherAnObjectWasDiagnosed(t *testing.T) {
 				t.Fatal("a diagnosis before since counts")
 			}
 		})
+	}
+}
+
+// noHoldOff sets the hold-off after an anomaly ends to none, for the tests
+// of what follows an anomaly that comes back within minutes (MX-64).
+func noHoldOff(o *Options) {
+	o.Thresholds = func(context.Context) (stats.Thresholds, error) {
+		th := stats.DefaultThresholds()
+		th.HoldOff = 0
+		return th, nil
 	}
 }

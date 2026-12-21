@@ -24,6 +24,12 @@ import (
 // are SuperAdmins, Vic a SuperViewer.
 func optionsWorld(t *testing.T) (*httptest.Server, *lockedBuffer) {
 	t.Helper()
+	return optionsWorldWith(t)
+}
+
+// optionsWorldWith is optionsWorld with more groups of options.
+func optionsWorldWith(t *testing.T, groups ...*options.Group) (*httptest.Server, *lockedBuffer) {
+	t.Helper()
 	d, ctx, out := dbtest.Open(t), context.Background(), &lockedBuffer{}
 	hash, _ := auth.HashPassword("correct horse battery staple")
 	log := audit.New(audit.Options{Out: out})
@@ -37,6 +43,9 @@ func optionsWorld(t *testing.T) (*httptest.Server, *lockedBuffer) {
 	}
 	reg := options.NewRegistry(d, log)
 	reg.Add(auth.OptionGroup, nil)
+	for _, g := range groups {
+		reg.Add(g, nil)
+	}
 	shared := settings.NewService(ctx, kube.KeyStorage{Backend: settings.NewPG(d), Key: settings.SettingsKey}, settings.Default, quietLog(), nil)
 	src := &source{Source: fake.New("n1"), logs: map[string][]string{}}
 	srv := httptest.NewServer(New(Options{Store: live.New(src, live.Options{}), Cluster: src, Settings: shared, Options: reg, Auth: svc, Audit: log, Logger: quietLog(),

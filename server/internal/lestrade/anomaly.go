@@ -59,6 +59,13 @@ type AnomalyKeeper interface {
 	AddAnomalyDeliveries(ctx context.Context, id string, list []cards.Delivery) error
 	// SetAnomalyVerdict ties a constant break to the verdict on its metric.
 	SetAnomalyVerdict(ctx context.Context, id, verdictID string) error
+	// EndedSince are a cluster's anomalies and trends that ended at or
+	// after since, the latest end first: what a look's hold-off and its
+	// cluster events are judged against (MX-64).
+	EndedSince(ctx context.Context, cluster string, since time.Time) ([]Anomaly, error)
+	// SetAnomalyEvent keeps the cluster event one is part of, the first
+	// anomaly's ID (MX-64).
+	SetAnomalyEvent(ctx context.Context, id, event string) error
 	// Abnormal are the spans of a cluster the console's own records say
 	// were abnormal (decision 14): its signatures' firings, and its
 	// confirmed anomalies and trends, each on its object; not those a
@@ -203,6 +210,14 @@ func cloneAnomaly(a Anomaly) Anomaly {
 	if f.Peers != nil {
 		p := *f.Peers
 		f.Peers = &p
+	}
+	if f.Leak != nil {
+		l := *f.Leak
+		f.Leak = &l
+	}
+	if f.Together != nil {
+		t := *f.Together
+		f.Together = &t
 	}
 	a.Finding = f
 	return a
@@ -449,6 +464,46 @@ func (m *Memory) AddAnomalyDeliveries(_ context.Context, id string, list []cards
 
 func (m *Memory) SetAnomalyVerdict(_ context.Context, id, verdictID string) error {
 	return m.update(id, func(a *Anomaly) { a.VerdictID = verdictID })
+}
+
+func (m *Memory) EndedSince(_ context.Context, cluster string, since time.Time) ([]Anomaly, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []Anomaly
+	for _, a := range m.anomalies {
+		if a.Cluster == cluster && a.Ended != nil && !a.Ended.Before(since) {
+			out = append(out, m.shown(a.Anomaly))
+		}
+	}
+	slices.SortFunc(out, latestEndFirst)
+	return out, nil
+}
+
+// latestEndFirst orders ended anomalies by their end, the latest first.
+func latestEndFirst(a, b Anomaly) int {
+	if c := b.Ended.Compare(*a.Ended); c != 0 {
+		return c
+	}
+	return compareText(a.ID, b.ID)
+}
+
+// EventAnomalies are the anomalies of a cluster event, the first raised
+// first (MX-64): those that keep its ID, the first among them.
+func (m *Memory) EventAnomalies(_ context.Context, event string) ([]Anomaly, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []Anomaly
+	for _, a := range m.anomalies {
+		if event != "" && a.Event == event {
+			out = append(out, m.shown(a.Anomaly))
+		}
+	}
+	slices.SortFunc(out, func(a, b Anomaly) int { return a.Began.Compare(b.Began) })
+	return out, nil
+}
+
+func (m *Memory) SetAnomalyEvent(_ context.Context, id, event string) error {
+	return m.update(id, func(a *Anomaly) { a.Event = event })
 }
 
 func (m *Memory) Abnormal(_ context.Context, cluster string, from, to time.Time) ([]profiles.ObjectSpan, error) {

@@ -4,7 +4,8 @@
 // tested in steps and confirmed, with the store's retention and interval;
 // the Role is shown where the permission is missing; the monitors that
 // honour labels are listed; History's option; Profiles' limits and review
-// (MX-43); and nobody but a SuperAdmin gets the page or its API.
+// (MX-43); Detection's thresholds; and nobody but a SuperAdmin gets the
+// page or its API.
 import { readFile } from 'node:fs/promises'
 import type { Page } from '@playwright/test'
 import { E2E_DEV, signInAs } from './accounts'
@@ -189,6 +190,46 @@ test('Profiles sets the limits of the nightly pass, and shows the passes, what t
     const text = await readFile(await file.path(), 'utf8')
     expect(text.split('\r\n')[0]).toContain('Object kind,Namespace,Object,Check,Metric,Watched for,Kind,Usual level')
     expect(text.trim().split('\r\n')).toHaveLength(v.profiles + 1)
+  }
+})
+
+// The owner, December 21, 2026: every threshold of what Lestrade raises is
+// an option, set on Detection with its Save bar, and in All options.
+test('Detection sets the thresholds of what Lestrade raises with its Save bar, and they are in All options', async ({ page }) => {
+  await open(page, '#/admin/observability/detection')
+  await expect(page.getByTestId('admin-detection')).toBeVisible()
+  const field = (id: string) => page.locator(`[data-testid=detection-field][data-option="${id}"]`)
+  await expect(page.getByTestId('detection-field')).toHaveCount(10)
+  const holdOff = field('observability.detect_hold_off_hours').locator('input')
+  const vcpu = field('observability.detect_min_vcpu').locator('input')
+  await expect(field('observability.detect_hold_off_hours')).toContainText('6 as built in')
+  await expect(field('observability.detect_min_vcpu')).toContainText('vCPU')
+  const was = [await holdOff.inputValue(), await vcpu.inputValue()] as const
+  const save = async () => {
+    await page.getByTestId('detection-save').click()
+    await expect(page.getByTestId('save-bar')).toContainText('Saved.')
+  }
+  await holdOff.fill('73')
+  await expect(field('observability.detect_hold_off_hours')).toContainText('From 0 to 72.')
+  await holdOff.fill('2')
+  await vcpu.fill('0.25')
+  await save()
+  try {
+    const opts = (await (await page.request.get('/api/v1/admin/options')).json()) as { sets: { id: string; options: { id: string; value: number }[] }[] }
+    const set = opts.sets.find((s) => s.id === 'observability.detection')!
+    const value = (id: string) => set.options.find((o) => o.id === id)?.value
+    expect([value('observability.detect_hold_off_hours'), value('observability.detect_min_vcpu')]).toEqual([2, 0.25])
+    // All options has the set, and its page link leads back here.
+    await page.getByTestId('detection-all-options').click()
+    const form = page.locator('[data-testid=option-set][data-set="observability.detection"]')
+    await expect(form).toBeVisible()
+    await form.getByTestId('option-page').click()
+    await expect(page).toHaveURL(/#\/admin\/observability\/detection$/)
+    await expect(holdOff).toHaveValue('2')
+  } finally {
+    await holdOff.fill(was[0])
+    await vcpu.fill(was[1])
+    await save()
   }
 })
 

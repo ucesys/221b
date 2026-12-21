@@ -4,7 +4,12 @@ import {
   anomaliesPath,
   arrivesText,
   countsOf,
+  eventText,
   findingLine,
+  leakText,
+  normalDone,
+  podsText,
+  togetherText,
   minutesLeft,
   namespaceChoices,
   objectText,
@@ -235,12 +240,45 @@ describe('anomalies', () => {
     expect(stateWords({ ...trend, state: 'arrived' })).toMatchObject({ label: 'Reached its limit', tone: 'err' })
     expect(stateWords({ ...flat, state: 'acknowledged' }).label).toBe('Acknowledged')
     expect(arrivesText(trend)).toBe(`${fmtClock('2026-12-01T16:10:00Z')} to ${fmtClock('2026-12-01T18:10:00Z')}`)
-    expect(findingLine(trend)).toBe('rising floor · since the 09:10 rollout of engine revision 41 · all 6 replicas · 6 of 6 periods rising; trend test passed')
+    expect(findingLine(trend)).toBe('rising floor · since the 09:10 rollout of engine revision 41 · 6 of 6 pods · 6 of 6 periods rising; trend test passed')
     expect(findingLine(quiet)).toBe('level shift · no second sign yet · raises nothing')
     expect(findingLine(pending)).toBe('change from a constant · no signature covers it · asked once whether it is a credible sign')
     // Its sentence is what it found: no time of day is added.
     expect(sentenceAt(trend)).toBe(trend.sentence)
     expect(objectText(trend)).toEqual({ name: 'analytics / engine-executor', kind: 'StatefulSet' })
+  })
+
+  // MX-64: N of M pods for every check, a leak's stage and what the other metric did, in words.
+  it('says N of M pods, a leak’s stage and what the other metric did (MX-64)', () => {
+    const leak: Anomaly = {
+      ...flat,
+      anomalyId: 'an-9',
+      shape: 'leak',
+      finding: {
+        ...flat.finding!,
+        kind: 'leak',
+        peers: { of: 6, showing: 2, words: '2 of 6 pods' },
+        leak: { stage: 'at-ceiling', climbSeconds: 9 * 3600, restarts: 2, ceiling: 7.9e9, pods: 2, podsOf: 6, followsVcpu: false },
+        together: { other: 'vCPU', change: 0.02, same: false },
+        basis: '',
+      },
+    }
+    expect(podsText(leak.finding)).toBe('2 of 6 pods')
+    expect(podsText(flat.finding)).toBe('')
+    expect(podsText({ ...flat.finding!, peers: { of: 1, showing: 1, words: '' } })).toBe('1 of 1 pod')
+    expect(leakText(leak.finding)).toBe('at its ceiling, after climbing 9 hours on 2 of 6 pods · 2 restarts · vCPU did not follow')
+    expect(togetherText(leak.finding)).toBe('vCPU rose 2% meanwhile')
+    expect(togetherText({ ...flat.finding!, together: { other: 'memory', change: -0.35, same: true } })).toBe('memory fell 35% with it: most likely its load')
+    expect(togetherText({ ...flat.finding!, together: { other: 'memory', change: 0.001, same: false } })).toBe('memory stayed level meanwhile')
+    // The words the server wrote are not said twice beside N of M.
+    expect(findingLine(leak)).toBe('leak at its ceiling · 2 of 6 pods · vCPU rose 2% meanwhile')
+    expect(findingLine(trend)).toBe('rising floor · since the 09:10 rollout of engine revision 41 · 6 of 6 pods · 6 of 6 periods rising; trend test passed')
+    expect(findingLine({ ...leak, finding: { ...leak.finding!, leak: undefined, together: undefined, peers: { of: 6, showing: 2, words: '2 of 6 replicas, both on node w-07' } } })).toBe(
+      'leak · 2 of 6 pods · 2 of 6 replicas, both on node w-07',
+    )
+    expect(eventText(4, 'Deployment')).toBe('4 other workloads')
+    expect(eventText(1, 'Node')).toBe('1 other node')
+    expect(normalDone({ number: 12 })).toContain('A-12 dismissed as normal for this workload')
   })
 
   // MX-45: the State column says two short lines; the State cell holds about 34 characters of each.

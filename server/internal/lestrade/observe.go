@@ -61,9 +61,12 @@ const (
 
 // observeLook is what an anomaly's settling reads once a look.
 type observeLook struct {
-	l       *laneLook
-	exc     []lessons.Exception
-	open    []Anomaly
+	l    *laneLook
+	exc  []lessons.Exception
+	open []Anomaly
+	// ended are the cluster's anomalies and trends ended lately, the
+	// latest first: for the hold-off and the cluster events (MX-64).
+	ended   []Anomaly
 	firings []Firing
 	alerts  []alerthistory.Alert
 }
@@ -143,6 +146,8 @@ func (w *Watch) anomalies(ctx context.Context, l *laneLook, founds []found, eval
 	}
 	seen := map[string]bool{}
 	contiguous := w.o.Steady + w.o.Steady/2
+	holdOff := w.thresholds(ctx).HoldOff
+	w.readEnded(ctx, o, holdOff)
 	for _, x := range founds {
 		if ctx.Err() != nil {
 			return
@@ -165,6 +170,13 @@ func (w *Watch) anomalies(ctx context.Context, l *laneLook, founds []found, eval
 			w.rate(ctx, a, &x, l.now)
 		} else {
 			n := newAnomaly(AlertKindAnomaly, x, w.riskOf(ctx, &x, l.now), l.now)
+			// Ended lately on the object and check, it is the same event,
+			// unless it matters more now (MX-64).
+			if e := o.heldOff(n, holdOff); e != nil {
+				w.o.Logger.Debug("an anomaly is held off: the same ended lately", "check", n.Check, "object", n.Object.Name, "ended", e.Named())
+				continue
+			}
+			w.joinEvent(ctx, &n, o.eventOf(n))
 			n.Sentence = anomalySentence(n.Finding, x.subj.title)
 			got, created, err := w.o.Anomalies.RaiseAnomaly(ctx, n)
 			if err != nil {

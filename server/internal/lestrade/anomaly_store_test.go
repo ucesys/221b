@@ -300,3 +300,92 @@ func TestAnomaliesAndTrendsNeverShowUnderAlerts(t *testing.T) {
 		t.Fatalf("the history's kinds changed: %v", alerthistory.Kinds)
 	}
 }
+
+// Both stores keep what an anomaly carries since step 0083: a leak's
+// stage and figures, what the other metric did, its peers as each look
+// finds them, and its cluster event; and give the anomalies that ended
+// lately, the latest first (MX-61, MX-63, MX-64).
+func TestAnAnomalysLeakOtherMetricAndEventAreKeptMX64(t *testing.T) {
+	for name, mk := range anomalyStores() {
+		t.Run(name, func(t *testing.T) {
+			s, _ := mk(t)
+			ctx := context.Background()
+			f := floorFinding(t0)
+			f.Kind = stats.FindingLeak
+			f.Leak = &stats.Leak{Stage: stats.LeakClimbing, ClimbFor: 7 * time.Hour, Restarts: 1, Pods: 2, PodsOf: 6}
+			f.Together = &stats.Together{Other: "vCPU", Change: -0.02}
+			lead, created, err := s.RaiseAnomaly(ctx, Anomaly{Kind: AlertKindAnomaly, Cluster: "c1", Check: "workload.memory-floor", Severity: "warning",
+				Sentence: "engine-executor: memory climbing.", Object: engine(), Finding: f, Began: t0, Seen: t0, Looks: 1})
+			if err != nil || !created {
+				t.Fatalf("raised: %v %v", created, err)
+			}
+			got, _, err := s.Anomaly(ctx, lead.ID)
+			if err != nil || got.Finding.Kind != stats.FindingLeak || got.Finding.Leak == nil || *got.Finding.Leak != *f.Leak ||
+				got.Finding.Together == nil || *got.Finding.Together != *f.Together || got.Event != "" {
+				t.Fatalf("read back: %+v %+v %q %v", got.Finding.Leak, got.Finding.Together, got.Event, err)
+			}
+			// A later look finds it at its ceiling, on 3 pods of 6, vCPU
+			// unmoved; and with no other metric read.
+			later := f
+			later.Leak = &stats.Leak{Stage: stats.LeakAtCeiling, ClimbFor: 9 * time.Hour, Restarts: 1, Ceiling: 8e9, Pods: 3, PodsOf: 6}
+			later.Together = nil
+			later.Peers = &stats.Peers{Of: 6, Showing: 3, Words: "3 of 6 pods"}
+			if err := s.SawAnomaly(ctx, lead.ID, t0.Add(5*time.Minute), 2, later); err != nil {
+				t.Fatal(err)
+			}
+			got, _, _ = s.Anomaly(ctx, lead.ID)
+			if got.Finding.Leak == nil || *got.Finding.Leak != *later.Leak || got.Finding.Together != nil || got.Finding.Peers == nil || *got.Finding.Peers != *later.Peers {
+				t.Fatalf("as the later look found it: %+v %+v %+v", got.Finding.Leak, got.Finding.Together, got.Finding.Peers)
+			}
+			// Another workload's, one event with it.
+			other := engine()
+			other.Name, other.WorkloadName = "engine-driver", "engine-driver"
+			if err := s.SetAnomalyEvent(ctx, lead.ID, lead.ID); err != nil {
+				t.Fatal(err)
+			}
+			b, _, err := s.RaiseAnomaly(ctx, Anomaly{Kind: AlertKindAnomaly, Cluster: "c1", Check: "workload.memory-floor", Severity: "warning",
+				Sentence: "engine-driver: memory climbing.", Object: other, Finding: floorFinding(t0), Began: t0.Add(time.Minute), Seen: t0.Add(time.Minute), Looks: 1, Event: lead.ID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range []string{lead.ID, b.ID} {
+				if a, _, _ := s.Anomaly(ctx, id); a.Event != lead.ID {
+					t.Errorf("%s: event %q, not %q", a.Object.Name, a.Event, lead.ID)
+				}
+			}
+			// The event's anomalies, the first begun first; none of an unknown event.
+			events, ok := s.(interface {
+				EventAnomalies(context.Context, string) ([]Anomaly, error)
+			})
+			if !ok {
+				t.Fatalf("%T reads no event's anomalies", s)
+			}
+			if list, err := events.EventAnomalies(ctx, lead.ID); err != nil || len(list) != 2 || list[0].ID != lead.ID || list[1].ID != b.ID {
+				t.Fatalf("the event's anomalies: %+v %v", list, err)
+			}
+			if list, err := events.EventAnomalies(ctx, "8a1c5a9e-0000-4000-8000-000000000000"); err != nil || len(list) != 0 {
+				t.Fatalf("an unknown event: %+v %v", list, err)
+			}
+			if list, err := events.EventAnomalies(ctx, "not an id"); err != nil || len(list) != 0 {
+				t.Fatalf("not an id: %+v %v", list, err)
+			}
+			// The ended ones, the latest end first; not those ended before.
+			if _, err := s.EndAnomaly(ctx, b.ID, t0.Add(20*time.Minute), AnomalyReturned); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.EndAnomaly(ctx, lead.ID, t0.Add(30*time.Minute), AnomalyReturned); err != nil {
+				t.Fatal(err)
+			}
+			ended, err := s.EndedSince(ctx, "c1", t0.Add(20*time.Minute))
+			if err != nil || len(ended) != 2 || ended[0].ID != lead.ID || ended[1].ID != b.ID {
+				t.Fatalf("ended since: %+v %v", ended, err)
+			}
+			if ended, _ := s.EndedSince(ctx, "c1", t0.Add(25*time.Minute)); len(ended) != 1 || ended[0].ID != lead.ID {
+				t.Fatalf("ended since the first ended: %+v", ended)
+			}
+			if ended, _ := s.EndedSince(ctx, "c2", t0); len(ended) != 0 {
+				t.Fatalf("another cluster's: %+v", ended)
+			}
+		})
+	}
+}

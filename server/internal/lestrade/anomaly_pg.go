@@ -33,6 +33,8 @@ const anomalyColumns = `h.alert_history_id, h.cluster_id, h.alert_kind, h.object
 	a.is_confirmed, a.confirmed_at, a.confirmed_by, a.looks_count, a.case_key, a.is_case_joined, a.diagnosis_started_at, a.ended_reason,
 	a.dismissed_at, a.dismissed_by, a.dismissed_by_kind, a.dismissed_reason, a.dismissed_reason_kind, a.anomaly_number, a.risk_level, a.risk_reason_text,
 	a.usual_low_value, a.usual_high_value,
+	a.leak_stage, a.leak_climb_seconds, a.leak_restarts_count, a.leak_ceiling_value, a.leak_pods_count, a.leak_pods_of_count, a.leak_is_following_vcpu,
+	a.together_metric, a.together_change, a.together_is_same, coalesce(a.event_alert_history_id::text, ''),
 	v.metric_verdict_id, coalesce(v.metric_name, ''), coalesce(v.metric_type, ''), coalesce(v.help_text, ''), coalesce(v.state, ''),
 	coalesce(v.reason_text, ''), coalesce(v.first_cluster_id, ''), v.first_seen_at, coalesce(v.breaks_count, 0), v.asked_at, v.answered_at,
 	coalesce(v.job_run_key, ''), coalesce(v.error_text, '')`
@@ -55,6 +57,11 @@ func scanAnomaly(r pgx.CollectableRow) (Anomaly, error) {
 	var dismissedAt *time.Time
 	var dis Dismissal
 	var usualLow, usualHigh *float64
+	var leak stats.Leak
+	var climb int64
+	var ceiling *float64
+	var together stats.Together
+	var togetherChange *float64
 	err := r.Scan(&x.ID, &x.Cluster, &x.Kind, &x.Object.Kind, &x.Object.Namespace, &x.Object.Name, &x.ObjectUID, &x.Severity,
 		&x.Check, &x.Sentence, &x.Began, &x.Ended, &x.Seen, &x.ProfileID, &x.VerdictID,
 		&f.Check, &f.Kind, &f.Metric, &f.Query, &x.Object.WorkloadKind, &x.Object.WorkloadName, &x.Object.Node, &f.Profile,
@@ -64,6 +71,8 @@ func scanAnomaly(r pgx.CollectableRow) (Anomaly, error) {
 		&x.Confirmed, &x.ConfirmedAt, &x.ConfirmedBy, &x.Looks, &x.Case, &x.CaseJoined, &x.DiagnosisStarted, &x.EndedReason,
 		&dismissedAt, &dis.By, &dis.ByKind, &dis.Reason, &dis.ReasonKind, &x.Number, &x.Risk.Level, &x.Risk.Reason,
 		&usualLow, &usualHigh,
+		&leak.Stage, &climb, &leak.Restarts, &ceiling, &leak.Pods, &leak.PodsOf, &leak.FollowsVCPU,
+		&together.Other, &togetherChange, &together.Same, &x.Event,
 		&vID, &v.Metric, &v.Type, &v.Help, &v.State, &v.Reason, &v.FirstCluster, &vSeen, &v.Breaks, &v.AskedAt, &v.AnsweredAt, &v.RunKey, &v.Error)
 	if err != nil {
 		return x, err
@@ -101,6 +110,19 @@ func scanAnomaly(r pgx.CollectableRow) (Anomaly, error) {
 	}
 	if peers > 0 || showing > 0 || peersWords != "" {
 		f.Peers = &stats.Peers{Of: peers, Showing: showing, Words: peersWords}
+	}
+	if leak.Stage != "" || leak.PodsOf > 0 {
+		leak.ClimbFor = time.Duration(climb) * time.Second
+		if ceiling != nil {
+			leak.Ceiling = *ceiling
+		}
+		f.Leak = &leak
+	}
+	if together.Other != "" {
+		if togetherChange != nil {
+			together.Change = *togetherChange
+		}
+		f.Together = &together
 	}
 	f.Object, f.Severity = x.Object, x.Severity
 	if vID != nil {
@@ -255,6 +277,40 @@ func (p *PG) Between(ctx context.Context, cluster string, objs []firetest.Object
 	return out, nil
 }
 
+func (p *PG) EndedSince(ctx context.Context, cluster string, since time.Time) ([]Anomaly, error) {
+	var out []Anomaly
+	err := p.d.Do(ctx, func(q db.Querier) error {
+		var err error
+		out, err = p.anomalies(ctx, q, `h.cluster_id = $1 AND h.ended_at >= $2`, cluster, since.UTC())
+		return err
+	})
+	slices.SortFunc(out, latestEndFirst)
+	return out, err
+}
+
+// EventAnomalies are the anomalies of a cluster event, the first raised
+// first (MX-64): those that keep its ID, the first among them.
+func (p *PG) EventAnomalies(ctx context.Context, event string) ([]Anomaly, error) {
+	if !isID(event) {
+		return nil, nil
+	}
+	var out []Anomaly
+	err := p.d.Do(ctx, func(q db.Querier) error {
+		var err error
+		out, err = p.anomalies(ctx, q, `a.event_alert_history_id = $1::uuid`, event)
+		return err
+	})
+	slices.SortFunc(out, func(a, b Anomaly) int { return a.Began.Compare(b.Began) })
+	return out, err
+}
+
+func (p *PG) SetAnomalyEvent(ctx context.Context, id, event string) error {
+	if !isID(id) || event != "" && !isID(event) {
+		return fmt.Errorf("%q or %q is no anomaly", id, event)
+	}
+	return p.exec(ctx, `UPDATE metric_anomalies SET event_alert_history_id = $2 WHERE alert_history_id = $1`, id, orNil(event))
+}
+
 func (p *PG) OpenAnomalies(ctx context.Context, cluster string) ([]Anomaly, error) {
 	var out []Anomaly
 	err := p.d.Do(ctx, func(q db.Querier) error {
@@ -300,6 +356,42 @@ func window(f stats.Finding, began time.Time) (time.Time, time.Time) {
 	return from.UTC(), to.UTC()
 }
 
+// findingColumns are a finding's leak (MX-63), its other metric's move
+// (MX-61) and its peers as metric_anomalies keeps them: each empty for none.
+type findingColumns struct {
+	stage          string
+	climb          int64
+	restarts       int
+	ceiling        *float64
+	pods, podsOf   int
+	follows        bool
+	other          string
+	change         *float64
+	same           bool
+	peers, showing int
+	peersWords     string
+}
+
+// columnsOf are a finding's leak, the other metric's move (MX-61) and its
+// peers, as the columns take them.
+func columnsOf(f stats.Finding) findingColumns {
+	var c findingColumns
+	if l := f.Leak; l != nil {
+		c.stage, c.climb, c.restarts = l.Stage, int64(max(l.ClimbFor, 0)/time.Second), max(l.Restarts, 0)
+		if l.Ceiling != 0 {
+			c.ceiling = nullable(finite(l.Ceiling), true)
+		}
+		c.pods, c.podsOf, c.follows = max(l.Pods, 0), max(l.PodsOf, 0), l.FollowsVCPU
+	}
+	if t := f.Together; t != nil {
+		c.other, c.change, c.same = t.Other, nullable(finite(t.Change), true), t.Same
+	}
+	if f.Peers != nil {
+		c.peers, c.showing, c.peersWords = max(f.Peers.Of, 0), max(f.Peers.Showing, 0), f.Peers.Words
+	}
+	return c
+}
+
 func (p *PG) RaiseAnomaly(ctx context.Context, a Anomaly) (Anomaly, bool, error) {
 	if a.Kind != AlertKindAnomaly && a.Kind != AlertKindTrend {
 		return Anomaly{}, false, fmt.Errorf("%q is no kind of anomaly", a.Kind)
@@ -325,11 +417,7 @@ func (p *PG) RaiseAnomaly(ctx context.Context, a Anomaly) (Anomaly, bool, error)
 	if f.Arrives != nil {
 		arrFrom, arrTo = nullTime(&f.Arrives.From), nullTime(&f.Arrives.To)
 	}
-	var peers, showing int
-	peersWords := ""
-	if f.Peers != nil {
-		peers, showing, peersWords = max(f.Peers.Of, 0), max(f.Peers.Showing, 0), f.Peers.Words
-	}
+	c := columnsOf(f)
 	from, to := window(f, a.Began)
 	onset := f.Onset
 	if onset.IsZero() {
@@ -353,14 +441,15 @@ func (p *PG) RaiseAnomaly(ctx context.Context, a Anomaly) (Anomaly, bool, error)
 			detail_text, basis_text, observed_value, baseline_value, slope_per_hour, slope_low_per_hour, slope_high_per_hour, limit_value,
 			limit_text, is_limit_below, arrives_from_at, arrives_to_at, peers_count, peers_showing_count, peers_words, change_kind, change_ref,
 			change_words, is_confirmed, confirmed_at, confirmed_by, looks_count, case_key, is_case_joined, diagnosis_started_at, ended_reason,
-			risk_level, risk_reason_text)
+			risk_level, risk_reason_text, leak_stage, leak_climb_seconds, leak_restarts_count, leak_ceiling_value, leak_pods_count,
+			leak_pods_of_count, leak_is_following_vcpu, together_metric, together_change, together_is_same, event_alert_history_id)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26,
-			$27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, '', $40, $41)`,
+			$27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, '', $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52)`,
 			a.ID, orNil(a.ProfileID), orNil(a.VerdictID), a.Check, f.Kind, f.Metric, f.Query, a.Object.WorkloadKind, a.Object.WorkloadName,
 			a.Object.Node, f.Profile, onset.UTC(), from, to, f.Detail, f.Basis, finite(f.Value), finite(f.Baseline), slope, low, high, limit,
-			limitText, below, arrFrom, arrTo, peers, showing, peersWords, a.ChangeKind, a.ChangeRef, f.CoincidesWith,
+			limitText, below, arrFrom, arrTo, c.peers, c.showing, c.peersWords, a.ChangeKind, a.ChangeRef, f.CoincidesWith,
 			a.Confirmed, nullTime(a.ConfirmedAt), a.ConfirmedBy, max(a.Looks, 0), a.Case, a.CaseJoined, nullTime(a.DiagnosisStarted),
-			a.Risk.Level, a.Risk.Reason)
+			a.Risk.Level, a.Risk.Reason, c.stage, c.climb, c.restarts, c.ceiling, c.pods, c.podsOf, c.follows, c.other, c.change, c.same, orNil(a.Event))
 		return err
 	})
 	if err != nil {
@@ -413,6 +502,10 @@ func (p *PG) SawAnomaly(ctx context.Context, id string, at time.Time, looks int,
 	if f.Arrives != nil {
 		arrFrom, arrTo = nullTime(&f.Arrives.From), nullTime(&f.Arrives.To)
 	}
+	// The leak, the other metric and the peers are as this look found
+	// them, as Memory's sighted keeps them: a leak's stage moves on, and
+	// how many pods show it changes with the pods (MX-63, MX-64).
+	c := columnsOf(f)
 	return p.d.Tx(ctx, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE alert_history SET seen_at = greatest(seen_at, $2) WHERE alert_history_id = $1`, id, at.UTC()); err != nil {
 			return err
@@ -422,8 +515,11 @@ func (p *PG) SawAnomaly(ctx context.Context, id string, at time.Time, looks int,
 			observed_value = $6, slope_per_hour = coalesce($7, slope_per_hour), slope_low_per_hour = coalesce($8, slope_low_per_hour),
 			slope_high_per_hour = coalesce($9, slope_high_per_hour), arrives_from_at = coalesce($10, arrives_from_at),
 			arrives_to_at = coalesce($11, arrives_to_at), profile_kind = CASE WHEN $12 = '' THEN profile_kind ELSE $12 END,
-			baseline_value = $13 WHERE alert_history_id = $1`,
-			id, max(looks, 0), later(f.Window.To, at).UTC(), f.Detail, f.Basis, finite(f.Value), slope, low, high, arrFrom, arrTo, f.Profile, finite(f.Baseline))
+			baseline_value = $13, peers_count = $14, peers_showing_count = $15, peers_words = $16, leak_stage = $17, leak_climb_seconds = $18,
+			leak_restarts_count = $19, leak_ceiling_value = $20, leak_pods_count = $21, leak_pods_of_count = $22, leak_is_following_vcpu = $23,
+			together_metric = $24, together_change = $25, together_is_same = $26 WHERE alert_history_id = $1`,
+			id, max(looks, 0), later(f.Window.To, at).UTC(), f.Detail, f.Basis, finite(f.Value), slope, low, high, arrFrom, arrTo, f.Profile, finite(f.Baseline),
+			c.peers, c.showing, c.peersWords, c.stage, c.climb, c.restarts, c.ceiling, c.pods, c.podsOf, c.follows, c.other, c.change, c.same)
 		return err
 	})
 }

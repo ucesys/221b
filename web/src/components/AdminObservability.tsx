@@ -4,13 +4,16 @@
 // AdminObservability); the source's dialog (AdminSourceDialog); History,
 // how long alerts and firings are kept (AdminHistory); Early warnings, the
 // channels told and the namespaces watched (AdminEarlyWarnings, M2);
-// Profiles, the nightly pass's limits and its review (AdminProfiles). Logs
+// Profiles, the nightly pass's limits and its review (AdminProfiles);
+// Detection, the thresholds of what Lestrade raises (AdminDetection,
+// MX-60 to MX-65). Logs
 // (a later iteration) has its place, as drawn, with nothing to set yet. A
 // SuperAdmin's page: Administration refuses it to anyone else, and so does
 // the server.
 import { Fragment, useCallback, useEffect, useState, type CSSProperties } from 'react'
 import { everyText, fetchMetricSources, keepsText, type MetricSourceRow, type MetricSourcesView, type SourceState } from '../api/metricSources'
 import { adminHref, navigate, observabilityHref } from '../lib/router'
+import { AdminDetection } from './AdminDetection'
 import { AdminEarlyWarnings } from './AdminEarlyWarnings'
 import { AdminHistory } from './AdminHistory'
 import { AdminProfiles } from './AdminProfiles'
@@ -18,7 +21,7 @@ import { SourceDialog } from './AdminSourceDialog'
 import { InstallMonitoring } from './InstallMonitoring'
 import { Loading } from './Loading'
 
-export type ObservabilitySection = 'sources' | 'logs' | 'early-warnings' | 'history' | 'profiles'
+export type ObservabilitySection = 'sources' | 'logs' | 'early-warnings' | 'history' | 'profiles' | 'detection'
 
 const GROUPS: { label: string; sections: { id: ObservabilitySection; label: string; hint: string }[] }[] = [
   {
@@ -34,6 +37,7 @@ const GROUPS: { label: string; sections: { id: ObservabilitySection; label: stri
       { id: 'early-warnings', label: 'Early warnings', hint: 'Channels that are told; namespaces whose constant metrics are watched' },
       { id: 'history', label: 'History', hint: 'How long alerts and firings are kept' },
       { id: 'profiles', label: 'Profiles', hint: 'How each metric usually moves, worked out every night' },
+      { id: 'detection', label: 'Detection', hint: 'What Lestrade raises, and how it rates it' },
     ],
   },
 ]
@@ -98,6 +102,7 @@ export function AdminObservability({ path, onToast }: { path: string[]; onToast:
         {section === 'sources' && <MetricsSources onToast={onToast} />}
         {section === 'history' && <AdminHistory />}
         {section === 'profiles' && <AdminProfiles onToast={onToast} />}
+        {section === 'detection' && <AdminDetection onToast={onToast} />}
         {section === 'early-warnings' && <AdminEarlyWarnings onToast={onToast} />}
         {section === 'logs' && <LogsPlace />}
       </section>

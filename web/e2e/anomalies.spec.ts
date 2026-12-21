@@ -878,3 +878,93 @@ test('a case opened from an anomaly’s drawer, and its objects, open over Anoma
     await page.request.post(`/api/v1/aiops/cases/${c.id}/close`, { headers: SAME, data: { outcome: 'noAction', explanation: 'e2e: done' } })
   }
 })
+
+// MX-64 and MX-66 (the owner, December 21, 2026): the rows are the API's
+// contract, answered here; three anomalies of one cluster event are marked
+// as one, a leak says its stage, what vCPU did and N of M pods, the drawer
+// lists the others of its event, each opening its own drawer; Normal for
+// this workload dismisses as normal in one click, on the row and in the
+// drawer, with a toast that says so.
+test('one cluster event is marked as one, a leak says its stage, and Normal for this workload dismisses in one click (MX-64, MX-66)', async ({ page }) => {
+  const at = new Date().toISOString()
+  const of = (anomalyId: string, number: number, name: string, over: Record<string, unknown> = {}) =>
+    observedRow({ ...CONFIRMED, anomalyId, number, event: 'e2e-ev-1', risk: { level: 'medium', reason: 'Its memory is near its limit.' }, objects: [{ kind: 'StatefulSet', namespace: 'web', name, value: 1, firstAt: at }], ...over })
+  const leak = of('e2e-ev-2', 412, 'cart', {
+    check: 'workload.memory-leak',
+    title: 'workload.memory-leak',
+    sentence: 'Memory of cart climbed for 9 hours and stays at 7.4 GiB',
+    shape: 'leak',
+    finding: {
+      kind: 'leak',
+      onset: at,
+      detail: '',
+      basis: '',
+      value: 7.9e9,
+      baseline: 3e9,
+      window: { from: at, to: at },
+      peers: { of: 6, showing: 2, words: '2 of 6 pods' },
+      leak: { stage: 'at-ceiling', climbSeconds: 9 * 3600, restarts: 2, ceiling: 7.9e9, pods: 2, podsOf: 6, followsVcpu: false },
+      together: { other: 'vCPU', change: 0.02, same: false },
+    },
+  })
+  let rows: Record<string, unknown>[] = [of('e2e-ev-1', 411, 'orders'), leak, of('e2e-ev-3', 413, 'basket'), observedRow({ ...CONFIRMED, anomalyId: 'e2e-alone', number: 414, risk: { level: 'medium', reason: 'x' } })]
+  const posted: { id: string; body: unknown }[] = []
+  const others = (id: string) =>
+    rows
+      .filter((r) => r.event === 'e2e-ev-1' && r.anomalyId !== id)
+      .map((r) => ({ anomalyId: r.anomalyId, number: r.number, cluster: 'local', kind: 'StatefulSet', namespace: 'web', name: (r.objects as { name: string }[])[0]!.name, onset: at, state: 'confirmed' }))
+  await page.route(/\/api\/v1\/observability\/anomalies(\?|$)/, (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ at: new Date().toISOString(), clusters: [{ id: 'local', name: 'local' }], anomalies: rows }) }),
+  )
+  await page.route(/\/api\/v1\/observability\/anomalies\/e2e-[a-z0-9-]+(\/[a-z]+)?$/, async (route) => {
+    const [, id, action] = /anomalies\/(e2e-[a-z0-9-]+)(?:\/([a-z]+))?$/.exec(new URL(route.request().url()).pathname)!
+    if (action === 'chart')
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ state: 'off', message: 'This cluster has no metrics source.', metric: 'm', line: '', quantity: 'level', window: { from: at, to: at }, onset: at, points: [] }),
+      })
+    if (route.request().method() === 'POST' && action === 'dismiss') {
+      posted.push({ id: id!, body: route.request().postDataJSON() })
+      rows = rows.map((r) => (r.anomalyId === id ? { ...r, needsAttention: false, dismissed: { by: 'e2e@example.com', at: new Date().toISOString(), reason: '', reasonKind: 'normal' } } : r))
+    }
+    const r = rows.find((x) => x.anomalyId === id)!
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...r, mayAck: true, mayAct: true, triages: [], eventOthers: others(id!) }) })
+  })
+  await page.goto('/#/observability/anomalies')
+  const row = (id: string) => page.locator(`[data-testid="anomaly-row"][data-id="${id}"]`)
+  await expect(row('e2e-ev-2').getByTestId('anomaly-event')).toHaveText('1 of 3')
+  await expect(row('e2e-ev-1').getByTestId('anomaly-event')).toHaveText('1 of 3')
+  await expect(row('e2e-alone').getByTestId('anomaly-event')).toHaveCount(0)
+  await expect(row('e2e-ev-2').getByTestId('anomaly-says')).toContainText('leak at its ceiling · 2 of 6 pods · vCPU rose 2% meanwhile')
+  // The button fits its row.
+  await expect(row('e2e-ev-2').getByTestId('anomaly-row-normal')).toBeInViewport({ ratio: 1 })
+
+  await row('e2e-ev-2').click()
+  const drawer = page.getByTestId('anomaly-drawer')
+  await expect(drawer.getByTestId('anomaly-leak')).toHaveText('at its ceiling, after climbing 9 hours on 2 of 6 pods · 2 restarts · vCPU did not follow')
+  await expect(drawer.getByTestId('anomaly-pods')).toHaveText('2 of 6 pods show it')
+  await expect(drawer.getByTestId('anomaly-together')).toHaveText('vCPU rose 2% meanwhile')
+  await expect(drawer.getByTestId('anomaly-event-words')).toContainText('2 other workloads')
+  // One of the others opens its own drawer, here.
+  await drawer.getByTestId('anomaly-event-other').filter({ hasText: 'web / basket' }).click()
+  await expect(page).toHaveURL(/#\/observability\/anomalies\/anomaly\/e2e-ev-3$/)
+  await expect(drawer.getByTestId('anomaly-drawer-body')).toHaveAttribute('data-id', 'e2e-ev-3')
+
+  // One click in the drawer: no dialog, dismissed as normal, a toast that says so.
+  await drawer.getByTestId('anomaly-normal').click()
+  await expect(page.getByRole('status').filter({ hasText: 'A-413 dismissed as normal for this workload' })).toBeVisible()
+  await expect(page.getByRole('alertdialog')).toHaveCount(0)
+  await expect(drawer.getByTestId('anomaly-restore')).toBeVisible()
+  await page.keyboard.press('Escape')
+
+  // One click on a row: the row is not opened, and it leaves the list.
+  await row('e2e-alone').getByTestId('anomaly-row-normal').click()
+  await expect(page.getByRole('status').filter({ hasText: 'A-414 dismissed as normal for this workload' })).toBeVisible()
+  await expect(page).toHaveURL(/#\/observability\/anomalies$/)
+  await expect(row('e2e-alone')).toHaveCount(0)
+  expect(posted).toEqual([
+    { id: 'e2e-ev-3', body: { kind: 'normal', reason: '' } },
+    { id: 'e2e-alone', body: { kind: 'normal', reason: '' } },
+  ])
+})

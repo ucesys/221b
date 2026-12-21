@@ -168,6 +168,11 @@ type Anomaly struct {
 	// nil while it is not dismissed. A dismissed anomaly is listed only
 	// behind Show dismissed.
 	Dismissed *Dismissal
+	// Event is the cluster event it is part of (MX-64;
+	// event_alert_history_id): the ID of the first anomaly of its cluster
+	// whose same check fired with an onset within EventWithin of the
+	// others', that one's own ID for the first; "" when it fired alone.
+	Event string
 }
 
 // AnomalyQuery is what Anomalies lists: the anomalies and trends of some

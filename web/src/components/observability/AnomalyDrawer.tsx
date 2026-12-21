@@ -11,29 +11,44 @@
 // the Timeline* shows its object's hours around it, as its row's link does.
 // Its case and its objects open over the page (MX-57, MX-58): opening a
 // case leaves the person here, with a toast that links it.
+//
+// Since the detection was made precise (the owner, December 21, 2026): it
+// says N of M pods, a leak's stage, what the workload's other metric did,
+// and the others of its cluster event, each a link that opens over the
+// page (MX-64); *Normal for this workload* dismisses it as normal in one
+// click, as the dialog's first reason does, with a toast that says what it
+// did; the dialog stays for the other reasons (MX-66).
 import { useCallback, useEffect, useState } from 'react'
 import { CallError } from '../../api/call'
 import {
   actOnAnomaly,
   actable,
   anomalyLabel,
+  AS_NORMAL,
   DISMISS_KINDS,
+  eventText,
   findingLine,
+  leakText,
+  normalDone,
   OUTCOME_WORDS,
+  peersSayMore,
+  podsText,
   readAnomaly,
   RISK_WORDS,
   stateWords,
   rowHref,
+  togetherText,
   triageLine,
   VERDICT_WORDS,
   type AnomalyAction,
   type AnomalyDetail,
   type BesideWarning,
   type DismissKind,
+  type EventAnomaly,
   type Triage,
 } from '../../lib/anomalies'
 import { fmtTs } from '../../lib/format'
-import { caseLink } from '../../lib/peek'
+import { anomalyLink, caseLink } from '../../lib/peek'
 import { timelineHref } from '../../lib/router'
 import { caseOpenedToast, showToast } from '../../lib/toast'
 import { runHref } from '../aiops/jobsRoute'
@@ -214,6 +229,31 @@ function Beside({ a }: { a: AnomalyDetail }) {
   )
 }
 
+/** The others of its cluster event, each a link that opens it over the page (MX-64). */
+function EventOthers({ a, clusterName }: { a: AnomalyDetail; clusterName: (cluster: string) => string }) {
+  const list = a.eventOthers ?? []
+  if (a.eventUnread) return <span style={{ color: 'var(--fg3)' }}>They could not be read: {a.eventUnread}</span>
+  const kind = a.objects[0]?.kind ?? ''
+  if (list.length === 0) return <span style={{ color: 'var(--fg3)' }}>Of a cluster event whose others you may not see, or that ended long ago.</span>
+  return (
+    <span data-testid="anomaly-event-others">
+      <span data-testid="anomaly-event-words">
+        {eventText(list.length, kind)}, whose {a.check} fired within 5 minutes of it:{' '}
+      </span>
+      {list.map((o: EventAnomaly, i) => (
+        <span key={o.anomalyId}>
+          {i > 0 && ', '}
+          <a className="rk-link" {...anomalyLink('anomaly', o.anomalyId, rowHref({ type: 'anomaly', anomalyId: o.anomalyId, earlyWarningId: '' }))} data-testid="anomaly-event-other" data-id={o.anomalyId}>
+            {anomalyLabel(o) ? `${anomalyLabel(o)} · ` : ''}
+            {o.namespace ? `${o.namespace} / ${o.name}` : o.name}
+          </a>
+          {o.cluster !== a.cluster && <span style={{ color: 'var(--fg3)' }}> on {clusterName(o.cluster)}</span>}
+        </span>
+      ))}
+    </span>
+  )
+}
+
 /** The Dismiss dialog: what a dismissal does, and why it is one (MX-46). */
 function DismissDialog({ a, busy, error, onDismiss, onCancel }: { a: AnomalyDetail; busy: boolean; error?: string; onDismiss: (why: { kind: DismissKind; reason: string }) => void; onCancel: () => void }) {
   const [kind, setKind] = useState<DismissKind | ''>('')
@@ -283,23 +323,24 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
   useEffect(() => read(), [read])
   const a = got.id === id ? got.a : null
   const error = got.id === id ? got.error : ''
-  const act = async (action: AnomalyAction, why?: { kind: DismissKind; reason: string }) => {
+  const act = async (action: AnomalyAction, why?: { kind: DismissKind; reason: string }, oneClick = false) => {
     setBusy(true)
     setRefusal(null)
     setNotDismissed('')
     try {
-      const next = await actOnAnomaly(id, action, why)
+      const next = await actOnAnomaly(id, action, oneClick ? AS_NORMAL : why)
       setGot({ id, a: next, error: '' })
       setDismissing(false)
       // The case opened stays a link away: the person stays here (MX-57).
       if (action === 'case' && next.case) showToast(caseOpenedToast(next.case, 'with the anomaly’s chart. The audit log names you'))
+      else if (oneClick) onToast(normalDone(next))
       else onToast(DONE[action])
       onChanged?.()
     } catch (e) {
       const c = e instanceof CallError ? (e.body?.case as { id: string; number: number } | undefined) : undefined
       const text = e instanceof Error ? e.message : String(e)
       // The dialog says why a dismissal was refused: it is over the drawer.
-      if (action === 'dismiss') setNotDismissed(text)
+      if (action === 'dismiss' && !oneClick) setNotDismissed(text)
       else setRefusal({ text, case: c })
       read()
     } finally {
@@ -341,6 +382,17 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
           data-testid="anomaly-diagnose"
         >
           {a.diagnosis ? 'Diagnosis started' : 'Diagnose'}
+        </button>
+      )}
+      {may && !a.dismissed && (
+        <button
+          className="rk-btn"
+          disabled={busy}
+          onClick={() => void act('dismiss', undefined, true)}
+          title="Dismiss it as normal for this workload, in one click: its profile counts these hours in its usual range from the next nightly pass. Restore undoes it. The audit log names you."
+          data-testid="anomaly-normal"
+        >
+          Normal for this workload
         </button>
       )}
       {may && !a.dismissed && (
@@ -455,6 +507,38 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
                 </>
               )}
             </dd>
+            {podsText(a.finding) && (
+              <>
+                <dt style={dt}>Pods</dt>
+                <dd data-testid="anomaly-pods">
+                  {podsText(a.finding)} {a.finding?.peers?.showing === 1 ? 'shows' : 'show'} it{peersSayMore(a.finding) ? ` · ${a.finding!.peers!.words}` : ''}
+                </dd>
+              </>
+            )}
+            {a.finding?.leak && (
+              <>
+                <dt style={dt}>Leak</dt>
+                <dd data-testid="anomaly-leak" data-stage={a.finding.leak.stage}>
+                  {leakText(a.finding)}
+                </dd>
+              </>
+            )}
+            {a.finding?.together && (
+              <>
+                <dt style={dt}>{a.finding.together.other}</dt>
+                <dd data-testid="anomaly-together" data-same={a.finding.together.same}>
+                  {togetherText(a.finding)}
+                </dd>
+              </>
+            )}
+            {a.event && (
+              <>
+                <dt style={dt}>At the same time</dt>
+                <dd data-testid="anomaly-event">
+                  <EventOthers a={a} clusterName={clusterName} />
+                </dd>
+              </>
+            )}
             <dt style={dt}>Began</dt>
             <dd>{fmtTs(a.began)}</dd>
             <dt style={dt}>Risk</dt>

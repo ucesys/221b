@@ -466,7 +466,9 @@ func TestASecondOpinionInAPilot(t *testing.T) {
 // people overruled it.
 func TestOutcomesAreKeptAndGivenBack(t *testing.T) {
 	ctx := context.Background()
-	w := newTriage(t, nil)
+	// The same check comes back half an hour after it ended: with no
+	// hold-off, which would hold it off (MX-64).
+	w := newTriage(t, noHoldOff)
 	w.runner.answers = []string{`{"verdict": "case", "reason": "Memory up by half.", "confidence": "high", "title": "t"}`}
 	a := w.confirm(t0.Add(time.Hour))
 	// A person dismisses what Wiggins said was a case: overruled.

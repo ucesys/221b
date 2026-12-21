@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/ucesys/221b/server/internal/api"
@@ -101,12 +102,14 @@ func (w *wiring) wireLestrade(ctx context.Context) {
 		Anomalies: lw.store,
 		// After M3: how much the nightly pass keeps and how long it asks.
 		ProfileLimits: w.profileLimits(),
-		Metadata:      w.lestradeMetadata,
-		Tests:         lestradeTests(), // part A's statistics
-		Classify:      lestradeClassify(),
-		Cycle:         lestradeCycle(),
-		Changes:       w.lestradeChanges, // part D's past changes and the Helm revisions, as spans
-		Reach:         w.lestradeReach,   // part R's reach of the store
+		// The detection's thresholds (MX-60 to MX-65), read at each look.
+		Thresholds: w.detectionThresholds(),
+		Metadata:   w.lestradeMetadata,
+		Tests:      lestradeTests(), // part A's statistics
+		Classify:   lestradeClassify(),
+		Cycle:      lestradeCycle(),
+		Changes:    w.lestradeChanges, // part D's past changes and the Helm revisions, as spans
+		Reach:      w.lestradeReach,   // part R's reach of the store
 	}
 	// Part E's: the cases of anomalies and trends and the case's snapshot
 	// (*casework.Service), and the judge (*verdicts.Service); each only
@@ -197,6 +200,44 @@ func (w *wiring) profileLimits() func(ctx context.Context) (profiles.Limits, err
 		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		return profiles.OptionReader(reg.Int).Limits(rctx)
+	}
+}
+
+// thresholdsFor is how long the detection's thresholds, once read, are
+// taken as they are: a look asks them of each object it judges, and a
+// save is in effect within it.
+const thresholdsFor = 30 * time.Second
+
+// addDetectionOptions puts the detection's thresholds in All options
+// (MX-60 to MX-65), once.
+func (w *wiring) addDetectionOptions() {
+	if reg := w.options(); !slices.Contains(reg.Groups(), lestrade.DetectionOptionGroup) {
+		reg.Add(lestrade.DetectionOptionGroup, nil)
+	}
+}
+
+// detectionThresholds reads the detection's thresholds as the options
+// have them, at most once in thresholdsFor.
+func (w *wiring) detectionThresholds() func(ctx context.Context) (stats.Thresholds, error) {
+	w.addDetectionOptions()
+	reg := w.options()
+	var mu sync.Mutex
+	var last stats.Thresholds
+	var readAt time.Time
+	return func(ctx context.Context) (stats.Thresholds, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if !readAt.IsZero() && time.Since(readAt) < thresholdsFor {
+			return last, nil
+		}
+		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		t, err := lestrade.DetectionOptionReader(reg.Value).Thresholds(rctx)
+		if err != nil {
+			return t, err
+		}
+		last, readAt = t, time.Now()
+		return t, nil
 	}
 }
 

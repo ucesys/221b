@@ -392,7 +392,7 @@ describe('anomalies and trends', () => {
     expect(within(t).getByTestId('anomaly-type').textContent).toBe('Trend')
     expect(within(t).getByTestId('anomaly-shape').getAttribute('data-shape')).toBe('rising-floor')
     expect(within(t).getByTestId('anomaly-sentence').textContent).toBe(trend.sentence)
-    expect(t.textContent).toContain('workload.memory-floor · rising floor · since the 09:10 rollout of engine revision 41 · all 6 replicas')
+    expect(t.textContent).toContain('workload.memory-floor · rising floor · since the 09:10 rollout of engine revision 41 · 6 of 6 pods')
     expect(within(t).getByTestId('anomaly-state').textContent).toMatch(/^Diagnosedarrives \S+( \S+)? to \S+ \S+$/)
     expect(within(t).getByTestId('anomaly-case').textContent).toBe('C-51')
     expect(within(t).getByTestId('anomaly-object').textContent).toBe('analytics / engine-executor')
@@ -702,6 +702,118 @@ describe('an anomaly’s triage and a person’s actions', () => {
     fireEvent.click(within(dialog).getByText('Cancel'))
     expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(screen.getByTestId('anomaly-drawer-body')).toBeTruthy()
+  })
+
+  // MX-64: N of M pods, a leak's stage, what the other metric did, and the others of its cluster event.
+  const leaking: Anomaly = {
+    ...an,
+    anomalyId: 'an-7',
+    number: 207,
+    shape: 'leak',
+    event: 'an-6',
+    objects: [{ kind: 'StatefulSet', namespace: 'shop', name: 'cart', value: 7.9e9, firstAt: '2026-12-01T05:00:00Z' }],
+    finding: {
+      kind: 'leak',
+      onset: '2026-12-01T05:00:00Z',
+      detail: '',
+      basis: '',
+      value: 7.9e9,
+      baseline: 3e9,
+      window: { from: '2026-12-01T05:00:00Z', to: '2026-12-01T14:00:00Z' },
+      peers: { of: 6, showing: 2, words: '2 of 6 pods' },
+      leak: { stage: 'at-ceiling', climbSeconds: 9 * 3600, restarts: 2, ceiling: 7.9e9, pods: 2, podsOf: 6, followsVcpu: false },
+      together: { other: 'vCPU', change: 0.02, same: false },
+    },
+  }
+  const first: Anomaly = { ...an, anomalyId: 'an-6', number: 206, event: 'an-6', objects: [{ kind: 'StatefulSet', namespace: 'shop', name: 'orders', value: 1, firstAt: '2026-12-01T05:01:00Z' }] }
+  const third: Anomaly = { ...an, anomalyId: 'an-8', number: 208, event: 'an-6', objects: [{ kind: 'StatefulSet', namespace: 'shop', name: 'basket', value: 1, firstAt: '2026-12-01T05:03:00Z' }] }
+
+  it('says a leak’s stage, what the other metric did, N of M pods and the others of its cluster event, each opening over the page (MX-64)', async () => {
+    vi.mocked(lib.readAnomalies).mockResolvedValue({ ...answer, anomalies: [first, leaking, third, an] })
+    vi.mocked(lib.readAnomaly).mockResolvedValue(
+      detailOf(leaking, {
+        eventOthers: [
+          { anomalyId: 'an-6', number: 206, cluster: 'local', kind: 'StatefulSet', namespace: 'shop', name: 'orders', onset: '2026-12-01T05:01:00Z', state: 'confirmed' },
+          { anomalyId: 'an-8', number: 208, cluster: 'local', kind: 'StatefulSet', namespace: 'shop', name: 'basket', onset: '2026-12-01T05:03:00Z', state: 'confirmed' },
+        ],
+      }),
+    )
+    go('#/observability/anomalies')
+    render(<Page />)
+    await waitFor(() => expect(rows()).toHaveLength(4))
+    // The table marks the three rows of one event; the one alone has no mark.
+    const mark = (id: string) => within(rows().find((r) => r.getAttribute('data-id') === id)!).queryByTestId('anomaly-event')
+    expect(mark('an-7')!.textContent).toBe('1 of 3')
+    expect(mark('an-6')!.getAttribute('data-event')).toBe('an-6')
+    expect(mark('an-8')).toBeTruthy()
+    expect(mark('an-1')).toBeNull()
+    const row = rows().find((r) => r.getAttribute('data-id') === 'an-7')!
+    expect(within(row).getByTestId('anomaly-says').textContent).toContain('leak at its ceiling · 2 of 6 pods · vCPU rose 2% meanwhile')
+
+    fireEvent.click(row)
+    await waitFor(() => expect(screen.getByTestId('anomaly-drawer-body').getAttribute('data-id')).toBe('an-7'))
+    expect(screen.getByTestId('anomaly-pods').textContent).toBe('2 of 6 pods show it')
+    expect(screen.getByTestId('anomaly-leak').textContent).toBe('at its ceiling, after climbing 9 hours on 2 of 6 pods · 2 restarts · vCPU did not follow')
+    expect(screen.getByTestId('anomaly-together').textContent).toBe('vCPU rose 2% meanwhile')
+    const others = screen.getByTestId('anomaly-event-others')
+    expect(within(others).getByTestId('anomaly-event-words').textContent).toContain('2 other workloads')
+    const links = within(others).getAllByTestId('anomaly-event-other')
+    expect(links.map((l) => l.textContent)).toEqual(['A-206 · shop / orders', 'A-208 · shop / basket'])
+    // On the Anomalies page a link opens the other's drawer here.
+    expect(links[0]!.getAttribute('href')).toBe('#/observability/anomalies/anomaly/an-6')
+  })
+
+  it('opens the others of a cluster event over any other page (MX-64)', async () => {
+    const { AnomalyDrawer } = await import('./AnomalyDrawer')
+    vi.mocked(lib.readAnomaly).mockResolvedValue(
+      detailOf(leaking, { eventOthers: [{ anomalyId: 'an-6', number: 206, cluster: 'dev', kind: 'StatefulSet', namespace: 'shop', name: 'orders', onset: '2026-12-01T05:01:00Z', state: 'confirmed' }] }),
+    )
+    go('#/home')
+    render(<AnomalyDrawer id="an-7" clusterName={(c) => (c === 'dev' ? 'lakehouse-dev' : c)} onClose={() => {}} onToast={toast} />)
+    const link = await screen.findByTestId('anomaly-event-other')
+    expect(link.getAttribute('data-peek')).toBe('anomaly:an-6')
+    expect(link.getAttribute('href')).toContain('peek=anomaly%3Aan-6')
+    expect(screen.getByTestId('anomaly-event-others').textContent).toContain('on lakehouse-dev')
+  })
+
+  it('dismisses as normal for this workload in one click, in the drawer and on the row, and says what it did (MX-66)', async () => {
+    const it1: Anomaly = { ...an, number: 123 }
+    vi.mocked(lib.readAnomalies).mockResolvedValue({ ...answer, anomalies: [it1, warning] })
+    vi.mocked(lib.readAnomaly).mockResolvedValue(detailOf(it1))
+    vi.mocked(lib.actOnAnomaly).mockResolvedValue(detailOf({ ...it1, needsAttention: false, dismissed: { by: 'ada@example.com', at: '2026-12-01T14:09:00Z', reason: '', reasonKind: 'normal' } }))
+    go('#/observability/anomalies/anomaly/an-1')
+    render(<Page />)
+    // In the drawer: no dialog, the dismissal the dialog's first reason makes, and a toast.
+    fireEvent.click(await screen.findByTestId('anomaly-normal'))
+    await waitFor(() => expect(lib.actOnAnomaly).toHaveBeenCalledWith('an-1', 'dismiss', { kind: 'normal', reason: '' }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringContaining('A-123 dismissed as normal for this workload')))
+    await waitFor(() => expect(screen.queryByTestId('anomaly-normal')).toBeNull())
+    expect(screen.queryByTestId('anomaly-dismiss')).toBeNull()
+
+    // On the row: the same, the row not opened; an early warning's row offers it not.
+    cleanup()
+    vi.clearAllMocks()
+    vi.mocked(lib.readAnomalies).mockResolvedValue({ ...answer, anomalies: [it1, warning] })
+    vi.mocked(lib.actOnAnomaly).mockResolvedValue(detailOf({ ...it1, needsAttention: false, dismissed: { by: 'ada@example.com', at: '2026-12-01T14:09:00Z', reason: '', reasonKind: 'normal' } }))
+    go('#/observability/anomalies')
+    render(<Page />)
+    await waitFor(() => expect(rows()).toHaveLength(2))
+    const warnRow = rows().find((r) => r.getAttribute('data-id') === 'ew-1')!
+    expect(within(warnRow).queryByTestId('anomaly-row-normal')).toBeNull()
+    const reads = vi.mocked(lib.readAnomalies).mock.calls.length
+    fireEvent.click(within(rows().find((r) => r.getAttribute('data-id') === 'an-1')!).getByTestId('anomaly-row-normal'))
+    await waitFor(() => expect(lib.actOnAnomaly).toHaveBeenCalledWith('an-1', 'dismiss', { kind: 'normal', reason: '' }))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringContaining('A-123 dismissed as normal for this workload')))
+    expect(window.location.hash).toBe('#/observability/anomalies')
+    expect(screen.queryByTestId('anomaly-drawer-body')).toBeNull()
+    // It reads the list again, where the dismissed one is gone.
+    await waitFor(() => expect(vi.mocked(lib.readAnomalies).mock.calls.length).toBeGreaterThan(reads))
+
+    // A refusal is said in the toast.
+    vi.mocked(lib.actOnAnomaly).mockRejectedValue(new CallError('this anomaly is dismissed already', 409, {}))
+    fireEvent.click(within(rows().find((r) => r.getAttribute('data-id') === 'an-1')!).getByTestId('anomaly-row-normal'))
+    await waitFor(() => expect(toast).toHaveBeenLastCalledWith('A-123 could not be dismissed: this anomaly is dismissed already'))
   })
 
   it('shows each row’s number and risk, hides the low ones until asked, and says how many (MX-46)', async () => {
