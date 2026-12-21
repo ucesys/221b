@@ -111,8 +111,12 @@ test("leak-day's timeline lists in the page what the API lists, in its order, ea
     const firing = events.find((e) => e.text.startsWith('Prometheus alert ExecutorRestarting firing on engine-executor-2'))!
     expect([killed.severity, killed.severityWord, firing.severity, firing.severityWord]).toEqual(['high', 'OOMKilled', 'medium', 'warning (Prometheus)'])
     expect(events.filter((e) => e.kind === 'change').map((e) => e.severity ?? '')).toEqual(events.filter((e) => e.kind === 'change').map(() => ''))
+    // In a window too short for it, pointing at the line scrolls the page first, and the tip stays.
+    const size = page.viewportSize()!
+    await page.setViewportSize({ width: size.width, height: 560 })
     await page.getByTestId('timeline-line').filter({ hasText: firing.text }).getByTestId('timeline-severity').hover()
     await expect(page.getByTestId('tip')).toHaveText('warning (Prometheus)')
+    await page.setViewportSize(size)
     // Prometheus' alert is marked on the chart, its number on its line (MX-74).
     expect(marks.map((m) => m.text)).toContain(firing.text)
     await expect(page.getByTestId('timeline-line').filter({ hasText: firing.text }).getByTestId('timeline-mark')).toHaveText(String(marks.findIndex((m) => m.text === firing.text) + 1))

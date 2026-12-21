@@ -276,10 +276,17 @@ test('the bell stands for what waits in the Inbox, in every area, and opens it; 
     await page.goto('/' + hash)
     const bell = page.getByTestId('inbox-bell')
     await expect(bell).toBeVisible()
-    // Right of Live, the first of the icons (CF-41); no yellow i beside it.
-    const [b, l] = [await bell.boundingBox(), await page.getByTestId('live').boundingBox()]
-    expect(l!.x).toBeLessThan(b!.x)
-    expect(await bell.evaluate((el) => el.previousElementSibling?.getAttribute('data-testid'))).toBe('live')
+    // Right of Live and its time zone (MX-77), the first of the icons (CF-41); no yellow i beside it.
+    const [b, l, z] = [await bell.boundingBox(), await page.getByTestId('live').boundingBox(), await page.getByTestId('time-zone').boundingBox()]
+    expect(l!.x).toBeLessThan(z!.x)
+    expect(z!.x).toBeLessThan(b!.x)
+    expect(
+      await bell.evaluate((el) => {
+        const zone = el.previousElementSibling
+        const named = zone?.getAttribute('data-testid') ?? (zone?.querySelector('[data-testid="time-zone"]') ? 'time-zone' : null)
+        return [named, zone?.previousElementSibling?.getAttribute('data-testid')]
+      }),
+    ).toEqual(['time-zone', 'live'])
     await expect(page.getByTestId('admin-flag')).toHaveCount(0)
     // Its colour says what waits; it carries no number.
     await expect(bell).toHaveAttribute('data-state', /^(p01|waiting|none)$/)

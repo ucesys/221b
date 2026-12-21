@@ -398,8 +398,10 @@ func splitView(q string) (question, view string) {
 	return strings.TrimSpace(q[:i] + q[i+j+len("</console-view>"):]), strings.TrimSpace(q[i+len("<console-view>") : i+j])
 }
 
-// reTime is the time a conversation sends after its question.
-var reTime = regexp.MustCompile(`^It is [A-Z][a-z]+day \d{1,2} [A-Z][a-z]+ \d{4}, \d\d:\d\d UTC\.$`)
+// reTime is the time a conversation sends after its question, with the
+// line of the zone the person reads times in where the question names one
+// (MX-77).
+var reTime = regexp.MustCompile(`^It is [A-Z][a-z]+day \d{1,2} [A-Z][a-z]+ \d{4}, \d\d:\d\d UTC\.(\nThe person reads times in [^\n]+)?$`)
 
 // HandedMark starts what a hand-over adds after its task: what the asker
 // knows already. The scripts read the task alone.
