@@ -1194,7 +1194,10 @@ func (l *laneLook) together(ctx context.Context, s *subject, out []found, window
 	share := l.thresholds().TogetherShare
 	for i := range out {
 		k := objKey(out[i].obj)
-		out[i].f.Together = stats.MovedTogether(own[k], companion[k], s.companionName, out[i].f.Onset, l.now, share)
+		// What the lane could not measure leaves what a test measured.
+		if t := stats.MovedTogether(own[k], companion[k], s.companionName, out[i].f.Onset, l.now, share); t != nil {
+			out[i].f.Together = t
+		}
 	}
 	return nil
 }

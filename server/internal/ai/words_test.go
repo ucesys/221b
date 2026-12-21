@@ -71,7 +71,9 @@ func TestNoTextOfTheServerSaysCPU(t *testing.T) {
 				// The unit of a finding on a count of a process's threads,
 				// "0.2 threads an hour" (MX-46): these two words whole, in the
 				// one file that names units, under the same ruling.
-				if (s == "thread" || s == "threads") && filepath.ToSlash(path) == "../../internal/stats/words.go" {
+				// The unit of the detection option of least move of them, in
+				// the one file that lists those options, the same way.
+				if (s == "thread" || s == "threads") && (filepath.ToSlash(path) == "../../internal/stats/words.go" || filepath.ToSlash(path) == "../../internal/lestrade/detect_options.go") {
 					return true
 				}
 				for _, a := range allowed {
