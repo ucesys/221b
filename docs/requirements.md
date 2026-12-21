@@ -1614,7 +1614,7 @@ It is built in four steps, each useful without the next:
   - [x] MX-44 Alerts read at a glance with the rest in the drawer, its columns menu and its controls on two lines; *As of* closed by a click outside or Escape; the AIOps tab Mycroft named Library; the Timeline's charts of a window with no finding
   - [x] MX-45 the State column fits its row; an anomaly's and a trend's row opens its drawer, with the Timeline a link in both; the drawer's chart with the usual range of its profile, and the early warnings beside it, which Wiggins' packet lists too
   - [x] MX-46 an anomaly's number (`A-123`) and its risk level with why, the low ones hidden until asked for; the Dismiss dialog and its kinds of reason, *Normal for this workload* teaching the profile; people's reasons in Wiggins' packet; a count's unit in a finding
-  - [x] MX-47 the whole cluster's Timeline with what was done through the console, *Changes* apart from *Kubernetes*, and what was already wrong when the window starts; the *Source* of an alert, Kubernetes or Prometheus, on Alerts and the Timeline
+  - [x] MX-47 the whole cluster's Timeline with what was done through the console, *Changes* apart from *Kubernetes*, and what was already wrong when the window starts (removed by MX-73); the *Source* of an alert, Kubernetes or Prometheus, on Alerts and the Timeline
   - [x] MX-48 the profiles of very large namespaces, read in pieces within the store's limits; the pods all tied to their workloads; what stays cut said; the fast lane's constant metrics in turns
   - [x] MX-49 a Watson command on any object of a namespace on the whole cluster's Timeline for who may see the namespace, its record a SuperAdmin's; a Secret by its name, no value; an object of no namespace but a node a SuperAdmin's
   - [x] MX-50 a workload is *constant* by its own samples, not its namespace's
@@ -1637,6 +1637,12 @@ It is built in four steps, each useful without the next:
   - [x] MX-65 stricter profiles: a noisy profile's usual range widened, a volume judged only by its fill rate toward its capacity (ProfileDays in the rating is part R's); a profile of fewer than *ProfileDays* of history, as one of too little history, rated above low only by harm
   - [x] MX-66 *Normal for this workload* in one click, in the drawer and on the row, as the dialog's first reason, with a toast that says what it did
   - [x] MX-67 Wiggins given the same rules: the signs of harm on the object, the leak's stage, what the other metric did, how many replicas show it and the past dismissals; its instructions judge by harm, a move with nothing harmed watch or dismiss, never case
+- **The seventh list** (the owner, December 21, 2026), from the owner's use of the Timeline ([observability.md](observability.md#requirements)):
+  - [x] MX-72 the whole cluster's Timeline charted: its memory and its vCPU in use by its pods, against what its nodes can give, as the person may see them; a window with a metric moment charts it first, as before
+  - [x] MX-73 the line of the alerts already active when the window starts, and its link to Alerts, removed everywhere
+  - [x] MX-74 the alerts, the console's and Prometheus', and the cases marked on the Timeline's chart, numbered in their kind's tone as their lines are
+  - [x] MX-75 a Severity column on the Timeline, high, medium or low on one scale from each source's own word, which pointing at it shows; blank for changes and Kubernetes' other lines
+  - [x] MX-76 a Timeline chart's title names its metric and its object, with a line under it for the namespace and the workload; a line named for what it is, one line with no legend; *Show the numbers* under every chart; a metric line's words the title's
 - [ ] **M4. Learn**: signatures suggested from closed cases, similar cases, the Capacity review
 
 This phase changes one line of the Scope above, changed with M1: the console keeps a history of its alerts (and, from M3, a small snapshot of a case's evidence), and still no metrics or logs; it reads metrics from each cluster's own Prometheus.
