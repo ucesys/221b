@@ -9,17 +9,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ucesys/221b/server/internal/alerthistory"
 	"github.com/ucesys/221b/server/internal/clusteralerts"
 	"github.com/ucesys/221b/server/internal/firetest"
 	"github.com/ucesys/221b/server/internal/metrics"
 	"github.com/ucesys/221b/server/internal/planned"
-	"github.com/ucesys/221b/server/internal/promscope"
-	"github.com/ucesys/221b/server/internal/views"
 )
 
-// --- The whole cluster's changes, the Kubernetes filter, and what was
-// already wrong (MX-47) ---
+// --- The whole cluster's changes and the Kubernetes filter (MX-47); what
+// was already wrong when a window starts is no longer said (MX-73) ---
 
 // canned is a store that answers the queries that contain a text, each with
 // its series, over the points it has; any other with nothing.
@@ -162,103 +159,6 @@ func TestTheWholeClustersChangesAreBounded(t *testing.T) {
 		!slices.Contains(a.Cut, "3 more changes made through the console in the window are not shown: a timeline takes the first 200; narrow the window") ||
 		!slices.Contains(a.Cut, "what was done through the console: the fixes are away") {
 		t.Fatalf("%d lines, cut %v", len(a.Events), a.Cut)
-	}
-}
-
-// opened is a day whose timeline reads the history's active alerts too,
-// with an alert of another namespace that began before the window.
-func opened(t *testing.T) *day {
-	d := newDay(t)
-	if err := d.history.Look(context.Background(), cluster, zero.Add(-3*time.Hour), func([]alerthistory.Alert) alerthistory.Changes {
-		return alerthistory.Changes{Begin: []alerthistory.Alert{{Kind: views.AlertPod, ObjectKind: "Pod", Namespace: "web", Name: "shop-1", Severity: views.SevFailed, Reason: "CrashLoopBackOff"}}}
-	}); err != nil {
-		t.Fatal(err)
-	}
-	d.svc.o.Active, d.svc.o.HistorySince = d.history.Active, d.history.Since
-	return d
-}
-
-// TestWhatWasAlreadyWrongWhenTheWindowStarts: the alerts active at the
-// window's start are counted, from the history and from ALERTS, those of
-// the object and what relates to it, of what the viewer may see; the link
-// is Alerts as of that moment, narrowed to the object where the search
-// there shows exactly these.
-func TestWhatWasAlreadyWrongWhenTheWindowStarts(t *testing.T) {
-	d := opened(t)
-	from := oom2.Add(3 * time.Minute) // 16:28: the pod's alert and the rule's since 16:27
-	asOf := "#/observability/alerts?asOf=2026-12-04T16%3A28%3A00Z&cluster=lakehouse-prod"
-	build := func(v Viewer, o firetest.Object, from time.Time) *Already {
-		t.Helper()
-		a, err := d.svc.Build(context.Background(), v, Request{Cluster: cluster, Object: o, From: from, To: zero})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return a.Already
-	}
-	all := Viewer{Querier: d.as(t, consoleGrant), May: everyone}
-	if a := build(all, engine, from); a == nil || a.Count != 2 || len(a.Unread) != 0 || a.Link != asOf+"&q=engine-executor" ||
-		a.Words() != "2 alerts were already active when this window starts" {
-		t.Errorf("the executors: %+v", a)
-	}
-	// The whole cluster has the other namespace's too, and no search.
-	if a := build(all, firetest.Object{}, from); a == nil || a.Count != 3 || a.Link != asOf {
-		t.Errorf("the whole cluster: %+v", a)
-	}
-	// What the viewer may see: one is singular.
-	web := Viewer{Querier: d.as(t, promscope.Grant{Namespaces: []string{"web"}}), May: func(o firetest.Object) bool { return o.Kind != "" && o.Namespace == "web" }}
-	if a := build(web, firetest.Object{}, from); a == nil || a.Count != 1 || a.Words() != "1 alert was already active when this window starts" {
-		t.Errorf("a viewer of web: %+v", a)
-	}
-	// The search of another object's name would show these as well: the
-	// link is of the moment alone.
-	if a := build(all, firetest.Object{Cluster: cluster, Kind: "Pod", Namespace: "web", Name: "shop-1"}, from); a == nil || a.Count != 1 || a.Link != asOf+"&q=shop-1" {
-		t.Errorf("a pod: %+v", a)
-	}
-	// Nothing wrong then: nothing to say.
-	if a := build(all, engine, zero.Add(-9*time.Hour)); a != nil {
-		t.Errorf("09:00: %+v", a)
-	}
-	// Before the history began, and before the store's data.
-	if a := build(all, engine, zero.Add(-50*time.Hour)); a == nil || a.Count != 0 || a.Link != "" || a.Words() != "" ||
-		!strings.HasPrefix(a.UnreadWords(), "The Kubernetes alerts already active when this window starts are not known: the history of alerts goes back to 2026-12-02T18:00:00Z.") {
-		t.Errorf("before the history: %+v %s", a, a.UnreadWords())
-	}
-}
-
-// TestASourceOfAlertsThatCannotBeReadIsNotNone: the history away, no
-// store, a store that does not answer, and one whose data starts later are
-// each said; what the other source counted stays.
-func TestASourceOfAlertsThatCannotBeReadIsNotNone(t *testing.T) {
-	one := func(context.Context, []string, time.Time) ([]alerthistory.Alert, error) {
-		return []alerthistory.Alert{{Cluster: cluster, Kind: views.AlertNode, ObjectKind: "Node", Name: "w-07", Severity: views.SevFailed}}, nil
-	}
-	req := Request{Cluster: cluster, From: zero.Add(-time.Hour), To: zero}
-	store := func(context.Context, string) (time.Duration, clusteralerts.Store) {
-		return 30 * time.Second, clusteralerts.Store{}
-	}
-	firing := canned{"ALERTS": {{Labels: map[string]string{"alertname": "DiskFull", "severity": "critical", "node": "w-07"}, Points: []metrics.Point{{T: req.From, V: 1}}}}}
-	for name, tc := range map[string]struct {
-		o     Options
-		v     Viewer
-		count int
-		want  string
-	}{
-		"both read": {Options{Active: one, Store: store}, Viewer{Querier: firing, May: everyone}, 2, ""},
-		"no store":  {Options{Active: one}, Viewer{May: everyone}, 1, "The Prometheus alerts already active when this window starts are not known: " + CutNoStore + "."},
-		"the history away": {Options{Active: func(context.Context, []string, time.Time) ([]alerthistory.Alert, error) {
-			return nil, errors.New("the database is away")
-		}, Store: store}, Viewer{Querier: firing, May: everyone}, 1, "The Kubernetes alerts already active when this window starts are not known: the database is away."},
-		"no history": {Options{Store: store}, Viewer{Querier: firing, May: everyone}, 1, "The Kubernetes alerts already active when this window starts are not known: this console keeps no history of alerts."},
-		"a young store": {Options{Active: one, Store: store, Reach: func(context.Context, string) *metrics.Reach { return &metrics.Reach{From: zero.Add(-30 * time.Minute)} }}, Viewer{Querier: firing, May: everyone}, 1,
-			"The Prometheus alerts already active when this window starts are not known: the cluster's store holds data from 2026-12-04T17:30:00Z on."},
-	} {
-		a, err := New(tc.o).Build(context.Background(), tc.v, req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if a.Already == nil || a.Already.Count != tc.count || a.Already.UnreadWords() != tc.want {
-			t.Errorf("%s: %+v %q", name, a.Already, a.Already.UnreadWords())
-		}
 	}
 }
 

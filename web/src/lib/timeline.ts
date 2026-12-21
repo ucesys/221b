@@ -23,6 +23,9 @@ export interface TimelineObject {
   name: string
 }
 
+/** A line's severity, one scale for every kind (MX-75). */
+export type TimelineSeverity = 'high' | 'medium' | 'low'
+
 /** One line of the table, or a mark on the chart. */
 export interface TimelineEvent {
   at: string
@@ -34,18 +37,10 @@ export interface TimelineEvent {
   /** Where it opens in the console; none for none. */
   link?: string
   object?: TimelineObject
-}
-
-/** What was already wrong when the window starts (MX-47). */
-export interface TimelineAlready {
-  /** How many alerts were active then, of the sources that were read. */
-  count: number
-  /** "3 alerts were already active when this window starts"; none for none. */
-  words?: string
-  /** Alerts, as of that moment. */
-  link?: string
-  /** The sources that could not say, and why: not known is not none. */
-  unread?: string
+  /** High, medium or low; none for a change, a metric moment and Kubernetes' other lines. The server says it, so the page maps nothing. */
+  severity?: TimelineSeverity
+  /** The word it was read from: "critical (Prometheus)", "P1", "high risk". */
+  severityWord?: string
 }
 
 /** The answer: the window asked for, its chart, its marks and its lines. */
@@ -54,9 +49,7 @@ export interface TimelineAnswer {
   object?: TimelineObject
   from: string
   to: string
-  /** What was already wrong when it starts; none where nothing was. */
-  already?: TimelineAlready
-  /** The series of the earliest metric moment; with none in the window, the object's memory (a claim's space used). None for none. */
+  /** The series of the earliest metric moment; with none in the window, the object's memory (a claim's space used), the whole cluster's its own (MX-72). None for none. */
   chart?: MetricChartAnswer
   /** The charts below it, where the window holds no metric finding: the object's vCPU. */
   more?: MetricChartAnswer[]
@@ -96,6 +89,13 @@ export const KIND_WORDS: Record<TimelineKind, { label: string; tone: string }> =
   alert: { label: 'Alert', tone: 'err' },
   'cluster-alert': { label: 'Prometheus alert', tone: 'err' },
   case: { label: 'Case', tone: 'info' },
+}
+
+/** A severity in words, and its tone (MX-75). */
+export const SEVERITY_WORDS: Record<TimelineSeverity, { label: string; tone: string }> = {
+  high: { label: 'High', tone: 'err' },
+  medium: { label: 'Medium', tone: 'warn' },
+  low: { label: 'Low', tone: 'info' },
 }
 
 /** A mark as the chart numbers it (MX-51): its number, its line of the table, if it is listed, and its kind's tone. */

@@ -206,10 +206,10 @@ func TestTheDesignsDayInOrderMX16(t *testing.T) {
 	}
 	want := []string{
 		"09:10  change         Helm release engine revision 41 deployed (chart engine 4.1.0) (221B record)",
-		"09:12  metric         Memory floor of engine-executor starts rising, on all 6 replicas (Prometheus)",
+		"09:12  metric         Memory floor of StatefulSet engine-executor starts rising, on all 6 replicas (Prometheus)",
 		"11:10  trend          Trend A-12 raised: reaches the 8 GiB limit in 5 to 7 hours (Observability)",
 		"16:25  kubernetes     engine-executor-2 restarted, reason OOMKilled (kube-state-metrics)",
-		"16:2?  metric         engine_query_duration_seconds p99 doubles (Prometheus)",
+		"16:2?  metric         engine_query_duration_seconds p99 of StatefulSet engine-executor doubles (Prometheus)",
 		"16:27  alert          Alert: engine-executor-2, OOMKilled (Kubernetes)",
 		"16:27  cluster-alert  Prometheus alert ExecutorRestarting firing on engine-executor-2 (Prometheus)",
 		"17:00  kubernetes     engine-executor-4 restarted, reason OOMKilled (kube-state-metrics)",
@@ -256,9 +256,11 @@ func TestTheDesignsDayInOrderMX16(t *testing.T) {
 	}
 	// The chart: the floors of the earliest metric moment, the trend's,
 	// with its limit, shaded from its onset to the end; the changes, what
-	// Kubernetes saw and the trend as marks.
+	// Kubernetes saw, the trend and the alerts as marks (MX-74). Its title
+	// names the metric and the object, the line under it the namespace
+	// (MX-76).
 	ch := ans.Chart
-	if ch == nil || ch.State != metrics.ChartReady || ch.Title != "Memory in use, lowest value in each 20 minutes" || ch.Subtitle != "engine-executor · 6 replicas" || ch.Unit != metrics.UnitBytes {
+	if ch == nil || ch.State != metrics.ChartReady || ch.Title != "Memory of StatefulSet engine-executor, lowest value in each 20 minutes" || ch.Subtitle != "analytics · 6 replicas" || ch.Unit != metrics.UnitBytes {
 		t.Fatalf("chart %+v", ch)
 	}
 	pods, limits := 0, 0
@@ -287,7 +289,7 @@ func TestTheDesignsDayInOrderMX16(t *testing.T) {
 	for _, m := range ans.Marks {
 		marks = append(marks, m.At.Format("15:04")+" "+m.Kind)
 	}
-	if want := []string{"09:10 change", "11:10 trend", "16:25 kubernetes", "17:00 kubernetes"}; !slices.Equal(marks, want) {
+	if want := []string{"09:10 change", "11:10 trend", "16:25 kubernetes", "16:27 alert", "16:27 cluster-alert", "17:00 kubernetes", "17:02 cluster-alert"}; !slices.Equal(marks, want) {
 		t.Errorf("marks %v, want %v", marks, want)
 	}
 	// Show: the changes, which a restart is not, what Kubernetes saw, the
@@ -563,9 +565,10 @@ func TestAWindowWithAFindingIsItsChartAlone(t *testing.T) {
 	}
 }
 
-// With nothing to draw the answer says why, in one line: the whole
-// cluster, no store, a node of no address, a kind with no charts, a window
-// before the store's data, an object the store knows nothing of.
+// With nothing to draw the answer says why, in one line: no store, the
+// whole cluster's included (it has charts of its own since MX-72), a node
+// of no address, a kind with no charts, a window before the store's data,
+// an object the store knows nothing of.
 func TestATimelineWithNoChartSaysWhy(t *testing.T) {
 	d := newDay(t)
 	q := d.as(t, consoleGrant)
@@ -575,9 +578,8 @@ func TestATimelineWithNoChartSaysWhy(t *testing.T) {
 		from   time.Time
 		want   string
 	}{
-		"the whole cluster":     {firetest.Object{}, q, zero.Add(-time.Hour), "No chart: this is the whole cluster. Choose an object, "},
 		"no store":              {engine, nil, zero.Add(-time.Hour), "No chart: the cluster's store cannot be asked."},
-		"the cluster, no store": {firetest.Object{}, nil, zero.Add(-time.Hour), "No chart: this is the whole cluster."},
+		"the cluster, no store": {firetest.Object{}, nil, zero.Add(-time.Hour), "No chart: the cluster's store cannot be asked."},
 		"a node not listed":     {firetest.Object{Kind: "Node", Name: "gone-1"}, q, zero.Add(-time.Hour), "No chart: the cluster lists no address of node gone-1 now"},
 		"a kind not charted":    {firetest.Object{Kind: "Namespace", Name: "web"}, q, zero.Add(-time.Hour), "No chart: the console charts pods, workloads, nodes and volume claims, and this is a Namespace."},
 		"before the store's":    {engine, q, zero.Add(-40 * 24 * time.Hour), "No chart: the cluster's store holds data from "},

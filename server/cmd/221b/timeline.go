@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/ucesys/221b/server/internal/api"
@@ -58,6 +59,21 @@ func (w *wiring) wireTimeline(ctx context.Context) {
 	// Part E's: the cases open on the objects.
 	if w.caseSvc != nil {
 		o.Cases = w.caseSvc.Spans
+		// A case's priority, for its line's severity (MX-75): the index the
+		// spans read.
+		o.Priorities = func(ctx context.Context, cluster string) (map[string]int, error) {
+			lines, err := w.caseSvc.Issues().Index(ctx)
+			if err != nil {
+				return nil, err
+			}
+			out := map[string]int{}
+			for _, l := range lines {
+				if l.Cluster == cluster {
+					out[fmt.Sprintf("C-%d", l.Number)] = l.Priority
+				}
+			}
+			return out, nil
+		}
 	}
 	if w.planned != nil {
 		o.Planned = w.planned
@@ -65,7 +81,6 @@ func (w *wiring) wireTimeline(ctx context.Context) {
 	}
 	if w.alertHistory != nil {
 		o.History = w.alertHistory.Between
-		o.Active, o.HistorySince = w.alertHistory.Active, w.alertHistory.Since
 	}
 	if w.lestrade != nil && w.lestrade.store != nil {
 		o.Warnings = w.lestrade.store.Warnings

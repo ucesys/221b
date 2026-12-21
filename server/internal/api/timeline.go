@@ -82,15 +82,19 @@ type timelineObject struct {
 	Name      string `json:"name"`
 }
 
-// timelineEvent is a line of the answer, or a mark.
+// timelineEvent is a line of the answer, or a mark. Severity is high,
+// medium or low, none for a change, a metric moment and the other lines of
+// Kubernetes, and SeverityWord the word it was read from (MX-75).
 type timelineEvent struct {
-	At     time.Time       `json:"at"`
-	About  bool            `json:"about,omitempty"`
-	Kind   string          `json:"kind"`
-	Text   string          `json:"text"`
-	Source string          `json:"source"`
-	Link   string          `json:"link,omitempty"`
-	Object *timelineObject `json:"object,omitempty"`
+	At           time.Time       `json:"at"`
+	About        bool            `json:"about,omitempty"`
+	Kind         string          `json:"kind"`
+	Text         string          `json:"text"`
+	Source       string          `json:"source"`
+	Link         string          `json:"link,omitempty"`
+	Object       *timelineObject `json:"object,omitempty"`
+	Severity     string          `json:"severity,omitempty"`
+	SeverityWord string          `json:"severityWord,omitempty"`
 }
 
 // timelineAnswer is the contract's answer.
@@ -106,10 +110,7 @@ type timelineAnswer struct {
 	More       []metrics.ChartAnswer `json:"more,omitempty"`
 	ChartWords string                `json:"chartWords,omitempty"`
 	NoChart    string                `json:"noChart,omitempty"`
-	// Already is what was already wrong when the window starts (MX-47);
-	// none where nothing was.
-	Already *timelineAlready `json:"already,omitempty"`
-	Shaded  *struct {
+	Shaded     *struct {
 		From time.Time `json:"from"`
 		To   time.Time `json:"to"`
 	} `json:"shaded,omitempty"`
@@ -117,16 +118,6 @@ type timelineAnswer struct {
 	Events []timelineEvent `json:"events"`
 	Cut    []string        `json:"cut"`
 	Reach  *metrics.Reach  `json:"reach,omitempty"`
-}
-
-// timelineAlready is the line at the top: how many alerts were active when
-// the window starts, in words, and where Observability › Alerts lists them;
-// and the sources that could not say, which is not none.
-type timelineAlready struct {
-	Count  int    `json:"count"`
-	Words  string `json:"words,omitempty"`
-	Link   string `json:"link,omitempty"`
-	Unread string `json:"unread,omitempty"`
 }
 
 func objectOfAnswer(o firetest.Object) *timelineObject {
@@ -148,11 +139,8 @@ func answerOf(a timeline.Answer) timelineAnswer {
 			To   time.Time `json:"to"`
 		}{a.Shaded.From, a.Shaded.To}
 	}
-	if w := a.Already; w != nil {
-		out.Already = &timelineAlready{Count: w.Count, Words: w.Words(), Link: w.Link, Unread: w.UnreadWords()}
-	}
 	conv := func(e timeline.Event) timelineEvent {
-		return timelineEvent{At: e.At, About: e.About, Kind: e.Kind, Text: e.Text, Source: e.Source, Link: e.Link, Object: objectOfAnswer(e.Object)}
+		return timelineEvent{At: e.At, About: e.About, Kind: e.Kind, Text: e.Text, Source: e.Source, Link: e.Link, Object: objectOfAnswer(e.Object), Severity: e.Severity, SeverityWord: e.SeverityWord}
 	}
 	for _, e := range a.Marks {
 		out.Marks = append(out.Marks, conv(e))
@@ -381,13 +369,6 @@ func (s *Server) buildTimeline(r *http.Request, q timelineQuery) (timeline.Answe
 		if a.NoChart == timeline.NoChartStore {
 			a.NoChart = "No chart: " + strings.TrimSuffix(why, ".") + "."
 		}
-		if a.Already != nil {
-			for i := range a.Already.Unread {
-				if a.Already.Unread[i].Why == timeline.CutNoStore {
-					a.Already.Unread[i].Why = why
-				}
-			}
-		}
 	}
 	return a, v, 0, nil
 }
@@ -415,12 +396,6 @@ func timelineNote(a timeline.Answer) string {
 		what += " on " + a.Cluster
 	}
 	fmt.Fprintf(&b, "Timeline of %s, %s to %s UTC:\n", what, a.From.UTC().Format("Jan 2 15:04"), a.To.UTC().Format("Jan 2 15:04"))
-	if w := a.Already.Words(); w != "" {
-		b.WriteString(w + ".\n")
-	}
-	if w := a.Already.UnreadWords(); w != "" {
-		b.WriteString(w + "\n")
-	}
 	for _, e := range a.Events {
 		about := ""
 		if e.About {

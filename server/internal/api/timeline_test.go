@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,7 +15,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/ucesys/221b/server/internal/alerthistory"
 	"github.com/ucesys/221b/server/internal/audit"
 	"github.com/ucesys/221b/server/internal/auth"
 	"github.com/ucesys/221b/server/internal/casework"
@@ -34,7 +32,6 @@ import (
 	"github.com/ucesys/221b/server/internal/sim/promsim"
 	"github.com/ucesys/221b/server/internal/stats"
 	"github.com/ucesys/221b/server/internal/timeline"
-	"github.com/ucesys/221b/server/internal/views"
 	"github.com/ucesys/221b/server/internal/watson"
 )
 
@@ -120,8 +117,8 @@ func TestTheTimelineAsTheirsMX16(t *testing.T) {
 		t.Fatalf("%d %s", code, body)
 	}
 	got := timelineLines(a)
-	for _, want := range []string{"09:12 metric Memory floor of engine-executor starts rising", "11:10 trend Trend raised", "16:25 kubernetes engine-executor-2 restarted, reason OOMKilled",
-		"16:27 cluster-alert Prometheus alert ExecutorRestarting firing on engine-executor-2", "17:00 kubernetes engine-executor-4 restarted, reason OOMKilled", "p99 doubles"} {
+	for _, want := range []string{"09:12 metric Memory floor of StatefulSet engine-executor starts rising", "11:10 trend Trend raised", "16:25 kubernetes engine-executor-2 restarted, reason OOMKilled",
+		"16:27 cluster-alert Prometheus alert ExecutorRestarting firing on engine-executor-2", "17:00 kubernetes engine-executor-4 restarted, reason OOMKilled", "p99 of StatefulSet engine-executor doubles"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in\n%s", want, got)
 		}
@@ -142,7 +139,8 @@ func TestTheTimelineAsTheirsMX16(t *testing.T) {
 		a.ChartWords != "No metric finding in this window: memory of analytics/engine-executor-1, with its vCPU below." || a.NoChart != "" {
 		t.Fatalf("a window with no finding: %d %s", code, body)
 	}
-	if code, a, body := askTimeline(t, admin, srv.URL+"/api/v1/observability/timeline?cluster=local"); code != http.StatusOK || a.Chart != nil || !strings.HasPrefix(a.NoChart, "No chart: this is the whole cluster.") {
+	// The whole cluster's own, its memory then its vCPU (MX-72).
+	if code, a, body := askTimeline(t, admin, srv.URL+"/api/v1/observability/timeline?cluster=local"); code != http.StatusOK || a.Chart == nil || a.Chart.Title != "Memory of the cluster" || len(a.More) != 1 || a.More[0].Title != "vCPU of the cluster" || a.NoChart != "" {
 		t.Fatalf("the whole cluster: %d %s", code, body)
 	}
 	// What is not a timeline.
@@ -183,6 +181,57 @@ func TestTheTimelineAsTheirsMX16(t *testing.T) {
 	// An object's window says why it has no chart (MX-44).
 	if code, a, body := askTimeline(t, admin, srv.URL+path); code != http.StatusOK || a.Chart != nil || !strings.HasPrefix(a.NoChart, "No chart: metrics are off") {
 		t.Fatalf("metrics off, an object: %d %s", code, body)
+	}
+}
+
+// TestTheTimelinesLinesOfTheSeventhList: each line says its severity and
+// the word it was read from (MX-75), the cluster's own alerts are marks
+// (MX-74), and nothing is said of the alerts already active when the
+// window starts, even with no history of alerts to read (MX-73).
+func TestTheTimelinesLinesOfTheSeventhList(t *testing.T) {
+	var local *source
+	srv, clk, local := ownSetup(t, nil, 0, withTimeline(func() platform.Source { return local }, nil))
+	clk.set(leakDayZero.Add(30 * time.Minute))
+	admin := signIn(t, srv, "ops@corp.example")
+	path := "/api/v1/observability/timeline?cluster=local&object=StatefulSet/analytics/engine-executor&from=" + leakDayZero.Add(-9*time.Hour).Format(time.RFC3339) + "&to=" + leakDayZero.Format(time.RFC3339)
+	resp, body := send(t, admin, http.MethodGet, srv.URL+path, "")
+	if resp.StatusCode != http.StatusOK || strings.Contains(body, `"already"`) {
+		t.Fatalf("%d %s", resp.StatusCode, body)
+	}
+	type line struct {
+		Kind, Text, Severity, SeverityWord string
+	}
+	var a struct{ Events, Marks []line }
+	if err := json.Unmarshal([]byte(body), &a); err != nil {
+		t.Fatal(err)
+	}
+	restarts, alerts := 0, 0
+	for _, e := range a.Events {
+		switch e.Kind {
+		case timeline.KindKubernetes:
+			restarts++
+			if e.Severity != timeline.SeverityHigh || e.SeverityWord != "OOMKilled" {
+				t.Errorf("%s: %q (%q)", e.Text, e.Severity, e.SeverityWord)
+			}
+		case timeline.KindClusterAlert:
+			alerts++
+			if e.Severity == "" || !strings.HasSuffix(e.SeverityWord, " (Prometheus)") {
+				t.Errorf("%s: %q (%q)", e.Text, e.Severity, e.SeverityWord)
+			}
+		case timeline.KindChange, timeline.KindMetric:
+			if e.Severity != "" || e.SeverityWord != "" {
+				t.Errorf("%s: %q (%q)", e.Text, e.Severity, e.SeverityWord)
+			}
+		}
+	}
+	marked := 0
+	for _, m := range a.Marks {
+		if m.Kind == timeline.KindClusterAlert {
+			marked++
+		}
+	}
+	if restarts != 2 || alerts != 2 || marked != alerts {
+		t.Errorf("%d restarts, %d alerts, %d marked", restarts, alerts, marked)
 	}
 }
 
@@ -329,27 +378,19 @@ func TestAddTheTimelineToACaseMX16(t *testing.T) {
 }
 
 // TestTheWholeClustersTimelineMX47: over a window that starts with the
-// executors' alert firing, the answer says what was already wrong, with the
-// Alerts of that moment; Changes has no restart and Kubernetes has them;
+// executors' alert firing, Changes has no restart and Kubernetes has them;
 // what the console did is there for who may see what it was done to, and
 // what was done to nothing it knows only for who may see the record: a
-// SuperAdmin, as the audit log is. With metrics off the line says Prometheus
-// was not read, and why.
+// SuperAdmin, as the audit log is. Since MX-73 the answer says nothing of
+// the alerts already active when the window starts.
 func TestTheWholeClustersTimelineMX47(t *testing.T) {
-	history := alerthistory.NewMemorySince(leakDayZero.Add(-48 * time.Hour))
-	if err := history.Look(context.Background(), clusters.LocalID, oom2, func([]alerthistory.Alert) alerthistory.Changes {
-		return alerthistory.Changes{Begin: []alerthistory.Alert{{Kind: views.AlertPod, ObjectKind: "Pod", Namespace: "web", Name: "shop", Severity: views.SevFailed, Reason: "CrashLoopBackOff"}}}
-	}); err != nil {
-		t.Fatal(err)
-	}
 	var local *source
 	timelined := func(o *Options) {
 		act := func(words string, on ...firetest.Object) planned.Act {
 			return planned.Act{Change: planned.Change{Kind: planned.KindWatsonCommand, Words: "Watson: " + words, Began: leakDayZero.Add(-time.Hour)}, Objects: on}
 		}
 		o.Timeline = &TimelineOptions{Anomalies: trendStore{}, Builder: timeline.New(timeline.Options{
-			Cache:  func(string) (platform.Source, bool) { return local, true },
-			Active: history.Active, HistorySince: history.Since,
+			Cache: func(string) (platform.Source, bool) { return local, true },
 			Acted: func(context.Context, string, time.Time, time.Time) ([]planned.Act, error) {
 				return []planned.Act{
 					act("kubectl delete pod shop -n web", firetest.Object{Cluster: clusters.LocalID, Kind: "Pod", Namespace: "web", Name: "shop"}),
@@ -366,9 +407,8 @@ func TestTheWholeClustersTimelineMX47(t *testing.T) {
 	clk.set(leakDayZero.Add(30 * time.Minute))
 	admin := signIn(t, srv, "ops@corp.example")
 	code, a, body := askTimeline(t, admin, srv.URL+path)
-	if code != http.StatusOK || a.Already == nil || a.Already.Count != 2 || a.Already.Unread != "" || a.Already.Words != "2 alerts were already active when this window starts" ||
-		a.Already.Link != "#/observability/alerts?asOf="+url.QueryEscape(from.Format(time.RFC3339))+"&cluster=local" {
-		t.Fatalf("%d %+v %s", code, a.Already, body)
+	if code != http.StatusOK || strings.Contains(body, `"already"`) {
+		t.Fatalf("%d %s", code, body)
 	}
 	got := timelineLines(a)
 	for _, want := range []string{"change Watson: kubectl delete pod shop -n web", "change Watson: kubectl rollout restart statefulset engine-executor -n analytics", "change Watson: kubectl annotate storageclass fast tier=1"} {
@@ -395,17 +435,9 @@ func TestTheWholeClustersTimelineMX47(t *testing.T) {
 	clk.set(leakDayZero.Add(30 * time.Minute))
 	viewer := signIn(t, srv, "viewer@corp.example")
 	code, a, body = askTimeline(t, viewer, srv.URL+path)
-	if code != http.StatusOK || a.Already == nil || a.Already.Count != 1 || a.Already.Words != "1 alert was already active when this window starts" || len(a.Events) != 1 ||
+	if code != http.StatusOK || len(a.Events) != 1 ||
 		a.Events[0].Text != "Watson: kubectl delete pod shop -n web" || a.Events[0].Link != "" || strings.Contains(body, "storageclass") || strings.Contains(body, "engine") {
 		t.Fatalf("a Viewer of web: %d %s", code, body)
-	}
-	// Metrics off: the store's alerts are not known, which is not none.
-	srv, clk, local = ownSetup(t, nil, 0, timelined, func(o *Options) { o.Metrics = metrics.New(metrics.Options{Enabled: false}) })
-	clk.set(leakDayZero.Add(30 * time.Minute))
-	admin = signIn(t, srv, "ops@corp.example")
-	if code, a, body := askTimeline(t, admin, srv.URL+path); code != http.StatusOK || a.Already == nil || a.Already.Count != 1 ||
-		!strings.HasPrefix(a.Already.Unread, "The Prometheus alerts already active when this window starts are not known: metrics are off") {
-		t.Fatalf("metrics off: %d %s", code, body)
 	}
 }
 

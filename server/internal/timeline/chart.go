@@ -167,15 +167,16 @@ func (b *building) moments(ctx context.Context) {
 						continue
 					}
 					seen[k] = true
-					title := ch.Title
+					// The line says what moved as the chart's title says
+					// it, of the pod whose series moved where the chart
+					// has a line for each (MX-76).
 					o := b.req.Object
 					if pod := c.Labels["pod"]; pod != "" && l.By == "pod" {
-						title += " of " + pod
 						o = b.withWorkload(firetest.Object{Cluster: b.req.Cluster, Kind: "Pod", Namespace: b.req.Object.Namespace, Name: pod})
 					}
 					one := ch
 					one.Lines = []metrics.Line{l}
-					found = append(found, moment{event: Event{At: c.Onset.UTC(), About: true, Kind: KindMetric, Text: momentText(title, c, ch.Unit), Source: SourcePrometheus, Object: o}, size: c.Size, chart: one})
+					found = append(found, moment{event: Event{At: c.Onset.UTC(), About: true, Kind: KindMetric, Text: momentText(ofObject(ch.Title, o), c, ch.Unit), Source: SourcePrometheus, Object: o}, size: c.Size, chart: titled(one, b.req.Object)})
 				}
 			}
 		}
@@ -217,18 +218,16 @@ func seriesKey(l map[string]string) string {
 	return strings.Join(ks, ",")
 }
 
-// Why a timeline has no chart (Answer.NoChart), where the store was not
-// asked: the Timeline's API says in NoChartStore's place what stopped it.
-const (
-	NoChartStore   = "No chart: the cluster's store cannot be asked."
-	noChartCluster = "No chart: this is the whole cluster. Choose an object, or open the Timeline from an alert or an anomaly, to chart its memory and vCPU."
-)
+// NoChartStore is why a timeline has no chart (Answer.NoChart) where the
+// store was not asked: the Timeline's API says in its place what stopped it.
+const NoChartStore = "No chart: the cluster's store cannot be asked."
 
 // charts are what the timeline draws above its lines: the chart of the
 // earliest metric moment (decision 29), a finding's series as it reads it
 // (its floors, for a rising floor) with its limit, shaded from its onset,
 // or a metric moment's line, shaded from its onset; with no moment, the
-// object's own figures (overview, MX-44); or why there is none.
+// object's own figures (overview, MX-44), the whole cluster's its own
+// (MX-72); or why there is none.
 func (b *building) charts(ctx context.Context, events []Event, out *Answer) {
 	var first *Event
 	for i := range events {
@@ -239,9 +238,6 @@ func (b *building) charts(ctx context.Context, events []Event, out *Answer) {
 	}
 	if b.v.Querier == nil {
 		out.NoChart = NoChartStore
-		if b.req.Object.Kind == "" {
-			out.NoChart = noChartCluster
-		}
 		return
 	}
 	w := metrics.WindowOf(b.req.To, b.req.To.Sub(b.req.From), b.scrape)
@@ -251,7 +247,7 @@ func (b *building) charts(ctx context.Context, events []Event, out *Answer) {
 	}
 	var ch metrics.Chart
 	if f := b.findings[first.Ref]; f != nil {
-		ch = b.findingChart(ctx, f.Finding, f.Object)
+		ch = b.findingChart(ctx, f.Finding, b.withWorkload(f.Object))
 		end := b.req.To
 		if e := f.Ended; e != nil && e.Before(end) {
 			end = *e
@@ -281,7 +277,7 @@ func (b *building) charts(ctx context.Context, events []Event, out *Answer) {
 func (b *building) overview(ctx context.Context, w metrics.Window, events []Event, out *Answer) {
 	o := b.req.Object
 	if o.Kind == "" || o.Kind == metrics.ObjectCluster {
-		out.NoChart = noChartCluster
+		b.clusterOverview(ctx, w, events, out)
 		return
 	}
 	t, ok := b.target()
@@ -297,18 +293,15 @@ func (b *building) overview(ctx context.Context, w metrics.Window, events []Even
 		out.NoChart = "No chart: " + err.Error() + "."
 		return
 	}
+	for i := range shapes {
+		shapes[i] = titled(shapes[i], o)
+	}
 	answers := metrics.Charts(ctx, ranger{b.v.Querier}, nil, shapes, w, out.Reach)
 	if !slices.ContainsFunc(answers, func(a metrics.ChartAnswer) bool { return a.State == metrics.ChartReady }) {
-		out.NoChart = b.nothingDrawn(answers, t, out.Reach)
+		out.NoChart = b.nothingDrawn(answers, figure(t), fullName(o), out.Reach)
 		return
 	}
-	// An anomaly or a trend raised in the window whose series moved before
-	// it is listed: no finding began here, which is what is said.
-	head := "No metric finding in this window"
-	if slices.ContainsFunc(events, func(e Event) bool { return e.Kind == KindTrend || e.Kind == KindAnomaly || e.Kind == KindEarlyWarning }) {
-		head = "No metric finding began in this window"
-	}
-	out.ChartWords = head + ": " + figure(t) + " of " + fullName(o)
+	out.ChartWords = noFinding(events) + ": " + figure(t) + " of " + fullName(o)
 	if len(answers) > 1 {
 		out.ChartWords += ", with its vCPU below"
 	}
@@ -316,9 +309,92 @@ func (b *building) overview(ctx context.Context, w metrics.Window, events []Even
 	out.Chart, out.More = &answers[0], answers[1:]
 }
 
+// noFinding begins what the charts of a window with no metric finding
+// show. An anomaly or a trend raised in the window whose series moved
+// before it is listed: no finding began here, which is what is said.
+func noFinding(events []Event) string {
+	if slices.ContainsFunc(events, func(e Event) bool { return e.Kind == KindTrend || e.Kind == KindAnomaly || e.Kind == KindEarlyWarning }) {
+		return "No metric finding began in this window"
+	}
+	return "No metric finding in this window"
+}
+
+// The whole cluster's charts' words (MX-72).
+const (
+	// clusterMine names the line of a person who may not see every
+	// namespace, as the drawers name a node's "requested by pods": what
+	// their scoper sums is the pods of their namespaces.
+	clusterMine = "in use by the pods you may see"
+	// clusterNoNodes says what is left out for one who may not list nodes.
+	clusterNoNodes = " What its nodes can give is shown to people who may list nodes."
+)
+
+// clusterCharts are the whole cluster's own figures (MX-72): the memory
+// and the vCPU its pods use, cAdvisor's figures as a pod's charts read
+// them, summed, against what its nodes can give (kube-state-metrics'
+// allocatable, summed). every says the viewer sees every namespace: one
+// who does not gets the sum of the pods of theirs, which the store's
+// scoping makes it, and the line says so. nodes says they may list nodes:
+// what the nodes can give is drawn only for them, as the store's scoping
+// would refuse it anyway.
+func clusterCharts(w metrics.Window, every, nodes bool) []metrics.Chart {
+	use := "in use"
+	if !every {
+		use = clusterMine
+	}
+	sub := "in use by its pods, against what its nodes can give"
+	if !nodes {
+		sub = "in use by its pods"
+	}
+	const own = `container!="",container!="POD"`
+	charts := []metrics.Chart{
+		{Key: "memory", Title: "Memory of the cluster", Subtitle: sub, Unit: metrics.UnitBytes, Lines: []metrics.Line{
+			{Key: "use", Name: use, Role: metrics.RoleUse, Main: true, Query: fmt.Sprintf(`sum(container_memory_working_set_bytes{%s})`, own)},
+		}},
+		{Key: "cpu", Title: "vCPU of the cluster", Subtitle: sub, Unit: metrics.UnitVCPU, Lines: []metrics.Line{
+			{Key: "use", Name: use, Role: metrics.RoleUse, Main: true, Query: fmt.Sprintf(`sum(rate(container_cpu_usage_seconds_total{%s}[%s]))`, own, promDuration(w.Rate))},
+		}},
+	}
+	if nodes {
+		for i, resource := range []string{"memory", "cpu"} {
+			charts[i].Lines = append(charts[i].Lines, metrics.Line{Key: "allocatable", Name: "allocatable", Role: metrics.RoleAllocatable,
+				Query: fmt.Sprintf(`sum(kube_node_status_allocatable{resource=%q})`, resource)})
+		}
+	}
+	return charts
+}
+
+// clusterOverview charts the whole cluster where its window holds no
+// metric finding (MX-72): its memory, then its vCPU, as the viewer may see
+// them; with nothing to draw it says why, in one line.
+func (b *building) clusterOverview(ctx context.Context, w metrics.Window, events []Event, out *Answer) {
+	every := b.may(firetest.Object{})
+	nodes := b.may(firetest.Object{Kind: "Node"})
+	answers := metrics.Charts(ctx, ranger{b.v.Querier}, nil, clusterCharts(w, every, nodes), w, out.Reach)
+	of := "the whole cluster"
+	if !every {
+		of = "the pods you may see"
+	}
+	if !slices.ContainsFunc(answers, func(a metrics.ChartAnswer) bool { return a.State == metrics.ChartReady }) {
+		out.NoChart = b.nothingDrawn(answers, "memory", of, out.Reach)
+		return
+	}
+	out.ChartWords = noFinding(events) + ": memory of " + of + ", with "
+	if every {
+		out.ChartWords += "its vCPU below."
+	} else {
+		out.ChartWords += "their vCPU below."
+	}
+	if !nodes {
+		out.ChartWords += clusterNoNodes
+	}
+	out.Chart, out.More = &answers[0], answers[1:]
+}
+
 // nothingDrawn says why no chart of the object has a series: the store
-// holds nothing that far back, or what its first chart says.
-func (b *building) nothingDrawn(answers []metrics.ChartAnswer, t metrics.Target, reach *metrics.Reach) string {
+// holds nothing that far back, or what its first chart says. what is the
+// first chart's figure in words, of whose.
+func (b *building) nothingDrawn(answers []metrics.ChartAnswer, what, of string, reach *metrics.Reach) string {
 	if slices.ContainsFunc(answers, func(a metrics.ChartAnswer) bool { return a.State != metrics.ChartEmpty }) {
 		for _, a := range answers {
 			if a.State != metrics.ChartEmpty && a.Message != "" {
@@ -332,11 +408,10 @@ func (b *building) nothingDrawn(answers []metrics.ChartAnswer, t metrics.Target,
 	if reach != nil && reach.From.After(b.req.From) && !reach.From.Before(b.req.To) {
 		return fmt.Sprintf("No chart: the cluster's store holds data from %s UTC on, after this window.", reach.From.UTC().Format("Jan 2, 2006 15:04"))
 	}
-	what := figure(t)
 	if len(answers) > 1 {
 		what += " or vCPU"
 	}
-	return fmt.Sprintf("No chart: the cluster's store holds no %s of %s in this window.", what, fullName(b.req.Object))
+	return fmt.Sprintf("No chart: the cluster's store holds no %s of %s in this window.", what, of)
 }
 
 // figure is what the first chart of an overview shows, in words.
@@ -372,15 +447,13 @@ func fullName(o firetest.Object) string {
 // minutes with none), with its limit as a line.
 func (b *building) findingChart(ctx context.Context, f stats.Finding, o firetest.Object) metrics.Chart {
 	unit := unitOf(f.Metric)
-	ch := metrics.Chart{Key: "finding", Title: noun(f), Subtitle: objectWords(o), Unit: unit}
-	if p := f.Peers; p != nil && p.Of > 1 {
-		ch.Subtitle += fmt.Sprintf(" · %d replicas", p.Of)
-	}
+	ch := metrics.Chart{Key: "finding", Title: noun(f), Unit: unit}
 	q := f.Query
 	if q == "" {
 		q = f.Metric
 	}
 	line := metrics.Line{Key: "use", Name: "in use", Role: metrics.RoleUse, Main: true, By: "pod", Query: q}
+	lowest := ""
 	if f.Kind == stats.FindingRisingFloor || f.Kind == stats.FindingLeak {
 		cycle := floorWindow
 		if b.s.o.Profiles != nil {
@@ -388,13 +461,35 @@ func (b *building) findingChart(ctx context.Context, f stats.Finding, o firetest
 				cycle = p.Cycle
 			}
 		}
-		ch.Title += " in use, lowest value in each " + cycleWords(cycle)
+		lowest = ", lowest value in each " + cycleWords(cycle)
 		line.Name, line.Query = "lowest", fmt.Sprintf("min_over_time((%s)[%s:%s])", q, promDuration(cycle), promDuration(b.scrape))
 	}
 	ch.Lines = []metrics.Line{line}
 	if f.Limit != nil && f.Limit.Value != 0 {
 		ch.Lines = append(ch.Lines, metrics.Line{Key: "limit", Name: "limit " + valueWords(f.Limit.Value, unit), Role: metrics.RoleLimit, Query: fmt.Sprintf("vector(%g)", f.Limit.Value)})
 	}
+	ch = titled(ch, o)
+	ch.Title += lowest
+	if p := f.Peers; p != nil && p.Of > 1 {
+		ch.Subtitle = strings.TrimPrefix(ch.Subtitle+fmt.Sprintf(" · %d replicas", p.Of), " · ")
+	}
+	return ch
+}
+
+// titled is a chart as the Timeline draws it (MX-76): its title names its
+// metric and its object, "vCPU of pod engine-7c8b5-m9q4z", and its
+// subtitle the object's namespace and workload, "analytics · Deployment
+// engine"; a line with a series for each pod or container names each
+// "pod …" or "container …". The drawers keep their short titles.
+func titled(ch metrics.Chart, o firetest.Object) metrics.Chart {
+	ch.Title = ofObject(ch.Title, o)
+	ch.Subtitle = placeWords(o)
+	lines := make([]metrics.Line, len(ch.Lines))
+	for i, l := range ch.Lines {
+		l.Labelled = l.By == "pod" || l.By == "container"
+		lines[i] = l
+	}
+	ch.Lines = lines
 	return ch
 }
 

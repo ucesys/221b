@@ -7,11 +7,10 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { numberMarks, type TimelineAnswer, type TimelineEvent } from '../../lib/timeline'
 import type { ChartMoment } from '../MetricChart'
-import { fmtTs } from '../../lib/format'
 import { parseHash, setRouteForTests, timelineHref, timelineLinkOf, useRoute } from '../../lib/router'
 import { Timeline, windowText } from './Timeline'
 
-type Drawn = { moments?: ChartMoment[]; onMoments?: (ms: ChartMoment[]) => void; before?: { from: number; caption: string }; title: string; lines: unknown[] }
+type Drawn = { moments?: ChartMoment[]; onMoments?: (ms: ChartMoment[]) => void; before?: { from: number; caption: string }; title: string; subtitle?: string; lines: unknown[]; legendOfOne?: boolean }
 const charts: Drawn[] = []
 vi.mock('../MetricChart', async (original) => ({
   ...(await original<typeof import('../MetricChart')>()),
@@ -38,12 +37,12 @@ const DAY: TimelineAnswer = {
   to: '2026-12-04T18:00:00Z',
   chart: {
     key: 'finding',
-    title: 'Memory in use, lowest value in each 20 minutes',
-    subtitle: 'engine-executor · 6 replicas',
+    title: 'Memory of StatefulSet engine-executor, lowest value in each 20 minutes',
+    subtitle: 'analytics · 6 replicas',
     unit: 'bytes',
     state: 'ready',
     metrics: ['container_memory_working_set_bytes'],
-    series: [{ line: 'use', role: 'use', name: 'engine-executor-0', points: [[1796374800, '2147483648']] }],
+    series: [{ line: 'use', role: 'use', name: 'pod engine-executor-0', points: [[1796374800, '2147483648']] }],
     reach: { from: '2026-12-04T08:00:00Z', basis: 'retention', retentionSeconds: 86400 },
   },
   shaded: { from: '2026-12-04T09:12:00Z', to: '2026-12-04T18:00:00Z' },
@@ -53,11 +52,11 @@ const DAY: TimelineAnswer = {
   ],
   events: [
     { at: '2026-12-04T09:10:00Z', kind: 'change', text: 'Helm release engine revision 41 deployed', source: '221B record', link: '#/helm/analytics/engine' },
-    { at: '2026-12-04T09:12:00Z', kind: 'metric', text: 'Memory floor of engine-executor starts rising, on all 6 replicas', source: 'Prometheus' },
-    { at: '2026-12-04T11:10:00Z', kind: 'trend', text: 'Trend raised: reaches the 8 GiB limit in 5 to 7 hours', source: 'Observability' },
-    { at: '2026-12-04T16:25:00Z', about: true, kind: 'kubernetes', text: 'engine-executor-2 restarted, reason OOMKilled', source: 'kube-state-metrics' },
-    { at: '2026-12-04T16:27:00Z', kind: 'alert', text: 'Alert: engine-executor-2, OOMKilled', source: 'Kubernetes' },
-    { at: '2026-12-04T16:27:00Z', about: true, kind: 'cluster-alert', text: 'Prometheus alert ExecutorRestarting firing on engine-executor-2', source: 'Prometheus' },
+    { at: '2026-12-04T09:12:00Z', kind: 'metric', text: 'Memory floor of StatefulSet engine-executor starts rising, on all 6 replicas', source: 'Prometheus' },
+    { at: '2026-12-04T11:10:00Z', kind: 'trend', text: 'Trend raised: reaches the 8 GiB limit in 5 to 7 hours', source: 'Observability', severity: 'medium', severityWord: 'medium risk' },
+    { at: '2026-12-04T16:25:00Z', about: true, kind: 'kubernetes', text: 'engine-executor-2 restarted, reason OOMKilled', source: 'kube-state-metrics', severity: 'high', severityWord: 'OOMKilled' },
+    { at: '2026-12-04T16:27:00Z', kind: 'alert', text: 'Alert: engine-executor-2, OOMKilled', source: 'Kubernetes', severity: 'high', severityWord: 'OOMKilled (Kubernetes)' },
+    { at: '2026-12-04T16:27:00Z', about: true, kind: 'cluster-alert', text: 'Prometheus alert ExecutorRestarting firing on engine-executor-2', source: 'Prometheus', severity: 'medium', severityWord: 'warning (Prometheus)' },
   ],
   cut: ['the early warnings: the database is away'],
   reach: { from: '2026-12-04T08:00:00Z', basis: 'retention', retentionSeconds: 86400 },
@@ -116,7 +115,10 @@ describe('the Timeline', () => {
     expect(screen.getByTestId('timeline-cut').textContent).toBe('Not read: the early warnings: the database is away')
     // The chart: its marks dashed, the span before the store's reach.
     const c = charts.at(-1)!
-    expect(c.title).toBe('Memory in use, lowest value in each 20 minutes')
+    // Its title and the line under it are the server's (MX-76); one line has no legend.
+    expect(c.title).toBe('Memory of StatefulSet engine-executor, lowest value in each 20 minutes')
+    expect(c.subtitle).toBe('analytics · 6 replicas')
+    expect(c.legendOfOne).toBe(false)
     expect(c.moments?.map((m) => m.at)).toEqual([Date.parse('2026-12-04T09:10:00Z'), Date.parse('2026-12-04T16:25:00Z')])
     // Numbered in time order, in their kinds' tones, as their lines are (MX-51).
     expect(c.moments?.map((m) => [m.n, m.tone])).toEqual([
@@ -165,33 +167,51 @@ describe('the Timeline', () => {
     await waitFor(() => expect(asked.at(-1)!.url).toContain('&show=kubernetes'))
   })
 
-  it('says what was already wrong when the window starts, with the alerts of that moment, and what could not be read (MX-47)', async () => {
-    const link = '#/observability/alerts?asOf=2026-12-04T09%3A00%3A00Z&cluster=local'
-    const already = { count: 3, words: '3 alerts were already active when this window starts', link }
-    const page = async (a?: TimelineAnswer['already']) => {
-      cleanup()
-      answer = () => json({ ...DAY, already: a })
-      go('#/observability/timeline?cluster=local')
-      render(<Page />)
-      await waitFor(() => expect(lines()).toHaveLength(6))
-      return screen.queryByTestId('timeline-already')
-    }
-    const p = (await page(already))!
-    expect(p.textContent).toMatch(/^3 alerts were already active when this window starts\. See them in Alerts as of \d\d:00/)
-    expect(within(p).getByTestId('timeline-already-link').getAttribute('href')).toBe(link)
-    expect(screen.queryByTestId('timeline-already-unread')).toBeNull()
-    // One is singular.
-    expect((await page({ count: 1, words: '1 alert was already active when this window starts', link }))!.textContent).toContain('starts. See it in Alerts')
-    // None, every source read: no line. None of those read: the rest is not known.
-    expect(await page(undefined)).toBeNull()
-    const unread = 'The Prometheus alerts already active when this window starts are not known: metrics are off.'
-    const q = (await page({ count: 0, unread }))!
-    expect(q.textContent).toBe(unread)
-    // A moment in it is the reader's, not the server's UTC.
-    cleanup()
-    const from = (await page({ count: 0, unread: 'The history of alerts goes back to 2026-12-01T09:18:00Z.' }))!
-    expect(from.textContent).toBe(`The history of alerts goes back to ${fmtTs('2026-12-01T09:18:00Z')}.`)
-    expect(within(q).queryByRole('link')).toBeNull()
+  it('says nothing of the alerts already active when the window starts (MX-73)', async () => {
+    // An answer of a server from before it.
+    answer = () => json({ ...DAY, already: { count: 3, words: '3 alerts were already active when this window starts', link: '#/observability/alerts?cluster=local' } })
+    go('#/observability/timeline?cluster=local')
+    render(<Page />)
+    await waitFor(() => expect(lines()).toHaveLength(6))
+    expect(screen.queryByTestId('timeline-already')).toBeNull()
+    expect(document.body.textContent).not.toContain('already active')
+  })
+
+  it('says each line’s severity on one scale, the word it was read from where it is pointed at, the lines in their order (MX-75)', async () => {
+    go('#/observability/timeline?cluster=local&object=StatefulSet%2Fanalytics%2Fengine-executor')
+    render(<Page />)
+    await waitFor(() => expect(lines()).toHaveLength(6))
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['#On the chart', 'Time', 'Kind', 'Severity', 'What happened', 'From'])
+    const cells = lines().map((l) => within(l).getByTestId('timeline-severity'))
+    expect(cells.map((c) => c.querySelector('.rk-tag')?.firstChild?.textContent ?? '')).toEqual(['', '', 'Medium', 'High', 'High', 'Medium'])
+    expect(cells.map((c) => c.dataset.tip ?? '')).toEqual(['', '', 'medium risk', 'OOMKilled', 'OOMKilled (Kubernetes)', 'warning (Prometheus)'])
+    expect(cells.map((c) => c.querySelector('.rk-tag')?.getAttribute('data-tone') ?? '')).toEqual(['', '', 'warn', 'err', 'err', 'warn'])
+    // A screen reader is told the word too.
+    expect(cells[4]!.textContent).toBe('High: OOMKilled (Kubernetes)')
+    // Rows stay in the server's order, which is time's.
+    expect(lines().map((l) => within(l).getByTestId('timeline-text').textContent)).toEqual(DAY.events.map((e) => e.text))
+  })
+
+  it('numbers the alerts and the cases the chart marks, each in its kind’s tone (MX-74)', async () => {
+    const at = (m: string) => `2026-12-04T${m}:00Z`
+    const events: TimelineEvent[] = [
+      { at: at('16:25'), about: true, kind: 'kubernetes', text: 'engine-executor-2 restarted, reason OOMKilled', source: 'kube-state-metrics' },
+      { at: at('16:27'), kind: 'alert', text: 'Alert: engine-executor-2, OOMKilled', source: 'Kubernetes' },
+      { at: at('16:27'), about: true, kind: 'cluster-alert', text: 'Prometheus alert ExecutorRestarting firing on engine-executor-2', source: 'Prometheus' },
+      { at: at('16:40'), kind: 'case', text: 'Case C-12 opened', source: '221B record' },
+    ]
+    answer = () => json({ ...DAY, marks: events, events })
+    go('#/observability/timeline?cluster=local')
+    render(<Page />)
+    await waitFor(() => expect(lines()).toHaveLength(4))
+    expect(lines().map((l) => within(l).queryByTestId('timeline-mark')?.textContent ?? '')).toEqual(['1', '2', '3', '4'])
+    expect(lines().map((l) => within(l).getByTestId('timeline-mark').dataset.tone)).toEqual(['err', 'err', 'err', 'info'])
+    expect(charts.at(-1)!.moments?.map((m) => [m.n, m.tone])).toEqual([
+      [1, 'err'],
+      [2, 'err'],
+      [3, 'err'],
+      [4, 'info'],
+    ])
   })
 
   it("opens on an anomaly's object and window", async () => {
@@ -255,21 +275,21 @@ describe('the Timeline', () => {
   })
 
   it('charts the object itself where the window holds no metric finding, its vCPU below, and says so (MX-44)', async () => {
-    const own = (key: string, title: string) => ({ ...DAY.chart!, key, title, subtitle: '' })
+    const own = (key: string, title: string) => ({ ...DAY.chart!, key, title, subtitle: 'analytics · Deployment api' })
     answer = () =>
       json({
         ...DAY,
         object: { kind: 'Pod', namespace: 'analytics', name: 'api-1' },
         shaded: undefined,
-        chart: own('memory', 'Memory'),
-        more: [own('cpu', 'vCPU')],
+        chart: own('memory', 'Memory of pod api-1'),
+        more: [own('cpu', 'vCPU of pod api-1')],
         chartWords: 'No metric finding in this window: memory of analytics/api-1, with its vCPU below.',
       })
     go('#/observability/timeline?cluster=local&object=Pod%2Fanalytics%2Fapi-1')
     render(<Page />)
     await waitFor(() => expect(lines()).toHaveLength(6))
     expect(screen.getByTestId('timeline-chart-words').textContent).toBe('No metric finding in this window: memory of analytics/api-1, with its vCPU below.')
-    expect(charts.slice(-2).map((c) => c.title)).toEqual(['Memory', 'vCPU'])
+    expect(charts.slice(-2).map((c) => c.title)).toEqual(['Memory of pod api-1', 'vCPU of pod api-1'])
     // The restart is a mark on both.
     for (const c of charts.slice(-2)) expect(c.moments?.map((m) => m.text).join()).toContain('engine-executor-2 restarted')
     expect(screen.queryByTestId('timeline-no-chart')).toBeNull()
@@ -283,14 +303,14 @@ describe('the Timeline', () => {
         object: undefined,
         chart: undefined,
         shaded: undefined,
-        noChart: 'No chart: this is the whole cluster. Choose an object, or open the Timeline from an alert or an anomaly, to chart its memory and vCPU.',
+        noChart: 'No chart: metrics are off.',
         events: DAY.events.map((e, i) => ({ ...e, object: i === 0 ? { kind: 'HelmRelease', namespace: 'analytics', name: 'engine' } : i < 3 ? { kind: 'Node', name: 'w-07' } : pod })),
       })
     go('#/observability/timeline?cluster=local')
     render(<Page />)
     await waitFor(() => expect(lines()).toHaveLength(6))
     expect(charts).toHaveLength(0)
-    expect(screen.getByTestId('timeline-no-chart').textContent).toMatch(/^No chart: this is the whole cluster\./)
+    expect(screen.getByTestId('timeline-no-chart').textContent).toBe('No chart: metrics are off.')
     const object = screen.getByTestId('timeline-object') as HTMLSelectElement
     expect([...object.options].map((o) => o.textContent)).toEqual(['The whole cluster', 'node w-07', 'analytics / engine-executor-2 (Pod)'])
     fireEvent.change(object, { target: { value: 'Pod/analytics/engine-executor-2' } })
@@ -360,7 +380,7 @@ describe('the Timeline', () => {
     render(<Page />)
     await waitFor(() => expect(lines()).toHaveLength(6))
     expect(screen.queryAllByTestId('timeline-mark')).toHaveLength(0)
-    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Time', 'Kind', 'What happened', 'From'])
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Time', 'Kind', 'Severity', 'What happened', 'From'])
   })
 })
 

@@ -79,12 +79,6 @@ type Options struct {
 	// Acted is what the console did to a whole cluster, for a timeline of
 	// no object (planned.Tracker.Acted).
 	Acted func(ctx context.Context, cluster string, from, to time.Time) ([]planned.Act, error)
-	// Active are the history's alerts that were active at a moment
-	// (alerthistory.Repo.Active), and HistorySince from when on the history
-	// says all of them (its Since), for what was already wrong when a
-	// window starts.
-	Active       func(ctx context.Context, clusters []string, at time.Time) ([]alerthistory.Alert, error)
-	HistorySince func(ctx context.Context) (*time.Time, error)
 	// History is the history of alerts: those that began in a window
 	// (alerthistory.Repo.Between).
 	History func(ctx context.Context, cluster string, from, to time.Time) ([]alerthistory.Alert, error)
@@ -96,6 +90,10 @@ type Options struct {
 	// each was opened, its key the span's Ref (part E's
 	// ObservationCases.Spans).
 	Cases func(ctx context.Context, cluster string, objs []firetest.Object, from, to time.Time) ([]stats.Span, error)
+	// Priorities are the priorities of a cluster's cases, by the case as
+	// people read it (C-12: 1 for P1), for a case's severity (MX-75); nil
+	// leaves it blank.
+	Priorities func(ctx context.Context, cluster string) (map[string]int, error)
 	// Profiles give a finding's cycle, for its floors (part B's Reader).
 	Profiles profiles.Reader
 	// RankChanges ranks what moved in a window against the hours before
@@ -146,11 +144,7 @@ type building struct {
 	// metric moments RankChanges gave.
 	findings map[string]*lestrade.Anomaly
 	found    []moment
-	// already is what was already wrong when the window starts; the alerts
-	// then that are and are not on this timeline are kept for its link.
-	already       Already
-	related, rest []string
-	reach         *metrics.Reach
+	reach    *metrics.Reach
 }
 
 func (b *building) add(es ...Event) {
@@ -193,13 +187,11 @@ func (s *Service) Build(ctx context.Context, v Viewer, req Request) (Answer, err
 	b.helm()
 	b.acted(ctx)
 	b.history(ctx)
-	b.activeAtStart(ctx)
 	b.warnings(ctx)
 	b.anomalies(ctx)
 	b.cases(ctx)
 	if v.Querier == nil {
 		b.cutf("%s", CutNoStore)
-		b.unread(SourcePrometheusAlert, CutNoStore)
 	} else {
 		var wg sync.WaitGroup
 		for _, f := range []func(context.Context){b.restarts, b.nodeConditions, b.pastChanges, b.clusterAlerts, b.moments} {
@@ -228,7 +220,6 @@ func (s *Service) Build(ctx context.Context, v Viewer, req Request) (Answer, err
 		}
 	}
 	out.Reach = b.reach
-	out.Already = b.alreadyActive()
 	b.charts(ctx, events, &out)
 	out.Cut = b.cut
 	if out.Events == nil {
@@ -528,82 +519,6 @@ func (b *building) actedAcross(ctx context.Context) {
 	}
 }
 
-// unread keeps that a source of alerts could not say what was active when
-// the window starts.
-func (b *building) unread(source, why string) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.already.Unread = append(b.already.Unread, Unread{Source: source, Why: why})
-}
-
-// activeThen keeps an alert that was active when the window starts, by the
-// words the search of Observability › Alerts looks in: one on this
-// timeline is counted.
-func (b *building) activeThen(related bool, words ...string) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	text := strings.ToLower(strings.Join(words, " "))
-	if !related {
-		b.rest = append(b.rest, text)
-		return
-	}
-	b.already.Count++
-	b.related = append(b.related, text)
-}
-
-// activeAtStart counts the history's alerts that were active when the
-// window starts: history's own lines are of those that began after.
-func (b *building) activeAtStart(ctx context.Context) {
-	if b.s.o.Active == nil {
-		b.unread(SourceObservabilityAlert, "this console keeps no history of alerts")
-		return
-	}
-	if b.s.o.HistorySince != nil {
-		since, err := b.s.o.HistorySince(ctx)
-		if err != nil {
-			b.unread(SourceObservabilityAlert, err.Error())
-			return
-		}
-		if since != nil && b.req.From.Before(*since) {
-			b.unread(SourceObservabilityAlert, "the history of alerts goes back to "+since.UTC().Format(time.RFC3339))
-			return
-		}
-	}
-	list, err := b.s.o.Active(ctx, []string{b.req.Cluster}, b.req.From)
-	if err != nil {
-		b.unread(SourceObservabilityAlert, err.Error())
-		return
-	}
-	for _, a := range list {
-		o := b.withWorkload(firetest.Object{Cluster: a.Cluster, Kind: a.ObjectKind, Namespace: a.Namespace, Name: a.Name})
-		if b.may(o) {
-			b.activeThen(b.relates(o), SourceObservabilityAlert, a.Cluster, a.Namespace, a.Name, a.Reason, a.Message)
-		}
-	}
-}
-
-// alreadyActive is what was already wrong when the window starts, with the
-// page of Alerts that lists it; nil for nothing.
-func (b *building) alreadyActive() *Already {
-	a := b.already
-	if a.Count == 0 && len(a.Unread) == 0 {
-		return nil
-	}
-	slices.SortFunc(a.Unread, func(x, y Unread) int { return cmp.Compare(x.Source, y.Source) })
-	if a.Count > 0 {
-		q := url.Values{"cluster": {b.req.Cluster}, "asOf": {b.req.From.Format(time.RFC3339)}}
-		// The page has no filter by object: its search is one where it
-		// shows these alerts and no other of the moment.
-		name := strings.ToLower(b.req.Object.Name)
-		if name != "" && !slices.ContainsFunc(b.related, func(s string) bool { return !strings.Contains(s, name) }) &&
-			!slices.ContainsFunc(b.rest, func(s string) bool { return strings.Contains(s, name) }) {
-			q.Set("q", b.req.Object.Name)
-		}
-		a.Link = "#/observability/alerts?" + q.Encode()
-	}
-	return &a
-}
-
 // history adds the alerts of the history that began in the window.
 func (b *building) history(ctx context.Context) {
 	if b.s.o.History == nil {
@@ -624,7 +539,8 @@ func (b *building) history(ctx context.Context) {
 			text += ", " + why
 		}
 		q := url.Values{"cluster": {a.Cluster}, "asOf": {a.Began.UTC().Format(time.RFC3339)}, "open": {a.Cluster + "/" + a.Key()}}
-		b.add(Event{At: a.Began.UTC(), Kind: KindAlert, Text: text, Source: SourceObservabilityAlert, Link: "#/observability/alerts?" + q.Encode(), Ref: a.ID, Object: o})
+		sev, word := alertSeverity(a.Severity, a.Reason)
+		b.add(Event{At: a.Began.UTC(), Kind: KindAlert, Text: text, Source: SourceObservabilityAlert, Link: "#/observability/alerts?" + q.Encode(), Ref: a.ID, Object: o, Severity: sev, SeverityWord: word})
 	}
 }
 
@@ -659,7 +575,8 @@ func (b *building) warnings(ctx context.Context) {
 				continue
 			}
 			text := named("Early warning", h.Number) + ": " + cmp.Or(h.Sentence, w.Version.Title, h.Check)
-			b.add(Event{At: h.Began.UTC(), Kind: KindEarlyWarning, Text: strings.TrimSuffix(text, "."), Source: SourceObservability, Link: lestrade.Path(h.ID), Ref: h.ID, Object: *on})
+			sev, word := signatureSeverity(cmp.Or(h.Severity, w.Version.Severity))
+			b.add(Event{At: h.Began.UTC(), Kind: KindEarlyWarning, Text: strings.TrimSuffix(text, "."), Source: SourceObservability, Link: lestrade.Path(h.ID), Ref: h.ID, Object: *on, Severity: sev, SeverityWord: word})
 		}
 		if !at.After(b.req.From) {
 			return
@@ -699,7 +616,8 @@ func (b *building) anomalies(ctx context.Context) {
 			if a.Kind == lestrade.AlertKindTrend {
 				kind, text = KindTrend, trendText(a)
 			}
-			b.add(Event{At: a.Began.UTC(), Kind: kind, Text: text, Source: SourceObservability, Link: link, Ref: a.ID, Object: o})
+			sev, word := riskSeverity(a.Risk.Level, a.Severity)
+			b.add(Event{At: a.Began.UTC(), Kind: kind, Text: text, Source: SourceObservability, Link: link, Ref: a.ID, Object: o, Severity: sev, SeverityWord: word})
 		}
 		if !f.Onset.IsZero() {
 			if b.findings == nil {
@@ -720,6 +638,12 @@ func (b *building) cases(ctx context.Context) {
 		b.cutf("the cases: %v", err)
 		return
 	}
+	var priorities map[string]int
+	if b.s.o.Priorities != nil && len(spans) > 0 {
+		if priorities, err = b.s.o.Priorities(ctx, b.req.Cluster); err != nil {
+			b.cutf("the cases' priorities: %v", err)
+		}
+	}
 	for _, sp := range spans {
 		if sp.From.Before(b.req.From) || sp.From.After(b.req.To) || sp.Ref == "" {
 			continue
@@ -728,7 +652,11 @@ func (b *building) cases(ctx context.Context) {
 		if !strings.HasPrefix(strings.ToUpper(key), "C-") {
 			key = "C-" + key
 		}
-		b.add(Event{At: sp.From.UTC(), Kind: KindCase, Text: "Case " + key + " opened", Source: SourceRecord, Link: "#/aiops/inbox/case/" + url.PathEscape(strings.TrimPrefix(strings.TrimPrefix(key, "C-"), "c-")), Ref: key, Object: b.req.Object})
+		e := Event{At: sp.From.UTC(), Kind: KindCase, Text: "Case " + key + " opened", Source: SourceRecord, Link: "#/aiops/inbox/case/" + url.PathEscape(strings.TrimPrefix(strings.TrimPrefix(key, "C-"), "c-")), Ref: key, Object: b.req.Object}
+		if p, ok := priorities[strings.ToUpper(key)]; ok {
+			e.Severity, e.SeverityWord = prioritySeverity(p)
+		}
+		b.add(e)
 	}
 }
 
@@ -831,12 +759,18 @@ func (b *building) restarts(ctx context.Context) {
 			if n > 1 {
 				text = fmt.Sprintf("%s restarted %d times", pod, int(n))
 			}
-			if why := reasonAt(reasons.Series, ns, pod, ctr, at, step); why != "" {
+			why := reasonAt(reasons.Series, ns, pod, ctr, at, step)
+			if why != "" {
 				text += ", reason " + why
 			}
 			o := b.withWorkload(firetest.Object{Cluster: b.req.Cluster, Kind: "Pod", Namespace: ns, Name: pod})
 			q := url.Values{"peek": {"pod:" + ns + "/" + pod}}
-			b.add(Event{At: at, About: true, Kind: KindKubernetes, Text: text, Source: SourceKubeStateMetrics, Link: clusterLink(b.req.Cluster, "pods?"+q.Encode()), Object: o})
+			e := Event{At: at, About: true, Kind: KindKubernetes, Text: text, Source: SourceKubeStateMetrics, Link: clusterLink(b.req.Cluster, "pods?"+q.Encode()), Object: o}
+			if why == "OOMKilled" {
+				// An out-of-memory kill is high; another restart has no severity of its own.
+				e.Severity, e.SeverityWord = SeverityHigh, why
+			}
+			b.add(e)
 		}
 	}
 }
@@ -922,7 +856,12 @@ func (b *building) nodeConditions(ctx context.Context) {
 				continue // under way when the window began
 			}
 			q := url.Values{"peek": {"node:" + node}}
-			b.add(Event{At: p.T, About: true, Kind: KindKubernetes, Text: "Node " + node + " " + what, Source: SourceKubeStateMetrics, Link: clusterLink(b.req.Cluster, "nodes?"+q.Encode()), Object: o})
+			e := Event{At: p.T, About: true, Kind: KindKubernetes, Text: "Node " + node + " " + what, Source: SourceKubeStateMetrics, Link: clusterLink(b.req.Cluster, "nodes?"+q.Encode()), Object: o}
+			if cond == "Ready" {
+				// A node not ready is high; under pressure it has no severity of its own.
+				e.Severity, e.SeverityWord = SeverityHigh, "NotReady"
+			}
+			b.add(e)
 		}
 	}
 }
@@ -961,8 +900,8 @@ func (b *building) pastChanges(ctx context.Context) {
 }
 
 // clusterAlerts adds when each of the alerts of the cluster's Prometheus
-// began firing, from ALERTS (clusteralerts.Firings), and counts those that
-// fired already when the window starts.
+// began firing, from ALERTS (clusteralerts.Firings); one that fired already
+// when the window starts is not a line of it.
 func (b *building) clusterAlerts(ctx context.Context) {
 	var resolve clusteralerts.Resolve
 	if b.res != nil {
@@ -971,32 +910,16 @@ func (b *building) clusterAlerts(ctx context.Context) {
 	list, _, err := clusteralerts.Firings(ctx, b.v.Querier, b.req.Cluster, b.req.From, b.req.To, b.step(), b.st, resolve)
 	if err != nil {
 		b.cutf("Prometheus' alerts: %v", err)
-		b.unread(SourcePrometheusAlert, err.Error())
 		return
-	}
-	early := b.reach != nil && !b.reach.From.IsZero() && b.req.From.Before(b.reach.From)
-	if early {
-		b.unread(SourcePrometheusAlert, "the cluster's store holds data from "+b.reach.From.UTC().Format(time.RFC3339)+" on")
 	}
 	for _, f := range list {
 		o := b.withWorkload(f.Object)
-		related := b.relates(o)
-		if !f.Began {
-			// It fired at the window's first moment.
-			if !early {
-				words := []string{SourcePrometheusAlert, b.req.Cluster, o.Namespace, o.Name, f.Name}
-				for _, v := range f.Labels {
-					words = append(words, v)
-				}
-				b.activeThen(related, words...)
-			}
-			continue
-		}
-		if !related {
+		if !f.Began || !b.relates(o) {
 			continue
 		}
 		q := url.Values{"cluster": {b.req.Cluster}, "asOf": {f.From.UTC().Format(time.RFC3339)}, "open": {b.req.Cluster + "/" + f.Key}}
-		b.add(Event{At: f.From, About: true, Kind: KindClusterAlert, Text: fmt.Sprintf("Prometheus alert %s firing on %s", f.Name, objectWords(o)), Source: SourcePrometheusAlert, Link: "#/observability/alerts?" + q.Encode(), Ref: f.Key, Object: o})
+		sev, word := storeAlertSeverity(f.StoreSeverity, f.Severity)
+		b.add(Event{At: f.From, About: true, Kind: KindClusterAlert, Text: fmt.Sprintf("Prometheus alert %s firing on %s", f.Name, objectWords(o)), Source: SourcePrometheusAlert, Link: "#/observability/alerts?" + q.Encode(), Ref: f.Key, Object: o, Severity: sev, SeverityWord: word})
 	}
 }
 
@@ -1129,10 +1052,12 @@ func shows(show, kind string) bool {
 }
 
 // marked says a kind of line is a dashed mark on the chart, as drawn: the
-// changes, what Kubernetes saw, and what the watch raised.
+// changes, what Kubernetes saw, what the watch raised, and since MX-74 the
+// alerts, the console's and the cluster's Prometheus', and the cases. A
+// metric moment is not: the chart is its own, shaded from it.
 func marked(kind string) bool {
 	switch kind {
-	case KindChange, KindKubernetes, KindTrend, KindAnomaly, KindEarlyWarning:
+	case KindChange, KindKubernetes, KindTrend, KindAnomaly, KindEarlyWarning, KindAlert, KindClusterAlert, KindCase:
 		return true
 	}
 	return false

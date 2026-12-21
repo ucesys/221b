@@ -3,15 +3,18 @@
 // anomalies, deployments and changes to the environment, each with where
 // it came from, under a chart of what moved, as drawn
 // (docs/design/observability/Timeline.html): the cluster, the object, the
-// window, Everything / Changes / Kubernetes / Alerts / Anomalies; what was
-// already wrong when the window starts (MX-47); the chart of the earliest
-// metric moment with its moments dashed, each numbered above the plot as
-// its line of the table is (MX-51), the span from its onset shaded and the
-// span before the store's reach hatched; the table; Add to
-// case; Ask Sherlock about this window (hidden with no AI provider). A
+// window, Everything / Changes / Kubernetes / Alerts / Anomalies; the chart
+// of the earliest metric moment with its moments dashed, each numbered above
+// the plot as its line of the table is, the alerts and the cases among them
+// (MX-51, MX-74), the span from its onset shaded and the span before the
+// store's reach hatched; the table, with each line's severity (MX-75); Add
+// to case; Ask Sherlock about this window (hidden with no AI provider). A
 // window with no metric finding has the object's own charts in its place,
-// its memory and its vCPU, and says so; one with nothing to chart says why
-// (MX-44, TimelineNoFinding.html).
+// its memory and its vCPU, the whole cluster's its own (MX-72), and says so;
+// one with nothing to chart says why (MX-44, TimelineNoFinding.html). The
+// charts' titles are the server's, its metric and its object (MX-76); a
+// chart of one line has no legend. What was already wrong when the window
+// starts is no longer said (MX-73).
 // Its address is written by timelineHref and read by timelineLinkOf
 // (lib/router.ts); the server answers GET /api/v1/observability/timeline.
 // A line's case or object opens over the page (MX-57, MX-58).
@@ -21,7 +24,22 @@ import { localInput } from '../../lib/asOf'
 import { fmtTs } from '../../lib/format'
 import { stayLink } from '../../lib/peek'
 import { navigate, timelineHref, timelineLinkOf, type Route, type TimelineLink } from '../../lib/router'
-import { addToCase, DEFAULT_WINDOW_MS, KIND_WORDS, MAX_WINDOW_MS, numberMarks, objectsOf, objectWords, readTimeline, SHOWS, sherlockQuestion, type TimelineAnswer, type TimelineEvent, type TimelineShow } from '../../lib/timeline'
+import {
+  addToCase,
+  DEFAULT_WINDOW_MS,
+  KIND_WORDS,
+  MAX_WINDOW_MS,
+  numberMarks,
+  objectsOf,
+  objectWords,
+  readTimeline,
+  SEVERITY_WORDS,
+  SHOWS,
+  sherlockQuestion,
+  type TimelineAnswer,
+  type TimelineEvent,
+  type TimelineShow,
+} from '../../lib/timeline'
 import { ClockIcon } from '../Icons'
 import { beforeReach, gridOf, MetricChart, type ChartMoment } from '../MetricChart'
 import type { MetricChartAnswer } from '../MetricsTab'
@@ -252,6 +270,7 @@ function WindowChart({ ch, a, moments, onMoments, shaded, testId }: { ch: Metric
           height={220}
           testId={testId}
           state={ch.state}
+          legendOfOne={false}
         />
       </Shade>
       <p style={{ margin: '6px 0 0', fontSize: 12, color: 'var(--fg3)' }}>
@@ -263,14 +282,10 @@ function WindowChart({ ch, a, moments, onMoments, shaded, testId }: { ch: Metric
   )
 }
 
-/** A sentence of the server's with its moments, which it writes in UTC, as the reader's clock has them. */
-function inReadersTime(text: string): string {
-  return text.replace(/\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\b/g, (at) => fmtTs(at))
-}
-
 /** One line of the table; numbered: its marker's number on the chart, where it has one. */
 function Line({ e, numbered, n, lit }: { e: TimelineEvent; numbered: boolean; n?: number; lit: boolean }) {
   const k = KIND_WORDS[e.kind] ?? { label: e.kind, tone: 'info' }
+  const sev = e.severity ? SEVERITY_WORDS[e.severity] : undefined
   return (
     <div className="rk-gr rk-top" role="row" data-testid="timeline-line" data-kind={e.kind} data-lit={lit || undefined} tabIndex={n === undefined ? undefined : -1}>
       {numbered && (
@@ -289,6 +304,15 @@ function Line({ e, numbered, n, lit }: { e: TimelineEvent; numbered: boolean; n?
         <span className="rk-tag" data-tone={k.tone} style={{ fontSize: 11, padding: '2px 8px', whiteSpace: 'nowrap' }}>
           {k.label}
         </span>
+      </span>
+      {/* Pointing at it shows the word it was read from, which a screen reader is told too. */}
+      <span role="cell" data-testid="timeline-severity" data-severity={e.severity} data-tip={(sev && e.severityWord) || undefined}>
+        {sev && (
+          <span className="rk-tag" data-tone={sev.tone} style={{ fontSize: 11, padding: '2px 8px', whiteSpace: 'nowrap' }}>
+            {sev.label}
+            {e.severityWord && <span className="rk-sr">: {e.severityWord}</span>}
+          </span>
+        )}
       </span>
       <span className="rk-wrap" role="cell" data-testid="timeline-text">
         {e.link ? (
@@ -446,21 +470,6 @@ export function Timeline({ route, now, onToast, clusters }: TimelineProps) {
           Not read: {a.cut.join(' · ')}
         </p>
       )}
-      {a?.already && (a.already.words || a.already.unread) && (
-        <p className="rk-callout" data-tone={a.already.words ? 'warn' : 'info'} style={{ margin: 0, fontSize: 12.5 }} data-testid="timeline-already">
-          {a.already.words && (
-            <>
-              <b>{a.already.words}.</b>{' '}
-              {a.already.link && (
-                <a className="rk-link" href={a.already.link} data-testid="timeline-already-link">
-                  {a.already.count === 1 ? 'See it' : 'See them'} in Alerts as of {clock(a.from)}
-                </a>
-              )}{' '}
-            </>
-          )}
-          {a.already.unread && <span data-testid="timeline-already-unread">{inReadersTime(a.already.unread)}</span>}
-        </p>
-      )}
       {a?.chart && a.chartWords && (
         <p style={{ margin: 0, fontSize: 13 }} data-testid="timeline-chart-words">
           {a.chartWords}
@@ -480,7 +489,7 @@ export function Timeline({ route, now, onToast, clusters }: TimelineProps) {
             className="rk-grid"
             role="table"
             aria-label="What happened"
-            style={{ ['--cols' as string]: numbers ? '48px 80px 130px minmax(320px, 1fr) 180px' : '80px 130px minmax(320px, 1fr) 180px', minWidth: numbers ? 758 : 710 }}
+            style={{ ['--cols' as string]: numbers ? '48px 80px 130px 90px minmax(320px, 1fr) 180px' : '80px 130px 90px minmax(320px, 1fr) 180px', minWidth: numbers ? 848 : 800 }}
             data-testid="timeline-table"
           >
             <div className="rk-gh" role="row">
@@ -490,7 +499,7 @@ export function Timeline({ route, now, onToast, clusters }: TimelineProps) {
                   <span className="rk-sr">On the chart</span>
                 </span>
               )}
-              {['Time', 'Kind', 'What happened', 'From'].map((h) => (
+              {['Time', 'Kind', 'Severity', 'What happened', 'From'].map((h) => (
                 <span key={h} role="columnheader" style={{ padding: '9px 10px' }}>
                   {h}
                 </span>
