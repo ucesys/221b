@@ -215,6 +215,9 @@ func answer(ch Chart, lines []lineResult) ChartAnswer {
 			name := l.Name
 			if l.By != "" && s.Labels[l.By] != "" {
 				name = s.Labels[l.By]
+				if l.Labelled {
+					name = l.By + " " + name
+				}
 			}
 			a.Series = append(a.Series, ChartSeries{Line: l.Key, Role: l.Role, Name: name, Points: s.Points})
 		}

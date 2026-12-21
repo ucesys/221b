@@ -1,6 +1,7 @@
 package timeline
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"strconv"
@@ -9,10 +10,12 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/ucesys/221b/server/internal/clusteralerts"
 	"github.com/ucesys/221b/server/internal/firetest"
 	"github.com/ucesys/221b/server/internal/lestrade"
 	"github.com/ucesys/221b/server/internal/metrics"
 	"github.com/ucesys/221b/server/internal/stats"
+	"github.com/ucesys/221b/server/internal/views"
 )
 
 // --- The lines in words ---
@@ -41,10 +44,11 @@ func noun(f stats.Finding) string {
 	return f.Metric
 }
 
-// onsetText is a finding's onset as a line says it: "Memory floor of
+// onsetText is a finding's onset as a line says it, its object named as
+// its chart's title names it (MX-76): "Memory floor of StatefulSet
 // engine-executor starts rising, on all 6 replicas".
 func onsetText(f stats.Finding, o firetest.Object) string {
-	what, of := noun(f), objectWords(o)
+	what, of := noun(f), objectTitle(o)
 	var text string
 	switch f.Kind {
 	case stats.FindingRisingFloor:
@@ -122,8 +126,9 @@ func inWords(lo, hi time.Duration) string {
 	return fmt.Sprintf("in %d to %d hours", a, b)
 }
 
-// momentText is a metric moment as a line says it: "… p99 doubles",
-// "Memory of executor-3 rises from 2 GiB to 7 GiB".
+// momentText is a metric moment as a line says it, in its chart's title's
+// words (MX-76): "… p99 of Deployment engine doubles", "vCPU of pod
+// engine-7c8b5-m9q4z rises from 0.2 to 1.4".
 func momentText(title string, c stats.Change, unit string) string {
 	if c.Before > 0 && c.After > 0 {
 		switch r := c.After / c.Before; {
@@ -157,6 +162,45 @@ func objectWords(o firetest.Object) string {
 	return o.Name
 }
 
+// objectTitle names an object as a chart's title does (MX-76): "pod
+// engine-7c8b5-m9q4z", "Deployment engine", "node w-07", "volume claim
+// data-0", "the cluster".
+func objectTitle(o firetest.Object) string {
+	switch o.Kind {
+	case "", metrics.ObjectCluster:
+		return "the cluster"
+	case "Pod":
+		return "pod " + o.Name
+	case "Node":
+		return "node " + o.Name
+	case "PersistentVolumeClaim":
+		return "volume claim " + o.Name
+	case "Namespace":
+		return "namespace " + o.Name
+	}
+	return o.Kind + " " + o.Name
+}
+
+// ofObject is what a chart shows of an object, as its title and a metric
+// line say it: "vCPU of pod engine-7c8b5-m9q4z".
+func ofObject(what string, o firetest.Object) string {
+	return what + " of " + objectTitle(o)
+}
+
+// placeWords say where an object is, as the line under a chart's title
+// says it (MX-76): its namespace and, for a pod, its workload, "analytics
+// · Deployment engine"; "" for what is in no namespace.
+func placeWords(o firetest.Object) string {
+	var parts []string
+	if o.Namespace != "" && o.Kind != "Node" {
+		parts = append(parts, o.Namespace)
+	}
+	if o.Kind == "Pod" && o.WorkloadKind != "" {
+		parts = append(parts, o.WorkloadKind+" "+o.WorkloadName)
+	}
+	return strings.Join(parts, " · ")
+}
+
 // namedObject names an object whole, with its kind and namespace:
 // "StatefulSet analytics/engine-executor", "node w-07".
 func namedObject(o firetest.Object) string {
@@ -177,28 +221,84 @@ func andMore(names []string) string {
 	return fmt.Sprintf("%s and %d more", strings.Join(names[:maxNamed], ", "), len(names)-maxNamed)
 }
 
-// Words say what was already wrong when the window starts, for people:
-// "3 alerts were already active when this window starts"; "" for none.
-func (a *Already) Words() string {
+// --- A line's severity, one scale for every kind (MX-75) ---
+
+// alertSeverity is an alert of the history's: failed and error are high, a
+// warning or a pod pending medium, a pod that recovered low; one whose
+// container was killed out of memory is high whatever it says.
+func alertSeverity(sev, reason string) (string, string) {
+	word := sev + " (" + SourceObservabilityAlert + ")"
 	switch {
-	case a == nil || a.Count == 0:
-		return ""
-	case a.Count == 1:
-		return "1 alert was already active when this window starts"
+	case reason == "OOMKilled":
+		return SeverityHigh, "OOMKilled (" + SourceObservabilityAlert + ")"
+	case sev == views.SevFailed || sev == views.SevError:
+		return SeverityHigh, word
+	case sev == views.SevWarning || sev == views.SevPending:
+		return SeverityMedium, word
+	case sev == views.SevRecovered:
+		return SeverityLow, word
 	}
-	return fmt.Sprintf("%d alerts were already active when this window starts", a.Count)
+	return "", ""
 }
 
-// UnreadWords say which source could not be read, and why; "" for none.
-func (a *Already) UnreadWords() string {
-	if a == nil {
-		return ""
+// storeAlertSeverity is an alert of the cluster's Prometheus: its rule's
+// severity label read as Observability › Alerts reads it, critical and
+// error high, warning medium, info low; a word of the rule's own, or none,
+// is as the console shows it (clusteralerts.Severity).
+func storeAlertSeverity(label, console string) (string, string) {
+	word := strings.TrimSpace(label)
+	switch strings.ToLower(word) {
+	case "critical", "error":
+		return SeverityHigh, word + " (" + SourcePrometheusAlert + ")"
+	case "warning":
+		return SeverityMedium, word + " (" + SourcePrometheusAlert + ")"
+	case "info":
+		return SeverityLow, word + " (" + SourcePrometheusAlert + ")"
 	}
-	var out []string
-	for _, u := range a.Unread {
-		out = append(out, fmt.Sprintf("The %s alerts already active when this window starts are not known: %s.", u.Source, strings.TrimSuffix(u.Why, ".")))
+	word = cmp.Or(word, "no severity")
+	if console == clusteralerts.SeverityError {
+		return SeverityHigh, word + " (" + SourcePrometheusAlert + ")"
 	}
-	return strings.Join(out, " ")
+	return SeverityMedium, word + " (" + SourcePrometheusAlert + ")"
+}
+
+// riskSeverity is an anomaly's or a trend's: its risk level as its last
+// look rated it (a person's mark included), "high risk"; one never rated
+// (of an earlier release) by its severity, as an alert's.
+func riskSeverity(level, sev string) (string, string) {
+	switch level {
+	case lestrade.RiskHigh:
+		return SeverityHigh, "high risk"
+	case lestrade.RiskMedium:
+		return SeverityMedium, "medium risk"
+	case lestrade.RiskLow:
+		return SeverityLow, "low risk"
+	}
+	return signatureSeverity(sev)
+}
+
+// signatureSeverity is an early warning's: its signature's severity, error
+// high and warning medium.
+func signatureSeverity(sev string) (string, string) {
+	switch sev {
+	case "error":
+		return SeverityHigh, sev
+	case "warning":
+		return SeverityMedium, sev
+	}
+	return "", ""
+}
+
+// prioritySeverity is a case's: P0 and P1 high, P2 medium, P3 low.
+func prioritySeverity(p int) (string, string) {
+	word := fmt.Sprintf("P%d", p)
+	switch {
+	case p <= 1:
+		return SeverityHigh, word
+	case p == 2:
+		return SeverityMedium, word
+	}
+	return SeverityLow, word
 }
 
 // unitOf is the unit of a metric's values, from its name.

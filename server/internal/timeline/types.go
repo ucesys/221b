@@ -94,37 +94,32 @@ type Event struct {
 	Link, Ref string
 	// Object is what it is about.
 	Object firetest.Object
+	// Severity is the line's on one scale for every kind (MX-75): one of
+	// the Severity constants, or "" for a change, a metric moment and what
+	// Kubernetes saw that is neither an out-of-memory kill nor a node not
+	// ready. SeverityWord is the word it was read from, as its source says
+	// it: "critical (Prometheus)", "P1", "high risk".
+	Severity, SeverityWord string
 }
 
-// Already is what was already wrong when a window starts (MX-47): the
-// alerts active at that moment, of the window's object and what relates to
-// it, as the viewer may see them, from the history of alerts and from the
-// store's ALERTS.
-type Already struct {
-	// Count is how many there were, of the sources that were read.
-	Count int
-	// Unread are the sources that could not be read, each with why: what
-	// they would say is not known, and is not none.
-	Unread []Unread
-	// Link is Observability › Alerts as of the window's start, narrowed to
-	// the object where the page's search shows exactly these; "" for none.
-	Link string
-}
-
-// Unread is a source of alerts that could not be read: Source one of
-// SourceObservabilityAlert and SourcePrometheusAlert, and Why.
-type Unread struct{ Source, Why string }
+// The severities of a line (Event.Severity), one scale for every kind
+// (MX-75).
+const (
+	SeverityHigh   = "high"   // high risk, critical, error, failed, P0 or P1, an out-of-memory kill, a node not ready
+	SeverityMedium = "medium" // medium risk, warning, a pod pending, P2
+	SeverityLow    = "low"    // low risk, info, P3
+)
 
 // Answer is a timeline (at most 200 lines).
 type Answer struct {
 	Request
-	// Already is what was already wrong when the window starts; nil where
-	// nothing was, and every source was read.
-	Already *Already
 	// Chart is the series of the earliest metric moment, drawn as its
 	// finding reads it, with its limit (decision 29); with no moment, the
 	// object's memory (a claim's space used), and More its vCPU, below it
-	// (MX-44). Nil for none, and NoChart says why in one line.
+	// (MX-44); the whole cluster's are its vCPU and its memory in use
+	// against what its nodes can give (MX-72). Nil for none, and NoChart
+	// says why in one line. A chart's title names its metric and its object,
+	// its subtitle the object's namespace and workload (MX-76).
 	Chart *metrics.ChartAnswer
 	More  []metrics.ChartAnswer
 	// ChartWords says what the charts show where the window holds no

@@ -303,7 +303,10 @@ func chartOf(c issues.EvidenceChart) metrics.Chart {
 		if role == EvidenceLineMain {
 			role = metrics.RoleUse
 		}
-		ch.Lines = append(ch.Lines, metrics.Line{Key: fmt.Sprintf("line-%d", len(ch.Lines)), Name: l.Name, Role: role, Query: q, By: l.By, Main: l.Role == EvidenceLineMain})
+		// A line copied from the Timeline named its series by their label
+		// too, "pod engine-executor-2" (MX-76): asked again, they still are.
+		labelled := l.By != "" && strings.HasPrefix(l.Name, l.By+" ")
+		ch.Lines = append(ch.Lines, metrics.Line{Key: fmt.Sprintf("line-%d", len(ch.Lines)), Name: l.Name, Role: role, Query: q, By: l.By, Labelled: labelled, Main: l.Role == EvidenceLineMain})
 	}
 	if len(ch.Lines) == 0 && c.Query != "" {
 		ch.Lines = []metrics.Line{{Key: "line-0", Name: c.Metric, Role: metrics.RoleUse, Query: c.Query, Main: true}}

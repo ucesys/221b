@@ -189,7 +189,7 @@ var statTools = []tool{
 		run:   (*Toolbox).backtestSignature,
 	},
 	{
-		def: sherlock.ToolDef{Name: "incident_timeline", Description: "Everything that happened on and around an object in the time window, in order: Helm revisions, Watson commands and approved changes, rollouts and replica changes, pods deleted, nodes cordoned, restarts with their reason, node conditions, metric moments, trends, anomalies and early warnings, alerts of Kubernetes and of the cluster's Prometheus, and cases, each with its source; and how many alerts were already active when the window starts. Without an object, the whole cluster. At most 50 lines; the window is at most 7 days (default 6h).", InputSchema: metricsSchema(nil, map[string]string{
+		def: sherlock.ToolDef{Name: "incident_timeline", Description: "Everything that happened on and around an object in the time window, in order: Helm revisions, Watson commands and approved changes, rollouts and replica changes, pods deleted, nodes cordoned, restarts with their reason, node conditions, metric moments, trends, anomalies and early warnings, alerts of Kubernetes and of the cluster's Prometheus, and cases, each with its source. Without an object, the whole cluster. At most 50 lines; the window is at most 7 days (default 6h).", InputSchema: metricsSchema(nil, map[string]string{
 			"kind":      "enum:Pod,Deployment,StatefulSet,DaemonSet,Node,PersistentVolumeClaim|The object's kind; none for the whole cluster.",
 			"namespace": "string|Its namespace (none for a node).",
 			"name":      "string|Its name.",
@@ -1551,9 +1551,6 @@ func (tb *Toolbox) incidentTimeline(ctx context.Context, in map[string]any) sher
 	}
 	if len(a.Cut) > 0 {
 		out["unread"] = a.Cut
-	}
-	if w := strings.TrimSpace(a.Already.Words() + ". " + a.Already.UnreadWords()); w != "." {
-		out["alreadyActive"] = strings.TrimPrefix(w, ". ")
 	}
 	if len(lines) == 0 {
 		out["note"] = "Nothing happened on this object in this window that the console knows of and the person asking may see."

@@ -154,6 +154,25 @@ func TestManyPodsAreDrawnAsTheirSpread(t *testing.T) {
 	}
 }
 
+// A line Labelled names each series by its label and value, "pod db-00",
+// as the Timeline's charts do (MX-76); the drawers' name it by the value.
+func TestALabelledLineNamesItsSeriesByTheLabel(t *testing.T) {
+	w := WindowOf(drawingEnd, time.Hour, 30*time.Second)
+	ranger := rangerFunc(func(string) (Result, error) {
+		return Result{Series: []Series{{Labels: map[string]string{"pod": "db-00"}, Points: pts(w.Start, 1)}, {Labels: map[string]string{"pod": "db-01"}, Points: pts(w.Start, 2)}}}, nil
+	})
+	for labelled, want := range map[bool]string{false: "[db-00 db-01]", true: "[pod db-00 pod db-01]"} {
+		ch := Chart{Key: "cpu", Title: "vCPU", Unit: UnitVCPU, Lines: []Line{{Key: "use", Name: "in use", Role: RoleUse, Main: true, By: "pod", Labelled: labelled, Query: "sum by (pod) (x)"}}}
+		var names []string
+		for _, s := range Charts(context.Background(), ranger, allScoper(t), []Chart{ch}, w, nil)[0].Series {
+			names = append(names, s.Name)
+		}
+		if fmt.Sprint(names) != want {
+			t.Errorf("labelled %v: %v", labelled, names)
+		}
+	}
+}
+
 // A query refused as a whole by the scoping is never sent, and a client
 // with no scoper sends nothing.
 func TestNoChartQueryLeavesUnscoped(t *testing.T) {

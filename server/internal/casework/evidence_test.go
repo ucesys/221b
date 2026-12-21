@@ -311,6 +311,19 @@ func TestTheSnapshotIsExtendedToTheCompletion(t *testing.T) {
 	}
 }
 
+// A chart copied from the Timeline names its lines "pod …" (MX-76): asked
+// again at the close, they are named so still; a line named by the pod
+// alone stays so.
+func TestAChartFromTheTimelineKeepsItsLinesNamesMX76(t *testing.T) {
+	ch := chartOf(issues.EvidenceChart{Title: "Memory of Deployment query-engine", Lines: []issues.EvidenceLine{
+		{Name: "pod query-engine-7c8b5-x2x2x", Role: EvidenceLineMain, By: "pod", Query: "sum by (pod) (x)"},
+		{Name: "query-engine-7c8b5-y3y3y", Role: EvidenceLineMain, By: "pod", Query: "sum by (pod) (y)"},
+	}})
+	if len(ch.Lines) != 2 || !ch.Lines[0].Labelled || ch.Lines[1].Labelled {
+		t.Errorf("%+v", ch.Lines)
+	}
+}
+
 // The snapshot travels with its case in a backup: a restore on a console
 // without the case brings its chart back once, and a second restore of
 // the same file doubles nothing.

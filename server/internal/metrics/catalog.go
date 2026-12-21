@@ -120,6 +120,10 @@ type Line struct {
 	// By names the label that tells a query's series apart (pod,
 	// container, mountpoint); "" for one series.
 	By string
+	// Labelled names each of its series by the label and its value,
+	// "container engine", not the value alone: the Timeline's charts and
+	// the evidence copied from them (MX-76); the drawers' are not.
+	Labelled bool
 	// Main says the chart matched nothing when this line did not: a
 	// request or a limit may be missing on its own.
 	Main bool
