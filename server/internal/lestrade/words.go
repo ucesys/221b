@@ -176,12 +176,10 @@ func ChangeWords(kind string, on firetest.Object) string {
 }
 
 // stamp says a moment as the channels and the case read it: the time in
-// the console's zone, with the zone.
-func stamp(t time.Time, loc *time.Location) string {
-	if loc == nil {
-		loc = time.UTC
-	}
-	return t.In(loc).Format("15:04 MST")
+// UTC, with the zone, which the console shows in the zone the person
+// picked (MX-83).
+func stamp(t time.Time) string {
+	return t.UTC().Format("15:04 UTC")
 }
 
 // number says a value with at most three significant digits: an

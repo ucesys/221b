@@ -593,9 +593,15 @@ export function runLimits(r: RunLimits): { key: 'failed' | 'leftOut' | 'notReche
 }
 
 /** A run's note with each line said once, with how many, for runs kept before notes were merged (JR-02); without amounts while costs are hidden (CF-40). */
+/** A run's label as shown: its time in the zone picked (MX-83), the server says it in UTC. */
+export function runLabel(r: { label: string }): string {
+  return serverTimes(r.label)
+}
+
 export function mergedNote(note: string | undefined): string {
   if (!note) return ''
-  const parts = hideAmounts(note).split('; ')
+  // Its times in the zone picked (MX-83): the server says them in UTC.
+  const parts = serverTimes(hideAmounts(note)).split('; ')
   const count = new Map<string, number>()
   for (const p of parts) count.set(p, (count.get(p) ?? 0) + 1)
   return [...count.entries()]

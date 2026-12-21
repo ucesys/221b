@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { modelLabel } from '../../api/ai'
 import { Loading } from '../Loading'
 import { caseLink, type PeekAttrs } from '../../lib/peek'
-import { cancelRun, fetchRun, HEALTH_LABEL, healthTone, mergedNote, runLimits, runStatus, usd, type Finding, type FindingRouting, type Routed, type Run, type RunFact } from '../../api/jobs'
+import { cancelRun, fetchRun, HEALTH_LABEL, healthTone, mergedNote, runLabel, runLimits, runStatus, usd, type Finding, type FindingRouting, type Routed, type Run, type RunFact } from '../../api/jobs'
 import { useAIOpsItem } from '../../lib/aiopsItem'
 import { useShowCosts } from '../../lib/costs'
 import { fmtAge, fmtTs, nWord } from '../../lib/format'
@@ -157,7 +157,7 @@ export function RunDetail({ id, onToast }: { id: string; onToast?: (msg: string)
   const known = findingTitles(run)
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }} data-testid="run-detail">
-      {run.status === 'running' && run.mayCancel && <CancelRun id={run.id} label={run.label} onDone={load} onToast={onToast} />}
+      {run.status === 'running' && run.mayCancel && <CancelRun id={run.id} label={runLabel(run)} onDone={load} onToast={onToast} />}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 12 }}>
         <Fact label="Status">
           <span className="rk-pill" data-tone={tone} data-testid="run-status">

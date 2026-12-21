@@ -232,7 +232,7 @@ func (w *Watch) assess(ctx context.Context, x *found, now time.Time, self string
 	if !leakFollows(x.f) && ex.Release == nil {
 		ex.Marked = w.markedBefore(ctx, cluster, x, now, self)
 	}
-	return ConcludeRisk(x.f, x.profile, h, e.th, now, ex, w.o.Location), h
+	return ConcludeRisk(x.f, x.profile, h, e.th, now, ex), h
 }
 
 // releaseAt is the release of an object's workload that began at an

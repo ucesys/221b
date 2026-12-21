@@ -60,7 +60,7 @@ func TestTheAppConcludesExpectedByItselfMX69(t *testing.T) {
 		{"a leak alone", alone, read, Expected{}, RiskHigh, "It leaks: it climbed to a ceiling and stays there."},
 		{"a leak whose vCPU followed it, killed for memory", leak, killed, Expected{}, RiskHigh, "Killed for running out of memory in the last hour: object-store-7d9f8"},
 		{"a leak whose vCPU followed it, its signs not all read", leak, Harm{Read: true, Unread: "the restarts cannot be read"}, Expected{}, RiskHigh, "It leaks"},
-		{"a release at its onset", nearItsLimit, read, release, RiskLow, "Expected for this workload: it changed with Helm release object-store revision 15 at 14:02, and nothing was harmed."},
+		{"a release at its onset", nearItsLimit, read, release, RiskLow, "Expected for this workload: it changed with Helm release object-store revision 15 at 14:02 UTC, and nothing was harmed."},
 		{"a release at its onset, throttled", nearItsLimit, throttled, release, RiskHigh, "Its vCPU was throttled in 40%"},
 		{"a release at its onset, its store not asked", nearItsLimit, Harm{}, release, RiskHigh, "Within 10% of the memory limit."},
 		{"no release", nearItsLimit, read, Expected{}, RiskHigh, "Within 10% of the memory limit."},
@@ -69,7 +69,7 @@ func TestTheAppConcludesExpectedByItselfMX69(t *testing.T) {
 		{"marked before, killed since", nearItsLimit, killed, marked(95), RiskHigh, "Killed for running out of memory"},
 		{"marked before as a fall", below, read, marked(95), RiskHigh, "Within 10% of the free memory."},
 	} {
-		got := ConcludeRisk(c.f, nil, c.h, stats.Thresholds{}, t0, c.e, time.UTC)
+		got := ConcludeRisk(c.f, nil, c.h, stats.Thresholds{}, t0, c.e)
 		if got.Level != c.level || !strings.Contains(got.Reason, c.why) {
 			t.Errorf("%s: %+v, want %s with %q", c.name, got, c.level, c.why)
 		}
@@ -81,11 +81,11 @@ func TestTheAppConcludesExpectedByItselfMX69(t *testing.T) {
 	// than 25% further.
 	fall := Expected{Marked: &Marked{By: "Ada", At: t0, Value: 10, Baseline: 40}}
 	below.Value = 8
-	if got := ConcludeRisk(below, nil, read, stats.Thresholds{}, t0, fall, time.UTC); got.Level != RiskLow {
+	if got := ConcludeRisk(below, nil, read, stats.Thresholds{}, t0, fall); got.Level != RiskLow {
 		t.Errorf("a fall no further than the one marked: %+v", got)
 	}
 	below.Value = 7
-	if got := ConcludeRisk(below, nil, read, stats.Thresholds{}, t0, fall, time.UTC); got.Level != RiskHigh {
+	if got := ConcludeRisk(below, nil, read, stats.Thresholds{}, t0, fall); got.Level != RiskHigh {
 		t.Errorf("a fall further than the one marked: %+v", got)
 	}
 }
@@ -300,7 +300,7 @@ func TestTheLaneConcludesAReleaseMX69(t *testing.T) {
 	for _, a := range m.anomalies(AlertKindAnomaly) {
 		risks[a.Object.Name] = a.Risk
 	}
-	if r := risks["query-engine"]; r.Level != RiskLow || r.Reason != "Expected for this workload: it changed with Helm release query-engine revision 15 at 12:22, and nothing was harmed." {
+	if r := risks["query-engine"]; r.Level != RiskLow || r.Reason != "Expected for this workload: it changed with Helm release query-engine revision 15 at 12:22 UTC, and nothing was harmed." {
 		t.Errorf("query-engine, released at its onset: %+v", r)
 	}
 	if r := risks["reporter"]; r.Level != RiskHigh || !strings.Contains(r.Reason, "Within 10% of the 2.2 GB memory limit.") {
@@ -421,7 +421,7 @@ func TestAPersonsExpectedIsLowUntilHarmMX68(t *testing.T) {
 			if err != nil || d.Reason != "Expected for this workload." {
 				t.Fatalf("marked: %v %+v", err, d)
 			}
-			marked := Risk{RiskLow, "Expected for this workload: marked by ada@example.com at 15:02."}
+			marked := Risk{RiskLow, "Expected for this workload: marked by ada@example.com at 15:02 UTC."}
 			check := func(when string, risk Risk, dismissed bool) Anomaly {
 				t.Helper()
 				a, _, err := store.Anomaly(ctx, id)
@@ -491,15 +491,15 @@ func TestExpectedForThisWorkloadIsSaidMX68(t *testing.T) {
 	at := t0
 	d := Dismissal{At: at, By: "ada@example.com", ByKind: DismissedByPerson, Reason: "Expected for this workload.", ReasonKind: DismissNormal}
 	a := &Anomaly{ID: "a1", Kind: AlertKindAnomaly, Cluster: "c1", Check: "workload.memory-floor", Object: leakEngine, Began: at, Finding: nearItsLimit,
-		Risk: MarkedRisk(d, time.UTC), Dismissed: &d}
+		Risk: MarkedRisk(d), Dismissed: &d}
 	part := w.anomalyPart(context.Background(), a, Harm{Read: true})
-	if !strings.Contains(part, "concluded Expected for this workload by a person: marked by ada@example.com at 14:02.\n") {
+	if !strings.Contains(part, "concluded Expected for this workload by a person: marked by ada@example.com at 14:02 UTC.\n") {
 		t.Fatalf("a person's mark in the packet:\n%s", part)
 	}
 	a.Dismissed = nil
-	a.Risk = ConcludeRisk(nearItsLimit, nil, Harm{Read: true}, stats.Thresholds{}, at, Expected{Release: &Release{Words: "Helm release query-engine revision 15", At: at}}, time.UTC)
+	a.Risk = ConcludeRisk(nearItsLimit, nil, Harm{Read: true}, stats.Thresholds{}, at, Expected{Release: &Release{Words: "Helm release query-engine revision 15", At: at}})
 	part = w.anomalyPart(context.Background(), a, Harm{Read: true})
-	if !strings.Contains(part, "concluded Expected for this workload by the app, with no AI: it changed with Helm release query-engine revision 15 at 14:02, and nothing was harmed.\n") {
+	if !strings.Contains(part, "concluded Expected for this workload by the app, with no AI: it changed with Helm release query-engine revision 15 at 14:02 UTC, and nothing was harmed.\n") {
 		t.Fatalf("the app's conclusion in the packet:\n%s", part)
 	}
 	a.Risk = Risk{RiskMedium, "Within 10% of the memory limit."}

@@ -169,7 +169,7 @@ func (w *Watch) Diagnose(ctx context.Context, id string) error {
 	}
 	key := AnomalyKey(a.Kind, a.Cluster, a.ID)
 	ev := jobs.Event{Kind: jobs.EventAlert, Cluster: a.Cluster, Key: key, Ref: key, Severity: a.Severity,
-		Label: fmt.Sprintf("Anomaly %s on %s at %s, diagnosis asked by a person", a.Check, a.Object.Name, stamp(a.Began, w.o.Location)),
+		Label: fmt.Sprintf("Anomaly %s on %s at %s, diagnosis asked by a person", a.Check, a.Object.Name, stamp(a.Began)),
 		Data: jobs.Alert{Cluster: a.Cluster, Key: a.Kind + ":" + a.ID, Kind: a.Kind, ObjectKind: a.Object.Kind, Severity: a.Severity, Name: a.Object.Name,
 			Namespace: a.Object.Namespace, Node: a.Object.Node, Status: "Anomaly", Reason: a.Check, Message: strings.TrimSpace(a.Sentence + " " + a.Finding.Basis)}}
 	if err := w.o.DiagnoseAsked(ctx, ev); err != nil {
@@ -239,7 +239,7 @@ func (w *Watch) Dismiss(ctx context.Context, id, by, kind, reason string) (Dismi
 	if d.expected() {
 		// Kept again at its next look when this fails: rate keeps a
 		// person's mark.
-		if err := w.o.Anomalies.SetAnomalyRisk(ctx, a.ID, MarkedRisk(d, w.o.Location)); err != nil {
+		if err := w.o.Anomalies.SetAnomalyRisk(ctx, a.ID, MarkedRisk(d)); err != nil {
 			w.o.Logger.Warn("a marked anomaly's risk cannot be set to low: its next look does", "anomaly", a.ID, "err", err)
 		}
 	}

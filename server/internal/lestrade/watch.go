@@ -647,7 +647,7 @@ func (l *look) fire(ctx context.Context, wt signatures.Watched, hits []firetest.
 		if g := groups[f.Group]; g[0].ID == f.Group {
 			members = g
 		}
-		f.Sentence = Sentence(members, ver) + " at " + stamp(f.Began, w.o.Location) + "."
+		f.Sentence = Sentence(members, ver) + " at " + stamp(f.Began) + "."
 	}
 	slices.SortStableFunc(added, func(a, b Firing) int {
 		ah, bh := a.ID == a.Group, b.ID == b.Group
@@ -870,7 +870,7 @@ func nodeOf(src platform.Source, namespace, name string) string {
 func (w *Watch) raise(ctx context.Context, c Cluster, wt signatures.Watched, members []Firing, change string) {
 	head := members[0]
 	sig, ver := wt.Signature, wt.Version
-	sentence := Sentence(members, ver) + " at " + stamp(head.Began, w.o.Location) + "."
+	sentence := Sentence(members, ver) + " at " + stamp(head.Began) + "."
 	basis := Basis(ver)
 	title := firstNonEmpty(ver.Title, sig.Check)
 	var objects []cards.EarlyWarningObject
@@ -925,7 +925,7 @@ func (w *Watch) raise(ctx context.Context, c Cluster, wt signatures.Watched, mem
 		}
 		key := EventKey(c.ID, head.ID)
 		w.o.Diagnose(jobs.Event{Kind: jobs.EventAlert, Cluster: c.ID, Key: key, Ref: key, Severity: sev,
-			Label: fmt.Sprintf("Early warning %s on %s at %s", title, objectsWord(members), stamp(head.Began, w.o.Location)),
+			Label: fmt.Sprintf("Early warning %s on %s at %s", title, objectsWord(members), stamp(head.Began)),
 			Data: jobs.Alert{Cluster: c.ID, Key: Key(head.ID), Kind: signatures.AlertKind, ObjectKind: head.Object.Kind, Severity: sev,
 				Name: head.Object.Name, Namespace: head.Object.Namespace, Node: head.Object.Node, Status: "Early warning", Reason: sig.Check,
 				Message: sentence + " " + basis}})

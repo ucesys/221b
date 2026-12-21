@@ -669,10 +669,10 @@ func TestAfterAChangeTheTestsReadOnlyTheDataSinceIt(t *testing.T) {
 			t.Fatalf("a point from before the change's end: %s", p.T)
 		}
 	}
-	if in[0].ChangeWords != "the rollout at 14:01" || len(in[0].Changes) != 1 {
+	if in[0].ChangeWords != "the rollout at 14:01 UTC" || len(in[0].Changes) != 1 {
 		t.Fatalf("the change: %q %+v", in[0].ChangeWords, in[0].Changes)
 	}
-	if a := m.anomalies(AlertKindAnomaly); len(a) != 1 || a[0].Finding.CoincidesWith != "the rollout at 14:01" {
+	if a := m.anomalies(AlertKindAnomaly); len(a) != 1 || a[0].Finding.CoincidesWith != "the rollout at 14:01 UTC" {
 		t.Fatalf("the anomaly names no change: %+v", a)
 	}
 }

@@ -198,12 +198,10 @@ func (r Risk) ExpectedWhy() (string, bool) {
 }
 
 // MarkedRisk is the risk of an anomaly a person marked Expected for this
-// workload: low, with who marked it and when, in the console's time zone.
-func MarkedRisk(d Dismissal, loc *time.Location) Risk {
-	if loc == nil {
-		loc = time.UTC
-	}
-	return Risk{RiskLow, fmt.Sprintf("%s: marked by %s at %s.", ExpectedWords, firstNonEmpty(d.By, "a person"), d.At.In(loc).Format("15:04"))}
+// workload: low, with who marked it and when, in UTC, which the console
+// shows in the zone the person picked (MX-83).
+func MarkedRisk(d Dismissal) Risk {
+	return Risk{RiskLow, fmt.Sprintf("%s: marked by %s at %s.", ExpectedWords, firstNonEmpty(d.By, "a person"), stamp(d.At))}
 }
 
 // Expected is what the app concludes Expected for this workload by, read
@@ -247,21 +245,18 @@ type Marked struct {
 //
 // The first that applies says why, in that order. Its limit is its
 // finding's: on course to it is the trend lane's to raise, as a trend.
-func ConcludeRisk(f stats.Finding, p *stats.Profile, h Harm, th stats.Thresholds, now time.Time, e Expected, loc *time.Location) Risk {
+func ConcludeRisk(f stats.Finding, p *stats.Profile, h Harm, th stats.Thresholds, now time.Time, e Expected) Risk {
 	r := RateRisk(f, p, h, th, now)
 	if !mayConclude(r, h) {
 		return r
-	}
-	if loc == nil {
-		loc = time.UTC
 	}
 	switch {
 	case leakFollows(f):
 		return Risk{RiskLow, fmt.Sprintf("%s: %s moved with it: most likely its load, not a leak.", ExpectedWords, followerWords(f))}
 	case e.Release != nil:
-		return Risk{RiskLow, fmt.Sprintf("%s: it changed with %s at %s, and nothing was harmed.", ExpectedWords, e.Release.Words, e.Release.At.In(loc).Format("15:04"))}
+		return Risk{RiskLow, fmt.Sprintf("%s: it changed with %s at %s, and nothing was harmed.", ExpectedWords, e.Release.Words, stamp(e.Release.At))}
 	case e.Marked != nil && withinMarked(f, *e.Marked):
-		return Risk{RiskLow, fmt.Sprintf("%s: %s marked the same on %s.", ExpectedWords, firstNonEmpty(e.Marked.By, "a person"), e.Marked.At.In(loc).Format("January 2"))}
+		return Risk{RiskLow, fmt.Sprintf("%s: %s marked the same on %s.", ExpectedWords, firstNonEmpty(e.Marked.By, "a person"), e.Marked.At.UTC().Format("January 2"))}
 	}
 	return r
 }

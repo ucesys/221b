@@ -137,7 +137,7 @@ func (w *Watch) triageMode(ctx context.Context) string {
 func (w *Watch) triageEvent(a *Anomaly, t Triage, at time.Time) jobs.Event {
 	key := AnomalyKey(a.Kind, a.Cluster, a.ID)
 	return jobs.Event{Kind: jobs.EventAnomaly, Cluster: a.Cluster, Key: fmt.Sprintf("%s#%s@%d", key, t.ID, at.Unix()), Ref: key, Severity: a.Severity,
-		Label: fmt.Sprintf("Triage of %s%s on %s at %s", prefixNumber(a.Number), a.Check, a.Object.Name, stamp(a.Began, w.o.Location)), JobKind: jobs.KindAnomalyTriage,
+		Label: fmt.Sprintf("Triage of %s%s on %s at %s", prefixNumber(a.Number), a.Check, a.Object.Name, stamp(a.Began)), JobKind: jobs.KindAnomalyTriage,
 		Data: jobs.TriageRequest{Cluster: a.Cluster, Anomaly: a.ID, Triage: t.ID}}
 }
 

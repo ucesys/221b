@@ -588,7 +588,7 @@ func (l *laneLook) evaluateIn(ctx context.Context, s *subject, whole bool) (out 
 			// Settle (part A holds a test on one still under way).
 			c.Span.To = since
 			changes = append(changes, c.Span)
-			words = changeWords(c.Span, w.o.Location)
+			words = changeWords(c.Span)
 		}
 		var limit *stats.Limit
 		switch {
@@ -700,10 +700,10 @@ func (l *laneLook) lastChange(ctx context.Context, obj firetest.Object) (profile
 }
 
 // changeWords names a past change as a finding says it ("the rollout at
-// 09:10").
-func changeWords(s stats.Span, loc *time.Location) string {
+// 09:10 UTC"), in UTC, which the console shows in the zone picked (MX-83).
+func changeWords(s stats.Span) string {
 	what := firstNonEmpty(s.Ref, "the change")
-	return fmt.Sprintf("%s at %s", what, s.From.In(loc).Format("15:04"))
+	return fmt.Sprintf("%s at %s", what, stamp(s.From))
 }
 
 // limits are each object's limit now, the greatest of its series'.

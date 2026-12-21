@@ -21,7 +21,7 @@ func TestAnAnomalySaysItWasConcludedExpectedMX68(t *testing.T) {
 	for i := range obs.list {
 		switch obs.list[i].ID {
 		case "a2":
-			obs.list[i].Risk, obs.list[i].Dismissed = lestrade.MarkedRisk(d, time.UTC), &d
+			obs.list[i].Risk, obs.list[i].Dismissed = lestrade.MarkedRisk(d), &d
 		case "a3":
 			obs.list[i].Risk = lestrade.Risk{Level: lestrade.RiskLow, Reason: "Expected for this workload: it changed with Helm release shop revision 15 at 14:02, and nothing was harmed."}
 		case "a8":
@@ -37,7 +37,7 @@ func TestAnAnomalySaysItWasConcludedExpectedMX68(t *testing.T) {
 		}
 		return b
 	}
-	if b := read("a2"); !strings.Contains(b, `"risk":{"level":"low","reason":"Expected for this workload: marked by viewer@corp.example at 14:02.","expected":"marked by viewer@corp.example at 14:02."}`) ||
+	if b := read("a2"); !strings.Contains(b, `"risk":{"level":"low","reason":"Expected for this workload: marked by viewer@corp.example at 14:02 UTC.","expected":"marked by viewer@corp.example at 14:02 UTC."}`) ||
 		!strings.Contains(b, `"reason":"Expected for this workload: the nightly batch."`) || strings.Contains(b, "Normal for this workload") {
 		t.Errorf("a person's Expected:\n%s", b)
 	}

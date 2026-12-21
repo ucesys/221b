@@ -246,7 +246,7 @@ func (w *Watch) rate(ctx context.Context, a *Anomaly, x *found, now time.Time) {
 	r, h := w.assess(ctx, x, now, a.ID)
 	if a.Dismissed.expected() {
 		if !h.Harmed() || !w.lift(ctx, a, h) {
-			r = MarkedRisk(*a.Dismissed, w.o.Location)
+			r = MarkedRisk(*a.Dismissed)
 		}
 	}
 	if r == a.Risk {
@@ -336,7 +336,7 @@ func (w *Watch) diagnose(ctx context.Context, a *Anomaly, severity, status, titl
 	}
 	key := AnomalyKey(a.Kind, a.Cluster, a.ID)
 	w.o.Diagnose(jobs.Event{Kind: jobs.EventAlert, Cluster: a.Cluster, Key: key, Ref: key, Severity: severity,
-		Label: fmt.Sprintf("%s %s on %s at %s", status, title, a.Object.Name, stamp(a.Began, w.o.Location)),
+		Label: fmt.Sprintf("%s %s on %s at %s", status, title, a.Object.Name, stamp(a.Began)),
 		Data: jobs.Alert{Cluster: a.Cluster, Key: a.Kind + ":" + a.ID, Kind: a.Kind, ObjectKind: a.Object.Kind, Severity: severity, Name: a.Object.Name,
 			Namespace: a.Object.Namespace, Node: a.Object.Node, Status: status, Reason: a.Check, Message: strings.TrimSpace(a.Sentence + " " + a.Finding.Basis)}})
 	now := w.o.Now().UTC()

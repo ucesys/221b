@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { readAllPages } from '../../api/paging'
 import { Loading } from '../Loading'
-import { fetchRuns, HEALTH_LABEL, HEALTH_RANK, healthTone, mergedNote, runStatus, usd, type RunBrief, type RunQuery } from '../../api/jobs'
+import { fetchRuns, HEALTH_LABEL, HEALTH_RANK, healthTone, mergedNote, runLabel, runStatus, usd, type RunBrief, type RunQuery } from '../../api/jobs'
 import { useShowCosts } from '../../lib/costs'
 import { fmtTs } from '../../lib/format'
 import { navigate, withParams, type Route } from '../../lib/router'
@@ -174,7 +174,7 @@ export function RunsTab({ route, onToast }: { route: Route; onToast?: (msg: stri
               rows={table.shown}
               cols={table.cols}
               rowKey={(r) => r.id}
-              rowLabel={(r, on) => `${fmtTs(r.started)}, ${r.label}, ${runStatus(r)[0]}${on ? ', open' : ''}`}
+              rowLabel={(r, on) => `${fmtTs(r.started)}, ${runLabel(r)}, ${runStatus(r)[0]}${on ? ', open' : ''}`}
               sort={table.sort}
               onSort={table.onSort}
               selected={open}
@@ -195,7 +195,19 @@ export function RunsTab({ route, onToast }: { route: Route; onToast?: (msg: stri
         </>
       )}
       {open && (
-        <Drawer label="Run" kicker="Run" title={runs?.find((r) => r.id === open)?.label ?? open} facts={open} onClose={() => navigate(keepPage(runsHref + keep))} width={860} copy={false} testId="run-drawer">
+        <Drawer
+          label="Run"
+          kicker="Run"
+          title={(() => {
+            const r = runs?.find((x) => x.id === open)
+            return r ? runLabel(r) : open
+          })()}
+          facts={open}
+          onClose={() => navigate(keepPage(runsHref + keep))}
+          width={860}
+          copy={false}
+          testId="run-drawer"
+        >
           <RunDetail id={open} onToast={onToast} />
         </Drawer>
       )}
@@ -250,8 +262,8 @@ export function runColumns(costs: boolean, names: RunNames): ColumnDef<RunBrief>
       sortValue: (r) => r.label,
       cell: (r) => (
         <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-          <strong style={{ overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.label}>
-            {r.label}
+          <strong style={{ overflow: 'hidden', textOverflow: 'ellipsis' }} title={runLabel(r)}>
+            {runLabel(r)}
           </strong>
           <span style={{ color: 'var(--fg2)', fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {/* The agent alone: the Model and Effort columns say what it ran with. */}
@@ -261,7 +273,7 @@ export function runColumns(costs: boolean, names: RunNames): ColumnDef<RunBrief>
         </span>
       ),
       export: (r) => [
-        { head: 'Job', cell: r.label },
+        { head: 'Job', cell: runLabel(r) },
         { head: 'Agent', cell: r.agent ? names.agent(r.agent) : '' },
         { head: 'Clusters', cell: (r.clusters ?? []).map(names.cluster).join(', ') },
       ],
