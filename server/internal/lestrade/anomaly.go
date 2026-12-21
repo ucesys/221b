@@ -379,9 +379,11 @@ func (m *Memory) SawAnomaly(_ context.Context, id string, at time.Time, looks in
 // sighted is a finding as a later look found it: the figures now, the
 // profile it was judged against now (an anomaly raised with too little
 // history is judged against the profile the next pass makes), its onset,
-// check and object as first found.
+// check and object as first found. Its kind is as first found too, but
+// for a leak: what a later look finds to leak is the leak, and stays it
+// (MX-63).
 func sighted(was, now stats.Finding) stats.Finding {
-	now.Kind, now.Check, now.Object, now.Onset = was.Kind, was.Check, was.Object, was.Onset
+	now.Kind, now.Check, now.Object, now.Onset = sightedKind(was.Kind, now.Kind), was.Check, was.Object, was.Onset
 	if now.Window.From.IsZero() || was.Window.From.Before(now.Window.From) && !was.Window.From.IsZero() {
 		now.Window.From = was.Window.From
 	}
@@ -392,6 +394,14 @@ func sighted(was, now stats.Finding) stats.Finding {
 		now.Profile = was.Profile
 	}
 	return now
+}
+
+// sightedKind is an open anomaly's kind once a later look found it.
+func sightedKind(was, now string) string {
+	if now == stats.FindingLeak {
+		return now
+	}
+	return was
 }
 
 func (m *Memory) ConfirmAnomaly(_ context.Context, id string, at time.Time, by string) error {

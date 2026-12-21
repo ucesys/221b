@@ -504,7 +504,8 @@ func (p *PG) SawAnomaly(ctx context.Context, id string, at time.Time, looks int,
 	}
 	// The leak, the other metric and the peers are as this look found
 	// them, as Memory's sighted keeps them: a leak's stage moves on, and
-	// how many pods show it changes with the pods (MX-63, MX-64).
+	// how many pods show it changes with the pods; a leak found later is
+	// the anomaly's kind (MX-63, MX-64).
 	c := columnsOf(f)
 	return p.d.Tx(ctx, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE alert_history SET seen_at = greatest(seen_at, $2) WHERE alert_history_id = $1`, id, at.UTC()); err != nil {
@@ -517,9 +518,10 @@ func (p *PG) SawAnomaly(ctx context.Context, id string, at time.Time, looks int,
 			arrives_to_at = coalesce($11, arrives_to_at), profile_kind = CASE WHEN $12 = '' THEN profile_kind ELSE $12 END,
 			baseline_value = $13, peers_count = $14, peers_showing_count = $15, peers_words = $16, leak_stage = $17, leak_climb_seconds = $18,
 			leak_restarts_count = $19, leak_ceiling_value = $20, leak_pods_count = $21, leak_pods_of_count = $22, leak_is_following_vcpu = $23,
-			together_metric = $24, together_change = $25, together_is_same = $26 WHERE alert_history_id = $1`,
+			together_metric = $24, together_change = $25, together_is_same = $26,
+			finding_kind = CASE WHEN $27 = 'leak' THEN $27 ELSE finding_kind END WHERE alert_history_id = $1`,
 			id, max(looks, 0), later(f.Window.To, at).UTC(), f.Detail, f.Basis, finite(f.Value), slope, low, high, arrFrom, arrTo, f.Profile, finite(f.Baseline),
-			c.peers, c.showing, c.peersWords, c.stage, c.climb, c.restarts, c.ceiling, c.pods, c.podsOf, c.follows, c.other, c.change, c.same)
+			c.peers, c.showing, c.peersWords, c.stage, c.climb, c.restarts, c.ceiling, c.pods, c.podsOf, c.follows, c.other, c.change, c.same, f.Kind)
 		return err
 	})
 }

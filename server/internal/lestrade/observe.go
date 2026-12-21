@@ -167,6 +167,7 @@ func (w *Watch) anomalies(ctx context.Context, l *laneLook, founds []found, eval
 				continue
 			}
 			a.Looks, a.Seen = looks, l.now
+			a.Finding.Kind = sightedKind(a.Finding.Kind, x.f.Kind)
 			w.rate(ctx, a, &x, l.now)
 		} else {
 			n := newAnomaly(AlertKindAnomaly, x, w.riskOf(ctx, &x, l.now), l.now)
