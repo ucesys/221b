@@ -164,6 +164,10 @@ type laneLook struct {
 	// (MX-55). The lane's subjects are evaluated one after the other.
 	stale map[string]bool
 	fresh bool
+	// levels are, for an object's leak check (staleKey), the highest of
+	// its pods' levels over the last LeakLevelOver: an open leak stays
+	// open while it holds at what was found (leakHolds; MX-63).
+	levels map[string]float64
 	// th are the detection's thresholds, read once at the look's start
 	// (MX-60 to MX-65); the zero value is stats.DefaultThresholds.
 	th stats.Thresholds
@@ -179,6 +183,51 @@ func staleKey(o firetest.Object, check string) string { return objKey(o) + "|" +
 // stopped says whether an open anomaly's series stopped: its object's
 // check was stale in this look while the store was current (MX-55).
 func (l *laneLook) stopped(a Anomaly) bool { return l.fresh && l.stale[staleKey(a.Object, a.Check)] }
+
+// LeakLevelOver is the span an open leak's level is read over, for
+// leakHolds: the last 15 minutes, as a level shift is held.
+const LeakLevelOver = 15 * time.Minute
+
+// keepLevel keeps the highest of an object's pods' median levels over the
+// last LeakLevelOver, for its leak check.
+func (l *laneLook) keepLevel(obj firetest.Object, check string, series []metrics.Series) {
+	top, ok := 0.0, false
+	for _, s := range series {
+		var vs []float64
+		for _, p := range s.Points {
+			if !p.T.Before(l.now.Add(-LeakLevelOver)) {
+				vs = append(vs, p.V)
+			}
+		}
+		if len(vs) == 0 {
+			continue
+		}
+		if m := stats.Median(vs); !ok || m > top {
+			top, ok = m, true
+		}
+	}
+	if !ok {
+		return
+	}
+	if l.levels == nil {
+		l.levels = map[string]float64{}
+	}
+	l.levels[staleKey(obj, check)] = top
+}
+
+// leakHolds says whether an open leak is still where it was found: a leak
+// does not heal (the owner, December 21, 2026), it rises to a ceiling and
+// stays there, so it is not ended while one of its pods stays within
+// DipShare of the level it was last found at, even once its climb has
+// left the lane's window and the test no longer finds it. It ends when
+// that pod falls back: restarted, killed or mended (MX-63).
+func (l *laneLook) leakHolds(a Anomaly) bool {
+	if a.Finding.Kind != stats.FindingLeak || a.Finding.Value <= 0 {
+		return false
+	}
+	v, ok := l.levels[staleKey(a.Object, a.Check)]
+	return ok && v >= (1-l.thresholds().DipShare)*a.Finding.Value
+}
 
 // lastPoint is the newest moment of any of the series; false for none.
 func lastPoint(series []metrics.Series) (time.Time, bool) {
@@ -513,6 +562,9 @@ func (l *laneLook) evaluateIn(ctx context.Context, s *subject, whole bool) (out 
 			}
 		}
 		points := profiles.Pool(g.series)
+		if slices.Contains(mine, stats.FindingLeak) {
+			l.keepLevel(g.obj, s.check(stats.FindingLeak), g.series)
+		}
 		peers := slices.Clone(g.series)
 		var fl []metrics.Point
 		var peerFloors []metrics.Series

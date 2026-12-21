@@ -206,6 +206,10 @@ func (w *Watch) anomalies(ctx context.Context, l *laneLook, founds []found, eval
 		if a.Kind != AlertKindAnomaly || seen[a.ID] || !evaluated[a.Check] || a.Finding.Kind == stats.FindingConstantBreak {
 			continue
 		}
+		// A leak at its ceiling is not ended while it stays there (MX-63).
+		if l.leakHolds(a) {
+			continue
+		}
 		if l.now.Sub(a.Seen) >= 2*w.o.Steady-w.o.Steady/2 {
 			reason := AnomalyReturned
 			if l.stopped(a) {
