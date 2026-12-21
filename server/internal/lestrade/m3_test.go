@@ -86,7 +86,7 @@ func (f *fakeTests) set(test string, fn func(in stats.Input) *stats.Finding) {
 
 func (f *fakeTests) tests() map[string]stats.TestFunc {
 	out := map[string]stats.TestFunc{}
-	for _, k := range firetest.ProfileTestDetectors {
+	for _, k := range append(slices.Clone(firetest.ProfileTestDetectors), stats.FindingLeak) {
 		out[k] = func(in stats.Input) stats.Result {
 			f.mu.Lock()
 			defer f.mu.Unlock()
@@ -649,7 +649,7 @@ func TestAfterAChangeTheTestsReadOnlyTheDataSinceIt(t *testing.T) {
 			return []profiles.ObjectSpan{change}, nil
 		}
 	})
-	m.tests.set(stats.FindingRisingFloor, on("query-engine", "workload.memory-floor", stats.Finding{Detail: "memory floor rising", Profile: stats.ProfileOscillating}))
+	m.tests.set(stats.FindingLeak, on("query-engine", "workload.memory-floor", stats.Finding{Detail: "memory floor rising", Profile: stats.ProfileOscillating}))
 	m.steadyAt(t0.Add(3 * time.Hour))
 	in := m.tests.inputs("workload.memory-floor")
 	if len(in) == 0 {
@@ -1037,7 +1037,20 @@ func TestATrendFoundOnceIsNeverRaised(t *testing.T) {
 // A rising floor is confirmed by no sign before two slow looks' span: a
 // pod alert at its first look does not confirm it (decision 20, amended).
 func TestARisingFloorWaitsForTwoSlowLooks(t *testing.T) {
-	m := newM3(t, t0.Add(time.Hour), map[string]time.Time{"leak-after-rollout": t0}, nil)
+	// The catalogue's memory floor runs the leak test now (MX-63); a
+	// rising floor is still a signature's metric's test, and the rule is
+	// the same, so the item runs it here.
+	m := newM3(t, t0.Add(time.Hour), map[string]time.Time{"leak-after-rollout": t0}, func(o *Options) {
+		o.Catalogue = func() []profiles.Item {
+			items := profiles.Catalogue()
+			for i := range items {
+				if items[i].Key == "workload.memory-floor" {
+					items[i].Tests = append([]string{stats.FindingRisingFloor}, items[i].Tests...)
+				}
+			}
+			return items
+		}
+	})
 	m.history.alerts = []alerthistory.Alert{{ID: "a1", Cluster: "c1", Kind: "pod", ObjectKind: "Pod", Namespace: "analytics", Name: "query-engine-7c8b5-m9q4z",
 		Severity: "failed", Began: t0.Add(50 * time.Minute), Seen: t0.Add(3 * time.Hour)}}
 	m.tests.set(stats.FindingRisingFloor, on("query-engine", "workload.memory-floor", stats.Finding{Detail: "memory floor rising", Profile: stats.ProfileOscillating,

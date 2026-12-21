@@ -216,7 +216,9 @@ func TestTheCatalogue(t *testing.T) {
 			t.Errorf("%s: a node's item is asked of the cluster, a workload's or claim's a namespace at a time", it.Key)
 		}
 		for _, test := range it.Tests {
-			found := false
+			// The leak test is the catalogue's own, not a signature's
+			// detector (MX-63).
+			found := test == stats.FindingLeak
 			for _, d := range firetest.ProfileTestDetectors {
 				found = found || d == test
 			}

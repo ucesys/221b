@@ -2,6 +2,7 @@ package stats
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -430,10 +431,10 @@ func TestArrival(t *testing.T) {
 // Every test answers no data for a series with no points, and holds while
 // a change is under way.
 func TestEveryTestAnswersNoDataAndHolds(t *testing.T) {
-	if len(Tests) != 8 {
+	if len(Tests) != 9 {
 		t.Fatalf("%d tests", len(Tests))
 	}
-	for _, kind := range firetest.ProfileTestDetectors {
+	for _, kind := range append(slices.Clone(firetest.ProfileTestDetectors), FindingLeak) {
 		test := Tests[kind]
 		if test == nil {
 			t.Errorf("no test for %s", kind)

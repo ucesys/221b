@@ -17,6 +17,13 @@ import (
 // kubelet's cAdvisor figures, kube-state-metrics, node exporter), never a
 // recording rule, as the drawers' charts do (metrics.Catalogue), and each
 // still passes the console's own Scoper before it is sent.
+//
+// A workload's memory and threads are judged by the leak test in place of
+// rising-floor and flat-top (MX-63): a leak is on some of its pods, climbs
+// without stopping, and stays at its ceiling; a floor that rises on every
+// pod, or with their vCPU, is their load. A claim's space is judged only
+// by its fill rate toward its capacity (MX-65): a volume flat at a quarter
+// of its capacity is nothing to act on, however far above its usual range.
 
 // The placeholder a workload's or a claim's query is filled with, one
 // namespace at a time: the namespace as PromQL quotes it.
@@ -69,19 +76,19 @@ var catalogue = []Item{
 	{Key: "volume.space", Title: "Space used", ObjectKind: ObjectVolume, Metric: "kubelet_volume_stats_used_bytes", By: ByClaim, Unit: "bytes",
 		Query:      `max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes{namespace=$namespace})`,
 		LimitQuery: `max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes{namespace=$namespace})`, LimitText: "the claim's capacity",
-		Tests:  []string{stats.FindingTrendToLimit, stats.FindingFlatTop},
+		Tests:  []string{stats.FindingTrendToLimit},
 		Checks: []string{"what writes to the volume", "the claim's size and whether it may grow", "files the application keeps that it could drop"}},
 	// Then workloads, namespace by namespace.
 	{Key: "workload.memory-floor", Title: "Memory floor", ObjectKind: ObjectWorkload, Metric: "container_memory_working_set_bytes", By: ByPod, Unit: "bytes",
 		Query:      `sum by (namespace, pod) (container_memory_working_set_bytes{namespace=$namespace,` + ownContainers + `})`,
 		LimitQuery: `sum by (namespace, pod) (kube_pod_container_resource_limits{namespace=$namespace,resource="memory"})`, LimitText: "the memory limit",
-		Tests:  []string{stats.FindingRisingFloor, stats.FindingNotComingBack, stats.FindingFlatTop, stats.FindingLevelShift, stats.FindingTrendToLimit},
-		Checks: []string{"the release rolled out before the floor began to rise", "the workload's restarts and OOM kills", "the same slope on every replica"}},
+		Tests:  []string{stats.FindingLeak, stats.FindingNotComingBack, stats.FindingLevelShift, stats.FindingTrendToLimit},
+		Checks: []string{"the release rolled out before the floor began to rise", "the workload's restarts and OOM kills", "whether only some of its pods climb"}},
 	{Key: "workload.threads", Title: "Threads of the process", ObjectKind: ObjectWorkload, Metric: "container_threads", By: ByPod, Unit: "count",
 		Query:      `sum by (namespace, pod) (container_threads{namespace=$namespace,` + ownContainers + `})`,
 		LimitQuery: `sum by (namespace, pod) (container_threads_max{namespace=$namespace,` + ownContainers + `} > 0)`, LimitText: "the container's limit (threads_max, where the kubelet exports it)",
-		Tests:  []string{stats.FindingRisingFloor, stats.FindingFlatTop, stats.FindingTrendToLimit},
-		Checks: []string{"a pool that grows and is never given back", "the release rolled out before it began", "the same rise on every replica"}},
+		Tests:  []string{stats.FindingLeak, stats.FindingTrendToLimit},
+		Checks: []string{"a pool that grows and is never given back", "the release rolled out before it began", "whether only some of its pods climb"}},
 	{Key: "workload.cpu-throttling", Title: "vCPU throttling", ObjectKind: ObjectWorkload, Metric: "container_cpu_cfs_throttled_periods_total", By: ByPod, Unit: "ratio",
 		Query:  `sum by (namespace, pod) (rate(container_cpu_cfs_throttled_periods_total{namespace=$namespace,container!=""}[5m])) / sum by (namespace, pod) (rate(container_cpu_cfs_periods_total{namespace=$namespace,container!=""}[5m]))`,
 		Tests:  []string{stats.FindingLevelShift, stats.FindingSeasonalDeparture},

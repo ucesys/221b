@@ -790,7 +790,7 @@ func (r *run) limits(ctx context.Context, it Item, namespace string) (map[string
 func (r *run) cycles(ctx context.Context, it Item, namespace, query string, objs []*pooledObject) (map[string]time.Duration, error) {
 	out := map[string]time.Duration{}
 	cycle := r.p.o.Cycle
-	if cycle == nil || !(it.Runs(stats.FindingRisingFloor) || it.Runs(stats.FindingFlatTop) || it.Runs(stats.FindingNotComingBack)) {
+	if cycle == nil || !(it.Runs(stats.FindingRisingFloor) || it.Runs(stats.FindingFlatTop) || it.Runs(stats.FindingNotComingBack) || it.Runs(stats.FindingLeak)) {
 		return out, nil
 	}
 	step := max(r.scrape, CycleWindow/(firetest.MaxPoints-1))

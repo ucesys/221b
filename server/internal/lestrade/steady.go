@@ -114,6 +114,13 @@ type subject struct {
 	onlyProfiled bool
 	// appliesKind keeps the objects of one kind (a signature's).
 	appliesKind string
+	// companionQuery is the workload's other metric over every object at
+	// once, by the same labels, and companionName names it: vCPU for
+	// memory and threads, memory for vCPU (MX-61, MX-63); "" for none.
+	companionQuery, companionName string
+	// restartsQuery are its pods' restarts, a counter by pod, for the leak
+	// test's sawtooth (MX-63); "" for none.
+	restartsQuery string
 }
 
 // found is a test's finding on an object.
@@ -157,6 +164,13 @@ type laneLook struct {
 	// (MX-55). The lane's subjects are evaluated one after the other.
 	stale map[string]bool
 	fresh bool
+	// th are the detection's thresholds, read once at the look's start
+	// (MX-60 to MX-65); the zero value is stats.DefaultThresholds.
+	th stats.Thresholds
+	// pooledRead are the series read for what else a workload did, by
+	// query and window, each object's pooled: memory's and threads' vCPU
+	// is read once a look.
+	pooledRead map[string]map[string][]metrics.Point
 }
 
 // staleKey names an object's check for laneLook.stale.
@@ -296,6 +310,12 @@ func (s *subject) in(namespace string) *subject {
 	if s.item.LimitQuery != "" {
 		c.limitQuery = profiles.Fill(s.item.LimitQuery, namespace)
 	}
+	if s.companionQuery != "" {
+		c.companionQuery = profiles.Fill(companionItem(s.item.Key).Query, namespace)
+	}
+	if s.restartsQuery != "" {
+		c.restartsQuery = profiles.Fill(restartsItem().Query, namespace)
+	}
 	return &c
 }
 
@@ -424,11 +444,32 @@ func (l *laneLook) evaluateIn(ctx context.Context, s *subject, whole bool) (out 
 	if err != nil {
 		return nil, false, err
 	}
-	needFloors := slices.Contains(tests, stats.FindingRisingFloor) || slices.Contains(tests, stats.FindingTrendToLimit) || slices.Contains(tests, stats.FindingNotComingBack)
+	leak := slices.Contains(tests, stats.FindingLeak)
+	needFloors := leak || slices.Contains(tests, stats.FindingRisingFloor) || slices.Contains(tests, stats.FindingTrendToLimit) || slices.Contains(tests, stats.FindingNotComingBack)
 	floors := map[string]*objectSeries{}
+	// A leak's climb and the ceiling after it are read over the longest
+	// window, a day: it climbs for hours before it is one (MX-63).
+	floorsWindow := window
+	if leak {
+		floorsWindow = maxWindow
+	}
 	if needFloors {
-		if floors, err = l.floors(ctx, s, groups, window); err != nil {
+		if floors, err = l.floors(ctx, s, groups, floorsWindow); err != nil {
 			return nil, false, err
+		}
+	}
+	// The pods' other metric and restarts, for the leak test (MX-63),
+	// asked once for the subject, as its own series are. Without them the
+	// test still runs: it then says the vCPU was not read, and knows of no
+	// restart.
+	var companion map[string][]metrics.Point
+	var restarts map[string][]time.Time
+	if leak && l.lane == LaneSteady {
+		if companion, err = l.companion(ctx, s, floorsWindow); err != nil {
+			l.w.o.Logger.Warn("the workloads' vCPU cannot be read for the leak test", "cluster", l.c.ID, "item", s.title, "err", err)
+		}
+		if restarts, err = l.restarts(ctx, s, floorsWindow); err != nil {
+			l.w.o.Logger.Warn("the workloads' restarts cannot be read for the leak test", "cluster", l.c.ID, "item", s.title, "err", err)
 		}
 	}
 	// A seasonal object's earlier seasons, for a departure (after M3).
@@ -474,8 +515,10 @@ func (l *laneLook) evaluateIn(ctx context.Context, s *subject, whole bool) (out 
 		points := profiles.Pool(g.series)
 		peers := slices.Clone(g.series)
 		var fl []metrics.Point
+		var peerFloors []metrics.Series
 		if f := floors[k]; f != nil {
 			fl = profiles.Pool(f.series)
+			peerFloors = slices.Clone(f.series)
 		}
 		var changes []stats.Span
 		words := ""
@@ -484,6 +527,9 @@ func (l *laneLook) evaluateIn(ctx context.Context, s *subject, whole bool) (out 
 			points, fl = after(points, since), after(fl, since)
 			for i := range peers {
 				peers[i].Points = after(peers[i].Points, since)
+			}
+			for i := range peerFloors {
+				peerFloors[i].Points = after(peerFloors[i].Points, since)
 			}
 			// The change as the statistics take it: over, its end and
 			// Settle (part A holds a test on one still under way).
@@ -511,15 +557,30 @@ func (l *laneLook) evaluateIn(ctx context.Context, s *subject, whole bool) (out 
 		if prof != nil && prof.Query != "" {
 			query = prof.Query
 		}
+		// The other tests read the floors over the window they always
+		// did: the leak's longer ones would move where a pod is taken
+		// to have started.
+		shortFl := fl
+		if floorsWindow > window {
+			b := noCycle
+			if prof != nil {
+				b = Bucket(prof.Cycle)
+			}
+			shortFl = after(fl, l.now.Add(-max(window, 6*b)))
+		}
 		for _, test := range mine {
 			fn := w.o.Tests[test]
 			if fn == nil {
 				continue
 			}
-			in := stats.Input{Object: g.obj, Metric: s.metric, Unit: s.unit, Query: query, Check: s.check(test), Points: points, Floors: fl, Peers: peers,
-				Profile: prof, Limit: limit, Now: l.now, Scrape: l.scrape, Changes: changes, ChangeWords: words}
+			in := stats.Input{Object: g.obj, Metric: s.metric, Unit: s.unit, Query: query, Check: s.check(test), Points: points, Floors: shortFl, Peers: peers,
+				Profile: prof, Limit: limit, Now: l.now, Scrape: l.scrape, Changes: changes, ChangeWords: words, Thresholds: l.th}
 			if test == stats.FindingSeasonalDeparture {
 				in.Earlier, in.Reach = earlier[k], reach
+			}
+			if test == stats.FindingLeak {
+				in.Floors, in.PeerFloors = fl, peerFloors
+				in.Companion, in.CompanionName, in.Restarts = companion[k], s.companionName, restarts[k]
 			}
 			res := fn(in)
 			w.count(func(c *dayCounts) { c.profiled++ })
@@ -544,6 +605,11 @@ func (l *laneLook) evaluateIn(ctx context.Context, s *subject, whole bool) (out 
 			if f.Profile == "" && prof != nil {
 				f.Profile = prof.Kind
 			}
+			// "N of M pods" for every workload finding (MX-64): the
+			// tests that count the replicas themselves keep theirs.
+			if f.Peers == nil && s.by == profiles.ByPod {
+				f.Peers = stats.PeersShowing(f, currentSeries(peers, l.now))
+			}
 			counter := s.counter
 			if prof != nil {
 				counter = prof.Counter
@@ -551,6 +617,9 @@ func (l *laneLook) evaluateIn(ctx context.Context, s *subject, whole bool) (out 
 			out = append(out, found{obj: g.obj, f: f, profile: prof, subj: s, series: drawnSeries(g.series, counter, prof)})
 			break
 		}
+	}
+	if err := l.together(ctx, s, out, window, companion); err != nil {
+		w.o.Logger.Debug("what the workloads' other metric did cannot be read", "cluster", l.c.ID, "item", s.title, "err", err)
 	}
 	return out, false, nil
 }
@@ -693,6 +762,12 @@ func catalogueSubjects(items []profiles.Item, list []stats.Profile, lane string)
 			profiles: map[string]stats.Profile{}}
 		if it.LimitQuery != "" {
 			s.limitQuery = clusterWide(profiles.Item{Query: it.LimitQuery})
+		}
+		if c := companionItem(it.Key); c.Key != "" {
+			s.companionQuery, s.companionName = clusterWide(c), companionNames[it.Key]
+		}
+		if it.Runs(stats.FindingLeak) {
+			s.restartsQuery = clusterWide(restartsItem())
 		}
 		for _, p := range list {
 			if p.CatalogueKey == it.Key {
@@ -838,7 +913,7 @@ func (w *Watch) profileSignature(ctx context.Context, c Cluster, q firetest.Quer
 			s.profiles[objKey(p.Object)] = p
 		}
 	}
-	l := &laneLook{w: w, c: c, q: q, scrape: scrape, now: now, lane: LaneOf(v), stale: map[string]bool{}}
+	l := &laneLook{w: w, c: c, q: q, scrape: scrape, now: now, lane: LaneOf(v), stale: map[string]bool{}, th: w.thresholds(ctx)}
 	var cache platform.Source
 	if w.o.Cache != nil {
 		cache = w.o.Cache(c.ID)
@@ -879,6 +954,7 @@ func (w *Watch) findingsOn(ctx context.Context, c Cluster, watched []signatures.
 		w.failed(c.ID, "its store cannot be asked: "+err.Error())
 		return
 	}
+	l.th = w.thresholds(ctx)
 	list, err := profiled(ctx)
 	if err != nil {
 		w.laneQuiet.Failed(w.o.Logger, "the profiles cannot be read: the "+lane+" lane runs no test until they are", err)
@@ -909,4 +985,164 @@ func (w *Watch) findingsOn(ctx context.Context, c Cluster, watched []signatures.
 		return
 	}
 	w.anomalies(ctx, l, all, evaluated)
+}
+
+// --- What else the workload did: its other metric and its restarts
+// (MX-61, MX-63) ---
+
+// companions are the catalogue items whose series is a workload's other
+// metric: vCPU for memory and threads, memory for vCPU. The owner's rule:
+// memory and vCPU that move together are most likely its load; a leak's
+// memory or threads climb while its vCPU does not.
+var companions = map[string]string{
+	"workload.memory-floor": "workload.cpu",
+	"workload.threads":      "workload.cpu",
+	"workload.cpu":          "workload.memory-floor",
+}
+
+// companionNames name the other metric as a finding says it.
+var companionNames = map[string]string{
+	"workload.memory-floor": "vCPU",
+	"workload.threads":      "vCPU",
+	"workload.cpu":          "memory",
+}
+
+// companionItem is the catalogue item of a key's other metric; the zero
+// Item for none.
+func companionItem(key string) profiles.Item {
+	it, _ := profiles.ItemOf(companions[key])
+	return it
+}
+
+// restartsItem is the catalogue's restarts of a workload's pods:
+// kube_pod_container_status_restarts_total by pod. A container killed for
+// running out of memory is restarted in place and counted there, as one
+// that crashed is, on kube-state-metrics and on the simulator alike; the
+// reason a container last ended has no time, so it cannot place a kill in
+// a climb. A pod replaced by another is a new series, which the tests see
+// begin.
+func restartsItem() profiles.Item {
+	it, _ := profiles.ItemOf("workload.restarts")
+	return it
+}
+
+// thresholds are the look's thresholds, the built-in ones for a look that
+// was given none.
+func (l *laneLook) thresholds() stats.Thresholds {
+	if l.th == (stats.Thresholds{}) {
+		return stats.DefaultThresholds()
+	}
+	return l.th
+}
+
+// currentSeries are the series with a point in the last StaleAfter: the
+// pods a workload has now.
+func currentSeries(series []metrics.Series, now time.Time) []metrics.Series {
+	var out []metrics.Series
+	for _, s := range series {
+		if n := len(s.Points); n > 0 && now.Sub(s.Points[n-1].T) <= StaleAfter {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// companion is each object's other metric, its pods pooled, over a window
+// and the hours before it that MovedTogether compares with: one query for
+// the subject (in pieces where the store's caps cut it).
+func (l *laneLook) companion(ctx context.Context, s *subject, window time.Duration) (map[string][]metrics.Point, error) {
+	if s.companionQuery == "" {
+		return nil, nil
+	}
+	return l.pooled(ctx, s, s.companionQuery, window+stats.TogetherBeforeFrom)
+}
+
+// pooled is a query's series over a window at the lane's step, each
+// object's pooled.
+func (l *laneLook) pooled(ctx context.Context, s *subject, query string, window time.Duration) (map[string][]metrics.Point, error) {
+	key := query + "|" + window.String()
+	if got, ok := l.pooledRead[key]; ok {
+		return got, nil
+	}
+	series, err := l.rangeWhole(ctx, s, query, window, laneStep)
+	if err != nil {
+		return nil, err
+	}
+	groups, _, err := l.group(ctx, s.by, series)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string][]metrics.Point, len(groups))
+	for k, g := range groups {
+		out[k] = profiles.Pool(g.series)
+	}
+	if l.pooledRead == nil {
+		l.pooledRead = map[string]map[string][]metrics.Point{}
+	}
+	l.pooledRead[key] = out
+	return out, nil
+}
+
+// restarts are when each object's pods restarted or were killed over a
+// window: the moments their restarts counter rose, read at the lane's step
+// in one query for the subject. A fall is a pod replaced, its counter
+// begun again, not a restart.
+func (l *laneLook) restarts(ctx context.Context, s *subject, window time.Duration) (map[string][]time.Time, error) {
+	if s.restartsQuery == "" {
+		return nil, nil
+	}
+	series, err := l.rangeWhole(ctx, s, s.restartsQuery, window, laneStep)
+	if err != nil {
+		return nil, err
+	}
+	groups, _, err := l.group(ctx, s.by, series)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]time.Time{}
+	for k, g := range groups {
+		var at []time.Time
+		for _, sr := range g.series {
+			for i := 1; i < len(sr.Points); i++ {
+				if sr.Points[i].V > sr.Points[i-1].V {
+					at = append(at, sr.Points[i].T)
+				}
+			}
+		}
+		slices.SortFunc(at, func(a, b time.Time) int { return a.Compare(b) })
+		out[k] = at
+	}
+	return out, nil
+}
+
+// together sets what each finding's workload's other metric did over its
+// onset (MX-61): its mean over the hour after against its mean from 4 to 1
+// hours before, and the finding's own series' the same way. The two are
+// read once for the subject, and only when something fired; the other
+// metric a leak test read already is used again.
+func (l *laneLook) together(ctx context.Context, s *subject, out []found, window time.Duration, companion map[string][]metrics.Point) error {
+	if l.lane != LaneSteady || s.companionQuery == "" || len(out) == 0 {
+		return nil
+	}
+	span := window
+	for _, x := range out {
+		span = max(span, l.now.Sub(x.f.Onset)+stats.TogetherAfter)
+	}
+	span = min(span, maxWindow)
+	if companion == nil {
+		var err error
+		if companion, err = l.companion(ctx, s, span); err != nil {
+			return err
+		}
+	}
+	own, err := l.pooled(ctx, s, s.query, span+stats.TogetherBeforeFrom)
+	if err != nil {
+		return err
+	}
+	share := l.thresholds().TogetherShare
+	for i := range out {
+		k := objKey(out[i].obj)
+		out[i].f.Together = stats.MovedTogether(own[k], companion[k], s.companionName, out[i].f.Onset, l.now, share)
+	}
+	return nil
 }

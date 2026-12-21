@@ -60,10 +60,9 @@ const (
 	FloorShare  = 0.05
 	FloorWithin = 7 * 24 * time.Hour
 	// LimitShare is the least share of a known limit a level shift must
-	// move by, and ShiftVCPU the least move in vCPU of a series counted in
-	// vCPU: a step a person would not act on is not raised.
+	// move by: a step a person would not act on is not raised. The least
+	// move in the series' own unit is the thresholds' (MX-62).
 	LimitShare = 0.05
-	ShiftVCPU  = 0.01
 	// farArrival is the latest arrival told: a time.Duration holds about
 	// 292 years, and an arrival beyond it would wrap round to the past.
 	farArrival = 100 * 365 * 24 * time.Hour
@@ -75,8 +74,9 @@ const (
 	SeverityError   = "error"
 )
 
-// Tests are the eight tests by their kind, the names a signature's
-// detector and metric_anomalies.finding_kind use.
+// Tests are the tests by their kind, the names a signature's detector and
+// metric_anomalies.finding_kind use: the eight of M3, and the leak test
+// (MX-63), which only the catalogue runs.
 var Tests = map[string]TestFunc{
 	FindingConstantBreak:     ConstantBreak,
 	FindingRateAboveHistory:  RateAboveHistory,
@@ -86,6 +86,7 @@ var Tests = map[string]TestFunc{
 	FindingNotComingBack:     NotComingBack,
 	FindingFlatTop:           FlatTop,
 	FindingTrendToLimit:      TrendToLimit,
+	FindingLeak:              LeakTest,
 }
 
 // prep is what a test reads of its input: the points since the last
@@ -103,13 +104,17 @@ type prep struct {
 	started []time.Time
 	change  *Span
 	u       unit
+	// th are the detection's thresholds (MX-60 to MX-65).
+	th Thresholds
+	// peerFloors are Input.PeerFloors past the last change.
+	peerFloors []metrics.Series
 }
 
 // prepare reads an input as every test does (decision 21): while a change
 // is under way nothing is judged; afterwards only the points since it are
 // read, and the change is named.
 func prepare(in Input) (prep, *Result) {
-	p := prep{in: in, now: in.Now}
+	p := prep{in: in, now: in.Now, th: in.Thresholds.orDefault()}
 	name := in.Metric
 	if name == "" {
 		name = in.Query
@@ -163,13 +168,20 @@ func prepare(in Input) (prep, *Result) {
 			p.started[i] = s.Points[0].T
 		}
 	}
+	pf := make([]metrics.Series, 0, len(in.PeerFloors))
+	for _, s := range in.PeerFloors {
+		pf = append(pf, metrics.Series{Labels: s.Labels, Points: until(clean(s.Points), p.now)})
+	}
 	if !cut.IsZero() {
 		points, floors = since(points, cut), since(floors, cut)
 		for i := range peers {
 			peers[i].Points = since(peers[i].Points, cut)
 		}
+		for i := range pf {
+			pf[i].Points = since(pf[i].Points, cut)
+		}
 	}
-	p.points, p.floors, p.peers = points, floors, peers
+	p.points, p.floors, p.peers, p.peerFloors = points, floors, peers, pf
 	return p, nil
 }
 
@@ -466,6 +478,9 @@ func SeasonalDeparture(in Input) Result {
 		onset = before[i].T
 	}
 	last := recent[len(recent)-1]
+	if r := p.tooSmall("away from its usual at this hour by", last.V-expected); r != nil {
+		return *r
+	}
 	days := len(earlier(last.T))
 	f := p.finding(FindingSeasonalDeparture, cur[0].T)
 	f.Onset, f.Value, f.Baseline = onset, last.V, expected
@@ -549,7 +564,7 @@ func LevelShift(in Input) Result {
 	if pr.Kind == ProfileNoisy {
 		times = NoisyShiftSpread
 	}
-	need := shiftNeed(times*spread, base, in.Limit, p.u)
+	need := shiftNeed(times*spread, base, in.Limit)
 	recentPts := since(pts, p.now.Add(-Held))
 	if len(recentPts) == 0 {
 		return fine("no points in the last %s past a pod's first %s", duration(Held), duration(LevelWarmUp))
@@ -559,8 +574,11 @@ func LevelShift(in Input) Result {
 	if need <= 0 || math.Abs(recent-base) < need {
 		return fine("moved by %s, under the %s it needs", value(math.Abs(recent-base), p.u), value(need, p.u))
 	}
-	if recent >= pr.Low && recent <= pr.High {
-		return fine("at %s, within its usual range of %s to %s", value(recent, p.u), value(pr.Low, p.u), value(pr.High, p.u))
+	if inRange(*pr, recent) {
+		return fine("at %s, within its usual range of %s", value(recent, p.u), rangeWords(*pr, p.u))
+	}
+	if r := p.tooSmall("moved by", recent-base); r != nil {
+		return *r
 	}
 	// The onset is Pettitt's change point where what follows it is
 	// shifted; otherwise the start of the points beyond half the need on
@@ -596,6 +614,9 @@ func LevelShift(in Input) Result {
 	if sgn(delta) != side {
 		return fine("moved at %s, and is back within %s of its usual level", clock(onset), value(need, p.u))
 	}
+	if r := p.tooSmall("moved by", delta); r != nil {
+		return *r
+	}
 	f := p.finding(FindingLevelShift, pts[0].T)
 	f.Onset, f.Value, f.Baseline = onset, level, base
 	when := "at " + clock(onset)
@@ -616,26 +637,26 @@ func LevelShift(in Input) Result {
 	if lim := in.Limit; lim != nil && !lim.Below && lim.Value > 0 {
 		least += " and " + number(LimitShare*100) + "% of " + limitWords(*lim, p.u)
 	}
+	if _, words := p.least(); words != "" {
+		least += " and " + words
+	}
 	way := "above"
 	if side < 0 {
 		way = "below"
 	}
-	f.Basis = fmt.Sprintf("median %s since %s against a usual %s (its profile's, over %s); %s and %s; the last %s %s its usual range of %s to %s; %s%s",
-		value(level, p.u), clock(onset), value(base, p.u), historyWords(pr), spreads, least, duration(Held), way, value(pr.Low, p.u), value(pr.High, p.u), test, warmWords(left))
+	f.Basis = fmt.Sprintf("median %s since %s against a usual %s (its profile's, over %s); %s and %s; the last %s %s its usual range of %s; %s%s",
+		value(level, p.u), clock(onset), value(base, p.u), historyWords(pr), spreads, least, duration(Held), way, rangeWords(*pr, p.u), test, warmWords(left))
 	p.coincide(f, Held)
 	return fired(f)
 }
 
 // shiftNeed is the least move of a level shift: its spreads, ShiftShare
-// of its level, LimitShare of a known limit above it, and ShiftVCPU for a
-// series in vCPU.
-func shiftNeed(spreads, base float64, lim *Limit, u unit) float64 {
+// of its level and LimitShare of a known limit above it. The least move in
+// its unit (prep.least, MX-62) is asked apart, so that its reason says so.
+func shiftNeed(spreads, base float64, lim *Limit) float64 {
 	need := math.Max(spreads, ShiftShare*math.Abs(base))
 	if lim != nil && !lim.Below && lim.Value > 0 {
 		need = math.Max(need, LimitShare*lim.Value)
-	}
-	if u == unitVCPU {
-		need = math.Max(need, ShiftVCPU)
 	}
 	return need
 }
@@ -684,9 +705,12 @@ func NotComingBack(in Input) Result {
 	// one that settled a little above or below its median, within the
 	// range, has come back to what it usually is.
 	level := Median(valuesOf(pts[i:]))
-	if level >= pr.Low && level <= pr.High {
-		return fine("away from its median for %s, at %s, within its usual range of %s to %s",
-			duration(away), value(level, p.u), value(pr.Low, p.u), value(pr.High, p.u))
+	if inRange(*pr, level) {
+		return fine("away from its median for %s, at %s, within its usual range of %s",
+			duration(away), value(level, p.u), rangeWords(*pr, p.u))
+	}
+	if r := p.tooSmall("away from its median by", level-m); r != nil {
+		return *r
 	}
 	way := "above"
 	if side < 0 {
@@ -700,9 +724,9 @@ func NotComingBack(in Input) Result {
 	}
 	f.Detail = fmt.Sprintf("It has stayed %s its usual %s for %s, %s; the longest it stayed away before was %s.",
 		way, value(m, p.u), duration(away), known, duration(pr.LongestMedianGap))
-	f.Basis = fmt.Sprintf("no crossing of its median (%s) %s: %s, more than %d × its longest gap of %s and at least %s; at %s, %s its usual range of %s to %s",
+	f.Basis = fmt.Sprintf("no crossing of its median (%s) %s: %s, more than %d × its longest gap of %s and at least %s; at %s, %s its usual range of %s",
 		value(m, p.u), known, duration(away), GapTimes, duration(pr.LongestMedianGap), duration(AwayAtLeast),
-		value(level, p.u), way, value(pr.Low, p.u), value(pr.High, p.u)) + warmWords(left)
+		value(level, p.u), way, rangeWords(*pr, p.u)) + warmWords(left)
 	p.coincide(f, Held)
 	return fired(f)
 }
@@ -734,13 +758,24 @@ func FlatTop(in Input) Result {
 	lim := in.Limit
 	atLimit := lim != nil && !lim.Below && lim.Value > 0 && mean >= FlatLimitShare*lim.Value
 	moves := usable(pr) && pr.Kind != ProfileConstant && pr.Kind != ProfileQuietCounter && pr.MAD >= FlatShare*math.Abs(pr.Median)
-	atHigh := moves && mean >= pr.High
+	var high float64
+	if moves {
+		_, high, _ = UsualRange(*pr)
+	}
+	atHigh := moves && mean >= high
 	if !atLimit && !atHigh {
 		switch {
 		case lim == nil && !moves:
 			return fine("flat at %s, with no known limit and no history that moves to compare with", value(mean, p.u))
 		default:
 			return fine("flat at %s, below its limit and its usual highest", value(mean, p.u))
+		}
+	}
+	// Flat at its usual highest, not at a limit: that is a move from its
+	// usual level, which must be of a size to act on (MX-62).
+	if !atLimit {
+		if r := p.tooSmall("flat at its usual highest, above its usual level by", mean-pr.Median); r != nil {
+			return *r
 		}
 	}
 	band := math.Max(3*sd, FlatShare*math.Abs(mean))
@@ -768,6 +803,10 @@ func FlatTop(in Input) Result {
 	} else {
 		where = "at the highest it reached in " + historyWords(pr)
 		basis = fmt.Sprintf("at or above its 99th percentile of %s (%s)", historyWords(pr), value(pr.High, p.u))
+		if _, _, widened := UsualRange(*pr); widened {
+			basis = fmt.Sprintf("at or above the top of its usual range over %s (%s: its 99th percentile, widened as its profile is noisy)",
+				historyWords(pr), value(high, p.u))
+		}
 	}
 	f.Detail = fmt.Sprintf("Flat at %s for %s, %s.", value(mean, p.u), duration(p.now.Sub(onset)), where)
 	f.Basis = fmt.Sprintf("spread %s of its level over the last %s (under %s); %s", percent(sd, mean), duration(window), number(FlatShare*100)+"%", basis)
@@ -1048,6 +1087,9 @@ func RisingFloor(in Input) Result {
 	if r := floorTooSmall(tr, in.Limit, p.now, p.u); r != nil {
 		return *r
 	}
+	if r := p.tooSmall("the floor rose", tr.Level-tr.At(tr.Start)); r != nil {
+		return *r
+	}
 	sib := p.siblingsOf(tr, fl, false)
 	f := p.finding(FindingRisingFloor, fl.points[0].T)
 	f.Onset = onsetOf(fl.points)
@@ -1190,6 +1232,19 @@ func TrendToLimit(in Input) Result {
 	}
 	if in2 > RaiseWithin {
 		return fine("reaches %s in %s; raised only within %s", limitWords(*lim, p.u), between(a.From.Sub(p.now), a.To.Sub(p.now)), duration(RaiseWithin))
+	}
+	// A rise under the least move is not raised (MX-62), unless what is
+	// left to its limit is itself under it: then it is nearly there.
+	if least, _ := p.least(); least > 0 {
+		left := lim.Value - tr.Level
+		if lim.Below {
+			left = tr.Level - lim.Value
+		}
+		if left > least {
+			if r := p.tooSmall(map[bool]string{false: "its floors rose", true: "its floors fell"}[lim.Below], tr.Level-tr.At(tr.Start)); r != nil {
+				return *r
+			}
+		}
 	}
 	sib := p.siblingsOf(tr, fl, lim.Below)
 	f := p.finding(FindingTrendToLimit, fl.points[0].T)

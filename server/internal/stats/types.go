@@ -265,6 +265,11 @@ type Input struct {
 	Floors []metrics.Point
 	// Peers are the object's siblings, one series each.
 	Peers []metrics.Series
+	// PeerFloors are the siblings' own floors, one series each, one point
+	// a cycle, as Floors are pooled from; nil when they were not read, and
+	// the leak test then takes each sibling's floors from its points
+	// (MX-63).
+	PeerFloors []metrics.Series
 	// Profile is the object's profile; nil when it has none. Limit is what
 	// the series is measured against; nil when none is known.
 	Profile *Profile

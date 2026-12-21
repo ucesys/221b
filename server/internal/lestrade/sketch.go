@@ -51,8 +51,9 @@ type Usual struct {
 	Low, High float64
 }
 
-// usualOf is the usual range a profile gives; nil for none (no profile,
-// too little history, or a constant).
+// usualOf is the usual range a profile gives, as the tests judge it (a
+// noisy profile's widened, MX-65); nil for none (no profile, too little
+// history, or a constant).
 func usualOf(p *stats.Profile) *Usual {
 	switch {
 	case p == nil, p.Kind == stats.ProfileTooLittleHistory, p.Kind == "", p.Constant != nil:
@@ -60,7 +61,8 @@ func usualOf(p *stats.Profile) *Usual {
 	case p.Counter:
 		return &Usual{Low: 0, High: finite(p.MaxHourlyIncrease)}
 	}
-	return &Usual{Low: finite(p.Low), High: finite(p.High)}
+	lo, hi, _ := stats.UsualRange(*p)
+	return &Usual{Low: finite(lo), High: finite(hi)}
 }
 
 // drawnSeries is what an object's row draws, from the series a lane read:

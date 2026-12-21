@@ -94,6 +94,14 @@ func TestALevelShiftAPersonWouldNotActOnIsNotRaised(t *testing.T) {
 	})
 	in := input("workload.memory-floor", "container_memory_working_set_bytes", now, pts, steadyProfile(7.71*mib, 0.02*mib))
 	in.Unit = metrics.UnitBytes
+	// Under the 64 MiB a move of memory must be (MX-62), however large in
+	// percent.
+	if r := LevelShift(in); r.State == Fired || !strings.Contains(r.Reason, "under the 64 MiB a move must be") {
+		t.Fatalf("2.23 MiB with the built-in thresholds: %+v", r)
+	}
+	// With a least move of 1 MiB, and no limit, it is a shift of 29%.
+	in.Thresholds = DefaultThresholds()
+	in.Thresholds.MinBytes = mib
 	if r := LevelShift(in); r.State != Fired {
 		t.Fatalf("with no limit it is a shift of 29%%: %s", r.Reason)
 	}

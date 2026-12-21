@@ -1628,6 +1628,11 @@ It is built in four steps, each useful without the next:
   - [x] MX-57 a case opens over the page you are on, not in the Inbox: its link on every page outside the Inbox, and a case opened from Alerts or an anomaly's drawer leaves you there, with a toast that opens it
   - [x] MX-58 an object is a link that opens it over the page, in its own cluster: in an anomaly's drawer with its kind, on Anomalies, early warnings, Alerts, the Timeline and AIOps; one that is gone still opens and says so
   - [x] MX-59 the home page a dashboard of what needs attention across the clusters, as the person may see it, each item opening over the page, with a strip of their health; Add a cluster and Edit on Administration › Clusters
+- **After M3** (the owner, December 21, 2026), from the first week of Pilot, in which every anomaly was rated medium and none was a real problem ([observability.md](observability.md#requirements)):
+  - [ ] MX-61 vCPU and memory moving together is load: what the workload's other metric did over a finding measured (`Finding.Together`; the rating is part R's)
+  - [x] MX-62 a move under a real size not raised, however large in percent: 0.1 vCPU, 64 MiB, 20 threads, 5% of a volume's capacity, each an option
+  - [ ] MX-63 a leak test for memory and threads in place of rising-floor and flat-top: a long unbroken climb of some of a workload's pods, its vCPU not following, with its stage (the test and its inputs; the stages' risk is part R's)
+  - [ ] MX-65 stricter profiles: a noisy profile's usual range widened, a volume judged only by its fill rate toward its capacity (ProfileDays in the rating is part R's)
 - [ ] **M4. Learn**: signatures suggested from closed cases, similar cases, the Capacity review
 
 This phase changes one line of the Scope above, changed with M1: the console keeps a history of its alerts (and, from M3, a small snapshot of a case's evidence), and still no metrics or logs; it reads metrics from each cluster's own Prometheus.
