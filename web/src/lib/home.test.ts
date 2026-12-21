@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { HomeCluster } from '../api/home'
-import { activeAlerts, alertTone, byText, healthOf, itemObjectLink, nodeTone, peekOfObject, podLine, podsReady, podTone, resourceLine, spendText, storageTone, stripReason } from './home'
+import { activeAlerts, alertTone, byText, healthOf, itemObjectLink, itemPhase, nodeTone, peekOfObject, podLine, podsReady, podTone, resourceLine, spendText, storageTone, stripReason } from './home'
 
 const GI = 1024 * 1024 * 1024
 
@@ -119,5 +119,13 @@ describe('the dashboard (MX-59)', () => {
     expect(spendText({ state: 'ready', day: '2026-12-18', jobsUSD: 0 }, true)).toBe('$0.00 by jobs')
     expect(spendText({ state: 'ready', day: '2026-12-18', aiUSD: 2, aiAsked: 1 }, true)).toBe('$2.00 on AI (1 request)')
     expect(spendText({ state: 'ready', day: '2026-12-18', aiUSD: 2 }, false)).toBe('')
+  })
+
+  // MX-70: an anomaly's or a warning's item says Active or Past, as the Anomalies page's State does.
+  it('tags an anomaly Active or Past', () => {
+    expect(itemPhase('anomalies', {})).toEqual({ label: 'Active', tone: 'info' })
+    expect(itemPhase('anomalies', { past: true })).toEqual({ label: 'Past', tone: 'mut' })
+    expect(itemPhase('warnings', {})?.label).toBe('Active')
+    expect(itemPhase('cases', { past: true })).toBeNull()
   })
 })

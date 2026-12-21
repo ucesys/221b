@@ -35,8 +35,10 @@ type AnomalyKeeper interface {
 	// is open already: then it returns that one, and false.
 	RaiseAnomaly(ctx context.Context, a Anomaly) (Anomaly, bool, error)
 	// SawAnomaly marks one found again at a look: when, how many looks
-	// have found it in a row, and the finding's figures now.
-	SawAnomaly(ctx context.Context, id string, at time.Time, looks int, f stats.Finding) error
+	// have found it in a row, the finding's figures now, and what it says
+	// now ("" keeps what it said): its sentence follows what the last look
+	// found (MX-71).
+	SawAnomaly(ctx context.Context, id string, at time.Time, looks int, f stats.Finding, sentence string) error
 	// ConfirmAnomaly confirms one, by what (a Confirmed constant).
 	ConfirmAnomaly(ctx context.Context, id string, at time.Time, by string) error
 	// SetAnomalyCase keeps the case it opened or joined.
@@ -89,10 +91,29 @@ func AnomalyKey(kind, cluster, id string) string { return kind + ":" + cluster +
 // trend's message opened the Timeline before).
 func DrawerPath(id string) string { return "#/observability/anomalies/anomaly/" + id }
 
+// HeldForAPerson says whether an anomaly needs a person as of a moment
+// whatever else it did (MX-70; the owner, December 21, 2026: "High risk
+// anomaly should stay in Needs attention even after it's back to normal
+// until 'Dismissed'"): one confirmed then, rated high at any look, that no
+// person had dismissed. Its end does not clear it, nor Wiggins'
+// dismissal: a person's does. A trend is not held: nobody dismisses one,
+// and it has a case of its own.
+func HeldForAPerson(a Anomaly, at time.Time) bool {
+	if a.Kind != AlertKindAnomaly || a.PeakRisk != RiskHigh || a.Began.After(at) {
+		return false
+	}
+	if !a.Confirmed || a.ConfirmedAt != nil && a.ConfirmedAt.After(at) {
+		return false
+	}
+	d := a.Dismissed
+	return d == nil || d.At.After(at) || d.ByKind == DismissedByWiggins
+}
+
 // keep says whether an anomaly belongs in a query's answer, as of its
 // moment: one confirmed then (a trend once raised), or with Unconfirmed
 // an anomaly that was not; active then, or with Ended one that ended in the Within
-// before.
+// before. One held for a person (HeldForAPerson) is in every answer, ended
+// or dismissed by Wiggins, for as long as it is kept (MX-70).
 func (q AnomalyQuery) keep(a Anomaly) bool {
 	if a.Began.After(q.At) || len(q.Clusters) > 0 && !slices.Contains(q.Clusters, a.Cluster) {
 		return false
@@ -106,10 +127,11 @@ func (q AnomalyQuery) keep(a Anomaly) bool {
 	}
 	// A dismissed one is listed only behind Show dismissed (after M3), as
 	// it stood at the moment.
-	if a.Dismissed != nil && !a.Dismissed.At.After(q.At) && !q.Dismissed {
+	held := HeldForAPerson(a, q.At)
+	if a.Dismissed != nil && !a.Dismissed.At.After(q.At) && !q.Dismissed && !held {
 		return false
 	}
-	if a.Ended == nil || a.Ended.After(q.At) {
+	if a.Ended == nil || a.Ended.After(q.At) || held {
 		return true
 	}
 	return q.Ended && a.Ended.After(q.At.Add(-Within))
@@ -367,13 +389,16 @@ func (m *Memory) update(id string, f func(a *Anomaly)) error {
 	return nil
 }
 
-func (m *Memory) SawAnomaly(_ context.Context, id string, at time.Time, looks int, f stats.Finding) error {
+func (m *Memory) SawAnomaly(_ context.Context, id string, at time.Time, looks int, f stats.Finding, sentence string) error {
 	return m.update(id, func(a *Anomaly) {
 		if at.After(a.Seen) {
 			a.Seen = at.UTC()
 		}
 		a.Looks = looks
 		a.Finding = sighted(a.Finding, f)
+		if sentence != "" {
+			a.Sentence = sentence
+		}
 	})
 }
 

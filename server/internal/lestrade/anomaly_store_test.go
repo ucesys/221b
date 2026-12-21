@@ -77,7 +77,7 @@ func TestTheAnomaliesAreKeptAndReadBack(t *testing.T) {
 			}
 			nf := floorFinding(t0.Add(5 * time.Minute))
 			nf.Value, nf.Detail = 5.1e9, "memory floor rising 0.62 GiB an hour"
-			if err := s.SawAnomaly(ctx, got.ID, t0.Add(5*time.Minute), 2, nf); err != nil {
+			if err := s.SawAnomaly(ctx, got.ID, t0.Add(5*time.Minute), 2, nf, ""); err != nil {
 				t.Fatal(err)
 			}
 			if err := s.ConfirmAnomaly(ctx, got.ID, t0.Add(5*time.Minute), ConfirmedLasted); err != nil {
@@ -164,7 +164,7 @@ func TestALaterLookKeepsTheProfileItWasJudgedAgainst(t *testing.T) {
 			}
 			later := floorFinding(t0.Add(5 * time.Minute))
 			later.Profile, later.Baseline = stats.ProfileNoisy, 4.4e7
-			if err := s.SawAnomaly(ctx, got.ID, t0.Add(5*time.Minute), 2, later); err != nil {
+			if err := s.SawAnomaly(ctx, got.ID, t0.Add(5*time.Minute), 2, later, ""); err != nil {
 				t.Fatal(err)
 			}
 			x, _, err := s.Anomaly(ctx, got.ID)
@@ -173,7 +173,7 @@ func TestALaterLookKeepsTheProfileItWasJudgedAgainst(t *testing.T) {
 			}
 			none := floorFinding(t0.Add(10 * time.Minute))
 			none.Profile, none.Baseline = "", 4.5e7
-			if err := s.SawAnomaly(ctx, got.ID, t0.Add(10*time.Minute), 3, none); err != nil {
+			if err := s.SawAnomaly(ctx, got.ID, t0.Add(10*time.Minute), 3, none, ""); err != nil {
 				t.Fatal(err)
 			}
 			if x, _, _ = s.Anomaly(ctx, got.ID); x.Finding.Profile != stats.ProfileNoisy || x.Finding.Baseline != 4.5e7 {
@@ -330,7 +330,7 @@ func TestAnAnomalysLeakOtherMetricAndEventAreKeptMX64(t *testing.T) {
 			later.Leak = &stats.Leak{Stage: stats.LeakAtCeiling, ClimbFor: 9 * time.Hour, Restarts: 1, Ceiling: 8e9, Pods: 3, PodsOf: 6}
 			later.Together = nil
 			later.Peers = &stats.Peers{Of: 6, Showing: 3, Words: "3 of 6 pods"}
-			if err := s.SawAnomaly(ctx, lead.ID, t0.Add(5*time.Minute), 2, later); err != nil {
+			if err := s.SawAnomaly(ctx, lead.ID, t0.Add(5*time.Minute), 2, later, ""); err != nil {
 				t.Fatal(err)
 			}
 			got, _, _ = s.Anomaly(ctx, lead.ID)

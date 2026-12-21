@@ -279,8 +279,9 @@ type TriageStore interface {
 	// CountTriages counts the triages made at or after since, and the
 	// outcomes given on them.
 	CountTriages(ctx context.Context, since time.Time) (TriageCounts, error)
-	// DismissAnomaly dismisses an anomaly; false when it was dismissed
-	// already or is not there.
+	// DismissAnomaly dismisses an anomaly, open or ended; false when it was
+	// dismissed already or is not there. A person's dismissal takes the
+	// place of Wiggins' (MX-70): Wiggins' never takes a person's.
 	DismissAnomaly(ctx context.Context, id string, d Dismissal) (bool, error)
 	// RestoreAnomaly undoes its dismissal, and says what it was; false
 	// when it was not dismissed.

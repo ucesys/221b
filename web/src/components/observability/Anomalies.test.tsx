@@ -171,9 +171,12 @@ describe('Observability › Anomalies', () => {
     expect(r.textContent).toContain('Pod · node w-07')
     expect(within(r).getByTestId('anomaly-cluster').textContent).toBe('lakehouse-prod')
     expect(within(r).getByTestId('anomaly-since').textContent).toBe('7m')
-    expect(within(r).getByTestId('anomaly-state').textContent).toContain('Waiting for the outcome')
+    // Its tag, Active, and what it says now (MX-70).
+    expect(within(r).getByTestId('anomaly-phase').textContent).toBe('Active')
+    expect(within(r).getByTestId('anomaly-state').textContent).toContain('Until ')
     // No channel switched on: told to nobody, and it says so (decision 3).
     expect(within(r).getByTestId('anomaly-state').textContent).toContain('told nobody')
+    expect(within(r).getByTestId('anomaly-state').getAttribute('title')).toContain('Waiting for the outcome')
     expect(within(r).getByTestId('anomaly-state').getAttribute('title')).toContain('told nobody: no channel is switched on for early warnings')
     // Its case and its object open over the page (MX-57, MX-58).
     expect(within(r).getByTestId('anomaly-case').getAttribute('href')).toBe('#/observability/anomalies?peek=case%3A52')
@@ -194,6 +197,7 @@ describe('Observability › Anomalies', () => {
     fireEvent.click(other)
     expect(screen.queryByTestId('early-warning')).toBeNull()
     expect(rows().map((x) => within(x).getByTestId('anomaly-state').getAttribute('data-state'))).toEqual(['waiting', 'held', 'recorded'])
+    expect(rows().map((x) => within(x).getByTestId('anomaly-phase').textContent)).toEqual(['Active', 'Past', 'Active'])
     expect(screen.getByText('Counts for nothing in the score')).toBeTruthy()
     // The recorded ones go with the box.
     fireEvent.click(screen.getByTestId('anomalies-recorded'))
@@ -393,7 +397,7 @@ describe('anomalies and trends', () => {
     expect(within(t).getByTestId('anomaly-shape').getAttribute('data-shape')).toBe('rising-floor')
     expect(within(t).getByTestId('anomaly-sentence').textContent).toBe(trend.sentence)
     expect(t.textContent).toContain('workload.memory-floor · rising floor · since the 09:10 rollout of engine revision 41 · 6 of 6 pods')
-    expect(within(t).getByTestId('anomaly-state').textContent).toMatch(/^Diagnosedarrives \S+( \S+)? to \S+ \S+$/)
+    expect(within(t).getByTestId('anomaly-state').textContent).toMatch(/^ActiveArrives \S+( \S+)? to \S+ \S+$/)
     expect(within(t).getByTestId('anomaly-case').textContent).toBe('C-51')
     expect(within(t).getByTestId('anomaly-object').textContent).toBe('analytics / engine-executor')
     const a = byId('an-1')
@@ -408,7 +412,7 @@ describe('anomalies and trends', () => {
     expect(window.location.hash).toContain('unconfirmed=show')
     const q = byId('an-2')
     expect(within(q).getByTestId('anomaly-type').textContent).toBe('Anomaly · unconfirmed')
-    expect(within(q).getByTestId('anomaly-state').textContent).toBe('Unconfirmed')
+    expect(within(q).getByTestId('anomaly-state').textContent).toBe('ActiveUnconfirmed')
     expect(q.textContent).toContain('level shift · no second sign yet · raises nothing')
     // Needs attention never lists it.
     fireEvent.click(screen.getByTestId('anomalies-needs'))
@@ -969,7 +973,7 @@ describe('an anomaly’s triage and a person’s actions', () => {
     expect(lib.actOnAnomaly).toHaveBeenLastCalledWith('an-3', 'restore', undefined)
   })
 
-  it('offers no action to one who may not act, nor on an anomaly that ended', async () => {
+  it('offers no action to one who may not act, and on an anomaly that ended only Dismiss (MX-70)', async () => {
     vi.mocked(lib.readAnomalies).mockResolvedValue({ ...answer, anomalies: [an] })
     vi.mocked(lib.readAnomaly).mockResolvedValue(detailOf(an, { mayAct: false }))
     go('#/observability/anomalies/anomaly/an-1')
@@ -977,10 +981,43 @@ describe('an anomaly’s triage and a person’s actions', () => {
     await waitFor(() => expect(screen.getByTestId('anomaly-drawer-body')).toBeTruthy())
     for (const id of ['anomaly-case', 'anomaly-diagnose', 'anomaly-dismiss', 'anomaly-restore']) expect(screen.queryByTestId(id)).toBeNull()
     cleanup()
-    vi.mocked(lib.readAnomaly).mockResolvedValue(detailOf({ ...an, ended: '2026-12-01T14:05:00Z', state: 'returned' }))
+    vi.mocked(lib.readAnomaly).mockResolvedValue(detailOf({ ...an, ended: '2026-12-01T14:05:00Z', state: 'returned', active: false }))
     render(<Page />)
     await waitFor(() => expect(screen.getByTestId('anomaly-drawer-body')).toBeTruthy())
     expect(screen.queryByTestId('anomaly-case')).toBeNull()
+    expect(screen.queryByTestId('anomaly-diagnose')).toBeNull()
+    // Its header says Past; Dismiss is offered, so one rated high leaves Needs attention.
+    expect(screen.getByTestId('anomaly-drawer-phase').textContent).toBe('Past')
+    expect(screen.getByTestId('anomaly-dismiss')).toBeTruthy()
     expect(screen.getByTestId('anomaly-timeline').getAttribute('href')).toBe('#/observability/timeline/an-1')
+    // Wiggins dismissed it, and it still needs a person: a person dismisses it still, or restores it.
+    cleanup()
+    const byWiggins = { by: 'Wiggins', byWiggins: true, at: '2026-12-01T14:06:00Z', reason: 'A rollout.' }
+    vi.mocked(lib.readAnomaly).mockResolvedValue(detailOf({ ...an, ended: '2026-12-01T14:05:00Z', state: 'returned', active: false, peakRisk: 'high', dismissed: byWiggins }))
+    render(<Page />)
+    await waitFor(() => expect(screen.getByTestId('anomaly-drawer-body')).toBeTruthy())
+    expect(screen.getByTestId('anomaly-dismiss')).toBeTruthy()
+    expect(screen.getByTestId('anomaly-restore')).toBeTruthy()
+    cleanup()
+    vi.mocked(lib.readAnomaly).mockResolvedValue(detailOf({ ...an, ended: '2026-12-01T14:05:00Z', state: 'returned', active: false, needsAttention: false, dismissed: byWiggins }))
+    render(<Page />)
+    await waitFor(() => expect(screen.getByTestId('anomaly-drawer-body')).toBeTruthy())
+    expect(screen.queryByTestId('anomaly-dismiss')).toBeNull()
+    expect(screen.getByTestId('anomaly-restore')).toBeTruthy()
+  })
+
+  // MX-70: a past anomaly rated high stays in Needs attention, after the rows that hold; All
+  // lists by the table's sort; each row's State says Active or Past.
+  it('lists the active rows first in Needs attention, then the past ones waiting for a dismissal', async () => {
+    const past: Anomaly = { ...an, anomalyId: 'an-7', sentence: 'Memory at its ceiling', began: '2026-12-01T14:00:00Z', ended: '2026-12-01T14:05:00Z', state: 'returned', active: false, peakRisk: 'high', triage: undefined }
+    vi.mocked(lib.readAnomalies).mockResolvedValue({ ...answer, anomalies: [past, an] })
+    go('#/observability/anomalies')
+    render(<Page />)
+    await waitFor(() => expect(rows()).toHaveLength(2))
+    expect(rows().map((r) => r.getAttribute('data-id'))).toEqual(['an-1', 'an-7'])
+    expect(rows().map((r) => within(r).getByTestId('anomaly-phase').textContent)).toEqual(['Active', 'Past'])
+    expect(within(rows()[1]!).getByTestId('anomaly-state').textContent).toBe(`PastBack to usual at ${fmtClock(past.ended)}`)
+    fireEvent.click(screen.getByTestId('anomalies-all'))
+    await waitFor(() => expect(rows().map((r) => r.getAttribute('data-id'))).toEqual(['an-7', 'an-1']))
   })
 })

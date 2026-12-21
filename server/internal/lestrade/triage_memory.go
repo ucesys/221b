@@ -278,7 +278,7 @@ func (m *Memory) DismissAnomaly(_ context.Context, id string, d Dismissal) (bool
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	a, ok := m.anomalyOf(id)
-	if !ok || a.Dismissed != nil {
+	if !ok || a.Dismissed != nil && !(a.Dismissed.ByKind == DismissedByWiggins && d.ByKind != DismissedByWiggins) {
 		return false, nil
 	}
 	d.At = d.At.UTC()

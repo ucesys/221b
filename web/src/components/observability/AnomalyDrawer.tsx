@@ -21,6 +21,11 @@
 // saying what it does. Expected sets the risk to low with who marked it and
 // when, and the risk says when it, or the app with no AI, concluded so
 // (MX-68, MX-69).
+//
+// The owner's seventh list (December 21, 2026): its header says Active or
+// Past, and Dismiss is offered on one that ended too, so one rated high
+// leaves Needs attention; on one Wiggins dismissed that still needs a
+// person as well (MX-70).
 import { useCallback, useEffect, useState } from 'react'
 import { CallError } from '../../api/call'
 import {
@@ -33,8 +38,10 @@ import {
   expectedDone,
   findingLine,
   leakText,
+  mayDismiss,
   OUTCOME_WORDS,
   peersSayMore,
+  phaseTag,
   podsText,
   readAnomaly,
   RISK_WORDS,
@@ -392,7 +399,7 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
           {a.diagnosis ? 'Diagnosis started' : 'Diagnose'}
         </button>
       )}
-      {may && !a.dismissed && (
+      {a.mayAct && mayDismiss(a) && (
         <button className="rk-btn" disabled={busy} onClick={() => setDismissing(true)} aria-haspopup="dialog" data-testid="anomaly-dismiss">
           Dismiss…
         </button>
@@ -423,8 +430,12 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
       {kind} · <span className="rk-mono">{a.check}</span> · {clusterName(a.cluster)}
     </span>
   )
+  const phase = phaseTag(a)
   const facts = (
     <span style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
+      <span className="rk-tag" data-tone={phase.tone} style={{ fontSize: 11, padding: '2px 8px' }} data-testid="anomaly-drawer-phase">
+        {phase.label}
+      </span>
       <span className="rk-tag" data-tone={s.tone} style={{ fontSize: 11, padding: '2px 8px' }} data-testid="anomaly-drawer-state" data-state={a.state}>
         {s.label}
       </span>

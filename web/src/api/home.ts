@@ -87,6 +87,8 @@ export interface HomeItem {
   link?: string
   /** A case assigned to the person. */
   mine?: boolean
+  /** An anomaly that ended and still needs attention, rated high, until a person dismisses it (MX-70); an anomaly's or a warning's item without it holds now. */
+  past?: boolean
 }
 
 export interface HomeSection {

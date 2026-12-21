@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { fmtClock } from './format'
 import {
+  actable,
+  activeFirst,
   anomaliesPath,
   arrivesText,
   countsOf,
   eventText,
   expectedDone,
   findingLine,
+  isActive,
   leakText,
+  mayDismiss,
   podsText,
   togetherText,
   minutesLeft,
@@ -16,6 +20,7 @@ import {
   observed,
   outcomesText,
   passes,
+  phaseTag,
   rowHref,
   rowId,
   rowState,
@@ -77,12 +82,17 @@ describe('anomalies', () => {
     expect(anomaliesPath([])).toBe('/api/v1/observability/anomalies?all=1&duringChange=1&unconfirmed=1&dismissed=1')
   })
 
-  // After M3: a dismissed anomaly, by a person or by Wiggins, passes only behind Show dismissed.
+  // After M3: a dismissed anomaly, by a person or by Wiggins, passes only behind Show dismissed,
+  // needing nobody, as the server answers it; but one rated high Wiggins dismissed, which the
+  // server says still needs attention (MX-70).
   it('keeps a dismissed anomaly behind Show dismissed', () => {
-    const gone = { ...base, earlyWarningId: 'd1', dismissed: { by: 'Wiggins', byWiggins: true, at: '2026-12-01T14:00:00Z', reason: 'A rollout.' } }
+    const gone = { ...base, earlyWarningId: 'd1', needsAttention: false, dismissed: { by: 'Wiggins', byWiggins: true, at: '2026-12-01T14:00:00Z', reason: 'A rollout.' } }
     expect(passes(gone, f())).toBe(false)
     expect(passes(gone, f({ all: true }))).toBe(false)
     expect(passes(gone, f({ all: true, dismissed: true }))).toBe(true)
+    const held = { ...gone, needsAttention: true }
+    expect(passes(held, f())).toBe(true)
+    expect(passes(held, f({ all: true }))).toBe(true)
   })
 
   it('shows what needs someone, or all, with the recorded ones as the box says', () => {
@@ -281,32 +291,78 @@ describe('anomalies', () => {
     expect(expectedDone({ number: 12 })).toContain('A-12 dismissed as Expected for this workload: its risk is low')
   })
 
-  // MX-45: the State column says two short lines; the State cell holds about 34 characters of each.
+  // MX-45, MX-70: the State column says two short lines, the tag, Active or Past, and what it says
+  // now; the State cell holds about 34 characters of each.
   it('says a row’s state in two short lines, and every word in its tip', () => {
     const at = '2026-12-01T12:00:00Z'
     const triage = { id: 't', state: 'answered', mode: 'pilot', verdict: 'watch', confidence: 'medium', reason: 'Odd.', costUSD: 0, created: at, outcomes: [] } as const
     const dismissed = { by: 'on-call.platform.lead@corp.example', at, reason: 'A planned load test.' }
     const asked: Anomaly = { ...flat, triage: { ...triage, outcomes: [] } }
-    expect(rowState(base)).toMatchObject({ label: 'Waiting for the outcome', line: `until ${fmtClock(base.holdsUntil)}`, quiet: false })
-    expect(rowState({ ...base, told: [] }).line).toBe(`until ${fmtClock(base.holdsUntil)} · told nobody`)
+    expect(rowState(base)).toMatchObject({ tag: 'Active', tone: 'info', line: `Waiting until ${fmtClock(base.holdsUntil)}` })
+    expect(rowState({ ...base, told: [] }).line).toBe(`Until ${fmtClock(base.holdsUntil)} · told nobody`)
     expect(rowState({ ...base, told: [{ ...base.told[0]!, error: 'timeout' }] }).line).toContain(' · 1 not told')
-    expect(rowState(recorded)).toMatchObject({ label: 'Counts for nothing in the score', line: '', quiet: true })
+    expect(rowState(ended)).toMatchObject({ tag: 'Past', tone: 'mut', line: `Hold time passed at ${fmtClock(ended.ended)}` })
+    expect(rowState({ ...ended, state: 'outcome' })).toMatchObject({ tag: 'Past', tone: 'err' })
+    expect(rowState(recorded)).toMatchObject({ tag: 'Active', tone: 'mut', line: 'Counts for nothing in the score' })
+    expect(rowState(quiet)).toMatchObject({ tag: 'Active', tone: 'mut', line: 'Unconfirmed' })
+    expect(rowState({ ...flat, confirmedBy: 'lasted' }).line).toBe('Lasted three looks')
+    expect(rowState(flat).line).toBe('Confirmed by a second sign')
     expect(rowState(asked)).toMatchObject({ line: 'Wiggins: Watch · pilot', kind: 'triage' })
     expect(rowState({ ...asked, triage: { ...triage, mode: 'live', state: 'capped', verdict: undefined, outcomes: [] } }).line).toBe('Wiggins: not asked')
-    // Dismissed says so before anything else; ended says when.
+    // Dismissed says so before anything else; ended says what it came to and when, not Wiggins' word.
     expect(rowState({ ...asked, dismissed })).toMatchObject({ line: 'Dismissed by a person', kind: 'dismissed' })
     expect(rowState({ ...asked, dismissed: { ...dismissed, byWiggins: true } }).line).toBe('Dismissed by Wiggins')
-    expect(rowState({ ...asked, state: 'returned', ended: at })).toMatchObject({ label: 'Ended: back to usual', line: `at ${fmtClock(at)}` })
+    expect(rowState({ ...asked, state: 'returned', ended: at, active: false })).toMatchObject({ tag: 'Past', line: `Back to usual at ${fmtClock(at)}`, kind: '' })
+    expect(rowState({ ...trend, state: 'returned', ended: at }).line).toBe(`No longer on course at ${fmtClock(at)}`)
+    expect(rowState({ ...flat, state: 'no-data', ended: at }).line).toBe(`Its series stopped at ${fmtClock(at)}`)
+    // The server's word is the tag's: active, or not.
+    expect(rowState({ ...flat, active: false }).tag).toBe('Past')
     // The zone once, where both times have the same.
-    expect(rowState(trend).line).toMatch(/^arrives \S+ to \S+ \S+$/)
+    expect(rowState(trend).line).toMatch(/^Arrives \S+ to \S+ \S+$/)
+    expect(rowState({ ...trend, finding: { ...trend.finding!, arrives: undefined } }).line).toBe('Diagnosed')
     const tip = stateTip({ ...asked, dismissed })
     expect(tip).toContain('Confirmed by a second sign: another metric’s anomaly there')
     expect(tip).toContain('Wiggins (pilot): Watch · medium confidence: Odd.')
     expect(tip).toContain('Dismissed by on-call.platform.lead@corp.example: A planned load test.')
-    for (const a of [base, { ...base, told: [] }, ended, recorded, asked, { ...asked, dismissed }, { ...trend, state: 'returned', ended: at }, trend, quiet, pending] as Anomaly[]) {
+    const late = '2026-12-01T22:58:00Z'
+    for (const a of [
+      base,
+      { ...base, told: [] },
+      { ...base, holdsUntil: late, told: [] },
+      ended,
+      { ...ended, ended: late },
+      recorded,
+      asked,
+      { ...asked, dismissed },
+      { ...trend, state: 'returned', ended: late },
+      { ...flat, state: 'no-data', ended: late },
+      { ...trend, state: 'arrived', ended: late },
+      { ...flat, state: 'returned', ended: late },
+      trend,
+      quiet,
+      pending,
+    ] as Anomaly[]) {
       const s = rowState(a)
-      expect(Math.max(s.label.length, s.line.length), `${s.label} / ${s.line}`).toBeLessThanOrEqual(34)
+      expect(Math.max(s.tag.length, s.line.length), `${s.tag} / ${s.line}`).toBeLessThanOrEqual(34)
     }
+  })
+
+  // MX-70: Needs attention lists the rows that hold first, then the past ones waiting for a
+  // person's dismissal; Dismiss is a person's on an anomaly that ended too, and on one rated
+  // high Wiggins dismissed.
+  it('lists the active rows first, and offers Dismiss on an ended anomaly', () => {
+    const past: Anomaly = { ...flat, anomalyId: 'an-9', state: 'returned', ended: '2026-12-01T12:00:00Z', active: false, peakRisk: 'high' }
+    const order = activeFirst([past, base, { ...past, anomalyId: 'an-8' }, flat], (a) => a).map(rowId)
+    expect(order).toEqual([base.earlyWarningId, 'an-1', 'an-9', 'an-8'])
+    expect(isActive(base) && isActive(flat) && !isActive(past) && !isActive(ended)).toBe(true)
+    expect(phaseTag(past)).toEqual({ label: 'Past', tone: 'mut' })
+    expect(mayDismiss(past)).toBe(true)
+    expect(actable(past)).toBe(false)
+    const byWiggins = { by: 'Wiggins', byWiggins: true, at: '2026-12-01T12:10:00Z', reason: 'A rollout.' }
+    expect(mayDismiss({ ...past, dismissed: byWiggins, needsAttention: true })).toBe(true)
+    expect(mayDismiss({ ...past, dismissed: byWiggins, needsAttention: false })).toBe(false)
+    expect(mayDismiss({ ...past, dismissed: { ...byWiggins, byWiggins: false }, needsAttention: false })).toBe(false)
+    expect(mayDismiss(trend)).toBe(false)
   })
 
   it('opens an early warning’s page, and an anomaly’s or a trend’s drawer, from its row (MX-45)', () => {

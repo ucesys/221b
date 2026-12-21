@@ -116,6 +116,10 @@ type homeItem struct {
 	Link string `json:"link,omitempty"`
 	// Mine is a case assigned to the person.
 	Mine bool `json:"mine,omitempty"`
+	// Past is an anomaly that ended and still needs attention, rated high,
+	// until a person dismisses it (MX-70); an anomaly's or a warning's
+	// item that is not past holds now.
+	Past bool `json:"past,omitempty"`
 }
 
 // homeObject is an object an item is about.
@@ -303,9 +307,10 @@ func newestFirst(a, b *time.Time) int {
 	return b.Compare(*a)
 }
 
-// homeAnomalies are the anomalies and trends that need attention, by risk,
-// and the early warnings that do, as Observability › Anomalies lists them
-// by default (confirmed, not dismissed).
+// homeAnomalies are the anomalies and trends that need attention, those
+// that hold first and then by risk, and the early warnings that do, as
+// Observability › Anomalies lists them by default (confirmed, not
+// dismissed, and the past ones rated high that no person dismissed).
 func (s *Server) homeAnomalies(r *http.Request, ids []string) (homeSection, homeSection) {
 	if s.opts.Anomalies == nil && s.opts.Observations.Anomalies == nil {
 		off := offSection("This console keeps no anomalies.")
@@ -342,8 +347,17 @@ func (s *Server) homeAnomalies(r *http.Request, ids []string) (homeSection, home
 			warnings.add(it.Tone)
 		}
 	}
-	// The highest risk first, then the newest, as the page sorts by Risk.
+	// Those that hold first, then those past that wait for a person's
+	// dismissal, as the page's Needs attention lists them (MX-70); within
+	// each the highest risk first, then the newest, as the page sorts by
+	// Risk.
 	slices.SortStableFunc(found, func(a, b homeItem) int {
+		if a.Past != b.Past {
+			if a.Past {
+				return 1
+			}
+			return -1
+		}
 		if c := cmp.Compare(riskOrder(b.Level), riskOrder(a.Level)); c != 0 {
 			return c
 		}
@@ -379,7 +393,7 @@ func riskOrder(level string) int {
 func anomalyItem(row anomalyRow) homeItem {
 	began := row.Began
 	// The id the Anomalies page opens the row at, as its rowId says it.
-	it := homeItem{Cluster: row.Cluster, ID: cmp.Or(row.EarlyWarningID, row.AnomalyID), Type: row.Type, Text: row.Sentence, At: &began, Tone: "warn"}
+	it := homeItem{Cluster: row.Cluster, ID: cmp.Or(row.EarlyWarningID, row.AnomalyID), Type: row.Type, Text: row.Sentence, At: &began, Tone: "warn", Past: !row.Active}
 	if row.Number > 0 {
 		it.Ref = "A-" + strconv.FormatInt(row.Number, 10)
 	}

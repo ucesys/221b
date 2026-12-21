@@ -368,7 +368,8 @@ func (p *PG) DismissAnomaly(ctx context.Context, id string, d Dismissal) (bool, 
 	var done bool
 	err := p.d.Do(ctx, func(q db.Querier) error {
 		tag, err := q.Exec(ctx, `UPDATE metric_anomalies SET dismissed_at = $2, dismissed_by = $3, dismissed_by_kind = $4, dismissed_reason = $5, dismissed_reason_kind = $6
-			WHERE alert_history_id = $1 AND dismissed_at IS NULL`, id, d.At.UTC(), cut(d.By, 200), d.ByKind, cut(d.Reason, 1100), d.ReasonKind)
+			WHERE alert_history_id = $1 AND (dismissed_at IS NULL OR dismissed_by_kind = 'wiggins' AND $4 <> 'wiggins')`,
+			id, d.At.UTC(), cut(d.By, 200), d.ByKind, cut(d.Reason, 1100), d.ReasonKind)
 		done = err == nil && tag.RowsAffected() > 0
 		return err
 	})

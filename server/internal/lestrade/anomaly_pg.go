@@ -199,8 +199,11 @@ func (p *PG) Anomalies(ctx context.Context, q AnomalyQuery) ([]Anomaly, error) {
 			clusters = []string{}
 		}
 		at := q.At.UTC()
+		// An anomaly rated high stays until a person dismisses it, however
+		// long ago it ended (MX-70): keep says which.
 		list, err := p.anomalies(ctx, dq, `(cardinality($1::text[]) = 0 OR h.cluster_id = ANY($1)) AND h.began_at <= $2 AND h.began_at > $3
-			AND (h.ended_at IS NULL OR h.ended_at > $4)`, clusters, at, at.Add(-maxAge), at.Add(-Within))
+			AND (h.ended_at IS NULL OR h.ended_at > $4 OR (h.alert_kind = 'anomaly' AND a.risk_peak_level = 'high'
+				AND (a.dismissed_at IS NULL OR a.dismissed_at > $2 OR a.dismissed_by_kind = 'wiggins')))`, clusters, at, at.Add(-maxAge), at.Add(-Within))
 		if err != nil {
 			return err
 		}
@@ -493,7 +496,7 @@ func (p *PG) exec(ctx context.Context, sql string, args ...any) error {
 	})
 }
 
-func (p *PG) SawAnomaly(ctx context.Context, id string, at time.Time, looks int, f stats.Finding) error {
+func (p *PG) SawAnomaly(ctx context.Context, id string, at time.Time, looks int, f stats.Finding, sentence string) error {
 	var slope, low, high *float64
 	if f.Slope != nil {
 		slope, low, high = nullable(f.Slope.PerHour, true), nullable(f.Slope.Low, true), nullable(f.Slope.High, true)
@@ -505,10 +508,12 @@ func (p *PG) SawAnomaly(ctx context.Context, id string, at time.Time, looks int,
 	// The leak, the other metric and the peers are as this look found
 	// them, as Memory's sighted keeps them: a leak's stage moves on, and
 	// how many pods show it changes with the pods; a leak found later is
-	// the anomaly's kind (MX-63, MX-64).
+	// the anomaly's kind (MX-63, MX-64). Its sentence is this look's too
+	// (MX-71).
 	c := columnsOf(f)
 	return p.d.Tx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE alert_history SET seen_at = greatest(seen_at, $2) WHERE alert_history_id = $1`, id, at.UTC()); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE alert_history SET seen_at = greatest(seen_at, $2), message = CASE WHEN $3 = '' THEN message ELSE $3 END
+			WHERE alert_history_id = $1`, id, at.UTC(), cut(sentence, 500)); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `UPDATE metric_anomalies SET looks_count = $2, window_end_at = greatest(window_start_at, $3),

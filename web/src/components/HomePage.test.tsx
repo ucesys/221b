@@ -78,10 +78,11 @@ const full = (): HomeAttention => ({
     ],
   }),
   anomalies: ready({
-    count: 1,
-    by: { high: 1 },
+    count: 2,
+    by: { high: 2 },
     items: [
       { cluster: 'local', clusterName: 'Here', id: 'h9', ref: 'A-12', type: 'anomaly', level: 'high', tone: 'err', text: 'Memory floor rising', object: { kind: 'Deployment', namespace: 'web', name: 'shop' }, at: '2026-12-18T12:00:00Z' },
+      { cluster: 'local', clusterName: 'Here', id: 'h8', ref: 'A-11', type: 'anomaly', level: 'high', tone: 'warn', text: 'Memory at its ceiling', at: '2026-12-18T10:00:00Z', past: true },
     ],
   }),
   warnings: ready(),
@@ -132,7 +133,7 @@ describe('the home page (MX-59)', () => {
     expect(within(alerts).getAllByTestId('home-item')).toHaveLength(2)
     expect(alerts.textContent).toContain('and 5 more')
     expect(within(alerts).getByTestId('home-section-all').getAttribute('href')).toBe('#/observability/alerts')
-    expect(within(section('anomalies')!).getByTestId('home-section-by').textContent).toBe('1 high')
+    expect(within(section('anomalies')!).getByTestId('home-section-by').textContent).toBe('2 high')
     expect(within(section('anomalies')!).getByTestId('home-section-all').getAttribute('href')).toBe('#/observability/anomalies?risk=any')
     expect(within(section('cases')!).getByTestId('home-section-by').textContent).toBe('1 yours')
     expect(within(section('cases')!).getByTestId('home-section-all').getAttribute('href')).toBe('#/aiops/inbox?kind=case')
@@ -153,7 +154,14 @@ describe('the home page (MX-59)', () => {
     expect(pod!.getAttribute('data-peek-cluster')).toBe('dev')
     expect(pod!.getAttribute('href')).toBe('#/c/dev/home?peek=pod%3Aweb%2Fshop-1')
     expect(within(section('anomalies')!).getByTestId('home-item-object').getAttribute('data-peek')).toBe('object:Deployment/web/shop')
-    expect(within(section('anomalies')!).getByTestId('home-item-open').getAttribute('data-peek')).toBe('anomaly:h9')
+    // Each anomaly says Active or Past, as the Anomalies page's State does (MX-70); another section's item says neither.
+    expect(
+      within(section('anomalies')!)
+        .getAllByTestId('home-item-phase')
+        .map((t) => t.textContent),
+    ).toEqual(['Active', 'Past'])
+    expect(within(section('cases')!).queryByTestId('home-item-phase')).toBeNull()
+    expect(within(section('anomalies')!).getAllByTestId('home-item-open')[0]!.getAttribute('data-peek')).toBe('anomaly:h9')
     expect(within(section('cases')!).getByTestId('home-item-open').getAttribute('data-peek')).toBe('case:7')
     expect(within(section('changes')!).getByTestId('home-item-open').getAttribute('data-peek')).toBe('case:7')
   })
