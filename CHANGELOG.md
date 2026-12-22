@@ -2,7 +2,7 @@
 
 What changed in each release of 221B, for people who use it and people who install it. Versions follow [semantic versioning](https://semver.org/): while the major version is 0, a minor version (0.7.0) may change behaviour and chart values, and a patch version (0.7.1) only fixes. [docs/upgrading.md](docs/upgrading.md) says how to upgrade and what each upgrade changes.
 
-## 0.15.0 (unreleased)
+## 0.15.0 (2026-12-22)
 
 ### Upgrading
 
@@ -194,7 +194,7 @@ What changed in each release of 221B, for people who use it and people who insta
 - In a database outage the log says once that the built-in signatures' backtests could not start, not once for each signature and cluster, once that the runs kept could not be counted for the validation rules, not at every tick, and once that the knowledge index could not be brought up to the wiki, not at each read of the wiki (DB-15).
 - A test of the nightly pass (a pass whose time ends goes on where it stopped) failed in most runs on some machines: four parts are asked at once, and which five questions reached its made-up store first decided which namespaces were answered. The store now answers the five namespaces whose turn it is.
 
-## 0.14.1 (unreleased)
+## 0.14.1 (not released: 0.15.0 was made from it and holds all of it)
 
 ### Upgrading
 

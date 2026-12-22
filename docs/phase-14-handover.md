@@ -191,7 +191,7 @@ Wave 1 of M1 was built by six agents side by side on December 4, 2026, and joine
 - `0.14.1` is left alone, because the owner's brief says so; its drafts (`docs/metrics.md`, `docs/metrics-review.md`) stay there, and question 2 stays open.
 - The owner's brief answered *Ask the owner* 1 and 3: push to `0.15.0` only, with no merge, pull request, release or CI run; Anomalies, Timeline and Signatures are shown, saying what they will hold.
 - Question 4 follows the design: a signature with no channel says so on its page, and nothing more.
-- `CHANGELOG.md` keeps 0.14.1's unreleased section below 0.15.0's, because 0.14.1 is still a release of its own.
+- `CHANGELOG.md` keeps 0.14.1's unreleased section below 0.15.0's, because 0.14.1 is still a release of its own. At the release of 0.15.0 (2026-12-22) its heading says it was not released: 0.15.0 was made from it and holds all of it.
 - The days of history are 1 to 3,650, as drawn and as the other day options (the history's agent had 730).
 - The two schema steps are numbered in the order they joined, `0069_alert_history.sql` then `0070_metric_sources.sql`, because both agents had taken 0069: the history's came first on the branch, so the source's became 0070.
 - The console pods' tests used the namespace `221b-github` and a throwaway kind cluster, never the preset on the owner's cluster, because the preset brings cluster-wide RBAC and a DaemonSet on every node.

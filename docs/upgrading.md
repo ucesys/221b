@@ -70,7 +70,7 @@ A start that **refuses** a release from before 0.13 ([0.14.0](#0140-2026-12-02))
 
 The objects that are not the chart's (connections, accounts, Sherlock's key, sessions, from 0.12.0 the AIOps cases, the backup key and the credentials of AI providers, knowledge sources and Helm repositories, and from 0.13.0 the session key) survive `helm uninstall` too; [README.md](../README.md#1-deploy) says how to remove them.
 
-## 0.15.0 (unreleased)
+## 0.15.0 (2026-12-22)
 
 - **New chart values for metrics** (Phase 14, Observability: [observability.md](observability.md)). Values kept with `--reuse-values` from 0.14 have no `metrics`, which the chart reads as the defaults: metrics on, no source.
   - `metrics.enabled` (default `true`). Set to `false`, the console asks no cluster for metrics, whatever Administration › Observability says, and the chart grants nothing for them.
