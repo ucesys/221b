@@ -76,6 +76,32 @@ expect() {
   fi
 }
 
+# review WANT VERB RESOURCE GROUP: as expect, for a kind the cluster may
+# not have. kubectl auth can-i finds a kind through discovery, and where
+# its CRD is not installed (the Prometheus Operator's, on kind) asks about a
+# kind of that whole name in the core group, which is always no: a
+# SubjectAccessReview names the group, so the answer is the ClusterRole's
+# whether or not the CRD is there.
+review() {
+  local want=$1 verb=$2 resource=$3 group=$4
+  local got
+  got=$(printf '%s\n' \
+    'apiVersion: authorization.k8s.io/v1' 'kind: SubjectAccessReview' 'spec:' \
+    "  user: $SA" \
+    "  groups: [system:serviceaccounts, \"system:serviceaccounts:$NS\", system:authenticated]" \
+    "  resourceAttributes: {verb: $verb, group: $group, resource: $resource}" |
+    kubectl create -f - -o jsonpath='{.status.allowed}' 2>/dev/null || true)
+  case $got in
+    true) got=yes ;;
+    false) got=no ;;
+  esac
+  if [ "$got" != "$want" ]; then
+    failed "review $verb $resource.$group --all-namespaces is '$got', want '$want'"
+  else
+    echo "ok: review $verb $resource.$group --all-namespaces = $got"
+  fi
+}
+
 # Watched across the cluster: the kinds the tabs show.
 read_kinds=(nodes namespaces pods services endpoints persistentvolumeclaims configmaps serviceaccounts
   resourcequotas limitranges events
@@ -105,12 +131,13 @@ for kind in nodes.metrics.k8s.io pods.metrics.k8s.io; do
 done
 expect yes get nodes --subresource=proxy
 # The Prometheus Operator's monitors (Phase 14): listed and watched while
-# metrics are on, never got one by one or written.
-for kind in servicemonitors.monitoring.coreos.com podmonitors.monitoring.coreos.com; do
-  expect "$monitors" list "$kind" --all-namespaces
-  expect "$monitors" watch "$kind" --all-namespaces
+# metrics are on, never got one by one or written. Asked by review: a
+# cluster without the Prometheus Operator has no such kinds to discover.
+for kind in servicemonitors podmonitors; do
+  review "$monitors" list "$kind" monitoring.coreos.com
+  review "$monitors" watch "$kind" monitoring.coreos.com
   for verb in get create update patch delete; do
-    expect no "$verb" "$kind" --all-namespaces
+    review no "$verb" "$kind" monitoring.coreos.com
   done
 done
 # The ConfigMaps of before 0.13 (DB-100), the temporary wiki store's too
