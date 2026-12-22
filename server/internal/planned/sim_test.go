@@ -247,11 +247,15 @@ func TestARolloutReplicasADrainAndAWatsonCommandAreChangesOnTheObjectAndItsNode(
 	s.call(t, http.MethodPatch, fmt.Sprintf("/apis/apps/v1/namespaces/%s/deployments/%s", d.GetNamespace(), d.GetName()), "application/merge-patch+json",
 		`{"spec":{"template":{"metadata":{"annotations":{"kubectl.kubernetes.io/restartedAt":"2026-12-05T10:00:00Z"}}}}}`)
 	// The cache hears of the Deployment, its ReplicaSets and their pods
-	// apart: the look waits for the new revision's pods.
+	// apart: the look waits for the new revision's pods, and for the
+	// Deployment's status to say the rollout is done, as a look reads it.
+	// The look is when the rollout ended: one that still saw it under way
+	// would leave it open for the next look to end, which this test does
+	// not make.
 	var pods []*corev1.Pod
-	until(t, "the new revision's pods in the cache", func() bool {
+	until(t, "the new revision's pods and the rollout done, in the cache", func() bool {
 		o, ok := s.cl.Object("deployments", d.GetNamespace(), d.GetName()).(*appsv1.Deployment)
-		if !ok || o.Annotations["deployment.kubernetes.io/revision"] == was {
+		if !ok || o.Annotations["deployment.kubernetes.io/revision"] == was || rolloutState(o, true, false).rollout {
 			return false
 		}
 		rev := o.Annotations["deployment.kubernetes.io/revision"]
