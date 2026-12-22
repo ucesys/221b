@@ -266,10 +266,15 @@ func TestAStandingApprovalThatFailsGivesItsSlotBack(t *testing.T) {
 }
 
 // Slow notification channels do not use up a standing approval's time:
-// each has its own (cards-cut-7).
+// each has its own (cards-cut-7). The channel answers in no less than 2
+// seconds, so it takes all of its second; the standing approval then needs
+// its own, to read and write its slot in the database: 100 ms was not
+// always enough in CI, where the tests' databases being made force a
+// checkpoint every few hundred milliseconds (December 22, 2026). With one
+// time for both, this fails.
 func TestSlowChannelsLeaveTheStandingApprovalItsTime(t *testing.T) {
 	defer func(d time.Duration) { announceWithin = d }(announceWithin)
-	announceWithin = 100 * time.Millisecond
+	announceWithin = time.Second
 	ctx := context.Background()
 	w := newWorld(t)
 	w.fire("pod:shop/web-7f9", true)
