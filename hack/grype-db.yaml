@@ -1,0 +1,29 @@
+# The scan's exceptions for the bundled database's image, and only for it:
+# CI and the release workflow pass this file to Grype (-c) when they scan
+# 221b-postgres; the console's image is scanned with none. Every other high
+# or critical finding fails the build, with a fix or without
+# (docs/releasing.md, SECURITY.md). Each rule names one finding in one
+# package, at one place in the image, and goes when its fix is in: the
+# owner allowed both on December 22, 2026, for 0.15.0.
+ignore:
+  # WAL-G's own release (v3.0.10, the latest; v3.0.11, a pre-release, has
+  # x/net v0.63.0) is built with golang.org/x/net v0.62.0; the fix is
+  # v0.64.0. IDNA conversion of a very long invalid hostname uses a lot of
+  # CPU: WAL-G converts only the hostnames of its own settings (the S3
+  # endpoint). Pinned to this version, so a WAL-G with another x/net is
+  # scanned without it.
+  - vulnerability: GO-2026-7051
+    package:
+      name: golang.org/x/net
+      version: v0.62.0
+      type: go-module
+      location: /usr/local/bin/wal-g
+  # glibc's catopen takes a LANG with "/" or ".." and loads a message
+  # catalog from that path, in every glibc; Wolfi has no fixed package yet.
+  # In this image the chart sets the environment, so only one who can
+  # change the pod spec could. make postgres-lock moves to the fix when
+  # Wolfi has it, and then this rule matches nothing and goes.
+  - vulnerability: CVE-2026-146837
+    package:
+      name: glibc-2.44
+      type: apk

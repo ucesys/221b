@@ -466,6 +466,12 @@ func counts(tables map[string]string, but ...string) map[string]string {
 	return out
 }
 
+// rowCount reads the count a table's entry of tables starts with.
+func rowCount(v string) int {
+	n, _ := strconv.Atoi(strings.SplitN(v, " ", 2)[0])
+	return n
+}
+
 // differ names the keys two maps differ at.
 func differ(a, b map[string]string) []string {
 	var out []string
@@ -834,11 +840,20 @@ func TestAStartThatGaveUpLeavesTheRecordsAsTheyWere(t *testing.T) {
 		t.Error(err)
 	}
 	// Every start sweeps the history of alerts, and keeps the sweep, as it
-	// keeps its audit events: those two logs of what it did grow.
-	if got := differ(counts(held, "audit_events", "alert_history_sweeps"), counts(tables(t, direct), "audit_events", "alert_history_sweeps")); len(got) > 0 {
+	// keeps its audit events: those two logs of what it did grow. So may
+	// the history itself, with the alerts a start saw: its recorder looks
+	// at once and then every 30 seconds, while it leads and its cluster
+	// has listed everything, so whether a start records an alert before
+	// it is stopped depends on how long it ran (on CI the start that
+	// followed did and the first did not). The history loses no row.
+	logs := []string{"audit_events", "alert_history_sweeps", "alert_history"}
+	after := tables(t, direct)
+	if got := differ(counts(held, logs...), counts(after, logs...)); len(got) > 0 {
 		t.Errorf("the tables' rows after the start that followed (before, after): %v", got)
 	}
-	after := tables(t, direct)
+	if n, m := rowCount(held["alert_history"]), rowCount(after["alert_history"]); m < n {
+		t.Errorf("the history of alerts lost rows over the starts: %d, then %d", n, m)
+	}
 	for _, table := range unchangedByAStart {
 		if held[table] != after[table] {
 			t.Errorf("%s changed over a start that gave up and the start that followed: %s, then %s\nbefore:\n%s\nafter:\n%s", table, held[table], after[table], heldRows[table], rowsOf(t, direct, table))

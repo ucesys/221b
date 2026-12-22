@@ -6,7 +6,7 @@
 # Tags here, for builds on a laptop; CI passes these pinned to digests, from
 # hack/base-images.env, so a release is built from images it can name.
 ARG NODE_IMAGE=node:24-alpine
-ARG GO_IMAGE=golang:1.26.9
+ARG GO_IMAGE=golang:1.26.12
 ARG RUN_IMAGE=gcr.io/distroless/static-debian13:nonroot
 
 # The browser app.

@@ -22,12 +22,12 @@
 # `docker build deploy/postgres` does not work: the base and WAL-G come
 # from the script.
 
-ARG GO_IMAGE=golang:1.26.9
+ARG GO_IMAGE=golang:1.26.12
 # Where hack/wolfi-postgres.sh base pushed the base, and the digest of the
 # index apko builds from apko.lock.json (hack/wolfi-postgres.sh pin writes
 # it here after a new lock; hack/check-base-images.sh checks its form).
 ARG WOLFI_BASE_REPO=127.0.0.1:5123/221b-postgres-base
-ARG WOLFI_BASE_DIGEST=sha256:7d55a1e1df6039501a6ae022dba099334b8f47e6b865d4f907e545e920186b96
+ARG WOLFI_BASE_DIGEST=sha256:77af52a5254ff02908f3c6ca3a2f761d462cb309da586b326ceac3327836914e
 
 # WAL-G: WAL-G's own release. Wolfi's wal-g-pg is built
 # without libsodium, and the chart encrypts every backup with it
