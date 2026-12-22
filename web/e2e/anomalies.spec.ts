@@ -836,7 +836,9 @@ test('a past anomaly rated high stays in Needs attention, after the active ones,
   await rows.nth(1).click()
   const drawer = page.getByTestId('anomaly-drawer')
   await expect(drawer.getByTestId('anomaly-drawer-phase')).toHaveText('Past')
-  await expect(drawer.getByTestId('anomaly-case')).toHaveCount(0)
+  // A person decides on it: Open a case and Diagnose are offered, as Dismiss is (MX-87).
+  await expect(drawer.getByTestId('anomaly-case')).toBeVisible()
+  await expect(drawer.getByTestId('anomaly-diagnose')).toBeVisible()
   await drawer.getByTestId('anomaly-dismiss').click()
   const dialog = page.getByRole('alertdialog', { name: 'Dismiss A-402?' })
   await expect(dialog).toBeVisible()
