@@ -6,6 +6,7 @@
 // answered since the simulator started: none, through the whole run so
 // far. The pages say why. In a run with metrics on it is skipped.
 import type { Page } from '@playwright/test'
+import { inKind } from './cluster'
 import { expect, test } from './test'
 
 const SIM = process.env.E2E_SIM_URL ?? 'http://127.0.0.1:7443'
@@ -23,6 +24,7 @@ async function asked(page: Page): Promise<number> {
 }
 
 test('with metrics.enabled off, a whole run sends the simulated store no request, and the pages say why (MX-04)', async ({ page }) => {
+  test.skip(inKind, "the simulated Prometheus is the simulator's")
   const res = await page.request.get(`${SIM}/sim/prometheus/requests`)
   test.skip(!res.ok(), 'the simulator has no Prometheus (make e2e-sim starts it with -prometheus)')
   const view = (await (await page.request.get('/api/v1/admin/metrics/sources')).json()) as { enabled: boolean }

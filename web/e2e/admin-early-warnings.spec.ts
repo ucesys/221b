@@ -14,6 +14,7 @@
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import { E2E_DEV, signInAs } from './accounts'
+import { inKind } from './cluster'
 import { expect, test } from './test'
 
 const SIM = process.env.E2E_SIM_URL ?? 'http://127.0.0.1:7443'
@@ -96,6 +97,7 @@ async function sink(page: Page, name: string): Promise<{ json?: { event: string;
 }
 
 test('a SuperAdmin ticks a channel for early warnings and sends it a test; Settings › Watson shows the tick (MX-36, MX-22)', async ({ page }) => {
+  test.skip(inKind, "the channel's sink, /sim/webhook, is the simulator's")
   const name = `ew-${Date.now().toString(36)}`
   const before = await notifications(page)
   test.skip(before.channels.length >= 10, 'ten channels are kept already')

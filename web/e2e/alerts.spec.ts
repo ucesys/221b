@@ -202,6 +202,9 @@ for (const width of [1280, 1440]) {
       await cluster.cordon(node, false)
       await f.cleanup()
     }
+    // The node is healthy again before the next width picks a worker, as
+    // the cordoned node's test waits for its warning to go.
+    await expect.poll(async () => healthyWorkers(await snapshot(request)).some((r) => r.name === node), { timeout: 45_000 }).toBe(true)
   })
 }
 
@@ -365,7 +368,9 @@ test('only active alerts by default; the acknowledged after the others, then the
   await expect(active).toBeChecked()
   const rows = (await snapshot(request, ['alerts'])).views.alerts?.rows as { key: string; severity: string; ack?: object }[]
   const recovered = rows.filter((r) => r.severity === 'recovered')
-  await expect(page.getByTestId('alert-row').first()).toBeVisible({ timeout: 30_000 })
+  // Read, so that no resolved row means none is shown, not none yet; a
+  // cluster with nothing wrong (kind) has no row at all.
+  await expect(page.getByTestId('observability-alerts')).not.toHaveAttribute('data-unread', '', { timeout: 30_000 })
   for (const r of recovered) await expect(row(page, r.key)).toHaveCount(0)
   await active.uncheck()
   await expect(page).toHaveURL(/show=all/)

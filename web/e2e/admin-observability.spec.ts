@@ -9,6 +9,7 @@
 import { readFile } from 'node:fs/promises'
 import type { Page } from '@playwright/test'
 import { E2E_DEV, signInAs } from './accounts'
+import { inKind } from './cluster'
 import { expect, test } from './test'
 
 const SIM = process.env.E2E_SIM_URL ?? 'http://127.0.0.1:7443'
@@ -39,6 +40,7 @@ async function local(page: Page): Promise<Row> {
 }
 
 test('a SuperAdmin finds, tests and confirms the source, sees its steps, retention and interval, and the monitors that honour labels (MX-36, MX-03)', async ({ page }) => {
+  test.skip(inKind, "the simulated Prometheus is the simulator's")
   const sim = (await (await page.request.get(`${SIM}/sim/prometheus/scenarios`)).json().catch(() => null)) as unknown
   test.skip(!Array.isArray(sim), 'the simulator has no Prometheus (make e2e-sim starts it with -prometheus)')
   const before = await local(page)

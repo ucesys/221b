@@ -6,7 +6,7 @@
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import { expect, test } from './test'
-import { nodeRows, snapshot } from './cluster'
+import { cluster, consoleNode, healthyWorkers, nodeRows, snapshot } from './cluster'
 import { E2E_PASSWORD, E2E_VIEWER, signInAs } from './accounts'
 
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']
@@ -69,21 +69,32 @@ test('the console opens on the home page, with what needs attention and a strip 
   await expect(page.getByTestId('home-strip')).toBeVisible()
 })
 
-test('an item’s object opens over the home page, which stays (MX-59)', async ({ page }) => {
-  await page.goto('/')
-  const alerts = section(page, 'alerts')
-  await expect(alerts).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
-  // The simulated cluster has a pod crash-looping and a node or two in trouble.
-  const object = alerts.locator('[data-testid=home-item-object][data-peek]').first()
-  await expect(object).toBeVisible({ timeout: 30_000 })
-  const peek = (await object.getAttribute('data-peek'))!
-  await object.click()
-  await expect(page).toHaveURL(new RegExp(`#/\\?peek=${encodeURIComponent(peek).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`))
-  await expect(page.locator('[data-peek-pane] [role=dialog]')).toBeVisible()
-  await expect(page.getByTestId('home')).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(page).toHaveURL(/#\/$/)
-  await expect(page.getByTestId('home-strip')).toBeVisible()
+test('an item’s object opens over the home page, which stays (MX-59)', async ({ page, request }) => {
+  // The simulated cluster has a pod crash-looping and a node or two in
+  // trouble; a kind cluster has nothing wrong, so a worker is cordoned: a
+  // node warning, which the history of alerts records within its 30 s and
+  // the home page reads every 15 s.
+  const skip = await consoleNode()
+  const node = healthyWorkers(await snapshot(request)).find((r) => r.name !== skip)?.name
+  if (node) await cluster.cordon(node, true)
+  try {
+    await page.goto('/')
+    const alerts = section(page, 'alerts')
+    await expect(alerts).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+    const object = alerts.locator('[data-testid=home-item-object][data-peek]').first()
+    await expect(object).toBeVisible({ timeout: 60_000 })
+    const peek = (await object.getAttribute('data-peek'))!
+    await object.click()
+    await expect(page).toHaveURL(new RegExp(`#/\\?peek=${encodeURIComponent(peek).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`))
+    await expect(page.locator('[data-peek-pane] [role=dialog]')).toBeVisible()
+    await expect(page.getByTestId('home')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page).toHaveURL(/#\/$/)
+    await expect(page.getByTestId('home-strip')).toBeVisible()
+  } finally {
+    if (node) await cluster.cordon(node, false)
+  }
+  if (node) await expect.poll(async () => healthyWorkers(await snapshot(request)).some((r) => r.name === node), { timeout: 45_000 }).toBe(true)
 })
 
 // MX-70: the home page's anomalies say Active or Past, as the Anomalies
@@ -178,7 +189,17 @@ test('someone who may not change clusters reads them on Administration › Clust
     await page.goto('/#/')
     await expect(section(page, 'alerts')).toBeVisible({ timeout: 30_000 })
     await expect(section(page, 'proposals')).toHaveCount(0)
-    await expect(section(page, 'spend')).toHaveCount(0)
+    // Today's spend: the agents' is a SuperAdmin's, never theirs; the jobs'
+    // shows to whoever may read AIOps › Jobs: a SuperViewer may (kind's
+    // viewer), the simulator's viewer, of no role, may not.
+    if ((await page.request.get('/api/v1/jobs')).ok()) {
+      await expect(section(page, 'spend')).toBeVisible()
+      const home = (await (await page.request.get('/api/v1/home?attention=1')).json()) as { attention?: { spend?: { aiUSD?: number; jobsUSD?: number } } }
+      expect(home.attention?.spend?.aiUSD).toBeUndefined()
+      expect(home.attention?.spend?.jobsUSD).toBeDefined()
+    } else {
+      await expect(section(page, 'spend')).toHaveCount(0)
+    }
     await expect(page.getByTestId('home-setup')).toHaveCount(0)
   } finally {
     await page.context().close()
