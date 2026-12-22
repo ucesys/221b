@@ -61,12 +61,16 @@ sim: ## Build bin/221b-sim, the simulated API server for development and tests
 
 test: test-go test-web test-hack ## Run the Go and browser unit tests, and the scripts' tests
 
+# 45 minutes a package: internal/api's 422 tests run one after another, 14
+# to 24 minutes with the race detector, and a slow CI machine took it past
+# 30 (December 22, 2026; the owner chose 45 while its tests are made to
+# run in parallel). A test that hangs still fails.
 test-go:
-	cd server && $(GO) test -race -timeout 30m ./...
+	cd server && $(GO) test -race -timeout 45m ./...
 
 test-go-store: ## Run the tests of the packages whose records have moved with those records in the database TEST_DATABASE names
 	cd server && TEST_STORE=database $(GO) test -race ./internal/ai/ ./internal/jobs/ ./internal/casework/ ./internal/cards/ ./internal/fixes/ ./internal/lessons/ ./internal/knowledge/ ./internal/issues/ ./internal/credentials/ ./internal/apps/... ./internal/clusters/... ./internal/watson/
-	cd server && TEST_STORE=database $(GO) test -race -timeout 30m ./internal/api/
+	cd server && TEST_STORE=database $(GO) test -race -timeout 45m ./internal/api/
 
 test-web: web/node_modules
 	cd web && $(NPM) test
@@ -183,7 +187,7 @@ dev-sim: build ## Run the console on http://127.0.0.1:8080 against a simulated c
 
 # E2E_PORT is where e2e-sim serves the console, for a machine where 8080 is taken.
 E2E_PORT ?= 8080
-# E2E_ARGS goes to Playwright, such as --shard=2/3 or one spec file.
+# E2E_ARGS goes to Playwright, such as one spec file, or a CI shard's specs (hack/e2e-shard.py).
 E2E_ARGS ?=
 
 # A second simulator on 7444 stands in for another cluster (P3-09); the
