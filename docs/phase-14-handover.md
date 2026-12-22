@@ -698,6 +698,7 @@ The owner's list of twelve, built on `68cf859c` in three parts: an anomaly's ID,
 **After M3, the eighth list (December 21, 2026):** MX-81 to MX-86, the owner's answers to the seventh list's report ("new bug - fix it", "time zone - missed or skipped job runs and lestrade - fix", "add wiggins change", "Input box on Dismiss dialog is too small", the Timeline's *Metric* renamed, "fix the readme diagram"). Built by the lead alone from 165748e0.
 
 - **Decided while building:** Lestrade's and the runs' times are said in UTC on the server and turned into the zone picked by the web (MX-83), not by teaching the web the console's zone: a zone's short name (*CST*) is ambiguous, UTC is not. So a channel's message says UTC where it said the console's zone. A Wiggins triage of a high anomaly says *Suggests dismissing* in Pilot too, which is what Live would do with it (MX-84). *Onset* and *Moved* are told apart by the line's link to its anomaly, which only an onset has (MX-85); the server's kind stays `metric`, so Sherlock's tools and the Show filter are unchanged.
+- **MX-87 (December 22, 2026):** an anomaly that ended offers Open a case and Diagnose, which MX-70 had left to an open one only. **M4 moved to the next release** (the owner, December 22, 2026): 0.15.0 is released with M1 to M3 and what was built after M3.
 - **Left as it is:** a high anomaly marked *Expected for this workload* lowers its risk, not its peak, so it stays in Needs attention until a person dismisses it too (asked of the owner).
 
 ### Points the owner may want to look at

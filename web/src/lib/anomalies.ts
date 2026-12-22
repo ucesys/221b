@@ -914,9 +914,14 @@ export function triageLine(t: Triage, a?: Rated): string {
   }
 }
 
-/** Whether a person may still act on an anomaly now: one that has not ended. Dismiss is mayDismiss's. */
-export function actable(a: Pick<Anomaly, 'type' | 'ended'>): boolean {
-  return a.type === 'anomaly' && !a.ended
+/**
+ * Whether a person may open a case for an anomaly or ask its diagnosis: open
+ * or ended, so a past one rated high, which waits in Needs attention for a
+ * person to decide (MX-70), is not offered Dismiss alone (MX-87). A trend's
+ * case and diagnosis are the watch's. Dismiss is mayDismiss's.
+ */
+export function actable(a: Pick<Anomaly, 'type'>): boolean {
+  return a.type === 'anomaly'
 }
 
 /** Whether a person may dismiss an anomaly: open or ended, so a past one rated high leaves Needs attention (MX-70); one Wiggins dismissed that still needs attention too, their dismissal taking the place of its. */

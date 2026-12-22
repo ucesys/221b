@@ -146,6 +146,7 @@ What changed in each release of 221B, for people who use it and people who insta
 
 ### Fixed
 
+- **An anomaly that ended can be taken to a case** (MX-87, the owner, December 22, 2026): its drawer offers Open a case and Diagnose, not Dismiss alone, so a past one rated high, which waits in Needs attention, can be taken to a case.
 - **An address newly typed is kept** (MX-81, the owner, December 21, 2026): Observability and Administration no longer take the person back to the page they were leaving when an address of before is put right while another is on its way, as AIOps since the seventh list's join.
 - **The reason of an anomaly's Dismiss is three rows high** (MX-82, the owner, December 21, 2026: "Input box on Dismiss dialog is too small"): it was cut to one line by a one-line input's box.
 - **The Why of a signature's move is three rows high** (MX-78, the owner, December 21, 2026: "the Why entry field is too small"): its text area was styled as a one-line input, 32 pixels high; All options' list editor too. A test fails on any text area styled so.

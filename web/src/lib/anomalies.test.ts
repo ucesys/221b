@@ -371,7 +371,9 @@ describe('anomalies', () => {
     expect(isActive(base) && isActive(flat) && !isActive(past) && !isActive(ended)).toBe(true)
     expect(phaseTag(past)).toEqual({ label: 'Past', tone: 'mut' })
     expect(mayDismiss(past)).toBe(true)
-    expect(actable(past)).toBe(false)
+    // Open a case and Diagnose are offered on it too (MX-87).
+    expect(actable(past)).toBe(true)
+    expect(actable(trend)).toBe(false)
     const byWiggins = { by: 'Wiggins', byWiggins: true, at: '2026-12-01T12:10:00Z', reason: 'A rollout.' }
     expect(mayDismiss({ ...past, dismissed: byWiggins, needsAttention: true })).toBe(true)
     expect(mayDismiss({ ...past, dismissed: byWiggins, needsAttention: false })).toBe(false)

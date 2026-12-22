@@ -620,6 +620,23 @@ describe('an anomaly’s triage and a person’s actions', () => {
     expect(within(d).getByTestId('anomaly-row-dismissed').textContent).toBe('Dismissed by Wiggins')
   })
 
+  // MX-87 (the owner, December 22, 2026): a past anomaly rated high waits in Needs attention for a
+  // person to decide (MX-70), so its drawer offers Open a case and Diagnose, not Dismiss alone.
+  it('offers Open a case and Diagnose on an anomaly that ended (MX-87)', async () => {
+    const past: Anomaly = { ...an, state: 'returned', ended: '2026-12-01T15:00:00Z', active: false, peakRisk: 'high', needsAttention: true, triage: undefined }
+    vi.mocked(lib.readAnomalies).mockResolvedValue({ ...answer, anomalies: [past] })
+    vi.mocked(lib.readAnomaly).mockResolvedValue(detailOf(past))
+    vi.mocked(lib.actOnAnomaly).mockResolvedValue(detailOf({ ...past, case: { id: 'C-62', number: 62 } }))
+    go('#/observability/anomalies/anomaly/an-1')
+    render(<Page />)
+    await waitFor(() => expect(screen.getByTestId('anomaly-drawer-body').getAttribute('data-id')).toBe('an-1'))
+    expect(screen.getByTestId('anomaly-diagnose')).toBeTruthy()
+    expect(screen.getByTestId('anomaly-dismiss')).toBeTruthy()
+    fireEvent.click(screen.getByTestId('anomaly-case'))
+    await waitFor(() => expect(screen.getByTestId('anomaly-open-case-link').textContent).toBe('Open case C-62'))
+    expect(lib.actOnAnomaly).toHaveBeenLastCalledWith('an-1', 'case', undefined)
+  })
+
   it('opens the anomaly’s drawer with its triage, and Open a case, Diagnose and Dismiss with a reason act on it', async () => {
     vi.mocked(lib.readAnomalies).mockResolvedValue({ ...answer, anomalies: [an] })
     vi.mocked(lib.readAnomaly).mockResolvedValue(detailOf(an))
@@ -973,7 +990,7 @@ describe('an anomaly’s triage and a person’s actions', () => {
     expect(lib.actOnAnomaly).toHaveBeenLastCalledWith('an-3', 'restore', undefined)
   })
 
-  it('offers no action to one who may not act, and on an anomaly that ended only Dismiss (MX-70)', async () => {
+  it('offers no action to one who may not act, and on an anomaly that ended Dismiss, Open a case and Diagnose (MX-70, MX-87)', async () => {
     vi.mocked(lib.readAnomalies).mockResolvedValue({ ...answer, anomalies: [an] })
     vi.mocked(lib.readAnomaly).mockResolvedValue(detailOf(an, { mayAct: false }))
     go('#/observability/anomalies/anomaly/an-1')
@@ -984,8 +1001,9 @@ describe('an anomaly’s triage and a person’s actions', () => {
     vi.mocked(lib.readAnomaly).mockResolvedValue(detailOf({ ...an, ended: '2026-12-01T14:05:00Z', state: 'returned', active: false }))
     render(<Page />)
     await waitFor(() => expect(screen.getByTestId('anomaly-drawer-body')).toBeTruthy())
-    expect(screen.queryByTestId('anomaly-case')).toBeNull()
-    expect(screen.queryByTestId('anomaly-diagnose')).toBeNull()
+    // A person decides on it: Open a case and Diagnose are offered (MX-87).
+    expect(screen.getByTestId('anomaly-case')).toBeTruthy()
+    expect(screen.getByTestId('anomaly-diagnose')).toBeTruthy()
     // Its header says Past; Dismiss is offered, so one rated high leaves Needs attention.
     expect(screen.getByTestId('anomaly-drawer-phase').textContent).toBe('Past')
     expect(screen.getByTestId('anomaly-dismiss')).toBeTruthy()
