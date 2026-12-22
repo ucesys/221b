@@ -34,6 +34,13 @@ async function signIn(browser: Browser, email = E2E_USER): Promise<Page> {
     await local.getByTestId('signin-submit').click()
   }
   await expect(p.getByTestId('cluster')).toBeVisible({ timeout: 20_000 })
+  // The Star 221B on GitHub banner (CU-21), a SuperAdmin's only, is not part of any page shown: the account says never, as the e2e sign-in does.
+  if (email !== E2E_USER) return p
+  const star = await p.request.post('/api/v1/star-prompt/never', { headers: { 'Sec-Fetch-Site': 'same-origin' }, data: {} })
+  expect(star.status(), await star.text()).toBe(200)
+  // The page read the banner when it loaded: once more, without it.
+  await p.reload()
+  await expect(p.getByTestId('cluster')).toBeVisible({ timeout: 20_000 })
   return p
 }
 
@@ -66,8 +73,10 @@ const connected = async (p: Page) => {
 }
 
 test('home', async () => {
+  // Home is the dashboard: a tile for each cluster and the sections (MX-59).
   await shot('home', '#/', async (p) => {
-    await expect(p.getByTestId('home-add')).toBeVisible({ timeout: 20_000 })
+    await expect(p.locator('[data-testid=home-tile][data-cluster=local]')).toBeVisible({ timeout: 20_000 })
+    await expect(p.getByTestId('home-section').first()).toBeVisible({ timeout: 20_000 })
   })
 })
 
@@ -208,8 +217,12 @@ test('automation', async () => {
   await page.keyboard.press('Escape')
 })
 
+// A cluster is added on Administration › Clusters (MX-59).
 test('add a cluster', async () => {
-  await page.goto('/#/')
+  // From a Kubernetes page, so the top bar shows that area and not the last shot's.
+  await page.goto('/#/pods')
+  await expect(page.getByTestId('cluster')).toBeVisible({ timeout: 20_000 })
+  await page.goto('/#/admin/clusters')
   await page.getByTestId('home-add').click()
   await page.getByTestId('rbac-toggle').click()
   await expect(page.getByTestId('rbac-yaml')).toBeVisible()
@@ -271,7 +284,7 @@ test('watson approval card', async () => {
     headers: SAME,
   })
   expect(res.status(), await res.text()).toBe(202)
-  await page.goto('/#/nodes')
+  await page.goto('/#/pods')
   await connected(page)
   const card = page.getByTestId('watson-card').last()
   await expect(card).toBeVisible({ timeout: 15_000 })
