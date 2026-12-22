@@ -175,7 +175,15 @@ for _ in $(seq 120); do curl -fs "http://127.0.0.1:$KUBECONFIG_PORT/readyz" >/de
 names() { curl -fsS -b "$COOKIES" "$1/api/v1/snapshot?views=nodes" | python3 -c 'import json, sys; print(" ".join(sorted(r["name"] for r in json.load(sys.stdin)["views"]["nodes"]["rows"])))'; }
 # The kubeconfig instance runs without sign-in; the in-cluster one needs a session.
 rm -f "$COOKIES"; touch "$COOKIES"
-laptop=$(names "http://127.0.0.1:$KUBECONFIG_PORT")
+# Ready says the nodes are listed; the rows the pages read are made from
+# that list right after, so the first answer can still have none (kind
+# 1.36, December 22, 2026). Asked again until it has some, for 30 seconds.
+laptop=
+for _ in $(seq 30); do
+  laptop=$(names "http://127.0.0.1:$KUBECONFIG_PORT")
+  [ -z "$laptop" ] || break
+  sleep 1
+done
 signin "$BASE_URL"
 incluster=$(names "$BASE_URL")
 docker rm -f 221b-kubeconfig > /dev/null
