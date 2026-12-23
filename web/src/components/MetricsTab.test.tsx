@@ -146,8 +146,10 @@ describe('MetricsTab', () => {
     ]
     show(<MetricsTab kind="pod" namespace="analytics" name="engine-executor-3" />)
     await waitFor(() => expect(screen.getByTestId('metrics-tab').dataset.state).toBe('ready'))
-    // The tab once, and the pod's application metrics beside it.
-    expect(asked).toEqual(['/api/v1/metrics/pods/analytics/engine-executor-3?window=6h', '/api/v1/metrics/pods/analytics/engine-executor-3/application?window=6h'])
+    // The tab once, and the pod's application metrics beside it: those are
+    // asked for once the charts are drawn, an effect after the tab is ready
+    // (CI, December 22, 2026).
+    await waitFor(() => expect(asked).toEqual(['/api/v1/metrics/pods/analytics/engine-executor-3?window=6h', '/api/v1/metrics/pods/analytics/engine-executor-3/application?window=6h']))
     expect(screen.getByTestId('metrics-source').textContent).toBe("One point every 90 s · lakehouse-prod's Prometheus, through the API server · scrapes every 30 s, keeps 3 days")
     // A chart with series: its newest value, its legend, what the limits cut.
     const cpu = screen.getByTestId('metric-chart-cpu')
