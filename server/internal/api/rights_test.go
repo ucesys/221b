@@ -378,9 +378,9 @@ func TestAChangedRightReachesAnOpenPageWhoeverAskedFirst(t *testing.T) {
 // who may not list them, so it cannot be acknowledged (check-21).
 func TestAnAlertOfHiddenPodsCannotBeAcknowledged(t *testing.T) {
 	for deny, want := range map[string]int{"": http.StatusOK, "pods/web": http.StatusConflict} {
-		srv, viewer, _, _, local, store := multiSetupWith(t, "viewer@corp.example", map[string]bool{deny: true})
+		srv, admin, _, _, local, store := multiSetupWith(t, "admin@corp.example", map[string]bool{deny: true})
 		putLinked(local, store)
-		if r, body := send(t, viewer, http.MethodPost, srv.URL+"/api/v1/alerts/ack", `{"key":"pvc:web/stuck","acknowledge":true}`); r.StatusCode != want {
+		if r, body := send(t, admin, http.MethodPost, srv.URL+"/api/v1/alerts/ack", `{"key":"pvc:web/stuck","acknowledge":true}`); r.StatusCode != want {
 			t.Errorf("without %q: %d %s", deny, r.StatusCode, body)
 		}
 	}

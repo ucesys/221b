@@ -84,7 +84,7 @@ export function WatsonButton({ command, from, why, label, title, testid, over }:
     <button
       className="rk-btn"
       onClick={() => send(command, { from, why, over })}
-      title={readOnly ? 'This cluster is connected read-only, so Watson changes nothing here.' : (title ?? `Hands “${command}” to Watson. Nothing runs until it is approved.`)}
+      title={readOnly ? 'Read-only here: Watson changes nothing.' : (title ?? `Hands “${command}” to Watson. Nothing runs until it is approved.`)}
       disabled={readOnly}
       data-testid={testid ?? 'watson-button'}
       data-command={command}
@@ -116,7 +116,7 @@ export function FixCommand({ command, from, why, onCopy }: { command: string; fr
             setSent(true)
           }}
           disabled={readOnly || sent}
-          title={readOnly ? 'This cluster is connected read-only, so Watson changes nothing here.' : 'Hands the command to Watson. Nothing changes until someone approves it there.'}
+          title={readOnly ? 'Read-only here: Watson changes nothing.' : 'Hands the command to Watson. Nothing changes until someone approves it there.'}
           style={{ height: 26 }}
           data-testid="fix-send-watson"
         >
@@ -130,7 +130,7 @@ export function FixCommand({ command, from, why, onCopy }: { command: string; fr
       </button>
       {runs && readOnly && (
         <span className="rk-fhint" style={{ flexBasis: '100%' }} data-testid="fix-read-only">
-          This cluster is connected read-only, so Watson changes nothing here.{how ? ` ${how}` : ''}
+          Read-only here: Watson changes nothing.{how ? ` ${how}` : ''}
         </span>
       )}
       {!available && off && watsonSupports(command) && (
@@ -779,7 +779,7 @@ export function WatsonPane({ cluster, clusterName, state, controls, switcher, on
             </div>
             {status?.readOnly && (
               <div className="rk-tl" data-k="warn" data-testid="watson-readonly">
-                {clusterName} is connected read-only: Watson runs reads here and refuses changes. {status.how}
+                {clusterName} is read-only here: Watson runs reads and refuses changes. {status.how}
               </div>
             )}
             {status?.twoPerson && (

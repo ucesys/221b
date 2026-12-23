@@ -22,6 +22,9 @@ describe('Administration › AI › Jobs', () => {
     const save = (await screen.findByTestId('jobs-settings-save')) as HTMLButtonElement
     expect(save.disabled).toBe(true)
     expect((screen.getByTestId('jobs-reader-group') as HTMLInputElement).value).toBe('ops')
+    // A role that only reads is no choice.
+    expect(screen.queryByTestId('jobs-editor-viewer')).toBeNull()
+    expect(screen.queryByTestId('jobs-editor-superViewer')).toBeNull()
     fireEvent.click(screen.getByTestId('jobs-editor-admin'))
     fireEvent.change(screen.getByTestId('jobs-reader-role'), { target: { value: 'superViewer' } })
     expect(screen.queryByTestId('jobs-reader-group')).toBeNull()

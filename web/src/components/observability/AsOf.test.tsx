@@ -18,7 +18,7 @@ function go(hash: string) {
 }
 
 function Alerts() {
-  return <AlertsTab route={useRoute()} now={NOW} onToast={() => undefined} clusters={clusters} alerts={[{ cluster: 'local', rows: [], loaded: true, error: '' }]} chosen="" onChoose={() => undefined} />
+  return <AlertsTab route={useRoute()} me={null} now={NOW} onToast={() => undefined} clusters={clusters} alerts={[{ cluster: 'local', rows: [], loaded: true, error: '' }]} chosen="" onChoose={() => undefined} />
 }
 function AnomaliesPage() {
   return <Anomalies route={useRoute()} me={null} now={NOW} onToast={() => undefined} clusters={clusters} />

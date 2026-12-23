@@ -89,8 +89,8 @@ type Who struct {
 	// and Options.AppAccess asks about the namespace.
 	ManageApps bool
 	// ViewOnly is a person whose roles change nothing (a Viewer or a
-	// SuperViewer): a change approved by them runs as them and fails, so
-	// they hold no standing approval (R2-04).
+	// SuperViewer): a change they ask for or would approve is refused,
+	// and they hold no standing approval (R2-04).
 	ViewOnly bool
 	Audit    audit.Who
 	From     string
@@ -514,6 +514,9 @@ func (s *Service) submitOne(ctx context.Context, cl Cluster, who Who, line, from
 // TB-37): a Watson command runs as its approver, which bounds it; a
 // session does not.
 func (s *Service) refusalFor(cl Cluster, requester Who, approver *Who, session, needsTwo bool) *Refusal {
+	if requester.ViewOnly || approver != nil && approver.ViewOnly {
+		return refuse("read-only role", "Refused: only an Admin or a SuperAdmin changes anything. For every other role Watson runs the commands that read.")
+	}
 	if r := connRefusal(cl); r != nil {
 		return r
 	}
@@ -976,6 +979,9 @@ func (s *Service) trimLocked(session, cluster string) {
 	}
 }
 
+// Ended says whether the command has ended, run or not.
+func (it Item) Ended() bool { return finished(it.Status) }
+
 func finished(status string) bool {
 	switch status {
 	case StatusDone, StatusFailed, StatusStopped, StatusLapsed, StatusDiscarded, StatusRefused:
@@ -1089,7 +1095,7 @@ func (s *Service) Visible(it *Item, who Who, cl Cluster) bool {
 	if it.Approver != nil && it.Approver.Session == who.Session {
 		return true
 	}
-	return it.Change && it.Status == StatusPending && who.User != "" && s.needsTwo(cl, it) && (it.Session == nil || who.Admin) && roleRefusal(it.Action, who) == nil
+	return it.Change && it.Status == StatusPending && who.User != "" && !who.ViewOnly && s.needsTwo(cl, it) && (it.Session == nil || who.Admin) && roleRefusal(it.Action, who) == nil
 }
 
 // Approve approves a change (or runs a read): it checks the card still

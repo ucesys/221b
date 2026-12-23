@@ -68,7 +68,7 @@ func TestJobsInTheDatabase(t *testing.T) {
 		},
 		Handled:  map[string]time.Time{"audit": day1.Add(26 * time.Hour), "backup": day1.Add(3 * time.Hour)},
 		Spend:    map[string]daySpend{"audit": {Day: "2026-11-03", USD: 4.25, Stopped: "the day's budget of $6 is spent"}, "report": {Day: "2026-11-03", USD: 0.125}},
-		Settings: Settings{Editors: []string{"admin", "superViewer"}, ReaderRole: ReaderSuperViewer, ReaderGroup: "ops", SetBy: "alice@example.com", SetAt: day1},
+		Settings: Settings{Editors: []string{"admin"}, ReaderRole: ReaderSuperViewer, ReaderGroup: "ops", SetBy: "alice@example.com", SetAt: day1},
 		Next:     1,
 	}
 	saved(t, doc, other, JobsKey, rec)

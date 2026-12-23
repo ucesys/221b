@@ -221,7 +221,7 @@ func TestOnlyAdminsGetTheNodeCIDRs(t *testing.T) {
 }
 
 func TestSessionRequestsAreCheckedBeforeTheCard(t *testing.T) {
-	srv, c, _, _ := toolboxSetup(t, "viewer@corp.example", clusters.EnvStaging)
+	srv, c, _, _ := toolboxSetup(t, "admin@corp.example", clusters.EnvStaging)
 	for body, want := range map[string]int{
 		`{"tool":"shell","namespace":"web","pod":"cache-0","extra":1}`:      400,
 		`{"tool":"forward","namespace":"web","pod":"cache-0","port":99999}`: 400,
@@ -389,7 +389,7 @@ func TestASecondPersonsApprovalStillGoesToWatson(t *testing.T) {
 	if r, _ := send(t, viewer, http.MethodGet, srv.URL+"/api/v1/watson/commands/"+it.ID, ""); r.StatusCode != http.StatusNotFound {
 		t.Fatalf("a viewer sees the session card: %d", r.StatusCode)
 	}
-	if r, b := send(t, viewer, http.MethodPost, srv.URL+"/api/v1/watson/commands/"+it.ID+"/approve", ""); r.StatusCode != http.StatusNotFound {
+	if r, b := send(t, viewer, http.MethodPost, srv.URL+"/api/v1/watson/commands/"+it.ID+"/approve", ""); r.StatusCode != http.StatusForbidden {
 		t.Fatalf("a viewer approved a production session: %d %s", r.StatusCode, b)
 	}
 	if list := mgr.List("local", sessions.Who{Admin: true}); len(list) != 0 {

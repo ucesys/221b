@@ -199,11 +199,12 @@ func (p *PG) Anomalies(ctx context.Context, q AnomalyQuery) ([]Anomaly, error) {
 			clusters = []string{}
 		}
 		at := q.At.UTC()
-		// An anomaly rated high stays until a person dismisses it, however
-		// long ago it ended (MX-70): keep says which.
-		list, err := p.anomalies(ctx, dq, `(cardinality($1::text[]) = 0 OR h.cluster_id = ANY($1)) AND h.began_at <= $2 AND h.began_at > $3
-			AND (h.ended_at IS NULL OR h.ended_at > $4 OR (h.alert_kind = 'anomaly' AND a.risk_peak_level = 'high'
-				AND (a.dismissed_at IS NULL OR a.dismissed_at > $2 OR a.dismissed_by_kind = 'wiggins')))`, clusters, at, at.Add(-maxAge), at.Add(-Within))
+		// One that is active stays however long ago it began, and one rated
+		// high until a person dismisses it, however long ago it ended
+		// (MX-70): keep says which.
+		list, err := p.anomalies(ctx, dq, `(cardinality($1::text[]) = 0 OR h.cluster_id = ANY($1)) AND h.began_at <= $2
+			AND (h.ended_at IS NULL OR h.ended_at > $3 OR (h.alert_kind = 'anomaly' AND a.risk_peak_level = 'high'
+				AND (a.dismissed_at IS NULL OR a.dismissed_at > $2 OR a.dismissed_by_kind = 'wiggins')))`, clusters, at, at.Add(-Within))
 		if err != nil {
 			return err
 		}
@@ -214,11 +215,7 @@ func (p *PG) Anomalies(ctx context.Context, q AnomalyQuery) ([]Anomaly, error) {
 		}
 		return nil
 	})
-	slices.SortFunc(out, newestAnomalyFirst)
-	if len(out) > maxWarnings {
-		out = out[:maxWarnings]
-	}
-	return out, err
+	return mostAnomalies(out, q.At), err
 }
 
 func (p *PG) Anomaly(ctx context.Context, id string) (Anomaly, bool, error) {

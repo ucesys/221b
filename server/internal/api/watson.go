@@ -70,7 +70,7 @@ func (s *Server) watsonCluster(w http.ResponseWriter, r *http.Request) (watson.C
 // changeRules is what decides whether a change may run on a cluster
 // through run, its connection as the change uses it (owner-35): its
 // name and environment, whether the connection takes changes (its mode,
-// and an anonymous Viewer with sign-in off makes none), and the role check
+// and a role that only reads makes none), and the role check
 // under rbac.enforce strict (RB-36). Watson's changes and the console's own
 // cards (cardConn) follow the same rules.
 func (s *Server) changeRules(r *http.Request, id string, run conn) watson.Cluster {
@@ -80,6 +80,9 @@ func (s *Server) changeRules(r *http.Request, id string, run conn) watson.Cluste
 	if sess, ok := auth.SessionFrom(r.Context()); ok && sess.Method == "none" && !slices.Contains(sess.Roles, roles.Admin) {
 		c.ReadOnly = true
 		c.ReadOnlyHow = "Sign-in is off, and everyone is a Viewer. Turn sign-in on (auth.mode), or set auth.anonymousRole to admin."
+	} else if s.onlyReads(r) {
+		// The pages hide or disable what they could not do.
+		c.ReadOnly, c.ReadOnlyHow = true, readOnlyRefusal
 	}
 	return c
 }
@@ -128,13 +131,15 @@ func (s *Server) connRules(id string, run conn) watson.Cluster {
 
 // writeRefusal says why what a page asks for (a Secret's edit, a namespace)
 // is refused on a cluster through run, "" when they are not, in Watson's words; readOnly says the
-// connection is read-only (or an anonymous Viewer makes no change), where
+// connection is read-only (or the person's role is), where
 // the page hides the controls that write rather than disable them (RB-36).
 func (s *Server) writeRefusal(r *http.Request, id string, run conn) (why string, readOnly bool) {
 	c := s.changeRules(r, id, run)
 	switch {
 	case c.Locked != "":
 		return c.Locked, c.ReadOnly
+	case c.ReadOnly && c.ReadOnlyHow == readOnlyRefusal:
+		return readOnlyRefusal, true
 	case c.ReadOnly:
 		how := c.ReadOnlyHow
 		if how == "" {
@@ -153,10 +158,10 @@ func (s *Server) watsonWho(r *http.Request) watson.Who {
 
 func (s *Server) whoOf(sess auth.Session, person kube.Person, from string) watson.Who {
 	w := watson.Who{Session: sess.StateID(), Person: person, Name: firstOf(sess.User.Name, sess.User.Email, sess.User.Username, "Anonymous"), Admin: sess.Admin || s.opts.Auth == nil,
-		ManageApps: s.opts.Auth == nil || sess.Admin || slices.Contains(sess.Roles, roles.Admin) || slices.Contains(sess.Roles, roles.SuperAdmin),
+		ManageApps: s.opts.Auth == nil || mayChange(sess),
 		Audit:      audit.Who{Subject: sess.User.Subject, Email: sess.User.Email, Name: sess.User.Name}, From: from}
-	// A Viewer or SuperViewer changes nothing: their roles bind them read
-	// only, so they hold no standing approval (R2-04).
+	// A Viewer or SuperViewer changes nothing: Watson refuses a change they
+	// ask for or approve, and they hold no standing approval (R2-04).
 	w.ViewOnly = !w.ManageApps
 	if !w.Person.Nobody() {
 		w.User = sess.User.Username
@@ -748,7 +753,8 @@ func (s *Server) putWatsonCommand(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusBadRequest, "the command is not valid: "+err.Error())
 		return
 	}
-	items, err := s.opts.Watson.Edit(r.Context(), c, who, r.PathValue("id"), in.Command)
+	id := r.PathValue("id")
+	items, err := s.editMonitoring(id, func() ([]*watson.Item, error) { return s.opts.Watson.Edit(r.Context(), c, who, id, in.Command) })
 	if err != nil {
 		s.watsonAnswer(w, r, c, who, nil, err)
 		return

@@ -5,7 +5,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AlertsAnswer, ClusterAlerts } from '../../api/alertsAcross'
-import type { AlertEntry, AlertRow } from '../../api/types'
+import type { AlertEntry, AlertRow, Me } from '../../api/types'
 import { setRouteForTests, useRoute } from '../../lib/router'
 import { download } from '../../lib/xlsx'
 import { fmtTs } from '../../lib/format'
@@ -51,10 +51,12 @@ function go(hash: string) {
   window.dispatchEvent(new HashChangeEvent('hashchange'))
 }
 
+let me: Me = { mode: 'local', user: { subject: 'a', username: 'ada' }, admin: false, roles: ['admin'], method: 'local', sessionIdleSeconds: 0 }
+
 function Page() {
   const route = useRoute()
   const chosen = route.params.get('cluster') ?? ''
-  return <AlertsTab route={route} now={NOW} onToast={() => undefined} clusters={clusters} alerts={alerts} chosen={chosen} onChoose={(c) => go(c ? `#/observability/alerts?cluster=${c}` : '#/observability/alerts')} />
+  return <AlertsTab route={route} me={me} now={NOW} onToast={() => undefined} clusters={clusters} alerts={alerts} chosen={chosen} onChoose={(c) => go(c ? `#/observability/alerts?cluster=${c}` : '#/observability/alerts')} />
 }
 
 const rows = () => screen.queryAllByTestId('alert-row')
@@ -183,6 +185,22 @@ describe('Observability › Alerts (MX-34)', () => {
       fireEvent.click(within(drawer).getByTestId('alert-ack'))
     })
     expect(acknowledge).toHaveBeenCalledWith('dev', 'pvc:web/data-0', true)
+  })
+
+  it('offers no Acknowledge to a role that only reads', () => {
+    const was = me
+    go('#/observability/alerts?open=dev%2Fpvc%3Aweb%2Fdata-0')
+    for (const roles of [['viewer'], ['superViewer'], []] as Me['roles'][]) {
+      me = { ...was, roles }
+      render(<Page />)
+      expect(screen.getByTestId('alert-drawer')).toBeTruthy()
+      expect(screen.queryByTestId('alert-ack')).toBeNull()
+      cleanup()
+    }
+    me = { ...was, roles: ['superViewer', 'admin'] }
+    render(<Page />)
+    expect(screen.getByTestId('alert-ack')).toBeTruthy()
+    me = was
   })
 
   it('troubleshoots in the cluster the dock is on, and offers to move there for another', () => {

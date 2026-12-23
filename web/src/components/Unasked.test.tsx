@@ -38,7 +38,7 @@ const show = (tab: keyof typeof tabs, hash = `#/${tab}`) => {
 const UNASKED = 'Kubernetes could not be asked what you may see: it is away.'
 const showAlerts = (rows: AlertRow[]) => {
   const alerts: ClusterAlerts[] = [{ cluster: 'local', rows, loaded: false, unasked: true, error: UNASKED }]
-  return render(<AlertsTab route={parseHash('#/observability/alerts')} now={Date.parse('2026-12-01T00:00:00Z')} onToast={vi.fn()} clusters={[{ id: 'local', name: 'test' }]} alerts={alerts} chosen="" onChoose={vi.fn()} />)
+  return render(<AlertsTab route={parseHash('#/observability/alerts')} me={null} now={Date.parse('2026-12-01T00:00:00Z')} onToast={vi.fn()} clusters={[{ id: 'local', name: 'test' }]} alerts={alerts} chosen="" onChoose={vi.fn()} />)
 }
 vi.stubGlobal(
   'ResizeObserver',

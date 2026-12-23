@@ -73,7 +73,7 @@ func TestACardWaitsUntilTheClusterIsComplete(t *testing.T) {
 // listed its alert yet (kube#14): while it is not complete, acknowledging
 // one alert leaves the others' acknowledgements as they are.
 func TestAcknowledgementsOutliveAClusterNotListedYet(t *testing.T) {
-	srv, viewer, _, _, local, store := multiSetupWith(t, "viewer@corp.example", nil)
+	srv, admin, _, _, local, store := multiSetupWith(t, "admin@corp.example", nil)
 	fail := func(ns, name string, failing bool) {
 		local.Update("pods", ns, name, func(o runtime.Object) {
 			p := o.(*corev1.Pod)
@@ -89,21 +89,21 @@ func TestAcknowledgementsOutliveAClusterNotListedYet(t *testing.T) {
 	fail("web", "shop", true)
 	fail("kube-system", "dns", true)
 	for _, key := range []string{"pod:web/shop", "pod:kube-system/dns"} {
-		if r, b := send(t, viewer, http.MethodPost, srv.URL+"/api/v1/alerts/ack", `{"key":"`+key+`","acknowledge":true}`); r.StatusCode != http.StatusOK {
+		if r, b := send(t, admin, http.MethodPost, srv.URL+"/api/v1/alerts/ack", `{"key":"`+key+`","acknowledge":true}`); r.StatusCode != http.StatusOK {
 			t.Fatalf("ack %s: %d %s", key, r.StatusCode, b)
 		}
 	}
 	// A start: the events are not listed yet, so dns's alert is not built.
 	local.SetInfo(func(i *kube.Info) { i.Complete = false })
 	fail("kube-system", "dns", false)
-	if r, b := send(t, viewer, http.MethodPost, srv.URL+"/api/v1/alerts/ack", `{"key":"pod:web/shop","acknowledge":false}`); r.StatusCode != http.StatusOK {
+	if r, b := send(t, admin, http.MethodPost, srv.URL+"/api/v1/alerts/ack", `{"key":"pod:web/shop","acknowledge":false}`); r.StatusCode != http.StatusOK {
 		t.Fatalf("unack: %d %s", r.StatusCode, b)
 	}
 	// Listed: dns's alert is there again, still acknowledged.
 	local.SetInfo(func(i *kube.Info) { i.Complete = true })
 	fail("kube-system", "dns", true)
-	_, b := send(t, viewer, http.MethodGet, srv.URL+"/api/v1/snapshot?views=alerts", "")
-	if !strings.Contains(b, `"key":"pod:kube-system/dns"`) || !strings.Contains(b, `"ack":{"by":"viewer@corp.example"`) {
+	_, b := send(t, admin, http.MethodGet, srv.URL+"/api/v1/snapshot?views=alerts", "")
+	if !strings.Contains(b, `"key":"pod:kube-system/dns"`) || !strings.Contains(b, `"ack":{"by":"admin@corp.example"`) {
 		t.Fatalf("the acknowledgement of dns went: %s", b)
 	}
 }

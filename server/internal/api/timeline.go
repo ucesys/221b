@@ -457,6 +457,7 @@ func (s *Server) postTimelineCase(w http.ResponseWriter, r *http.Request) {
 			ev.Who = audit.Who{Subject: sess.User.Subject, Email: sess.User.Email, Name: sess.User.Name}
 		}
 		s.opts.Audit.Record(ev)
+		recorded(r)
 	}
 	// The cases' rights, as their own routes hold them (a message is a
 	// change to a case): only those who work the cases add to one.

@@ -237,7 +237,7 @@ func TestSignaturesAnAdminIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := e.Signature.ID
-	admin := signIn(t, srv, "viewer@corp.example")
+	admin := signIn(t, srv, "admin@corp.example")
 	base := srv.URL + "/api/v1/observability/signatures"
 	for _, req := range []struct{ method, path, body string }{
 		{http.MethodPut, "/new", formBody(strings.Replace(apiSignatureForm, "engine.fabric-drop", "engine.other", 1))},

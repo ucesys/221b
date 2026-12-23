@@ -731,6 +731,27 @@ func TestSettings(t *testing.T) {
 	if !set.MayEdit(false, []string{"viewer", "admin"}) || set.MayEdit(false, []string{"viewer"}) || !set.MayEdit(true, nil) {
 		t.Fatal("who may edit")
 	}
+	// A role that only reads, kept from before 0.15.1, edits nothing, and
+	// the next save leaves it out.
+	// (In the database such a list is refused where it is saved, and one
+	// there already is TestEditorsSavedBefore0151's.)
+	if os.Getenv("TEST_STORE") != "database" {
+		if err := w.s.updateJobs(ctx, func(rec *jobsRecord) error { rec.Settings.Editors = []string{"superViewer", "viewer"}; return nil }); err != nil {
+			t.Fatal(err)
+		}
+	} else if _, err := w.s.SaveSettings(ctx, Settings{}, Person{Email: "root"}); err != nil {
+		t.Fatal(err)
+	}
+	old, err := w.s.Settings(ctx)
+	if err != nil || len(old.Editors) != 0 {
+		t.Fatalf("editors of before: %+v %v", old, err)
+	}
+	if (Settings{Editors: []string{"viewer", "superViewer"}}).MayEdit(false, []string{"viewer", "superViewer"}) {
+		t.Fatal("a role that only reads may edit")
+	}
+	if in, err := (Settings{Editors: []string{"viewer", "admin"}}).checked(); err != nil || len(in.Editors) != 1 || in.Editors[0] != "admin" {
+		t.Fatalf("a backup of before: %+v %v", in, err)
+	}
 	if !strings.Contains(w.audit.String(), "who may edit jobs: SuperAdmin → SuperAdmin, admin; agents on their own read as viewer → viewer (group ops)") {
 		t.Fatalf("audit: %s", w.audit.String())
 	}
@@ -776,11 +797,16 @@ func TestAPI(t *testing.T) {
 		t.Fatalf("a SuperViewer changes the settings: %d", code)
 	}
 	caller = Caller{Person: Person{Email: "root@example.com"}, Admin: true, Roles: []string{"superAdmin"}, Read: true}
-	if code, out := do("PUT", "/api/v1/jobs/settings", `{"editors": ["superViewer"]}`); code != http.StatusOK {
+	for _, role := range []string{"viewer", "superViewer"} {
+		if code, out := do("PUT", "/api/v1/jobs/settings", `{"editors": ["`+role+`"]}`); code != http.StatusBadRequest || !strings.Contains(out["error"].(string), "only reads") {
+			t.Fatalf("a %s made an editor: %d %v", role, code, out)
+		}
+	}
+	if code, out := do("PUT", "/api/v1/jobs/settings", `{"editors": ["admin"]}`); code != http.StatusOK {
 		t.Fatalf("settings: %d %v", code, out)
 	}
-	caller = Caller{Person: Person{Email: "sv@example.com"}, Roles: []string{"superViewer"}, Read: true}
-	if code, out := do("PUT", "/api/v1/jobs/test", `{"on": true, "budget": {"runUSD": 1}}`); code != http.StatusOK || out["on"] != true || out["setBy"] != "sv@example.com" {
+	caller = Caller{Person: Person{Email: "al@example.com"}, Roles: []string{"admin"}, Read: true}
+	if code, out := do("PUT", "/api/v1/jobs/test", `{"on": true, "budget": {"runUSD": 1}}`); code != http.StatusOK || out["on"] != true || out["setBy"] != "al@example.com" {
 		t.Fatalf("an editor changes a job: %d %v", code, out)
 	}
 	if code, out := do("PUT", "/api/v1/jobs/test", `{"when": {"schedule": {"kind": "cron", "cron": "61 * * * *"}}}`); code != http.StatusBadRequest {
@@ -810,14 +836,15 @@ func TestAPI(t *testing.T) {
 			t.Fatalf("%s: %d", p, code)
 		}
 	}
-	caller = Caller{Person: Person{Email: "approver@example.com"}, Roles: []string{"admin"}, Approve: true}
+	// One who may approve, and edits no job.
+	caller = Caller{Person: Person{Email: "approver@example.com"}, Roles: []string{"viewer"}, Approve: true}
 	if code, out := do("GET", "/api/v1/runs/run-1", ""); code != http.StatusOK || out["mayCancel"] != false || out["routed"] == nil {
 		t.Fatalf("an approver reads a run: %d %v", code, out)
 	}
 	if code, _ := do("POST", "/api/v1/runs/run-1/cancel", ""); code != http.StatusForbidden {
 		t.Fatalf("an approver cancels a run: %d", code)
 	}
-	caller = Caller{Person: Person{Email: "sv@example.com"}, Roles: []string{"superViewer"}, Read: true}
+	caller = Caller{Person: Person{Email: "al@example.com"}, Roles: []string{"admin"}, Read: true}
 	if code, _ := do("POST", "/api/v1/runs/run-1/cancel", ""); code != http.StatusBadRequest {
 		t.Fatalf("an editor cancels a run done: %d", code)
 	}

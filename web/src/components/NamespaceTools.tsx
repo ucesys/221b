@@ -70,7 +70,7 @@ export function NamespaceTools({ namespace, canCreate, createOff, createHidden, 
     const i = all.indexOf(document.activeElement as HTMLElement)
     all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length]?.focus()
   }
-  const deleteOff = !watson.available ? (watson.readOnly ? 'this cluster is connected read-only' : 'Watson is off here') : undefined
+  const deleteOff = !watson.available ? (watson.readOnly ? 'it is read-only here' : 'Watson is off here') : undefined
   const items: { key: NamespaceAction; label: string; hint?: string; off?: string; danger?: boolean; sepBefore?: boolean }[] = [
     ...(createHidden ? [] : [{ key: 'new' as const, label: 'New namespace…', off: canCreate ? createOff : 'for Admins and SuperAdmins' }]),
     { key: 'delete', label: 'Delete namespace…', hint: 'everything in it goes', danger: true, sepBefore: !createHidden, off: deleteOff },

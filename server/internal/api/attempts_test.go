@@ -34,7 +34,7 @@ func TestAnAttemptThatEndsEarlyIsRecorded(t *testing.T) {
 		{viewer, "viewer@", http.MethodPost, "/hosts/pair", sent, 403, audit.ActionHostPair, "hosts/pair", audit.OutcomeDenied},
 		{viewer, "viewer@", http.MethodPost, "/hosts/backup-1/scan", sent, 403, audit.ActionHostScan, "hosts/backup-1/scan", audit.OutcomeDenied},
 		{viewer, "viewer@", http.MethodDelete, "/hosts/backup-1", "", 403, audit.ActionHostRemove, "hosts/backup-1", audit.OutcomeDenied},
-		{viewer, "viewer@", http.MethodPut, "/secrets/web/db", sent, 403, ActionSecretUpdate, "web/db", audit.OutcomeDenied},
+		{viewer, "viewer@", http.MethodPut, "/secrets/web/db", sent, 403, ActionSecretUpdate, "secrets/web/db", audit.OutcomeDenied},
 		{viewer, "viewer@", http.MethodPost, "/watson/sessions", `{"tool":"node-shell","node":"` + sentOne + `"}`, 403, sessions.ActionRequest, "watson/sessions", audit.OutcomeDenied},
 		// Through a connection's own address, which is not the target.
 		{viewer, "viewer@", http.MethodPost, "/clusters/local/hosts/backup-1/check", `{}`, 403, audit.ActionHostPair, "hosts/backup-1/check", audit.OutcomeDenied},

@@ -280,6 +280,8 @@ func (s *Server) getToolbox(w http.ResponseWriter, r *http.Request) {
 			v.Off[t] = whyChart
 		case c.Locked != "":
 			v.Off[t] = "off: " + c.Locked
+		case c.ReadOnly && c.ReadOnlyHow == readOnlyRefusal:
+			v.Off[t] = whyRole
 		case c.ReadOnly:
 			v.Off[t] = whyReadOnly
 		}

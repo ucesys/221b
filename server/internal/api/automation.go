@@ -475,6 +475,8 @@ func (s *Server) automationFleetList(ctx context.Context, w http.ResponseWriter,
 	switch {
 	case c.Locked != "":
 		out.ReadOnly = "Changes are refused here: " + c.Locked
+	case c.ReadOnly && c.ReadOnlyHow == readOnlyRefusal:
+		out.ReadOnly = readOnlyRefusal
 	case c.ReadOnly:
 		out.ReadOnly = "This connection is read-only, so it runs nothing on its nodes."
 	}

@@ -66,13 +66,14 @@ func (s *Server) cardsRoutes() {
 }
 
 // mayApproveCards says whether a person holds the approval permission:
-// a SuperAdmin, or a role the chart lists (cases.approverRoles).
+// a SuperAdmin, or a role the chart lists (cases.approverRoles) that may
+// change anything.
 func (s *Server) mayApproveCards(r *http.Request) bool {
 	if s.opts.Auth == nil || s.isSuperAdmin(r) {
 		return true
 	}
 	sess, ok := auth.SessionFrom(r.Context())
-	if !ok {
+	if !ok || !mayChange(sess) {
 		return false
 	}
 	return slices.ContainsFunc(sess.Roles, func(id roles.ID) bool { return slices.Contains(s.opts.CardRoles, id) })

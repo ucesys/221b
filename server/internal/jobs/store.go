@@ -66,7 +66,7 @@ const (
 // Settings are the jobs' own settings (JB-04, JB-07).
 type Settings struct {
 	// Editors are the roles that may edit jobs besides a SuperAdmin, who
-	// always may: admin, superViewer or viewer.
+	// always may: admin, or none.
 	Editors []string `json:"editors,omitempty"`
 	// ReaderRole is the role agents on their own read the clusters with:
 	// viewer (the default) or superViewer. ReaderGroup, for viewer, is a
@@ -161,6 +161,8 @@ func update[T any](ctx context.Context, b kv.Backend, key string, f func(*T) err
 func (s *Service) loadJobs(ctx context.Context) (jobsRecord, error) {
 	var rec jobsRecord
 	_, err := loadJSON(ctx, s.o.Backend, JobsKey, &rec)
+	// A role that only reads, saved before 0.15.1, edits nothing.
+	rec.Settings.Editors = slices.DeleteFunc(rec.Settings.Editors, func(e string) bool { return e != "admin" })
 	return rec, err
 }
 

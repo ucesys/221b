@@ -30,6 +30,7 @@ import (
 	"github.com/ucesys/221b/server/internal/fake"
 	"github.com/ucesys/221b/server/internal/kube"
 	"github.com/ucesys/221b/server/internal/live"
+	"github.com/ucesys/221b/server/internal/roles"
 	"github.com/ucesys/221b/server/internal/settings"
 	"github.com/ucesys/221b/server/internal/sim"
 )
@@ -102,7 +103,9 @@ func multiSetupWith(t *testing.T, who string, deny map[string]bool, mods ...func
 			{Email: "ops@corp.example", Name: "Ops", PasswordHash: hash},
 			{Email: "ops2@corp.example", Name: "Ops Two", PasswordHash: hash},
 			{Email: "viewer@corp.example", Name: "Viewer", PasswordHash: hash},
+			{Email: "admin@corp.example", Name: "Admin", Groups: []string{"admins"}, PasswordHash: hash},
 		},
+		LocalGroups: []auth.LocalGroup{{Name: "admins", Role: roles.Admin, Namespaces: []string{"default", "kube-system", "web"}}},
 		Admins:      []string{"ops@corp.example", "ops2@corp.example"},
 		SessionIdle: 30 * time.Minute,
 		SessionMax:  2 * time.Hour,

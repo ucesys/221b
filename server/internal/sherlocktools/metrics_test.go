@@ -168,7 +168,7 @@ func TestAMetricToolReturnsOnlyThePersonsSeries(t *testing.T) {
 	if text, failed := call(t, nodes, "query_metrics", map[string]any{"query": "node_load1", "instant": true}); failed || answerOf(t, text).Total != 1 {
 		t.Errorf("node exporter's for one who may list nodes: %s", text)
 	}
-	all := metricsBox(t, promscope.Grant{All: true}, false)
+	all := metricsBox(t, promscope.Grant{All: true, Nodes: true, Volumes: true}, false)
 	text, failed = call(t, all, "list_metrics", map[string]any{"name": "total", "window": "2h"})
 	if failed || !strings.Contains(strings.Join(metricNames(t, text), ","), "billing_invoices_total") {
 		t.Errorf("who sees every namespace: %s", text)
@@ -265,7 +265,7 @@ func TestAMetricToolAnswersForItsWindow(t *testing.T) {
 		}),
 		Metrics: tb.c.Metrics,
 	}, "c", auth.Session{}, false)
-	nodesBox := metricsBox(t, promscope.Grant{All: true}, false)
+	nodesBox := metricsBox(t, promscope.Grant{All: true, Nodes: true, Volumes: true}, false)
 	node.c.Metrics = nodesBox.c.Metrics
 	text, failed = call(t, node, "list_metrics", map[string]any{"node": "w-01", "window": "2h"})
 	if got := strings.Join(metricNames(t, text), ","); failed || got != "kube_pod_info,node_load1" {
@@ -282,7 +282,7 @@ func TestAMetricToolAnswersForItsWindow(t *testing.T) {
 	if text, failed := call(t, tb, "list_metrics", map[string]any{"pod": "executor-3"}); !failed || !strings.Contains(text, "namespace") {
 		t.Errorf("a pod with no namespace: %s", text)
 	}
-	if text, failed := call(t, metricsBox(t, promscope.Grant{All: true}, true), "list_metrics", map[string]any{}); !failed || !strings.Contains(text, "Name an object") {
+	if text, failed := call(t, metricsBox(t, promscope.Grant{All: true, Nodes: true, Volumes: true}, true), "list_metrics", map[string]any{}); !failed || !strings.Contains(text, "Name an object") {
 		t.Errorf("nothing named, with the option on: %s", text)
 	}
 }
@@ -319,7 +319,7 @@ func TestWhatAMetricToolReturnsIsScrubbed(t *testing.T) {
 // MX-08: with the option on, a tool refuses an application metric and
 // answers for a catalogue one; off, as built in, it answers for both.
 func TestTheOptionHidesApplicationMetrics(t *testing.T) {
-	hidden := metricsBox(t, promscope.Grant{All: true}, true)
+	hidden := metricsBox(t, promscope.Grant{All: true, Nodes: true, Volumes: true}, true)
 	for _, q := range []string{
 		`fabric_connection_drops_total`,
 		`sum(rate(fabric_connection_drops_total[5m]))`,
@@ -343,7 +343,7 @@ func TestTheOptionHidesApplicationMetrics(t *testing.T) {
 	if !strings.Contains(text, `__name__=~\"container_.*|kube_.*|kubelet_.*|machine_.*|node_.*\"`) || !strings.Contains(text, `"selectors"`) {
 		t.Errorf("the selector does not ask for the catalogue's alone: %s", text)
 	}
-	shown := metricsBox(t, promscope.Grant{All: true}, false)
+	shown := metricsBox(t, promscope.Grant{All: true, Nodes: true, Volumes: true}, false)
 	if text, failed := call(t, shown, "query_metrics", map[string]any{"query": `fabric_connection_drops_total`}); failed || answerOf(t, text).Total != 6 {
 		t.Errorf("an application metric with the option off: %s", text)
 	}

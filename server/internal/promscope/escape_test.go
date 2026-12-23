@@ -382,7 +382,7 @@ func TestFamiliesWithTheirRights(t *testing.T) {
 	}
 	// Everything, for one who sees every namespace; the cluster label
 	// still holds.
-	all, _ := New(Grant{All: true}, store)
+	all, _ := New(Grant{All: true, Nodes: true, Volumes: true}, store)
 	if got := answers(all, `sum(apiserver_request_total)`); got == "vector " {
 		t.Errorf("the API server's figures for a Super role: %s", got)
 	}
@@ -393,7 +393,7 @@ func TestFamiliesWithTheirRights(t *testing.T) {
 		t.Errorf("a series with no namespace for a Super role: %s", got)
 	}
 	// The console itself on the cluster's own store: unscoped.
-	own, _ := New(Grant{All: true}, Store{})
+	own, _ := New(Grant{All: true, Nodes: true, Volumes: true}, Store{})
 	if got := mustScope(t, own, `http_requests_total{namespace="billing"}`); got != `http_requests_total{namespace="billing"}` {
 		t.Errorf("the console on its own store rewrote %s", got)
 	}
@@ -445,7 +445,7 @@ load 30s
 // cluster, whoever asks; on a cluster's own store none.
 func TestClusterLabelForced(t *testing.T) {
 	o := newOracle(t)
-	all, _ := New(Grant{All: true}, Store{ClusterLabel: "cluster", Cluster: "east"})
+	all, _ := New(Grant{All: true, Nodes: true, Volumes: true}, Store{ClusterLabel: "cluster", Cluster: "east"})
 	for _, q := range []string{`http_requests_total{cluster="west"}`, `http_requests_total{cluster=~".+"}`, `count by (cluster) ({__name__=~".+"})`, `label_replace(up, "cluster", "west", "", "")`} {
 		scoped, err := all.Scope(context.Background(), q)
 		if err != nil {

@@ -256,15 +256,19 @@ func TestWatsonSecondPerson(t *testing.T) {
 	if r, b := send(t, ops, http.MethodPost, srv.URL+"/api/v1/watson/commands/"+it.ID+"/approve", ""); r.StatusCode != http.StatusForbidden || !strings.Contains(b, "Someone other than") {
 		t.Fatalf("self-approval: %d %s", r.StatusCode, b)
 	}
-	seen := watsonStream(t, srv, viewer, func(m map[string]watsonItem) bool { _, ok := m[it.ID]; return ok })
+	if r, _ := send(t, viewer, http.MethodPost, srv.URL+"/api/v1/watson/commands/"+it.ID+"/approve", ""); r.StatusCode != http.StatusForbidden {
+		t.Fatalf("a role that only reads approved: %d", r.StatusCode)
+	}
+	admin := signIn(t, srv, "admin@corp.example")
+	seen := watsonStream(t, srv, admin, func(m map[string]watsonItem) bool { _, ok := m[it.ID]; return ok })
 	if !seen[it.ID].CanAct {
 		t.Fatalf("the second person may not approve: %+v", seen[it.ID])
 	}
-	if r, b := send(t, viewer, http.MethodPost, srv.URL+"/api/v1/watson/commands/"+it.ID+"/approve", ""); r.StatusCode != 200 {
+	if r, b := send(t, admin, http.MethodPost, srv.URL+"/api/v1/watson/commands/"+it.ID+"/approve", ""); r.StatusCode != 200 {
 		t.Fatalf("approve %d %s", r.StatusCode, b)
 	}
-	watsonStream(t, srv, viewer, func(m map[string]watsonItem) bool { return m[it.ID].Status == watson.StatusDone })
-	if s.LastImpersonated() != "221b-local:viewer@corp.example" {
+	watsonStream(t, srv, admin, func(m map[string]watsonItem) bool { return m[it.ID].Status == watson.StatusDone })
+	if s.LastImpersonated() != "221b-local:admin@corp.example" {
 		t.Fatalf("ran as %q", s.LastImpersonated())
 	}
 }

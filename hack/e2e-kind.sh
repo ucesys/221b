@@ -42,6 +42,9 @@ E2E_DEV=dev@corp.example
 # A local user is known to Kubernetes with the prefix of its source (RB-15).
 E2E_DEV_KUBE=221b-local:$E2E_DEV
 E2E_VIEWER_KUBE=221b-local:$E2E_VIEWER
+# The second person who approves a change: an Admin, of the namespace default.
+E2E_SECOND=ops@corp.example
+E2E_SECOND_KUBE=221b-local:$E2E_SECOND
 E2E_PASSWORD=e2e-password-12
 COOKIES=$WORK/cookies
 # Signs the shell in to a console at $1 as the administrator and keeps the
@@ -133,6 +136,9 @@ helm install "$RELEASE" "$ROOT/deploy/helm/221b" -n "$NS" \
   --set "auth.local.users[1].email=$E2E_VIEWER" --set "auth.local.users[1].name=Vera Viewer" --set "auth.local.users[1].passwordHash=$hash" \
   --set 'auth.local.users[1].roles[0]=superViewer' \
   --set "auth.local.users[2].email=$E2E_DEV" --set "auth.local.users[2].name=Dev Developer" --set "auth.local.users[2].passwordHash=$hash" \
+  --set "auth.local.users[3].email=$E2E_SECOND" --set "auth.local.users[3].name=Olga Ops" --set "auth.local.users[3].passwordHash=$hash" \
+  --set 'auth.local.users[3].groups[0]=e2e-ops' \
+  --set 'auth.local.groups[0].name=e2e-ops' --set 'auth.local.groups[0].role=admin' --set 'auth.local.groups[0].namespaces[0]=default' \
   --set "auth.admins[0]=$E2E_USER" \
   --set auth.kubernetes.accessTTL=10s \
   --set localCluster.mode=write --set toolbox.ssh.enabled=true \
@@ -269,7 +275,7 @@ read -r -a e2e_args <<< "${E2E_ARGS:-}"
   cd "$ROOT/web"
   E2E_MODE=kind E2E_BASE_URL=$BASE_URL E2E_NAMESPACE=$NS E2E_IMAGE=$IMAGE \
     E2E_CONTROL_PLANE=$CLUSTER-control-plane E2E_METRICS_MANIFEST=$METRICS_MANIFEST \
-    E2E_USER=$E2E_USER E2E_VIEWER=$E2E_VIEWER E2E_DEV=$E2E_DEV E2E_DEV_KUBE=$E2E_DEV_KUBE E2E_VIEWER_KUBE=$E2E_VIEWER_KUBE E2E_PASSWORD=$E2E_PASSWORD \
+    E2E_USER=$E2E_USER E2E_VIEWER=$E2E_VIEWER E2E_DEV=$E2E_DEV E2E_DEV_KUBE=$E2E_DEV_KUBE E2E_VIEWER_KUBE=$E2E_VIEWER_KUBE E2E_SECOND=$E2E_SECOND E2E_SECOND_KUBE=$E2E_SECOND_KUBE E2E_PASSWORD=$E2E_PASSWORD \
     E2E_CLAUDE_URL=http://127.0.0.1:7445/claude E2E_GIT_ADDRESS=$GATEWAY:7446 \
     npx playwright test "${e2e_args[@]}" 2>&1 | tee "$WORK/playwright.log"
 )

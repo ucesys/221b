@@ -133,7 +133,9 @@ func (g *Group) save(ctx context.Context, tx pgx.Tx, rows map[string]Row, next m
 				if row.Value == nil {
 					continue
 				}
-			case kept && same(row.Value, raw):
+			case kept && (same(row.Value, raw) || len(o.Retired) > 0 && same(was, raw)):
+				// A choice that is retired is no change: it stays in the row,
+				// and counts for nothing, until the option is changed.
 				continue
 			case !kept && same(was, raw) && (row.Value == nil || !edit.sets(o.ID)):
 				// What is in effect already, with no row of its own. A saved

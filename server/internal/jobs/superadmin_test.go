@@ -27,10 +27,10 @@ func TestAKindOfSuperAdmins(t *testing.T) {
 			return Outcome{Report: "read"}, nil
 		}})
 	ctx := context.Background()
-	if _, err := w.s.SaveSettings(ctx, Settings{Editors: []string{"viewer"}}, Person{Email: "ada@example.com"}); err != nil {
+	if _, err := w.s.SaveSettings(ctx, Settings{Editors: []string{"admin"}}, Person{Email: "ada@example.com"}); err != nil {
 		t.Fatal(err)
 	}
-	editor := Caller{Person: Person{Email: "vic@example.com"}, Roles: []string{"viewer"}}
+	editor := Caller{Person: Person{Email: "vic@example.com"}, Roles: []string{"admin"}}
 	admin := Caller{Person: Person{Email: "ada@example.com"}, Admin: true}
 	caller := editor
 	mux := http.NewServeMux()

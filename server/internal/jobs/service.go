@@ -944,6 +944,11 @@ func (s *Service) Settings(ctx context.Context) (Settings, error) {
 // SaveSettings changes who may edit jobs and what agents on their own
 // read with, and says what changed.
 func (s *Service) SaveSettings(ctx context.Context, in Settings, by Person) (Settings, error) {
+	for _, e := range in.Editors {
+		if e == "superViewer" || e == "viewer" {
+			return Settings{}, fmt.Errorf("%w: a Viewer or a SuperViewer only reads, so may not edit jobs", ErrInvalid)
+		}
+	}
 	return s.editSettings(ctx, by, func(Settings) (Settings, error) { return in, nil })
 }
 
@@ -960,16 +965,16 @@ func (in Settings) checked() (Settings, error) {
 	var editors []string
 	for _, e := range in.Editors {
 		switch e {
-		case "admin", "superViewer", "viewer":
-			if !slices.Contains(editors, e) {
-				editors = append(editors, e)
-			}
+		case "admin":
+			editors = []string{e}
 		case "superAdmin":
+		case "superViewer", "viewer":
+			// Saved before 0.15.1, or in a backup of then: a role that only
+			// reads edits nothing, so it is left out.
 		default:
-			return Settings{}, fmt.Errorf("%w: %q is not a role that may edit jobs (admin, superViewer or viewer)", ErrInvalid, e)
+			return Settings{}, fmt.Errorf("%w: %q is not a role that may edit jobs (admin)", ErrInvalid, e)
 		}
 	}
-	slices.Sort(editors)
 	role := in.ReaderRole
 	if role == "" {
 		role = ReaderViewer
@@ -1025,15 +1030,11 @@ func groupOf(g string) string {
 }
 
 // MayEdit says whether a person holding these roles may edit jobs: a
-// SuperAdmin always, others when the settings list a role they hold.
+// SuperAdmin always, an Admin when the settings list that role; a role that
+// only reads never, whatever was saved before 0.15.1.
 func (s Settings) MayEdit(admin bool, held []string) bool {
 	if admin {
 		return true
 	}
-	for _, h := range held {
-		if slices.Contains(s.Editors, h) {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(held, "admin") && slices.Contains(s.Editors, "admin")
 }

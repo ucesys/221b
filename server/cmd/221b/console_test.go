@@ -341,6 +341,12 @@ func browser() *http.Client {
 // session cookie the browser was given.
 func (c *console) signIn(b *http.Client) string {
 	c.t.Helper()
+	return c.signInAs(b, adminLogin)
+}
+
+// signInAs signs in one of the local accounts, all with one password.
+func (c *console) signInAs(b *http.Client, login string) string {
+	c.t.Helper()
 	page, err := b.Get(c.url + "/signin")
 	if err != nil {
 		c.t.Fatal(err)
@@ -351,7 +357,7 @@ func (c *console) signIn(b *http.Client) string {
 	if m == nil {
 		c.t.Fatalf("no form token on the sign-in page: %s", page.Status)
 	}
-	req, _ := http.NewRequest(http.MethodPost, c.url+"/signin", strings.NewReader(url.Values{"email": {adminLogin}, "password": {adminPassword}, "next": {"/"}, "form": {string(m[1])}}.Encode()))
+	req, _ := http.NewRequest(http.MethodPost, c.url+"/signin", strings.NewReader(url.Values{"email": {login}, "password": {adminPassword}, "next": {"/"}, "form": {string(m[1])}}.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	resp, err := b.Do(req)

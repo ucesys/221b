@@ -95,6 +95,9 @@ type Option struct {
 	// never read, shown or exported, and a text with them is refused where
 	// it is saved. Nil for an option that can hold none (check-18).
 	Clean func(string) string
+	// Retired are the values Choices once had: one saved is left out of
+	// the list where it is read, and the rest of the list stands.
+	Retired []string
 	// Sparse says the document leaves the option out where it is the
 	// default (a pointer that is nil); the others are always in it.
 	Sparse bool
@@ -234,8 +237,16 @@ func rawOf(v any) json.RawMessage {
 // Default is the option's default as JSON.
 func (o Option) DefaultValue() json.RawMessage { return rawOf(o.Default) }
 
-// clean is a value without what Clean takes out of it.
+// clean is a value without what Clean takes out of it, or the choices
+// that are retired.
 func (o Option) clean(raw json.RawMessage) json.RawMessage {
+	if len(o.Retired) > 0 {
+		var list []string
+		if raw == nil || json.Unmarshal(raw, &list) != nil || !slices.ContainsFunc(list, func(v string) bool { return slices.Contains(o.Retired, v) }) {
+			return raw
+		}
+		return rawOf(append([]string{}, slices.DeleteFunc(list, func(v string) bool { return slices.Contains(o.Retired, v) })...))
+	}
 	var was string
 	if o.Clean == nil || raw == nil || json.Unmarshal(raw, &was) != nil {
 		return raw

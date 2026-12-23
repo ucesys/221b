@@ -9,6 +9,7 @@ import (
 
 	"github.com/ucesys/221b/server/internal/audit"
 	"github.com/ucesys/221b/server/internal/sessions"
+	"github.com/ucesys/221b/server/internal/timeline"
 	"github.com/ucesys/221b/server/internal/watson"
 )
 
@@ -44,6 +45,9 @@ var attempts = map[string]string{
 	"app-command-run": ActionAppCommand,
 
 	"monitoring-install": watson.ActionCommand,
+
+	// Adding a timeline to a case is a change to the case (MX-16).
+	"timeline-case": timeline.ActionAddToCase,
 
 	"cases-proposal-approve": audit.ActionCardApprove,
 	"cases-proposal-reject":  audit.ActionCardReject,

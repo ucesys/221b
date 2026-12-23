@@ -596,7 +596,7 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
             }}
           />
         )}
-        {!a.mayAct && a.type === 'anomaly' && <p style={{ margin: 0, fontSize: 12, color: 'var(--fg3)' }}>Sign in to act on it.</p>}
+        {!a.mayAct && a.type === 'anomaly' && <p style={{ margin: 0, fontSize: 12, color: 'var(--fg3)' }}>The people who work the cases act on it: an Admin or a SuperAdmin, unless the chart says otherwise.</p>}
       </div>
     </Drawer>
   )

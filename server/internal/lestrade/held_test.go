@@ -190,3 +190,49 @@ func TestAnAnomalysSentenceFollowsItsFindingMX71(t *testing.T) {
 		})
 	}
 }
+
+// However long ago it began: a high one held, and one still active, are
+// listed months later, while one rated medium that ended is not; and
+// neither is pushed out by a great many newer ones that ended.
+func TestAnOldAnomalyStaysListed(t *testing.T) {
+	for name, mk := range anomalyStores() {
+		t.Run(name, func(t *testing.T) {
+			s, _ := mk(t)
+			ctx := context.Background()
+			high := heldAnomaly(t, s, "engine-executor", RiskHigh)
+			heldAnomaly(t, s, "coordinator", RiskMedium)
+			obj := engine()
+			obj.Name, obj.WorkloadName = "active", "active"
+			f := floorFinding(t0)
+			f.Object = obj
+			active, _, err := s.RaiseAnomaly(ctx, Anomaly{Kind: AlertKindAnomaly, Cluster: "c1", Check: "workload.memory-floor", Severity: "warning",
+				Sentence: "active: memory floor rising.", Object: obj, Finding: f, Began: t0, Seen: t0, Looks: 1, Risk: Risk{RiskMedium, "It leaks."}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.ConfirmAnomaly(ctx, active.ID, t0.Add(5*time.Minute), ConfirmedLasted); err != nil {
+				t.Fatal(err)
+			}
+			for _, days := range []int{29, 31, 80} {
+				list, err := s.Anomalies(ctx, AnomalyQuery{At: t0.Add(time.Duration(days) * 24 * time.Hour), Ended: true})
+				got := map[string]bool{}
+				for _, a := range list {
+					got[a.ID] = true
+				}
+				if err != nil || len(list) != 2 || !got[high.ID] || !got[active.ID] {
+					t.Errorf("after %d days: %v %v, want the held and the active one", days, got, err)
+				}
+			}
+		})
+	}
+	at := t0.Add(40 * 24 * time.Hour)
+	ended := at.Add(-time.Hour)
+	list := []Anomaly{{ID: "held", Kind: AlertKindAnomaly, Confirmed: true, PeakRisk: RiskHigh, Began: t0, Ended: &ended}, {ID: "active", Kind: AlertKindAnomaly, Confirmed: true, Began: t0}}
+	for i := range maxWarnings + 5 {
+		list = append(list, Anomaly{ID: "e", Kind: AlertKindAnomaly, Confirmed: true, Began: at.Add(-time.Duration(i+2) * time.Hour / 100), Ended: &ended})
+	}
+	most := mostAnomalies(list, at)
+	if len(most) != maxWarnings || most[len(most)-1].ID == "e" || most[len(most)-2].ID == "e" {
+		t.Errorf("%d listed, ending in %s, %s", len(most), most[len(most)-2].ID, most[len(most)-1].ID)
+	}
+}

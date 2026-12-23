@@ -190,12 +190,12 @@ func TestANamespaceIsACard(t *testing.T) {
 
 	// With a second person, it is made as them.
 	e.secondPerson(t, "")
-	ops2, viewer := signIn(t, e.srv, "ops2@corp.example"), signIn(t, e.srv, "viewer@corp.example")
-	it = e.ask(t, viewer, http.MethodPost, "/namespaces", `{"name":"asked-for"}`)
+	ops2, admin := signIn(t, e.srv, "ops2@corp.example"), signIn(t, e.srv, "admin@corp.example")
+	it = e.ask(t, admin, http.MethodPost, "/namespaces", `{"name":"asked-for"}`)
 	if it.CanAct || it.Waiting == "" {
 		t.Fatalf("its own approval: %+v", it)
 	}
-	if r, _ := send(t, viewer, http.MethodPost, e.url+"/watson/commands/"+it.ID+"/approve", ""); r.StatusCode != http.StatusForbidden {
+	if r, _ := send(t, admin, http.MethodPost, e.url+"/watson/commands/"+it.ID+"/approve", ""); r.StatusCode != http.StatusForbidden {
 		t.Fatalf("approved by who asked: %d", r.StatusCode)
 	}
 	if done := e.approve(t, ops2, it.ID); done.Status != watson.StatusDone {
@@ -205,7 +205,7 @@ func TestANamespaceIsACard(t *testing.T) {
 		t.Fatalf("written as %v", got)
 	}
 	e.recorded(t, "who asked and who approved", func(ev audit.Event) bool {
-		return ev.Action == ActionNamespaceCreate && ev.Target == "asked-for" && ev.Who.Email == "ops2@corp.example" && strings.Contains(ev.Detail, `requested_by="Viewer"`)
+		return ev.Action == ActionNamespaceCreate && ev.Target == "asked-for" && ev.Who.Email == "ops2@corp.example" && strings.Contains(ev.Detail, `requested_by="Admin"`)
 	})
 
 	// One that appears while its card waits lapses it.

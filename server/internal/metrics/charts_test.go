@@ -80,7 +80,7 @@ func TestEachChartSaysWhatItHas(t *testing.T) {
 
 func allScoper(t *testing.T) Scoper {
 	t.Helper()
-	s, err := promscope.New(promscope.Grant{All: true}, promscope.Store{})
+	s, err := promscope.New(promscope.Grant{All: true, Nodes: true, Volumes: true}, promscope.Store{})
 	if err != nil {
 		t.Fatal(err)
 	}

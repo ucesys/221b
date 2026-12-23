@@ -1126,7 +1126,9 @@ func (s *Server) observe(route string, h http.HandlerFunc) http.Handler {
 		sw := &statusWriter{ResponseWriter: w}
 		start := time.Now()
 		r = watchAttempt(r)
-		h(sw, r)
+		if !s.refusesReadOnly(sw, r) {
+			h(sw, r)
+		}
 		sw.sendHeld()
 		code := sw.code
 		if code == 0 {

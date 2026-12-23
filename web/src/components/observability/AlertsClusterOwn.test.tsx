@@ -56,7 +56,7 @@ function go(hash: string) {
 
 function Page() {
   const route = useRoute()
-  return <AlertsTab route={route} now={NOW} onToast={() => undefined} clusters={clusters} alerts={alerts} chosen="" onChoose={() => undefined} />
+  return <AlertsTab route={route} me={null} now={NOW} onToast={() => undefined} clusters={clusters} alerts={alerts} chosen="" onChoose={() => undefined} />
 }
 
 const rows = () => screen.queryAllByTestId('alert-row')

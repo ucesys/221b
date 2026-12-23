@@ -250,7 +250,7 @@ func (s *Server) monitoringConflict(ctx context.Context, cluster string, cl Clus
 		}
 	}
 	if _, _, err := s.opts.Apps.Get(ctx, cluster, in.Namespace, in.Release); err == nil {
-		return "The console already keeps an application " + in.Namespace + "/" + in.Release + ": choose another name, or deploy it from Apps."
+		return "The console already keeps an application " + in.Namespace + "/" + in.Release + ": choose another name, or deploy it or remove it in Apps."
 	} else if !errors.Is(err, apps.ErrNotFound) {
 		return "The applications cannot be read: " + err.Error()
 	}
@@ -438,9 +438,7 @@ func (s *Server) postMonitoringInstall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	it := items[0]
-	if it.Status == watson.StatusPending {
-		s.monitoring.pending.Store(it.ID, monitoringPending{cluster: c.ID, namespace: in.Namespace, release: in.Release})
-	}
+	s.followMonitoring(it.ID, monitoringPending{cluster: c.ID, namespace: in.Namespace, release: in.Release, saved: now})
 	snap, lines, _ := s.opts.Watson.Snapshot(it.ID, 0)
 	b, _ := json.Marshal(monitoringProposed{Card: s.watsonView(snap, who, wc, lines, 0), Creates: v.Creates})
 	w.Header().Set("Content-Type", "application/json")
@@ -465,16 +463,73 @@ type monitoringState struct {
 
 type monitoringPending struct {
 	cluster, namespace, release string
+	// saved is when the application was kept for the card.
+	saved time.Time
+}
+
+// followMonitoring keeps an install card until it ends. One that ended
+// before it was kept (refused at once) is settled here, and once.
+func (s *Server) followMonitoring(id string, p monitoringPending) {
+	s.monitoring.pending.Store(id, p)
+	if snap, _, ok := s.opts.Watson.Snapshot(id, 0); ok && snap.Ended() {
+		s.monitoringEnded(snap)
+	}
+}
+
+// editMonitoring edits a card: an install's is followed on as the card
+// that takes its place, whose application stays kept.
+func (s *Server) editMonitoring(id string, edit func() ([]*watson.Item, error)) ([]*watson.Item, error) {
+	v, install := s.monitoring.pending.LoadAndDelete(id)
+	items, err := edit()
+	if install {
+		if err == nil && len(items) > 0 {
+			id = items[0].ID
+		}
+		s.followMonitoring(id, v.(monitoringPending))
+	}
+	return items, err
+}
+
+// forgetMonitoring removes the application kept for an install card that
+// ended before it ran anything, so the install can be proposed again
+// (MX-05). One changed in Apps since is somebody's, and stays.
+func (s *Server) forgetMonitoring(p monitoringPending, it watson.Item) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	key := p.namespace + "/" + p.release
+	rec, _, err := s.opts.Apps.Get(ctx, p.cluster, p.namespace, p.release)
+	if errors.Is(err, apps.ErrNotFound) {
+		return
+	}
+	if err == nil {
+		if rec.Source != apps.MonitoringSource() || !rec.Updated.Equal(rec.Created) || rec.Created.Sub(p.saved).Abs() > time.Millisecond {
+			return
+		}
+		err = s.opts.Apps.Delete(ctx, p.cluster, p.namespace, p.release)
+	}
+	if err != nil {
+		s.opts.Logger.Warn("the application of an install that did not run was not removed: remove it in Apps", "cluster", p.cluster, "application", key, "err", err)
+		return
+	}
+	if s.opts.Audit != nil {
+		s.opts.Audit.Record(audit.Event{Time: s.opts.Now().UTC(), Action: ActionAppForget, Who: it.Requester.Audit, From: it.Requester.From, Cluster: p.cluster, Target: key, Outcome: audit.OutcomeOK,
+			Detail: "the Install monitoring card ended without running: " + it.Status})
+	}
 }
 
 // monitoringEnded hears of every Watson command that ends: an install card
-// that succeeded has its new server taken as the cluster's source.
+// that succeeded has its new server taken as the cluster's source, and one
+// that never ran leaves no application behind.
 func (s *Server) monitoringEnded(it watson.Item) {
 	v, ok := s.monitoring.pending.LoadAndDelete(it.ID)
 	if !ok {
 		return
 	}
 	p := v.(monitoringPending)
+	if it.Started.IsZero() && it.Status != watson.StatusDone && it.Status != watson.StatusFailed {
+		s.forgetMonitoring(p, it)
+		return
+	}
 	if it.Status != watson.StatusDone || it.Exit != 0 {
 		return
 	}

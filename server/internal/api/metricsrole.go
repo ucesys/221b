@@ -156,8 +156,8 @@ func (s *Server) planMetricsRole(ctx context.Context, cl watson.Cluster, it wats
 	p := watson.ActionPlan{Targets: []string{"role/" + req.Namespace + "/" + metrics.RoleName, "rolebinding/" + req.Namespace + "/" + metrics.RoleName},
 		What: "the Role and RoleBinding " + metrics.RoleName + " in " + req.Namespace, State: state, Of: connOf(run),
 		Impact: []string{
-			fmt.Sprintf("Lets the account this connection signs in as (%s) get services/proxy for %s in %s, and nothing else: the one right a metrics source needs.", req.Subject, name, req.Namespace),
-			"Made as the person who approves it; a Role or RoleBinding " + metrics.RoleName + " there now gets these rules and this account.",
+			fmt.Sprintf("Lets the account this connection signs in as (%s) get services/proxy for %s in %s: the one right a metrics source needs.", req.Subject, name, req.Namespace),
+			"Made as the person who approves it. Where a Role and RoleBinding " + metrics.RoleName + " are there already, this right and this account are added to them; what they hold stays, and each account of the RoleBinding has every right of the Role.",
 		},
 		Object: metrics.Manifest(metrics.Source{Kind: metrics.KindProxy, Namespace: req.Namespace, Service: req.Service, Port: req.Port}, req.Subject)}
 	if err := run.cl.ApplyMetricsRole(ctx, it.Requester.Person, role, binding, true); err != nil {

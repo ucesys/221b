@@ -60,10 +60,11 @@ func TestEachRoleAsksForAndApprovesWhatItMay(t *testing.T) {
 		s.ServeHTTP(rec, req)
 		return rec.Code, rec.Body.String()
 	}
-	everyone := map[roles.ID]bool{roles.Viewer: true, roles.SuperViewer: true, roles.Admin: true, roles.SuperAdmin: true}
+	// A Viewer and a SuperViewer change nothing, whatever Kubernetes would
+	// let them do (it refuses nobody here).
 	admins := map[roles.ID]bool{roles.Admin: true, roles.SuperAdmin: true}
 	supers := map[roles.ID]bool{roles.SuperAdmin: true}
-	if len(roles.All) != len(everyone) {
+	if len(roles.All) != 4 {
 		t.Fatalf("the roles are %v", roles.All)
 	}
 	n := 0
@@ -71,7 +72,7 @@ func TestEachRoleAsksForAndApprovesWhatItMay(t *testing.T) {
 		method, path, body string
 		may                map[roles.ID]bool
 	}{
-		{http.MethodPost, "/namespaces", `{"name":"made-%d"}`, everyone},
+		{http.MethodPost, "/namespaces", `{"name":"made-%d"}`, admins},
 		{http.MethodPost, "/secrets/web", `{"name":"made-%d","set":{"a":"` + sentOne + `"}}`, admins},
 		{http.MethodPut, "/secrets/web/db", `{"set":{"key-%d":"` + sentOne + `"}}`, admins},
 		{http.MethodPut, "/secrets/web/db", `{"remove":["blob"]}`, admins},
@@ -121,7 +122,13 @@ func TestEachRoleAsksForAndApprovesWhatItMay(t *testing.T) {
 					t.Errorf("%s, shown to %s: %d", what, sees, code)
 				}
 				if !c.may[sees] {
-					if code, _ := do(string(sees)+"2", http.MethodPost, "/watson/commands/"+id+"/approve", ""); code != http.StatusNotFound {
+					// A role that only reads is refused whatever the card, an
+					// Admin as if there were none.
+					want := http.StatusForbidden
+					if admins[sees] {
+						want = http.StatusNotFound
+					}
+					if code, _ := do(string(sees)+"2", http.MethodPost, "/watson/commands/"+id+"/approve", ""); code != want {
 						t.Errorf("%s, approved by %s: %d", what, sees, code)
 					}
 				}
@@ -134,7 +141,7 @@ func TestEachRoleAsksForAndApprovesWhatItMay(t *testing.T) {
 	}
 
 	// Each role that may approve one does, and it is done as them.
-	for who := range everyone {
+	for who := range admins {
 		n++
 		_, out := do("superAdmin1", http.MethodPost, "/namespaces", fmt.Sprintf(`{"name":"by-%d"}`, n))
 		id := itemID(t, out)

@@ -142,6 +142,36 @@ func TestAViewerHoldsNoStandingApproval(t *testing.T) {
 	}
 }
 
+// A person whose roles change nothing asks for no change, approves no one
+// else's and stops none; what reads runs for them as for anyone.
+func TestARoleThatOnlyReadsChangesNothingThroughWatson(t *testing.T) {
+	svc, cl, _, _, _ := setup(t, Options{TwoPerson: twoPeople})
+	ctx := context.Background()
+	viewer := bob()
+	viewer.ViewOnly = true
+	if it := svc.Submit(ctx, cl, viewer, "kubectl cordon worker-004", "typed", "", false)[0]; it.Status != StatusRefused || it.Rule != "read-only role" {
+		t.Fatalf("asked for a change: %s %s", it.Status, it.Rule)
+	}
+	read := svc.Submit(ctx, cl, viewer, "kubectl get nodes", "typed", "", true)[0]
+	if got, _, _ := svc.Snapshot(read.ID, 0); got.Status == StatusRefused {
+		t.Fatalf("a read: %s", got.Reason)
+	}
+	it := svc.Submit(ctx, cl, alice(), "kubectl cordon worker-004", "typed", "", false)[0]
+	wait(t, svc, it.ID, func(i Item) bool { return i.Plan != nil && i.Plan.Ready })
+	if _, err := svc.Approve(ctx, cl, viewer, it.ID); err == nil {
+		t.Fatal("approved another's change")
+	}
+	if _, err := svc.Stop(cl, viewer, it.ID); err == nil {
+		t.Fatal("stopped another's change")
+	}
+	if got, _, _ := svc.Snapshot(it.ID, 0); got.Status != StatusPending {
+		t.Fatalf("the change is %s", got.Status)
+	}
+	if _, err := svc.Approve(ctx, cl, bob(), it.ID); err != nil {
+		t.Fatalf("someone who may: %v", err)
+	}
+}
+
 // Refused commands and reads never run are trimmed like finished ones
 // (review of November 24, 2026, cut by the cap: service.go:821).
 func TestRefusedAndUnrunItemsAreTrimmed(t *testing.T) {

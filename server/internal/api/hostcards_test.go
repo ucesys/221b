@@ -109,7 +109,7 @@ func TestPairingHostsIsACard(t *testing.T) {
 	if _, sees := e.get(t, viewer, it.ID); sees {
 		t.Error("a Viewer sees the card")
 	}
-	for who, code := range map[*http.Client]int{e.ops: http.StatusForbidden, viewer: http.StatusNotFound} {
+	for who, code := range map[*http.Client]int{e.ops: http.StatusForbidden, viewer: http.StatusForbidden} {
 		if r, _ := send(t, who, http.MethodPost, e.url+"/watson/commands/"+it.ID+"/approve", ""); r.StatusCode != code {
 			t.Errorf("approved by the wrong person: %d, want %d", r.StatusCode, code)
 		}
@@ -462,7 +462,7 @@ func TestTrustingAHostsKeyIsACard(t *testing.T) {
 	ops2, viewer := signIn(t, e.srv, "ops2@corp.example"), signIn(t, e.srv, "viewer@corp.example")
 	path, body = trust(third)
 	it = e.ask(t, e.ops, http.MethodPost, path, body)
-	for who, code := range map[*http.Client]int{e.ops: http.StatusForbidden, viewer: http.StatusNotFound} {
+	for who, code := range map[*http.Client]int{e.ops: http.StatusForbidden, viewer: http.StatusForbidden} {
 		if r, _ := send(t, who, http.MethodPost, e.url+"/watson/commands/"+it.ID+"/approve", ""); r.StatusCode != code {
 			t.Errorf("approved by the wrong person: %d, want %d", r.StatusCode, code)
 		}

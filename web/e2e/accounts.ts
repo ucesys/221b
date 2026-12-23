@@ -13,6 +13,10 @@ export const E2E_DEV = process.env.E2E_DEV ?? 'dev@corp.example'
 export const E2E_DEV_KUBE = process.env.E2E_DEV_KUBE ?? E2E_DEV
 /** A second SuperAdmin, who approves what the first asks for (the simulated provider has one). */
 export const E2E_ADMIN2 = process.env.E2E_ADMIN2 ?? 'admin2@corp.example'
+/** The second person who approves a change to a cluster: the second SuperAdmin, and in kind, which has one SuperAdmin, an Admin of the namespace default. */
+export const E2E_SECOND = process.env.E2E_SECOND ?? E2E_ADMIN2
+/** The name Kubernetes knows the second person by. */
+export const E2E_SECOND_KUBE = process.env.E2E_SECOND_KUBE ?? E2E_SECOND
 
 /**
  * Approves, as the second SuperAdmin, the console changes that wait: a

@@ -47,3 +47,13 @@ export function authPagesFor(me: Me | null): AuthPage[] {
 export function seesAddedInMycroft(me: Me | null): boolean {
   return isSuperAdmin(me) || !!me?.roles?.includes('admin')
 }
+
+/**
+ * Whether the person may change anything at all: an Admin or a SuperAdmin.
+ * A Viewer and a SuperViewer only read, and the server refuses them the
+ * rest; the pages hide it. With sign-in off everyone holds one role
+ * (auth.anonymousRole), which `me.roles` names.
+ */
+export function mayChange(me: Me | null): boolean {
+  return !!me && (me.admin || !!me.roles?.some((r) => r === 'admin' || r === 'superAdmin'))
+}

@@ -70,6 +70,12 @@ A start that **refuses** a release from before 0.13 ([0.14.0](#0140-2026-12-02))
 
 The objects that are not the chart's (connections, accounts, Sherlock's key, sessions, from 0.12.0 the AIOps cases, the backup key and the credentials of AI providers, knowledge sources and Helm repositories, and from 0.13.0 the session key) survive `helm uninstall` too; [README.md](../README.md#1-deploy) says how to remove them.
 
+## 0.15.1 (unreleased)
+
+- **Look at who changes things through the console with no Admin or SuperAdmin role of 221B.** From this release a Viewer, a SuperViewer and someone with no role change nothing, whatever Kubernetes would let them do: give those who should the Admin role (in their namespaces) or SuperAdmin. Until 0.15.0 they could acknowledge alerts and anomalies, act on an anomaly, and ask Watson for a change that Kubernetes then decided.
+- **A role that only reads in `cases.approverRoles`, `issues.operatorRoles` or the editors of jobs is passed over.** Nothing has to be changed at the upgrade.
+- No schema step and no new chart value.
+
 ## 0.15.0 (2026-12-22)
 
 - **New chart values for metrics** (Phase 14, Observability: [observability.md](observability.md)). Values kept with `--reuse-values` from 0.14 have no `metrics`, which the chart reads as the defaults: metrics on, no source.

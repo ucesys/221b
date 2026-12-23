@@ -160,6 +160,72 @@ func TestInstallMonitoringProposesOneCard(t *testing.T) {
 	}
 }
 
+// An install card that ends before it runs leaves no application behind,
+// so the install is proposed again; one edited is followed as the card
+// that takes its place; and an application changed in Apps meanwhile is
+// somebody's, and stays.
+func TestAnInstallThatDidNotRunIsProposedAgain(t *testing.T) {
+	st := monitoringConsole(t, clusters.ModeWrite, true)
+	const body = `{"namespace":"monitoring","release":"prometheus","days":15,"size":"20Gi","storageClass":""}`
+	base := st.srv.URL + "/api/v1/watson/commands/"
+	kept := func() bool {
+		_, _, err := st.store.Get(context.Background(), clusters.LocalID, "monitoring", "prometheus")
+		return err == nil
+	}
+	gone := func(why string) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); kept(); time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: the application is still kept", why)
+			}
+		}
+	}
+	propose := func() string {
+		t.Helper()
+		var got monitoringProposed
+		aiJSON(t, st.ops, http.MethodPost, st.srv.URL+"/api/v1/monitoring/install", body, http.StatusAccepted, &got)
+		if !kept() {
+			t.Fatal("the application is not kept while its card waits")
+		}
+		return got.Card.ID
+	}
+	id := propose()
+	if r, b := send(t, st.ops, http.MethodPost, base+id+"/discard", "{}"); r.StatusCode != http.StatusOK {
+		t.Fatalf("discard: %d %s", r.StatusCode, b)
+	}
+	gone("discarded")
+
+	id = propose()
+	r, b := send(t, st.ops, http.MethodPut, base+id, `{"command":"helm upgrade prometheus oci://ghcr.io/prometheus-community/charts/prometheus --version 31.0.2 -n monitoring --app --install --create-namespace --timeout 10m"}`)
+	var edited []watsonItem
+	if r.StatusCode != http.StatusOK || json.Unmarshal([]byte(b), &edited) != nil || len(edited) != 1 || edited[0].Status != watson.StatusPending {
+		t.Fatalf("edit: %d %s", r.StatusCode, b)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if !kept() {
+		t.Fatal("editing the card removed its application")
+	}
+	if r, b := send(t, st.ops, http.MethodPost, base+edited[0].ID+"/discard", "{}"); r.StatusCode != http.StatusOK {
+		t.Fatalf("discard the edited: %d %s", r.StatusCode, b)
+	}
+	gone("edited, then discarded")
+
+	id = propose()
+	rec, _, err := st.store.Get(context.Background(), clusters.LocalID, "monitoring", "prometheus")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Updated = rec.Updated.Add(time.Minute)
+	if err := st.store.Save(context.Background(), rec, nil); err != nil {
+		t.Fatal(err)
+	}
+	send(t, st.ops, http.MethodPost, base+id+"/discard", "{}")
+	time.Sleep(300 * time.Millisecond)
+	if !kept() {
+		t.Fatal("an application changed in Apps was removed")
+	}
+}
+
 // Only a SuperAdmin sees the dialog or proposes the card; answers that
 // cannot be installed are refused with the reason, and nothing is kept.
 func TestInstallMonitoringRefusals(t *testing.T) {

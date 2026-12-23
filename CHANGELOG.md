@@ -2,6 +2,25 @@
 
 What changed in each release of 221B, for people who use it and people who install it. Versions follow [semantic versioning](https://semver.org/): while the major version is 0, a minor version (0.7.0) may change behaviour and chart values, and a patch version (0.7.1) only fixes. [docs/upgrading.md](docs/upgrading.md) says how to upgrade and what each upgrade changes.
 
+## 0.15.1 (unreleased)
+
+### Upgrading
+
+- **A role that only reads changes nothing** (the owner, December 23, 2026). A Viewer, a SuperViewer and someone with no role of 221B are refused every request that would change something, with a 403; [docs/roles-and-users.md](docs/roles-and-users.md) lists what stays open to them. What they could do until now and no longer can: acknowledge alerts, anomalies and early warnings; open a case for an anomaly, diagnose, dismiss and restore it; prepare a Watson card for a change, or approve another person's; and edit jobs. **People whose rights to change a cluster come from Kubernetes alone, with no Admin or SuperAdmin role of 221B, can no longer make changes through the console**: give them the role.
+- **Jobs' editors are Admin or none** (Administration › AI › Jobs, `jobs.editors`): SuperViewer and Viewer are no longer choices, and where one was saved it is passed over; an Admin saved beside it stays.
+- **Nodes' and volumes' metrics follow the rights to list nodes and volumes** for everyone, those who see every namespace too.
+
+### Changed
+
+- **Acting on an anomaly takes the role that works the cases**: opening a case for it, diagnosing, dismissing and restoring it are for those named by `cases.approverRoles` or `issues.operatorRoles`, an Admin and a SuperAdmin as built in. The drawer offers them to nobody else.
+- **Applying a metrics source's Role adds to what is there**: where a Role and RoleBinding `221b-metrics` exist already, their other rules and accounts stay, and the card says so.
+- **More of a command is hidden where it is recorded**: every form of a label selector, and a line that was refused or cannot be read, when it labels or annotates a Secret.
+
+### Fixed
+
+- **An anomaly rated high no longer leaves Anomalies 30 days after it began**, nor does one still active: the first waits until a person dismisses it, and neither is pushed out of the list by newer ones that ended.
+- **Install monitoring can be proposed again** after its card was refused, discarded or lapsed: the application kept for it is removed with it.
+
 ## 0.15.0 (2026-12-22)
 
 ### Upgrading

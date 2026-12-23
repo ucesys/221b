@@ -12,8 +12,8 @@ const (
 var OptionGroup = &options.Group{ID: "jobs", Name: "Jobs", Scope: jobsScope, Prefix: "settings.", State: []string{"settings.setBy", "settings.setAt", "next"}, Sets: []options.Set{
 	{ID: "jobs.editors", Page: jobsPage, Link: jobsLink, Options: []options.Option{{
 		ID: "jobs.editors", Name: "Who may edit jobs", Kind: options.Choices, Default: []string{}, Path: "editors",
-		Choices:     []options.ChoiceOf{{Value: "admin", Label: "Admin"}, {Value: "superViewer", Label: "SuperViewer"}, {Value: "viewer", Label: "Viewer"}},
-		Description: "The roles that may edit jobs besides the SuperAdmins, who always may."}}},
+		Choices: []options.ChoiceOf{{Value: "admin", Label: "Admin"}}, Retired: []string{"superViewer", "viewer"},
+		Description: "The roles that may edit jobs besides the SuperAdmins, who always may. A Viewer or a SuperViewer never does."}}},
 	{ID: "jobs.reader", Name: "What agents on their own read as", Page: jobsPage, Link: jobsLink, Options: []options.Option{
 		{ID: "jobs.reader_role", Name: "Role", Kind: options.Choice, Default: ReaderViewer, Path: "readerRole", Unset: "",
 			Choices:     []options.ChoiceOf{{Value: ReaderViewer, Label: "Viewer"}, {Value: ReaderSuperViewer, Label: "SuperViewer"}},

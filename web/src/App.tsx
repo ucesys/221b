@@ -527,11 +527,7 @@ function Shell() {
   const toolboxApi: ToolboxApi = {
     available: watsonOn && !watson.status?.readOnly,
     showWatson,
-    off: !watsonOn
-      ? (watsonApi.off?.text.replace('To run it from here', 'To use the tools') ?? 'The tools need Watson, which is off here.')
-      : watson.status?.readOnly
-        ? watson.status.how || 'This cluster is connected read-only.'
-        : undefined,
+    off: !watsonOn ? (watsonApi.off?.text.replace('To run it from here', 'To use the tools') ?? 'The tools need Watson, which is off here.') : watson.status?.readOnly ? watson.status.how || 'It is read-only here.' : undefined,
     cluster: route.cluster,
     openTool: (o) => setToolDialog({ ...o, cluster: route.cluster }),
     action: (a, what) => {

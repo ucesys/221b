@@ -1,5 +1,5 @@
 import { useMemo, useState, type CSSProperties, type ReactNode } from 'react'
-import type { AlertEntry, AlertRow } from '../api/types'
+import type { AlertEntry, AlertRow, Me } from '../api/types'
 import { isUnasked, useAlertsAsOf, type AnsweredAlert, type ClusterAlerts, type OwnAlertsState } from '../api/alertsAcross'
 import { EventType } from '../columns/cells'
 import { agoText, alertSays, contextOf, countText, isActive, kindLabel, metaText, minutesOf, openLabel, searchText, sevLabel, type AlertKind } from '../lib/alerts'
@@ -9,6 +9,7 @@ import { noneText } from '../lib/loading'
 import { currentRoute, navigate, timelineHref, withParams, type Route } from '../lib/router'
 import { caseLink, clusterObjectLink, kindPeek, type Peek, type PeekAttrs } from '../lib/peek'
 import { acknowledge } from '../api/acks'
+import { mayChange } from '../lib/adminAccess'
 import { csvText, type ColumnDef, type ExportFormat, type Term } from '../lib/table'
 import { useTable } from '../lib/useTable'
 import { download, xlsxBytes, type Cell } from '../lib/xlsx'
@@ -141,6 +142,7 @@ function AlertCard({
   volumeHref,
   hour,
   past,
+  mayAck,
 }: {
   r: AlertRow
   now: number
@@ -157,6 +159,8 @@ function AlertCard({
   hour: string
   /** The alert as the history of alerts kept it, As of a past moment: nothing is done to it from here. */
   past?: boolean
+  /** The person may acknowledge: an Admin or a SuperAdmin, not a role that only reads. */
+  mayAck: boolean
 }) {
   const [sort, setSort] = useState<Sort>({ col: 'i', dir: 'asc' })
   const [busy, setBusy] = useState(false)
@@ -219,7 +223,7 @@ function AlertCard({
             {r.status}
           </span>
         )}
-        {isActive(r) && !past && (
+        {mayAck && isActive(r) && !past && (
           <button
             className="rk-btn"
             disabled={busy}
@@ -839,6 +843,7 @@ function inKindOf(it: AlertItem, kind: KindFilter): boolean {
 
 interface Props {
   route: Route
+  me: Me | null
   now: number
   onToast: (msg: string) => void
   /** Every cluster the person may see, in the order the cluster menu has them. */
@@ -860,7 +865,7 @@ interface Props {
  * history of alerts says was active then, each with when it began and
  * ended, and a banner says so.
  */
-export function AlertsTab({ route, now, onToast, clusters, alerts, chosen, onChoose }: Props) {
+export function AlertsTab({ route, me, now, onToast, clusters, alerts, chosen, onChoose }: Props) {
   const p = route.params
   const kind = kindAsked(p.get('kind'))
   const query = p.get('q') ?? ''
@@ -1126,6 +1131,7 @@ export function AlertsTab({ route, now, onToast, clusters, alerts, chosen, onCho
             volumeHref={openItem.r.kind === 'pvc' ? clusterObjectLink(openItem.cluster, { kind: 'claim', namespace: openItem.r.namespace ?? '', name: openItem.r.name }) : undefined}
             hour={hourHref(openItem.cluster, beganAt(openItem) ?? (asOf || now), now, timelineObject(openItem.r))}
             past={openItem.past}
+            mayAck={mayChange(me)}
           />
         </Drawer>
       )}

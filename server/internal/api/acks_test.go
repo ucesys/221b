@@ -12,12 +12,12 @@ import (
 	"github.com/ucesys/221b/server/internal/live"
 )
 
-// Anyone signed in acknowledges an alert they may see, for everyone; the
+// An administrator acknowledges an alert they may see, for everyone; the
 // acknowledgement lapses when the alert changes (asked at the Phase 4
 // review).
 func TestAcknowledgeAlerts(t *testing.T) {
 	deny := map[string]bool{"pods/kube-system": true}
-	srv, viewer, _, auditOut, local, store := multiSetupWith(t, "viewer@corp.example", deny)
+	srv, ops, _, auditOut, local, store := multiSetupWith(t, "ops@corp.example", deny)
 	fail := func(ns, name, reason string) {
 		local.Update("pods", ns, name, func(o runtime.Object) {
 			p := o.(*corev1.Pod)
@@ -30,7 +30,7 @@ func TestAcknowledgeAlerts(t *testing.T) {
 	fail("kube-system", "dns", "CrashLoopBackOff")
 	alerts := func() string {
 		store.Process()
-		_, b := send(t, viewer, http.MethodGet, srv.URL+"/api/v1/snapshot?views=alerts", "")
+		_, b := send(t, ops, http.MethodGet, srv.URL+"/api/v1/snapshot?views=alerts", "")
 		return b
 	}
 	if !strings.Contains(alerts(), `"key":"pod:web/shop"`) {
@@ -48,25 +48,30 @@ func TestAcknowledgeAlerts(t *testing.T) {
 		"not theirs":    {`{"key":"pod:kube-system/dns","acknowledge":true}`, 403},
 		"unknown field": {`{"key":"pod:web/shop","acknowledge":true,"by":"someone"}`, 400},
 	} {
-		if r, b := send(t, viewer, http.MethodPost, srv.URL+"/api/v1/alerts/ack", c.body); r.StatusCode != c.code {
+		if r, b := send(t, ops, http.MethodPost, srv.URL+"/api/v1/alerts/ack", c.body); r.StatusCode != c.code {
 			t.Errorf("%s: %d %s", name, r.StatusCode, b)
 		}
 	}
 
-	// A viewer acknowledges; everyone sees who did.
-	r, b := send(t, viewer, http.MethodPost, srv.URL+"/api/v1/alerts/ack", `{"key":"pod:web/shop","acknowledge":true}`)
-	if r.StatusCode != http.StatusOK || !strings.Contains(b, `"by":"viewer@corp.example"`) {
+	// A viewer, who reads the alerts, acknowledges none.
+	if r, b := send(t, signIn(t, srv, "viewer@corp.example"), http.MethodPost, srv.URL+"/api/v1/alerts/ack", `{"key":"pod:web/shop","acknowledge":true}`); r.StatusCode != http.StatusForbidden || !strings.Contains(b, "only reads") {
+		t.Fatalf("a viewer: %d %s", r.StatusCode, b)
+	}
+
+	// An administrator acknowledges; everyone sees who did.
+	r, b := send(t, ops, http.MethodPost, srv.URL+"/api/v1/alerts/ack", `{"key":"pod:web/shop","acknowledge":true}`)
+	if r.StatusCode != http.StatusOK || !strings.Contains(b, `"by":"ops@corp.example"`) {
 		t.Fatalf("ack %d %s", r.StatusCode, b)
 	}
 	if !strings.Contains(auditOut.String(), `"action":"alert.ack"`) || !strings.Contains(auditOut.String(), `"target":"pod:web/shop"`) {
 		t.Fatalf("no audit record: %s", auditOut.String())
 	}
-	if b := alerts(); !strings.Contains(b, `"ack":{"by":"viewer@corp.example"`) {
+	if b := alerts(); !strings.Contains(b, `"ack":{"by":"ops@corp.example"`) {
 		t.Fatalf("the row is not marked: %s", b)
 	}
 	// More restarts of the same failure keep it acknowledged.
 	fail("web", "shop", "CrashLoopBackOff")
-	if b := alerts(); !strings.Contains(b, `"ack":{"by":"viewer@corp.example"`) {
+	if b := alerts(); !strings.Contains(b, `"ack":{"by":"ops@corp.example"`) {
 		t.Fatalf("the acknowledgement lapsed on more of the same: %s", b)
 	}
 	// A different failure is a new alert.
@@ -76,8 +81,8 @@ func TestAcknowledgeAlerts(t *testing.T) {
 	}
 
 	// Taken back.
-	send(t, viewer, http.MethodPost, srv.URL+"/api/v1/alerts/ack", `{"key":"pod:web/shop","acknowledge":true}`)
-	if r, b := send(t, viewer, http.MethodPost, srv.URL+"/api/v1/alerts/ack", `{"key":"pod:web/shop","acknowledge":false}`); r.StatusCode != 200 {
+	send(t, ops, http.MethodPost, srv.URL+"/api/v1/alerts/ack", `{"key":"pod:web/shop","acknowledge":true}`)
+	if r, b := send(t, ops, http.MethodPost, srv.URL+"/api/v1/alerts/ack", `{"key":"pod:web/shop","acknowledge":false}`); r.StatusCode != 200 {
 		t.Fatalf("unack %d %s", r.StatusCode, b)
 	}
 	if b := alerts(); strings.Contains(b, `"ack":`) {

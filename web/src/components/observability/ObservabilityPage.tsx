@@ -38,7 +38,9 @@ export function ObservabilityPage({ route, me, now, onToast }: Props) {
   return (
     <main className="rk-main" style={{ flex: '1 1 auto', display: 'flex', alignItems: 'stretch', minWidth: 0 }} aria-label="Observability" data-testid="observability-page" data-tab={tab}>
       <h1 className="rk-sr">Observability: {label}</h1>
-      {tab === 'alerts' && <AlertsTab route={route} now={now} onToast={onToast} clusters={clusters} alerts={alerts} chosen={chosen} onChoose={(c) => navigate(withParams(route, { cluster: c || undefined, open: undefined }), true)} />}
+      {tab === 'alerts' && (
+        <AlertsTab route={route} me={me} now={now} onToast={onToast} clusters={clusters} alerts={alerts} chosen={chosen} onChoose={(c) => navigate(withParams(route, { cluster: c || undefined, open: undefined }), true)} />
+      )}
       {tab === 'anomalies' && <Anomalies route={route} me={me} now={now} onToast={onToast} clusters={clusters} />}
       {tab === 'timeline' && <Timeline route={route} me={me} now={now} onToast={onToast} clusters={clusters} />}
       {tab === 'signatures' && <Signatures route={route} me={me} now={now} onToast={onToast} clusters={clusters} />}

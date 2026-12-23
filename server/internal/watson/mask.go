@@ -1,6 +1,7 @@
 package watson
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -62,9 +63,25 @@ func MaskLine(line string) string {
 		}
 		name, value, joined := strings.Cut(w, "=")
 		literal, param := paramFlags[name]
-		if onSecret && (name == "-l" || name == "--selector") {
-			// The selector names the labels' values.
-			literal, param = false, true
+		selector := onSecret && name == "--selector"
+		if onSecret && !strings.HasPrefix(w, "--") {
+			// -l, alone or after other one-letter flags, its value apart,
+			// after an = or right behind it (-lkey=value).
+			if at := shortSelector(w); at > 0 {
+				selector = true
+				if rest := w[at:]; rest == "" {
+					name, joined = w, false
+				} else {
+					masked := maskSelector(strings.TrimPrefix(rest, "="))
+					if masked != strings.TrimPrefix(rest, "=") {
+						if rest[0] == '=' {
+							at++
+						}
+						words[i], plain[i], changed = w[:at]+quoteHidden(masked), true, true
+					}
+					continue
+				}
+			}
 		}
 		secret := secretFlags[name]
 		if patchLine && (name == "--patch" || name == "-p") {
@@ -76,7 +93,7 @@ func MaskLine(line string) string {
 				secret = true
 			}
 		}
-		if !param && !secret {
+		if !param && !secret && !selector {
 			continue
 		}
 		if !joined {
@@ -87,7 +104,11 @@ func MaskLine(line string) string {
 			value = words[i]
 		}
 		masked := Hidden
-		if param {
+		switch {
+		case selector:
+			// The selector names the labels' values.
+			masked = maskSelector(value)
+		case param:
 			masked = maskParams(value, literal)
 		}
 		if masked == value {
@@ -125,10 +146,7 @@ func setsOnSecret(line string, words []string) bool {
 	}
 	c, err := Parse(line)
 	if err != nil {
-		if words[0] != "kubectl" || !slices.Contains(words, "label") && !slices.Contains(words, "annotate") {
-			return false
-		}
-		return slices.ContainsFunc(words, func(w string) bool { return strings.Contains(strings.ToLower(w), "secret") })
+		return namesSecretLabels(words)
 	}
 	if c.Tool != "kubectl" || len(c.Verb) == 0 || c.Verb[0] != "label" && c.Verb[0] != "annotate" || len(c.Positionals) == 0 {
 		return false
@@ -139,6 +157,78 @@ func setsOnSecret(line string, words []string) bool {
 		}
 	}
 	return slices.ContainsFunc(strings.Split(c.Positionals[0], ","), isSecret)
+}
+
+// namesSecretLabels says whether words name label or annotate and a Secret
+// anywhere, whatever is before or between them.
+func namesSecretLabels(words []string) bool {
+	return (slices.Contains(words, "label") || slices.Contains(words, "annotate")) &&
+		slices.ContainsFunc(words, func(w string) bool { return strings.Contains(strings.ToLower(w), "secret") })
+}
+
+// shortSelector is where the value of -l starts in a word of one-letter
+// flags (-l, -lkey=value, -Al), right after the l; 0 when it has no -l. A
+// flag that takes a value takes the rest of the word (-nlab is -n lab).
+func shortSelector(w string) int {
+	if len(w) < 2 || w[0] != '-' {
+		return 0
+	}
+	for i := 1; i < len(w); i++ {
+		switch w[i] {
+		case 'l':
+			return i + 1
+		case 'A', 'R':
+		default:
+			return 0
+		}
+	}
+	return 0
+}
+
+// The terms of a selector that name no value: a key alone, or !key; and
+// the start of one that names a set of them.
+var (
+	selectorKey = regexp.MustCompile(`^\s*!?\s*[A-Za-z0-9._/-]+\s*$`)
+	selectorSet = regexp.MustCompile(`^(\s*[A-Za-z0-9._/-]+\s+(?:in|notin)\s*\()`)
+)
+
+// maskSelector hides the values a label selector names, its keys kept:
+// key=value, key==value, key!=value, and key in (a, b) and notin whole. A
+// term that is none of these is hidden whole.
+func maskSelector(v string) string {
+	var parts []string
+	depth, start := 0, 0
+	for i := 0; i < len(v); i++ {
+		switch v[i] {
+		case '(':
+			depth++
+		case ')':
+			depth = max(0, depth-1)
+		case ',':
+			if depth == 0 {
+				parts = append(parts, v[start:i])
+				start = i + 1
+			}
+		}
+	}
+	parts = append(parts, v[start:])
+	for i, p := range parts {
+		switch set := selectorSet.FindString(p); {
+		case set != "":
+			parts[i] = set + Hidden + ")"
+		case strings.Contains(p, "="):
+			key, _, _ := strings.Cut(p, "=")
+			if !selectorKey.MatchString(strings.TrimSuffix(key, "!")) {
+				parts[i] = Hidden
+			} else if !strings.HasSuffix(p, "=") {
+				parts[i] = key + "=" + Hidden
+			}
+		case p == "" || selectorKey.MatchString(p):
+		default:
+			parts[i] = Hidden
+		}
+	}
+	return strings.Join(parts, ",")
 }
 
 // quoteHidden writes a value with its parameters hidden in single quotes,
@@ -201,7 +291,8 @@ func maskOne(p string) string {
 }
 
 // cutAtParams is a line that cannot be read as words, cut before the first
-// flag whose value would be hidden.
+// flag whose value would be hidden, or before the first label, annotation
+// or selector of a kubectl label or annotate that names a Secret.
 func cutAtParams(line string) string {
 	cut := -1
 	for f := range paramFlags {
@@ -212,6 +303,19 @@ func cutAtParams(line string) string {
 	for f := range secretFlags {
 		if i := strings.Index(line, f); i >= 0 && (cut < 0 || i < cut) {
 			cut = i
+		}
+	}
+	if words := strings.Fields(line); namesSecretLabels(words) {
+		at := 0
+		for _, w := range words {
+			at += strings.Index(line[at:], w)
+			if strings.Contains(w, "=") || strings.HasPrefix(w, "--selector") || shortSelector(w) > 0 {
+				if cut < 0 || at < cut {
+					cut = at
+				}
+				break
+			}
+			at += len(w)
 		}
 	}
 	if cut < 0 {

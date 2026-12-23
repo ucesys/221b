@@ -167,7 +167,7 @@ func TestTheAnomaliesThePersonMaySee(t *testing.T) {
 	resp, b := send(t, viewer, http.MethodGet, srv.URL+"/api/v1/observability/early-warnings/w2b", "")
 	var v earlyWarningView
 	if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(b), &v) != nil || v.EarlyWarningID != "w2" || v.RaisedBy != "Lestrade, the watch · no AI" ||
-		v.Score.Followed != 4 || v.Score.Estimate == nil || *v.Score.Estimate != 80 || v.WithinSeconds != 1200 || !v.MayAck || len(v.Checks) != 1 ||
+		v.Score.Followed != 4 || v.Score.Estimate == nil || *v.Score.Estimate != 80 || v.WithinSeconds != 1200 || v.MayAck || len(v.Checks) != 1 ||
 		len(v.Outcomes) != 1 || v.Outcomes[0] != "restarted" {
 		t.Fatalf("w2: %s %s", resp.Status, b)
 	}
@@ -185,7 +185,7 @@ func TestTheAnomaliesThePersonMaySee(t *testing.T) {
 func TestAnEarlyWarningIsAcknowledged(t *testing.T) {
 	m := lestrade.NewMemory()
 	m.Watch(ewSig, ewVer)
-	srv, viewer, _, auditOut, _, _ := multiSetupWith(t, "viewer@corp.example", map[string]bool{"pods/kube-system": true}, withAnomalies(m))
+	srv, ops, _, auditOut, _, _ := multiSetupWith(t, "ops@corp.example", map[string]bool{"pods/kube-system": true}, withAnomalies(m))
 	now := time.Now().UTC().Truncate(time.Second)
 	ctx := context.Background()
 	if err := m.Add(ctx, []lestrade.Firing{ewFiring("w1", "w1", "web", "shop", "n1", now.Add(-5*time.Minute)), ewFiring("w3", "w3", "kube-system", "dns", "n2", now.Add(-5*time.Minute))}); err != nil {
@@ -196,28 +196,31 @@ func TestAnEarlyWarningIsAcknowledged(t *testing.T) {
 		resp, b := send(t, c, http.MethodPost, srv.URL+"/api/v1/observability/early-warnings/"+id+"/ack", body)
 		return resp.StatusCode, b
 	}
-	if code, b := ack(viewer, "w3", "{}"); code != http.StatusNotFound {
+	if code, b := ack(ops, "w3", "{}"); code != http.StatusNotFound {
 		t.Fatalf("one the viewer may not see: %d %s", code, b)
 	}
-	if code, b := ack(viewer, "w1", ""); code != http.StatusUnsupportedMediaType {
+	if code, b := ack(ops, "w1", ""); code != http.StatusUnsupportedMediaType {
 		t.Fatalf("no JSON: %d %s", code, b)
 	}
-	if code, b := ack(viewer, "w1", `{"x":1}`); code != http.StatusBadRequest {
+	if code, b := ack(ops, "w1", `{"x":1}`); code != http.StatusBadRequest {
 		t.Fatalf("what is not an acknowledgment: %d %s", code, b)
 	}
 	if code, b := ack(&http.Client{}, "w1", "{}"); code != http.StatusUnauthorized {
 		t.Fatalf("not signed in: %d %s", code, b)
 	}
-	code, b := ack(viewer, "w1", "{}")
+	if code, b := ack(signIn(t, srv, "viewer@corp.example"), "w1", "{}"); code != http.StatusForbidden || !strings.Contains(b, "only reads") {
+		t.Fatalf("a viewer: %d %s", code, b)
+	}
+	code, b := ack(ops, "w1", "{}")
 	var v earlyWarningView
 	if code != http.StatusOK || json.Unmarshal([]byte(b), &v) != nil || v.State != lestrade.StateAcknowledged || v.MayAck || v.Acknowledged == nil ||
-		v.Acknowledged.By != "viewer@corp.example" || v.Ended == nil {
+		v.Acknowledged.By != "ops@corp.example" || v.Ended == nil {
 		t.Fatalf("acknowledged: %d %s", code, b)
 	}
-	if code, b := ack(viewer, "w1", "{}"); code != http.StatusConflict {
+	if code, b := ack(ops, "w1", "{}"); code != http.StatusConflict {
 		t.Fatalf("twice: %d %s", code, b)
 	}
-	if _, a, _ := askAnomalies(t, viewer, srv.URL+"/api/v1/observability/anomalies"); len(a.Anomalies) != 0 {
+	if _, a, _ := askAnomalies(t, ops, srv.URL+"/api/v1/observability/anomalies"); len(a.Anomalies) != 0 {
 		t.Fatalf("still listed once acknowledged: %v", rowIDs(a))
 	}
 	if !strings.Contains(auditOut.String(), `"action":"early-warning.ack"`) || !strings.Contains(auditOut.String(), `"target":"early-warning:w1"`) {
@@ -452,9 +455,9 @@ func TestTheAnomaliesAndTrendsThePersonMaySee(t *testing.T) {
 func TestAnAnomalyIsReadAndAcknowledged(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	obs := observations(now)
-	srv, viewer, _, auditOut, _, _ := multiSetupWith(t, "viewer@corp.example", map[string]bool{"pods/kube-system": true}, withObservations(obs))
+	srv, ops, _, auditOut, _, _ := multiSetupWith(t, "ops@corp.example", map[string]bool{"pods/kube-system": true}, withObservations(obs))
 	one := func(id string) (int, anomalyView, string) {
-		resp, b := send(t, viewer, http.MethodGet, srv.URL+"/api/v1/observability/anomalies/"+id, "")
+		resp, b := send(t, ops, http.MethodGet, srv.URL+"/api/v1/observability/anomalies/"+id, "")
 		var v anomalyView
 		if resp.StatusCode == http.StatusOK {
 			if err := json.Unmarshal([]byte(b), &v); err != nil {
@@ -482,11 +485,12 @@ func TestAnAnomalyIsReadAndAcknowledged(t *testing.T) {
 		body   string
 		want   int
 	}{
-		{viewer, "a5", "{}", http.StatusNotFound},
-		{viewer, "a2", "", http.StatusUnsupportedMediaType},
-		{viewer, "a2", `{"x":1}`, http.StatusBadRequest},
+		{ops, "a5", "{}", http.StatusNotFound},
+		{ops, "a2", "", http.StatusUnsupportedMediaType},
+		{ops, "a2", `{"x":1}`, http.StatusBadRequest},
 		{&http.Client{}, "a2", "{}", http.StatusUnauthorized},
-		{viewer, "a8", "{}", http.StatusConflict},
+		{signIn(t, srv, "viewer@corp.example"), "a2", "{}", http.StatusForbidden},
+		{ops, "a8", "{}", http.StatusConflict},
 	} {
 		if code, b := ack(c.client, c.id, c.body); code != c.want {
 			t.Errorf("%s %q: %d %s", c.id, c.body, code, b)
@@ -495,18 +499,18 @@ func TestAnAnomalyIsReadAndAcknowledged(t *testing.T) {
 	if len(obs.ended) != 0 {
 		t.Fatalf("a refused acknowledgment ended one: %v", obs.ended)
 	}
-	code, b := ack(viewer, "a2", "{}")
+	code, b := ack(ops, "a2", "{}")
 	var v anomalyView
-	if code != http.StatusOK || json.Unmarshal([]byte(b), &v) != nil || v.State != lestrade.AnomalyAcknowledged || v.MayAck || v.Acknowledged == nil || v.Acknowledged.By != "viewer@corp.example" || v.Ended == nil {
+	if code != http.StatusOK || json.Unmarshal([]byte(b), &v) != nil || v.State != lestrade.AnomalyAcknowledged || v.MayAck || v.Acknowledged == nil || v.Acknowledged.By != "ops@corp.example" || v.Ended == nil {
 		t.Fatalf("acknowledged: %d %s", code, b)
 	}
 	if fmt.Sprint(obs.ended) != "[a2:acknowledged]" {
 		t.Errorf("ended: %v", obs.ended)
 	}
-	if code, b := ack(viewer, "a2", "{}"); code != http.StatusConflict {
+	if code, b := ack(ops, "a2", "{}"); code != http.StatusConflict {
 		t.Errorf("twice: %d %s", code, b)
 	}
-	if _, a, _ := askAnomalies(t, viewer, srv.URL+"/api/v1/observability/anomalies"); fmt.Sprint(anomalyIDs(a)) != "[a1 a6 a7]" {
+	if _, a, _ := askAnomalies(t, ops, srv.URL+"/api/v1/observability/anomalies"); fmt.Sprint(anomalyIDs(a)) != "[a1 a6 a7]" {
 		t.Errorf("still listed once acknowledged: %v", anomalyIDs(a))
 	}
 	if !strings.Contains(auditOut.String(), `"action":"anomaly.ack"`) || !strings.Contains(auditOut.String(), `"target":"anomaly:a2"`) {

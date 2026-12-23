@@ -22,9 +22,9 @@ type ackRequest struct {
 }
 
 // postAck acknowledges an alert for everyone, or takes that back (asked at
-// the Phase 4 review). Anyone signed in who may see the alert's object may;
-// it changes nothing in the cluster, only what the banners show, and is
-// audited. The acknowledgement holds while the alert stays as it is now.
+// the Phase 4 review). An Admin or a SuperAdmin who may see the alert's
+// object may, not a role that only reads (refusesReadOnly); it changes
+// nothing in the cluster, only what the banners show, and is audited. The acknowledgement holds while the alert stays as it is now.
 func (s *Server) postAck(w http.ResponseWriter, r *http.Request) {
 	sess, signedIn := auth.SessionFrom(r.Context())
 	if s.opts.Auth != nil && !signedIn {

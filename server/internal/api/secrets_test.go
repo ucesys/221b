@@ -61,8 +61,8 @@ func TestSecretValuesAreWrittenBlindAndRevealedOnlyWhenTheChartSaysSo(t *testing
 	srv2, viewer, _, aud2, src2, _ := writeSetup(t, "viewer@corp.example", nil)
 	seedSecret(src2)
 	for _, w := range []struct{ method, path, action, target string }{
-		{http.MethodPut, "/api/v1/secrets/web/db", ActionSecretUpdate, "web/db"},
-		{http.MethodPost, "/api/v1/secrets/web", ActionSecretCreate, "web"},
+		{http.MethodPut, "/api/v1/secrets/web/db", ActionSecretUpdate, "secrets/web/db"},
+		{http.MethodPost, "/api/v1/secrets/web", ActionSecretCreate, "secrets/web"},
 		{http.MethodGet, "/api/v1/secrets/web/db/value?key=password", ActionSecretReveal, "web/db"},
 	} {
 		if r, _ := send(t, viewer, w.method, srv2.URL+w.path, `{"set":{"password":"`+plantedValue+`"}}`); r.StatusCode != http.StatusForbidden {

@@ -40,7 +40,7 @@ func TestTheBackupScheduleIsSetFromItsJobOwner2(t *testing.T) {
 		return rec.Code, out
 	}
 	admin := Caller{Person: Person{Subject: "oidc|root", Email: "root@example.com"}, Admin: true, Read: true}
-	editor := Caller{Person: Person{Email: "sv@example.com"}, Roles: []string{"superViewer"}, Read: true}
+	editor := Caller{Person: Person{Email: "sv@example.com"}, Roles: []string{"admin"}, Read: true}
 	la := `{"when": {"schedule": {"kind": "daily", "at": "02:30", "timeZone": "America/Los_Angeles"}}}`
 
 	caller = admin
@@ -74,7 +74,7 @@ func TestTheBackupScheduleIsSetFromItsJobOwner2(t *testing.T) {
 	}
 	// A job editor who is not a SuperAdmin runs it, as before, and is
 	// refused its schedule.
-	if code, _ := put("/api/v1/jobs/settings", `{"editors": ["superViewer"]}`); code != http.StatusOK {
+	if code, _ := put("/api/v1/jobs/settings", `{"editors": ["admin"]}`); code != http.StatusOK {
 		t.Fatal("settings", code)
 	}
 	caller = editor

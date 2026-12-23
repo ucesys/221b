@@ -55,6 +55,10 @@ func (s *Server) caseworkCaller(r *http.Request) (casework.Caller, bool) {
 		c.Read = c.Read || id.Super()
 		c.Approver = c.Approver || slices.Contains(s.opts.IssueRoles.Operate, id)
 	}
+	if !mayChange(sess) {
+		// Whatever roles the chart lists, one that only reads works no case.
+		c.Approver, c.Approve = false, false
+	}
 	if !c.Read && s.opts.Jobs != nil {
 		if set, err := s.opts.Jobs.Settings(r.Context()); err == nil {
 			c.Read = set.MayEdit(sess.Admin, held)

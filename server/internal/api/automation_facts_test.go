@@ -91,8 +91,8 @@ func TestTheFactsSayWhoIsPairedAndWhenTheJobRuns(t *testing.T) {
 		t.Errorf("on, for another cluster: %+v", a.Job)
 	}
 	// The job's route takes the session's role, not a claim: ops is a
-	// SuperAdmin; a Viewer named as a job editor pauses it and no more.
-	if _, err := js.SaveSettings(ctx, jobs.Settings{Editors: []string{"viewer"}}, jobs.Person{Name: "Ada"}); err != nil {
+	// SuperAdmin; an Admin named as a job editor pauses it and no more.
+	if _, err := js.SaveSettings(ctx, jobs.Settings{Editors: []string{"admin"}}, jobs.Person{Name: "Ada"}); err != nil {
 		t.Fatal(err)
 	}
 	if r, b := send(t, c, http.MethodPut, url+"/api/v1/jobs/node-facts", `{"clusters":[]}`); r.StatusCode != http.StatusOK {

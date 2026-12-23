@@ -10,7 +10,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { expect, test } from './test'
 import { cluster, consoleNode, healthyWorkers, inKind, kubectl, nodeRows, snapshot } from './cluster'
-import { approveConsoleChanges, E2E_DEV, E2E_DEV_KUBE, E2E_USER, E2E_VIEWER, E2E_VIEWER_KUBE, signInAs } from './accounts'
+import { approveConsoleChanges, E2E_DEV, E2E_SECOND, E2E_SECOND_KUBE, E2E_USER, signInAs } from './accounts'
 import type { WatsonItem } from '../src/api/watson'
 
 test.describe.configure({ mode: 'serial' })
@@ -516,19 +516,35 @@ test('a read-only connection runs reads and refuses changes, naming the rule (P6
   }
 })
 
-test('a change runs as the person who approves it, so their own access decides (P6-05)', async ({ browser, request }) => {
+test('a role that only reads is refused a change, and still reads (P6-05, since 0.15.1)', async ({ browser, request }) => {
   await cluster.limitDev()
   const node = await spareWorker(request)
   const dev = await signInAs(browser, E2E_DEV)
   try {
     await expect(dev.getByTestId('cluster-state')).toHaveText('Connected', { timeout: 30_000 })
-    const can = inKind ? await kubectl('auth', 'can-i', 'patch', 'nodes', `--as=${E2E_DEV_KUBE}`, '--as-group=221b:console-users', '--as-group=system:authenticated').catch((e: unknown) => String(e)) : 'n/a'
     const it = await watson(dev.request, `kubectl cordon ${node}`)
-    expect(it.status, `can-i patch nodes as ${E2E_DEV_KUBE}: ${can} ${JSON.stringify({ status: it.status, exit: it.exit, reason: it.reason, plan: it.plan?.dryRun })} ${text(it)}`).toBe('failed')
+    expect(it.status).toBe('refused')
+    expect(it.reason).toContain('only an Admin or a SuperAdmin changes anything')
+    expect((await cluster.getObject<{ spec: { unschedulable?: boolean } }>(`/api/v1/nodes/${node}`))!.spec.unschedulable ?? false).toBe(false)
+    expect((await watson(dev.request, 'kubectl auth can-i list pods')).status).not.toBe('refused')
+  } finally {
+    await dev.context().close()
+  }
+})
+
+test('a change runs as the person who approves it, so their own access decides (P6-05)', async ({ browser, request }) => {
+  test.skip(!inKind, 'the simulator’s second person may change everything; its cluster asks no RBAC')
+  const node = await spareWorker(request)
+  // An Admin of one namespace, whom Kubernetes lets change no node.
+  const second = await signInAs(browser, E2E_SECOND)
+  try {
+    await expect(second.getByTestId('cluster-state')).toHaveText('Connected', { timeout: 30_000 })
+    const it = await watson(second.request, `kubectl cordon ${node}`)
+    expect(it.status, `${JSON.stringify({ exit: it.exit, reason: it.reason, plan: it.plan?.dryRun })} ${text(it)}`).toBe('failed')
     expect(text(it, 'err')).toMatch(/forbidden/i)
     expect((await cluster.getObject<{ spec: { unschedulable?: boolean } }>(`/api/v1/nodes/${node}`))!.spec.unschedulable ?? false).toBe(false)
   } finally {
-    await dev.context().close()
+    await second.context().close()
   }
 })
 
@@ -536,8 +552,8 @@ test('on a production cluster with the rule on, a second person approves (P6-07)
   const local = (await (await page.request.get('/api/v1/clusters/local')).json()) as { name: string; env: string; description: string }
   const setEnv = (env: string) => page.request.put('/api/v1/clusters/local', { data: { name: local.name, env, description: local.description, ca: 'system', auth: 'token', mode: 'read' }, headers: SAME })
   const node = await spareWorker(page.request)
-  const revoke = await cluster.allowNodeChanges(E2E_VIEWER_KUBE)
-  let viewer: Page | undefined
+  const revoke = await cluster.allowNodeChanges(E2E_SECOND_KUBE)
+  let second: Page | undefined
   try {
     expect((await setEnv('production')).status()).toBe(200)
     await open(page)
@@ -555,18 +571,18 @@ test('on a production cluster with the rule on, a second person approves (P6-07)
     await expect(card.getByTestId('watson-waiting')).toContainText('second person')
     await expect(card.getByTestId('watson-approve')).toHaveCount(0)
 
-    viewer = await signInAs(browser, E2E_VIEWER)
-    await expect(viewer.getByTestId('watson')).toBeVisible({ timeout: 30_000 })
-    const theirs = viewer.getByTestId('watson').locator(`[data-testid=watson-card][data-command="kubectl cordon ${node}"]`)
+    second = await signInAs(browser, E2E_SECOND)
+    await expect(second.getByTestId('watson')).toBeVisible({ timeout: 30_000 })
+    const theirs = second.getByTestId('watson').locator(`[data-testid=watson-card][data-command="kubectl cordon ${node}"]`)
     await expect(theirs).toContainText('asks for approval')
     await expect(theirs.getByTestId('watson-discard')).toHaveCount(0)
     await theirs.getByTestId('watson-approve').click()
-    // It runs as the viewer, and the requester sees it run.
+    // It runs as the second person, and the requester sees it run.
     await expect(lastRan(page)).toContainText(`node/${node} cordoned`, { timeout: 30_000 })
     await expect(lastRan(page).getByTestId('watson-status')).toContainText('approved by')
-    await expect.poll(async () => (await cluster.auditLog()).some((r) => r.action === 'watson.approve' && JSON.stringify(r).includes(E2E_VIEWER) && JSON.stringify(r).includes(`kubectl cordon ${node}`)), { timeout: 15_000 }).toBe(true)
+    await expect.poll(async () => (await cluster.auditLog()).some((r) => r.action === 'watson.approve' && JSON.stringify(r).includes(E2E_SECOND) && JSON.stringify(r).includes(`kubectl cordon ${node}`)), { timeout: 15_000 }).toBe(true)
   } finally {
-    await viewer?.context().close()
+    await second?.context().close()
     await page.request.put('/api/v1/watson/config', { data: { twoPerson: false }, headers: SAME })
     // Off production waits for a second SuperAdmin where there is one.
     if ((await setEnv(local.env)).status() === 202) await approveConsoleChanges(browser)

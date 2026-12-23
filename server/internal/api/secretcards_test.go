@@ -113,7 +113,7 @@ func TestASecretsEditIsACard(t *testing.T) {
 	if _, sees := e.get(t, viewer, it.ID); sees {
 		t.Error("a Viewer sees the card")
 	}
-	if r, _ := send(t, viewer, http.MethodPost, e.url+"/watson/commands/"+it.ID+"/approve", ""); r.StatusCode != http.StatusNotFound {
+	if r, _ := send(t, viewer, http.MethodPost, e.url+"/watson/commands/"+it.ID+"/approve", ""); r.StatusCode != http.StatusForbidden {
 		t.Errorf("approved by a Viewer: %d", r.StatusCode)
 	}
 	if done := e.approve(t, ops2, it.ID); done.Status != watson.StatusDone {

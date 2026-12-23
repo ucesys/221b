@@ -817,8 +817,7 @@ func (s *Server) earlyWarning(w http.ResponseWriter, r *http.Request) (lestrade.
 	for _, o := range v.Outcomes {
 		ext.Outcomes = append(ext.Outcomes, o.Kind)
 	}
-	_, signedIn := auth.SessionFrom(r.Context())
-	ext.MayAck = row.State == lestrade.StateWaiting && (s.opts.Auth == nil || signedIn)
+	ext.MayAck = row.State == lestrade.StateWaiting && s.mayAcknowledge(r)
 	if row.State == lestrade.StateAcknowledged && row.Ended != nil {
 		ext.Acknowledged = &anomalyAck{At: *row.Ended}
 		if s.opts.Settings != nil {
@@ -1178,11 +1177,10 @@ func (s *Server) observed(w http.ResponseWriter, r *http.Request) (lestrade.Anom
 	if view.EventOthers, err = s.eventOthers(r, a, s.opts.Now().UTC()); err != nil {
 		view.EventUnread = "The other anomalies of its event cannot be read: " + err.Error()
 	}
-	_, signedIn := auth.SessionFrom(r.Context())
-	view.MayAck = row.Ended == nil && (s.opts.Auth == nil || signedIn)
-	// Whoever may acknowledge it may act on an anomaly (after M3).
+	view.MayAck = row.Ended == nil && s.mayAcknowledge(r)
+	// Whoever works the cases may act on an anomaly.
 	if act := s.opts.Observations.Actions; act != nil && a.Kind == lestrade.AlertKindAnomaly {
-		view.MayAct = s.opts.Auth == nil || signedIn
+		view.MayAct = s.mayWorkCases(r)
 		if list, err := act.TriagesOf(r.Context(), a.ID); err == nil {
 			for _, t := range list {
 				view.Triages = append(view.Triages, triageView(t))
@@ -1212,8 +1210,25 @@ func (s *Server) getAnomaly(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// postAnomalyAck acknowledges an anomaly or a trend for everyone: anyone
-// signed in who may see its object may, as an early warning's
+// mayAcknowledge says whether the person may acknowledge what they see:
+// an Admin or a SuperAdmin, not a role that only reads.
+func (s *Server) mayAcknowledge(r *http.Request) bool {
+	if s.opts.Auth == nil {
+		return true
+	}
+	sess, signedIn := auth.SessionFrom(r.Context())
+	return signedIn && mayChange(sess)
+}
+
+// mayWorkCases says whether the person works the cases (CU-11), and so
+// acts on an anomaly.
+func (s *Server) mayWorkCases(r *http.Request) bool {
+	c, signedIn := s.caseworkCaller(r)
+	return signedIn && c.Approver
+}
+
+// postAnomalyAck acknowledges an anomaly or a trend for everyone: an Admin
+// or a SuperAdmin who may see its object may, as an early warning's
 // acknowledgment; it is kept with the acknowledgments under its key, it
 // ends at once, and it is audited. One that has ended has nothing to
 // acknowledge.
@@ -1298,13 +1313,17 @@ type AnomalyActions interface {
 }
 
 // anomalyAction is what each action reads first: who asks, signed in where
-// sign-in is on; the body, as JSON; the anomaly as they may see it (404
+// sign-in is on, and one of those who work the cases; the body, as JSON; the anomaly as they may see it (404
 // otherwise); and the actions, on a console that has them. ok is false
 // when it answered.
 func (s *Server) anomalyAction(w http.ResponseWriter, r *http.Request, what string, body any) (lestrade.Anomaly, anomalyView, string, audit.Who, bool) {
 	sess, signedIn := auth.SessionFrom(r.Context())
 	if s.opts.Auth != nil && !signedIn {
 		jsonError(w, http.StatusUnauthorized, "sign in to "+what)
+		return lestrade.Anomaly{}, anomalyView{}, "", audit.Who{}, false
+	}
+	if !s.mayWorkCases(r) {
+		jsonError(w, http.StatusForbidden, "Only the people who work the cases (who may approve proposed changes, cases.approverRoles, or triage reports, issues.operatorRoles) act on an anomaly.")
 		return lestrade.Anomaly{}, anomalyView{}, "", audit.Who{}, false
 	}
 	if ct, _, _ := strings.Cut(r.Header.Get("Content-Type"), ";"); strings.TrimSpace(strings.ToLower(ct)) != "application/json" {

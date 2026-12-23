@@ -159,6 +159,33 @@ func newestAnomalyFirst(a, b Anomaly) int {
 	return compareText(a.ID, b.ID)
 }
 
+// mostAnomalies is an answer in order, newest first, of at most maxWarnings.
+// Those held for a person are all in it, then the active ones, so none is
+// pushed out by newer ones that ended.
+func mostAnomalies(list []Anomaly, at time.Time) []Anomaly {
+	slices.SortFunc(list, newestAnomalyFirst)
+	if len(list) <= maxWarnings {
+		return list
+	}
+	rank := func(a Anomaly) int {
+		switch {
+		case HeldForAPerson(a, at):
+			return 0
+		case a.Ended == nil:
+			return 1
+		}
+		return 2
+	}
+	slices.SortStableFunc(list, func(a, b Anomaly) int { return rank(a) - rank(b) })
+	n := maxWarnings
+	for n < len(list) && rank(list[n]) == 0 {
+		n++
+	}
+	list = list[:n]
+	slices.SortFunc(list, newestAnomalyFirst)
+	return list
+}
+
 // related says whether two objects are one, or one is the other's
 // workload or node, or both run on one node: an anomaly on one is a
 // second sign for, joins the case of, or is excepted with the other
@@ -276,11 +303,7 @@ func (m *Memory) Anomalies(_ context.Context, q AnomalyQuery) ([]Anomaly, error)
 			out = append(out, asOfAnomaly(m.shown(a.Anomaly), q.At))
 		}
 	}
-	slices.SortFunc(out, newestAnomalyFirst)
-	if len(out) > maxWarnings {
-		out = out[:maxWarnings]
-	}
-	return out, nil
+	return mostAnomalies(out, q.At), nil
 }
 
 func (m *Memory) Anomaly(_ context.Context, id string) (Anomaly, bool, error) {

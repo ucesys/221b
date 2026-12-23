@@ -56,6 +56,8 @@ func (s *Server) issueCaller(r *http.Request) (issues.Caller, bool) {
 		c.Report = c.Report || held == roles.Reporter || slices.Contains(s.opts.IssueRoles.Report, held)
 		c.Operator = c.Operator || slices.Contains(s.opts.IssueRoles.Operate, held)
 	}
+	// Whatever roles the chart lists, one that only reads triages nothing.
+	c.Operator = c.Operator && mayChange(sess)
 	return c, true
 }
 

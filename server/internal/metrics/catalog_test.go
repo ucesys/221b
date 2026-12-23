@@ -124,13 +124,13 @@ func TestEveryCataloguedQueryIsScopedAndReadsRawSeries(t *testing.T) {
 		{Kind: ChartNode, Name: "node-1", Address: "192.0.2.10"},
 		{Kind: ChartClaim, Namespace: "web", Name: "data-db-0"},
 	}
-	all, err := promscope.New(promscope.Grant{All: true}, promscope.Store{})
+	all, err := promscope.New(promscope.Grant{All: true, Nodes: true, Volumes: true}, promscope.Store{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	viewer, _ := promscope.New(promscope.Grant{Namespaces: []string{"web"}, Nodes: true}, promscope.Store{Exporters: []string{"kube-system", "monitoring"}})
 	blind, _ := promscope.New(promscope.Grant{Namespaces: []string{"web"}}, promscope.Store{Exporters: []string{"kube-system", "monitoring"}})
-	shared, _ := promscope.New(promscope.Grant{All: true}, promscope.Store{ClusterLabel: "cluster", Cluster: "east"})
+	shared, _ := promscope.New(promscope.Grant{All: true, Nodes: true, Volumes: true}, promscope.Store{ClusterLabel: "cluster", Cluster: "east"})
 	ctx := context.Background()
 	p := parser.NewParser(parser.Options{})
 	for _, tg := range targets {

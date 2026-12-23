@@ -91,14 +91,14 @@ func TestCaseworkAccess(t *testing.T) {
 	if resp, _ := send(t, adam, "GET", url+"/C-9", ""); resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("no such case: %d", resp.StatusCode)
 	}
-	if resp, body := send(t, sam, "PUT", srv.URL+"/api/v1/jobs/settings", `{"editors": ["viewer"]}`); resp.StatusCode != http.StatusOK {
-		t.Fatalf("settings: %d %s", resp.StatusCode, body)
+	if resp, body := send(t, sam, "PUT", srv.URL+"/api/v1/jobs/settings", `{"editors": ["viewer"]}`); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("a Viewer as an editor of jobs: %d %s", resp.StatusCode, body)
 	}
-	if resp, _ := send(t, vera, "GET", url, ""); resp.StatusCode != http.StatusOK {
-		t.Fatalf("a Viewer who may edit jobs lists the cases: %d", resp.StatusCode)
+	if resp, _ := send(t, vera, "GET", url, ""); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("a Viewer lists the cases: %d", resp.StatusCode)
 	}
 	if resp, _ := send(t, vera, "POST", url+"/C-1/close", `{"outcome": "noFixNeeded", "explanation": "c"}`); resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("a Viewer who may edit jobs closes a case: %d", resp.StatusCode)
+		t.Fatalf("a Viewer closes a case: %d", resp.StatusCode)
 	}
 	// notAProblem, an outcome before CF-90, closes as noAction.
 	if resp, body := send(t, adam, "POST", url+"/C-1/close", `{"outcome": "notAProblem", "explanation": "As designed."}`); resp.StatusCode != http.StatusOK || !strings.Contains(body, `"outcome":"noAction"`) {

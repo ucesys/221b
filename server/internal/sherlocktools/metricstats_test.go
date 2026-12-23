@@ -381,7 +381,7 @@ func TestEveryExplainingToolSaysWhatItNeeds(t *testing.T) {
 	// Nothing wired: each says so.
 	none := New(Console{
 		Metrics: func(context.Context) (Metrics, error) {
-			return Metrics{Client: statsStore(t), Scoper: mustScoper(t, promscope.Grant{All: true}), Now: func() time.Time { return metricsNow }}, nil
+			return Metrics{Client: statsStore(t), Scoper: mustScoper(t, promscope.Grant{All: true, Nodes: true, Volumes: true}), Now: func() time.Time { return metricsNow }}, nil
 		},
 		Observe: func(context.Context) (*Observe, error) {
 			return &Observe{May: mayOf(promscope.Grant{All: true, Nodes: true})}, nil
@@ -397,7 +397,7 @@ func TestEveryExplainingToolSaysWhatItNeeds(t *testing.T) {
 	}
 	// No Observe at all, and no metrics at all.
 	bare := New(Console{Metrics: func(context.Context) (Metrics, error) {
-		return Metrics{Client: statsStore(t), Scoper: mustScoper(t, promscope.Grant{All: true})}, nil
+		return Metrics{Client: statsStore(t), Scoper: mustScoper(t, promscope.Grant{All: true, Nodes: true, Volumes: true})}, nil
 	}}, "c", auth.Session{}, false)
 	if text, failed := call(t, bare, "find_changes", wl); !failed || !strings.Contains(text, "does not explain metrics") {
 		t.Errorf("no Observe: %v %s", failed, text)

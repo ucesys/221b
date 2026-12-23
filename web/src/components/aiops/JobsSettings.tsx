@@ -8,9 +8,8 @@ import { Unsaved } from '../../lib/unsaved'
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 const EDITORS: [string, string][] = [
+  // A role that only reads edits nothing.
   ['admin', 'Admin'],
-  ['superViewer', 'SuperViewer'],
-  ['viewer', 'Viewer'],
 ]
 
 /**

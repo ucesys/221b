@@ -71,7 +71,11 @@ Everyone who signs in also gets the nodes (RB-07). A person with no assignment s
 | See Secret keys and sizes (when `secrets.read` is on) | Yes | No | Yes, in bound namespaces | Yes, in bound namespaces |
 | Ask Watson to edit a Secret's keys, make or delete a Secret, and approve it (a card, P6-10), and with `secrets.reveal` see a value, one key at a time, audited (Phase 10, SE-02, SE-03) | Full definition only | No | Full definition with `secrets.read` only, in bound namespaces (Helm rollback needs these rights, RB-12) | No |
 | Install, upgrade, switch and remove Helm applications from a git repository (Phase 10, HA-02; runs as the person) | Full definition only | No | May ask; the shipped Admin role creates no workloads but Jobs (for debug pods, TB-50), so Kubernetes refuses most installs | No |
-| Prepare a Watson card | Yes | Yes | Yes | Yes |
+| Ask Watson for a command that reads | Yes | Yes | Yes | Yes |
+| Prepare a Watson card, a change (since 0.15.1 only who may change something) | Yes | No | Yes | No |
+| Acknowledge alerts, anomalies and early warnings (since 0.15.1; before that anyone signed in) | Yes | No | Yes | No |
+| Work the cases, and open a case for, diagnose, dismiss or restore an anomaly (`cases.approverRoles`, `issues.operatorRoles`) | Yes | No | As built in | No |
+| Report a problem, and follow their own reports (`issues.reportRoles`) | Yes | Yes | Yes | Yes |
 | Approve a change (ADR-52: the approver's own rights decide) | Any, full definition only | No | Namespaced changes in bound namespaces, full definition only | No |
 | Use the Toolbox: Shell, Port forward, Debug container, Debug pod, Node shell (TB-50; as the chart's `toolbox` values allow) | Every tool, full definition only | No | Full definition only, in bound namespaces: Port forward; Shell and Debug pod (its shell is an exec, TB-28) only with `rbac.roles.admin.exec` | No |
 | Node operations: cordon, uncordon, drain, label, annotate and taint nodes | Full definition only | No | No | No |
@@ -82,6 +86,8 @@ Everyone who signs in also gets the nodes (RB-07). A person with no assignment s
 | Use Sherlock | Yes | Yes | Yes | Yes |
 
 Sherlock answers as the person (P5-02), so it sees exactly what the table says and no more.
+
+**A role that only reads changes nothing** (the owner, December 23, 2026; since 0.15.1). The server refuses a Viewer and a SuperViewer, and someone with no role, every request that would change something, in the console or on a cluster, before the page's own rules: a new endpoint is refused to them until it is put on a short list. What is on it: signing in and out and their own password; asking Sherlock; Watson's commands that read; ending a session or a standing approval they still hold; reporting a problem and following reports and known issues; and requests that only read, preview or test. No chart value or setting gives such a role more: one named in `cases.approverRoles`, `issues.operatorRoles` or the editors of jobs is passed over. The pages hide or disable the rest. (Go `TestARoleThatOnlyReadsChangesNothing` calls every endpoint of a whole console.)
 
 ### The two definitions of Admin and SuperAdmin
 

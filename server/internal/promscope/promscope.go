@@ -61,7 +61,8 @@ const NamespaceLabel = "namespace"
 // Grant is what one person may see in one cluster.
 type Grant struct {
 	// All is true for one who sees every namespace: the Super roles, and
-	// the console itself.
+	// the console itself. It says nothing of nodes and volumes, which have
+	// rights of their own.
 	All bool
 	// Namespaces are the namespaces the person may see, when not All.
 	Namespaces []string
@@ -121,6 +122,17 @@ func New(g Grant, st Store) (*Scoper, error) {
 			return nil, err
 		}
 	}
+	var denied []string
+	for _, f := range families {
+		if !s.mayRead(f.family) {
+			denied = append(denied, regexp.QuoteMeta(f.prefix)+".*")
+		}
+	}
+	if len(denied) > 0 {
+		if s.excluded, err = labels.NewMatcher(labels.MatchNotRegexp, labels.MetricName, strings.Join(denied, "|")); err != nil {
+			return nil, err
+		}
+	}
 	if g.All {
 		return s, nil
 	}
@@ -140,17 +152,6 @@ func New(g Grant, st Store) (*Scoper, error) {
 	// or none (the empty alternative matches a series with no namespace).
 	if s.exporters, err = labels.NewMatcher(labels.MatchRegexp, NamespaceLabel, alternatives(clean(append(slices.Clone(st.Exporters), nss...)))+"|"); err != nil {
 		return nil, err
-	}
-	var denied []string
-	for _, f := range families {
-		if !s.mayRead(f.family) {
-			denied = append(denied, regexp.QuoteMeta(f.prefix)+".*")
-		}
-	}
-	if len(denied) > 0 {
-		if s.excluded, err = labels.NewMatcher(labels.MatchNotRegexp, labels.MetricName, strings.Join(denied, "|")); err != nil {
-			return nil, err
-		}
 	}
 	return s, nil
 }
@@ -182,7 +183,7 @@ func alternatives(vals []string) string {
 // an unknown verdict denies.
 func ForAccess(a *access.Access, namespaces []string, st Store) (*Scoper, error) {
 	if a == nil {
-		return New(Grant{All: true}, st)
+		return New(Grant{All: true, Nodes: true, Volumes: true}, st)
 	}
 	g := Grant{All: a.Cluster("pods"), Nodes: a.Cluster("nodes"), Volumes: a.Cluster("persistentvolumes")}
 	if !g.All {
@@ -290,14 +291,12 @@ func familyOf(name string) family {
 // mayRead says whether the person may read a family unscoped by namespace.
 func (s *Scoper) mayRead(f family) bool {
 	switch {
-	case s.grant.All:
-		return true
 	case f == nodes:
 		return s.grant.Nodes
 	case f == volumes:
 		return s.grant.Volumes
 	case f == cluster:
-		return false
+		return s.grant.All
 	}
 	return true
 }
@@ -397,9 +396,6 @@ func (s *Scoper) scopeSelector(vs *parser.VectorSelector) error {
 			return refuse("the store is read for the cluster %s only, not %s", s.store.Cluster, named[0])
 		}
 	}
-	if s.grant.All {
-		return nil
-	}
 	names := exactNames(vs)
 	f := namespaced
 	for _, n := range names {
@@ -409,6 +405,13 @@ func (s *Scoper) scopeSelector(vs *parser.VectorSelector) error {
 	}
 	if len(names) > 0 && !s.mayRead(f) {
 		return refuse("the series of %s describe the cluster, not a namespace; only people who may %s read them", names[0], f.right())
+	}
+	if len(names) == 0 && s.excluded != nil {
+		// No name: none of the families the person may not read whole.
+		vs.LabelMatchers = append(vs.LabelMatchers, s.excluded)
+	}
+	if s.grant.All {
+		return nil
 	}
 	may, matcher := s.allowed, s.namespaced
 	if f != namespaced {
@@ -426,10 +429,6 @@ func (s *Scoper) scopeSelector(vs *parser.VectorSelector) error {
 			return refuse("you may see no namespace of this cluster")
 		}
 		vs.LabelMatchers = append(vs.LabelMatchers, matcher)
-	}
-	if len(names) == 0 && s.excluded != nil {
-		// No name: none of the families the person may not read whole.
-		vs.LabelMatchers = append(vs.LabelMatchers, s.excluded)
 	}
 	return nil
 }
@@ -496,13 +495,13 @@ func (s *Scoper) verify(out string) error {
 		switch {
 		case s.cluster != nil && !has(s.cluster) && !slices.Contains(equalValues(vs, s.store.ClusterLabel), s.store.Cluster):
 			bad = refuse("a selector lost the cluster's label")
-		case s.grant.All:
 		case !s.mayRead(f):
 			bad = refuse("a selector reaches a family it may not")
-		case !confined && (matcher == nil || !has(matcher)):
-			bad = refuse("a selector lost the namespaces")
 		case len(names) == 0 && s.excluded != nil && !has(s.excluded):
 			bad = refuse("a selector with no name lost the families it may not reach")
+		case s.grant.All:
+		case !confined && (matcher == nil || !has(matcher)):
+			bad = refuse("a selector lost the namespaces")
 		}
 		return bad
 	})
